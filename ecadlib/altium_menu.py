@@ -1668,6 +1668,10 @@ def _open(path_or_url, opener=None):
             os.startfile(target)                                     # the default program for .html
         else:
             import webbrowser
+            from .ui import access as AC                             # macOS: the key never on a command line
+            mac = AC.opener_for(target) if target.startswith("http") else None
+            if mac:
+                return bool(mac(target))
             webbrowser.open(target if target.startswith("http") else Path(target).resolve().as_uri())
         return True
     except Exception:

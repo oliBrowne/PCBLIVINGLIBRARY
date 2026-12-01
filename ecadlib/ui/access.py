@@ -100,6 +100,31 @@ class Access:
             return ok
 
 
+# ------------------------------------------------------------------ handing a link to the browser
+def opener_for(link, platform=None):
+    """The way to hand `link` to the person's browser, or None for Python's own `webbrowser.open`.
+    Review 2026-11-23 I2: a key on a program's command line can be read by every account on the computer (`ps`), and
+    whoever uses a one-time key before the person's browser gets the page. Linux refuses other accounts' connections
+    (other_account), Windows hides other accounts' command lines. On macOS the link goes to `osascript` on its
+    standard input and from there to the default browser as an Apple Event: never on a command line, whatever the
+    BROWSER setting says (with BROWSER set, Python would start that program with the link as an argument)."""
+    if (platform or sys.platform) != "darwin" or "key=" not in str(link):
+        return None
+    return mac_open
+
+
+def mac_open(link, run=None):
+    """Open `link` in the default browser on macOS with the link on osascript's standard input. -> opened?"""
+    import subprocess
+    run = run or subprocess.run
+    url = str(link).replace("\\", "%5C").replace('"', "%22")
+    try:
+        r = run(["/usr/bin/osascript"], input=f'open location "{url}"', text=True, capture_output=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return r.returncode == 0
+
+
 # ------------------------------------------------------------------ the run file (this user only)
 def run_file(port):
     return UC.config_dir() / "run" / f"ui-{int(port)}.json"

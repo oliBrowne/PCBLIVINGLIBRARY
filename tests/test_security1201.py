@@ -1,6 +1,8 @@
 """Security leftovers of the 2026-11-23 and 2026-11-25 reviews (the parts #295 left open): the request log keeping a
 link's key when the link spells "key" another way (F6), crash reports keeping short lower-case keys, webhook
 addresses of unknown shape and customer names in relative paths (M7). Every key here is made up."""
+from pathlib import Path
+
 from ecadlib import bugreport as B
 from ecadlib.ui import server as S
 from tests.fixtures_lite import lite
@@ -99,3 +101,45 @@ def test_no_browser_at_a_terminal_prints_a_one_time_link_not_the_run_key(tmp_pat
     assert m and m.group(1) in acc.tickets, text
     assert acc.tickets[m.group(1)][0] - __import__("time").monotonic() > 600     # time to type it in over SSH
     assert "once" in text and "ecadlib start" in text
+
+
+# ------------------------------------------------------------------ I2 the link in the process list (macOS)
+def test_on_macos_the_link_goes_to_osascript_on_stdin_never_on_a_command_line():
+    """`ps` shows every program's command line to every account on a Mac; the one-time link must not be on one."""
+    from ecadlib.ui import access as AC
+    link = "http://127.0.0.1:8765/setup?key=TICKET_abc123#libcard"
+    assert AC.opener_for(link, platform="darwin") is AC.mac_open
+    calls = []
+
+    class R:
+        returncode = 0
+    assert AC.mac_open(link, run=lambda argv, **kw: calls.append((argv, kw)) or R())
+    argv, kw = calls[0]
+    assert argv == ["/usr/bin/osascript"] and not any("TICKET" in a for a in argv)
+    assert kw["input"] == f'open location "{link}"'
+    R.returncode = 1
+    assert not AC.mac_open(link, run=lambda argv, **kw: R())
+    assert AC.mac_open('http://x/?key=a"b', run=lambda argv, **kw: calls.append(kw["input"]) or R()) is False
+    assert calls[-1] == 'open location "http://x/?key=a%22b"'          # no way out of the quoted string
+
+
+def test_elsewhere_python_opens_the_link():
+    from ecadlib.ui import access as AC
+    link = "http://127.0.0.1:8765/?key=T"
+    assert AC.opener_for(link, platform="linux") is None and AC.opener_for(link, platform="win32") is None
+    assert AC.opener_for("http://127.0.0.1:8765/", platform="darwin") is None      # no key: nothing to hide
+
+
+@lite
+def test_open_or_say_and_the_menus_use_it_on_macos(tmp_path, monkeypatch):
+    import webbrowser
+    from ecadlib import altium_menu as AM
+    from ecadlib.ui import access as AC
+    monkeypatch.setattr(AC.sys, "platform", "darwin")
+    seen = []
+    monkeypatch.setattr(AC, "mac_open", lambda u: seen.append(("mac", u)) or True)
+    monkeypatch.setattr(webbrowser, "open", lambda u: seen.append(("py", u)) or True)
+    assert S.open_or_say("http://127.0.0.1:8765/?key=SECRET_T", tty=True, say=seen.append)
+    assert AM._open("http://127.0.0.1:8765/?key=SECRET_V")
+    assert ("mac", "http://127.0.0.1:8765/?key=SECRET_T") in seen and ("mac", "http://127.0.0.1:8765/?key=SECRET_V") in seen
+    assert not [x for x in seen if isinstance(x, tuple) and x[0] == "py"]

@@ -804,7 +804,7 @@ def open_or_say(link, opener=None, tty=None, say=None):
     """Hand the browser `link` (it carries a one-time key). When no browser opens (an SSH session, Linux with no
     desktop, WSL, a blocked browser), a person at a terminal gets the link to open themselves; a log file (the menus
     run `ecadlib ui` with their output in the workspace) only gets the plain advice, never the key. -> opened?"""
-    opener = opener or webbrowser.open
+    opener = opener or AC.opener_for(link) or webbrowser.open   # macOS: the key never on a command line
     if tty is None:
         try:
             tty = sys.stdout.isatty()                   # pythonw (the Windows app): no stdout at all
