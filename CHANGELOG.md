@@ -69,6 +69,9 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- A land-pattern table (Microchip's RECOMMENDED LAND PATTERN: Contact Pitch, Contact Pad Spacing and Width) is no
+  longer read as the part's dimension table. Its "E" is the contact pitch, so a right lead span was rejected for
+  "differing from the table": ATECC608A-TNGTLSS-G read with E 6.00 mm was held because the land table said 1.27 mm.
 - `--read-with-assistant`: `READ_ME.md` no longer says "no PDF yet: download it first" for a pinout read, which sends
   pictures of the pages and no `sent.pdf`. A new user whose PDF was already in their `[datasheet] folder` was told to
   download it again.
