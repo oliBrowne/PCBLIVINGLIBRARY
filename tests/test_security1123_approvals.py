@@ -2,7 +2,7 @@
 2.4  a release anyway needs who / when / why in the library's ledger; an `allow` block in plan.json alone is not proof
 2.3  over MCP a release anyway, a sign-off and a paid run are asked of the person (ecadlib confirm); save_rules takes
      only harmless settings"""
-import contextlib, io, json, sys
+import contextlib, io, json, os, sys
 from pathlib import Path
 
 from ecadlib import ledger as LG, release_check as RC
@@ -138,8 +138,34 @@ def _item(ws, bom, part):
 
 
 def _confirm(ws, rid, answer, user=ANN):
+    """The person's answer, given on the local page since the decision of 2026-12-01 (ui.server.confirm_answer, which
+    only a browser session reaches): `answer` is the reason of a release anyway, else "yes" or anything else (no
+    answer: the request stays). -> 0 done, 2 not done (as `ecadlib confirm` exited when it asked at a terminal)."""
+    return _answer(ws.root, rid, answer, user)
+
+
+def _answer(root, rid, answer, user=ANN):
     from ecadlib import confirm as CF
-    return _quiet(CF.main, [rid, "--workspace", str(ws.root), "--user", user], inp=lambda prompt="": answer)[0]
+    from ecadlib.ui import server as S
+    r = next((x for x in CF.pending(root) if x["id"] == rid), None)
+    if r is None or (r["kind"] != "release_anyway" and answer != "yes"):
+        return 2
+    old = os.environ.get("ECADLIB_USER")
+    os.environ["ECADLIB_USER"] = user
+    try:
+        res = S.confirm_answer(root, {"id": rid, "answer": "yes", "reason": answer})
+    except ValueError:
+        return 2
+    finally:
+        if old is None:
+            os.environ.pop("ECADLIB_USER", None)
+        else:
+            os.environ["ECADLIB_USER"] = old
+    if r["kind"] == "approve_part":
+        return int(res["result"].get("exit") or 0)
+    if r["kind"] == "release_anyway" and any(v == "held" for v in res["result"].values()):
+        return 2
+    return 0
 
 
 @lite
@@ -156,8 +182,11 @@ def test_mcp_release_anyway_is_asked_of_the_person(tmp_path, monkeypatch):
     assert req["kind"] == "release_anyway" and req["show"]["parts"] == [part]
     err2, text2 = _call(ws, "release_check", bom=bom, allow=[part])                # asked again: the same request
     assert err2 and req["id"] in text2 and len(CF.pending(ws.root)) == 1
-    monkeypatch.setattr(sys, "stdin", io.StringIO(""))                                # no terminal: nobody answered
-    assert _quiet(CF.main, [req["id"], "--workspace", str(ws.root)])[0] == 2 and _item(ws, bom, part)["status"] == "held"
+    # `ecadlib confirm ID` only shows it and points at the page (decision 2026-12-01): whatever holds the terminal
+    # answers nothing there, however it types
+    monkeypatch.setattr(sys, "stdin", io.StringIO("yes\nshipped\n"))
+    _quiet(CF.main, [req["id"], "--workspace", str(ws.root)])
+    assert _item(ws, bom, part)["status"] == "held" and len(CF.pending(ws.root)) == 1
     assert _confirm(ws, req["id"], "") == 2 and _item(ws, bom, part)["status"] == "held"   # no reason: not released
     assert _confirm(ws, req["id"], "pins 1-3 checked against the datasheet") == 0
     (e,) = _events(_plan_of(ws, bom).parent, part)
@@ -247,6 +276,9 @@ def test_mcp_paid_run_within_the_persons_own_cap(tmp_path):
     from ecadlib.app import Workspace
     ws = Workspace(tmp_path / "ws")
     mine = _quote(limit_usd=5.0, limit_name="max_cost_usd")                        # [datasheet] max_cost_usd = 5 in the file
+    with CF.over_mcp("ai_read"):                                                   # a rules file's cap alone: asked
+        _refused(ws, mine, "x", "a rules file's cap started a run (decision 2026-12-01, review 2026-11-25 X2)")
+    CF.set_own_cap(5.0)                                                            # their own, on the setup page
     with CF.over_mcp("ai_read"):
         assert ws._approve_cost(mine, 1e9, True, True, "x") == (5.0, False)        # runs, never above their cap
         for q in (dict(mine, over_limit=True, usd_max=7.0), dict(mine, price_known=False, usd_max=None)):
@@ -322,17 +354,25 @@ def test_save_rules_over_mcp_is_an_allow_list(tmp_path):
 
 # ------------------------------------------------------------------ second review (C2): what the person is shown
 def _shown(ws, rid, answer):
-    """(exit code, every character `ecadlib confirm` wrote for the person, prompts included)."""
+    """(exit code, every character the person is shown about the request: `ecadlib confirm` and the page's list,
+    the question included, [the page's question])."""
     from ecadlib import confirm as CF
-    asked = []
-
-    def inp(prompt=""):
-        asked.append(prompt)
-        return answer
+    from ecadlib.ui import server as S
     out = io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-        rc = CF.main([rid, "--workspace", str(ws.root), "--user", ANN], inp=inp)
-    return rc, out.getvalue() + "".join(asked), asked
+        CF.main([rid, "--workspace", str(ws.root)])
+    old = os.environ.get("ECADLIB_USER")
+    os.environ["ECADLIB_USER"] = ANN
+    try:
+        page = [w for w in S.confirm_list(ws.root)["waiting"] if w["id"] == rid]
+    finally:
+        if old is None:
+            os.environ.pop("ECADLIB_USER", None)
+        else:
+            os.environ["ECADLIB_USER"] = old
+    asked = [w["asks"] for w in page]
+    rc = _answer(ws.root, rid, answer)
+    return rc, out.getvalue() + "".join(l for w in page for l in w["lines"]) + "".join(asked), asked
 
 
 @lite

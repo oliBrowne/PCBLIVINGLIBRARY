@@ -40,16 +40,24 @@ class Access:
     def __init__(self):
         self.key = secrets.token_urlsafe(32)
         self.sessions, self.tickets, self.lock = {}, {}, threading.Lock()   # session -> made at; ticket -> [until, session]
+        # sessions a program made (with the run's key, or a link it asked for with that key): they use the page, but
+        # never answer what only the person may answer (session(); code review 2026-12-01)
+        self.program, self.program_tickets = set(), set()
 
 
-    def ticket(self):
-        """A key for one link: `?key=<ticket>` is answered once, within TICKET_S seconds."""
+    def ticket(self, program=False):
+        """A key for one link: `?key=<ticket>` is answered once, within TICKET_S seconds. program: asked for over
+        /api/access/ticket with the run's key (a menu, a second start, any program of this user's): its session is a
+        program's (session() refuses it). The links this run opens itself are the person's."""
         now = time.monotonic()
         with self.lock:
             for t in [t for t, (until, _) in self.tickets.items() if until + KEEP_S < now]:
                 del self.tickets[t]
+                self.program_tickets.discard(t)
             t = secrets.token_urlsafe(24)
             self.tickets[t] = [now + TICKET_S, None]
+            if program:
+                self.program_tickets.add(t)
             return t
 
     def _session(self):
@@ -67,7 +75,9 @@ class Access:
             return None
         with self.lock:
             if _same(value, self.key):                      # the run's key (the terminal's link): any number of times
-                return self._session()
+                s = self._session()
+                self.program.add(s)
+                return s
             hit = None
             for t in self.tickets:                          # every ticket is compared: no early exit to time
                 if _same(value, t):
@@ -81,12 +91,28 @@ class Access:
             if time.monotonic() > until:
                 return None
             self.tickets[hit][1] = self._session()
+            if hit in self.program_tickets:
+                self.program.add(self.tickets[hit][1])
             return self.tickets[hit][1]
 
     def owner(self, value):
         """Is this the run's key itself (this user's own program, which read it from the run file)? Only that may
         ask for a new link: a page's session cannot hand the page on to another browser."""
         return isinstance(value, str) and bool(value) and _same(value, self.key)
+
+    def session(self, value):
+        """Is this header value a browser session of a link this run opened itself (not the run's key, and not a
+        session a program made with it: the run's key in a link, a ticket asked for with it)? What
+        only the person may answer (ecadlib.confirm: a release anyway, a sign-off, a paid run asked for over MCP) is
+        answered with a session only, never with the run's key that this user's programs read from the run file."""
+        if not isinstance(value, str) or not value or _same(value, self.key):
+            return False
+        with self.lock:
+            hit = None
+            for s in self.sessions:
+                if _same(value, s):
+                    hit = s
+            return hit is not None and hit not in self.program
 
     def allowed(self, value):
         """Is this header value a session of this run (or the run's key, sent by the same person's own program)?"""

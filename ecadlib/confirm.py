@@ -1,23 +1,30 @@
 """What an assistant asks for and only the person can grant (security review 2026-11-23, 2.3).
 
     ecadlib confirm [--workspace DIR]            what is waiting for your answer
-    ecadlib confirm ID [--workspace DIR] [--user "Ann Lee <ann@example.com>"]
+    ecadlib confirm ID [--workspace DIR]         show one request and open the page that answers it
 
 Over MCP the calling model used to pass the person's name, "release anyway" and the approved dollar amount as plain
 arguments: it could write its own approval. Now such a call only asks:
 
-  release anyway (release_check allow)   the request is written down; `ecadlib confirm ID` shows why each part is held,
+  release anyway (release_check allow)   the request is written down; the ecadlib page shows why each part is held,
                                          asks for your reason and releases it as you (review_cli.release_anyway: who /
                                          when / why go into the library's ledger). The tool call then succeeds on retry.
-  sign-off (approve_part)                the same: `ecadlib confirm ID` records your approve / reject as you.
-  a paid run (ai_read, datasheet_batch,  runs at once only within a cap you set yourself ([datasheet] max_cost_usd in
-  house_style_guide, visual_check,       ecadlib.toml); otherwise `ecadlib confirm ID` shows the quote and grants that
-  apply_house_style ai)                  amount once, for a day. The model's own approved_usd is never the approval.
+  sign-off (approve_part)                the same: the page records your approve / reject as you.
+  a paid run (ai_read, datasheet_batch,  runs at once only within a cap you set yourself on the setup page (settings.json
+  house_style_guide, visual_check,       mcp_max_cost_usd; never a rules file, which may have come with someone else's
+  apply_house_style ai)                  project); otherwise the page shows the quote and grants that amount once, for a
+                                         day. The model's own approved_usd is never the approval.
 
 A request is a file in <workspace>/confirm/ (what was asked: not proof of anything). A grant is a file in this user's
 settings folder (userconfig.config_dir()/confirmed/), outside every workspace and --lib folder, so no MCP file
-argument reaches it. `ecadlib confirm ID` answers only at a terminal, where a person types; the local page can show the
-same requests and grant them with pending() and grant() from a request that carries its token."""
+argument reaches it. The person answers on the local page (ecadlib start: "Waiting for your answer"), from a browser
+session that a link ecadlib opened itself let in, never with the run's key this user's programs read nor a session
+made from it (decision 2026-12-01, review 2026-11-25 X1: a terminal is no proof of a person, since an assistant with a
+shell can run `ecadlib confirm` under `script` and type its own yes). `ecadlib confirm ID` shows the request and says
+where to answer it.
+What this cannot stop: an assistant that runs as you with a shell can still start ecadlib itself with a $BROWSER of its
+own, or drive your browser. That is a deliberate attack on your own account, not a slip; the page only makes sure an assistant
+cannot answer by accident or with a typed "yes"."""
 import argparse, contextvars, datetime, hashlib, json, os, secrets, sys
 from pathlib import Path
 
@@ -202,11 +209,34 @@ def _spend_grant(ws_root, digest):
     return None
 
 
+CAP_SETTING = "mcp_max_cost_usd"               # settings.json: what an assistant may start over MCP with no one asked
+
+
+def own_cap():
+    """The no-person cap: USD a paid run asked for over MCP may cost without the person's answer, or 0 (always ask).
+    Only from this user's own settings (settings.json in their settings folder, set on the setup page), never from a
+    rules file: an ecadlib.toml in the workspace or a parent folder can have come with someone else's project
+    (decision 2026-12-01, review 2026-11-25 X2). [datasheet] max_cost_usd there still caps every run."""
+    from . import ai_cost as AC, userconfig as UC
+    try:
+        return AC.cap_usd(UC.load_settings().get(CAP_SETTING), CAP_SETTING)
+    except (ValueError, OSError):
+        return 0.0
+
+
+def set_own_cap(usd):
+    """Set (or with 0 clear) the no-person cap; the setup page calls it, from a browser session only."""
+    from . import ai_cost as AC, userconfig as UC
+    v = AC.cap_usd(usd, "the cap")
+    UC.save_settings({CAP_SETTING: v})
+    return {"cap_usd": v}
+
+
 def spend(ws_root, q, asked_usd, what):
     """A paid step asked for over MCP: -> (approved_usd, over_limit_ok, price_unknown_ok) for ai_cost.approve, taken
     from the person and never from the call: their grant of this quote (`ecadlib confirm`, used once), else the cap
-    they set themselves in the rules file ([datasheet] max_cost_usd: the model's amount counts only up to it, and
-    never for a higher cost or an unknown price). Otherwise the request is written down and NeedsPerson raised."""
+    they set themselves on their setup page (own_cap: the model's amount counts only up to it, and never for a higher
+    cost, an unknown price or a run over the rules file's own limit). Otherwise the request is written down and NeedsPerson raised."""
     from . import ai_cost as AC
     tool = (caller() or {}).get("tool") or "a paid step"
     if asked_usd is None and q["price_known"]:   # no amount at all: the quote first, in ai_cost.approve's words
@@ -221,21 +251,22 @@ def spend(ws_root, q, asked_usd, what):
             g["used_at"] = _now().isoformat(timespec="seconds")       # one run per grant
             _write(f, g)
             return g.get("approved_usd"), bool(g.get("over_limit_ok")), bool(g.get("price_unknown_ok"))
-    if q["price_known"] and not q["over_limit"] and q.get("limit_name") == "max_cost_usd" and q.get("limit_usd"):
-        try:                                   # the person's own cap, set outside MCP: the run may start under it
+    cap = own_cap()
+    if cap and q["price_known"] and not q["over_limit"] and q["usd_max"] <= cap + AC.TOLERANCE:
+        try:                                   # the person's own cap, set on their setup page: the run may start under it
             asked = AC.cap_usd(asked_usd, "approved_usd") if asked_usd is not None else None
         except ValueError:
             asked = None
-        return (min(asked, float(q["limit_usd"])) if asked is not None else None), False, False
+        return (min(asked, cap) if asked is not None else None), False, False
     r = request(ws_root, "spend", key, {"text": q.get("text") or "", "model": q.get("model"), "parts": q.get("parts"),
                                         "usd_max": q.get("usd_max"), "approve_usd": q.get("approve_usd"),
                                         "price_known": bool(q["price_known"]), "over_limit": bool(q["over_limit"]),
                                         "what": str(what)}, tool)
     cost = f"at most {AC.money(q['approve_usd'])}" if q["price_known"] else "a cost ecadlib cannot estimate"
     raise NeedsPerson(f"Not started: {tool} costs money ({cost}) and the amount an assistant passes is not the "
-                      f"person's yes. Show them the quote and ask them to approve it themselves: `{how(ws_root, r)}` "
-                      "in a terminal (it shows the quote and asks for their yes), or their own cap, [datasheet] "
-                      f"max_cost_usd, in ecadlib.toml. Then call {tool} again.", r)
+                      f"person's yes. Show them the quote and ask them to approve it themselves on the ecadlib page "
+                      f"(Waiting for your answer, request {r['id']}; `{how(ws_root, r)}` shows it), or to set their own "
+                      f"cap for paid runs without asking on their setup page. Then call {tool} again.", r)
 
 
 def ask_release(ws_root, plan, bom, parts):
@@ -244,9 +275,9 @@ def ask_release(ws_root, plan, bom, parts):
                 {"bom": str(bom), "plan": str(plan), "parts": sorted(parts)})
     raise NeedsPerson(f"Not released: {', '.join(sorted(parts))} {'is' if len(parts) == 1 else 'are'} held, and "
                       "releasing a held part anyway is the person's decision: an assistant cannot make it or name "
-                      f"who made it. Ask them to run `{how(ws_root, r)}` in a terminal (it shows why each part is held "
-                      "and asks for their reason), or to release it on the ecadlib page or with `ecadlib review`. "
-                      "Then call release_check again.", r)
+                      f"who made it. Ask them to answer request {r['id']} on the ecadlib page (Waiting for your answer; "
+                      f"`{how(ws_root, r)}` shows it: it shows why each part is held and asks for their reason), or to "
+                      "release it with `ecadlib review`. Then call release_check again.", r)
 
 
 def ask_decision(ws_root, plan, bom, part, decision, role="", comment=""):
@@ -254,9 +285,9 @@ def ask_decision(ws_root, plan, bom, part, decision, role="", comment=""):
     key = {"plan": str(plan), "part": part, "decision": decision, "role": role or "", "comment": comment or ""}
     r = request(ws_root, "approve_part", key, dict(key, bom=str(bom)))
     raise NeedsPerson(f"Not recorded: a sign-off ({decision} {part}) is the person's own decision under their own "
-                      "name: an assistant cannot give it or name who gave it. Ask them to run "
-                      f"`{how(ws_root, r)}` in a terminal, or to decide on the ecadlib page or with `ecadlib approve`. "
-                      "Then call approval_status to see it.", r)
+                      "name: an assistant cannot give it or name who gave it. Ask them to answer request "
+                      f"{r['id']} on the ecadlib page (Waiting for your answer; `{how(ws_root, r)}` shows it), or to "
+                      "decide with `ecadlib approve`. Then call approval_status to see it.", r)
 
 
 # ---------------------------------------------------------------- the person's answer
@@ -307,8 +338,8 @@ def asks(r, who):
 
 def grant(ws_root, rid, user=None, reason="", log=print):
     """Carry out one request as the person: the release anyway (their reason is required), the sign-off, or the grant
-    of the quoted amount. Called only where a person answered: `ecadlib confirm` at a terminal, the local page's own
-    request. -> {"id", "kind", "result"}; ValueError when it cannot be done."""
+    of the quoted amount. Called only where a person answered: the local page, from a browser session (ui.server
+    confirm_answer). -> {"id", "kind", "result"}; ValueError when it cannot be done."""
     from . import approvals as AP
     rid = _valid_id(rid)
     r = next((x for x in pending(ws_root) if x["id"] == rid), None) if rid else None
@@ -349,12 +380,51 @@ def grant(ws_root, rid, user=None, reason="", log=print):
     return {"id": r["id"], "kind": r["kind"], "result": result}
 
 
-def main(argv=None, inp=input):
+def refuse(ws_root, rid):
+    """The person said no on the page: the request is dropped (asked again, it gets a new id). -> what was done."""
+    rid = _valid_id(rid)
+    r = next((x for x in pending(ws_root) if x["id"] == rid), None) if rid else None
+    if not r:
+        raise ValueError(f"no request {rid or ''} is waiting in {ws_root} (it was answered, or is older than a day)")
+    _drop(ws_root, r["id"])
+    return {"id": r["id"], "kind": r["kind"], "result": "refused"}
+
+
+def open_page(ws_root, port=8765, opener=None, say=print):
+    """Say where the person answers: on the page ecadlib opened itself (its window's Open ecadlib, or `ecadlib start`).
+    No link is opened or printed from here: a link a program asks for answers nothing (ui.access: a program's
+    session), and one handed to $BROWSER could be read by whatever holds this terminal (code review 2026-12-01).
+    -> False (nothing opened)."""
+    from .ui import access as AC
+    try:
+        there = json.loads(AC.run_file(port).read_text(encoding="utf-8")).get("workspace") or ""
+    except (OSError, ValueError, AttributeError):
+        there = ""
+    if AC.key_for(port) and there and Path(there).resolve() != Path(ws_root).resolve():
+        say(f"The ecadlib page on port {port} runs in another workspace ({there}). Move it to this one on its setup "
+            f"page, or start another: `ecadlib start --workspace {_shell(ws_root)} --port {port + 1}`. Then answer "
+            "under Waiting for your answer.")
+    elif AC.key_for(port):
+        say("Answer it on the ecadlib page: press Open ecadlib in the small ecadlib window, then see Waiting for your "
+            "answer at the top.")
+    else:
+        say(f"Answer it on the ecadlib page: start it with `ecadlib start --workspace {_shell(ws_root)}`, then see "
+            "Waiting for your answer at the top.")
+    return False
+
+
+def _shell(p):
+    from .cliutil import shell_word
+    return shell_word(str(Path(p).resolve()))
+
+
+def main(argv=None, opener=None):
     ap = argparse.ArgumentParser(prog="ecadlib confirm", description="answer what your assistant asked for over MCP and "
                                  "only you can grant: a release anyway, a sign-off, a paid run")
     ap.add_argument("id", nargs="?", help="the request (the assistant names it); none: list what is waiting")
     ap.add_argument("--workspace", default=os.environ.get("ECADLIB_WORKSPACE") or "ecadlib_workspace")
-    ap.add_argument("--user", help="who you are (default: $ECADLIB_USER, then git config user.name/email)")
+    ap.add_argument("--port", type=int, default=8765, help="the port the ecadlib page runs on (default 8765)")
+    ap.add_argument("--user", help=argparse.SUPPRESS)     # (answered on the page now, which records who you are)
     a = ap.parse_args(argv)
     ws = Path(a.workspace)
     waiting = pending(ws)
@@ -366,7 +436,7 @@ def main(argv=None, inp=input):
             print(f"{r['id']}  (asked {r['asked_at']})")
             for line in describe(r):
                 print(f"  {line}")
-            print(f"  to answer: {how(ws, r)}")
+            print(f"  to answer: on the ecadlib page (Waiting for your answer); `{how(ws, r)}` shows it")
         return 0
     rid = _valid_id(a.id)
     r = next((x for x in waiting if x["id"] == rid), None)
@@ -374,39 +444,11 @@ def main(argv=None, inp=input):
         print(f"ecadlib confirm: no request {a.id} is waiting in {ws} (it was answered, or is older than a day); "
               "`ecadlib confirm` lists the ones that are", file=sys.stderr)
         return 2
-    if inp is input and (sys.stdin is None or not sys.stdin.isatty()):      # tests pass their own inp
-        print("ecadlib confirm: this asks you, at a terminal; it does not answer for a script or an assistant. Run it "
-              "yourself in a terminal window.", file=sys.stderr)
-        return 2
-    from .approvals import identity
-    who = identity(a.user, cwd=ws if ws.is_dir() else None)
+    # decision 2026-12-01 (review 2026-11-25 X1): no answer is taken here. A terminal is no proof of a person (an
+    # assistant with a shell runs this under `script` and types yes), so the answer is given on the local page
     for line in describe(r):
         print(line)
-    try:
-        if r["kind"] == "release_anyway":
-            names = plain(", ".join(str(n) for n in r["show"].get("parts") or []))
-            reason = " ".join(inp(f"Why may {names} go out anyway? (recorded as {plain(who)}; empty: not released)\n> ").split())
-            if not reason:
-                print("Not released.")
-                return 2
-        else:
-            reason = ""
-            what = asks(r, who)
-            if inp(f"Type yes to {what} (anything else: no)\n> ").strip().lower() != "yes":
-                print("Not granted.")
-                return 2
-    except (EOFError, KeyboardInterrupt):
-        print("\nNot granted.")
-        return 2
-    try:
-        res = grant(ws, r["id"], who, reason)   # the name shown is the name recorded (review 2026-11-25, r4 F3)
-    except ValueError as e:
-        print(f"ecadlib confirm: {e}", file=sys.stderr)
-        return 2
-    if r["kind"] == "approve_part":
-        return int(res["result"].get("exit") or 0)
-    if r["kind"] == "release_anyway" and any(v == "held" for v in res["result"].values()):
-        return 2
+    open_page(ws, a.port, opener=opener)
     return 0
 
 

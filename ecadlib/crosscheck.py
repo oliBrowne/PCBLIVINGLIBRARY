@@ -1170,6 +1170,11 @@ def run(reader, job, res, model):
         for c in checks:
             if c.get("source") in ("second read", "pdf land text"):
                 c["same_pages"] = f"web search ({web[-1]})"
+    # decision of 2026-12-01 (review 2026-11-25, D4; Oliver: "yes"): with reader = "assistant" the second read is the
+    # same assistant reading the same PDF, which has its first answer to hand: self-checked, never independent
+    for c in checks:
+        if _assistant(c) and not c.get("same_pages"):
+            c["same_pages"] = ASSISTANT_SAME
     st = [c["status"] for c in checks]
     ok = [c["status"] for c in checks if (c.get("source") != "standard table" or c in strong and not _self(c))
           and not c.get("same_pages")]
@@ -1264,7 +1269,8 @@ def pins_status(checks):
     reads = [c for c in checks if c.get("source") == "second read"]
     if any(d["field"] in ("pins", "pin_names") for c in reads for d in c.get("disagreed") or []):
         return "disagreed"
-    return "agreed" if any("pin_names" in (c.get("agreed") or []) for c in reads) else "unchecked"
+    # your assistant's second read can hold a part but confirms nothing (decision 2026-12-01)
+    return "agreed" if any("pin_names" in (c.get("agreed") or []) for c in reads if not _assistant(c)) else "unchecked"
 
 
 PINS_UNCHECKED = "pin names not compared with any second source (only the package was checked)"
@@ -1379,6 +1385,14 @@ def own_tab_land(spec):
                 and all(isinstance(land.get(k), (int, float)) and land[k] > 0 for k in keys))
 
 
+ASSISTANT_SAME = "your assistant (the same assistant that made the first read)"
+
+
+def _assistant(c):
+    """A second read your assistant answered (reader = "assistant"): not an independent source (decision 2026-12-01)."""
+    return c.get("source") == "second read" and c.get("via") == "assistant"
+
+
 def _self(c):
     """A table check whose entry was chosen by the read's own package name: not an independent source (DS-13)."""
     return c.get("source") == "standard table" and c.get("via") == "the read's package name"
@@ -1399,6 +1413,10 @@ def summary_line(rec):
             parts.append(f"{c['against']}: " + "; ".join(f"{LABEL.get(d['field'], d['field'])} read {d['first']}, "
                                                          f"{'table' if c['source'] == 'standard table' else 'second read'} "
                                                          f"{shown(d)}" for d in c["disagreed"]))
+        elif c["status"] == "agreed" and _assistant(c):
+            parts.append(f"self-checked only: {c['against']} agrees ({', '.join(LABEL.get(f, f) for f in c['agreed'])}"
+                         f"{_turned(c)}), but it is the same assistant reading the same PDF again; no independent "
+                         "second source")
         elif c["status"] == "agreed" and c.get("same_pages"):
             parts.append(f"self-checked only: {c['against']} of the same pages, whose package drawing came from "
                          f"{c['same_pages']}, agrees ({', '.join(LABEL.get(f, f) for f in c['agreed'])}{_turned(c)}); "
@@ -1430,6 +1448,8 @@ def report_md(rec):
                    f"{', ' + c['pages'] if c.get('pages') else ''}): "
                    + ("self-checked (the entry was chosen by this read, so it is not independent)"
                       if c["status"] == "agreed" and _self(c) else
+                      "self-checked (the same assistant read the same PDF again, so it is not independent)"
+                      if c["status"] == "agreed" and _assistant(c) else
                       f"self-checked (the same pages again, the package drawing from {c['same_pages']})"
                       if c["status"] == "agreed" and c.get("same_pages") else c["status"])
                    + (f" - {c['why']}" if c.get("why") else ""))
@@ -1446,6 +1466,9 @@ def report_md(rec):
         out += ["", f"**Not confirmed:** {uncompared_line(rec)}."]
     if rec["status"] == "self-checked" and open_:
         pass                                          # (said above: the numbers to compare by hand)
+    elif rec["status"] == "self-checked" and any(_assistant(c) for c in rec.get("checks") or []):
+        out += ["", "**Next:** only your assistant read this datasheet, twice, so nothing independent confirmed it. "
+                "Compare the drawing by hand, or read it with a model through an API key."]
     elif rec["status"] == "self-checked" and any(c.get("same_pages") for c in rec.get("checks") or []):
         out += ["", "**Next:** the package drawing came from web search and the second read saw the same pages, so "
                 "nothing independent confirmed it is this part's package. Compare it with the maker's own drawing."]
