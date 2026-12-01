@@ -191,3 +191,44 @@ def test_a_browser_whose_policy_isolates_sites_is_not_used(tmp_path, monkeypatch
         assert b._s.browser is None
     finally:
         b.close()
+
+
+# ------------------------------------------------------------------ M6 an own-named key to another account's local server
+_HEAD = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
+
+
+def _proc(tmp_path, rows4=(), rows6=()):
+    import tempfile
+    d = Path(tempfile.mkdtemp(dir=tmp_path, prefix="net"))
+    line = "   0: {addr} 00000000:0000 {st} 00000000:00000000 00:00000000 00000000  {uid}        0 1 1 0 100 0 0 10 0\n"
+    (d / "tcp").write_text(_HEAD + "".join(line.format(addr=a, st=st, uid=u) for a, st, u in rows4))
+    (d / "tcp6").write_text(_HEAD + "".join(line.format(addr=a, st=st, uid=u) for a, st, u in rows6))
+    return str(d)
+
+
+@lite
+def test_an_own_named_key_is_not_sent_to_a_local_port_another_account_listens_on(tmp_path, monkeypatch):
+    import os, sys
+    from ecadlib import keyhosts as KH
+    if not sys.platform.startswith("linux") or not hasattr(os, "getuid"):
+        print("  (Linux only: skipped)")
+        return
+    me, other = os.getuid(), os.getuid() + 1000
+    monkeypatch.setenv("ECADLIB_HOME", str(tmp_path / "home"))
+    p1234 = "0100007F:04D2"                                         # 127.0.0.1:1234
+    any6 = "00000000000000000000000000000000:04D2"                   # [::]:1234
+    cases = [(_proc(tmp_path, [(p1234, "0A", other)]), False),      # another account listens there
+             (_proc(tmp_path, rows6=[(any6, "0A", other)]), False),  # on every address, IPv6
+             (_proc(tmp_path, [(p1234, "0A", me)]), True),           # this user's own server (LM Studio)
+             (_proc(tmp_path, [(p1234, "0A", 0)]), True),            # root (docker-proxy for a container)
+             (_proc(tmp_path, [(p1234, "01", other)]), True),        # a connection, not a listener
+             (_proc(tmp_path), True)]                                # nothing listens: nothing to protect
+    for proc, want in cases:
+        monkeypatch.setattr(KH, "PROC_NET", proc)
+        for url in ("http://127.0.0.1:1234/v1", "http://localhost:1234/v1"):
+            assert KH.ok("MY_LLM_KEY", url) is want, (url, proc, want)
+    monkeypatch.setattr(KH, "PROC_NET", _proc(tmp_path, [(p1234, "0A", other)]))
+    assert KH.ok("MY_LLM_KEY", "http://127.0.0.1:5678/v1")         # another port: not that account's
+    KH.allow("MY_LLM_KEY", "localhost")                              # allowed before: still not to another account
+    assert not KH.ok("MY_LLM_KEY", "http://localhost:1234/v1")
+    assert "another account" in KH.refusal("MY_LLM_KEY", "http://localhost:1234/v1")
