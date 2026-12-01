@@ -575,6 +575,106 @@ class Workspace:
         return self._offline_note(AC.quote(D.estimate_plan(plan_f, rd, set(parts or []) or None), self.rules(),
                                            key_set=bool(rd.key)))
 
+    # ------------------------------------------------------------------ datasheet reads by the calling assistant
+    def _assistant_rules(self):
+        """The rules in use with [datasheet] reader = "assistant": every datasheet read goes to the caller's assistant."""
+        rules = self.rules()
+        return dict(rules, datasheet=dict(rules.get("datasheet") or {}, reader="assistant"))
+
+    def _assistant_reader(self, out, rules):
+        """A datasheet Reader that hands every read to the calling assistant (ecadlib.ds_assistant) and never sends a
+        datasheet to a model: forced so whatever the rules file or ECADLIB_DATASHEET_READER says (=api would otherwise
+        make this a paid read), with no key, no batch and no billed web search."""
+        from . import datasheet as D, ds_assistant as DA
+        rd = D.Reader(out, self.root / "http_cache", None, rules,
+                      CachedHTTP(self.root / "http_cache", offline=self.offline, timeout=60), batch=False,
+                      log=lambda *a: None, handoff=False)
+        rd.cfg.update(reader="assistant", web_search=False, web_search_package=False)
+        rd.assistant, rd.key, rd.batch = DA.root(out), None, False
+        return rd
+
+    def assistant_reads(self, bom, progress=None):
+        """The librarian run for a BOM with every datasheet read handed to the calling assistant (MCP): no key, no
+        cost. Answers already saved (assistant_answer) are used, those parts built and the release check re-run; ->
+        the run's counts and `waiting`, the reads still owed (ds_assistant.describe), each with its id."""
+        from . import ds_assistant as DA, librarian as L
+        bom_path = self._bom_path(bom)
+        lines, _ = self._read_bom(bom_path)
+        out = self._librarian_dir(bom_path)
+        rules = self._assistant_rules()
+        log, n = [], [0]
+
+        def note(msg):
+            log.append(str(msg).strip())
+            n[0] += 1
+            if progress:
+                progress(min(n[0], len(lines)), len(lines), str(msg).strip()[:80])
+        if progress:
+            progress(0, len(lines), "looking up parts")
+        rd = self._assistant_reader(out, rules)
+        rd.say = note
+        items = L.run(str(bom_path), self.libs + [str(self.root / "footprints")], out, None, None, False, [],
+                      self.offline, self.root / "http_cache", 0.5, self._librarian_providers(), log=note, rules=rules,
+                      reader=rd)
+        r = self._librarian_summary(bom_path, items, log)
+        base = DA.root(out)
+        wait = [DA.describe(base, base / w) for w in DA.waiting(base)]
+        held = {i["name"]: i for i in items if i.get("status") == "held"}
+        r.pop("review", None)                          # (library_parts / held_parts say it part by part)
+        r.pop("log", None)
+        r["held_parts"] = sorted(held)
+        r["waiting"] = wait
+        try:
+            state = json.loads((out / "librarian_state.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            state = {}
+        bad = DA.rejected(base, state)
+        r["not_built"] = bad
+        r["next"] = ("Nothing waits for a datasheet read. Show the user what is ready and what is held (held_parts)."
+                     if not wait else
+                     f"{len(wait)} datasheet read(s) wait for you. For each: assistant_read with its id, read the pages, "
+                     "assistant_answer with the JSON; then call assistant_reads again to build them."
+                     + (" Some have no PDF yet (needs_pdf): save the datasheet there (a download from its link) and "
+                        "call assistant_reads again, or tell the user which PDFs to save." if any(
+                            "needs_pdf" in w for w in wait) else ""))
+        if bad:
+            r["next"] += (f" {len(bad)} answered read(s) built no part (not_built says why, with the read's id): look at "
+                          "the pages again with assistant_read; where the datasheet shows what is missing or wrong, fix "
+                          "the answer and save it with assistant_answer and replace true, then call assistant_reads "
+                          "again. Where the datasheet really does not show it, leave the part held and tell the user why.")
+        return r
+
+    def _assistant_base(self, bom):
+        """The BOM's request folders. A BOM path that is not a file is said as that: an agent that mistyped the path
+        (MCP test 2026-12-01: sub-agents copied ".../-home-user/5..." as ".../-home-user-5...") was told no read was
+        waiting, and concluded that agents working side by side broke each other."""
+        from . import ds_assistant as DA
+        p = self._bom_path(bom)
+        try:
+            found = p.is_file()
+        except OSError:
+            found = False
+        if not found:
+            raise ValueError(f"BOM not found: {str(bom)[:300]!r} is not a file. Pass the bom exactly as you passed it "
+                             "to assistant_reads (copy the path character by character)")
+        return DA.root(self._librarian_dir(p))
+
+    def assistant_read(self, bom, rid, pages=None, schema=True, page_text=True):
+        """One read the calling assistant owes (ds_assistant.handout): its task, schema, pages. Changes nothing."""
+        from . import ds_assistant as DA
+        return DA.handout(self._assistant_base(bom), rid, pages, schema=schema, text=page_text)
+
+    def assistant_answer(self, bom, rid, answer, replace=False):
+        """Check the calling assistant's answer against the read's schema and save it as that read's answer.json."""
+        from . import ds_assistant as DA
+        base = self._assistant_base(bom)
+        r = DA.save_answer(base, rid, answer, replace=replace)
+        left = DA.waiting(base)
+        r["waiting"] = len(left)
+        r["next"] = (f"{len(left)} more read(s) wait; answer them too, then call assistant_reads to build the parts"
+                     if left else "every read is answered: call assistant_reads to build the parts and see what is next")
+        return r
+
     def _offline_note(self, q):
         """--offline: a quote says the reads wait for a run without it (not that no key is stored)."""
         if q and self.offline:
