@@ -15,6 +15,78 @@ Give an absolute `--workspace` either way, because desktop clients start servers
 If an agent says it cannot find `ecadlib`, use the full path to the program (on Windows, `ecadlib.exe` in the folder
 the installer chose).
 
+## Free datasheet reads: your assistant reads them
+
+Some parts can only be finished by reading their datasheet: the package drawing and the pin table. Through MCP the
+assistant you are already talking to does that reading itself, so you need no API key and nothing is billed. ecadlib
+hands it each datasheet's pages as pictures (plus their text and the exact answer format), and checks and builds
+from its answer just as it would from a paid read: the same parser, the same cross-check against a second read, and
+the same holds for a person when something does not add up.
+
+Ask in plain words, for example: "Build the parts for my BOM at C:/boards/rev2/bom.csv. I don't have an API key, so
+read the datasheets yourself through ecadlib." The assistant then works through three tools:
+
+- `assistant_reads` runs the librarian on the BOM (it never pays) and lists the datasheet reads still waiting, each
+  with an id. Answers already given are used here: those parts are built and the release check runs again.
+- `assistant_read` hands over one read: what to read, the pages ecadlib picked as pictures (up to six at a time; `pages`
+  asks for others), their text layer, and the answer's JSON schema. After the first read it can pass
+  `schema: false`, since every read of the same kind shares one schema (the same schema_id).
+- `assistant_answer` checks the answer against the schema and saves it. A wrong answer is refused with every error
+  listed and nothing saved, so the assistant can fix it and send it again.
+
+It repeats until `assistant_reads` says nothing is waiting. Some parts ask for a second read: the cross-check, which
+must be read afresh rather than copied from the first answer (a copied answer agrees with any mistake). Claude Code
+and Codex can hand that read to a sub-agent; in Claude Desktop, answering it in a new chat is the honest equivalent.
+A third kind of read, `pins`, asks what the pinout drawing shows, to confirm the symbol.
+
+When ecadlib could not download a datasheet (some makers' sites refuse scripts, or the server runs `--offline`), the
+read says needs_pdf, with the file to save. Claude Code and Codex can usually download it themselves; otherwise save
+the PDF there and ask again. A datasheet you already have can go in your `[datasheet] folder` (see
+`ecadlib.toml`), named `<part number>.pdf`.
+
+An answer is checked twice. `assistant_answer` refuses one that does not match the schema or that the parser cannot
+use (a dimension that is not a number, say), so the assistant fixes it while the pages are still open. The build then
+applies the same geometry checks as a paid read. An answered read whose part still was not built is listed as
+not_built in the next `assistant_reads`, with the reason, so the assistant can correct the answer (saved again with
+replace) or tell you why the part stays held.
+
+### Setting it up
+
+The free reads need a newer ecadlib than the last release on PyPI. Until the next release, install it from GitHub:
+
+```
+pip install "ecadlib @ git+https://github.com/oliBrowne/PCBLIVINGLIBRARY"
+```
+
+Then add the server to your assistant as in the sections below. No API key goes anywhere in the setup: leave
+`ANTHROPIC_API_KEY` unset, and even when it is set, these three tools never use it.
+
+- **Claude Code:** `claude mcp add ecadlib -- ecadlib mcp --workspace /path/to/workspace`. It reads the page pictures
+  and can also open the PDF and pictures from the paths it is given.
+- **Claude Desktop:** the `claude_desktop_config.json` entry below. It reads the pictures inside the tool result, so
+  it needs nothing else.
+- **Codex:** the `config.toml` entry below, with `tool_timeout_sec = 120`. A first `assistant_reads` on a big BOM
+  answers with a job after 45 seconds, well inside Codex's limit, and `job_status` waits for the rest. Codex asks
+  before each `assistant_reads` call, because it may download datasheets; allow it for the session, or let it run
+  without asking. Codex also shortens long tool results for models it has no settings for (the text, not the
+  pictures), which can cut the answer schema in half, so give the two tools more room:
+
+  ```toml
+  [mcp_servers.ecadlib.tools.assistant_reads]
+  approval_mode = "approve"          # optional: run without asking each time
+  output_token_limit = 40000
+
+  [mcp_servers.ecadlib.tools.assistant_read]
+  output_token_limit = 40000
+  ```
+
+To check it end to end, ask: "Use ecadlib's assistant_reads on my BOM at /path/to/bom.csv and read the datasheets
+yourself." The first answer lists the reads waiting; an empty list means every part was found without a datasheet.
+
+What this costs: nothing from ecadlib. The reading uses your assistant's own allowance, up to six page pictures and
+one answer per read, so a BOM with many datasheet-only parts takes a while. Parts found in the KiCad libraries,
+EasyEDA or the standard package tables need no read at all.
+
 ## Claude Code
 
 ```
@@ -115,7 +187,7 @@ ecadlib has about 50 tools. Frontier models handle that well. A small or local m
 | `--tools` | What the agent gets |
 |-----------|---------------------|
 | `all` (default) | every tool |
-| `core` | the BOM-to-library flow: status, upload, triage, librarian, held parts, candidates, sign-off, AI quote and read, footprint preview, Altium 365 plan and push, job status (21 tools) |
+| `core` | the BOM-to-library flow: status, upload, triage, librarian, held parts, candidates, sign-off, AI quote and read, footprint preview, Altium 365 plan and push, job status, and the three free-read tools (24 tools) |
 | `read-only` | only tools that change nothing |
 | `triage_bom,held_parts,...` | exactly these (you can mix them with the sets) |
 
@@ -209,3 +281,8 @@ spending limits) is refused: edit `ecadlib.toml` yourself, or use the rules page
 the argument fixes, slow-tool jobs, the money rule, stdout, and the HTTP transport. When the official `mcp` Python SDK
 is installed, its stdio and HTTP clients drive the server end to end. The schema check runs on every tool, so a new
 tool with an untyped argument fails the tests.
+
+`tests/test_mcp_assistant_reads.py` runs the free reads over MCP from start to finish with a paid key set and any
+send to a model API made to fail: list the reads, take one (page pictures, no `structuredContent`), refuse a wrong
+answer and save a right one, answer the cross-check and the pinout read, then check the part is built from the
+datasheet with nothing billed.
