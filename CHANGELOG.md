@@ -81,6 +81,11 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **More symbols confirmed against the datasheet's own pin table.** Three things in TI's "Pin Functions" tables hid
+  pins from the free text-layer check, so a datasheet-read symbol waited for you: a description that wraps onto the
+  row and glues to the pin name ("ground terminal forGND 1"), a pin named like a BGA ball with two numbers ("L1 8,
+  9"), and the exposed pad printed by name only ("PGND PowerPAD"). TPS563201 and TPS63020 now confirm all their pins.
+
 - A Microchip drawing page whose text comes out of the PDF as glyph names (`/g42/g50/g44/g38`, a subset font with no
   character map) is read again: the names are turned back into letters before pages are picked, so the package
   drawing and its dimension table are sent. Before, MCP1725's SOIC drawing on p25 was never picked and its read had

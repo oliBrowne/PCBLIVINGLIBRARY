@@ -5153,6 +5153,8 @@
 "_diode_role",
 "_diode_word",
 "_drawn_low",
+"_ep_pin",
+"_ep_printed",
 "_family",
 "_fewer_channels",
 "_figure_rows",
