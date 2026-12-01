@@ -787,14 +787,16 @@ def make_server(ws, host="127.0.0.1", port=0, access=None):
 
 
 def start_text(url, path, root, key, browser, tty):
-    """What `ecadlib ui` prints when it starts. The link with the run's key is printed only when no browser is
-    opened and a person reads the output (a terminal): never into a log file (the Altium / KiCad menu starts
-    `ecadlib ui --no-browser` with its output in the workspace)."""
+    """What `ecadlib ui` prints when it starts. `key` is a one-time ticket (review 2026-11-25 F5: the run's own key
+    in a terminal ends up in scrollback, tmux and session logs and lets in any number of browsers for the whole run).
+    The link is printed only when no browser is opened and a person reads the output (a terminal): never into a log
+    file (the Altium / KiCad menu starts `ecadlib ui --no-browser` with its output in the workspace)."""
     out = f"ecadlib UI on {url}{path}  (workspace {root}; Ctrl+C to stop)"
     if browser:
         return out
     if tty:
-        return out + f"\nOpen it with this link (it carries this run's key, so keep it to yourself):\n  {AC.with_key(url + path, key)}"
+        return (out + f"\nOpen it with this link. It works once, within {AC.TYPED_S // 60} minutes, so keep it to "
+                f"yourself:\n  {AC.with_key(url + path, key)}\nFor another link, run `ecadlib start` on this computer.")
     return out + "\nThe page opens only with this run's key: open it from the Altium / KiCad menu, or with `ecadlib start`."
 
 
@@ -859,7 +861,9 @@ def main(argv=None):
     shown = f"[{a.host}]" if ":" in a.host and not a.host.startswith("[") else a.host   # IPv6 literal in a URL
     url, path = f"http://{shown}:{srv.server_address[1]}/", "setup" if a.setup else ""
     AC.publish(srv.server_address[1], srv.access, ws.root)   # this user's menus and a second start find the key there
-    print(start_text(url, path, ws.root, srv.access.key, not a.no_browser, sys.stdout.isatty()), flush=True)
+    tty = sys.stdout.isatty()
+    typed = srv.access.ticket(AC.TYPED_S) if a.no_browser and tty else ""
+    print(start_text(url, path, ws.root, typed, not a.no_browser, tty), flush=True)
     if not a.no_browser:                    # a thread: a console browser (w3m, lynx) waits for the page we serve below
         threading.Thread(target=open_or_say, args=(AC.with_key(url + path, srv.access.ticket()),), daemon=True).start()
     try:

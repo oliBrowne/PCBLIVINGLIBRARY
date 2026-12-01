@@ -3,6 +3,7 @@ link's key when the link spells "key" another way (F6), crash reports keeping sh
 addresses of unknown shape and customer names in relative paths (M7). Every key here is made up."""
 from ecadlib import bugreport as B
 from ecadlib.ui import server as S
+from tests.fixtures_lite import lite
 
 
 # ------------------------------------------------------------------ F6 the request log
@@ -61,3 +62,40 @@ def test_scrub_keeps_ecadlib_frames_and_ordinary_slashes():
     for s in ("ecadlib/ui/server.py:318:log_message", "<python>/json/decoder.py:337:decode", "and/or",
               "N/A", "1/2 W resistor", "uploads/bom.csv"):
         assert B.scrub(s) == s, B.scrub(s)
+
+
+# ------------------------------------------------------------------ F5 `ecadlib ui --no-browser` prints a one-time link
+def test_a_ticket_can_be_made_to_last_longer_and_still_works_once():
+    from ecadlib.ui import access as AC
+    import time
+    a = AC.Access()
+    t = a.ticket(life=900)
+    assert a.tickets[t][0] - time.monotonic() > 800
+    assert a.enter(t) and a.enter(t) is None
+
+
+@lite
+def test_no_browser_at_a_terminal_prints_a_one_time_link_not_the_run_key(tmp_path, monkeypatch):
+    import contextlib, io, re
+    from ecadlib.ui import access as AC
+    monkeypatch.setenv("ECADLIB_HOME", str(tmp_path / "home"))
+    acc = AC.Access()
+
+    class FakeSrv:
+        server_address = ("127.0.0.1", 0)
+        access = acc
+
+        def serve_forever(self):
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(S, "make_server", lambda *a, **k: FakeSrv())
+    out = io.StringIO()
+    out.isatty = lambda: True
+    with contextlib.redirect_stdout(out):
+        S.main(["--no-browser", "--workspace", str(tmp_path / "ws")])
+    text = out.getvalue()
+    assert acc.key not in text, text
+    m = re.search(r"\?key=([A-Za-z0-9_\-]+)", text)
+    assert m and m.group(1) in acc.tickets, text
+    assert acc.tickets[m.group(1)][0] - __import__("time").monotonic() > 600     # time to type it in over SSH
+    assert "once" in text and "ecadlib start" in text

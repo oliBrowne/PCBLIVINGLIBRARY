@@ -24,6 +24,7 @@ from pathlib import Path
 from .. import userconfig as UC
 
 TICKET_S = 120              # a link the launcher opened: good once, for two minutes (a browser can be slow to start)
+TYPED_S = 900               # a link printed for a person to open by hand (`ecadlib ui --no-browser` over SSH): 15 minutes
 KEEP_S = 900                # a used ticket is remembered this long, to notice a second use
 MAX_SESSIONS = 200
 
@@ -42,14 +43,14 @@ class Access:
         self.sessions, self.tickets, self.lock = {}, {}, threading.Lock()   # session -> made at; ticket -> [until, session]
 
 
-    def ticket(self):
-        """A key for one link: `?key=<ticket>` is answered once, within TICKET_S seconds."""
+    def ticket(self, life=TICKET_S):
+        """A key for one link: `?key=<ticket>` is answered once, within `life` seconds."""
         now = time.monotonic()
         with self.lock:
             for t in [t for t, (until, _) in self.tickets.items() if until + KEEP_S < now]:
                 del self.tickets[t]
             t = secrets.token_urlsafe(24)
-            self.tickets[t] = [now + TICKET_S, None]
+            self.tickets[t] = [now + life, None]
             return t
 
     def _session(self):
@@ -66,7 +67,7 @@ class Access:
         if not isinstance(value, str) or not value:
             return None
         with self.lock:
-            if _same(value, self.key):                      # the run's key (the terminal's link): any number of times
+            if _same(value, self.key):                      # the run's key (this user's own program): any number of times
                 return self._session()
             hit = None
             for t in self.tickets:                          # every ticket is compared: no early exit to time
