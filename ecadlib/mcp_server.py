@@ -405,7 +405,7 @@ TOOLS = [
                     "ERP imports. Returns the workspace path of the file.",
      "inputSchema": {"type": "object", "required": ["bom"],
                      "properties": {"bom": {"type": "string"}, "format": {"type": "string", "enum": ["csv", "json", "xlsx"]},
-                                    "include_held": {"type": "boolean", "default": False}}}},
+                                    "include_held": {"type": "boolean", "default": False, "description": "also write held parts: asks the person first (their OK on the ecadlib page, once)"}}}},
     {"name": "kicad_dblib",
      "description": "Write the BOM's library as KiCad files (.kicad_sym, .pretty, lib tables) plus a KiCad 7+ database "
                     "library: a .kicad_dbl (ODBC to SQLite) and the SQLite parts table, one table per category, and a "
@@ -413,7 +413,7 @@ TOOLS = [
      "inputSchema": {"type": "object", "required": ["bom"],
                      "properties": {"bom": {"type": "string"}, "name": {"type": "string", "description": "library name"},
                                     "driver": {"type": "string", "description": "ODBC driver name (default SQLite3 ODBC Driver)"},
-                                    "include_held": {"type": "boolean", "default": False}}}},
+                                    "include_held": {"type": "boolean", "default": False, "description": "also write held parts: asks the person first (their OK on the ecadlib page, once)"}}}},
     {"name": "parity",
      "description": "Check that the BOM's KiCad and Altium libraries match: read both back from the files and compare "
                     "every part's pads (position, size, shape, rotation, drill, side, paste, mask), exposed pad, courtyard, "
@@ -431,7 +431,7 @@ TOOLS = [
                      "properties": {"bom": {"type": "string"}, "name": {"type": "string", "description": "library name"},
                                     "kicad": {"type": "integer", "enum": [7, 8, 9, 10], "default": 8,
                                               "description": "oldest KiCad version to install the zip"},
-                                    "include_held": {"type": "boolean", "default": False}}}},
+                                    "include_held": {"type": "boolean", "default": False, "description": "also write held parts: asks the person first (their OK on the ecadlib page, once)"}}}},
     {"name": "altium_menu",
      "description": "Write the 'ecadlib' menu for Altium Designer into the workspace's altium_menu/ folder: a DelphiScript "
                     "project (Add part from MPN, Check this project BOM, Open review queue) that runs ecadlib on the "
@@ -516,6 +516,14 @@ def _held_to_release(ws, bom, allow):
     if unknown:
         raise ValueError(f"not parts of this plan: {', '.join(unknown)}")
     return plan_f, [n for n in dict.fromkeys(allow) if by[n].get("status") == "held"]
+
+
+def _held_export_ok(ws, name, args):
+    """include_held over MCP (Oliver 2026-12-01): writing held parts out needs the person's OK (confirm.held_export)."""
+    if args.get("include_held") is not True:
+        return
+    _, plan_f, items = ws._plan(args["bom"])
+    CF.held_export(ws.root, plan_f, args["bom"], name, [i["name"] for i in items if i.get("status") == "held"])
 
 
 def _decided(ws, bom, part, decision):
@@ -700,6 +708,7 @@ def call_tool(ws, name, args, progress=None):
         if name == "plugin_export":
             return ws.plugin_export(args["name"], args["bom"])
         if name == "export_parts":
+            _held_export_ok(ws, name, args)
             return ws.export_parts(args["bom"], args.get("format") or "csv", args.get("include_held") is True)
         if name == "kicad_dblib":
             driver = args.get("driver") or None
@@ -707,6 +716,7 @@ def call_tool(ws, name, args, progress=None):
                 raise ValueError(f"driver {driver[:80]!r}: give an ODBC driver's name, e.g. SQLite3 ODBC Driver or SQLite3 "
                                  "(it goes into the .kicad_dbl's connection string: no path, braces or ';'); a driver "
                                  "library path is for the person to set with `ecadlib kicad-dblib --driver`")
+            _held_export_ok(ws, name, args)
             return ws.kicad_dblib(args["bom"], args.get("name") or "ecadlib", driver, args.get("include_held") is True)
         if name == "altium_menu":
             return ws.altium_menu(_menu_win_dir(args.get("win_dir")), args.get("name") or "ecadlib",
@@ -714,6 +724,7 @@ def call_tool(ws, name, args, progress=None):
         if name == "parity":
             return ws.parity(args["bom"], args.get("kicad") is True, args.get("name") or "ecadlib")
         if name == "tool_packages":
+            _held_export_ok(ws, name, args)
             return ws.tool_packages(args["bom"], args.get("name") or "ecadlib", args.get("kicad") or 8,
                                     args.get("include_held") is True)
     raise KeyError(f"unknown tool {name}")
