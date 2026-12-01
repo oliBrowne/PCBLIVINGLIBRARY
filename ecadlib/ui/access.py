@@ -24,6 +24,7 @@ from pathlib import Path
 from .. import userconfig as UC
 
 TICKET_S = 120              # a link the launcher opened: good once, for two minutes (a browser can be slow to start)
+TYPED_S = 900               # a link printed for a person to open by hand (`ecadlib ui --no-browser` over SSH): 15 minutes
 KEEP_S = 900                # a used ticket is remembered this long, to notice a second use
 MAX_SESSIONS = 200
 
@@ -45,17 +46,18 @@ class Access:
         self.program, self.program_tickets = set(), set()
 
 
-    def ticket(self, program=False):
-        """A key for one link: `?key=<ticket>` is answered once, within TICKET_S seconds. program: asked for over
+    def ticket(self, life=TICKET_S, program=False):
+        """A key for one link: `?key=<ticket>` is answered once, within `life` seconds. program: asked for over
         /api/access/ticket with the run's key (a menu, a second start, any program of this user's): its session is a
-        program's (session() refuses it). The links this run opens itself are the person's."""
+        program's (session() refuses it). The links this run opens itself, or prints for the person at its terminal
+        (`ecadlib ui --no-browser`, TYPED_S), are the person's."""
         now = time.monotonic()
         with self.lock:
             for t in [t for t, (until, _) in self.tickets.items() if until + KEEP_S < now]:
                 del self.tickets[t]
                 self.program_tickets.discard(t)
             t = secrets.token_urlsafe(24)
-            self.tickets[t] = [now + TICKET_S, None]
+            self.tickets[t] = [now + life, None]
             if program:
                 self.program_tickets.add(t)
             return t
@@ -74,7 +76,7 @@ class Access:
         if not isinstance(value, str) or not value:
             return None
         with self.lock:
-            if _same(value, self.key):                      # the run's key (the terminal's link): any number of times
+            if _same(value, self.key):                      # the run's key (this user's own program): any number of times
                 s = self._session()
                 self.program.add(s)
                 return s
@@ -123,6 +125,38 @@ class Access:
             for s in self.sessions:
                 ok = _same(value, s) or ok
             return ok
+
+
+# ------------------------------------------------------------------ handing a link to the browser
+import webbrowser as _wb
+_STDLIB_OPEN = _wb.open                 # Python's own (see opener_for)
+
+
+def opener_for(link, platform=None):
+    """The way to hand `link` to the person's browser, or None for Python's own `webbrowser.open`.
+    Review 2026-11-23 I2: a key on a program's command line can be read by every account on the computer (`ps`), and
+    whoever uses a one-time key before the person's browser gets the page. Linux refuses other accounts' connections
+    (other_account), Windows hides other accounts' command lines. On macOS the link goes to `osascript` on its
+    standard input and from there to the default browser as an Apple Event: never on a command line, whatever the
+    BROWSER setting says (with BROWSER set, Python would start that program with the link as an argument).
+    When something has put its own `webbrowser.open` in place (a test's stand-in browser, a program embedding
+    ecadlib), that is what is used: it is not this module's to bypass."""
+    import webbrowser
+    if (platform or sys.platform) != "darwin" or "key=" not in str(link) or webbrowser.open is not _STDLIB_OPEN:
+        return None
+    return mac_open
+
+
+def mac_open(link, run=None):
+    """Open `link` in the default browser on macOS with the link on osascript's standard input. -> opened?"""
+    import subprocess
+    run = run or subprocess.run
+    url = str(link).replace("\\", "%5C").replace('"', "%22")
+    try:
+        r = run(["/usr/bin/osascript"], input=f'open location "{url}"', text=True, capture_output=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return r.returncode == 0
 
 
 # ------------------------------------------------------------------ the run file (this user only)

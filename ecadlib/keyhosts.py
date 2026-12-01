@@ -8,7 +8,8 @@ for one service to another server. The rule, for every key ecadlib sends on a ru
   - a key ecadlib knows (HOMES: ANTHROPIC_API_KEY, OPENAI_API_KEY, GITLAB_TOKEN, the part-lookup keys ...) goes to
     the service it is for, and nowhere else;
   - a key under a name of your own goes to the known services (a second Claude key under another name), and to a
-    server on this computer (localhost: LM Studio or vLLM started with a key);
+    server on this computer (localhost: LM Studio or vLLM started with a key), unless (Linux) another account's
+    program listens on that port: then to no one, whatever was allowed;
   - anything else needs your word, once, given where a rules file cannot write it:
         ecadlib keys allow NAME HOST        asks on the terminal, kept in this user's settings.json ("key_hosts")
         ECADLIB_KEY_HOSTS="NAME=host,NAME2=host2"     the environment, for CI and scripts (nothing to answer there)
@@ -16,7 +17,7 @@ for one service to another server. The rule, for every key ecadlib sends on a ru
 
 Hosts are compared whole and lower-case (the port does not matter: a key allowed for gateway.example goes to it on any
 port, over https or, on your own network, http as rules.validate allows)."""
-import ipaddress, os, re
+import ipaddress, os, re, sys
 from urllib.parse import urlsplit
 
 ENV = "ECADLIB_KEY_HOSTS"
@@ -120,11 +121,46 @@ def allowed_hosts(name, environ=None):
     return sorted({h for h in hosts if h} | {h for n, h in _env_pairs(environ) if n == name})
 
 
+PROC_NET = "/proc/net"
+
+
+def another_accounts_port(url_or_host, proc=None):
+    """Does another account of this computer listen on the port of this local address? Linux only (the kernel's
+    socket list names each listener's owner); elsewhere no. A bare host with no port to check counts as yes on
+    Linux (fail closed: callers pass the whole URL). The list is read when the key is about to go, so a server
+    another account starts on the port after that is not seen; nor is anything when /proc cannot be read. root is never
+    "another account" (docker-proxy for a container's server; root can read the key file anyway). Review 2026-11-23
+    M6: a key sent to "localhost" on a shared computer went to whichever account's server held that port."""
+    if not sys.platform.startswith("linux") or not hasattr(os, "getuid"):
+        return False
+    got = split_host(url_or_host)
+    if not got:
+        return False
+    scheme, _, port = got
+    port = port or {"http": 80, "https": 443}.get(scheme)
+    if not port:                                      # a bare host: the port cannot be checked, so it is not trusted
+        return True
+    want, mine = f":{int(port):04X}", (0, os.getuid())
+    for table in ("tcp", "tcp6"):
+        try:
+            with open(os.path.join(proc or PROC_NET, table), encoding="ascii", errors="replace") as f:
+                next(f, None)
+                for line in f:
+                    p = line.split()
+                    if len(p) > 7 and p[3] == "0A" and p[1].endswith(want) and int(p[7]) not in mine:
+                        return True
+        except (OSError, ValueError):
+            continue
+    return False
+
+
 def ok(name, url_or_host, environ=None):
     """May the key stored (or set in the environment) under `name` be sent to this server? See the module text."""
     host = host_of(url_or_host)
     if not name or not host:
         return False
+    if this_computer(host) and another_accounts_port(url_or_host):
+        return False                                  # not even when allowed: that port is not this user's server
     if host in allowed_hosts(name, environ):
         return True
     if name in HOMES:
@@ -135,6 +171,10 @@ def ok(name, url_or_host, environ=None):
 def refusal(name, url_or_host, what="the key"):
     """One plain message for a key that was not sent: names the key and the host, and how to allow it."""
     host = host_of(url_or_host) or str(url_or_host or "?")
+    if this_computer(host) and another_accounts_port(url_or_host):
+        return (f"the settings file asks to send {what} {name} to {url_or_host}, and that port on this computer is "
+                "held by a program of another account, not yours. Nothing was sent. Start your own server on a "
+                "free port and point the settings at it.")
     mine = f"{name} is the key of another service" if HOMES.get(name) else \
         f"{name} is never sent to a server" if name in HOMES else f"you have not allowed {name} for it"
     return (f"the settings file asks to send {what} {name} to {host}, and {mine}. Nothing was sent. If {host} is a "

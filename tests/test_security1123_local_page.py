@@ -236,8 +236,9 @@ def test_ecadlib_ui_prints_the_key_only_for_a_person_at_a_terminal(tmp_path):
     assert key not in plain and "http://127.0.0.1:8765/setup" in plain
     log = S.start_text("http://127.0.0.1:8765/", "", tmp_path, key, browser=False, tty=False)   # the menu's log file
     assert key not in log and "ecadlib start" in log
-    term = S.start_text("http://127.0.0.1:8765/", "", tmp_path, key, browser=False, tty=True)
-    assert f"http://127.0.0.1:8765/?key={key}" in term
+    ticket = "T" * 32                      # 2026-12-01: main() hands it a one-time ticket, not the run's key
+    term = S.start_text("http://127.0.0.1:8765/", "", tmp_path, ticket, browser=False, tty=True)
+    assert f"http://127.0.0.1:8765/?key={ticket}" in term and "once" in term
 
 
 def test_the_menus_start_the_real_web_ui_and_open_it_with_a_key():
