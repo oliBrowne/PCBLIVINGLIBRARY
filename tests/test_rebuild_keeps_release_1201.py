@@ -55,6 +55,7 @@ def test_a_rebuild_that_lost_a_half_keeps_the_release_without_a_proposal(tmp_pat
         it = item(items, P)
         it["symbol"] = {"ref": it["symbol"]["ref"], "file": None}
         it["source"] = dict(it.get("source") or {}, symbol="")
+        it.setdefault("librarian", {})["tried"] = ["needs datasheet reader (no API key): ds.pdf (link)"]
     rows, items = _run(lib, lose_symbol)
     assert LG.Ledger(lib).proposal(P) is None, (rows, LG.Ledger(lib).proposal(P))
     assert "hold" not in _events(lib), _events(lib)
@@ -148,3 +149,28 @@ def test_a_recipe_edited_after_ecadlibs_own_rebuild_still_goes_back(tmp_path, mo
     _run(lib, writer="approve")
     assert "overwritten" in _events(lib), _events(lib)
     assert head["files"]["symbol"]["ecadbuild"] in LG.eol_shas(side.read_bytes())
+
+
+@lite
+def test_a_rebuild_whose_new_read_was_held_still_shows_the_change(tmp_path, monkeypatch):
+    """Review 2026-12-01: only a run that did not read the datasheet keeps the release quietly. A read that came back
+    and was held (here: the cross-check disagrees, nothing written), or a run that says nothing of the datasheet,
+    still proposes "symbol removed" for a person, as before this change."""
+    for tried, cc in ((["datasheet reader: held, the cross-check disagrees (see datasheet/*.review.md)"],
+                       {"status": "disagreed", "summary": "pin names read 1 G, second read 1 S"}),
+                      (["needs datasheet reader (no API key): ds.pdf (link)"], {"status": "disagreed"}),
+                      (["datasheet reader (link): footprint; 2 review items", "datasheet: queued for the batch (x)"], None),
+                      ([], None)):
+        lib = _released(tmp_path)
+
+        def held(l, items):
+            it = item(items, P)
+            it["symbol"] = {"ref": it["symbol"]["ref"], "file": None}
+            it["source"] = dict(it.get("source") or {}, symbol="")
+            it.setdefault("librarian", {})["tried"] = list(tried)
+            if cc:
+                it["cross_check"] = cc
+        rows, items = _run(lib, held)
+        prop = LG.Ledger(lib).proposal(P)
+        assert prop and "symbol removed" in str(prop.get("changes")), (tried, rows, prop)
+        assert "hold" in _events(lib), (tried, _events(lib))

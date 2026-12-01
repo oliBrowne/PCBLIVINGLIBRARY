@@ -35,7 +35,7 @@ tests/test_change_control.py fails when a module that writes library files is no
 Released means: a ledger head exists. The first revision is recorded when a part passes the release check (status
 ready) or comes from the workspace (status existing); a part released before change control existed is adopted as it
 is on disk when a writer first opens the folder (begin), before anything is rewritten."""
-import json, os
+import json, os, re
 from pathlib import Path
 
 from . import change_diff as CD, fingerprint as FP, ledger as LG
@@ -49,6 +49,14 @@ ALLOWED = {"identity": ("hold", "warn"), "electrical": ("hold", "warn")}
 CLASS_KEY = {c: c.replace("-", "_") for c in CD.CLASSES}
 RELEASED_STATUSES = ("ready", "existing")
 REBUILDERS = ("librarian",)                 # writers that build parts from their sources again
+# what a librarian run says of a part whose datasheet it did not read this time (librarian.Run): no key, --offline, a
+# read queued or priced and not sent. Only then is a lost symbol / footprint "not built again" rather than "built and
+# held": a read that came back and was held (a cross-check disagreeing, a check failing) still proposes the change, so
+# a person sees it (review of this change, 2026-12-01)
+NOT_READ = re.compile(r"^(?:needs datasheet reader \(no API key\)|datasheet: --offline: datasheet not read|"
+                      r"datasheet: queued for the batch|datasheet: waiting for your OK to read it|datasheet: pending|"
+                      r"datasheet: not sent)")
+READ_BACK = re.compile(r"^(?:datasheet reader\b|cross-check \(|datasheet: failed|pinout drawing: )")
 
 # Every module that writes a library part (a .SchLib / .PcbLib / .kicad_mod or the plan fields a release is made of),
 # and how it goes through the gate. tests/test_change_control.py checks this list against the code.
@@ -277,6 +285,16 @@ def _locked_step(fn):
         finally:
             self.close()
     return step
+
+
+def not_read_this_run(it):
+    """Whether this librarian run left the part's datasheet unread (NOT_READ) and got no read back for it (no
+    READ_BACK line, no cross-check that disagreed)."""
+    lib = it.get("librarian") or {}
+    tried = [str(t) for t in lib.get("tried") or []]
+    if (it.get("cross_check") or {}).get("status") == "disagreed" or any(READ_BACK.search(t) for t in tried):
+        return False
+    return any(NOT_READ.search(t) for t in tried)
 
 
 class Guard:
@@ -708,7 +726,7 @@ class Guard:
                 continue
             old = self.ledger.fingerprint(head)
             lost = [k for k in ("symbol", "footprint") if old and old.get(k) is not None and new.get(k) is None]
-            if lost and self.writer in REBUILDERS:   # a rebuild that found no symbol / footprint this run (its datasheet
+            if lost and self.writer in REBUILDERS and not_read_this_run(it):   # a rebuild that found no symbol / footprint this run (its datasheet
                 self._keep_head(it, head, lost)      # not read again: no key, priced only, a cache miss) proposes nothing
                 continue
             changes = CD.diff(old, new) if old else [{"class": "electrical", "area": "ledger", "what": "fingerprint",
