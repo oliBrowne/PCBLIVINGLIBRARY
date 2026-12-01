@@ -177,6 +177,7 @@ def _find(rows, name, num, found=None, loose=False):
     matched, for the variant check in check(). loose: the name may be matched by its class (loose_names), but only
     when no line of the page prints it letter for letter."""
     target = norm_name(name)
+    alts = {target} | TERMINAL_ALT.get(target, set())   # 'GATE' is the 'G' of a transistor's drawing, and back
     named = []
     for cells, nums in rows:
         first = nums[0][0]
@@ -188,11 +189,11 @@ def _find(rows, name, num, found=None, loose=False):
         exact = any(norm_name("".join(c[:n[0][0]] or c[n[-1][0] + 1:][:3])) == target   # of '15 IN2 -' in a
                     and all(re.fullmatch(r"[\d,]+", x) for _, x in n) for c, n in rows)        # drawing is IN2-'s
     else:
-        exact = any(target in c for c in named)
+        exact = any(alts & c for c in named)
     kind = loose_class(target) if loose and not exact else None
     cols, seen = set(), False
     for (cells, nums), cand in zip(rows, named):
-        if target not in cand and not (kind and any(loose_class(c) == kind for c in cand)):
+        if not (alts & cand) and not (kind and any(loose_class(c) == kind for c in cand)):
             continue
         seen = True
         for col, (_, c) in enumerate(nums):
@@ -770,6 +771,14 @@ def _merged(runs):
     return out
 
 
+def _gap(a, b):
+    """The room between two placed runs (x, y, text, size) on one line, from the near end of one to the near start of
+    the other (a run is about 0.6 x size wide per character): a long name printed left of its pin number ('RA3/MCLR/VPP
+    4', PIC12F1572) starts far from the number but ends beside it (2026-12-01)."""
+    wa, wb = 0.6 * a[3] * len(str(a[2])), 0.6 * b[3] * len(str(b[2]))
+    return max(0.0, a[0] - (b[0] + wb), b[0] - (a[0] + wa))
+
+
 def figure_lines(runs):
     """Pinout drawings on one page -> one text per drawing, "NAME NUMBER" a line, for check(figures=...).
     runs: [(x, y, text, size)] as the PDF places its text (page_figures). A drawing is columns of pin numbers (each
@@ -817,12 +826,13 @@ def figure_lines(runs):
         line_of = lambda a, b: abs(a[1] - b[1]) <= 0.45 * max(a[3], b[3]) + 0.5
         lines = []
         for n in f["nums"]:
-            near = sorted((abs(m[0] - n[0]), m) for m in names if line_of(m, n) and abs(m[0] - n[0]) <= 60)
-            if not near or len(near) > 1 and near[1][0] < 1.6 * near[0][0]:
+            near = sorted((_gap(m, n), m) for m in names if line_of(m, n) and _gap(m, n) <= 60)
+            if not near or len(near) > 1 and near[1][0] < 1.6 * near[0][0] + 2:   # (+2 pt: two names both touching
+                # the number, gap 0 each, are as near as each other)
                 continue
             nm = near[0][1]
-            mine = sorted((abs(nm[0] - o[0]), o[2]) for o in nums if line_of(nm, o))
-            if mine[0][1] != n[2] or len(mine) > 1 and mine[1][0] < 1.6 * mine[0][0]:
+            mine = sorted((_gap(nm, o), o[2]) for o in nums if line_of(nm, o))
+            if mine[0][1] != n[2] or len(mine) > 1 and mine[1][0] < 1.6 * mine[0][0] + 2:
                 continue                               # the name is another number's, or halfway between two
             lines.append(f"{nm[2]} {n[2]}")
         if lines:
@@ -831,6 +841,9 @@ def figure_lines(runs):
 
 
 TERMINAL = {"GATE": "G", "SOURCE": "S", "DRAIN": "D", "BASE": "B", "EMITTER": "E", "COLLECTOR": "C"}
+# a transistor's terminal written out and as its letter are one name for check() (_find): onsemi's 'G 1 / S 2 / D 3'
+# drawing against a read's 'Gate' / 'Source' / 'Drain' (2026-12-01)
+TERMINAL_ALT = {**{k: {v} for k, v in TERMINAL.items()}, **{v: {k} for k, v in TERMINAL.items()}}
 _TERMINAL_SETS = ({"G", "S", "D"}, {"B", "E", "C"})
 
 
