@@ -4899,6 +4899,9 @@ class ResultCache:
                 f.unlink()
             except FileNotFoundError:
                 pass
+            except PermissionError:                   # held open (Windows: the web UI, a virus scanner): the marker
+                return False                          # stays, and the next run tries again
+        return True
 
     def put_rejected(self, key, rec):
         """Keep an answer the parser rejected, apart from the answers it reads: a later parser fix reads it again for free
