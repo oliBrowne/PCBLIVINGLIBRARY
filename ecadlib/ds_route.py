@@ -1525,10 +1525,34 @@ def page_texts(data, limit=None):
     out = []
     for pg in pages:
         try:
-            out.append(pg.extract_text() or "")
+            out.append(_glyph_names(pg.extract_text() or ""))
         except Exception:
             out.append("")
     return out
+
+
+# a TrueType subset font with no character map comes out of pypdf as its glyph names, "/g47/g72/g68/g71" for "Lead":
+# in the Mac standard glyph order (glyph 3 is the space, 4 "!" ... 97 "~") a glyph's number is its character's code
+# less 29. Microchip's package drawing pages are written so (MCP1725, MCP test 2026-12-01): their "8-Lead Plastic
+# Small Outline (SN) [SOIC]" was not text to the page picker, so the SOIC drawing was never sent and the read failed
+_GLYPHS = re.compile(r"(?:/g\d{1,3})+")
+
+
+def _glyph_names(text):
+    """The page's text with glyph-name runs written as characters, when the page's longer runs read as words in that
+    order (so the font is one of these); otherwise the text as it was. A glyph outside the order (Microchip's "±"
+    and "°") is dropped."""
+    if "/g" not in text:
+        return text
+
+    def word(m):
+        s = "".join(chr(int(n) + 29) for n in m.group(0).split("/g")[1:] if 3 <= int(n) <= 97)
+        return s
+
+    runs = [m for m in _GLYPHS.finditer(text) if m.group(0).count("/g") >= 4]
+    if not any(sum(c.isalpha() for c in word(m)) >= 3 for m in runs):
+        return text
+    return _GLYPHS.sub(word, text)
 
 
 def pages_main(argv=None):

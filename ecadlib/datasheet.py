@@ -732,6 +732,7 @@ def _wire_val(v, where):
     # as printed on the drawing: "0.50 BSC", "1.27 TYP", "(0.2)" (a reference value), "−0.05" (a Unicode minus)
     s = s.replace("\u2212", "-").replace("\u2013", "-")
     s = re.sub(r"\s*\b(BSC|TYP|TYPICAL|REF|NOM|MAX|MIN)\b\.?", "", s, flags=re.I).strip()
+    s = re.sub(r"[(\[]\s*[)\]]", "", s).strip()   # "0.950(BSC)" -> "0.950()": the brackets the word was in
     s = re.sub(r"^[(\[](.*)[)\]]$", r"\1", s).strip()
     m = re.fullmatch(r"([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)\s*(mm|mils?|in|inch|inches|\")?\.?", s, flags=re.I)
     if not m:                                         # "nan", "inf", "0.3 to 0.5", words: not a dimension
@@ -1386,6 +1387,16 @@ def to_spec(pkg, part, datasheet, model, offset, review):
     if pages:
         spec["source"]["page"] = max(set(pages), key=pages.count)
     t = spec["package_type"]
+    if t == "gullwing" and spec.get("pin_count") == 2 and spec.get("pitch") is None and not pkg.get("pin_positions"):
+        # two leads facing each other (SOD-123 / SOD-323) read with no pads listed (BAT54JFILM over MCP, 2026-12-01):
+        # the layout every such package has, so the read needs no pitch it cannot have
+        spec["pin_positions"] = [{"number": "1", "side": "L", "offset": 0.0}, {"number": "2", "side": "R", "offset": 0.0}]
+    elif t == "gullwing" and not pkg.get("pin_positions") and (lay := sot_layout(spec, pkg)):
+        spec["pin_positions"] = lay                   # LMV321ILT over MCP (2026-12-01): "pin_count 5 is odd"
+        review.append(f"pin_positions: the standard {spec.get('pin_count')}-lead SOT-23 layout (pin 1 top left, numbered "
+                      "counter-clockwise), which the read did not list; check it against the drawing")
+    if t == "gullwing" and one_lead_per_side(spec):
+        unres = [u for u in unres if not re.match(r"\s*pitch\b", str(u))]
     foot = t in LINEAR_TYPES and not F.land_sizes_leads(spec)
     base = ([] if t in NO_BODY else ["body_length", "body_width"]) + (["terminal_length"] if foot else [])
     if t in LINEAR_TYPES and not foot and spec.get("terminal_length") is None:
@@ -1409,6 +1420,33 @@ def to_spec(pkg, part, datasheet, model, offset, review):
                 prov[a], prov[b] = prov.get(b), prov.get(a)
         review.extend(f"turned: {n}" for n in notes)
     return spec, prov
+
+
+SOT_NAMES = re.compile(r"(?i)\b(?:T?SOT-?23|SC-?70|SC-?59|SC-?74A|SOT-?(?:323|346|353|25|753)|SSOT-?[35])(?![0-9])")
+# a lead count written after the family name (SOT-23-6, SC-70-5, TSOT-23 8L; SC-74 and SOT-457 are 6-lead): it must be
+# the read's pin_count, else the read and the name disagree and no layout is guessed
+SOT_COUNT = re.compile(r"(?i)\b(?:T?SOT-?23|SC-?70|SC-?59|SC-?88A?)[- ]?(\d{1,2})(?:L|-?LEAD|-?PIN)?\b|\b(SC-?74|SOT-?457|SOT-?363|SC-?88)(?![0-9A])")
+
+
+def sot_layout(spec, pkg):
+    """The pads of a SOT-23-3 / SOT-23-5 style package (SC-70, SOT-323, SOT-353, TSOT-23) whose read gave its odd pin
+    count and pitch but listed no pads -> pin_positions, or None. Every such package (JEDEC TO-236 / MO-178 / MO-203)
+    has pin 1 at the top of the left row, numbered counter-clockwise: 3 leads 1, 2 left and 3 opposite; 5 leads 1-3
+    left and 4, 5 at the right row's ends. Only when the read names such a package, and only when the leads fit the
+    body (a pitch read as e1, 1.9 for 0.95, would put them past its ends: held as before)."""
+    n, e, d = spec.get("pin_count"), spec.get("pitch"), spec.get("body_length")
+    words = " ".join(str(x or "") for x in (spec.get("name"), pkg.get("name"), pkg.get("drawing"), spec.get("description")))
+    if n not in (3, 5) or not isinstance(e, (int, float)) or e <= 0 or not SOT_NAMES.search(words):
+        return None
+    for m in SOT_COUNT.finditer(words):              # SOT-23-6 read with 5 pins, SC-74 (6 leads): held as before
+        if m.group(2) or int(m.group(1)) != n:
+            return None
+    if isinstance(d, (int, float)) and 2 * e >= d:
+        return None
+    pos = lambda num, side, k: {"number": str(num), "side": side, "offset": round(k * e, 4)}
+    if n == 3:
+        return [pos(1, "L", -1), pos(2, "L", 1), pos(3, "R", 0)]
+    return [pos(1, "L", -1), pos(2, "L", 0), pos(3, "L", 1), pos(4, "R", 1), pos(5, "R", -1)]
 
 
 def one_lead_per_side(spec):
@@ -4889,6 +4927,18 @@ class ResultCache:
                     return rec
                 return dict({k: v for k, v in rej.items() if k != "error"}, reparsed=rej.get("error") or True)
         return rec
+
+    def forget(self, key):
+        """Drop what is cached for this request (its record and a rejected answer): your assistant replaced its answer,
+        so the next read takes the new one (ds_assistant.forget_replaced)."""
+        for f in (self.dir / f"{key}.json", self.dir / "rejected" / f"{key}.json"):
+            try:
+                f.unlink()
+            except FileNotFoundError:
+                pass
+            except PermissionError:                   # held open (Windows: the web UI, a virus scanner): the marker
+                return False                          # stays, and the next run tries again
+        return True
 
     def put_rejected(self, key, rec):
         """Keep an answer the parser rejected, apart from the answers it reads: a later parser fix reads it again for free
