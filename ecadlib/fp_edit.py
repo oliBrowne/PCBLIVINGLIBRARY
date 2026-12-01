@@ -282,6 +282,50 @@ def _print(t):
           f"  {len(errs)} error(s): fix with `rename OLD=NEW` (e.g. the datasheet's pin 1 -> 1) or `same-net A,B`")
 
 
+def edit(plan, part, cmd, pairs=None, groups=None, mm=None, by=None, got=None, edits=None):
+    """Save one edit of a part's datasheet footprint, as the CLI and the ecadlib page (an edit asked over MCP, which
+    the person allows) make it -> the edits as saved. cmd: rename (pairs "OLD=NEW"), same-net (groups "A,B"), hole (mm,
+    default the IPC-2222 suggestion) or undo. by: who made it. ValueError for an edit that cannot be made."""
+    base = _base(plan)
+    edits = load(base) if edits is None else edits
+    got = read(plan, part) if got is None else got
+    if cmd != "undo" and not (got["spec"] or {}).get("pad_table"):
+        # an edit kept for a SOIC / QFN / BGA would later rename the symbol's pins only
+        raise ValueError(f"{part}: {NO_TABLE}: nothing to edit here, nothing saved (see ecadlib resolve)")
+    e = dict(edits.get(part) or {})
+    if cmd == "undo":
+        edits.pop(part, None)
+        save(base, edits)
+        return edits
+    if cmd == "rename":
+        ren = dict(e.get("rename") or {})
+        for pr in pairs or []:
+            old, eq, new = str(pr).partition("=")
+            if not eq or not old.strip() or not new.strip():
+                raise ValueError(f"rename {pr!r}: use OLD=NEW, e.g. T=1")
+            ren[old.strip()] = new.strip()
+        if not ren:
+            raise ValueError("rename: give at least one OLD=NEW, e.g. T=1")
+        e["rename"] = ren
+    elif cmd == "hole":
+        from .datasheet import ipc_hole
+        mm = mm or ipc_hole(got["spec"])
+        if not isinstance(mm, (int, float)) or isinstance(mm, bool) or not 0.1 <= mm <= 10:
+            raise ValueError("hole: give the hole in mm, e.g. hole 0.8 (the read has no lead size to suggest one)")
+        e["hole"] = round(mm, 3)
+    elif cmd == "same-net":
+        gs = [[x.strip() for x in str(g).split(",") if x.strip()] for g in groups or []]
+        if not gs or any(len(g) < 2 for g in gs):
+            raise ValueError("same-net: give at least two pads per group, e.g. 1,26")
+        e["same_net"] = (e.get("same_net") or []) + gs
+    else:
+        raise ValueError(f"unknown edit {cmd!r}: rename, same-net, hole or undo")
+    e.update(by=by or "", at=datetime.datetime.now().isoformat(timespec="seconds"))
+    edits[part] = e
+    save(base, edits)
+    return edits
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="ecadlib fp-edit", description=__doc__.split("\n")[0])
     ap.add_argument("plan", help="the librarian's plan.json (or its folder)")
@@ -298,6 +342,7 @@ def main(argv=None):
     h.add_argument("mm", nargs="?", type=float)
     sub.add_parser("undo", help="drop this part's edits")
     a = ap.parse_args(argv)
+    from .approvals import identity
     base = _base(a.plan)
     a.part = plan_name(a.plan, a.part)
     edits = load(base)
@@ -312,33 +357,12 @@ def main(argv=None):
               file=sys.stderr)
         return 1
     if a.cmd != "show":
-        e = dict(edits.get(a.part) or {})
-        if a.cmd == "undo":
-            edits.pop(a.part, None)
-        else:
-            if a.cmd == "rename":
-                ren = dict(e.get("rename") or {})
-                for pr in a.pairs:
-                    old, eq, new = pr.partition("=")
-                    if not eq or not old.strip() or not new.strip():
-                        ap.error(f"rename {pr!r}: use OLD=NEW, e.g. T=1")
-                    ren[old.strip()] = new.strip()
-                e["rename"] = ren
-            elif a.cmd == "hole":
-                from .datasheet import ipc_hole
-                mm = a.mm or ipc_hole(got["spec"])
-                if not mm or not 0.1 <= mm <= 10:
-                    ap.error("hole: give the hole in mm, e.g. hole 0.8 (the read has no lead size to suggest one)")
-                e["hole"] = round(mm, 3)
-            else:
-                gs = [[x.strip() for x in g.split(",") if x.strip()] for g in a.groups]
-                if any(len(g) < 2 for g in gs):
-                    ap.error("same-net: give at least two pads per group, e.g. 1,26")
-                e["same_net"] = (e.get("same_net") or []) + gs
-            from .approvals import identity
-            e.update(by=identity(a.user, cwd=base), at=datetime.datetime.now().isoformat(timespec="seconds"))
-            edits[a.part] = e
-        save(base, edits)
+        try:
+            edits = edit(a.plan, a.part, a.cmd, pairs=getattr(a, "pairs", None), groups=getattr(a, "groups", None),
+                         mm=getattr(a, "mm", None), by=None if a.cmd == "undo" else identity(a.user, cwd=base),
+                         got=got, edits=edits)
+        except ValueError as e:
+            ap.error(str(e))
     t = table(a.plan, a.part, edits)
     if a.json:
         print(json.dumps(t, indent=1))

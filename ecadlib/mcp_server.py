@@ -154,6 +154,24 @@ TOOLS = [
                                     "decision": {"type": "string", "enum": ["approve", "reject"]},
                                     "user": {"type": "string"}, "role": {"type": "string"},
                                     "comment": {"type": "string"}}}},
+    {"name": "edit_footprint",
+     "description": "A held part's datasheet footprint, as `ecadlib fp-edit` edits it (the hold lines that name "
+                    "`ecadlib fp-edit ... hole` or rename mean this tool). action show (default) lists the pad table as "
+                    "read and what the pad-table check says, and changes nothing. hole (mm; default the IPC-2222 "
+                    "suggestion the hold line gives), rename (pairs OLD=NEW, e.g. T=1) and same_net (groups A,B) ask "
+                    "for an edit; undo drops the part's edits. An edit is the person's check against the datasheet, so "
+                    "it is never saved by this call: it answers with a request for the person to answer on the ecadlib "
+                    "page. Once they have, show gives the edited table; then librarian_run with refresh [part] builds "
+                    "the part, which stays held for a person's sign-off.",
+     "inputSchema": {"type": "object", "required": ["bom", "part"],
+                     "properties": {"bom": {"type": "string"}, "part": {"type": "string"},
+                                    "action": {"type": "string", "enum": ["show", "hole", "rename", "same_net", "undo"],
+                                               "default": "show"},
+                                    "mm": {"type": "number", "description": "hole: the hole in mm"},
+                                    "pairs": {"type": "array", "items": {"type": "string"},
+                                              "description": "rename: OLD=NEW, e.g. [\"T=1\", \"R=2\"]"},
+                                    "groups": {"type": "array", "items": {"type": "string"},
+                                               "description": "same_net: pads on one net, e.g. [\"1,26\"]"}}}},
     {"name": "find_duplicates",
      "description": "Find duplicate parts (same MPN once packaging suffixes are stripped), footprints (same pad "
                     "geometry) and symbols (same pinout) across the librarian's plan and the workspace's altium_models/ "
@@ -580,6 +598,58 @@ def _decided(ws, bom, part, decision):
     return plan_f, last if same else None
 
 
+def _edit_footprint(ws, args):
+    """edit_footprint: show the part's pad table; any edit is asked of the person (confirm.ask_footprint_edit) unless
+    the edits saved already hold it (the person allowed it, or made it with `ecadlib fp-edit`)."""
+    from . import fp_edit as FE
+    _, plan_f, items = ws._plan(args["bom"])
+    part = FE.plan_name(plan_f, str(args["part"]))
+    if not any(str(i.get("name")) == part for i in items):
+        raise ValueError(f"no part {args['part']!r} in this BOM's plan: held_parts lists the held ones")
+    act = {"same_net": "same-net"}.get(args.get("action") or "show", args.get("action") or "show")
+    if act not in ("show", "hole", "rename", "same-net", "undo"):
+        raise ValueError("action must be show, hole, rename, same_net or undo")
+    try:
+        got = FE.read(plan_f, part)
+    except FileNotFoundError:
+        raise ValueError(f"{part} has no datasheet footprint to edit (only parts read from a datasheet can be edited)") from None
+    saved = FE.for_part(FE.load(plan_f.parent), part) or {}
+    if act != "show":
+        if act != "undo" and not (got["spec"] or {}).get("pad_table"):
+            raise ValueError(f"{part}: {FE.NO_TABLE}: nothing to edit here, nothing asked (part_candidates and "
+                             "choose_part pick another footprint)")
+        value = None
+        if act == "hole":
+            from .datasheet import ipc_hole
+            value = args.get("mm") if args.get("mm") is not None else ipc_hole(got["spec"])
+            if not isinstance(value, (int, float)) or isinstance(value, bool) or not 0.1 <= value <= 10:
+                raise ValueError("hole: give mm, the hole in mm (the read has no lead size to suggest one)")
+            value = round(float(value), 3)
+            done = saved.get("hole") == value
+        elif act == "rename":
+            value = [str(p) for p in args.get("pairs") or []]
+            if not value or any("=" not in p for p in value):
+                raise ValueError("rename: give pairs as OLD=NEW, e.g. [\"T=1\"]")
+            ren = saved.get("rename") or {}
+            done = all(ren.get(o.strip()) == n.strip() for o, _, n in (p.partition("=") for p in value))
+        elif act == "same-net":
+            value = [str(g) for g in args.get("groups") or []]
+            if not value or any(len([x for x in g.split(",") if x.strip()]) < 2 for g in value):
+                raise ValueError("same_net: give groups of two or more pads, e.g. [\"1,26\"]")
+            have = [sorted(g) for g in saved.get("same_net") or []]
+            done = all(sorted(x.strip() for x in g.split(",") if x.strip()) in have for g in value)
+        else:
+            done = not saved
+        if not done:
+            CF.ask_footprint_edit(ws.root, plan_f, args["bom"], part, act, value)
+    t = FE.table(plan_f, part)
+    t["next"] = ("the pad table passes the check: librarian_run with refresh [part] builds the part (it stays held for "
+                 "a person's sign-off)" if t.get("ok") else
+                 "fix what the problems name with action hole, rename or same_net (each asks the person), or pick "
+                 "another footprint with part_candidates")
+    return t
+
+
 @_asked_over_mcp
 def call_tool(ws, name, args, progress=None):
     with contextlib.redirect_stdout(sys.stderr):          # library code prints progress; keep stdout for JSON-RPC
@@ -658,6 +728,8 @@ def call_tool(ws, name, args, progress=None):
                                None, approve=False)
             r.pop("log", None)
             return r
+        if name == "edit_footprint":
+            return _edit_footprint(ws, args)
         if name == "approval_status":
             return ws.approval_status(args["bom"])
         if name == "approve_part":                       # review 2026-11-23 (2.3): asked of the person, never recorded
