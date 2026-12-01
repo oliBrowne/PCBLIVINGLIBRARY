@@ -207,6 +207,16 @@ def request(base, job):
                "earlier answer. If you answered this part's first read in this conversation, have a fresh session "
                "or sub-agent answer this one. A disagreement holds the part for a person, which is safe; a copied "
                "answer agrees with any mistake.", ""]
+    refused = refused_before(job)
+    if refused:                                              # the checks' reasons, as a paid read's feedback turn gets them
+        md += ["## Your earlier answer was refused", "",
+               "ecadlib checked your answer to this part's earlier read and could not build the part from it. This "
+               "read sends more pages, but more pages alone do not fix a misread value: read the drawing again and fix "
+               "these in this answer (a value the pages really do not print still stays out). The reasons are "
+               "ecadlib's own checks of the values you gave:", ""]
+        for r in refused:
+            md += [f"- earlier read ({r['pages']} pages, {r['verdict']}): {w}" for w in r["why"]]
+        md += [""]
     md += ["Read the pages below as the instructions say, then write **answer.json** in this folder: one JSON object "
            "matching schema.json (no comments, no text around it). Leave a value out, or empty, when the pages do not "
            "print it: a guessed number is worse than none, because ecadlib holds a part with a missing value but may "
@@ -215,8 +225,8 @@ def request(base, job):
     md += [f"- link (not downloaded here): {u}" for u in links]
     md += ["", "## Task", "", *texts, "", "## Instructions (the model's system prompt)", "", system or "(none)", ""]
     _put(d / "request.md", "\n".join(md))
-    _put(d / "job.json", json.dumps({k: job.get(k) for k in ("part", "name", "package", "url", "key", "n_pages")},
-                                    indent=1, default=str))
+    _put(d / "job.json", json.dumps(dict({k: job.get(k) for k in ("part", "name", "package", "url", "key", "n_pages")},
+                                         **({"refused_before": refused} if refused else {})), indent=1, default=str))
     try:                                                     # listed at once (the run's end lists exactly its own)
         had = json.loads((Path(base) / "waiting.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -389,6 +399,8 @@ def rejected(base, state):
             w = why[-1][len("datasheet: failed ("):]
             w = w[:-1] if w.endswith(")") else w
             w = re.sub(r"^\w*Error: ", "", w)
+            if w.startswith(("AssistantPending", "waiting for your assistant")):
+                continue                                       # a newer read of it waits, with the reasons (describe)
             out.append({"part": name, "id": by_part[name][1], "why": w})
     return out
 
@@ -446,6 +458,19 @@ def schema_id(d):
         return ""
 
 
+def refused_before(job):
+    """Why the earlier answers of this part's route were not built from: each answer the checks failed or found
+    incomplete before the route went on to more pages -> [{"pages", "verdict", "why"}], [] for a first read. A paid
+    read gets these reasons in its feedback turn; your assistant was never told them and was only sent more pages, so
+    it gave the same misread value again (MCP test 2026-12-01: STM32G071RBT6 read twice with the land's 10.30 mm taken
+    as centre to centre, both refused, then asked for 40 pages "without saying why")."""
+    out = []
+    for a in ((job.get("route") or {}).get("attempts") or ()):
+        if isinstance(a, dict) and a.get("verdict") in ("failed", "incomplete") and a.get("why"):
+            out.append({"pages": a.get("pages"), "verdict": a["verdict"], "why": [str(w)[:400] for w in a["why"]][:4]})
+    return out
+
+
 def describe(base, d):
     """One read as a dict: id, part, kind, package hint, link, pages, whether its PDF must be downloaded first."""
     d = Path(d)
@@ -459,6 +484,8 @@ def describe(base, d):
          "what": KIND_SAYS[k], "package_hint": job.get("package"), "link": job.get("url") or None,
          "pages": sum(f.startswith("page-") for f in pics), "close_ups": sum(f.startswith("image-") for f in pics),
          "has_pdf": (d / "sent.pdf").is_file(), "schema_id": schema_id(d), "answered": (d / "answer.json").is_file()}
+    if job.get("refused_before"):                            # your earlier answer to this part and why it was refused
+        r["earlier_answer_refused"] = [w for x in job["refused_before"] for w in x.get("why") or ()]
     if not _has_pages(d):
         r["needs_pdf"] = str(pdf_folder(base) / pdf_name(job.get("part")))
     return r
