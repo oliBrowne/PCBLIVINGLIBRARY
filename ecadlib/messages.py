@@ -623,8 +623,11 @@ def _refused_advice(code, v):
 
 
 def _crosscheck_detail(detail):
-    """First disagreement of a crosscheck.summary_line: "<against>: pitch read 0.5, table 0.65; ..." -> values."""
-    m = re.search(r"(?:^|: |; )(?P<field>[a-z ]+?) read (?P<first>[^,;:]+), (?P<other>table|second read) (?P<second>[^;]+)", detail)
+    """First disagreement of a crosscheck.summary_line: "<against>: pitch read 0.5, table 0.65; ..." -> values. Pin
+    names come as "pin names read 2 GND; 4 GND, second read 2 #2; 4 #4": a value may hold "; " itself, so the second
+    value runs to the next "; <field> read" (FA-20H, MCP test 2026-12-01: the hold said "the numbers (? vs ?)")."""
+    m = re.search(r"(?:^|: |; )(?P<field>[a-z ]+?) read (?P<first>[^,:]+), (?P<other>table|second read) "
+                  r"(?P<second>.+?)(?=; [a-z ]+? read |$)", detail)
     return {k: v.strip() for k, v in m.groupdict().items()} if m else {"field": "the numbers", "first": "?", "second": "?"}
 
 

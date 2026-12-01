@@ -76,6 +76,9 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- A part held because the two datasheet reads give different pin names now says which names (`2 GND; 4 GND vs
+  2 #2; 4 #4`) instead of "disagree on the numbers (? vs ?)".
+
 - `--read-with-assistant`: `READ_ME.md` no longer says "no PDF yet: download it first" for a pinout read, which sends
   pictures of the pages and no `sent.pdf`. A new user whose PDF was already in their `[datasheet] folder` was told to
   download it again.
