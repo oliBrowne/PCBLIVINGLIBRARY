@@ -37,7 +37,7 @@ and the release-check result), <out>/review.{md,csv}, <out>/release_check.{md,cs
 Resumable: <out>/librarian_state.json remembers finished parts (saved as the run goes, so a stopped or killed run
 keeps them too); a re-run skips them unless --refresh (all, or the named parts) or their BOM line changed. --allow
 PART is recorded in plan.json and survives re-runs, and so does a symbol or footprint chosen with `ecadlib resolve` (held parts: see ecadlib/resolve.py)."""
-import argparse, csv, json, os, re, sys, time
+import argparse, csv, json, os, re, sys, time, unicodedata
 from pathlib import Path
 
 import pandas as pd
@@ -473,6 +473,41 @@ class KiCadLibrary:
                     break
         return hits.pop() if len(hits) == 1 else None
 
+    def series_lands(self, mpn, maker):
+        """KiCad's maker-named two-pad inductor lands (Inductor_SMD, L_<Maker>_<series>) that are this part's series'
+        land, found from the MPN, the maker and the part search's device package code only, never from a datasheet
+        read -> ['Lib:Name'] (at most 3). They only CHECK a read's land (Run.series_land_agrees); choosing a land stays
+        with footprint_by_series. A land matches when the MPN starts with its series token, KiCad's lower-case 'x'
+        standing for any one character ('NR-30xx': NR3015T2R2M; 'XxL4020': XFL4020-102MEB), no digit follows it in the
+        MPN (NR30151... is another number), and the land's maker is the part's (the BOM's or the part search's).
+        2026-12-01."""
+        mk = _maker_key(maker)
+        if len(mk) < 3:
+            return []
+        raw = re.sub(r"[\s(].*$", "", str(mpn or "").upper().strip())
+        flat, at = "", []
+        for i, c in enumerate(raw):
+            if c.isalnum():
+                flat += c
+                at.append(i)
+        hits = []
+        for name, libs in sorted(self.footprints.items()):
+            if "Inductor_SMD" not in libs or LAND_VARIANT_NAME.search(name) or \
+                    re.search(r"(?i)CommonMode|Choke|Coupled|Array", name):
+                continue
+            m = re.match(r"L_([A-Za-z]+(?:-[A-Z][a-z]+)?)[_-](.+)$", name)
+            if not m or not _same_maker(mk, _maker_key(m.group(1))):
+                continue
+            token = m.group(2).split("_")[0]
+            pat = re.sub(r"[^A-Za-z0-9]", "", token)
+            fixed = re.sub(r"x", "", pat)
+            series = len(fixed) >= 4 and re.search(r"[A-Z]", fixed) and re.search(r"\d", fixed)
+            rx = "".join("[A-Z0-9]" if c == "x" else re.escape(c.upper()) for c in pat)
+            g = re.match(rx, flat) if series else None
+            if g and not (g.end() < len(flat) and raw[at[g.end() - 1] + 1:at[g.end() - 1] + 2].isdigit()):
+                hits.append(f"Inductor_SMD:{name}")
+        return hits if len(hits) <= 3 else []
+
     def footprint_by_prefix(self, name):
         hits = sorted((len(n), f"{libs[0]}:{n}") for n, libs in self.footprints.items() if name and n.startswith(name + "_"))
         return hits[0][1] if hits else None
@@ -483,6 +518,18 @@ def _pn_token(t):
     """A footprint name token that can be a part number: digits, 5+ characters, not a size or pitch ('1x04', '3.2x2.5mm')."""
     return len(t) >= 5 and bool(re.search(r"\d", t)) and not re.fullmatch(r"(?i)\d+x\d+.*|[\d.]+x[\d.]+mm.*|P[\d.]+mm|"
                                                                         r"W[\d.]+mm|D[\d.]+mm|L[\d.]+mm|H[\d.]+mm", t)
+
+
+def _maker_key(maker):
+    """A maker's name for comparing with a KiCad land's maker token: letters only, lower case, 'ue' / 'ü' as 'u'
+    (Wurth Elektronik / Wuerth, Taiyo Yuden / Taiyo-Yuden)."""
+    s = unicodedata.normalize("NFKD", str(maker or "")).encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[^a-z]", "", s).replace("ue", "u")
+
+
+def _same_maker(a, b):
+    """One maker key starts the other ('wurth' / 'wurthelektronik', 'bourns' / 'bournsinc'), 3 letters at least."""
+    return min(len(a), len(b)) >= 3 and (a.startswith(b) or b.startswith(a))
 
 
 LAND_VARIANT_NAME = re.compile(r"HandSolder|ThermalVias|_Pad\d|Mask", re.I)    # a variant of the plain land
@@ -1279,6 +1326,8 @@ class Run:
         kind, fp_name, sym_name = passive_kind(item, ln, search), item["footprint"]["ref"], item["symbol"]["ref"]
         st["passive"], st["folder"] = is_passive_part(item, ln), item.get("folder")
         st["kind"], st["names"] = kind, [item["footprint"].get("kicad") or "", ln.get("footprint") or "", item.get("description") or ""]
+        st["search_device"] = "" if row.get("src_several") else str(row.get("src_package_device") or "")
+        st["search_case"] = "" if row.get("src_several") else str(row.get("src_package") or "")
         sensor_hold(st, item, ln, row, kind)
         had = (st["symbol"], st["footprint"])
         try:
@@ -2120,6 +2169,43 @@ class Run:
                            (f" (the {len(got['same'])} other KiCad lands that fit are the same copper)" if got["same"] else ""))
         return ref
 
+    def series_land_agrees(self, st, res, job):
+        """A footprint built from this read's own numbers whose cross-check found no independent source (only your
+        assistant's own second read, self-checked since 2026-12-01; or nothing): a KiCad land found without the read
+        (KiCadLibrary.series_lands: the series the MPN and maker name; searched_land: the land
+        the part search's device package names) that is the same land as the one built, every pad's number, place and
+        size (lands_agree), is that independent source -> res with the agreement in its cross-check
+        (series_land_check), else res unchanged. The footprint stays the one built from the read."""
+        fp = st.get("footprint") or {}
+        cc = res.get("cross_check")
+        if not str(fp.get("source") or "").startswith("datasheet:") or not fp.get("kicad_mod") or \
+                not cc or cc.get("status") not in ("self-checked", "unchecked"):
+            return res
+        maker = st.get("maker") or (st.get("found", {}).get("manufacturer") or ("",))[0]
+        try:
+            refs = self.kicad().series_lands(job.get("part"), maker)
+            named = searched_land(st.get("search_case"), st.get("search_device"))
+            refs += [named] if named and named not in refs else []
+            if not refs:
+                return res
+            built = (self.out / fp["kicad_mod"]).read_text(encoding="utf-8")
+            lands = [(r, K.load_footprint(r, self.http)[0], "the part search's device package" if r == named
+                      else "named after the MPN's series") for r in refs]
+        except Exception as e:
+            st["tried"].append(f"kicad: the series land check could not be made ({type(e).__name__})")
+            return res
+        got = series_land_check(cc, built, lands)
+        if not got:
+            st["tried"].append(f"kicad: {', '.join(refs)} is not the read's land: no independent check of it")
+            return res
+        new, ref, how = got
+        old = f"cross-check: {CC.summary_line(cc)}"
+        res = dict(res, cross_check=new, needs_review=[r for r in res.get("needs_review") or () if r != old])
+        st["cross_check"] = cross_check_state(new)
+        st["tried"].append(f"cross-check: the read's land is {new['checks'][-1]['against']} ({how}): an independent "
+                           "source agrees")
+        return res
+
     def kicad_land_confirmed(self, st, res):
         """A KiCad footprint chosen by name (named after the MPN or its series) waits for a person to compare it with
         the datasheet's land. When this datasheet read gave the maker's land (land or pad table; not IPC pads from the
@@ -2883,6 +2969,7 @@ class Run:
             st["tried"].append(f"cross-check ({cc['mode']}): {cc['status']}: {CC.summary_line(cc)}")
         if url:                                       # (a PDF from the [datasheet] folder of a line with no link has none)
             st["found"].setdefault("datasheet", (url, f"datasheet reader ({where})"))
+        res = self.series_land_agrees(st, res, job)   # the read's land, checked against KiCad's land for its series
         self.kicad_land_confirmed(st, res)            # a KiCad land picked by name, checked against the read's land
         drawn = {}
         checked = read_confirmed(res, job, got, drawn=lambda: drawn.setdefault("v", self.drawn_pins(st, res, job)))
@@ -3061,6 +3148,44 @@ def covers_foot(mine, entry, theirs=None):
     if not n:
         return False, "no lead pad to check"
     return True, f"{n} pads cover their leads' feet by the package table's numbers"
+
+
+def searched_land(case, device):
+    """KiCad's land that the part search's device package names exactly ('SOT-563', 'TSOT-23-8': DigiKey's 'Supplier
+    Device Package'), when its case text lists that name too (or gives none) and the name is not one stdparts calls
+    ambiguous (KiCad's SOT-23-3 is another body than a distributor's) -> 'Lib:Name' or None. For checking a datasheet
+    read's land only (Run.series_land_agrees), never for choosing one: these lands are outside the checked standard
+    table. 2026-12-01."""
+    from . import stdparts as SP
+    dev = str(device or "").strip()
+    lib = SP.kicad_names().get(dev) if dev else None
+    if not lib or SP._norm(dev) in SP.AMBIGUOUS or LAND_VARIANT_NAME.search(dev):
+        return None
+    listed = {SP._norm(w) for w in re.split(r"\s*,\s*", str(case or "")) if w.strip()}
+    if listed and SP._norm(dev) not in listed:
+        return None
+    return f"{lib}:{dev}"
+
+
+def series_land_check(cc, built, lands):
+    """cc: a read's cross-check record (self-checked or unchecked); built: the .kicad_mod text built from the read's
+    land; lands: [(ref, .kicad_mod text)] of KiCad's lands for the part's series -> (record, ref, how) with the first
+    land that is the same land (lands_agree: every pad's place and size) added as an agreeing independent source, or
+    None. Every pad the read placed is compared, so nothing the land stands on is left uncompared (as with the land
+    drawing's printed numbers); a disagreement elsewhere in the record is never overruled (only those two statuses
+    are taken)."""
+    if not cc or cc.get("status") not in ("self-checked", "unchecked"):
+        return None
+    for ref, text, *why in lands:
+        same, how = lands_agree(built, text)
+        if same:
+            rec = {"source": "kicad land", "against": f"KiCad's {ref} ({why[0] if why else 'named after the MPN series'})",
+                   "status": "agreed", "compared": ["land"], "agreed": ["pads"], "disagreed": [], "not_compared": [],
+                   "how": how}
+            out = {k: v for k, v in cc.items() if k not in ("uncompared", "unresolved", "pads")}
+            out.update(status="agreed", checks=list(cc.get("checks") or []) + [rec])
+            return out, ref, how
+    return None
 
 
 def lands_agree(a, b):
@@ -3437,7 +3562,8 @@ def read_confirmed(res, job, got, drawn=None):
         cc = res.get("cross_check") or {}
         if cc.get("status") != "agreed":
             return None
-        src = [c for c in cc.get("checks") or () if c.get("status") == "agreed" and c.get("via") != "the read's package name"]
+        src = [c for c in cc.get("checks") or () if c.get("status") == "agreed" and c.get("via") != "the read's package name"
+               and not c.get("same_pages")]                # (your assistant's own second read is not what agreed)
         how = src and (src[0].get("via") or src[0].get("source"))
         why.append("footprint agrees with " + ((f"{src[0].get('against')}" + (f" ({how})" if how and how not in
                                                 str(src[0].get("against")) else "")) if src else "the cross-check"))
