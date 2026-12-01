@@ -1386,6 +1386,12 @@ def to_spec(pkg, part, datasheet, model, offset, review):
     if pages:
         spec["source"]["page"] = max(set(pages), key=pages.count)
     t = spec["package_type"]
+    if t == "gullwing" and spec.get("pin_count") == 2 and spec.get("pitch") is None and not pkg.get("pin_positions"):
+        # two leads facing each other (SOD-123 / SOD-323) read with no pads listed (BAT54JFILM over MCP, 2026-12-01):
+        # the layout every such package has, so the read needs no pitch it cannot have
+        spec["pin_positions"] = [{"number": "1", "side": "L", "offset": 0.0}, {"number": "2", "side": "R", "offset": 0.0}]
+    if t == "gullwing" and one_lead_per_side(spec):
+        unres = [u for u in unres if not re.match(r"\s*pitch\b", str(u))]
     foot = t in LINEAR_TYPES and not F.land_sizes_leads(spec)
     base = ([] if t in NO_BODY else ["body_length", "body_width"]) + (["terminal_length"] if foot else [])
     if t in LINEAR_TYPES and not foot and spec.get("terminal_length") is None:

@@ -69,6 +69,7 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- A two-lead diode such as a SOD-323 or SOD-123 read with its pin count but no pad list is no longer held for a blank pitch: two leads facing each other have no pitch. Before, BAT54JFILM read over MCP built no footprint.
 - `--read-with-assistant`: `READ_ME.md` no longer says "no PDF yet: download it first" for a pinout read, which sends
   pictures of the pages and no `sent.pdf`. A new user whose PDF was already in their `[datasheet] folder` was told to
   download it again.

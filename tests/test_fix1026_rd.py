@@ -433,3 +433,21 @@ def test_fx14_5_a_metric_code_whose_body_is_another_size_is_a_conflict():
     for text, size in (("0603 [mm] 1.6x0.8", "0603"), ("1608 [mm] 1.6x0.8", "0603"), ("0402 (metric) 0.4x0.2", "01005"),
                        ("0402 [mm]", "01005"), ("RES 0603 1.6x0.8mm", "0603")):
         assert SP.chip_size(text) == size, (text, SP.chip_size(text))
+
+
+def test_rd8_a_two_lead_read_that_lists_no_pads_needs_no_pitch():
+    """Before: a SOD-323 read with pin_count 2 and no pin_positions (BAT54JFILM over MCP, 2026-12-01) was held with
+    'the read left pitch blank, which the footprint needs': two leads facing each other have no pitch."""
+    for t in (SOD123, SOD323):
+        bare = {k: v for k, v in t.items() if k != "pin_positions"}
+        res = assert_ok(bare)
+        assert "pitch" not in (res["spec"].get("unresolved") or []), res["spec"].get("unresolved")
+        assert "pitch" not in D.build_blockers(res["spec"]), D.build_blockers(res["spec"])
+
+
+def test_rd8_a_two_lead_read_that_marked_pitch_unresolved_still_builds():
+    """The same read with 'pitch' in its own unresolved list (as the BAT54JFILM read had it)."""
+    bare = {k: v for k, v in SOD323.items() if k != "pin_positions"}
+    res = read(dict(bare, unresolved=["pitch"]))
+    assert DR.assess(res)[0] == "ok", DR.assess(res)
+    assert "pitch" not in (res["spec"].get("unresolved") or []), res["spec"].get("unresolved")
