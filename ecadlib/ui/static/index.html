@@ -279,6 +279,12 @@ details summary { cursor: pointer; color: var(--muted); }
   <a href="#bomcard">1. Check a BOM</a><a href="#libcard" data-needs-bom>2. Fill the library</a><a href="#export" data-needs-bom>3. Send to Altium or KiCad</a><a href="#fpcard">Footprints</a><a href="#statuscard">Status</a><a href="#setup">Settings</a>
 </nav>
 <main id="app">
+  <section class="card" id="confirm" hidden aria-labelledby="confirmh">
+    <h2 id="confirmh">Waiting for your answer</h2>
+    <div class="muted small">Your assistant asked for these over MCP. Only you can answer them, here on this page: a release anyway, a sign-off or a paid run is recorded under your name.</div>
+    <div id="confirmlist"></div>
+    <div id="confirmerr"></div>
+  </section>
   <section class="card welcome" id="welcome" hidden aria-labelledby="welcomeh">
     <h2 id="welcomeh">Welcome to ecadlib</h2>
     <p style="margin:0">ecadlib turns a BOM into a checked parts library for Altium and KiCad. Nothing is in this workspace yet. Three ways to start:</p>
@@ -1655,7 +1661,31 @@ async function openReview() {
   pfilter = parts && parts.counts && parts.counts.held ? "held" : ""; renderParts();
   $("#libcard").scrollIntoView({ behavior: motion() });
 }
+// ---- what your assistant asked for over MCP and only the person answers (ecadlib.confirm; decision 2026-12-01)
+async function loadConfirm() {
+  const d = await api("/api/confirm");
+  const w = d.waiting || [];
+  $("#confirm").hidden = !w.length;
+  $("#confirmlist").innerHTML = w.map(r => `<div class="banner s-warn" style="display:block" data-confirm="${esc(r.id)}">
+    <div class="mono small">request ${esc(r.id)} · asked ${when(r.asked_at)}</div>
+    <pre class="small" style="white-space:pre-wrap;margin:6px 0">${(r.lines || []).map(esc).join("\n")}</pre>
+    ${r.reason ? `<label class="field small">Your reason <input type="text" data-reason size="40" placeholder="why it may go out anyway"></label>` : ""}
+    <div class="row" style="margin-top:6px"><button class="primary small" data-answer="yes">Yes: ${esc(r.asks)}</button>
+    <button class="small" data-answer="no">No</button></div></div>`).join("");
+}
+$("#confirmlist").addEventListener("click", async ev => {
+  const b = ev.target.closest && ev.target.closest("[data-answer]"); if (!b) return;
+  const box = b.closest("[data-confirm]"), r = box.querySelector("[data-reason]");
+  b.disabled = true;
+  try {
+    await api("/api/confirm/answer", { id: box.dataset.confirm, answer: b.dataset.answer, reason: r ? r.value : "" });
+    toast(b.dataset.answer === "yes" ? "Done. Your assistant can try again now." : "Refused.");
+    await loadConfirm();
+  } catch (e) { banner($("#confirmerr"), e.message); b.disabled = false; }
+});
 function startApp() {
+  loadConfirm().then(() => { if (location.hash === "#confirm" && !$("#confirm").hidden) $("#confirm").scrollIntoView(); }).catch(() => {});
+  if (typeof setInterval === "function") setInterval(() => { if (!document.hidden) loadConfirm().catch(() => {}); }, 15000);
   $("#steps").hidden = false;
   navState(); loadStatus().catch(e => banner($("#stout"), e.message));
   loadInfo().catch(showErr); loadSpecs().catch(showErr); loadRules().catch(showErr); loadStyle().catch(showErr);

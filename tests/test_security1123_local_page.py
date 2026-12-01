@@ -338,6 +338,10 @@ def _page_cases(d):
         "ai_cost": {"text": "t"},
         "lines": {"lines": [{"key": "k", "n": 1, "total": 2, "name": "n", "state": "working", "text": "t"}]},
         "errors": {"error": "e"},
+        "confirm": {"who": P, "waiting": [{"id": "ABC234", "kind": "release_anyway", "asked_at": P, "lines": [P, P],
+                                           "asks": P, "reason": True},
+                                          {"id": "DEF567", "kind": "spend", "asked_at": P, "lines": [P], "asks": P,
+                                           "reason": False}]},
     }
     return cases
 

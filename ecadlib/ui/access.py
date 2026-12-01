@@ -88,6 +88,18 @@ class Access:
         ask for a new link: a page's session cannot hand the page on to another browser."""
         return isinstance(value, str) and bool(value) and _same(value, self.key)
 
+    def session(self, value):
+        """Is this header value a browser session of this run (a page a link opened), not the run's key itself? What
+        only the person may answer (ecadlib.confirm: a release anyway, a sign-off, a paid run asked for over MCP) is
+        answered with a session only, never with the run's key that this user's programs read from the run file."""
+        if not isinstance(value, str) or not value or _same(value, self.key):
+            return False
+        with self.lock:
+            ok = False
+            for s in self.sessions:
+                ok = _same(value, s) or ok
+            return ok
+
     def allowed(self, value):
         """Is this header value a session of this run (or the run's key, sent by the same person's own program)?"""
         if not isinstance(value, str) or not value:

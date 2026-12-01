@@ -303,6 +303,32 @@ def enter_page(session, to, nonce):
             '<noscript>ecadlib\'s page needs JavaScript.</noscript></body></html>').encode("utf-8")
 
 
+def confirm_list(root):
+    """The requests waiting for the person (ecadlib.confirm) as the page shows them: what each asks, in plain lines,
+    and what "yes" does, built from the request's own fields."""
+    from .. import confirm as CF
+    from ..approvals import identity
+    who = identity(None, cwd=root)
+    return {"who": CF.plain(who), "waiting": [
+        {"id": r["id"], "kind": r["kind"], "asked_at": r.get("asked_at"), "lines": CF.describe(r),
+         "asks": CF.asks(r, who) if r["kind"] != "release_anyway" else
+         f"release {CF.plain(', '.join(str(n) for n in (r.get('show') or {}).get('parts') or []))} anyway, as {CF.plain(who)}",
+         "reason": r["kind"] == "release_anyway"} for r in CF.pending(root)]}
+
+
+def confirm_answer(root, b):
+    """The person's yes or no to one request (decision 2026-12-01, review 2026-11-25 X1: on the page, not at a
+    terminal an assistant can hold). -> what was done."""
+    from .. import confirm as CF
+    from ..approvals import identity
+    rid, answer = _str(b.get("id"), "id"), b.get("answer")
+    if answer not in ("yes", "no"):
+        raise ValueError("answer is yes or no")
+    if answer == "no":
+        return CF.refuse(root, rid)
+    return CF.grant(root, rid, identity(None, cwd=root), _str(b.get("reason"), "reason", True) or "", log=lambda *a: None)
+
+
 def make_handler(ws: Workspace, access=None):
     access = access or AC.Access()                         # this run's key (the desktop app passes its own)
     jobs = Jobs(ws.root)
@@ -476,6 +502,8 @@ def make_handler(ws: Workspace, access=None):
                     return self._send(200, bugreport.report_for())
                 if u.path == "/api/doctor":
                     return self._send(200, ws.doctor())
+                if u.path == "/api/confirm":                    # what your assistant asked for over MCP (ecadlib.confirm)
+                    return self._send(200, confirm_list(ws.root))
                 if u.path == "/api/triage/history":            # every finished triage, whoever ran it
                     return self._send(200, ws.triage_history())
                 if u.path == "/api/triage/result":
@@ -554,6 +582,18 @@ def make_handler(ws: Workspace, access=None):
                 if not access.owner(self._key()):                 # (with the run's key, not a page's session)
                     return self._send(403, {"error": "only ecadlib itself can ask for a link to this page"})
                 return self._send(200, {"ticket": access.ticket()})
+            if u.path == "/api/confirm/answer":                   # the person's own answer, on this page only:
+                b = self._json()                                  # a session (never the run's key, which this user's
+                if not access.session(self._key()):               # programs and their assistant can read)
+                    return self._send(403, {"error": "answer this on the ecadlib page in your browser"})
+                with write_lock:
+                    return self._send(200, confirm_answer(ws.root, b))
+            if u.path == "/api/setup/mcp-cap":                    # what an assistant may spend unasked: the person's
+                b = self._json()                                  # own setting, from a page only (as above)
+                if not access.session(self._key()):
+                    return self._send(403, {"error": "set this on the ecadlib setup page in your browser"})
+                from .. import confirm as CF
+                return self._send(200, CF.set_own_cap(b.get("usd")))
             if u.path == "/api/footprint/preview":                # read-only, no lock
                 b = self._json()
                 return self._send(200, ws.preview_footprint(b["spec"], b.get("density")))
