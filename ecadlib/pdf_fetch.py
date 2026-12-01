@@ -403,6 +403,44 @@ GUARD_ARGS = ["--disable-features=IsolateOrigins,site-per-process", "--disable-s
               "--block-new-web-contents"]
 
 
+ISOLATED = ("keeps frames of other sites in processes of their own (a policy on this computer overrides ecadlib's "
+            "settings), so a datasheet page could reach this computer's own services through one")
+
+
+def frames_stay_in_page(browser, tries=2):
+    """Did GUARD_ARGS take? hop_guard sees the redirects of the page's own process only. On a managed computer the
+    SitePerProcess / IsolateOrigins policies beat command-line flags, and installed Chrome or Edge then puts a frame of
+    another site in a process of its own, whose redirect hops go unchecked (review 2026-11-25 F7). A page with a
+    frame of another site is made up in a throwaway context (no request leaves the browser) and the page's own
+    session must see that frame. -> True only when it does; a probe that fails twice counts as not shown."""
+    page_html = '<iframe src="https://frame-probe.invalid/f"></iframe>'
+
+    def answer(route):
+        try:
+            route.fulfill(status=200, content_type="text/html",
+                          body=page_html if "page-probe" in route.request.url else "frame")
+        except Exception:
+            pass
+    for _ in range(tries):
+        ctx = None
+        try:
+            ctx = browser.new_context()
+            ctx.route("**/*", answer)
+            page = ctx.new_page()
+            page.goto("https://page-probe.invalid/", wait_until="load", timeout=15000)
+            if len(page.frames) < 2:
+                continue
+            tree = ctx.new_cdp_session(page).send("Page.getFrameTree")
+            return bool(tree.get("frameTree", {}).get("childFrames"))
+        except Exception:
+            continue
+        finally:
+            if ctx is not None:
+                with contextlib.suppress(Exception):
+                    ctx.close()
+    return False
+
+
 class Browser:
     """A headless browser for the whole run (one per process: shared()), started on first use and closed at exit.
     Every call runs on one worker thread of its own; a call that overruns (a site that stops sending) is given up,
@@ -459,13 +497,22 @@ class Browser:
                 if proxy:                             # as requests does: HTTPS_PROXY, minus NO_PROXY
                     kw["proxy"] = pw_proxy(proxy, bypass)
                 try:
-                    s.browser = s.pw.chromium.launch(**kw)
-                    s.engine = self.executable or ch or "chromium"
-                    break
+                    b = s.pw.chromium.launch(**kw)
                 except Exception as e:
                     tried.append(f"{ch or 'chromium'}: {str(e).splitlines()[0][:80]}")
+                    continue
+                if not self.allow_local and not frames_stay_in_page(b):
+                    with contextlib.suppress(Exception):          # a policy keeps frames of other sites apart:
+                        b.close()                                 # hop_guard would not see their redirects
+                    tried.append(f"{ch or 'chromium'}: {ISOLATED}")
+                    continue
+                s.browser, s.engine = b, self.executable or ch or "chromium"
+                break
             if s.browser is None:
-                s.why = "no browser to drive (" + "; ".join(tried) + "): install Edge or Chrome, or run `playwright install chromium`"
+                s.why = "no browser to drive (" + "; ".join(tried) + "): " + (
+                    "run `playwright install chromium` (Playwright's own Chromium does not follow Chrome's or Edge's "
+                    "policies)" if any(ISOLATED in t for t in tried) else
+                    "install Edge or Chrome, or run `playwright install chromium`")
                 self._close(s)
                 return
             try:                                      # a headless browser says "HeadlessChrome": say Chrome, as it is

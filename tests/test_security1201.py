@@ -143,3 +143,51 @@ def test_open_or_say_and_the_menus_use_it_on_macos(tmp_path, monkeypatch):
     assert AM._open("http://127.0.0.1:8765/?key=SECRET_V")
     assert ("mac", "http://127.0.0.1:8765/?key=SECRET_T") in seen and ("mac", "http://127.0.0.1:8765/?key=SECRET_V") in seen
     assert not [x for x in seen if isinstance(x, tuple) and x[0] == "py"]
+
+
+# ------------------------------------------------------------------ F7 a policy that isolates sites beats GUARD_ARGS
+def _launch(args):
+    from playwright.sync_api import sync_playwright
+    pw = sync_playwright().start()
+    try:
+        return pw, pw.chromium.launch(headless=True, args=args)
+    except Exception as e:
+        pw.stop()
+        print(f"  (no browser: {str(e).splitlines()[0][:80]}: skipped)")
+        return None, None
+
+
+def test_the_probe_sees_whether_frames_of_other_sites_stay_in_the_page():
+    from ecadlib import pdf_fetch as PF
+    if not PF.playwright_available():
+        print("  (playwright not installed: skipped)")
+        return
+    for extra, want in (([], True), (["--site-per-process"], False)):   # the flag stands in for the policy
+        pw, b = _launch(PF.GUARD_ARGS + extra)
+        if b is None:
+            return
+        try:
+            assert PF.frames_stay_in_page(b) is want, extra
+        finally:
+            b.close()
+            pw.stop()
+
+
+@lite
+def test_a_browser_whose_policy_isolates_sites_is_not_used(tmp_path, monkeypatch):
+    """Every browser on the computer isolates sites whatever ecadlib asks: no page is fetched, and the reason says so."""
+    from ecadlib import pdf_fetch as PF
+    if not PF.playwright_available():
+        print("  (playwright not installed: skipped)")
+        return
+    monkeypatch.setattr(PF, "GUARD_ARGS", PF.GUARD_ARGS + ["--site-per-process"])
+    b = PF.Browser(timeout=20, settle=0.3, challenge_s=3)
+    try:
+        why = b._worker.call(lambda: (b._start(b._s), b._s.why)[1], 180)
+        if why and PF.ISOLATED not in why:
+            print(f"  (no browser: {why}: skipped)")
+            return
+        assert why and PF.ISOLATED in why and "playwright install chromium" in why, why
+        assert b._s.browser is None
+    finally:
+        b.close()
