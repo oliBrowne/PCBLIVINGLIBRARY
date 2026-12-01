@@ -470,3 +470,12 @@ def test_an_odd_count_read_is_still_held_when_the_name_or_the_pitch_does_not_fit
     bare = {k: v for k, v in SOT23.items() if k != "pin_positions"}
     assert_held(dict(bare, name="SOIC-5", pin_count=5), "odd")        # no SOT-23 family named: no layout guessed
     assert_held(dict(bare, pin_count=3, pitch=1.9), "body_length")    # e1 read as the pitch: past the body's ends
+
+
+def test_no_sot_layout_when_the_name_gives_another_lead_count():
+    """Review 2026-12-01: a read naming SOT-23-6 (or the 6-lead SC-74 / SOT-457) with pin_count 5 got the 5-lead layout."""
+    bare = {k: v for k, v in SOT23.items() if k != "pin_positions"}
+    for name in ("SOT-23-6", "SC-74", "SOT-457", "SC-70-6", "TSOT-23 6L"):
+        assert_held(dict(bare, name=name, pin_count=5), "odd")
+    for name in ("SOT-23-5", "SC-74A", "SOT-753", "TSOT-23-5", "SOT-25"):
+        assert_ok(dict(bare, name=name, pin_count=5))

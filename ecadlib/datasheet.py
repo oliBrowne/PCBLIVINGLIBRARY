@@ -1421,7 +1421,10 @@ def to_spec(pkg, part, datasheet, model, offset, review):
     return spec, prov
 
 
-SOT_NAMES = re.compile(r"(?i)\b(?:T?SOT-?23|SC-?70|SC-?59|SC-?74A?|SOT-?(?:323|346|353|25|753)|SSOT-?[35])(?![0-9])")
+SOT_NAMES = re.compile(r"(?i)\b(?:T?SOT-?23|SC-?70|SC-?59|SC-?74A|SOT-?(?:323|346|353|25|753)|SSOT-?[35])(?![0-9])")
+# a lead count written after the family name (SOT-23-6, SC-70-5, TSOT-23 8L; SC-74 and SOT-457 are 6-lead): it must be
+# the read's pin_count, else the read and the name disagree and no layout is guessed
+SOT_COUNT = re.compile(r"(?i)\b(?:T?SOT-?23|SC-?70|SC-?59|SC-?88A?)[- ]?(\d{1,2})(?:L|-?LEAD|-?PIN)?\b|\b(SC-?74|SOT-?457|SOT-?363|SC-?88)(?![0-9A])")
 
 
 def sot_layout(spec, pkg):
@@ -1434,6 +1437,9 @@ def sot_layout(spec, pkg):
     words = " ".join(str(x or "") for x in (spec.get("name"), pkg.get("name"), pkg.get("drawing"), spec.get("description")))
     if n not in (3, 5) or not isinstance(e, (int, float)) or e <= 0 or not SOT_NAMES.search(words):
         return None
+    for m in SOT_COUNT.finditer(words):              # SOT-23-6 read with 5 pins, SC-74 (6 leads): held as before
+        if m.group(2) or int(m.group(1)) != n:
+            return None
     if isinstance(d, (int, float)) and 2 * e >= d:
         return None
     pos = lambda num, side, k: {"number": str(num), "side": side, "offset": round(k * e, 4)}
