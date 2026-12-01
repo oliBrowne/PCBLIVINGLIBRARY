@@ -2,7 +2,10 @@
 2026-12-01: with no Footprint column the read's package hint was the part number, so STM32G071RBT6 was sent its
 WLCSP25 and UFQFPN48 pages for an "LQFP-64" part), and TI's "GENERIC PACKAGE VIEW" page of another package is no
 longer taken for this one's drawing."""
-from ecadlib import librarian as L, ds_route as DR
+import json
+
+from ecadlib import librarian as L, ds_route as DR, ds_assistant as DA
+from tests.fixtures_lite import lite
 
 
 def test_description_package_words():
@@ -55,3 +58,20 @@ def test_ti_generic_view_of_another_package_is_not_this_ones():
     rows = DR.page_scores(texts, "MSP430FR2633IRHBR", "MSP430FR2633IRHBR (VQFN-32 (RHB))")[0]
     assert rows[9]["other"] and not rows[9]["own"]          # the RGE-24 view
     assert rows[11]["own"] and not rows[11]["other"]        # the RHB-32 view
+
+
+@lite
+def test_an_assistant_answer_saved_under_the_plain_hint_is_kept(tmp_path):
+    rd = FakeReader()
+    rd.assistant = tmp_path
+    plain = {"key": "STM32G071RBT6", "package": "STM32G071RBT6", "part": "STM32G071RBT6"}
+    d = DA.folder(tmp_path, plain)
+    d.mkdir(parents=True)
+    (d / "job.json").write_text(json.dumps({"key": "STM32G071RBT6", "part": "STM32G071RBT6"}))
+    rd.job = lambda part, urls, hint, **kw: (rd.asked.append(hint), {"key": hint, "package": hint, "part": part})[1]
+    job = L.Run.read_job(rd, {"footprint": None}, ITEM, {}, "STM32G071RBT6", ["u"], "STM32G071RBT6", None)
+    assert job["package"] == "STM32G071RBT6 (LQFP-64)"      # asked, not answered yet: the description's words added
+    (d / "answer.json").write_text("{}")
+    rd.asked.clear()
+    job = L.Run.read_job(rd, {"footprint": None}, ITEM, {}, "STM32G071RBT6", ["u"], "STM32G071RBT6", None)
+    assert job["package"] == "STM32G071RBT6" and rd.asked == ["STM32G071RBT6"]   # your assistant's answer is kept

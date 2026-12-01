@@ -2478,6 +2478,24 @@ class Run:
         return {m.group(1) for m in re.finditer(r'\(pad\s+"([^"]*)"\s+(smd|thru_hole|connect)\b', text) if m.group(1)}
 
     @staticmethod
+    def saved_read(rd, job):
+        """An answer saved for this read: in the result cache, or (reader = "assistant") an answer.json your assistant
+        wrote for this very request, which reaches the result cache only once the read runs (measured 2026-12-01: 7
+        parts of 31 read under the plain hint asked to be read again when the description's package was added)."""
+        if rd.answered(job):
+            return True
+        if getattr(rd, "assistant", None) is None:
+            return False
+        from . import ds_assistant as DA
+        for k in [job.get("key"), *job.get("earlier_keys", [])]:
+            try:
+                if k and DA.answer(rd.assistant, dict(job, key=k)) is not None:
+                    return True
+            except Exception:                         # a broken answer.json is still an answer to this request
+                return True
+        return False
+
+    @staticmethod
     def read_job(rd, st, item, ln, mpn, urls, fp_name, maker):
         """The datasheet read's job. Its package hint is the footprint name; when that names no package (no Footprint
         column: it is the part's own name) and the BOM's description does ("Cortex-M0+ MCU, LQFP-64"), the description's
@@ -2491,7 +2509,7 @@ class Run:
                           mpn=mpn or None, maker=maker)
         job = make(fp_name)
         words = description_package(item, ln, fp_name)
-        if words and not rd.answered(job):
+        if words and not Run.saved_read(rd, job):
             job = make(f"{fp_name} ({words})")
         job["bom_package"] = fp_name
         return job
