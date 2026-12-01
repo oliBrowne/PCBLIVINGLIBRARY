@@ -125,7 +125,7 @@ it), confirm the AI cost if it needs a datasheet read, and the part is released 
 
 ## 4. Without Altium
 
-Open ecadlib (the **Open ecadlib** button, or the Start menu) and drop your BOM on the first card. CSV or Excel works,
+Open ecadlib (the **Open ecadlib** button, or the Start menu) and drop your BOM on the first card. CSV or Excel (`.xlsx` or the older `.xls`) works,
 as Altium or KiCad export it. Then **Check the BOM**, **Fill the library** and **Send to your tool**: a DbLib,
 `.SchLib`/`.PcbLib` files, an Altium 365 workspace, or KiCad `.kicad_sym`/`.pretty` files. In KiCad, the PCB editor
 has **Tools > External Plugins > ecadlib** after **Add to KiCad**.

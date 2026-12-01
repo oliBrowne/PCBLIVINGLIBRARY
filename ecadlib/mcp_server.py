@@ -29,12 +29,12 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "upload_bom",
      "description": "Put a BOM into the workspace when the file is not on this computer (a remote client, or a BOM the "
-                    "user pasted): content is the CSV / TSV text, or content_base64 an .xlsx file. Returns the `bom` path "
+                    "user pasted): content is the CSV / TSV text, or content_base64 an .xlsx or .xls file. Returns the `bom` path "
                     "to pass to triage_bom, librarian_run and the other BOM tools.",
      "inputSchema": {"type": "object", "required": ["filename"],
                      "properties": {"filename": {"type": "string", "description": "e.g. my_board.csv"},
                                     "content": {"type": "string", "description": "the file's text (CSV / TSV)"},
-                                    "content_base64": {"type": "string", "description": "the file's bytes, base64 (.xlsx)"}}}},
+                                    "content_base64": {"type": "string", "description": "the file's bytes, base64 (.xlsx / .xls)"}}}},
     {"name": "triage_bom",
      "description": "Triage a BOM (CSV/XLSX path) against the local library and part sources. Returns one row per line with "
                     "status in_library / in_library (generated footprint) / available_easyeda / easyeda_footprint_only / "

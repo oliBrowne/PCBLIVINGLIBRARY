@@ -174,7 +174,7 @@ def scan_file(lib, f, explicit=False):
     elif suf == ".json" and (explicit or re.search(r"a365|altium.?365|components|workspace", f.name, re.I)) \
             and not re.search(r"plan|report|manifest|package", f.name, re.I):
         scan_a365_data(lib, json.loads(f.read_text(encoding="utf-8")), str(f), explicit)
-    elif suf in (".csv", ".xlsx", ".xlsm", ".tsv") or (suf in (".sqlite", ".db") and explicit):
+    elif suf in (".csv", ".xlsx", ".xlsm", ".xls", ".tsv") or (suf in (".sqlite", ".db") and explicit):
         scan_table(lib, f, explicit)
 
 
@@ -329,8 +329,26 @@ def add_table_rows(lib, table, rows, origin):
                           str(r.get("Library Ref") or ""), str(r.get("Footprint Ref") or ""), "", str(r.get("Description") or ""))
 
 
+def _binary_xls(f):
+    """An old Excel .xls workbook (an OLE file), not CSV / HTML text saved under that name."""
+    return f.suffix.lower() == ".xls" and f.read_bytes()[:4] == b"\xd0\xcf\x11\xe0"
+
+
+def _xls_tables(f, header_only=False):
+    """{sheet: [row dicts]} of an old .xls, the first row the header ({sheet: [header cells]} with header_only): read
+    with bom_inputs.xls_read, so xlrd's warnings never reach stdout (`ecadlib init --json`)."""
+    from . import bom_inputs as BI, bom_triage as T
+    out = {}
+    for name, rows in BI.xls_read(f)[0].items():
+        rows = [[T._xl_text(v) for v in r] for r in rows]
+        head = [h.strip() for h in rows[0]] if rows else []
+        out[name] = head if header_only else [{h: (r[i] if i < len(r) else "") for i, h in enumerate(head) if h}
+                                              for r in rows[1:] if any(r)]
+    return out
+
+
 def read_table_file(f):
-    """{table: [row dicts]} from .xlsx / .csv / .sqlite / .db."""
+    """{table: [row dicts]} from .xlsx / .xls / .csv / .sqlite / .db."""
     import pandas as pd
     suf = f.suffix.lower()
     if suf in (".sqlite", ".db", ".sqlite3"):
@@ -341,7 +359,9 @@ def read_table_file(f):
                 cols = [c[0] for c in cur.description]
                 out[t] = [dict(zip(cols, (str(v) if v is not None else "" for v in row))) for row in cur.fetchall()]
         return out
-    if suf in (".xlsx", ".xlsm", ".xls"):
+    if _binary_xls(f):
+        return _xls_tables(f)
+    if suf in (".xlsx", ".xlsm"):
         sheets = pd.read_excel(f, sheet_name=None, dtype=str)
         return {k: v.fillna("").to_dict("records") for k, v in sheets.items()}
     df = pd.read_csv(f, dtype=str, sep=None, engine="python").fillna("")
@@ -357,7 +377,9 @@ def scan_table(lib, f, explicit=False):
         lib.files["parts table"] += 1
         return
     try:
-        if f.suffix.lower() in (".xlsx", ".xlsm"):
+        if _binary_xls(f):
+            heads = _xls_tables(f, header_only=True)
+        elif f.suffix.lower() in (".xlsx", ".xlsm"):
             import pandas as pd
             heads = {k: [str(c) for c in v.columns] for k, v in pd.read_excel(f, sheet_name=None, nrows=1, dtype=str).items()}
         else:
@@ -376,7 +398,7 @@ def scan_table(lib, f, explicit=False):
         lines, mapping = T.read_bom(f)
     except Exception:
         return
-    raw = T._read_csv(f) if f.suffix.lower() not in (".xlsx", ".xlsm") else None
+    raw = None if f.suffix.lower() in (".xlsx", ".xlsm") or _binary_xls(f) else T._read_csv(f)
     headers = list(mapping.values())
     if raw is not None:
         row = max(range(min(10, len(raw))), key=lambda i: len(T.map_headers(list(raw.iloc[i]))))
