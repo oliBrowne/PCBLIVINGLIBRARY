@@ -52,3 +52,13 @@ def test_tact_switch_and_to92_pitches_are_standard_and_an_odd_pitch_is_still_que
         review = []
         D.self_check({"pitch": pitch}, {"pins": []}, review)
         assert [r for r in review if "not a standard pitch" in r], (pitch, review)
+
+
+def test_a_tact_switch_pitch_is_not_implausible_in_the_sanity_check():
+    # the 31-part rebuild of 2026-12-01: B3F-1000 still failed "pitch: 6.5 mm is implausible", so nothing was built
+    review = []
+    D.sanity({"package_type": "custom", "pitch": 6.5}, review)
+    assert not [r for r in review if "pitch" in r and "implausible" in r], review
+    review = []
+    D.sanity({"package_type": "custom", "pitch": 7.0}, review)
+    assert [r for r in review if "pitch" in r and "implausible" in r], review
