@@ -2518,7 +2518,9 @@ class Run:
         if self.reader is None:
             self.reader = D.Reader(self.out, Path(self._kicad_args[0] or self.out / "cache").parent, self.api_key, self.rules, self.http)
         rd = self.reader
-        if getattr(rd, "offline", False) and not rd.estimate_only:   # --offline: an answer already cached, else none
+        if getattr(rd, "offline", False) and not rd.estimate_only and getattr(rd, "assistant", None) is None:
+            # --offline: an answer already cached, else none (reader = "assistant" sends nothing anywhere: its reads
+            # are still asked for offline, from a PDF already downloaded or saved; MCP assistant_reads, 2026-12-01)
             try:
                 job = rd.job(mpn or item["name"], urls, fp_name, name=item["name"], fp_needed=not st["footprint"],
                              mpn=mpn or None, maker=maker)
@@ -4162,6 +4164,11 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
         reader.offline, reader.key = True, None                                # (a replay of recorded answers sends nothing)
     r = Run(out, http, index, libs, list(sources), api_key, Path(cache) / "kicad_library_index.json", refresh_index, gen_step, rules,
             reader, store)
+    owed = set()                                 # reader = "assistant": parts that waited on a read now answered are
+    if getattr(reader, "assistant", None) is not None:   # built again, though otherwise finished (a second read's
+        from . import ds_assistant as DA         # answer was never used: the part was skipped as done, 2026-12-01)
+        owed = (DA.answered(reader.assistant, state) | DA.still_waiting(reader.assistant, state)
+                | DA.forget_replaced(reader.assistant, reader.results))
     todo = []
     for it in items:
         ln, row = _line_for(it, lines, rows)
@@ -4170,7 +4177,7 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
         fpr, st = _fingerprint(it, ln, row), state.get(it["name"])
         own_symbol_ref(it, ln, str(row.get("src_description") or ""))   # before a resumed part is skipped: the same
         #                                                                 Library Ref as when built
-        redo = refresh is not None and (not refresh or it["name"] in refresh)
+        redo = (refresh is not None and (not refresh or it["name"] in refresh)) or it["name"] in owed
         stale = bool(st) and (old.get(it["name"]) or {}).get("status") == "held" and not _built_now(st, rules)
         if stale and st.get("key") == fpr and _done(st, out) and not redo:
             bw = st.get("built_with") or {}

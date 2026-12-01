@@ -17,6 +17,13 @@ a minor release may change command-line options and file formats.
   made), and only after your yes builds the library files and installs the library. Busy or closed Altium: the next
   ecadlib menu entry offers it. Windows only; it never starts Altium and never releases to Altium 365. Rebuild the
   menu (Add to Altium again) so its script asks; an older menu is refused.
+- **Free datasheet reads over MCP.** Claude Code, Claude Desktop and Codex can now read the datasheets themselves,
+  with no API key and nothing billed: `assistant_reads` runs the librarian and lists the reads waiting,
+  `assistant_read` hands one over as page pictures, their text and the answer's schema, and `assistant_answer`
+  checks the answer and saves it. The answers go through the same parser, cross-check and holds as a paid read.
+  The librarian now also asks for these reads when it runs `--offline` (they send nothing anywhere), so a PDF you
+  already saved is read without a network. An answered read that still builds no part is listed with the
+  reason, so the assistant can fix it. See [docs/mcp.md](docs/mcp.md#free-datasheet-reads-your-assistant-reads-them).
 - **Old Excel `.xls` BOMs** (Excel 97-2003) are read like `.xlsx` ones: a cover sheet before the BOM, title rows,
   house column names, hidden sheets and columns left out, merged cells filled down, numbers as typed. `xlrd` (BSD-3,
   pure Python) is a new dependency for this; an older install says `pip install xlrd`. `ecadlib init` also learns
