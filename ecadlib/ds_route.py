@@ -1190,7 +1190,13 @@ def unread_copper(spec):
     num = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool)
     out = []
     dip = None
+    ring = None
     for u in (spec or {}).get("unresolved") or []:
+        if RING_ONLY.search(str(u)) and not RING_NOT.search(RING_GIVEN.sub("", str(u))):
+            if ring is None:
+                ring = holes_printed(spec)
+            if ring:                                  # the copper ring round a printed hole: KiCad's connector rule
+                continue                              # sizes those pads (footprint_adv.tht_pad_size); still reviewed
         top = named_field(u)
         if top in ("drill", "hole", "holes", "land") and not DIP_PLACE.search(str(u)):   # a plain DIP's hole and
             # pad sizes: KiCad's standard ones fill them (never where the pins are: positions, rows, pitch)
@@ -1211,6 +1217,42 @@ def unread_copper(spec):
             continue
         out.append(f"unresolved: {u}: the read could not read it, and {why}")
     return out
+
+
+# an unresolved entry that is only about the copper ring round a hole the read gives ("copper pad (annular ring) size:
+# not printed, only the hole 0.7", "pad (annular ring) diameter not printed: only hole size 1.3"). Clear-rate run
+# 2026-12-01: "pad" made these read as an exposed pad (crosscheck.EP_WORDS), so a JST PH header, a USB-B socket, two
+# tactile switches and a relay were held unbuilt as "built without it"; they have no exposed pad, and the builder sizes
+# a through-hole pad given only its drill by KiCad's connector rule (footprint_adv.tht_pad_size). Not an entry that
+# names a body pad or the hole itself.
+RING_ONLY = re.compile(r"annular|\b(?:copper\s+)?(?:pad|land)s?\b[^.;:]*?\b(?:size|diameter|dimension)s?\b", re.I)
+RING_NOT = re.compile(r"expos|thermal|power\s*pad|\bE\s?P(?:AD)?\b|\bDAP\b|slug|paddle|centre|center|\bdrill\b|"
+                      r"hole\s+(?:size|diameter)\s+(?:not|un)|positions?|pitch|spacing|offset", re.I)
+
+RING_GIVEN = re.compile(r"\bonly\b.*", re.I | re.S)    # "...; only hole diameter and hole spacing": what was printed
+
+
+def holes_printed(spec):
+    """True when every pad of the read's pad table is through-hole with a hole the read gives and no pad size (the
+    builder sizes each by KiCad's connector rule), and the read does not list the hole as unread (drill_unread)."""
+    from .datasheet import drill_unread
+    spec = spec or {}
+    t = spec.get("pad_table") or {}
+    if not isinstance(t, dict) or drill_unread(spec):
+        return False
+    d = t.get("default_pad") or {}
+    entries = list(t.get("arrays") or []) + list(t.get("pads") or [])
+    if not entries:
+        return False
+    for e in entries:
+        kind = e.get("type") or d.get("type") or ("tht" if (e.get("drill") or d.get("drill")) else None)
+        if kind == "npth":
+            continue
+        if kind != "tht" or not (e.get("drill") or d.get("drill") or spec.get("drill")):
+            return False
+        if any((e.get(k) if e.get(k) is not None else d.get(k)) is not None for k in ("d", "w", "h")):
+            return False
+    return True
 
 
 # check_pad_table's numbering errors (datasheet.py writes them "pad_table: ..."): no pin 1, a pad listed twice, a count
