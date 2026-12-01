@@ -451,3 +451,22 @@ def test_rd8_a_two_lead_read_that_marked_pitch_unresolved_still_builds():
     res = read(dict(bare, unresolved=["pitch"]))
     assert DR.assess(res)[0] == "ok", DR.assess(res)
     assert "pitch" not in (res["spec"].get("unresolved") or []), res["spec"].get("unresolved")
+
+
+def test_sot23_reads_with_an_odd_count_and_no_pad_list_get_the_standard_layout():
+    """Before: a right SOT-23-5 read with pin_count 5 and no pin_positions (LMV321ILT over MCP, 2026-12-01) was held:
+    'pin_count 5 is odd for a dual-row package'. Every SOT-23-5 / SOT-23-3 has one layout."""
+    bare = {k: v for k, v in SOT23.items() if k != "pin_positions"}
+    res = assert_ok(bare)
+    assert res["spec"]["pin_positions"] == POS23, res["spec"]["pin_positions"]
+    five = dict(bare, name="SOT-23-5", pin_count=5)
+    res = assert_ok(five)
+    assert [(p["number"], p["side"], p["offset"]) for p in res["spec"]["pin_positions"]] == [
+        ("1", "L", -0.95), ("2", "L", 0.0), ("3", "L", 0.95), ("4", "R", 0.95), ("5", "R", -0.95)]
+    assert any("standard 5-lead SOT-23 layout" in r for r in res["needs_review"]), res["needs_review"]
+
+
+def test_an_odd_count_read_is_still_held_when_the_name_or_the_pitch_does_not_fit():
+    bare = {k: v for k, v in SOT23.items() if k != "pin_positions"}
+    assert_held(dict(bare, name="SOIC-5", pin_count=5), "odd")        # no SOT-23 family named: no layout guessed
+    assert_held(dict(bare, pin_count=3, pitch=1.9), "body_length")    # e1 read as the pitch: past the body's ends
