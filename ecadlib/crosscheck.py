@@ -418,7 +418,8 @@ LETTER = {"A": "ANODE", "K": "CATHODE", "C": "COLLECTOR", "E": "EMITTER", "B": "
 EP_NAMES = {"EP", "EPAD", "PAD", "POWERPAD", "THERMALPAD", "EXPOSEDPAD", "DAP", "TAB", "SLUG", "PADDLE"}
 
 
-SPELLED = {"DONOTCONNECT": "DNC", "NOCONNECT": "NC", "NOTCONNECTED": "NC", "NOINTERNALCONNECTION": "NC"}
+SPELLED = {"DONOTCONNECT": "DNC", "NOCONNECT": "NC", "NOCONNECTION": "NC", "NOTCONNECTED": "NC",
+           "NOINTERNALCONNECTION": "NC"}   # "NO CONNECTION" (onsemi pinout styles) is NC too
 MINUS = dict.fromkeys(map(ord, "\u2212\u2013\u2010\u2011"), "-")    # a minus sign or dash PDF text gives (SENSE\u2212)
 
 
