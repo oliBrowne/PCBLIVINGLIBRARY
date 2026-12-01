@@ -96,3 +96,11 @@ def test_a_left_out_top_pin_is_not_taken_for_an_exposed_pad():
     assert PT._ep_pin(pins) is None                                       # a no-connect is no exposed pad
     assert PT.check({3: text}, pins)["status"] == "unchecked"            # the NC row the table leaves out
     assert PT.check({3: text.rsplit("\n", 1)[0]}, pins[:4])["status"] != "agreed"   # V- missing: not the pad
+
+
+def test_the_plain_check_still_sees_the_no_connects():
+    text = ("Pin Functions: SOT-23\nNAME SOT-23\nEN 3 I Enable input.\nGND 2 Common ground.\nIN 1 I Input supply.\n"
+            "OUT 5 O Regulated output.")
+    pins = [("1", "IN"), ("2", "GND"), ("3", "EN"), ("4", "NC"), ("5", "OUT")]
+    assert PT._ep_pin(pins) == ("5", "OUT")                               # the top pin of a full run: a candidate
+    assert PT.check({3: text}, pins, blank=True)["status"] == "unchecked"  # NC 4 has no row: not agreed, as before

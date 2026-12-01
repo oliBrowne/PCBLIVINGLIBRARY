@@ -709,6 +709,7 @@ def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), b
     (TL074's 20-pin LCCC table after its 14-pin SOIC one) is another package's: it is not a doubt about this one."""
     pins = [(str(n).strip(), str(nm or "").strip()) for n, nm in pins or [] if str(n).strip()]
     ep = _ep_pin(pins, pin_count) if _ep else None     # (from every pin: a no-connect left out is never the pad)
+    every = pins                                       # (the plain check below gets the no-connects too)
     most = max([int(n) for n, _ in pins if n.isdigit()] + [pin_count if isinstance(pin_count, int) else 0])
     # confirmed after the named ones agree (_quiet). blank: a pin with no name too (a datasheet read's symbol; not a
     # KiCad symbol's, which draws an op-amp's outputs and a gate's pins without a name)
@@ -720,7 +721,7 @@ def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), b
     if not any(str(t or "").strip() for _, t in units):
         return {"status": "unchecked", "why": "the PDF has no text layer (scanned?)"}
     if ep:                                             # the exposed pad, printed by name with no number: matched
-        v = check(page_texts, pins, figures, pin_count, part, package, bars, blank, _ep=False)
+        v = check(page_texts, every, figures, pin_count, part, package, bars, blank, _ep=False)
         if v["status"] in ("agreed", "disagreed") or v.get("doubt"):
             return v                                   # (only when the plain check finds no table at all)
         pins = [p for p in pins if p != ep]            # after the table that names the others agrees (_ep_printed)
