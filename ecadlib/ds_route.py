@@ -779,7 +779,7 @@ def page_scores(texts, part=None, package=None, marks=None):
         s["toc"] = toc
         if first_mech is None and (s["drawing"] or s["land"] or addendum) and i >= n // 3:   # (TI: drawings follow it)
             first_mech = i
-        s["blank"] = len(t.strip()) < 40
+        s["blank"] = len(t.strip()) < 40 and not addendum   # (a short "Addendum-Page 2" is not an image drawing)
         if s["solo"] and not any(s[c] for c in CATS) and CAPTION.search(t) and any(re.search(r"\d", x) for x in ptoks):
             if boiler is None:
                 boiler = _boilerplate(texts)
