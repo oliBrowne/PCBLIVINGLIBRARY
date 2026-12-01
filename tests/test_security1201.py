@@ -232,3 +232,42 @@ def test_an_own_named_key_is_not_sent_to_a_local_port_another_account_listens_on
     KH.allow("MY_LLM_KEY", "localhost")                              # allowed before: still not to another account
     assert not KH.ok("MY_LLM_KEY", "http://localhost:1234/v1")
     assert "another account" in KH.refusal("MY_LLM_KEY", "http://localhost:1234/v1")
+
+
+# ------------------------------------------------------------------ a6 #6 an idle connection stalls the Nexar sign-in
+def test_an_idle_connection_does_not_stall_the_nexar_signin():
+    """A program on this computer (or a browser's speculative connection) that opens the sign-in port and sends nothing
+    held the one-threaded server: the real redirect was refused and the sign-in ran past its time limit."""
+    import socket, threading, time, urllib.request
+    from ecadlib import nexar_signin as NS
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    out = {}
+
+    def run():
+        t0 = time.monotonic()
+        try:
+            out["code"] = NS.wait_for_code(f"http://127.0.0.1:{port}/login", "STATE", timeout=8)
+        except Exception as e:
+            out["err"] = f"{type(e).__name__}: {e}"
+        out["s"] = time.monotonic() - t0
+    th = threading.Thread(target=run, daemon=True)
+    th.start()
+    idle = None
+    for _ in range(50):
+        try:
+            idle = socket.create_connection(("127.0.0.1", port), timeout=1)
+            break
+        except OSError:
+            time.sleep(0.1)
+    assert idle is not None
+    try:
+        time.sleep(0.2)
+        r = urllib.request.build_opener(urllib.request.ProxyHandler({})).open(
+            f"http://127.0.0.1:{port}/login?code=abc&state=STATE", timeout=6)
+        assert r.status == 200
+        th.join(6)
+        assert not th.is_alive() and out.get("code") == "abc", out
+    finally:
+        idle.close()

@@ -21,7 +21,7 @@ as NEXAR_SIGNIN (refresh token, current access token, its expiry). Nothing goes 
 or a log. userconfig.secret("NEXAR_TOKEN") answers from the sign-in first, so every Altium 365 command and the
 Altium menu use it without change; a pasted NEXAR_TOKEN still works when there is no sign-in."""
 import argparse, base64, getpass, hashlib, json, secrets, socket, sys, threading, time, urllib.parse
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import userconfig as UC
 
@@ -118,6 +118,8 @@ def wait_for_code(redirect, state, timeout=300, ready=None, cancel=None):
     got, done, stray = {}, threading.Event(), []
 
     class Handler(BaseHTTPRequestHandler):
+        timeout = 10                                            # a connection that sends nothing is dropped
+
         def do_GET(self):
             u = urllib.parse.urlsplit(self.path)
             if u.path != path:
@@ -145,10 +147,13 @@ def wait_for_code(redirect, state, timeout=300, ready=None, cancel=None):
 
     from .localserver import NoLookupBind
 
-    class Server4(NoLookupBind, HTTPServer):           # (no reverse lookup: 15 s on macOS)
-        pass
+    # one thread per connection (review 2026-11-23 a6 #6): a connection that is opened and sends nothing (another
+    # program, or a browser's speculative connection) held the one-threaded server, so the real redirect was refused
+    class Server4(NoLookupBind, ThreadingHTTPServer):  # (no reverse lookup: 15 s on macOS)
+        daemon_threads = True
 
-    class Server6(NoLookupBind, HTTPServer):
+    class Server6(NoLookupBind, ThreadingHTTPServer):
+        daemon_threads = True
         address_family = socket.AF_INET6
     servers = []
     for addr in (["127.0.0.1", "::1"] if host == "localhost" else [host]):   # "localhost" may resolve to either
