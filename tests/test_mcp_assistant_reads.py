@@ -1,0 +1,185 @@
+"""Free datasheet reads over MCP (2026-12-01): the calling assistant (Claude Code, Claude Desktop, Codex) reads the
+datasheets itself through assistant_reads / assistant_read / assistant_answer. No API key is used, nothing is sent to
+an AI service, and the answers go through the same parser, cross-check and holds as a paid read.
+    python3 -m tests.test_mcp_assistant_reads"""
+import base64
+import io
+import json
+import os
+from pathlib import Path
+from unittest import mock
+
+from ecadlib import datasheet as D, ds_assistant as DA, mcp_server as M
+from ecadlib.app import Workspace
+from tests import test_crosscheck as TC, test_datasheet_batch as TB, test_ds_assistant as TA
+from tests.fixtures_lite import lite
+
+URLS = ("https://example.com/ds.pdf", "https://www.lcsc.com/datasheet/C9999.pdf")
+
+
+def _workspace(d):
+    """An --offline workspace holding BOM2 whose two datasheet-only parts' PDFs were downloaded earlier (real,
+    renderable pages: the read hands them over as pictures)."""
+    ws = Workspace(d, [], providers=["digikey"], offline=True)
+    bom = ws.save_upload("bom.csv", TB.BOM2.encode())
+    pdf = TB.pdf_with(["DSPART1 DSPART2 buck converter", "Pin Functions", "Package outline RGT0016C"])
+    for url in URLS:
+        D.PdfStore(ws.root / "http_cache", TB.PdfHTTP({url: pdf}), offline=False).fetch(url)
+    return ws, bom
+
+
+def _rpc(ws, calls):
+    """The calls as one stdio session (initialize first) -> {id: result}."""
+    lines = [{"jsonrpc": "2.0", "id": 0, "method": "initialize",
+              "params": {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}},
+             {"jsonrpc": "2.0", "method": "notifications/initialized"}]
+    for i, (name, args) in enumerate(calls, 1):
+        lines.append({"jsonrpc": "2.0", "id": i, "method": "tools/call", "params": {"name": name, "arguments": args}})
+    buf = io.BytesIO()
+    M.serve(ws, io.BytesIO("\n".join(map(json.dumps, lines)).encode() + b"\n"), buf)
+    out = {}
+    for ln in buf.getvalue().decode().splitlines():
+        r = json.loads(ln)
+        if "id" in r:
+            out[r["id"]] = r.get("result") or r.get("error")
+    return out
+
+
+def _body(res):
+    return json.loads(res["content"][0]["text"])
+
+
+def _waiting(ws, bom):
+    r = _body(_rpc(ws, [("assistant_reads", {"bom": bom})])[1])
+    return r, {w["part"]: w for w in r["waiting"]}
+
+
+@lite
+def test_free_reads_over_mcp_end_to_end(tmp_path, monkeypatch):
+    """List the reads, hand one over as pictures, refuse a wrong answer, take a right one, ask for the cross-check's
+    second read, take that, and build the part: with an API key in the environment and reader = api asked for, nothing
+    is sent anywhere."""
+    api = TA._api()                                          # fails the test on any send
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test-SECRET-123")
+    monkeypatch.setenv("ECADLIB_DATASHEET_READER", "api")    # the tools force the assistant whatever is set
+    ws, bom = _workspace(tmp_path)
+    with TB.patched(api):
+        r, wait = _waiting(ws, bom)
+        assert {"DSPART1", "DSPART2"} <= set(wait), r
+        w = wait["DSPART1"]
+        assert w["kind"] == "first" and w["has_pdf"] and w["pages"] >= 1 and "needs_pdf" not in w, w
+        assert "assistant_read" in r["next"], r["next"]
+
+        res = _rpc(ws, [("assistant_read", {"bom": bom, "id": w["id"]}),
+                        ("assistant_read", {"bom": bom, "id": "DSPART1", "schema": False}),    # a unique prefix will do
+                        ("assistant_read", {"bom": bom, "id": "../../etc"}),
+                        ("assistant_answer", {"bom": bom, "id": w["id"], "answer": {"nonsense": 1}})])
+        full, small, bad_id, bad_answer = res[1], res[2], res[3], res[4]
+        assert not full["isError"] and "structuredContent" not in full, full.keys()
+        kinds = [b["type"] for b in full["content"]]
+        assert kinds.count("image") == w["pages"], kinds
+        img = next(b for b in full["content"] if b["type"] == "image")
+        assert img["mimeType"] == "image/png" and base64.b64decode(img["data"])[:4] == b"\x89PNG"
+        text = "\n".join(b["text"] for b in full["content"] if b["type"] == "text")
+        assert "assistant_answer" in text and w["id"] in text and "Answer schema" in text and "Pin Functions" in text
+        assert "Answer schema" not in "\n".join(b["text"] for b in small["content"] if b["type"] == "text")
+        assert bad_id["isError"] and "no datasheet read" in bad_id["content"][0]["text"].lower(), bad_id
+        assert bad_answer["isError"] and "nothing saved" in bad_answer["content"][0]["text"], bad_answer
+        assert not (DA.root(ws._librarian_dir(ws._bom_path(bom))) / w["id"] / "answer.json").exists()
+
+        saved = _body(_rpc(ws, [("assistant_answer", {"bom": bom, "id": w["id"], "answer": D.to_wire(TC.first())})])[1])
+        assert saved["saved"] == w["id"], saved
+        again = _rpc(ws, [("assistant_answer", {"bom": bom, "id": w["id"], "answer": D.to_wire(TC.first())})])[1]
+        assert again["isError"] and "replace" in again["content"][0]["text"], again   # kept unless replace=true
+
+        r, wait = _waiting(ws, bom)                          # built from the answer; the cross-check asks again
+        chk = wait["DSPART1"]
+        assert chk["kind"] == "check" and chk["id"] != w["id"], chk
+        text = "\n".join(b["text"] for b in _rpc(ws, [("assistant_read", {"bom": bom, "id": chk["id"]})])[1]["content"]
+                         if b["type"] == "text")
+        assert "afresh" in text and "second read" in text, text[:600]
+        _rpc(ws, [("assistant_answer", {"bom": bom, "id": chk["id"], "answer": TC.check_answer()})])
+
+        r, wait = _waiting(ws, bom)                          # the second read's answer is used (it was ignored before)
+        pins = wait["DSPART1"]                               # and the symbol's pin drawing read is asked next
+        assert pins["kind"] == "pins" and pins["pages"] + pins["close_ups"] >= 1, pins
+        _rpc(ws, [("assistant_answer", {"bom": bom, "id": pins["id"], "answer": {
+            "pinout_found": False, "package_title": "", "view": "top", "numbers_printed": False, "terminals": [],
+            "connections": [], "notes": "no pinout drawing on these pages", "embedded_instructions": []}})])
+        r, wait = _waiting(ws, bom)
+        assert "DSPART1" not in wait, wait.get("DSPART1")
+        plan = json.loads((ws._librarian_dir(ws._bom_path(bom)) / "plan.json").read_text(encoding="utf-8"))
+        it = next(i for i in (plan if isinstance(plan, list) else plan["items"]) if i["name"] == "DSPART1")
+        tried = " ".join(it["librarian"]["tried"])
+        assert "waiting for your assistant" not in tried and "cross-check" in tried and "agree" in tried, tried
+        assert str(it["source"]["footprint"] or "").startswith("datasheet:"), it["source"]
+    assert api.calls == []
+
+
+@lite
+def test_a_replaced_answer_is_read_again_and_an_open_read_stays_listed(tmp_path, monkeypatch):
+    """Two things an agent hit on real datasheets (2026-12-01). A run caches the answer it used, so an answer fixed
+    and saved again with replace=true was never read: the part kept the first answer's error. And a read left
+    unanswered (the cross-check, which wants a fresh session) fell off the list once its part was skipped as finished."""
+    api = TA._api()
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test-SECRET-123")   # never used by these tools
+    ws, bom = _workspace(tmp_path)
+    base = DA.root(ws._librarian_dir(ws._bom_path(bom)))
+    with TB.patched(api):
+        _, wait = _waiting(ws, bom)
+        first = wait["DSPART1"]["id"]
+        _rpc(ws, [("assistant_answer", {"bom": bom, "id": first, "answer": D.to_wire(TC.first())})])
+        _, wait = _waiting(ws, bom)
+        assert wait["DSPART1"]["kind"] == "check", wait["DSPART1"]
+        _, wait = _waiting(ws, bom)                          # nothing new: the unanswered second read is still listed
+        assert wait.get("DSPART1", {}).get("kind") == "check", sorted(wait)
+
+        fixed = dict(D.to_wire(TC.first()), notes=["REPLACED-ANSWER-MARK"])
+        r = _body(_rpc(ws, [("assistant_answer", {"bom": bom, "id": first, "answer": fixed, "replace": True})])[1])
+        assert r["saved"] == first and (base / first / DA.REPLACED).is_file(), r
+        key = json.loads((base / first / "job.json").read_text(encoding="utf-8"))["key"]
+        cached = ws.root / "http_cache" / "datasheet_results" / f"{key}.json"
+        assert cached.is_file() and "REPLACED-ANSWER-MARK" not in cached.read_text(encoding="utf-8")
+        _, wait = _waiting(ws, bom)                          # the new answer is read and cached in place of the old
+        assert "REPLACED-ANSWER-MARK" in cached.read_text(encoding="utf-8")
+        assert not (base / first / DA.REPLACED).exists() and wait["DSPART1"]["kind"] == "check", wait["DSPART1"]
+    assert api.calls == []
+
+
+@lite
+def test_tools_are_listed_and_annotated(tmp_path):
+    ws, _ = _workspace(tmp_path)
+    tools = {t["name"]: t for t in M.list_tools(ws)} if hasattr(M, "list_tools") else {t["name"]: t for t in M.TOOLS}
+    for n in ("assistant_reads", "assistant_read", "assistant_answer"):
+        assert n in tools and n in M.CORE, n
+    assert "assistant_read" in M.READ_ONLY and "assistant_reads" in M.PROGRESS
+    assert "assistant_reads" in M.INSTRUCTIONS and "afresh" in M.INSTRUCTIONS
+    q = tools["ai_quote"]["description"] + tools["librarian_run"]["description"]
+    assert q.count("assistant_reads") == 2, q
+
+
+def test_find_takes_only_a_request_folder_of_its_own_base():
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        base = Path(d) / "assistant"
+        for n in ("ABC-1", "ABC-check-2", "XYZ-3"):
+            (base / n).mkdir(parents=True)
+            (base / n / "request.md").write_text("x", encoding="utf-8")
+        (base / "pdfs").mkdir()
+        assert DA.find(base, "XYZ").name == "XYZ-3"
+        assert DA.find(base, "ABC-check").name == "ABC-check-2"
+        for bad in ("ABC", "..", "../assistant/XYZ-3", "pdfs", "", "nope"):
+            try:
+                DA.find(base, bad)
+                raise AssertionError(bad)
+            except ValueError as e:
+                assert "XYZ-3" in str(e) or "ABC" in str(e), e
+        assert DA.kind_of("ABC-check-2") == "check" and DA.kind_of("XYZ-pins-3") == "pins" and DA.kind_of("XYZ-3") == "first"
+        assert DA.page_list("2-4,7", 9) == [2, 3, 4, 7] and DA.page_list(None, 3) == [1, 2, 3] and DA.page_list(5, 9) == [5]
+
+
+if __name__ == "__main__":
+    for name, fn in list(globals().items()):
+        if name.startswith("test_"):
+            fn()
+            print("ok", name)

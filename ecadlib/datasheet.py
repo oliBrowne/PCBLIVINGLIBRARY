@@ -4890,6 +4890,15 @@ class ResultCache:
                 return dict({k: v for k, v in rej.items() if k != "error"}, reparsed=rej.get("error") or True)
         return rec
 
+    def forget(self, key):
+        """Drop what is cached for this request (its record and a rejected answer): your assistant replaced its answer,
+        so the next read takes the new one (ds_assistant.forget_replaced)."""
+        for f in (self.dir / f"{key}.json", self.dir / "rejected" / f"{key}.json"):
+            try:
+                f.unlink()
+            except FileNotFoundError:
+                pass
+
     def put_rejected(self, key, rec):
         """Keep an answer the parser rejected, apart from the answers it reads: a later parser fix reads it again for free
         (S28B-PHDSS, live benchmark 2026-10-23: "0.7 +0.1/0" was rejected and only the error was kept, so checking the

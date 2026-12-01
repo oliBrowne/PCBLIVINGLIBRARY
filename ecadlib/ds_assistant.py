@@ -275,3 +275,261 @@ def index(base, asked=None):
                "gives); the next run then asks for the read with the PDF's pages."]
     (b / README).write_text("\n".join(md) + "\n", encoding="utf-8")
     return wait
+
+
+# ---------------------------------------------------------------- the same reads, handed over MCP (ecadlib mcp)
+# A desktop agent that drives ecadlib through its MCP server (Claude Code, Claude Desktop, Codex) is itself a model that
+# reads PDFs and pictures. The tools assistant_reads / assistant_read / assistant_answer (ecadlib.mcp_server) give it
+# exactly what the folders above hold, so it answers in the conversation: no API key, nothing billed, and the answer
+# goes through the same parser, checks and holds as a paid read (2026-12-01).
+
+def still_waiting(base, state):
+    """Names of the parts whose state says they wait for one of your assistant's reads that is still unanswered: the
+    librarian builds them again (from what is cached: nothing new is asked but that read), so the read stays on the
+    list. waiting.json lists only the reads a run asked for, and a held part that is otherwise finished is skipped,
+    so a cross-check left unanswered fell off the list after the next run (MCP test 2026-12-01: DMP1045U-7's second
+    read, listed, then gone after another part's answer was built)."""
+    b = Path(base)
+    try:
+        open_ = [p.name for p in b.iterdir() if p.is_dir() and (p / "request.md").is_file()
+                 and not (p / "answer.json").is_file()]
+    except OSError:
+        return set()
+    if not open_:
+        return set()
+    out = set()
+    for name, st in (state or {}).items():
+        if not isinstance(st, dict):
+            continue
+        text = json.dumps({k: st.get(k) for k in ("tried", "verify", "review", "notes", "cross_check")}, default=str)
+        if "waiting for your assistant" in text and any(n in text for n in open_):
+            out.add(name)
+    return out
+
+
+def answered(base, state):
+    """Names of the parts whose state still says they wait for one of your assistant's reads (a first read, the
+    cross-check's second read or a pin drawing read) whose folder now holds answer.json: the librarian builds them
+    again, so the answer is used. A part that is otherwise finished is skipped on a re-run, so the second read's
+    answer was never read (2026-12-01: answered, re-run, still "waiting for your assistant's second read")."""
+    b = Path(base)
+    try:
+        done = [p.name for p in b.iterdir() if p.is_dir() and (p / "answer.json").is_file()]
+    except OSError:
+        return set()
+    if not done:
+        return set()
+    out = set()
+    for name, st in (state or {}).items():
+        if not isinstance(st, dict):
+            continue
+        text = json.dumps({k: st.get(k) for k in ("tried", "verify", "review", "notes", "cross_check")}, default=str)
+        if "waiting for your assistant" in text and any(n in text for n in done):
+            out.add(name)
+    return out
+
+
+def kind_of(name):
+    """first | check (the cross-check's second read) | pins (a pin drawing read), from a request folder's name."""
+    return "check" if "-check-" in name else "pins" if "-pins-" in name else "first"
+
+
+KIND_SAYS = {"first": "the datasheet read: package dimensions and pin list",
+             "check": "the cross-check: a second, separate read of the same part, compared in code with the first read",
+             "pins": "a pin drawing read: the pinout drawing's pin numbers and names"}
+
+
+def find(base, rid):
+    """The request folder named rid (an id from waiting() / assistant_reads), only ever a folder directly in base:
+    never a path the caller builds. ValueError naming the ids that are there when it is not one."""
+    b = Path(base)
+    rid = str(rid or "").strip()
+    try:
+        names = sorted(p.name for p in b.iterdir() if p.is_dir() and (p / "request.md").is_file())
+    except OSError:
+        names = []
+    if rid in names:
+        return b / rid
+    near = [n for n in names if rid and (n.startswith(rid) or rid in n)]
+    if len(near) == 1:                                # the part's name alone, or the folder's start
+        return b / near[0]
+    if not names:
+        raise ValueError("no datasheet read is waiting for this BOM: run assistant_reads first")
+    raise ValueError(f"no datasheet read {rid!r} here" + (f"; it matches several: {', '.join(near[:6])}" if near else
+                     f"; waiting: {', '.join(waiting(b)[:10]) or 'none'}") + " (pass an id exactly as assistant_reads lists it)")
+
+
+def _files(d):
+    try:
+        return sorted(p.name for p in d.iterdir() if p.is_file())
+    except OSError:
+        return []
+
+
+def _pics(d):
+    return [f for f in _files(d) if re.match(r"(page|image)-\d+\.(png|jpg)$", f)]
+
+
+def schema_id(d):
+    try:
+        return hashlib.sha256((Path(d) / "schema.json").read_bytes()).hexdigest()[:10]
+    except OSError:
+        return ""
+
+
+def describe(base, d):
+    """One read as a dict: id, part, kind, package hint, link, pages, whether its PDF must be downloaded first."""
+    d = Path(d)
+    try:
+        job = json.loads((d / "job.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        job = {}
+    k = kind_of(d.name)
+    pics = _pics(d)
+    r = {"id": d.name, "part": job.get("name") or job.get("part"), "mpn": job.get("part"), "kind": k,
+         "what": KIND_SAYS[k], "package_hint": job.get("package"), "link": job.get("url") or None,
+         "pages": sum(f.startswith("page-") for f in pics), "close_ups": sum(f.startswith("image-") for f in pics),
+         "has_pdf": (d / "sent.pdf").is_file(), "schema_id": schema_id(d), "answered": (d / "answer.json").is_file()}
+    if not _has_pages(d):
+        r["needs_pdf"] = str(pdf_folder(base) / pdf_name(job.get("part")))
+    return r
+
+
+def page_list(spec, n):
+    """pages "2-4,7" / [2, 3] / 3 / None -> sorted page numbers within 1..n (None: all)."""
+    if spec in (None, "", []):
+        return list(range(1, n + 1))
+    items = spec if isinstance(spec, (list, tuple)) else [spec]
+    got = set()
+    for it in items:
+        for part in str(it).replace(" ", "").split(","):
+            if not part:
+                continue
+            m = re.fullmatch(r"(\d+)(?:-(\d+))?", part)
+            if not m:
+                raise ValueError(f"pages: {part!r} is not a page number or range (e.g. 1-3,6)")
+            a, b2 = int(m.group(1)), int(m.group(2) or m.group(1))
+            got.update(range(min(a, b2), max(a, b2) + 1))
+    return sorted(p for p in got if 1 <= p <= n)
+
+
+def handout(base, rid, pages=None, max_pages=6, text=True, schema=True, pictures=True):
+    """What the calling assistant needs to answer one read, in parts an MCP tool result can carry:
+    -> {"read": describe(), "text": the request (task, instructions, how to answer), "schema": the answer's JSON schema,
+        "pictures": [(file name, media type, bytes)], "page_text": {page: text layer}, "files": {name: absolute path},
+        "more_pages": the pages not sent this time}."""
+    d = find(base, rid)
+    info = describe(base, d)
+    pics = _pics(d)
+    page_pics = [f for f in pics if f.startswith("page-")]
+    n = len(page_pics)
+    want = page_list(pages, n) if n else []
+    send = want[:max_pages] if max_pages and pages in (None, "", []) else want
+    rest = [p for p in want if p not in send]
+    chosen = [f"page-{p:02d}.png" for p in send if f"page-{p:02d}.png" in page_pics]
+    chosen += [f for f in pics if f.startswith("image-")]     # close-ups of the drawing: always, they are the point
+    out = {"read": info, "text": (d / "request.md").read_text(encoding="utf-8"),
+           "files": {f: str((d / f).resolve()) for f in _files(d) if f != "answer.json"},
+           "sent_pages": send, "more_pages": rest}
+    if schema:
+        try:
+            out["schema"] = json.loads((d / "schema.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            out["schema"] = None
+    if pictures:
+        out["pictures"] = []
+        for f in chosen:
+            try:
+                out["pictures"].append((f, "image/jpeg" if f.endswith(".jpg") else "image/png", (d / f).read_bytes()))
+            except OSError:
+                pass
+    if text and (d / "sent.pdf").is_file():
+        from .ds_route import page_texts
+        try:
+            texts = page_texts((d / "sent.pdf").read_bytes()) or []
+        except OSError:
+            texts = []
+        keep = send or range(1, len(texts) + 1)
+        out["page_text"] = {p: texts[p - 1].strip()[:6000] for p in keep if 0 < p <= len(texts) and texts[p - 1].strip()}
+    return out
+
+
+def save_answer(base, rid, answer, replace=False):
+    """Check an answer against the read's schema.json and write it as answer.json (atomically). -> {"saved": path,
+    "warnings": [...]}; ValueError with every schema error (the model fixes them and sends it again) and nothing
+    written. An answer.json already there is kept unless replace (a run may have used it already: a read answered
+    once is cached like a paid one)."""
+    d = find(base, rid)
+    if isinstance(answer, str):
+        try:
+            answer = json.loads(answer)
+        except ValueError as e:
+            raise ValueError(f"answer is not JSON ({e}): send one JSON object matching the read's schema")
+    if not isinstance(answer, dict):
+        raise ValueError("answer must be one JSON object matching the read's schema (assistant_read gives it)")
+    try:
+        schema = json.loads((d / "schema.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        schema = None
+    if schema:
+        import jsonschema
+        try:
+            v = jsonschema.validators.validator_for(schema)(schema)
+            errs = sorted(v.iter_errors(answer), key=lambda e: list(e.absolute_path))
+        except jsonschema.exceptions.SchemaError:
+            errs = []
+        if errs:
+            said = []
+            for e in errs[:12]:
+                where = "/".join(str(x) for x in e.absolute_path) or "(top level)"
+                said.append(f"{where}: {e.message[:300]}")
+            more = f" (and {len(errs) - 12} more)" if len(errs) > 12 else ""
+            raise ValueError("the answer does not match the read's schema, nothing saved: " + "; ".join(said) + more +
+                             ". Fix these and send the whole answer again.")
+    f = d / "answer.json"
+    had = f.is_file()
+    if had and not replace:
+        raise FileExistsError(f"{d.name} is already answered (answer.json is there): pass replace true to change it "
+                              "(the next assistant_reads then reads it again and builds the part again)")
+    from .fsutil import write_text_atomic
+    write_text_atomic(f, json.dumps(answer, indent=1, ensure_ascii=False))
+    if had:                                          # a run may have used (and cached) the earlier answer: the next run
+        write_text_atomic(d / REPLACED, "answer.json was replaced: the next run forgets the earlier answer\n")   # (below)
+    return {"saved": d.name, "file": str(f.resolve())}
+
+
+REPLACED = "answer.replaced"
+
+
+def replaced(base):
+    """Request folders whose answer.json was replaced (save_answer replace) since a run last used them -> [(folder,
+    job.json)]. A run caches an answer it used like a paid read, so without this a corrected answer was never read:
+    the part stayed held on the first answer's error (MCP test 2026-12-01, WS2812B-2020's pin order fixed and replaced,
+    rebuilt, same error). The librarian forgets each one's cached result and builds the part again (forget_replaced)."""
+    out = []
+    try:
+        dirs = [p for p in Path(base).iterdir() if p.is_dir() and (p / REPLACED).is_file()]
+    except OSError:
+        return out
+    for d in sorted(dirs):
+        try:
+            job = json.loads((d / "job.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            job = None
+        if isinstance(job, dict) and job.get("key"):
+            out.append((d, job))
+    return out
+
+
+def forget_replaced(base, results):
+    """For each replaced answer: drop the run's cached result for its request (results: datasheet.ResultCache) and the
+    marker -> the names of the parts to build again."""
+    names = set()
+    for d, job in replaced(base):
+        results.forget(job["key"])
+        names.add(str(job.get("name") or job.get("part") or ""))
+        try:
+            (d / REPLACED).unlink()
+        except OSError:
+            pass
+    return names - {""}
