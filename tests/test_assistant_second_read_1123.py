@@ -45,7 +45,9 @@ def test_the_second_read_is_asked_of_the_assistant_in_its_own_folder():
 
 
 def test_an_agreeing_second_read_from_the_assistant_counts_like_the_apis():
-    """The same check answer through the API and through answer.json gives the same cross-check verdict."""
+    """The same check answer through the API and through answer.json is judged by the same code; since Oliver's
+    decision of 2026-12-01 the assistant's agreement is self-checked (the same assistant read the same PDF), where the
+    API's is agreed (tests/test_decisions_1201.py)."""
     check = lambda k, m, b: TC.first() if k == "read" else TC.check_answer()
     with tempfile.TemporaryDirectory() as d:
         want = TC.read(d, TC.API(check))
@@ -56,8 +58,10 @@ def test_an_agreeing_second_read_from_the_assistant_counts_like_the_apis():
         (c,) = _check_folders(d)
         (c / "answer.json").write_text(json.dumps(check("check", "", {})), encoding="utf-8")
         rd, got = TA._read(d, api)
-        assert (got.get("cross_check") or {}).get("status") == (want.get("cross_check") or {}).get("status"), \
-            (got.get("cross_check"), want.get("cross_check"))
+        assert (want.get("cross_check") or {}).get("status") == "agreed", want.get("cross_check")
+        assert (got.get("cross_check") or {}).get("status") == "self-checked", got.get("cross_check")
+        sr = [x for x in got["cross_check"]["checks"] if x.get("source") == "second read"]
+        assert sr and sr[0]["status"] == "agreed", sr     # the same verdict on the numbers
         assert DA.waiting(rd.assistant) == []
         sr = [x for x in got["cross_check"]["checks"] if x.get("source") == "second read"]
         assert sr and sr[0].get("via") == "assistant" and sr[0]["against"] == "second read (your assistant)", sr

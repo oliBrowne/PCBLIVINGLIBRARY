@@ -104,8 +104,8 @@ TOOLS = [
     {"name": "release_check",
      "description": "Re-run the release check on the librarian's plan for a BOM. allow asks to release the named held "
                     "parts despite their failures: that is the person's decision, so the first call releases nothing "
-                    "and answers with a command (`ecadlib confirm ID`) for the person to run in a terminal, where they "
-                    "see why each part is held and give their reason; call again afterwards. unallow takes a release "
+                    "and answers with a request for the person to answer on the ecadlib page (`ecadlib confirm ID` shows "
+                    "it), where they see why each part is held and give their reason; call again afterwards. unallow takes a release "
                     "anyway back. Held parts are never pushed to Altium 365.",
      "inputSchema": {"type": "object", "required": ["bom"],
                      "properties": {"bom": {"type": "string"},
@@ -147,7 +147,7 @@ TOOLS = [
     {"name": "approve_part",
      "description": "Ask for a person's approve or reject decision for one plan part (reject needs a comment). A sign-off "
                     "is the person's own, under their own name, so this records nothing by itself: it answers with a "
-                    "command (`ecadlib confirm ID`) for the person to run in a terminal; once they have, the same call "
+                    "request for the person to answer on the ecadlib page (`ecadlib confirm ID` shows it); once they have, the same call "
                     "returns the recorded decision. user is not used. Logged in approvals_audit.jsonl.",
      "inputSchema": {"type": "object", "required": ["bom", "part", "decision"],
                      "properties": {"bom": {"type": "string"}, "part": {"type": "string"},
@@ -444,7 +444,7 @@ TOOLS = [
                     "ERP imports. Returns the workspace path of the file.",
      "inputSchema": {"type": "object", "required": ["bom"],
                      "properties": {"bom": {"type": "string"}, "format": {"type": "string", "enum": ["csv", "json", "xlsx"]},
-                                    "include_held": {"type": "boolean", "default": False}}}},
+                                    "include_held": {"type": "boolean", "default": False, "description": "also write held parts: asks the person first (their OK on the ecadlib page, once)"}}}},
     {"name": "kicad_dblib",
      "description": "Write the BOM's library as KiCad files (.kicad_sym, .pretty, lib tables) plus a KiCad 7+ database "
                     "library: a .kicad_dbl (ODBC to SQLite) and the SQLite parts table, one table per category, and a "
@@ -452,7 +452,7 @@ TOOLS = [
      "inputSchema": {"type": "object", "required": ["bom"],
                      "properties": {"bom": {"type": "string"}, "name": {"type": "string", "description": "library name"},
                                     "driver": {"type": "string", "description": "ODBC driver name (default SQLite3 ODBC Driver)"},
-                                    "include_held": {"type": "boolean", "default": False}}}},
+                                    "include_held": {"type": "boolean", "default": False, "description": "also write held parts: asks the person first (their OK on the ecadlib page, once)"}}}},
     {"name": "parity",
      "description": "Check that the BOM's KiCad and Altium libraries match: read both back from the files and compare "
                     "every part's pads (position, size, shape, rotation, drill, side, paste, mask), exposed pad, courtyard, "
@@ -470,7 +470,7 @@ TOOLS = [
                      "properties": {"bom": {"type": "string"}, "name": {"type": "string", "description": "library name"},
                                     "kicad": {"type": "integer", "enum": [7, 8, 9, 10], "default": 8,
                                               "description": "oldest KiCad version to install the zip"},
-                                    "include_held": {"type": "boolean", "default": False}}}},
+                                    "include_held": {"type": "boolean", "default": False, "description": "also write held parts: asks the person first (their OK on the ecadlib page, once)"}}}},
     {"name": "altium_menu",
      "description": "Write the 'ecadlib' menu for Altium Designer into the workspace's altium_menu/ folder: a DelphiScript "
                     "project (Add part from MPN, Check this project BOM, Open review queue) that runs ecadlib on the "
@@ -555,6 +555,15 @@ def _held_to_release(ws, bom, allow):
     if unknown:
         raise ValueError(f"not parts of this plan: {', '.join(unknown)}")
     return plan_f, [n for n in dict.fromkeys(allow) if by[n].get("status") == "held"]
+
+
+def _held_export_ok(ws, name, args):
+    """include_held over MCP (Oliver 2026-12-01): writing held parts out needs the person's OK (confirm.held_export),
+    asked whenever include_held is set (the KiCad export writes parts that fail its own check only then)."""
+    if args.get("include_held") is not True:
+        return
+    _, plan_f, items = ws._plan(args["bom"])
+    CF.held_export(ws.root, plan_f, args["bom"], name, [i["name"] for i in items if i.get("status") == "held"])
 
 
 def _decided(ws, bom, part, decision):
@@ -749,6 +758,7 @@ def call_tool(ws, name, args, progress=None):
         if name == "plugin_export":
             return ws.plugin_export(args["name"], args["bom"])
         if name == "export_parts":
+            _held_export_ok(ws, name, args)
             return ws.export_parts(args["bom"], args.get("format") or "csv", args.get("include_held") is True)
         if name == "kicad_dblib":
             driver = args.get("driver") or None
@@ -756,6 +766,7 @@ def call_tool(ws, name, args, progress=None):
                 raise ValueError(f"driver {driver[:80]!r}: give an ODBC driver's name, e.g. SQLite3 ODBC Driver or SQLite3 "
                                  "(it goes into the .kicad_dbl's connection string: no path, braces or ';'); a driver "
                                  "library path is for the person to set with `ecadlib kicad-dblib --driver`")
+            _held_export_ok(ws, name, args)
             return ws.kicad_dblib(args["bom"], args.get("name") or "ecadlib", driver, args.get("include_held") is True)
         if name == "altium_menu":
             return ws.altium_menu(_menu_win_dir(args.get("win_dir")), args.get("name") or "ecadlib",
@@ -763,6 +774,7 @@ def call_tool(ws, name, args, progress=None):
         if name == "parity":
             return ws.parity(args["bom"], args.get("kicad") is True, args.get("name") or "ecadlib")
         if name == "tool_packages":
+            _held_export_ok(ws, name, args)
             return ws.tool_packages(args["bom"], args.get("name") or "ecadlib", args.get("kicad") or 8,
                                     args.get("include_held") is True)
     raise KeyError(f"unknown tool {name}")
@@ -832,10 +844,11 @@ Rules:
 - Money: librarian_run and the assistant_* tools never pay for a model. ai_read, datasheet_batch, house_style_guide, visual_check and
   apply_house_style ai cost money and need approved_usd: show the quote (ai_quote, datasheet_estimate, learn_house_style
   ai, visual_check render_only, apply_house_style ai without approved_usd), wait for the user's yes, pass that amount.
-  The amount you pass is not the approval: unless the user set their own cap ([datasheet] max_cost_usd in ecadlib.toml)
-  the call answers with `ecadlib confirm ID` for the user to run in a terminal; call again once they have.
+  The amount you pass is not the approval: unless the user set their own cap on their setup page, the call answers
+  with a request for the user to answer on the ecadlib page (`ecadlib confirm ID` shows it); call again once they have.
 - You cannot approve, reject or release parts anyway: release_check allow and approve_part answer with
-  `ecadlib confirm ID` for the user to run in a terminal (it records their name and reason); call again afterwards.
+  a request for the user to answer on the ecadlib page (it records their name and reason; `ecadlib confirm ID` shows
+  it). You cannot answer it yourself; call again afterwards.
 - altium365_push defaults to a dry run; a real run only when the user asked for it.
 - BOM and file paths are absolute, or relative to the workspace folder (workspace_info shows it).
 - Show held parts' `text` and `fix` sentences to the user as written."""

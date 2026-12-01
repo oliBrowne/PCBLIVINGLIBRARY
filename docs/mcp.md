@@ -228,24 +228,36 @@ set. The quotes come from `datasheet_estimate` (its `ai`, for `datasheet_batch`;
 
 ## What only you can grant
 
-An agent cannot write its own approval. Three things are yours alone, and the server does not take them from the
+An agent cannot write its own approval. Four things are yours alone, and the server does not take them from the
 arguments of a tool call:
 
 - **A paid run.** The amount the agent passes as `approved_usd` is not your yes. A paid tool starts at once only
-  within a cap you set yourself, `[datasheet] max_cost_usd` in `ecadlib.toml` (never above it, and never for a model
-  with no known price). Otherwise the call answers with a command for you, `ecadlib confirm ID --workspace ...`:
-  run it in a terminal, read the quote, type `yes`. That grants the quoted amount once, for a day; the agent then
-  calls the tool again.
-- **Release anyway.** `release_check` with `allow` releases nothing. It writes the request down and answers with
-  `ecadlib confirm ID`; there you see why each part is held and type your reason, and the part is released under your
-  name (who, when and why go into the library's ledger). `ecadlib review` and the ecadlib page do the same without
-  the agent.
-- **Sign-off.** `approve_part` records nothing by itself either: `ecadlib confirm ID` records your approve or reject
+  within a cap you set yourself on the setup page ("Paid runs your assistant starts"; it is kept in your own
+  settings, never in a workspace), and never for a model with no known price or above the `ecadlib.toml` limit.
+  A spending limit in an `ecadlib.toml` never lets a run start on its own: that file can have come with someone
+  else's project. Otherwise the call answers with a request for you: answer it on the ecadlib page, under
+  **Waiting for your answer** (`ecadlib confirm ID --workspace ...` shows it). Yes grants the quoted
+  amount once, for a day; the agent then calls the tool again.
+- **Release anyway.** `release_check` with `allow` releases nothing. It writes the request down; on the page you see
+  why each part is held and type your reason, and the part is released under your name (who, when and why go into
+  the library's ledger). `ecadlib review` does the same without the agent.
+- **Writing out held parts.** `export_parts`, `kicad_dblib` and `tool_packages` with `include_held` write nothing
+  on their own: the call answers with a request listing the held parts and why each is held. Your yes on the page
+  lets that tool write them once, within a day. Without `include_held` they run as before. (Merging
+  duplicates, upkeep and the Altium 365 push still run on the agent's word.)
+- **Sign-off.** `approve_part` records nothing by itself either: your yes on the page records the approve or reject
   under your name. `choose_part` on a part that is already released leaves the change held for `ecadlib part
   approve`.
 
-`ecadlib confirm` without an ID lists what is waiting. It answers only at a terminal, so an agent that can run
-commands cannot answer for you. Requests lapse after a day.
+`ecadlib confirm` without an ID lists what is waiting; with an ID it shows that request and says where to answer
+it. It no longer takes an answer at the terminal: an agent with a shell could run it under a pseudo-terminal and type
+`yes` itself. The page takes the answer only in a tab ecadlib opened itself (ecadlib's window: Open ecadlib, or
+`ecadlib start`), never from the key your own programs use or a page opened with it (`ecadlib ui --no-browser`'s
+link, a menu's link). Requests lapse after a day.
+
+What this does not do: an agent that runs as you, with a shell, can still start ecadlib itself with a browser
+setting of its own, or drive your browser. Nothing on one account can stop that. The page makes sure an agent cannot answer by
+accident or by typing `yes`; it is not a wall against an agent set on getting around it.
 
 `save_rules` takes only harmless settings from an agent: naming, folders, BOM columns, symbol style, parameter
 names and defaults (not of a required parameter), supplier slots, the assembly / 3D body / silkscreen / designator

@@ -236,8 +236,9 @@ def test_ecadlib_ui_prints_the_key_only_for_a_person_at_a_terminal(tmp_path):
     assert key not in plain and "http://127.0.0.1:8765/setup" in plain
     log = S.start_text("http://127.0.0.1:8765/", "", tmp_path, key, browser=False, tty=False)   # the menu's log file
     assert key not in log and "ecadlib start" in log
-    term = S.start_text("http://127.0.0.1:8765/", "", tmp_path, key, browser=False, tty=True)
-    assert f"http://127.0.0.1:8765/?key={key}" in term
+    ticket = "T" * 32                      # 2026-12-01: main() hands it a one-time ticket, not the run's key
+    term = S.start_text("http://127.0.0.1:8765/", "", tmp_path, ticket, browser=False, tty=True)
+    assert f"http://127.0.0.1:8765/?key={ticket}" in term and "once" in term
 
 
 def test_the_menus_start_the_real_web_ui_and_open_it_with_a_key():
@@ -338,6 +339,10 @@ def _page_cases(d):
         "ai_cost": {"text": "t"},
         "lines": {"lines": [{"key": "k", "n": 1, "total": 2, "name": "n", "state": "working", "text": "t"}]},
         "errors": {"error": "e"},
+        "confirm": {"who": P, "waiting": [{"id": "ABC234", "kind": "release_anyway", "asked_at": P, "lines": [P, P],
+                                           "asks": P, "reason": True},
+                                          {"id": "DEF567", "kind": "spend", "asked_at": P, "lines": [P], "asks": P,
+                                           "reason": False}]},
     }
     return cases
 

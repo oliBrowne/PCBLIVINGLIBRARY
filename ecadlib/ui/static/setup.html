@@ -178,6 +178,15 @@ details.lk summary { cursor: pointer; font-weight: 550; display: flex; gap: 10px
     <div id="extrakeys"></div>
   </section>
 
+  <section class="card" id="c-mcpcap">
+    <h2><span class="n">+</span>Paid runs your assistant starts</h2>
+    <p class="sub">An assistant connected over MCP (Claude Desktop, Claude Code) asks you on the ecadlib page before a
+      paid AI run. Below this amount it may start one without asking. 0 means always ask. Only this setting counts:
+      a spending limit in an ecadlib.toml (which can come with someone else's project) never lets a run start unasked.</p>
+    <label class="opt"><span class="t">Up to $</span> <input type="number" id="mcpcap" min="0" step="0.5" style="width:7em"> <button id="mcpcapsave">Save</button></label>
+    <div id="mcpcapmsg"></div>
+  </section>
+
   <section class="card" id="c-crash" hidden>
     <h2><span class="n">+</span>Crash reports</h2>
     <p class="sub">When ecadlib hits a bug, it can tell its developer automatically. Each report becomes a public GitHub
@@ -377,7 +386,14 @@ $("a365-signout").onclick = async () => {
   catch (e) { msg("a365msg", esc(e.message), "bad"); }
 };
 
-async function load() { S = await api("/api/setup"); render(); renderLookups(); $("a365ws").value = S.altium365.workspace; renderA365(); renderCrash(); }
+async function load() { S = await api("/api/setup"); render(); renderLookups(); $("a365ws").value = S.altium365.workspace; renderA365(); renderCrash(); renderCap(); }
+function renderCap() { $("mcpcap").value = String(S.mcp_cap_usd || 0); }
+$("mcpcapsave").onclick = async () => {
+  try { const r = await api("/api/setup/mcp-cap", {usd: Number($("mcpcap").value || 0)}); S.mcp_cap_usd = r.cap_usd;
+        msg("mcpcapmsg", r.cap_usd ? "Saved: up to $" + esc(r.cap_usd) + " without asking." : "Saved: your assistant always asks.", "ok"); }
+  catch (e) { msg("mcpcapmsg", esc(e.message), "bad"); }
+  renderCap();
+};
 function renderCrash() {
   const C = S.crash_reports || {};
   $("c-crash").hidden = !C.available;

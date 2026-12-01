@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from ..localserver import NoLookupBind
 from pathlib import Path
-from urllib.parse import parse_qs, quote, unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, unquote_plus, urlparse
 
 from ..app import WAITING, LibraryBusy, Workspace
 from .. import easy_setup as ES
@@ -35,7 +35,15 @@ LOCAL_HEADERS = {"X-Frame-Options": "DENY", "Content-Security-Policy": "frame-an
 # A file of the workspace, downloaded: whatever it holds, a browser shown it runs nothing in it.
 FILE_CSP = "sandbox; default-src 'none'; frame-ancestors 'none'"
 PAGES = {"/": "index.html", "/index.html": "index.html", "/setup": "setup.html"}
-KEY_IN_LOG = re.compile(r"([?&]key=)[^&\s\"']*")
+_QUERY_PAIR = re.compile(r"([?&])([^=&\s\"'#]*)=([^&\s\"'#]*)")
+
+
+def redact_log(line):
+    """A request log line with the value of every `key` in a query blanked. The name is read the way the server
+    reads it (parse_qs decodes it), so `?%6Bey=<ticket>` is blanked too (review 2026-11-25 F6)."""
+    def one(m):
+        return m.group(0) if unquote_plus(m.group(2)).strip().lower() != "key" else f"{m.group(1)}{m.group(2)}=..."
+    return _QUERY_PAIR.sub(one, line)
 # Shown instead of a page to a browser that has no key of this run (review 2026-11-23, 2.1). No script, no values.
 NO_KEY_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><title>ecadlib</title>
 <meta name="viewport" content="width=device-width, initial-scale=1"></head>
@@ -303,6 +311,32 @@ def enter_page(session, to, nonce):
             '<noscript>ecadlib\'s page needs JavaScript.</noscript></body></html>').encode("utf-8")
 
 
+def confirm_list(root):
+    """The requests waiting for the person (ecadlib.confirm) as the page shows them: what each asks, in plain lines,
+    and what "yes" does, built from the request's own fields."""
+    from .. import confirm as CF
+    from ..approvals import identity
+    who = identity(None, cwd=root)
+    return {"who": CF.plain(who), "waiting": [
+        {"id": r["id"], "kind": r["kind"], "asked_at": r.get("asked_at"), "lines": CF.describe(r),
+         "asks": CF.asks(r, who) if r["kind"] != "release_anyway" else
+         f"release {CF.plain(', '.join(str(n) for n in (r.get('show') or {}).get('parts') or []))} anyway, as {CF.plain(who)}",
+         "reason": r["kind"] == "release_anyway"} for r in CF.pending(root)]}
+
+
+def confirm_answer(root, b):
+    """The person's yes or no to one request (decision 2026-12-01, review 2026-11-25 X1: on the page, not at a
+    terminal an assistant can hold). -> what was done."""
+    from .. import confirm as CF
+    from ..approvals import identity
+    rid, answer = _str(b.get("id"), "id"), b.get("answer")
+    if answer not in ("yes", "no"):
+        raise ValueError("answer is yes or no")
+    if answer == "no":
+        return CF.refuse(root, rid)
+    return CF.grant(root, rid, identity(None, cwd=root), _str(b.get("reason"), "reason", True) or "", log=lambda *a: None)
+
+
 def make_handler(ws: Workspace, access=None):
     access = access or AC.Access()                         # this run's key (the desktop app passes its own)
     jobs = Jobs(ws.root)
@@ -315,7 +349,7 @@ def make_handler(ws: Workspace, access=None):
         access_ = access
 
         def log_message(self, fmt, *args):                 # (the key of a link never reaches the log)
-            sys.stderr.write("ui: " + KEY_IN_LOG.sub(r"\1...", fmt % args) + "\n")
+            sys.stderr.write("ui: " + redact_log(fmt % args) + "\n")
 
         def _send(self, code, body, ctype="application/json", headers=None):
             data = body if isinstance(body, bytes) else (json.dumps(body) if ctype == "application/json" else body).encode()
@@ -476,6 +510,8 @@ def make_handler(ws: Workspace, access=None):
                     return self._send(200, bugreport.report_for())
                 if u.path == "/api/doctor":
                     return self._send(200, ws.doctor())
+                if u.path == "/api/confirm":                    # what your assistant asked for over MCP (ecadlib.confirm)
+                    return self._send(200, confirm_list(ws.root))
                 if u.path == "/api/triage/history":            # every finished triage, whoever ran it
                     return self._send(200, ws.triage_history())
                 if u.path == "/api/triage/result":
@@ -553,7 +589,21 @@ def make_handler(ws: Workspace, access=None):
                 self._json()                                      # Altium / KiCad menu) asks for a link to open
                 if not access.owner(self._key()):                 # (with the run's key, not a page's session)
                     return self._send(403, {"error": "only ecadlib itself can ask for a link to this page"})
-                return self._send(200, {"ticket": access.ticket()})
+                return self._send(200, {"ticket": access.ticket(program=True)})
+            if u.path == "/api/confirm/answer":                   # the person's own answer, on this page only:
+                b = self._json()                                  # a session (never the run's key, which this user's
+                if not access.session(self._key()):               # programs and their assistant can read)
+                    return self._send(403, {"error": "answer this on the page ecadlib opened itself: press Open ecadlib "
+                                                     "in the small ecadlib window, or start it with `ecadlib start`"})
+                with write_lock:
+                    return self._send(200, confirm_answer(ws.root, b))
+            if u.path == "/api/setup/mcp-cap":                    # what an assistant may spend unasked: the person's
+                b = self._json()                                  # own setting, from a page only (as above)
+                if not access.session(self._key()):
+                    return self._send(403, {"error": "set this on the setup page ecadlib opened itself: press Setup in "
+                                                     "the small ecadlib window, or run `ecadlib start --setup`"})
+                from .. import confirm as CF
+                return self._send(200, CF.set_own_cap(b.get("usd")))
             if u.path == "/api/footprint/preview":                # read-only, no lock
                 b = self._json()
                 return self._send(200, ws.preview_footprint(b["spec"], b.get("density")))
@@ -779,14 +829,16 @@ def make_server(ws, host="127.0.0.1", port=0, access=None):
 
 
 def start_text(url, path, root, key, browser, tty):
-    """What `ecadlib ui` prints when it starts. The link with the run's key is printed only when no browser is
-    opened and a person reads the output (a terminal): never into a log file (the Altium / KiCad menu starts
-    `ecadlib ui --no-browser` with its output in the workspace)."""
+    """What `ecadlib ui` prints when it starts. `key` is a one-time ticket (review 2026-11-25 F5: the run's own key
+    in a terminal ends up in scrollback, tmux and session logs and lets in any number of browsers for the whole run).
+    The link is printed only when no browser is opened and a person reads the output (a terminal): never into a log
+    file (the Altium / KiCad menu starts `ecadlib ui --no-browser` with its output in the workspace)."""
     out = f"ecadlib UI on {url}{path}  (workspace {root}; Ctrl+C to stop)"
     if browser:
         return out
     if tty:
-        return out + f"\nOpen it with this link (it carries this run's key, so keep it to yourself):\n  {AC.with_key(url + path, key)}"
+        return (out + f"\nOpen it with this link. It works once, within {AC.TYPED_S // 60} minutes, so keep it to "
+                f"yourself:\n  {AC.with_key(url + path, key)}\nFor another link, run `ecadlib start` on this computer.")
     return out + "\nThe page opens only with this run's key: open it from the Altium / KiCad menu, or with `ecadlib start`."
 
 
@@ -794,7 +846,7 @@ def open_or_say(link, opener=None, tty=None, say=None):
     """Hand the browser `link` (it carries a one-time key). When no browser opens (an SSH session, Linux with no
     desktop, WSL, a blocked browser), a person at a terminal gets the link to open themselves; a log file (the menus
     run `ecadlib ui` with their output in the workspace) only gets the plain advice, never the key. -> opened?"""
-    opener = opener or webbrowser.open
+    opener = opener or AC.opener_for(link) or webbrowser.open   # macOS: the key never on a command line
     if tty is None:
         try:
             tty = sys.stdout.isatty()                   # pythonw (the Windows app): no stdout at all
@@ -851,7 +903,10 @@ def main(argv=None):
     shown = f"[{a.host}]" if ":" in a.host and not a.host.startswith("[") else a.host   # IPv6 literal in a URL
     url, path = f"http://{shown}:{srv.server_address[1]}/", "setup" if a.setup else ""
     AC.publish(srv.server_address[1], srv.access, ws.root)   # this user's menus and a second start find the key there
-    print(start_text(url, path, ws.root, srv.access.key, not a.no_browser, sys.stdout.isatty()), flush=True)
+    tty = sys.stdout.isatty()
+    typed = srv.access.ticket(AC.TYPED_S, program=True) if a.no_browser and tty else ""   # a program could have
+    # started this one under a terminal of its own: its link answers no request (decision 2026-12-01, X1)
+    print(start_text(url, path, ws.root, typed, not a.no_browser, tty), flush=True)
     if not a.no_browser:                    # a thread: a console browser (w3m, lynx) waits for the page we serve below
         threading.Thread(target=open_or_say, args=(AC.with_key(url + path, srv.access.ticket()),), daemon=True).start()
     try:

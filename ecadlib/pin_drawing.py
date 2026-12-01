@@ -745,4 +745,7 @@ def confirm(reader, job, res, kind, packages):
         return {"status": "unchecked", "why": str(e)}
     v = judge(rd, pins, kind, packages, data, page_list)
     v["pages"] = page_list
+    got = getattr(getattr(reader, "results", None), "get_check", None)
+    if getattr(reader, "assistant", None) is not None or (callable(got) and (got(key) or {}).get("via") == "assistant"):
+        v["via"] = "assistant"                        # your assistant read the drawing (read_confirmed: decision 2026-12-01)
     return v

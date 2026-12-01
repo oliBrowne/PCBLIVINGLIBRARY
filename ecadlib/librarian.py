@@ -2637,6 +2637,17 @@ class Run:
         near, how = near_standard(text, theirs)
         if not near:
             return stay(f"it is not the standard land's package ({how})")
+        # decision of 2026-12-01 (review 2026-11-25, R3): the maker's pads must cover each lead's foot by the package
+        # table's numbers, or the land drawing's own printed numbers must confirm the read's land; else KiCad's stays
+        try:
+            cov, chow = covers_foot(text, SP.spec(pkg), theirs)
+        except Exception as e:                        # a check that breaks keeps the standard land
+            cov, chow = False, f"the check failed ({type(e).__name__})"
+        if not cov:
+            printed = CC.land_printed(job, res)
+            if not (printed and printed.get("status") == "agreed"):
+                return stay(f"its pads are not shown to cover the leads ({chow})")
+            chow = f"{printed.get('against')} confirm the read's land"
         try:
             rec = CC.land_second(rd, job, res, text, (res["sidecar"].get("route") or {}).get("model") or job.get("model")
                                  or getattr(rd, "model", None))
@@ -2654,6 +2665,8 @@ class Run:
             st["verify"].append(f"maker land: a second read of the datasheet disagrees on the pins ({said[:200]}): "
                                 "check the symbol and the pads against the datasheet")
             return stay("its second read disagrees on the pins")
+        if rec.get("via") == "assistant" or rec.get("same_pages"):   # decision of 2026-12-01 (review 2026-11-25, D4)
+            return stay("its second read is your assistant reading the same PDF again, which is not an independent check")
         if rec.get("status") != "agreed" or "pads" not in (rec.get("agreed") or ()):
             said = "; ".join(f"{d.get('field')}: read {d.get('first')}, second read {d.get('second')}"
                              for d in (rec.get("disagreed") or ())[:2]) or rec.get("why") or "it gave no pad to compare"
@@ -2697,8 +2710,8 @@ class Run:
                     pass
             return stay(f"it could not be written ({type(e).__name__})")
         st["maker_land_from"] = fp                    # the clash checks still read the standard land it replaced
-        st["tried"].append(f"maker land: the datasheet's own land replaces {old} ({how}; a second read gives every pad "
-                           "the same place and size)")
+        st["tried"].append(f"maker land: the datasheet's own land replaces {old} ({how}; {chow}; a second read gives "
+                           "every pad the same place and size)")
         return {"mode": CC.mode_of(rd.cfg), "status": "agreed", "checks": [rec], "pins": CC.pins_status([rec])}
 
     def put_datasheet(self, st, res, job, fp_name, sym_name, how=""):
@@ -2968,6 +2981,88 @@ def near_standard(mine, theirs):
             return False, f"pad {n} is {d:.2f} mm from the standard pad, {w:g} x {h:g} against {qw:g} x {qh:g}"
         worst = max(worst, d)
     return True, f"{len(A)} pads within {worst:.2f} mm of the standard land's"
+
+
+FOOT_TOL, FOOT_WIDTH_TOL = 0.05, 0.02     # mm: eval.score's TOL["pos"]; a pad's width against the lead's nominal
+
+
+def covers_foot(mine, entry, theirs=None):
+    """Decision of 2026-12-01 (review 2026-11-25, R3; Oliver: "yes"): the maker's land `mine` (.kicad_mod text) is kept
+    only when each lead's pad covers that lead's foot by the package table's own numbers (`entry`, a stdparts.packages()
+    entry), never by the read's: its outer end reaches the nominal lead tip (lead_span / 2; the body's end for a chip,
+    QFN or DFN), its inner end reaches the nominal heel (the tip less terminal_length nom), and it is at least as wide as
+    the lead (terminal_width nom; a chip's pad may be narrower than its body). A pad far larger than the rest (an
+    exposed pad) has no lead. The pads are matched by number on the standard land `theirs` built from the same entry
+    (built from the entry when not given), each in its own frame about the footprint's origin. A pad the standard land puts
+    on no lead (a small exposed pad) is not checked, and where KiCad's checked land itself stops short of the nominal
+    foot the maker's pad need reach only as far as it does. Missing numbers (a hand-drawn KiCad land with no lead
+    table): False. -> (True, how) or (False, why)."""
+    from . import footprint_bench as B, footprint_gen as FG, stdparts as SP
+    t = entry.get("package_type")
+    try:
+        T = FG.dim(entry.get("terminal_length"))
+        inner = FG.dim(entry.get("inner_span")) if not T else None
+        W = FG.dim(entry.get("terminal_width")) if t != "chip" else None
+        if t in ("gullwing", "qfp"):
+            sx = FG.dim(entry.get("lead_span"))
+            sy = FG.dim(entry.get("lead_span_y") or entry.get("lead_span"))
+        elif t in ("qfn", "chip"):
+            sx, sy = FG.dim(entry.get("body_length")), FG.dim(entry.get("body_width"))
+        else:
+            sx = sy = None
+    except (KeyError, TypeError, ValueError):
+        sx = sy = T = inner = None
+    if not (T or inner) or not (sx or sy) or (t not in ("chip",) and not W):
+        return False, f"the package table gives no lead foot for a {t or 'package of this kind'} to check its pads against"
+    try:
+        pa = B.numbers(mine)["pads"]
+        pb = B.numbers(theirs if theirs is not None else SP.build(entry["name"])[0])["pads"]
+    except Exception as e:
+        return False, f"not readable ({type(e).__name__})"
+
+    # in each footprint's own frame (its origin is where the part is placed), never re-centred on the pads: a land
+    # off-centre about its origin leaves the far leads short of their pads (code review 2026-12-01)
+    if not pa or not pb:
+        return False, "no pads"
+    A, Bc = ({str(p[0]): (p[1], p[2], p[3], p[4]) for p in ps} for ps in (pa, pb))
+    areas = sorted(q[2] * q[3] for q in Bc.values())
+    big = 4 * areas[len(areas) // 2] if len(areas) > 2 else float("inf")
+    two = None
+    if len(Bc) == 2:
+        (x1, y1, _, _), (x2, y2, _, _) = Bc.values()
+        two = "x" if abs(x1 - x2) >= abs(y1 - y2) else "y"
+    n = 0
+    for num, (x, y, w, h) in sorted(A.items()):
+        if num not in Bc:
+            return False, f"pad {num} is not the standard land's"
+        qx, qy, qw, qh = Bc[num]
+        if qw * qh >= big:
+            continue                                  # an exposed pad: no lead to cover
+        on_x = two == "x" if two else qw >= 1.2 * qh if (qw >= 1.2 * qh or qh >= 1.2 * qw) else abs(qx) >= abs(qy)
+        c, l, across, span = (abs(x), w, h, sx) if on_x else (abs(y), h, w, sy)
+        qc, ql = (abs(qx), qw) if on_x else (abs(qy), qh)
+        if not span:
+            return False, f"the package table gives no lead span for pad {num}'s side"
+        toe = span[1] / 2
+        heel = toe - T[1] if T else inner[1] / 2
+        if qc + ql / 2 < heel:
+            continue                                  # the standard land puts no lead there (a small exposed pad)
+        # where KiCad's checked land itself stops short of the nominal foot (a QFN's inner ends kept clear of a large
+        # exposed pad), the maker's pad need reach only as far as the standard pad does
+        toe, heel = min(toe, qc + ql / 2), max(heel, qc - ql / 2)
+        why = []
+        if c + l / 2 < toe - FOOT_TOL:
+            why.append(f"its outer end at {c + l / 2:.2f} mm is short of the lead tip at {toe:.2f}")
+        if c - l / 2 > heel + FOOT_TOL:
+            why.append(f"its inner end at {c - l / 2:.2f} mm is past the lead's heel at {heel:.2f}")
+        if W and across < W[1] - FOOT_WIDTH_TOL:
+            why.append(f"it is {across:g} mm wide, narrower than the lead ({W[1]:g})")
+        if why:
+            return False, f"pad {num} does not cover its lead's foot by the package table: " + "; ".join(why)
+        n += 1
+    if not n:
+        return False, "no lead pad to check"
+    return True, f"{n} pads cover their leads' feet by the package table's numbers"
 
 
 def lands_agree(a, b):
@@ -3359,7 +3454,9 @@ def read_confirmed(res, job, got, drawn=None):
             why.append(f"{v['pins']} pins agree with the {v.get('where', 'pin table')} on PDF page {v['page']} (text layer)")
         elif v["status"] == "unchecked" and not v.get("doubt") and drawn is not None:   # no pin table in the text: the pinout DRAWING, read
             d = drawn() or {}                                   # again from pictures and checked in code (pin_drawing)
-            if d.get("status") != "agreed":
+            # the read's own symbol confirmed by your assistant's look at the drawing is the same assistant twice:
+            # not independent (decision 2026-12-01, review 2026-11-25 D4); a KiCad symbol's check is another matter
+            if d.get("status") != "agreed" or d.get("via") == "assistant":
                 return None
             why.append(f"{d['why']}, read again from pictures of PDF page{'s' if len(d.get('pages') or ()) > 1 else ''} "
                        f"{', '.join(map(str, d.get('pages') or ()))}")

@@ -681,8 +681,8 @@ class Workspace:
 
     def _approve_cost(self, q, approved_usd, over_limit_ok, price_unknown_ok, what=""):
         """ai_cost.approve for every paid step. Review 2026-11-23 (2.3): when the step was asked for over MCP, the
-        approval is the person's, not the call's arguments: their grant of this quote (`ecadlib confirm`) or the cap
-        they set themselves in the rules file (confirm.spend); without either nothing starts (confirm.NeedsPerson)."""
+        approval is the person's, not the call's arguments: their grant of this quote (on the ecadlib page) or the cap
+        they set themselves on their setup page (confirm.spend, own_cap); without either nothing starts (confirm.NeedsPerson)."""
         from . import ai_cost as AC, confirm as CF
         if CF.caller():
             approved_usd, over_limit_ok, price_unknown_ok = CF.spend(self.root, q, approved_usd, what)
