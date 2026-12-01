@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from ..localserver import NoLookupBind
 from pathlib import Path
-from urllib.parse import parse_qs, quote, unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, unquote_plus, urlparse
 
 from ..app import WAITING, LibraryBusy, Workspace
 from .. import easy_setup as ES
@@ -35,7 +35,15 @@ LOCAL_HEADERS = {"X-Frame-Options": "DENY", "Content-Security-Policy": "frame-an
 # A file of the workspace, downloaded: whatever it holds, a browser shown it runs nothing in it.
 FILE_CSP = "sandbox; default-src 'none'; frame-ancestors 'none'"
 PAGES = {"/": "index.html", "/index.html": "index.html", "/setup": "setup.html"}
-KEY_IN_LOG = re.compile(r"([?&]key=)[^&\s\"']*")
+_QUERY_PAIR = re.compile(r"([?&])([^=&\s\"'#]*)=([^&\s\"'#]*)")
+
+
+def redact_log(line):
+    """A request log line with the value of every `key` in a query blanked. The name is read the way the server
+    reads it (parse_qs decodes it), so `?%6Bey=<ticket>` is blanked too (review 2026-11-25 F6)."""
+    def one(m):
+        return m.group(0) if unquote_plus(m.group(2)).strip().lower() != "key" else f"{m.group(1)}{m.group(2)}=..."
+    return _QUERY_PAIR.sub(one, line)
 # Shown instead of a page to a browser that has no key of this run (review 2026-11-23, 2.1). No script, no values.
 NO_KEY_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><title>ecadlib</title>
 <meta name="viewport" content="width=device-width, initial-scale=1"></head>
@@ -315,7 +323,7 @@ def make_handler(ws: Workspace, access=None):
         access_ = access
 
         def log_message(self, fmt, *args):                 # (the key of a link never reaches the log)
-            sys.stderr.write("ui: " + KEY_IN_LOG.sub(r"\1...", fmt % args) + "\n")
+            sys.stderr.write("ui: " + redact_log(fmt % args) + "\n")
 
         def _send(self, code, body, ctype="application/json", headers=None):
             data = body if isinstance(body, bytes) else (json.dumps(body) if ctype == "application/json" else body).encode()
