@@ -271,3 +271,34 @@ def test_an_idle_connection_does_not_stall_the_nexar_signin():
         assert not th.is_alive() and out.get("code") == "abc", out
     finally:
         idle.close()
+
+
+# ------------------------------------------------------------------ independent review of this branch (2026-12-01)
+@lite
+def test_a_gitlab_token_on_this_computer_is_checked_with_its_port(tmp_path, monkeypatch):
+    import os, sys
+    from ecadlib import forge as F, keyhosts as KH
+    if not sys.platform.startswith("linux") or not hasattr(os, "getuid"):
+        print("  (Linux only: skipped)")
+        return
+    monkeypatch.setenv("ECADLIB_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(KH, "PROC_NET", _proc(tmp_path, [("0100007F:1F90", "0A", os.getuid() + 1000)]))   # :8080
+    assert F.token_refused("MY_TOKEN", "http://127.0.0.1:8080/api/v4", {})
+    assert F.token_refused("MY_TOKEN", "http://127.0.0.1:9090/api/v4", {}) is None
+    assert not KH.ok("MY_TOKEN", "127.0.0.1")                      # no port to check: not trusted
+
+
+def test_scrub_keeps_datasheet_file_names_and_short_lower_case_words():
+    for s in ("GET https://www.mouser.com/datasheet/2/308/1/NCP1117_D-2310371.pdf 404",
+              "GET https://ww1.microchip.com/downloads/en/DeviceDoc/ATmega328P-Data-Sheet-DS40002061B.pdf 404",
+              "the key part is lm358dr2g", "token count was 4096tokens"):
+        assert B.scrub(s) == s, B.scrub(s)
+
+
+def test_scrub_more_shapes():
+    got = B.scrub("POST https://acme-fn.azurewebsites.net/api/notify?code=zx81lm20pqrs failed")
+    assert "zx81lm20pqrs" not in got and "acme-fn.azurewebsites.net" in got
+    for s in ("[AcmeCorp/bom.csv]", "<AcmeCorp/bom.csv>"):
+        assert "AcmeCorp" not in B.scrub(s), B.scrub(s)
+    got = B.scrub("POST https://n8n.example.com/webhook/123e4567-e89b-12d3-a456-426614174000 failed")
+    assert "]]" not in got and "426614174000" not in got, got

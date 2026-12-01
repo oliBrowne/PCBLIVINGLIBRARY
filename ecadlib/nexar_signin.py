@@ -117,6 +117,8 @@ def wait_for_code(redirect, state, timeout=300, ready=None, cancel=None):
     host, port, path = parse_redirect(redirect)
     got, done, stray = {}, threading.Event(), []
 
+    first = threading.Lock()
+
     class Handler(BaseHTTPRequestHandler):
         timeout = 10                                            # a connection that sends nothing is dropped
 
@@ -130,10 +132,11 @@ def wait_for_code(redirect, state, timeout=300, ready=None, cancel=None):
                 stray.append(1)
                 self.send_error(400, "not this sign-in")
                 return
-            if not done.is_set():
-                got.update(q)
-                done.set()
-            ok = "code" in got and got.get("state") == state
+            with first:                                         # one thread per connection: the first answer wins
+                if not done.is_set():
+                    got.update(q)
+                    done.set()
+                ok = "code" in got and got.get("state") == state
             body = ("<h2>ecadlib is signed in to Altium 365.</h2><p>You can close this tab.</p>" if ok else
                     "<h2>ecadlib could not sign in.</h2><p>Go back to ecadlib for the reason.</p>").encode()
             self.send_response(200)

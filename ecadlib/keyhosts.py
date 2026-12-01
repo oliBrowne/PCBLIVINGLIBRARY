@@ -126,7 +126,9 @@ PROC_NET = "/proc/net"
 
 def another_accounts_port(url_or_host, proc=None):
     """Does another account of this computer listen on the port of this local address? Linux only (the kernel's
-    socket list names each listener's owner); elsewhere, and when the port cannot be told, no. root is never
+    socket list names each listener's owner); elsewhere no. A bare host with no port to check counts as yes on
+    Linux (fail closed: callers pass the whole URL). The list is read when the key is about to go, so a server
+    another account starts on the port after that is not seen; nor is anything when /proc cannot be read. root is never
     "another account" (docker-proxy for a container's server; root can read the key file anyway). Review 2026-11-23
     M6: a key sent to "localhost" on a shared computer went to whichever account's server held that port."""
     if not sys.platform.startswith("linux") or not hasattr(os, "getuid"):
@@ -136,8 +138,8 @@ def another_accounts_port(url_or_host, proc=None):
         return False
     scheme, _, port = got
     port = port or {"http": 80, "https": 443}.get(scheme)
-    if not port:
-        return False
+    if not port:                                      # a bare host: the port cannot be checked, so it is not trusted
+        return True
     want, mine = f":{int(port):04X}", (0, os.getuid())
     for table in ("tcp", "tcp6"):
         try:

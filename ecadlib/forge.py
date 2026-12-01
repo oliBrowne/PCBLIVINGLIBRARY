@@ -261,11 +261,11 @@ def token_refused(tok_env, api, env=None):
     from . import keyhosts as KH
     env = os.environ if env is None else env
     host = KH.host_of(api)
-    if KH.ok(tok_env, host, env):
+    if KH.ok(tok_env, api if host else host, env):     # the whole URL: its port is checked on this computer
         return None
     if host and host == KH.host_of(env.get("CI_SERVER_HOST")) and KH.HOMES.get(tok_env, ("gitlab.com",)) == ("gitlab.com",):
         return None                                  # a GitLab token (or a name of your own) on its own CI server
-    return KH.refusal(tok_env, host, "the token")
+    return KH.refusal(tok_env, api if host else host, "the token")
 
 
 def client(cfg, remote, env, session=None):

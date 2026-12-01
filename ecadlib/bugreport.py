@@ -36,11 +36,12 @@ _WEBHOOK = re.compile(r"(?i)\b(https?://(?:hooks\.slack\.com|[\w.-]*webhook\.off
                       r"|discord(?:app)?\.com/api/webhooks|[\w.-]+(?::\d+)?(?:/[^\s/\"'<>]+)*?/(?:web)?hooks?))/[^\s\"'<>)\]]+")
 # review 2026-11-23: a short key with no known look, named as one: "key 'DK_CLIENT' value Zx81Lm20PqRs", "mouser key
 # Zx81Lm20PqRs". After a word that says key / token / secret / password, the next word of 8 or more characters that
-# has small letters and digits is blanked (a part number has no small letters, a word has no digits; 2026-12-01: a
-# key in small letters only, "mouser key zx81lm20pqrs", too).
+# mixes capitals, small letters and digits is blanked (a part number has no small letters, a word has no digits);
+# 2026-12-01: one of 12 or more in small letters and digits only too ("mouser key zx81lm20pqrs"; a lower-case part
+# number such as lm358dr2g is shorter).
 _NAMED = re.compile(r"(?i)((?<![A-Za-z0-9])(?:api[_ -]?key|key|token|secret|password|passwd|credentials?)(?![A-Za-z0-9])"
-                    r"[^\n]{0,40}?(?<![A-Za-z0-9_\-]))((?-i:(?=[A-Za-z0-9_\-+/=]*[a-z])"
-                    r"(?=[A-Za-z0-9_\-+/=]*\d)[A-Za-z0-9_\-+/=]{8,}))(?![A-Za-z0-9_\-])")
+                    r"[^\n]{0,40}?(?<![A-Za-z0-9_\-]))((?-i:(?=[A-Za-z0-9_\-+/=]*[a-z])(?=[A-Za-z0-9_\-+/=]*\d)"
+                    r"(?:(?=[A-Za-z0-9_\-+/=]*[A-Z])[A-Za-z0-9_\-+/=]{8,}|[A-Za-z0-9_\-+/=]{12,})))(?![A-Za-z0-9_\-])")
 # review 2026-11-23: folders outside the home folder (D:\Projects\AcmeCorp\Board-X1, /srv/eng/acme) and below it
 # (~/Projects/AcmeCorp) carry customer and project names. Every folder and file name of a full path that is not one
 # of the names below becomes [folder] / [file].ext; relative paths (ecadlib/x.py in a traceback) are not touched.
@@ -60,13 +61,18 @@ _PATH = re.compile(r"(?<![A-Za-z0-9])(?:[A-Za-z]:|\\\\[^\\/\s\"']+|~)(\\|/)(?:[^
 # review 2026-11-23 M7 (2026-12-01): webhook addresses of shapes the list above does not know. In any web address,
 # what follows a host or a path part that says "hook" goes, and so does a path part that looks made up (16 or more
 # characters mixing letters and digits: a token, not a word or a file name).
-_URL = re.compile(r"(?i)\b(https?://[^\s/\"'<>)\]]+)(/[^\s?#\"'<>)\]]*)")
+_URL = re.compile(r"(?i)\b(https?://[^\s/\"'<>)\]]+)(/[^\s?#\"'<>)]*)")
+_URL_CODE = re.compile(r"(?i)([?&](?:code|sig|signature|auth|hook)=)[^&\s\"'<>)\]#]+")   # Azure / AWS style URL secrets
 # relative paths (customers/AcmeCorp/bom.csv, ..\AcmeCorp\x.xlsx): the folder names ecadlib does not know go, as in
 # full paths. Only a path that ends in a file name with an extension, so "and/or", "N/A" and "1/2 W" stay.
-_REL_PATH = re.compile(r"(?<![\w:/.\]>~\\<%\-\[])((?:\.\.?|[\w\-][\w.\-]*)([\\/])(?:[\w.\-]+\2)*[\w\-][\w.\-]*\.[A-Za-z0-9]{1,8})(?![\w\\/])")
+_REL_PATH = re.compile(r"(?<![\w:/.\]>~\\%\-])((?:\.\.?|[\w\-][\w.\-]*)([\\/])(?:[\w.\-]+\2)*[\w\-][\w.\-]*\.[A-Za-z0-9]{1,8})(?![\w\\/])")
 
 
 def _made_up(seg):
+    """A path part that is a token: 16 or more characters mixing letters and digits, and not a file name
+    (NCP1117_D-2310371.pdf, ATmega328P-Data-Sheet-DS40002061B.pdf stay)."""
+    if re.search(r"\.[A-Za-z][A-Za-z0-9]{0,7}$", seg):
+        return False
     return len(seg) >= 16 and re.search(r"\d", seg) and re.search(r"[A-Za-z]", seg)
 
 
@@ -198,6 +204,7 @@ def scrub(text):
         text = rx.sub("[secret]", text)
     text = _WEBHOOK.sub(lambda m: m.group(1) + "/[secret]", text)
     text = _URL.sub(_anon_url, text)
+    text = _URL_CODE.sub(lambda m: m.group(1) + "[secret]", text)
     text = _USERINFO.sub(lambda m: m.group(1) + "[user]:[secret]@", text)
     text = _BEARER.sub(lambda m: m.group(1) + " [secret]", text)
     text = _QUOTED.sub(lambda m: m.group(1) + m.group(2)[0] + "[secret]" + m.group(2)[0], text)   # 'a pass phrase'
