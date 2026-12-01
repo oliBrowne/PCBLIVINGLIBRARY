@@ -38,7 +38,7 @@ assistant you already use (see [no API key](#no-api-key)).
 ## The whole life of a part
 
 **1. Bring in the BOM.** Altium BOMs and ActiveBOMs, an Altium project (`.PrjPcb` / `.SchDoc`), KiCad BOMs and
-schematics, or a hand-made CSV/XLSX, with whatever column names it has. Each line comes back as already in your
+schematics, or a hand-made CSV, XLSX or old XLS, with whatever column names it has. Each line comes back as already in your
 library, available from a source, needs a footprint, or DNP. `ecadlib where-used` shows which projects use which part.
 
 **2. Fill the library.** Your own libraries first, then the official KiCad libraries, then EasyEDA/LCSC (an unofficial

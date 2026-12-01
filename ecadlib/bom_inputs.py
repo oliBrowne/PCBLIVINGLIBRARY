@@ -368,6 +368,88 @@ def xlsx_hidden(path):
     return out
 
 
+def xls_read(path):
+    """An old binary Excel workbook (.xls, Excel 97-2003) through xlrd (BSD-3; .xlsx needs no xlrd):
+    ({sheet name: rows of cell values}, hidden as xlsx_hidden gives it, merged as xlsx_merged gives it). Values are
+    None (empty / error cell), str, float, bool or datetime, as pandas would give them. ImportError when xlrd is not
+    installed; ValueError for a file xlrd can't read (truncated, encrypted, not a workbook)."""
+    import os
+    import xlrd                                                # ImportError: the caller says what to install
+    with open(os.devnull, "w") as log:                         # xlrd prints its warnings; stdout is MCP's JSON-RPC
+        try:                                                   # ragged_rows: a stray cell at IV65536 is one cell,
+            try:                                               # not 16 million padded ones
+                wb = xlrd.open_workbook(str(path), formatting_info=True, ragged_rows=True, logfile=log)
+            except Exception:                                  # formatting records xlrd is strict about (files from
+                wb = xlrd.open_workbook(str(path), ragged_rows=True, logfile=log)   # other writers): no hidden / merged
+        except Exception as e:                                 # xlrd / compdoc / struct errors on a broken file
+            if _password_protected(path, e):
+                raise ValueError(f"{path}: the workbook is password-protected; open it in Excel, remove the password "
+                                 "(File > Info > Protect Workbook), save it and try again") from e
+            raise ValueError(f"{path}: not a readable Excel workbook ({type(e).__name__}: {e})") from e
+    sheets, hidden, merged = {}, {}, {}
+    try:
+        for sh in wb.sheets():
+            if sh.visibility:                                  # 1 hidden, 2 very hidden
+                hidden[sh.name] = None
+            else:
+                hidden[sh.name] = {c for c, info in (sh.colinfo_map or {}).items() if info.hidden}
+            spans = sorted((r0, c0, r1 - 1, c1 - 1) for r0, r1, c0, c1 in (sh.merged_cells or ()))   # xlrd: ends exclusive
+            if spans:
+                merged[sh.name] = spans
+            sheets[sh.name] = [[_xls_value(t, v, wb.datemode) for t, v in zip(sh.row_types(r), sh.row_values(r))]
+                               for r in range(sh.nrows)]          # each row only as long as its last cell
+    except Exception as e:
+        raise ValueError(f"{path}: not a readable Excel workbook ({type(e).__name__}: {e})") from e
+    return sheets, hidden, merged
+
+
+def _password_protected(path, err):
+    """An .xls encrypted by Excel (xlrd says so), or an .xlsx / .xls with a password to open: Excel saves those as an
+    OLE file holding an 'EncryptedPackage' stream, so they look like an old .xls to the reader."""
+    if "encrypted" in str(err).lower():
+        return True
+    try:
+        import olefile
+        with olefile.OleFileIO(str(path)) as ole:
+            return ole.exists("EncryptedPackage")
+    except Exception:
+        return False
+
+
+def _xls_value(t, v, datemode):
+    import datetime
+    import xlrd
+    if t == xlrd.XL_CELL_TEXT:
+        return v
+    if t == xlrd.XL_CELL_NUMBER:
+        return v
+    if t == xlrd.XL_CELL_BOOLEAN:
+        return bool(v)
+    if t == xlrd.XL_CELL_DATE:
+        try:
+            if 0 <= v < 1:                                     # a time of day only, as .xlsx gives it: 12:30:00
+                return datetime.time(*xlrd.xldate.xldate_as_tuple(v, datemode)[3:])
+            return xlrd.xldate.xldate_as_datetime(v, datemode)
+        except Exception:                                      # out of range: keep the number
+            return v
+    return None                                                # empty, blank, error (#N/A)
+
+
+def xls_hidden(path):
+    """xlsx_hidden for an old .xls; {} when it can't be read."""
+    try:
+        return xls_read(path)[1]
+    except (ImportError, ValueError):
+        return {}
+
+
+def xls_merged(path):
+    """xlsx_merged for an old .xls; {} when it can't be read."""
+    try:
+        return xls_read(path)[2]
+    except (ImportError, ValueError):
+        return {}
+
 def _rich_text(si):
     """The text of a shared / inline string (<si> or <is>): its <t>, or its rich-text runs' <r><t>. Not the phonetic
     readings (<rPh><t>: the furigana Japanese Excel keeps beside the text)."""

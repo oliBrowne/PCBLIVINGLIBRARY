@@ -138,7 +138,9 @@ def test_open_or_say_and_the_menus_use_it_on_macos(tmp_path, monkeypatch):
     monkeypatch.setattr(AC.sys, "platform", "darwin")
     seen = []
     monkeypatch.setattr(AC, "mac_open", lambda u: seen.append(("mac", u)) or True)
-    monkeypatch.setattr(webbrowser, "open", lambda u: seen.append(("py", u)) or True)
+    fake = lambda u: seen.append(("py", u)) or True
+    monkeypatch.setattr(webbrowser, "open", fake)
+    monkeypatch.setattr(AC, "_STDLIB_OPEN", fake)                  # as if it were Python's own
     assert S.open_or_say("http://127.0.0.1:8765/?key=SECRET_T", tty=True, say=seen.append)
     assert AM._open("http://127.0.0.1:8765/?key=SECRET_V")
     assert ("mac", "http://127.0.0.1:8765/?key=SECRET_T") in seen and ("mac", "http://127.0.0.1:8765/?key=SECRET_V") in seen
@@ -302,3 +304,17 @@ def test_scrub_more_shapes():
         assert "AcmeCorp" not in B.scrub(s), B.scrub(s)
     got = B.scrub("POST https://n8n.example.com/webhook/123e4567-e89b-12d3-a456-426614174000 failed")
     assert "]]" not in got and "426614174000" not in got, got
+
+
+@lite
+def test_a_stand_in_webbrowser_open_is_used_on_macos_too(tmp_path, monkeypatch):
+    """macOS CI hung (12-01): a test's stand-in browser (webbrowser.open replaced) was bypassed for osascript, the
+    real browser opened instead, and the test's server waited forever for its stand-in."""
+    import webbrowser
+    from ecadlib.ui import access as AC
+    monkeypatch.setattr(AC.sys, "platform", "darwin")
+    seen = []
+    monkeypatch.setattr(AC, "mac_open", lambda u: seen.append(("mac", u)) or True)
+    monkeypatch.setattr(webbrowser, "open", lambda u: seen.append(("py", u)) or True)
+    assert S.open_or_say("http://127.0.0.1:8765/?key=T", tty=False, say=seen.append)
+    assert seen == [("py", "http://127.0.0.1:8765/?key=T")], seen

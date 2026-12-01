@@ -108,8 +108,8 @@ and records it with your name in the library's ledger, like `release-check --all
 when a file is missing), `d` open the datasheet (at the page a reason names),
 `s` skip, `q` quit. A release anyway counts only with that ledger record: an `allow` block typed into plan.json
 releases nothing. `release-check --allow` and `librarian --allow` ask for the reason at a terminal and refuse without
-`--reason` elsewhere. `ecadlib confirm [ID]` answers what an assistant asked for over MCP (a release anyway, a
-sign-off, a paid run): see [mcp.md](mcp.md). With `--yes`, or when not on a terminal, it never asks: it prints each part with the commands that
+`--reason` elsewhere. `ecadlib confirm [ID]` shows what an assistant asked for over MCP (a release anyway, a
+sign-off, a paid run) and opens the ecadlib page where you answer it: see [mcp.md](mcp.md). With `--yes`, or when not on a terminal, it never asks: it prints each part with the commands that
 fix it. Without PLAN it reviews every plan in the workspace. Exit 2 while anything is still held.
 
 ## Easy setup: the Windows installer, the setup page and stored keys

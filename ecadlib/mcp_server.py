@@ -29,12 +29,12 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "upload_bom",
      "description": "Put a BOM into the workspace when the file is not on this computer (a remote client, or a BOM the "
-                    "user pasted): content is the CSV / TSV text, or content_base64 an .xlsx file. Returns the `bom` path "
+                    "user pasted): content is the CSV / TSV text, or content_base64 an .xlsx or .xls file. Returns the `bom` path "
                     "to pass to triage_bom, librarian_run and the other BOM tools.",
      "inputSchema": {"type": "object", "required": ["filename"],
                      "properties": {"filename": {"type": "string", "description": "e.g. my_board.csv"},
                                     "content": {"type": "string", "description": "the file's text (CSV / TSV)"},
-                                    "content_base64": {"type": "string", "description": "the file's bytes, base64 (.xlsx)"}}}},
+                                    "content_base64": {"type": "string", "description": "the file's bytes, base64 (.xlsx / .xls)"}}}},
     {"name": "triage_bom",
      "description": "Triage a BOM (CSV/XLSX path) against the local library and part sources. Returns one row per line with "
                     "status in_library / in_library (generated footprint) / available_easyeda / easyeda_footprint_only / "
@@ -104,8 +104,8 @@ TOOLS = [
     {"name": "release_check",
      "description": "Re-run the release check on the librarian's plan for a BOM. allow asks to release the named held "
                     "parts despite their failures: that is the person's decision, so the first call releases nothing "
-                    "and answers with a command (`ecadlib confirm ID`) for the person to run in a terminal, where they "
-                    "see why each part is held and give their reason; call again afterwards. unallow takes a release "
+                    "and answers with a request for the person to answer on the ecadlib page (`ecadlib confirm ID` shows "
+                    "it), where they see why each part is held and give their reason; call again afterwards. unallow takes a release "
                     "anyway back. Held parts are never pushed to Altium 365.",
      "inputSchema": {"type": "object", "required": ["bom"],
                      "properties": {"bom": {"type": "string"},
@@ -147,7 +147,7 @@ TOOLS = [
     {"name": "approve_part",
      "description": "Ask for a person's approve or reject decision for one plan part (reject needs a comment). A sign-off "
                     "is the person's own, under their own name, so this records nothing by itself: it answers with a "
-                    "command (`ecadlib confirm ID`) for the person to run in a terminal; once they have, the same call "
+                    "request for the person to answer on the ecadlib page (`ecadlib confirm ID` shows it); once they have, the same call "
                     "returns the recorded decision. user is not used. Logged in approvals_audit.jsonl.",
      "inputSchema": {"type": "object", "required": ["bom", "part", "decision"],
                      "properties": {"bom": {"type": "string"}, "part": {"type": "string"},
@@ -729,10 +729,11 @@ Rules:
 - Money: librarian_run never pays for a model. ai_read, datasheet_batch, house_style_guide, visual_check and
   apply_house_style ai cost money and need approved_usd: show the quote (ai_quote, datasheet_estimate, learn_house_style
   ai, visual_check render_only, apply_house_style ai without approved_usd), wait for the user's yes, pass that amount.
-  The amount you pass is not the approval: unless the user set their own cap ([datasheet] max_cost_usd in ecadlib.toml)
-  the call answers with `ecadlib confirm ID` for the user to run in a terminal; call again once they have.
+  The amount you pass is not the approval: unless the user set their own cap on their setup page, the call answers
+  with a request for the user to answer on the ecadlib page (`ecadlib confirm ID` shows it); call again once they have.
 - You cannot approve, reject or release parts anyway: release_check allow and approve_part answer with
-  `ecadlib confirm ID` for the user to run in a terminal (it records their name and reason); call again afterwards.
+  a request for the user to answer on the ecadlib page (it records their name and reason; `ecadlib confirm ID` shows
+  it). You cannot answer it yourself; call again afterwards.
 - altium365_push defaults to a dry run; a real run only when the user asked for it.
 - BOM and file paths are absolute, or relative to the workspace folder (workspace_info shows it).
 - Show held parts' `text` and `fix` sentences to the user as written."""

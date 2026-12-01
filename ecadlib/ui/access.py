@@ -41,16 +41,25 @@ class Access:
     def __init__(self):
         self.key = secrets.token_urlsafe(32)
         self.sessions, self.tickets, self.lock = {}, {}, threading.Lock()   # session -> made at; ticket -> [until, session]
+        # sessions a program made (with the run's key, or a link it asked for with that key): they use the page, but
+        # never answer what only the person may answer (session(); code review 2026-12-01)
+        self.program, self.program_tickets = set(), set()
 
 
-    def ticket(self, life=TICKET_S):
-        """A key for one link: `?key=<ticket>` is answered once, within `life` seconds."""
+    def ticket(self, life=TICKET_S, program=False):
+        """A key for one link: `?key=<ticket>` is answered once, within `life` seconds. program: asked for over
+        /api/access/ticket with the run's key (a menu, a second start, any program of this user's): its session is a
+        program's (session() refuses it). The links this run opens itself, or prints for the person at its terminal
+        (`ecadlib ui --no-browser`, TYPED_S), are the person's."""
         now = time.monotonic()
         with self.lock:
             for t in [t for t, (until, _) in self.tickets.items() if until + KEEP_S < now]:
                 del self.tickets[t]
+                self.program_tickets.discard(t)
             t = secrets.token_urlsafe(24)
             self.tickets[t] = [now + life, None]
+            if program:
+                self.program_tickets.add(t)
             return t
 
     def _session(self):
@@ -68,7 +77,9 @@ class Access:
             return None
         with self.lock:
             if _same(value, self.key):                      # the run's key (this user's own program): any number of times
-                return self._session()
+                s = self._session()
+                self.program.add(s)
+                return s
             hit = None
             for t in self.tickets:                          # every ticket is compared: no early exit to time
                 if _same(value, t):
@@ -82,12 +93,28 @@ class Access:
             if time.monotonic() > until:
                 return None
             self.tickets[hit][1] = self._session()
+            if hit in self.program_tickets:
+                self.program.add(self.tickets[hit][1])
             return self.tickets[hit][1]
 
     def owner(self, value):
         """Is this the run's key itself (this user's own program, which read it from the run file)? Only that may
         ask for a new link: a page's session cannot hand the page on to another browser."""
         return isinstance(value, str) and bool(value) and _same(value, self.key)
+
+    def session(self, value):
+        """Is this header value a browser session of a link this run opened itself (not the run's key, and not a
+        session a program made with it: the run's key in a link, a ticket asked for with it)? What
+        only the person may answer (ecadlib.confirm: a release anyway, a sign-off, a paid run asked for over MCP) is
+        answered with a session only, never with the run's key that this user's programs read from the run file."""
+        if not isinstance(value, str) or not value or _same(value, self.key):
+            return False
+        with self.lock:
+            hit = None
+            for s in self.sessions:
+                if _same(value, s):
+                    hit = s
+            return hit is not None and hit not in self.program
 
     def allowed(self, value):
         """Is this header value a session of this run (or the run's key, sent by the same person's own program)?"""
@@ -101,14 +128,21 @@ class Access:
 
 
 # ------------------------------------------------------------------ handing a link to the browser
+import webbrowser as _wb
+_STDLIB_OPEN = _wb.open                 # Python's own (see opener_for)
+
+
 def opener_for(link, platform=None):
     """The way to hand `link` to the person's browser, or None for Python's own `webbrowser.open`.
     Review 2026-11-23 I2: a key on a program's command line can be read by every account on the computer (`ps`), and
     whoever uses a one-time key before the person's browser gets the page. Linux refuses other accounts' connections
     (other_account), Windows hides other accounts' command lines. On macOS the link goes to `osascript` on its
     standard input and from there to the default browser as an Apple Event: never on a command line, whatever the
-    BROWSER setting says (with BROWSER set, Python would start that program with the link as an argument)."""
-    if (platform or sys.platform) != "darwin" or "key=" not in str(link):
+    BROWSER setting says (with BROWSER set, Python would start that program with the link as an argument).
+    When something has put its own `webbrowser.open` in place (a test's stand-in browser, a program embedding
+    ecadlib), that is what is used: it is not this module's to bypass."""
+    import webbrowser
+    if (platform or sys.platform) != "darwin" or "key=" not in str(link) or webbrowser.open is not _STDLIB_OPEN:
         return None
     return mac_open
 

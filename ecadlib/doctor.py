@@ -19,7 +19,7 @@ from . import userconfig as UC
 
 LEVELS = ("OK", "WARN", "FAIL")
 CORE = (("requests", "requests"), ("pandas", "pandas"), ("openpyxl", "openpyxl"), ("jsonschema", "jsonschema"),
-        ("olefile", "olefile"))
+        ("olefile", "olefile"), ("xlrd", "xlrd"))
 OPTIONAL = (("PIL", "pillow", "visual-check pictures"), ("pypdf", "pypdf", "datasheet page trimming"),
             ("pdfplumber", "pdfplumber", "datasheet ordering tables read by column"),
             ("pypdfium2", "pypdfium2", "datasheet page pictures (pdftoppm works too)"),

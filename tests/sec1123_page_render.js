@@ -88,6 +88,7 @@ const RENDER = {
   ai: d => { showAi(d); styleAi(d); },
   ai_cost: d => showAi(null, d),
   lines: d => jobLines($el("#busylines"), d.lines),
+  confirm: async d => { API["/api/confirm"] = d; await loadConfirm(); },
   errors: d => { banner($el("#x3"), d.error); showErr(new Error(d.error)); nextStep($el("#x4"), esc(d.error), [d.error, d.error]); },
 };
 globalThis.RUN = async (name, d, base) => {

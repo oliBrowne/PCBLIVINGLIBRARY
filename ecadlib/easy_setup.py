@@ -139,7 +139,13 @@ def state(ws_root, environ=None):
                            "key_url": p[5], "note": p[6]} for p in PROVIDERS],
             "keys": keys, "detected": found, "installed": s.get("installed") or {},
             "lookups": LK.state(environ), "altium365": a365_state(raw), "crash_reports": crash_reports_state(),
-            "can_restart": RESTART is not None, "config_dir": str(UC.config_dir())}
+            "can_restart": RESTART is not None, "config_dir": str(UC.config_dir()),
+            "mcp_cap_usd": _mcp_cap()}
+
+
+def _mcp_cap():
+    from . import confirm as CF
+    return CF.own_cap()
 
 
 def crash_reports_state():
