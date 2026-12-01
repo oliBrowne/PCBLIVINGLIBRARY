@@ -81,6 +81,10 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **A long pin table goes whole when its "(continued)" caption sits at the foot of the page.** ST's text layer puts
+  "Table 12. Pin assignment and description (continued)" after the rows, so only the table's first page was sent and
+  the STM32G071RBT6 read stopped at pin 17 with nothing built. Now the table's pages go together, as a table marked
+  at the top of its pages already did.
 - A two-lead diode such as a SOD-323 or SOD-123 read with its pin count but no pad list is no longer held for a blank pitch: two leads facing each other have no pitch. Before, BAT54JFILM read over MCP built no footprint.
 - A SOT-23-3 or SOT-23-5 (also SC-70, SC-59, SOT-323/353, TSOT) read with its pitch but no pad list is no longer held for an odd pin count: it gets the standard layout (pin 1 top left, numbered counter-clockwise) and a review note to check it against the drawing. Before, LMV321ILT read over MCP built no footprint. Other odd-count packages, or a pitch that does not fit the body, are still held.
 - A Microchip drawing page whose text comes out of the PDF as glyph names (`/g42/g50/g44/g38`, a subset font with no
