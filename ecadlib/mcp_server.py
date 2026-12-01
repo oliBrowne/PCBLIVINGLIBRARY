@@ -519,7 +519,8 @@ def _held_to_release(ws, bom, allow):
 
 
 def _held_export_ok(ws, name, args):
-    """include_held over MCP (Oliver 2026-12-01): writing held parts out needs the person's OK (confirm.held_export)."""
+    """include_held over MCP (Oliver 2026-12-01): writing held parts out needs the person's OK (confirm.held_export),
+    asked whenever include_held is set (the KiCad export writes parts that fail its own check only then)."""
     if args.get("include_held") is not True:
         return
     _, plan_f, items = ws._plan(args["bom"])

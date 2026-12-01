@@ -294,10 +294,9 @@ def held_export(ws_root, plan, bom, tool, held):
     """A tool asked over MCP to write out held parts (include_held: export_parts, kicad_dblib, tool_packages).
     Oliver's decision 2026-12-01: that is the person's call, as a release anyway is. Their OK on the page (a grant,
     used once, for a day) for this tool, plan and these held parts lets the call run; otherwise the request is
-    written down and NeedsPerson raised. -> None when it may run."""
+    written down and NeedsPerson raised. -> None when it may run. Asked even when nothing is held in the plan now:
+    the KiCad export also writes, marked held, a part that fails its own export check only with include_held."""
     held = sorted(held)
-    if not held:
-        return None
     key = {"tool": str(tool), "plan": str(plan), "parts": held}
     hit = _spend_grant(ws_root, _digest("export_held", key), "export_held")
     if hit:
@@ -306,7 +305,8 @@ def held_export(ws_root, plan, bom, tool, held):
         _write(f, g)
         return None
     r = request(ws_root, "export_held", key, {"bom": str(bom), "plan": str(plan), "parts": held, "tool": str(tool)}, tool)
-    raise NeedsPerson(f"Not written: {', '.join(held)} {'is' if len(held) == 1 else 'are'} held, and writing held parts "
+    now = f"{', '.join(held)} {'is' if len(held) == 1 else 'are'} held" if held else "include_held was asked for"
+    raise NeedsPerson(f"Not written: {now}, and writing held parts "
                       "out of the library is the person's decision: an assistant cannot make it. Ask them to answer "
                       f"request {r['id']} on the ecadlib page (Waiting for your answer; `{how(ws_root, r)}` shows it), "
                       f"or call {tool} without include_held. Then call {tool} again.", r)
@@ -336,7 +336,7 @@ def describe(r):
         lines.append(f"  plan: {s.get('plan')}")
     elif r["kind"] == "export_held":
         lines.append(f"Write out held parts, asked by your assistant ({r.get('tool') or 'MCP'}): "
-                     f"{', '.join(s.get('parts') or [])}")
+                     f"{', '.join(s.get('parts') or []) or 'none held now'}")
         try:
             items = {i["name"]: i for i in json.loads(Path(s["plan"]).read_text(encoding="utf-8"))}
         except (OSError, ValueError, KeyError, TypeError):
@@ -347,6 +347,9 @@ def describe(r):
                 lines.append(f"  {n} is held:")
                 for e in M.explain_all(it.get("hold_reasons") or []):
                     lines.append(f"    - {e['text']} {e.get('note') or ''}".rstrip())
+        if not s.get("parts"):
+            lines.append("  No part is held in the plan now; a part that fails the export's own check would be "
+                         "written too, marked held.")
         lines.append("  They would go into the files with the ready parts, still marked held.")
         lines.append(f"  plan: {s.get('plan')}")
     elif r["kind"] == "approve_part":
@@ -369,7 +372,7 @@ def asks(r, who):
         return f"record {d} of {plain(s.get('part'))}" + (f" (role {plain(s['role'])})" if s.get("role") else "") + f" as {plain(who)}"
     if r["kind"] == "export_held":
         n = len(s.get("parts") or [])
-        return f"allow {plain(r.get('tool') or 'the export')} to write {n} held part{'s' if n != 1 else ''} out, once"
+        return f"allow {plain(r.get('tool') or 'the export')} to write held parts out ({n} held now), once"
     tool = plain(r.get("tool") or "the paid step")
     if s.get("price_known"):
         return f"allow {tool} to spend up to {_money(s.get('approve_usd'))}, once"

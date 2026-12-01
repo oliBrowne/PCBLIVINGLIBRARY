@@ -32,7 +32,7 @@ def test_held_parts_are_not_exported_over_mcp_without_the_persons_ok(tmp_path, m
 
 
 @lite
-def test_without_include_held_or_with_nothing_held_nothing_is_asked(tmp_path, monkeypatch):
+def test_without_include_held_nothing_is_asked(tmp_path, monkeypatch):
     monkeypatch.setenv("ECADLIB_HOME", str(tmp_path / "home"))
     ws, bom, part = _demo(tmp_path)
     err, text = _call(ws, "export_parts", bom=bom)
@@ -64,3 +64,21 @@ def test_no_on_the_page_drops_the_request(tmp_path, monkeypatch):
     assert not CF.pending(ws.root)
     err, text = _ask(ws, "export_parts", bom)
     assert err, text
+
+
+@lite
+def test_include_held_is_asked_even_when_nothing_is_held_now(tmp_path, monkeypatch):
+    """The KiCad export writes, marked held, a part that fails its own export check only with include_held."""
+    from ecadlib.ui import server as S
+    monkeypatch.setenv("ECADLIB_HOME", str(tmp_path / "home"))
+    ws, bom, part = _demo(tmp_path)
+    plan = ws._plan(bom)[1]
+    import json
+    items = json.loads(plan.read_text())
+    for it in items:
+        it["status"] = "ready" if it.get("status") == "held" else it.get("status")
+    plan.write_text(json.dumps(items))
+    err, text = _ask(ws, "tool_packages", bom)
+    assert err and "include_held" in str(text), text
+    shown = S.confirm_list(ws.root)["waiting"][0]
+    assert "0 held now" in shown["asks"] and any("none held now" in x for x in shown["lines"]), shown
