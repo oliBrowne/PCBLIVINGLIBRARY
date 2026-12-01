@@ -2637,7 +2637,10 @@ class Run:
             return stay(f"it is not the standard land's package ({how})")
         # decision of 2026-12-01 (review 2026-11-25, R3): the maker's pads must cover each lead's foot by the package
         # table's numbers, or the land drawing's own printed numbers must confirm the read's land; else KiCad's stays
-        cov, chow = covers_foot(text, SP.spec(pkg), theirs)
+        try:
+            cov, chow = covers_foot(text, SP.spec(pkg), theirs)
+        except Exception as e:                        # a check that breaks keeps the standard land
+            cov, chow = False, f"the check failed ({type(e).__name__})"
         if not cov:
             printed = CC.land_printed(job, res)
             if not (printed and printed.get("status") == "agreed"):
@@ -2988,7 +2991,7 @@ def covers_foot(mine, entry, theirs=None):
     QFN or DFN), its inner end reaches the nominal heel (the tip less terminal_length nom), and it is at least as wide as
     the lead (terminal_width nom; a chip's pad may be narrower than its body). A pad far larger than the rest (an
     exposed pad) has no lead. The pads are matched by number on the standard land `theirs` built from the same entry
-    (near_standard has shown they are in one frame; built from the entry when not given). A pad the standard land puts
+    (built from the entry when not given), each in its own frame about the footprint's origin. A pad the standard land puts
     on no lead (a small exposed pad) is not checked, and where KiCad's checked land itself stops short of the nominal
     foot the maker's pad need reach only as far as it does. Missing numbers (a hand-drawn KiCad land with no lead
     table): False. -> (True, how) or (False, why)."""
@@ -3015,13 +3018,11 @@ def covers_foot(mine, entry, theirs=None):
     except Exception as e:
         return False, f"not readable ({type(e).__name__})"
 
-    def centred(ps):
-        cx = (min(p[1] for p in ps) + max(p[1] for p in ps)) / 2
-        cy = (min(p[2] for p in ps) + max(p[2] for p in ps)) / 2
-        return {str(p[0]): (p[1] - cx, p[2] - cy, p[3], p[4]) for p in ps}
+    # in each footprint's own frame (its origin is where the part is placed), never re-centred on the pads: a land
+    # off-centre about its origin leaves the far leads short of their pads (code review 2026-12-01)
     if not pa or not pb:
         return False, "no pads"
-    A, Bc = centred(pa), centred(pb)
+    A, Bc = ({str(p[0]): (p[1], p[2], p[3], p[4]) for p in ps} for ps in (pa, pb))
     areas = sorted(q[2] * q[3] for q in Bc.values())
     big = 4 * areas[len(areas) // 2] if len(areas) > 2 else float("inf")
     two = None

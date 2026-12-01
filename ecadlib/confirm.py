@@ -18,11 +18,12 @@ arguments: it could write its own approval. Now such a call only asks:
 A request is a file in <workspace>/confirm/ (what was asked: not proof of anything). A grant is a file in this user's
 settings folder (userconfig.config_dir()/confirmed/), outside every workspace and --lib folder, so no MCP file
 argument reaches it. The person answers on the local page (ecadlib start: "Waiting for your answer"), from a browser
-session that a link ecadlib opened let in, never with the run's key this user's programs read (decision 2026-12-01,
-review 2026-11-25 X1: a terminal is no proof of a person, since an assistant with a shell can run `ecadlib confirm`
-under `script` and type its own yes). `ecadlib confirm ID` shows the request and opens that page.
-What this cannot stop: an assistant that runs as you with a shell can still read the run's key, ask for a link and drive
-a browser itself. That is a deliberate attack on your own account, not a slip; the page only makes sure an assistant
+session that a link ecadlib opened itself let in, never with the run's key this user's programs read nor a session
+made from it (decision 2026-12-01, review 2026-11-25 X1: a terminal is no proof of a person, since an assistant with a
+shell can run `ecadlib confirm` under `script` and type its own yes). `ecadlib confirm ID` shows the request and says
+where to answer it.
+What this cannot stop: an assistant that runs as you with a shell can still start ecadlib itself with a $BROWSER of its
+own, or drive your browser. That is a deliberate attack on your own account, not a slip; the page only makes sure an assistant
 cannot answer by accident or with a typed "yes"."""
 import argparse, contextvars, datetime, hashlib, json, os, secrets, sys
 from pathlib import Path
@@ -264,7 +265,7 @@ def spend(ws_root, q, asked_usd, what):
     cost = f"at most {AC.money(q['approve_usd'])}" if q["price_known"] else "a cost ecadlib cannot estimate"
     raise NeedsPerson(f"Not started: {tool} costs money ({cost}) and the amount an assistant passes is not the "
                       f"person's yes. Show them the quote and ask them to approve it themselves on the ecadlib page "
-                      f"(Waiting for your answer, request {r['id']}; `{how(ws_root, r)}` opens it), or to set their own "
+                      f"(Waiting for your answer, request {r['id']}; `{how(ws_root, r)}` shows it), or to set their own "
                       f"cap for paid runs without asking on their setup page. Then call {tool} again.", r)
 
 
@@ -275,7 +276,7 @@ def ask_release(ws_root, plan, bom, parts):
     raise NeedsPerson(f"Not released: {', '.join(sorted(parts))} {'is' if len(parts) == 1 else 'are'} held, and "
                       "releasing a held part anyway is the person's decision: an assistant cannot make it or name "
                       f"who made it. Ask them to answer request {r['id']} on the ecadlib page (Waiting for your answer; "
-                      f"`{how(ws_root, r)}` opens it: it shows why each part is held and asks for their reason), or to "
+                      f"`{how(ws_root, r)}` shows it: it shows why each part is held and asks for their reason), or to "
                       "release it with `ecadlib review`. Then call release_check again.", r)
 
 
@@ -285,7 +286,7 @@ def ask_decision(ws_root, plan, bom, part, decision, role="", comment=""):
     r = request(ws_root, "approve_part", key, dict(key, bom=str(bom)))
     raise NeedsPerson(f"Not recorded: a sign-off ({decision} {part}) is the person's own decision under their own "
                       "name: an assistant cannot give it or name who gave it. Ask them to answer request "
-                      f"{r['id']} on the ecadlib page (Waiting for your answer; `{how(ws_root, r)}` opens it), or to "
+                      f"{r['id']} on the ecadlib page (Waiting for your answer; `{how(ws_root, r)}` shows it), or to "
                       "decide with `ecadlib approve`. Then call approval_status to see it.", r)
 
 
@@ -390,31 +391,26 @@ def refuse(ws_root, rid):
 
 
 def open_page(ws_root, port=8765, opener=None, say=print):
-    """Open the ecadlib page that answers requests: the one this user runs on the port (a one-time link from it), else
-    say how to start it. The link is never printed (an assistant holding this terminal would read it). -> opened?"""
-    from .ui import access as AC, server as S
+    """Say where the person answers: on the page ecadlib opened itself (its window's Open ecadlib, or `ecadlib start`).
+    No link is opened or printed from here: a link a program asks for answers nothing (ui.access: a program's
+    session), and one handed to $BROWSER could be read by whatever holds this terminal (code review 2026-12-01).
+    -> False (nothing opened)."""
+    from .ui import access as AC
     try:
         there = json.loads(AC.run_file(port).read_text(encoding="utf-8")).get("workspace") or ""
     except (OSError, ValueError, AttributeError):
         there = ""
     if AC.key_for(port) and there and Path(there).resolve() != Path(ws_root).resolve():
-        say(f"The ecadlib page on port {port} runs in another workspace ({there}). Answer it there after moving that "
-            f"page to this one on its setup page, or start another: `ecadlib start --workspace {_shell(ws_root)} "
-            f"--port {port + 1}`.")
-        return False
-    if not AC.key_for(port):
-        say("Answer it on the ecadlib page: start it with `ecadlib start --workspace "
-            f"{_shell(ws_root)}`, then see Waiting for your answer at the top.")
-        return False
-    link = AC.link(port, "#confirm")
-    if "key=" not in link:
-        say("The ecadlib page did not answer: start it with `ecadlib start`, then see Waiting for your answer.")
-        return False
-    opened = S.open_or_say(link, opener=opener, tty=False, say=lambda t: None)
-    say("Answer it in your browser, on the ecadlib page (Waiting for your answer at the top)." if opened else
-        "No browser could be opened here: open ecadlib from its window, the Altium / KiCad menu or `ecadlib start`, "
-        "then see Waiting for your answer at the top.")
-    return opened
+        say(f"The ecadlib page on port {port} runs in another workspace ({there}). Move it to this one on its setup "
+            f"page, or start another: `ecadlib start --workspace {_shell(ws_root)} --port {port + 1}`. Then answer "
+            "under Waiting for your answer.")
+    elif AC.key_for(port):
+        say("Answer it on the ecadlib page: press Open ecadlib in the small ecadlib window, then see Waiting for your "
+            "answer at the top.")
+    else:
+        say(f"Answer it on the ecadlib page: start it with `ecadlib start --workspace {_shell(ws_root)}`, then see "
+            "Waiting for your answer at the top.")
+    return False
 
 
 def _shell(p):
@@ -440,7 +436,7 @@ def main(argv=None, opener=None):
             print(f"{r['id']}  (asked {r['asked_at']})")
             for line in describe(r):
                 print(f"  {line}")
-            print(f"  to answer: on the ecadlib page (Waiting for your answer); `{how(ws, r)}` opens it")
+            print(f"  to answer: on the ecadlib page (Waiting for your answer); `{how(ws, r)}` shows it")
         return 0
     rid = _valid_id(a.id)
     r = next((x for x in waiting if x["id"] == rid), None)

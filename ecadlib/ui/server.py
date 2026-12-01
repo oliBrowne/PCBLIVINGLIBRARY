@@ -581,17 +581,19 @@ def make_handler(ws: Workspace, access=None):
                 self._json()                                      # Altium / KiCad menu) asks for a link to open
                 if not access.owner(self._key()):                 # (with the run's key, not a page's session)
                     return self._send(403, {"error": "only ecadlib itself can ask for a link to this page"})
-                return self._send(200, {"ticket": access.ticket()})
+                return self._send(200, {"ticket": access.ticket(program=True)})
             if u.path == "/api/confirm/answer":                   # the person's own answer, on this page only:
                 b = self._json()                                  # a session (never the run's key, which this user's
                 if not access.session(self._key()):               # programs and their assistant can read)
-                    return self._send(403, {"error": "answer this on the ecadlib page in your browser"})
+                    return self._send(403, {"error": "answer this on the page ecadlib opened itself: press Open ecadlib "
+                                                     "in the small ecadlib window, or start it with `ecadlib start`"})
                 with write_lock:
                     return self._send(200, confirm_answer(ws.root, b))
             if u.path == "/api/setup/mcp-cap":                    # what an assistant may spend unasked: the person's
                 b = self._json()                                  # own setting, from a page only (as above)
                 if not access.session(self._key()):
-                    return self._send(403, {"error": "set this on the ecadlib setup page in your browser"})
+                    return self._send(403, {"error": "set this on the setup page ecadlib opened itself: press Setup in "
+                                                     "the small ecadlib window, or run `ecadlib start --setup`"})
                 from .. import confirm as CF
                 return self._send(200, CF.set_own_cap(b.get("usd")))
             if u.path == "/api/footprint/preview":                # read-only, no lock

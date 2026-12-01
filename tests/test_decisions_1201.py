@@ -259,3 +259,27 @@ def test_your_own_cap_starts_runs_under_it_only(tmp_path, monkeypatch):
             pass
     UC.save_settings({CF.CAP_SETTING: "nan"})                                      # a hand-edited file: always ask
     assert CF.own_cap() == 0
+
+
+# ---- code review of this change (2026-12-01)
+def test_a_session_made_from_the_run_key_or_a_programs_ticket_cannot_answer():
+    from ecadlib.ui import access as AC
+    a = AC.Access()
+    assert not a.session(a.enter(a.key))                             # the run's key in a link: a program's session
+    assert not a.session(a.enter(a.ticket(program=True)))            # a link a program asked for with the key
+    mine = a.enter(a.ticket())                                       # the link this run opened itself
+    assert a.allowed(mine) and a.session(mine) and not a.session(a.key)
+
+
+def test_covers_foot_reads_each_land_about_its_own_origin():
+    std = SP.build("SOT-23")[0]
+    moved = std                                                      # the reviewer's off-centre land: pads 0.8
+    import re                                                        # long at x -0.6 / -0.6 / +1.0 (centred: fine)
+    def shift(text, n, x, length):
+        return re.sub(r'(\(pad "%s"[^\n]*?\(at )([-\d.]+)( [-\d.]+\)[^\n]*?\(size )([-\d.]+)' % n,
+                      lambda m: f"{m.group(1)}{x}{m.group(3)}{length}", text, count=1)
+    for n, x in (("1", -0.6), ("2", -0.6), ("3", 1.0)):
+        moved = shift(moved, n, x, 0.8)
+    assert moved != std
+    ok, why = L.covers_foot(moved, SP.spec("SOT-23"), std)
+    assert not ok and "short of the lead tip" in why, why

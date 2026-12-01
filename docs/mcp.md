@@ -164,7 +164,7 @@ arguments of a tool call:
   settings, never in a workspace), and never for a model with no known price or above the `ecadlib.toml` limit.
   A spending limit in an `ecadlib.toml` never lets a run start on its own: that file can have come with someone
   else's project. Otherwise the call answers with a request for you: answer it on the ecadlib page, under
-  **Waiting for your answer** (`ecadlib confirm ID --workspace ...` shows it and opens the page). Yes grants the quoted
+  **Waiting for your answer** (`ecadlib confirm ID --workspace ...` shows it). Yes grants the quoted
   amount once, for a day; the agent then calls the tool again.
 - **Release anyway.** `release_check` with `allow` releases nothing. It writes the request down; on the page you see
   why each part is held and type your reason, and the part is released under your name (who, when and why go into
@@ -173,13 +173,14 @@ arguments of a tool call:
   under your name. `choose_part` on a part that is already released leaves the change held for `ecadlib part
   approve`.
 
-`ecadlib confirm` without an ID lists what is waiting; with an ID it shows that request and opens the page. It no
-longer takes an answer at the terminal: an agent with a shell could run it under a pseudo-terminal and type `yes`
-itself. The page takes the answer only from the browser tab ecadlib opened, never from the key your own programs
-use. Requests lapse after a day.
+`ecadlib confirm` without an ID lists what is waiting; with an ID it shows that request and says where to answer
+it. It no longer takes an answer at the terminal: an agent with a shell could run it under a pseudo-terminal and type
+`yes` itself. The page takes the answer only in a tab ecadlib opened itself (ecadlib's window: Open ecadlib, or
+`ecadlib start`), never from the key your own programs use or a page opened with it (`ecadlib ui --no-browser`'s
+link, a menu's link). Requests lapse after a day.
 
-What this does not do: an agent that runs as you, with a shell, can still read ecadlib's files, open a link for
-itself and drive a browser. Nothing on one account can stop that. The page makes sure an agent cannot answer by
+What this does not do: an agent that runs as you, with a shell, can still start ecadlib itself with a browser
+setting of its own, or drive your browser. Nothing on one account can stop that. The page makes sure an agent cannot answer by
 accident or by typing `yes`; it is not a wall against an agent set on getting around it.
 
 `save_rules` takes only harmless settings from an agent: naming, folders, BOM columns, symbol style, parameter
