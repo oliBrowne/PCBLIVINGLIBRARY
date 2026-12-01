@@ -88,3 +88,11 @@ def test_exposed_pad_only_one_above_a_full_run():
 def test_exposed_pad_name_the_table_never_prints():
     v = PT.check({4: TPS63020}, TPS63020_PINS[:14] + [("15", "AGND")])
     assert v["status"] == "unchecked" and "exposed pad" in v["why"], v
+
+
+def test_a_left_out_top_pin_is_not_taken_for_an_exposed_pad():
+    text = "PIN NAME FUNCTION\n1 OUTA Output A\n2 -INA Inverting input A\n3 +INA Noninverting\n4 V- Negative supply"
+    pins = [("1", "OUTA"), ("2", "-INA"), ("3", "+INA"), ("4", "V-"), ("5", "NC")]
+    assert PT._ep_pin(pins) is None                                       # a no-connect is no exposed pad
+    assert PT.check({3: text}, pins)["status"] == "unchecked"            # the NC row the table leaves out
+    assert PT.check({3: text.rsplit("\n", 1)[0]}, pins[:4])["status"] != "agreed"   # V- missing: not the pad

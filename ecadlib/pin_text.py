@@ -673,6 +673,8 @@ def _ep_pin(pins, pin_count=None):
     nums = sorted((int(n), (n, nm)) for n, nm in pins if str(n).isdigit())
     if len(nums) < 3 or nums[-1][0] != nums[-2][0] + 1 or len(nums) != len(pins):
         return None
+    if re.fullmatch(r"N\.?C\.?|DNC|NIC|-+|", norm_name(nums[-1][1][1]), re.I):   # a no-connect is no exposed pad (an NC
+        return None                                                        # the table leaves out stays unconfirmed)
     if isinstance(pin_count, int) and nums[-1][0] != pin_count + 1:
         return None
     if [k for k, _ in nums[:-1]] != list(range(1, nums[-1][0])):   # the others must be 1..N, each once
@@ -706,6 +708,7 @@ def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), b
     module doc). A table elsewhere that names these pins otherwise but prints a pin number above this part's highest
     (TL074's 20-pin LCCC table after its 14-pin SOIC one) is another package's: it is not a doubt about this one."""
     pins = [(str(n).strip(), str(nm or "").strip()) for n, nm in pins or [] if str(n).strip()]
+    ep = _ep_pin(pins, pin_count) if _ep else None     # (from every pin: a no-connect left out is never the pad)
     most = max([int(n) for n, _ in pins if n.isdigit()] + [pin_count if isinstance(pin_count, int) else 0])
     # confirmed after the named ones agree (_quiet). blank: a pin with no name too (a datasheet read's symbol; not a
     # KiCad symbol's, which draws an op-amp's outputs and a gate's pins without a name)
@@ -716,7 +719,6 @@ def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), b
     units = sorted((page_texts or {}).items()) + [(pg, t) for pg, t in figures or ()]
     if not any(str(t or "").strip() for _, t in units):
         return {"status": "unchecked", "why": "the PDF has no text layer (scanned?)"}
-    ep = _ep_pin(pins, pin_count) if _ep else None
     if ep:                                             # the exposed pad, printed by name with no number: matched
         v = check(page_texts, pins, figures, pin_count, part, package, bars, blank, _ep=False)
         if v["status"] in ("agreed", "disagreed") or v.get("doubt"):
@@ -791,8 +793,7 @@ def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), b
         conflicts = [(pg, miss) for pg, miss in conflicts           # 'Pin Functions: TL071x' beside the agreeing
                      if not _titled_for((page_texts or {}).get(pg))  # 'Pin Functions: TL072x': another device's table
                      or _is_part(_titled_for((page_texts or {}).get(pg)), part)]
-    if agreed is not None and ep and at[1] not in _find(at[0], ep[1], ep[0])[0] \
-            and not _ep_printed(ep, [(page_texts or {}).get(pg) for pg in at[2]]):
+    if agreed is not None and ep and not _ep_printed(ep, [(page_texts or {}).get(pg) for pg in at[2]]):
         return {"status": "unchecked", "page": agreed["page"],
                 "why": f"page {agreed['page']}'s table names {len(pins)} of {len(pins) + 1} pins: the exposed pad "
                        f"{ep[1]}={ep[0]} is not printed as this part's exposed pad"}
