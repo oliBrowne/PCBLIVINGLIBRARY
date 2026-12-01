@@ -81,6 +81,12 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **Through-hole parts whose datasheet prints the hole but not the pad are built.** A JST PH header, a USB-B
+  socket, tactile switches and a relay read "copper pad (annular ring) size: not printed, only the hole 0.7", and the
+  word "pad" made that read as a missing exposed pad, so nothing was built. Their pads are now sized by KiCad's
+  connector rule round the printed hole, as the builder already did, and the part waits for your sign-off as before.
+  A read that also leaves the hole unprinted still holds with the IPC-2222 hole suggestion.
+
 - A Microchip drawing page whose text comes out of the PDF as glyph names (`/g42/g50/g44/g38`, a subset font with no
   character map) is read again: the names are turned back into letters before pages are picked, so the package
   drawing and its dimension table are sent. Before, MCP1725's SOIC drawing on p25 was never picked and its read had
