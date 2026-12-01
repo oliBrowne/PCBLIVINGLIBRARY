@@ -248,6 +248,11 @@ arguments of a tool call:
 - **Sign-off.** `approve_part` records nothing by itself either: your yes on the page records the approve or reject
   under your name. `choose_part` on a part that is already released leaves the change held for `ecadlib part
   approve`.
+- **Footprint edits.** A held part whose datasheet prints no hole (or names its pads T, R, S) is fixed with
+  `edit_footprint`, the MCP form of `ecadlib fp-edit`. `show` lists the pad table and what the check says. A hole size,
+  renumbered pads or pads on one net are your check against the datasheet, so the call only asks: your yes on the
+  page saves the edit under your name. The agent then runs `librarian_run` on that part to build it, and the part
+  still waits for your sign-off.
 
 `ecadlib confirm` without an ID lists what is waiting; with an ID it shows that request and says where to answer
 it. It no longer takes an answer at the terminal: an agent with a shell could run it under a pseudo-terminal and type
