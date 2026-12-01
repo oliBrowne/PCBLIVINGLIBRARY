@@ -412,7 +412,8 @@ def frames_stay_in_page(browser, tries=2):
     SitePerProcess / IsolateOrigins policies beat command-line flags, and installed Chrome or Edge then puts a frame of
     another site in a process of its own, whose redirect hops go unchecked (review 2026-11-25 F7). A page with a
     frame of another site is made up in a throwaway context (no request leaves the browser) and the page's own
-    session must see that frame. -> True only when it does; a probe that fails twice counts as not shown."""
+    session must see that frame. -> True when it does, False when the frame has a process of its own, None when the
+    probe itself failed twice (then it is not known, and the browser is not used either)."""
     page_html = '<iframe src="https://frame-probe.invalid/f"></iframe>'
 
     def answer(route):
@@ -427,7 +428,7 @@ def frames_stay_in_page(browser, tries=2):
             ctx = browser.new_context()
             ctx.route("**/*", answer)
             page = ctx.new_page()
-            page.goto("https://page-probe.invalid/", wait_until="load", timeout=15000)
+            page.goto("https://page-probe.invalid/", wait_until="load", timeout=10000)
             if len(page.frames) < 2:
                 continue
             tree = ctx.new_cdp_session(page).send("Page.getFrameTree")
@@ -438,7 +439,7 @@ def frames_stay_in_page(browser, tries=2):
             if ctx is not None:
                 with contextlib.suppress(Exception):
                     ctx.close()
-    return False
+    return None
 
 
 class Browser:
@@ -501,10 +502,12 @@ class Browser:
                 except Exception as e:
                     tried.append(f"{ch or 'chromium'}: {str(e).splitlines()[0][:80]}")
                     continue
-                if not self.allow_local and not frames_stay_in_page(b):
-                    with contextlib.suppress(Exception):          # a policy keeps frames of other sites apart:
-                        b.close()                                 # hop_guard would not see their redirects
-                    tried.append(f"{ch or 'chromium'}: {ISOLATED}")
+                shared = True if self.allow_local else frames_stay_in_page(b)
+                if not shared:                                    # a policy keeps frames of other sites apart:
+                    with contextlib.suppress(Exception):          # hop_guard would not see their redirects
+                        b.close()
+                    tried.append(f"{ch or 'chromium'}: " + (ISOLATED if shared is False else
+                                 "could not check that frames of other sites stay in the page"))
                     continue
                 s.browser, s.engine = b, self.executable or ch or "chromium"
                 break
