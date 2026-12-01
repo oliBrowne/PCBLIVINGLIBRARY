@@ -2257,10 +2257,12 @@ class Run:
         return True
 
     def land_symbol(self, st, fp_src, pads, designator, desc):
-        """KiCad's own generic symbol for one of KiCad's own lands -> ('Lib:Name', chain, why) or None. Two cases, both
+        """KiCad's own generic symbol for one of KiCad's own lands -> ('Lib:Name', chain, why) or None. Three cases, all
         with nothing left to choose: a USB / HDMI connector, whose land's pads carry the standard's contact names (A1 ..
         B12, S1): the one symbol named like the land whose footprint filter names it and whose pins are exactly those
-        pads; and a one-contact (SPST) switch on a land with pads 1 and 2: KiCad's SW_Push, either way round."""
+        pads; a coaxial connector (U.FL, SMA, MMCX) on a land with pads 1 and 2: KiCad's Conn_Coaxial when its filter
+        names the land (KiCad numbers the centre conductor 1 and the shield 2 on both); and a one-contact (SPST) switch
+        on a land with pads 1 and 2: KiCad's SW_Push, either way round."""
         parts = str(fp_src or "").split(":")
         if len(parts) != 3 or parts[0] != "kicad" or not pads:
             return None
@@ -2270,6 +2272,9 @@ class Run:
             names = [n for n, libs in self.kicad().symbols.items() if "Connector" in libs]
             cands, why = [f"Connector:{n}" for n in land_symbol_names(parts[2], names)[:12]], \
                 "KiCad's symbol for this land: its footprint filter names it and its pins are exactly the land's pads"
+        elif parts[1] == "Connector_Coaxial" and set(pads) == {"1", "2"} and refs and refs <= {"J", "P", "X", "CN", "CON"}:
+            cands, why = ["Connector:Conn_Coaxial"], \
+                "KiCad's coaxial connector symbol: its footprint filter names this land and its pins (1 centre conductor, 2 shield) are exactly the land's pads"
         elif parts[1].startswith("Button_Switch") and set(pads) == {"1", "2"} and refs and refs <= {"SW", "S", "BTN", "K"} \
                 and one_contact(desc, parts[2]):
             cands, why = ["Switch:SW_Push"], "one contact between pads 1 and 2, either way round"
