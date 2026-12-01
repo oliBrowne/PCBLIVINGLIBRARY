@@ -78,6 +78,38 @@ def _expand_arrays(t, numbers):
 
 NO_TABLE = "this footprint was not read as a pad table"
 
+# a pad name holds none of the marks that split an edit: "1=9, 2=8" given as one pair would rename pad 1 to "9, 2=8",
+# and "1,2; 3,4" given as one group would join pads 1 and 4 (review of the MCP edit_footprint tool, 2026-12-01)
+_SPLIT = re.compile(r"[,;=\s]")
+
+
+def rename_pairs(pairs):
+    """[(old, new)] from items 'OLD=NEW', one pair per item; ValueError for anything else."""
+    out = []
+    for pr in pairs or []:
+        old, eq, new = str(pr).partition("=")
+        old, new = old.strip(), new.strip()
+        if not eq or not old or not new or _SPLIT.search(old) or _SPLIT.search(new):
+            raise ValueError(f"rename {str(pr)!r}: one OLD=NEW per item, e.g. T=1 (a pad name has no space, ',', ';' "
+                             "or '=')")
+        out.append((old, new))
+    if not out:
+        raise ValueError("rename: give at least one OLD=NEW, e.g. T=1")
+    return out
+
+
+def net_groups(groups):
+    """[[pad, ...]] from items 'A,B[,C...]', one group per item; ValueError for anything else."""
+    out = []
+    for g in groups or []:
+        pads = [x.strip() for x in str(g).split(",")]
+        if len(pads) < 2 or any(not x or _SPLIT.search(x) for x in pads):
+            raise ValueError(f"same-net {str(g)!r}: one group per item, two or more pads split by commas, e.g. 1,26")
+        out.append(pads)
+    if not out:
+        raise ValueError("same-net: give at least two pads per group, e.g. 1,26")
+    return out
+
 
 def apply(edit, res):
     """A datasheet result {spec, symbol, ...} with one part's edit applied (a copy) -> (res, notes)."""
@@ -282,6 +314,39 @@ def _print(t):
           f"  {len(errs)} error(s): fix with `rename OLD=NEW` (e.g. the datasheet's pin 1 -> 1) or `same-net A,B`")
 
 
+def edit(plan, part, cmd, pairs=None, groups=None, mm=None, by=None, got=None, edits=None):
+    """Save one edit of a part's datasheet footprint, as the CLI and the ecadlib page (an edit asked over MCP, which
+    the person allows) make it -> the edits as saved. cmd: rename (pairs "OLD=NEW"), same-net (groups "A,B"), hole (mm,
+    default the IPC-2222 suggestion) or undo. by: who made it. ValueError for an edit that cannot be made."""
+    base = _base(plan)
+    edits = load(base) if edits is None else edits
+    got = read(plan, part) if got is None else got
+    if cmd != "undo" and not (got["spec"] or {}).get("pad_table"):
+        # an edit kept for a SOIC / QFN / BGA would later rename the symbol's pins only
+        raise ValueError(f"{part}: {NO_TABLE}: nothing to edit here, nothing saved (see ecadlib resolve)")
+    e = dict(edits.get(part) or {})
+    if cmd == "undo":
+        edits.pop(part, None)
+        save(base, edits)
+        return edits
+    if cmd == "rename":
+        e["rename"] = dict(e.get("rename") or {}, **dict(rename_pairs(pairs)))
+    elif cmd == "hole":
+        from .datasheet import ipc_hole
+        mm = mm or ipc_hole(got["spec"])
+        if not isinstance(mm, (int, float)) or isinstance(mm, bool) or not 0.1 <= mm <= 10:
+            raise ValueError("hole: give the hole in mm, e.g. hole 0.8 (the read has no lead size to suggest one)")
+        e["hole"] = round(mm, 3)
+    elif cmd == "same-net":
+        e["same_net"] = (e.get("same_net") or []) + net_groups(groups)
+    else:
+        raise ValueError(f"unknown edit {cmd!r}: rename, same-net, hole or undo")
+    e.update(by=by or "", at=datetime.datetime.now().isoformat(timespec="seconds"))
+    edits[part] = e
+    save(base, edits)
+    return edits
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="ecadlib fp-edit", description=__doc__.split("\n")[0])
     ap.add_argument("plan", help="the librarian's plan.json (or its folder)")
@@ -298,6 +363,7 @@ def main(argv=None):
     h.add_argument("mm", nargs="?", type=float)
     sub.add_parser("undo", help="drop this part's edits")
     a = ap.parse_args(argv)
+    from .approvals import identity
     base = _base(a.plan)
     a.part = plan_name(a.plan, a.part)
     edits = load(base)
@@ -312,33 +378,12 @@ def main(argv=None):
               file=sys.stderr)
         return 1
     if a.cmd != "show":
-        e = dict(edits.get(a.part) or {})
-        if a.cmd == "undo":
-            edits.pop(a.part, None)
-        else:
-            if a.cmd == "rename":
-                ren = dict(e.get("rename") or {})
-                for pr in a.pairs:
-                    old, eq, new = pr.partition("=")
-                    if not eq or not old.strip() or not new.strip():
-                        ap.error(f"rename {pr!r}: use OLD=NEW, e.g. T=1")
-                    ren[old.strip()] = new.strip()
-                e["rename"] = ren
-            elif a.cmd == "hole":
-                from .datasheet import ipc_hole
-                mm = a.mm or ipc_hole(got["spec"])
-                if not mm or not 0.1 <= mm <= 10:
-                    ap.error("hole: give the hole in mm, e.g. hole 0.8 (the read has no lead size to suggest one)")
-                e["hole"] = round(mm, 3)
-            else:
-                gs = [[x.strip() for x in g.split(",") if x.strip()] for g in a.groups]
-                if any(len(g) < 2 for g in gs):
-                    ap.error("same-net: give at least two pads per group, e.g. 1,26")
-                e["same_net"] = (e.get("same_net") or []) + gs
-            from .approvals import identity
-            e.update(by=identity(a.user, cwd=base), at=datetime.datetime.now().isoformat(timespec="seconds"))
-            edits[a.part] = e
-        save(base, edits)
+        try:
+            edits = edit(a.plan, a.part, a.cmd, pairs=getattr(a, "pairs", None), groups=getattr(a, "groups", None),
+                         mm=getattr(a, "mm", None), by=None if a.cmd == "undo" else identity(a.user, cwd=base),
+                         got=got, edits=edits)
+        except ValueError as e:
+            ap.error(str(e))
     t = table(a.plan, a.part, edits)
     if a.json:
         print(json.dumps(t, indent=1))

@@ -9,6 +9,11 @@ a minor release may change command-line options and file formats.
 
 ### Added
 
+- **`edit_footprint` over MCP.** A held through-hole part whose datasheet prints no hole said "confirm it with
+  `ecadlib fp-edit ... hole`", which an assistant with no shell (Claude Desktop) could not do. The new tool shows the
+  pad table and asks you for the hole, renumbered pads or pads on one net on the ecadlib page, as `approve_part`
+  does; your yes saves the edit under your name. It never saves an edit by itself, and the part still waits for your
+  sign-off. See [docs/mcp.md](docs/mcp.md).
 - **Free datasheet reads over MCP.** Claude Code, Claude Desktop and Codex can now read the datasheets themselves,
   with no API key and nothing billed: `assistant_reads` runs the librarian and lists the reads waiting,
   `assistant_read` hands one over as page pictures, their text and the answer's schema, and `assistant_answer`
