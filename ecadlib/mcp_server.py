@@ -627,17 +627,15 @@ def _edit_footprint(ws, args):
             value = round(float(value), 3)
             done = saved.get("hole") == value
         elif act == "rename":
-            value = [str(p) for p in args.get("pairs") or []]
-            if not value or any("=" not in p for p in value):
-                raise ValueError("rename: give pairs as OLD=NEW, e.g. [\"T=1\"]")
+            pairs = FE.rename_pairs(args.get("pairs"))        # the same check the person's yes runs (fp_edit.edit)
+            value = [f"{o}={n}" for o, n in pairs]
             ren = saved.get("rename") or {}
-            done = all(ren.get(o.strip()) == n.strip() for o, _, n in (p.partition("=") for p in value))
+            done = all(ren.get(o) == n for o, n in pairs)
         elif act == "same-net":
-            value = [str(g) for g in args.get("groups") or []]
-            if not value or any(len([x for x in g.split(",") if x.strip()]) < 2 for g in value):
-                raise ValueError("same_net: give groups of two or more pads, e.g. [\"1,26\"]")
+            groups = FE.net_groups(args.get("groups"))
+            value = [",".join(g) for g in groups]
             have = [sorted(g) for g in saved.get("same_net") or []]
-            done = all(sorted(x.strip() for x in g.split(",") if x.strip()) in have for g in value)
+            done = all(sorted(g) in have for g in groups)
         else:
             done = not saved
         if not done:

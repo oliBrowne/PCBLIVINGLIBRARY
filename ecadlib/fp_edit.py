@@ -78,6 +78,38 @@ def _expand_arrays(t, numbers):
 
 NO_TABLE = "this footprint was not read as a pad table"
 
+# a pad name holds none of the marks that split an edit: "1=9, 2=8" given as one pair would rename pad 1 to "9, 2=8",
+# and "1,2; 3,4" given as one group would join pads 1 and 4 (review of the MCP edit_footprint tool, 2026-12-01)
+_SPLIT = re.compile(r"[,;=\s]")
+
+
+def rename_pairs(pairs):
+    """[(old, new)] from items 'OLD=NEW', one pair per item; ValueError for anything else."""
+    out = []
+    for pr in pairs or []:
+        old, eq, new = str(pr).partition("=")
+        old, new = old.strip(), new.strip()
+        if not eq or not old or not new or _SPLIT.search(old) or _SPLIT.search(new):
+            raise ValueError(f"rename {str(pr)!r}: one OLD=NEW per item, e.g. T=1 (a pad name has no space, ',', ';' "
+                             "or '=')")
+        out.append((old, new))
+    if not out:
+        raise ValueError("rename: give at least one OLD=NEW, e.g. T=1")
+    return out
+
+
+def net_groups(groups):
+    """[[pad, ...]] from items 'A,B[,C...]', one group per item; ValueError for anything else."""
+    out = []
+    for g in groups or []:
+        pads = [x.strip() for x in str(g).split(",")]
+        if len(pads) < 2 or any(not x or _SPLIT.search(x) for x in pads):
+            raise ValueError(f"same-net {str(g)!r}: one group per item, two or more pads split by commas, e.g. 1,26")
+        out.append(pads)
+    if not out:
+        raise ValueError("same-net: give at least two pads per group, e.g. 1,26")
+    return out
+
 
 def apply(edit, res):
     """A datasheet result {spec, symbol, ...} with one part's edit applied (a copy) -> (res, notes)."""
@@ -298,15 +330,7 @@ def edit(plan, part, cmd, pairs=None, groups=None, mm=None, by=None, got=None, e
         save(base, edits)
         return edits
     if cmd == "rename":
-        ren = dict(e.get("rename") or {})
-        for pr in pairs or []:
-            old, eq, new = str(pr).partition("=")
-            if not eq or not old.strip() or not new.strip():
-                raise ValueError(f"rename {pr!r}: use OLD=NEW, e.g. T=1")
-            ren[old.strip()] = new.strip()
-        if not ren:
-            raise ValueError("rename: give at least one OLD=NEW, e.g. T=1")
-        e["rename"] = ren
+        e["rename"] = dict(e.get("rename") or {}, **dict(rename_pairs(pairs)))
     elif cmd == "hole":
         from .datasheet import ipc_hole
         mm = mm or ipc_hole(got["spec"])
@@ -314,10 +338,7 @@ def edit(plan, part, cmd, pairs=None, groups=None, mm=None, by=None, got=None, e
             raise ValueError("hole: give the hole in mm, e.g. hole 0.8 (the read has no lead size to suggest one)")
         e["hole"] = round(mm, 3)
     elif cmd == "same-net":
-        gs = [[x.strip() for x in str(g).split(",") if x.strip()] for g in groups or []]
-        if not gs or any(len(g) < 2 for g in gs):
-            raise ValueError("same-net: give at least two pads per group, e.g. 1,26")
-        e["same_net"] = (e.get("same_net") or []) + gs
+        e["same_net"] = (e.get("same_net") or []) + net_groups(groups)
     else:
         raise ValueError(f"unknown edit {cmd!r}: rename, same-net, hole or undo")
     e.update(by=by or "", at=datetime.datetime.now().isoformat(timespec="seconds"))

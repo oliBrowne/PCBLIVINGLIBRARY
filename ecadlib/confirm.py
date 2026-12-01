@@ -332,10 +332,12 @@ def _edit_words(cmd, value):
     """A footprint edit in plain words, built from the request's own fields."""
     if cmd == "hole":
         return f"hole {value:g} mm" if isinstance(value, (int, float)) else "hole: the IPC-2222 suggestion"
-    if cmd == "rename":
-        return "renumber pads " + ", ".join(plain(str(v)) for v in value or [])
+    if cmd == "rename":                                  # one pair per item (fp_edit.rename_pairs): said one by one
+        return "renumber " + " and ".join("pad {} as {}".format(*(plain(x) for x in str(v).partition("=")[::2]))
+                                          for v in value or [])
     if cmd == "same-net":
-        return "pads on one net " + "; ".join(plain(str(v)) for v in value or [])
+        return "; ".join("put pads " + " and ".join(plain(x) for x in str(v).split(",")) + " on one net"
+                         for v in value or [])
     return "drop the footprint edits" if cmd == "undo" else f"the edit {plain(str(cmd))!r}"
 
 

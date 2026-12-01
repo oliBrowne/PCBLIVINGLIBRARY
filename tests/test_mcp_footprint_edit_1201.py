@@ -69,7 +69,12 @@ def test_rename_and_same_net_are_asked_too_and_bad_input_is_refused(tmp_path, mo
     assert err and "Not saved" in text, text
     assert {r["show"]["edit"] for r in CF.pending(ws.root)} == {"rename", "same-net"}
     for bad in ({"action": "hole", "mm": 50}, {"action": "hole", "mm": True}, {"action": "rename", "pairs": ["T"]},
-                {"action": "same_net", "groups": ["1"]}, {"action": "drill"}):
+                {"action": "same_net", "groups": ["1"]}, {"action": "drill"},
+                # one item that reads as several: the page would show two edits and the yes save another (review
+                # 2026-12-01: "1=9, 2=8" renamed pad 1 to "9, 2=8"; "1,2; 3,4" joined pads 1 and 4); and a side left
+                # empty, which the page offered and the yes then failed on
+                {"action": "rename", "pairs": ["1=9, 2=8"]}, {"action": "rename", "pairs": ["=7"]},
+                {"action": "rename", "pairs": ["T="]}, {"action": "same_net", "groups": ["1,2; 3,4"]}):
         err, text = _call(ws, "edit_footprint", bom=bom, part=part, **bad)
         assert err and "Not saved" not in str(text), (bad, text)
     err, text = _call(ws, "edit_footprint", bom=bom, part="NOPE")
@@ -83,6 +88,26 @@ def test_a_part_with_no_datasheet_answer_says_so(tmp_path, monkeypatch):
     ws, bom, part = _demo(tmp_path)
     err, text = _call(ws, "edit_footprint", bom=bom, part=part)
     assert err and "no datasheet footprint" in text, text
+
+
+
+@lite
+def test_the_page_says_each_edit_as_the_yes_saves_it(tmp_path, monkeypatch):
+    monkeypatch.setenv("ECADLIB_HOME", str(tmp_path / "home"))
+    ws, bom, part = _demo(tmp_path)
+    plan = _held_tht(ws, bom, part)
+    _call(ws, "edit_footprint", bom=bom, part=part, action="rename", pairs=["4=5", " 3 = 6 "])
+    _call(ws, "edit_footprint", bom=bom, part=part, action="same_net", groups=["1, 4", "2,3"])
+    from ecadlib.ui import server as S
+    asks = {w["id"]: w["asks"] for w in S.confirm_list(ws.root)["waiting"]}
+    reqs = {r["show"]["edit"]: r["id"] for r in CF.pending(ws.root)}
+    assert "renumber pad 4 as 5 and pad 3 as 6" in asks[reqs["rename"]], asks
+    assert "put pads 1 and 4 on one net; put pads 2 and 3 on one net" in asks[reqs["same-net"]], asks
+    for rid in reqs.values():
+        assert _answer(ws.root, rid, "yes", ANN) == 0
+    saved = FE.load(plan.parent)[part]
+    assert saved["rename"] == {"4": "5", "3": "6"} and saved["same_net"] == [["1", "4"], ["2", "3"]], saved
+    assert not CF.pending(ws.root)
 
 
 if __name__ == "__main__":

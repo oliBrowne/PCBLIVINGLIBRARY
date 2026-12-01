@@ -3343,8 +3343,10 @@
 "for_part",
 "load",
 "main",
+"net_groups",
 "plan_name",
 "read",
+"rename_pairs",
 "save",
 "table"
 ],
