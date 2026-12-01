@@ -214,3 +214,25 @@ def test_an_answer_the_build_refuses_says_why_and_a_bad_number_is_refused_at_onc
         r, wait = _waiting(ws, bom)                          # fixed: built, and the cross-check asked for
         assert "DSPART1" not in {b["part"] for b in r["not_built"]} and wait["DSPART1"]["kind"] == "check", r["not_built"]
     assert api.calls == []
+
+
+def test_an_answer_is_saved_only_under_the_exact_read_id(tmp_path):
+    """Reading may take a unique part of an id (it changes nothing), but saving needs the id exactly: a near id that
+    happened to match one other folder saved one part's answer into another part's read (review of #306, 2026-12-01:
+    "BAT54" with no BAT54 read of its own matched BAT54C's)."""
+    base = tmp_path / "assistant"
+    for name in ("BAT54C-1a2b3c4d", "LMV321-5e6f7a8b"):
+        (base / name).mkdir(parents=True)
+        (base / name / "request.md").write_text("read it", encoding="utf-8")
+        (base / name / "job.json").write_text(json.dumps({"part": name.split("-")[0]}), encoding="utf-8")
+    assert DA.find(base, "BAT54") == base / "BAT54C-1a2b3c4d"           # reading: a unique match is fine
+    for near in ("BAT54", "BAT54C", "1a2b3c4d", " BAT54C-1a2b3c4 "):
+        try:
+            DA.save_answer(base, near, {"package": {}})
+        except ValueError as e:
+            assert "BAT54C-1a2b3c4d" in str(e) and "exactly" in str(e), e  # says which id it may have meant
+        else:
+            raise AssertionError(f"saved under the near id {near!r}")
+    assert not any((base / n / "answer.json").exists() for n in ("BAT54C-1a2b3c4d", "LMV321-5e6f7a8b"))
+    r = DA.save_answer(base, " BAT54C-1a2b3c4d ", {"package": {}})       # the exact id (spaces round it trimmed)
+    assert r["saved"] == "BAT54C-1a2b3c4d" and (base / "BAT54C-1a2b3c4d" / "answer.json").is_file()

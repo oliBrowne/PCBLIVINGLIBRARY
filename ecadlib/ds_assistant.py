@@ -372,9 +372,11 @@ KIND_SAYS = {"first": "the datasheet read: package dimensions and pin list",
              "pins": "a pin drawing read: the pinout drawing's pin numbers and names"}
 
 
-def find(base, rid):
+def find(base, rid, exact=False):
     """The request folder named rid (an id from waiting() / assistant_reads), only ever a folder directly in base:
-    never a path the caller builds. ValueError naming the ids that are there when it is not one."""
+    never a path the caller builds. ValueError naming the ids that are there when it is not one. exact (saving an
+    answer): only the id itself, never a unique near match, which saved one part's answer into another part's read
+    (review of #306, 2026-12-01: "BAT54", with no read of its own, matched BAT54C's); the error names the near match."""
     b = Path(base)
     rid = str(rid or "").strip()
     try:
@@ -384,8 +386,11 @@ def find(base, rid):
     if rid in names:
         return b / rid
     near = [n for n in names if rid and (n.startswith(rid) or rid in n)]
-    if len(near) == 1:                                # the part's name alone, or the folder's start
+    if len(near) == 1 and not exact:                  # the part's name alone, or the folder's start
         return b / near[0]
+    if near and exact:
+        raise ValueError(f"no datasheet read {rid!r} here; did you mean {', '.join(near[:6])}? An answer is saved only "
+                         "under a read's id exactly as assistant_reads lists it (copy it character by character)")
     if not names:
         raise ValueError("no datasheet read is waiting for this BOM: run assistant_reads first")
     raise ValueError(f"no datasheet read {rid!r} here" + (f"; it matches several: {', '.join(near[:6])}" if near else
@@ -491,8 +496,8 @@ def save_answer(base, rid, answer, replace=False):
     """Check an answer against the read's schema.json and write it as answer.json (atomically). -> {"saved": path,
     "warnings": [...]}; ValueError with every schema error (the model fixes them and sends it again) and nothing
     written. An answer.json already there is kept unless replace (a run may have used it already: a read answered
-    once is cached like a paid one)."""
-    d = find(base, rid)
+    once is cached like a paid one). rid must be the read's id exactly (find exact)."""
+    d = find(base, rid, exact=True)
     if isinstance(answer, str):
         try:
             answer = json.loads(answer)
