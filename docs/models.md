@@ -77,7 +77,8 @@ ladder = ["local:qwen2.5vl:7b", "claude-sonnet-5-5", "claude-opus-5-5"]
 **Where a key may go.** `ecadlib.toml` names the server and the key's name, and the file may be one that came with
 a project folder. So a key is sent only to the service it is for: `ANTHROPIC_API_KEY` to Claude, `OPENAI_API_KEY` to
 OpenAI, and so on. A key under a name of your own (`api_key_env = "CORP_LLM_KEY"`) goes to those known services and
-to a server on this computer (`localhost`). For any other server, a gateway of your own for example, say so once in
+to a server on this computer (`localhost`), except, on Linux, a port that a program of another account on the
+computer listens on (a shared machine: that server is not yours). For any other server, a gateway of your own for example, say so once in
 a terminal: `ecadlib keys allow CORP_LLM_KEY llm.corp.example` (it asks, and keeps the answer in your user
 settings, not in the project). In a script or CI, set `ECADLIB_KEY_HOSTS="CORP_LLM_KEY=llm.corp.example"` instead.
 Without it nothing is sent and the message names the key and the host. A local server that takes no key needs
