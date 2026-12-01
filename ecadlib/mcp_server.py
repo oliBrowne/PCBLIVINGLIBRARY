@@ -405,7 +405,7 @@ TOOLS = [
                                     "schema": {"type": "boolean", "description": "include the answer's JSON schema (default true)"},
                                     "page_text": {"type": "boolean", "description": "include the pages' text layer (default true)"}}}},
     {"name": "assistant_answer",
-     "description": "Save your answer to one datasheet read (an id from assistant_reads): one JSON object matching the "
+     "description": "Save your answer to one datasheet read (its id exactly as assistant_reads lists it): one JSON object matching the "
                     "schema assistant_read gave. It is checked against the schema first; a wrong shape comes back with "
                     "every error and nothing is saved, so fix it and send it again. Nothing is built yet: call "
                     "assistant_reads when you have answered some, and ecadlib checks each answer like a paid model's "
