@@ -84,8 +84,11 @@ def test_free_reads_over_mcp_end_to_end(tmp_path, monkeypatch):
         assert "assistant_answer" in text and w["id"] in text and "Answer schema" in text and "Pin Functions" in text
         assert "Answer schema" not in "\n".join(b["text"] for b in small["content"] if b["type"] == "text")
         assert bad_id["isError"] and "no datasheet read" in bad_id["content"][0]["text"].lower(), bad_id
-        typo = _rpc(ws, [("assistant_answer", {"bom": bom + "x", "id": w["id"], "answer": {}})])[1]
-        assert typo["isError"] and "BOM not found" in typo["content"][0]["text"], typo      # not "no read is waiting"
+        two = _rpc(ws, [("assistant_answer", {"bom": bom + "x", "id": w["id"], "answer": {}}),
+                        ("assistant_answer", {"bom": bom + "x", "id": "DSPART9-0", "answer": {}})])
+        typo, lost = two[1], two[2]
+        assert typo["isError"] and "schema" in typo["content"][0]["text"], typo        # the id alone found the read
+        assert lost["isError"] and "BOM not found" in lost["content"][0]["text"], lost      # not "no read is waiting"
         assert bad_answer["isError"] and "nothing saved" in bad_answer["content"][0]["text"], bad_answer
         assert not (DA.root(ws._librarian_dir(ws._bom_path(bom))) / w["id"] / "answer.json").exists()
 
@@ -268,8 +271,39 @@ def test_review_1201_pages_bounded_and_a_rerun_rewrites_nothing(tmp_path, monkey
     assert api.calls == []
 
 
+@lite
+def test_round2_job_status_never_waits_past_the_clients_timeout(tmp_path, monkeypatch):
+    # MCP test 2026-12-01 (round 2): an agent called job_status with wait_seconds 600, as the schema allowed, and
+    # Claude Code gave up on the call after 60 s with an error; the job's answer never reached it
+    ws = Workspace(tmp_path, [], offline=True)
+    seen = []
+    monkeypatch.setattr(M, "_await", lambda ws, jid, wait, *a, **k: seen.append(wait) or {"content": [], "isError": False})
+    for w in (600, 3, None, "x"):
+        M._job_status(ws, {"id": "1-abc"} if w is None else {"id": "1-abc", "wait_seconds": w})
+    assert seen == [50.0, 3.0, M._opts(ws).wait, M._opts(ws).wait], seen
+    tool = next(t for t in M.TOOLS if t["name"] == "job_status")
+    assert tool["inputSchema"]["properties"]["wait_seconds"].get("maximum", 50) <= 50, tool
+    assert "60 s" in tool["description"], tool["description"]
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
             fn()
             print("ok", name)
+
+
+def test_round2_librarian_run_rows_do_not_repeat_tried_inside_why():
+    """MCP test 2026-12-01: librarian_run on 31 parts answered 51.6 KB, which Claude Code saved to a file instead of
+    showing; a third of it was each row's `tried` repeated at the end of its `why`."""
+    from ecadlib import mcp_server as M
+    row = {"part": "U1", "status": "held", "symbol_from": "", "needs_human": "yes", "allowed": False, "approval": None,
+           "why": "no footprint found; kicad: failed; easyeda: no LCSC number", "tried": "kicad: failed; easyeda: no LCSC number",
+           "says": [{"code": "files.no_footprint", "text": "No footprint yet.", "fix": "Pick one.", "note": ""}]}
+    other = dict(row, part="U2", why="held for review", tried="datasheet: read")      # not inside why: kept
+    out = M._slim_review({"review": [row, other]})
+    a, b = out["review"]
+    assert "tried" not in a and a["why"].endswith("easyeda: no LCSC number") and a["allowed"] is False, a
+    assert "symbol_from" not in a and "approval" not in a and a["says"][0] == {"code": "files.no_footprint",
+                                                                               "text": "No footprint yet.", "fix": "Pick one."}
+    assert b["tried"] == "datasheet: read", b

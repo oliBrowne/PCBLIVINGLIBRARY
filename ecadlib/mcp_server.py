@@ -408,12 +408,14 @@ TOOLS = [
                                     "model": {"type": "string"}}}},
     {"name": "job_status",
      "description": "A slow tool that did not finish in time came back with a job id: this waits up to wait_seconds "
-                    "(default the server's wait, about 45) and returns the tool's result once done, else the progress "
-                    "so far. cancel true asks the job to stop at its next part. Without id: the recent jobs.",
+                    "(default the server's wait, about 45; at most 50, since clients stop waiting on a call after 60 s) and "
+                    "returns the tool's result once done, else the progress so far; call it again until done. cancel "
+                    "true asks the job to stop at its next part. Without id: the recent jobs.",
      "inputSchema": {"type": "object",
                      "properties": {"id": {"type": "string", "description": "job id from the slow tool's answer"},
                                     "cancel": {"type": "boolean"},
-                                    "wait_seconds": {"type": "integer", "minimum": 0, "maximum": 600}}}},
+                                    "wait_seconds": {"type": "integer", "minimum": 0,
+                                                     "description": "at most 50 (more is cut to 50)"}}}},
     {"name": "list_example_specs",
      "description": "Return the example package specs (useful as templates for preview_footprint).",
      "inputSchema": {"type": "object", "properties": {}}},
@@ -617,7 +619,7 @@ def call_tool(ws, name, args, progress=None):
             ref = [] if args.get("refresh_all") is True or ref is True else (ref or None)   # [] = redo every part
             r = ws.librarian_run(args["bom"], args.get("sources"), (), ref, progress, ai=False)   # never a paid call
             r.pop("log", None)
-            return r
+            return _slim_review(r)
         if name == "ai_quote":
             q = ws.ai_quote(args["bom"], args.get("parts") or None) or {
                 "parts": 0, "text": "no part of this plan needs a datasheet read"}
@@ -1431,6 +1433,21 @@ def _page(r, key, args):
     return r
 
 
+def _slim_review(r):
+    """librarian_run's review rows without what they repeat. A row's `why` already ends with every source `tried`,
+    and empty fields say nothing: MCP test 2026-12-01, 31 parts came to 51.6 KB, which Claude Code saved to a file
+    instead of showing; about a third of it was `tried` copied out of `why`."""
+    for row in r.get("review") or []:
+        if row.get("tried") and row["tried"] in (row.get("why") or ""):
+            row.pop("tried")
+        for k in [k for k, v in row.items() if v in ("", None, []) and k not in ("why", "status", "part")]:
+            row.pop(k)
+        for e in row.get("says") or []:
+            if not e.get("note"):
+                e.pop("note", None)
+    return r
+
+
 LESS = (("summary_only", "summary_only true"), ("part", "part (one part)"), ("parts", "parts (only those parts)"),
         ("status", "status (one status)"), ("offset", "offset and limit (a page of parts)"))
 
@@ -1529,8 +1546,13 @@ def _job_status(ws, args, notify=None, token=None):
     jid = str(args["id"])
     if args.get("cancel") and jobs.cancel(jid) is None:
         return _result(ws, f"unknown job {jid!r}", True)
-    wait = args.get("wait_seconds")
-    return _await(ws, jid, _opts(ws).wait if wait is None else min(float(wait), 600), notify, token)
+    wait = _opts(ws).wait
+    if args.get("wait_seconds") is not None:  # never past the client's 60 s: MCP test 2026-12-01, an agent asked for
+        try:                                  # 600 s and Claude Code gave up on the call after 60 s with an error
+            wait = min(max(float(args["wait_seconds"]), 0.0), max(_opts(ws).wait, 50.0))
+        except (TypeError, ValueError):
+            pass
+    return _await(ws, jid, wait, notify, token)
 
 
 def _bom_key(ws, bom):
