@@ -101,6 +101,8 @@ def test_no_browser_at_a_terminal_prints_a_one_time_link_not_the_run_key(tmp_pat
     assert m and m.group(1) in acc.tickets, text
     assert acc.tickets[m.group(1)][0] - __import__("time").monotonic() > 600     # time to type it in over SSH
     assert "once" in text and "ecadlib start" in text
+    sess = acc.enter(m.group(1))                     # it lets a browser in, but answers no request for the person:
+    assert sess and acc.allowed(sess) and not acc.session(sess)   # a program may have started ui under a terminal
 
 
 # ------------------------------------------------------------------ I2 the link in the process list (macOS)

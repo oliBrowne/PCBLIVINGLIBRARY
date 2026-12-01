@@ -49,8 +49,8 @@ class Access:
     def ticket(self, life=TICKET_S, program=False):
         """A key for one link: `?key=<ticket>` is answered once, within `life` seconds. program: asked for over
         /api/access/ticket with the run's key (a menu, a second start, any program of this user's): its session is a
-        program's (session() refuses it). The links this run opens itself, or prints for the person at its terminal
-        (`ecadlib ui --no-browser`, TYPED_S), are the person's."""
+        program's (session() refuses it). The links this run opens itself are the person's; the one `ecadlib ui
+        --no-browser` prints (TYPED_S) is a program's, since a program may have started it under a terminal."""
         now = time.monotonic()
         with self.lock:
             for t in [t for t, (until, _) in self.tickets.items() if until + KEEP_S < now]:

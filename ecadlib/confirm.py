@@ -30,7 +30,7 @@ from pathlib import Path
 
 REQUESTS = "confirm"                           # <workspace>/confirm/<id>.json
 GRANTS = "confirmed"                           # <user settings folder>/confirmed/<id>.json
-KINDS = ("release_anyway", "approve_part", "spend")
+KINDS = ("release_anyway", "approve_part", "spend", "export_held")
 VALID_S = 24 * 3600                            # a request, and a granted amount, lapse after a day
 _ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O, 1/I: read out and typed by a person
 _CALLER = contextvars.ContextVar("ecadlib_confirm_caller", default=None)   # {"tool": name} while an MCP tool call runs
@@ -195,7 +195,7 @@ def _grant_spend(r, who, usd):
     return g
 
 
-def _spend_grant(ws_root, digest):
+def _spend_grant(ws_root, digest, kind="spend"):
     """The person's unused grant, not older than a day, for this workspace and question, or None."""
     try:
         files = sorted(grants_dir().glob("*.json"))
@@ -203,7 +203,7 @@ def _spend_grant(ws_root, digest):
         return None
     for f in files:
         g = _read(f)
-        if g and g.get("kind") == "spend" and g.get("digest") == digest and not g.get("used_at") \
+        if g and g.get("kind") == kind and g.get("digest") == digest and not g.get("used_at") \
                 and g.get("workspace") == str(Path(ws_root).resolve()) and _fresh(g.get("at")):
             return f, g
     return None
@@ -290,6 +290,28 @@ def ask_decision(ws_root, plan, bom, part, decision, role="", comment=""):
                       "decide with `ecadlib approve`. Then call approval_status to see it.", r)
 
 
+def held_export(ws_root, plan, bom, tool, held):
+    """A tool asked over MCP to write out held parts (include_held: export_parts, kicad_dblib, tool_packages).
+    Oliver's decision 2026-12-01: that is the person's call, as a release anyway is. Their OK on the page (a grant,
+    used once, for a day) for this tool, plan and these held parts lets the call run; otherwise the request is
+    written down and NeedsPerson raised. -> None when it may run. Asked even when nothing is held in the plan now:
+    the KiCad export also writes, marked held, a part that fails its own export check only with include_held."""
+    held = sorted(held)
+    key = {"tool": str(tool), "plan": str(plan), "parts": held}
+    hit = _spend_grant(ws_root, _digest("export_held", key), "export_held")
+    if hit:
+        f, g = hit
+        g["used_at"] = _now().isoformat(timespec="seconds")       # one call per OK
+        _write(f, g)
+        return None
+    r = request(ws_root, "export_held", key, {"bom": str(bom), "plan": str(plan), "parts": held, "tool": str(tool)}, tool)
+    now = f"{', '.join(held)} {'is' if len(held) == 1 else 'are'} held" if held else "include_held was asked for"
+    raise NeedsPerson(f"Not written: {now}, and writing held parts "
+                      "out of the library is the person's decision: an assistant cannot make it. Ask them to answer "
+                      f"request {r['id']} on the ecadlib page (Waiting for your answer; `{how(ws_root, r)}` shows it), "
+                      f"or call {tool} without include_held. Then call {tool} again.", r)
+
+
 # ---------------------------------------------------------------- the person's answer
 def describe(r):
     """Plain lines saying what a request asks, with what is true now (the hold reasons as the plan has them)."""
@@ -312,6 +334,24 @@ def describe(r):
                 for e in M.explain_all(it.get("hold_reasons") or []):
                     lines.append(f"    - {e['text']} {e.get('note') or ''}".rstrip())
         lines.append(f"  plan: {s.get('plan')}")
+    elif r["kind"] == "export_held":
+        lines.append(f"Write out held parts, asked by your assistant ({r.get('tool') or 'MCP'}): "
+                     f"{', '.join(s.get('parts') or []) or 'none held now'}")
+        try:
+            items = {i["name"]: i for i in json.loads(Path(s["plan"]).read_text(encoding="utf-8"))}
+        except (OSError, ValueError, KeyError, TypeError):
+            items = {}
+        for n in s.get("parts") or []:
+            it = items.get(n)
+            if it and it.get("status") == "held":
+                lines.append(f"  {n} is held:")
+                for e in M.explain_all(it.get("hold_reasons") or []):
+                    lines.append(f"    - {e['text']} {e.get('note') or ''}".rstrip())
+        if not s.get("parts"):
+            lines.append("  No part is held in the plan now; a part that fails the export's own check would be "
+                         "written too, marked held.")
+        lines.append("  They would go into the files with the ready parts, still marked held.")
+        lines.append(f"  plan: {s.get('plan')}")
     elif r["kind"] == "approve_part":
         lines.append(f"Sign-off, asked by your assistant ({r.get('tool') or 'MCP'}): {s.get('decision')} {s.get('part')}"
                      + (f" as {s['role']}" if s.get("role") else "") + (f", comment: {s['comment']}" if s.get("comment") else ""))
@@ -330,6 +370,9 @@ def asks(r, who):
         d = str(s.get("decision"))
         d = {"approve": "APPROVE", "reject": "REJECT"}.get(d) or f"the decision {plain(d)!r}"
         return f"record {d} of {plain(s.get('part'))}" + (f" (role {plain(s['role'])})" if s.get("role") else "") + f" as {plain(who)}"
+    if r["kind"] == "export_held":
+        n = len(s.get("parts") or [])
+        return f"allow {plain(r.get('tool') or 'the export')} to write held parts out ({n} held now), once"
     tool = plain(r.get("tool") or "the paid step")
     if s.get("price_known"):
         return f"allow {tool} to spend up to {_money(s.get('approve_usd'))}, once"
@@ -370,6 +413,12 @@ def grant(ws_root, rid, user=None, reason="", log=print):
         argv += ["--user", user] if user else []
         argv += ["--role", s["role"]] if s.get("role") else []
         result = {"exit": AP.main(argv)}
+    elif r["kind"] == "export_held":
+        g = {"id": r["id"], "kind": "export_held", "digest": r["digest"], "workspace": r["workspace"],
+             "by": AP.identity(user, cwd=ws_root), "at": _now().isoformat(timespec="seconds"), "used_at": None}
+        _write(grants_dir() / f"{r['id']}.json", g)
+        result = {"by": g["by"], "valid_until": (_now() + datetime.timedelta(seconds=VALID_S)).isoformat(timespec="seconds")}
+        log(f"  allowed once, for a day: ask your assistant to call {r.get('tool') or 'the tool'} again")
     else:
         usd = s.get("approve_usd")
         g = _grant_spend(r, AP.identity(user, cwd=ws_root), usd)

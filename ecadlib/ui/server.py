@@ -904,7 +904,8 @@ def main(argv=None):
     url, path = f"http://{shown}:{srv.server_address[1]}/", "setup" if a.setup else ""
     AC.publish(srv.server_address[1], srv.access, ws.root)   # this user's menus and a second start find the key there
     tty = sys.stdout.isatty()
-    typed = srv.access.ticket(AC.TYPED_S) if a.no_browser and tty else ""
+    typed = srv.access.ticket(AC.TYPED_S, program=True) if a.no_browser and tty else ""   # a program could have
+    # started this one under a terminal of its own: its link answers no request (decision 2026-12-01, X1)
     print(start_text(url, path, ws.root, typed, not a.no_browser, tty), flush=True)
     if not a.no_browser:                    # a thread: a console browser (w3m, lynx) waits for the page we serve below
         threading.Thread(target=open_or_say, args=(AC.with_key(url + path, srv.access.ticket()),), daemon=True).start()

@@ -156,7 +156,7 @@ set. The quotes come from `datasheet_estimate` (its `ai`, for `datasheet_batch`;
 
 ## What only you can grant
 
-An agent cannot write its own approval. Three things are yours alone, and the server does not take them from the
+An agent cannot write its own approval. Four things are yours alone, and the server does not take them from the
 arguments of a tool call:
 
 - **A paid run.** The amount the agent passes as `approved_usd` is not your yes. A paid tool starts at once only
@@ -169,6 +169,10 @@ arguments of a tool call:
 - **Release anyway.** `release_check` with `allow` releases nothing. It writes the request down; on the page you see
   why each part is held and type your reason, and the part is released under your name (who, when and why go into
   the library's ledger). `ecadlib review` does the same without the agent.
+- **Writing out held parts.** `export_parts`, `kicad_dblib` and `tool_packages` with `include_held` write nothing
+  on their own: the call answers with a request listing the held parts and why each is held. Your yes on the page
+  lets that tool write them once, within a day. Without `include_held` they run as before. (Merging
+  duplicates, upkeep and the Altium 365 push still run on the agent's word.)
 - **Sign-off.** `approve_part` records nothing by itself either: your yes on the page records the approve or reject
   under your name. `choose_part` on a part that is already released leaves the change held for `ecadlib part
   approve`.
