@@ -158,7 +158,9 @@ and approved files. The next approval does not report that as a newer hand edit 
 ## The ledger
 
 `library.ledger.jsonl` sits next to `plan.json`. It is append-only, one JSON line per event (release, hold, approve,
-reject, revert, publish, retired, overwritten), sorted keys, so it diffs well in git. The exact bytes of every released
+reject, revert, publish, retired, overwritten, rebuilt), sorted keys, so it diffs well in git. A `rebuilt` line records
+a library file and recipe that a librarian run wrote for a released part with the same content in other bytes (a new
+description, say): a later run leaves that pair as it is, and still puts back a recipe edited after it. The exact bytes of every released
 file, and of the 3D models its recipe names, are kept in `.ecadlib/blobs`, which is what `part revert` and a hold
 restore. `ecadlib migrate` stamps the ledger's schema version.
 

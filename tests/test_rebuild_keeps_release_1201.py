@@ -75,6 +75,7 @@ def test_the_librarians_own_same_fingerprint_rebuild_is_no_outside_edit(tmp_path
     _run(lib)                                                                # a later run that skips P
     _run(lib)
     assert "overwritten" not in _events(lib), _events(lib)
+    assert _events(lib).count("rebuilt") == 1, _events(lib)                  # recorded once, not every run
     side = S.with_name(S.name + ".ecadbuild")                                # the file and its recipe stay one pair
     assert not CG._built_by_recipe(S)
     assert ("desc B" in side.read_text()) == (LG.sha_bytes(S.read_bytes()) != head["files"]["symbol"]["sha256"]), \
@@ -115,4 +116,35 @@ def test_a_held_hand_edit_survives_a_rebuild_that_is_the_release(tmp_path, monke
     _run(lib, lambda l, its: _sym(l, "desc A"))
     assert LG.Ledger(lib).proposal(P), _events(lib)
 
+@lite
+def test_an_emptied_recipe_beside_a_resaved_file_still_goes_back(tmp_path, monkeypatch):
+    """Outside ecadlib: P's .SchLib re-saved (other bytes, the released content) and its recipe stripped of the symbol's
+    lines. Altium's own rebuild would ship an empty library, so a writer's run puts the released recipe back and keeps
+    the edit (review of this change, 2026-12-01: an emptied recipe "builds" any file and was let through). Only an
+    ecadlib rebuild's own pair, recorded by a `rebuilt` line, is left as it is."""
+    lib = _released(tmp_path)
+    head = LG.Ledger(lib).head(P)
+    S = lib / item(items_of(lib / "plan.json"), P)["symbol"]["file"]
+    _sym(lib, "desc B")                                                       # no run: an outside save
+    side = S.with_name(S.name + ".ecadbuild")
+    side.write_text("".join(l for l in side.read_text().splitlines(True)
+                            if not l.startswith(("SYMBOL", "PIN", "PARAM"))))
+    for writer in ("librarian", "approve"):
+        _run(lib, writer=writer)
+        assert "overwritten" in _events(lib), (writer, _events(lib))
+        assert head["files"]["symbol"]["ecadbuild"] in LG.eol_shas(side.read_bytes())     # the released recipe
+        assert "rebuilt" not in _events(lib), _events(lib)
 
+
+@lite
+def test_a_recipe_edited_after_ecadlibs_own_rebuild_still_goes_back(tmp_path, monkeypatch):
+    """The `rebuilt` line vouches for the pair as ecadlib wrote it, and for nothing edited after."""
+    lib = _released(tmp_path)
+    head = LG.Ledger(lib).head(P)
+    S = lib / item(items_of(lib / "plan.json"), P)["symbol"]["file"]
+    _run(lib, lambda l, its: _sym(l, "desc B"))                               # ecadlib's own same-fingerprint rebuild
+    side = S.with_name(S.name + ".ecadbuild")
+    side.write_text(side.read_text().replace("desc B", "desc C"))              # then an edit outside ecadlib
+    _run(lib, writer="approve")
+    assert "overwritten" in _events(lib), _events(lib)
+    assert head["files"]["symbol"]["ecadbuild"] in LG.eol_shas(side.read_bytes())

@@ -78,8 +78,9 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 - **A librarian re-run no longer holds a released part for a change it did not make.** When the datasheet read
   failed this time and the run built no symbol (or no footprint), the part was held as "symbol removed"; the run now
-  keeps the released files and says so. A rebuild whose own recipe drifted is no longer taken for an edit outside
-  ecadlib, and when a run builds the released revision again it clears the librarian's own stale held change.
+  keeps the released files and says so. A rebuild that wrote the released content in other bytes records the pair
+  (a `rebuilt` ledger line), so a later run no longer takes its recipe for an edit outside ecadlib; a recipe edited
+  outside ecadlib is still put back. When a run builds the released revision again it clears the librarian's own stale held change.
 - `--read-with-assistant`: `READ_ME.md` no longer says "no PDF yet: download it first" for a pinout read, which sends
   pictures of the pages and no `sent.pdf`. A new user whose PDF was already in their `[datasheet] folder` was told to
   download it again.

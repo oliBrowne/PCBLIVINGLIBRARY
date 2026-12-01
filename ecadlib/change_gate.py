@@ -397,7 +397,8 @@ class Guard:
             if why:
                 return why
         for e in lg.history(part):
-            if e.get("event") in ("publish", "retired", "superseded", "overwritten") or e.get("base") is not None:
+            if e.get("event") in ("publish", "retired", "superseded", "overwritten", "rebuilt") \
+                    or e.get("base") is not None:
                 return f"{LG.LEDGER} has {e.get('event')} lines for it but no release line"
         try:
             used = [(p, r) for p, r, _ in LG.used_in(self.folder, part) if r]
@@ -701,6 +702,7 @@ class Guard:
             new = FP.of_item(it, self.base)
             if new["hashes"]["digest"] == head.get("digest"):
                 self._rebuilt_as_head(it, head)
+                self._note_rebuilt(it, head)
                 self._mark_unchanged(it, head)
                 self._settle_sides(it, head, new)
                 continue
@@ -803,17 +805,15 @@ class Guard:
                 continue
             sha = LG.sha_bytes(f.read_bytes())
             same = sha == r.get("sha256")
-            built = False
             if not same and new is not None and kind in ("symbol", "footprint") and not self._rewrote(f, sha):
+                if self._own_pair(it["name"], head, kind, f, sha):
+                    continue                          # an ecadlib rebuild's own pair (a `rebuilt` line), as written
                 if old is None:
                     old = self.ledger.fingerprint(head) or {}
                 keys = ("symbol",) if kind == "symbol" else ("footprint", "model")
-                same = built = bool(old) and all(old.get(k) == new.get(k) for k in keys)
+                same = bool(old) and all(old.get(k) == new.get(k) for k in keys)
             if same:
-                d = LG.side_drift(r, f)
-                if built and d and not _built_by_recipe(f):   # other bytes, the released content, and a recipe that
-                    d = {}                                    # builds them: an earlier ecadlib rebuild's own pair
-                drift.update(d)
+                drift.update(LG.side_drift(r, f))
         if not drift:
             return
         kept = {}
@@ -1033,6 +1033,47 @@ class Guard:
             RC.apply([it], self.base, rules=self.rules)
         self._mark_unchanged(it, head)
         self.log(f"  change keep  {it['name']:<28} r{head.get('revision')} kept: this run built no {' or '.join(lost)}")
+
+    def _note_rebuilt(self, it, head):
+        """This writer rebuilt a released part as the released revision (the same fingerprint) in other bytes (a field
+        the fingerprint does not read, such as the description), with its recipe: a `rebuilt` line records that pair,
+        so a later run that does not rebuild the part knows the recipe beside it is ecadlib's own, not an edit made
+        outside ecadlib (_own_pair). The released revision stays the one released."""
+        if self.writer not in REBUILDERS:
+            return
+        files = {}
+        for k, r in (head.get("files") or {}).items():
+            f = Path(r["path"]) if Path(r["path"]).is_absolute() else self.base / r["path"]
+            if not f.is_file():
+                continue
+            sha = LG.sha_bytes(f.read_bytes())
+            if sha != r.get("sha256") and self._rewrote(f, sha):
+                files[k] = {"path": r["path"], "sha256": sha, **_sides_now(f)}
+        if not files:
+            return
+        last = self._last_rebuilt(it["name"], head)
+        if last and all(last.get(k) == v for k, v in files.items()):
+            return                                 # the same pair as recorded already: no new line every run
+        self.ledger.append({"event": "rebuilt", "part": it["name"], "revision": head.get("revision"),
+                            "digest": head.get("digest"), "writer": self.writer, "by": self.who(),
+                            "files": dict(last or {}, **files),
+                            "reason": f"rebuilt as released r{head.get('revision')} in other bytes"})
+
+    def _last_rebuilt(self, part, head):
+        """The files of the last `rebuilt` line of this released revision, or None."""
+        for e in reversed(self.ledger.history(part)):
+            if e.get("event") in LG.RELEASES:
+                return None                        # a release after it: that pair is no longer this revision's
+            if e.get("event") == "rebuilt" and e.get("revision") == head.get("revision") \
+                    and e.get("digest") == head.get("digest"):
+                return e.get("files") or {}
+        return None
+
+    def _own_pair(self, part, head, kind, f, sha):
+        """File f (now sha) and the recipe and 3D models beside it are the pair an ecadlib rebuild of this released
+        revision wrote (a `rebuilt` line), unchanged since."""
+        rec = (self._last_rebuilt(part, head) or {}).get(kind)
+        return bool(rec) and rec.get("sha256") == sha and not LG.side_drift(rec, f)
 
     def _rebuilt_as_head(self, it, head):
         """This writer rebuilt a released part and it came out as the released revision (the same fingerprint): a change
