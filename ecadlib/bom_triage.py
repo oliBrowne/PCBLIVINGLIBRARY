@@ -1216,21 +1216,24 @@ def _fill_merged(df, full, kept, spans, h, columns=None):
     return n
 
 
-def _bom_sheet(p, sheets, columns=None, keep_hidden=False):
+def _bom_sheet(p, sheets, columns=None, keep_hidden=False, layout=None):
     """[(sheet name, frame, uncached formula cells)] -> the BOM frame. Hidden sheets and hidden columns are left out (an old BOM kept hidden);
     blank rows are dropped (title blocks); the sheet with the best header wins, then the one with more rows; sheets
     with the very same header (a Top and a Bottom BOM) are read together; any other BOM-like sheet is named.
     keep_hidden: a copy of the BOM to write back (dedupe --bom) keeps the hidden columns' cells; they still take no
     part in choosing the sheet and its header, and attrs['hidden_cols'] lists them. A row with text only in hidden
     columns is still dropped: rows are kept as read_bom sees them, so the copy is the sheet read_bom picks."""
-    try:
-        hidden = _BI().xlsx_hidden(p)
-    except Exception:                                    # not an .xlsx zip (old .xls): nothing is known to be hidden
-        hidden = {}
-    try:
-        merged = _BI().xlsx_merged(p)
-    except Exception:                                    # as for hidden: nothing is known to be merged
-        merged = {}
+    if layout is not None:                               # an old .xls: read with its cells (_xls_frames)
+        hidden, merged = layout
+    else:
+        try:
+            hidden = _BI().xlsx_hidden(p)
+        except Exception:                                # not a readable .xlsx zip: nothing is known to be hidden
+            hidden = {}
+        try:
+            merged = _BI().xlsx_merged(p)
+        except Exception:                                # as for hidden: nothing is known to be merged
+            merged = {}
     frames = []
     unc = {}
     for name, df, u in sheets:
@@ -1671,16 +1674,32 @@ def _read_excel(p, columns=None, widths=None, keep_hidden=False):
     if not head.startswith((b"PK\x03\x04", b"\xd0\xcf\x11\xe0")):     # not a workbook: CSV / tab text named .xls(x)
         return _read_csv(p, widths)
     if head.startswith(b"PK"):
-        sheets = _xlsx_frames(p)
-    else:
-        try:
-            sheets = [(n, df.map(_xl_text) if hasattr(df, "map") else df.applymap(_xl_text), [])   # numbers as typed:
-                      for n, df in pd.read_excel(p, header=None, dtype=object, sheet_name=None).items()]  # 1e-07 F -> '100n'
-        except ImportError as e:                                          # old binary .xls needs xlrd (not a dependency)
-            raise ValueError(f"{p}: can't read this old .xls workbook ({e}); save it as .xlsx or CSV") from e
-        except Exception as e:                                            # truncated / corrupt file
-            raise ValueError(f"{p}: not a readable Excel workbook ({type(e).__name__}: {e})") from e
-    return _bom_sheet(p, sheets, columns, keep_hidden)
+        return _bom_sheet(p, _xlsx_frames(p), columns, keep_hidden)
+    sheets, hidden, merged = _xls_frames(p)                               # old binary .xls (Excel 97-2003)
+    return _bom_sheet(p, sheets, columns, keep_hidden, layout=(hidden, merged))
+
+
+def _xls_frames(p):
+    """[(sheet name, DataFrame of text, [])], hidden, merged of an old .xls (xlrd). Every formula's result is saved
+    in an .xls, so no cell is an unknown formula. A sheet with a huge used range is read with the empty rows and
+    columns left out, as an .xlsx is."""
+    try:
+        books, hidden, merged = _BI().xls_read(p)
+    except ImportError as e:                                  # an install from before xlrd was a dependency
+        raise ValueError(f"{p}: reading an old .xls workbook needs xlrd (`pip install xlrd`); or save the BOM "
+                         "as .xlsx or CSV in Excel") from e
+    out = []
+    for name, rows in books.items():
+        width = max((len(r) for r in rows), default=0)
+        if len(rows) * width > MAX_XL_CELLS:
+            cells = {(r + 1, c + 1): t for r, row in enumerate(rows) for c, v in enumerate(row) if (t := _xl_text(v).strip())}
+            grid, cols = _compact(cells, f"{p}: sheet {name!r}") if cells else ([], [])
+            df = pd.DataFrame(grid, columns=cols, dtype=object)
+            df.attrs["sparse"] = True
+        else:
+            df = pd.DataFrame([[_xl_text(v) for v in row] + [""] * (width - len(row)) for row in rows], dtype=object)
+        out.append((name, df, []))
+    return out, hidden, merged
 
 
 TOTAL = re.compile(r"((grand\s*|sub\s*)?totals?|sum|summe|gesamt(summe)?|insgesamt|totale?|somme)"
