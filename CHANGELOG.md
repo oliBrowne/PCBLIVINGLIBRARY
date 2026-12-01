@@ -76,6 +76,9 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- A datasheet read of TI's TO-92 formed leads (2.6 mm) or a 6 x 6 mm tact switch's holes (6.5 x 4.5 mm) no longer
+  fails the pitch self-check. LM317LCLPR's whole-PDF read, which had the body outline, was set aside for it and an
+  earlier read with no body was kept, so the part was not built.
 - `--read-with-assistant`: `READ_ME.md` no longer says "no PDF yet: download it first" for a pinout read, which sends
   pictures of the pages and no `sent.pdf`. A new user whose PDF was already in their `[datasheet] folder` was told to
   download it again.
