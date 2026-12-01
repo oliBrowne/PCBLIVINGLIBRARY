@@ -48,6 +48,7 @@ POLICY = {"identity": "hold", "electrical": "hold", "geometry_major": "hold", "g
 ALLOWED = {"identity": ("hold", "warn"), "electrical": ("hold", "warn")}
 CLASS_KEY = {c: c.replace("-", "_") for c in CD.CLASSES}
 RELEASED_STATUSES = ("ready", "existing")
+REBUILDERS = ("librarian",)                 # writers that build parts from their sources again
 
 # Every module that writes a library part (a .SchLib / .PcbLib / .kicad_mod or the plan fields a release is made of),
 # and how it goes through the gate. tests/test_change_control.py checks this list against the code.
@@ -699,10 +700,15 @@ class Guard:
                 continue
             new = FP.of_item(it, self.base)
             if new["hashes"]["digest"] == head.get("digest"):
+                self._rebuilt_as_head(it, head)
                 self._mark_unchanged(it, head)
                 self._settle_sides(it, head, new)
                 continue
             old = self.ledger.fingerprint(head)
+            lost = [k for k in ("symbol", "footprint") if old and old.get(k) is not None and new.get(k) is None]
+            if lost and self.writer in REBUILDERS:   # a rebuild that found no symbol / footprint this run (its datasheet
+                self._keep_head(it, head, lost)      # not read again: no key, priced only, a cache miss) proposes nothing
+                continue
             changes = CD.diff(old, new) if old else [{"class": "electrical", "area": "ledger", "what": "fingerprint",
                                                        "old": None, "new": None, "text": "the released fingerprint is missing"}]
             self._settle_sides(it, head, new, old)  # also before a pass / warn release: it must not snapshot an edited
@@ -797,13 +803,17 @@ class Guard:
                 continue
             sha = LG.sha_bytes(f.read_bytes())
             same = sha == r.get("sha256")
+            built = False
             if not same and new is not None and kind in ("symbol", "footprint") and not self._rewrote(f, sha):
                 if old is None:
                     old = self.ledger.fingerprint(head) or {}
                 keys = ("symbol",) if kind == "symbol" else ("footprint", "model")
-                same = bool(old) and all(old.get(k) == new.get(k) for k in keys)
+                same = built = bool(old) and all(old.get(k) == new.get(k) for k in keys)
             if same:
-                drift.update(LG.side_drift(r, f))
+                d = LG.side_drift(r, f)
+                if built and d and not _built_by_recipe(f):   # other bytes, the released content, and a recipe that
+                    d = {}                                    # builds them: an earlier ecadlib rebuild's own pair
+                drift.update(d)
         if not drift:
             return
         kept = {}
@@ -1011,6 +1021,37 @@ class Guard:
     def _paths_of(self, entry):
         return {str((self.base / r["path"]).resolve()) if not Path(r["path"]).is_absolute() else str(Path(r["path"]).resolve())
                 for r in (entry.get("files") or {}).values()}
+
+    def _keep_head(self, it, head, lost):
+        """A rebuild of a released part that built no symbol / footprint at all: the released revision is kept (its files
+        and plan fields back) with no held change. A half that is gone is no change anyone can approve (the release
+        check holds a part without one); it only says this run could not build it again."""
+        self._restore(head.get("files"))
+        LG.apply_content(it, head.get("item") or {})
+        if it.get("status") and not it.get("_manifest"):
+            from . import release_check as RC
+            RC.apply([it], self.base, rules=self.rules)
+        self._mark_unchanged(it, head)
+        self.log(f"  change keep  {it['name']:<28} r{head.get('revision')} kept: this run built no {' or '.join(lost)}")
+
+    def _rebuilt_as_head(self, it, head):
+        """This writer rebuilt a released part and it came out as the released revision (the same fingerprint): a change
+        this writer proposed earlier is no longer what it builds, so it is superseded (a change another writer or a
+        hand edit proposed stays for a person)."""
+        if self.writer not in REBUILDERS:
+            return
+        files = {(Path(r["path"]) if Path(r["path"]).is_absolute() else self.base / r["path"]).resolve(): r
+                 for r in (head.get("files") or {}).values()}
+        if not any(str(f) in self.written for f in files):
+            return                             # not rebuilt by this run (skipped): nothing of it is this writer's
+        prop = self.ledger.proposal(it["name"])
+        if prop and prop.get("base") == head.get("revision") and prop.get("writer") == self.writer:
+            self.ledger.append({"event": "superseded", "part": it["name"], "digest": prop.get("digest"),
+                                "revision": head.get("revision"), "writer": self.writer, "by": self.who(),
+                                "reason": f"rebuilt as released r{head.get('revision')} again"})
+            self.ledger.drop_proposal(it["name"])
+            self.log(f"  change clear {it['name']:<28} the held change ({CD.summary(prop.get('changes') or [])})"
+                     f" is gone: rebuilt as released r{head.get('revision')}")
 
     def _mark_unchanged(self, it, head):
         prop = self.ledger.proposal(it["name"])

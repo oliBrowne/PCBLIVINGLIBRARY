@@ -12,7 +12,10 @@ from the command line, the web UI and MCP alike. `tests/test_change_control.py` 
 writes library files does not go through the gate, and `tests/test_change_control_round4.py` when a publisher does
 not settle the library before it reads it. A writer that builds released parts again (`librarian --refresh`, the
 web UI's Redo all, `rebuild LIB` in place) first settles what is on disk, so a hand edit is held (its bytes kept in
-the blob store, a `hold` ledger line) before the rebuild overwrites it.
+the blob store, a `hold` ledger line) before the rebuild overwrites it. When a librarian run builds no
+symbol or no footprint for a released part (the datasheet read failed this time), it keeps the released files instead of
+holding a change that removes them. When it builds the released revision again, it clears its own held change for that
+part (a `superseded` ledger line), so an old held change does not wait for an approval that would change nothing.
 
 ## What counts as a change
 
