@@ -102,18 +102,13 @@ def test_free_reads_over_mcp_end_to_end(tmp_path, monkeypatch):
         assert "afresh" in text and "second read" in text, text[:600]
         _rpc(ws, [("assistant_answer", {"bom": bom, "id": chk["id"], "answer": TC.check_answer()})])
 
-        r, wait = _waiting(ws, bom)                          # the second read's answer is used (it was ignored before)
-        pins = wait["DSPART1"]                               # and the symbol's pin drawing read is asked next
-        assert pins["kind"] == "pins" and pins["pages"] + pins["close_ups"] >= 1, pins
-        _rpc(ws, [("assistant_answer", {"bom": bom, "id": pins["id"], "answer": {
-            "pinout_found": False, "package_title": "", "view": "top", "numbers_printed": False, "terminals": [],
-            "connections": [], "notes": "no pinout drawing on these pages", "embedded_instructions": []}})])
-        r, wait = _waiting(ws, bom)
-        assert "DSPART1" not in wait, wait.get("DSPART1")
+        r, wait = _waiting(ws, bom)                          # the second read's answer is used (it was ignored before);
+        assert "DSPART1" not in wait, wait.get("DSPART1")    # no pin drawing read since #307: the same assistant's read
         plan = json.loads((ws._librarian_dir(ws._bom_path(bom)) / "plan.json").read_text(encoding="utf-8"))
         it = next(i for i in (plan if isinstance(plan, list) else plan["items"]) if i["name"] == "DSPART1")
         tried = " ".join(it["librarian"]["tried"])
-        assert "waiting for your assistant" not in tried and "cross-check" in tried and "agree" in tried, tried
+        assert "waiting for your assistant" not in tried and "cross-check" in tried and "agrees" in tried, tried
+        assert "self-checked" in tried and it["status"] == "held", (it["status"], tried)   # never an independent source
         assert str(it["source"]["footprint"] or "").startswith("datasheet:"), it["source"]
     assert api.calls == []
 
