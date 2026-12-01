@@ -213,6 +213,32 @@ def test_an_answer_the_build_refuses_says_why_and_a_bad_number_is_refused_at_onc
 
 
 @lite
+def test_an_answer_is_saved_only_under_the_exact_read_id():
+    """Reading may take a unique part of an id (it changes nothing), but saving needs the id exactly: a near id that
+    happened to match one other folder saved one part's answer into another part's read (review of #306, 2026-12-01:
+    "BAT54" with no BAT54 read of its own matched BAT54C's)."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        base = Path(d) / "assistant"
+        for name in ("BAT54C-1a2b3c4d", "LMV321-5e6f7a8b"):
+            (base / name).mkdir(parents=True)
+            (base / name / "request.md").write_text("read it", encoding="utf-8")
+            (base / name / "page-01.png").write_bytes(b"png")
+            (base / name / "job.json").write_text(json.dumps({"part": name.split("-")[0]}), encoding="utf-8")
+        assert DA.find(base, "BAT54") == base / "BAT54C-1a2b3c4d"           # reading: a unique match is fine
+        for near in ("BAT54", "BAT54C", "1a2b3c4d", " BAT54C-1a2b3c4 "):
+            try:
+                DA.save_answer(base, near, {"package": {}})
+            except ValueError as e:
+                assert "BAT54C-1a2b3c4d" in str(e) and "exactly" in str(e), e  # says which id it may have meant
+            else:
+                raise AssertionError(f"saved under the near id {near!r}")
+        assert not any((base / n / "answer.json").exists() for n in ("BAT54C-1a2b3c4d", "LMV321-5e6f7a8b"))
+        r = DA.save_answer(base, " BAT54C-1a2b3c4d ", {"package": {}})       # the exact id (spaces round it trimmed)
+        assert r["saved"] == "BAT54C-1a2b3c4d" and (base / "BAT54C-1a2b3c4d" / "answer.json").is_file()
+
+
+@lite
 def test_review_1201_ids_whole_for_answers_no_answer_without_pages_and_not_built_by_name():
     """Review of the MCP pull request (2026-12-01): "R1" saved an answer into the only read there, R10's; a read with
     no pages took an answer written from memory; not_built was empty when the part's name was not its MPN."""
