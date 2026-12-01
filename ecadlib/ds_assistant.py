@@ -329,6 +329,39 @@ def answered(base, state):
     return out
 
 
+def rejected(base, state):
+    """The reads your assistant answered whose part was still not built from them: the answer went through the same
+    parser and checks as a paid read and was refused or held (a dimension that is not a number, a missing body outline,
+    a pin count the package cannot have). -> [{"part", "id", "why"}], the newest answered read of each such part. The
+    assistant was never told before: it saw the part held as "no symbol or footprint yet" and could not say why
+    (MCP test 2026-12-01: LMV321ILT and TP4057, both answered, both left unbuilt)."""
+    b = Path(base)
+    try:
+        dirs = [p for p in b.iterdir() if p.is_dir() and (p / "answer.json").is_file() and kind_of(p.name) == "first"]
+    except OSError:
+        return []
+    by_part = {}
+    for d in dirs:
+        try:
+            part = json.loads((d / "job.json").read_text(encoding="utf-8")).get("part")
+            t = (d / "answer.json").stat().st_mtime
+        except (OSError, ValueError, AttributeError):
+            continue
+        if part and (part not in by_part or t > by_part[part][0]):
+            by_part[part] = (t, d.name)
+    out = []
+    for name, st in sorted((state or {}).items()):
+        if name not in by_part or not isinstance(st, dict) or st.get("footprint"):
+            continue
+        why = [t for t in st.get("tried") or [] if isinstance(t, str) and t.startswith("datasheet: failed (")]
+        if why:
+            w = why[-1][len("datasheet: failed ("):]
+            w = w[:-1] if w.endswith(")") else w
+            w = re.sub(r"^\w*Error: ", "", w)
+            out.append({"part": name, "id": by_part[name][1], "why": w})
+    return out
+
+
 def kind_of(name):
     """first | check (the cross-check's second read) | pins (a pin drawing read), from a request folder's name."""
     return "check" if "-check-" in name else "pins" if "-pins-" in name else "first"
@@ -486,6 +519,19 @@ def save_answer(base, rid, answer, replace=False):
             more = f" (and {len(errs) - 12} more)" if len(errs) > 12 else ""
             raise ValueError("the answer does not match the read's schema, nothing saved: " + "; ".join(said) + more +
                              ". Fix these and send the whole answer again.")
+    pkg = answer.get("package")
+    if isinstance(pkg, dict) and ("dims" in pkg or "other_json" in pkg):   # the parser a run uses, now: an answer it
+        from . import datasheet as D                                      # would refuse is refused here, while the
+        try:                                                              # assistant still has the pages open
+            bad = D._non_finite(D.from_wire(answer))
+        except D.DatasheetError as e:
+            bad = str(e)
+        except Exception:                             # (anything else is for the run to say, as for a paid read)
+            bad = None
+        if bad:
+            bad = bad if " " in bad else f"response {bad} is not a finite number"
+            raise ValueError(f"ecadlib's datasheet parser refuses this answer, nothing saved: {bad}. Fix it (a "
+                             "dimension is one number, like 0.95, with BSC/TYP left out) and send the whole answer again.")
     f = d / "answer.json"
     had = f.is_file()
     if had and not replace:

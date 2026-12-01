@@ -14,7 +14,8 @@ a minor release may change command-line options and file formats.
   `assistant_read` hands one over as page pictures, their text and the answer's schema, and `assistant_answer`
   checks the answer and saves it. The answers go through the same parser, cross-check and holds as a paid read.
   The librarian now also asks for these reads when it runs `--offline` (they send nothing anywhere), so a PDF you
-  already saved is read without a network. See [docs/mcp.md](docs/mcp.md#free-datasheet-reads-your-assistant-reads-them).
+  already saved is read without a network. An answered read that still builds no part is listed with the
+  reason, so the assistant can fix it. See [docs/mcp.md](docs/mcp.md#free-datasheet-reads-your-assistant-reads-them).
 - **Shared store of checked parts** (not switched on: there is no public store yet and no default address). With
   `[store] url` set, the librarian looks each part up in the store first (by itself: it is never in `[sources] order`,
   and with the url empty nothing changes, not even the rules hash). A

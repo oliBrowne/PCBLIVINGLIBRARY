@@ -365,7 +365,8 @@ TOOLS = [
                     "nothing sent to an AI service. Runs the librarian on the BOM with every datasheet read handed to you, "
                     "uses the answers you already gave (assistant_answer), builds those parts and re-runs the release check. "
                     "Returns ready/held counts and `waiting`: the reads still owed, each with an id. For each: call "
-                    "assistant_read with its id, read the pages, then assistant_answer with the JSON. Call this again "
+                    "assistant_read with its id, read the pages, then assistant_answer with the JSON. `not_built`: reads you "
+                    "answered whose part was still not built, each with why (fix the answer with replace true). Call this again "
                     "when you have answered some: answered parts are built, and a part read from its datasheet may then "
                     "ask for a second read (kind check), which you read afresh from the pages. Use it instead of "
                     "ai_quote / ai_read when there is no API key or the user wants it free. Slow: may come back as a job.",
@@ -826,6 +827,8 @@ Rules:
   and the answer schema; read them and call assistant_answer with one JSON object; then assistant_reads again until
   nothing is waiting. A read whose kind is "check" is the cross-check: answer it afresh, never by copying your first
   answer (a sub-agent or fresh session is best). Pass schema=false after the first read (same schema_id) to save room.
+  An answered read listed in not_built built no part: it says why. Fix the answer (assistant_answer, replace true)
+  where the pages show what is wrong or missing; where they do not, leave the part held and tell the user why.
 - Money: librarian_run and the assistant_* tools never pay for a model. ai_read, datasheet_batch, house_style_guide, visual_check and
   apply_house_style ai cost money and need approved_usd: show the quote (ai_quote, datasheet_estimate, learn_house_style
   ai, visual_check render_only, apply_house_style ai without approved_usd), wait for the user's yes, pass that amount.

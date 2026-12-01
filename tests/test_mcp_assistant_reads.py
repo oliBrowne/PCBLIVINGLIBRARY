@@ -84,6 +84,8 @@ def test_free_reads_over_mcp_end_to_end(tmp_path, monkeypatch):
         assert "assistant_answer" in text and w["id"] in text and "Answer schema" in text and "Pin Functions" in text
         assert "Answer schema" not in "\n".join(b["text"] for b in small["content"] if b["type"] == "text")
         assert bad_id["isError"] and "no datasheet read" in bad_id["content"][0]["text"].lower(), bad_id
+        typo = _rpc(ws, [("assistant_answer", {"bom": bom + "x", "id": w["id"], "answer": {}})])[1]
+        assert typo["isError"] and "BOM not found" in typo["content"][0]["text"], typo      # not "no read is waiting"
         assert bad_answer["isError"] and "nothing saved" in bad_answer["content"][0]["text"], bad_answer
         assert not (DA.root(ws._librarian_dir(ws._bom_path(bom))) / w["id"] / "answer.json").exists()
 
@@ -183,3 +185,37 @@ if __name__ == "__main__":
         if name.startswith("test_"):
             fn()
             print("ok", name)
+
+
+@lite
+def test_an_answer_the_build_refuses_says_why_and_a_bad_number_is_refused_at_once(tmp_path, monkeypatch):
+    """Two more from the 30-part run (2026-12-01). TP4057's answer gave pitch nom as "0.950(BSC)": saved, then refused
+    by the run's parser, and the agent never learned why. LMV321ILT's answer passed the parser and was held by a
+    geometry check: the part stayed "no symbol or footprint yet" with nothing to say what to fix."""
+    assert D._wire_val("0.950(BSC)", "pitch.nom") == (0.95, None)            # as TP4057's drawing prints it
+    api = TA._api()
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test-SECRET-123")
+    ws, bom = _workspace(tmp_path)
+    with TB.patched(api):
+        _, wait = _waiting(ws, bom)
+        first = wait["DSPART1"]["id"]
+        word = D.to_wire(TC.first())
+        for d in word["package"]["dims"]:
+            if d["name"] == "pitch":
+                d["nom"] = "about half a millimetre"
+        r = _rpc(ws, [("assistant_answer", {"bom": bom, "id": first, "answer": word})])[1]
+        txt = r["content"][0]["text"]
+        assert r["isError"] and "nothing saved" in txt and "not a finite number" in txt, txt
+        assert not (DA.root(ws._librarian_dir(ws._bom_path(bom))) / first / "answer.json").exists()
+
+        _rpc(ws, [("assistant_answer", {"bom": bom, "id": first, "answer": D.to_wire(TC.first(pin_count=15))})])
+        r, wait = _waiting(ws, bom)
+        bad = {b["part"]: b for b in r["not_built"]}
+        assert "DSPART1" in bad and bad["DSPART1"]["id"] == first and bad["DSPART1"]["why"], r["not_built"]
+        assert "not_built" in r["next"] and "replace" in r["next"], r["next"]
+        print(bad["DSPART1"]["why"])
+
+        _rpc(ws, [("assistant_answer", {"bom": bom, "id": first, "answer": D.to_wire(TC.first()), "replace": True})])
+        r, wait = _waiting(ws, bom)                          # fixed: built, and the cross-check asked for
+        assert "DSPART1" not in {b["part"] for b in r["not_built"]} and wait["DSPART1"]["kind"] == "check", r["not_built"]
+    assert api.calls == []

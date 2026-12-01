@@ -620,6 +620,12 @@ class Workspace:
         r.pop("log", None)
         r["held_parts"] = sorted(held)
         r["waiting"] = wait
+        try:
+            state = json.loads((out / "librarian_state.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            state = {}
+        bad = DA.rejected(base, state)
+        r["not_built"] = bad
         r["next"] = ("Nothing waits for a datasheet read. Show the user what is ready and what is held (held_parts)."
                      if not wait else
                      f"{len(wait)} datasheet read(s) wait for you. For each: assistant_read with its id, read the pages, "
@@ -627,11 +633,27 @@ class Workspace:
                      + (" Some have no PDF yet (needs_pdf): save the datasheet there (a download from its link) and "
                         "call assistant_reads again, or tell the user which PDFs to save." if any(
                             "needs_pdf" in w for w in wait) else ""))
+        if bad:
+            r["next"] += (f" {len(bad)} answered read(s) built no part (not_built says why, with the read's id): look at "
+                          "the pages again with assistant_read; where the datasheet shows what is missing or wrong, fix "
+                          "the answer and save it with assistant_answer and replace true, then call assistant_reads "
+                          "again. Where the datasheet really does not show it, leave the part held and tell the user why.")
         return r
 
     def _assistant_base(self, bom):
+        """The BOM's request folders. A BOM path that is not a file is said as that: an agent that mistyped the path
+        (MCP test 2026-12-01: sub-agents copied ".../-home-user/5..." as ".../-home-user-5...") was told no read was
+        waiting, and concluded that agents working side by side broke each other."""
         from . import ds_assistant as DA
-        return DA.root(self._librarian_dir(self._bom_path(bom)))
+        p = self._bom_path(bom)
+        try:
+            found = p.is_file()
+        except OSError:
+            found = False
+        if not found:
+            raise ValueError(f"BOM not found: {str(bom)[:300]!r} is not a file. Pass the bom exactly as you passed it "
+                             "to assistant_reads (copy the path character by character)")
+        return DA.root(self._librarian_dir(p))
 
     def assistant_read(self, bom, rid, pages=None, schema=True, page_text=True):
         """One read the calling assistant owes (ds_assistant.handout): its task, schema, pages. Changes nothing."""

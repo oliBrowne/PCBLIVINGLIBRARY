@@ -44,6 +44,12 @@ read says needs_pdf, with the file to save. Claude Code and Codex can usually do
 the PDF there and ask again. A datasheet you already have can go in your `[datasheet] folder` (see
 `ecadlib.toml`), named `<part number>.pdf`.
 
+An answer is checked twice. `assistant_answer` refuses one that does not match the schema or that the parser cannot
+use (a dimension that is not a number, say), so the assistant fixes it while the pages are still open. The build then
+applies the same geometry checks as a paid read. An answered read whose part still was not built is listed as
+not_built in the next `assistant_reads`, with the reason, so the assistant can correct the answer (saved again with
+replace) or tell you why the part stays held.
+
 ### Setting it up
 
 The free reads need a newer ecadlib than the last release on PyPI. Until the next release, install it from GitHub:
