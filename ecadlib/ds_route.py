@@ -50,6 +50,9 @@ _COUNT_FAM_RX = re.compile(r"(?<![A-Z0-9.])(\d{1,3})[ \t]?-?[ \t]?(?:PIN|LEAD|BA
 _COUNT_RX = re.compile(r"(?<![\d.])(\d{1,3})\s?-?\s?(?:pin|lead|ball|terminal)s?\b", re.I)
 _DWG_ID = re.compile(r"(?<![A-Z0-9-])([A-Z]{1,4})(0\d{3})[A-Z](?![A-Za-z0-9])")   # TI drawing numbers: D0014A, RGE0024B
                                                                                 # (pins padded to 4 digits: never UCC1895J)
+# TI's "GENERIC PACKAGE VIEW" page names its package by designator and pin count only ("RGE 24 VQFN - 1 mm max height"),
+# with no drawing number: MSP430FR2633IRHBR (clear-rate run 2026-12-01) was sent the RGE-24 view, not its RHB-32 outline
+_GENERIC_VIEW = re.compile(r"(?:^|height)([A-Z]{1,4}) (\d{1,3})(?![\d.])", re.M)   # (on such a page only)
 _SEC_NO = re.compile(r"^\s*(?:\d+(?:\.\d+)*\.?|[A-Z]\.\d+(?:\.\d+)*)\s+")   # "6 ", "6.2 ", "62.1. ", "A.3 "
 CONTINUED = re.compile(r"\bcontinued\b|\(cont(?:\.|inued)?\)", re.I)
 THREE_PIN = {"SOT23", "SOT323", "SOT523", "SOT416", "SOT346", "SC59", "SC70", "SC75", "SC89", "TO92", "SOT89"}
@@ -735,7 +738,9 @@ def page_scores(texts, part=None, package=None, marks=None):
         s["other"] = bool(ptoks) and not s["own"] and bool(own or codes)
         s["solo"] = s["own"] and len(ptoks) <= 1      # names this package and no other
         dwg = {m_.group(1): int(m_.group(2)) for m_ in _DWG_ID.finditer(t)}   # (as printed: "heightD0014A")
-        mech = s["drawing"] or s["land"] or TABLE["drawing"].search(t)
+        if "GENERIC PACKAGE VIEW" in t:                 # "RGE 24 VQFN", "VQFN - 1 mm max heightRHB 32"
+            dwg.update((m_.group(1), int(m_.group(2))) for m_ in _GENERIC_VIEW.finditer(t))
+        mech = s["drawing"] or s["land"] or TABLE["drawing"].search(t) or "GENERIC PACKAGE VIEW" in t
         if dwg and desig:                             # TI drawing numbers (D0014A, NS0014A): SOIC-14 and SOP-14 are
             if set(dwg) & desig:                      # both "SO14", the designator tells them apart
                 s["own"], s["other"], s["solo"] = True, False, len(dwg) == 1

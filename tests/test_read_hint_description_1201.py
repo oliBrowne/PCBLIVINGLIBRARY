@@ -1,0 +1,57 @@
+"""The BOM description's package words steer the datasheet read when the footprint name says nothing (clear-rate run
+2026-12-01: with no Footprint column the read's package hint was the part number, so STM32G071RBT6 was sent its
+WLCSP25 and UFQFPN48 pages for an "LQFP-64" part), and TI's "GENERIC PACKAGE VIEW" page of another package is no
+longer taken for this one's drawing."""
+from ecadlib import librarian as L, ds_route as DR
+
+
+def test_description_package_words():
+    d = lambda s, fp="STM32G071RBT6": L.description_package({"description": s}, {}, fp)
+    assert d("Cortex-M0+ MCU, LQFP-64") == "LQFP-64"
+    assert d("FRAM MCU with CapTIvate, VQFN-32 (RHB)") == "VQFN-32 (RHB)"
+    assert d("buck converter, SO-8 PowerPAD (DDA)") == "SO-8 PowerPAD (DDA)"
+    assert d("USB Type-C receptacle, USB 2.0, SMT") == ""              # no package named: nothing added
+    assert d("RS-232 transceiver, TSSOP-16", "Package_SO:TSSOP-16_4.4x5mm_P0.65mm") == ""   # the footprint says it
+
+
+class FakeReader:
+    def __init__(self, answered_hints=()):
+        self.asked, self.done = [], set(answered_hints)
+
+    def job(self, part, urls, hint, **kw):
+        self.asked.append(hint)
+        return {"key": hint, "package": hint}
+
+    def answered(self, job):
+        return job["key"] in self.done
+
+
+ITEM = {"name": "STM32G071RBT6", "description": "Cortex-M0+ MCU, LQFP-64"}
+
+
+def test_read_job_adds_the_description_package():
+    rd = FakeReader()
+    job = L.Run.read_job(rd, {"footprint": None}, ITEM, {}, "STM32G071RBT6", ["u"], "STM32G071RBT6", None)
+    assert job["package"] == "STM32G071RBT6 (LQFP-64)"
+    assert job["bom_package"] == "STM32G071RBT6"           # the cross-check's BOM package: never the description
+
+
+def test_an_answer_saved_under_the_plain_hint_is_kept():
+    rd = FakeReader(answered_hints={"STM32G071RBT6"})
+    job = L.Run.read_job(rd, {"footprint": None}, ITEM, {}, "STM32G071RBT6", ["u"], "STM32G071RBT6", None)
+    assert job["package"] == "STM32G071RBT6" and rd.asked == ["STM32G071RBT6"]
+
+
+GENERIC = ("GENERIC PACKAGE VIEW\nImages above are just a representation of the package family.\n"
+           "{a}\nPLASTIC QUAD FLATPACK - NO LEAD\n")
+
+
+def test_ti_generic_view_of_another_package_is_not_this_ones():
+    texts = ["MSP430FR2633IRHBR VQFN (RHB) 32 pins ordering information"] + ["Electrical characteristics"] * 8 + [
+        GENERIC.format(a="RGE 24 VQFN - 1 mm max height"),
+        "PACKAGE OUTLINE\nRGE0024H VQFN - 1 mm max height\nmm A B D E e b L min max",
+        GENERIC.format(a="VQFN - 1 mm max heightRHB 32"),
+        "PACKAGE OUTLINE\nRHB0032E VQFN - 1 mm max height\nmm A B D E e b L min max"]
+    rows = DR.page_scores(texts, "MSP430FR2633IRHBR", "MSP430FR2633IRHBR (VQFN-32 (RHB))")[0]
+    assert rows[9]["other"] and not rows[9]["own"]          # the RGE-24 view
+    assert rows[11]["own"] and not rows[11]["other"]        # the RHB-32 view
