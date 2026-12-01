@@ -721,7 +721,7 @@ def compare_pins(a, b, ep=()):
     # the same name with the active-low mark in one read only (EN vs ~{EN}, Q vs /Q) is the pin's sense inverted:
     # names_agree() reads both as one name, so the mark is compared on its own (full review 2026-11-10, 3.4)
     from .eval.score import active_low
-    from .pin_drawing import _alternates
+    from .pin_drawing import _alternates, _one_of
 
     def marks(name, names):                       # a multi-function name's functions, each with its own mark: active_low
         return {norm_pin_name(t): active_low(t, names) for t in _alternates(name)}   # reads none in '~{RESET}/PB5'
@@ -733,8 +733,12 @@ def compare_pins(a, b, ep=()):
             return False
         ma, mb = marks(na[n], na.values()), marks(nb[n], nb.values())
         return any(k and k in mb and ma[k] != mb[k] for k in ma)
+    # one read giving a multi-function pin's other functions too ('PC6/~{RESET}' vs 'PC6': ATmega328P pin 29, MCP test
+    # 2026-12-01) is the same pin, as pin_drawing compares KiCad's names with a drawing's (_one_of: every function the
+    # shorter name lists is in the longer, with its active-low mark, and the shorter name fits that one pin only)
     diff = [n for n in sorted(set(da) & set(db), key=key) if da[n] and db[n] and not same(n)
-            and (not names_agree(na[n], nb[n]) or flipped(n))
+            and (not (names_agree(na[n], nb[n]) or _one_of(na[n], nb[n], (list(na.values()), list(nb.values()))))
+                 or flipped(n))
             and not (n in ep and (ep_named(na[n]) or ep_named(nb[n])))]
     if diff:
         out.append({"field": "pin_names", "first": "; ".join(f"{n} {na[n]}" for n in diff[:12]),

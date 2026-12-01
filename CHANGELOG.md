@@ -76,6 +76,9 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- The datasheet cross-check no longer holds a part when one read names only one function of a multi-function pin
+  (ATmega328P pin 29: `PC6/~RESET` in one read, `PC6` in the other). A lost active-low mark, another pin, or a
+  function shared by two pins still holds it.
 - `--read-with-assistant`: `READ_ME.md` no longer says "no PDF yet: download it first" for a pinout read, which sends
   pictures of the pages and no `sent.pdf`. A new user whose PDF was already in their `[datasheet] folder` was told to
   download it again.
