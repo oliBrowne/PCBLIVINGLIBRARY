@@ -2434,6 +2434,8 @@
 "_dim_table",
 "_dim_val",
 "_fam_n",
+"_glyph_names",
+"_glyph_names.<locals>.word",
 "_ipc_pins",
 "_line_key",
 "_noise",
@@ -2488,7 +2490,8 @@
 "unresolved_field",
 "usage_tokens",
 "usage_usd",
-"walk"
+"walk",
+"word"
 ],
 "ecadlib/ds_search.py":[
 "<dictcomp>",

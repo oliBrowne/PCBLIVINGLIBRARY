@@ -69,6 +69,10 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- A Microchip drawing page whose text comes out of the PDF as glyph names (`/g42/g50/g44/g38`, a subset font with no
+  character map) is read again: the names are turned back into letters before pages are picked, so the package
+  drawing and its dimension table are sent. Before, MCP1725's SOIC drawing on p25 was never picked and its read had
+  no lead dimensions. Text that only looks like a glyph name ("b/g/n", a path) is left as it is.
 - `--read-with-assistant`: `READ_ME.md` no longer says "no PDF yet: download it first" for a pinout read, which sends
   pictures of the pages and no `sent.pdf`. A new user whose PDF was already in their `[datasheet] folder` was told to
   download it again.
