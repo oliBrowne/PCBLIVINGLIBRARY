@@ -236,7 +236,10 @@ ecadlib librarian my_bom.csv                     # writes ecadlib_workspace/libr
 ecadlib status                                   # ready, held, waiting for sign-off
 ```
 
-<a id="no-api-key"></a>**No API key?** Add `--read-with-assistant` to the librarian command. Nothing is sent to any AI
+<a id="no-api-key"></a>**No API key?** Connect ecadlib to Claude Code, Claude Desktop or Codex as an MCP server and
+ask it to build your BOM: the assistant reads the datasheets itself through the `assistant_reads` tools, with nothing
+billed and no key to set up ([docs/mcp.md](docs/mcp.md#free-datasheet-reads-your-assistant-reads-them)). Without MCP,
+add `--read-with-assistant` to the librarian command. Nothing is sent to any AI
 service: each datasheet read the run needs is written to `<plan folder>/datasheet/assistant/` as a request, the PDF
 pages and the answer format. Ask an assistant you already use (Claude Code, Claude Desktop or another chat that reads
 PDFs) to answer each `request.md`, then run the same command again. The answers go through the same checks and holds

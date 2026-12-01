@@ -732,6 +732,7 @@ def _wire_val(v, where):
     # as printed on the drawing: "0.50 BSC", "1.27 TYP", "(0.2)" (a reference value), "−0.05" (a Unicode minus)
     s = s.replace("\u2212", "-").replace("\u2013", "-")
     s = re.sub(r"\s*\b(BSC|TYP|TYPICAL|REF|NOM|MAX|MIN)\b\.?", "", s, flags=re.I).strip()
+    s = re.sub(r"[(\[]\s*[)\]]", "", s).strip()   # "0.950(BSC)" -> "0.950()": the brackets the word was in
     s = re.sub(r"^[(\[](.*)[)\]]$", r"\1", s).strip()
     m = re.fullmatch(r"([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)\s*(mm|mils?|in|inch|inches|\")?\.?", s, flags=re.I)
     if not m:                                         # "nan", "inf", "0.3 to 0.5", words: not a dimension
@@ -4926,6 +4927,18 @@ class ResultCache:
                     return rec
                 return dict({k: v for k, v in rej.items() if k != "error"}, reparsed=rej.get("error") or True)
         return rec
+
+    def forget(self, key):
+        """Drop what is cached for this request (its record and a rejected answer): your assistant replaced its answer,
+        so the next read takes the new one (ds_assistant.forget_replaced)."""
+        for f in (self.dir / f"{key}.json", self.dir / "rejected" / f"{key}.json"):
+            try:
+                f.unlink()
+            except FileNotFoundError:
+                pass
+            except PermissionError:                   # held open (Windows: the web UI, a virus scanner): the marker
+                return False                          # stays, and the next run tries again
+        return True
 
     def put_rejected(self, key, rec):
         """Keep an answer the parser rejected, apart from the answers it reads: a later parser fix reads it again for free

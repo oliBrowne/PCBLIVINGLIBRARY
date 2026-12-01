@@ -9,6 +9,13 @@ a minor release may change command-line options and file formats.
 
 ### Added
 
+- **Free datasheet reads over MCP.** Claude Code, Claude Desktop and Codex can now read the datasheets themselves,
+  with no API key and nothing billed: `assistant_reads` runs the librarian and lists the reads waiting,
+  `assistant_read` hands one over as page pictures, their text and the answer's schema, and `assistant_answer`
+  checks the answer and saves it. The answers go through the same parser, cross-check and holds as a paid read.
+  The librarian now also asks for these reads when it runs `--offline` (they send nothing anywhere), so a PDF you
+  already saved is read without a network. An answered read that still builds no part is listed with the
+  reason, so the assistant can fix it. See [docs/mcp.md](docs/mcp.md#free-datasheet-reads-your-assistant-reads-them).
 - **Old Excel `.xls` BOMs** (Excel 97-2003) are read like `.xlsx` ones: a cover sheet before the BOM, title rows,
   house column names, hidden sheets and columns left out, merged cells filled down, numbers as typed. `xlrd` (BSD-3,
   pure Python) is a new dependency for this; an older install says `pip install xlrd`. `ecadlib init` also learns
@@ -71,6 +78,10 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 - A two-lead diode such as a SOD-323 or SOD-123 read with its pin count but no pad list is no longer held for a blank pitch: two leads facing each other have no pitch. Before, BAT54JFILM read over MCP built no footprint.
 - A SOT-23-3 or SOT-23-5 (also SC-70, SC-59, SOT-323/353, TSOT) read with its pitch but no pad list is no longer held for an odd pin count: it gets the standard layout (pin 1 top left, numbered counter-clockwise) and a review note to check it against the drawing. Before, LMV321ILT read over MCP built no footprint. Other odd-count packages, or a pitch that does not fit the body, are still held.
+- A Microchip drawing page whose text comes out of the PDF as glyph names (`/g42/g50/g44/g38`, a subset font with no
+  character map) is read again: the names are turned back into letters before pages are picked, so the package
+  drawing and its dimension table are sent. Before, MCP1725's SOIC drawing on p25 was never picked and its read had
+  no lead dimensions. Text that only looks like a glyph name ("b/g/n", a path) is left as it is.
 - `--read-with-assistant`: `READ_ME.md` no longer says "no PDF yet: download it first" for a pinout read, which sends
   pictures of the pages and no `sent.pdf`. A new user whose PDF was already in their `[datasheet] folder` was told to
   download it again.
