@@ -86,6 +86,9 @@ From the 2026-11-23 code review. None of these was seen being used.
   row and glues to the pin name ("ground terminal forGND 1"), a pin named like a BGA ball with two numbers ("L1 8,
   9"), and the exposed pad printed by name only ("PGND PowerPAD"). TPS563201 and TPS63020 now confirm all their pins.
 
+- Datasheet page pick: a Texas Instruments datasheet's Package Option Addendum no longer stands in for the package
+  drawing, and its tape-and-reel pages no longer score for naming the part number, so the read is sent the
+  MECHANICAL DATA and LAND PATTERN DATA pages (BQ24075RGTR was sent neither; INA226AIDGSR missed its land pattern).
 - **DbLib folder with Altium open (Windows).** The DbLib's `.xlsx` table open in Altium (its DbLib connection) or
   Excel made `dblib-sync` / the DbLib export stop with an error after the model files were already replaced, before
   `ecadlib_sync.json` was written. The table, `.DbLib` and `.csv` are now written through a temp file and retried while
