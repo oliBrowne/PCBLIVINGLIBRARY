@@ -848,6 +848,8 @@ def _rank(s, cat):
 
 TIED_IMAGES = 3             # more image-only drawing pages sent when they tie with the best one
 PIN_TABLE_EXTRA = 6         # pages a "(continued)" pin table may run past the page budget
+_TABLE_NO = re.compile(r"\bTable\s+(\d+(?:[-.]\d+)?)\.?\s", re.I)
+_CAPTION_CONT = re.compile(r"\bTable\s+(\d+(?:[-.]\d+)?)\.?\s[^\n]{0,120}?(?:\bcontinued\b|\(cont(?:\.|inued)?\))", re.I)
 
 
 def pick_pages(texts, budget, part=None, package=None, marks=None, first=None):
@@ -912,14 +914,20 @@ def pick_pages(texts, budget, part=None, package=None, marks=None, first=None):
         # p29 figure, live benchmark 2026-10-21: only the figure was sent, the read had no pins); another package's
         # page between (the BGA outline) is stepped over once
         skipped = False
+        tables = set(_TABLE_NO.findall(norm_text(texts[p])))     # the tables this pin page starts or holds
         for j in range(p + 1, min(len(rows), p + 9)):
             t = norm_text(texts[j])
             if rows[j]["other"] and not skipped:
                 skipped = True
                 continue
-            if rows[j]["other"] or not (TABLE["pinout"].search(t) or CONTINUED.search(t[:300])):
+            # "Table 12. Pin assignment and description (continued)" anywhere on the page, for a table the run already
+            # holds: ST's text layer puts the caption after the rows (STM32G071RBT6 p43-48, clear-rate run 2026-12-01:
+            # the 64-pin table's first rows were sent, the read stopped at pin 17 and built nothing)
+            cont = CONTINUED.search(t[:300]) or any(m.group(1) in tables for m in _CAPTION_CONT.finditer(t))
+            if rows[j]["other"] or not (TABLE["pinout"].search(t) or cont):
                 break
-            if len(keep) >= budget and j + 1 not in keep and extra < PIN_TABLE_EXTRA and CONTINUED.search(t[:300]):
+            tables |= set(_TABLE_NO.findall(t))
+            if len(keep) >= budget and j + 1 not in keep and extra < PIN_TABLE_EXTRA and cont:
                 keep.append(j + 1)                    # a pin table marked "(continued)" goes in whole, past the
                 why.setdefault(j + 1, []).append("pin table (continued, over the page budget)")   # budget (MSP430
                 extra += 1                            # F5333IZQW: a 7-page ball table, 3 pages sent, 66 balls unnamed)

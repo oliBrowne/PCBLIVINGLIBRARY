@@ -81,6 +81,10 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **A long pin table goes whole when its "(continued)" caption sits at the foot of the page.** ST's text layer puts
+  "Table 12. Pin assignment and description (continued)" after the rows, so only the table's first page was sent and
+  the STM32G071RBT6 read stopped at pin 17 with nothing built. Now the table's pages go together, as a table marked
+  at the top of its pages already did.
 - Datasheet page pick: a Texas Instruments datasheet's Package Option Addendum no longer stands in for the package
   drawing, and its tape-and-reel pages no longer score for naming the part number, so the read is sent the
   MECHANICAL DATA and LAND PATTERN DATA pages (BQ24075RGTR was sent neither; INA226AIDGSR missed its land pattern).
