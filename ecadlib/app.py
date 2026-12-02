@@ -464,9 +464,14 @@ class Workspace:
         act = lambda a: [r["name"] for r in rep["results"] if r.get("action") == a and r.get("kind", "part") == "part"]
         files = sorted(p for p in to.iterdir() if p.is_file()) if to.is_dir() else []   # every part held: none
         parts = act("added") + act("updated") + act("up_to_date")      # by name: MCP test 2026-12-01, an agent
-        return {"files": [self.rel(p) for p in files], "folder": self.rel(to),   # told only "written: 1" could not
-                "from_plan": True, "held": act("held"), "parts": parts,   # say which part was in the library
-                "written": len(parts)}
+        # told only "written: 1" could not say which part was in the library
+        # not written, with why: a model file or the table open in Altium (Windows), a model that does not read back
+        failed = [{"name": r["name"], "reason": r.get("detail") or "not written"} for r in rep["results"]
+                  if r.get("action") == "error"]
+        return {"files": [self.rel(p) for p in files], "folder": self.rel(to),
+                "from_plan": True, "held": act("held"), "failed": failed, "parts": parts,
+                "written": len(parts),
+                **({"warning": rep["warning"]} if rep.get("warning") else {})}
 
     def export_kicad(self, bom, install=False):
         """Write the KiCad library for a BOM from the librarian's plan (ready parts; held ones stay out), into
