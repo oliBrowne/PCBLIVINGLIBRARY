@@ -89,6 +89,9 @@ From the 2026-11-23 code review. None of these was seen being used.
   so an assistant can say which parts reached the library.
 - MCP `librarian_run` rows leave out `tried` when `why` already ends with it, and empty fields: a 31-part BOM's
   answer went from 51 KB to 32 KB, small enough for Claude Code to show instead of saving it to a file.
+- Datasheet page pick: a Texas Instruments datasheet's Package Option Addendum no longer stands in for the package
+  drawing, and its tape-and-reel pages no longer score for naming the part number, so the read is sent the
+  MECHANICAL DATA and LAND PATTERN DATA pages (BQ24075RGTR was sent neither; INA226AIDGSR missed its land pattern).
 - **DbLib folder with Altium open (Windows).** The DbLib's `.xlsx` table open in Altium (its DbLib connection) or
   Excel made `dblib-sync` / the DbLib export stop with an error after the model files were already replaced, before
   `ecadlib_sync.json` was written. The table, `.DbLib` and `.csv` are now written through a temp file and retried while
