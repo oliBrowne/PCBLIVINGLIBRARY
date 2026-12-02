@@ -81,6 +81,12 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **Through-hole parts whose datasheet prints the hole but not the pad are built.** A JST PH header, a USB-B
+  socket, tactile switches and a relay read "copper pad (annular ring) size: not printed, only the hole 0.7", and the
+  word "pad" made that read as a missing exposed pad, so nothing was built. Their pads are now sized by KiCad's
+  connector rule round the printed hole, as the builder already did, and the part waits for your sign-off as before.
+  A read that also leaves the hole unprinted still holds with the IPC-2222 hole suggestion.
+
 - Datasheet page pick: a Texas Instruments datasheet's Package Option Addendum no longer stands in for the package
   drawing, and its tape-and-reel pages no longer score for naming the part number, so the read is sent the
   MECHANICAL DATA and LAND PATTERN DATA pages (BQ24075RGTR was sent neither; INA226AIDGSR missed its land pattern).
