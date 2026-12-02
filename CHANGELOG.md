@@ -81,6 +81,10 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- A datasheet read of TI's TO-92 formed leads (2.6 mm) or a 6 x 6 mm tact switch's holes (6.5 x 4.5 mm) no longer
+  fails the pitch self-check. LM317LCLPR's whole-PDF read, which had the body outline, was set aside for it and an
+  earlier read with no body was kept, so the part was not built. The tact switch's 6.5 mm also no longer counts as
+  "implausible (unit mislabelled?)", which kept the Omron B3F-1000 from being built.
 - Datasheet page pick: a Texas Instruments datasheet's Package Option Addendum no longer stands in for the package
   drawing, and its tape-and-reel pages no longer score for naming the part number, so the read is sent the
   MECHANICAL DATA and LAND PATTERN DATA pages (BQ24075RGTR was sent neither; INA226AIDGSR missed its land pattern).
