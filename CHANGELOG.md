@@ -87,6 +87,13 @@ From the 2026-11-23 code review. None of these was seen being used.
   40 pages, and the assistant gave up. The next read's request now lists the checks' reasons, as a paid read's
   feedback turn does, and `assistant_reads` shows them as `earlier_answer_refused`.
 
+- **DbLib folder with Altium open (Windows).** The DbLib's `.xlsx` table open in Altium (its DbLib connection) or
+  Excel made `dblib-sync` / the DbLib export stop with an error after the model files were already replaced, before
+  `ecadlib_sync.json` was written. The table, `.DbLib` and `.csv` are now written through a temp file and retried while
+  the file is held; a table that stays open is said ("close it there and sync again"), its rows count as not synced and
+  the state keeps the rows the table still has. The MCP `export_altium_dblib` reply and the web UI now list the parts
+  not written with the reason (`failed`), e.g. a `.SchLib` / `.PcbLib` open in Altium. `altium-pkg` copies libraries
+  through a temp file too, so one open in Altium is never left half written.
 - A two-lead diode such as a SOD-323 or SOD-123 read with its pin count but no pad list is no longer held for a blank pitch: two leads facing each other have no pitch. Before, BAT54JFILM read over MCP built no footprint.
 - A SOT-23-3 or SOT-23-5 (also SC-70, SC-59, SOT-323/353, TSOT) read with its pitch but no pad list is no longer held for an odd pin count: it gets the standard layout (pin 1 top left, numbered counter-clockwise) and a review note to check it against the drawing. Before, LMV321ILT read over MCP built no footprint. Other odd-count packages, or a pitch that does not fit the body, are still held.
 - A Microchip drawing page whose text comes out of the PDF as glyph names (`/g42/g50/g44/g38`, a subset font with no
