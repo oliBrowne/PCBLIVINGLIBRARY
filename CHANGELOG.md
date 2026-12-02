@@ -87,6 +87,9 @@ From the 2026-11-23 code review. None of these was seen being used.
   40 pages, and the assistant gave up. The next read's request now lists the checks' reasons, as a paid read's
   feedback turn does, and `assistant_reads` shows them as `earlier_answer_refused`.
 
+- Datasheet page pick: a Texas Instruments datasheet's Package Option Addendum no longer stands in for the package
+  drawing, and its tape-and-reel pages no longer score for naming the part number, so the read is sent the
+  MECHANICAL DATA and LAND PATTERN DATA pages (BQ24075RGTR was sent neither; INA226AIDGSR missed its land pattern).
 - **DbLib folder with Altium open (Windows).** The DbLib's `.xlsx` table open in Altium (its DbLib connection) or
   Excel made `dblib-sync` / the DbLib export stop with an error after the model files were already replaced, before
   `ecadlib_sync.json` was written. The table, `.DbLib` and `.csv` are now written through a temp file and retried while
