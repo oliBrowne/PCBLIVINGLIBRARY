@@ -766,15 +766,27 @@ def page_scores(texts, part=None, package=None, marks=None):
                     s["solo"] = False
         if re.search(r"orderable|package option addendum|ordering information", t, re.I):
             s["drawing"] //= 3                        # "Package Drawing" is a column of the ordering table there
+        # TI's Package Option Addendum ("PACKAGING INFORMATION", "Addendum-Page 1") is an ordering table, never the
+        # drawing, and its tape-and-reel / package-materials pages that follow name the MPN on every row. In a
+        # 30-part run (2026-12-01) the addendum's leftover drawing point, times 3 for naming this package alone, tied
+        # the image-only MECHANICAL DATA pages and won on its MPN and ordering points: BQ24075RGTR was sent no drawing
+        # or land page (38-40), INA226AIDGSR its outline (36) but not its land pattern (37), with the tape-and-reel
+        # pages (34, 35) in their place. The addendum keeps its place as the ordering page; a noise page's MPN no
+        # longer counts toward its score.
+        addendum = bool(re.search(r"package option addendum|addendum-page", t, re.I))
+        if addendum:
+            s["drawing"] = s["land"] = 0
         toc = len(re.findall(r"\.{5,}|(?:\. ){5,}", t)) >= 6
         s["noise"] = _noise(t, vs)
         if toc or s["noise"]:
             for c in CATS:
                 s[c] = s[c] // 4
+            if s["noise"]:
+                s["mpn"] = 0
         s["toc"] = toc
-        if first_mech is None and (s["drawing"] or s["land"]) and i >= n // 3:
+        if first_mech is None and (s["drawing"] or s["land"] or addendum) and i >= n // 3:   # (TI: drawings follow it)
             first_mech = i
-        s["blank"] = len(t.strip()) < 40
+        s["blank"] = len(t.strip()) < 40 and not addendum   # (a short "Addendum-Page 2" is not an image drawing)
         if s["solo"] and not any(s[c] for c in CATS) and CAPTION.search(t) and any(re.search(r"\d", x) for x in ptoks):
             if boiler is None:
                 boiler = _boilerplate(texts)
