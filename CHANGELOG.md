@@ -85,6 +85,9 @@ From the 2026-11-23 code review. None of these was seen being used.
   read or by your assistant over MCP, said "needs datasheet reader (no API key)" on `librarian --refresh` without a
   key and lost the symbol and footprint the saved answer had built. They are built from the saved answer again, and
   nothing is sent anywhere. A run with no saved answer at all downloads nothing, as before.
+- Datasheet page pick: a Texas Instruments datasheet's Package Option Addendum no longer stands in for the package
+  drawing, and its tape-and-reel pages no longer score for naming the part number, so the read is sent the
+  MECHANICAL DATA and LAND PATTERN DATA pages (BQ24075RGTR was sent neither; INA226AIDGSR missed its land pattern).
 - **DbLib folder with Altium open (Windows).** The DbLib's `.xlsx` table open in Altium (its DbLib connection) or
   Excel made `dblib-sync` / the DbLib export stop with an error after the model files were already replaced, before
   `ecadlib_sync.json` was written. The table, `.DbLib` and `.csv` are now written through a temp file and retried while
