@@ -2437,6 +2437,7 @@
 "page_list",
 "pdf_folder",
 "pdf_name",
+"refused_before",
 "rejected",
 "replaced",
 "request",

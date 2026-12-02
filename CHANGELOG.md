@@ -81,6 +81,12 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **A free datasheet read is told why its earlier answer was refused.** When your assistant's answer failed the checks
+  (a land that would not solder the lead it read, say), ecadlib asked for more pages and never said why, so the same
+  misread came back. STM32G071RBT6 was read twice with the land's 10.30 mm taken as centre to centre, then asked for
+  40 pages, and the assistant gave up. The next read's request now lists the checks' reasons, as a paid read's
+  feedback turn does, and `assistant_reads` shows them as `earlier_answer_refused`.
+
 - Datasheet page pick: a Texas Instruments datasheet's Package Option Addendum no longer stands in for the package
   drawing, and its tape-and-reel pages no longer score for naming the part number, so the read is sent the
   MECHANICAL DATA and LAND PATTERN DATA pages (BQ24075RGTR was sent neither; INA226AIDGSR missed its land pattern).
