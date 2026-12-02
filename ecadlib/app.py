@@ -463,9 +463,13 @@ class Workspace:
         rep = DS.sync(plan, to)
         act = lambda a: [r["name"] for r in rep["results"] if r.get("action") == a and r.get("kind", "part") == "part"]
         files = sorted(p for p in to.iterdir() if p.is_file()) if to.is_dir() else []   # every part held: none
+        # not written, with why: a model file or the table open in Altium (Windows), a model that does not read back
+        failed = [{"name": r["name"], "reason": r.get("detail") or "not written"} for r in rep["results"]
+                  if r.get("action") == "error"]
         return {"files": [self.rel(p) for p in files], "folder": self.rel(to),
-                "from_plan": True, "held": act("held"),
-                "written": len(act("added")) + len(act("updated")) + len(act("up_to_date"))}
+                "from_plan": True, "held": act("held"), "failed": failed,
+                "written": len(act("added")) + len(act("updated")) + len(act("up_to_date")),
+                **({"warning": rep["warning"]} if rep.get("warning") else {})}
 
     def export_kicad(self, bom, install=False):
         """Write the KiCad library for a BOM from the librarian's plan (ready parts; held ones stay out), into
