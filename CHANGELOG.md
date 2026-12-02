@@ -81,6 +81,14 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- MCP `job_status` waits at most 50 s per call, whatever `wait_seconds` asks: Claude Code and Codex give up on a call
+  after 60 s, so an agent that asked for 600 s got an error instead of the progress.
+- MCP `assistant_read` and `assistant_answer` find the read by its id when the `bom` path is mistyped and only one
+  read has that id, instead of failing with "BOM not found" and losing the answer.
+- `export_dblib` and `export_kicad` (MCP and web UI) list the parts they wrote by name in `parts`, beside the count,
+  so an assistant can say which parts reached the library.
+- MCP `librarian_run` rows leave out `tried` when `why` already ends with it, and empty fields: a 31-part BOM's
+  answer went from 51 KB to 32 KB, small enough for Claude Code to show instead of saving it to a file.
 - Datasheet page pick: a Texas Instruments datasheet's Package Option Addendum no longer stands in for the package
   drawing, and its tape-and-reel pages no longer score for naming the part number, so the read is sent the
   MECHANICAL DATA and LAND PATTERN DATA pages (BQ24075RGTR was sent neither; INA226AIDGSR missed its land pattern).
