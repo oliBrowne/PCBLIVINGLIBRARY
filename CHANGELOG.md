@@ -84,6 +84,9 @@ From the 2026-11-23 code review. None of these was seen being used.
 - The datasheet cross-check no longer holds a part when one read names only one function of a multi-function pin
   (ATmega328P pin 29: `PC6/~RESET` in one read, `PC6` in the other). A lost active-low mark, another pin, or a
   function shared by two pins still holds it.
+- Datasheet page pick: a Texas Instruments datasheet's Package Option Addendum no longer stands in for the package
+  drawing, and its tape-and-reel pages no longer score for naming the part number, so the read is sent the
+  MECHANICAL DATA and LAND PATTERN DATA pages (BQ24075RGTR was sent neither; INA226AIDGSR missed its land pattern).
 - **DbLib folder with Altium open (Windows).** The DbLib's `.xlsx` table open in Altium (its DbLib connection) or
   Excel made `dblib-sync` / the DbLib export stop with an error after the model files were already replaced, before
   `ecadlib_sync.json` was written. The table, `.DbLib` and `.csv` are now written through a temp file and retried while
