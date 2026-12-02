@@ -502,6 +502,23 @@ TOOLS = [
                                     "command": {"type": "string", "description": "how to run ecadlib there (default: find it): "
                                                 "ecadlib, py -3 -m ecadlib or \"C:\\...\\python.exe\" -m ecadlib"},
                                     "port": {"type": "integer", "default": 8765}}}},
+    {"name": "altium_put_in",
+     "description": "Hand parts to the Altium Designer open on this Windows PC, through the ecadlib menu the user "
+                    "installed in Altium (Add to Altium on ecadlib's setup page): mpn builds one part as the menu's "
+                    "Add part from MPN does, bom fills the library from a BOM in this workspace as its Fill the "
+                    "library does. ecadlib runs the job (the menu's workspace and library folder; no paid model), "
+                    "then asks the running Altium to show it: Altium asks the user, and only after their yes in "
+                    "Altium's own dialog builds the library files and installs the library again. So tell the user "
+                    "to answer in Altium. status: put_in (Altium put it in), declined (they said No there), "
+                    "altium_closed (the next ecadlib menu entry offers it; ecadlib never starts Altium), "
+                    "altium_busy (a dialog is open in Altium: call again later with job), nothing_to_install (held "
+                    "or already there: see result), menu_not_installed / menu_outdated (tell the user how, from "
+                    "message), not_windows, altium365 (never released here: use altium365_push). Slow.",
+     "inputSchema": {"type": "object",
+                     "properties": {"mpn": {"type": "string", "description": "one manufacturer part number (or LCSC number)"},
+                                    "manufacturer": {"type": "string", "description": "optional, with mpn"},
+                                    "bom": {"type": "string", "description": "a BOM in this workspace: fill the library from it"},
+                                    "job": {"type": "string", "description": "a job this tool answered with: ask Altium again"}}}},
 ]
 
 
@@ -843,6 +860,10 @@ def call_tool(ws, name, args, progress=None):
         if name == "altium_menu":
             return ws.altium_menu(_menu_win_dir(args.get("win_dir")), args.get("name") or "ecadlib",
                                   _menu_command(ws, args.get("command") or ""), args.get("port") or 8765)
+        if name == "altium_put_in":
+            from . import altium_menu as AM
+            return AM.put_in(ws, mpn=args.get("mpn") or "", bom=args.get("bom") or "",
+                             manufacturer=args.get("manufacturer") or "", job=args.get("job") or "")
         if name == "parity":
             return ws.parity(args["bom"], args.get("kicad") is True, args.get("name") or "ecadlib")
         if name == "tool_packages":
@@ -925,6 +946,8 @@ Rules:
   a request for the user to answer on the ecadlib page (it records their name and reason; `ecadlib confirm ID` shows
   it). You cannot answer it yourself; call again afterwards.
 - altium365_push defaults to a dry run; a real run only when the user asked for it.
+- Altium open on this PC with a file library: altium_put_in (mpn or bom) hands the parts to Altium through the ecadlib
+  menu; the user says yes in Altium's own dialog, so tell them to answer there. It never releases to Altium 365.
 - BOM and file paths are absolute, or relative to the workspace folder (workspace_info shows it).
 - Show held parts' `text` and `fix` sentences to the user as written."""
 
@@ -937,10 +960,10 @@ READ_ONLY = {"workspace_info", "triage_history", "preview_footprint", "held_part
              "workspace_status", "doctor", "list_plugins", "parity", "ai_quote", "assistant_read"}
 DESTRUCTIVE = {"approve_footprint", "preview_symbol", "find_duplicates", "upkeep_run", "altium365_push",
                "save_rules", "apply_house_style", "house_style",
-               "file_formats"}
+               "file_formats", "altium_put_in"}
 OPEN_WORLD = {"triage_bom", "part_candidates", "librarian_run", "assistant_reads", "datasheet_batch", "datasheet_estimate", "ai_quote",
               "ai_read", "house_style_guide", "learn_house_style", "apply_house_style", "visual_check", "altium365_push",
-              "upkeep_run"}
+              "upkeep_run", "altium_put_in"}
 # --tools core: the BOM-to-library flow in 24 tools, for small models that lose their way among 50
 CORE = ["workspace_status", "workspace_info", "doctor", "upload_bom", "triage_bom", "librarian_run", "job_status", "held_parts",
         "library_parts", "part_candidates", "choose_part", "release_check", "approval_status", "approve_part",
