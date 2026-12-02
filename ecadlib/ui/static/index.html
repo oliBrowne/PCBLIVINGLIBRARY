@@ -870,6 +870,8 @@ $("#dblib").addEventListener("click", e => action(e.target, $("#dblibout"), asyn
   const r = await api("/api/export/dblib", { bom: current.bom });
   return `${esc(r.written)} part(s) in <span class="mono">${esc(r.folder)}</span>: ` + r.files.map(fileLink).join(" · ") +
     (r.held.length ? `<div class="muted">Held, left out until a person decides: ${esc(r.held.join(", "))}</div>` : "") +
+    ((r.failed || []).length ? `<div class="next s-warn"><span>Not written: ${esc(r.failed.map(f => `${f.name}: ${f.reason}`).join("; "))}</span></div>` : "") +
+    (r.warning ? `<div class="next s-warn"><span>${esc(r.warning)}</span></div>` : "") +
     `<div class="next s-info"><span>Next: copy the whole folder (with its SchLib and PcbLib folders) next to your Altium libraries and open the .DbLib in Altium Designer. The Excel workbook needs the Access database engine.</span></div>`;
 }));
 function kicadOut(r) {

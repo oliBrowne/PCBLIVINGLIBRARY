@@ -25,7 +25,7 @@ document the LibPkg lists exists and reads back with ecadlib's reader; every foo
 of the package's PcbLibs (what the IntLib compiler looks for); every [Library Path] / [Footprint Path] in the DbLib's
 table resolves from the DbLib's folder. Not checked: that Altium compiles the package or runs the script (both
 written from Altium's documented scripting API and the examples above, never run)."""
-import argparse, contextlib, json, os, shutil, sys
+import argparse, contextlib, json, os, sys
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from . import altium_lib as AL
@@ -325,7 +325,8 @@ def collect(src, out, kept=None, overwrite_edits=False):
                 got.append(dst)
                 continue
             dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(p, dst)
+            from .fsutil import write_bytes_atomic    # not in place: a library open in Altium (Windows) is retried,
+            write_bytes_atomic(dst, p.read_bytes())   # and a failed copy leaves the old file whole
         if p.suffix.lower() in MODEL_EXT:
             if recipe.is_file():
                 AN.record(dst, AN._sha(p.read_bytes()))      # ecadlib's bytes: Altium builds them next
