@@ -623,9 +623,18 @@ def _refused_advice(code, v):
 
 
 def _crosscheck_detail(detail):
-    """First disagreement of a crosscheck.summary_line: "<against>: pitch read 0.5, table 0.65; ..." -> values."""
-    m = re.search(r"(?:^|: |; )(?P<field>[a-z ]+?) read (?P<first>[^,;:]+), (?P<other>table|second read) (?P<second>[^;]+)", detail)
-    return {k: v.strip() for k, v in m.groupdict().items()} if m else {"field": "the numbers", "first": "?", "second": "?"}
+    """First disagreement of a crosscheck.summary_line: "<against>: pitch read 0.5, table 0.65; ..." -> values. Pin
+    names come as "pin names read 2 GND; 4 GND, second read 2 #2; 4 #4": a value may hold "; " itself, so the second
+    value has as many "; "-parts as the first (crosscheck lists the same pins on both sides) and the line's other parts
+    after it ("; standard:SOIC-8 agrees ...", "; held: ...") stay out (FA-20H, MCP test 2026-12-01: the hold said "the
+    numbers (? vs ?)"; review 2026-12-01: a value ran to the end of the line)."""
+    m = re.search(r"(?:^|: |; )(?P<field>[a-z ]+?) read (?P<first>[^,:]+), (?P<other>table|second read) (?P<rest>.+)",
+                  detail)
+    if not m:
+        return {"field": "the numbers", "first": "?", "second": "?"}
+    v = {k: m.group(k).strip() for k in ("field", "first", "other")}
+    v["second"] = "; ".join(m.group("rest").split("; ")[:v["first"].count("; ") + 1]).strip()
+    return v
 
 
 def explain(reason):
