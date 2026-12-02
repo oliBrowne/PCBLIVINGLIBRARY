@@ -39,6 +39,7 @@ from . import altium_lib as AL
 from . import altium_native as AN
 from . import release_check as RC
 from . import sheetsafe as SS
+from . import fsutil as FS                             # atomic writes, retried while Windows holds a file open
 from .fsutil import read_ini_text                     # (text, encoding) of an INI Altium saved
 from .altium_export import (COLUMNS, dblib_links, excel_connection, fieldmap_section, table_section)
 
@@ -236,8 +237,12 @@ def write_xlsx(path, tables):
                     c.data_type = TYPE_STRING
         ws.freeze_panes = "B2"
     tmp = Path(path).with_name(f"{Path(path).name}.{os.getpid()}.tmp")   # its own name: two runs never share one
-    wb.save(tmp)
-    os.replace(tmp, path)
+    try:
+        wb.save(tmp)
+        FS.replace(tmp, path)               # retried on Windows while Altium's DbLib connection or Excel holds it
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def csv_text(tables):
@@ -700,6 +705,7 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
     file_writers = {k: dict(v, plan=norm(v.get("plan"))) if isinstance(v, dict) and v.get("plan") else v
                     for k, v in (writers.get("files") or {}).items()}
     plans[me] = CG.seen_at(pf, to)                      # (relative and absolute: either may move, R-FX18-2)
+    rows_before = set(managed_rows), {k: list(v) for k, v in row_writers.items()}   # if the table can't be written
     own_lg = LG.Ledger(pf)
     own_lg = own_lg if own_lg.exists() else None
     pub_target = f"{mode}:{CG.project_key(base, to)}"
@@ -781,6 +787,7 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
         for r in rows:                                  # are reported as duplicates below)
             where.setdefault(_pk(r.get("Part Number")), t)
     results, written, removed, copied, failed, prune_steps = [], [], [], {}, {}, set()
+    row_changed = set()                                 # parts whose table row this run adds, changes or moves
     for w in forgotten:
         results.append({"name": w, "action": "forgotten", "table": "", "kind": "plan",
                         "detail": "that plan folder is gone (--forget-missing-plans): its claim was dropped; the rows "
@@ -972,7 +979,7 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
                         failed[rel] = err
                         notes.pop()
                         continue
-                    os.replace(tmp, dst)
+                    FS.replace(tmp, dst)
                     file_writers[rel] = {"plan": me, "sha256": _sha256(data)}
                     # what Altium rebuilds the file from (ecadlib.altium_native): svn needs it too
                     written += _copy_recipe(to, src, dst)
@@ -1002,6 +1009,7 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
             hdr += [c for c in want if c not in hdr]
             rows.append(want)
             where[_pk(it["name"])] = t
+            row_changed.add(it["name"])
             res["action"], res["detail"] = "added", "; ".join(notes)
             own(it["name"])
             continue
@@ -1019,6 +1027,8 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
             rows[rows.index(cur)] = new
         if changed:
             notes.insert(0, "row: " + ", ".join(changed))
+        if changed or old_t != t:
+            row_changed.add(it["name"])
         # a library kept as changed in Altium is a note, not an update: nothing was written for it
         res["action"] = "updated" if any(not n.endswith(AN.EDITED_NOTE) for n in notes) else "up_to_date"
         res["detail"] = "; ".join(notes)
@@ -1125,16 +1135,34 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
     # parts table, DbLib file, state: only rewritten when their content changes
     out = {"results": results, "written": written, "removed": removed, "dblib": str(lib), "mode": mode,
            "dry_run": dry_run}
+    locked = []                                         # the table / DbLib files another program held open
     def put(rel, text=None, writer=None, data=None):
         if not dry_run:
             to.mkdir(parents=True, exist_ok=True)
-            if writer:
-                writer()
-            else:
-                (to / rel).write_bytes(data if data is not None else text.encode("utf-8"))
+            try:                                        # atomic: a failed write leaves the old file whole
+                if writer:
+                    writer()
+                else:
+                    FS.write_bytes_atomic(to / rel, data if data is not None else text.encode("utf-8"))
+            except PermissionError:                     # Windows: open in Altium (its DbLib connection) or Excel,
+                if rel == STATE:                        # still, after the retries
+                    raise
+                locked.append(rel)
+                return False
         written.append(rel)
+        return True
     if tables and (tables != old or not xlsx.exists()):
-        put(xlsx.name, writer=lambda: write_xlsx(xlsx, {**others, **tables}))   # other sheets: as they were
+        if not put(xlsx.name, writer=lambda: write_xlsx(xlsx, {**others, **tables})):  # other sheets: as they were
+            # the rows are not in the table: the state keeps the rows it had (so --prune still knows ecadlib's), and
+            # no part whose row this run changes counts as synced; the model files written stay (and are recorded)
+            managed_rows, row_writers = rows_before
+            why = (f"{xlsx.name} (the DbLib table) is open in Altium or Excel, so its rows were not written: close it "
+                   "there (in Altium, close the DbLib or the project that uses it) and sync again")
+            for r in results:
+                if (r.get("kind", "part") == "part" and r["name"] in row_changed and r["action"] in ("added", "updated")) \
+                        or (r.get("kind") == "row" and r["action"] == "removed"):
+                    r["action"], r["detail"] = "error", "; ".join(filter(None, [why, r.get("detail")]))
+            tables = {}                                 # nor the .csv / DbLib for rows that are not there
     if tables:
         ct = csv_text(tables)
         if not csvf.exists() or csvf.read_bytes().decode("utf-8", "replace") != ct:
@@ -1165,6 +1193,11 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
     url = url or _kv(db[1]).get("SVNRepositoryURL") or None      # the one already in the file
     if mode == "svndblib" and not url:
         out["warning"] = "no SVN repository URL (pass --svn-url, or sync into an svn working copy)"
+    if locked:
+        out["locked"] = locked
+        out["warning"] = "; ".join(filter(None, [out.get("warning"), *(
+            f"{f} is open in Altium or Excel, so it was not updated: close it there and sync again"
+            for f in locked if f != xlsx.name)] + ([why] if xlsx.name in locked else [])))
     if tables and legacy:                           # the ASCII-named workbook replaces them
         for f in legacy:
             if f.suffix == ".xlsx" and not from_legacy:  # not what this run read: someone's edits may be in it
