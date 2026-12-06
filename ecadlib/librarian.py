@@ -3064,8 +3064,8 @@ class Run:
                     or v.get("via") == "assistant" or any(CC._assistant(c) for c in (cc or {}).get("checks") or ()):
                 # review 2026-12-06 (R4): the AI hold reviewer is your assistant too. A read it made, or checked with
                 # its own second look, is not its to pass a third time (decision 2026-12-01: not independent of itself)
-                st["verify"].append("datasheet: a person compares this read with the PDF (your assistant read it, so "
-                                    "its own review is not an independent check)")
+                st["verify"].append(ASSISTANT_READ + " (your assistant read it, so its own review is not an "
+                                    "independent check)")
             if self.store is not None and getattr(self.store, "enabled", False) and res["needs_review"]:
                 st["read_review"] = [str(r) for r in res["needs_review"]]   # (a store agreement lifting the hold
                 #                                                           moves them to the review list)
@@ -3943,12 +3943,16 @@ def built_pins(out, st, sym_name):
     return [{"num": str(r.get("num")), "name": str(r.get("name") or "")} for r in sym["records"] if r.get("RECORD") == "2"]
 
 
+ASSISTANT_READ = "datasheet: a person compares this read with the PDF"    # the hold on a read your assistant made
+
+
 def unconfirmed(note):
     """A `verify` hold that waits only for someone to confirm an unconfirmed build (a datasheet read nothing
-    independent confirmed, a near-name KiCad match, an EasyEDA conversion, a family pinout: release_check.DOUBTS), which
+    independent confirmed, the line beside it that says your assistant made that read (ASSISTANT_READ), a near-name
+    KiCad match, an EasyEDA conversion, a family pinout: release_check.DOUBTS), which
     an independent build with the same pads and pins answers (Run.second_opinion). Never a BOM clash, a field, a
     datasheet that may be another part's, or any other hold."""
-    return str(note).startswith("datasheet reader output (") or RC._doubt(note) is not None
+    return str(note).startswith(("datasheet reader output (", ASSISTANT_READ)) or RC._doubt(note) is not None
 
 
 def _record_lands(rec):

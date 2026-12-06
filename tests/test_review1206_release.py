@@ -561,6 +561,11 @@ def test_a_read_your_assistant_made_gets_a_hold_the_ai_reviewer_may_not_pass(tmp
     assert any("your assistant read it" in h for h in it["hold_reasons"]), it["hold_reasons"]
     assert any(h.startswith("verify: datasheet reader output (") for h in it["hold_reasons"])
     assert AR.looks_only(it) is None
+    # an independent build in the shared store that agrees answers it, as it answers the reader-output hold beside it
+    # (Run.second_opinion lifts what unconfirmed() matches); never the hold on a PDF that may be another part's
+    mine = [h[len("verify: "):] for h in it["hold_reasons"] if "your assistant read it" in h]
+    assert mine and all(L.unconfirmed(h) for h in mine), mine
+    assert not L.unconfirmed("datasheet: a person confirms the PDF read is this part's (the PDF names LM317)")
 
 
 @lite
