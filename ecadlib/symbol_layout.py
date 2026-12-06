@@ -191,11 +191,19 @@ def _natural(s):
 BANK_SUPPLY = re.compile(r"VCCIO|VCCO|VDDIO|VDDO|VIO")
 
 
+def _rail(name):
+    """A supply's name for stacking and hidden nets: the primary name in upper case, whole. _key's active-low suffixes
+    are not dropped: on a supply '_B' / '_L' / '_N' is a side or a rail (VCC_B of a level shifter, GND_B of an isolator,
+    PVDD_L, VDD_N), and dropping it joined that rail to VCC / GND (fuzz 2026-12-06)."""
+    s = primary(name).upper()
+    return re.sub(r"[#*]$", "", s) if len(s) > 2 else s
+
+
 def stack_key(name):
     """Pins whose names give the same key may be one net: 'VDD_1', 'VDD_2', 'VDD' -> 'VDD'. Only an index after a
     separator is dropped: 'VDD1' / 'VDD2' (an isolator's two sides) and 'VDD18' / 'VDD33' are different supplies, and
-    a bank supply's (VCCIO_0, VCCO_2) never."""
-    k = _key(name)
+    a bank supply's (VCCIO_0, VCCO_2) never; nor a side letter (VCC_B is not VCC: _rail)."""
+    k = _rail(name)
     m = re.fullmatch(r"(.+?)[_\-]\d+", k)
     return k if m and BANK_SUPPLY.fullmatch(m.group(1)) else (re.sub(r"[_\-]\d+$", "", k) or k)
 
@@ -206,7 +214,7 @@ def stack_keys(names):
     stacked together), nor are a bank supply's (VCCIO_0 x2, VCCIO_1 x2: two banks, two rails) (R-SY-4)."""
     idx, seen, twice = {}, set(), set()
     for n in names:
-        k = _key(n)
+        k = _rail(n)
         (twice if k in seen else seen).add(k)
         m = re.fullmatch(r"(.+?)[_\-](\d+)", k)
         if m:
@@ -220,8 +228,8 @@ def stack_keys(names):
             ok.add(st)
     out = {}
     for n in names:
-        m = re.fullmatch(r"(.+?)[_\-](\d+)", _key(n))
-        out[n] = m.group(1) if m and m.group(1) in ok else _key(n)
+        m = re.fullmatch(r"(.+?)[_\-](\d+)", _rail(n))
+        out[n] = m.group(1) if m and m.group(1) in ok else _rail(n)
     return out
 
 
@@ -521,8 +529,9 @@ def relayout(sym, rules=None, split=None):
 def same_signal(a, b):
     """Two pin names on one number are one signal: the same name, or a supply's / ground's / exposed pad's stack
     (VSS and VSS_2). IN_1 and IN_2, OUT_1 and OUT_2 are two signals."""
-    return _key(a) == _key(b) or stack_key(a) == stack_key(b) and all(
-        classify({"name": stack_key(x)}) in POWER_GROUPS - {"power_out"} for x in (a, b))
+    if all(classify({"name": stack_key(x)}) in POWER_GROUPS - {"power_out"} for x in (a, b)):
+        return stack_key(a) == stack_key(b)                # two supplies: VCC and VCC_B are two rails (_rail)
+    return _key(a) == _key(b)
 
 
 def unique_pins(pins):
