@@ -482,6 +482,16 @@ def _xl_text(v):
     return str(v)
 
 
+_XL_ESCAPE = re.compile(r"_x([0-9A-Fa-f]{4})_")
+
+
+def _xlsx_text(v):
+    """_xl_text for a cell of an .xlsx read through openpyxl, which hands back Excel's escape for a character XML
+    can't hold as it is: '_x000D_' (a carriage return pasted with a part number), '_x0009_' (a tab), '_x005F_' (the
+    underscore of a typed '_x0041_'). Read as Excel shows the cell, and as bom_inputs.xlsx_sheets reads it."""
+    return _XL_ESCAPE.sub(lambda m: chr(int(m.group(1), 16)), v) if isinstance(v, str) and "_x" in v else _xl_text(v)
+
+
 def _decode_line(b):
     for enc in ("utf-8-sig", "cp1252"):
         try:
@@ -1615,7 +1625,7 @@ def _xlsx_frames(p):
         if grid > MAX_XL_CELLS:
             frames = _sparse_frames(p)
         else:
-            frames = [(n, df.map(_xl_text) if hasattr(df, "map") else df.applymap(_xl_text))   # numbers as typed:
+            frames = [(n, df.map(_xlsx_text) if hasattr(df, "map") else df.applymap(_xlsx_text))   # numbers as typed:
                       for n, df in pd.read_excel(p, header=None, dtype=object, sheet_name=None).items()]  # 1e-07 F -> '100n'
     except ImportError:                                                  # .xlsx without openpyxl: read it ourselves
         unc = {}
@@ -1648,7 +1658,7 @@ def _sparse_frames(p):
     wb = openpyxl.load_workbook(p, data_only=True)        # not read_only: only the cells in the file are made
     out = []
     for ws in wb.worksheets:
-        cells = {k: _xl_text(c.value).strip() for k, c in getattr(ws, "_cells", {}).items() if c.value is not None}
+        cells = {k: _xlsx_text(c.value).strip() for k, c in getattr(ws, "_cells", {}).items() if c.value is not None}
         cells = {k: v for k, v in cells.items() if v}
         rows, cols = _compact(cells, f"{p}: sheet {ws.title!r}") if cells else ([], [])
         df = pd.DataFrame(rows, columns=cols, dtype=object)   # labelled by sheet column, as _bom_sheet hides by it;

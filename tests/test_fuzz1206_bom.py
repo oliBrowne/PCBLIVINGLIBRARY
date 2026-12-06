@@ -73,3 +73,22 @@ def test_a_cell_of_thousands_of_digits_is_no_internal_error(tmp_path):
     assert not rc and len(rows) == 2                                # a designator-only row after it
     assert T.count_refs("R1-R4, C" + big) == 5 and T.ref_keys("R" + big) == {"R" + big}
     assert T.count_refs("R1-R4") == 4 and T.count_refs("R999999999") == 1   # as before
+
+
+@lite
+def test_xlsx_escaped_characters_are_read_as_excel_shows_them(tmp_path):
+    """Excel saves a character XML can't hold as '_xHHHH_' (a carriage return pasted with the part number is
+    '_x000D_', a tab '_x0009_', a typed '_x0041_' is '_x005F_x0041_'). openpyxl hands the escape back as it is, so the
+    MPN was read as 'RC0603FR-0710KL_x000D_'; the reader without openpyxl already decoded it."""
+    import openpyxl
+    from ecadlib import bom_triage as T
+    wb = openpyxl.Workbook()                               # openpyxl writes the text as given: the XML Excel writes
+    wb.active.append(["Designator", "MPN", "Description", "Value"])
+    wb.active.append(["R1", "RC0603FR-0710KL_x000D_", "RES 10k_x000D_\n0603 1%", "10k_x000d_"])
+    wb.active.append(["U1", "AB_x005F_x0041_1", "tab_x0009_here", "_x1_ x_x12_"])
+    wb.save(tmp_path / "b.xlsx")
+    lines, _ = T.read_bom(tmp_path / "b.xlsx")
+    assert lines[0]["mpn"] == "RC0603FR-0710KL" and lines[0]["value"] == "10k"
+    assert "_x000D_" not in lines[0]["description"] and lines[0]["description"].split() == ["RES", "10k", "0603", "1%"]
+    assert lines[1]["mpn"] == "AB_x0041_1" and lines[1]["description"] == "tab\there"
+    assert lines[1]["value"] == "_x1_ x_x12_"                        # no escape: as typed
