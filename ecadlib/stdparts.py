@@ -1015,7 +1015,10 @@ def _mpn_rules():
         ("lite-on", c(r"LTST-C(19|17|15)[0-4][A-Z0-9-]{2,10}"), "LED", {"19": "0603", "17": "0805", "15": "1206"}),
         ("wurth", c(r"150(040|060|080|120)[A-Z]{2}\d{5}"), "LED", {"040": "0402", "060": "0603", "080": "0805",
                                                                     "120": "1206"}),
-        ("littelfuse", c(r"(0467)(?:\.\d{3}|\d{3}\.|\.\d{2}\d?)[A-Z]{2}"), "F", {"0467": "0603"}),
+        # Littelfuse thin-film chip fuses (real BOM sweep 2026-12-06: 0468003.NR, a 1206, released on a BOM's 0603
+        # land): 466 very fast 1206, 467 very fast 0603, 468 SlimLine Slo-Blo 1206, 469 Slo-Blo 1206
+        ("littelfuse", c(r"(046[6-9])(?:\.\d{3}|\d{3}\.|\.\d{2}\d?)[A-Z]{2}[A-Z0-9]{0,3}"), "F",
+         {"0466": "1206", "0467": "0603", "0468": "1206", "0469": "1206"}),
     ]
 
 
@@ -1068,6 +1071,24 @@ def mpn_size(mpn, maker=""):
                 return kind, size
             return None, None
     return None, None
+
+
+# series whose part number says the part is leaded (through-hole): its land is never a chip / SMD land. Real BOM sweep
+# 2026-12-06: Bourns MF-R300 (radial PTC) released on a BOM's 1812 land. Bourns MF-R / MF-RX / MF-RG / MF-RHT are the
+# radial-leaded PolyFuse series (the SMD ones are MF-SM, MF-MSMF, MF-NSMF, MF-PSMF, MF-USMF, MF-LSMF ...)
+THT_RULES = [
+    ("bourns", re.compile(r"MF-R(?:X|G|HT)?\d{3}(?:[-/][0-9A-Z-]{1,8})?")),
+]
+
+
+def mpn_mount(mpn, maker=""):
+    """'THT' when the part number is one of a leaded-only series (THT_RULES) of the line's maker (or no maker named),
+    else None."""
+    s = re.sub(r"\s+", "", str(mpn or "").upper())
+    for who, rx in THT_RULES:
+        if rx.fullmatch(s) and maker_is(who, maker):
+            return "THT"
+    return None
 
 
 def mpn_maker_doubt(mpn, maker=""):

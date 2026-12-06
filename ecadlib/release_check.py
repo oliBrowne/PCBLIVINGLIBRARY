@@ -65,7 +65,8 @@ def chip_size_problem(item):
     par = {p.get("name"): p.get("value", "") for p in item.get("parameters") or [] if isinstance(p, dict)}
     mpn = str(par.get("Manufacturer Part Number") or "")
     kind, size = SP.mpn_size(mpn, str(par.get("Manufacturer") or ""))   # (a rule of another maker than the part's is
-    if not size:                                                        # not used: round 2 of the 2026-11-23 review)
+    tht = not size and SP.mpn_mount(mpn, str(par.get("Manufacturer") or ""))   # not used: round 2 of the 2026-11-23
+    if not size and not tht:                                                    # review)
         return None
     from .store_client import item_origin               # a shared-store record: the land it was made from
     src = item_origin(item, "footprint")
@@ -75,6 +76,9 @@ def chip_size_problem(item):
     names = [src.split(":")[-1]] if src else [str(fp.get("kicad") or ""), str(fp.get("ref") or "")]
     for n in names:                   # any chip land name: R_0402_1005Metric, a local R0402 / CAP_0402 / RESC1005X40N
         code = _land_size(n)
+        if code and tht:              # a leaded-only series on a chip land (Bourns MF-R300 on an 1812 land)
+            return (f"mount: MPN {mpn} is a through-hole (leaded) part but the footprint is {n}, a {code} chip land: the "
+                    "BOM's footprint and its part number disagree; fix the BOM line")
         if code:
             if code != size:
                 return (f"chip size: MPN {mpn} is a {size} {kind or 'part'} but the footprint is {n} ({code}): "

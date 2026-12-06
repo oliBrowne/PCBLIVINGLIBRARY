@@ -92,6 +92,7 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **Fuses built at the wrong size from the BOM's land.** Littelfuse 466, 468 and 469 chip fuses (1206) are now read from the part number like the 467 (0603), and Bourns MF-R / MF-RX / MF-RG / MF-RHT radial PolyFuses are held on a chip land. Found on real BOMs: 0468003.NR on an 0603 land and MF-R300 on an 1812 land were released.
 - **Change control: copper added to a released footprint is held.** A text string, arc, via, fill or region on any
   copper layer (inner layers too), a KiCad copper zone and a keep-out change are now part of the fingerprint, in
   Altium and KiCad files. Before, copper text across two pads went unnoticed and shipped as revision 1.
