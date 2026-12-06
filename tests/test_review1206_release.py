@@ -575,6 +575,35 @@ def test_a_read_made_through_the_api_keeps_the_one_look_the_ai_reviewer_may_take
     assert AR.looks_only(it) == it["release_check"]["failures"] and len(it["release_check"]["failures"]) == 1
 
 
+@lite
+def test_a_read_your_assistant_made_that_the_pdf_text_confirms_is_still_released(tmp_path, monkeypatch):
+    # #310's win-back: the land agrees with the standard table the BOM's package names and every pin with the PDF's
+    # own text layer (no model in either): nothing waits for a person, so the R4 hold is not given
+    monkeypatch.setattr(PT, "check_pdf", lambda *a, **k: {"status": "agreed", "pins": 5, "page": 3, "where": "pin table"})
+    monkeypatch.setattr(L.Run, "src_datasheet", lambda self, *a: _now(self, *a, via="assistant"))
+    it = _lib(tmp_path, LDO)
+    assert it["status"] == "ready" and str(it["source"]["symbol"]).startswith("datasheet:"), it.get("hold_reasons")
+    assert not any("assistant" in h for h in it.get("hold_reasons") or ()) and not it.get("verify"), it
+    assert any("confirmed" in t and "text layer" in t for t in it["librarian"]["tried"]), it["librarian"]["tried"]
+
+    class Assistant(_Reader):                       # the reader itself is the assistant, not only the read's record
+        assistant, assistant_asked = tmp_path / "asked", set()
+
+    def now(self, *a):
+        self.reader = Assistant()
+        _now(self, *a, via="assistant")
+    monkeypatch.setattr(L.Run, "src_datasheet", now)
+    d = tmp_path / "reader"
+    d.mkdir()
+    it = _lib(d, LDO)
+    assert it["status"] == "ready" and not it.get("verify"), it.get("hold_reasons")
+    monkeypatch.setattr(PT, "check_pdf", lambda *a, **k: {"status": "unchecked", "why": "no pin table"})
+    d = tmp_path / "held"
+    d.mkdir()
+    it = _lib(d, LDO)                               # the same read with nothing model-free behind it: held, by a person
+    assert it["status"] == "held" and any("your assistant read it" in h for h in it["hold_reasons"]), it["hold_reasons"]
+
+
 # ---------------------------------------------------------------- D3: the SOT-23 layout needs the name itself
 def test_no_sot23_layout_for_another_outline_whose_text_mentions_sot23():
     # review 2026-12-06 (r3 D1): 'SOT-89 (also available in SOT-23)' in the description gave a SOT-89 the SOT-23 layout
