@@ -42,12 +42,17 @@ project. `kicad-install DIR` does the install step alone (`--uninstall` takes it
 
 * Every KiCad version found (7 and newer) is done: `%APPDATA%\kicad\N.0`, `~/Library/Preferences/kicad/N.0`,
   `~/.config/kicad/N.0`, the Flatpak's folder, or `$KICAD_CONFIG_HOME/N.0`; `--kicad 9.0` picks one.
-* Other rows, their order and layout are kept (rows KiCad wrote over several lines too); a row `mylib` that already
-  exists is replaced in place (a database row of that name is left alone: pass another `--name`). The old file is
-  kept as `*.ecadlib-bak`.
+* Other rows, their order and layout are kept (rows KiCad wrote over several lines too). A row `mylib` that ecadlib
+  wrote, or one that points at this very library, is replaced in place. A row `mylib` of your own that points
+  somewhere else (also at a file with the same name in another folder) and a database row of that name are left
+  alone: that KiCad is not changed, and the message says to pass another `--nick`. `--uninstall` only removes rows
+  ecadlib wrote.
+* The file as it was before ecadlib first changed it is kept as `*.ecadlib-bak` and is never written over. Later
+  copies are numbered (`*.ecadlib-bak-2`, `-3`, ...; the newest 5 are kept).
 * A KiCad whose global tables don't exist yet is set up from its own template tables (so KiCad's libraries stay);
   without them it is skipped with a message: start that KiCad once, then run again.
-* KiCad 7 can't read the KiCad 8 symbol format: its row points at a converted copy `mylib.kicad7.kicad_sym`.
+* KiCad 7 can't read the KiCad 8 formats: its rows point at converted copies, `mylib.kicad7.kicad_sym` and
+  `mylib.kicad7.pretty`. Run the install again after each export so the copies follow the library.
 * KiCad reads these files when it starts and writes `kicad_common.json` when it closes: close KiCad first, start it
   again after.
 * Checked in real KiCad 9.0.9 and 10.0.8 (`tests/test_kicad_install.py`): with only the global table (no project

@@ -101,6 +101,18 @@ From the 2026-11-23 code review. None of these was seen being used.
   designator that is not R<number> (F1, RN1, RV1), a `Unit` / `Resistance` column or a unit in the Value header, a
   part number that is not read or reads another value, a description naming another value (on any line built as
   the same part), and power-rating fractions (`0.25`). Capacitors and inductors are unchanged.
+- **KiCad export: a part whose footprint step fails is left out and reported**, instead of being published with an
+  empty footprint field. An earlier exported version of the part is kept.
+- **DbLib sync: a row you typed in by hand is never rewritten or pruned.** Its part is reported as an error;
+  `--take-over-rows` hands the row to ecadlib. If `ecadlib_sync.json` is lost and the library folder has moved,
+  ecadlib can no longer prove its own rows and asks for `--take-over-rows` once.
+- **KiCad install: your own library row that points somewhere else is never replaced or removed**, the first backup
+  of a table is kept (later ones are numbered), and KiCad 7 gets footprints it can read (`LIB.kicad7.pretty`).
+- **Add to Altium works when ecadlib is installed in a folder with a space** in its path.
+- **KiCad library parts kept while held keep their CC-BY-SA credit.**
+- **Use in every project: two KiCad projects with the same name each get their own library name**, so the second no
+  longer re-points the first one's library. Existing installs keep their names.
+
 - **Change control: copper added to a released footprint is held.** A text string, arc, via, fill or region on any
   copper layer (inner layers too), a KiCad copper zone and a keep-out change are now part of the fingerprint, in
   Altium and KiCad files. Before, copper text across two pads went unnoticed and shipped as revision 1.
