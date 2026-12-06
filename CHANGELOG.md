@@ -87,6 +87,12 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **Fewer holds on what a read says it could not read, when the build does not use it.** A two-terminal part whose
+  maker's land sizes the pads is no longer held for an unsure terminal width (SRP4020-2R2M is now released on the
+  PDF's own land numbers). A note about "pad" numbering, positions or size no longer says the part "would be built
+  without" an exposed pad it does not have; it holds as the pads. Pads around printed holes with no copper size
+  given are sized by KiCad's connector rule and wait for a person. A connector's or crystal's 5.5-10 mm lead
+  spacing is no longer "implausible" when its pads are that far apart.
 - **The accuracy gate fails when a built part is unverified**, and shows "unverified" next to "built wrong"
   everywhere. Before, 23 parts built from a misread land gave "built wrong 0, unverified 23" and a green gate.
   `eval gate --allow-unverified` lists them without failing.
