@@ -767,8 +767,8 @@ def check_pad_table(spec, pads=None):
                 base = sp                                  # the spec's pitch, when this row uses it
             else:
                 base, cnt = max(counts.items(), key=lambda kv: (kv[1], -kv[0]))
-                if cnt < 2:
-                    continue                               # no clear pitch in this row
+                if cnt < 2 or base <= 0:
+                    continue                               # no clear pitch in this row (pads microns apart: overlap)
             off = lambda st: abs(st - round(st / base) * base)
             bad = [(a, b, st) for (a, b), st in zip(zip(g, g[1:]), steps)
                    if (st < 1.5 * base and abs(st - base) > 0.011) or (st >= 1.5 * base and 0.011 < off(st) < 0.1 * base)]

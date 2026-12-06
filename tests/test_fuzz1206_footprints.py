@@ -94,3 +94,11 @@ def test_header_and_table_sizes_are_bounded():
     assert len(FG.build(long)[1]["pads"]) == 40
     assert FG.build(_table(courtyard_excess=2.0))[1]["courtyard"] == (7.0, 4.8)
 
+
+def test_pads_a_few_microns_apart_do_not_crash_the_pitch_check():
+    """check_pad_table's row-pitch check took the commonest step between pads, rounded to 0.01 mm, as the pitch and
+    divided by it: three pads 0.004 mm apart (a coordinate typed in the wrong unit) raised ZeroDivisionError out of
+    build() instead of the overlap error."""
+    spec = _table([{"number": i + 1, "x": 0.004 * i, "y": 0, "w": 0.5, "h": 0.5} for i in range(3)])
+    _refused(spec, "overlap")
+
