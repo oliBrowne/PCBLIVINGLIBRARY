@@ -146,6 +146,9 @@ ecadlib parity survey [--quick] [--kicad-footprints DIR]                 # every
 python3 -m tests.run_all test_parity
 ```
 
+The plan check exits 0 only when parts were compared and they all match. It exits 1 when a part differs, when a file
+the plan names is not there, or when nothing could be compared at all (the report then says "Nothing was compared").
+
 Reads both libraries back from the files actually written (KiCad through `sexpr`, Altium through `altium_lib`'s reader
 and, when installed, `pyaltiumlib` as a second reader) and compares, per part: pad count and numbers; each pad's
 position, size, rotation, shape (round / rect / rounded rect with corner %, custom polygon outline), side (top / bottom
