@@ -92,6 +92,11 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **BOM reading, from a property-based fuzz hunt (2026-12-06).** The copy `ecadlib dedupe --bom` writes keeps each
+  row's own width: padded to the widest row, a row shifted by an unquoted comma lost its hold in the copy and read
+  with the wrong MPN and footprint. An `.xlsx` cell with a carriage return or tab (Excel stores `_x000D_`,
+  `_x0009_`) is read as Excel shows it, not with `_x000D_` on the end of the part number. A Qty or designator cell
+  of thousands of pasted digits is read as text; it ended triage with an internal error.
 - **The accuracy gate fails when a built part is unverified**, and shows "unverified" next to "built wrong"
   everywhere. Before, 23 parts built from a misread land gave "built wrong 0, unverified 23" and a green gate.
   `eval gate --allow-unverified` lists them without failing.
