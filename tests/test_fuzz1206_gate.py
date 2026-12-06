@@ -93,3 +93,59 @@ def test_dblib_a_shared_model_renamed_in_the_plan_still_syncs(tmp_path):
     out = DS.sync(_plan(tmp_path, [one, two]), lib)
     assert _acts(out) == {"P_ONE": "updated", "P_TWO": "updated"}, out["results"]
     assert _row_models_read_back(lib) == [] and {r["Library Ref"] for r in _rows(lib).values()} == {"A_B"}
+
+
+@lite
+def test_release_check_holds_a_broken_plan_entry_instead_of_stopping(tmp_path):
+    """One entry of plan.json the check could not get through (a footprint name Altium cannot store, a footprint with
+    a file and no name, a null where a list belongs, a number as the symbol's file: a hand edit, or a writer's slip)
+    ended `ecadlib release-check` with a traceback, so no part of the plan was checked and nothing said which entry
+    was at fault. The entry is held with the reason, as a file that does not read back is; the rest is checked."""
+    def broken(i):
+        it = _part(tmp_path, i, f"BAD{i}", f"S{i}", f"FP{i}")
+        if i == 1:
+            it["footprint"]["ref"] = "FP1 封装"                    # no cp1252 form: altium_lib.lib_name refuses it
+        elif i == 2:
+            del it["footprint"]["ref"], it["footprint"]["kicad_mod"]
+        elif i == 3:
+            it["librarian"] = {"notes": None, "review": None}
+        elif i == 4:
+            it["symbol"]["file"] = 7
+        return it
+    items = [_part(tmp_path, 0, "GOOD", "S0", "FP0")] + [broken(i) for i in (1, 2, 3, 4)]
+    plan = tmp_path / "plan.json"
+    plan.write_text(json.dumps(items), encoding="utf-8")
+    import contextlib, io
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        code = RC.main([str(plan)])
+    got = {i["name"]: i for i in json.loads(plan.read_text(encoding="utf-8"))}
+    assert code == 2 and got["GOOD"]["status"] == "ready", (code, got["GOOD"])
+    for n in ("BAD1", "BAD2", "BAD4"):
+        assert got[n]["status"] == "held" and got[n]["hold_reasons"][0].startswith("files: "), (n, got[n]["hold_reasons"])
+        assert "could not be checked" in got[n]["hold_reasons"][0], got[n]["hold_reasons"]
+        assert RC.publish_problems(dict(got[n], status="ready"), tmp_path, writes_files=True), n   # nor does a publisher pass it
+    assert got["BAD3"]["status"] == "ready", got["BAD3"]                # a null list is an empty list
+    RC.apply(items, tmp_path, allow=["BAD1"])                           # and no --allow covers an unchecked part
+    assert items[1]["status"] == "held" and "cannot be overridden" in items[1]["hold_reasons"][0], items[1]
+
+
+@lite
+def test_a_plan_entry_whose_allow_block_is_not_an_object_is_refused_by_name(tmp_path):
+    """`"allow": "yes"` typed into plan.json (also "librarian" / "release_check" as text) ended release-check and the
+    publishers with AttributeError: 'str' object has no attribute 'get'. It is refused like any other broken entry:
+    the message names the part and the field, and the plan is not rewritten."""
+    import contextlib, io
+    for field in ("allow", "librarian", "release_check"):
+        it = dict(_part(tmp_path, 0, "P1", "S1", "FP1"), **{field: "yes"})
+        plan = tmp_path / "plan.json"
+        plan.write_text(json.dumps([it]), encoding="utf-8")
+        before, err = plan.read_bytes(), io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            code = RC.main([str(plan)])
+        assert code == 2 and f'P1: "{field}" must be an object' in err.getvalue(), (code, err.getvalue())
+        assert plan.read_bytes() == before
+        try:
+            DS.sync(plan, tmp_path / "dblib")
+            raise AssertionError("synced a broken plan")
+        except ValueError as e:
+            assert f'"{field}" must be an object' in str(e), e

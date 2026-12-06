@@ -529,7 +529,16 @@ def unchecked(what, e):
 
 def check_item(item, base=".", rules=None):
     """-> (failures [(rule, message)], warnings [str], info {height, ...}). rules (ecadlib.rules): required fields,
-    accepted pin-1 names and the courtyard layer; None = ecadlib's own."""
+    accepted pin-1 names and the courtyard layer; None = ecadlib's own.
+    An entry the check cannot get through (a field of the wrong kind in plan.json, a name no library can store) is
+    held as not checked ("files", which no --allow covers): one bad entry never stops the run, and never passes."""
+    try:
+        return _check_item(item, base, rules)
+    except Exception as e:
+        return [("files", unchecked("the part", e))], [], {}
+
+
+def _check_item(item, base=".", rules=None):
     from . import rules as RU
     rules = rules or RU.DEFAULTS
     pin1 = rules["footprint"]["pin1"]
@@ -735,7 +744,7 @@ def check_item(item, base=".", rules=None):
             warns.append("height only as the footprint HEIGHT parameter; no 3D body")
         lo, hi, fam = height_range(item["footprint"].get("kicad") or item["footprint"].get("ref") or fps[0]["name"])
         info["height"] = h
-        default = any("package default" in n for n in (item.get("librarian") or {}).get("notes", []))
+        default = any("package default" in str(n) for n in (item.get("librarian") or {}).get("notes") or [])
         pd = None if h else _package_height(item, fps[0]["name"])
         if not h and pd:
             warns.append(f"HEIGHT from package default {pd[0]} mm ({pd[1]}), verify: the PcbLib has no 3D height (no API key "
@@ -1129,7 +1138,7 @@ def apply(items, base=".", allow=(), unallow=(), who="--allow", rules=None, chan
             for k in ("hold_reasons", "release_check"):     # the key order a librarian re-run writes: no plan.json churn
                 if k in it:
                     it[k] = it.pop(k)
-        covered = set((it.get("allow") or {}).get("failures", []))
+        covered = set((it.get("allow") or {}).get("failures") or [])
         looked = {m for m in (ai or {}).get(it.get("name"), ()) if str(m).startswith("verify: ")}
         hard = [m for m in msgs if m.startswith(UNFIXABLE)]
         open_ = [m for m in msgs if m not in covered or m.startswith(UNFIXABLE)]   # never covered, by hand neither

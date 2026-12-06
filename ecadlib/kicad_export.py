@@ -93,7 +93,7 @@ def check_plan(items, plan):
     for k, it in enumerate(items, 1):
         if not isinstance(it, dict) or not isinstance(it.get("name"), (str, int, float)) or not str(it["name"]).strip():
             raise PlanError(f"{plan}: entry #{k} is not a part (a part needs a \"name\")")
-        for f in ("symbol", "footprint", "source", "change"):
+        for f in ("symbol", "footprint", "source", "change", "allow", "librarian", "release_check"):
             if (f in ("symbol", "footprint") or it.get(f) is not None) and not isinstance(it.get(f), dict):
                 raise PlanError(f"{plan}: {it['name']}: \"{f}\" must be an object")
         par = it.get("parameters")
