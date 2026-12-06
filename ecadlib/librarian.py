@@ -1008,9 +1008,16 @@ def package_clash(st, item, ln, row, kind):
     return None
 
 
-_TEXT_DIMS = re.compile(r"(?<![\d.])(\d+(?:\.\d+)?)\s*[x×X*]\s*(\d+(?:\.\d+)?)(?:\s*[x×X*]\s*\d+(?:\.\d+)?)?\s*mm\b")
-_NAME_DIMS = re.compile(r"([A-Za-z]*)(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)")
-_TEXT_PITCH = re.compile(r"(?i)(?<![\d.])(\d+(?:\.\d+)?)\s*mm\s*(?:pitch|raster)|(?:pitch|raster)\s*[:=]?\s*(?:of\s*)?(\d+(?:\.\d+)?)\s*mm\b")
+_NUM = r"\d+(?:[.,]\d+)?"
+_TEXT_DIMS = re.compile(rf"(?<![\d.])(?<!\d,)({_NUM})\s*[x×X*]\s*({_NUM})(?:\s*[x×X*]\s*({_NUM}))?\s*mm\b")
+_NOT_BODY = re.compile(r"(?i)(?:pads?|lands?|lens|holes?|drill|cable|wire|tape|window|area)\W{0,3}$")
+_TEXT_PITCH = re.compile(rf"(?i)(?<![\d.])(?<!\d,)({_NUM})\s*mm[\s-]*(?:pitch|raster)(?!\W{{0,3}}(?:ribbon|cable|wire|row))|"
+                         rf"(?:pitch|raster)\s*[:=]?\s*(?:of\s*)?({_NUM})\s*mm\b")
+_SERIES_ALIAS = {"PCC": ("ETQP",)}                    # Panasonic's PCC lands carry ETQP part numbers
+
+
+def _f(text):
+    return float(str(text).replace(",", "."))
 
 
 def _near(a, b):
@@ -1019,14 +1026,17 @@ def _near(a, b):
 
 def land_text_clash(st, item, ln):
     """'footprint: ...' when the BOM line's own description or value contradicts the land its footprint names, or the
-    land is one maker's series and the part number is not of it (2026-12-06, ready parts of real BOMs checked against
+    land is one maker's series and the part number is another's (2026-12-06, ready parts of real BOMs checked against
     their makers' packages: a Phoenix 5.08 mm block on the P5.00mm land, a 4.5x4.1 mm power inductor on L_0402, a
-    Coilcraft MSS7341 on Taiyo Yuden's NR-60xx land). Three checks, each only where both sides say it in so many words:
-    - pitch: 'N mm pitch' in the text against the land name's _PNmm;
-    - body: 'AxB mm' in the text against the land's chip size or the AxB in its name (a text naming several sizes
-      clashes only when none fits; a size that is the land's pad or exposed pad fits);
-    - series: an inductor land named L_<maker>_<series> against a part number that does not hold the series' letters
-      (a part number of digits only, Würth's order code, is not judged)."""
+    Coilcraft MSS7341 on Taiyo Yuden's NR-60xx land). Three narrow checks, each only where both sides say it in so
+    many words (a correct part held is the cost of a wide one):
+    - pitch: 'N mm pitch' in the text against the land name's _PNmm (any of them; 0.05 mm apart or more; not a
+      ribbon cable's or a row's pitch);
+    - body: 'AxB mm' or 'AxBxC mm' in the text against a chip land's size (R_0603_1608Metric) or a generic inductor
+      land's (L_10.4x10.4_H4.8): a clash only when no two of the text's numbers fit; a pad, hole or cable size is
+      not a body. Packages, connectors, crystals and can capacitors are not judged (lead span, pin counts, heights);
+    - series: an inductor land named L_<maker>_<series> against a part number that starts with letters and does not
+      hold the series' letters (an order code that starts with a digit, Würth's or Murata's, is not judged)."""
     from . import stdparts as SP
     fp = st.get("footprint") or {}
     src = str(fp.get("origin") or fp.get("source") or "")
@@ -1034,41 +1044,43 @@ def land_text_clash(st, item, ln):
         return None
     built = src.split(":")[-1]
     texts = [str(t) for t in (ln.get("description"), ln.get("value")) if str(t or "").strip()]
-    m = re.search(r"_P(\d+(?:\.\d+)?)mm", built)
-    if m:
+    pitches = [float(x) for x in re.findall(r"_P(\d+(?:\.\d+)?)mm", built)]
+    if pitches:
         for t in texts:
-            said = [float(a or b) for a, b in _TEXT_PITCH.findall(t)]
-            if said and not any(abs(x - float(m.group(1))) <= 0.011 for x in said):
-                return (f"footprint: the land built is {built} ({float(m.group(1)):.2f} mm pitch) but the BOM line says "
+            said = [_f(a or b) for a, b in _TEXT_PITCH.findall(t)]
+            if said and not any(abs(x - p) < 0.05 for x in said for p in pitches):
+                return (f"footprint: the land built is {built} ({pitches[0]:.2f} mm pitch) but the BOM line says "
                         f"{said[0]:.2f} mm pitch ({t[:60]!r}): check which part the line is")
-    named = [(pre, float(a), float(b)) for pre, a, b in _NAME_DIMS.findall(built)]
-    body = [(a, b) for pre, a, b in named if pre == "" or pre.upper() in ("L", "W")]
+    body = []
     size = SP.chip_size(built, strict=True)
-    if size and not str(size).startswith("conflict") and size in SP.IMP2MET:
+    if size and not str(size).startswith("conflict") and len(SP.IMP2MET.get(size, "")) == 4 and size != "3640":
         met = SP.IMP2MET[size]
-        body.append((int(met[:-2]) / 10, int(met[-2:]) / 10))
+        body.append((int(met[:2]) / 10, int(met[2:]) / 10))
+    m = re.match(r"L_(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)(?:mm)?(?:_|$)", built)
+    if m:
+        body.append((float(m.group(1)), float(m.group(2))))
     if body:
-        fits = body + [(a, b) for _, a, b in named]
         for t in texts:
-            said = [(float(a), float(b)) for a, b in _TEXT_DIMS.findall(t)]
-            if said and not any(_near(min(x), min(y)) and _near(max(x), max(y)) for x in said for y in fits):
-                a, b = said[0]
+            said = [[_f(x) for x in g.groups() if x] for g in _TEXT_DIMS.finditer(t) if not _NOT_BODY.search(t[:g.start()])]
+            pairs = [(a, b) for nums in said for i, a in enumerate(nums) for b in nums[i + 1:]]
+            if pairs and not any(_near(min(x), min(y)) and _near(max(x), max(y)) for x in pairs for y in body):
+                a, b = pairs[0]
                 return (f"footprint: the land built is {built} but the BOM line says the part is {a:g}x{b:g} mm "
                         f"({t[:60]!r}): check which part the line is")
-    cat = str(item.get("folder") or "").rstrip("/").rsplit("/", 1)[-1]
-    mpn = re.sub(r"[^A-Z0-9]", "", str(_par(item).get("Manufacturer Part Number") or "").upper())
-    if cat == "Inductors" and built.startswith("L_") and mpn and not mpn.isdigit():
+    cat = str(item.get("folder") or "").replace("\\", "/")
+    raw = str(_par(item).get("Manufacturer Part Number") or "").strip()
+    mpn = re.sub(r"[^A-Z0-9]", "", raw.upper())
+    if "Inductors" in cat.split("/") and built.startswith("L_") and re.match(r"[A-Z]{2}", mpn):
         parts = built[2:].split("_")
         head = parts[0].split("-", 1) if re.search(r"\d", parts[0]) else [parts[0]]
-        if re.fullmatch(r"[A-Za-z][A-Za-z-]*", head[0]):                 # a maker's name, not a size
+        if re.fullmatch(r"[A-Za-z][A-Za-z-]*", head[0]):                 # a maker's name first, not a size
             series = next((t for t in head[1:] + parts[1:] if re.search(r"\d|xx", t)), "")
             stem = re.match(r"[A-Za-z]{2,}", series)
             if stem:
                 want = "".join("." if c == "x" else re.escape(c.upper()) for c in stem.group(0))
-                if not re.search(want, mpn):
-                    return (f"footprint: the land built is {built}, {head[0]}'s {series} series, but the part number "
-                            f"{_par(item).get('Manufacturer Part Number')} is not of that series: compare with the "
-                            "datasheet land pattern")
+                if not re.search(want, mpn) and not mpn.startswith(_SERIES_ALIAS.get(stem.group(0).upper(), ("\0",))):
+                    return (f"footprint: the land built is {built}, made for the {series} series, but the part number "
+                            f"{raw} is not of that series: compare with the datasheet land pattern")
     return None
 
 
