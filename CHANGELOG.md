@@ -81,6 +81,18 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **KiCad export: a part whose footprint step fails is left out and reported**, instead of being published with an
+  empty footprint field. An earlier exported version of the part is kept.
+- **DbLib sync: a row you typed in by hand is never rewritten or pruned.** Its part is reported as an error;
+  `--take-over-rows` hands the row to ecadlib. If `ecadlib_sync.json` is lost and the library folder has moved,
+  ecadlib can no longer prove its own rows and asks for `--take-over-rows` once.
+- **KiCad install: your own library row that points somewhere else is never replaced or removed**, the first backup
+  of a table is kept (later ones are numbered), and KiCad 7 gets footprints it can read (`LIB.kicad7.pretty`).
+- **Add to Altium works when ecadlib is installed in a folder with a space** in its path.
+- **KiCad library parts kept while held keep their CC-BY-SA credit.**
+- **Use in every project: two KiCad projects with the same name each get their own library name**, so the second no
+  longer re-points the first one's library. Existing installs keep their names.
+
 - **Right parts held by how the pinout drawing is drawn.** A KiCad symbol matched by name is checked against the
   datasheet's pinout drawing before it is released. Three kinds of drawing held right parts: a QFN drawn with its
   leads only, no number on the exposed pad, while the symbol has the pad as its last pin, on ground (BQ25601); a
