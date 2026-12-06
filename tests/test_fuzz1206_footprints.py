@@ -118,3 +118,16 @@ def test_runaway_counts_are_refused_not_hung():
     arr["pad_table"]["arrays"][0]["count"] = 40
     FG.validate(arr)
     assert len(FG.build(arr)[1]["pads"]) == 40
+
+
+def test_a_long_pad_number_does_not_exhaust_memory():
+    """check_pad_table listed the skipped pin numbers by building every number from 1 to the largest: one pad numbered
+    like a date or part code (the schema takes 16 characters) asked for a set of 10^16 numbers, MemoryError or a hang."""
+    from ecadlib import footprint_gen as FG
+    spec = _table([{"number": 1, "x": 0, "y": 0, "w": 1.0, "h": 0.8}, {"number": 2, "x": 2, "y": 0, "w": 1.0, "h": 0.8},
+                   {"number": "9999999999999999", "x": 4, "y": 0, "w": 1.0, "h": 0.8}])
+    FG.validate(spec)
+    _, rep = FG.build(spec)
+    skip = [c["message"] for c in rep["table_checks"] if c["rule"] == "numbers"]
+    assert skip and skip[0].startswith("pin numbers skip 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 ..."), skip
+

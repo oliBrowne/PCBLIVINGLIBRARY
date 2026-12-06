@@ -707,7 +707,12 @@ def check_pad_table(spec, pads=None):
                               f"(mounting pads, shield tabs and holes not counted)")
     ints = sorted(int(n) for n in distinct if n.isdigit())
     if ints and len(ints) == len(distinct) and ints[0] >= 1:
-        missing = sorted(set(range(1, ints[-1] + 1)) - set(ints))
+        have, missing = set(ints), []                      # the first 11 only: a pad numbered 9999999999999999
+        for i in range(1, ints[-1] + 1):                   # (a date or part code read as a number) is not a set
+            if i not in have:                              # of 10^16 numbers
+                missing.append(i)
+                if len(missing) > 10:
+                    break
         if missing:
             add("warning", "numbers", f"pin numbers skip {', '.join(map(str, missing[:10]))}{' ...' if len(missing) > 10 else ''}")
     same = [set(map(str, g)) for g in spec.get("same_net") or []]
