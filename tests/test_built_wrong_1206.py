@@ -217,3 +217,13 @@ def test_three_lead_read_against_an_sc70_land_holds():
         read = {"package_type": "gullwing", "pin_count": 3, "pitch": {"nom": pitch}}
         assert L.read_land_clash(read, sot23, "SOT-23") is None
         assert "pitch" in L.read_land_clash(read, sc70, "SOT-323_SC-70")
+
+
+def test_round3_review_no_false_holds():
+    from ecadlib import stdparts as SP
+    assert SP.mpn_size("LTST-C195KGJRKT", "Lite-On") == (None, None)      # bicolor, four pads: no chip size
+    name, why = SP.footprint_for(["0603"], "D", "LTST-C191KRKT", maker="Lite-On")
+    assert name, why                                                     # a chip LED filed under diodes
+    dpak = _mod([(1, -2.28, 4.0, 1.2, 1.6), (3, 2.28, 4.0, 1.2, 1.6), (4, 0, -2.0, 6.4, 5.8)])
+    read = {"package_type": "gullwing", "pin_count": 3, "pitch": {"nom": 4.56}}
+    assert L.read_land_clash(dict(read, pin_count=4), dpak + "", "TO-252-3_TabPin4") is None

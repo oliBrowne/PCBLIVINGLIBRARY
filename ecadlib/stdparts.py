@@ -1012,7 +1012,7 @@ def _mpn_rules():
         ("bourns", c(r"CR[AMF]" + imp + r"-[A-Z]{2}-[0-9R]{3,5}E?LF"), "R", None),
         ("tdk", c(r"M[MP]Z(0603|1005|1608|2012|3216)[A-Z]\d{3}[A-Z]{1,2}[A-Z0-9]{2,6}"), "L", "metric"),
         ("kingbright", c(r"APTD?(1005|1608|2012|3216)[A-Z0-9/-]{2,12}"), "LED", "metric"),
-        ("lite-on", c(r"LTST-C(19|17|15)\d[A-Z0-9-]{2,10}"), "LED", {"19": "0603", "17": "0805", "15": "1206"}),
+        ("lite-on", c(r"LTST-C(19|17|15)[0-4][A-Z0-9-]{2,10}"), "LED", {"19": "0603", "17": "0805", "15": "1206"}),
         ("wurth", c(r"150(040|060|080|120)[A-Z]{2}\d{5}"), "LED", {"040": "0402", "060": "0603", "080": "0805",
                                                                     "120": "1206"}),
         ("littelfuse", c(r"(0467)(?:\.\d{3}|\d{3}\.|\.\d{2}\d?)[A-Z]{2}"), "F", {"0467": "0603"}),
@@ -1749,6 +1749,8 @@ def footprint_for(texts, kind=None, mpn="", weak=(), maker=""):
         mk, ms = mpn_size(mpn, maker)
         if ms and (mk == kind or (mk == "C" and kind == "C") or (mk == "L" and kind == "L")):
             sizes.setdefault(ms, f"MPN {mpn}")
+        elif ms and mk == "LED" and kind == "D":           # a chip LED filed as a diode: its size is still checked
+            pass                                          # against the land (release_check.chip_size_problem)
         elif ms and mk != kind:
             return None, f"MPN {mpn} looks like a {mk} ({ms}) but the part is a {kind}"
         real = {s for s in sizes if not s.startswith("conflict")}

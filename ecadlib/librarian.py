@@ -3091,7 +3091,8 @@ def read_land_clash(spec, kicad_text, built):
     n = c["pin_count"]
     tab = isinstance(spec.get("tab"), dict) and spec["tab"]
     # a read's pin count may count its exposed pad or tab as a pin, and a tab land may be built as a lead: one either way
-    slack = 1 if (c.get("has_ep") or tab) else 0
+    dropped = len({str(q["number"]) for q in pads} - nums)   # a tab or exposed pad left out of the leads
+    slack = 1 if (c.get("has_ep") or tab or dropped) else 0
     if abs(len(nums) - n) > slack:
         return say(f"{n} pins (the land has {len(nums)})")
     gaps = []
@@ -3114,7 +3115,8 @@ def read_land_clash(spec, kicad_text, built):
     if c["package_type"] == "gullwing" and span and foot:
         xs = sorted({round(abs(q["x"]), 2) for q in leads})
         ys = sorted({round(abs(q["y"]), 2) for q in leads})
-        rows = (2 * xs[-1]) if len(xs) == 1 else (2 * ys[-1]) if len(ys) == 1 else None
+        both = lambda k: {q[k] > 0 for q in leads} == {True, False}   # rows on both sides: a span to measure
+        rows = (2 * xs[-1]) if len(xs) == 1 and both("x") else (2 * ys[-1]) if len(ys) == 1 and both("y") else None
         want = span[0] - foot[0]
         if rows is not None and abs(rows - want) > 0.8:
             return say(f"a {span[0]:g} mm lead span (the land's rows are {rows:g} mm apart, about "
