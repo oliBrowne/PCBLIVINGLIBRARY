@@ -56,6 +56,11 @@ a minor release may change command-line options and file formats.
 
 ### Security
 
+- **Crash-report endpoint: a counter gets its expiry in the same step it is made**, so a store failure no longer
+  leaves one behind for good; one address written in different forms counts once.
+- **Privacy text (version 1.5) names every outside host the code asks** and states the crash-report limits. A test
+  reads the hosts out of the code and fails when the privacy texts do not name one.
+
 - **A very long BOM cell no longer ties the BOM reader up.** A cell thousands of characters long, cut into short
   pieces by `/`, ` - ` or brackets, was compared piece by piece with every maker name, and one cell could take
   minutes (a megabyte cell took two). A text over 200 characters is not a maker's name and is no longer compared.
@@ -91,6 +96,27 @@ From the 2026-11-23 code review. None of these was seen being used.
   datasheet hosts and the crash-report store; the address hash is keyed.
 
 ### Fixed
+
+- **Change control: copper added to a released footprint is held.** A text string, arc, via, fill or region on any
+  copper layer (inner layers too), a KiCad copper zone and a keep-out change are now part of the fingerprint, in
+  Altium and KiCad files. Before, copper text across two pads went unnoticed and shipped as revision 1.
+- **A footprint with copper besides its pads** (a net tie, an antenna trace) can be released; it used to fail with
+  "footprint unreadable".
+- **Text edited inside a released .SchLib is settled.** Another MPN or manufacturer written into a released symbol
+  is held and the released file is put back. A changed description, designator, comment or Value is recorded as a
+  new revision. Before, the edit was reported on every run and never settled.
+- **`ecadlib parity` exits 1 and says "Nothing was compared"** when it compared no part; a missing .PcbLib or
+  .SchLib is a difference, not "skipped".
+
+- **The accuracy gate fails when a built part is unverified**, and shows "unverified" next to "built wrong"
+  everywhere. Before, 23 parts built from a misread land gave "built wrong 0, unverified 23" and a green gate.
+  `eval gate --allow-unverified` lists them without failing.
+- **Cost records: dated and Bedrock model names pay the model's long-prompt and cache-read prices.** A dated Haiku
+  read over 100K tokens was recorded at a fifth of its cost. A model with no known price still has no cost, never $0.
+- **`eval run --repeat N` with no cap given** shares the default cap across the whole command instead of spending
+  N times it.
+- **Cut features:** the Nexar part search no longer asks for prices or stock, and `kicad-pcm` no longer packages
+  SPICE model folders.
 
 - **Right parts held by how the pinout drawing is drawn.** A KiCad symbol matched by name is checked against the
   datasheet's pinout drawing before it is released. Three kinds of drawing held right parts: a QFN drawn with its
@@ -219,6 +245,9 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   network, MELF, thermistor ...), and short codes must still be understood.
 
 ### Changed
+
+- **Fingerprint schema 8.** Libraries released earlier show no change after the upgrade: a part with no copper
+  besides its pads keeps the same hashes, and older releases are compared through their saved files.
 
 - Expect more holds: these checks hold some correct parts too (for example an MLCC from a maker ecadlib has no
   part-number rule for, with no dielectric on the line).
