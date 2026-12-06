@@ -4278,8 +4278,10 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
     t_build = time.time()
     TI.record(out, "triage", t_run, t_build, new_run=True, bom=Path(bom).name, lines=len(lines))
     state_f, plan_f = out / "librarian_state.json", out / "plan.json"
-    state = json.loads(state_f.read_text(encoding="utf-8")) if state_f.exists() else {}
-    old = {i["name"]: i for i in json.loads(plan_f.read_text(encoding="utf-8"))} if plan_f.exists() else {}
+    from .fsutil import read_state                   # null / a list / a part's record that is a number: said, exit 2
+    state = read_state(state_f, "the librarian's build record", each=True) if state_f.exists() else {}
+    from .kicad_export import load_plan              # a plan.json here that is some other JSON: said, not built over
+    old = {i["name"]: i for i in load_plan(plan_f)} if plan_f.exists() else {}
     from .altium_export import prior_names           # a part keeps its name when a line is added above it
     items = A365.plan(lines, pd.DataFrame(rows, dtype=str).fillna("") if rows else None, rules=rules,
                       prior=prior_names(old.values()))
