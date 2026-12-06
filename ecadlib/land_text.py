@@ -55,7 +55,6 @@ OTHER_TITLE = re.compile(r"(?i)\b(?:dimensions?|outline|package|marking|tape|ree
                          r"construction|carrier|packaging|reflow|structure|ordering|characteristics?)\b")
 REACH = 160.0                  # points: a land drawing's numbers are around its title (an A4 page is 595 x 842)
 SPREAD = 90.0                  # points: the numbers the read's land is made of sit within this of one another
-LONE_SPREAD, LONE_MAX = 120.0, 5   # the page's one land drawing, of at most 5 numbers and no table: may be enlarged
 _LEGEND = re.compile(r"(?i)dimensions?\s*(?::|are\s+in\b)|\bunit\s*:")   # 'DIMENSIONS: MM', a units legend
 _NUM = re.compile(r"(?<![\w.,±/])(\d+\.\d+|\.\d+|\d{1,2},\d{1,2}(?!\d)|0,\d{3}|\d+)(?![\w.,]|\s*%)")
 # a number followed by MAX / MIN / TYP (after its other unit, if any) or by its own tolerance is a body's size: a
@@ -354,7 +353,7 @@ def _layout(length, spacing, width, region, role):
     return None if kept == other else "kept" if kept else "turned"
 
 
-def check_region(region, pads, line_text=None, part=None, size=None, can=False, spread=SPREAD):
+def check_region(region, pads, line_text=None, part=None, size=None, can=False):
     """The verdict on one land drawing's numbers. pads: two_pads(). line_text: [(y, text, text height or 0)] of the page's
     unrotated runs, for naming a table row. size, can: the body (body()) and whether it is an electrolytic can, to judge the turned
     land against (fits_body). The read agrees when its pad width and two of the four sizes along the line through the
@@ -389,7 +388,7 @@ def check_region(region, pads, line_text=None, part=None, size=None, can=False, 
                             why = why or ("the pad width is the same number as a size along the pads' line, so the "
                                           "text cannot show which is which")
                             continue
-                        if max(math.hypot(p[2] - q[2], p[3] - q[3]) for p in used for q in used) > spread:
+                        if max(math.hypot(p[2] - q[2], p[3] - q[3]) for p in used for q in used) > SPREAD:
                             continue              # numbers of two drawings (or a table far off): not one land
                         if any(id(t) in in_rows for t in used):
                             # a number of a table of sizes: all three on one row, and that row names this part
@@ -672,82 +671,14 @@ def table_row(pages, pads, part):
     return {"status": "agreed", "page": row[0], "row": row[3], "printed": printed}
 
 
-# ---------------------------------------------------------------- two drawings told apart by inductance
-# 2026-12-06 (D1, Pattern 3). Vishay IHLP sheets print two pad layouts, each captioned "The diagram above applies to
-# values 1.0 μH and above" / "... 0.56 μH and below". The drawing is chosen by the part's inductance from the BOM's
-# Value and the distributor's description (never the read); every drawing must carry such a caption, every value given
-# must be the same, and exactly one caption must hold it.
-_CAPTION = re.compile(r"(?i)(\d+(?:[.,]\d+)?)\s*([pnuµμm])H\s+and\s+(above|over|higher|greater|more|below|under|"
-                      r"lower|less)\b")
-_VALUE = re.compile(r"(?i)(?<![\w.])(\d+(?:[.,]\d+)?|\d*R\d+)\s*([pnuµμm])H(?![a-z])")
-_UH = {"p": 1e-6, "n": 1e-3, "u": 1.0, "µ": 1.0, "μ": 1.0, "m": 1e3}
-
-
-def _uh(num, unit):
-    num = num.replace(",", ".")
-    if "r" in num.lower():
-        a, b = num.lower().split("r")
-        num = f"{a or 0}.{b}"
-    return float(num) * _UH[unit.lower() if unit.lower() in _UH else unit]
-
-
-def inductance(values):
-    """The one inductance in µH that the given texts (BOM Value, distributor description) name, or why not."""
-    got = [_uh(m.group(1), m.group(2)) for v in values or () for m in _VALUE.finditer(str(v or ""))]
-    if not got:
-        return "no inductance from the BOM or the distributor to choose the drawing by"
-    if max(got) > min(got) * 1.01:
-        return "the BOM and the distributor give different inductances"
-    return got[0]
-
-
-def by_value(pages, found, values):
-    """The one entry of found [(page, region, line_text, title, spread)] whose caption's inductance range holds the
-    part's value (inductance(values)), its caption's own numbers taken out; else why not (a string) or None (no
-    captions at all)."""
-    caps = {}
-    for pg in {f[0] for f in found}:
-        runs = pages[pg]
-        ts = titles(runs)
-        for r in runs:
-            m = _CAPTION.search(r[2]) if not r[4] else None
-            if not m:
-                continue
-            cx, cy = _centre(r)
-            d = [math.hypot(cx - tx, cy - ty) for tx, ty, _ in ts]
-            k = min(range(len(ts)), key=lambda i: d[i]) if ts else None
-            if k is None or not ts[k][2] or d[k] > REACH:
-                continue
-            caps.setdefault((pg, ts[k][0], ts[k][1]), []).append((r, _uh(m.group(1), m.group(2)), m.group(3).lower()))
-    if not caps:
-        return None
-    want = inductance(values)
-    if isinstance(want, str):
-        return want
-    hold, entries = [], [f for f in found if len(f[1]) >= 3]
-    for f in entries:
-        mine = caps.get((f[0], f[3][0], f[3][1])) or []
-        if len(mine) != 1:
-            return "a land drawing has no caption of the values it applies to"
-        _, at, way = mine[0]
-        up = way in ("above", "over", "higher", "greater", "more")
-        if (want >= at * (1 - 1e-6)) if up else (want <= at * (1 + 1e-6)):
-            hold.append((f, mine[0][0]))
-    if len(hold) != 1:
-        return f"{len(hold)} of the drawings' captions hold {want:g} µH"
-    (pg, region, line_text, title, spread), cap = hold[0]
-    own = numbers(cap)
-    region = [n for n in region if not any(abs(n[2] - c[2]) < 1 and abs(n[3] - c[3]) < 1 for c in own)]
-    return (pg, region, line_text, title, spread)
-
-
-def check(pages, spec, part=None, values=()):
+def check(pages, spec, part=None):
     """pages: {page: [(x, y, text, size, vertical)]} (placed_runs). -> the verdict (see the module text). A PDF that
     prints two or more land drawings with different numbers (a family sheet: one land per size) gives no verdict: the
-    read's numbers may be another size's drawing, which would agree just as well. Two ways past that (2026-12-06):
-    the land TABLE's row whose size code the part's own ordering line prints (table_row), and the one drawing whose
-    caption's inductance range holds the part's value (by_value; values: the BOM's Value and the distributor's
-    description, never the read)."""
+    read's numbers may be another size's drawing, which would agree just as well. One way past that (2026-12-06):
+    the land TABLE's row whose size code the part's own ordering line prints (table_row).
+    Removed the same day (review): a wider spread for a lone 2:1 drawing, and the choice of one of two drawings by an
+    inductance caption. Both handed the drawing to check_region, which gives each number its role by value alone, and
+    on the real sheets (Wurth WE-LHMI, Vishay IHLP) wrong lands agreed: those parts stay unchecked."""
     pads = two_pads(spec)
     if not pads:
         return {"status": "unchecked", "why": "not a two-pad land"}
@@ -766,29 +697,21 @@ def check(pages, spec, part=None, values=()):
     for pg in sorted(pages):
         runs = pages[pg]
         line_text = [(y, t, size if len(rest) > 1 and rest[1] else 0) for x, y, t, size, *rest in runs if not rest[0]]
-        regs = regions(runs)
-        for title, region in regs:
-            # 2026-12-06 (D1, Pattern 2): a land drawing printed enlarged (Wurth: 'Scale 2:1') puts its numbers
-            # farther apart than SPREAD. Only for the page's one land drawing, of at most LONE_MAX numbers and no table
-            lone = len(regs) == 1 and len(region) <= LONE_MAX and not _lines(region)
-            found.append((pg, region, line_text, title, LONE_SPREAD if lone else SPREAD))
+        for title, region in regions(runs):
+            found.append((pg, region, line_text))
     if not found:
         return {"status": "unchecked", "why": "no land drawing title in the PDF's text"}
     drawn = {tuple(sorted(n[1] for n in r)) for _, r, *_ in found if len(r) >= 3}
     if len(drawn) > 1:
-        one = by_value(pages, found, values)
-        if not isinstance(one, tuple):
-            return {"status": "unchecked", "why": f"the PDF prints {len(drawn)} land drawings with different numbers, "
-                                                  "so the text cannot show which one is this part's" +
-                                                  (f" ({one})" if one else "")}
-        found = [one]
+        return {"status": "unchecked", "why": f"the PDF prints {len(drawn)} land drawings with different numbers, so "
+                                              "the text cannot show which one is this part's"}
     why = None
-    for pg, region, line_text, _, spread in found:
-        v = check_region(region, pads, line_text, part, size, can, spread)
+    for pg, region, line_text in found:
+        v = check_region(region, pads, line_text, part, size, can)
         if v["status"] == "agreed":
             along, across, centre = pads
             if abs(along - across) > 0.011 and \
-                    check_region(region, (across, along, centre), line_text, part, size, can, spread)["status"] == "agreed":
+                    check_region(region, (across, along, centre), line_text, part, size, can)["status"] == "agreed":
                 # the same numbers give the pads turned 90 degrees too (a centre distance and both pad sizes): the
                 # text does not show which way they lie
                 why = why or ("the printed numbers fit the pads turned 90 degrees as well, so the text does not show "
@@ -895,7 +818,7 @@ def _pypdf_runs(pdf_bytes, limit=80):
     return out
 
 
-def check_pdf(pdf_bytes, spec, part=None, values=()):
+def check_pdf(pdf_bytes, spec, part=None):
     if not pdf_bytes:
         return {"status": "unchecked", "why": "no PDF to check the land against"}
-    return check(placed_runs(pdf_bytes), spec, part, values)
+    return check(placed_runs(pdf_bytes), spec, part)

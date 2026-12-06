@@ -2606,7 +2606,6 @@ class Run:
                              mpn=mpn or None, maker=maker)
                 job["search_package"] = case_land(search_case(row)) or ""   # an independent source (crosscheck)
                 job["search_description"] = str(row.get("src_description") or "")   # the part's kind (pin_drawing)
-                job["value"] = str(_par(item).get("Value") or "")   # the BOM's Value (land_text.by_value)
                 if self.reading(st) and not rd.answered(job):
                     self.refused(st, job, None, cfg.get("folder"))
                 self.folder_file_failed(st, job)
@@ -2632,7 +2631,6 @@ class Run:
                      mpn=mpn or None, maker=maker)
         job["search_package"] = case_land(search_case(row)) or ""   # an independent source (crosscheck)
         job["search_description"] = str(row.get("src_description") or "")   # the part's kind (pin_drawing)
-        job["value"] = str(_par(item).get("Value") or "")   # the BOM's Value: picks a land drawing by inductance (land_text)
         if refused_before and not rd.answered(job):   # (an earlier answer: the API fetched the link)
             self.refused(st, job, None, cfg.get("folder"))
         self.folder_file_failed(st, job)

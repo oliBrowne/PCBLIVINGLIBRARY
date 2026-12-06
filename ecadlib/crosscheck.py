@@ -1172,8 +1172,7 @@ def land_printed(job, res):
     spec = res.get("spec") or {}
     if job.get("data") is None or not LT.two_pads(spec):
         return None
-    # the BOM's Value and the distributor's description choose between drawings captioned by inductance (never the read)
-    v = LT.check_pdf(job["data"], spec, job.get("part"), values=(job.get("value"), job.get("search_description")))
+    v = LT.check_pdf(job["data"], spec, job.get("part"))
     rec = {"source": "pdf land text", "against": "the land drawing's printed numbers"
            + (f" (land table row {v['row']})" if v.get("row") else "")
            + (f" (PDF page {v['page']})" if v.get("page") else ""), "status": v["status"],

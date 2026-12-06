@@ -1,7 +1,8 @@
 """A family datasheet's land TABLE (one row per size code), checked against the read's two-pad land (ecadlib.land_text,
 2026-12-06): the row is the one whose code the part's own ordering line prints, and which printed number is the gap,
 the pad length and the pad width comes from the table's column letters and the land drawing's letters, never from the
-read. Also: a lone land drawing printed enlarged (2:1), and two drawings told apart by an inductance caption.
+read. A lone land drawing printed enlarged (2:1) and two drawings captioned by inductance are NOT confirmed (the
+review of 2026-12-06 found wrong lands agreeing on both real sheets): they must stay unchecked.
 Every wrong or unsure case below must stay "unchecked" (or "disagreed"): only "agreed" releases a part.
 Plain functions: python3 -m tests.run_all test_land_row_1206"""
 from ecadlib import crosscheck as CC, land_text as LT
@@ -153,7 +154,7 @@ def test_a_read_off_the_row_by_more_than_the_tolerance_disagrees():
     assert LT.check(pages(), can(1.6, 4.0, 2.2), "EEE-FK1E101P")["status"] != "agreed"
     # the cross-check's record of it holds the part
     was = LT.check_pdf
-    LT.check_pdf = lambda data, spec, part=None, values=(): LT.check(pages(), spec, part, values=values)
+    LT.check_pdf = lambda data, spec, part=None: LT.check(pages(), spec, part)
     try:
         rec = CC.land_printed({"data": b"x", "part": "EEE-FK1E101P"}, {"spec": can(4.1, 1.6, 2.2)})
     finally:
@@ -180,7 +181,7 @@ def test_one_table_and_no_sibling_needs_no_header_word():
     assert v["status"] == "agreed", v
 
 
-# ------------------------------------------------------------------ a lone enlarged drawing
+# ------------------------------------------------------------------ a lone enlarged drawing: stays unchecked
 def we_page(extra=()):
     """WE-LHMI 7030's Recommended Land Pattern at 2:1: span 8,4 above, gap 2,5 and pad 2,95 below, pad height 3,5 to
     the side, 105 pt from the gap."""
@@ -193,22 +194,15 @@ def ind(l, w, c, body=(7.3, 6.6)):
             "land": {"pad_length": l, "pad_width": w, "pad_center": c / 2}}
 
 
-def test_a_lone_drawing_printed_large_agrees():
-    assert LT.check(we_page(), ind(2.95, 3.5, 5.45), "74437346100")["status"] == "agreed"
+def test_a_lone_drawing_printed_large_is_not_confirmed():
+    # the right land (74437346100's real numbers) stays unchecked: its numbers sit farther apart than one drawing's
+    # spread, and a wider spread let wrong lands agree on the real PDF (gap and span by value alone)
+    assert LT.check(we_page(), ind(2.95, 3.5, 5.45), "74437346100")["status"] == "unchecked"
+    for l, w, g in [(2.95, 3.5, 2.5), (2.45, 2.5, 3.5), (2.725, 3.5, 2.95), (2.95, 8.4, 3.5), (3.5, 8.4, 2.5)]:
+        assert LT.check(we_page(), ind(l, w, g + l), "74437346100")["status"] == "unchecked", (l, w, g)
 
 
-def test_the_wider_spread_is_only_for_a_lone_small_drawing():
-    # a second land drawing on the page, or more numbers than one land prints: the old spread
-    more = [r(330 + 20 * i, 400, f"{1.1 + i / 10:.1f}") for i in range(3)]
-    assert LT.check(we_page(more), ind(2.95, 3.5, 5.45), "74437346100")["status"] == "unchecked"
-    two = [r(100, 700, "Suggested Pad Layout"), r(100, 680, "9.9")]
-    assert LT.check(we_page(two), ind(2.95, 3.5, 5.45), "74437346100")["status"] == "unchecked"
-    # wrong reads of the lone drawing stay unchecked
-    for l, w, c in [(3.5, 2.95, 6.0), (2.95, 3.0, 5.45), (2.95, 3.5, 5.9)]:
-        assert LT.check(we_page(), ind(l, w, c), "74437346100")["status"] == "unchecked", (l, w, c)
-
-
-# ------------------------------------------------------------------ two drawings told apart by inductance
+# ------------------------------------------------------------------ two drawings captioned by inductance: unchecked
 def ihlp():
     """IHLP-4040DZ: two Typical Pad Layouts side by side, each captioned with the values it applies to."""
     return {1: [r(368, 208, "Typical Pad Layout", size=5.7), r(479, 208, "Typical Pad Layout", size=5.7),
@@ -220,28 +214,12 @@ def ihlp():
                 r(366, 156, "1.0 μH and above.", size=4.4), r(478, 156, "0.56 μH and below.", size=5.7)]}
 
 
-IHLP_LAND = ind(3.124, 3.251, 8.941, body=(10.795, 10.16))
-
-
-def test_a_drawing_is_chosen_by_the_parts_inductance():
-    assert LT.check(ihlp(), IHLP_LAND, "IHLP4040DZER100M01", values=("10UH",))["status"] == "agreed"
-    assert LT.check(ihlp(), IHLP_LAND, "IHLP4040DZER100M01",
-                    values=("10UH", "FIXED IND 10UH 6.8A 36.5 MOHM"))["status"] == "agreed"
-
-
-def test_no_value_or_a_value_that_picks_the_other_drawing_stays_unchecked():
-    assert LT.check(ihlp(), IHLP_LAND, "IHLP4040DZER100M01")["status"] == "unchecked"
-    assert LT.check(ihlp(), IHLP_LAND, "IHLP4040DZER100M01", values=("",))["status"] == "unchecked"
-    # 0.47 uH picks the other drawing, which this land is not
-    assert LT.check(ihlp(), IHLP_LAND, "IHLP4040DZER100M01", values=("0.47uH",))["status"] == "unchecked"
-    # 0.8 uH: neither caption covers it
-    assert LT.check(ihlp(), IHLP_LAND, "IHLP4040DZER100M01", values=("0.8uH",))["status"] == "unchecked"
-    # the BOM and the distributor disagree on the value: no choice
-    assert LT.check(ihlp(), IHLP_LAND, "IHLP4040DZER100M01",
-                    values=("10UH", "FIXED IND 470NH"))["status"] == "unchecked"
-    # one drawing without a caption
-    pages = {1: [x for x in ihlp()[1] if x[2] != "0.56 μH and below."]}
-    assert LT.check(pages, IHLP_LAND, "IHLP4040DZER100M01", values=("10UH",))["status"] == "unchecked"
+def test_two_drawings_captioned_by_inductance_stay_unchecked():
+    # IHLP4040DZER100M01's real land (3.124 x 3.251, gap 5.817) and the swapped-role lands the review found agreeing
+    for l, w, g in [(3.124, 3.251, 5.817), (4.407, 5.817, 3.251), (3.251, 12.065, 5.817)]:
+        v = LT.check(ihlp(), ind(l, w, g + l, body=(10.795, 10.16)), "IHLP4040DZER100M01")
+        assert v["status"] == "unchecked", ((l, w, g), v)
+    assert "values" not in LT.check.__code__.co_varnames and not hasattr(LT, "by_value")
 
 
 # ------------------------------------------------------------------ another part's second read

@@ -97,10 +97,9 @@ From the 2026-11-23 code review. None of these was seen being used.
   one row per size code) is now checked on the row whose size code the part's own ordering line prints, with the gap,
   pad length and pad width told apart by the table's and the drawing's letters; a read that is not that row is held
   as disagreeing. A standard part and its vibration-proof twin on one line are told apart only by the column header
-  over each and the land page's section headings, else the part stays held. Also: a lone land drawing printed at 2:1,
-  and IHLP sheets whose two pad layouts are captioned by inductance (chosen by the BOM's Value and the distributor's
-  description, never the read). A saved second read that names another part of the series is no longer used, and a
-  polarized part whose read-built land has no polarity mark is not released.
+  over each and the land page's section headings, else the part stays held. A saved second read that names another
+  part of the series is no longer used, and a polarized part whose read-built land has no polarity mark is not
+  released.
 - **KiCad's own land found by name in three more cases.** A pin count that KiCad writes with a leading zero now
   matches the maker's plain one (Hirose DF13-2P-1.25DSA is KiCad's Hirose_DF13-02P-1.25DSA; DF13-2P still never
   matches DF13-12P or DF13-20P, and DSA never DS). A size such as "3.5mm" in a KiCad name is no longer taken for the
