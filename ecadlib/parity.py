@@ -1090,6 +1090,10 @@ def check_item(item, base=".", rules=None, kicad=None, altium_rows=None, second_
     fp_f, sym_f = _rel(base, (item.get("footprint") or {}).get("file")), _rel(base, (item.get("symbol") or {}).get("file"))
     fps = AL.read_pcblib(fp_f) if fp_f and fp_f.is_file() else None
     syms = AL.read_schlib(sym_f)[1] if sym_f and sym_f.is_file() else None
+    for f, what in ((fp_f, ".PcbLib"), (sym_f, ".SchLib")):     # a file the plan names and the folder does not hold is
+        if f and not f.is_file():                               # never "skipped": the part cannot be compared at all
+            _d(diffs, "error", "files", f"missing {what}", "-", str(f))
+            diffs[-1]["msg"] = f"{f.name} is named in the plan but the file is not there ({f}): nothing to compare"
     # a library of many (dedupe --merge onto a company file): the entry the plan names, as kicad-export writes it; a ref
     # the file does not hold raises (check_plan reports the part), never the file's first entry
     a_fp = altium_footprint(X._pick(fps, item["footprint"].get("ref"), fp_f, "footprint"), _courtyard_layer(rules)) if fps else None
@@ -1141,11 +1145,11 @@ def check_item(item, base=".", rules=None, kicad=None, altium_rows=None, second_
         diffs += compare_pin_pad(k_pins, {p["num"] for p in (k_fp or a_fp)["pads"]}, a_sym["pins"],
                                  {p["num"] for p in (a_fp or k_fp)["pads"]})
         res["checked"].append("pin -> pad")
-    if not res["checked"]:
+    if any(d["level"] == "error" for d in diffs):
+        res["result"] = "mismatch"
+    elif not res["checked"]:
         res["result"], res["why"] = "skipped", "nothing to compare (" + ", ".join(
             w for w, v in (("no KiCad footprint", k_fp), ("no .PcbLib", a_fp), ("no .SchLib", a_sym)) if not v) + ")"
-    elif any(d["level"] == "error" for d in diffs):
-        res["result"] = "mismatch"
     return res
 
 
@@ -1279,8 +1283,21 @@ def check_plan(plan, kicad_dir=None, lib=None, altium_dir=None, rules=None, seco
                         for n in notes]
     rep["counts"] = {s: sum(p["result"] == s for p in rep["parts"]) for s in ("match", "mismatch", "skipped")}
     rep["counts"]["database_errors"] = sum(d["level"] == "error" for d in rep["database"])
-    rep["ok"] = not rep["counts"]["mismatch"] and not rep["counts"]["database_errors"]
+    # a run that compared no part at all is not a pass: "ok" means parts were read back and they agree
+    rep["compared"] = sum(bool(p["checked"]) for p in rep["parts"])
+    rep["nothing_compared"] = not rep["compared"]
+    rep["ok"] = not rep["counts"]["mismatch"] and not rep["counts"]["database_errors"] and not rep["nothing_compared"]
     return rep
+
+
+def nothing_compared_text(rep):
+    """The sentence for a run that compared no part (None when it compared some)."""
+    if not rep.get("nothing_compared"):
+        return None
+    n = len(rep.get("parts") or [])
+    return (f"Nothing was compared: none of the {n} part{'s' if n != 1 else ''} in the plan has both a KiCad file and an "
+            f"Altium file to read back. This is not a pass." if n else
+            "Nothing was compared: the plan has no parts. This is not a pass.")
 
 
 def write_report(rep, stem):
@@ -1297,7 +1314,10 @@ def write_report(rep, stem):
           + (f" Database rows: {M.plural(c['database_errors'], 'difference')}." if rep.get("database_rows") else ""), ""]
     md += ["Parts whose KiCad and Altium files differ are held until they match.",
            "**Next:** fill the library again so both are written from the same source; report it if they still differ.", ""] \
-        if c["mismatch"] else ["The KiCad and Altium files of every compared part read back the same.", ""]
+        if c["mismatch"] else [f"**{nothing_compared_text(rep)}**",
+                               "**Next:** fill the library first (the Altium and KiCad files are written then), and check "
+                               "that this is the plan of that library.", ""] \
+        if rep.get("nothing_compared") else ["The KiCad and Altium files of every compared part read back the same.", ""]
     bad = [p for p in rep["parts"] if p["result"] == "mismatch"]
     if bad:
         md += [f"## Differ ({len(bad)})", ""]
@@ -1405,6 +1425,8 @@ def _print(rep, out):
     print(f"{c['match']} match, {c['mismatch']} mismatch, {c['skipped']} skipped"
           + (f"; database rows {rep['database_rows']['kicad']} KiCad / {rep['database_rows']['altium']} Altium, "
              f"{c['database_errors']} differences" if rep.get("database_rows") else ""), file=out)
+    if rep.get("nothing_compared"):
+        print(nothing_compared_text(rep), file=out)
 
 
 def print_result(rep, stem, plan, t=None, kicad=None, name=None, altium=None, rules=None, include_held=False):
@@ -1432,6 +1454,8 @@ def print_result(rep, stem, plan, t=None, kicad=None, name=None, altium=None, ru
     again = " ".join([q(plan)] + [f"{k} {q(v)}" for k, v in (("--kicad", kicad), ("--name", name), ("--altium", altium),
                                                               ("--rules", rules)) if v] + (["--include-held"] if include_held else []))
     nxt = [(f"ecadlib parity {again} -v", "every difference, part by part")] if c["mismatch"] else []   # the same run
+    if rep.get("nothing_compared"):
+        head = nothing_compared_text(rep) if not c["mismatch"] else head + ". No part could be compared"
     t.summary(head, written=[(str(report_file(stem, ".md")), "parity report")], next=nxt)
 
 
@@ -1491,6 +1515,7 @@ def main(argv=None):
     ap.add_argument("--rules", help="library rules file (default: ecadlib.toml found from the plan)")
     ap.add_argument("-o", "--out", help="report stem (.md and .json); default <plan dir>/parity")
     ap.add_argument("--json", action="store_true", help="print the report as JSON")
+    ap.epilog += ". Exit code: 0 when parts were compared and all match, 1 when a part differs or nothing could be compared"
     a = ap.parse_args(argv)
     if not Path(a.plan).is_file():
         print(f"ecadlib parity: {a.plan}: no such plan", file=sys.stderr)

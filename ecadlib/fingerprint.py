@@ -18,7 +18,8 @@ so KiCad and Altium copies of the same part give the same electrical and geometr
               (they are connected); units and display modes; a digest of the symbol graphics
   footprint   pads (number, position, size, rotation, shape, corner %, side, drill and slot, copper offset, copper
               layers, paste and mask on/off and margins, custom outline and a digest of its shape; KiCad zone
-              connection, pin function / type, fabrication property), paste / mask windows, footprint copper,
+              connection, pin function / type, fabrication property), paste / mask windows, footprint copper (every
+              track, arc, fill, region, text and via on any copper layer that is not part of a pad, and keep-outs),
               courtyard extent; KiCad attributes, footprint-wide settings and zones; and what is not geometry:
               silkscreen, fab drawing, texts and Edge.Cuts as digests and counts
   model       the 3D model: KiCad (model file, offset, rotation, scale) or Altium bodies (height, standoff, 2D offset,
@@ -28,7 +29,8 @@ so KiCad and Altium copies of the same part give the same electrical and geometr
               and gid take its pads and land in only where they differ from the .PcbLib's
 
 Hashes (sha256 over the canonical JSON):
-  eid     electrical: identity + pins (canonical name, type) + stacked pins + pad numbers + pin -> pad map
+  eid     electrical: identity + pins (canonical name, type) + stacked pins + pad numbers + pin -> pad map + the
+          footprint copper besides the pads (it can join two pads) when there is any
   gid     land pattern: every pad, window, footprint copper and the courtyard
   mid     3D model (tool-specific: KiCad points at a STEP file, Altium embeds bodies, so it is kept out of gid)
   cid     cosmetic: names as written, pin geometry and shapes, symbol graphics, silk, fab, texts, other fields
@@ -49,11 +51,17 @@ from pathlib import Path
 
 from . import altium_lib as AL, parity as PA, sexpr
 
-SCHEMA = 7                                    # 3: a hidden pin's net as written (case and spelling); 4: pin ends
+SCHEMA = 8                                    # 3: a hidden pin's net as written (case and spelling); 4: pin ends
 #                                               and the pins that share one ("stacks"); 5: a pad at 89.9996 deg is
 #                                               at 90, stacked pads in content order, a pin table's first instance;
 #                                               6: a KiCad pad's own paste ratio, clearance and thermal settings;
 #                                               7: a KiCad 3D model hidden as (hide yes) (KiCad 8+), not only bare hide
+#                                               8: footprint copper besides the pads as primitives (text, arcs, vias,
+#                                               inner layers and keep-outs too; before, "copper" was always empty and
+#                                               inner copper and keep-outs were "other" drawing), and the fields a
+#                                               .SchLib symbol carries itself (symbol "file"). A part with no such
+#                                               copper keeps its eid, gid, mid and cid; only "schema" and the digest
+#                                               move, and the ledger reads an older release again from its snapshot
 ETYPE_NAME = {0: "input", 1: "io", 2: "output", 3: "open_collector", 4: "passive", 5: "hiz", 6: "open_emitter", 7: "power"}
 MPN_KEYS = ("manufacturer part number", "manufacturer part number 1", "mpn", "mfr part number", "manufacturer_part_number",
             "manufacturerpartnumber", "manufacturer part #", "mfr. part number", "mfr part #", "mfr. #", "mpn1", "mfr_pn",
@@ -314,8 +322,191 @@ def _canon_land(c):
     """parity's canonical footprint dict -> the geometry part of a fingerprint."""
     return {"name": c.get("name") or "", "pads": _canon_pads(c["pads"]),
             "windows": sorted([w, qbox(b)] for w, b in c.get("windows") or [] if b),
-            "copper": sorted(qbox(b) for b in c.get("copper") or [] if b),
+            "copper": [],                     # the reader fills it in: _kicad_copper / _altium_copper
             "courtyard": qbox(c.get("courtyard"))}
+
+
+# ---------------------------------------------------------------- footprint copper besides the pads, and keep-outs
+# One entry per primitive: [kind, layer, keep-out?, ...]. Layers by KiCad's names in both tools ("F.Cu", "B.Cu",
+# "In1.Cu", "*.Cu"; Altium's planes "Plane1"; "keepout" for the keep-out layer). Anything on copper can join two pads
+# (a text string is copper like a track), so the whole list is in gid and eid and a change to it is electrical.
+_A_KEEPOUT_FLAG = 0x200                       # record flags bit 9: a keep-out object on any layer
+
+
+def _a_cu_layer(lay):
+    """Altium layer number -> its copper layer name, None when it is not a copper layer."""
+    if lay == AL.TOP:
+        return "F.Cu"
+    if lay == AL.BOTTOM:
+        return "B.Cu"
+    if lay == AL.MULTI:
+        return "*.Cu"
+    if isinstance(lay, int) and AL.TOP < lay < AL.BOTTOM:
+        return f"In{lay - 1}.Cu"              # Mid-Layer 1..30
+    if isinstance(lay, int) and 39 <= lay <= 54:
+        return f"Plane{lay - 38}"             # Internal Plane 1..16
+    return None
+
+
+def _a_keepout(r):
+    raw = (r.get("raw") or [b""])[0]
+    return r.get("layer") == AL.KEEPOUT or len(raw) >= 3 and bool(int.from_bytes(raw[1:3], "little") & _A_KEEPOUT_FLAG)
+
+
+def _a_copper_layer(r):
+    """(layer name, keep-out?) of a record that is copper or a keep-out, else None."""
+    if r["type"] in ("pad", "body"):
+        return None
+    ko = _a_keepout(r)
+    name = "*.Cu" if r["type"] == "via" else _a_cu_layer(r.get("layer"))
+    if name is None and not ko:
+        return None
+    return name or ("keepout" if r.get("layer") == AL.KEEPOUT else f"layer {r.get('layer')}"), ko
+
+
+def _a_text_more(raw):
+    """What else decides the copper of a text besides its string, place and size: the kind of font (stroke, TrueType,
+    barcode), bold, italic and the font's name; inverted (a filled rectangle with the letters cut out) and its border;
+    the inverted rectangle and the barcode's settings -> a digest. Not the text's cached extents or its repeated
+    position, which Altium works out again."""
+    b = raw[0] if raw else b""
+    return "more:" + digest([b[40:115].hex(), b[119:124].hex(), b[133:226].hex()])
+
+
+def _a_region_more(raw):
+    """What a region record holds besides its outline: the bytes before its parameters (its hole count) and all that
+    follows the outline (the holes) -> ["more:<digest>"], [] for a plain outline. A hole keeps the copper clear of
+    what is inside it, so a region with a hole is not the region without it."""
+    import struct
+    b = raw[0] if raw else b""
+    rest = b""
+    if len(b) >= 22:
+        at = 22 + struct.unpack_from("<I", b, 18)[0]
+        rest = b[at + 4 + 16 * struct.unpack_from("<I", b, at)[0]:] if len(b) >= at + 4 else b""
+    return ["more:" + digest([b[13:18].hex(), rest.hex()])] if rest or any(b[13:18]) else []
+
+
+def _line(lay, ko, p1, p2, w):
+    return ["line", lay, ko, sorted([p1, p2]), w]
+
+
+def _altium_copper(fp):
+    """Every record of a footprint on a copper layer that is not a pad or part of a custom pad's shape, and every
+    keep-out -> sorted entries."""
+    from .kicad_export import _custom_pads
+    import struct
+    recs = fp["records"]
+    _, used = _custom_pads(recs)
+    out = []
+    for r in recs:
+        hit = None if id(r) in used else _a_copper_layer(r)
+        if not hit:
+            continue
+        (lay, ko), t = hit, r["type"]
+        if t == "track":
+            out.append(_line(lay, ko, _a_xy(r["x1"], r["y1"]), _a_xy(r["x2"], r["y2"]), qmm(AL.to_mm(r.get("w") or 0))))
+        elif t == "arc":
+            out.append(["arc", lay, ko, _a_xy(r["cx"], r["cy"]), qmm(AL.to_mm(r["r"])), qdeg(r["a0"]),
+                        round((float(r["a1"]) - float(r["a0"])) % 360.0 or 360.0, 3), qmm(AL.to_mm(r.get("w") or 0))])
+        elif t == "fill":
+            raw = r["raw"][0]
+            rot = struct.unpack_from("<d", raw, 29)[0] if len(raw) >= 37 else 0.0
+            out.append(["rect", lay, ko, sorted([_a_xy(r["x1"], r["y1"]), _a_xy(r["x2"], r["y2"])]), qdeg(rot)])
+        elif t == "region":
+            kind = re.search(r"(?:^|\|)KIND=(\d+)", r.get("params") or "")
+            # what a keep-out keeps out (bits: via, track, copper, SMD pad, TH pad). 31, all of them, is what a KiCad
+            # keep-out converts to and is left out, so the two tools' entries stay the same
+            bits = re.search(r"(?:^|\|)KEEPOUTRESTRICTIONS=(\d+)", r.get("params") or "", re.I)
+            out.append(["poly", lay, ko, [_a_xy(px, py) for px, py in r.get("pts") or []]]
+                       + ([f"kind {kind.group(1)}"] if kind and kind.group(1) != "0" else [])
+                       + ([f"keeps out {bits.group(1)}"] if bits and bits.group(1) != "31" else [])
+                       + _a_region_more(r.get("raw")))
+        elif t == "text":
+            out.append(["text", lay, ko, str(r.get("text") or ""), _a_xy(r["x"], r["y"]), qdeg(r.get("rot") or 0),
+                        qmm(AL.to_mm(r.get("h") or 0)), qmm(AL.to_mm(r.get("w") or 0)), bool(r.get("mirror")), r.get("font"),
+                        _a_text_more(r.get("raw"))])
+        elif t == "via":
+            raw = r["raw"][0]
+            if len(raw) >= 31:                 # x, y, diameter, hole, first layer, last layer
+                x, y, dia, hole = struct.unpack_from("<4i", raw, 13)
+                out.append(["via", lay, ko, _a_xy(x, y), qmm(AL.to_mm(dia)), qmm(AL.to_mm(hole)), raw[29], raw[30]])
+            else:
+                out.append(["via", lay, ko, "raw:" + digest(raw.hex())])
+        else:
+            out.append([t, lay, ko, "raw:" + digest([b.hex() for b in r.get("raw") or []])])
+    return sorted(out, key=json.dumps)
+
+
+def _k_layers(g):
+    return [str(l) for n in (sexpr.first(g, "layer"), sexpr.first(g, "layers")) if n for l in n[1:] if isinstance(l, str)]
+
+
+def _is_cu(lay):
+    return lay.endswith(".Cu")
+
+
+def _k_cu_inside(g):
+    """The copper layers named anywhere inside an item (a dimension's text, a table's cells), sorted."""
+    out = set()
+    for x in g[1:]:
+        if isinstance(x, list) and x and isinstance(x[0], str):
+            out |= {str(l) for l in x[1:] if isinstance(l, str) and _is_cu(l)} if x[0] in ("layer", "layers") else set(_k_cu_inside(x))
+    return sorted(out)
+
+
+def _k_more(g):
+    """An item as it is written, without the id KiCad gives it anew when it is saved -> a digest. For what the reader
+    has no field for (a text's knock-out, bold, mirror and font; a text box's border; an item it does not know)."""
+    strip = lambda n: [strip(x) for x in n if not (isinstance(x, list) and x and x[0] in ("uuid", "tstamp"))] \
+        if isinstance(n, list) else n
+    return "more:" + digest(strip(g))
+
+
+# top-level items of a footprint that are no drawing of their own: its side, its pads (read as pads), its 3D models
+_K_NOT_COPPER = ("layer", "pad", "model")
+
+
+def _kicad_copper(t):
+    """A parsed .kicad_mod's graphics and texts on copper layers, its copper zones and its keep-out zones -> sorted
+    entries, in _altium_copper's form where the converter writes the same thing (lines, keep-out regions)."""
+    out = []
+    for g in (x for x in t[1:] if isinstance(x, list) and x and isinstance(x[0], str)):
+        h = g[0]
+        if h in _K_GRAPHICS:
+            fill = sexpr.first(g, "fill")
+            for lay in (l for l in _k_layers(g) if _is_cu(l)):
+                if h == "fp_line" and len(_k_pts(g)) == 2:
+                    out.append(_line(lay, False, *_k_pts(g), _k_width(g)))
+                else:
+                    ang = sexpr.first(g, "angle")
+                    out.append([h[3:], lay, False, _k_pts(g), _k_width(g),
+                                bool(fill is None and h == "fp_poly" or fill and len(fill) > 1 and fill[1] in ("yes", "solid")),
+                                *([round(float(ang[1]), 3)] if ang and len(ang) > 1 else [])])
+        elif h in ("fp_text", "property", "fp_text_box"):
+            at = sexpr.first(g, "at")
+            font = sexpr.first(sexpr.first(g, "effects") or [], "font") or []
+            size, thick = sexpr.first(font, "size"), sexpr.first(font, "thickness")
+            text = str(g[2]) if h != "fp_text_box" and len(g) > 2 and isinstance(g[2], str) else \
+                str(g[1]) if h == "fp_text_box" and len(g) > 1 and isinstance(g[1], str) else ""
+            for lay in (l for l in _k_layers(g) if _is_cu(l)):
+                out.append(["text", lay, False, text, qpt((float(at[1]), float(at[2]))) if at and len(at) > 2 else None,
+                            qdeg(float(at[3])) if at and len(at) > 3 else 0.0,
+                            [qmm(float(v)) for v in size[1:3]] if size else None,
+                            qmm(float(thick[1])) if thick and len(thick) > 1 else None, _k_hidden(g),
+                            h if h != "fp_text" else str(g[1]), _k_more(g)])
+        elif h == "zone":
+            ko = bool(sexpr.first(g, "keepout"))
+            lays = sorted(_k_layers(g))
+            polys = [[[qmm(float(a[1])), qmm(float(a[2]))] for a in sexpr.find(sexpr.first(poly, "pts") or [], "xy")]
+                     for poly in sexpr.find(g, "polygon")]
+            if ko:                             # as kicad_import writes it: the first outline on the Keep-Out layer
+                out.append(["poly", "keepout", True, polys[0] if polys else []])
+                out += [["poly", "keepout", True, q, "more"] for q in polys[1:]]
+            elif any(_is_cu(l) for l in lays):
+                out.append(["zone", " ".join(lays), False, polys])
+        elif h not in _K_NOT_COPPER and _k_cu_inside(g):   # a dimension, a table, a picture, an item of a newer KiCad:
+            out.append([h, " ".join(_k_cu_inside(g)), False, _k_more(g)])   # on copper it is copper, never skipped
+    return sorted(out, key=json.dumps)
 
 
 _K_GRAPHICS = ("fp_line", "fp_rect", "fp_poly", "fp_circle", "fp_arc", "fp_curve")
@@ -447,6 +638,7 @@ def kicad_footprint(text):
     for pad, extra in zip(c["pads"], _kicad_pad_extras(t)):
         pad.update(extra)
     land = _canon_land(c)
+    land["copper"] = _kicad_copper(t)
     land.update(_kicad_foot_extras(t))
     return land, _kicad_art(t), _kicad_models(t)
 
@@ -460,7 +652,7 @@ def _altium_art(fp):
     skip = {AL.TOP, AL.BOTTOM, AL.MULTI, AL.TOP_PASTE, AL.BOTTOM_PASTE, AL.TOP_SOLDER, AL.BOTTOM_SOLDER, AL.MECH15}
     for r in fp["records"]:
         t, lay = r["type"], r.get("layer")
-        if t in ("pad", "body", "via") or lay in skip:
+        if t in ("pad", "body", "via") or lay in skip or _a_copper_layer(r):   # copper and keep-outs: _altium_copper
             continue
         where = "silk" if lay in (AL.TOP_OVERLAY, AL.BOTTOM_OVERLAY) else "fab" if lay == AL.MECH13 else "other"
         if t == "text":
@@ -505,6 +697,7 @@ def altium_footprint(fp):
     for pad, extra in zip(c["pads"], _altium_pad_extras(fp)):
         pad.update(extra)
     land = _canon_land(c)
+    land["copper"] = _altium_copper(fp)
     land.update(attr=None, settings=None, zones=None)   # KiCad-only details: not compared for Altium
     return land, _altium_art(fp), _altium_models(fp)
 
@@ -672,6 +865,7 @@ def altium_symbol(entry):
            and str(r.get("OWNERINDEX", "")).lstrip("-").isdigit()}
     pins, art, params, link, parts, modes = [], [], {}, None, 1, 1
     head = recs[0] if recs else {}
+    own = {"designator": None, "comment": None, "description": head.get("COMPONENTDESCRIPTION"), "params": {}}
     try:
         parts = max(1, int(head.get("PARTCOUNT") or 1) - 1) if head.get("PARTCOUNT") else 1
         modes = max(1, int(head.get("DISPLAYMODECOUNT") or 1))
@@ -690,8 +884,13 @@ def altium_symbol(entry):
                 "at": [qmm(r["x"] * SCH_MM), qmm(r["y"] * SCH_MM)],
                 "end": [qmm((r["x"] + L * d[0]) * SCH_MM), qmm((r["y"] + L * d[1]) * SCH_MM)], "orient": (r.get("orient") or 0) * 90,
                 "len": qmm((r.get("length") or 0) * SCH_MM), "alt": []}))
+        elif rec == "34" and own["designator"] is None:
+            own["designator"] = r.get("TEXT", "")
+        elif rec == "41" and r.get("NAME") == "Comment" and own["comment"] is None:
+            own["comment"] = r.get("TEXT", "")
         elif rec == "41" and r.get("NAME") not in (None, "HiddenNetName", "Comment"):
             params[r["NAME"]] = r.get("TEXT", "")
+            own["params"][str(r["NAME"])] = str(r.get("TEXT", ""))
         elif rec == "45" and str(r.get("MODELTYPE", "")).upper() == "PCBLIB" and (link is None or r.get("ISCURRENT") == "T"):
             link = r.get("MODELNAME")
         elif rec in _SCH_ART:
@@ -706,8 +905,10 @@ def altium_symbol(entry):
     if "Description" not in params and head.get("COMPONENTDESCRIPTION"):
         params["Description"] = head["COMPONENTDESCRIPTION"]
     table = _pin_table(pins, parts)
+    # "file": what the .SchLib symbol says itself (designator prefix, comment, description, its parameters). A part's
+    # identity comes from the plan, so these were never compared and an edit inside a released file went unseen.
     sym_d = {"name": entry["name"], "pins": table, "stacks": stacks(table, parts), "units": parts, "modes": modes, "art": sorted(art, key=json.dumps),
-             "footprint_link": link or ""}
+             "footprint_link": link or "", "file": dict(own, params=dict(sorted(own["params"].items())))}
     return sym_d, params
 
 
@@ -786,6 +987,8 @@ def electrical(fp):
            "pads": sorted(p["num"] for p in (foot or {}).get("pads", [])), "pinmap": pmap, "orphan_pads": orphans}
     if (sym or {}).get("stacks"):                # pins that share an end are connected (left out when none do, so a
         out["stacks"] = sym["stacks"]            # symbol with no stacked pins keeps its schema 3 eid)
+    if (foot or {}).get("copper"):               # copper besides the pads can join two of them (left out when there
+        out["copper"] = foot["copper"]           # is none, so a footprint of pads only keeps its eid)
     return _with_kicad_pads(fp, out)
 
 
@@ -811,6 +1014,8 @@ def _with_kicad_pads(fp, out):
     kfoot = (fp.get("kicad") or {}).get("footprint")
     if kfoot and sorted(p["num"] for p in kfoot["pads"]) != out["pads"]:
         out["kicad_pads"] = sorted(p["num"] for p in kfoot["pads"])
+    if kfoot and (kfoot.get("copper") or []) != (out.get("copper") or []):
+        out["kicad_copper"] = kfoot.get("copper") or []
     return out
 
 
