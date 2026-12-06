@@ -177,23 +177,27 @@ def _find(rows, name, num, found=None, loose=False):
     matched, for the variant check in check(). loose: the name may be matched by its class (loose_names), but only
     when no line of the page prints it letter for letter."""
     target = norm_name(name)
-    alts = {target} | TERMINAL_ALT.get(target, set())   # 'GATE' is the 'G' of a transistor's drawing, and back
-    named = []
+    # 'GATE' is the 'G' of a transistor's drawing, and back; but only as the row's own name, its leading words (D2 F7:
+    # 'ID drain current VGS = 5 V', a spec line, 'named' D on 5)
+    alts = TERMINAL_ALT.get(target, set())
+    named, lead = [], []
     for cells, nums in rows:
         first = nums[0][0]
         words = cells[:first]                          # the name is printed before the numbers ("OUT A 1 1 O ...")
         if not words:                                  # or after them ("1 OUT A ...": number first)
             words = cells[nums[-1][0] + 1:][:3]
         named.append({norm_name("".join(words[k:j])) for k in range(len(words)) for j in range(k + 1, min(len(words), k + 3) + 1)})
+        lead.append({norm_name("".join(words[:j])) for j in range(1, min(len(words), 3) + 1)})
+    hits = [target in c or bool(alts & d) for c, d in zip(named, lead)]
     if target in ("+", "-"):                           # a bare sign is printed only as a whole name: the '-' cell
         exact = any(norm_name("".join(c[:n[0][0]] or c[n[-1][0] + 1:][:3])) == target   # of '15 IN2 -' in a
                     and all(re.fullmatch(r"[\d,]+", x) for _, x in n) for c, n in rows)        # drawing is IN2-'s
     else:
-        exact = any(alts & c for c in named)
+        exact = any(hits)
     kind = loose_class(target) if loose and not exact else None
     cols, seen = set(), False
-    for (cells, nums), cand in zip(rows, named):
-        if not (alts & cand) and not (kind and any(loose_class(c) == kind for c in cand)):
+    for (cells, nums), cand, hit in zip(rows, named, hits):
+        if not hit and not (kind and any(loose_class(c) == kind for c in cand)):
             continue
         seen = True
         for col, (_, c) in enumerate(nums):
