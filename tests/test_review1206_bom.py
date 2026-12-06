@@ -141,6 +141,37 @@ def test_b1_a_line_with_its_part_number_is_not_looked_at(tmp_path):
     assert not any(l.get("bom_hold") for l in lines), lines             # the MPN, or a Value that is the part number
 
 
+# ------------------------------------------------------------------ B2 (partial): the series name carries the package
+
+def _pkg(fp_source, mpn, maker="", fp_cell=""):
+    item = {"parameters": [{"name": "Manufacturer Part Number", "value": mpn}], "folder": "", "description": ""}
+    return L.package_clash({"footprint": {"source": fp_source}}, item, {"manufacturer": maker, "mpn": mpn, "footprint": fp_cell},
+                           {}, "D")
+
+
+def test_b2_series_package_reads_the_documented_prefixes_only():
+    want = {"SMAJ5.0A": "SMA", "SMBJ24CA": "SMB", "SMCJ33A": "SMC", "P4SMA6.8A": "SMA", "P6SMB15CA": "SMB",
+            "1.5SMC33A": "SMC", "1SMA5918BT3G": "SMA", "1SMB5.0AT3G": "SMB", "1SMC5.0AT3": "SMC"}
+    for mpn, pkg in want.items():
+        assert SP.series_package(mpn) == pkg, mpn
+    for mpn in ["SS34", "SMA6J5.0A", "SMB1234", "SMAJ", "SMBT3904", "SMD1206", "P6KE6.8A", "SMF5.0A", "SMDJ5.0A", "SM712", ""]:
+        assert SP.series_package(mpn) is None, mpn
+
+
+@lite
+def test_b2_a_series_name_against_the_footprint_cell_holds(tmp_path):
+    head = "Designator,Qty,Value,Footprint,MPN,Manufacturer,Description\n"
+    for mpn, cell in [("SMBJ5.0A", "SMA"), ("SMAJ5.0A", "SMB"), ("SMCJ5.0A", "SMB"), ("1SMB5918BT3G", "SMA"),
+                      ("P6SMB15A", "SMA"), ("1.5SMC33A", "SMB")]:
+        plan = _plan(tmp_path, head + f"D1,1,{mpn},{cell},{mpn},Littelfuse,TVS diode\n")
+        assert plan[0][0] == "held" and "series name" in plan[0][2], (mpn, cell, plan)
+    for mpn, cell in [("SMBJ5.0A", "SMB"), ("SMAJ5.0A", "SMA"), ("SMCJ5.0A", "SMC"), ("SMBJ5.0A", "DO-214AA")]:
+        plan = _plan(tmp_path, head + f"D1,1,{mpn},{cell},{mpn},Littelfuse,TVS diode\n")
+        assert plan[0][0] == "ready", (mpn, cell, plan)                  # the right land: released as before
+    plan = _plan(tmp_path, head + "D1,1,SS34,SMA,SS34,,Schottky diode\n")
+    assert plan[0][0] == "ready", plan                                   # a number that names no package: as before
+
+
 # ------------------------------------------------------------------ B3: Excel number formats and dates
 
 def test_b3_format_number_renders_a_simple_prefix_or_suffix():
@@ -262,6 +293,27 @@ def test_b5_two_kinds_and_a_bare_number_hold(tmp_path):
         assert "kinds" not in str(lines[0].get("bom_hold")), (des, value, lines)   # one kind, or a unit: as before
     lines = _read(tmp_path, 'Designator,Qty,Value,Footprint,MPN\n"R1, C1",2,100,0603,RC0603FR-07100RL\n')
     assert "kinds" not in str(lines[0].get("bom_hold")), lines           # a part number names the part
+
+
+# ------------------------------------------------------------------ F9: a DIP's row spacing goes with its lead count
+
+def test_f9_dip_width_by_pin_count():
+    assert MD.ic_package("PIC16F877A-I/P", "Microchip", 40) == ('40-DIP (0.600", 15.24mm)', "P")
+    assert MD.ic_package("PIC18F4550-I/P", "Microchip Technology", 40)[0] == '40-DIP (0.600", 15.24mm)'
+    assert MD.ic_package("PIC12F675-I/P", "Microchip", 8)[0] == '8-DIP (0.300", 7.62mm)'
+    assert MD.ic_package("SN74HC595N", "Texas Instruments", 16)[0] == '16-DIP (0.300", 7.62mm)'
+    assert MD.ic_package("PIC16F876A-I/P", "Microchip", 28)[0] == "28-DIP"      # made both ways: no width named
+    assert MD.ic_package("SN74HC4067N", "Texas Instruments", 24)[0] == "24-DIP"
+
+
+def test_f9_a_dip_code_holds_another_package_only():
+    lib = "kicad:Package_DIP:"                         # (the check compares a DIP by its lead count, not its row width)
+    for land, mpn in [("DIP-40_W15.24mm", "PIC16F877A-I/P"), ("DIP-28_W15.24mm", "PIC16F876A-I/P"),
+                      ("DIP-28_W7.62mm", "PIC16F876A-I/P"), ("DIP-8_W7.62mm", "PIC12F675-I/P")]:
+        assert _pkg(lib + land, mpn, "Microchip") is None, (land, mpn)
+    held = _pkg("kicad:Package_SO:SOIC-28W_7.5x17.9mm_P1.27mm", "PIC16F876A-I/P", "Microchip")   # a DIP code, an SOIC land
+    assert held and "28-pin DIP" in held, held
+    assert _pkg("kicad:Package_SO:SOIC-8_3.9x4.9mm_P1.27mm", "PIC12F675-I/P", "Microchip")
 
 
 def main():

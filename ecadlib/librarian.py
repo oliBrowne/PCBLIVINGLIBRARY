@@ -947,6 +947,10 @@ def package_clash(st, item, ln, row, kind):
         if code:
             texts.append((f"part number's {maker} package code {code[1]!r}", code[0]))
             break
+    series = SP.series_package(mpn)                           # SMBJ5.0A: the series name carries the package (B2)
+    if series:
+        pre = re.match(r"(?i)(?:P\d|1\.5|1)?SM[ABC]J?", mpn.strip())
+        texts.append((f"part number's series name ({pre.group(0).upper() if pre else series}: {series})", series))
     if built in SP.TANT_LAND.values():                        # a tantalum case: size by code, words and part number
         have = built.split("-")[1]
         said = [(w, t, c) for w, t in texts for c in _tant_cases(t)]

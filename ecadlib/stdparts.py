@@ -2067,6 +2067,23 @@ TVS_SERIES = re.compile(r"^(?:SMAJ|SMBJ|SMCJ|SMDJ|SMLJ|P4SMA|P6SMB|1SMB|SMF|P4KE
                         r"(\d{1,3}(?:\.\d)?)(C?)A(?:[-_].*|\b.*)?$", re.I)
 
 
+# The package these series' own names carry (Littelfuse / Vishay / Bourns / onsemi / ST datasheets: SMAJ = DO-214AC
+# (SMA), SMBJ and P6SMB = DO-214AA (SMB), SMCJ and 1.5SMC = DO-214AB (SMC), P4SMA = SMA; onsemi 1SMA / 1SMB / 1SMC
+# zeners and TVS). Review 2026-12-06 (B2): 'SMBJ5.0A' on a footprint cell 'SMA' was released on the SMA land.
+SERIES_PACKAGE = re.compile(r"^(?:(?:SM|P4SM|1SM)(A)J?|(?:SM|P6SM|1SM)(B)J?|(?:SM|1\.5SM|1SM)(C)J?)(?=\d)", re.I)
+
+
+def series_package(mpn):
+    """'SMA' / 'SMB' / 'SMC' when a diode's part number starts with a series name that carries its package (SMAJ5.0A,
+    SMBJ24CA, SMCJ33A, P4SMA6.8A, P6SMB15CA, 1.5SMC33A, 1SMA5918BT3G, 1SMB5.0AT3G), else None. Used only to hold a
+    land another source names (librarian.package_clash): never to pick one."""
+    s = re.sub(r"\s+", "", str(mpn or "")).upper()
+    m = SERIES_PACKAGE.match(s)
+    if not m or re.match(r"^SM[ABC]\d", s):              # 'SMA6J5.0A' / 'SMB10...' are other makers' forms: not read
+        return None
+    return "SM" + next(g for g in m.groups() if g).upper()
+
+
 def tvs_bidirectional(mpn, description=""):
     """True when the MPN is one of the A / CA numbered TVS series with CA or C (SMBJ24CA) and the description does not
     say unidirectional, or (no such MPN) the description says bidirectional and not unidirectional (a part search's
