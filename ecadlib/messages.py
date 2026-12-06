@@ -225,7 +225,12 @@ CODES = {
                                        "pick the right footprint.",
                                        [r"^(?:verify: )?footprint: the land built is (?P<have>.+?) but the "
                                         r"(?P<where>BOM footprint|BOM description|BOM value|part search package|"
-                                        r"part search description|part number) (?:names|says) (?P<said>.+?) \("]),
+                                        r"part search description|part number|part number's .+? package code '\w+') (?:names|says) (?P<said>.+?) \("]),
+    "librarian.read_land_clash": ("The footprint built is {have}, but this part's datasheet read gives {said}.",
+                                  "Check which package the part has in its datasheet, then fix the BOM line or pick "
+                                  "the right footprint.",
+                                  [r"^(?:verify: )?footprint: the land built is (?P<have>.+?) but this part's datasheet "
+                                   r"read gives (?P<said>.+?): check which package"]),
     "librarian.land_kind_clash": ("The part is filed under {cat}, but its footprint {land} is another kind's land.",
                                   "Check which part the BOM line is, then fix its value, description or footprint.",
                                   [r"^(?:verify: )?footprint: the part is filed under (?P<cat>\w+) but the land built "
