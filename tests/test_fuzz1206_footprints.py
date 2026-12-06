@@ -1,5 +1,5 @@
 """2026-12-06 property-based hunt (footprint generation): counterexamples found by fuzzing, as plain regression tests.
-Run:  python3 -m tests.test_fuzz1206_footprints"""
+Run:  python3 -m tests.run_all test_fuzz1206_footprints"""
 import copy, json
 from pathlib import Path
 
@@ -170,3 +170,23 @@ def test_tab_and_second_span_get_the_same_limits_as_the_body():
     _refused(dict(sot, tab=dict(sot["tab"], offset=500)), "tab.offset")
     qfp = _spec("LQFP-48_7x7mm_P0.5mm")
     _refused(dict(qfp, lead_span_y={"nom": 354}), "lead_span_y", "mils")
+
+
+def test_checker_refuses_a_coordinate_a_kilometre_away():
+    """footprint_check measures silk to pad clearance by walking each silk line in 0.005 mm steps: one silk point at
+    x = 1e5 (a finite number, so the nan / inf rule passed it) kept `ecadlib footprint check` and the release check
+    busy for minutes, 1e300 for ever; where the line missed the pads' rows the footprint passed with no error."""
+    from ecadlib import footprint_check as FC, footprint_gen as FG
+    good = FG.build(_spec("SOT-23"))[0]
+    assert not [m for lvl, _, m in FC.check(good) if lvl == "error"]
+    silk = next(l for l in good.splitlines() if "fp_line" in l and "F.SilkS" in l)
+    x = silk.split("(start ")[1].split(" ")[0]
+    for far in ("1e5", "1e300", "-20000"):
+        bad = good.replace(silk, silk.replace(f"(start {x} ", f"(start {far} ", 1), 1)
+        assert bad != good
+        errs = [(r, m) for lvl, r, m in FC.check(bad) if lvl == "error"]
+        assert errs and errs[0][0] == "geometry" and "F.SilkS" in errs[0][1], errs
+    pad = next(l for l in good.splitlines() if '(pad "1"' in l)
+    bad = good.replace(pad, pad.replace("(at ", "(at 1e9 0) (was ", 1), 1)
+    errs = [(r, m) for lvl, r, m in FC.check(bad) if lvl == "error"]
+    assert errs and errs[0][0] == "geometry" and "pad 1" in errs[0][1], errs
