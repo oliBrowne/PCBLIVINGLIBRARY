@@ -92,6 +92,11 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **Three kinds of wrong part are now held** (found by checking 521 ready parts of real open-source BOMs against
+  their makers' packages). The BOM line's own text contradicts the land its Footprint column names: a pitch
+  (`5.08mm Pitch` on a `P5.00mm` terminal block land) or a body size (`4.5x4.1mm` power inductor on `L_0402`).
+  Or an inductor's land is one maker's series and the part number is another's (a Coilcraft MSS7341 on Taiyo
+  Yuden's NR-60xx land). On 6,897 ready parts of 575 real BOMs this holds 9, none of them a part known to be right.
 - **The accuracy gate fails when a built part is unverified**, and shows "unverified" next to "built wrong"
   everywhere. Before, 23 parts built from a misread land gave "built wrong 0, unverified 23" and a green gate.
   `eval gate --allow-unverified` lists them without failing.
