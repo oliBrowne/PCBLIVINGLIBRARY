@@ -4280,6 +4280,35 @@ def _nat64_ipv4(ip):
     return [ipaddress.IPv4Address(bytes(x)) for x in (b[12:16], b[6:8] + b[9:11], b[7:8] + b[9:12], b[9:13])]
 
 
+UNSURE_SERVER = ("written so that its server cannot be read for certain (before the path: a backslash, a blank, a "
+                 "control character, a user@ part, or a server name with letters outside a-z and 0-9)")
+
+
+def _one_server(url, host):
+    """Does every program read the same server out of this link? The link's part before its path (scheme://host:port)
+    goes through keyhosts.split_host, the reading a key's server is judged by: a backslash, a blank or control
+    character, a user@ part, or a host the HTTP client would send to under another name is not one server
+    (review 2026-12-06, S3: "http://127.0.0.1:80\\@datasheets.example.com/x.pdf" is datasheets.example.com to
+    urlsplit and 127.0.0.1 to requests, which made the request). host: what urlsplit read; it must be that server.
+    An address in a form split_host does not take (an IPv4 address inside an IPv6 one, a zone) is left to the
+    address checks, which refuse what they must; a backslash later in the path names no other server."""
+    import ipaddress
+    from .keyhosts import _ODD, split_host
+    m = re.match(r"\s*([A-Za-z][A-Za-z0-9+.-]*://[^/?#]*)", str(url))
+    if not m:
+        return False
+    got = split_host(m.group(1))
+    if got is not None:
+        return got[1] == host.lower().rstrip(".")
+    if _ODD.search(m.group(1)) or "@" in m.group(1):
+        return False
+    try:                                              # a literal address split_host has no form for: judged below
+        ipaddress.ip_address(host.split("%")[0])
+        return True
+    except ValueError:
+        return False
+
+
 def unsafe_download(url, public=False, resolve=True):
     """Why a datasheet link must not be downloaded, or None: only http(s), and never this machine (loopback), a
     link-local address (cloud metadata at 169.254.169.254) or another non-routable address. A datasheet link comes
@@ -4304,6 +4333,8 @@ def unsafe_download(url, public=False, resolve=True):
         return f"{u.scheme or 'no'} scheme: only http(s) links are downloaded"
     if not host:
         return "no host"
+    if not _one_server(url, host):
+        return UNSURE_SERVER
     if _NO_FETCH_HOSTS.fullmatch(host):
         return f"{host} is this machine or a cloud metadata service"
     numeric = _numeric_ipv4(host)
@@ -4895,6 +4926,14 @@ class ResultCache:
         h = hashlib.sha256(json.dumps([part, package, pages, effort]).encode()).hexdigest()[:12]
         return f"{src_hash[:16]}-{re.sub(r'[^A-Za-z0-9.-]', '_', model)}-{schema_version()}-{h}"
 
+    @staticmethod
+    def plain_key(key):
+        """Is this key a plain file name, as key() makes them? A key also comes from a request folder's job.json
+        (ds_assistant.forget_replaced), which anything writing there can change: "../../x/victim" named a file
+        outside the cache to delete (review 2026-12-06, S7). Such a key reads nothing, writes nothing and deletes
+        nothing."""
+        return isinstance(key, str) and bool(re.fullmatch(r"[A-Za-z0-9._-]+", key)) and key.strip(".") != ""
+
     def _load(self, f):
         try:
             rec = json.loads(f.read_text(encoding="utf-8")) if f.exists() else None
@@ -4907,6 +4946,8 @@ class ResultCache:
         answer this parser reads that an earlier one rejected (put_rejected) is the record, marked reparsed. With no
         answer under this schema, one read under the schema before its ADDED_FIELDS is the record, marked
         legacy_schema (the same request less the new optional fields: a re-score or a re-run stays free)."""
+        if not self.plain_key(key):
+            return None
         rec = self._get(key)
         seg = f"-{schema_version()}-"
         if rec is None and not key.startswith("check-") and seg in key:
@@ -4930,7 +4971,10 @@ class ResultCache:
 
     def forget(self, key):
         """Drop what is cached for this request (its record and a rejected answer): your assistant replaced its answer,
-        so the next read takes the new one (ds_assistant.forget_replaced)."""
+        so the next read takes the new one (ds_assistant.forget_replaced). False: not dropped (the file is held
+        open, or the key is no plain file name: nothing is deleted on its word)."""
+        if not self.plain_key(key):
+            return False
         for f in (self.dir / f"{key}.json", self.dir / "rejected" / f"{key}.json"):
             try:
                 f.unlink()
@@ -4944,6 +4988,8 @@ class ResultCache:
         """Keep an answer the parser rejected, apart from the answers it reads: a later parser fix reads it again for free
         (S28B-PHDSS, live benchmark 2026-10-23: "0.7 +0.1/0" was rejected and only the error was kept, so checking the
         fix meant paying for the read again)."""
+        if not self.plain_key(key):
+            raise ValueError("the cache key is not a plain file name")
         (self.dir / "rejected").mkdir(parents=True, exist_ok=True)
         write_text_atomic(self.dir / "rejected" / f"{key}.json", json.dumps(rec, indent=1))
 
@@ -4964,6 +5010,8 @@ class ResultCache:
         return None
 
     def put(self, key, rec):
+        if not self.plain_key(key):
+            raise ValueError("the cache key is not a plain file name")
         self.dir.mkdir(parents=True, exist_ok=True)
         write_text_atomic(self.dir / f"{key}.json", json.dumps(rec, indent=1))   # own temp file per writer
 
