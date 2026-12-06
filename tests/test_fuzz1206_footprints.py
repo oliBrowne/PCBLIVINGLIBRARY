@@ -41,3 +41,21 @@ def test_nominal_outside_its_min_max_is_refused():
         assert FG.sanity(_spec(name)) == [], name                       # the shipped specs still build
     ok = dict(sma, body_width={"min": 2.3, "nom": 2.3, "max": 2.9})        # nom on a bound is in range
     assert FG.sanity(ok) == []
+
+
+def test_land_typed_in_mils_is_refused():
+    """sanity() refuses a body, span or terminal over 60 mm ("looks like mils") but never looked at the maker's land,
+    which becomes copper as given: a 0603 LED with land.pad_center 1000 (or 61, 39.37 mil for 1 mm typed as mm twice
+    over) was written with its two pads a metre apart and no error from the generator or the checker."""
+    from ecadlib import footprint_gen as FG
+    led = _spec("LED_0603_1608Metric")
+    for land in ({"pad_length": 1.5, "pad_width": 0.5, "pad_center": 1000.0},
+                 {"pad_length": 0.8, "pad_width": 61, "pad_center": 0.8},
+                 {"pad_length": 1e12, "pad_width": 0.8, "pad_center": 0.8}):
+        _refused(dict(led, land=land), "land", "mils")
+    qfn = _spec("QFN-16-1EP_3x3mm_P0.5mm_EP1.75x1.75mm")
+    _refused(dict(qfn, land={"ep_across": 175, "ep_along": 175}), "land.ep_across", "mils")
+    _refused(dict(qfn, land={"pad_length": 0.8, "pad_width": 0.25, "pad_center": 1.45, "pad_center_y": 145}), "land.pad_center_y")
+    ok = dict(led, land={"pad_length": 0.8, "pad_width": 0.8, "pad_center": 0.8})
+    FG.validate(ok)
+    assert not FG.shorts(FG.build(ok)[1])

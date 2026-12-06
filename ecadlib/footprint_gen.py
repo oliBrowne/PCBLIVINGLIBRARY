@@ -663,6 +663,11 @@ def sanity(spec):
             lo, mid, hi = dim(v)
             if lo <= hi and not lo - 1e-9 <= mid <= hi + 1e-9:
                 errs.append(f"{k}: nom {mid:g} is not between its min {lo:g} and max {hi:g} (check the drawing's row)")
+    # the maker's land becomes copper as given, so the same 60 mm limit holds for it: a land typed in mils put a 0603's
+    # pads a metre apart and neither build() nor the checker said so (fuzz 2026-12-06)
+    for k, v in sorted(sub("land").items()):
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 60:
+            errs.append(f"land.{k} = {v:g}: that looks like mils or 0.01 mm units; the spec is in millimetres")
     ep = spec.get("exposed_pad")
     if ep and min(dim(ep["length"])[1], dim(ep["width"])[1]) < 0.1:    # as build() refuses a signal pad under 0.1 mm
         errs.append(f"the exposed pad is {dim(ep['length'])[1]:g} x {dim(ep['width'])[1]:g} mm: too small to be a pad "
