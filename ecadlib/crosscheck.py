@@ -420,6 +420,9 @@ EP_NAMES = {"EP", "EPAD", "PAD", "POWERPAD", "THERMALPAD", "EXPOSEDPAD", "DAP", 
 
 SPELLED = {"DONOTCONNECT": "DNC", "NOCONNECT": "NC", "NOCONNECTION": "NC", "NOTCONNECTED": "NC",
            "NOINTERNALCONNECTION": "NC"}   # "NO CONNECTION" (onsemi pinout styles) is NC too
+ROLE_WORDS = {"ANODE", "CATHODE", "GATE", "DRAIN", "SOURCE", "BASE", "EMITTER", "COLLECTOR", "DIODE", "NOT", "NO",
+              "CONNECTED", "CONNECTION", "COMMON"}   # words a drawing prints after a pin's name to say what it is
+SAME_RAIL = {"VS+": "V+", "VS-": "V-"}   # KiCad's VS+ / VS- (MAX232, MAX3232) are the V+ / V- its maker prints
 MINUS = dict.fromkeys(map(ord, "\u2212\u2013\u2010\u2011"), "-")    # a minus sign or dash PDF text gives (SENSE\u2212)
 
 
@@ -437,6 +440,13 @@ def _names(s):
         if norm_pin_name(part) and norm_pin_name(part) not in PIN_CLASS:   # "(GPIO) P2[0]": GPIO names no one pin
             out.add(norm_pin_name(part))
     out |= {LETTER[n] for n in out if n in LETTER}
+    words = re.split(r"[\s()\[\],]+", raw.strip())
+    if len(words) > 1 and not words[0].isdecimal() and any(w.upper() in ROLE_WORDS for w in words[1:]) and \
+            all(w.upper() in ROLE_WORDS or w.isdecimal() for w in words[1:] if w):
+        out.add(norm_pin_name(words[0]))              # 'K cathode', 'A1 anode (diode 1)': the name, then what it is
+    rail = re.sub(r"\s", "", raw).upper()
+    if rail in SAME_RAIL:
+        out.add(norm_pin_name(SAME_RAIL[rail]))
     from .eval.score import WORDS                     # a pin spelled out ("ENABLE") is "EN", as the eval scorer counts it
     out |= {WORDS[n] for n in out if n in WORDS}
     for part in [raw] + re.split(r"[()\[\],]", raw):   # (before norm_pin_name, which reads "NOCONNECT" as active-low "OCONNECT")

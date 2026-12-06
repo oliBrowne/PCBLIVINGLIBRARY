@@ -138,6 +138,9 @@ WORDS = {"ENABLE": "EN", "GROUND": "GND", "INPUT": "IN", "OUTPUT": "OUT", "CATHO
 OVERLINE = dict.fromkeys(map(ord, "\u0305\u0304"))     # a combining overline / macron: the bar PDF text gives (AM26LS31CN G̅)
 
 
+DASHES = dict.fromkeys(map(ord, "\u2212\u2013\u2010\u2011"), "-")   # a minus sign or dash in PDF text is '-' (V\u2013)
+
+
 NC_RX = re.compile(r"^(NC|DNC|N/C)$")                   # norm_name() of a no-connect pin's name
 # one pin, two spellings (norm_name): the plain ground (a maker's VSS is KiCad's GND, ENS210; a GND exposed pad KiCad's
 # GNDPAD, LTC4060EDHC; AGND, PGND, DGND ... are nets of their own and are not in it), and a regulator's input and output
@@ -184,7 +187,7 @@ VOLTS_RX = re.compile(r"\(?\s*(\d+)\.(\d+)\s*V\s*\)?")   # "AVDD (1.8V)": KiCad 
 
 
 def norm_name(s):
-    s = VOLTS_RX.sub(r"\1V\2", str(s or "")).translate(OVERLINE).upper().replace("~{", "").replace("_{", "").replace("^{", "").replace("}", "").replace("\\", "").replace(" ", "")
+    s = VOLTS_RX.sub(r"\1V\2", str(s or "")).translate(OVERLINE).translate(DASHES).upper().replace("~{", "").replace("_{", "").replace("^{", "").replace("}", "").replace("\\", "").replace(" ", "")
     s = s.replace("~", "")
     s = re.sub(r"^(N(?=[A-Z]{2,})|/|#)", "", s)
     if "/" in s:                                      # a multi-function pin: the same functions in any order

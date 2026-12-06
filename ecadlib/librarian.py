@@ -2079,7 +2079,9 @@ class Run:
             # (names printed with other numbers) or a disagreement: those stay with a person.
             d = None
             if v["status"] == "unchecked" and not v.get("doubt") and data:
-                d = self.drawn_kicad_pins(st, item, row, mpn, pins, data, (land, case, device))
+                logic = logic_pins(chain) if sym_lib in LOGIC_LIBS else None
+                d = self.drawn_kicad_pins(st, item, row, mpn, pins, data, (land, case, device),
+                                          **({"logic": logic} if logic else {}))
             if not d or d.get("status") != "agreed":
                 if d and d.get("why") and d.get("status") in ("disagreed", "waiting", "unchecked"):
                     st["tried"].append(f"kicad: {sym_ref} for {mpn}: pinout drawing: {d['status']}: {d['why']}")
@@ -2096,7 +2098,7 @@ class Run:
                            f"of {link}")
         return True
 
-    def drawn_kicad_pins(self, st, item, row, mpn, pins, data, packages):
+    def drawn_kicad_pins(self, st, item, row, mpn, pins, data, packages, logic=None):
         """The pinout drawing's verdict (ecadlib.pin_drawing) on a KiCad symbol matched by name + ordering suffix,
         when the datasheet's text layer has no pin table that names its pins: the same second read of the pinout
         pages' pictures and the same code checks a datasheet read's symbol gets. Only with the datasheet source on
@@ -2111,7 +2113,7 @@ class Run:
             if getattr(self.reader, "estimate_only", False):
                 return None
             job = {"data": data, "part": mpn, "name": item["name"]}
-            res = {"symbol": {"pins": [{"num": n, "name": nm} for n, nm in pins]}}
+            res = {"symbol": {"pins": [{"num": n, "name": nm} for n, nm in pins], "logic": logic}}
             text = " ".join(str(x or "") for x in (row.get("src_description"),
                                                    (st.get("found", {}).get("description") or ("",))[0]))
             v = PD.confirm(self.reader, job, res, PD.kind_of(text), [str(p or "") for p in packages])
@@ -3188,6 +3190,28 @@ def series_land_check(cc, built, lands):
             out.update(status="agreed", checks=list(cc.get("checks") or []) + [rec])
             return out, ref, how
     return None
+
+
+LOGIC_LIBS = ("74xx", "74xGxx", "4xxx")        # KiCad's logic libraries: gate pins drawn with no names
+
+
+def logic_pins(chain):
+    """{pin number: (unit, electrical type, inverted)} of a KiCad symbol's pins, from its '<name>_<unit>_<style>'
+    sub-symbols (pin_drawing.logic_names); {} when it cannot be read."""
+    out = {}
+    try:
+        for node in chain[-1]:
+            if not (isinstance(node, list) and node[:1] == ["symbol"]):
+                continue
+            m = re.search(r"_(\d+)_\d+$", str(node[1]))
+            for it in node[2:]:
+                if isinstance(it, list) and it[:1] == ["pin"]:
+                    num = next((x[1] for x in it if isinstance(x, list) and x[:1] == ["number"]), None)
+                    if num is not None:
+                        out[str(num)] = (int(m.group(1)) if m else 0, str(it[1]), str(it[2]) == "inverted")
+    except (IndexError, TypeError, ValueError):
+        return {}
+    return out
 
 
 def lands_agree(a, b):

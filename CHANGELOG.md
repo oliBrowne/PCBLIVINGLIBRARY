@@ -81,6 +81,14 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **Right parts held by how a pin name is printed.** A KiCad symbol matched by name is checked against the
+  datasheet's pinout drawing before it is released. Seven ways of printing the same pinout held right parts: a QFN
+  drawing that leaves the exposed pad unnumbered while the symbol has it as its last pin, on ground (BQ25601); a
+  KiCad logic symbol whose gate pins carry no names (74LVC2G34, 74AHCT125: each gate's pins must now be the
+  drawing's `1A` / `1Y` / `/1OE` of one gate, its output the Y, its bar the inverted input); a page that draws the
+  part's QFN beside its TSSOP (the four-sided drawing is another package); `DIG 0` for `DIG_0`; KiCad's `VS+` / `VS-`
+  for the maker's `V+` / `V-`; a label that adds what the pin is (`K cathode`); and a typographic minus (`V–`).
+  A swapped pin, a gate's pins mixed with another gate's, or a pad on a supply is still held.
 - Datasheet page pick: a Texas Instruments datasheet's Package Option Addendum no longer stands in for the package
   drawing, and its tape-and-reel pages no longer score for naming the part number, so the read is sent the
   MECHANICAL DATA and LAND PATTERN DATA pages (BQ24075RGTR was sent neither; INA226AIDGSR missed its land pattern).
