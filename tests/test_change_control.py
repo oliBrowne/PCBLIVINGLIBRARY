@@ -110,7 +110,7 @@ def test_sot23_symbol_remap_gsd_to_sgd_is_held_and_the_released_file_stays():
     [row] = g.settle(items)
     assert row["action"] == "hold" and row["part"] == "AO3401A", row
     t = texts(row["changes"])
-    assert "pin 1 was G now S" in t[0] or "pin 1 was G now S" in t, t
+    assert any("pin 1 was G now S" in x for x in t), t
     assert f.read_bytes() == before, "the released .SchLib is back, byte for byte"
     assert it["change"]["state"] == "held" and it["change"]["base"] == 1
     CG.write_plan(plan, items)

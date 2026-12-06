@@ -488,7 +488,8 @@ def released_differs(item, plan_dir, sym):
     except (ValueError, KeyError, IndexError, OSError) as e:
         return [{"class": "electrical", "text": f"the fetched symbol cannot be compared ({type(e).__name__}: {e})"}]
     got = copy.deepcopy(rel)
-    got["symbol"] = dict(fetched, name=rel["symbol"].get("name"))
+    # "file": the fields the librarian writes into the released .SchLib (MPN, value, description); the source has none
+    got["symbol"] = dict(fetched, name=rel["symbol"].get("name"), file=rel["symbol"].get("file"))
     got["hashes"] = FP.hashes(got)
     out = [c for c in CD.diff(rel, got) if c["class"] != "cosmetic" and not c.get("drawing")]
     (rdes, rpins), (fdes, fpins) = marks          # what the house rules set (librarian.house_symbol): the designator,
