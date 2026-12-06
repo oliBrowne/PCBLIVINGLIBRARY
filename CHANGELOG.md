@@ -92,6 +92,14 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **Symbol checks, from a property-based fuzz hunt (2026-12-06).** With `[symbols] stack_power` on, a supply's side
+  letter was dropped: an isolator's GND_B was hidden onto the net GND and VCC_B stacked on VCC. They are now kept
+  apart. A generated footprint with two pads swapped was released when the two pins were numbered signals (IN_1 /
+  IN_2, GPIO_1 / GPIO_2) or two rails (VDD_18 / VDD_33); only one supply's instances (VDD_1 / VDD_2) are
+  interchangeable now. One pin number with two signals (R-SY-3) is also caught for 'Drain 1' / 'Drain 2', 'OUT A' /
+  'OUT B' and Q / ~{Q}. A KiCad symbol whose hidden stacked pin is listed before the shown one is read back from
+  the .SchLib with the shown power pin still shown. `ecadlib symbol` says what is wrong with a bad JSON pin list
+  in one line, not "internal error". None of KiCad 9's 10,191 library symbols is newly flagged.
 - **The accuracy gate fails when a built part is unverified**, and shows "unverified" next to "built wrong"
   everywhere. Before, 23 parts built from a misread land gave "built wrong 0, unverified 23" and a green gate.
   `eval gate --allow-unverified` lists them without failing.
