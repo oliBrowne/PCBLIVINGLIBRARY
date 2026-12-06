@@ -141,6 +141,49 @@ def test_b1_a_line_with_its_part_number_is_not_looked_at(tmp_path):
     assert not any(l.get("bom_hold") for l in lines), lines             # the MPN, or a Value that is the part number
 
 
+# ------------------------------------------------------------------ B4: a Value written with an exponent
+
+@lite
+def test_b4_digits_e_digits_is_held_not_rewritten(tmp_path):
+    for des, value in [("R1", "4E7"), ("R1", "2E2"), ("R1", "1E3"), ("R1", "1E0"), ("R1", "4e7"), ("C1", "4E7"), ("C1", "1E3"),
+                       ("L1", "4E7"), ("", "4E7")]:
+        lines = _read(tmp_path, f"Designator,Qty,Value,Footprint,Description\n{des},1,{value},0603,chip\n")
+        assert lines[0]["value"] == value and "reads two ways" in str(lines[0].get("bom_hold")), (des, value, lines)
+    plan = _plan(tmp_path, "Designator,Qty,Value,Footprint,MPN,Manufacturer\nR1,1,4E7,0603,RC0603JR-0740ML,Yageo\n")
+    assert plan[0][0] == "held", plan                                    # was released as RES-0603-40000000
+
+
+@lite
+def test_b4_a_real_exponent_is_still_converted_and_range_checked(tmp_path):
+    for des, value, want in [("C1", "1E-07", "100n"), ("C1", "1e-7", "100n"), ("R1", "4.7E0", "4.7"), ("R1", "1.00E+03", "1000"),
+                             ("C1", "2.2E-06", "2.2u"), ("R1", "1.5E+05", "150000")]:
+        lines = _read(tmp_path, f"Designator,Qty,Value,Footprint\n{des},1,{value},0603\n")
+        assert lines[0]["value"] == want and not lines[0].get("bom_hold"), (des, value, lines)
+    for des, value in [("C1", "1.0E+03"), ("R1", "1.5E+10"), ("L1", "1.0E+01")]:   # 1000 F, 15 Gohm, 10 H
+        lines = _read(tmp_path, f"Designator,Qty,Value,Footprint\n{des},1,{value},0603\n")
+        assert "more than a part" in str(lines[0].get("bom_hold")), (des, value, lines)
+    lines = _read(tmp_path, "Designator,Qty,Value,Footprint\nU1,1,5E3,SOT-23\n")   # an IC's name: left as typed
+    assert lines[0]["value"] == "5E3" and not lines[0].get("bom_hold"), lines
+    plan = _plan(tmp_path, "Designator,Qty,Value,Footprint,Description\nR1,1,4.7E0,0603,RES\nC1,1,1e-7,0603,CAP\n")
+    assert sorted(s for s, _, _ in plan) == ["ready", "ready"], plan
+
+
+# ------------------------------------------------------------------ B5: designators of two kinds, a Value with no unit
+
+@lite
+def test_b5_two_kinds_and_a_bare_number_hold(tmp_path):
+    for des in ["C1, R1", "R1, C1", "R1, L1", "C1, C2, U3"]:
+        lines = _read(tmp_path, f'Designator,Qty,Value,Footprint,Description\n"{des}",2,100,0603,SMD\n')
+        assert "kinds" in str(lines[0].get("bom_hold")), (des, lines)
+    plan = _plan(tmp_path, 'Designator,Qty,Value,Footprint,Description\n"C1, R1",2,100,0603,SMD\n')
+    assert plan[0][0] == "held", plan
+    for des, value in [("R1, R2", "100"), ("C1, C2", "100"), ("R1, C1", "10k"), ("C1, R1", "100nF")]:
+        lines = _read(tmp_path, f'Designator,Qty,Value,Footprint,Description\n"{des}",2,{value},0603,SMD\n')
+        assert "kinds" not in str(lines[0].get("bom_hold")), (des, value, lines)   # one kind, or a unit: as before
+    lines = _read(tmp_path, 'Designator,Qty,Value,Footprint,MPN\n"R1, C1",2,100,0603,RC0603FR-07100RL\n')
+    assert "kinds" not in str(lines[0].get("bom_hold")), lines           # a part number names the part
+
+
 def main():
     for name, fn in sorted(globals().items()):
         if name.startswith("test_") and callable(fn):

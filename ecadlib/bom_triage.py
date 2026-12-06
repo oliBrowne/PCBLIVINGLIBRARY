@@ -470,6 +470,40 @@ def _plain_number(x):
     return s.rstrip("0").rstrip(".") if "." in s else s
 
 
+_EXP_RANGE = {"R": (1e9, "ohm"), "C": (1.0, "F"), "L": (1.0, "H")}   # above this an exponent Value is no real part
+
+
+def _exp_value(value, designator):
+    """A Value written with an exponent ('1E-07', '1.00E+03', '4E7') -> (the value as BOM text, a hold or None).
+    Review 2026-12-06 (B4): 'digits E digits' with no decimal point and no minus is also how BOMs write an R as the
+    decimal point (4E7 = 4.7 ohm, 2E2 = 2.2 ohm; mpn_decode.fill_lines reads it so), and every such Value was
+    rewritten as Excel's exponent (4E7 -> 40000000) and released. Only a negative exponent or a mantissa with a
+    point is one number; the other spelling is held as typed on a resistor, capacitor or inductor line (and on a
+    line whose kind the designator does not say), and left as typed on any other line (a name there, not a number).
+    A number above what a part of the kind can be (1 Gohm, 1 F, 1 H: an exponent Value is in ohms, farads, henries)
+    is held too."""
+    kinds = {k[0] for k in _classes(designator)} if _classes(designator) else set()
+    passive = not kinds or bool(kinds & set("RCL")) or "FB" in _classes(designator)
+    m = re.fullmatch(r"(\d+)[eE](\d+)", value.strip())           # ('1E+03' with its sign is Excel's own spelling)
+    if m:
+        if not passive:
+            return value, None
+        return value, (f"Value {value} reads two ways: {m.group(1)}.{m.group(2)} (the E as the decimal point, as in "
+                       f"4E7 = 4.7 ohm) or {m.group(1)} x 10^{int(m.group(2))}: write it with its unit "
+                       f"({m.group(1)}R{m.group(2)}, or the number in full)")
+    text = _plain_number(value)
+    try:
+        x = abs(float(value))
+    except ValueError:
+        return text, None
+    for k in sorted(kinds & set(_EXP_RANGE)):
+        top, unit = _EXP_RANGE[k]
+        if x > top:
+            return text, (f"Value {value} is {text} {unit}: more than a part on a {k} designator can be (the "
+                          f"exponent spelling is read in {unit}): check the Value and write it with its unit")
+    return text, None
+
+
 def _xl_text(v):
     if v is None or (isinstance(v, float) and v != v):
         return ""
@@ -1025,7 +1059,18 @@ def read_bom(path, columns=None, rules=None, root=None):
                 prev["designator"] += ", " + d["designator"]            # designator list wrapped onto the next row
                 continue
         if _EXP.fullmatch(d.get("value", "")):                         # a CSV that kept Excel's 1e-07
-            d["value"] = _plain_number(d["value"])
+            d["value"], hold = _exp_value(d["value"], d.get("designator", ""))
+            if hold:
+                note.append(hold)
+                d["bom_note"] = "; ".join(note)
+                d["bom_hold"] = f"{d['bom_hold']}; {hold}" if d.get("bom_hold") else hold
+        kinds = _classes(d.get("designator", ""))
+        if len(kinds) > 1 and not _has_part_number(d) and re.fullmatch(r"\d+(?:[.,]\d+)?", d.get("value", "").strip()):
+            hold = (f"the designators {d['designator'][:60]} are of {len(kinds)} kinds ({', '.join(sorted(kinds))}) and "   # review
+                    f"the Value {d['value']} has no unit: whether it is ohms, picofarads or something else is not "  # 2026-12-06
+                    "known; give each kind its own line, or write the unit")       # (B5): the first designator decided
+            d["bom_note"] = "; ".join(x for x in (d.get("bom_note"), hold) if x)
+            d["bom_hold"] = f"{d['bom_hold']}; {hold}" if d.get("bom_hold") else hold
         q = re.fullmatch(r"(\d+)(?:,0{1,2}|\.0+)", d.get("qty", ""))
         if q:                                                            # '1,0' / '2,00' (European Excel), '1.0':
             d["qty"] = q.group(1)                                        # not 10 / 200 pieces ('1,000' stays 1000)
