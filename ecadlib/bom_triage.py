@@ -473,6 +473,28 @@ def _plain_number(x):
 _EXP_RANGE = {"R": (1e9, "ohm"), "C": (1.0, "F"), "L": (1.0, "H")}   # above this an exponent Value is no real part
 
 
+def _take_shown(raw):
+    """{(row label, column): what the cell shows, '' when not known} for a workbook's cells read with shown=True
+    (bom_inputs.shown_cell); the frame keeps the stored number alone, so every column reads as before and read_bom
+    takes what is shown only in the Value, footprint and MPN columns."""
+    mark = _BI().SHOWN
+    out = {}
+    for j in range(raw.shape[1]):
+        col = raw.iloc[:, j]
+        for i, c in enumerate(col):
+            if isinstance(c, str) and mark in c:
+                plain, _, text = c.partition(mark)
+                out[(raw.index[i], j)] = text.strip()
+                raw.iat[i, j] = plain
+    return out
+
+
+# a workbook's date or time cell as _xl_text writes it ('2025-01-02', '2025-01-02T08:30:00', '12:30:00'): no Value,
+# footprint or part number (Excel turned '1-2' or '10:00' into a date)
+_DATE_CELL = re.compile(r"(?:19|20)\d\d-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?:[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?)?|"
+                        r"\d\d:\d\d:\d\d(?:\.\d+)?")
+
+
 def _exp_value(value, designator):
     """A Value written with an exponent ('1E-07', '1.00E+03', '4E7') -> (the value as BOM text, a hold or None).
     Review 2026-12-06 (B4): 'digits E digits' with no decimal point and no minus is also how BOMs write an R as the
@@ -833,9 +855,10 @@ def read_bom(path, columns=None, rules=None, root=None):
     if p.suffix.lower() == ".json":
         raise _json_not_bom(p)
     widths = []                                                   # a CSV's cells per row, before padding
-    raw = _read_excel(p, columns, widths) if p.suffix.lower() in (".xlsx", ".xlsm", ".xls") else _read_csv(p, widths)
+    raw = _read_excel(p, columns, widths, shown=True) if p.suffix.lower() in (".xlsx", ".xlsm", ".xls") else _read_csv(p, widths)
     text_src = bool(raw.attrs.get("text"))
     raw = raw.fillna("")
+    shown = {} if text_src else _take_shown(raw)                 # numbers whose Excel format shows a unit (B3)
     if raw.empty or not raw.astype(str).apply(lambda c: c.str.strip()).ne("").any().any():
         raise ValueError(f"{p}: the BOM file is empty")
     hdr_row = header_row(raw, columns)                            # the header may not be row 0
@@ -910,7 +933,19 @@ def read_bom(path, columns=None, rules=None, root=None):
                 shifted = True
                 note.append(f"row {idx + 1} has {n} cells but the header has {hlen} (an unquoted comma?): its MPN and "
                             "footprint were not used; quote the cell or fix the row")
+        unshown = []
+        for f in ("value", "footprint", "mpn"):                   # review 2026-12-06 (B3): the cell is a number whose
+            j = col.get(f)                                        # Excel format shows a unit or a multiplier with it
+            if j is not None and (idx, j) in shown:               # (0.0"k": 4.7k): read as shown; when what is shown
+                if shown[(idx, j)] and not (f == "value" and shown[(idx, j)].endswith("%")):   # is not known (or is a
+                                                                  # percent: no value), the line is held
+                    note.append(f"{headers[j]} {cells[j]} is shown as {shown[(idx, j)]} by the cell's number format: "
+                                f"read as {shown[(idx, j)]}")
+                    cells[j] = shown[(idx, j)]
+                else:
+                    unshown.append(headers[j])
         d = {f: SS.unquote(cells[j]) for f, j in col.items()}     # "'=X" from our own reports
+        dated = [(headers[col[f]], d[f]) for f in ("value", "footprint", "mpn") if f in d and _DATE_CELL.fullmatch(d[f].strip())]
         if not d.get("mpn"):
             for jm, jf in alt:
                 if jm < len(cells) and cells[jm]:
@@ -1026,6 +1061,17 @@ def read_bom(path, columns=None, rules=None, root=None):
             if d.get("manufacturer"):                             # a maker named beside it: it may be the maker's
                 d["bom_hold"] = f"{d['bom_hold']}; {msg}" if d.get("bom_hold") else msg   # own number ending -ND
             d["digikey"] = d.pop("mpn")
+        for h in unshown:                                         # review 2026-12-06 (B3)
+            hold = (f"the cell under '{h}' is a number whose Excel number format shows text the file does not store "
+                    "(a unit, a multiplier, a percent sign): what the sheet means there is not known; type the cell "
+                    "as text")
+            note.append(hold)
+            d["bom_hold"] = f"{d['bom_hold']}; {hold}" if d.get("bom_hold") else hold
+        for h, v in dated:
+            hold = (f"the cell under '{h}' holds {v}, a date or a time, which names no part: Excel turned what was "
+                    "typed into a date; type it again as text")
+            note.append(hold)
+            d["bom_hold"] = f"{d['bom_hold']}; {hold}" if d.get("bom_hold") else hold
         if not shifted and not _has_part_number(d):
             # review 2026-12-06 (B1): the line ends with no part number (never there, a placeholder, the designator, a
             # value that was moved out). A part number in a column no field reads, whatever its header, holds the
@@ -1799,7 +1845,7 @@ def _uncached_message(p, sheet, refs):
             "open it in Excel or LibreOffice, save it, and try again")
 
 
-def _xlsx_frames(p):
+def _xlsx_frames(p, shown=False):
     """[(sheet name, DataFrame of text, [formula cells with no saved value])] of an .xlsx / .xlsm. A sheet whose
     used range is huge (one cell at XFD1048576 in a 5 KB file) is read sparsely instead of as a dense grid."""
     import zipfile
@@ -1821,10 +1867,19 @@ def _xlsx_frames(p):
         raise ValueError(f"{p}: not a readable Excel workbook ({type(e).__name__}: {e})") from e
     try:
         if grid > MAX_XL_CELLS:
-            frames = _sparse_frames(p)
+            frames = _sparse_frames(p, shown)
         else:
-            frames = [(n, df.map(_xl_text) if hasattr(df, "map") else df.applymap(_xl_text))   # numbers as typed:
-                      for n, df in pd.read_excel(p, header=None, dtype=object, sheet_name=None).items()]  # 1e-07 F -> '100n'
+            shown = _BI().xlsx_number_formats(p) if shown else {}       # cells whose format shows text ('4.7k')
+            frames = []
+            for n, df in pd.read_excel(p, header=None, dtype=object, sheet_name=None).items():
+                for (r, c), (v, text) in shown.get(n, {}).items():       # (review 2026-12-06, B3)
+                    if r < df.shape[0] and c < df.shape[1] and df.iat[r, c] == v:
+                        df.iat[r, c] = text
+                    else:                                                # the two readers disagree on where the cell
+                        raise ValueError(f"{p}: sheet {n!r}: a cell's number format shows text and the cell could "
+                                         "not be matched to its row; save the sheet as CSV and try again")
+                frames.append((n, df.map(_xl_text) if hasattr(df, "map") else df.applymap(_xl_text)))   # numbers as
+                                                                         # typed: 1e-07 F -> '100n'
     except ImportError:                                                  # .xlsx without openpyxl: read it ourselves
         unc = {}
         sheets = _BI().xlsx_sheets(p, uncached=unc)
@@ -1850,13 +1905,16 @@ def _col_no(letters):
     return n
 
 
-def _sparse_frames(p):
+def _sparse_frames(p, shown=False):
     """Every sheet as a DataFrame of the cells that exist, empty rows and columns left out."""
     import openpyxl
     wb = openpyxl.load_workbook(p, data_only=True)        # not read_only: only the cells in the file are made
     out = []
     for ws in wb.worksheets:
-        cells = {k: _xl_text(c.value).strip() for k, c in getattr(ws, "_cells", {}).items() if c.value is not None}
+        fmt = _BI().shown_cell if shown else (lambda v, f: None)
+        cells = {k: _xl_text(c.value if c.is_date or fmt(c.value, c.number_format) is None
+                             else fmt(c.value, c.number_format)).strip()
+                 for k, c in getattr(ws, "_cells", {}).items() if c.value is not None}
         cells = {k: v for k, v in cells.items() if v}
         rows, cols = _compact(cells, f"{p}: sheet {ws.title!r}") if cells else ([], [])
         df = pd.DataFrame(rows, columns=cols, dtype=object)   # labelled by sheet column, as _bom_sheet hides by it;
@@ -1876,7 +1934,7 @@ def _uncached_formulas(p):
     return out
 
 
-def _read_excel(p, columns=None, widths=None, keep_hidden=False):
+def _read_excel(p, columns=None, widths=None, keep_hidden=False, shown=False):
     """The sheet that holds the BOM: workbooks often put a cover / notes sheet first. columns: the rules' [bom]
     columns, so a sheet with house headers is found behind a cover sheet. widths: as for _read_csv, when the file
     is text. keep_hidden: see _bom_sheet."""
@@ -1884,17 +1942,17 @@ def _read_excel(p, columns=None, widths=None, keep_hidden=False):
     if not head.startswith((b"PK\x03\x04", b"\xd0\xcf\x11\xe0")):     # not a workbook: CSV / tab text named .xls(x)
         return _read_csv(p, widths)
     if head.startswith(b"PK"):
-        return _bom_sheet(p, _xlsx_frames(p), columns, keep_hidden)
-    sheets, hidden, merged = _xls_frames(p)                               # old binary .xls (Excel 97-2003)
+        return _bom_sheet(p, _xlsx_frames(p, shown), columns, keep_hidden)
+    sheets, hidden, merged = _xls_frames(p, shown)                               # old binary .xls (Excel 97-2003)
     return _bom_sheet(p, sheets, columns, keep_hidden, layout=(hidden, merged))
 
 
-def _xls_frames(p):
+def _xls_frames(p, shown=False):
     """[(sheet name, DataFrame of text, [])], hidden, merged of an old .xls (xlrd). Every formula's result is saved
     in an .xls, so no cell is an unknown formula. A sheet with a huge used range is read with the empty rows and
     columns left out, as an .xlsx is."""
     try:
-        books, hidden, merged = _BI().xls_read(p)
+        books, hidden, merged = _BI().xls_read(p, shown)
     except ImportError as e:                                  # an install from before xlrd was a dependency
         raise ValueError(f"{p}: reading an old .xls workbook needs xlrd (`pip install xlrd`); or save the BOM "
                          "as .xlsx or CSV in Excel") from e

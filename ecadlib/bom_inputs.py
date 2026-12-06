@@ -368,11 +368,13 @@ def xlsx_hidden(path):
     return out
 
 
-def xls_read(path):
+def xls_read(path, shown=False):
     """An old binary Excel workbook (.xls, Excel 97-2003) through xlrd (BSD-3; .xlsx needs no xlrd):
     ({sheet name: rows of cell values}, hidden as xlsx_hidden gives it, merged as xlsx_merged gives it). Values are
     None (empty / error cell), str, float, bool or datetime, as pandas would give them. ImportError when xlrd is not
-    installed; ValueError for a file xlrd can't read (truncated, encrypted, not a workbook)."""
+    installed; ValueError for a file xlrd can't read (truncated, encrypted, not a workbook).
+    shown=True (read_bom): a number whose cell format shows something else than the number (0.0"k": 4.7k) comes as
+    text, the number and what is shown (shown_cell)."""
     import os
     import xlrd                                                # ImportError: the caller says what to install
     with open(os.devnull, "w") as log:                         # xlrd prints its warnings; stdout is MCP's JSON-RPC
@@ -396,11 +398,54 @@ def xls_read(path):
             spans = sorted((r0, c0, r1 - 1, c1 - 1) for r0, r1, c0, c1 in (sh.merged_cells or ()))   # xlrd: ends exclusive
             if spans:
                 merged[sh.name] = spans
-            sheets[sh.name] = [[_xls_value(t, v, wb.datemode) for t, v in zip(sh.row_types(r), sh.row_values(r))]
+            sheets[sh.name] = [[_xls_value(t, v, wb.datemode, _xls_format(wb, sh, r, c) if shown else None)
+                                for c, (t, v) in enumerate(zip(sh.row_types(r), sh.row_values(r)))]
                                for r in range(sh.nrows)]          # each row only as long as its last cell
     except Exception as e:
         raise ValueError(f"{path}: not a readable Excel workbook ({type(e).__name__}: {e})") from e
     return sheets, hidden, merged
+
+
+def _xls_format(wb, sh, r, c):
+    """The number format string of an .xls cell ('0.0"k"'), or None when the workbook was opened without its
+    formatting records (the fallback open: nothing is known about the cell's format)."""
+    try:
+        if not wb.formatting_info or sh.cell_type(r, c) != 2:      # 2: XL_CELL_NUMBER
+            return None
+        return wb.format_map[wb.xf_list[sh.cell_xf_index(r, c)].format_key].format_str
+    except Exception:
+        return None
+
+
+def xlsx_number_formats(path):
+    """{sheet name: {(row, column): (number, shown_cell text)}} (0-based) for the numeric cells of an .xlsx whose number
+    format shows something else than the stored number (format_number); {} when no style of the workbook can do that, or openpyxl
+    is missing. Read in a second pass only when xl/styles.xml has such a format, so an ordinary workbook costs one
+    look at its styles."""
+    try:
+        with zipfile.ZipFile(path) as z:
+            styles = z.read("xl/styles.xml") if "xl/styles.xml" in z.namelist() else b""
+    except (zipfile.BadZipFile, OSError, KeyError, RuntimeError):
+        return {}
+    if not re.search(rb'numFmtId="(?:9|10)"|formatCode="[^"]*(?:&quot;|\\\\|%|[#0?],+(?![#0?]))|formatCode="0{2,}"', styles):
+        return {}
+    try:
+        import openpyxl
+        wb = openpyxl.load_workbook(path, data_only=True)
+    except Exception:
+        return {}
+    out = {}
+    for ws in wb.worksheets:
+        got = {}
+        for (r, c), cell in getattr(ws, "_cells", {}).items():
+            v = cell.value
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and not cell.is_date:
+                shown = shown_cell(v, cell.number_format)
+                if shown is not None:
+                    got[(r - 1, c - 1)] = (v, shown)
+        if got:
+            out[ws.title] = got
+    return out
 
 
 def _password_protected(path, err):
@@ -416,13 +461,96 @@ def _password_protected(path, err):
         return False
 
 
-def _xls_value(t, v, datemode):
+SHOWN = "\x1f"    # in a cell read with shown=True: '<the stored number>' SHOWN '<what the cell's format shows, or nothing>'
+
+
+_FMT_CURRENCY = re.compile(r"\[\$[^\]]*\]|[$\u20ac\u00a3\u00a5]|\b(?:USD|EUR|GBP|CNY|RMB|JPY|CHF)\b")
+_FMT_SECTION = re.compile(r'((?:"[^"]*"|\\.|[ \-+/():!^&\'~{}<>=]|_.|\*.)*)'                # literal text before the digits
+                          r"(General|[#0?,]*[0?][#0?,]*(?:\.[#0?]+)?)(%?)"                   # the digits (and a percent sign)
+                          r'((?:"[^"]*"|\\.|[ \-+/():!^&\'~{}<>=]|_.|\*.)*)')                # literal text after them
+
+
+def _fmt_literal(s):
+    """The text a number format's literal part shows: "k" -> k, \\k -> k, '_x' (a space as wide as x) and '*x' (fill) -> nothing."""
+    out, i = "", 0
+    while i < len(s):
+        c = s[i]
+        if c == '"':
+            j = s.index('"', i + 1)
+            out, i = out + s[i + 1:j], j + 1
+        elif c == "\\":
+            out, i = out + s[i + 1:i + 2], i + 2
+        elif c in "_*":
+            i += 2
+        else:
+            out, i = out + c, i + 1
+    return out
+
+
+def format_number(v, fmt):
+    """What Excel shows for the number v in a cell whose number format is fmt, when that differs in meaning from the
+    bare number: -> None (show the number as it is stored: General, 0.00, #,##0, a currency, scientific, a
+    fraction) or the text shown. Review 2026-12-06 (B3): a Value cell formatted 0.0"k" shows 4.7k and stores 4.7; the
+    reader took 4.7 and a 4.7 ohm resistor was released. Rendered: text before / after the digits (0.0"k" -> '4.7k',
+    0" nF" -> '100 nF'), a percent format (0.01 -> '1%'), zero padding (0000 on 603 -> '0603'). A format that shows
+    text and that this does not render exactly (sections by sign, a condition, thousands scaling, digits the format
+    rounds away) gives '' (shown, but not known how), and read_bom holds the line."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or not fmt:
+        return None
+    f = str(fmt).strip()
+    if f.lower() in ("general", "@", "0", "0.00", "#,##0", "#,##0.00"):
+        return None
+    bare = re.sub(r"\[(?:Black|Blue|Cyan|Green|Magenta|Red|White|Yellow|Color ?\d+)\]", "", f, flags=re.I)
+    shows_text = bool(re.search(r'"[^"]*[^\s"][^"]*"|\\[^\s]|%', _FMT_CURRENCY.sub("", bare))) or \
+        bool(re.search(r"[#0?]\,+(?![#0?])", bare))            # '0.0,' shows thousands: 4700 as 4.7
+    pad = re.fullmatch(r"0{2,}", bare)
+    if not shows_text and not pad:
+        return None
+    from .bom_triage import _plain_number
+    unread = ""
+    if pad:
+        return str(int(v)).zfill(len(bare)) if v == int(v) and v >= 0 else unread
+    sections = bare.split(";")
+    if len(sections) > 1 and v <= 0 or "[" in bare or re.search(r"[#0?]\,+(?![#0?])", bare) or "E+" in bare.upper() \
+            or "E-" in bare.upper():
+        return unread
+    m = _FMT_SECTION.fullmatch(sections[0])
+    if not m or v < 0:
+        return unread
+    pre, core, pct, post = m.groups()
+    x = v * 100 if pct else v
+    if core == "General":
+        num = _plain_number(x)
+    else:
+        frac = core.split(".", 1)[1] if "." in core else ""
+        num = f"{x:.{len(frac)}f}"
+        if abs(float(num) - x) > 1e-9 * max(abs(x), 1e-12):
+            return unread                                      # the format rounds the stored number: 4.75 shown as 4.8
+        keep = len(frac.rstrip("#?"))                         # '0.0##': at least one decimal, at most three
+        if "." in num:
+            whole, dec = num.split(".")
+            dec = dec[:keep] + dec[keep:].rstrip("0")
+            num = whole + ("." + dec if dec else "")
+    return _fmt_literal(pre) + num + pct + _fmt_literal(post)
+
+
+def shown_cell(v, fmt):
+    """The cell text for a number whose format shows something else (read_bom: bom_triage._take_shown), or None."""
+    shown = format_number(v, fmt)
+    if shown is None:
+        return None
+    from .bom_triage import _plain_number
+    return _plain_number(v) + SHOWN + shown
+
+
+def _xls_value(t, v, datemode, fmt=None):
     import datetime
     import xlrd
     if t == xlrd.XL_CELL_TEXT:
         return v
     if t == xlrd.XL_CELL_NUMBER:
-        return v
+        shown = shown_cell(v, fmt) if fmt else None
+        return v if shown is None else shown
     if t == xlrd.XL_CELL_BOOLEAN:
         return bool(v)
     if t == xlrd.XL_CELL_DATE:

@@ -141,6 +141,86 @@ def test_b1_a_line_with_its_part_number_is_not_looked_at(tmp_path):
     assert not any(l.get("bom_hold") for l in lines), lines             # the MPN, or a Value that is the part number
 
 
+# ------------------------------------------------------------------ B3: Excel number formats and dates
+
+def test_b3_format_number_renders_a_simple_prefix_or_suffix():
+    f = BI.format_number
+    assert f(4.7, '0.0"k"') == "4.7k" and f(10, '0"k"') == "10k" and f(2.2, '0.0"M"') == "2.2M"
+    assert f(100, '0" nF"') == "100 nF" and f(0.1, '0.0"uF"') == "0.1uF" and f(4.7, "0.0\\k") == "4.7k"
+    assert f(0.01, "0%") == "1%" and f(603, "0000") == "0603" and f(47, 'General"R"') == "47R"
+    for v, fmt in [(4.7, "General"), (4.7, "0.00"), (4.7, '"$"#,##0.00'), (4.7, "[$€-407]#,##0.00"), (4.7, "0.0E+00"),
+                   (4.7, "# ?/?"), (4.7, "_-* #,##0.00_-;-* #,##0.00_-"), (True, '0"k"'), ("x", '0"k"')]:
+        assert f(v, fmt) is None, (v, fmt)                               # the number as stored, as before
+    for v, fmt in [(4.75, '0.0"k"'), (4700, '0.0,"k"'), (-4.7, '0.0"k";-0.0"M"'), (3, '[>=1000]0.0,"k";0"R"'), (0.015, "0%")]:
+        assert f(v, fmt) == "", (v, fmt)                                 # shows text, not rendered exactly: held
+
+
+def _formats(lines):
+    return {l["designator"]: l for l in lines}
+
+
+def _check_number_formats(lines):
+    by = _formats(lines)
+    assert by["R1"]["value"] == "4.7k" and by["R2"]["value"] == "10k" and by["C1"]["value"] == "100 nF", lines
+    assert by["R2"]["footprint"] == "0603" and by["R2"]["qty"] == "1", by["R2"]   # 0000 padding; '0" pcs"' Qty as before
+    assert by["R7"]["value"] == "4.7" and by["C2"]["value"] == "100n", lines      # 0.00 and General: as before
+    assert not any(by[r].get("bom_hold") for r in ("R1", "R2", "C1", "R7", "C2")), lines
+    for r, word in [("R3", "number format"), ("R4", "number format"), ("R8", "number format"), ("R5", "a date or a time"),
+                    ("R6", "a date or a time"), ("R9", "a date or a time")]:
+        assert word in str(by[r].get("bom_hold")), (r, by[r])
+
+
+def test_b3_xls_number_formats_and_dates():
+    lines, _ = BT.read_bom(BIN / "number_formats.xls")                  # written by make_xls_fixtures.py
+    _check_number_formats(lines)
+
+
+@lite
+def test_b3_xlsx_number_formats_and_dates(tmp_path):
+    import datetime
+    import openpyxl
+    rows = [["Designator", "Qty", "Value", "Footprint", "MPN", "Price", "Description"],
+            ["R1", 1, (4.7, '0.0"k"'), "0603", None, (0.01, '"$"#,##0.00'), "RES"],
+            ["R2", (1, '0" pcs"'), (10, '0"k"'), (603, "0000"), None, None, "RES"],
+            ["C1", 1, (100, '0" nF"'), "0603", None, None, "CAP"], ["R3", 1, (0.01, "0%"), "0603", None, None, "RES"],
+            ["R4", 1, (4.75, '0.0"k"'), "0603", None, None, "RES"], ["R5", 1, datetime.datetime(2025, 1, 2), "0603", None, None, "RES"],
+            ["R6", 1, "10k", datetime.date(2025, 6, 3), None, None, "RES"], ["R7", 1, (4.7, "0.00"), "0603", None, None, "RES"],
+            ["R8", 1, (3300, '0.0,"k"'), "0603", None, None, "RES"], ["C2", 1, 1e-07, "0603", None, None, "CAP"],
+            ["R9", 1, "1k", "0603", datetime.time(10, 0), None, "RES"]]
+    for off in ((0, 0), (3, 2)):                                         # the BOM at A1, and under blank rows / columns
+        wb = openpyxl.Workbook()
+        for r, row in enumerate(rows):
+            for c, cell in enumerate(row):
+                v, fmt = cell if isinstance(cell, tuple) else (cell, None)
+                if v is not None:
+                    x = wb.active.cell(row=r + 1 + off[0], column=c + 1 + off[1], value=v)
+                    if fmt:
+                        x.number_format = fmt
+        wb.save(tmp_path / "bom.xlsx")
+        lines, _ = BT.read_bom(tmp_path / "bom.xlsx")
+        _check_number_formats(lines)
+
+
+@lite
+def test_b3_a_formatted_resistor_is_built_as_shown_and_a_date_is_held(tmp_path):
+    import shutil
+    shutil.copy(BIN / "number_formats.xls", tmp_path / "bom.xls")
+    L.run(tmp_path / "bom.xls", out=tmp_path / "lib", sources=["standard"], offline=True, cache=tmp_path / "cache",
+          log=lambda *a, **k: None)
+    plan = {i["name"]: i["status"] for i in json.loads((tmp_path / "lib" / "plan.json").read_text(encoding="utf-8"))}
+    assert plan.get("RES-0603-4.7k") == "ready" and plan.get("CAP-0603-100nF") == "ready", plan
+    assert plan.get("RES-0603-4.7") == "ready", plan                     # R7: typed 4.7, format 0.00, as before
+    assert plan.get("RES-0603-0.01") == "held" and plan.get("RES-0603-2025-01-02") == "held", plan
+    assert not [n for n, s in plan.items() if s == "ready" and n in ("RES-0603-10", "CAP-0603-100", "RES-0603-4.75", "RES-0603-3300")], plan
+
+
+def test_b3_other_readers_get_the_stored_number():
+    sheets, _, _ = BI.xls_read(BIN / "number_formats.xls")              # rules_infer, dedupe: as before
+    assert sheets["BOM"][1][2] == 4.7 and sheets["BOM"][2][3] == 603, sheets["BOM"][:3]
+    df = BT._read_excel(BIN / "number_formats.xls")
+    assert "4.7" in df.astype(str).values and "4.7k" not in df.astype(str).values, df
+
+
 # ------------------------------------------------------------------ B4: a Value written with an exponent
 
 @lite
