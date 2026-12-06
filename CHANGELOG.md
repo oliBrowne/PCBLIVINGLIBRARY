@@ -51,6 +51,11 @@ a minor release may change command-line options and file formats.
 
 ### Security
 
+- **Crash-report endpoint: a counter gets its expiry in the same step it is made**, so a store failure no longer
+  leaves one behind for good; one address written in different forms counts once.
+- **Privacy text (version 1.5) names every outside host the code asks** and states the crash-report limits. A test
+  reads the hosts out of the code and fails when the privacy texts do not name one.
+
 From the 2026-11-23 code review. None of these was seen being used.
 
 - **The local page needs this run's key.** A program on the computer that was not opened by ecadlib is refused (it
