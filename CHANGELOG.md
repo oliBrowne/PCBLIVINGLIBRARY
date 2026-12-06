@@ -100,6 +100,17 @@ From the 2026-11-23 code review. None of these was seen being used.
   'OUT B' and Q / ~{Q}. A KiCad symbol whose hidden stacked pin is listed before the shown one is read back from
   the .SchLib with the shown power pin still shown. `ecadlib symbol` says what is wrong with a bad JSON pin list
   in one line, not "internal error". None of KiCad 9's 10,191 library symbols is newly flagged.
+- **Change control: copper added to a released footprint is held.** A text string, arc, via, fill or region on any
+  copper layer (inner layers too), a KiCad copper zone and a keep-out change are now part of the fingerprint, in
+  Altium and KiCad files. Before, copper text across two pads went unnoticed and shipped as revision 1.
+- **A footprint with copper besides its pads** (a net tie, an antenna trace) can be released; it used to fail with
+  "footprint unreadable".
+- **Text edited inside a released .SchLib is settled.** Another MPN or manufacturer written into a released symbol
+  is held and the released file is put back. A changed description, designator, comment or Value is recorded as a
+  new revision. Before, the edit was reported on every run and never settled.
+- **`ecadlib parity` exits 1 and says "Nothing was compared"** when it compared no part; a missing .PcbLib or
+  .SchLib is a difference, not "skipped".
+
 - **The accuracy gate fails when a built part is unverified**, and shows "unverified" next to "built wrong"
   everywhere. Before, 23 parts built from a misread land gave "built wrong 0, unverified 23" and a green gate.
   `eval gate --allow-unverified` lists them without failing.
@@ -237,6 +248,9 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   network, MELF, thermistor ...), and short codes must still be understood.
 
 ### Changed
+
+- **Fingerprint schema 8.** Libraries released earlier show no change after the upgrade: a part with no copper
+  besides its pads keeps the same hashes, and older releases are compared through their saved files.
 
 - Expect more holds: these checks hold some correct parts too (for example an MLCC from a maker ecadlib has no
   part-number rule for, with no dielectric on the line).
