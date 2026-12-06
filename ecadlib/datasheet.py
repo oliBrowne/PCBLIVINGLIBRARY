@@ -1428,9 +1428,12 @@ SOT_NAMES = re.compile(r"(?i)\b(?:T?SOT-?23|SC-?70|SC-?59|SC-?74A|SOT-?(?:323|34
 SOT_COUNT = re.compile(r"(?i)\b(?:T?SOT-?23|SC-?70|SC-?59|SC-?88A?)[- ]?(\d{1,2})(?:L|-?LEAD|-?PIN)?\b|\b(SC-?74|SOT-?457|SOT-?363|SC-?88)(?![0-9A])")
 
 
-# another outline family named anywhere in the read's texts (TO-236 is the SOT-23's own JEDEC name)
+# another outline family named anywhere in the read's texts (TO-236 is the SOT-23's own JEDEC name). The families
+# that are also words ('a voltage dip', 'sop') count as a package name only: in capitals, or with a pin count
 SOT_OTHER = re.compile(r"(?i)\bSOT-?\d{2,3}|\bTO-?\d{2,3}|\bD2?-?PAK\b|\bSOD-?\d{2,3}|"
-                       r"\b[A-Z]{0,3}(?:SOIC|SOP|QFN|DFN|QFP|SON|DIP)(?![A-Z])")
+                       r"\b[A-Z]{0,3}(?:SOIC|QFN|DFN|QFP)(?![A-Z])|"
+                       r"\b(?:H?TSSOP|SSOP|MSOP|HSOP|PSOP|QSOP|T?VSOP|VSSOP|[WVUX]SON|[PCS]DIP)(?![A-Z])|"
+                       r"(?-i:\b[A-Z]{0,3}(?:SOP|SON|DIP)(?![A-Za-z]))|\b(?:SOP|SON|DIP)-?\d")
 
 
 def sot_layout(spec, pkg):

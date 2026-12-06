@@ -597,3 +597,15 @@ def test_a_sot23_family_read_still_gets_its_layout():
         spec = {"pin_count": n, "pitch": e, "body_length": d, "name": name, "description": desc}
         lay = D.sot_layout(spec, {"name": name, "drawing": drawing})
         assert lay and len(lay) == n, (name, desc, drawing)
+
+
+def test_a_word_that_only_looks_like_a_package_name_does_not_stop_the_sot23_layout():
+    # second review of this branch: 'dip' matched in any case, so a 'voltage dip detector' in SOT-23 lost its layout
+    base = {"pin_count": 3, "pitch": 0.95, "body_length": 2.9, "name": "SOT-23"}
+    for desc in ("voltage dip detector", "Supply dip and brown-out monitor, SOT-23", "sop for the reset output",
+                 "reset on a dip below 2.9 V", "son of the earlier family", "for this reason", "one per person"):
+        assert D.sot_layout(dict(base, description=desc), {"name": "SOT-23", "drawing": ""}), desc
+    for desc in ("also in DIP-8", "also in dip-8", "PDIP version available", "SOIC", "soic-8", "TSSOP-8 and SOT-23",
+                 "MSOP", "DFN", "dfn-6", "WSON", "son-8", "LQFP48", "also in soic", "msop", "Tssop", "wson", "pdip", "SOP", "DIP", "qfn"):
+        assert D.sot_layout(dict(base, description=desc), {"name": "SOT-23", "drawing": ""}) is None, desc
+
