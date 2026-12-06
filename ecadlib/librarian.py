@@ -3067,16 +3067,27 @@ def read_land_clash(spec, kicad_text, built):
         return None
     try:
         pads = [q for q in SX.pads(SX.parse(kicad_text)) if str(q["number"]).strip()]
-    except Exception:                                 # noqa: BLE001 -- a land that does not parse is judged elsewhere
-        return None
-    leads = [q for q in pads if not (abs(q["x"]) < 0.3 and abs(q["y"]) < 0.3 and c.get("has_ep"))]
+    except Exception:                                 # noqa: BLE001 -- the caller's note: the check could not run
+        raise ValueError("the land built does not parse")
+    # the leads only (review 2026-12-06): a number several pads share is an exposed pad, a tab or its thermal vias /
+    # paste split, and a pad much bigger than the usual lead pad is an exposed pad or a tab
+    count = {}
+    for q in pads:
+        count[str(q["number"])] = count.get(str(q["number"]), 0) + 1
+    areas = sorted(q["w"] * q["h"] for q in pads) or [0]
+    usual = areas[len(areas) // 2]
+    leads = [q for q in pads if count[str(q["number"])] == 1 and q["w"] * q["h"] <= 3 * usual
+             and not (c.get("has_ep") and abs(q["x"]) < 0.3 and abs(q["y"]) < 0.3)]
     nums = {str(q["number"]) for q in leads}
     if len(leads) < 4:
         return None
     say = lambda what: (f"footprint: the land built is {built} but this part's datasheet read gives {what}: "
                         "check which package the part has")
     n = c["pin_count"]
-    if len(nums) != n and not c.get("tab_repeats_lead"):
+    tab = isinstance(spec.get("tab"), dict) and spec["tab"]
+    # a read's pin count may count its exposed pad or tab as a pin, and a tab land may be built as a lead: one either way
+    slack = 1 if (c.get("has_ep") or tab) else 0
+    if abs(len(nums) - n) > slack:
         return say(f"{n} pins (the land has {len(nums)})")
     gaps = []
     for axis, other in (("x", "y"), ("y", "x")):      # pads in one row share x (or y): their spacing is the pitch

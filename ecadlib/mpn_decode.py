@@ -263,16 +263,34 @@ for _c in ("DBQ", "DCN", "DCY", "DCT", "DDA", "DGN", "DGQ", "DGV", "DQE", "DRB",
            "DSE", "DQK", "DTB", "DRK", "DKD", "DGQ", "DAP", "DCQ", "DWP", "DPR", "DPF", "YKA", "DEF", "DSS", "NE",
            "NT", "DBQR"):
     TI_CODES.setdefault(_c, None)
-_TI = re.compile(r"^([A-Z]{2,}\d[A-Z0-9]*?)(" + "|".join(sorted(TI_CODES, key=len, reverse=True)) + r")(R|T)?(?:G4)?$")
+# the letters after a TI part number's last digit are its option letters (A, B, I, Q ...: grade, temperature) and then
+# its package code, then R / T (reel); every split must name a code of the table exactly, so a code the table lacks
+# (TPA3116D2DADR's DAD, TAS5711PHPR's PHP) reads as nothing, never as its last letter (review 2026-12-06)
+_TI = re.compile(r"^[A-Z]{2,}\d[A-Z0-9]*?\d([A-Z]{1,7})$")
+TI_OPTIONS = set("ABCEIMQS")
 # Microchip: '-I/SN', '-E/ST', 'T-I/OT' (the letters after the slash)
 MCHP_CODES = {"SN": _SOIC, "SL": _SOIC, "SO": _SOICW, "ST": _TSSOP, "MS": _MSOP, "SS": _SSOP, "P": _DIP, "OT": _SOT}
 _MCHP = re.compile(r"^[A-Z]{2,}\d[A-Z0-9]*-[A-Z0-9]*?[IEHAV]/([A-Z]{1,3})$")
 # Nexperia / NXP / TI 74-series logic: 74HC4051D,653 / 74LVC1G08GW,125 / 74HC595PW-Q100J
-NXP_CODES = {"D": _SOIC, "PW": _TSSOP, "DB": _SSOP, "N": _DIP}
+NXP_CODES = {"D": {n: (_SOIC if n <= 16 else _SOICW).format(n=n) for n in range(3, 29)}, "PW": _TSSOP, "DB": _SSOP,
+             "N": _DIP}   # Nexperia SO20 / SO24 (SOT163-1, SOT137-1) are the 7.5 mm body
 _NXP = re.compile(r"^74[A-Z]{1,5}\d{1,5}(D|PW|DB|N|BQ|GW|GV|GM|GN|GS|GF|GX|DP|DC)(?:-Q100)?(?:,\d{3}|J|H|\d{3})?$")
 # onsemi standard ICs: MC33063ADR2G (SOIC), LM339DTBR2G (TSSOP), ...DWR2G (wide SOIC)
 ON_CODES = {"D": _SOIC, "DTB": _TSSOP, "DW": _SOICW}
 _ON = re.compile(r"^[A-Z]{2,}\d[A-Z0-9]*?(DTB|DW|D)R2G$")
+
+
+def _ti_code(s):
+    """A TI part number's package code: the letters after its last digit, reel letter off, option letters before."""
+    m = _TI.match(s)
+    if not m:
+        return None
+    run = m.group(1)
+    for tail in ((run[:-1], run) if run[-1] in "RT" else (run,)):
+        for k in range(0, min(3, len(tail) - 1) + 1):
+            if set(tail[:k]) <= TI_OPTIONS and tail[k:] in TI_CODES:
+                return tail[k:]
+    return None
 
 
 def ic_package(mpn, maker, pins):
@@ -289,10 +307,15 @@ def ic_package(mpn, maker, pins):
                              (("onsemi", "ON Semiconductor"), _ON, ON_CODES)):
         if not any(same_maker(mk, n) for n in names):
             continue
-        m = rx.match(s)
+        m = rx.match(re.sub(r"(?:G4|Q1)$", "", s) if rx is _TI else s)
         if not m:
             continue
-        code = m.group(2) if rx is _TI else m.group(1)
+        if rx is _TI:
+            code = _ti_code(re.sub(r"(?:G4|Q1)$", "", s))
+            if not code:
+                continue
+        else:
+            code = m.group(1)
         form = table.get(code)
         text = form.get(pins) if isinstance(form, dict) else form.format(n=pins) if form else None
         if text:

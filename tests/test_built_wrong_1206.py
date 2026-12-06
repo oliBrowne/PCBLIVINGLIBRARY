@@ -143,5 +143,39 @@ def test_read_agreeing_with_the_land_says_nothing():
 def test_reads_with_nothing_to_compare_say_nothing():
     assert L.read_land_clash({"package_type": "chip", "pin_count": 2}, _gull(2, 1.0, 1.0), "R_0603") is None
     assert L.read_land_clash({"package_type": "gullwing"}, _gull(8, 1.27, 4.95), "SOIC-8") is None
-    assert L.read_land_clash(_read(8, 1.27, 6.0, 0.8), "not a footprint (", "SOIC-8") is None
+    try:                                              # the caller holds the part when the check cannot run
+        L.read_land_clash(_read(8, 1.27, 6.0, 0.8), "not a footprint (", "SOIC-8")
+        assert False, "a land that does not parse must not pass"
+    except ValueError:
+        pass
     assert L.read_land_clash(None, _gull(8, 1.27, 4.95), "SOIC-8") is None
+
+
+# ------------------------------------------------------------------ review 2026-12-06: no false holds
+
+def test_ti_codes_the_table_lacks_read_as_nothing_not_their_last_letter():
+    assert MD.ic_package("TPA3116D2DADR", "Texas Instruments", 32) is None     # DAD (HTSSOP), not D
+    assert MD.ic_package("TAS5711PHPR", "Texas Instruments", 48) is None       # PHP (HTQFP), not P
+    assert MD.ic_package("TAS5630BPHD", "Texas Instruments", 64) is None
+    assert MD.ic_package("LM358DRG4", "Texas Instruments", 8)[1] == "D"        # green and automotive suffixes
+    assert MD.ic_package("TPS7B6933QDBVRQ1", "Texas Instruments", 5)[1] == "DBV"
+    assert MD.ic_package("TXS0108EPWR", "Texas Instruments", 20)[1] == "PW"
+
+
+def test_nexperia_so20_and_so24_are_the_wide_body():
+    assert "7.50mm" in MD.ic_package("74HC245D,653", "Nexperia", 20)[0]
+    assert not _pkg("kicad:Package_SO:SOIC-20W_7.5x12.8mm_P1.27mm", "74HC245D,653", "Nexperia",
+                    '20-SOIC (0.295", 7.50mm Width)')
+
+
+def test_exposed_pad_vias_and_tabs_are_not_counted_as_pins():
+    # SOIC-8 with an exposed pad built with thermal vias: the vias share the pad's number
+    vias = [(9, x, y, 0.5, 0.5) for x in (-0.6, 0.6) for y in (-1.0, 0.0, 1.0)] + [(9, 0, 0, 2.4, 3.1)]
+    land = _mod([(i + 1, -2.475, (i - 1.5) * 1.27, 1.95, 0.6) for i in range(4)] +
+                [(5 + i, 2.475, (1.5 - i) * 1.27, 1.95, 0.6) for i in range(4)] + vias)
+    spec = dict(_read(8, 1.27, 6.0, 0.8), exposed_pad={"length": {"nom": 3.1}, "width": {"nom": 2.4}})
+    assert L.read_land_clash(spec, land, "SOIC-8-1EP_3.9x4.9mm_P1.27mm_EP2.41x3.1mm_ThermalVias") is None
+    # SOT-223: 3 leads and a tab pad numbered 4; the read lists 3 pins and the tab
+    tab = _mod([(1, -2.3, -3.15, 0.95, 2.0), (2, 0, -3.15, 0.95, 2.0), (3, 2.3, -3.15, 0.95, 2.0), (4, 0, 3.15, 3.25, 2.0)])
+    read = {"package_type": "gullwing", "pin_count": 3, "pitch": {"nom": 2.3}, "tab": {"number": "4"}}
+    assert L.read_land_clash(read, tab, "SOT-223-3_TabPin4") is None
