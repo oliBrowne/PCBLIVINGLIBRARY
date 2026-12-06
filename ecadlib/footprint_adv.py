@@ -997,11 +997,15 @@ def _emit(spec, pads, body, rep, excess, extra_rects=(), keepouts=(), corner_mar
     rects = [pad_bbox(p) for p in pads] + ([body] if body else []) + list(extra_rects)
     if not (isinstance(excess, (int, float)) and 0 <= excess <= MAX_EXCESS):       # (nan fails every comparison)
         raise ValueError(f"courtyard_excess {excess!r}: the courtyard's margin is in mm, 0 to {MAX_EXCESS:g}")
-    ext = [v for r in rects for v in r] + [v for k in keepouts for pt in k["pts"] for v in pt]
-    across = max(ext) - min(ext) if all(math.isfinite(v) for v in ext) else math.inf
+    xs = [v for r in rects for v in (r[0], r[2])] + [pt[0] for k in keepouts for pt in k["pts"]]
+    ys = [v for r in rects for v in (r[1], r[3])] + [pt[1] for k in keepouts for pt in k["pts"]]
+    across = max(max(xs) - min(xs), max(ys) - min(ys)) if all(math.isfinite(v) for v in xs + ys) else math.inf
     if across > MAX_EXTENT:
         raise ValueError(f"the pads, body and keep-outs would be {across:.6g} mm across, over {MAX_EXTENT:g} mm: that "
                          "looks like mils or 0.01 mm units (or a slipped digit); the spec is in millimetres")
+    if max(abs(v) for v in xs + ys) > MAX_EXTENT:          # a small part a metre from its own origin (center_at)
+        raise ValueError(f"the pads, body and keep-outs reach {max(abs(v) for v in xs + ys):.6g} mm from the origin, "
+                         f"over {MAX_EXTENT:g} mm: check center_at and the table's unit")
     grown = [(_rdn(r[0] - excess), _rdn(r[1] - excess), _rup(r[2] + excess), _rup(r[3] + excess)) for r in rects]
     bb = (min(r[0] for r in grown), min(r[1] for r in grown), max(r[2] for r in grown), max(r[3] for r in grown))
     outline = union_outline(grown) if courtyard_union and len(grown) > 1 else None

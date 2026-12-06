@@ -143,3 +143,17 @@ def test_a_table_pad_too_small_to_exist_is_refused():
     mil["pad_table"]["unit"] = "mil"                                    # 0.2 mm lands 0.5 mm apart: a real WLCSP size
     from ecadlib import footprint_gen as FG
     assert [p["w"] for p in FG.build(mil)[1]["pads"]] == [0.2032, 0.2032]
+
+
+def test_pads_far_from_the_footprint_origin_are_refused():
+    """The 300 mm limit measured the pads across, not where they are: center_at 1000 put a 2-pad part a metre from
+    its own origin, clean, and center_at 1e300 (every pad at the same rounded place) raised IndexError out of the
+    courtyard outline."""
+    from ecadlib import footprint_gen as FG
+    for c in (1000, 1e300):
+        far = _table()
+        far["pad_table"]["center_at"] = {"x": c, "y": 0}
+        _refused(far, "from the origin")
+    near = _table()
+    near["pad_table"]["center_at"] = {"x": 1, "y": 0}
+    assert [p["x"] for p in FG.build(near)[1]["pads"]] == [-1.0, 1.0]
