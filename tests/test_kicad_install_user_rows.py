@@ -72,10 +72,15 @@ def test_the_first_backup_is_never_written_over(tmp_path):
     assert (c / "sym-lib-table.ecadlib-bak").read_text() == SYM9                 # the original is still there
     assert (c / "sym-lib-table.ecadlib-bak-2").read_text() == installed          # and the later state beside it
     assert str(c / "sym-lib-table.ecadlib-bak-2") in rep["backups"]
-    for _ in range(4):                                                           # the same two states again and again:
-        KI.install(lib, environ=env, templates=[], log=Q)                        # no pile of identical copies
+    def cycle():
+        KI.install(lib, environ=env, templates=[], log=Q)
         KI.install(lib, uninstall=True, environ=env, templates=[], log=Q)
-    assert sorted(f.name for f in c.glob("sym-lib-table.ecadlib-bak*")) == ["sym-lib-table.ecadlib-bak", "sym-lib-table.ecadlib-bak-2"]
+        return sorted(f.name for f in c.glob("sym-lib-table.ecadlib-bak*"))
+    once = cycle()                              # on Windows the fixture has CRLF line ends and ecadlib writes LF, so the
+    for _ in range(4):                          # table after an uninstall is a third state with its own copy; after that
+        assert cycle() == once                  # the same states again and again: no pile of identical copies
+    assert once[:2] == ["sym-lib-table.ecadlib-bak", "sym-lib-table.ecadlib-bak-2"] and len(once) <= 3
+    assert (c / "sym-lib-table.ecadlib-bak").read_text() == SYM9
 
 
 @lite
