@@ -3197,13 +3197,15 @@ LOGIC_LIBS = ("74xx", "74xGxx", "4xxx")        # KiCad's logic libraries: gate p
 
 def logic_pins(chain):
     """{pin number: (unit, electrical type, inverted)} of a KiCad symbol's pins, from its '<name>_<unit>_<style>'
-    sub-symbols (pin_drawing.logic_names); {} when it cannot be read."""
+    sub-symbols, the plain style only (pin_drawing.logic_names); {} when it cannot be read."""
     out = {}
     try:
         for node in chain[-1]:
             if not (isinstance(node, list) and node[:1] == ["symbol"]):
                 continue
-            m = re.search(r"_(\d+)_\d+$", str(node[1]))
+            m = re.search(r"_(\d+)_(\d+)$", str(node[1]))
+            if m and m.group(2) not in ("0", "1"):       # (a De Morgan style's pins: the plain style is the part's)
+                continue
             for it in node[2:]:
                 if isinstance(it, list) and it[:1] == ["pin"]:
                     num = next((x[1] for x in it if isinstance(x, list) and x[:1] == ["number"]), None)

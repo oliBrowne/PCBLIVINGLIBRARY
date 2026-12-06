@@ -1,45 +1,41 @@
-"""Pin-name checks that held right parts (2026-12-06 win-back loop on the 998-part replay): a drawing that leaves the
-exposed pad unnumbered, KiCad's VS+ / VS- for the maker's V+ / V-, 'DIG 0' for DIG_0, a label that adds what the pin
-is ('K cathode'), a unicode minus, a KiCad logic symbol's unnamed gate pins, and a two-row part's page that also draws
-its QFN. Every wrong pinout beside them must still come out anything but agreed.
+"""Pinout drawings that held right parts (2026-12-06 win-back loop on the 998-part replay): a QFN drawn without a
+number on its exposed pad, a KiCad logic symbol's unnamed gate pins, and a two-row part's page that also draws its
+QFN. Every wrong pinout beside them must still come out anything but agreed (code review 2026-12-06: a pad that
+names a net, a lead the drawing read missed, an enable with no bar, a package text that names no family).
 Plain functions: python3 -m tests.run_all test_pin_names_win_back_1206"""
 from ecadlib import pin_drawing as PD
-from ecadlib.eval.score import norm_name
+from tests.test_pin_drawing_1119 import reading, t
 
 
-def test_a_drawing_without_the_exposed_pad_number_drops_only_a_ground_pad_pin():
+def so8(names):
+    """A reading of an 8-lead, two-row drawing with printed numbers (1-4 down the left, 5-8 up the right)."""
+    return reading([t(str(i + 1), names[i], "left", i + 1) for i in range(4)] +
+                   [t(str(i + 5), names[i + 4], "right", 4 - i) for i in range(4)], title="SOIC-8")
+
+
+def test_a_drawing_without_the_exposed_pad_number_drops_only_a_plain_ground_or_pad_pin():
     mapping = {str(i): f"P{i}" for i in range(1, 25)}
     pins = [(str(i), f"P{i}") for i in range(1, 25)]
-    assert PD.unnumbered_pad(pins + [("25", "GND")], mapping) == ("25", "GND")
-    assert PD.unnumbered_pad(pins + [("25", "EP")], mapping) == ("25", "EP")
-    assert PD.unnumbered_pad(pins + [("25", "VDD")], mapping) is None           # a pad on a supply: compared, not dropped
+    for name in ("GND", "EP", "PAD", "VSS", "PGND", "Exposed Pad"):
+        assert PD.unnumbered_pad(pins + [("25", name)], mapping) == ("25", name)
+    for name in ("VDD", "EP (VIN)", "Thermal pad - SW", "PAD_VOUT", "VIN/EP", "GND_SENSE", "GNDREF", "PADJ", "0V9", ""):
+        assert PD.unnumbered_pad(pins + [("25", name)], mapping) is None, name   # names a net, or a real lead
     assert PD.unnumbered_pad(pins + [("26", "GND")], mapping) is None           # not the next number
     assert PD.unnumbered_pad(pins[:-1] + [("25", "GND"), ("26", "GND")], mapping) is None
+    four = {str(i): f"P{i}" for i in range(1, 5)}                               # a SOT-23-5 read with a lead missed
+    assert PD.unnumbered_pad([(str(i), f"P{i}") for i in range(1, 5)] + [("5", "GND")], four) is None
+    seven = {str(i): f"P{i}" for i in range(1, 8)}                              # an odd number of leads: no pad package
+    assert PD.unnumbered_pad([(str(i), f"P{i}") for i in range(1, 8)] + [("8", "GND")], seven) is None
 
 
-def test_kicad_vs_rails_are_the_makers_v_plus_and_minus_and_never_the_other_one():
-    assert PD.same_pin("other", "2", "VS+", "V+") and PD.same_pin("other", "6", "VS-", "V-")
-    assert not PD.same_pin("other", "2", "VS+", "V-") and not PD.same_pin("other", "6", "VS-", "V+")
-    assert not PD.same_pin("other", "2", "VS", "V")
-
-
-def test_a_name_printed_with_a_space_is_one_name():
-    assert PD.same_pin("other", "2", "DIG_0", "DIG 0") and PD.same_pin("other", "14", "SEG_A", "SEG A")
-    assert not PD.same_pin("other", "2", "DIG_1", "DIG 0") and not PD.same_pin("other", "14", "SEG_B", "SEG A")
-    assert PD._alternates("(PCINT3/XTAL1) PB3") == ["PCINT3", "XTAL1", "PB3"]      # a multi-function label still splits
-
-
-def test_a_label_that_says_what_the_pin_is():
-    assert PD.same_pin("diode", "1", "A1", "A1 anode (diode 1)") and PD.same_pin("diode", "3", "K", "K cathode")
-    assert PD.same_pin("diode", "2", "n.c.", "n.c. not connected")
-    assert not PD.same_pin("diode", "1", "A2", "A1 anode (diode 1)") and not PD.same_pin("diode", "3", "A", "K cathode")
-    assert PD.role("A1 anode (diode 1)") == "A" and PD.role("K cathode") == "K" and PD.role("n.c. not connected") == "NC"
-    assert PD.role("A K") is None and PD.role("A2 cathode") is None                # two roles: none
-
-
-def test_a_unicode_minus_is_a_minus():
-    assert norm_name("V–") == norm_name("V-") == norm_name("V−")
-    assert norm_name("–IN") == norm_name("-IN") != norm_name("+IN")
+def test_the_pad_pin_is_dropped_only_when_the_page_text_numbers_no_such_terminal():
+    names = [f"P{i}" for i in range(1, 9)]
+    pins = [(str(i + 1), s) for i, s in enumerate(names)] + [("9", "GND")]
+    ring = lambda n: [(str(i + 1), 100.0 + 12 * (i % 4), 500.0 - 40 * (i // 4)) for i in range(n)]
+    eight, nine = (lambda d, p: ring(8)), (lambda d, p: ring(8) + [("9", 118.0, 480.0)])
+    assert not PD.pad_printed(b"pdf", [1], 8, eight) and PD.pad_printed(b"pdf", [1], 8, nine)
+    v = PD.judge(so8(names), pins, "other", ("SOIC-8",), data=None)
+    assert v["status"] == "unchecked" and "numbers a terminal 9" in v["why"]     # no PDF text to rule it out: held
 
 
 # KiCad's 74LVC2G34: unit 1 pins 1 (in) and 6 (out), unit 2 pins 3 (in) and 4 (out), the power unit 2 and 5
@@ -62,8 +58,12 @@ def test_unnamed_logic_pins_take_the_drawings_labels_gate_by_gate():
         assert PD.compare("other", PD.logic_names(DUAL_PINS, drawn, DUAL_BUF), drawn) != []
     pins = [("1", ""), ("2", ""), ("3", "")]
     assert dict(PD.logic_names(pins, {"1": "/1OE", "2": "1A", "3": "1Y"}, OE_BUF))["1"] == "/1OE"
-    for bad in ({"1": "1A", "2": "/1OE", "3": "1Y"}, {"1": "1OE", "2": "1A", "3": "1Y"}):   # OE on the plain input; no bar
+    for bad in ({"1": "1A", "2": "/1OE", "3": "1Y"}, {"1": "1OE", "2": "1A", "3": "1Y"},   # OE on the plain input; no bar
+                {"1": "1/OE", "2": "1A", "3": "1Y"}, {"1": "/1A", "2": "1B", "3": "1Y"}):  # a mark not read as a bar
         assert PD.compare("other", PD.logic_names(pins, bad, OE_BUF), bad) != []
+    high = {"1": (1, "input", False), "2": (1, "input", False), "3": (1, "tri_state", False)}   # a 126: OE with no bar
+    for drawn in ({"1": "1OE", "2": "1A", "3": "1Y"}, {"1": "1A", "2": "1OE", "3": "1Y"}):       # not told from the A
+        assert PD.compare("other", PD.logic_names(pins, drawn, high), drawn) != []
     three = {"1": (1, "input", False), "2": (1, "input", False), "3": (1, "input", False), "4": (1, "output", False)}
     drawn = {"1": "A", "2": "B", "3": "C", "4": "Y"}                  # AND-OR: its inputs are not interchangeable
     assert PD.compare("other", PD.logic_names([(n, "") for n in "1234"], drawn, three), drawn) != []
@@ -85,5 +85,18 @@ def test_a_two_row_parts_page_ignores_a_qfn_drawn_beside_it():
     assert PD.placed_names(b"pdf", [1], mapping, page, dual=True) is None       # a two-row part: the TSSOP's
     swapped = dict(mapping, **{"2": mapping["3"], "3": mapping["2"]})
     assert PD.placed_names(b"pdf", [1], swapped, page, dual=True) is not None
-    assert PD.dual_row(["TSSOP-14_4.4x5mm_P0.65mm", "14-TSSOP"]) and not PD.dual_row(["SOT-23-5"])
-    assert not PD.dual_row(["VQFN-24"]) and not PD.dual_row(["SOIC-8", "DFN-8"])
+    assert PD.dual_row(["TSSOP-14_4.4x5mm_P0.65mm", "14-TSSOP", ""]) and PD.dual_row(['8-SOIC (0.154", 3.90mm Width)'])
+    for other in (["SOT-23-5"], ["VQFN-24"], ["SOIC-8", "DFN-8"], ["SOIC-20", "20-LCC (J-Lead)"], ["SOIC-8", "MLF-8"], []):
+        assert not PD.dual_row(other), other
+
+
+def test_only_a_drawing_with_numbers_on_four_sides_is_left_out():
+    col = lambda x, ys, first: [(str(first + i), x, y) for i, y in enumerate(ys)]
+    ragged = col(100.0, [500 - 12 * i for i in range(7)], 1) + \
+        [(str(14 - i), 131.0 + (2.5 if i < 5 else 0), 500.0 - 12 * i) for i in range(7)]      # 10-14 set ragged
+    assert not PD.four_sided(range(14), ragged)
+    close = [(str(i + 1), 100.0 + 9 * i, 500.0) for i in range(7)] + [(str(14 - i), 100.0 + 9 * i, 507.0) for i in range(7)]
+    assert not PD.four_sided(range(14), close)                                               # rows 7 points apart
+    quad = [("1", 418.0, 656.0)] + col(400.0, [643 - 12 * i for i in range(5)], 2) + [("7", 418.0, 582.0), ("8", 436.0, 582.0)] \
+        + col(454.0, [594 + 12 * i for i in range(5)], 9) + [("14", 436.0, 656.0)]
+    assert PD.four_sided(range(14), quad)

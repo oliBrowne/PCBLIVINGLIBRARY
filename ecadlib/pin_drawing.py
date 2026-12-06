@@ -318,18 +318,7 @@ STANDARD = {    # (kind, outline) -> the pin patterns KiCad's generic symbols dr
 
 
 def role(name):
-    """The terminal role a label names (G, D, S, B, E, C, A, K, NC), or None. A label that adds what the pin is to its
-    name ('K cathode', 'A1 anode (diode 1)', 'n.c. not connected') names the one role all its words name."""
-    r = ROLE.get(_w(name))
-    if r is not None or not str(name or "").strip():
-        return r
-    words = [w for w in re.split(r"[\s()\[\],]+", str(name)) if w]
-    if len(words) < 2:
-        return None
-    found = {ROLE.get(_w(w)) for w in words} | {ROLE.get(_w(a + b)) for a, b in zip(words, words[1:])} | \
-        {ROLE.get(re.sub(r"\d+$", "", _w(words[0])))}
-    found.discard(None)
-    return found.pop() if len(found) == 1 else None
+    return ROLE.get(_w(name))
 
 
 def outline(packages):
@@ -424,7 +413,6 @@ def _alternates(name):
     s = str(name or "").replace("_{", "").replace("^{", "")
     s = re.sub(r"~\{([^{}]*)\}", lambda m: "~" + m.group(1), s).replace("}", "").replace("//", "/ /")
     s = re.sub(r"(?<![A-Za-z0-9])I/O", "IO", s)                             # 'I/O1' is one function
-    s = re.sub(r"^([A-Za-z]{2,})\s+([A-Za-z0-9]{1,2})$", r"\1\2", s.strip())   # 'DIG 0', 'SEG A': one name
     return [t for t in _ALT.split(s) if t and re.search(r"[A-Za-z0-9+\-]", t) and t.upper() not in _FILL]
 
 
@@ -469,17 +457,33 @@ def _same_class(a, b, names):
     return True
 
 
+PAD_PIN = re.compile(r"[PADS]?GND|[PADS]?VSS|GNDPAD|EP|EPAD|PAD|EXPOSEDPAD|THERMALPAD")
+
+
 def unnumbered_pad(pins, mapping):
     """The symbol's exposed-pad pin that a pinout drawing of n terminals leaves out (a QFN drawn with its n leads and
-    no number on the centre pad: BQ25601, LAN8720A, CP2104) -> (num, name), or None. Only the one pin numbered n + 1,
-    named as a ground or the pad itself, when every other pin number is the drawing's."""
-    nums = {str(n) for n, _ in pins}
-    extra = [(n, s) for n, s in pins if str(n) not in mapping]
-    if len(pins) != len(mapping) + 1 or len(extra) != 1 or nums - {extra[0][0]} != set(map(str, mapping)):
+    no number on the centre pad: BQ25601, LAN8720A, CP2104) -> (num, name), or None. Only the one pin numbered n + 1
+    of an even number of leads (six or more: a package with a centre pad has its leads in pairs), whose whole name is
+    a ground or the pad itself ('GND', 'EP'; never 'EP (VIN)', 'GND_SENSE'), when every other pin number is the
+    drawing's. judge() then holds the part if the text layer prints a drawing with the number n + 1 (pad_printed)."""
+    n = len(mapping)
+    nums = {str(k) for k, _ in pins}
+    extra = [(k, s) for k, s in pins if str(k) not in mapping]
+    if len(pins) != n + 1 or len(extra) != 1 or n < 6 or n % 2 or nums - {str(extra[0][0])} != set(map(str, mapping)):
         return None
-    from .crosscheck import ep_named, GROUNDISH, norm_pin_name
-    n, s = extra[0]
-    return extra[0] if str(n) == str(len(mapping) + 1) and (ep_named(s) or GROUNDISH.match(norm_pin_name(s))) else None
+    from .eval.score import norm_name
+    k, s = extra[0]
+    return extra[0] if str(k) == str(n + 1) and PAD_PIN.fullmatch(norm_name(s)) else None
+
+
+def pad_printed(data, page_list, n, words_of=None):
+    """The text layer of the drawing's pages prints a whole drawing numbered 1 .. n + 1: the 'pad' the drawing read
+    left out is a numbered terminal there (a lead the read missed, or a numbered pad it did not report)."""
+    for page in page_list:
+        raw = (words_of or page_words)(data, page)
+        if drawings([w[:3] for w in raw if w[0].isdecimal() and 1 <= int(w[0]) <= n + 1], n + 1):
+            return True
+    return False
 
 
 LOGIC_LABEL = re.compile(r"(\d?)(A|B|C|D|Y|OE)")
@@ -491,7 +495,7 @@ def logic_names(pins, mapping, logic):
     is which. Its unnamed pins take the drawing's labels when they fit the symbol gate by gate (logic: {num: (unit,
     type, inverted)}): every label of a unit carries one gate number ('1A', '1Y'; none on a one-gate part), each unit its
     own; its output is the Y, its inputs the A / B (at most two: an AND / OR / XOR's two inputs are the same either way)
-    and an OE, which must be the unit's one inverted input when marked active low (or the one plain input when not).
+    and an OE, which must carry the bar and be the unit's inverted input (an enable with no bar is not told from the A).
     -> pins with those names filled in; unchanged when anything does not fit (the comparison then disagrees)."""
     from .eval.score import active_low
     blank = [(n, s) for n, s in pins if not str(s or "").strip() and n in logic]
@@ -507,7 +511,12 @@ def logic_names(pins, mapping, logic):
         unit, typ, inv = logic[n]
         if (typ in OUTPUTS) != (m.group(2) == "Y") or typ not in OUTPUTS and typ != "input":
             return pins
-        if low and m.group(2) != "OE" or typ == "input" and (inv != low if m.group(2) == "OE" else inv):
+        if re.search(r"[~/#{}\\\u0305\u0304_]", label) and not low:
+            return pins                               # a mark inside the label ('1/OE') that is not read as its bar
+        if (m.group(2) == "OE") != (low and typ == "input" and inv):
+            return pins                               # an OE is the barred, inverted input; an A / B / Y is neither
+            #                                           (an enable with no bar cannot be told from the A: held)
+        if typ == "input" and m.group(2) != "OE" and inv:
             return pins                               # (an output's bubble is the gate's own: NAND, inverter)
         units.setdefault(unit, []).append(m.groups())
         names[n] = label
@@ -543,10 +552,9 @@ def text_names(texts, page_list, pins, data=None, words_of=None):
     texts = texts or {}
     words = set()
     for p in page_list:
-        ws = [w for w in re.split(r"[\s,;:()\[\]]+", str(texts.get(p) or "")) if w]
-        words |= {norm_name(w) for w in ws}
-        words |= {norm_name(a + b) for a, b in zip(ws, ws[1:]) if re.fullmatch(r"[A-Za-z]{2,}", a)
-                  and re.fullmatch(r"[A-Za-z0-9]{1,2}", b)}   # 'DIG 0', 'SEG A' printed for DIG_0, SEG_A
+        for w in re.split(r"[\s,;:()\[\]]+", str(texts.get(p) or "")):
+            if w:
+                words.add(norm_name(w))
         words |= {norm_name(f"{a}.{b}") for a, b in PORT_BIT.findall(str(texts.get(p) or ""))}   # P2[0] is P2.0
         if data is not None:
             words |= {norm_name(w) for w, _, _ in phrases((words_of or page_words)(data, p))}
@@ -561,10 +569,7 @@ def text_names(texts, page_list, pins, data=None, words_of=None):
     if data is not None:
         split |= {norm_name(x) for p in page_list for w, _, _ in phrases((words_of or page_words)(data, p))
                   for x in _alternates(w)}
-    from .crosscheck import SAME_RAIL
-    rail = lambda s: SAME_RAIL.get(re.sub(r"\s", "", str(s)).upper(), "")   # KiCad's VS+ printed V+
     miss = [s for n, s in pins if s and not numbered(n, s) and not all(x in words for x in tokens(s))
-            and not (rail(s) and norm_name(rail(s)) in words)
             and not (len(parts(s)) > 1 and all(x and x in split for x in parts(s)))]
     return f"pin names not in the PDF's text on pages {', '.join(map(str, page_list))}: {', '.join(miss[:6])}" if miss else None
 
@@ -643,33 +648,29 @@ def drawings(nums, n):
     return [g for g in out.values() if sorted((nums[i][0] for i in g), key=int) == want]
 
 
-DUAL_ROW = {"SOIC", "SSOP", "TSSOP", "MSOP", "DIP", "PDIP", "SO", "SOP", "TSOP", "VSSOP", "HTSSOP"}
+DUAL_ROW = {"SOIC", "SSOP", "TSSOP", "MSOP", "DIP", "TSOP", "VSSOP", "HTSSOP", "QSOP", "TVSOP"}
 
 
 def dual_row(packages):
-    """The part's package texts name only two-row packages (SOIC, TSSOP, DIP ...): its pins sit in two rows."""
-    f = families(packages)
-    return bool(f) and all(_family_name(x) in DUAL_ROW or x in DUAL_ROW for x, _ in f)
+    """The part's package texts name two-row packages (SOIC, TSSOP, DIP ...) and nothing else: every non-empty text
+    names a family, and every family named is two-row. A text that names no known family ('20-LCC (J-Lead)', 'MLF-8')
+    may be a four-sided package: False."""
+    texts = [t for t in packages if str(t or "").strip()]
+    fams = [families([t]) for t in texts]
+    return bool(texts) and all(fams) and all(_family_name(x) in DUAL_ROW for f in fams for x, _ in f)
 
 
-def two_rows(group, nums, tol=8.0):
-    """The pin numbers of one drawing stand in two rows (or columns) of half the pins each: a two-row package's
-    drawing, not a QFN's (pins on four sides) or a BGA's. tol: how far apart (points) two numbers of one row may
-    stand across it; generous, so a row of one- and two-digit numbers set ragged is still a row (a drawing kept is
-    still judged; only one left out is not)."""
+def four_sided(group, nums):
+    """The pin numbers of one drawing stand on four sides: on each axis some number sits between the two outer lines of
+    numbers (a QFN's top and bottom rows between its side columns, and its side columns between top and bottom). A
+    two-row drawing has every number on its two rows, however ragged or close: never four-sided."""
     pts = [nums[i][1:3] for i in group]
     for a in (0, 1):
-        vals = sorted(p[a] for p in pts)
-        sizes, last = [1], vals[0]
-        for v in vals[1:]:
-            if v - last <= tol:
-                sizes[-1] += 1
-            else:
-                sizes.append(1)
-            last = v
-        if len(sizes) == 2 and sizes[0] == sizes[1]:
-            return True
-    return False
+        lo, hi = min(p[a] for p in pts), max(p[a] for p in pts)
+        tol = max(3.0, 0.15 * (hi - lo))
+        if all(p[a] - lo <= tol or hi - p[a] <= tol for p in pts):
+            return False
+    return True
 
 
 def placed_names(data, page_list, mapping, words_of=None, dual=False):
@@ -704,7 +705,7 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False):
         words = phrases(raw)
         whole = drawings(nums, n)
         if dual:                                       # a two-row part: a drawing of pins on four sides on the same
-            whole = [g for g in whole if two_rows(g, nums)]   # page (TI's RGY QFN beside its PW) is another package
+            whole = [g for g in whole if not four_sided(g, nums)]   # page (TI's RGY QFN beside its PW) is another package
         if not whole:
             continue
         where = {i: k for k, g in enumerate(whole) for i in g}
@@ -782,8 +783,11 @@ def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=
     if mapping is None:
         return {"status": "unchecked", "why": how}
     pad = unnumbered_pad(pins, mapping)
-    if pad:                                           # the drawing leaves the exposed pad out: the symbol's EP pin is
-        pins = [p for p in pins if p != pad]          # compared by the land, not by the drawing
+    if pad:                                           # the drawing leaves the exposed pad out: the symbol's pad pin
+        if data is None or pad_printed(data, page_list, len(mapping)):   # is not a terminal of it
+            return {"status": "unchecked", "why": f"the drawing read has {len(mapping)} terminals, the symbol "
+                    f"{len(pins)} pins, and the page's text numbers a terminal {len(mapping) + 1}", "drawing": mapping}
+        pins = [p for p in pins if p != pad]
     if len(mapping) != len(pins):
         return {"status": "disagreed", "why": f"the drawing has {len(mapping)} terminals, the symbol {len(pins)} pins",
                 "drawing": mapping}
