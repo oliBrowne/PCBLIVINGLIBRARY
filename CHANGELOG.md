@@ -81,6 +81,17 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **Change control: copper added to a released footprint is held.** A text string, arc, via, fill or region on any
+  copper layer (inner layers too), a KiCad copper zone and a keep-out change are now part of the fingerprint, in
+  Altium and KiCad files. Before, copper text across two pads went unnoticed and shipped as revision 1.
+- **A footprint with copper besides its pads** (a net tie, an antenna trace) can be released; it used to fail with
+  "footprint unreadable".
+- **Text edited inside a released .SchLib is settled.** Another MPN or manufacturer written into a released symbol
+  is held and the released file is put back. A changed description, designator, comment or Value is recorded as a
+  new revision. Before, the edit was reported on every run and never settled.
+- **`ecadlib parity` exits 1 and says "Nothing was compared"** when it compared no part; a missing .PcbLib or
+  .SchLib is a difference, not "skipped".
+
 - **Right parts held by how the pinout drawing is drawn.** A KiCad symbol matched by name is checked against the
   datasheet's pinout drawing before it is released. Three kinds of drawing held right parts: a QFN drawn with its
   leads only, no number on the exposed pad, while the symbol has the pad as its last pin, on ground (BQ25601); a
@@ -208,6 +219,9 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   network, MELF, thermistor ...), and short codes must still be understood.
 
 ### Changed
+
+- **Fingerprint schema 8.** Libraries released earlier show no change after the upgrade: a part with no copper
+  besides its pads keeps the same hashes, and older releases are compared through their saved files.
 
 - Expect more holds: these checks hold some correct parts too (for example an MLCC from a maker ecadlib has no
   part-number rule for, with no dielectric on the line).
