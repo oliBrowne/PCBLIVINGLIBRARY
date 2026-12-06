@@ -101,6 +101,12 @@ From the 2026-11-23 code review. None of these was seen being used.
   and IHLP sheets whose two pad layouts are captioned by inductance (chosen by the BOM's Value and the distributor's
   description, never the read). A saved second read that names another part of the series is no longer used, and a
   polarized part whose read-built land has no polarity mark is not released.
+- **KiCad's own land found by name in three more cases.** A pin count that KiCad writes with a leading zero now
+  matches the maker's plain one (Hirose DF13-2P-1.25DSA is KiCad's Hirose_DF13-02P-1.25DSA; DF13-2P still never
+  matches DF13-12P or DF13-20P, and DSA never DS). A size such as "3.5mm" in a KiCad name is no longer taken for the
+  part number (Jack_3.5mm_CUI_SJ-3523-SMT_Horizontal). A short all-digit part number right after its maker's name
+  (BatteryHolder_Keystone_1042_1x18650 for Keystone 1042) is picked only when the BOM and the part search name that
+  maker, and it is still compared with the datasheet's land before release.
 - **The accuracy gate fails when a built part is unverified**, and shows "unverified" next to "built wrong"
   everywhere. Before, 23 parts built from a misread land gave "built wrong 0, unverified 23" and a green gate.
   `eval gate --allow-unverified` lists them without failing.
