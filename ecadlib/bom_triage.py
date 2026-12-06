@@ -5,6 +5,7 @@ and what needs a footprint generated.
         -o out/triage [--offline] [--providers easyeda,jlcpcb_search,digikey,...]
 """
 import argparse, csv, difflib, json, re, sys, unicodedata
+from html.parser import HTMLParser
 from pathlib import Path
 
 import pandas as pd
@@ -491,6 +492,105 @@ def _decode_line(b):
     return b.decode("latin-1")
 
 
+class _HtmlTables(HTMLParser):
+    """Every <table> of an HTML page as rows of cell text. A colspan pads the row with empty cells and a rowspan
+    leaves an empty cell in the rows below, as an unmerged spreadsheet cell does; <script> / <style> text is dropped;
+    a nested table is its own table."""
+    MAX_SPAN = 64
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.tables, self.open, self.skip = [], [], 0
+
+    def _span(self, attrs, name):
+        m = re.match(r"\s*(\d{1,4})", dict(attrs).get(name) or "")
+        return min(max(int(m.group(1)), 1), self.MAX_SPAN) if m else 1
+
+    def _end_cell(self, t):
+        if t["cell"] is None:
+            return
+        text, (cols, rows) = re.sub(r"\s+", " ", "".join(t["cell"])).strip(), t["span"]
+        t["cell"] = None
+        for k in range(cols):
+            if rows > 1:
+                t["down"][len(t["row"])] = rows - 1
+            t["row"].append(text if k == 0 else "")
+
+    def _fill_down(self, t):
+        while t["down"].get(len(t["row"]), 0) > 0:                        # a cell above spans into this row
+            t["down"][len(t["row"])] -= 1
+            t["row"].append("")
+
+    def _end_row(self, t):
+        self._end_cell(t)
+        if t["row"] is not None:
+            self._fill_down(t)
+            t["rows"].append(t["row"])
+            t["row"] = None
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("script", "style"):
+            self.skip += 1
+        elif tag == "table":
+            self.open.append({"rows": [], "row": None, "cell": None, "span": (1, 1), "down": {}})
+        elif self.open:
+            t = self.open[-1]
+            if tag == "tr":
+                self._end_row(t)
+                t["row"] = []
+            elif tag in ("td", "th"):
+                self._end_cell(t)
+                if t["row"] is None:
+                    t["row"] = []
+                self._fill_down(t)
+                t["cell"], t["span"] = [], (self._span(attrs, "colspan"), self._span(attrs, "rowspan"))
+            elif tag == "br" and t["cell"] is not None:
+                t["cell"].append(" ")
+
+    def handle_startendtag(self, tag, attrs):
+        if tag not in ("script", "style"):                                # '<script/>' opens nothing
+            self.handle_starttag(tag, attrs)
+
+    def handle_endtag(self, tag):
+        if tag in ("script", "style"):
+            self.skip = max(self.skip - 1, 0)
+        elif self.open:
+            t = self.open[-1]
+            if tag in ("td", "th"):
+                self._end_cell(t)
+            elif tag == "tr":
+                self._end_row(t)
+            elif tag == "table":
+                self._end_row(t)
+                self.tables.append(self.open.pop()["rows"])
+
+    def handle_data(self, data):
+        if not self.skip and self.open and self.open[-1]["cell"] is not None:
+            self.open[-1]["cell"].append(data)
+
+    def close(self):
+        super().close()
+        while self.open:                                                  # a page cut off before </table>
+            self._end_row(self.open[-1])
+            self.tables.append(self.open.pop()["rows"])
+
+
+def _html_table_rows(text):
+    """The rows of the biggest table of an HTML page (KiCad's bom2grouped_html script, KiBoM's HTML output, Altium's
+    HTML BOM export, a web tool's '.xls'), or None when the page has no table of two or more rows of two or more
+    cells (an interactive BOM page keeps its data in a script)."""
+    parser = _HtmlTables()
+    try:
+        parser.feed(text)
+        parser.close()
+    except Exception:                                                     # html.parser on broken markup
+        return None
+    best = max(parser.tables, key=lambda rows: sum(1 for r in rows if sum(1 for c in r if c) > 1), default=None)
+    if not best or sum(1 for r in best if sum(1 for c in r if c) > 1) < 2:
+        return None
+    return [r for r in best if any(r)]
+
+
 def _read_csv(p, widths=None):
     """Tolerant CSV read: Altium ActiveBOM exports put title rows ('Bill of Materials;;;;;', a blank
     row) above a wider header, which pandas' sniffer chokes on. Rows may be ragged; they are padded. widths: a list
@@ -517,8 +617,16 @@ def _read_csv(p, widths=None):
     head = text.lstrip()[:4096].lower()
     if re.match(r"(<\?xml[^>]*>\s*)?<(!doctype\s+html|html\b|table\b)", head) or \
             "urn:schemas-microsoft-com:office:spreadsheet" in head:      # '.xls' saved by web tools: HTML / XML 2003
-        raise ValueError(f"{p}: this file is an HTML page or Excel 2003 XML, not a CSV or workbook; open it in Excel "
-                         "and save it as .xlsx or CSV")
+        table = _html_table_rows(text) if "<table" in text.lower() else None   # KiCad / KiBoM / Altium HTML BOMs
+        if not table:
+            raise ValueError(f"{p}: this file is an HTML page or Excel 2003 XML, not a CSV or workbook; open it in "
+                             "Excel and save it as .xlsx or CSV")
+        width = max(len(r) for r in table)
+        df = pd.DataFrame([r + [""] * (width - len(r)) for r in table], dtype=str)
+        df.attrs["text"] = False                                          # cells come from the markup: nothing to mend
+        if widths is not None:
+            widths[:] = [len(r) for r in table]
+        return df
     fixed = _fixed_width_rows(text)                                     # EAGLE's Partlist / Values text export
     if fixed:
         width = max(len(r) for r in fixed)
