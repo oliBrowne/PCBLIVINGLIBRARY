@@ -1211,6 +1211,8 @@ def unread_copper(spec):
     dip = None
     for u in (spec or {}).get("unresolved") or []:
         top = named_field(u)
+        if top in ("pad_table", "land", "") and ring_sized(spec, u):   # the copper round a printed hole: KiCad's
+            continue                                                    # connector rule sizes it
         if top in ("drill", "hole", "holes", "land") and not DIP_PLACE.search(str(u)):   # a plain DIP's hole and
             # pad sizes: KiCad's standard ones fill them (never where the pins are: positions, rows, pitch)
             if dip is None:                           # (the librarian puts them in: datasheet.standard_dip_holes)
@@ -1220,7 +1222,9 @@ def unread_copper(spec):
         if top in NOT_COPPER + ADVISORY or top not in SCHEMA["properties"]:
             continue
         v = spec.get(top)
-        if top in FEATURES:
+        if top == "pad_table" and "_pad_table_" not in "_" + re.sub(r"[^a-z0-9]+", "_", str(u).lower()) + "_":
+            why = "the pads would be built as the read guessed them"   # some pad's place, number or size (PAD_WORD)
+        elif top in FEATURES:
             why = "the part would be built without it" if v in (None, [], {}) else "it would be built as the read guessed it"
         elif num(v) or isinstance(v, dict) and (num(v.get("nom")) or num(v.get("min")) and num(v.get("max"))):
             if ONLY_LIMITS.search(str(u)):
@@ -1256,7 +1260,7 @@ def named_field(u):
     ('lead span' is lead_span), the longest name at the earliest place, one that changes copper before an advisory
     one; an exposed pad by its usual words (EP, thermal pad). '' when it names none."""
     from .datasheet import SCHEMA
-    from .crosscheck import EP_WORDS
+    from .crosscheck import EP_TEXT
     known = (set(SCHEMA["properties"]) | set(ADVISORY)) - {"unresolved"}
     top = unresolved_field(u).split(".")[0].lower()
     if top in known:
@@ -1266,7 +1270,49 @@ def named_field(u):
     copper = [f for _, _, f in found if f not in NOT_COPPER + ADVISORY]
     if copper or found:
         return copper[0] if copper else found[0][2]
-    return "exposed_pad" if EP_WORDS.search(str(u)) or re.search(r"\bEP\b", str(u)) else ""
+    if EP_TEXT.search(str(u)) or re.search(r"\bEP\b", str(u)):
+        return "exposed_pad"
+    return "pad_table" if PAD_WORD.search(str(u)) else ""
+
+
+# an entry about some pad that names no field ("pad numbering", "pad 4 X position", "pad (annular ring) diameter"):
+# the pads (named_field: pad_table), never the exposed pad unless EP_TEXT says so
+PAD_WORD = re.compile(r"\bpads?\b", re.I)
+# ... and the one such entry the builder settles: only the copper size round a hole the drawing prints ("pad (annular
+# ring) diameter not printed", "copper pad diameter (PC board pattern gives only the 0.8 dia. hole)", "pad (copper)
+# diameters: only hole sizes are given") ...
+RING_NOTE = re.compile(r"annular|\bring\b|\b(?:copper|pads?|lands?)\b(?:\s*\([^)]*\))?\s*(?:copper\s*)?"
+                       r"(?:diameters?|dia\b|sizes?)", re.I)
+# ... never one that is also about where a pad is, its number, a slot, an oval's sides, a mounting or shield pad, the
+# body, or a hole the drawing does not print ("pad and hole sizes not printed", "neither pad nor hole given")
+RING_NOT = re.compile(r"position|\bplace|spacing|pitch|offset|\bnumber|\border\b|\bslot|oval|\bx\b|\by\b|\brows?\b|"
+                      r"where|outline|\bbody|housing|width|length|pin\s*1\b(?![,.]\d)|mounting|shield|\bsmd\b|\bnor\b|"
+                      r"neither|(?:drill|holes?)\b[^.;]*?\b(?:not|no|missing|unknown|unclear|assumed|guess\w*|chosen)\b",
+                      re.I)
+
+
+def ring_sized(spec, u):
+    """Does an unresolved entry only say that the copper round a printed hole is not printed, and will the builder size
+    that copper itself? footprint_adv.tht_pad_size gives a through-hole pad that has only a drill KiCad's connector pad
+    (drill + 2 x 0.5 mm, an oval where the row is tight, never under a 0.15 mm ring) and check_pad_table checks the
+    clearance (datasheet.holes_unread: such a size "is the datasheet's"). Only when every plated pad of the table has a
+    round printed drill and no size of the read's own (holes_unread is False), so the copper is the rule's, never a
+    guess: the entry then holds nothing by itself, and open_unresolved still keeps it for a person."""
+    from . import footprint_adv as FA
+    from .datasheet import DRAWN_TABLE, holes_unread
+    if not RING_NOTE.search(str(u)) or RING_NOT.search(str(u)) or not isinstance(spec, dict) \
+            or spec.get("package_type") not in DRAWN_TABLE or not spec.get("pad_table"):
+        return False
+    try:
+        if holes_unread(spec):
+            return False
+        pads = FA.table_layout(spec)[0]
+    except Exception:
+        return False
+    plated = [p for p in pads if p["kind"] == "thru_hole"]
+    pins = [p for p in pads if p["role"] == "pin"]
+    return bool(pins) and all(p["kind"] == "thru_hole" for p in pins) and \
+        all(p.get("auto_size") and abs(p["drill"][0] - p["drill"][1]) < 1e-9 for p in plated)
 
 
 # an unresolved entry that says the thing does not apply to this part: nothing was guessed

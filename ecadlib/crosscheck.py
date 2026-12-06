@@ -451,8 +451,15 @@ PORT_BIT = re.compile(r"\b([A-Za-z]{1,3}\d+)\[(\d+)\]")   # a port pin as PORT[B
 
 
 GROUNDISH = re.compile(r"^(?:[PADS]?GND|VSS|[PA]?VSS|GROUND|0V|EP|EPAD|PAD|THERMAL)")
-# the exposed pad named in words: "exposed center pad" (PCA9557BS), "Exposed Pad (DO NOT CONNECT)", "thermal pad"
+# the exposed pad named in words: "exposed center pad" (PCA9557BS), "Exposed Pad (DO NOT CONNECT)", "thermal pad".
+# For a PIN NAME only (ep_named): a pin the datasheet calls "PAD" is its exposed pad
 EP_WORDS = re.compile(r"EXPOSED|THERMAL\s*PAD|POWER\s*PAD|\bE?PAD\b|\bDAP\b|\bSLUG\b|\bPADDLE\b", re.I)
+# the exposed pad named in free text (a read's unresolved entry: ds_route.named_field). Only the words that mean the
+# exposed pad: in a sentence "pad" is any pad ("pad (annular ring) diameter not printed", "pad numbering", "pad 4 X
+# position": 691137710002, S2B-ZR, SJ-3523-SMT-TR, run 2026-12-05, were held as "built without" an exposed pad they
+# do not have)
+EP_TEXT = re.compile(r"EXPOSED|THERMAL[\s_-]*PAD|POWER[\s_-]*PAD|HEAT[\s_-]*SINK[\s_-]*PAD|DIE[\s_-]*(?:ATTACH[\s_-]*)?PAD"
+                     r"|\bE-?PAD\b|\bDAP\b|\bSLUG\b|\bPADDLE\b", re.I)
 
 
 def ep_named(s):
