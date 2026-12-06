@@ -666,14 +666,16 @@ def compare(first, second, kind="read"):
     if kind == "read" and first.get("pad_layout"):     # pads the read placed one by one, against the second read's
         if second.get("pad_layout"):
             # the pads turn with the body: a second read that gives the same body and the pads a quarter turn against
-            # it agrees on neither land (one read has its copper across the body). A square body, or one either read
-            # leaves out, does not say which way round
+            # it agrees on neither land (one read has its copper across the body). Only a square body does not say
+            # which way round. Review 2026-12-06 (D2): a body number either read leaves out says nothing either, and
+            # a second read that gave one number and the pads across the first read's body agreed; a quarter turn now
+            # needs both reads to give both body numbers (square, or swapped with the pads)
             nom = lambda v: v[0] if isinstance(v, (tuple, list)) and v and _num(v[0]) else \
                 (_val(v) or (None,))[0]
-            bl, bw = nom(first.get("body_length")), nom(first.get("body_width"))
-            square = bl is None or bw is None or abs(bl - bw) <= 0.1 or \
-                nom(second.get("body_length")) is None or nom(second.get("body_width")) is None
-            turns = (0, 1, 2, 3) if square else (1, 3) if "body" in turned else (0, 2)
+            body = [nom(r.get(k)) for r in (first, second) for k in ("body_length", "body_width")]
+            whole = None not in body
+            square = whole and abs(body[0] - body[1]) <= 0.1 and abs(body[2] - body[3]) <= 0.1
+            turns = (0, 1, 2, 3) if square else (1, 3) if whole and "body" in turned else (0, 2)
             put("pads", *pads_alike(first["pad_layout"], second["pad_layout"], turns))
         else:
             rec["not_compared"].append("pads")
