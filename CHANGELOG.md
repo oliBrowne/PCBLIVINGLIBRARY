@@ -81,6 +81,9 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- A land-pattern table (Microchip's RECOMMENDED LAND PATTERN: Contact Pitch, Contact Pad Spacing and Width) is no
+  longer read as the part's dimension table. Its "E" is the contact pitch, so a right lead span was rejected for
+  "differing from the table": ATECC608A-TNGTLSS-G read with E 6.00 mm was held because the land table said 1.27 mm.
 - Datasheet page pick: a Texas Instruments datasheet's Package Option Addendum no longer stands in for the package
   drawing, and its tape-and-reel pages no longer score for naming the part number, so the read is sent the
   MECHANICAL DATA and LAND PATTERN DATA pages (BQ24075RGTR was sent neither; INA226AIDGSR missed its land pattern).
