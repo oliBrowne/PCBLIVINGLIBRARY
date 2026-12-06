@@ -81,7 +81,7 @@ def _ws_rules_raw(ws_root):
     from . import rules as RU
     f = Path(ws_root) / "ecadlib.toml"
     try:
-        return RU.parse_text(f.read_text(encoding="utf-8"), f.name) if f.is_file() else {}
+        return RU.parse_text(RU.read_file(f), f.name) if f.is_file() else {}
     except (OSError, RU.RulesError):
         return {}
 

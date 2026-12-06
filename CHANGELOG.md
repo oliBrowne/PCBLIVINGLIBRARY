@@ -87,6 +87,18 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **A folder name or value the console cannot show prints as "?"** instead of stopping `init`, `status` or any
+  other command.
+- **A settings file saved as UTF-16** (Notepad's "Unicode") is read by `init`, `doctor`, the MCP server and
+  everywhere else. A file in another encoding is named in the message.
+- **`ecadlib footprint gen` no longer writes a footprint whose own check reports an error.** It exits non-zero;
+  `--write-failed` writes the file anyway so you can look at it.
+- **3D models:** the polarity band sits at pad 1's end; a QFP read the other way round gets a real model; a small
+  two-lead part is turned to a footprint drawn upright or with pad 1 on the right.
+- **Held parts written with `--include-held`** are marked in the footprint and the KiCad database row as well as
+  the symbol. A footprint is marked only when every part using it in that export is held.
+- **`dedupe`, `step-gen` and `check`** say what is wrong with a wrong or cut-off file instead of "internal error".
+
 - **Right parts held by how the pinout drawing is drawn.** A KiCad symbol matched by name is checked against the
   datasheet's pinout drawing before it is released. Three kinds of drawing held right parts: a QFN drawn with its
   leads only, no number on the exposed pad, while the symbol has the pad as its last pin, on ground (BQ25601); a
