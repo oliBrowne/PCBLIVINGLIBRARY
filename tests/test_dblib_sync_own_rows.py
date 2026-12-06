@@ -89,3 +89,23 @@ def test_own_rows_of_a_library_whose_state_file_was_lost_are_still_ecadlibs():
         assert sorted(_state_rows(lib)) == ["CAP-0402-100nF", "RES-0603-10k"]
         out = S.sync(_plan(d, [CAP()]), lib, prune=True)
         assert _actions(out)["RES-0603-10k"] == "removed" and "RES-0603-10k" not in _rows(lib)
+
+
+def test_forget_missing_plans_still_lets_this_plan_change_the_rows_of_the_plan_that_is_gone():
+    """--forget-missing-plans drops a gone plan folder's claim "so this plan may change them": the rows ecadlib wrote
+    for that plan are not hand-made rows, and the plan that takes over is not told to --take-over-rows."""
+    import shutil
+    with tempfile.TemporaryDirectory() as t:
+        d = Path(t)
+        p, q, lib = d / "p", d / "q", d / "lib"
+        p.mkdir(); q.mkdir(); _models(p); _models(q)
+        S.sync(_plan(p, [CAP(), RES()]), lib)
+        shutil.rmtree(p)
+        items = [CAP(), RES()]
+        items[1]["description"] = "a new description"
+        out = S.sync(_plan(q, items), lib, forget_missing=True)
+        acts = _actions(out)
+        # (the model files are this plan folder's own builds: a file may be "updated" too)
+        assert acts["CAP-0402-100nF"] in ("up_to_date", "updated") and acts["RES-0603-10k"] == "updated", out["results"]
+        assert _rows(lib)["RES-0603-10k"][1]["Description"] == "a new description"
+        assert sorted(_state_rows(lib)) == ["CAP-0402-100nF", "RES-0603-10k"]

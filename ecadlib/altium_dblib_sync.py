@@ -719,10 +719,12 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
     gone = sorted(w for w in {p for v in row_writers.values() for p in v} | {v.get("plan") for v in file_writers.values()
                                                                              if isinstance(v, dict)}
                   if w and w not in (me, "?") and folder_of(w) is None)
-    if forget_missing and gone:                         # the person says those plans are no more: their rows are kept
+    freed = set()                                       # rows --forget-missing-plans hands on this run: this plan
+    if forget_missing and gone:                         # may change them. The person says those plans are no more: their rows are kept
         for k in list(row_writers):                     # as rows of the library's own (not ecadlib's to change or prune)
             left = [p for p in row_writers[k] if p not in gone]
             if not left:
+                freed.add(_pk(k))
                 managed_rows.difference_update({m for m in managed_rows if _pk(m) == _pk(k)})
                 del row_writers[k]
             else:
@@ -889,7 +891,7 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
             continue
         seen[it["name"].casefold()] = it["name"]
         theirs = find(it["name"], where[_pk(it["name"])]) if _pk(it["name"]) in where else None
-        if (theirs is not None and not take_over_rows and not managed(it["name"])
+        if (theirs is not None and not take_over_rows and not managed(it["name"]) and _pk(it["name"]) not in freed
                 and not (own_lg is not None and own_lg.published(it["name"], pub_target))):
             # a row someone typed into the table: not ecadlib's to rewrite, move, mark as its own or (later) prune.
             # ecadlib's own: a row in the state file, or (the state file lost) one this plan's ledger published here
