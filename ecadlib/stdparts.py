@@ -1898,6 +1898,18 @@ MECHANICAL = {"TestPoint": ("TP",), "MountingHole": ("H", "MH"), "Fuse": ("F",),
                                                                                                     # library -> designators
 
 
+def fuse_kind(designator, text):
+    """'F' when the BOM line is a fuse by its own words, never the datasheet read's: every designator is a fuse's (F1,
+    F2) and the BOM's or the part search's text calls it a fuse (a PTC / resettable fuse too); else None. An
+    electronic fuse (an eFuse IC) is not one: it has pins of its own. Used by datasheet.number_unpolarised_pads and
+    librarian.put_datasheet's generic fuse symbol, each only on a land of exactly two pads."""
+    refs = {re.match(r"[A-Z]+", r).group(0) for r in re.findall(r"[A-Za-z]+(?=\d)", str(designator or "").upper())}
+    t = str(text or "")
+    if refs != {"F"} or re.search(r"(?i)\be-?fuse|electronic fuse|hot[ -]?swap|\bIC\b|controller|(?<!poly)switch\b", t):
+        return None
+    return "F" if re.search(r"(?i)\bfuses?\b|poly ?fuse|polyswitch|\bPPTC\b|(?<!non-)(?<!non )resettable", t) else None
+
+
 def mechanical_symbol(fp_source, designator, pads, text=""):
     """(symbol key, why) for a fuse, test point, mounting hole or 2-pad crystal built on one of KiCad's own lands of that library
     (fp_source 'kicad:TestPoint:TestPoint_Pad_D1.0mm', 'standard:Fuse:Fuse_1206_3216Metric'), or (None, why). Every

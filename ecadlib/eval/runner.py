@@ -423,7 +423,7 @@ class EvalReader(D.Reader):
             self.key = k
         return {"input_tokens": r["input_tokens"], "output_tokens": r["output_tokens"], "usd": r["usd"], "how": r["how"]}
 
-    def job(self, part, urls, package=None, pages=None, name=None, fp_needed=None, mpn=None, maker=None):
+    def job(self, part, urls, package=None, pages=None, name=None, fp_needed=None, mpn=None, maker=None, kind=None):
         if self.replay:
             f = self.replay / f"{_safe(part)}.json"
             if not f.exists():
@@ -432,13 +432,13 @@ class EvalReader(D.Reader):
             j = rec["job"]
             job = {"key": f"replay-{_safe(part)}", "name": name or part, "part": part, "package": package, "url": j["url"],
                    "where": j["where"], "offset": j["offset"], "headers": {}, "body": {"max_tokens": D.MAX_TOKENS},
-                   "prov": j["prov"], "recording": rec, "fp_needed": fp_needed}
+                   "prov": j["prov"], "recording": rec, "fp_needed": fp_needed, "kind": kind}
             data = self._replay_pdf(j["prov"] or {})
             if data is not None:                      # the PDF the read was given, for what is read from it in code
                 job["data"] = data                    # (active_low_from_pdf: a bar over a pin name; the land and
                 job["src_hash"] = j["prov"]["sha256"]   # pull-back pages, which need the text's cache key too)
         else:
-            job = super().job(part, urls, package, pages, name, fp_needed, mpn, maker)
+            job = super().job(part, urls, package, pages, name, fp_needed, mpn, maker, kind=kind)
         job["estimate"] = (job.get("recording") or {}).get("estimate") or self._estimate(job)
         self.used.setdefault(part, {"estimate": job["estimate"]})
         pv = job.get("prov") or {}                     # the PDF read: pinned by its SHA-256 (<set>.pins.json)
