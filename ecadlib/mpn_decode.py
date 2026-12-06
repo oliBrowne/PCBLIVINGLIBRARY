@@ -22,6 +22,8 @@ ERJ = {"XG": "01005", "1G": "0201", "2": "0402", "3": "0603", "6": "0805", "8": 
 # Taiyo Yuden MLCC size code (EMK107BJ105KA-T is an 0603), TDK CGA size digit (CGA3E2X7R1H104K080AA is an 0603)
 TY = {"042": "01005", "063": "0201", "105": "0402", "107": "0603", "212": "0805", "316": "1206", "325": "1210", "432": "1812"}
 CGA = {"1": "0201", "2": "0402", "3": "0603", "4": "0805", "5": "1206", "6": "1210", "8": "1812", "9": "2220"}
+# Rohm chip resistor size code (MCR03EZPFX2201 is a 2.2 kOhm 0603; ESR / KTR / UCR use the same code)
+ROHM = {"006": "0201", "01": "0402", "03": "0603", "10": "0805", "18": "1206", "25": "1210", "50": "2010", "100": "2512"}
 KOA = {"1H": "0201", "1E": "0402", "1J": "0603", "2A": "0805", "2B": "1206", "2E": "1210", "2H": "2010", "3A": "2512"}
 # tantalum case letter -> EIA metric case (KiCad CP_EIA-<case>_Kemet-<letter> / _AVX-<letter>): the cases both makers
 # give the same size and height for; others (KEMET E, R, S, T, U, V, W, X; AVX E, H, K ...) read as no case
@@ -43,6 +45,8 @@ RULES = [
     ("Stackpole RMCF/RMCP", "R", re.compile(r"^RMC[FP]" + IMP + r"[BDFGJ][TG]" + RKM + r"$"), 1, None, 2, "rkm"),
     ("Bourns CR", "R", re.compile(r"^CR" + IMP + r"-[BDFJ][XW]-" + EIA_R + r"E?LF$"), 1, None, 2, "eia"),
     ("KOA RK73", "R", re.compile(r"^RK73[HB](1H|1E|1J|2A|2B|2E|2H|3A)TT[DP]" + EIA_R + r"[BDFGJ]$"), 1, KOA, 2, "eia"),
+    ("Rohm MCR/ESR/KTR/UCR", "R", re.compile(r"^(?:MCR|ESR|KTR|UCR)(006|01|03|10|18|25|50|100)[A-Z]{3}[BDFGJ]X?"
+                                             + EIA_R + r"$"), 1, ROHM, 2, "eia"),
     ("UNI-ROYAL", "R", re.compile(r"^" + IMP + r"W[A-Z][BDFGJ](\d{4})T5E$"), 1, None, 2, "eia"),
     ("Murata GRM/GCM/GJM/GRT/GCJ/GQM", "C",
      re.compile(r"^(?:GRM|GCM|GJM|GRT|GCJ|GCQ|GQM|ZRB)(02|03|15|18|21|31|32|43|55)[0-9A-Z][0-9A-Z]{2}[0-9A-Z]{2}" + EIA_C +
@@ -231,6 +235,69 @@ def fill_lines(lines):
                     "wrong; fix the BOM line")
             ln["bom_hold"] = f"{ln['bom_hold']}; {hold}" if ln.get("bom_hold") else hold
     return filled
+
+
+# --- IC ordering codes: the package an IC maker's part number names (built-wrong hunt 2026-12-06) ---------------------
+# A part search can list a part with another member of its family's package (an MSOP-8 listing on a SOIC-8 'D' part);
+# the maker's own ordering code is a second, offline source for the package. Each maker's code table is published in
+# its datasheets' ordering information; a code not in the table, or a part number that does not fit the maker's form,
+# reads as nothing (never a guess). The package is written the way DigiKey writes it, so the librarian's package
+# check (package_clash) compares it like any part search's package.
+_SOIC = '{n}-SOIC (0.154", 3.90mm Width)'
+_SOICW = '{n}-SOIC (0.295", 7.50mm Width)'
+_TSSOP = '{n}-TSSOP (0.173", 4.40mm Width)'
+_MSOP = '{n}-TSSOP, {n}-MSOP (0.118", 3.00mm Width)'
+_SSOP = '{n}-SSOP (0.209", 5.30mm Width)'
+_DIP = '{n}-DIP (0.300", 7.62mm)'
+_SOT = {3: "TO-236-3, SC-59, SOT-23-3", 5: "SC-74A, SOT-753", 6: "SOT-23-6"}
+_SOT_THIN = {5: "SOT-23-5 Thin, TSOT-23-5", 6: "SOT-23-6 Thin, TSOT-23-6"}
+_SC70 = {3: "SC-70, SOT-323", 5: "5-TSSOP, SC-70-5, SOT-353", 6: "6-TSSOP, SC-88, SOT-363"}
+# TI package designators (ti.com "Package designators"). Codes not mapped (None) are listed so the longest code is
+# taken: INA219AIDCNR is DCN (SOT-23-8), never 'N' (PDIP)
+TI_CODES = {"D": _SOIC, "DW": _SOICW, "PW": _TSSOP, "DGK": _MSOP, "DGS": _MSOP, "DB": _SSOP, "N": _DIP, "P": _DIP,
+            "DBV": _SOT, "DCK": _SC70, "DDC": _SOT_THIN, "DBZ": {3: _SOT[3]}}
+for _c in ("DBQ", "DCN", "DCY", "DCT", "DDA", "DGN", "DGQ", "DGV", "DQE", "DRB", "DRC", "DRL", "DRV", "DRY", "DSG", "DSK",
+           "DSQ", "DYY", "NS", "PWP", "RGE", "RGT", "RGY", "RGW", "RHB", "RTE", "RTW", "RUM", "RSA", "RSE", "RUK", "RUG",
+           "RUC", "RVA", "YZP", "YZF", "YFF", "KTT", "KCS", "KVU", "LP", "DQN", "DPW", "DSF", "DBT", "DGG", "DL", "PM",
+           "PN", "PAG", "PFB", "PZ", "RHA", "RHH", "RGZ", "RTV", "RTJ", "RSN", "DRG", "DRN", "DRT", "DPN", "DMT", "DNT",
+           "DSE", "DQK", "DTB", "DRK", "DKD", "DGQ", "DAP", "DCQ", "DWP", "DPR", "DPF", "YKA", "DEF", "DSS", "NE",
+           "NT", "DBQR"):
+    TI_CODES.setdefault(_c, None)
+_TI = re.compile(r"^([A-Z]{2,}\d[A-Z0-9]*?)(" + "|".join(sorted(TI_CODES, key=len, reverse=True)) + r")(R|T)?(?:G4)?$")
+# Microchip: '-I/SN', '-E/ST', 'T-I/OT' (the letters after the slash)
+MCHP_CODES = {"SN": _SOIC, "SL": _SOIC, "SO": _SOICW, "ST": _TSSOP, "MS": _MSOP, "SS": _SSOP, "P": _DIP, "OT": _SOT}
+_MCHP = re.compile(r"^[A-Z]{2,}\d[A-Z0-9]*-[A-Z0-9]*?[IEHAV]/([A-Z]{1,3})$")
+# Nexperia / NXP / TI 74-series logic: 74HC4051D,653 / 74LVC1G08GW,125 / 74HC595PW-Q100J
+NXP_CODES = {"D": _SOIC, "PW": _TSSOP, "DB": _SSOP, "N": _DIP}
+_NXP = re.compile(r"^74[A-Z]{1,5}\d{1,5}(D|PW|DB|N|BQ|GW|GV|GM|GN|GS|GF|GX|DP|DC)(?:-Q100)?(?:,\d{3}|J|H|\d{3})?$")
+# onsemi standard ICs: MC33063ADR2G (SOIC), LM339DTBR2G (TSSOP), ...DWR2G (wide SOIC)
+ON_CODES = {"D": _SOIC, "DTB": _TSSOP, "DW": _SOICW}
+_ON = re.compile(r"^[A-Z]{2,}\d[A-Z0-9]*?(DTB|DW|D)R2G$")
+
+
+def ic_package(mpn, maker, pins):
+    """The package an IC maker's ordering code in `mpn` names, in DigiKey's wording, for a part with `pins` leads ->
+    (text, code) or None. `maker`: the BOM's or the part search's maker (the code tables are each maker's own)."""
+    from .providers import same_maker
+    s = re.sub(r"\s+", "", str(mpn or "")).upper()
+    mk = str(maker or "")
+    if not s or not mk or not isinstance(pins, int) or pins < 3:
+        return None
+    for names, rx, table in ((("Texas Instruments", "TI"), _TI, TI_CODES), (("Microchip Technology", "Microchip"), _MCHP,
+                                                                           MCHP_CODES),
+                             (("Nexperia", "NXP", "NXP Semiconductors", "Texas Instruments", "TI"), _NXP, NXP_CODES),
+                             (("onsemi", "ON Semiconductor"), _ON, ON_CODES)):
+        if not any(same_maker(mk, n) for n in names):
+            continue
+        m = rx.match(s)
+        if not m:
+            continue
+        code = m.group(2) if rx is _TI else m.group(1)
+        form = table.get(code)
+        text = form.get(pins) if isinstance(form, dict) else form.format(n=pins) if form else None
+        if text:
+            return text, code
+    return None
 
 
 def main(argv=None):
