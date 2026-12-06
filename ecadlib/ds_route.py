@@ -1344,7 +1344,9 @@ def prices(model, prompt_tokens=0):
     p = D.price_of(model)                             # Claude's table, else ecadlib.llm (a local endpoint is $0)
     if not p:
         return None
-    lp = LONG_PROMPT.get(model)
+    # by the model's plain name: a dated snapshot (claude-haiku-5-5-20260115) or a Bedrock id (us.anthropic.claude-...)
+    # is the same model at the same prices, and missed this table (full review 2026-11-23, 4.3)
+    lp = LONG_PROMPT.get(D.base_model(model))
     if lp and prompt_tokens > lp[0]:
         p = lp[1]
     return p
@@ -1391,7 +1393,7 @@ def usage_usd(model, usage, batch=False):
     p = prices(model, tin + cw + cr)
     if not p:
         return None
-    read = CACHE_READ.get(model, p[0] * 0.1)
+    read = CACHE_READ.get(D.base_model(model), p[0] * 0.1)
     usd = (tin * p[0] + cw * p[0] * D.CACHE_WRITE + cr * read + tout * p[1]) / 1e6
     return round(usd * (D.BATCH_DISCOUNT if batch else 1.0), 6)
 
