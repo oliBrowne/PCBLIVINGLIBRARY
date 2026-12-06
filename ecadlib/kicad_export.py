@@ -330,7 +330,15 @@ def symbol_from_schlib(path, name, notes, pick=None, pinless=False):
     multi = int(comp.get("PARTCOUNT", 2) or 2) > 2   # Altium part 0 (pins / graphics shared by every part) -> KiCad unit 0
     unit = lambda p: 0 if multi and p == 0 else max(1, p)
     owner = lambda r: (unit(int(r.get("OWNERPARTID", r.get("part", 1)) or 1)), int(r.get("OWNERPARTDISPLAYMODE", r.get("mode", 0)) or 0) + 1)
-    spots = {}                                # (part, mode, x, y, orient) -> first visible pin there
+    # (part, mode, x, y, orient) -> the visible pin there the others are stacked on: the one that shows its name or
+    # number (a stack converted from KiCad may list a hidden passive pin before the shown power pin; taking the first
+    # wrote the shown power_in pin back hidden, which KiCad ties to a net by its name), else the first
+    spots = {}
+    for r in recs[1:]:
+        if r.get("RECORD") == "2" and not r["conglomerate"] & 0x04:
+            had = spots.setdefault((r["part"], r["mode"], r["x"], r["y"], r["orient"]), r)
+            if not had["conglomerate"] & 0x18 and r["conglomerate"] & 0x18:
+                spots[(r["part"], r["mode"], r["x"], r["y"], r["orient"])] = r
     hidden_net = {int(r["OWNERINDEX"]): r.get("TEXT", "") for r in recs if r.get("RECORD") == "41"
                   and r.get("NAME") == "HiddenNetName" and str(r.get("OWNERINDEX", "")).lstrip("-").isdigit()}
     for ri, r in enumerate(recs[1:], 1):
@@ -345,14 +353,13 @@ def symbol_from_schlib(path, name, notes, pick=None, pinless=False):
                 K._note(notes, "hidden pins named after their Altium HiddenNetName (KiCad connects them by name)")
             spot = (r["part"], r["mode"], r["x"], r["y"], r["orient"])
             lead = spots.get(spot) if not r["conglomerate"] & 0x04 else None
+            lead = None if lead is r else lead
             etype = ETYPE_K.get(r["etype"], "passive")
             if r["conglomerate"] & 0x04 and hidden_net.get(ri):
                 etype = "power_in"                # only hidden power inputs join a net by name in KiCad
             if lead is not None:              # stacked on a visible pin (Altium joins pins at one point): KiCad shows one,
                 etype = "passive" if lead["etype"] == 7 else etype      # the rest hidden, passive under a power pin (KLC S4.3)
                 K._note(notes, "stacked pins written as one visible pin and hidden ones at the same spot")
-            elif not r["conglomerate"] & 0x04:
-                spots[spot] = r
             pin = ["pin", etype, _pin_shape(r["symbols"], r["num"], notes),
                    ["at", _num(x + L * d[0]), _num(y + L * d[1]), str((r["orient"] * 90 + 180) % 360)], ["length", _num(L)]]
             if r["conglomerate"] & 0x04 or lead is not None:

@@ -87,6 +87,31 @@ def test_shared_numbers_flags_two_word_names_and_complementary_outputs():
         assert SL.shared_numbers(pins(a, b)) == [], (a, b, SL.shared_numbers(pins(a, b)))
 
 
+def test_schlib_read_back_keeps_the_shown_pin_of_a_stack_shown():
+    """A KiCad symbol whose hidden stacked pin is listed before the pin it is stacked on (hidden passive VDD pin 1,
+    then the shown power_in VDD pin 2): read back from the released .SchLib (the KiCad export offline, or when the
+    source changed), the first pin at the spot was taken for the shown one, so pin 2 came back a HIDDEN power_in pin,
+    which KiCad joins to the net named VDD design-wide whatever the pin is wired to."""
+    from ecadlib import altium_lib as AL, kicad_import as K, kicad_export as X, sexpr
+    fx = '(effects (font (size 1.27 1.27)))'
+    src = f"""(kicad_symbol_lib (symbol "U" (pin_names (offset 1.016)) (property "Reference" "U" (at 0 0 0)) (property "Value" "U" (at 0 0 0))
+ (symbol "U_0_1" (rectangle (start -5.08 5.08) (end 5.08 -5.08) (stroke (width 0.254) (type default)) (fill (type background))))
+ (symbol "U_1_1"
+  (pin passive line (at 0 7.62 270) (length 2.54) hide (name "VDD" {fx}) (number "1" {fx}))
+  (pin power_in line (at 0 7.62 270) (length 2.54) (name "VDD" {fx}) (number "2" {fx}))
+  (pin passive line (at 0 7.62 270) (length 2.54) hide (name "VDD" {fx}) (number "5" {fx}))
+  (pin input line (at -7.62 0 0) (length 2.54) (name "A" {fx}) (number "3" {fx}))
+  (pin power_in line (at 0 -7.62 90) (length 2.54) (name "GND" {fx}) (number "4" {fx})))))"""
+    ks = sexpr.parse(src, keep_quotes=True)[1]
+    conv = K.convert_symbol([ks], "U", None, [], None, [])
+    with tempfile.TemporaryDirectory() as d:
+        AL.write_schlib(Path(d, "u.SchLib"), [conv])
+        back = X.symbol_from_schlib(Path(d, "u.SchLib"), "U", [])
+    got = {str(sexpr.first(p, "number")[1]): (p[1], "hide" in p) for u in sexpr.find(back, "symbol") for p in sexpr.find(u, "pin")}
+    assert got == {"1": ("passive", True), "2": ("power_in", False), "5": ("passive", True), "3": ("input", False),
+                   "4": ("power_in", False)}, got
+
+
 if __name__ == "__main__":
     import sys
     from tests import run_all
