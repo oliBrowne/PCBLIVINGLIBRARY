@@ -18,7 +18,7 @@ Edits live in <plan dir>/footprint_edits.json ({part: {rename: {old: new}, same_
 applied every time the librarian builds the part from its datasheet answer (librarian.put_datasheet), so a re-run
 of the librarian on the plan builds it. The edit is noted in the part's review notes, with who made it.
 API: load(base), apply(edits, res) -> (res, notes), table(plan, part, edits) -> {pads, problems, ...}."""
-import argparse, copy, datetime, json, re, sys
+import argparse, contextlib, copy, datetime, json, re, sys
 from pathlib import Path
 
 from .fsutil import write_text_atomic
@@ -32,16 +32,48 @@ def _base(plan):
     return p.parent if p.suffix.lower() == ".json" else p
 
 
+class DamagedEdits(ValueError):
+    """footprint_edits.json is there and cannot be used: unreadable, cut off, or not a JSON object of parts."""
+
+
 def load(base):
+    """The hand edits saved beside the plan, {} when there is no file. A file that is there and cannot be read (cut
+    off by a sync tool or a full disk, or some other JSON) is DamagedEdits naming it: read as "no edits", the next
+    edit would save over every other part's edits."""
     f = Path(base) / FILE
     try:
-        return json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
-    except (OSError, ValueError):
+        text = f.read_text(encoding="utf-8")
+    except FileNotFoundError:
         return {}
+    except (OSError, ValueError) as e:              # unreadable, a folder in its place, not UTF-8
+        raise DamagedEdits(_damaged(f, type(e).__name__)) from None
+    try:
+        edits = json.loads(text)
+    except (ValueError, RecursionError):
+        raise DamagedEdits(_damaged(f, "it is not whole JSON")) from None
+    if not isinstance(edits, dict) or not all(isinstance(v, dict) for v in edits.values()):
+        raise DamagedEdits(_damaged(f, "it is not a list of edits by part"))
+    return edits
+
+
+def _damaged(f, why):
+    return (f"{f} cannot be read ({why}), so the footprint edits made by hand are not known and nothing is saved over "
+            "it. Put back a good copy, or move the file away to start with no edits (each part's edits are then made "
+            "again with `ecadlib fp-edit`)")
 
 
 def save(base, edits):
     write_text_atomic(Path(base) / FILE, json.dumps(edits, indent=2, sort_keys=True) + "\n")
+
+
+@contextlib.contextmanager
+def _locked(plan):
+    """The plan's lock (approvals.plan_lock_dir: the one sign-offs take) around one read-change-write of the edits
+    file: the CLI and the ecadlib page (an edit asked over MCP) can save at once, and neither's edit is lost."""
+    from .approvals import plan_lock_dir
+    from .fsutil import plan_lock
+    with plan_lock(plan_lock_dir(_base(plan) / "plan.json"), wait=True):
+        yield
 
 
 def for_part(edits, *names):
@@ -317,34 +349,39 @@ def _print(t):
 def edit(plan, part, cmd, pairs=None, groups=None, mm=None, by=None, got=None, edits=None):
     """Save one edit of a part's datasheet footprint, as the CLI and the ecadlib page (an edit asked over MCP, which
     the person allows) make it -> the edits as saved. cmd: rename (pairs "OLD=NEW"), same-net (groups "A,B"), hole (mm,
-    default the IPC-2222 suggestion) or undo. by: who made it. ValueError for an edit that cannot be made."""
+    default the IPC-2222 suggestion) or undo. by: who made it. ValueError for an edit that cannot be made
+    (DamagedEdits when the edits file is there and unreadable: it is never saved over). The file is read, changed and
+    written under the plan's lock; `edits` is accepted for older callers and not used."""
     base = _base(plan)
-    edits = load(base) if edits is None else edits
     got = read(plan, part) if got is None else got
     if cmd != "undo" and not (got["spec"] or {}).get("pad_table"):
         # an edit kept for a SOIC / QFN / BGA would later rename the symbol's pins only
         raise ValueError(f"{part}: {NO_TABLE}: nothing to edit here, nothing saved (see ecadlib resolve)")
-    e = dict(edits.get(part) or {})
-    if cmd == "undo":
-        edits.pop(part, None)
+    with _locked(plan):
+        # read under the lock, never a copy read before it (the `edits` a caller holds may be a moment old: saving
+        # it whole would drop an edit of another part made since). A damaged file is DamagedEdits: nothing saved
+        edits = load(base)
+        e = dict(edits.get(part) or {})
+        if cmd == "undo":
+            edits.pop(part, None)
+            save(base, edits)
+            return edits
+        if cmd == "rename":
+            e["rename"] = dict(e.get("rename") or {}, **dict(rename_pairs(pairs)))
+        elif cmd == "hole":
+            from .datasheet import ipc_hole
+            mm = mm or ipc_hole(got["spec"])
+            if not isinstance(mm, (int, float)) or isinstance(mm, bool) or not 0.1 <= mm <= 10:
+                raise ValueError("hole: give the hole in mm, e.g. hole 0.8 (the read has no lead size to suggest one)")
+            e["hole"] = round(mm, 3)
+        elif cmd == "same-net":
+            e["same_net"] = (e.get("same_net") or []) + net_groups(groups)
+        else:
+            raise ValueError(f"unknown edit {cmd!r}: rename, same-net, hole or undo")
+        e.update(by=by or "", at=datetime.datetime.now().isoformat(timespec="seconds"))
+        edits[part] = e
         save(base, edits)
         return edits
-    if cmd == "rename":
-        e["rename"] = dict(e.get("rename") or {}, **dict(rename_pairs(pairs)))
-    elif cmd == "hole":
-        from .datasheet import ipc_hole
-        mm = mm or ipc_hole(got["spec"])
-        if not isinstance(mm, (int, float)) or isinstance(mm, bool) or not 0.1 <= mm <= 10:
-            raise ValueError("hole: give the hole in mm, e.g. hole 0.8 (the read has no lead size to suggest one)")
-        e["hole"] = round(mm, 3)
-    elif cmd == "same-net":
-        e["same_net"] = (e.get("same_net") or []) + net_groups(groups)
-    else:
-        raise ValueError(f"unknown edit {cmd!r}: rename, same-net, hole or undo")
-    e.update(by=by or "", at=datetime.datetime.now().isoformat(timespec="seconds"))
-    edits[part] = e
-    save(base, edits)
-    return edits
 
 
 def main(argv=None):
@@ -366,10 +403,10 @@ def main(argv=None):
     from .approvals import identity
     base = _base(a.plan)
     a.part = plan_name(a.plan, a.part)
-    edits = load(base)
     try:
+        edits = load(base)
         got = read(a.plan, a.part)
-    except FileNotFoundError as e:
+    except (FileNotFoundError, DamagedEdits) as e:
         print(f"ecadlib fp-edit: {e}", file=sys.stderr)
         return 2
     if a.cmd not in ("show", "undo") and not (got["spec"] or {}).get("pad_table"):
@@ -381,7 +418,10 @@ def main(argv=None):
         try:
             edits = edit(a.plan, a.part, a.cmd, pairs=getattr(a, "pairs", None), groups=getattr(a, "groups", None),
                          mm=getattr(a, "mm", None), by=None if a.cmd == "undo" else identity(a.user, cwd=base),
-                         got=got, edits=edits)
+                         got=got)
+        except DamagedEdits as e:                   # damaged between the read above and the save
+            print(f"ecadlib fp-edit: {e}", file=sys.stderr)
+            return 2
         except ValueError as e:
             ap.error(str(e))
     t = table(a.plan, a.part, edits)

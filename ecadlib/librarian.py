@@ -2828,7 +2828,14 @@ class Run:
         url, where = pdf.get("url") or job["url"], pdf.get("where") or job["where"]
         self.reading(st)                              # read: no refused-download advice left
         from . import fp_edit as FE                   # hand edits of this part's pad table (ecadlib fp-edit)
-        res, edited = FE.apply(FE.for_part(FE.load(self.out), st.get("name"), job.get("name"), job["part"]), res)
+        try:
+            saved = FE.load(self.out)
+        except FE.DamagedEdits as e:                  # the person's edits of this part are not known: not built as
+            saved = {}                                # read without them (a rename they made would be left out)
+            why = f"check: {e}"
+            st["verify"].append(why)
+            st["review"].append(why)
+        res, edited = FE.apply(FE.for_part(saved, st.get("name"), job.get("name"), job["part"]), res)
         if edited:
             st["tried"].extend(edited)
             st["review"].extend(edited)
