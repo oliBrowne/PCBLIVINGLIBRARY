@@ -132,13 +132,17 @@ const good = () => ({ schema: 1, version: "0.4.1", installed: "pip", os: "Window
   const all = await Promise.all([1, 2, 3, 4].map((n) => ep.handle(good(), gh, { store: s, ip: `9.9.9.${n}` })));
   assert.strictEqual(gh.issues.length, 1, JSON.stringify(all));
 
-  // 8. the Redis store speaks the REST protocol (INCR + EXPIRE, SET NX EX)
-  const sent = [];
-  const fakeFetch = async (url, o) => { const a = JSON.parse(o.body); sent.push(a); return { ok: true, json: async () => ({ result: a[0] === "INCR" ? 1 : "OK" }) }; };
+  // 8. the Redis store speaks the REST protocol: a new counter is made with its expiry in one command (SET NX EX),
+  //    an existing one is raised (INCR)
+  const sent = []; const has = new Set();
+  const fakeFetch = async (url, o) => { const a = JSON.parse(o.body); sent.push(a);
+    if (a[0] === "SET") { const fresh = !has.has(a[1]); has.add(a[1]); return { ok: true, json: async () => ({ result: fresh ? "OK" : null }) }; }
+    return { ok: true, json: async () => ({ result: 2 }) }; };
   const rs = ep.redisStore("https://kv.example/", "t", fakeFetch);
   assert.strictEqual(await rs.incr("k", 60), 1);
+  assert.strictEqual(await rs.incr("k", 60), 2);
   assert.strictEqual(await rs.once("o", 60), true);
-  assert.deepStrictEqual(sent, [["INCR", "k"], ["EXPIRE", "k", 60], ["SET", "o", "1", "NX", "EX", 60]]);
+  assert.deepStrictEqual(sent, [["SET", "k", "1", "NX", "EX", 60], ["SET", "k", "1", "NX", "EX", 60], ["INCR", "k"], ["SET", "o", "1", "NX", "EX", 60]]);
 
   // 9. the HTTP wrapper: POST only, and off without a token
   const res = () => ({ code: 0, headers: {}, status(c) { this.code = c; return this; }, json(j) { this.j = j; return this; }, setHeader(k, v) { this.headers[k] = v; } });
