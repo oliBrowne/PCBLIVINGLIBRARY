@@ -179,3 +179,51 @@ def test_exposed_pad_vias_and_tabs_are_not_counted_as_pins():
     tab = _mod([(1, -2.3, -3.15, 0.95, 2.0), (2, 0, -3.15, 0.95, 2.0), (3, 2.3, -3.15, 0.95, 2.0), (4, 0, 3.15, 3.25, 2.0)])
     read = {"package_type": "gullwing", "pin_count": 3, "pitch": {"nom": 2.3}, "tab": {"number": "4"}}
     assert L.read_land_clash(read, tab, "SOT-223-3_TabPin4") is None
+
+
+# ------------------------------------------------------------------ round 3 (fresh parts)
+
+def test_more_chip_series_size_codes():
+    from ecadlib import stdparts as SP
+    for mpn, maker, want in (("ERA-3AEB102V", "Panasonic", ("R", "0603")), ("CRA2512-FZ-R020ELF", "Bourns", ("R", "2512")),
+                             ("MPZ1608S221ATA00", "TDK", ("L", "0603")), ("MPZ2012S601AT000", "TDK", ("L", "0805")),
+                             ("APT1608SGC", "Kingbright", ("LED", "0603")), ("LTST-C193TBKT-5A", "Lite-On Inc.", ("LED", "0603")),
+                             ("LTST-C150GKT", "Lite-On", ("LED", "1206")), ("150060VS75000", "Wurth Elektronik", ("LED", "0603")),
+                             ("0467.500NR", "Littelfuse Inc.", ("F", "0603"))):
+        assert SP.mpn_size(mpn, maker) == want, (mpn, SP.mpn_size(mpn, maker))
+    assert SP.mpn_size("APT1608SGC", "Yageo") == (None, None)          # another maker's number of that form
+
+
+def test_a_chip_led_listed_with_another_size_holds():
+    from ecadlib import release_check as RC
+    item = {"parameters": [{"name": "Manufacturer Part Number", "value": "LTST-C193TBKT-5A"},
+                           {"name": "Manufacturer", "value": "Lite-On Inc."}],
+            "footprint": {"source": "standard:LED_SMD:LED_0805_2012Metric"}, "source": {"footprint": "standard:LED_SMD:LED_0805_2012Metric"}}
+    assert RC.chip_size_problem(item)
+
+
+def test_milliohm_value_against_the_description_holds():
+    it = {"parameters": [{"name": "Manufacturer Part Number", "value": "CRA2512-FZ-R020ELF"}, {"name": "Value", "value": "200mR"}],
+          "folder": "Components/Resistors"}
+    assert L.value_clash(it, {"value": "200mR"}, {"src_description": "RES 0.02 OHM 1% 3W 2512"})
+    it["parameters"][1]["value"] = "20mR"
+    assert not L.value_clash(it, {"value": "20mR"}, {"src_description": "RES 0.02 OHM 1% 3W 2512"})
+
+
+def test_three_lead_read_against_an_sc70_land_holds():
+    sot23 = _mod([(1, -1.1, -0.95, 1.0, 0.6), (2, -1.1, 0.95, 1.0, 0.6), (3, 1.1, 0, 1.0, 0.6)])
+    sc70 = _mod([(1, -0.95, -0.65, 0.9, 0.4), (2, -0.95, 0.65, 0.9, 0.4), (3, 0.95, 0, 0.9, 0.4)])
+    for pitch in (0.95, 1.9):                         # a read may give e (0.95) or e1 (1.9)
+        read = {"package_type": "gullwing", "pin_count": 3, "pitch": {"nom": pitch}}
+        assert L.read_land_clash(read, sot23, "SOT-23") is None
+        assert "pitch" in L.read_land_clash(read, sc70, "SOT-323_SC-70")
+
+
+def test_round3_review_no_false_holds():
+    from ecadlib import stdparts as SP
+    assert SP.mpn_size("LTST-C195KGJRKT", "Lite-On") == (None, None)      # bicolor, four pads: no chip size
+    name, why = SP.footprint_for(["0603"], "D", "LTST-C191KRKT", maker="Lite-On")
+    assert name, why                                                     # a chip LED filed under diodes
+    dpak = _mod([(1, -2.28, 4.0, 1.2, 1.6), (3, 2.28, 4.0, 1.2, 1.6), (4, 0, -2.0, 6.4, 5.8)])
+    read = {"package_type": "gullwing", "pin_count": 3, "pitch": {"nom": 4.56}}
+    assert L.read_land_clash(dict(read, pin_count=4), dpak + "", "TO-252-3_TabPin4") is None
