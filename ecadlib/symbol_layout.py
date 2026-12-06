@@ -526,12 +526,35 @@ def relayout(sym, rules=None, split=None):
 
 
 # ------------------------------------------------------------------ checks
+def _rest(name):
+    """What a name says after its primary word, for telling two signals apart: 'Drain 2' -> '2', 'VDD (1.8V)' ->
+    '1.8V', 'OUT A' -> 'A'; '' for a one-word name, a port pin (PA9/USART1_TX is pad PA9 whatever its function) and NC."""
+    s = plain(name).strip()
+    if port_of(name) or primary(name) == "NC":
+        return ""
+    s = s[1:] if s.startswith("/") and len(s) > 1 else s
+    m = re.search(r"[/,;(\s]", s)
+    return re.sub(r"[\s()]+", "", s[m.start():]).strip("/,;").upper() if m and m.start() else ""
+
+
+def _low(name):
+    """True for a name written active low ('~{Q}', 'Q\\', '/OE', 'RESET#', 'nRESET', 'RESET_N', a combining overline)."""
+    from .fingerprint import canon_pin_name
+    n = str(name or "")
+    return "\u0305" in n or "\u0304" in n or bool(re.match(r"[\u203e!]\w", n)) or "~" in canon_pin_name(n) \
+        or primary(n).upper() != _key(n)                   # '_B' / '_L' / '*', as _key reads them
+
+
 def same_signal(a, b):
     """Two pin names on one number are one signal: the same name, or a supply's / ground's / exposed pad's stack
-    (VSS and VSS_2). IN_1 and IN_2, OUT_1 and OUT_2 are two signals."""
+    (VSS and VSS_2). IN_1 and IN_2, OUT_1 and OUT_2 are two signals; so are 'Drain 1' and 'Drain 2' (names that say
+    something different after their first word) and Q and ~{Q} (one active low, one not) (fuzz 2026-12-06)."""
+    ra, rb = _rest(a), _rest(b)
+    if ra and rb and ra != rb:
+        return False
     if all(classify({"name": stack_key(x)}) in POWER_GROUPS - {"power_out"} for x in (a, b)):
         return stack_key(a) == stack_key(b)                # two supplies: VCC and VCC_B are two rails (_rail)
-    return _key(a) == _key(b)
+    return _key(a) == _key(b) and _low(a) == _low(b)
 
 
 def unique_pins(pins):

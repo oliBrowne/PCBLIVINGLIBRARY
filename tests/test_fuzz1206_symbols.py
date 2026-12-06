@@ -70,6 +70,23 @@ def test_numbering_hold_holds_two_swapped_numbered_signals():
     assert hold("VDD_2", "VDD_3", **{"1": "VDD_1", "2": "VDD_4"}) is None      # instances 1..4 of one supply
 
 
+def test_shared_numbers_flags_two_word_names_and_complementary_outputs():
+    """One pad, two signals (R-SY-3) compared the names' first word with the overbar dropped: 'Drain 1' and 'Drain 2'
+    (a dual MOSFET), 'IO 1' / 'IO 2', 'OUT A' / 'OUT B', 'VDD (3.3V)' / 'VDD (1.8V)' and a flip-flop's Q / ~{Q} on
+    one pin number passed the release check, and unique_pins dropped the second pin from a re-laid-out symbol."""
+    from ecadlib import symbol_layout as SL
+    pins = lambda a, b: [{"num": "5", "name": a}, {"num": "5", "name": b}]
+    for a, b in (("Drain 1", "Drain 2"), ("IO 1", "IO 2"), ("OUT A", "OUT B"), ("VDD (3.3V)", "VDD (1.8V)"),
+                 ("A(1)", "A(2)"), ("Q", "~{Q}"), ("Q", "Q\u0305"), ("Y", "Y\\"), ("OE", "/OE")):
+        assert SL.shared_numbers(pins(a, b)), (a, b)
+        assert len(SL.unique_pins(pins(a, b))) == 2, (a, b)
+    # one signal written two ways, or one pad's name with and without its second function, is still one signal
+    for a, b in (("~{RESET}", "RESET#"), ("R\\E\\S\\E\\T\\", "/RESET"), ("RESET_N", "RESET_B"), ("PA9/USART1_TX", "PA9/I2C1_SCL"),
+                 ("PA9", "PA9/USART1_TX"), ("SDA", "SDA/WP"), ("NC", "N/C"), ("EP", "EP (GND)"), ("GND", "GND (EP)"),
+                 ("VSS", "VSS_2"), ("Vin", "VIN"), ("Drain 1", "DRAIN  1")):
+        assert SL.shared_numbers(pins(a, b)) == [], (a, b, SL.shared_numbers(pins(a, b)))
+
+
 if __name__ == "__main__":
     import sys
     from tests import run_all
