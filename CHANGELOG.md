@@ -227,6 +227,30 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
 - Lines with no part number: words that say nothing about the build (EAGLE's "European symbol", makers, function
   notes, DNP) no longer hold a plain resistor or capacitor; a word holds when it names another build (tantalum, array,
   network, MELF, thermistor ...), and short codes must still be understood.
+- **Footprint edits made by hand are no longer lost** (2026-12-06 review). A `footprint_edits.json` that was cut
+  off or held something else (a sync conflict, a full disk) was read as "no edits", and the next edit of any part
+  saved over it: every other part's renamed pads, same-net groups and confirmed holes were gone with no warning. Now
+  `ecadlib fp-edit`, the ecadlib page and the librarian say the file cannot be read and name it, nothing is saved
+  over it, and a part built from a datasheet is held until the file is put right. Two edits made at the same moment
+  (two terminals, or the page and the command line) now both stay.
+- **A JSON file that is not a plan, given as the plan,** is said in one line ("not a librarian plan") by `approve`,
+  `parity`, `resolve`, `review`, `part`, `where-used`, the librarian's re-run and `rebuild --check`, as
+  `kicad-export` and `release-check` already did. Before, they stopped with "internal error" and saved a bug report.
+- **A damaged `.xlsx` BOM** (a broken download or sync) gives the "not a readable Excel workbook" message in every
+  BOM command instead of an internal error.
+- **Very long BOM cells no longer take minutes.** A part number, value, footprint, maker, quantity or description
+  cell over 1,000 characters (a datasheet link: 4,000; any cell: 32,767, the most a spreadsheet cell holds) is not
+  read: its line is held and says which cell to shorten. A designator list is read up to 32,767 characters, so a
+  line of thousands of decoupling capacitors is fine. One cell of 80,000 characters used to take one to three minutes.
+- **`step-gen` checks a package spec file the way `footprint gen` does.** A dimension typed as text or a list, a
+  number that is not finite, a size over a metre or more than 10,000 pins gives one line saying which field is
+  wrong; before it was an internal error, or ran for minutes with nothing printed. `footprint gen` takes a count
+  written as `0.0` or `8.0`.
+- **`symbol`: a name Altium cannot store** (an emoji, a line break) is said as a plain error with no bug report, and
+  a symbol too large for one Altium part says so and suggests `--split`.
+- **Record files holding the wrong kind of JSON** (`null`, a list): `librarian_state.json`, `library.usage.json` and
+  a DbLib folder's `ecadlib_sync.json` are named in a plain message, as a file that is not JSON at all already was.
+- **A designator or quantity with thousands of digits** no longer stops the run.
 
 ### Changed
 
