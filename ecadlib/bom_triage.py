@@ -1001,7 +1001,7 @@ def read_bom(path, columns=None, rules=None, root=None):
         if note:
             d["bom_note"] = "; ".join(note)
         if lines and d.get("designator") and not any(v for f, v in d.items() if f != "designator"):
-            prev, q = lines[-1], re.match(r"\s*(\d+)", lines[-1].get("qty", ""))
+            prev, q = lines[-1], re.match(rf"\s*({_COUNT})(?!\d)", lines[-1].get("qty", ""))
             if q and count_refs(prev["designator"]) < int(q.group(1)) and _same_classes(d["designator"], prev["designator"]) \
                     and count_refs(prev["designator"] + ", " + d["designator"]) <= int(q.group(1)):
                 prev["designator"] += ", " + d["designator"]            # designator list wrapped onto the next row
@@ -1011,7 +1011,7 @@ def read_bom(path, columns=None, rules=None, root=None):
         q = re.fullmatch(r"(\d+)(?:,0{1,2}|\.0+)", d.get("qty", ""))
         if q:                                                            # '1,0' / '2,00' (European Excel), '1.0':
             d["qty"] = q.group(1)                                        # not 10 / 200 pieces ('1,000' stays 1000)
-        q = re.fullmatch(r"(\d+),000", d.get("qty", "")) if decimal_comma else None
+        q = re.fullmatch(rf"({_COUNT}),000", d.get("qty", "")) if decimal_comma else None
         if q and count_refs(d.get("designator", "")) == int(q.group(1)):   # a ';' (decimal-comma) CSV: '1,000' on one
             d["qty"] = q.group(1)                                        # designator is 1,000 = 1 piece
         if _is_total(d) or not any(v for f, v in d.items() if f not in ("qty", "dnp", "fitted", "bom_note", "bom_hold")):
@@ -1064,6 +1064,8 @@ def read_bom(path, columns=None, rules=None, root=None):
     return lines, mapping
 
 
+_COUNT = r"\d{1,18}"            # a quantity or a designator's number: digits a person types. Python refuses int() of
+                                # more than 4300 digits (a cell of pasted digits), so longer runs are never counted
 HEADER_ROWS = 50                                                 # title blocks and blank rows above the header
 
 
@@ -1112,7 +1114,7 @@ def _fraction_fits(cells, vj, col, shapes=(), left=None):
     q, ref = cells[qj + (qj > vj)], cells[dj + (dj > vj)] if dj is not None else ""
     if not q and qj < vj:                                # a blank Qty before Value: nothing to check
         return True
-    return bool(re.fullmatch(r"\d+(?:\.0*)?", q)) and (not ref or count_refs(ref) == int(float(q)))   # '1.0': Excel
+    return bool(re.fullmatch(rf"{_COUNT}(?:\.0*)?", q)) and (not ref or count_refs(ref) == int(q.partition(".")[0]))   # '1.0': Excel
 
 
 def header_row(raw, columns=None):
@@ -1197,7 +1199,7 @@ def _fill_merged(df, full, kept, spans, h, columns=None):
         for r0, c0, r1, c1 in spans:           # below with no Qty continue its designator list (read_bom joins them)
             if c0 != c1 or r1 <= r0 or r0 not in pos:
                 continue
-            q = re.match(r"\s*(\d+)", str(df.iat[pos[r0], qj]))
+            q = re.match(rf"\s*({_COUNT})(?!\d)", str(df.iat[pos[r0], qj]))
             if q and count_refs(str(df.iat[pos[r0], dj])) < int(q.group(1)):
                 grouped |= {r for r in range(r0 + 1, r1 + 1) if r in pos and not str(df.iat[pos[r], qj]).strip()}
     for r0, c0, r1, c1 in spans:
@@ -1807,7 +1809,7 @@ def _ref_spans(s):
     s = re.sub(r"(?<=[0-9A-Za-z])\s*([-–—~～:]|\.\.|\s(?i:to)\s)\s*(?=[A-Za-z]*\d)", "-",
                str(s or "").strip())                             # 'R1 – R4', 'C1~C4', 'R1..R4', 'R1 to R4' -> 'R1-R4'
     for tok in re.split(r"[,;/&+\s]+", s):
-        m = re.fullmatch(r"([A-Za-z]+)(\d+)[A-Za-z]?(?:-(?:\1)?(\d+)[A-Za-z]?)?", tok)
+        m = re.fullmatch(rf"([A-Za-z]+)({_COUNT})[A-Za-z]?(?:-(?:\1)?({_COUNT})[A-Za-z]?)?", tok)
         if not m:
             if re.fullmatch(r"[A-Za-z]+\d+[A-Za-z0-9_.]*", tok):   # Altium channel designators (R1_CH1, R1_A): one each
                 yield None, tok.upper(), None
@@ -1951,7 +1953,7 @@ def triage(lines, index, provs, http, shared=None):
                         r"([-/ ]\d{2,4})?|(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[-/ ]\d{1,4}", ln.get("mpn", "")):
             notes.append(f"MPN '{ln['mpn']}' looks like a date Excel made of the part number; re-export the BOM with the "
                          "MPN column formatted as text")
-        nref, qm = count_refs(ln.get("designator", "")), re.fullmatch(r"\s*(\d+)\s*", ln.get("qty", ""))
+        nref, qm = count_refs(ln.get("designator", "")), re.fullmatch(rf"\s*({_COUNT})\s*", ln.get("qty", ""))
         if nref and qm and int(qm.group(1)) != nref:
             notes.append(f"Qty {qm.group(1)} but {nref} designator(s) ({ln['designator'][:60]}): check the BOM line")
         if ln.get("lcsc_invalid"):

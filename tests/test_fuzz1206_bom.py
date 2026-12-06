@@ -33,3 +33,43 @@ def test_deduped_bom_copy_keeps_a_trailing_empty_cell_and_the_delimiter(tmp_path
     out, _ = DD.remap_bom(bom, [], tmp_path / "b_deduped.csv", columns={})
     assert T.read_bom(out)[0] == before
     assert out.read_text(encoding="utf-8-sig").splitlines()[0] == "Designator;Value;Footprint;"
+
+
+def _triage_cli(tmp_path, header, rows, delimiter=","):
+    """Run `ecadlib triage` on a CSV with no sources; -> (exit code, report rows)."""
+    import contextlib, io
+    from ecadlib import bom_triage as T
+    bom = tmp_path / "bom.csv"
+    with open(bom, "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f, delimiter=delimiter)
+        w.writerow(header)
+        w.writerows(rows)
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        rc = T.main([str(bom), "--providers", "", "--offline", "-o", str(tmp_path / "out" / "t"),
+                     "--cache", str(tmp_path / "cache")])
+    rep = tmp_path / "out" / "t.csv"
+    return rc, (list(csv.DictReader(open(rep, encoding="utf-8-sig", newline=""))) if rep.is_file() else [])
+
+
+@lite
+def test_a_cell_of_thousands_of_digits_is_no_internal_error(tmp_path):
+    """Python refuses int() of a string of more than 4300 digits with a ValueError: a Qty or designator cell that long
+    (a pasted barcode / a corrupt export) ended `ecadlib triage` with 'internal error', or refused the whole BOM with
+    'Exceeds the limit (4300 digits) for integer string conversion'."""
+    from ecadlib import bom_triage as T
+    big = "9" * 5000
+    head = ["Designator", "Qty", "Value", "MPN"]
+    for k, row in enumerate((["R1", big, "10k", "RC0603FR-0710KL"],           # Qty
+                             ["R" + big, "1", "10k", "RC0603FR-0710KL"],      # designator
+                             ["R1-R" + big, "1", "10k", "RC0603FR-0710KL"],   # range end
+                             ["R1", big + ".0", "10k", "RC0603FR-0710KL"])):
+        d = tmp_path / str(k)
+        d.mkdir()
+        rc, rows = _triage_cli(d, head, [row, ["R2", "1", "1k", "RC0603FR-071KL"]])
+        assert not rc and [r["mpn"] for r in rows] == ["RC0603FR-0710KL", "RC0603FR-071KL"], (k, rc)
+    rc, rows = _triage_cli(tmp_path, head, [["R1", big + ",000", "10k", "X1"]], delimiter=";")   # the ';' file's 1,000
+    assert not rc and len(rows) == 1
+    rc, rows = _triage_cli(tmp_path, head, [["R1, R2, R3, R4", big, "10k", "RC0603FR-0710KL"], ["R5", "", "", ""]])
+    assert not rc and len(rows) == 2                                # a designator-only row after it
+    assert T.count_refs("R1-R4, C" + big) == 5 and T.ref_keys("R" + big) == {"R" + big}
+    assert T.count_refs("R1-R4") == 4 and T.count_refs("R999999999") == 1   # as before
