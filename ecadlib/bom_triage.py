@@ -494,17 +494,28 @@ def _decode_line(b):
 
 class _HtmlTables(HTMLParser):
     """Every <table> of an HTML page as rows of cell text. A colspan pads the row with empty cells and a rowspan
-    leaves an empty cell in the rows below, as an unmerged spreadsheet cell does; <script> / <style> text is dropped;
-    a nested table is its own table."""
-    MAX_SPAN = 64
+    leaves an empty cell in the rows below (to the end of its <thead> / <tbody>, as a browser clips it), as an unmerged
+    spreadsheet cell does; <script> / <style> text is dropped; a block tag or <br> inside a cell is a space. A table
+    whose cells cannot be read for sure is marked bad and never used: a span over MAX_SPAN, more than MAX_COLS
+    columns, a table / form field / struck-out / superscript / hidden element inside a cell (their text would be glued
+    to the cell's, or lost)."""
+    MAX_SPAN, MAX_COLS = 64, 256
+    UNSAFE = {"sup", "sub", "del", "s", "strike", "select", "option", "input", "textarea", "button"}
+    BLOCK = {"br", "div", "p", "li", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "hr"}
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.tables, self.open, self.skip = [], [], 0
 
-    def _span(self, attrs, name):
-        m = re.match(r"\s*(\d{1,4})", dict(attrs).get(name) or "")
-        return min(max(int(m.group(1)), 1), self.MAX_SPAN) if m else 1
+    def _span(self, t, attrs, name):
+        raw = dict(attrs).get(name)
+        if raw is None:
+            return 1
+        m = re.fullmatch(r"\s*(\d{1,9})\s*", raw)
+        if not m or not 1 <= int(m.group(1)) <= self.MAX_SPAN:          # rowspan=0 ('to the end'), a huge span
+            t["bad"] = True
+            return 1
+        return int(m.group(1))
 
     def _end_cell(self, t):
         if t["cell"] is None:
@@ -512,14 +523,23 @@ class _HtmlTables(HTMLParser):
         text, (cols, rows) = re.sub(r"\s+", " ", "".join(t["cell"])).strip(), t["span"]
         t["cell"] = None
         for k in range(cols):
+            if len(t["row"]) > self.MAX_COLS:
+                t["bad"] = True
+                break
             if rows > 1:
                 t["down"][len(t["row"])] = rows - 1
             t["row"].append(text if k == 0 else "")
 
     def _fill_down(self, t):
-        while t["down"].get(len(t["row"]), 0) > 0:                        # a cell above spans into this row
-            t["down"][len(t["row"])] -= 1
+        while len(t["row"]) in t["held"] and len(t["row"]) <= self.MAX_COLS:   # a cell above spans into this row
             t["row"].append("")
+
+    def _start_row(self, t):
+        self._end_row(t)
+        t["row"] = []
+        t["held"] = {c for c, n in t["down"].items() if n > 0}          # every span above counts this row, reached
+        for c in t["held"]:                                               # by its cells or not
+            t["down"][c] -= 1
 
     def _end_row(self, t):
         self._end_cell(t)
@@ -528,23 +548,40 @@ class _HtmlTables(HTMLParser):
             t["rows"].append(t["row"])
             t["row"] = None
 
+    @staticmethod
+    def _hidden(attrs):
+        a = dict(attrs)
+        return "hidden" in a or bool(re.search(r"display\s*:\s*none|visibility\s*:\s*hidden", a.get("style") or "", re.I))
+
     def handle_starttag(self, tag, attrs):
         if tag in ("script", "style"):
             self.skip += 1
-        elif tag == "table":
-            self.open.append({"rows": [], "row": None, "cell": None, "span": (1, 1), "down": {}})
-        elif self.open:
-            t = self.open[-1]
-            if tag == "tr":
-                self._end_row(t)
-                t["row"] = []
-            elif tag in ("td", "th"):
-                self._end_cell(t)
-                if t["row"] is None:
-                    t["row"] = []
-                self._fill_down(t)
-                t["cell"], t["span"] = [], (self._span(attrs, "colspan"), self._span(attrs, "rowspan"))
-            elif tag == "br" and t["cell"] is not None:
+            return
+        if tag == "table":
+            if self.open and self.open[-1]["cell"] is not None:
+                self.open[-1]["bad"] = True                               # a table inside a cell: its text is not the cell's
+            self.open.append({"rows": [], "row": None, "cell": None, "span": (1, 1), "down": {}, "held": set(), "bad": False})
+            return
+        if not self.open:
+            return
+        t = self.open[-1]
+        if tag in ("thead", "tbody", "tfoot"):
+            self._end_row(t)
+            t["down"] = {}                                                # a rowspan ends with its row group
+        elif tag == "tr":
+            self._start_row(t)
+        elif tag in ("td", "th"):
+            self._end_cell(t)
+            if t["row"] is None:
+                self._start_row(t)
+            self._fill_down(t)
+            t["cell"], t["span"] = [], (self._span(t, attrs, "colspan"), self._span(t, attrs, "rowspan"))
+            if self._hidden(attrs):
+                t["bad"] = True
+        elif t["cell"] is not None:
+            if tag in self.UNSAFE or self._hidden(attrs):
+                t["bad"] = True
+            elif tag in self.BLOCK:
                 t["cell"].append(" ")
 
     def handle_startendtag(self, tag, attrs):
@@ -560,9 +597,14 @@ class _HtmlTables(HTMLParser):
                 self._end_cell(t)
             elif tag == "tr":
                 self._end_row(t)
+            elif tag in ("thead", "tbody", "tfoot"):
+                self._end_row(t)
+                t["down"] = {}
             elif tag == "table":
                 self._end_row(t)
-                self.tables.append(self.open.pop()["rows"])
+                self.tables.append(self.open.pop())
+            elif tag in self.BLOCK and t["cell"] is not None:
+                t["cell"].append(" ")
 
     def handle_data(self, data):
         if not self.skip and self.open and self.open[-1]["cell"] is not None:
@@ -572,23 +614,39 @@ class _HtmlTables(HTMLParser):
         super().close()
         while self.open:                                                  # a page cut off before </table>
             self._end_row(self.open[-1])
-            self.tables.append(self.open.pop()["rows"])
+            self.tables.append(self.open.pop())
 
 
-def _html_table_rows(text):
-    """The rows of the biggest table of an HTML page (KiCad's bom2grouped_html script, KiBoM's HTML output, Altium's
-    HTML BOM export, a web tool's '.xls'), or None when the page has no table of two or more rows of two or more
-    cells (an interactive BOM page keeps its data in a script)."""
+def _html_bom_header(rows):
+    """True when one of a table's first HEADER_ROWS rows is a BOM header: a Designator column and at least one of
+    MPN / Value / Footprint / Description / Qty beside it (a glossary or a help table that only mentions them is not)."""
+    for r in rows[:HEADER_ROWS]:
+        got = map_headers([str(c).strip() for c in r]).keys()
+        if "designator" in got and got & {"mpn", "value", "footprint", "description", "qty"}:
+            return True
+    return False
+
+
+def _html_table_rows(p, text):
+    """The rows of the one BOM table of an HTML page (KiCad's bom2grouped_html script, KiBoM's HTML output, Altium's
+    HTML BOM export, a web tool's '.xls'). None when the page has no table with a BOM header (an interactive BOM
+    keeps its data in a script; a glossary), or when that table cannot be read for sure (see _HtmlTables): the
+    caller refuses the file. Two BOM tables on one page (fitted + not fitted, a BOM + a placement list) are refused
+    by name: which one is the BOM is not ecadlib's guess to make."""
     parser = _HtmlTables()
     try:
         parser.feed(text)
         parser.close()
     except Exception:                                                     # html.parser on broken markup
         return None
-    best = max(parser.tables, key=lambda rows: sum(1 for r in rows if sum(1 for c in r if c) > 1), default=None)
-    if not best or sum(1 for r in best if sum(1 for c in r if c) > 1) < 2:
+    boms = [t for t in parser.tables if _html_bom_header(t["rows"])]
+    if len(boms) > 1:
+        raise ValueError(f"{p}: this HTML page holds {len(boms)} tables that look like a BOM; save the one you want "
+                         "as CSV or .xlsx and run again")
+    if not boms or boms[0]["bad"]:
         return None
-    return [r for r in best if any(r)]
+    rows = [r for r in boms[0]["rows"] if any(r)]
+    return rows if len(rows) > 1 else None
 
 
 def _read_csv(p, widths=None):
@@ -617,7 +675,7 @@ def _read_csv(p, widths=None):
     head = text.lstrip()[:4096].lower()
     if re.match(r"(<\?xml[^>]*>\s*)?<(!doctype\s+html|html\b|table\b)", head) or \
             "urn:schemas-microsoft-com:office:spreadsheet" in head:      # '.xls' saved by web tools: HTML / XML 2003
-        table = _html_table_rows(text) if "<table" in text.lower() else None   # KiCad / KiBoM / Altium HTML BOMs
+        table = _html_table_rows(p, text) if "<table" in text.lower() else None   # KiCad / KiBoM / Altium HTML BOMs
         if not table:
             raise ValueError(f"{p}: this file is an HTML page or Excel 2003 XML, not a CSV or workbook; open it in "
                              "Excel and save it as .xlsx or CSV")
