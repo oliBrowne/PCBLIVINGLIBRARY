@@ -97,7 +97,12 @@ From the 2026-11-23 code review. None of these was seen being used.
   one row per size code) is now checked on the row whose size code the part's own ordering line prints, with the gap,
   pad length and pad width told apart by the table's and the drawing's letters; a read that is not that row is held
   as disagreeing. A standard part and its vibration-proof twin on one line are told apart only by the column header
-  over each and the land page's section headings, else the part stays held. A saved second read that names another
+  over each and the land page's section headings, else the part stays held. The row is taken only from the ordering
+  table's size-code column, the case size the row prints must be on the part's line, the PDF must be of the one
+  series the part number carries, and when the land page heads its tables ("Standard products") the column header
+  over the part number must name that heading, twin or not (EEE-FC1V101P, whose list prints only "Part No.", stays
+  held). A lone land drawing printed at 2:1 and IHLP sheets with two captioned layouts are not confirmed: wrong lands
+  agreed on the real sheets. A saved second read that names another
   part of the series is no longer used, and a polarized part whose read-built land has no polarity mark is not
   released.
 - **KiCad's own land found by name in three more cases.** A pin count that KiCad writes with a leading zero now

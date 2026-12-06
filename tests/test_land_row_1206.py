@@ -22,8 +22,8 @@ def land_page(header=("a", "b", "c"), letters=True, vib=True, std_heading="● S
     """Panasonic's mounting page as the PDF places it (y up): the standard table (Size code | a b c) beside a land
     drawing that prints b, a, b down one column (the pad length on both pads, the gap between) and c once, and under
     it the vibration-proof table (8 columns A-H, the same size codes)."""
-    out = [r(33, 491, "Land / Pad pattern", size=12.0), r(41, 434, std_heading),
-           r(337, 437, "Size code", size=7.0)]
+    out = [r(33, 491, "Land / Pad pattern", size=12.0), r(337, 437, "Size code", size=7.0)]
+    out += [r(41, 434, std_heading)] if std_heading else []
     out += [r(x, 437, h, size=7.0) for x, h in zip((423, 473, 522), header)]
     for k, (lab, a, b, c) in enumerate(reversed(rows)):
         y = 369 + 10 * k
@@ -40,9 +40,12 @@ def land_page(header=("a", "b", "c"), letters=True, vib=True, std_heading="● S
     return out
 
 
-def order_page(lines, headers=(("Standard", 341), ("Vibration-proof", 424))):
-    """The characteristics list: column headers over the part numbers, then one line per part."""
+def order_page(lines, headers=(("Standard", 341), ("Vibration-proof", 424)), series="FK series", code_header="Size code"):
+    """The characteristics list: the series' page heading, column headers over the part numbers (the size code's
+    printed turned, as Panasonic's), then one line per part."""
     out = [r(37, 774, "Characteristics list"), r(390, 733, "Part No.", size=6.2)]
+    out += [r(494, 795, series)] if series else []
+    out += [r(201, 650, code_header, True, size=7.0)] if code_header else []
     out += [r(x, 702, h, size=7.0) for h, x in headers]
     for k, words in enumerate(lines):
         y = 607 - 20 * k
@@ -98,7 +101,7 @@ def test_the_vibration_proof_sibling_is_not_confirmed_by_the_standard_row():
 def test_a_part_with_no_sibling_but_a_code_on_two_tables_needs_the_header_word():
     # EEE-FC1V101P's list prints only "Part No." over its column: the land page has a standard and a vibration-proof
     # table that both label G, and nothing ties the part to one of them
-    op = order_page([line("G", "EEEFC1V101P", None, ("10.0", "10.2", "10.5"))], headers=())
+    op = order_page([line("G", "EEEFC1V101P", None, ("10.0", "10.2", "10.5"))], headers=(), series="FC series")
     lp = [x for x in land_page() if x[2] != "F (ø8x10.5L)"]
     lp.append(r(319, 238, "G (ø10)"))
     lp += [r(396 + 19.6 * i, 240, v) for i, v in enumerate(("3.9", "4.4", "4.7", "1.3", "1.2", "1.9", "1.1", "2.5"))]
@@ -175,10 +178,96 @@ def test_the_parts_own_row_agrees():
     assert LT.check(pages(op=op), can(4.0, 1.6, 2.2), "EEE-FK1E101P")["status"] == "agreed"
 
 
-def test_one_table_and_no_sibling_needs_no_header_word():
-    op = order_page([line("G", "EEEFC1V101P", None, ("10.0", "10.2", "10.5"))], headers=())
-    v = LT.check(pages(lp=land_page(vib=False), op=op), can(4.1, 2.0, 4.6, body=(10.3, 10.3)), "EEE-FC1V101P")
+def test_one_table_with_no_section_heading_and_no_sibling_needs_no_header_word():
+    op = order_page([line("G", "EEEFC1V101P", None, ("10.0", "10.2", "10.5"))], headers=(), series="FC series")
+    lp = land_page(vib=False, std_heading=None)
+    v = LT.check(pages(lp=lp, op=op), can(4.1, 2.0, 4.6, body=(10.3, 10.3)), "EEE-FC1V101P")
     assert v["status"] == "agreed", v
+
+
+def test_a_part_with_no_sibling_is_bound_by_its_header_word_to_the_section_heading():
+    op = order_page([line("G", "EEEFC1V101P", None, ("10.0", "10.2", "10.5"))], headers=(("Standard", 341),),
+                    series="FC series")
+    v = LT.check(pages(lp=land_page(), op=op), can(4.1, 2.0, 4.6, body=(10.3, 10.3)), "EEE-FC1V101P")
+    assert v["status"] == "agreed", v
+
+
+# ------------------------------------------------------------------ review A, finding 3 (must stay unchecked)
+def test_review_a_sections_need_the_header_word_even_with_no_sibling_on_the_line():
+    # A: the vibration-proof part on a line of its own, its own land table elsewhere (an image, another page); the
+    # land page prints 'Standard products' over its only table. Nothing over the part number names that section
+    op = order_page([line("E", "EEEFK1E101V", None)], headers=(("Part No.", 341),))
+    v = LT.check(pages(lp=land_page(vib=False), op=op), can(4.0, 1.6, 2.2), "EEE-FK1E101V")
+    assert v["status"] == "unchecked", v
+    # no header at all over the part number: the same
+    op = order_page([line("E", "EEEFK1E101V", None)], headers=())
+    assert LT.check(pages(lp=land_page(vib=False), op=op), can(4.0, 1.6, 2.2), "EEE-FK1E101V")["status"] == "unchecked"
+    # a header word over the part number that names the OTHER section
+    op = order_page([line("E", "EEEFK1E101V", None)], headers=(("Vibration-proof", 341),))
+    assert LT.check(pages(op=op), can(4.0, 1.6, 2.2), "EEE-FK1E101V")["status"] != "agreed"
+    # a word both section headings share ('products') ties to neither
+    op = order_page([line("E", "EEEFK1E101V", None)], headers=(("Products", 341),))
+    assert LT.check(pages(op=op), can(4.0, 1.6, 2.2), "EEE-FK1E101V")["status"] == "unchecked"
+
+
+def test_review_a_the_row_labels_size_must_be_the_lines_own():
+    # the row 'E (ø8x6.2L)': a line that prints code E with another diameter or length is not this row's part
+    for size in (("10.0", "6.2", "6.5"), ("8.0", "10.2", "10.5"), ("6.3", "5.8", "6.1")):
+        op = order_page([line("E", "EEEFK1E101P", "EEEFK1E101V", size)])
+        v = LT.check(pages(op=op), can(4.0, 1.6, 2.2), "EEE-FK1E101P")
+        assert v["status"] == "unchecked", (size, v)
+    # numbers, not strings: '8' and '6.20' are 8.0 and 6.2
+    op = order_page([line("E", "EEEFK1E101P", "EEEFK1E101V", ("8", "6.20", "6.5"))])
+    assert LT.check(pages(op=op), can(4.0, 1.6, 2.2), "EEE-FK1E101P")["status"] == "agreed"
+
+
+def test_review_a_the_code_must_come_from_the_size_code_column():
+    # C: the size column prints '8x6.2' and another column a letter that labels a land row ('B'): not a size code
+    words = [(111, "8.0"), (143, "6.2"), (203, "8x6.2"), (229, "300"), (255, "0.26"), (286, "B"), (322, "EEEFK1E101P"),
+             (504, "(2)"), (528, "1000")]
+    for body in ((5.0, 5.0), (4.3, 4.3), (8.3, 8.3)):
+        op = order_page([words], headers=())
+        v = LT.check(pages(lp=land_page(vib=False), op=op), can(2.5, 1.6, 1.0, body=body), "EEE-FK1E101P")
+        assert v["status"] == "unchecked", (body, v)
+    # no 'Size code' header over the column, and no neighbouring lines to show the column holds codes
+    op = order_page([line("E", "EEEFK1E101P", "EEEFK1E101V")], code_header=None)
+    assert LT.check(pages(op=op), can(4.0, 1.6, 2.2), "EEE-FK1E101P")["status"] == "unchecked"
+    # the 'Size code' header stands over another column
+    op = order_page([line("E", "EEEFK1E101P", "EEEFK1E101V")], code_header=None) + [r(284, 650, "Size code", True)]
+    assert LT.check(pages(op=op), can(4.0, 1.6, 2.2), "EEE-FK1E101P")["status"] == "unchecked"
+
+
+def test_neighbouring_lines_of_codes_show_the_size_code_column():
+    lines = [line("D", "EEEFK1E470P", "EEEFK1E470V", ("6.3", "5.8", "6.1")), line("E", "EEEFK1E101P", "EEEFK1E101V"),
+             line("F", "EEEFK1V101P", "EEEFK1V101V", ("8.0", "10.2", "10.5"))]
+    op = order_page(lines, code_header=None)
+    assert LT.check(pages(op=op), can(4.0, 1.6, 2.2), "EEE-FK1E101P")["status"] == "agreed"
+    # a neighbour that prints something else in that column: not a code column
+    lines[0] = line("1.5", "EEEFK1E470P", "EEEFK1E470V", ("6.3", "5.8", "6.1"))
+    op = order_page(lines, code_header=None)
+    assert LT.check(pages(op=op), can(4.0, 1.6, 2.2), "EEE-FK1E101P")["status"] == "unchecked"
+
+
+def test_review_a_another_series_reusing_the_codes_is_not_bound_to_this_table():
+    # D: series FT's part, code F, in a PDF whose land table is series FK's (FT's own land table missing)
+    op = order_page([line("F", "EEEFT1V101P", None, ("8.0", "10.2", "10.5"))], headers=(), series=None)
+    v = LT.check(pages(lp=land_page(vib=False, std_heading=None), op=op), can(4.0, 2.0, 3.1), "EEE-FT1V101P")
+    assert v["status"] == "unchecked", v
+    # FT's ordering page says 'FT series' and another page 'FK series': two series in one PDF, nothing ties them
+    op = order_page([line("F", "EEEFT1V101P", None, ("8.0", "10.2", "10.5"))], headers=(), series="FT series")
+    pg = {2: land_page(vib=False, std_heading=None), 4: op, 5: [r(494, 795, "FK series")]}
+    assert LT.check(pg, can(4.0, 2.0, 3.1), "EEE-FT1V101P")["status"] == "unchecked"
+    # the land page names its own series, another one
+    lp = land_page(vib=False, std_heading=None) + [r(494, 795, "FK series")]
+    assert LT.check({2: lp, 4: op}, can(4.0, 2.0, 3.1), "EEE-FT1V101P")["status"] == "unchecked"
+    # a series heading that the part number does not carry
+    op = order_page([line("F", "EEEFT1V101P", None, ("8.0", "10.2", "10.5"))], headers=(), series="FK series")
+    assert LT.check({2: land_page(vib=False, std_heading=None), 4: op}, can(4.0, 2.0, 3.1),
+                    "EEE-FT1V101P")["status"] == "unchecked"
+    # one series throughout, on the part's own page: bound
+    op = order_page([line("F", "EEEFT1V101P", None, ("8.0", "10.2", "10.5"))], headers=(), series="FT series")
+    assert LT.check({2: land_page(vib=False, std_heading=None), 4: op}, can(4.0, 2.0, 3.1),
+                    "EEE-FT1V101P")["status"] == "agreed"
 
 
 # ------------------------------------------------------------------ a lone enlarged drawing: stays unchecked
