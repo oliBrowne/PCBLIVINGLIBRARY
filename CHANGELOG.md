@@ -89,6 +89,14 @@ From the 2026-11-23 code review. None of these was seen being used.
   draws the part's QFN beside its TSSOP (a drawing with pin numbers on four sides is another package). A swapped
   pin, a gate's pins mixed with another gate's, a pad that names a supply, or a drawing whose text prints a number
   for the pad is still held.
+- MCP `job_status` waits at most 50 s per call, whatever `wait_seconds` asks: Claude Code and Codex give up on a call
+  after 60 s, so an agent that asked for 600 s got an error instead of the progress.
+- MCP `assistant_read` and `assistant_answer` find the read by its id when the `bom` path is mistyped and only one
+  read has that id, instead of failing with "BOM not found" and losing the answer.
+- `export_dblib` and `export_kicad` (MCP and web UI) list the parts they wrote by name in `parts`, beside the count,
+  so an assistant can say which parts reached the library.
+- MCP `librarian_run` rows leave out `tried` when `why` already ends with it, and empty fields: a 31-part BOM's
+  answer went from 51 KB to 32 KB, small enough for Claude Code to show instead of saving it to a file.
 - A land-pattern table (Microchip's RECOMMENDED LAND PATTERN: Contact Pitch, Contact Pad Spacing and Width) is no
   longer read as the part's dimension table. Its "E" is the contact pitch, so a right lead span was rejected for
   "differing from the table": ATECC608A-TNGTLSS-G read with E 6.00 mm was held because the land table said 1.27 mm.
