@@ -131,3 +131,13 @@ def test_a_path_variable_that_pointed_at_another_folder_is_said(tmp_path):
     KI.install(a, environ=_env(tmp_path / "cfg"), templates=[], log=Q)
     rep = KI.install(b, environ=_env(tmp_path / "cfg"), templates=[], log=Q)
     assert any("ECADLIB_DIR_MYLIB pointed at" in w and a.resolve().as_posix() in w for w in rep["warnings"]), rep["warnings"]
+
+
+@lite
+def test_settings_ecadlib_cannot_edit_leave_the_tables_alone_too(tmp_path):
+    """'not changed' means not changed: no rows written when the path variable cannot be."""
+    lib = _lib(tmp_path / "out")
+    c = _cfg(tmp_path / "cfg", "9.0", SYM9, FP9, {"environment": "odd"})
+    rep = KI.install(lib, environ=_env(tmp_path / "cfg"), templates=[], log=Q)
+    assert rep["versions"]["9.0"]["status"].startswith("not changed") and not rep["versions"]["9.0"]["changed"], rep
+    assert (c / "sym-lib-table").read_text() == SYM9 and (c / "fp-lib-table").read_text() == FP9

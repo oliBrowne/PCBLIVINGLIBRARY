@@ -231,6 +231,21 @@ def _backup(p):
     return bak
 
 
+def var_values(var, kicad=None, environ=None, home=None, platform=None):
+    """{series: folder} the path variable `var` has in each KiCad version's settings (kicad_common.json) now; a
+    version without it, or with settings that cannot be read, is left out."""
+    out = {}
+    for series, d in config_dirs(kicad, environ, home, platform):
+        try:
+            env = _common(d)[1].get("environment")
+        except (ValueError, OSError):
+            continue
+        vs = env.get("vars") if isinstance(env, dict) else None
+        if isinstance(vs, dict) and isinstance(vs.get(var), str) and vs[var]:
+            out[series] = vs[var]
+    return out
+
+
 def _write(p, text, dry_run, backups):
     p = Path(p)
     if p.is_file() and p.read_text(encoding="utf-8") == text:
@@ -347,6 +362,8 @@ def _one(series, d, lib, folder, root, var, v, rep, dry_run, uninstall, environ,
         files = {"sym": folder / f"{lib}.kicad_sym", "fp": folder / f"{lib}.pretty"}
     have = {"sym": (folder / sym_file).is_file() or uninstall, "fp": (folder / fp_dir).is_dir() or uninstall}
     common_p, common = _common(d)
+    if not isinstance(common.get("environment", {}), dict):      # before any table is written: nothing half done
+        raise ValueError(f"{common_p}: unexpected 'environment' setting; set {var} in Configure Paths by hand")
     env_vars = (common.get("environment") or {}).get("vars") if isinstance(common.get("environment"), dict) else None
     variables = {**{k: v_ for k, v_ in (os.environ if environ is None else environ).items()},
                  **(env_vars if isinstance(env_vars, dict) else {})}
