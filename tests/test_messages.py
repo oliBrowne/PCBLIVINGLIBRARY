@@ -155,6 +155,8 @@ EXAMPLES = {
                                  "is an 0603: check which size the part is",
     "librarian.source_package_clash": "footprint: the land built is SOT-23-5 but the part search package names SC-70-5 "
                                       "('SC-70-5'): check which package the part has",
+    "librarian.read_land_clash": "footprint: the land built is MSOP-8_3x3mm_P0.65mm but this part's datasheet read gives "
+                                 "a 1.27 mm pitch (the land's is 0.65 mm): check which package the part has",
     "librarian.land_kind_clash": "footprint: the part is filed under Capacitors but the land built is R_0402_1005Metric, "
                                  "another kind's land: check which part the BOM line is",
     "librarian.value_prefix": "value: Value 10k is spelled with a resistance prefix but the part is filed under "
@@ -385,7 +387,7 @@ def test_every_parity_field_has_a_specific_code():
 
 
 NOTE_SITES = {   # file -> number of places that append a review / verify note (each has an EXAMPLES entry above)
-    "librarian.py": 37, "datasheet.py": 10,
+    "librarian.py": 39, "datasheet.py": 10,
 }
 
 
