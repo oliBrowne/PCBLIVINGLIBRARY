@@ -912,6 +912,17 @@ def _positions_clash(built, texts):
     return None
 
 
+def _built_pins(built):
+    """The lead count a KiCad / table land's name says: SOIC-8_3.9x4.9mm_P1.27mm 8, SOT-23-5 5, SOT-353_SC-70-5 5,
+    SOT-23 3 (KiCad's 3-lead name), TSSOP-16_4.4x5mm_P0.65mm 16; None for a name with no count."""
+    b = str(built or "")
+    m = re.match(r"(?i)(?:[A-Z]*SOIC|SO|[A-Z]*SSOP|[A-Z]*SOP|[A-Z]*TSOT-23|SOT-23|SC-70|SC-74|[A-Z]*DIP|[A-Z]*QFP)-(\d{1,3})"
+                 r"(?![\d.])", b)
+    if m:
+        return int(m.group(1))
+    return {"SOT-23": 3, "SOT-323_SC-70": 3, "SOT-353_SC-70-5": 5, "SOT-363_SC-70-6": 6}.get(b)
+
+
 def package_clash(st, item, ln, row, kind):
     """'footprint: ...' when the land built is a standard outline (a KiCad or table land: SOT-23-5, SOIC-8, D_SMA, a
     tantalum case, a chip size) and one of the line's own texts -- the BOM's footprint, description or value, the part
@@ -929,6 +940,13 @@ def package_clash(st, item, ln, row, kind):
              ("part search description", row.get("src_description"))]
     texts = [(w, str(t).strip()) for w, t in texts if str(t or "").strip()]
     mpn = _par(item).get("Manufacturer Part Number", "")
+    pins = _built_pins(built)                         # the maker's ordering code names a package too (MD.ic_package)
+    for maker in dict.fromkeys(str(m or "").strip() for m in (ln.get("manufacturer"), row.get("src_manufacturer"),
+                                                              _par(item).get("Manufacturer"))):
+        code = MD.ic_package(mpn, maker, pins) if maker and pins else None
+        if code:
+            texts.append((f"part number's {maker} package code {code[1]!r}", code[0]))
+            break
     if built in SP.TANT_LAND.values():                        # a tantalum case: size by code, words and part number
         have = built.split("-")[1]
         said = [(w, t, c) for w, t in texts for c in _tant_cases(t)]
@@ -1062,6 +1080,9 @@ def value_clash(item, ln, row):
             (prefix.group(1) in "kKM") == (cat == "Capacitors"):   # '10k' on a capacitor, '100n' on a resistor
         return (f"value: Value {value} is spelled with a {'resistance' if cat == 'Capacitors' else 'capacitance'} "
                 f"prefix but the part is filed under {cat}: check which part the BOM line is")
+    milli = re.fullmatch(r"(\d+(?:[.,]\d+)?)\s*m(?:R|r|[Oo]hms?|OHMS?)", value)
+    if not have and milli and cat == "Resistors":     # a shunt's '20mR' / '200 mOhm' (built-wrong hunt 2026-12-06: a
+        have = ("Resistors", float(milli.group(1).replace(",", ".")) / 1000)   # Value no reader took was never compared)
     readings = [have[1]] if have else []
     if not have and cat == "Resistors" and re.fullmatch(r"\d+(?:\.\d+)?", value):
         from .mpn_decode import _eia                             # a resistor's bare '22' is 22 ohm, '103' may be EIA
@@ -2826,6 +2847,16 @@ class Run:
         if own:
             res = dict(res, cross_check=own)
             got.append("footprint")
+        fp = st.get("footprint") or {}
+        if str(fp.get("source") or "").startswith(("kicad:", "standard:")) and fp.get("kicad_mod"):
+            try:                                      # the land another source picked against this part's own read
+                clash = read_land_clash(res["spec"], (self.out / fp["kicad_mod"]).read_text(encoding="utf-8"),
+                                        str((st.get("maker_land_from") or fp).get("source")).split(":")[-1])
+            except Exception as e:                    # noqa: BLE001 -- a check that cannot run holds the part
+                clash = f"check: the read-against-land check could not run ({type(e).__name__}): check the part by hand"
+            if clash and clash not in st["verify"]:
+                st["verify"].append(clash)
+                st["review"].append(clash)
 
         def need_pins():                              # EPM240F100: the handbook has no pinout; checked before anything
             if not st["symbol"] and not (res.get("symbol") or {}).get("pins"):   # is written, after the footprint's holds
@@ -3026,6 +3057,71 @@ LAND_POS_TOL, LAND_SIZE_TOL = 0.15, 0.15        # mm: a maker's land drawn by Ki
 # of the next package down the family (SC-70 for SOT-23: 0.3 mm less pitch) is not near
 NEAR_POS, NEAR_PITCH, NEAR_SIZE = 0.3, 0.05, (0.4, 2.5)
 NEAR_SQUARE = (0.75, 1.34)      # a pad with no lead direction (an exposed pad, a square pad): its size is the package's
+
+
+def read_land_clash(spec, kicad_text, built):
+    """'footprint: ...' when a datasheet read of this part names a leaded or no-lead package whose pin count, pitch or
+    lead span the land built from another source (a KiCad or table land picked by the part search's package or the BOM)
+    does not have: a part search that names the wrong package of a family (an MSOP-8 listing on a SOIC-8 part, SC-70-5
+    on a SOT-23-5 one) builds a land the datasheet itself says is not this part's (built-wrong hunt 2026-12-06). The
+    read is not trusted to build; it only stops a land it contradicts. A read with no such numbers, or a land with no
+    rows of pads to measure, says nothing."""
+    from . import sexpr as SX
+    c = CC.critical(spec) if isinstance(spec, dict) else {}
+    if c.get("package_type") not in ("gullwing", "qfp", "qfn") or not c.get("pin_count"):
+        return None
+    try:
+        pads = [q for q in SX.pads(SX.parse(kicad_text)) if str(q["number"]).strip()]
+    except Exception:                                 # noqa: BLE001 -- the caller's note: the check could not run
+        raise ValueError("the land built does not parse")
+    # the leads only (review 2026-12-06): a number several pads share is an exposed pad, a tab or its thermal vias /
+    # paste split, and a pad much bigger than the usual lead pad is an exposed pad or a tab
+    count = {}
+    for q in pads:
+        count[str(q["number"])] = count.get(str(q["number"]), 0) + 1
+    areas = sorted(q["w"] * q["h"] for q in pads) or [0]
+    usual = areas[len(areas) // 2]
+    leads = [q for q in pads if count[str(q["number"])] == 1 and q["w"] * q["h"] <= 3 * usual
+             and not (c.get("has_ep") and abs(q["x"]) < 0.3 and abs(q["y"]) < 0.3)]
+    nums = {str(q["number"]) for q in leads}
+    if len(leads) < 3:
+        return None
+    say = lambda what: (f"footprint: the land built is {built} but this part's datasheet read gives {what}: "
+                        "check which package the part has")
+    n = c["pin_count"]
+    tab = isinstance(spec.get("tab"), dict) and spec["tab"]
+    # a read's pin count may count its exposed pad or tab as a pin, and a tab land may be built as a lead: one either way
+    dropped = len({str(q["number"]) for q in pads} - nums)   # a tab or exposed pad left out of the leads
+    slack = 1 if (c.get("has_ep") or tab or dropped) else 0
+    if abs(len(nums) - n) > slack:
+        return say(f"{n} pins (the land has {len(nums)})")
+    gaps = []
+    for axis, other in (("x", "y"), ("y", "x")):      # pads in one row share x (or y): their spacing is the pitch
+        rows = {}
+        for q in leads:
+            rows.setdefault(round(q[axis], 2), []).append(q[other])
+        for row in rows.values():
+            row = sorted(row)
+            gaps += [round(b - a, 3) for a, b in zip(row, row[1:]) if b - a > 0.05]
+    pitch = c.get("pitch")
+    if gaps and pitch:
+        have = min(gaps)
+        # a three-lead package (SOT-23, SC-70) has two leads on one side, two pitches apart: either reading of its
+        # pitch ('e' 0.95 or 'e1' 1.9) fits a SOT-23 land, and neither an SC-70's 1.3 mm
+        fits = [pitch[0]] + ([2 * pitch[0], pitch[0] / 2] if len(nums) == 3 else [])
+        if all(abs(have - p) > max(0.03, 0.03 * p) for p in fits):
+            return say(f"a {pitch[0]:g} mm pitch (the land's is {have:g} mm)")
+    span, foot = c.get("lead_span"), c.get("terminal_length")
+    if c["package_type"] == "gullwing" and span and foot:
+        xs = sorted({round(abs(q["x"]), 2) for q in leads})
+        ys = sorted({round(abs(q["y"]), 2) for q in leads})
+        both = lambda k: {q[k] > 0 for q in leads} == {True, False}   # rows on both sides: a span to measure
+        rows = (2 * xs[-1]) if len(xs) == 1 and both("x") else (2 * ys[-1]) if len(ys) == 1 and both("y") else None
+        want = span[0] - foot[0]
+        if rows is not None and abs(rows - want) > 0.8:
+            return say(f"a {span[0]:g} mm lead span (the land's rows are {rows:g} mm apart, about "
+                       f"{want:g} mm expected)")
+    return None
 
 
 def near_standard(mine, theirs):

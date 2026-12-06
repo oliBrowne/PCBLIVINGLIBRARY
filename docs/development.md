@@ -136,7 +136,7 @@ ecadlib eval compare out/eval/a out/eval/b                # pass rate and $/part
 `kicad`, which is the ground truth here). Whatever source answers, its `.kicad_mod` and `.SchLib` are scored
 (`ecadlib/eval/score.py`): pad count and numbers; pad 1 (A1) position, which catches mirrored and rotated parts;
 pitch (most common nearest-neighbour spacing); every pad's centre/size/drill; courtyard box; symbol pin numbers and
-names (80 % must agree after normalising overbars and case). Positions are compared after centring both pad boxes, so a
+names (every name must agree after normalising overbars and case, or be a known spelling of KiCad's). Positions are compared after centring both pad boxes, so a
 different origin is reported but does not fail. Tolerances (`--tol pos=0.05 size=0.10 pitch=0.01 courtyard=0.25
 pin1=0.25 drill=0.05`) are looser than `footprint-bench`'s because a datasheet's nominal dimensions differ a little
 from KiCad's. Thermal vias inside an exposed pad are ignored. The report (`report.md`, `report.json`) gives the pass
@@ -163,6 +163,7 @@ synchronous, mostly because PDFs that cannot be downloaded here are guessed at 3
 ```
 python -m ecadlib eval gate                     # whole set, offline, vs ecadlib/eval/baselines/kicad-v1.json (exit 1 on a drop)
 python -m ecadlib eval gate --update            # deliberate change: rewrite the baseline, review the diff, commit it
+python -m ecadlib eval gate --allow-unverified  # list parts built from the read's own numbers without failing for them
 python -m ecadlib eval gate --make-replay       # rebuild the replay pack (after a set or standard-table change)
 python -m ecadlib eval golden                   # rebuild testpack / demo / package_specs outputs, compare fingerprints
 python -m ecadlib eval golden --update [--group specs]   # deliberate change: rewrite ecadlib/eval/golden/*.txt, commit
