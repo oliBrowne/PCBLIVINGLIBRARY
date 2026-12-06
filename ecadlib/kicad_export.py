@@ -1405,6 +1405,7 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
                 continue              # never a symbol without its footprint (dblib-sync / altium-pkg leave it out too)
         if fpn and fpn not in fps:
             fnotes = []
+            models_before = set(rep["models"])
             try:
                 text, how = fp_source(it, fpn, fnotes)
                 fp_src[fpn] = text
@@ -1497,9 +1498,17 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
                             "failures": new}
             except _Held:
                 pass
-            except Exception as e:             # one bad part must not stop the export
+            except Exception as e:             # one bad part must not stop the export; the part itself is left out
                 rep["errors"].append(f"footprint {fpn} ({it['name']}): {type(e).__name__}: {e}")
-                fpn = None
+                fp_src.pop(fpn, None)          # whole (never its symbol with an empty Footprint field, review 3.4)
+                for fn in set(rep["models"]) - models_before:      # a 3D model this failed step had already written
+                    rep["models"].pop(fn, None)
+                    model_src.pop(fn, None)
+                    rel = f"{lib}.3dshapes/{fn}"
+                    if rel in rep["written"] and rel not in prev_hash and rel not in owned:
+                        (shapes / fn).unlink(missing_ok=True)
+                        rep["written"].pop(rel, None)
+                fp_failed = [f"footprint: the KiCad footprint {fpn} could not be written ({type(e).__name__}: {e})"]
         elif fpn is None:
             notes.append("no footprint in the plan")
         if fp_failed:
