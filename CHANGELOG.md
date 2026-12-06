@@ -87,6 +87,10 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **Wide SOIC from the distributor gets its standard land.** DigiKey's '16-SOIC (0.295", 7.50mm Width)' has no "W"
+  in it, so it was read as a narrow SOIC and found no land at all. A SOIC 7 mm or more wide is now the wide body
+  (KiCad's SOIC-16W_7.5x10.3mm, SOIC-24W_7.5x15.4mm). Widths whose lands differ in pads (SOIC-20W and SOIC-28W
+  come in two lengths, 8-SOIC 5.30 mm too) still give no land.
 - **Right parts held by how the pinout drawing is drawn.** A KiCad symbol matched by name is checked against the
   datasheet's pinout drawing before it is released. Three kinds of drawing held right parts: a QFN drawn with its
   leads only, no number on the exposed pad, while the symbol has the pad as its last pin, on ground (BQ25601); a
