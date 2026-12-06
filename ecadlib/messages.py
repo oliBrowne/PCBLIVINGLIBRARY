@@ -208,6 +208,9 @@ CODES = {
     "footprint.not_a_number": ("The footprint has a position or size that is not a number (nan / inf).",
                                "Read the land pattern again from the datasheet, or pick another footprint.",
                                [r"is not a number \(nan / inf\)"]),
+    "footprint.too_far": ("The footprint has a position or size over a metre: no footprint is that big.",
+                          "Check the unit of the land pattern (mils read as mm?), or pick another footprint.",
+                          [r"over \d+ mm: no footprint is that big"]),
     "librarian.bom_vs_symbol_footprint": ("The BOM names the footprint {bom}, but the symbol's Footprint property says {sym}.",
                                           "Check which package the part comes in, and fix the BOM or pick the right footprint.",
                                           [r"^(?:verify: )?footprint: the BOM names (?P<bom>\S+) but the symbol's Footprint "
