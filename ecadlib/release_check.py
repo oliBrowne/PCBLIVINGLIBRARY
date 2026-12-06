@@ -459,11 +459,22 @@ def numbering_hold(text, src, pin_names):
         return _row_reversed(po)
     from . import symbol_layout as SL
 
+    from collections import Counter
+    rail = lambda nm: SL.classify({"name": SL.stack_key(nm)}) in SL.POWER_GROUPS - {"power_out"}
+    stack = Counter(SL.stack_key(nm) for nm in pin_names.values() if nm and rail(nm))
+
     def key(n):
         nm = pin_names.get(n)
         if nm in (None, ""):
             return ("pin", n)                  # no pin of that number: never interchangeable
-        return "NC" if SL.classify({"name": nm, "num": n}) == "nc" else SL.stack_key(nm)
+        if SL.classify({"name": nm, "num": n}) == "nc":
+            return "NC"
+        # only one supply's instances drop their index (VDD_1 / VDD_2, VSS / VSS_2): IN_1 / IN_2 and GPIO_1 / GPIO_2
+        # are two signals, and VDD_18 / VDD_33 (an index beyond the count of such pins) two rails (fuzz 2026-12-06)
+        m = re.search(r"[_\-](\d+)$", SL._rail(nm))
+        if rail(nm) and (not m or int(m.group(1)) <= stack[SL.stack_key(nm)]):
+            return ("rail", SL.stack_key(nm))
+        return ("signal", SL._rail(nm) if rail(nm) else SL._key(nm))
     bad = [(a, b) for a, b in pairs if key(a) != key(b)]
     if not bad:
         return None

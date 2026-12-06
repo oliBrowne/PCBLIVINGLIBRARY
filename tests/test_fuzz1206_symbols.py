@@ -48,6 +48,28 @@ def test_supply_side_suffix_is_not_an_active_low_mark_when_stacking():
         [{"num": "3", "name": "RESET_N"}, {"num": "3", "name": "~{RESET}"}]) == []
 
 
+def test_numbering_hold_holds_two_swapped_numbered_signals():
+    """The swapped-pads hold let a pair through when the two pins' names differ only by an index after a separator:
+    a generated footprint with pads 15 and 16 swapped was released when they are IN_1 / IN_2, OUT_1 / OUT_2 or
+    GPIO_1 / GPIO_2 (two signals on each other's pads), or VDD_18 / VDD_33 (two rails). Only one supply's instances
+    (VDD_1 / VDD_2 of VDD_1..n), the same name twice and two unconnected pins are interchangeable."""
+    from ecadlib import release_check as RC
+    from tests import test_review1110_fpgen as TFP
+    text, _ = TFP.F.build(TFP.soic(16, (15, 16, 14, 13, 12, 11, 10, 9)))
+    gen = "datasheet:https://example.com/x.pdf"
+
+    def hold(a, b, **more):
+        names = dict({str(i): f"P{i}" for i in range(1, 17)}, **{"15": a, "16": b}, **more)
+        return RC.numbering_hold(text, gen, names)
+    for a, b in (("IN_1", "IN_2"), ("OUT_1", "OUT_2"), ("GPIO_1", "GPIO_2"), ("SDA_1", "SDA_2"), ("D-1", "D-2"),
+                 ("VDD_18", "VDD_33"), ("VCC", "VCC_B"), ("VCCIO_0", "VCCIO_1")):
+        h = hold(a, b)
+        assert h and "pads 15 and 16 are swapped" in h, (a, b, h)
+    for a, b in (("GND", "GND"), ("VDD_1", "VDD_2"), ("VSS", "VSS_2"), ("NC", "NC_2"), ("RESET_N", "~{RESET}"), ("IN_1", "IN_1")):
+        assert hold(a, b) is None, (a, b, hold(a, b))
+    assert hold("VDD_2", "VDD_3", **{"1": "VDD_1", "2": "VDD_4"}) is None      # instances 1..4 of one supply
+
+
 if __name__ == "__main__":
     import sys
     from tests import run_all
