@@ -92,6 +92,14 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **Footprint generator limits, from a property-based fuzz hunt (2026-12-06).** A hand-written or read package spec
+  with a gross slip was built as given, or hung the generator. Now refused with the reason: a nominal outside its
+  own min and max (a 100 mm body on a D_SMA), a maker's land, tab or second lead span over 60 mm, a footprint over
+  300 mm across or from its origin (`center_at`, a header pitch typed in mils, `courtyard_excess`), a pad table pad
+  or hole under 0.05 mm, more than 5000 table pads, 200 header rows or 2500 thermal vias on a pad. The pad table
+  check no longer divides by a zero pitch or builds every number up to a 16-digit pad number, and the footprint
+  checker refuses a coordinate over a metre (it walked the silk line for minutes, then passed it). All shipped
+  specs and standard packages build byte for byte as before.
 - **The accuracy gate fails when a built part is unverified**, and shows "unverified" next to "built wrong"
   everywhere. Before, 23 parts built from a misread land gave "built wrong 0, unverified 23" and a green gate.
   `eval gate --allow-unverified` lists them without failing.
