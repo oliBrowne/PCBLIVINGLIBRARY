@@ -101,12 +101,6 @@ From the 2026-11-23 code review. None of these was seen being used.
   designator that is not R<number> (F1, RN1, RV1), a `Unit` / `Resistance` column or a unit in the Value header, a
   part number that is not read or reads another value, a description naming another value (on any line built as
   the same part), and power-rating fractions (`0.25`). Capacitors and inductors are unchanged.
-- or
-  four-digit number (`100`, `2150`) is read as ohms only when the same BOM writes other resistors with a unit
-  (`10k`, `4k7`), holds no chip code (`103`, `4702`) and the number is an E24 / E96 resistance; otherwise `100` may
-  be the code for 10 Ω and the part stays held, as before. A plain number beside a part number whose code reads
-  another value, or beside a description that names another value, is still held. Capacitors and inductors are
-  unchanged: a plain `100` there names no unit.
 - **Change control: copper added to a released footprint is held.** A text string, arc, via, fill or region on any
   copper layer (inner layers too), a KiCad copper zone and a keep-out change are now part of the fingerprint, in
   Altium and KiCad files. Before, copper text across two pads went unnoticed and shipped as revision 1.
