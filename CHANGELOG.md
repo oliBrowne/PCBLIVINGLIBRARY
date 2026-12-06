@@ -87,6 +87,10 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **Two-pad fuses read from their datasheet are no longer held for pin numbers a fuse does not have.** When the BOM
+  (designator F) and the part search call the part a fuse, its two unnumbered pads are numbered 1 and 2 and it gets
+  the generic Fuse or Polyfuse symbol; diodes, LEDs and polarised capacitors, fuses with more pads, and a read that
+  mentions a polarity stay held, and the land must still agree with the PDF's own printed numbers.
 - **The accuracy gate fails when a built part is unverified**, and shows "unverified" next to "built wrong"
   everywhere. Before, 23 parts built from a misread land gave "built wrong 0, unverified 23" and a green gate.
   `eval gate --allow-unverified` lists them without failing.
