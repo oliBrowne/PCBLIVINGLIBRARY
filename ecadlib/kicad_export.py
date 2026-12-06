@@ -83,16 +83,31 @@ def libname(s):
 
 class PlanError(ValueError):
     """plan.json is not a librarian plan, or an entry in it is malformed (exit 2, nothing written)."""
+    plain_error = True                         # cliutil.friendly: the message as it is, never "internal error"
+    hint = "is this the right file? plan.json is written by `ecadlib librarian`"
 
 
-def check_plan(items, plan):
+def load_plan(plan):
+    """A plan file's parts, for a command that reads or records into a plan (approve, parity, resolve, review, part,
+    where-used, the librarian's own re-run): a JSON list of parts, each with a name. Any other JSON (another of
+    ecadlib's files picked by mistake, null, {}) is PlanError, said in plain words (exit 2), before anything is
+    done. The publishers check every field as well (check_plan without names_only)."""
+    items = json.loads(Path(plan).read_text(encoding="utf-8"))
+    check_plan(items, plan, names_only=True)
+    return items
+
+
+def check_plan(items, plan, names_only=False):
     """A librarian plan: a list of part entries, each with a name and symbol / footprint / parameters of the right
-    shape. Raises PlanError naming the entry and field at fault (a hand edit gone wrong), before anything is written."""
+    shape. Raises PlanError naming the entry and field at fault (a hand edit gone wrong), before anything is written.
+    names_only: only that it is a list of parts with names (load_plan)."""
     if not isinstance(items, list):
         raise PlanError(f"{plan}: not a librarian plan (expected a list of parts, got a JSON {type(items).__name__})")
     for k, it in enumerate(items, 1):
         if not isinstance(it, dict) or not isinstance(it.get("name"), (str, int, float)) or not str(it["name"]).strip():
             raise PlanError(f"{plan}: entry #{k} is not a part (a part needs a \"name\")")
+        if names_only:
+            continue
         for f in ("symbol", "footprint", "source", "change"):
             if (f in ("symbol", "footprint") or it.get(f) is not None) and not isinstance(it.get(f), dict):
                 raise PlanError(f"{plan}: {it['name']}: \"{f}\" must be an object")
