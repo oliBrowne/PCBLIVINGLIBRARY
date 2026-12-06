@@ -1286,6 +1286,11 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
             note = f"; its footprint {lib}:{fpn} is now {fps[fpn].get('by')}'s, written anew"
         rep["kept"].append({"part": it["name"], "symbol_name": r["symbol_name"], "symbol": True,
                             "footprint": fpn if fpn in fps else None})
+        # what stays may be KiCad library content (CC-BY-SA 4.0): its credit stays with it. The last export says
+        # whether the library held any (the part's source may be another one by now), as does the part itself.
+        from .store_client import item_origin
+        rep["kicad_content"] |= bool(mine.get("kicad_content")) or any(
+            item_origin(it, k).startswith("kicad:") for k in ("symbol", "footprint"))
         rep["warnings"].append(f"{it['name']}: held ({'; '.join(why)}); the version exported before stays in {lib} "
                                f"until it passes the check again{note}")
         return True
@@ -1406,6 +1411,7 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
                 continue              # never a symbol without its footprint (dblib-sync / altium-pkg leave it out too)
         if fpn and fpn not in fps:
             fnotes = []
+            models_before = set(rep["models"])
             try:
                 text, how = fp_source(it, fpn, fnotes)
                 fp_src[fpn] = text
@@ -1498,9 +1504,17 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
                             "failures": new}
             except _Held:
                 pass
-            except Exception as e:             # one bad part must not stop the export
+            except Exception as e:             # one bad part must not stop the export; the part itself is left out
                 rep["errors"].append(f"footprint {fpn} ({it['name']}): {type(e).__name__}: {e}")
-                fpn = None
+                fp_src.pop(fpn, None)          # whole (never its symbol with an empty Footprint field, review 3.4)
+                for fn in set(rep["models"]) - models_before:      # a 3D model this failed step had already written
+                    rep["models"].pop(fn, None)
+                    model_src.pop(fn, None)
+                    rel = f"{lib}.3dshapes/{fn}"
+                    if rel in rep["written"] and rel not in prev_hash and rel not in owned:
+                        (shapes / fn).unlink(missing_ok=True)
+                        rep["written"].pop(rel, None)
+                fp_failed = [f"footprint: the KiCad footprint {fpn} could not be written ({type(e).__name__}: {e})"]
         elif fpn is None:
             notes.append("no footprint in the plan")
         if fp_failed:
