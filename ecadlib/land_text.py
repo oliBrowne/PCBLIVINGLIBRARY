@@ -41,7 +41,10 @@ _lines) agrees only when the read's numbers are all on one line that names the p
                                                         image drawing, a table row not named, anything unsure
 
 never "disagreed": a number missing from the text is no proof the read is wrong (the drawing may be an image), so
-the part keeps the hold it had. Only "agreed" counts as an independent source (crosscheck.run)."""
+the part keeps the hold it had. Only "agreed" counts as an independent source (crosscheck.run). The one exception
+(2026-12-06): a family land table's row that the part's own ordering line names, with the gap, pad length and pad
+width told apart by the table's and the drawing's letters (table_row), is this part's land in print, so a read that
+is not that row is "disagreed"."""
 import math, re
 
 LAND_TITLE = re.compile(r"(?i)(?:land(?:ing)?\s*(?:pattern|pad|layout|dimension|size)|"
@@ -52,6 +55,7 @@ OTHER_TITLE = re.compile(r"(?i)\b(?:dimensions?|outline|package|marking|tape|ree
                          r"construction|carrier|packaging|reflow|structure|ordering|characteristics?)\b")
 REACH = 160.0                  # points: a land drawing's numbers are around its title (an A4 page is 595 x 842)
 SPREAD = 90.0                  # points: the numbers the read's land is made of sit within this of one another
+LONE_SPREAD, LONE_MAX = 120.0, 5   # the page's one land drawing, of at most 5 numbers and no table: may be enlarged
 _LEGEND = re.compile(r"(?i)dimensions?\s*(?::|are\s+in\b)|\bunit\s*:")   # 'DIMENSIONS: MM', a units legend
 _NUM = re.compile(r"(?<![\w.,±/])(\d+\.\d+|\.\d+|\d{1,2},\d{1,2}(?!\d)|0,\d{3}|\d+)(?![\w.,]|\s*%)")
 # a number followed by MAX / MIN / TYP (after its other unit, if any) or by its own tolerance is a body's size: a
@@ -350,7 +354,7 @@ def _layout(length, spacing, width, region, role):
     return None if kept == other else "kept" if kept else "turned"
 
 
-def check_region(region, pads, line_text=None, part=None, size=None, can=False):
+def check_region(region, pads, line_text=None, part=None, size=None, can=False, spread=SPREAD):
     """The verdict on one land drawing's numbers. pads: two_pads(). line_text: [(y, text, text height or 0)] of the page's
     unrotated runs, for naming a table row. size, can: the body (body()) and whether it is an electrolytic can, to judge the turned
     land against (fits_body). The read agrees when its pad width and two of the four sizes along the line through the
@@ -385,7 +389,7 @@ def check_region(region, pads, line_text=None, part=None, size=None, can=False):
                             why = why or ("the pad width is the same number as a size along the pads' line, so the "
                                           "text cannot show which is which")
                             continue
-                        if max(math.hypot(p[2] - q[2], p[3] - q[3]) for p in used for q in used) > SPREAD:
+                        if max(math.hypot(p[2] - q[2], p[3] - q[3]) for p in used for q in used) > spread:
                             continue              # numbers of two drawings (or a table far off): not one land
                         if any(id(t) in in_rows for t in used):
                             # a number of a table of sizes: all three on one row, and that row names this part
@@ -420,10 +424,330 @@ def check_region(region, pads, line_text=None, part=None, size=None, can=False):
     return {"status": "unchecked", "why": why or "the printed numbers do not give the read's land"}
 
 
-def check(pages, spec, part=None):
+# ---------------------------------------------------------------- a family land TABLE: the row the part's own line names
+# 2026-12-06 (D1, Pattern 1). Panasonic's FK / FC sheets print one land table for the whole family, a row per size
+# code ('E (ø8x6.2L)  2.2  4.0  1.6' under 'Size code  a  b  c'), and the characteristics list prints the part number
+# on a line with its size code. The row is this part's land only when: the whole part number stands on a table line
+# (not in a sentence); exactly one word of that line labels a land-table row, compared whole (D is not D8); exactly
+# one row with that label prints three sizes; and, when the line also names another part number (the vibration-proof
+# twin, same size code) or the code labels more than one row on the land pages, the word over the part number's
+# column ('Standard') names the section heading the row sits under, and the twin's word ('Vibration-proof') another
+# one, both on the row's page. Which of the three numbers is the gap, the pad length and the pad width is the table
+# header's letters tied to the drawing's: the letter the drawing prints on both pads, with another one between them on
+# one line, is the pad length, the one between the gap, the third the width (as _on_both_pads reads numbers). Never
+# the read's choice. With all of it: "agreed" when the read's land is that row, else "disagreed" (the part's own row
+# says otherwise); anything short of it: "unchecked".
+_LABEL = re.compile(r"\s*([A-Z]{1,2}\d{0,3})(?:\s*[(（][^)）]*[)）])?\s*")
+_PROSE = re.compile(r"[a-z]{3}")                      # a sentence's word: an ordering line prints codes and numbers
+_WORD = re.compile(r"[A-Za-z][A-Za-z\-]{3,}[.:]?")    # a header's word ('Standard', 'Vibration-proof')
+
+
+def _norm(s):
+    return re.sub(r"[^A-Z0-9]", "", str(s or "").upper())
+
+
+def _centre(run):
+    x, y, t, size, vertical = run[:5]
+    places = run[5] if len(run) > 5 else None
+    if places:
+        return sum(p[0] for p in places) / len(places), sum(p[1] for p in places) / len(places)
+    half = 0.25 * (size or 1) * len(t.strip())
+    return (x, y + half) if vertical else (x + half, y)
+
+
+def _words(run):
+    """[(word, x0, x1)] of an unrotated run, each word's own place when the run has its characters' places."""
+    x, y, t, size = run[:4]
+    places = run[5] if len(run) > 5 else None
+    nonspace = [k for k, ch in enumerate(t) if not ch.isspace()]
+    out = []
+    for m in re.finditer(r"\S+", t):
+        if places and len(places) == len(nonspace):
+            xs = [places[nonspace.index(k)][0] for k in range(m.start(), m.end())]
+            out.append((m.group(0), min(xs) - 0.3 * (size or 1), max(xs) + 0.3 * (size or 1)))
+        else:
+            out.append((m.group(0), x + 0.5 * (size or 1) * m.start(), x + 0.5 * (size or 1) * m.end()))
+    return out
+
+
+def _page_lines(runs):
+    """[(y, [runs by x])]: the unrotated runs of one printed line (a label's baseline may sit 2 pt under its numbers)."""
+    out = []
+    for r in sorted((r for r in runs if not r[4]), key=lambda r: r[1]):
+        if out and abs(r[1] - out[-1][0]) <= 3.0:
+            out[-1][1].append(r)
+        else:
+            out.append([r[1], [r]])
+    return [(y, sorted(rs, key=lambda r: r[0])) for y, rs in out]
+
+
+def _land_rows(pages):
+    """[(page, y, label, text, numbers, pure)]: the lines of a page with a land title that start with one size-code
+    label ('E', 'D8', 'H13', 'E (ø8x6.2L)') followed by numbers. pure: every run after the label is one size and nothing
+    else (a dimension table's '0.7±0.1' or '0 to +0.15' is no land size)."""
+    out = []
+    for pg in sorted(pages):
+        runs = pages[pg]
+        if not any(t[2] for t in titles(runs)):
+            continue
+        for y, rs in _page_lines(runs):
+            lab = [k for k, r in enumerate(rs) if _LABEL.fullmatch(r[2])]
+            if len(lab) != 1:
+                continue
+            after = rs[lab[0] + 1:]
+            nums = [n for r in after for n in numbers(r) if "." in n[1]]
+            if not nums:
+                continue
+            pure = all(len(numbers(r)) == 1 and r[2].strip() == numbers(r)[0][1] for r in after) \
+                if all("," not in r[2] for r in after) else False
+            out.append((pg, y, _LABEL.fullmatch(rs[lab[0]][2]).group(1), rs[lab[0]][2].strip(), nums, pure))
+    return out
+
+
+def _part_lines(pages, mpn):
+    """[(page, y, words, (i, j))]: the printed lines that hold the whole part number as one word or as up to three
+    words written apart ('EEE FK1E101P'); words: [(word, x0, x1)] of the line."""
+    out = []
+    for pg in sorted(pages):
+        for y, rs in _page_lines(pages[pg]):
+            ws = [w for r in rs for w in _words(r)]
+            for i in range(len(ws)):
+                for j in range(i + 1, min(i + 3, len(ws)) + 1):
+                    if not all(_norm(w[0]) for w in ws[i:j]):
+                        break
+                    joined = _norm("".join(w[0] for w in ws[i:j]))
+                    if joined == mpn:
+                        out.append((pg, y, ws, (i, j)))
+                    if not mpn.startswith(joined):
+                        break
+    return out
+
+
+def _is_part_number(word):
+    n = _norm(word)
+    return len(n) >= 6 and re.search(r"[A-Z]", n) and re.search(r"\d", n)
+
+
+def _header_words(runs, y, x0, x1):
+    """The words of the column headers over a word at (x0..x1, y): every unrotated run above it whose words overlap it
+    across, its header words only (letters, four or more: no part number, no number)."""
+    out = set()
+    for r in runs:
+        if r[4] or r[1] <= y + 2:
+            continue
+        for w, a, b in _words(r):
+            if a < x1 and b > x0 and _WORD.fullmatch(w):
+                out.add(w.rstrip(".:").lower())
+    return out
+
+
+def _heading_words(run):
+    t = run[2]
+    if len(t) > 60 or len(t.split()) > 6 or run[4]:
+        return set()
+    return {w.rstrip(".:").lower() for w in t.split() if _WORD.fullmatch(w)}
+
+
+def _bind(pages, hits, row):
+    """None when the row sits under the section heading the part's own column header names, and its twin's under
+    another one; else why not."""
+    own, twins = set(), []
+    for pg, y, ws, (i, j) in hits:
+        own |= _header_words(pages[pg], y, ws[i][1], ws[j - 1][2])
+        twins += [_header_words(pages[pg], y, a, b) for k, (w, a, b) in enumerate(ws)
+                  if not i <= k < j and _is_part_number(w)]
+    if not twins:
+        return ("the size code labels more than one row of the land pages and the ordering line names no other part "
+                "number, so nothing in the text ties this part to one of them")
+    theirs = set().union(*twins)
+    mine = own - theirs
+    if not mine or any(not (t - own) for t in twins):
+        return ("the column headers over this part number and the other one on its line do not tell them apart "
+                f"({', '.join(sorted(own)) or 'none'} / {', '.join(sorted(theirs)) or 'none'})")
+    runs = pages[row[0]]
+    heads = [(r, _heading_words(r)) for r in runs]
+    m = [r for r, w in heads if w & mine]
+    s = [r for r, w in heads if w & (theirs - own)]
+    if len(m) != 1 or not s or m[0] in s:
+        return (f"the land page does not print one section heading with '{', '.join(sorted(mine))}' and another with "
+                f"'{', '.join(sorted(theirs - own))}'")
+    above = [r for r in m + s if r[1] > row[1] + 2]
+    if not above or min(above, key=lambda r: r[1] - row[1]) is not m[0]:
+        return f"the row {row[3]} is not under the heading '{m[0][2].strip()}'"
+    return None
+
+
+def _roles(runs, row):
+    """{"gap": n, "pad length": n, "pad width": n} of a three-size row by its table's column letters and the land
+    drawing's letters (see above), or why not."""
+    nums = sorted(row[4], key=lambda n: n[2])
+    header = None
+    for y, rs in sorted(_page_lines(runs), key=lambda l: l[0]):
+        if y <= row[1] + 2 or y > row[1] + 150:
+            continue
+        lets = [(r[2].strip(), _centre(r)[0]) for r in rs if re.fullmatch(r"\s*[A-Za-z]\s*", r[2])]
+        cols = [[t for t, x in lets if abs(x - n[2]) <= 4] for n in nums]
+        if all(len(c) == 1 for c in cols) and len({c[0] for c in cols}) == 3:
+            header = (y, [c[0] for c in cols])
+            break
+    if not header:
+        return "no column letters over the row's three numbers"
+    hy, letters = header
+    seen = {L: [] for L in letters}
+    for r in runs:
+        t = r[2].strip()
+        if t in seen and not (not r[4] and abs(r[1] - hy) <= 3):
+            seen[t].append((r, _centre(r)))
+    twice = [L for L in letters if len(seen[L]) == 2]
+    once = [L for L in letters if len(seen[L]) == 1]
+    if len(twice) != 1 or len(once) != 2:
+        return ("the land drawing does not print the column letters " + ", ".join(letters) +
+                " once each and one of them on both pads")
+    (ra, pa), (rb, pb) = seen[twice[0]]
+    mid = None
+    for L in once:
+        rc, pc = seen[L][0]
+        if not ra[4] == rb[4] == rc[4]:
+            continue
+        for k, j in ((1, 0), (0, 1)):
+            sep = abs(pa[j] - pb[j])
+            if abs(pa[k] - pc[k]) <= 2 and abs(pb[k] - pc[k]) <= 2 and sep >= 12 and \
+                    abs(pc[j] - (pa[j] + pb[j]) / 2) <= 0.2 * sep:
+                mid = L
+    if mid is None:
+        return f"the land drawing does not print '{twice[0]}' on both pads with another letter between them"
+    width = next(L for L in once if L != mid)
+    by = dict(zip(letters, nums))
+    return {"gap": by[mid], "pad length": by[twice[0]], "pad width": by[width]}
+
+
+def table_row(pages, pads, part):
+    """The verdict of the land-table row the part's own ordering line names (see above), or None when the text has no
+    such line: no line that holds the whole part number and a word that labels a land-table row."""
+    mpn = _norm(part)
+    if not _is_part_number(mpn):
+        return None
+    rows = _land_rows(pages)
+    labels = {r[2] for r in rows}
+    if not labels:
+        return None
+    hits = []
+    for pg, y, ws, (i, j) in _part_lines(pages, mpn):
+        others = [w for k, w in enumerate(ws) if not i <= k < j]
+        codes = {w[0] for w in others if w[0] in labels}
+        if codes:
+            hits.append((pg, y, ws, (i, j), others, codes))
+    if not hits:
+        return None
+    no = lambda why: {"status": "unchecked", "why": why}
+    for pg, y, ws, span, others, codes in hits:
+        if any(_PROSE.search(w[0]) for w in others) or sum(bool(re.fullmatch(r"[\d.,]+", w[0])) for w in others) < 2:
+            return no(f"{part} is printed with a land-table code in a sentence, not on an ordering line of a table")
+    codes = set().union(*(h[5] for h in hits))
+    if len(codes) != 1:
+        return no(f"the ordering line of {part} names {len(codes)} land-table codes ({', '.join(sorted(codes))})")
+    code = codes.pop()
+    mine = [r for r in rows if r[2] == code]
+    three = [r for r in mine if r[5] and len(r[4]) == 3]
+    if len(three) != 1:
+        return no(f"{len(three)} land-table rows labelled {code} print three sizes (gap, pad length, pad width)")
+    row = three[0]
+    twin = [w[0] for h in hits for w in h[4] if _is_part_number(w[0])]
+    if twin or len(mine) > 1:
+        why = _bind(pages, [h[:4] for h in hits], row)
+        if why:
+            return no(f"size code {code} of {part}: {why}" + (f" (its line also names {twin[0]})" if twin else ""))
+    roles = _roles(pages[row[0]], row)
+    if isinstance(roles, str):
+        return no(f"land-table row {row[3]}: {roles}")
+    along, across, centre = pads
+    read = {"gap": centre - along, "pad length": along, "pad width": across}
+    printed = {k: n[1] for k, n in roles.items()}
+    off = [k for k, n in roles.items() if abs(read[k] - n[0]) > _tol(n[1]) + (0.01 if k == "gap" else 0)]
+    if off:
+        said = "; ".join(f"{k} read {read[k]:.3g}, printed {roles[k][1]}" for k in off)
+        return {"status": "disagreed", "page": row[0], "row": row[3], "printed": printed,
+                "why": f"the land table's row {row[3]} (size code {code}, on {part}'s own ordering line) gives "
+                       f"another land: {said}"}
+    return {"status": "agreed", "page": row[0], "row": row[3], "printed": printed}
+
+
+# ---------------------------------------------------------------- two drawings told apart by inductance
+# 2026-12-06 (D1, Pattern 3). Vishay IHLP sheets print two pad layouts, each captioned "The diagram above applies to
+# values 1.0 μH and above" / "... 0.56 μH and below". The drawing is chosen by the part's inductance from the BOM's
+# Value and the distributor's description (never the read); every drawing must carry such a caption, every value given
+# must be the same, and exactly one caption must hold it.
+_CAPTION = re.compile(r"(?i)(\d+(?:[.,]\d+)?)\s*([pnuµμm])H\s+and\s+(above|over|higher|greater|more|below|under|"
+                      r"lower|less)\b")
+_VALUE = re.compile(r"(?i)(?<![\w.])(\d+(?:[.,]\d+)?|\d*R\d+)\s*([pnuµμm])H(?![a-z])")
+_UH = {"p": 1e-6, "n": 1e-3, "u": 1.0, "µ": 1.0, "μ": 1.0, "m": 1e3}
+
+
+def _uh(num, unit):
+    num = num.replace(",", ".")
+    if "r" in num.lower():
+        a, b = num.lower().split("r")
+        num = f"{a or 0}.{b}"
+    return float(num) * _UH[unit.lower() if unit.lower() in _UH else unit]
+
+
+def inductance(values):
+    """The one inductance in µH that the given texts (BOM Value, distributor description) name, or why not."""
+    got = [_uh(m.group(1), m.group(2)) for v in values or () for m in _VALUE.finditer(str(v or ""))]
+    if not got:
+        return "no inductance from the BOM or the distributor to choose the drawing by"
+    if max(got) > min(got) * 1.01:
+        return "the BOM and the distributor give different inductances"
+    return got[0]
+
+
+def by_value(pages, found, values):
+    """The one entry of found [(page, region, line_text, title, spread)] whose caption's inductance range holds the
+    part's value (inductance(values)), its caption's own numbers taken out; else why not (a string) or None (no
+    captions at all)."""
+    caps = {}
+    for pg in {f[0] for f in found}:
+        runs = pages[pg]
+        ts = titles(runs)
+        for r in runs:
+            m = _CAPTION.search(r[2]) if not r[4] else None
+            if not m:
+                continue
+            cx, cy = _centre(r)
+            d = [math.hypot(cx - tx, cy - ty) for tx, ty, _ in ts]
+            k = min(range(len(ts)), key=lambda i: d[i]) if ts else None
+            if k is None or not ts[k][2] or d[k] > REACH:
+                continue
+            caps.setdefault((pg, ts[k][0], ts[k][1]), []).append((r, _uh(m.group(1), m.group(2)), m.group(3).lower()))
+    if not caps:
+        return None
+    want = inductance(values)
+    if isinstance(want, str):
+        return want
+    hold, entries = [], [f for f in found if len(f[1]) >= 3]
+    for f in entries:
+        mine = caps.get((f[0], f[3][0], f[3][1])) or []
+        if len(mine) != 1:
+            return "a land drawing has no caption of the values it applies to"
+        _, at, way = mine[0]
+        up = way in ("above", "over", "higher", "greater", "more")
+        if (want >= at * (1 - 1e-6)) if up else (want <= at * (1 + 1e-6)):
+            hold.append((f, mine[0][0]))
+    if len(hold) != 1:
+        return f"{len(hold)} of the drawings' captions hold {want:g} µH"
+    (pg, region, line_text, title, spread), cap = hold[0]
+    own = numbers(cap)
+    region = [n for n in region if not any(abs(n[2] - c[2]) < 1 and abs(n[3] - c[3]) < 1 for c in own)]
+    return (pg, region, line_text, title, spread)
+
+
+def check(pages, spec, part=None, values=()):
     """pages: {page: [(x, y, text, size, vertical)]} (placed_runs). -> the verdict (see the module text). A PDF that
     prints two or more land drawings with different numbers (a family sheet: one land per size) gives no verdict: the
-    read's numbers may be another size's drawing, which would agree just as well."""
+    read's numbers may be another size's drawing, which would agree just as well. Two ways past that (2026-12-06):
+    the land TABLE's row whose size code the part's own ordering line prints (table_row), and the one drawing whose
+    caption's inductance range holds the part's value (by_value; values: the BOM's Value and the distributor's
+    description, never the read)."""
     pads = two_pads(spec)
     if not pads:
         return {"status": "unchecked", "why": "not a two-pad land"}
@@ -435,24 +759,36 @@ def check(pages, spec, part=None):
     bad = fits_body(pads, size, can=can)
     if bad:
         return {"status": "unchecked", "why": bad}
+    row = table_row(pages, pads, part)
+    if row is not None:                               # the part's own ordering line names a land-table row: that row
+        return row                                    # alone is its land (another drawing's agreement is no answer)
     found = []
     for pg in sorted(pages):
         runs = pages[pg]
         line_text = [(y, t, size if len(rest) > 1 and rest[1] else 0) for x, y, t, size, *rest in runs if not rest[0]]
-        found += [(pg, region, line_text) for _, region in regions(runs)]
+        regs = regions(runs)
+        for title, region in regs:
+            # 2026-12-06 (D1, Pattern 2): a land drawing printed enlarged (Wurth: 'Scale 2:1') puts its numbers
+            # farther apart than SPREAD. Only for the page's one land drawing, of at most LONE_MAX numbers and no table
+            lone = len(regs) == 1 and len(region) <= LONE_MAX and not _lines(region)
+            found.append((pg, region, line_text, title, LONE_SPREAD if lone else SPREAD))
     if not found:
         return {"status": "unchecked", "why": "no land drawing title in the PDF's text"}
-    drawn = {tuple(sorted(n[1] for n in r)) for _, r, _ in found if len(r) >= 3}
+    drawn = {tuple(sorted(n[1] for n in r)) for _, r, *_ in found if len(r) >= 3}
     if len(drawn) > 1:
-        return {"status": "unchecked", "why": f"the PDF prints {len(drawn)} land drawings with different numbers, so "
-                                              "the text cannot show which one is this part's"}
+        one = by_value(pages, found, values)
+        if not isinstance(one, tuple):
+            return {"status": "unchecked", "why": f"the PDF prints {len(drawn)} land drawings with different numbers, "
+                                                  "so the text cannot show which one is this part's" +
+                                                  (f" ({one})" if one else "")}
+        found = [one]
     why = None
-    for pg, region, line_text in found:
-        v = check_region(region, pads, line_text, part, size, can)
+    for pg, region, line_text, _, spread in found:
+        v = check_region(region, pads, line_text, part, size, can, spread)
         if v["status"] == "agreed":
             along, across, centre = pads
             if abs(along - across) > 0.011 and \
-                    check_region(region, (across, along, centre), line_text, part, size, can)["status"] == "agreed":
+                    check_region(region, (across, along, centre), line_text, part, size, can, spread)["status"] == "agreed":
                 # the same numbers give the pads turned 90 degrees too (a centre distance and both pad sizes): the
                 # text does not show which way they lie
                 why = why or ("the printed numbers fit the pads turned 90 degrees as well, so the text does not show "
@@ -559,7 +895,7 @@ def _pypdf_runs(pdf_bytes, limit=80):
     return out
 
 
-def check_pdf(pdf_bytes, spec, part=None):
+def check_pdf(pdf_bytes, spec, part=None, values=()):
     if not pdf_bytes:
         return {"status": "unchecked", "why": "no PDF to check the land against"}
-    return check(placed_runs(pdf_bytes), spec, part)
+    return check(placed_runs(pdf_bytes), spec, part, values)

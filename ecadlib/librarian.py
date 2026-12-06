@@ -2549,6 +2549,7 @@ class Run:
                              mpn=mpn or None, maker=maker)
                 job["search_package"] = case_land(search_case(row)) or ""   # an independent source (crosscheck)
                 job["search_description"] = str(row.get("src_description") or "")   # the part's kind (pin_drawing)
+                job["value"] = str(_par(item).get("Value") or "")   # the BOM's Value (land_text.by_value)
                 if self.reading(st) and not rd.answered(job):
                     self.refused(st, job, None, cfg.get("folder"))
                 self.folder_file_failed(st, job)
@@ -2574,6 +2575,7 @@ class Run:
                      mpn=mpn or None, maker=maker)
         job["search_package"] = case_land(search_case(row)) or ""   # an independent source (crosscheck)
         job["search_description"] = str(row.get("src_description") or "")   # the part's kind (pin_drawing)
+        job["value"] = str(_par(item).get("Value") or "")   # the BOM's Value: picks a land drawing by inductance (land_text)
         if refused_before and not rd.answered(job):   # (an earlier answer: the API fetched the link)
             self.refused(st, job, None, cfg.get("folder"))
         self.folder_file_failed(st, job)
@@ -3008,6 +3010,10 @@ class Run:
         self.kicad_land_confirmed(st, res)            # a KiCad land picked by name, checked against the read's land
         drawn = {}
         checked = read_confirmed(res, job, got, drawn=lambda: drawn.setdefault("v", self.drawn_pins(st, res, job)))
+        unmarked = checked and polarity_unmarked(st.get("symbol"), res, got)
+        if unmarked:
+            st["tried"].append(f"datasheet reader output ({', '.join(got)}) not released: {unmarked}")
+            checked = None
         v = drawn.get("v") or {}
         if v.get("status") in ("disagreed", "waiting", "unchecked") and v.get("why"):
             line = f"pinout drawing: {v['status']}: {v['why']}"
@@ -3669,6 +3675,27 @@ NOT_THIS_PART = re.compile(r"does not seem to name|found by a web search|package
 WORD_ONLY = re.compile(r"cross-check agreed once a difference was set aside: package type read (?:chip|molded), other "
                        r"source (?:chip|molded): a word only, the pads are built from the maker's land; check it on the "
                        r"drawing")
+
+
+POLAR_GENERIC = re.compile(r"(?i)(?:^|:)(?:C_Polarized\w*|CP(?:_Small)?\w*|D|D_Small|LED\w*)$")
+
+
+def polarity_unmarked(symbol, res, got):
+    """Why a footprint built from a read may not go out under a polarized generic symbol (KiCad Device:C_Polarized,
+    CP, D, LED: + or the cathode on pin 1), or None. The pad the footprint marks is always pad 1 (footprint_gen), so
+    which pad is + is the symbol's convention, not the read's; but whether a mark is drawn at all is the read's own
+    "polarized" word. A polarized part whose read-built land carries no mark would be placed either way round, and
+    nothing independent of the read said otherwise (2026-12-06, D1: the Panasonic cans' lands are confirmed by the
+    PDF's land table, which says nothing about polarity)."""
+    if not got or not any(g == "footprint" for g in got) or "symbol" in got:
+        return None
+    src = str((symbol or {}).get("source") or "") if isinstance(symbol, dict) else ""
+    if not POLAR_GENERIC.search(src.split(":", 1)[-1] if src.startswith("kicad:") else src):
+        return None
+    if ((res or {}).get("spec") or {}).get("polarized") is True:
+        return None
+    return (f"the symbol ({src.split(':')[-1]}) is polarized but the land built from the read draws no polarity mark "
+            "(the read did not say the part is polarized)")
 
 
 def read_confirmed(res, job, got, drawn=None):
