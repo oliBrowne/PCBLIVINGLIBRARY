@@ -849,6 +849,10 @@ def read_bom(path, columns=None, rules=None, root=None):
             and "value" in col and j < col["value"]}            # a Qty before Value, in the rows that fit (a package
                                                                   # only one row has is no evidence of a shift)
     others = _other_columns(df, headers, set(col.values()))       # Color / Tolerance / Voltage ...: kept on the line
+    unread = others + [j for j, h in enumerate(headers) if j not in col.values() and j not in others and h
+                       and not _hnorm(h) and "<" not in h]         # a header in another script ('料号'): looked at for
+                                                                  # a part number on a line that has none (B1)
+    shared = _shared_cells(df, unread, col.get("value"))          # a cell lines of 3+ different values share
     lines, skipped = [], 0
     for idx, row in df.iterrows():
         cells = [str(x).strip() for x in row]
@@ -958,28 +962,18 @@ def read_bom(path, columns=None, rules=None, root=None):
                 d["bom_hold"] = f"{d['bom_hold']}; {hold}" if d.get("bom_hold") else hold
             d["mpn"] = ""
             # review 2026-11-25 (F1): the value moved out, the line has no part number yet. Altium's 'Manufacturer
-            # Part Number 2' (with its own maker) is read as for an empty first one; a part number in a column no field
-            # reads ('MAN PART NUMBER', 'Vendor Part', 'Order Code') holds the line: it may be a tantalum, not the
-            # plain chip its value says
+            # Part Number 2' (with its own maker) is read as for an empty first one (a part number in a column no field
+            # reads holds the line further on: _unread_part_number)
             own = {t for t in re.split(r"[\s,;]+", str(d.get("designator") or "").upper()) if t}
-            took = False
             for jm, jf in alt:
                 cand = SS.unquote(cells[jm]).strip() if jm < len(cells) else ""
                 if not cand or _not_a_part_number(cand) or placeholder_mpn(cand) or DNP_MARK.fullmatch(cand) \
                         or DNP_SHORT.fullmatch(cand) or cand.upper() in own:
                     continue
-                d["mpn"], took = clean_part_number(cand), True
+                d["mpn"] = clean_part_number(cand)
                 if jf is not None and jf < len(cells) and cells[jf]:
                     d["manufacturer"] = SS.unquote(cells[jf])
                 break
-            seen = [] if took else [(headers[j], SS.unquote(cells[j]).strip()) for j in others
-                                    if j < len(cells) and _PN_HEADER.search(_hnorm(headers[j]))
-                                    and _part_number_shape(SS.unquote(cells[j]))]
-            if seen:
-                hold = (f"the MPN cell holds {why}, and the column '{seen[0][0]}' holds {seen[0][1]!r}, which reads "
-                        "like a part number: that column is not read; if it is the maker's part number, put it in the "
-                        "MPN column")
-                d["bom_hold"] = f"{d['bom_hold']}; {hold}" if d.get("bom_hold") else hold
         if d.get("mpn"):
             d["mpn"], extra, mpn_dnp = _split_mpn(d["mpn"], d.get("manufacturer", ""))
             note += extra
@@ -998,6 +992,30 @@ def read_bom(path, columns=None, rules=None, root=None):
             if d.get("manufacturer"):                             # a maker named beside it: it may be the maker's
                 d["bom_hold"] = f"{d['bom_hold']}; {msg}" if d.get("bom_hold") else msg   # own number ending -ND
             d["digikey"] = d.pop("mpn")
+        if not shifted and not _has_part_number(d):
+            # review 2026-12-06 (B1): the line ends with no part number (never there, a placeholder, the designator, a
+            # value that was moved out). A part number in a column no field reads, whatever its header, holds the
+            # line: it may be a tantalum or an array, not the plain chip its value and footprint say
+            taken = {str(d.get(f) or "").strip().upper() for f in ("lcsc", "digikey", "designator")} | \
+                {t for t in re.split(r"[\s,;]+", str(d.get("designator") or "").upper()) if t}
+            bad_lcsc = str(d.get("lcsc") or "").strip()            # a mapped LCSC cell that holds no LCSC code
+            if bad_lcsc and not re.fullmatch(r"C\d+", bad_lcsc, re.I) and \
+                    _unread_part_number("part number", bad_lcsc, taken - {bad_lcsc.upper()}):
+                hold = (f"the line has no part number, and the LCSC cell holds {bad_lcsc[:80]!r}, which is no LCSC code "
+                        "(C and digits) and reads like a part number: if it is the part's number, put it in the MPN column")
+                note.append(hold)
+                d["bom_hold"] = f"{d['bom_hold']}; {hold}" if d.get("bom_hold") else hold
+            for j in unread:
+                found = _unread_part_number(headers[j], SS.unquote(cells[j]).strip(), taken) \
+                    if j < len(cells) and (j, cells[j]) not in shared else None
+                if found:
+                    hold = (f"the line has no part number, and the column '{headers[j]}' holds "
+                            f"{SS.unquote(cells[j]).strip()[:80]!r}, where {found!r} reads like a part number: that "
+                            "column is not read; if it is the part's number, put it in the MPN column (or name the "
+                            "column in [bom.columns]); if it is not, empty the cell")
+                    note.append(hold)
+                    d["bom_hold"] = f"{d['bom_hold']}; {hold}" if d.get("bom_hold") else hold
+                    break
         if note:
             d["bom_note"] = "; ".join(note)
         if lines and d.get("designator") and not any(v for f, v in d.items() if f != "designator"):
@@ -1475,8 +1493,157 @@ def _size_value_cell(s):
                 seen.add((e, min(k + 1, 2)))
                 starts.append((e, min(k + 1, 2)))
     return False
-# a column whose header names a part or order number ('MAN PART NUMBER', 'Vendor Part', 'Order Code', 'Mfg P/N', 'SKU')
-_PN_HEADER = re.compile(r"(?<![a-z])(?:part|parts|number|no|nr|num|pn|p n|mpn|code|order|sku|item|article|art)(?![a-z])")
+
+
+# --- a part number in a column no field reads (review 2026-12-06, B1) ------------------------------------------------
+# a column whose header names a part or order number ('MAN PART NUMBER', 'Vendor Part', 'Order Code', 'Mfg P/N', 'SKU',
+# 'Artikelnummer', 'Digi-Key', 'IPN'): a shorter code counts there (an LCSC 'C25804', a Farnell '1759037')
+_PN_HEADER = re.compile(r"(?<![a-z])(?:part|parts|number|no|nr|num|pn|p n|mpn|ipn|code|order|sku|item|article|art|"
+                        r"\w*nummer|digi ?key|mouser|farnell|newark|element ?14|rs|tme|arrow|avnet|lcsc|jlc|jlcpcb)"
+                        r"(?![a-z])")
+# a column that says something else about the part than its number: how many, what it costs, where it sits, a link, a
+# date, an electrical rating, the value, the land, whether it is fitted, the board, where it is stocked, customs
+_NOT_PN_HEADER = re.compile(
+    r"(?<![a-z])(?:qty|qnty|quantity|quantities|count|pcs|pieces|menge|anzahl|stuck|stueck|units?|"
+    r"price|prices|cost|costs|subtotal|total|amount|currency|usd|eur|gbp|cny|rmb|budget|"
+    r"x|y|rot|rotation|angle|orientation|layer|side|"
+    r"url|urls|link|links|website|web|datasheet|data sheet|doc|docs|documentation|pdf|"
+    r"date|time|created|modified|updated|timestamp|tstamp|uuid|guid|path|sheetpath|"
+    r"tolerance|tol|voltage|volt|volts|rating|rated|power|watt|watts|wattage|current|dielectric|tempco|temp|"
+    r"temperature|tc|tcr|esr|material|"
+    r"value|val|capacitance|resistance|inductance|impedance|frequency|freq|"
+    r"footprint|footprints|package|pkg|case|size|pattern|land|decal|outline|gehause|bauform|housing|dimensions?|"
+    r"height|length|width|pitch|mount|mounting|"
+    r"dnp|dnf|dni|fitted|fit|populate|populated|assembly|assemble|assembled|smd|tht|"
+    r"rev|revision|version|variant|board|pcb|project|"
+    r"stock|inventory|bin|location|shelf|drawer|box|storage|warehouse|lager|lagerort|"
+    r"hs|hts|eccn|tariff|customs|coo|country|origin|rohs|reach|life ?cycle|status|lead ?time|moq|spq|"
+    r"net|nets|net ?name|signal|function|purpose|usage|sheet ?(?:name|file|path|number|no)?|page|schematic|weight|"
+    r"drawing|dwg|document|serial|lot|batch|po|purchase|invoice|job|work order|quote|rfq|commodity|"
+    r"taric|pins?|pads?|author|designer|engineer|(?:checked|approved|drawn|released) by)"
+    r"(?![a-z])")
+_PN_SPLIT = re.compile(r"[\s,;:/()\[\]{}|=\"'<>]+")
+_DIELECTRIC = r"(?:[XYZ]\d[A-Z]|C0G|COG|NP0|NPO|U2J|C0H|CH)"
+# one piece of a token that only describes the part: a word, a number, a number with a unit (50V, 100ppm, 1608Metric),
+# a value (4k7), a dielectric, a size given as AxB, a KiCad pitch / length (P2.54mm)
+_SPEC_PIECE = re.compile(rf"(?i)(?:[a-z]+|[±+~]?\d+(?:[.,]\d+)?|[±+~]?\d+(?:[.,]\d+)?[a-zµμΩ°%]{{1,6}}|{_DIELECTRIC}|"
+                         r"\d+(?:\.\d+)?x\d+(?:\.\d+)?(?:x\d+(?:\.\d+)?)?(?:mm)?|[a-z]{1,3}\d+(?:\.\d+)?mm|"
+                         r"\d{1,3}[pnuµμrkmv]\d{1,3}[fh]?)")       # 4k7, 1n5, a rail's 3V3
+_REF_LIKE = re.compile(r"[A-Za-z]{1,5}\d{1,4}[A-Za-z]?")          # 'R12', 'U3A', 'AN4545', 'ISO9001', 'SPI1'
+_STANDARD_WORD = re.compile(r"(?i)(?:AEC-?Q\d+|UL-?\d+\w*(?:-\w+)?|IPC-?\w+|MIL-\w+(?:-\w+)*|ISO-?\d+\w*|IEC-?\d+\w*|"
+                            r"EN-?\d+\w*(?:-\d+)*|JESD-?\w+|EIA-?\w+|RoHS\w*|REACH\w*|USB\d(?:\.\d)?\w?|IP\d\d\w?)")
+_DATE_WORD = re.compile(r"(?i)\d{1,2}[-.][a-z]{3,9}[-.]\d{2,4}|[a-z]{3,9}[-.]\d{1,2}[-.]\d{2,4}|\d{4}-\d{2}-\d{2}t[\d.:+-]*z?")
+_UUID_WORD = re.compile(r"(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,}")
+
+
+def _spec_token(t, refs=False):
+    """True for a token that only describes a part: its pieces between - and _ are all words, numbers, numbers with
+    a unit, values, sizes or dielectrics, and not all bare numbers ('X7R-50V', 'RES-0603-10K', 'C_0603_1608Metric',
+    'Conn_01x04', 'CAP-CER-100nF-50V'). A maker's part number has a piece that is none of these ('RC0603FR-0710KL').
+    refs: a piece shaped like a designator, a pin or a signal (letters, then digits, one letter: 'U12', 'Pad1',
+    'SPI1', 'ESP32') describes too ('C12-Pad1', 'U3-pin4', 'ESP32-C3' in a note)."""
+    from . import stdparts as SP
+    pieces = [x for x in re.split(r"[-_]+", t) if x]
+    if not pieces or all(re.fullmatch(r"\d+(?:[.,]\d+)?", x) for x in pieces):
+        return False
+    return all(_SPEC_PIECE.fullmatch(x) or _VALUE_ONLY.fullmatch(x) or SP.chip_size(x)
+               or refs and _REF_LIKE.fullmatch(x) for x in pieces)
+
+
+def _shared_cells(df, columns, vj):
+    """{(column, cell)} for the cells of the unmapped `columns` that lines of three or more different Values share
+    (column vj): a board or project number, a purchase order, an author. One part number is one value, so such a
+    cell names no part of any one of those lines. Values are compared as numbers where they read ('0.1uF' is
+    '100nF'), else as text; nothing when there is no Value column."""
+    if vj is None or not columns:
+        return set()
+    seen = {}
+    for row in df.to_numpy():
+        v = str(row[vj]).strip() if vj < len(row) else ""
+        if not v:
+            continue
+        num = parse_value(v)
+        if num is None:
+            num = parse_value(v.lower())
+        key = f"{num:.6g}" if num is not None else re.sub(r"\s+", "", v.lower())
+        for j in columns:
+            c = str(row[j]).strip() if j < len(row) else ""
+            if c:
+                seen.setdefault((j, c), set()).add(key)
+    return {k for k, vals in seen.items() if len(vals) >= 3}
+
+
+def _has_part_number(d):
+    """True when a BOM line names its part by a number the tool reads: an MPN that is no placeholder, or a Value that
+    is itself a part number (an IC's 'STM32F103C8T6', a diode's '1N4148': part_numbers takes it as the MPN
+    candidate), not a value with a rating or a size."""
+    m = str(d.get("mpn") or "").strip()
+    if m and not placeholder_mpn(m) and not DNP_MARK.fullmatch(m) and not DNP_SHORT.fullmatch(m):
+        return True
+    v = str(d.get("value") or "").strip()
+    return bool(len(v) >= 4 and parse_value(v) is None and re.search(r"[A-Za-z]", v) and re.search(r"\d", v)
+                and " " not in v and not KICAD_GENERIC.fullmatch(v) and not _VALUE_ONLY.match(v)
+                and not _spec_token(v) and not _package_word(v))   # not '10uF/16V', 'X7R-50V', '0603'
+
+
+def _unread_part_number(header, cell, taken=()):
+    """The token of an unmapped cell that reads like a part number, or None. Looked at for a line that ends with no
+    part number, in every column the reader maps to no field, whatever its header (review 2026-12-06, B1: the
+    11-25 fix asked for a header naming a part number and a one-word cell, so 'Manufacturer Ref', 'Artikelnummer',
+    'Alternate', 'AVX TAJA106K016RNJ' and an empty MPN cell still released a tantalum as a ceramic chip).
+    Not looked at: a column that says something else by its header (_NOT_PN_HEADER: quantity, price, placement,
+    link, date, rating, value, land, DNP, board, stock place, customs, the paperwork), a schematic symbol's column, a
+    cell that is a web address or a generic symbol's name, and (read_bom) a cell that lines of three or more
+    different values share (a board or project number, an order number, a name: no part of any one of them). The cell is cut at spaces , ; : / ( ) and each token is asked:
+      * any column: _part_number_shape (6+ characters, 2 letters, 2 digits, no value / size / package), or 8+ digits
+        and nothing else (Wurth 865080540001); never a designator (letters then digits), a describing token
+        (_spec_token: 'X7R-50V', 'RES-0603-10K'), a standard ('AEC-Q200'), a date or a UUID;
+      * a column whose header names a part or order number (_PN_HEADER; also a distributor's name, 'IPN',
+        '...nummer'): also a code of 4+ characters with a letter and a digit (LCSC 'C25804', 'T491A'), digits with dashes or
+        dots (6+ digits: '100-00123'), and 5+ digits alone (Farnell '1759037').
+    taken: what the line already reads (its LCSC / DigiKey code, its designators), upper case."""
+    cell = str(cell or "").strip()
+    if not cell or len(cell) > SAID_CELL_MAX or re.search(r"(?i)://|^www\.|\.(?:com|net|org|cn|de)/", cell):
+        return None
+    nh = _hnorm(_camel_header(header))
+    if _NOT_PN_HEADER.search(nh) or symbol_header(_camel_header(header)):
+        return None
+    pn_header = bool(_PN_HEADER.search(nh))
+    if placeholder_mpn(cell) or DNP_MARK.fullmatch(cell) or DNP_SHORT.fullmatch(cell) or cell.upper() in taken:
+        return None
+    from .altium_project import is_vault_id
+    if GENERIC_LIBREF.fullmatch(cell) and not re.search(r"\d{3}", cell) or KICAD_GENERIC.fullmatch(cell) or is_vault_id(cell):
+        return None                                        # Altium's 'DesignItemId' Res1 / Cap Pol1 / CMP-1035-02800-1
+    for tok in _PN_SPLIT.split(cell):
+        t = tok.strip(".-_*#+!?")
+        if len(t) < 4 or len(t) > 60 or t.upper() in taken:
+            continue
+        if _UUID_WORD.fullmatch(t) or _DATE_WORD.fullmatch(t) or _STANDARD_WORD.fullmatch(t):
+            continue
+        if re.fullmatch(r"\d{8,}", t) and not re.fullmatch(r"(?:19|20)\d\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?:\d{4,6})?", t):
+            return t                                       # (not a date written 20240115)
+        if distributor_sku(t):                             # a DigiKey order code: it names one part
+            return t
+        if _part_number_shape(t) and not _spec_token(t, refs=True):
+            return t
+        if pn_header and not _spec_token(t) and not _VALUE_ONLY.fullmatch(t) and not _not_a_part_number(t) \
+                and not _package_word(t):
+            if re.fullmatch(r"\d{5,}", t) or re.fullmatch(r"\d+(?:[-.]\d+)+", t) and sum(c.isdigit() for c in t) >= 6 \
+                    and not re.fullmatch(r"\d{1,4}[-.]\d{1,2}[-.]\d{1,4}", t):
+                return t
+            if re.fullmatch(r"[A-Za-z0-9][-A-Za-z0-9_./#+]*", t) and re.search(r"[A-Za-z]", t) and re.search(r"\d", t):
+                return t
+    return None
+
+
+_PACKAGE_WORD = re.compile(r"(?i)(?:SOT|SOD|SOIC|SOP|SSOP|TSSOP|MSOP|QFN|DFN|QFP|LQFP|TQFP|BGA|SMA|SMB|SMC|DO|TO|SC|"
+                           r"MELF|DIP|CAP|RES|IND|LED)[-_ ]?\d")
+
+
+def _package_word(s):
+    """True for a package, chip size or footprint name ('SOT-23', 'C_0603_1608Metric', '0603')."""
+    from . import stdparts as SP
+    return bool(SP.chip_size(s) or _PACKAGE_WORD.match(s))
 
 
 def _part_number_shape(s):
@@ -1492,9 +1659,7 @@ def _part_number_shape(s):
         return False                                       # a DigiKey order code, a web address
     if re.fullmatch(r"(?i)\d+(?:[.,]\d+)?\s*(?:mm|mil|in)", s) or "/" in s and _VALUE_ONLY.match(s):
         return False                                       # a height, '10uF/16V'
-    from . import stdparts as SP
-    if SP.chip_size(s) or re.match(r"(?i)(?:SOT|SOD|SOIC|SOP|SSOP|TSSOP|QFN|DFN|QFP|LQFP|TQFP|BGA|SMA|SMB|SMC|DO|TO|"
-                                   r"MELF|CAP|RES|IND|LED)[-_ ]?\d", s):
+    if _package_word(s):
         return False                                       # a package or footprint name ('SOT-23', 'C_0603_1608Metric')
     return not (_VALUE_ONLY.fullmatch(s) or _not_a_part_number(s) or DNP_MARK.fullmatch(s) or placeholder_mpn(s))
 

@@ -56,6 +56,10 @@ def test_the_second_mpn_takes_its_own_maker(tmp_path):
 
 @lite
 def test_package_height_and_rating_columns_hold_nothing(tmp_path):
-    lines = _read(tmp_path, "Designator,Qty,Value,Footprint,PART,Package,Height,Rating,Supplier Part Number\n"
-                            "C1,1,4.7uF,0603,4.7uF,C_0603_1608Metric,0.85mm,10uF/16V,490-1234-1-ND\n")
+    lines = _read(tmp_path, "Designator,Qty,Value,Footprint,PART,Package,Height,Rating\n"
+                            "C1,1,4.7uF,0603,4.7uF,C_0603_1608Metric,0.85mm,10uF/16V\n")
     assert not lines[0].get("bom_hold"), lines
+    # review 2026-12-06 (B1): a distributor's order code in an unread column names one part the tool cannot check (it
+    # may be a tantalum's): the line is held now (this test asked for no hold on '490-1234-1-ND' before)
+    lines = _read(tmp_path, "Designator,Qty,Value,Footprint,PART,Supplier Part Number\nC1,1,4.7uF,0603,4.7uF,490-1234-1-ND\n")
+    assert "490-1234-1-ND" in str(lines[0].get("bom_hold")), lines
