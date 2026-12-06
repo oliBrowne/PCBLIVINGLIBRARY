@@ -3796,6 +3796,54 @@ def passive_value(raw, cat):
     return v if v is not None and (u == unit or not u and m and m.group(1) in prefixes) else None
 
 
+_BARE_OHMS = re.compile(r"(\d+(?:\.\d+)?)((?:\s*(?:±|\+/-)?\s*\d+(?:\.\d+)?\s*%)?(?:\s+\d+(?:/\d+|\.\d+)?\s*m?W)?)")
+_OHM_UNIT = re.compile(r"\d+(?:[.,]\d+)?\s*(?:[kKM]|R|Ω|[Oo]hms?)(?![A-Za-z])|\d+[kKMR]\d+")
+_R_REF = re.compile(r"R\d")
+
+
+def _e_series(digits):
+    """True when a whole number is a resistance of the E24 / E96 series ('100', '499', '2150', '1000'), not a
+    chip code or a slip ('103', '472', '1002')."""
+    sig = digits.lstrip("0").rstrip("0")
+    return bool(sig) and len(sig) <= 3 and (int(sig.ljust(3, "0")) in RC.E96 or (len(sig) <= 2 and int(sig.ljust(2, "0")) in RC.E24))
+
+
+def bare_ohms(raw, ln):
+    """A resistor Value written as a plain number, with at most a tolerance and a power after it ('22', '4.7',
+    '49.9 1%', '0') -> ohms, when it can be nothing else: a number with a decimal point, of one or two digits, or
+    zero is no chip code (those are three or four whole digits). A three- or four-digit whole number ('100', '2150')
+    is ohms only on a BOM that writes its other resistors with a unit (ln['ohm_style'], mark_ohm_style) and when it
+    is an E24 / E96 resistance; on any other BOM '100' may be the code for 10 ohm, so it stays unread (None) and the
+    part is held, as before. value_clash still holds a plain number the description contradicts."""
+    m = _BARE_OHMS.fullmatch(str(raw or "").strip())
+    if not m:
+        return None
+    n = m.group(1)
+    if "." in n or len(n) <= 2 or not n.strip("0"):
+        return float(n)
+    if len(n) <= 4 and (ln or {}).get("ohm_style") and _e_series(n):
+        return float(n)
+    return None
+
+
+def mark_ohm_style(lines):
+    """Sets ln['ohm_style'] on a BOM's resistor lines (every designator R<number>) when the BOM writes resistances
+    with a unit on at least one of them ('10k', '4k7', '100R', '1M') and none of them holds a three- or four-digit
+    whole number that is no E24 / E96 resistance ('103', '4702': chip codes, so a '100' beside them may be one too).
+    On such a BOM a plain '100' is 100 ohm (bare_ohms)."""
+    def is_r(ln):
+        toks = [t for t in re.split(r"[\s,;/|]+", str(ln.get("designator") or "")) if t]
+        return bool(toks) and all(_R_REF.match(t) for t in toks)
+    rs = [ln for ln in lines if is_r(ln)]
+    values = [str(ln.get("value") or "").strip() for ln in rs]
+    if not any(_OHM_UNIT.match(v) for v in values):
+        return
+    if any(re.fullmatch(r"\d{3,4}", v) and v.strip("0") and not _e_series(v) for v in values):
+        return
+    for ln in rs:
+        ln["ohm_style"] = True
+
+
 def passive_description(item, st, ln):
     """A resistor / capacitor / inductor no source described, in a distributor's words from its own BOM line: 'RES 10kΩ
     1% 0603', 'CAP 100nF 16V X7R 0402' (value, tolerance, voltage, dielectric, power, package; nothing guessed). ''
@@ -3805,6 +3853,14 @@ def passive_description(item, st, ln):
     v = passive_value(raw, cat) if cat in RU.PASSIVES and raw else None
     if v is None and cat in ("Capacitors", "Inductors") and raw:     # '100N', '4N7', '10U': BOM capitals
         v = passive_value(raw.lower(), cat)
+    if v is None and cat == "Resistors":                             # '22', '4.7', '100' beside '10k': plain ohms
+        v = bare_ohms(raw, ln)
+        if v is not None:
+            from . import mpn_decode as MD                          # a part number whose code reads another value
+            d = MD.decode(str(_par(item).get("Manufacturer Part Number") or ln.get("mpn") or "").strip())   # ('100'
+            if d and d.get("value") is not None and abs(d["value"] - v) > 0.011 * max(abs(d["value"]), abs(v)):
+                return ""                                           # on a 10 ohm part): not described as 100 ohm
+            raw = _BARE_OHMS.fullmatch(raw).group(1) + "R" + _BARE_OHMS.fullmatch(raw).group(2)
     if v is None:
         return ""
     pkg = next((p for p in (package_of(str(t or "").split(":")[-1]) for t in (
@@ -4224,6 +4280,7 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
         raise ValueError(f"{bom}: the BOM has a header but no part rows")
     from . import mpn_decode as MD                                # an empty R / C Value from its part number's code
     MD.fill_lines(lines)                                          # (RC0603FR-0710KL: 10kΩ); a Value it contradicts held
+    mark_ohm_style(lines)                                         # '100' beside '10k' is 100 ohm (bare_ohms)
     out.mkdir(parents=True, exist_ok=True)
     from . import migrate as MG, rebuild as LK           # versioned files (backed up, migrated) and library.lock.json
     MG.open_folder(out, log=log)

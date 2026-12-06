@@ -87,6 +87,14 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **A resistor Value written as a plain number is read as ohms when it can be nothing else.** `22`, `4.7`, `0`,
+  `49.9 1%` on a resistor with no part number were held with only "Description is empty" (136 of 575 real
+  open-source BOMs, 438 parts). They are now described (`RES 22Ω 0402`) and released like `22R`. A three- or
+  four-digit number (`100`, `2150`) is read as ohms only when the same BOM writes other resistors with a unit
+  (`10k`, `4k7`), holds no chip code (`103`, `4702`) and the number is an E24 / E96 resistance; otherwise `100` may
+  be the code for 10 Ω and the part stays held, as before. A plain number beside a part number whose code reads
+  another value, or beside a description that names another value, is still held. Capacitors and inductors are
+  unchanged: a plain `100` there names no unit.
 - **Right parts held by how the pinout drawing is drawn.** A KiCad symbol matched by name is checked against the
   datasheet's pinout drawing before it is released. Three kinds of drawing held right parts: a QFN drawn with its
   leads only, no number on the exposed pad, while the symbol has the pad as its last pin, on ground (BQ25601); a
