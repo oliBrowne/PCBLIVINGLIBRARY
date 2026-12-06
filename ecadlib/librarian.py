@@ -3060,8 +3060,8 @@ NEAR_SQUARE = (0.75, 1.34)      # a pad with no lead direction (an exposed pad, 
 
 
 def read_land_clash(spec, kicad_text, built):
-    """'footprint: ...' when a datasheet read of this part names a leaded or no-lead package whose pin count, pitch or
-    lead span the land built from another source (a KiCad or table land picked by the part search's package or the BOM)
+    """'footprint: ...' when a datasheet read of this part names a leaded or no-lead package whose pin count, pitch,
+    lead span, body or exposed pad the land built from another source (a KiCad or table land picked by the part search's package or the BOM)
     does not have: a part search that names the wrong package of a family (an MSOP-8 listing on a SOIC-8 part, SC-70-5
     on a SOT-23-5 one) builds a land the datasheet itself says is not this part's (built-wrong hunt 2026-12-06). The
     read is not trusted to build; it only stops a land it contradicts. A read with no such numbers, or a land with no
@@ -3121,7 +3121,59 @@ def read_land_clash(spec, kicad_text, built):
         if rows is not None and abs(rows - want) > 0.8:
             return say(f"a {span[0]:g} mm lead span (the land's rows are {rows:g} mm apart, about "
                        f"{want:g} mm expected)")
+    # review 2026-12-06 (R2): a no-lead or QFP land of the same pin count and pitch for another body (a 3x3 mm
+    # listing on a 2x2 mm DFN-8), and a gull-wing read that left its lead span or foot blank, were not compared.
+    # The land's extent across its facing rows of leads (outer pad edge to outer pad edge) stands a known way past
+    # the body, or the lead span, it is for; the windows hold every land of the standard table against its own entry
+    # with 0.4 mm or more to spare each way (tests/test_review1206_release.py)
+    ext = _lead_extent(leads)
+    body = [v[0] for v in (c.get("body_length"), c.get("body_width")) if v]
+    kind = c["package_type"]
+    if ext and kind in ("qfp", "gullwing") and span and not (kind == "gullwing" and foot):
+        spans = [span[0]] + [v[0] for v in [CC._val(spec.get("lead_span_y"))] if v]
+        lo, hi = (0.2, 1.8) if kind == "qfp" else (-0.2, 2.25)
+        if not _extent_fits(ext, spans, lo, hi):
+            return say(f"a {'/'.join(f'{v:g}' for v in dict.fromkeys(spans))} mm lead span (the land's leads reach "
+                       f"{'/'.join(f'{v:g}' for v in ext)} mm, outer edge to outer edge)")
+    elif ext and body and len(ext) + len(body) > 2 and not (kind == "gullwing" and span and foot):
+        # (two rows and one body number: it may be the side along the rows, which the land's extent does not show)
+        lo, hi = {"qfn": (-0.2, 1.2), "qfp": (2.0, 5.6), "gullwing": (0.55, 5.8)}[kind]
+        along = (max(len(nums), n) // 2 - 1) * (min(gaps) if gaps else 0) if len(ext) == 1 else 0
+        if len(ext) == 1 and len(body) == 2:          # two rows: the body's other side holds the leads along a row
+            body = [b for b, o in zip(body, body[::-1]) if o >= along - 0.3] or body
+        if not _extent_fits(ext, body, lo, hi):
+            return say(f"a {'x'.join(f'{v:g}' for v in body)} mm body (the land's leads reach "
+                       f"{'/'.join(f'{v:g}' for v in ext)} mm, outer edge to outer edge)")
+    ep = sorted(v[0] for v in (c.get("ep_length"), c.get("ep_width")) if v)
+    centre = [q for q in pads if q not in leads and abs(q["x"]) < 0.3 and abs(q["y"]) < 0.3]
+    if len(ep) == 2 and centre and kind in ("qfn", "qfp"):      # both have an exposed pad: one of another size class
+        q = max(centre, key=lambda q: q["w"] * q["h"])
+        have = sorted((q["w"], q["h"]))
+        if any(abs(a - b) > 1.0 and abs(a - b) > 0.4 * max(a, b) for a, b in zip(ep, have)):
+            return say(f"a {ep[0]:g}x{ep[1]:g} mm exposed pad (the land's is {have[0]:g}x{have[1]:g} mm)")
     return None
+
+
+def _lead_extent(leads):
+    """The distance from outer pad edge to outer pad edge across each pair of facing rows of a land's lead pads ->
+    [x extent, y extent] (one number for a two-row land), [] when no leads face each other. A lead pad's long side
+    points out of the body, so it says which side the pad is on."""
+    out = []
+    for a, s, o in (("x", "w", "h"), ("y", "h", "w")):
+        side = [q for q in leads if q[s] > 1.05 * q[o]]
+        if len(side) >= 2 and {q[a] > 0 for q in side} == {True, False}:
+            out.append(round(max(q[a] + q[s] / 2 for q in side) - min(q[a] - q[s] / 2 for q in side), 3))
+    return out
+
+
+def _extent_fits(ext, sizes, lo, hi):
+    """Each extent of a land stands lo .. hi past a size of the package (its body, or its lead span), each size used
+    once: which is the length and which the width is not a land's or a read's to say."""
+    sizes = list(sizes)
+    fit = lambda e, b: lo <= e - b <= hi
+    if len(ext) == 1 or len(sizes) == 1:
+        return any(fit(e, b) for e in ext for b in sizes)
+    return any(fit(ext[0], a) and fit(ext[1], b) for a, b in (sizes[:2], sizes[1::-1]))
 
 
 def near_standard(mine, theirs):
