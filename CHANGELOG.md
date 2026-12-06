@@ -51,6 +51,11 @@ a minor release may change command-line options and file formats.
 
 ### Security
 
+- **Crash-report endpoint: a counter gets its expiry in the same step it is made**, so a store failure no longer
+  leaves one behind for good; one address written in different forms counts once.
+- **Privacy text (version 1.5) names every outside host the code asks** and states the crash-report limits. A test
+  reads the hosts out of the code and fails when the privacy texts do not name one.
+
 - **A very long BOM cell no longer ties the BOM reader up.** A cell thousands of characters long, cut into short
   pieces by `/`, ` - ` or brackets, was compared piece by piece with every maker name, and one cell could take
   minutes (a megabyte cell took two). A text over 200 characters is not a maker's name and is no longer compared.
