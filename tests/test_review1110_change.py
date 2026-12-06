@@ -40,7 +40,7 @@ def test_an_identity_edit_inside_a_released_schlib_is_not_shipped_as_the_release
         new = f"|Text={'X' * len(was[key])}|Name={key}".encode()         # same length: an editor's save of one field
         f.write_bytes(released.replace(old, new))
         AL.read_schlib(f)                                                 # still a readable library
-        assert FP.of_item(it, lib)["hashes"]["digest"] == lg.head(it["name"])["digest"]   # the fingerprint cannot see it
+        # (since fingerprint schema 8 the gate sees the edit too: tests/test_review1123_change_control.py)
         data, head = CG.released_bytes(lg, it, f, lib)
         assert head is not None and data == released, "the edited file must not go out as the released revision"
         assert _fields(data, it["symbol"]["ref"], d)[key] == was[key]
