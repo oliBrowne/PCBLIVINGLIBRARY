@@ -115,6 +115,29 @@ From the 2026-11-23 code review. None of these was seen being used.
 - **Microchip and TI DIP codes name the right row spacing** (40-pin `-I/P`: 0.600"; 22 to 28 pins: no width, both
   are made).
 
+- **KiCad export: a part whose footprint step fails is left out and reported**, instead of being published with an
+  empty footprint field. An earlier exported version of the part is kept.
+- **DbLib sync: a row you typed in by hand is never rewritten or pruned.** Its part is reported as an error;
+  `--take-over-rows` hands the row to ecadlib. If `ecadlib_sync.json` is lost and the library folder has moved,
+  ecadlib can no longer prove its own rows and asks for `--take-over-rows` once.
+- **KiCad install: your own library row that points somewhere else is never replaced or removed**, the first backup
+  of a table is kept (later ones are numbered), and KiCad 7 gets footprints it can read (`LIB.kicad7.pretty`).
+- **Add to Altium works when ecadlib is installed in a folder with a space** in its path.
+- **KiCad library parts kept while held keep their CC-BY-SA credit.**
+- **Use in every project: two KiCad projects with the same name each get their own library name**, so the second no
+  longer re-points the first one's library. Existing installs keep their names.
+
+- **Change control: copper added to a released footprint is held.** A text string, arc, via, fill or region on any
+  copper layer (inner layers too), a KiCad copper zone and a keep-out change are now part of the fingerprint, in
+  Altium and KiCad files. Before, copper text across two pads went unnoticed and shipped as revision 1.
+- **A footprint with copper besides its pads** (a net tie, an antenna trace) can be released; it used to fail with
+  "footprint unreadable".
+- **Text edited inside a released .SchLib is settled.** Another MPN or manufacturer written into a released symbol
+  is held and the released file is put back. A changed description, designator, comment or Value is recorded as a
+  new revision. Before, the edit was reported on every run and never settled.
+- **`ecadlib parity` exits 1 and says "Nothing was compared"** when it compared no part; a missing .PcbLib or
+  .SchLib is a difference, not "skipped".
+
 - **The accuracy gate fails when a built part is unverified**, and shows "unverified" next to "built wrong"
   everywhere. Before, 23 parts built from a misread land gave "built wrong 0, unverified 23" and a green gate.
   `eval gate --allow-unverified` lists them without failing.
@@ -252,6 +275,9 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   network, MELF, thermistor ...), and short codes must still be understood.
 
 ### Changed
+
+- **Fingerprint schema 8.** Libraries released earlier show no change after the upgrade: a part with no copper
+  besides its pads keeps the same hashes, and older releases are compared through their saved files.
 
 - Expect more holds: these checks hold some correct parts too (for example an MLCC from a maker ecadlib has no
   part-number rule for, with no dielectric on the line).
