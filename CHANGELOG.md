@@ -87,6 +87,14 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **Right parts held by how the pinout drawing is drawn.** A KiCad symbol matched by name is checked against the
+  datasheet's pinout drawing before it is released. Three kinds of drawing held right parts: a QFN drawn with its
+  leads only, no number on the exposed pad, while the symbol has the pad as its last pin, on ground (BQ25601); a
+  KiCad logic symbol whose gate pins carry no names (74LVC2G34, 74AHCT125: each gate's pins must now be the
+  drawing's `1A` / `1Y` / `/1OE` of one gate, its output the Y, its barred OE the inverted input); and a page that
+  draws the part's QFN beside its TSSOP (a drawing with pin numbers on four sides is another package). A swapped
+  pin, a gate's pins mixed with another gate's, a pad that names a supply, or a drawing whose text prints a number
+  for the pad is still held.
 - MCP `job_status` waits at most 50 s per call, whatever `wait_seconds` asks: Claude Code and Codex give up on a call
   after 60 s, so an agent that asked for 600 s got an error instead of the progress.
 - MCP `assistant_read` and `assistant_answer` find the read by its id when the `bom` path is mistyped and only one

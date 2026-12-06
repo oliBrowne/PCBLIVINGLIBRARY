@@ -457,6 +457,81 @@ def _same_class(a, b, names):
     return True
 
 
+PAD_PIN = re.compile(r"[PADS]?GND|[PADS]?VSS|GNDPAD|EP|EPAD|PAD|EXPOSEDPAD|THERMALPAD")
+
+
+def unnumbered_pad(pins, mapping):
+    """The symbol's exposed-pad pin that a pinout drawing of n terminals leaves out (a QFN drawn with its n leads and
+    no number on the centre pad: BQ25601, LAN8720A, CP2104) -> (num, name), or None. Only the one pin numbered n + 1
+    of an even number of leads (six or more: a package with a centre pad has its leads in pairs), whose whole name is
+    a ground or the pad itself ('GND', 'EP'; never 'EP (VIN)', 'GND_SENSE'), when every other pin number is the
+    drawing's. judge() then holds the part if the text layer prints a drawing with the number n + 1 (pad_printed)."""
+    n = len(mapping)
+    nums = {str(k) for k, _ in pins}
+    extra = [(k, s) for k, s in pins if str(k) not in mapping]
+    if len(pins) != n + 1 or len(extra) != 1 or n < 6 or n % 2 or nums - {str(extra[0][0])} != set(map(str, mapping)):
+        return None
+    from .eval.score import norm_name
+    k, s = extra[0]
+    return extra[0] if str(k) == str(n + 1) and PAD_PIN.fullmatch(norm_name(s)) else None
+
+
+def pad_printed(data, page_list, n, words_of=None):
+    """The text layer of the drawing's pages prints a whole drawing numbered 1 .. n + 1: the 'pad' the drawing read
+    left out is a numbered terminal there (a lead the read missed, or a numbered pad it did not report)."""
+    for page in page_list:
+        raw = (words_of or page_words)(data, page)
+        if drawings([w[:3] for w in raw if w[0].isdecimal() and 1 <= int(w[0]) <= n + 1], n + 1):
+            return True
+    return False
+
+
+LOGIC_LABEL = re.compile(r"(\d?)(A|B|C|D|Y|OE)")
+OUTPUTS = {"output", "tristate", "tri_state", "open_collector", "open_emitter"}
+
+
+def logic_names(pins, mapping, logic):
+    """A library logic symbol (KiCad's 74xGxx / 74xx) leaves its gates' pins unnamed: the gate's drawing says which pin
+    is which. Its unnamed pins take the drawing's labels when they fit the symbol gate by gate (logic: {num: (unit,
+    type, inverted)}): every label of a unit carries one gate number ('1A', '1Y'; none on a one-gate part), each unit its
+    own; its output is the Y, its inputs the A / B (at most two: an AND / OR / XOR's two inputs are the same either way)
+    and an OE, which must carry the bar and be the unit's inverted input (an enable with no bar is not told from the A).
+    -> pins with those names filled in; unchanged when anything does not fit (the comparison then disagrees)."""
+    from .eval.score import active_low
+    blank = [(n, s) for n, s in pins if not str(s or "").strip() and n in logic]
+    if not blank:
+        return pins
+    units, names = {}, {}
+    for n, _ in blank:
+        label = str(mapping.get(n) or "").strip()
+        low = active_low(label)
+        m = LOGIC_LABEL.fullmatch(re.sub(r"[~/#{}\\\u0305]|_N$", "", label.upper()))
+        if not m:
+            return pins
+        unit, typ, inv = logic[n]
+        if (typ in OUTPUTS) != (m.group(2) == "Y") or typ not in OUTPUTS and typ != "input":
+            return pins
+        if re.search(r"[~/#{}\\\u0305\u0304_]", label) and not low:
+            return pins                               # a mark inside the label ('1/OE') that is not read as its bar
+        if (m.group(2) == "OE") != (low and typ == "input" and inv):
+            return pins                               # an OE is the barred, inverted input; an A / B / Y is neither
+            #                                           (an enable with no bar cannot be told from the A: held)
+        if typ == "input" and m.group(2) != "OE" and inv:
+            return pins                               # (an output's bubble is the gate's own: NAND, inverter)
+        units.setdefault(unit, []).append(m.groups())
+        names[n] = label
+    gates = [{g for g, _ in v} for v in units.values()]
+    if any(len(g) != 1 for g in gates) or len({next(iter(g)) for g in gates}) != len(gates) or \
+            len(gates) > 1 and "" in {next(iter(g)) for g in gates}:
+        return pins                                   # one gate number per unit, each unit its own
+    for v in units.values():
+        letters = [x for _, x in v]
+        if letters.count("Y") != 1 or len(set(letters)) != len(letters) or \
+                len([x for x in letters if x in "ABCD"]) > 2 or set(letters) & {"C", "D"}:
+            return pins
+    return [(n, names.get(n, s)) for n, s in pins]
+
+
 def compare(kind, pins, mapping):
     """[(num, symbol name, drawing label)] that differ, plus pin numbers on one side only."""
     sym = {str(n): str(s or "") for n, s in pins}
@@ -573,7 +648,32 @@ def drawings(nums, n):
     return [g for g in out.values() if sorted((nums[i][0] for i in g), key=int) == want]
 
 
-def placed_names(data, page_list, mapping, words_of=None):
+DUAL_ROW = {"SOIC", "SSOP", "TSSOP", "MSOP", "DIP", "TSOP", "VSSOP", "HTSSOP", "QSOP", "TVSOP"}
+
+
+def dual_row(packages):
+    """The part's package texts name two-row packages (SOIC, TSSOP, DIP ...) and nothing else: every non-empty text
+    names a family, and every family named is two-row. A text that names no known family ('20-LCC (J-Lead)', 'MLF-8')
+    may be a four-sided package: False."""
+    texts = [t for t in packages if str(t or "").strip()]
+    fams = [families([t]) for t in texts]
+    return bool(texts) and all(fams) and all(_family_name(x) in DUAL_ROW for f in fams for x, _ in f)
+
+
+def four_sided(group, nums):
+    """The pin numbers of one drawing stand on four sides: on each axis some number sits between the two outer lines of
+    numbers (a QFN's top and bottom rows between its side columns, and its side columns between top and bottom). A
+    two-row drawing has every number on its two rows, however ragged or close: never four-sided."""
+    pts = [nums[i][1:3] for i in group]
+    for a in (0, 1):
+        lo, hi = min(p[a] for p in pts), max(p[a] for p in pts)
+        tol = max(3.0, 0.15 * (hi - lo))
+        if all(p[a] - lo <= tol or hi - p[a] <= tol for p in pts):
+            return False
+    return True
+
+
+def placed_names(data, page_list, mapping, words_of=None, dual=False):
     """None when the PDF's own text layer places the drawing's names by their pin numbers, else why not. The page's
     pin numbers are grouped into whole drawings (each of 1..n once); each copy of a name belongs to the drawing of the
     number nearest to it. Placed: one drawing has every named pin's name, each copy by ITS pin's number; and no whole
@@ -604,6 +704,8 @@ def placed_names(data, page_list, mapping, words_of=None):
         nums = [w[:3] for w in raw if w[0].isdecimal() and 1 <= int(w[0]) <= n]
         words = phrases(raw)
         whole = drawings(nums, n)
+        if dual:                                       # a two-row part: a drawing of pins on four sides on the same
+            whole = [g for g in whole if not four_sided(g, nums)]   # page (TI's RGY QFN beside its PW) is another package
         if not whole:
             continue
         where = {i: k for k, g in enumerate(whole) for i in g}
@@ -666,7 +768,7 @@ def same_package(title, packages):
     return f"the drawing is titled {title}, not this part's package ({', '.join(sorted(f + n for f, n in b))})"
 
 
-def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=None):
+def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=None, logic=None):
     """The verdict on the first read's symbol pins [(num, name)] from a second read's reading. -> dict with status
     agreed | disagreed | unchecked and why."""
     if rd["instructions"]:
@@ -680,6 +782,12 @@ def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=
     mapping, how = numbers(rd, packages)
     if mapping is None:
         return {"status": "unchecked", "why": how}
+    pad = unnumbered_pad(pins, mapping)
+    if pad:                                           # the drawing leaves the exposed pad out: the symbol's pad pin
+        if data is None or pad_printed(data, page_list, len(mapping)):   # is not a terminal of it
+            return {"status": "unchecked", "why": f"the drawing read has {len(mapping)} terminals, the symbol "
+                    f"{len(pins)} pins, and the page's text numbers a terminal {len(mapping) + 1}", "drawing": mapping}
+        pins = [p for p in pins if p != pad]
     if len(mapping) != len(pins):
         return {"status": "disagreed", "why": f"the drawing has {len(mapping)} terminals, the symbol {len(pins)} pins",
                 "drawing": mapping}
@@ -688,6 +796,8 @@ def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=
         return {"status": "unchecked", "why": other}
     if kind == "crystal":
         mapping = crystal_fill(mapping)
+    if logic:                                         # a library logic symbol draws its gates' pins with no names
+        pins = logic_names(pins, mapping, logic)
     diff = compare(kind, pins, mapping)
     if diff:
         return {"status": "disagreed", "drawing": mapping,
@@ -707,7 +817,8 @@ def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=
         miss = text_names(texts, page_list, pins, None if placed else data) if data is not None else \
             "no PDF to check the names in"
         if not miss:
-            miss = placed_names(data, page_list, mapping) if placed is None else placed(mapping)
+            miss = placed_names(data, page_list, mapping, dual=dual_row(packages) and len(mapping) % 2 == 0) \
+                if placed is None else placed(mapping)
         if miss:
             return {"status": "unchecked", "why": miss}
     return {"status": "agreed", "why": f"{len(pins)} pins agree with the pinout drawing ({how})", "drawing": mapping,
@@ -743,7 +854,8 @@ def confirm(reader, job, res, kind, packages):
         return {"status": "waiting", "why": str(e)}
     except Unavailable as e:
         return {"status": "unchecked", "why": str(e)}
-    v = judge(rd, pins, kind, packages, data, page_list)
+    logic = (res.get("symbol") or {}).get("logic")
+    v = judge(rd, pins, kind, packages, data, page_list, **({"logic": logic} if logic else {}))
     v["pages"] = page_list
     got = getattr(getattr(reader, "results", None), "get_check", None)
     if getattr(reader, "assistant", None) is not None or (callable(got) and (got(key) or {}).get("via") == "assistant"):
