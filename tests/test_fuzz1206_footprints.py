@@ -157,3 +157,16 @@ def test_pads_far_from_the_footprint_origin_are_refused():
     near = _table()
     near["pad_table"]["center_at"] = {"x": 1, "y": 0}
     assert [p["x"] for p in FG.build(near)[1]["pads"]] == [-1.0, 1.0]
+
+
+def test_tab_and_second_span_get_the_same_limits_as_the_body():
+    """sanity()'s min > max and 60 mm checks ran over the body, the span and the terminals only: a SOT-223 tab of
+    width min 2, max 1000 was written with a metre-long tab pad, clean; so were a tab 500 mm along the body and a
+    QFP lead_span_y in mils."""
+    sot = _spec("SOT-223-3_TabPin2")
+    _refused(dict(sot, tab=dict(sot["tab"], width={"min": 2.0, "max": 1000.0})), "tab.width", "mils")
+    _refused(dict(sot, tab=dict(sot["tab"], width={"min": 3.1, "max": 2.9})), "tab.width", "bigger than max")
+    _refused(dict(sot, tab=dict(sot["tab"], length={"min": 0.9, "max": 400})), "tab.length", "mils")
+    _refused(dict(sot, tab=dict(sot["tab"], offset=500)), "tab.offset")
+    qfp = _spec("LQFP-48_7x7mm_P0.5mm")
+    _refused(dict(qfp, lead_span_y={"nom": 354}), "lead_span_y", "mils")

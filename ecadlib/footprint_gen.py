@@ -642,8 +642,11 @@ def sanity(spec):
     spec = qfp_frame(spec)[0]                         # a QFP's body in build()'s frame, however the read named it
     errs, t = [], spec["package_type"]
     nom = lambda k: dim(spec[k])[1] if spec.get(k) is not None else None
-    for k in ("body_length", "body_width", "lead_span", "terminal_length", "terminal_width", "inner_span", "pitch"):
-        v = spec.get(k)
+    sub = lambda k: spec.get(k) if isinstance(spec.get(k), dict) else {}
+    # (the tab and a QFP's second span too: a tab of width min 2, max 1000 was a metre of copper, fuzz 2026-12-06)
+    for k, v in [(k, spec.get(k)) for k in ("body_length", "body_width", "lead_span", "lead_span_y", "terminal_length",
+                                            "terminal_width", "inner_span", "pitch")] + \
+            [(f"tab.{k}", sub("tab").get(k)) for k in ("width", "length")]:
         lo, _, hi = dim(v) if v is not None and k != "pitch" else (v, v, v)
         if v is None:
             continue
@@ -655,7 +658,6 @@ def sanity(spec):
             errs.append(f"{k} {hi:g} mm: a body side must be above 0 (the drawing's {k} was not read?)")
     # a nominal outside its own min .. max: the builders draw the body, the exposed pad and the tab from nom, so
     # {"min": 2.3, "nom": 100, "max": 2.9} was a 100 mm body the min / max checks above never saw (fuzz 2026-12-06)
-    sub = lambda k: spec.get(k) if isinstance(spec.get(k), dict) else {}
     for k, v in [(k, spec.get(k)) for k in ("body_length", "body_width", "lead_span", "lead_span_y", "terminal_length",
                                             "terminal_width", "inner_span")] + \
             [(f"{o}.{k}", sub(o).get(k)) for o in ("exposed_pad", "tab") for k in ("length", "width")]:
@@ -663,6 +665,9 @@ def sanity(spec):
             lo, mid, hi = dim(v)
             if lo <= hi and not lo - 1e-9 <= mid <= hi + 1e-9:
                 errs.append(f"{k}: nom {mid:g} is not between its min {lo:g} and max {hi:g} (check the drawing's row)")
+    off = sub("tab").get("offset")
+    if isinstance(off, (int, float)) and not isinstance(off, bool) and abs(off) > 60:
+        errs.append(f"tab.offset = {off:g}: that looks like mils or 0.01 mm units; the spec is in millimetres")
     # the maker's land becomes copper as given, so the same 60 mm limit holds for it: a land typed in mils put a 0603's
     # pads a metre apart and neither build() nor the checker said so (fuzz 2026-12-06)
     for k, v in sorted(sub("land").items()):
