@@ -3444,54 +3444,6 @@ def grid_from_balls(spec, ext, review):
 INJECTION = "document contains instruction-like text (ignored)"
 
 
-# kinds of part with no polarity: either terminal is the same, so a two-pad land's 1 / 2 is a convention (a fuse)
-UNPOLARISED_KINDS = ("F",)
-# words that say a two-terminal part has a polarity (or a pin 1 the drawing marks): a read that says any of them is
-# never numbered by convention. "non-polarized" / "unpolarised" / "no polarity" say the opposite and do not count
-POLARITY_WORDS = re.compile(
-    r"(?i)(?<!non-)(?<!non )(?<!\bun)(?<!not )(?<!\bno )(?<!without )\b(?:polari[sz]ed|polarity)\b|\banode\b|"
-    r"\bcathode\b|\bpositive\b(?!\s+temperature)|\bnegative\b(?!\s+temperature)|\bpin[ -]?(?:1|one)\b|\bpad[ -]?1\b|"
-    r"\bindex\b|\(\s*[+-]\s*\)|(?:^|\s)[+-](?:\s|$)|(?<![\w/])[+-]\s*(?:terminal|pin|pad|lead|side|end)\b")
-NUMBERING = re.compile(r"(?i)\bnumber(?:ed|ing|s)?\b")
-
-
-def number_unpolarised_pads(spec, ext, kind, review):
-    """A two-pad table whose pads the drawing does not number, of a part whose kind (from the BOM and the part search,
-    never the read: `kind`) has no polarity: pads 1 and 2, left to right (a fuse: either way round is the same part).
-    Never when the read marks a polarity or a pin 1 anywhere (POLARITY_WORDS, a pad's own '+' / '-' / 'A' / 'K'
-    label, polarized true), when either pad has a number, or when the table has any other count of pads. The read's
-    "pad numbering" unresolved entry goes with it; nothing else of the read changes."""
-    if kind not in UNPOLARISED_KINDS or spec.get("polarized"):
-        return
-    pt = spec.get("pad_table")
-    pads = pt.get("pads") if isinstance(pt, dict) else None
-    if not isinstance(pads, list) or len(pads) != 2 or not all(isinstance(q, dict) for q in pads) or pt.get("arrays"):
-        return
-    if any(str(q.get("number") if q.get("number") is not None else "").strip() for q in pads):
-        return
-    if any(str(q.get("type") or "").lower() in ("npth", "np_thru_hole", "mechanical") or q.get("role") for q in pads):
-        return
-    if any(not isinstance(q.get(k), (int, float)) or isinstance(q.get(k), bool) for q in pads for k in ("x", "y")):
-        return
-    said = [spec.get("name"), spec.get("description"), ext.get("symbol_description")] + list(ext.get("notes") or []) \
-        + [q.get("label") for q in pads] + [str(p.get(k) or "") for p in ext.get("pins") or () if isinstance(p, dict)
-                                              for k in ("num", "name")] \
-        + [u for u in spec.get("unresolved") or () if not NUMBERING.search(str(u))]
-    if any(POLARITY_WORDS.search(str(t or "")) for t in said) or \
-            any(re.fullmatch(r"\s*(?:[+-]|A|K|AN|CA)\s*", str(q.get("label") or "")) for q in pads):
-        return
-    a, b = sorted(range(2), key=lambda i: (pads[i]["x"], -pads[i]["y"]))
-    if (pads[a]["x"], pads[a]["y"]) == (pads[b]["x"], pads[b]["y"]):
-        return
-    spec["pad_table"] = dict(pt, pads=[dict(q, number="1" if i == a else "2") for i, q in enumerate(pads)])
-    if spec.get("unresolved"):
-        spec["unresolved"] = [u for u in spec["unresolved"] if not NUMBERING.search(str(u))]
-        if not spec["unresolved"]:
-            del spec["unresolved"]
-    review.append("pad numbers: the drawing numbers neither pad of this two-pad part, which has no polarity (the BOM and "
-                  "the part search call it a fuse): numbered 1 and 2 from the left; either way round is the same part")
-
-
 BASIC_SPAN_TOL = 0.2
 
 
@@ -3512,13 +3464,11 @@ def basic_span(spec, review):
                           "taken for the land; check the drawing's lead tip tolerance")
 
 
-def process(ext, part, datasheet, model=MODEL, offset=0, msg=None, n_sent=None, facts=None, tables=None, package=None,
-            kind=None):
+def process(ext, part, datasheet, model=MODEL, offset=0, msg=None, n_sent=None, facts=None, tables=None, package=None):
     """Extraction -> {spec, symbol, sidecar, needs_review}. Never alters a value to make a check pass.
     n_sent: how many pages were sent when offset is an int (--pages A-B), so citations past them are caught too.
     facts / tables: the ordering table and dimension tables read in code (ds_route), checked against the read.
-    package: the BOM's footprint / package for the part (never the model's words): evidence a check may trust.
-    kind: the part's kind from the BOM and the part search (never the read): "F" for a fuse (stdparts.fuse_kind)."""
+    package: the BOM's footprint / package for the part (never the model's words): evidence a check may trust."""
     review = [f"{INJECTION}: {q[:200]!r}" for q in ext["embedded_instructions"]]
     n = len(offset) if isinstance(offset, list) else n_sent   # auto page selection: page k sent is offset[k - 1]
     if n:
@@ -3530,7 +3480,6 @@ def process(ext, part, datasheet, model=MODEL, offset=0, msg=None, n_sent=None, 
         ordering_check(ext["package"], facts, review)
         table_check(ext["package"], tables, offset, review)
     spec, prov = to_spec(ext["package"], part, datasheet, model, offset, review)
-    number_unpolarised_pads(spec, ext, kind, review)
     basic_span(spec, review)
     dp = _depop_positions(spec, ext, review)
     if dp:
@@ -5624,7 +5573,7 @@ class Reader:
         return data, dict(prov, found_by="web search")
 
     # --- jobs
-    def job(self, part, urls, package=None, pages=None, name=None, fp_needed=None, mpn=None, maker=None, kind=None):
+    def job(self, part, urls, package=None, pages=None, name=None, fp_needed=None, mpn=None, maker=None):
         """fp_needed: False when the part's footprint comes from another source ([datasheet] cross_check = "auto" then
         skips the cross-check). mpn: the part's MPN, when it has one: a PDF that does not name it is skipped
         (PdfStore.fetch). Try each (url, where) until one is a PDF ([datasheet] folder files around them: see
@@ -5746,7 +5695,7 @@ class Reader:
         rung, reason = self.router.start(package, n, sent0)
         base = {"name": name or part, "part": part, "package": package, "url": url, "where": where, "pages": pages,
                 "data": data, "src_hash": src_hash, "levels": lv, "n_pages": n, "base_prov": prov, "fp_needed": fp_needed,
-                "facts": facts, "tables": tables, "more_urls": more, "maker": maker, "kind": kind,
+                "facts": facts, "tables": tables, "more_urls": more, "maker": maker,
                 "route": {"route": self.router.route, "ladder": self.router.ladder, "start": reason, "picked": why,
                           "attempts": []}}
         first = self._at(base, rung, 0)
@@ -5945,8 +5894,7 @@ class Reader:
         try:
             ext = parse_message(rec["message"])
             res = process(ext, job["part"], job["url"], rec.get("model") or job["model"], job["offset"], rec["message"],
-                          facts=job.get("facts"), tables=job.get("tables"), package=job.get("package"),
-                          kind=job.get("kind"))
+                          facts=job.get("facts"), tables=job.get("tables"), package=job.get("package"))
         except DatasheetError as e:
             return "failed", [str(e)], None
         kind, why = DR.assess(res)
@@ -6043,7 +5991,7 @@ class Reader:
         # the job's pages, as _judge reads them: its cache key holds them, while a record's page_offset can be 0 (a batch
         # answer collected by a run without this part, from a state file with no 'sent', or adopted after a lost create)
         res = process(ext, job["part"], job["url"], rec.get("model") or self.model, job["offset"], rec["message"],
-                      facts=job.get("facts"), tables=job.get("tables"), package=job.get("package"), kind=job.get("kind"))
+                      facts=job.get("facts"), tables=job.get("tables"), package=job.get("package"))
         active_low_from_pdf(res, job)
         res["sidecar"]["pdf"], res["sidecar"]["via"] = job["prov"], rec.get("via")
         if job.get("route"):
