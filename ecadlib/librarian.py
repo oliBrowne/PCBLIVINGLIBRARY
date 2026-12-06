@@ -1080,6 +1080,9 @@ def value_clash(item, ln, row):
             (prefix.group(1) in "kKM") == (cat == "Capacitors"):   # '10k' on a capacitor, '100n' on a resistor
         return (f"value: Value {value} is spelled with a {'resistance' if cat == 'Capacitors' else 'capacitance'} "
                 f"prefix but the part is filed under {cat}: check which part the BOM line is")
+    milli = re.fullmatch(r"(\d+(?:[.,]\d+)?)\s*m(?:R|r|[Oo]hms?|OHMS?)", value)
+    if not have and milli and cat == "Resistors":     # a shunt's '20mR' / '200 mOhm' (built-wrong hunt 2026-12-06: a
+        have = ("Resistors", float(milli.group(1).replace(",", ".")) / 1000)   # Value no reader took was never compared)
     readings = [have[1]] if have else []
     if not have and cat == "Resistors" and re.fullmatch(r"\d+(?:\.\d+)?", value):
         from .mpn_decode import _eia                             # a resistor's bare '22' is 22 ohm, '103' may be EIA
@@ -3081,7 +3084,7 @@ def read_land_clash(spec, kicad_text, built):
     leads = [q for q in pads if count[str(q["number"])] == 1 and q["w"] * q["h"] <= 3 * usual
              and not (c.get("has_ep") and abs(q["x"]) < 0.3 and abs(q["y"]) < 0.3)]
     nums = {str(q["number"]) for q in leads}
-    if len(leads) < 4:
+    if len(leads) < 3:
         return None
     say = lambda what: (f"footprint: the land built is {built} but this part's datasheet read gives {what}: "
                         "check which package the part has")
@@ -3102,7 +3105,10 @@ def read_land_clash(spec, kicad_text, built):
     pitch = c.get("pitch")
     if gaps and pitch:
         have = min(gaps)
-        if abs(have - pitch[0]) > max(0.03, 0.03 * pitch[0]):
+        # a three-lead package (SOT-23, SC-70) has two leads on one side, two pitches apart: either reading of its
+        # pitch ('e' 0.95 or 'e1' 1.9) fits a SOT-23 land, and neither an SC-70's 1.3 mm
+        fits = [pitch[0]] + ([2 * pitch[0], pitch[0] / 2] if len(nums) == 3 else [])
+        if all(abs(have - p) > max(0.03, 0.03 * p) for p in fits):
             return say(f"a {pitch[0]:g} mm pitch (the land's is {have:g} mm)")
     span, foot = c.get("lead_span"), c.get("terminal_length")
     if c["package_type"] == "gullwing" and span and foot:

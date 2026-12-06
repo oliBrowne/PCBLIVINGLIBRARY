@@ -1001,6 +1001,21 @@ def _mpn_rules():
         # the ones real BOMs confirmed (2026-11-24: 05 on 0402, 06 on 0603, 07 on 0805, 09 on 1210 lands); the value
         # is a serial, not a code
         ("wurth", c(r"885012[0-2](05|06|07|09)\d{3}"), "C", {"05": "0402", "06": "0603", "07": "0805", "09": "1210"}),
+        # built-wrong hunt 2026-12-06: chip series whose code names the size, so a part search listing another size
+        # holds (release_check.chip_size_problem) instead of building its land. Panasonic ERA thin film (ERA-3AEB102V:
+        # the ERJ size digit), Bourns CRA / CRM / CRF current sense (CRA2512-FZ-R020ELF), TDK MPZ / MMZ ferrite beads
+        # (metric: MPZ1608S221ATA00 is an 0603), Kingbright APT / APTD chip LEDs (metric: APT1608SGC), Lite-On LTST-C19x
+        # / C17x / C15x chip LEDs (0603 / 0805 / 1206), Wurth WL-SMCW chip LEDs (150060RS75000: 060 is an 0603) and
+        # Littelfuse 467 (0603) chip fuses
+        ("panasonic", c(r"ERA-?([12368])A[A-Z]{2}[0-9R]{3,4}[A-Z]"), "R", {"1": "0201", "2": "0402", "3": "0603", "6": "0805",
+                                                                          "8": "1206"}),
+        ("bourns", c(r"CR[AMF]" + imp + r"-[A-Z]{2}-[0-9R]{3,5}E?LF"), "R", None),
+        ("tdk", c(r"M[MP]Z(0603|1005|1608|2012|3216)[A-Z]\d{3}[A-Z]{1,2}[A-Z0-9]{2,6}"), "L", "metric"),
+        ("kingbright", c(r"APTD?(1005|1608|2012|3216)[A-Z0-9/-]{2,12}"), "LED", "metric"),
+        ("lite-on", c(r"LTST-C(19|17|15)\d[A-Z0-9-]{2,10}"), "LED", {"19": "0603", "17": "0805", "15": "1206"}),
+        ("wurth", c(r"150(040|060|080|120)[A-Z]{2}\d{5}"), "LED", {"040": "0402", "060": "0603", "080": "0805",
+                                                                    "120": "1206"}),
+        ("littelfuse", c(r"(0467)(?:\.\d{3}|\d{3}\.|\.\d{2}\d?)[A-Z]{2}"), "F", {"0467": "0603"}),
     ]
 
 
@@ -1014,7 +1029,8 @@ MAKER_NAMES = {"yageo": ("yageo", "phycomp", "kemet"), "samsung": ("samsung", "s
                "kyocera": ("kyocera", "avx"), "te": ("te", "te connectivity", "tyco", "neohm", "holsworthy"),
                "fenghua": ("fenghua", "fh", "风华", "walsin", "华新科"),
                "wurth": ("wurth", "würth", "we", "wurth elektronik", "würth elektronik"),
-               "taiyo": ("taiyo", "tayo yuden")}
+               "taiyo": ("taiyo", "tayo yuden"), "kingbright": ("kingbright",), "lite-on": ("lite-on", "liteon", "lite on"),
+               "littelfuse": ("littelfuse", "littlefuse")}
 NO_MAKER = re.compile(r"(?i)\s*(?:|-+|n/?a|none|tbd|any|generic|various|multiple|standard|unknown|\?+)\s*")
 
 
