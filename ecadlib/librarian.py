@@ -426,25 +426,72 @@ class KiCadLibrary:
         if not re.search(r"\d", nm):           # a part number has digits; 'onsemi' is in OnSemi_ECH8 as a maker's name
             return None
         hits = sorted((len(n), ref) for n, ref in self._fpn if len(nm) >= 6 and nm in n)
-        return hits[0][1] if hits else None
+        bare = unpad(re.sub(r"\(.*", "", str(mpn).upper()))
+        flat = norm_mpn(bare)
+        if not hits and len(flat) >= 6 and re.search(r"-\d+[A-Z]", bare):     # KiCad zero-pads the pin count:
+            hits = sorted((len(n), f"{libs[0]}:{n}") for n, libs in self.footprints.items()   # DF13-2P is a whole
+                          if "-0" in n and flat in {norm_mpn(unpad(t)) for t in n.split("_")})   # token of
+        return hits[0][1] if hits else None                                                # Hirose_DF13-02P_...
+
+    def footprint_by_maker_number(self, mpn, makers):
+        """The one KiCad footprint named '<Maker>_<MPN>' for a short all-digit MPN (3 to 6 digits, too short for
+        footprint_by_mpn / footprint_by_series): Keystone 1042 -> BatteryHolder_Keystone_1042_1x18650. The MPN must be
+        a whole '_' token right after the maker's name, not followed by another all-digit token (Lumberg_1503_02 is
+        '1503 02'), and every maker the BOM or the part search names (makers) must be that maker (providers.
+        same_maker). None when no maker is named, another maker's land has the number, or several lands fit."""
+        num = str(mpn or "").strip()
+        ours = [m for m in makers or () if str(m or "").strip()]
+        if not re.fullmatch(r"\d{3,6}", num) or not ours:
+            return None
+        hits = set()
+        for name, libs in self.footprints.items():
+            toks = name.split("_")
+            for i in range(1, len(toks)):
+                if toks[i] == num and re.fullmatch(r"[A-Za-z][A-Za-z-]+", toks[i - 1]) \
+                        and not (i + 1 < len(toks) and toks[i + 1].isdigit()):
+                    if all(P.same_maker(toks[i - 1], m) for m in ours):
+                        hits.add(f"{libs[0]}:{name}")
+                    else:
+                        return None                        # another maker's land with this number: no guess
+        hits = {h for h in hits if not LAND_VARIANT_NAME.search(h)}
+        return hits.pop() if len(hits) == 1 else None
 
     def footprint_by_series(self, mpn, stem_ok=False):
         """The one KiCad footprint named after this part's series, by a whole '_' token of its name: Molex 0532610471 ->
         Molex_PicoBlade_53261-0471_..., USB4105-GF-A -> ..._GCT_USB4105-xx-A_... ('xx' stands for any code),
         SRN4018-100M -> L_Bourns-SRN4018, S2B-PH-K-S(LF)(SN) -> JST_PH_S2B-PH-K_... (a hyphenated series name and then
         the maker's ordering code after a '-'). None when no name or several names fit (a guess: held for a look)."""
-        m = re.sub(r"[\s(].*$", "", str(mpn or "").upper().strip())
-        if len(re.sub(r"[^A-Z0-9]", "", m)) < 5:
+        raw = re.sub(r"[\s(].*$", "", str(mpn or "").upper().strip())
+        if len(re.sub(r"[^A-Z0-9]", "", raw)) < 5:
             return None
+        hits, by_order = set(), {}
+        for m, padded in ((raw, ""), (unpad(raw), "both" if unpad(raw) != raw else "names")):   # and once with
+            self._series_hits(m, padded, stem_ok, hits, by_order)   # KiCad's zero-padded pin counts read as plain
+                                                                    # ones (DF13-02P = DF13-2P)
+        hits = {h for h in hits if not LAND_VARIANT_NAME.search(h)}
+        if not hits:                                              # an exact name first; the ordering-code rule after
+            for n in sorted(by_order, reverse=True):
+                hits = {h for h in by_order[n] if not LAND_VARIANT_NAME.search(h)}
+                if hits:
+                    break
+        return hits.pop() if len(hits) == 1 else None
+
+    def _series_hits(self, m, padded, stem_ok, hits, by_order):
+        """footprint_by_series' matching of the upper-case MPN m into hits / by_order. padded: every name token is
+        compared with the leading zeros of its pin-count fields dropped (unpad), m already so; 'names': only the
+        tokens that unpad changes (m is the plain MPN, the rest was read by the plain pass)."""
         flat = re.sub(r"[^A-Z0-9]", "", m).lstrip("0")
         parts = [p for p in re.split(r"[-./]", m) if p]
         stem = next((("-".join(parts[:i + 1])) for i in range(len(parts))
                      if re.search(r"[A-Z]", "-".join(parts[:i + 1])) and re.search(r"\d", "-".join(parts[:i + 1]))
                      and len(re.sub(r"[^A-Z0-9]", "", "-".join(parts[:i + 1]))) >= 5), None)
-        hits, by_order = set(), {}
         for name, libs in self.footprints.items():
             for t in [next((t for t in name.split("_") if _pn_token(t)), "")]:   # the part it is named after,
                                                                   # not a later cell or size (..._BS-07-A1BJ001_CR2032)
+                if padded:
+                    t, was = unpad(t), t
+                    if t == was and padded == "names":
+                        continue                       # nothing dropped on either side: the plain pass read it
                 if len(t) < 5 or not re.search(r"\d", t) or (not re.search(r"[A-Za-z]", t) and len(re.sub(r"\D", "", t)) < 7):
                     continue                           # a size or pitch ('1x04', '3.2x2.5mm'), not a part number
                 bits = re.split(r"(x{2,})", re.sub(r"[^A-Za-z0-9]", "", t))
@@ -465,13 +512,6 @@ class KiCadLibrary:
                     hits.add(f"{libs[0]}:{name}")
                 elif ordered:                                     # the longest series name that starts the MPN:
                     by_order.setdefault(len(series if series != t else t), set()).add(f"{libs[0]}:{name}")   # B10B-ZR-SM4-TF, not B10B-ZR
-        hits = {h for h in hits if not LAND_VARIANT_NAME.search(h)}
-        if not hits:                                              # an exact name first; the ordering-code rule after
-            for n in sorted(by_order, reverse=True):
-                hits = {h for h in by_order[n] if not LAND_VARIANT_NAME.search(h)}
-                if hits:
-                    break
-        return hits.pop() if len(hits) == 1 else None
 
     def series_lands(self, mpn, maker):
         """KiCad's maker-named two-pad inductor lands (Inductor_SMD, L_<Maker>_<series>) that are this part's series'
@@ -515,9 +555,23 @@ class KiCadLibrary:
 
 # ---------------------------------------------------------------- helpers
 def _pn_token(t):
-    """A footprint name token that can be a part number: digits, 5+ characters, not a size or pitch ('1x04', '3.2x2.5mm')."""
+    """A footprint name token that can be a part number: digits, 5+ characters, not a size or pitch ('1x04',
+    '3.2x2.5mm', 'P1.25mm', and a bare '3.5mm' as in Jack_3.5mm_CUI_SJ-3523-SMT_Horizontal)."""
     return len(t) >= 5 and bool(re.search(r"\d", t)) and not re.fullmatch(r"(?i)\d+x\d+.*|[\d.]+x[\d.]+mm.*|P[\d.]+mm|"
-                                                                        r"W[\d.]+mm|D[\d.]+mm|L[\d.]+mm|H[\d.]+mm", t)
+                                                                        r"W[\d.]+mm|D[\d.]+mm|L[\d.]+mm|H[\d.]+mm|"
+                                                                        r"[\d.]+mm", t)
+
+
+# A pin-count field: a run of digits between a '-' and an upper-case letter, 'DF13-02P-1.25DSA'. KiCad zero-pads it where
+# the maker's part number may not (Hirose DF13-2P-1.25DSA is KiCad's Hirose_DF13-02P-1.25DSA). Upper case only, so a
+# KiCad 'xx' wildcard after the digits is not taken for the letter.
+PIN_FIELD = re.compile(r"(?<=-)0+(?=[1-9]\d*[A-Z])")
+
+
+def unpad(s):
+    """s with the leading zeros of its pin-count fields dropped (PIN_FIELD): 'DF13-02P-1.25DSA' -> 'DF13-2P-1.25DSA'.
+    Only zeros go: DF13-2P stays apart from DF13-12P and DF13-20P, and every other character must still match."""
+    return PIN_FIELD.sub("", str(s or ""))
 
 
 def _maker_key(maker):
@@ -1765,6 +1819,9 @@ class Run:
                           (None if kind else lib.footprint_by_mpn(mpn), "footprint named after the MPN"),
                           (None if kind not in (None, "L") else lib.footprint_by_series(mpn, stem_ok=kind == "L"),
                            "footprint named after the MPN's series"),
+                          (None if kind else lib.footprint_by_maker_number(mpn, (row.get("src_manufacturer"),
+                                                                                  ln.get("manufacturer"))),
+                           "footprint named after the maker and the MPN"),
                           (lambda: self.measured_land(st, lib, ln, row, kind), "the part search's measurements"),
                           (None if kind or bom_fp else lib.footprint(SP.header_land(row.get("src_description")
                                                                                      or ln.get("description"))),
@@ -3429,6 +3486,9 @@ def land_named_after(land_ref, mpn, kind, case=""):
                      for p in re.split(r"(x{2,})", tok))
         return bool(re.fullmatch(rx, m))
     if re.sub(r"[^A-Za-z0-9]", "", tok).upper().lstrip("0") == flat:
+        return True
+    if PIN_FIELD.search(tok) and re.sub(r"[^A-Z0-9]", "", unpad(tok).upper()).lstrip("0") == \
+            re.sub(r"[^A-Z0-9]", "", unpad(m)).lstrip("0"):     # KiCad's zero-padded pin count: DF13-02P is DF13-2P
         return True
     maker = re.match(r"([A-Za-z]{2,12})-(?=\d)", tok)          # 'Molex-105017-0001': the maker's name, then its number
     if maker and re.sub(r"[^A-Za-z0-9]", "", tok[maker.end():]).upper().lstrip("0") == flat:
