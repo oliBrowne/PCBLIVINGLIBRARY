@@ -400,6 +400,93 @@ class Workspace:
             warnings.append(f"Altium .PcbLib not written: {type(e).__name__}: {e}")
         return {"name": name, "path": files[0], "files": files, "warnings": warnings, "report": res["report"]}
 
+    # ---- a footprint or symbol an assistant asks to save over MCP (review 2026-12-06, M1): what the person is shown
+    def footprint_name(self, spec):
+        """(the spec as a dict, named as its files will be) for approve_footprint, or ValueError."""
+        spec_obj = json.loads(spec) if isinstance(spec, str) else spec
+        if not isinstance(spec_obj, dict) or not spec_obj.get("name"):
+            raise ValueError("the package spec needs at least a \"name\"")
+        name = portable_stem(self.safe_name(spec_obj["name"], strict=True))
+        return dict(spec_obj, name=name)
+
+    def footprint_saved(self, spec, density=None):
+        """approve_footprint's result when the workspace library already holds exactly this footprint (the same
+        .kicad_mod text from the same dimensions), else None: saving it again changes nothing."""
+        spec = self.footprint_name(spec)
+        p = self.gen_dir / f"{spec['name']}.kicad_mod"
+        res = self.preview_footprint(spec, density)
+        try:
+            same = p.read_text(encoding="utf-8") == res["kicad_mod"] and \
+                json.loads((self.gen_dir / f"{spec['name']}.json").read_text(encoding="utf-8")) == spec
+        except (OSError, ValueError):
+            same = False
+        if not same:
+            return None
+        files = [self.rel(p)] + [self.rel(f) for f in [self.models / "PcbLib" / f"{spec['name']}.PcbLib"] if f.exists()]
+        return {"name": spec["name"], "path": files[0], "files": files, "warnings": [], "report": res["report"],
+                "saved": "already in the workspace library, unchanged"}
+
+    def trusted_footprint(self, name):
+        """Where a footprint of this name already comes from that parts are released on without a person: "ecadlib's
+        standard package table", "KiCad's library" (every name of kicad-footprints, as shipped with ecadlib) or a
+        KiCad library folder this workspace was given; None when no such library has the name. Names are compared
+        without case, as file names are on Windows and macOS."""
+        homes = self._footprint_homes(name)
+        return homes[0] if homes else None
+
+    def _footprint_homes(self, name):
+        from . import stdparts as SP
+        low, out = str(name).lower(), []
+        if any(n.lower() == low for n in SP.packages()):
+            out.append("ecadlib's standard package table")
+        if any(n.lower() == low for n in SP.kicad_names()):
+            out.append("KiCad's library")
+        elif self.libs:
+            hit = next((k for k in KiCadIndex(self.libs).footprints if k.split(":")[-1].lower() == low), None)
+            if hit:
+                out.append(f"your KiCad library {hit.split(':')[0]}")
+        return out
+
+    def footprint_facts(self, spec, density=None):
+        """What a person is shown before a footprint an assistant generated is saved into the workspace library: the
+        pad count, pitch, land span (toe to toe) and body from the spec as the generator builds it; whether the
+        workspace, KiCad's library or the standard table has a footprint of that name; and the parts of this
+        workspace's librarian plans that would take it: those whose footprint has this name, and those whose
+        footprint is of the same package size (a line that names no footprint the libraries have takes a workspace
+        footprint of its package). At most 30 parts are listed; `more` counts the rest."""
+        from .kicad_index import package_of
+        spec = self.footprint_name(spec)
+        name, rep = spec["name"], self.preview_footprint(spec, density)["report"]
+
+        def nom(v):
+            if isinstance(v, dict):
+                v = v.get("nom", (v["min"] + v["max"]) / 2 if isinstance(v.get("min"), (int, float))
+                          and isinstance(v.get("max"), (int, float)) else v.get("max"))
+            return round(float(v), 3) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+        low, pkg, lines = name.lower(), package_of(name), []
+        for plan in sorted((self.root / "librarian").glob("*/plan.json")):
+            try:
+                items = json.loads(plan.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            for it in items if isinstance(items, list) else []:
+                fp = it.get("footprint") if isinstance(it, dict) else None
+                ref = str((fp or {}).get("ref") or "") if isinstance(fp, dict) else ""
+                why = "its footprint has this name" if ref and ref.split(":")[-1].lower() == low else \
+                    f"its footprint is of the same package, {pkg}" if ref and pkg and package_of(ref.split(":")[-1]) == pkg else None
+                if why:
+                    lines.append({"plan": plan.parent.name, "part": str(it.get("name")), "why": why,
+                                  "status": str(it.get("status") or "")})
+        homes = self._footprint_homes(name)
+        std = "ecadlib's standard package table" in homes
+        return {"pads": len(rep.get("pads") or []), "pitch": nom(spec.get("pitch")), "type": str(rep.get("type") or ""),
+                "span": [x for x in (nom(rep.get("Z")), nom(rep.get("Zy"))) if x is not None],
+                "body": [x for x in (nom(spec.get("body_length")), nom(spec.get("body_width"))) if x is not None],
+                "in_workspace": (self.gen_dir / f"{name}.kicad_mod").exists(), "in_standard": std,
+                "in_kicad": any(h != "ecadlib's standard package table" for h in homes),
+                "warnings": [f"{c['rule']}: {c['message']}" for c in rep.get("checks", []) if c.get("level") == "error"],
+                "lines": lines[:30], "more": max(0, len(lines) - 30)}
+
     def build_altium_models(self, bom):
         """Write the Altium files an Altium 365 release needs, for every BOM line that has a footprint:
         footprints already in the KiCad libraries are converted to .PcbLib (kicad_import's converter and 3D body, as
