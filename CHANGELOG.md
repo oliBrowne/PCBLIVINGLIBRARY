@@ -92,6 +92,33 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **Code review of 2026-12-06, release checks.** Each of these holds more parts than before and releases none that
+  was held:
+  - **An exposed pad named for a net is no longer confirmed by a drawing that leaves the pad out.** A QFN or DFN drawn
+    with its leads only, on a symbol whose extra pin is named `GND`, `VSS` or `PGND`, was released without anything
+    saying the pad is ground, even when the same page called it the switch node, a negative rail or floating. Now
+    the page's text must say the exposed or thermal pad is that ground (for example "Exposed pad: connect to GND"),
+    with no "not", "float", "or" or other net in the sentence; otherwise the part is held. A pin named for the pad
+    itself (`EP`, `PAD`, `Exposed Pad`) is set aside as before. The pad's number printed in brackets or in the
+    middle of a large QFN drawing is now seen too.
+  - **A datasheet read whose checks stop on an internal error is held in every pass.** In the batch pass and in
+    `ecadlib datasheet batch PLAN` (the app's paid reads) such a part came out ready with no hold; the normal pass
+    already held it ("an error stopped its checks").
+  - **Pads a quarter turn against the body no longer agree when the second read leaves a body number out.** A turn
+    by a quarter is accepted only when both reads give both body sizes and the body is square, or turned with them.
+  - **A datasheet read that names another body holds the land.** A part search that lists the 3x3 mm member of a
+    family for a 2x2 mm DFN-8 (the same pin count and pitch) built that land and nothing was said. The read's body,
+    lead span and exposed pad are now compared with the land built, for no-lead and QFP packages, and for a
+    gull-wing read that left its lead span or foot length blank. TI's and Microchip's three-lead SOT-23 package code
+    (`DBZ`) now holds a part built on another three-lead land.
+  - **A re-run checks an edited description or manufacturer.** A ready part is still skipped and not built again,
+    but the checks that compare the BOM line with the land, value and maker are asked again, so a line edited to
+    name another size, value or maker holds the part as a new run would.
+  - **Your assistant no longer reviews its own datasheet read.** With `reader = "assistant"` and the opt-in AI hold
+    reviewer on, the same assistant could mark its own read ready. Such a read now carries a hold only a person can
+    lift.
+  - **The SOT-23 pad layout is given only to a read whose package name is a SOT-23 family name.** A read named
+    SOT-89 whose description mentioned SOT-23 got the SOT-23 layout; any text naming another outline now stops it.
 - **The accuracy gate fails when a built part is unverified**, and shows "unverified" next to "built wrong"
   everywhere. Before, 23 parts built from a misread land gave "built wrong 0, unverified 23" and a green gate.
   `eval gate --allow-unverified` lists them without failing.
