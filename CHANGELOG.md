@@ -56,6 +56,7 @@ a minor release may change command-line options and file formats.
   minutes (a megabyte cell took two). A text over 200 characters is not a maker's name and is no longer compared.
 - **The setup page's key check does not follow a redirect.** `requests` takes only the `Authorization` header off a
   redirect to another server, so an `x-api-key` would have gone along. The check now stops at the redirect.
+
 From the 2026-11-23 code review. None of these was seen being used.
 
 - **The local page needs this run's key.** A program on the computer that was not opened by ecadlib is refused (it
