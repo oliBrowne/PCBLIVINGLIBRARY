@@ -190,3 +190,41 @@ def test_checker_refuses_a_coordinate_a_kilometre_away():
     bad = good.replace(pad, pad.replace("(at ", "(at 1e9 0) (was ", 1), 1)
     errs = [(r, m) for lvl, r, m in FC.check(bad) if lvl == "error"]
     assert errs and errs[0][0] == "geometry" and "pad 1" in errs[0][1], errs
+
+
+def test_a_land_far_past_the_leads_is_refused_on_every_path():
+    """A maker's land under the 60 mm limit can still sit far from the part: pad_center 20 on a small package put
+    the pads 40 mm apart with nothing under them, and only the datasheet read was held for it. build() refuses it
+    now, so a hand-written spec and the UI / MCP previews are held too."""
+    from ecadlib import footprint_gen as FG
+    sma = _spec("D_SMA")
+    land = {"pad_length": 2.0, "pad_width": 1.6, "pad_center": 2.0}
+    FG.build(dict(sma, land=land))                                  # a real land builds
+    _refused(dict(sma, land=dict(land, pad_center=20.0)), "pad_center", "past the leads")
+
+
+def test_footprint_gen_leaves_no_file_when_the_checker_reports_an_error():
+    """`ecadlib footprint gen` wrote the .kicad_mod, then counted the checker's errors and exited non-zero: the bad
+    footprint was on disk to be used by mistake. Nothing is written now."""
+    import tempfile
+    from ecadlib import footprint_gen as FG
+    real = FG.build
+
+    def build(spec, density=None):
+        txt, rep = real(spec, density)
+        return txt, dict(rep, checks=list(rep.get("checks", [])) + [{"level": "error", "rule": "web", "message": "pads 1 and 2 touch"}])
+    with tempfile.TemporaryDirectory() as d:
+        sp, out = Path(d, "s.json"), Path(d, "o.pretty")
+        sp.write_text(json.dumps(_spec("D_SMA")), encoding="utf-8")
+        FG.build = build
+        try:
+            FG.main(["gen", str(sp), "-o", str(out)])
+        except SystemExit as e:
+            assert e.code not in (0, None), e.code
+        else:
+            raise AssertionError("gen did not fail")
+        finally:
+            FG.build = real
+        assert not list(out.glob("*.kicad_mod")), list(out.glob("*"))
+        FG.main(["gen", str(sp), "-o", str(out)])                    # the good footprint is written as before
+        assert [p.name for p in out.glob("*.kicad_mod")] == ["D_SMA.kicad_mod"]

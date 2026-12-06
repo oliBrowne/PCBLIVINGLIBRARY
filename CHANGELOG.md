@@ -98,8 +98,10 @@ From the 2026-11-23 code review. None of these was seen being used.
   300 mm across or from its origin (`center_at`, a header pitch typed in mils, `courtyard_excess`), a pad table pad
   or hole under 0.05 mm, more than 5000 table pads, 200 header rows or 2500 thermal vias on a pad. The pad table
   check no longer divides by a zero pitch or builds every number up to a 16-digit pad number, and the footprint
-  checker refuses a coordinate over a metre (it walked the silk line for minutes, then passed it). All shipped
-  specs and standard packages build byte for byte as before.
+  checker refuses a coordinate over a metre (it walked the silk line for minutes, then passed it). A maker's land
+  whose pads sit past the leads by more than their own length is refused on every path, not only in a datasheet
+  read, and `ecadlib footprint gen` leaves no file when the checker reports an error (it wrote the file, then
+  failed). All shipped specs and standard packages build byte for byte as before.
 - **Change control: copper added to a released footprint is held.** A text string, arc, via, fill or region on any
   copper layer (inner layers too), a KiCad copper zone and a keep-out change are now part of the fingerprint, in
   Altium and KiCad files. Before, copper text across two pads went unnoticed and shipped as revision 1.

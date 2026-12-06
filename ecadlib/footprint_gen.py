@@ -673,6 +673,16 @@ def sanity(spec):
     for k, v in sorted(sub("land").items()):
         if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 60:
             errs.append(f"land.{k} = {v:g}: that looks like mils or 0.01 mm units; the spec is in millimetres")
+    # ... and a land under 60 mm can still sit far from the part: pads whose centres are past the leads' tips by more
+    # than their own length solder nothing (pad_center 20 on a 0603). The datasheet read is held for this already
+    # (datasheet._review); a hand-written spec, the UI and MCP previews come here only (fuzz 2026-12-06)
+    lc, ll = sub("land").get("pad_center"), sub("land").get("pad_length")
+    ok = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
+    span = "lead_span" if spec.get("lead_span") is not None else "body_width"
+    if ok(lc) and ok(ll) and spec.get(span) is not None and lc > dim(spec[span])[2] / 2 + ll:
+        errs.append(f"land.pad_center {lc:g} mm puts the pads past the leads ({span} max {dim(spec[span])[2]:g} mm): "
+                    "pad_center is from the part centre to each pad centre, half the centre-to-centre distance "
+                    "across the rows")
     ep = spec.get("exposed_pad")
     if ep and min(dim(ep["length"])[1], dim(ep["width"])[1]) < 0.1:    # as build() refuses a signal pad under 0.1 mm
         errs.append(f"the exposed pad is {dim(ep['length'])[1]:g} x {dim(ep['width'])[1]:g} mm: too small to be a pad "
@@ -1334,6 +1344,11 @@ def main(argv=None):
             if shorts(rep):
                 print(f"{spec['name']}: not written: {shorts(rep)}", file=sys.stderr)
                 bad += 1
+                continue
+            failed = [c["message"] for c in rep.get("checks", []) if c["level"] == "error"]
+            if failed:                                                # the checker's errors: no file is left behind
+                print(f"{spec['name']}: not written: " + "; ".join(failed), file=sys.stderr)   # to be used by mistake
+                bad += 1                                              # (it was written, then the command failed)
                 continue
             from . import sexpr
             sexpr.parse(txt)                                          # sanity: balanced S-expression
