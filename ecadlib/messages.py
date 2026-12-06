@@ -387,6 +387,12 @@ CODES = {
                                 "Open the PDF and check it names this part and its package, then release it anyway if "
                                 "it does.",
                                 [r"datasheet: a person confirms the PDF read is this part's \((?P<why>.+)\)"]),
+    "datasheet.assistant_read": ("Your assistant read this datasheet, so its own review cannot release the part: a person "
+                                 "compares the read with the PDF.",
+                                 "Open the PDF beside the symbol and footprint and compare them, then release it anyway if "
+                                 "they match. A read through an API key is checked independently.",
+                                 [r"datasheet: a person compares this read with the PDF \(your assistant read it, so its own "
+                                  r"review is not an independent check\)"]),
     "datasheet.joined_land": ("The maker's land joins pins {pins} into one pad, so that pad was built instead of the standard "
                               "package's separate pads, and the symbol has one pin for it.",
                               "Check on the datasheet's land drawing that those pins share the pad.",

@@ -3026,6 +3026,12 @@ class Run:
             if unsure:                                # review 2026-11-25 (r1 F2): a PDF that may be another part's is a
                 st["verify"].append(f"datasheet: a person confirms the PDF read is this part's ({unsure[0][:160]})")
                 # person's to confirm, never the opt-in AI hold reviewer's (its LOOKS reads the line above only)
+            if getattr(self.reader, "assistant", None) is not None or res["sidecar"].get("via") == "assistant" \
+                    or v.get("via") == "assistant" or any(CC._assistant(c) for c in (cc or {}).get("checks") or ()):
+                # review 2026-12-06 (R4): the AI hold reviewer is your assistant too. A read it made, or checked with
+                # its own second look, is not its to pass a third time (decision 2026-12-01: not independent of itself)
+                st["verify"].append("datasheet: a person compares this read with the PDF (your assistant read it, so "
+                                    "its own review is not an independent check)")
             if self.store is not None and getattr(self.store, "enabled", False) and res["needs_review"]:
                 st["read_review"] = [str(r) for r in res["needs_review"]]   # (a store agreement lifting the hold
                 #                                                           moves them to the review list)
