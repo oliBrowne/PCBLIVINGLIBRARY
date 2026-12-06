@@ -36,3 +36,27 @@ def test_a_bom_with_a_megabyte_cell_is_read_at_once(tmp_path):
     lines = BT.read_bom(f)[0]
     assert time.time() - t < 20.0, time.time() - t
     assert len(lines) == 2 and lines[1]["mpn"] == "RC0603FR-0710KL", [x.get("mpn", "")[:20] for x in lines]
+
+
+# ------------------------------------------------------------------ the setup page's key check follows no redirect
+@lite
+def test_the_key_check_does_not_follow_a_redirect_with_the_key(monkeypatch):
+    """requests takes only Authorization off when a redirect names another host: an x-api-key header would go along."""
+    import requests
+    from ecadlib import easy_setup as ES
+    seen = []
+
+    class Moved:
+        status_code = 302
+        headers = {"Location": "https://elsewhere.example/models"}
+
+    def get(url, **kw):
+        seen.append((url, kw))
+        return Moved()
+    monkeypatch.setattr(requests, "get", get)
+    key = "sk-" + "made-up-" + "0123456789"
+    for provider in ("anthropic", "openai"):
+        r = ES.check_key({"provider": provider, "key": key})
+        assert r["ok"] is False and "302" in r["message"] and key not in r["message"], r
+    assert len(seen) == 2 and all(kw.get("allow_redirects") is False for _, kw in seen), seen
+    assert seen[0][0].startswith("https://api.anthropic.com/") and seen[0][1]["headers"]["x-api-key"] == key
