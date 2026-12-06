@@ -75,3 +75,23 @@ def test_an_assistant_answer_saved_under_the_plain_hint_is_kept(tmp_path):
     rd.asked.clear()
     job = L.Run.read_job(rd, {"footprint": None}, ITEM, {}, "STM32G071RBT6", ["u"], "STM32G071RBT6", None)
     assert job["package"] == "STM32G071RBT6" and rd.asked == ["STM32G071RBT6"]   # your assistant's answer is kept
+
+
+def test_the_description_words_are_never_evidence_a_check_trusts(monkeypatch=None):
+    """Review 2026-12-01: the description's package words pick the pages, but datasheet.process gets only the BOM's
+    footprint as its trusted `package` (a reverse-pinned exemption and the self-check read it), as before this change."""
+    from ecadlib import datasheet as D
+    seen = []
+
+    def fake(ext, part, url, model, offset, msg, facts=None, tables=None, package=None):
+        seen.append(package)
+        raise D.DatasheetError("stop")
+    old_p, old_m = D.process, D.parse_message
+    D.process, D.parse_message = fake, (lambda m: {})
+    try:
+        rd = D.Reader.__new__(D.Reader)
+        job = {"part": "X", "url": "u", "model": "m", "offset": 0, "package": "X (SOT-143R)", "bom_package": "X"}
+        assert rd._judge(job, {"message": {}})[0] == "failed"
+    finally:
+        D.process, D.parse_message = old_p, old_m
+    assert seen == ["X"], seen
