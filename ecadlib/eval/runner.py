@@ -102,7 +102,7 @@ def publish(report, out, title=None):
                "standard-package table" if hl.get("right") else "")
             + (f", pad match {_pct(pm['rate'])} over {pm['parts']} footprints built" if pm.get("of") else "")
             + (f", {_usd(o['usd_per_part'])} per part" if o.get("usd") else "")
-            + (f"; built wrong {len(oc['built_wrong'])}, not built {len(oc['not_built'])}" if oc else "")
+            + (f"; {outcome_words(oc)}, not built {len(oc['not_built'])}" if oc else "")
             + (f". {o['cases'] - o['pass'] - ds} failures, by type: " + ", ".join(f"{k} {len(v)}" for k, v in s["failures"].items()
                                                                                if k not in DATASHEET_RIGHT)
                if s.get("failures") else "") + ".")
@@ -712,6 +712,12 @@ def unverified(row):
     return not row["pass"] and bool(row.get("land_unverified") or row.get("body_unverified"))
 
 
+def outcome_words(oc):
+    """"built wrong N, unverified M": the two numbers side by side wherever a result is summed up in one line. An
+    unverified part is not proved wrong and not proved right, so it is never folded into either."""
+    return f"built wrong {len(oc.get('built_wrong') or [])}, unverified {len(oc.get('unverified') or [])}"
+
+
 def made(row):
     """A part was built: it has a footprint and a symbol. One with no symbol (SM6T100A in the cloud: its PDF never
     reached the reader, so only the standard footprint was found) can never be released (the release check's files
@@ -1036,8 +1042,9 @@ def run(set_name="kicad-v1", out="out/eval/run", limit=None, model=None, record=
                     "started": datetime.datetime.fromtimestamp(t0).isoformat(timespec="seconds"),
                     "wall_s": round(wall, 1), "wall_s_per_part": round(wall / len(rows), 3)},
            "summary": summarize(rows), "cases": rows}
-    shared = (float((rules.get("datasheet") or {}).get("max_cost_usd") or 0)
-              if D.cap_chosen(rules) and not (replay or record) else 0.0)
+    # the cap in force, the $10 default too: with no cap given each repeat got the default again, so --repeat 3 could
+    # spend three times it (full review 2026-11-23, 4.3)
+    shared = float((rules.get("datasheet") or {}).get("max_cost_usd") or 0) if not (replay or record) else 0.0
     for i in range(2, max(1, int(repeat or 1)) + 1):
         cap = max_cost_usd
         if shared:                                    # a live repeat pays again: the cap you set is for the whole
