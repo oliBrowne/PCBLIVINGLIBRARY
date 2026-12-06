@@ -479,17 +479,24 @@ def unnumbered_pad(pins, mapping):
 
 def pad_printed(data, page_list, n, words_of=None):
     """The text layer of the drawing's pages prints a whole drawing numbered 1 .. n + 1: the 'pad' the drawing read
-    left out is a numbered terminal there (a lead the read missed, or a numbered pad it did not report). Also when the
-    number n + 1 stands anywhere inside a whole drawing of 1 .. n (the centre of a large QFN is too far from the leads
-    to join their cluster), bare or in brackets: '(25)'."""
+    left out is a numbered terminal there (a lead the read missed, or a numbered pad it did not report). That test is
+    on the words as printed: a footnote mark '(1)' or a list number '1.' beside the drawing is no pin number. Also
+    when the number n + 1 in brackets ('(25)') completes such a drawing, or n + 1, bare or in brackets, stands
+    anywhere inside a whole drawing of 1 .. n (the centre of a large QFN is too far from the leads to join their
+    cluster)."""
     bare = lambda w: re.sub(r"^[(\[]|[)\].,:]+$", "", w)
     for page in page_list:
-        raw = [(bare(w[0]),) + tuple(w[1:3]) for w in (words_of or page_words)(data, page)]
-        if drawings([w for w in raw if w[0].isdecimal() and 1 <= int(w[0]) <= n + 1], n + 1):
+        words = (words_of or page_words)(data, page)
+        raw = [w[:3] for w in words if w[0].isdecimal() and 1 <= int(w[0]) <= n + 1]
+        if drawings(raw, n + 1):
             return True
-        nums = [w for w in raw if w[0].isdecimal() and 1 <= int(w[0]) <= n]
-        extra = [w for w in raw if w[0] == str(n + 1)]
-        for g in drawings(nums, n) if extra else ():
+        extra = [(str(n + 1),) + tuple(w[1:3]) for w in words if bare(w[0]) == str(n + 1)]
+        if not extra:
+            continue
+        nums = [w for w in raw if int(w[0]) <= n]          # the leads' numbers as printed; brackets only on n + 1
+        if drawings(nums + extra, n + 1):
+            return True
+        for g in drawings(nums, n):
             xs, ys = [nums[i][1] for i in g], [nums[i][2] for i in g]
             if any(min(xs) <= w[1] <= max(xs) and min(ys) <= w[2] <= max(ys) for w in extra):
                 return True

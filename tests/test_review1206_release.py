@@ -134,6 +134,37 @@ def test_the_pad_number_guard_sees_brackets_and_a_number_inside_the_drawing():
         assert not PD.pad_printed(b"x", [1], n, lambda d, p: far)
 
 
+def _qfn_words(per, pitch=12.0):
+    half, out, k = pitch * (per + 1) / 2, [], 1
+    for side in range(4):
+        for i in range(per):
+            d = -half + pitch * (i + 1)
+            out.append((str(k),) + ((-half, -d), (d, -half), (half, d), (-d, half))[side])
+            k += 1
+    return out
+
+
+def test_a_footnote_mark_or_list_number_by_the_drawing_does_not_switch_the_pad_number_guard_off():
+    # second review of this branch: the brackets were stripped from every word before the first test, so '(1)' beside
+    # the drawing was a second pin 1, no whole drawing was found and the pad pin was set aside (main holds the page)
+    strays = [("(1)", -50.0, 10.0), ("1.", 44.0, -8.0), ("[2]", 10.0, 46.0), ("(3)", -8.0, -47.0), ("2)", 47.0, 20.0),
+              ("3:", -47.0, -20.0)]
+    for per in (2, 4, 6, 8, 12):
+        n, half = 4 * per, 12.0 * (per + 1) / 2
+        marks = [(t, x * half / 30.0, y * half / 30.0) for t, x, y in strays]      # just outside the ring of leads
+        for k in range(1, len(marks) + 1):
+            for centre in (str(n + 1), f"({n + 1})"):
+                words = _qfn_words(per) + [(centre, 0.0, 0.0)] + marks[:k]
+                assert PD.pad_printed(b"x", [1], n, lambda d, p: words), (n, centre, k)
+            words = _qfn_words(per) + marks[:k]                    # the marks alone are never the pad's number
+            assert not PD.pad_printed(b"x", [1], n, lambda d, p: words), (n, k)
+    # main's own test is asked first, on the words as printed: a drawing of 1..9 with '(1)' beside it
+    dfn = [(str(i + 1), 0.0, -12.0 * i) for i in range(4)] + [(str(8 - i), 30.0, -12.0 * i) for i in range(4)]
+    words = dfn + [("9", 15.0, -18.0), ("(1)", -14.0, 0.0), ("1.", 44.0, -36.0)]
+    assert PD.pad_printed(b"x", [1], 8, lambda d, p: words)
+    assert not PD.pad_printed(b"x", [1], 8, lambda d, p: dfn + [("(1)", -14.0, 0.0)])
+
+
 # ---------------------------------------------------------------- R1: an error after the write holds the part
 PINS = [("1", "IN"), ("2", "GND"), ("3", "EN"), ("4", "NC"), ("5", "OUT")]
 URL = "https://www.ti.com/lit/ds/symlink/tlv700.pdf"

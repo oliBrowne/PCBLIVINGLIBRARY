@@ -100,7 +100,8 @@ From the 2026-11-23 code review. None of these was seen being used.
     the page's text must say the exposed or thermal pad is that ground (for example "Exposed pad: connect to GND"),
     with no "not", "float", "or" or other net in the sentence; otherwise the part is held. A pin named for the pad
     itself (`EP`, `PAD`, `Exposed Pad`) is set aside as before. The pad's number printed in brackets or in the
-    middle of a large QFN drawing is now seen too.
+    middle of a large QFN drawing is now seen too (footnote marks such as `(1)` beside the drawing are not read as
+    pin numbers).
   - **A datasheet read whose checks stop on an internal error is held in every pass.** In the batch pass and in
     `ecadlib datasheet batch PLAN` (the app's paid reads) such a part came out ready with no hold; the normal pass
     already held it ("an error stopped its checks").
