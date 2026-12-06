@@ -51,7 +51,7 @@
       <div class="xh-shadow" id="xh-shadow"></div>
 
       <div class="xh-intro" id="xh-intro">
-        <p class="xh-eyebrow"><i></i>Open source · MIT · v0.4.0</p>
+        <p class="xh-eyebrow"><i></i>Open source · MIT · v0.4.1</p>
         <h1>One line of your BOM, <span>built into a finished part.</span></h1>
         <p>ecadlib reads your BOM, finds or draws the symbol, footprint and 3D model from the maker's datasheet, checks them, and releases the part to Altium 365 or KiCad.</p>
         <div class="xh-ctas">
@@ -133,8 +133,8 @@
     </div>
     <div class="pkgs mono reveal" id="fppkgs" role="tablist" aria-label="Packages"></div>
     <div class="grid3" id="benchmark">
-      <article class="card reveal"><p class="mono n">benchmark · 25 Oct 2026</p><h3>86 of 110 real parts right</h3><p>The live run's datasheet reads plus two re-reads, scored on today's code against KiCad's library and the maker's datasheet (the run itself scored 77). The 24 misses were held, not built. Tuned on these parts: on parts it had not seen, some were built wrong, so check every part. A fresh set is next.</p></article>
-      <article class="card reveal"><p class="mono n">pads</p><h3>89 % of pads match KiCad</h3><p>Over every footprint built. Where KiCad and the maker differ, ecadlib follows the maker. The target is 97 %.</p></article>
+      <article class="card reveal"><p class="mono n">benchmark · 12 Nov 2026</p><h3>79 of 110 real parts right</h3><p>The datasheet reads of a live run on 25 Oct (which scored 77), scored again for free on the code of 12 Nov against KiCad's library and the maker's datasheet. The code was tuned on these parts, so this flatters it; a fresh set it has not seen is still to come. Check every part.</p></article>
+      <article class="card reveal"><p class="mono n">replay · 6 Dec 2026</p><h3>705 of 998 parts ready</h3><p>A free offline replay of a 998-line BOM of real parts, with saved datasheets and saved reads. The other 293 wait for a person, each with its reason: a read that failed its own checks, two reads that disagree, or no datasheet found.</p></article>
       <article class="card reveal"><p class="mono n">cost</p><h3>$25.80 in reads</h3><p>One live read of all 110 parts, plus two re-reads. The method and every miss are in <a href="https://github.com/oliBrowne/PCBLIVINGLIBRARY/blob/main/docs/benchmark.md">docs/benchmark.md</a>.</p></article>
     </div>
   </section>
@@ -149,7 +149,7 @@
     <div class="grid3">
       <article class="card reveal"><p class="mono n">learn</p><h3>Your conventions</h3><p><code>ecadlib style learn</code> reads your Altium, Altium 365 or KiCad library offline: names, descriptions, value formats, pin names. <a href="https://github.com/oliBrowne/PCBLIVINGLIBRARY/blob/main/docs/house-style.md">How it learns</a>.</p></article>
       <article class="card reveal"><p class="mono n">symbols</p><h3>One pin rule</h3><p>Inputs left, outputs right, power on top, ground at the bottom, on every IC symbol. One setting moves power and ground to the left.</p></article>
-      <article class="card reveal"><p class="mono n">review</p><h3>Held until it is right</h3><p>A part that fails the release check is held back with the reason and the fix. Releasing it anyway records who looked.</p></article>
+      <article class="card reveal"><p class="mono n">review</p><h3>Held until it is right</h3><p>A part that fails the release check is held back with the reason and the fix. Releasing it anyway takes a written reason and records who and when.</p></article>
     </div>
   </section>
   <!-- 04 workflow -->
@@ -186,7 +186,7 @@
     <div class="head reveal">
       <p class="eyebrow"><span class="num">05</span>Your model</p>
       <h2>Bring your own key.<br>Use any model.</h2>
-      <p class="sub">No account, hosted service or telemetry. ecadlib talks only to the model you set, with your own key. Claude is the default; OpenAI, OpenRouter, Gemini, Ollama and LM Studio work too. A small local model gets small checked steps, a frontier model one structured call.</p>
+      <p class="sub">No account and no hosted service. Each key goes only to the service it is for, and the model you set is the only AI it talks to. Crash reports stay off unless you switch them on. Claude is the default; OpenAI, OpenRouter, Gemini, Ollama and LM Studio work too. A small local model gets small checked steps, a frontier model one structured call.</p>
       <div class="bill" aria-label="What it costs to run, estimated">
         <p class="billhead mono"><span>What it costs to run</span><span>you pay your provider · we take $0</span></p>
         <dl>
@@ -244,8 +244,8 @@
       </article>
     </div>
     <div class="grid3">
-      <article class="card reveal"><p class="mono n">web ui</p><h3>A local page</h3><p><code>ecadlib ui</code>: drop a BOM in, sign parts off.</p></article>
-      <article class="card reveal"><p class="mono n">mcp</p><h3>An agent's tools</h3><p><code>ecadlib mcp</code>: an agent checks a BOM in conversation.</p></article>
+      <article class="card reveal"><p class="mono n">web ui</p><h3>A local page</h3><p><code>ecadlib ui</code>: drop a BOM in (CSV, Excel <code>.xlsx</code> or <code>.xls</code>), sign parts off.</p></article>
+      <article class="card reveal"><p class="mono n">mcp</p><h3>An agent's tools</h3><p><code>ecadlib mcp</code>: an agent checks a BOM in conversation, and can read the datasheets itself with no API key.</p></article>
       <article class="card reveal"><p class="mono n">cli</p><h3>Scripts and CI</h3><p>Every step takes <code>--json</code>, for CI or a weekly job.</p></article>
     </div>
   </section>
@@ -259,6 +259,7 @@
       <ul class="lines">
         <li>Parts gone NRND, last-time-buy or end of life</li>
         <li>Upstream footprints that changed, reconverted with a real diff</li>
+        <li>A hand edit to a released part is caught, copper included, and held for a person</li>
         <li>No released part changes without a person's approval</li>
       </ul>
     </div>
@@ -280,7 +281,7 @@ ecadlib init       <span class="c"># your tool, your libraries, your sources</sp
 ecadlib ui         <span class="c"># in your browser: Add to Altium or KiCad, drop in a BOM</span></pre>
     </div>
     <p class="sub reveal">Optional: free DigiKey, Mouser and Nexar keys let ecadlib identify more parts and find their datasheets. <a href="/keys">Get the keys, step by step</a>.</p>
-    <p class="sub reveal">No AI key? <code>ecadlib librarian my_bom.csv --read-with-assistant</code> sends nothing to any AI service: each datasheet read waits in a folder for an AI assistant you already use, then the same checks run. <a href="https://github.com/oliBrowne/PCBLIVINGLIBRARY#no-api-key">How it works</a>.</p>
+    <p class="sub reveal">No AI key? <code>ecadlib librarian my_bom.csv --read-with-assistant</code> sends nothing to any AI service: each datasheet read waits for an AI assistant you already use (Claude Code, Claude Desktop or Codex can take them straight over MCP), then the same checks run. <a href="https://github.com/oliBrowne/PCBLIVINGLIBRARY#no-api-key">How it works</a>.</p>
   </section>
 </main>
 
@@ -288,7 +289,7 @@ ecadlib ui         <span class="c"># in your browser: Add to Altium or KiCad, dr
   <div class="footin">
     <div>
       <p class="brand big"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round"><path d="M16 23.5L16 13.5"/><path d="M16 20L10 14"/><path d="M16 15L22 9"/><circle cx="16" cy="26.8" r="2.75" stroke-width="2.5"/></g><path fill="var(--copper, #c2622d)" d="M8.58 13.91 L7.32 13.64 L6.22 13.22 L5.26 12.66 L4.44 11.97 L3.76 11.18 L3.21 10.30 L2.78 9.34 L2.47 8.33 L2.28 7.28 L2.19 6.20 L2.20 5.12 L3.28 5.12 L4.34 5.23 L5.36 5.46 L6.33 5.82 L7.23 6.32 L8.03 6.95 L8.74 7.73 L9.31 8.66 L9.74 9.74 L10.01 10.99 L10.11 12.41 L10.00 14.00Z"/><path fill="var(--copper, #c2622d)" d="M22.02 7.74 L22.18 6.58 L22.48 5.54 L22.90 4.61 L23.45 3.79 L24.10 3.09 L24.85 2.50 L25.70 2.03 L26.62 1.68 L27.62 1.44 L28.68 1.32 L29.80 1.32 L29.80 2.49 L29.66 3.59 L29.41 4.61 L29.03 5.55 L28.54 6.40 L27.93 7.14 L27.20 7.77 L26.37 8.29 L25.43 8.68 L24.39 8.93 L23.24 9.04 L22.00 9.00Z"/></svg>ecadlib</p>
-      <p class="muted">A living component library. Free and open source under the MIT License. No paid tier, no account, no telemetry.</p>
+      <p class="muted">A living component library. Free and open source under the MIT License. No paid tier, no account. Crash reports only if you switch them on.</p>
       <p><a class="btn primary" href="https://github.com/oliBrowne/PCBLIVINGLIBRARY"><svg class="i"><use href="#gh"/></svg>Star it, fork it, open an issue</a></p>
       <div class="maker">
         <p class="mono small muted">Made by</p>
