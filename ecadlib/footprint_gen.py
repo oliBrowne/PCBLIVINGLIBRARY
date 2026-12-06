@@ -653,6 +653,16 @@ def sanity(spec):
             errs.append(f"{k} = {hi}: that looks like mils or 0.01 mm units; the spec is in millimetres")
         if k in ("body_length", "body_width") and hi <= 0:     # (round 1 of compartmental testing, open item 14)
             errs.append(f"{k} {hi:g} mm: a body side must be above 0 (the drawing's {k} was not read?)")
+    # a nominal outside its own min .. max: the builders draw the body, the exposed pad and the tab from nom, so
+    # {"min": 2.3, "nom": 100, "max": 2.9} was a 100 mm body the min / max checks above never saw (fuzz 2026-12-06)
+    sub = lambda k: spec.get(k) if isinstance(spec.get(k), dict) else {}
+    for k, v in [(k, spec.get(k)) for k in ("body_length", "body_width", "lead_span", "lead_span_y", "terminal_length",
+                                            "terminal_width", "inner_span")] + \
+            [(f"{o}.{k}", sub(o).get(k)) for o in ("exposed_pad", "tab") for k in ("length", "width")]:
+        if isinstance(v, dict) and "nom" in v:
+            lo, mid, hi = dim(v)
+            if lo <= hi and not lo - 1e-9 <= mid <= hi + 1e-9:
+                errs.append(f"{k}: nom {mid:g} is not between its min {lo:g} and max {hi:g} (check the drawing's row)")
     ep = spec.get("exposed_pad")
     if ep and min(dim(ep["length"])[1], dim(ep["width"])[1]) < 0.1:    # as build() refuses a signal pad under 0.1 mm
         errs.append(f"the exposed pad is {dim(ep['length'])[1]:g} x {dim(ep['width'])[1]:g} mm: too small to be a pad "
