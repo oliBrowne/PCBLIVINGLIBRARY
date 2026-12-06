@@ -92,6 +92,29 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **A part number in a column the reader does not read holds a line that has none.** A tantalum whose part number
+  sat under `Manufacturer Ref`, `Artikelnummer`, `Alternate` or `Remarks`, or beside a maker's name in the cell, was
+  built as a plain ceramic chip from the line's value and footprint; so was a line whose MPN cell was empty, `N/A`
+  or the designator. Now every unread cell of such a line is looked at, whatever its header. A distributor's order
+  code (`311-10.0KHRCT-ND`, `603-RC0603FR-0710KL`, a Farnell number) or a house part number (`100-00123`) in an unread
+  column holds the line too: it names one part the tool cannot check. Quantity, price, placement, link, date,
+  rating, footprint, board and stock columns are not looked at, nor is a house number that only repeats the kind,
+  size and value (`RES-0603-10K`). To release such a line, put the maker's part number in the MPN column or empty
+  the cell. See [docs/bom-and-datasheets.md](docs/bom-and-datasheets.md).
+- **Excel cells that show a unit the file does not store.** A Value cell formatted `0.0"k"` shows 4.7k and stores
+  4.7; the line was built as a 4.7 ohm resistor. In `.xls` and `.xlsx` BOMs the Value, Footprint and MPN columns are
+  now read as shown (`4.7k`, `100 nF`, `0603` for a zero-padded 603). A format that cannot be read exactly, a
+  percent, and a date or time in those columns hold the line.
+- **A Value `4E7` is held, not turned into 40000000.** `4E7` is how many BOMs write 4.7 ohm. Only `1E-07` and
+  `1.00E+03` style numbers are converted now, and a result above 1 Gohm, 1 F or 1 H is held.
+- **One line for a resistor and a capacitor with a Value that has no unit** (`"R1, C1"`, `100`) is held: the first
+  designator decided which part was built.
+- **A TVS or zener whose series name gives another package than the footprint cell is held.** `SMBJ5.0A` with
+  footprint `SMA` was built on the SMA land. SMAJ / SMBJ / SMCJ, P4SMA / P6SMB / 1.5SMC and 1SMA / 1SMB / 1SMC part
+  numbers are now compared with the land; the series name never picks the land.
+- **Microchip and TI DIP codes name the right row spacing** (40-pin `-I/P`: 0.600"; 22 to 28 pins: no width, both
+  are made).
+
 - **The accuracy gate fails when a built part is unverified**, and shows "unverified" next to "built wrong"
   everywhere. Before, 23 parts built from a misread land gave "built wrong 0, unverified 23" and a green gate.
   `eval gate --allow-unverified` lists them without failing.
