@@ -290,13 +290,15 @@ def check_key(b, get=None):
     key = (pasted or UC.secret(p[3])) if p[3] else None
     if p[3] and not key:
         return {"ok": False, "message": f"no key yet: paste your {p[1]} key above"}
+    kw = {}
     if get is None:
         import requests
         get = requests.get
+        kw["allow_redirects"] = False               # requests takes only Authorization off a redirect to another
     headers = ({"x-api-key": key, "anthropic-version": "2023-06-01"} if p[2] == "anthropic"
                else {"Authorization": f"Bearer {key}"} if key else {})
     try:
-        r = get(base.rstrip("/") + "/models", headers=headers, timeout=15)
+        r = get(base.rstrip("/") + "/models", headers=headers, timeout=15, **kw)   # host: x-api-key would go along
     except Exception as e:
         where = "is Ollama running? Start it, then try again" if p[0] == "ollama" else "check the internet connection or proxy"
         return {"ok": False, "message": f"could not reach {base} ({type(e).__name__}): {where}"}
