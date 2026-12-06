@@ -3603,9 +3603,10 @@ def active_low_from_pdf(res, job):
     data = job.get("data")
     if data is None or not (res.get("symbol") or {}).get("pins"):
         return
-    from . import pdf_overline as PO
+    from . import pdf_overline as PO, pin_text as PT
     pages = job.get("offset") if isinstance(job.get("offset"), list) else None
-    pins, done = PO.mark(res["symbol"]["pins"], PO.overlined(data, pages))
+    rows = PT.row_bars(data, [(p.get("num"), p.get("name")) for p in res["symbol"]["pins"]], pages)
+    pins, done = PO.mark(res["symbol"]["pins"], PO.overlined(data, pages), rows)
     if done:
         res["symbol"]["pins"] = pins
         res["needs_review"].append("pin names the datasheet prints with a bar over them, marked active low: "
