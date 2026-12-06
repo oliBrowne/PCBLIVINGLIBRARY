@@ -433,6 +433,18 @@ def test_odd_input_files_get_a_plain_message_and_a_failing_exit(tmp_path, monkey
         assert want in out + err, (argv, out, err)
 
 
+
+@lite
+def test_a_settings_file_with_windows_line_ends_reads_as_read_text_did(tmp_path):
+    """Windows writes CRLF. `init --yes` run twice compares the file's text with what it would write: with the CR kept
+    it never said "already says this" (Windows CI, 2026-12-06)."""
+    from ecadlib import rules as RU
+    f = tmp_path / "ecadlib.toml"
+    f.write_bytes(b'[setup]\r\ntool = "kicad"\r\n')
+    assert RU.read_file(f) == '[setup]\ntool = "kicad"\n'
+    f.write_bytes('[setup]\r\ntool = "kicad"\r\n'.encode("utf-16"))
+    assert RU.read_file(f) == '[setup]\ntool = "kicad"\n'
+
 if __name__ == "__main__":
     for _n, _f in sorted(globals().items()):
         if _n.startswith("test_") and callable(_f):
