@@ -63,6 +63,9 @@ GRID = 0.01
 MAX_EXTENT = 300.0                                   # pads, body and courtyard across, mm
 MAX_EXCESS = 10.0                                    # courtyard_excess, mm (density A's ball grid is 2.0)
 MAX_HEADER_PITCH = 20.0                              # a header pitch in mm; the mil pitches start at 39
+MAX_HEADER_ROWS = 200                                # as a ball grid's rows / cols
+MAX_TABLE_PADS = 5000                                # pad_table pads + arrays (the checks compare pads in pairs)
+MAX_VIAS = 2500                                      # thermal_vias nx x ny on one pad
 # IPC-7351B land approximation for collapsing BGA balls (nominal ball -> nominal land, mm): 25 % smaller from 0.55 mm,
 # 20 % from 0.25 mm, 15 % below. Source: IPC-7351B section 14 (BGA), table "Collapsing ball land approximation", as
 # reproduced in maker app notes; not re-checked online (ipc.org and the usual mirrors are blocked here). KiCad's
@@ -378,6 +381,9 @@ def _expand_table(t):
     """pad_table rows + arrays -> list of raw pad dicts (drawing units, drawing frame)."""
     base = dict(t.get("default_pad") or {})
     rows = []
+    total = len(t.get("pads") or []) + sum(a["count"] for a in t.get("arrays") or [] if isinstance(a.get("count"), int))
+    if total > MAX_TABLE_PADS:
+        raise ValueError(f"pad_table lists {total} pads, over {MAX_TABLE_PADS}: check the arrays' count")
     for i, p in enumerate(t.get("pads") or []):
         rows.append(dict(base, **{k: v for k, v in p.items() if v is not None}, _src=f"pads[{i}]"))
     for i, a in enumerate(t.get("arrays") or []):
@@ -893,6 +899,9 @@ def _thermal_vias(p, tv, notes=None):
     skipped = []
     x1, y1, x2, y2 = pad_bbox(p)
     nx, ny = tv.get("nx", 2), tv.get("ny", 2)
+    if nx * ny > MAX_VIAS:
+        raise ValueError(f"pad {p['num']} ({p['_src']}): thermal_vias {nx} x {ny} is over {MAX_VIAS} vias on one pad: "
+                         "check nx / ny")
     pitch = tv.get("pitch")
     dx = pitch or (x2 - x1) / nx
     dy = tv.get("pitch_y") or pitch or (y2 - y1) / ny
@@ -1189,6 +1198,8 @@ def _header(spec, density):
     cols, rows, e = spec.get("cols", 1), spec["rows"], spec["pitch"]
     if cols not in (1, 2):
         raise ValueError("pin_header: cols is 1 or 2 (use connector with a pad_table for anything else)")
+    if not (isinstance(rows, int) and not isinstance(rows, bool) and 1 <= rows <= MAX_HEADER_ROWS):
+        raise ValueError(f"pin_header: rows must be a whole number from 1 to {MAX_HEADER_ROWS} (got {rows!r})")
     if not 0 < e <= MAX_HEADER_PITCH:
         raise ValueError(f"pin_header: pitch {e:g} mm: that looks like mils or 0.01 mm units; the spec is in "
                          "millimetres (2.54 for a 100 mil header)")

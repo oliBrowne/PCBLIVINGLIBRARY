@@ -102,3 +102,19 @@ def test_pads_a_few_microns_apart_do_not_crash_the_pitch_check():
     spec = _table([{"number": i + 1, "x": 0.004 * i, "y": 0, "w": 0.5, "h": 0.5} for i in range(3)])
     _refused(spec, "overlap")
 
+
+def test_runaway_counts_are_refused_not_hung():
+    """rows, arrays[].count and thermal_vias nx / ny had no upper limit: "rows": 10000 or "count": 10000 (a slipped
+    digit) kept the generator busy for minutes (the checks compare pads in pairs), a million never came back."""
+    from ecadlib import footprint_gen as FG
+    _refused({"name": "PinHeader_1xN", "package_type": "pin_header", "rows": 100000, "pitch": 2.54}, "rows")
+    arr = {"name": "C", "package_type": "connector", "pad_table": {"unit": "mm", "y_axis": "down", "arrays": [
+        {"count": 10 ** 6, "x": 0, "y": 0, "dx": 2.54, "w": 1, "h": 1.5}]}}
+    _refused(arr, "pads", "10")
+    via = _table([{"number": 1, "x": 0, "y": 0, "w": 1, "h": 1.5}, {"number": 2, "x": 2.54, "y": 0, "w": 1, "h": 1.5},
+                  {"number": 3, "x": 1.27, "y": 5, "w": 4, "h": 4,
+                   "thermal_vias": {"drill": 0.3, "diameter": 0.6, "nx": 10 ** 6, "ny": 10 ** 6, "pitch": 1.0}}])
+    _refused(via, "thermal_vias")
+    arr["pad_table"]["arrays"][0]["count"] = 40
+    FG.validate(arr)
+    assert len(FG.build(arr)[1]["pads"]) == 40
