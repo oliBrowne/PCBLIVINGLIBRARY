@@ -59,3 +59,38 @@ def test_land_typed_in_mils_is_refused():
     ok = dict(led, land={"pad_length": 0.8, "pad_width": 0.8, "pad_center": 0.8})
     FG.validate(ok)
     assert not FG.shorts(FG.build(ok)[1])
+
+
+def _table(pads=None, **spec):
+    t = {"unit": "mm", "y_axis": "down",
+         "pads": pads if pads is not None else [{"number": 1, "x": 0, "y": 0, "w": 1.0, "h": 0.8},
+                                                {"number": 2, "x": 2, "y": 0, "w": 1.0, "h": 0.8}]}
+    return {"name": "CONN_X", "package_type": "custom", "pad_table": t, **spec}
+
+
+def test_header_and_table_sizes_are_bounded():
+    """The header, connector and custom builders had none of the 60 mm limits the other families have: a pin header
+    typed in mils (pitch 100, drill 40) was written 100 mm a pin, clean; courtyard_excess 1e9 gave a two-million-km
+    courtyard, clean; and a body of 100 m or a pitch of 1e300 never came back (the silk clipper walks the outline in
+    0.05 mm steps)."""
+    from ecadlib import footprint_gen as FG
+    hdr = {"name": "PinHeader_1x04", "package_type": "pin_header", "rows": 4, "pitch": 2.54}
+    FG.validate(hdr)
+    assert len(FG.build(hdr)[1]["pads"]) == 4
+    _refused(dict(hdr, pitch=100, drill={"nom": 40}), "pitch", "mils")
+    _refused(dict(hdr, pitch=1e300, drill={"nom": 1.0}), "pitch", "mils")
+    _refused(dict(hdr, body_length={"nom": 1e5}, body_width={"nom": 5}), "mm across")
+    _refused(dict(hdr, mount="smd", lead_span={"nom": 1e5}), "mm across")
+    _refused(dict(hdr, mount="smd", land={"pad_length": 3, "pad_width": 1, "pad_center": 1e6}), "mm across")
+    _refused(_table(courtyard_excess=1e9), "courtyard_excess")
+    _refused(_table(body_length={"nom": 1e6}, body_width={"nom": 5}), "mm across")
+    big = _table()
+    big["pad_table"]["body"] = {"x1": -1e7, "y1": -1, "x2": 1e7, "y2": 1}
+    _refused(big, "mm across")
+    _refused({"name": "BGA-4", "package_type": "bga", "rows": 2, "cols": 2, "pitch": 0.5, "body_length": {"nom": 1.5},
+              "body_width": {"nom": 1.5}, "ball_diameter": {"nom": 0.3}, "courtyard_excess": 1e9}, "courtyard_excess")
+    long = dict(hdr, name="PinHeader_1x40", rows=40)                    # 101.6 mm of real header still builds
+    FG.validate(long)
+    assert len(FG.build(long)[1]["pads"]) == 40
+    assert FG.build(_table(courtyard_excess=2.0))[1]["courtyard"] == (7.0, 4.8)
+

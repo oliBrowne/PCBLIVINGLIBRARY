@@ -58,6 +58,11 @@ HEADER_TH = {2.54: (1.0, 1.7), 2.0: (0.8, 1.35), 1.27: (0.65, 1.0), 1.0: (0.5, 0
 HEADER_SMD = {2.54: (3.15, 1.0, 2.525), 2.0: (2.58, 1.0, 2.085), 1.27: (2.4, 0.74, 1.95), 1.0: (2.0, 0.5, 1.65)}
 HEADER_SMD1 = {2.54: (2.51, 1.0, 1.655), 2.0: (2.35, 0.85, 1.175), 1.27: (3.0, 0.65, 1.5), 1.0: (1.75, 0.6, 0.875)}  # 1 row
 GRID = 0.01
+# What no footprint is (fuzz 2026-12-06: none of these had a limit, and a slipped digit or a unit hung the generator or
+# was written as it stood). The pad table's own unit check takes 200 mm of pads as mils; a 1 x 40 header is 102 mm.
+MAX_EXTENT = 300.0                                   # pads, body and courtyard across, mm
+MAX_EXCESS = 10.0                                    # courtyard_excess, mm (density A's ball grid is 2.0)
+MAX_HEADER_PITCH = 20.0                              # a header pitch in mm; the mil pitches start at 39
 # IPC-7351B land approximation for collapsing BGA balls (nominal ball -> nominal land, mm): 25 % smaller from 0.55 mm,
 # 20 % from 0.25 mm, 15 % below. Source: IPC-7351B section 14 (BGA), table "Collapsing ball land approximation", as
 # reproduced in maker app notes; not re-checked online (ipc.org and the usual mirrors are blocked here). KiCad's
@@ -970,6 +975,13 @@ def _emit(spec, pads, body, rep, excess, extra_rects=(), keepouts=(), corner_mar
         next((p for p in pads if p["role"] in PIN_ROLES), pads[0])
     # ---- courtyard
     rects = [pad_bbox(p) for p in pads] + ([body] if body else []) + list(extra_rects)
+    if not (isinstance(excess, (int, float)) and 0 <= excess <= MAX_EXCESS):       # (nan fails every comparison)
+        raise ValueError(f"courtyard_excess {excess!r}: the courtyard's margin is in mm, 0 to {MAX_EXCESS:g}")
+    ext = [v for r in rects for v in r] + [v for k in keepouts for pt in k["pts"] for v in pt]
+    across = max(ext) - min(ext) if all(math.isfinite(v) for v in ext) else math.inf
+    if across > MAX_EXTENT:
+        raise ValueError(f"the pads, body and keep-outs would be {across:.6g} mm across, over {MAX_EXTENT:g} mm: that "
+                         "looks like mils or 0.01 mm units (or a slipped digit); the spec is in millimetres")
     grown = [(_rdn(r[0] - excess), _rdn(r[1] - excess), _rup(r[2] + excess), _rup(r[3] + excess)) for r in rects]
     bb = (min(r[0] for r in grown), min(r[1] for r in grown), max(r[2] for r in grown), max(r[3] for r in grown))
     outline = union_outline(grown) if courtyard_union and len(grown) > 1 else None
@@ -1177,6 +1189,9 @@ def _header(spec, density):
     cols, rows, e = spec.get("cols", 1), spec["rows"], spec["pitch"]
     if cols not in (1, 2):
         raise ValueError("pin_header: cols is 1 or 2 (use connector with a pad_table for anything else)")
+    if not 0 < e <= MAX_HEADER_PITCH:
+        raise ValueError(f"pin_header: pitch {e:g} mm: that looks like mils or 0.01 mm units; the spec is in "
+                         "millimetres (2.54 for a 100 mil header)")
     n = rows * cols
     if spec.get("pin_count") and spec["pin_count"] != n:
         raise ValueError(f"pin_count is {spec['pin_count']} but {cols} x {rows} = {n}")
