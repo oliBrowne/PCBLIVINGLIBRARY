@@ -88,8 +88,15 @@ From the 2026-11-23 code review. None of these was seen being used.
 ### Fixed
 
 - **A resistor Value written as a plain number is read as ohms when it can be nothing else.** `22`, `4.7`, `0`,
-  `49.9 1%` on a resistor with no part number were held with only "Description is empty" (136 of 575 real
-  open-source BOMs, 438 parts). They are now described (`RES 22Ω 0402`) and released like `22R`. A three- or
+  `49.9 1%` on R1 with no part number were held with only "Description is empty" (136 of 575 real open-source
+  BOMs). They are now described (`RES 22Ω 0402`) and released like `22R`: 359 parts on those BOMs, none lost. A
+  three- or four-digit number (`100`, `2150`) is read as ohms only when the same BOM writes two or more resistors
+  with k or M (`10k`, `4k7`), holds no chip code or size as a resistor Value (`103`, `0603`) and the number is an
+  E24 / E96 resistance; otherwise `100` may be the code for 10 Ω and the part stays held, as before. Still held: a
+  designator that is not R<number> (F1, RN1, RV1), a `Unit` / `Resistance` column or a unit in the Value header, a
+  part number that is not read or reads another value, a description naming another value (on any line built as
+  the same part), and power-rating fractions (`0.25`). Capacitors and inductors are unchanged.
+- or
   four-digit number (`100`, `2150`) is read as ohms only when the same BOM writes other resistors with a unit
   (`10k`, `4k7`), holds no chip code (`103`, `4702`) and the number is an E24 / E96 resistance; otherwise `100` may
   be the code for 10 Ω and the part stays held, as before. A plain number beside a part number whose code reads
