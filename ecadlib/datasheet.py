@@ -1428,16 +1428,26 @@ SOT_NAMES = re.compile(r"(?i)\b(?:T?SOT-?23|SC-?70|SC-?59|SC-?74A|SOT-?(?:323|34
 SOT_COUNT = re.compile(r"(?i)\b(?:T?SOT-?23|SC-?70|SC-?59|SC-?88A?)[- ]?(\d{1,2})(?:L|-?LEAD|-?PIN)?\b|\b(SC-?74|SOT-?457|SOT-?363|SC-?88)(?![0-9A])")
 
 
+# another outline family named anywhere in the read's texts (TO-236 is the SOT-23's own JEDEC name)
+SOT_OTHER = re.compile(r"(?i)\bSOT-?\d{2,3}|\bTO-?\d{2,3}|\bD2?-?PAK\b|\bSOD-?\d{2,3}|"
+                       r"\b[A-Z]{0,3}(?:SOIC|SOP|QFN|DFN|QFP|SON|DIP)(?![A-Z])")
+
+
 def sot_layout(spec, pkg):
     """The pads of a SOT-23-3 / SOT-23-5 style package (SC-70, SOT-323, SOT-353, TSOT-23) whose read gave its odd pin
     count and pitch but listed no pads -> pin_positions, or None. Every such package (JEDEC TO-236 / MO-178 / MO-203)
     has pin 1 at the top of the left row, numbered counter-clockwise: 3 leads 1, 2 left and 3 opposite; 5 leads 1-3
-    left and 4, 5 at the right row's ends. Only when the read names such a package, and only when the leads fit the
-    body (a pitch read as e1, 1.9 for 0.95, would put them past its ends: held as before)."""
+    left and 4, 5 at the right row's ends. Only when the read's package name names such a package and none of its
+    texts names another outline family, and only when the leads fit the body (a pitch read as e1, 1.9 for 0.95, would
+    put them past its ends: held as before)."""
     n, e, d = spec.get("pin_count"), spec.get("pitch"), spec.get("body_length")
-    words = " ".join(str(x or "") for x in (spec.get("name"), pkg.get("name"), pkg.get("drawing"), spec.get("description")))
-    if n not in (3, 5) or not isinstance(e, (int, float)) or e <= 0 or not SOT_NAMES.search(words):
-        return None
+    name = " ".join(str(x or "") for x in (spec.get("name"), pkg.get("name")))
+    words = " ".join(str(x or "") for x in (name, pkg.get("drawing"), spec.get("description"), pkg.get("description")))
+    if n not in (3, 5) or not isinstance(e, (int, float)) or e <= 0 or not SOT_NAMES.search(name):
+        return None                                   # review 2026-12-06 (D3): the read's package NAME names the family
+    for m in SOT_OTHER.finditer(words):              # ... and no text names another outline ('SOT-89 (also in SOT-23)',
+        if not (SOT_NAMES.fullmatch(m.group(0)) or re.fullmatch(r"(?i)TO-?236", m.group(0))):   # 'pin compatible with')
+            return None
     for m in SOT_COUNT.finditer(words):              # SOT-23-6 read with 5 pins, SC-74 (6 leads): held as before
         if m.group(2) or int(m.group(1)) != n:
             return None
