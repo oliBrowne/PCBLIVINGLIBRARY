@@ -76,11 +76,10 @@ def test_b1_the_tantalum_is_not_released_as_a_ceramic_chip(tmp_path):
 
 
 @lite
-def test_b1_order_codes_and_house_numbers_hold(tmp_path):
-    # the rule: a distributor's order code or an opaque house number names one part the tool does not know
-    for h, cell in [("Digi-Key Part Number", "311-10.0KHRCT-ND"), ("Supplier Part Number 1", "399-1096-1-ND"),
-                    ("Mouser Part Number", "603-RC0603FR-0710KL"), ("Mouser", "581-TAJA106K016R"), ("OC_FARNELL", "1759037"),
-                    ("Order Code", "C25804"), ("IPN", "100-00123-01"), ("ERP No", "30012345")]:
+def test_b1_house_numbers_hold(tmp_path):
+    # the rule: an opaque house number names one part the tool does not know (a distributor's order code: see
+    # test_r2_a_distributors_order_code_does_not_hold_while_the_owner_decides)
+    for h, cell in [("IPN", "100-00123-01"), ("ERP No", "30012345")]:
         lines = _read(tmp_path, f"Designator,Qty,Value,Footprint,{h}\nR1,1,10k,0603,{cell}\n")
         assert _held(lines[0]), (h, cell, lines)
     # a house number that only says the kind, size and value is no other part
@@ -139,6 +138,161 @@ def test_b1_a_line_with_its_part_number_is_not_looked_at(tmp_path):
     lines = _read(tmp_path, "Designator,Qty,Value,Footprint,MPN,Digi-Key Part Number\n"
                             "R1,1,10k,0603,RC0603FR-0710KL,311-10.0KHRCT-ND\nU1,1,STM32F103C8T6,LQFP-48,,497-6063-ND\n")
     assert not any(l.get("bom_hold") for l in lines), lines             # the MPN, or a Value that is the part number
+
+
+# ------------------------------------------------------------------ round 2 (the review of this fix, 1,550 real BOMs)
+
+@lite
+def test_r2_a_distributors_order_code_does_not_hold_while_the_owner_decides(tmp_path, monkeypatch):
+    # 250 of the 383 real parts this fix held were DigiKey / Mouser / Farnell order codes: whether such a code holds a
+    # line is the owner's decision; until then it does not (as before the fix). One constant switches it on
+    codes = [("Digi-Key Part Number", "311-10.0KHRCT-ND"), ("DK", "490-18214-1-ND"), ("Remarks", "399-1096-1-ND"),
+             ("Mouser Part Number", "603-RC0603FR-0710KL"), ("Mouser", "581-TAJA106K016R"), ("OC_FARNELL", "1759037"),
+             ("RS", "123-4567"), ("Vendorpart", "311-10KGRCT-ND"), ("Order Code", "9238360")]
+    assert BT.HOLD_ORDER_CODES is False
+    for h, cell in codes:
+        lines = _read(tmp_path, f"Designator,Qty,Value,Footprint,{h}\nR1,1,10k,0603,{cell}\n")
+        assert not lines[0].get("bom_hold"), (h, cell, lines)
+    lines = _read(tmp_path, "Designator,Qty,Value,Footprint,Supplier 1,Supplier Part Number 1\nR1,1,10k,0603,Mouser,603-RC0603FR-0710KL\n")
+    assert not lines[0].get("bom_hold"), lines                           # a supplier pair whose supplier is Mouser
+    plan = _plan(tmp_path, "Designator,Qty,Value,Footprint,Digikey\nR1,1,10k,0603,311-10.0KHRCT-ND\n")
+    assert [s for s, _, _ in plan] == ["ready"], plan
+    monkeypatch.setattr(BT, "HOLD_ORDER_CODES", True)                    # the other decision: every one of them holds
+    for h, cell in codes:
+        lines = _read(tmp_path, f"Designator,Qty,Value,Footprint,{h}\nR1,1,10k,0603,{cell}\n")
+        assert _held(lines[0]) and cell in lines[0]["bom_hold"], (h, cell, lines)
+    lines = _read(tmp_path, "Designator,Qty,Value,Footprint,Supplier 1,Supplier Part Number 1\nR1,1,10k,0603,Mouser,603-RC0603FR-0710KL\n")
+    assert _held(lines[0]), lines
+
+
+@lite
+def test_r2_a_makers_part_number_under_a_distributors_header_still_holds(tmp_path):
+    # only a token of a distributor's own form is an order code: a bare maker's number under 'Supplier Part' is not
+    for h in ["Supplier Part", "Vendorpart", "Order Code", "Digikey", "Mouser", "Farnell", "RS", "LCSC", "Distributor PN",
+              "Supplier Part Number"]:
+        lines = _read(tmp_path, f"Designator,Qty,Value,Footprint,{h}\nC1,1,10uF,1206,{PN}\n")
+        assert _held(lines[0]) and PN in lines[0]["bom_hold"], (h, lines)
+    # a Mouser-looking prefix where nothing names Mouser, 12 digits under Farnell: not an order code's own form
+    for h, cell in [("Supplier Part", "581-TAJA106K016R"), ("Farnell", "865080540001"), ("Remarks", "581-TAJA106K016R")]:
+        lines = _read(tmp_path, f"Designator,Qty,Value,Footprint,{h}\nC1,1,10uF,1206,{cell}\n")
+        assert _held(lines[0]), (h, cell, lines)
+    for h, cell in [("IPN", "100-00123-01"), ("ERP No", "30012345")]:    # a house number: no distributor's code
+        lines = _read(tmp_path, f"Designator,Qty,Value,Footprint,{h}\nR1,1,10k,0603,{cell}\n")
+        assert _held(lines[0]), (h, cell, lines)
+
+
+@lite
+def test_r2_an_lcsc_code_never_holds(tmp_path, monkeypatch):
+    # 45 real parts: C and digits is an LCSC code under any header ('JLPCB#', 'MPN_LCSC', 'Supplier Part')
+    for setting in (False, True):
+        monkeypatch.setattr(BT, "HOLD_ORDER_CODES", setting)
+        for h in ["JLPCB#", "MPN_LCSC", "Supplier Part", "Order Code", "Remarks", "JLCPCB Part #", "LCSC"]:
+            lines = _read(tmp_path, f"Designator,Qty,Value,Footprint,{h}\nR1,1,10k,0603,C25804\n")
+            assert not lines[0].get("bom_hold"), (h, lines)
+        # a mapped LCSC cell with two codes, a slash, a remark or a label: read as before this fix, no hold
+        for cell in ["C25804/", "C25804, C25803", "C25804 (basic)", "LCSC:C25804", " C25804 ", "c25804", "25804", "gia"]:
+            lines = _read(tmp_path, f'Designator,Qty,Value,Footprint,LCSC\nR1,1,10k,0603,"{cell}"\n')
+            assert not lines[0].get("bom_hold") and cell.strip() in (lines[0].get("lcsc"), lines[0].get("lcsc_invalid")), (cell, lines)
+    plan = _plan(tmp_path, 'Designator,Qty,Value,Footprint,LCSC\nR1,1,10k,0603,"C25804, C25803"\n')
+    assert [s for s, _, _ in plan] == ["ready"], plan
+    for cell in [PN, f"C25804 {PN}", "T491A106K016AT"]:                  # a part number in the LCSC cell: held
+        lines = _read(tmp_path, f"Designator,Qty,Value,Footprint,LCSC\nC1,1,10uF,1206,{cell}\n")
+        assert _held(lines[0]), (cell, lines)
+
+
+@lite
+def test_r2_a_note_naming_another_lines_part_does_not_hold(tmp_path):
+    head = "Designator,Qty,Value,Footprint,MPN,Remarks\nU4,1,MCP73831,SOT-23-5,MCP73831T-2ACI/OT,\n"
+    lines = _read(tmp_path, head + "R6,1,2k,0603,,MCP73831 charge current setting (500mA)\n"
+                                   "R7,1,10k,0603,,pull-up for MCP73831T-2ACI/OT\n"
+                                   "R8,1,1k,0603,,MCP738 family\nR9,1,1k,0603,,MCP73831T status LED\n")
+    assert not any(l.get("bom_hold") for l in lines[1:]), lines         # (the start of that line's part number too)
+    # a part number no other line has, or one a line of the same kind has: it may be this line's part
+    lines = _read(tmp_path, head + "R6,1,2k,0603,,BQ24075 charge current setting (500mA)\n")
+    assert _held(lines[1]), lines
+    lines = _read(tmp_path, f"Designator,Qty,Value,Footprint,MPN,Remarks\nC1,1,10uF,1206,{PN},\nC2,1,10uF,1206,,same as {PN}\n")
+    assert _held(lines[1]), lines
+    # file names and standards name no part
+    for cell in ["main_board_rev2.kicad_pcb", "R_0603.step", "AN4545_rev12.pdf", "power.SchDoc", "IEC61000-4-2", "per IEC61000-4-5"]:
+        lines = _read(tmp_path, f"Designator,Qty,Value,Footprint,MPN,Remarks\nR1,1,10k,0603,,{cell}\n")
+        assert not lines[0].get("bom_hold"), (cell, lines)
+    lines = _read(tmp_path, f"Designator,Qty,Value,Footprint,MPN,Remarks\nC1,1,10uF,1206,,{PN}.pdf {PN}\n")
+    assert _held(lines[0]), lines
+    for h in ["ts", "Pack", "Imported", "Import Date", "Timestamp"]:     # when the row was made, how it is packed
+        lines = _read(tmp_path, f"Designator,Qty,Value,Footprint,MPN,{h}\nR1,1,10k,0603,,5F2A1B3C60AB\n")
+        assert not lines[0].get("bom_hold"), (h, lines)
+    lines = _read(tmp_path, "Designator,Qty,Value,Footprint,MPN,Hint\nR1,1,10k,0603,,5F2A1B3C60AB\n")
+    assert _held(lines[0]), lines
+
+
+@lite
+def test_r2_array_and_inductor_part_numbers_of_letter_digit_pieces_hold(tmp_path):
+    # the finding's own case: a resistor array's number in an unread column, released as one 0603 resistor
+    for des, value, cell in [("R1", "10k", "YC164-JR-0710KL"), ("R1", "10k", "4816P-1-103LF"), ("R1", "10k", "4609X-101-103LF"),
+                             ("L1", "10uH", "SRN4018-100M"), ("L1", "10uH", "MSS1048-103MLC"), ("L1", "2.2uH", "XAL4020-222MEC"),
+                             ("R1", "10k", "use YC164-JR-0710KL here"), ("R1", "10k", "array 4816P-1-103LF see note"),
+                             ("L1", "10uH", "Bourns SRN4018-100M or similar")]:
+        for h in ["Remarks", "Alternate"]:
+            lines = _read(tmp_path, f"Designator,Qty,Value,Footprint,MPN,{h}\n{des},1,{value},0805,,{cell}\n")
+            assert _held(lines[0]), (h, cell, lines)
+    plan = _plan(tmp_path, "Designator,Qty,Value,Footprint,MPN,Alternate\nR1,1,10k,0603,,4816P-1-103LF\n")
+    assert [s for s, _, _ in plan] == ["held"], plan
+    # what only describes the part, and a designator / pin / signal in a sentence: no part number
+    for cell in ["X7R-50V", "RES-0603-10K", "CAP-CER-100nF-50V", "C_0603_1608Metric", "0603-10K-1%", "100nF-16V-X7R",
+                 "decoupling U1 pin 14, see AN4545", "pull-up on SPI1 of ESP32-C3 module", "between C12-Pad1 and U3-pin4"]:
+        lines = _read(tmp_path, f'Designator,Qty,Value,Footprint,MPN,Remarks\nR1,1,10k,0603,,"{cell}"\n')
+        assert not _held(lines[0]), (cell, lines)
+    plan = _plan(tmp_path, "Designator,Qty,Value,Footprint,MPN,Alternate\nR1,1,10k,0603,,RES-0603-10K\n")
+    assert [s for s, _, _ in plan] == ["ready"], plan
+
+
+@lite
+def test_r2_a_web_address_drops_only_the_address(tmp_path):
+    for cell in [f"{PN} see https://www.kyocera-avx.com/x", f"{PN} www.avx.com", f"http://avx.com/a.pdf {PN}"]:
+        lines = _read(tmp_path, f"Designator,Qty,Value,Footprint,MPN,Remarks\nC1,1,10uF,1206,,{cell}\n")
+        assert _held(lines[0]) and PN in lines[0]["bom_hold"], (cell, lines)
+    for cell in ["see https://www.kyocera-avx.com/products/TAJA106K016RNJ", "www.avx.com/TAJA106K016RNJ.html",
+                 "https://www.digikey.com/en/products/detail/yageo/RC0603FR-0710KL/726880 preferred"]:
+        lines = _read(tmp_path, f"Designator,Qty,Value,Footprint,MPN,Remarks\nC1,1,10uF,1206,,{cell}\n")
+        assert not lines[0].get("bom_hold"), (cell, lines)
+
+
+@lite
+def test_r2_headers_where_a_number_word_meets_another_word(tmp_path):
+    for h in ["Material Number", "Material No.", "Current Part Number", "Purchase Part Number", "Assembly Part Number",
+              "Part Number (Rev B)", "Temp PN", "Project Part Number", "Customer Part Number / Version"]:
+        lines = _read(tmp_path, f'Designator,Qty,Value,Footprint,MPN,"{h}"\nC1,1,10uF,1206,,{PN}\n')
+        assert _held(lines[0]), (h, lines)
+    # columns that look like the designator, a row counter or nothing: a maker's part number there holds too
+    for h in ["", "Item", "Parts", "Reference"]:
+        lines = _read(tmp_path, f'Designator,Qty,Value,Footprint,MPN,"{h}"\nC1,1,10uF,1206,,{PN}\n')
+        assert _held(lines[0]), (h, lines)
+    lines = _read(tmp_path, f"Designator,Value,,Footprint\nC1,10uF,{PN},1206\n")
+    assert _held(lines[0]), lines
+    # ... but not their ordinary cells: a row number, the designators again, a value, a size, a short code
+    for h, cell in [("Item", "12"), ("Item", "0012"), ("Parts", "C1"), ("Reference", "C1"), ("Parts", "C101, C102"),
+                    ("Reference", "LED12"), ("", "10uF"), ("", "1206"), ("", "C_1206_3216Metric"), ("Item", "A12"),
+                    ("", "SOT-23-5"), ("Reference", "C1_A1"), ("Item", "CAP-1206-10uF")]:
+        lines = _read(tmp_path, f'Designator,Qty,Value,Footprint,MPN,"{h}"\nC1,1,10uF,1206,,"{cell}"\n')
+        assert not lines[0].get("bom_hold"), (h, cell, lines)
+    # stock, paperwork, status, variant and link columns stay unread, whatever number word they carry
+    for h in ["Stock", "Bin", "Stock Code", "Stock Number", "RS Stock No.", "Lot", "PO", "Job", "Status", "Variant",
+              "Datasheet", "Link"]:
+        lines = _read(tmp_path, f'Designator,Qty,Value,Footprint,MPN,"{h}"\nC1,1,10uF,1206,,{PN}\n')
+        assert not lines[0].get("bom_hold"), (h, lines)
+
+
+@lite
+def test_r2_one_kind_under_several_designator_prefixes(tmp_path):
+    # 2 real parts: 'COL1, COL2, R6, R7, ROW1' with 470 on R-US_R0603 is one kind of part; so are 'R1_A1, R2_A1'
+    for des in ["COL1, COL2, R6, R7, ROW1", "R1_A1, R2_A1", "R1A, R1B", "R1-R4", "R1, R2"]:
+        lines = _read(tmp_path, f'Designator,Qty,Value,Footprint,Description\n"{des}",2,470,0603,SMD\n')
+        assert "kinds" not in str(lines[0].get("bom_hold")), (des, lines)
+    plan = _plan(tmp_path, 'Qty,Value,Device,Package,Parts,Description\n13,470,R-US_R0603,R0603,"COL1, COL2, R6, R7, ROW1","RESISTOR, American symbol"\n')
+    assert [s for s, _, _ in plan] == ["ready"], plan
+    for des in ["R1, C1", "C1; R1", "R1 C1", "R1/C1", "R1, L1", "R1_A1, C2_A1", "R1-R4, C7", "C1, C2, U3", "R1, JP1"]:
+        lines = _read(tmp_path, f'Designator,Qty,Value,Footprint,Description\n"{des}",2,470,0603,SMD\n')
+        assert "kinds" in str(lines[0].get("bom_hold")), (des, lines)
 
 
 # ------------------------------------------------------------------ B2 (partial): the series name carries the package
