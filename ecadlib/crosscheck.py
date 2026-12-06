@@ -1042,6 +1042,10 @@ def second_read(reader, job, first, first_pins, model):
         key = "check-" + D.ResultCache.key(src_hash, cm, job["part"], job.get("package"), order or [0, None],
                                            f"{reader.effort}|check:{version(positions, pads)}")
         msg, via = reader.check_message(job, cm, headers, body, key, len(order) if order else None)
+        other = other_part(_text_of(msg), job["part"])
+        if other:                                     # D1 (2026-12-06): another part's answer filed for this one
+            raise Unavailable(f"the second read's answer names {other}, not {job['part']}: it is another part's "
+                              "answer and is not used; the part waits for a fresh second read")
         second, pins, instr = parse(msg)
     except Unavailable as e:
         rec.update(status="unchecked", why=str(e), compared=[], agreed=[], disagreed=[], not_compared=[])
@@ -1053,6 +1057,36 @@ def second_read(reader, job, first, first_pins, model):
     if instr:
         rec["embedded_instructions"] = instr[:5]
     return rec
+
+
+def _text_of(msg):
+    try:
+        return "".join(str(b.get("text") or "") for b in (msg or {}).get("content") or () if isinstance(b, dict))
+    except AttributeError:
+        return ""
+
+
+def other_part(text, part):
+    """A full part number of this part's series (land_text._series: the same leading letters and digits) that an
+    answer's text names, when the text never names this part itself, else None. A saved answer filed under one part's
+    request but written for another of its series (EEE-FK1V101P's second read was EEE-FK1C221P's, word for word: D1,
+    2026-12-06) must never be compared as this part's read. Only refuses: an answer that names no part, or names this
+    one, is judged as before."""
+    from . import land_text as LT
+    mine, series = LT._norm(part), LT._series(part)
+    if not series or len(mine) < 6:
+        return None
+    words = {LT._norm(w) for w in re.findall(r"[A-Za-z0-9][A-Za-z0-9\-]*[A-Za-z0-9]", str(text or ""))}
+    words |= {LT._norm(a + b) for a, b in re.findall(r"([A-Za-z]{2,})[ \-]([A-Za-z0-9]*\d[A-Za-z0-9]*)", str(text or ""))}
+    if mine in words:
+        return None
+
+    def family(w):                                    # the series' or the part's own shorter / longer name
+        a, b = (w, mine) if len(w) <= len(mine) else (mine, w)   # ('XFL4020102ME', 'SJ3523SMT'), or a family
+        return all(x == y or x == "X" for x, y in zip(a, b))     # name with x for any letter ('STM32G071RxT')
+    other = sorted(w for w in words if w != mine and w.startswith(series) and len(w) >= len(mine) - 2
+                   and re.search(r"[A-Z]", w[len(series):]) and not family(w))
+    return other[0] if other else None
 
 
 def built_layout(text):
@@ -1090,17 +1124,23 @@ def land_printed(job, res):
     second source that reads no model's answer, for the maker lands no standard table has (inductors, crystals,
     aluminium cans, fuses). -> a check record, or None when the read gives no two-pad land or there is no PDF. Its
     "agreed" counts as an independent source (the PDF's text, placed where the drawing prints it, is not the read);
-    a number it does not find is "unchecked", never "disagreed" (the drawing may be an image)."""
+    a number it does not find is "unchecked", never "disagreed" (the drawing may be an image); only the part's own
+    row of a family land table, bound by its ordering line, disagrees (land_text.table_row, 2026-12-06)."""
     from . import land_text as LT
     spec = res.get("spec") or {}
     if job.get("data") is None or not LT.two_pads(spec):
         return None
-    v = LT.check_pdf(job["data"], spec, job.get("part"))
+    # the BOM's Value and the distributor's description choose between drawings captioned by inductance (never the read)
+    v = LT.check_pdf(job["data"], spec, job.get("part"), values=(job.get("value"), job.get("search_description")))
     rec = {"source": "pdf land text", "against": "the land drawing's printed numbers"
+           + (f" (land table row {v['row']})" if v.get("row") else "")
            + (f" (PDF page {v['page']})" if v.get("page") else ""), "status": v["status"],
            "compared": ["land"], "agreed": [], "disagreed": [], "not_compared": []}
     if v["status"] == "agreed":
         rec["agreed"] = [f"{k} {t}" for k, t in v["printed"].items()]
+    elif v["status"] == "disagreed":                  # the part's own land-table row gives another land (table_row)
+        rec["why"] = v.get("why")
+        rec["disagreed"] = [{"field": "land", "first": "the read's land", "second": v.get("why")}]
     else:
         rec["why"] = v.get("why")
         rec["not_compared"] = ["land"]

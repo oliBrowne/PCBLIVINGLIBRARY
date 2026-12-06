@@ -93,6 +93,14 @@ From the 2026-11-23 code review. None of these was seen being used.
   without" an exposed pad it does not have; it holds as the pads. Pads around printed holes with no copper size
   given are sized by KiCad's connector rule and wait for a person. A connector's or crystal's 5.5-10 mm lead
   spacing is no longer "implausible" when its pads are that far apart.
+- **More maker lands are confirmed by the datasheet's own text.** A family sheet's land table (Panasonic FK cans:
+  one row per size code) is now checked on the row whose size code the part's own ordering line prints, with the gap,
+  pad length and pad width told apart by the table's and the drawing's letters; a read that is not that row is held
+  as disagreeing. A standard part and its vibration-proof twin on one line are told apart only by the column header
+  over each and the land page's section headings, else the part stays held. Also: a lone land drawing printed at 2:1,
+  and IHLP sheets whose two pad layouts are captioned by inductance (chosen by the BOM's Value and the distributor's
+  description, never the read). A saved second read that names another part of the series is no longer used, and a
+  polarized part whose read-built land has no polarity mark is not released.
 - **The accuracy gate fails when a built part is unverified**, and shows "unverified" next to "built wrong"
   everywhere. Before, 23 parts built from a misread land gave "built wrong 0, unverified 23" and a green gate.
   `eval gate --allow-unverified` lists them without failing.

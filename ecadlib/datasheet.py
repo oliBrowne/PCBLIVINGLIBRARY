@@ -5158,6 +5158,10 @@ def _own_second_read(msg, body, base, here, job):
         raise CC.Unavailable(f"{here.name}/answer.json is not in the second read's own schema"
                              + (f" ({', '.join(extra[:4])} not in it)" if extra else "")
                              + ": answer it afresh from its pages (see request.md there)")
+    other = CC.other_part(text, job.get("part"))
+    if other:                                         # another part of the series answered here (D1, 2026-12-06: the
+        raise CC.Unavailable(f"{here.name}/answer.json names {other}, not {job.get('part')}: it is another part's "   # FK1V101P
+                             "answer; answer it afresh from its pages (see request.md there)")   # folder held FK1C221P's)
     stem = here.name.rsplit("-check-", 1)[0]
     mine = _pad_rows(got["package"].get("pad_table_json"))
     for f in Path(base).glob(f"{glob.escape(stem)}-*/answer.json"):
@@ -6046,6 +6050,9 @@ class Reader:
         its tokens and USD go to cost.jsonl. -> (message, via). Raises crosscheck.Unavailable."""
         from . import crosscheck as CC, ds_route as DR
         rec = self.results.get_check(key)
+        if rec and "message" in rec and CC.other_part(CC._text_of(rec["message"]), job["part"]):
+            rec = None                                # another part's answer cached under this key (D1, 2026-12-06):
+            #                                           never used; the read is asked for afresh below
         if rec and "message" in rec:                  # (an assistant's answer is named so in the report, cached or not)
             return rec["message"], "assistant" if rec.get("via") == "assistant" else "cached"
         if self.assistant is not None:                # reader = "assistant": its own folder (<part>-check-<key>), read
