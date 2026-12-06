@@ -38,7 +38,7 @@ def test_a_terminal_word_that_is_the_rows_name_still_counts():
     assert PT.check({1: page}, [("1", "G"), ("2", "D"), ("3", "S")])["status"] != "agreed"
 
 
-# ---- D2 F1: the exposed pad of a two-row QFN (DFN), the same printed D2 x E2 in both reads
+# ---- D2 F1: the exposed pad of a two-row QFN (DFN): the second read is compared with the pad as built
 def _r(n, t=0.05):
     return {"min": round(n - t, 3), "nom": n, "max": round(n + t, 3)}
 
@@ -62,16 +62,43 @@ def _second(ep):
     return CC.critical(s)
 
 
-def test_the_same_printed_exposed_pad_agrees_in_both_reads():
+def test_a_turned_first_read_and_a_second_read_printing_the_pad_unturned_disagree():
+    # The second read is never turned by the first read's own room between the rows (a rule that did so was removed
+    # after review B, 2026-12-06): that room comes from the first read's terminal length, so a misread terminal length
+    # turned BOTH reads' pads the wrong way and they "agreed". The pad as printed against the turned pad holds.
     from ecadlib import crosscheck as CC
     first = CC.critical(_dfn((2.45, 1.74)))          # turned to clear the terminals: 2.45 > 3.15 - 2 x 0.4
     assert (first["ep_length"][0], first["ep_width"][0]) == (1.74, 2.45)
     c = CC.against_read(first, _second((2.45, 1.74)), [], [])
-    assert not [d for d in c["disagreed"] if d["field"].startswith("ep_")], c
-    assert {"ep_length", "ep_width"} <= set(c["agreed"])
+    assert c["status"] == "disagreed" and [d for d in c["disagreed"] if d["field"].startswith("ep_")], c
     # the second read printing it the other way round (already across the rows) agrees as before
     c = CC.against_read(first, _second((1.74, 2.45)), [], [])
     assert {"ep_length", "ep_width"} <= set(c["agreed"]), c
+
+
+def test_a_misread_terminal_length_that_turned_the_pad_is_not_agreed_by_the_second_read():
+    # review B (orient.py): DFN-8 3 x 3, terminal length misread 0.55 (true 0.25), so the room between the rows is 1.9
+    # and the 2.45 x 1.4 pad was turned to 1.4 x 2.45; the second read prints 2.45 x 1.4 and no terminal length
+    from ecadlib import crosscheck as CC
+    first = {"package_type": "qfn", "pin_count": 8, "has_ep": True, "pitch": (0.65, 0.65, 0.65),
+             "body_length": (3.0, 3.0, 3.0), "body_width": (3.0, 3.0, 3.0), "ep_length": (1.4, 1.4, 1.4),
+             "ep_width": (2.45, 2.45, 2.45), "terminal_length": (0.55, 0.55, 0.55), "build": []}
+    second = {"package_type": "qfn", "pin_count": 8, "has_ep": True, "pitch": (0.65, 0.65, 0.65),
+              "body_length": (3.0, 3.0, 3.0), "body_width": (3.0, 3.0, 3.0), "ep_length": (2.45, 2.45, 2.45),
+              "ep_width": (1.4, 1.4, 1.4), "terminal_length": None}
+    assert CC.against_read(first, second, [], [])["status"] == "disagreed"
+    # the same under a maker's land (the terminal length is then no build field, so nothing else would have held it):
+    # a second read with the same pins on each side still disagrees on the pad
+    mm = lambda v: {"min": v, "nom": v, "max": v}
+    spec = {"name": "X", "package_type": "qfn", "pin_count": 8, "pins_left_right": 4, "pitch": mm(0.65),
+            "body_length": mm(3.0), "body_width": mm(3.0), "terminal_length": mm(0.55), "terminal_width": mm(0.3),
+            "exposed_pad": {"length": mm(2.45), "width": mm(1.4)},
+            "land": {"pad_length": 0.7, "pad_width": 0.35, "pad_center": 2.9}}
+    first = CC.critical(spec)
+    assert "terminal_length" not in first["build"] and (first["ep_length"][0], first["ep_width"][0]) == (1.4, 2.45)
+    second = dict(second, terminal_width=(0.3, 0.3, 0.3), sides=first.get("built_sides"), rows_given=True)
+    c = CC.against_read(first, second, [], [])
+    assert c["status"] == "disagreed", c
 
 
 def test_an_exposed_pad_that_really_differs_still_disagrees():
@@ -121,7 +148,7 @@ def test_a_table_numbering_its_pins_with_a_hash():
     assert PT._unbar("Location of Pin #1") == "Location of Pin #1"
 
 
-# ---- D2 F3: the exposed pad the symbol names by its net
+# ---- D2 F3: the exposed pad the symbol names by its net: never confirmed by an un-numbered row
 ADM_P6 = """Table 6. Pin Function Descriptions
 Pin No. Mnemonic Description
 1 VOUT Regulated Output Voltage. Bypass this pin to GND with a 4.7 uF or greater capacitor.
@@ -139,12 +166,64 @@ ADM_PINS = [("1", "VOUT"), ("2", "VOUT"), ("3", "SENSE"), ("4", "SS"), ("5", "EN
             ("8", "VIN"), ("9", "GND")]
 
 
-def test_the_exposed_pad_named_by_its_net_agrees_with_its_un_numbered_row():
+# An un-numbered exposed-pad row never confirms the pad pin's net (a rule that read the net out of the row was
+# removed after review B, 2026-12-06: it agreed "GND" on rows saying the pad is tied to VBB, to SW, to Vin, or must
+# never go to ground). The symbol's pad pin (pin_count + 1) is left for a person; the other pins still agree alone.
+EP_TABLE = """PIN FUNCTIONS
+PIN NAME DESCRIPTION
+1 IN Input supply voltage
+2 EN Enable input, active high
+3 FB Feedback input
+4 GND Ground
+5 SS Soft start
+6 PG Power good output
+7 SW Switch node
+8 OUT Output voltage
+{ep}
+"""
+EP_PINS = [("1", "IN"), ("2", "EN"), ("3", "FB"), ("4", "GND"), ("5", "SS"), ("6", "PG"), ("7", "SW"), ("8", "OUT")]
+VBB_TABLE = """PIN FUNCTIONS
+PIN NAME DESCRIPTION
+1 VBB1 Load supply 1
+2 OUT1 Output 1
+3 SENSE Sense resistor
+4 GND Ground
+5 IN Logic input
+6 VDD Logic supply
+7 OUT2 Output 2
+8 VBB2 Load supply 2
+EP {ep}
+"""
+VBB_PINS = [("1", "VBB1"), ("2", "OUT1"), ("3", "SENSE"), ("4", "GND"), ("5", "IN"), ("6", "VDD"), ("7", "OUT2"),
+            ("8", "VBB2"), ("9", "GND")]
+
+
+def test_an_un_numbered_exposed_pad_row_confirms_no_net():
+    # the row that does say GND: the pad pin is still not confirmed by it (the rest of the table agrees on its own)
     v = PT.check({6: ADM_P6.format(net="GND", plane="ground")}, ADM_PINS, pin_count=8)
-    assert v["status"] == "agreed" and v["pins"] == 9, v
-    # Allegro: 'PAD – Exposed pad ...*' and the footnote it points to
+    assert v["status"] != "agreed", v
+    assert PT.check({6: ADM_P6.format(net="GND", plane="ground")}, ADM_PINS[:-1], pin_count=8)["status"] == "agreed"
     v = PT.check({18: A4988_P18}, A4988_PINS + [("12", "~{RESET}"), ("29", "GND")], pin_count=28)
-    assert v["status"] == "agreed" and v["pins"] == 9, v
+    assert v["status"] != "agreed", v
+    # review B's rows (ep1.py / ep2.py / ep3.py): each named GND (or the read's other guess) on pin 9
+    for ep, name in (("EP Exposed pad. Connect to GND.", "GND"),
+                     ("EP Exposed pad. Electrically floating, not connected in the package; solder it to the board.", "IN"),
+                     ("EP Exposed pad. Conducts heat out of the package; leave floating.", "OUT"),
+                     ("EP Exposed pad. Connect to Vin, never to ground.", "GND"),
+                     ("EP Exposed pad, internally tied to Sw. Do not connect to ground.", "GND"),
+                     ("EP Exposed pad. Solder to a copper area, no electrical connection; see the EN note.", "EN"),
+                     ("EP \u2014 Exposed pad (DFN package only). Connect to GND.", "GND"),
+                     ("EP Exposed pad. Connect to SW.", "GND"),
+                     ("Figure 1. Pin configuration (top view)\nTHERMAL\nPAD\nGND", "GND"),
+                     ("\nDFN-10 package only:\nEP Exposed pad, connect to GND", "GND")):
+        v = PT.check({1: EP_TABLE.format(ep=ep)}, EP_PINS + [("9", name)], pin_count=8)
+        assert v["status"] != "agreed", (ep, name, v)
+    for ep in ("Exposed pad. Internally connected to VBB, the substrate; never connect it to ground.",
+               "Exposed pad, tied to V\u2212 (the negative supply); in single-supply use V\u2212 is ground."):
+        v = PT.check({1: VBB_TABLE.format(ep=ep)}, VBB_PINS, pin_count=8)
+        assert v["status"] != "agreed", (ep, v)
+    # and the table with no pad pin in the symbol still agrees, as before
+    assert PT.check({1: EP_TABLE.format(ep="")}, EP_PINS, pin_count=8)["status"] == "agreed"
 
 
 def test_the_exposed_pad_row_stating_another_net_or_none_does_not_agree():
@@ -153,15 +232,11 @@ def test_the_exposed_pad_row_stating_another_net_or_none_does_not_agree():
         assert v["status"] != "agreed", (net, v)
     no_row = ADM_P6.split(" EP ")[0]
     assert PT.check({6: no_row}, ADM_PINS, pin_count=8)["status"] != "agreed"
-    # the pad named by another net than its row states
     pins = ADM_PINS[:-1] + [("9", "VIN")]
     assert PT.check({6: ADM_P6.format(net="GND", plane="ground")}, pins, pin_count=8)["status"] != "agreed"
-    # the pin count not known: no pin is taken for the pad
     assert PT.check({6: ADM_P6.format(net="GND", plane="ground")}, ADM_PINS)["status"] != "agreed"
-    # a table that prints the pad's number itself decides by its row, as before
     numbered = ADM_P6.format(net="GND", plane="ground").replace(" EP Exposed", "9 VIN Exposed")
     assert PT.check({6: numbered}, ADM_PINS, pin_count=8)["status"] != "agreed"
-    # every other pin must agree as well
     pins = [("1", "VOUT"), ("2", "VOUT"), ("3", "SS"), ("4", "SENSE")] + ADM_PINS[4:]
     assert PT.check({6: ADM_P6.format(net="GND", plane="ground")}, pins, pin_count=8)["status"] != "agreed"
 
@@ -255,17 +330,13 @@ def test_a_bar_over_a_name_with_a_subscript_after_it():
     assert got == {"7": True}, got
 
 
-def test_a_second_read_with_one_side_of_the_pad_is_compared_as_printed():
+def test_a_second_read_with_one_side_of_the_pad_is_compared_with_the_pad_as_built():
     from ecadlib import crosscheck as CC
     # ADM7170 (LFCSP-8 3 x 3): the first read's 2.44 x 1.6 pad turned to clear the terminals; the second read gives E2
-    # 1.6 only (it took the 2.44 line for a terminal span): the same printed side agrees, the other is not compared
+    # 1.6 only. It is compared with the pad as built (1.6 x 2.44), not as the first read printed it: it disagrees,
+    # and the part waits for a person
     first = CC.critical(dict(_dfn((2.44, 1.6)), body_length=_r(3.0, 0.1), body_width=_r(3.0, 0.1)))
     assert (first["ep_length"][0], first["ep_width"][0]) == (1.6, 2.44)
     second = dict(_second((2.44, 1.6)), ep_length=None)
     c = CC.against_read(first, second, [], [])
-    assert not [d for d in c["disagreed"] if d["field"].startswith("ep_")], c
-    assert "ep_width" not in c["agreed"]
-    # the second read printing 2.44 as E2: it differs from the first as printed
-    second = dict(_second((2.44, 2.44)), ep_length=None)
-    c = CC.against_read(first, second, [], [])
-    assert [d for d in c["disagreed"] if d["field"].startswith("ep_")], c
+    assert c["status"] == "disagreed" and [d for d in c["disagreed"] if d["field"] == "ep_width"], c

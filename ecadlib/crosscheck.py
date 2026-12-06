@@ -100,51 +100,11 @@ def _val(v):
     return None
 
 
-def _ep_room(spec):
-    """(room between the two rows of terminals, body width or None) by which footprint_gen.orient_ep decides whether a
-    two-row QFN's (DFN's) exposed pad turns, from the spec's own body and terminal length; None when it has no such
-    rule to apply (not a two-row qfn, no terminal length or body). critical() keeps it only when it turned the pad."""
-    from . import footprint_gen as FG
-    try:
-        if spec.get("package_type") != "qfn" or not spec.get("terminal_length") or not spec.get("body_length") \
-                or FG.rows(spec)[1] != 0:
-            return None
-        return (FG.dim(spec["body_length"])[1] - 2 * FG.dim(spec["terminal_length"])[1],
-                FG.dim(spec["body_width"])[1] if spec.get("body_width") else None)
-    except (TypeError, KeyError, ValueError):
-        return None
-
-
-def orient_like(first, second):
-    """The second read's exposed pad turned by the rule that turned the first read's (D2 F1): a second read gives D2 x
-    E2 as printed and no terminal length, so footprint_gen.orient_ep, which turned the first read's pad to clear its
-    terminals (CSD17578Q3A: 2.45 does not fit the 2.35 mm between the rows), cannot turn it, and the same printed
-    D2 x E2 'disagreed with length and width swapped'. The same rule (the pad turns when its length does not fit
-    between the rows and its width clears them) on the second read's own numbers, with the first read's room between
-    the rows: like with like. Only when the first read's pad WAS turned that way: a second read whose pad runs the other
-    way from an unturned first read is a turn of its own, which holds as before (ENS210, LTC2942-1: land_axes). A pad
-    that really differs still differs."""
-    from . import footprint_gen as FG
-    room = first.get("ep_room")
-    if not room or second.get("ep_room") or second.get("terminal_length") is not None \
-            or second.get("package_type") != "qfn" or second.get("ep_length") is None and second.get("ep_width") is None:
-        return second
-    if second.get("ep_length") is None or second.get("ep_width") is None:
-        # one side of the pad only (ADM7170: E2 1.6 read, D2 taken for a terminal span): the rule cannot be applied to
-        # it, so it is compared with the first read's pad as that read printed it (before the turn): its other side
-        return dict(second, ep_length=second.get("ep_width"), ep_width=second.get("ep_length"))
-    el, ew = second["ep_length"][0], second["ep_width"][0]
-    if el > room[0] + 1e-9 and ew <= room[0] - 2 * FG.MIN_EP_CLEAR + 1e-9 and (not room[1] or el < room[1]):
-        return dict(second, ep_length=second["ep_width"], ep_width=second["ep_length"])
-    return second
-
-
 def critical(spec):
     """The numbers a footprint stands on, from a footprint_gen spec (a read's, or a standard table entry), with the
     exposed pad the way footprint_gen.build lays it (orient_ep): the check compares what would be built."""
     from . import footprint_gen as FG
-    room = _ep_room(spec)
-    spec, turned = FG.orient_ep(spec)
+    spec = FG.orient_ep(spec)[0]
     ep = spec.get("exposed_pad")
     ep = ep if isinstance(ep, dict) else {}
     out = {"name": spec.get("name"), "package_type": spec.get("package_type"),
@@ -152,7 +112,6 @@ def critical(spec):
     for k in ("pitch", "body_length", "body_width", "lead_span") + TERMINAL:
         out[k] = _val(spec.get(k))
     out["ep_length"], out["ep_width"] = _val(ep.get("length")), _val(ep.get("width"))
-    out["ep_room"] = room if turned and spec.get("package_type") == "qfn" else None   # the room that turned this pad
     out["build"] = build_fields(spec)
     from . import datasheet as D
     tab = spec.get("tab") if isinstance(spec.get("tab"), dict) else {}   # SOT-223-3_TabPin2: the tab is pin 2 again
@@ -1037,7 +996,7 @@ def _source(job):
 
 def against_read(first, second, first_pins, pins):
     """compare() with the second read's numbers, then its pin list -> the check record (no source fields)."""
-    c = compare(first, orient_like(first, second), "read")
+    c = compare(first, second, "read")
     if first_pins and pins:
         extra = compare_pins(first_pins, pins, ep_numbers(first, second, first_pins, pins))
         fields = ["pins", "pin_names"]

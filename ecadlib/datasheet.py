@@ -2006,53 +2006,6 @@ def _lead_numbers(spec):
     return {str(p.get("number")) for p in _listed(spec)}
 
 
-PITCH_IC = (0.2, 5.0)          # a leaded or no-lead IC family's pitch (gull-wing, QFP, QFN, BGA: 0.3-2.54 mm in practice)
-PITCH_TABLE_MAX = 60.0         # a pad table's lead spacing: DIMS' cap (a 10 mm terminal block, a 27.5 mm film cap)
-
-
-def _pitch_implausible(spec, t, e):
-    """The pitch's unit check. An IC family's pitch builds its pads, so it must be 0.2-5 mm. A pad-table part's (a
-    connector or custom part: a buzzer's two leads 6.5 mm apart, AT-1220-TT-2-R; a 4-pad watch crystal's 5.5 mm lead
-    spacing, LFXTAL003000; a 7.5 or 10 mm terminal block) "pitch" is the spacing of its leads, which the pads are placed
-    by, not built from: over 5 mm it must be a spacing between two of the table's own pads (a mil or inch value read as
-    mm matches none), and never over PITCH_TABLE_MAX. -> lines."""
-    if e is None or isinstance(e, bool) or not isinstance(e, (int, float)):
-        return []
-    if PITCH_IC[0] <= e <= PITCH_IC[1]:
-        return []
-    if e > PITCH_IC[1] and e <= PITCH_TABLE_MAX and t in NO_BODY and spec.get("pad_table"):
-        gaps = _pad_spacings(spec)
-        if any(abs(g - e) <= max(0.05, 0.02 * e) for g in gaps):
-            return []
-        return [f"pitch: {e} mm is implausible: no two pads of the pad table are {e} mm apart "
-                f"({', '.join(f'{g:g}' for g in sorted(gaps)[:4]) or 'no pads laid out'}; unit mislabelled?)"]
-    return [f"pitch: {e} mm is implausible (unit mislabelled?)"]
-
-
-def _pad_spacings(spec):
-    """The centre spacings in mm between the pad table's numbered pads in a row or column (the same y, or the same x)
-    -> a set, empty when the table has none. Positions only: a pad with no size or drill yet (a buzzer's leads with no
-    hole printed, held for that by tht_holes_unread) still has its place."""
-    from . import footprint_adv as FA
-    num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
-    try:
-        t = spec["pad_table"]
-        f = FA.UNIT[t.get("unit", "mm")]
-        pads = [(p["x"] * f, p["y"] * f) for p in FA._expand_table(t)
-                if p.get("type") != "npth" and str(p.get("number") or "").strip() and num(p.get("x")) and num(p.get("y"))]
-    except Exception:
-        return set()
-    out = set()
-    for i, a in enumerate(pads):
-        for b in pads[i + 1:]:
-            dx, dy = abs(a[0] - b[0]), abs(a[1] - b[1])
-            if dy < 1e-3 and dx > 1e-3:
-                out.add(round(dx, 4))
-            elif dx < 1e-3 and dy > 1e-3:
-                out.add(round(dy, 4))
-    return out
-
-
 def sanity(spec, review, evidence=""):
     spec = F.qfp_frame(spec)[0]                       # a QFP's body in footprint_gen's frame, however the read named it
     t, n, e = spec.get("package_type"), spec.get("pin_count"), spec.get("pitch")
@@ -2081,7 +2034,8 @@ def sanity(spec, review, evidence=""):
     bl = g("body_length")
     if bl and bl[2] < 0.35:
         review.append(f"body_length: {bl[2]} mm is implausibly small (inch values labelled mm?)")
-    review.extend(_pitch_implausible(spec, t, e))
+    if e is not None and not 0.2 <= e <= 5:
+        review.append(f"pitch: {e} mm is implausible (unit mislabelled?)")
     b = g("terminal_width")
     review.extend(_body_and_lead(spec, t, bl, g("body_width"), b))
     if t in ("gullwing", "qfn") and e and n:
@@ -3530,11 +3484,6 @@ def process(ext, part, datasheet, model=MODEL, offset=0, msg=None, n_sent=None, 
             pass
         except Exception as e:
             review.append(f"footprint_adv.check_pad_table failed: {e!r}")
-        from . import ds_route as DR                  # the copper round a printed hole, left open: KiCad's rule sizes it
-        if any(DR.ring_sized(spec, u) for u in spec.get("unresolved") or []):   # (it holds nothing; a person checks it)
-            review.append("pad copper: the drawing prints the holes but not the pads round them, so KiCad's connector "
-                          "rule sizes them (drill + 1.0 mm, an oval where the row is tight); check them against the "
-                          "drawing")
     # the build checks run whenever the read builds, schema error or not: the librarian builds the same spec without
     # the schema (review 2026-11-23: a schema error skipped the standard package's, the land's and the shorts checks,
     # and "schema:" alone holds nothing). A read that fails the schema and does not build has its schema lines
