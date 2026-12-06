@@ -253,3 +253,19 @@ def test_a_bar_over_a_name_with_a_subscript_after_it():
     data = _table([("7", "VCC", 7, "LO"), ("8", "PB", 7, "OUT"), ("9", "VREF", None, None)], bars=[(140, 160, 708.5)])
     got = PT.row_bars(data, [("7", "VCCLO"), ("8", "PBOUT"), ("9", "VREF")])
     assert got == {"7": True}, got
+
+
+def test_a_second_read_with_one_side_of_the_pad_is_compared_as_printed():
+    from ecadlib import crosscheck as CC
+    # ADM7170 (LFCSP-8 3 x 3): the first read's 2.44 x 1.6 pad turned to clear the terminals; the second read gives E2
+    # 1.6 only (it took the 2.44 line for a terminal span): the same printed side agrees, the other is not compared
+    first = CC.critical(dict(_dfn((2.44, 1.6)), body_length=_r(3.0, 0.1), body_width=_r(3.0, 0.1)))
+    assert (first["ep_length"][0], first["ep_width"][0]) == (1.6, 2.44)
+    second = dict(_second((2.44, 1.6)), ep_length=None)
+    c = CC.against_read(first, second, [], [])
+    assert not [d for d in c["disagreed"] if d["field"].startswith("ep_")], c
+    assert "ep_width" not in c["agreed"]
+    # the second read printing 2.44 as E2: it differs from the first as printed
+    second = dict(_second((2.44, 2.44)), ep_length=None)
+    c = CC.against_read(first, second, [], [])
+    assert [d for d in c["disagreed"] if d["field"].startswith("ep_")], c

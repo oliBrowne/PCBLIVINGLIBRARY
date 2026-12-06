@@ -87,6 +87,14 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **The free check of a symbol's pins against the datasheet text reads more tables, and one false agreement is
+  gone.** A transistor's terminal word ("drain") now confirms a pin only as its row's own name, never inside a spec
+  line ("ID drain current VGS = 5 V" had confirmed D on pin 5). A pin's active-low bar is taken from its own row in
+  the PDF (bars printed letter by letter, "#1" pin numbers, a bar over a name with a small subscript after it), and
+  is only ever added. An exposed pad the symbol names by its net (GND) agrees when the table's un-numbered EP row
+  states that net. Two reads that print the same exposed pad no longer disagree because only the first was turned to
+  clear its terminals.
+
 - **The accuracy gate fails when a built part is unverified**, and shows "unverified" next to "built wrong"
   everywhere. Before, 23 parts built from a misread land gave "built wrong 0, unverified 23" and a green gate.
   `eval gate --allow-unverified` lists them without failing.

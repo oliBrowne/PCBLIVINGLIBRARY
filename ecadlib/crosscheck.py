@@ -127,8 +127,12 @@ def orient_like(first, second):
     from . import footprint_gen as FG
     room = first.get("ep_room")
     if not room or second.get("ep_room") or second.get("terminal_length") is not None \
-            or second.get("package_type") != "qfn" or second.get("ep_length") is None or second.get("ep_width") is None:
+            or second.get("package_type") != "qfn" or second.get("ep_length") is None and second.get("ep_width") is None:
         return second
+    if second.get("ep_length") is None or second.get("ep_width") is None:
+        # one side of the pad only (ADM7170: E2 1.6 read, D2 taken for a terminal span): the rule cannot be applied to
+        # it, so it is compared with the first read's pad as that read printed it (before the turn): its other side
+        return dict(second, ep_length=second.get("ep_width"), ep_width=second.get("ep_length"))
     el, ew = second["ep_length"][0], second["ep_width"][0]
     if el > room[0] + 1e-9 and ew <= room[0] - 2 * FG.MIN_EP_CLEAR + 1e-9 and (not room[1] or el < room[1]):
         return dict(second, ep_length=second["ep_width"], ep_width=second["ep_length"])
