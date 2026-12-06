@@ -51,6 +51,12 @@ a minor release may change command-line options and file formats.
 
 ### Security
 
+- **A very long BOM cell no longer ties the BOM reader up.** A cell thousands of characters long, cut into short
+  pieces by `/`, ` - ` or brackets, was compared piece by piece with every maker name, and one cell could take
+  minutes (a megabyte cell took two). A text over 200 characters is not a maker's name and is no longer compared.
+- **The setup page's key check does not follow a redirect.** `requests` takes only the `Authorization` header off a
+  redirect to another server, so an `x-api-key` would have gone along. The check now stops at the redirect.
+
 From the 2026-11-23 code review. None of these was seen being used.
 
 - **The local page needs this run's key.** A program on the computer that was not opened by ecadlib is refused (it
@@ -92,6 +98,16 @@ From the 2026-11-23 code review. None of these was seen being used.
 - **KiCad library parts kept while held keep their CC-BY-SA credit.**
 - **Use in every project: two KiCad projects with the same name each get their own library name**, so the second no
   longer re-points the first one's library. Existing installs keep their names.
+
+- **The accuracy gate fails when a built part is unverified**, and shows "unverified" next to "built wrong"
+  everywhere. Before, 23 parts built from a misread land gave "built wrong 0, unverified 23" and a green gate.
+  `eval gate --allow-unverified` lists them without failing.
+- **Cost records: dated and Bedrock model names pay the model's long-prompt and cache-read prices.** A dated Haiku
+  read over 100K tokens was recorded at a fifth of its cost. A model with no known price still has no cost, never $0.
+- **`eval run --repeat N` with no cap given** shares the default cap across the whole command instead of spending
+  N times it.
+- **Cut features:** the Nexar part search no longer asks for prices or stock, and `kicad-pcm` no longer packages
+  SPICE model folders.
 
 - **Right parts held by how the pinout drawing is drawn.** A KiCad symbol matched by name is checked against the
   datasheet's pinout drawing before it is released. Three kinds of drawing held right parts: a QFN drawn with its
