@@ -92,6 +92,13 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **Library writers and the release check, from a property-based fuzz hunt (2026-12-06).** `dblib-sync`: a new part
+  whose symbol or footprint name gives the same file name as a part already in the library ('A/B' and 'A_B') no
+  longer replaces that part's model file; the new part is refused with the reason. `kicad-export`: a part exported
+  before keeps its files when writing it fails this time (its footprint was removed, or its symbol reported as
+  gone from the plan). `export-parts` writes the table whole or not at all, so a run stopped half way never leaves
+  a shorter, valid-looking parts.csv. `release-check`: a plan entry it cannot get through (a footprint name Altium
+  cannot store, a field of the wrong kind) is held with the reason; it ended every publisher with a traceback.
 - **The accuracy gate fails when a built part is unverified**, and shows "unverified" next to "built wrong"
   everywhere. Before, 23 parts built from a misread land gave "built wrong 0, unverified 23" and a green gate.
   `eval gate --allow-unverified` lists them without failing.
