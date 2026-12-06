@@ -61,8 +61,11 @@ def test_bom59_dnp_line_not_built_from_fitted_line_of_other_package():
 
 
 def test_bom30_cell_over_128k_is_read():
+    # the row is read (csv's field limit used to stop the file). Since the 2026-12-06 review (C4) a mapped cell that
+    # long is not handed to the pattern searches: the line is held with the reason, its other cells read
     lines, _ = T.read_bom(_write("Designator,MPN,Description\nR1,RC0603FR-0710KL," + "x" * 200_000 + "\n"))
-    assert lines[0]["mpn"] == "RC0603FR-0710KL" and len(lines[0]["description"]) == 200_000
+    assert lines[0]["mpn"] == "RC0603FR-0710KL" and not lines[0]["description"]
+    assert "'Description' is 200000 characters long" in lines[0]["bom_hold"], lines[0]["bom_hold"]
 
 
 def test_bom50_unicode_line_separators_do_not_split_a_row():

@@ -256,7 +256,37 @@ _SYMBOL_HEADER = re.compile(r"(?<![a-z])(?:lib\w*|symbol\w*|sym|device|schlib)(?
 _SYMBOL_NAME_HEADER = re.compile(r"(?<![a-z])(?:lib ?ref\w*|lib ?part|library (?:ref\w*|part)|symbol(?: name)?|sym|"
                                  r"device|cmp ?name|component ?name|schlib ?ref)$")
 _BARE_CELL = re.compile(r"(?i)\s*(?:yes|y|true|t|x|ja|j|oui|si|s\u00ed|\u2713|\u2714|\+|\d+(?:[.,]\d+)?)\s*")
+_QTY_HEAD = re.compile(r"\s*(\d{1,18})(?!\d)")                  # a Qty cell's count; 19+ digits is none (int()'s limit)
 SAID_CELL_MAX = 1000                                              # characters of an unmapped cell kept on the line
+# The longest cell that is read, by the field its column maps to (review 2026-12-06, C4 / F5). A longer cell is not
+# handed to the pattern searches (several take time that grows with the square of the length: one cell of 300,000
+# characters was tens of minutes) and its line is held with the reason. Real cells are far shorter: a part number,
+# value, footprint name, maker or description is under a few hundred characters; a datasheet link can be a long
+# signed URL; a designator list of a big decoupling group runs to thousands of characters, so it gets the most a
+# spreadsheet cell can hold at all (Excel's 32,767), and the designator readers are linear in its length.
+CELL_MAX = 1000
+CELL_MAX_BY_FIELD = {"designator": 32767, "datasheet": 4000}
+CELL_MAX_ANY = max(CELL_MAX_BY_FIELD.values())                    # any cell at all, before the header is known
+
+
+def _blank_long_cells(df, caps, long_cells):
+    """Empty every cell of df longer than its column's cap ({column position: characters}) and note it in long_cells
+    ({row label: [(column position, length, cap)]}), so read_bom holds that line (a row that names no part without
+    the cell is left out as before: a long note under the table is not a part). A long cell of blanks is emptied
+    and not noted (it says nothing). In place; cells are compared stripped, as they are read."""
+    for j, cap in caps.items():
+        if j >= df.shape[1]:
+            continue
+        text = df.iloc[:, j].astype(str)
+        over = text.str.len() > cap                              # cheap first pass: most columns have none
+        if not over.any():
+            continue
+        for k in [k for k, o in enumerate(over.tolist()) if o]:
+            n = len(text.iloc[k].strip())
+            if n > cap:
+                long_cells.setdefault(df.index[k], []).append((j, n, cap))
+            if n > cap or not n:
+                df.iat[k, j] = ""
 
 
 def admin_header(header):
@@ -556,7 +586,7 @@ def _read_csv(p, widths=None):
     except csv.Error as e:                                                # not a ValueError: would be an 'internal error'
         raise ValueError(f"{p}: not a readable CSV ({e})") from e
     width = max(len(r) for r in rows)
-    rows = [[re.sub(r"\s*[\r\n\u2028\u2029\x85\x0b\x0c\x1c-\x1e]+\s*", " ", c) for c in r] for r in rows]   # 'RES 10k
+    rows = [[_one_line(c) for c in r] for r in rows]                                                 # 'RES 10k
     df = pd.DataFrame([r + [""] * (width - len(r)) for r in rows], dtype=str)                         # <newline>0603'
     df.attrs["text"] = True                                               # cells past the header are an unquoted comma
     df.attrs["delimiter"] = delim
@@ -564,6 +594,19 @@ def _read_csv(p, widths=None):
     if widths is not None:
         widths[:] = [len(r) for r in rows]                                # before padding: 'Footprint,' declares a column
     return df
+
+
+_LINE_BREAKS = re.compile(r"[\r\n\u2028\u2029\x85\x0b\x0c\x1c-\x1e]+")
+
+
+def _one_line(cell):
+    """A cell's line breaks, with the blanks around them, as one space each. What re.sub(r"\\s*[breaks]+\\s*", " ")
+    gives, in time that grows with the cell's length and not its square (a cell of 80,000 blanks took a minute)."""
+    parts = _LINE_BREAKS.split(cell)
+    if len(parts) == 1:
+        return cell
+    mid = [m for m in (x.strip() for x in parts[1:-1]) if m]
+    return " ".join([parts[0].rstrip(), *mid, parts[-1].lstrip()])
 
 
 _ONE_QUOTED_CELL = re.compile(r'\s*"(?:[^"]|"")*"\s*')
@@ -720,7 +763,7 @@ def _designator_column_by_content(df, headers, mapping, columns=None):
             near = {}
             for ts in refs:
                 for t in ts:
-                    m = re.fullmatch(r"([A-Z$]+?)(\d+)[A-Z]?", t)
+                    m = re.fullmatch(r"([A-Z$]+?)(\d{1,18})[A-Z]?", t)
                     if m:
                         near.setdefault(m.group(1), []).append(int(m.group(2)))
             if not (any(len(ts) > 1 for ts in refs) or
@@ -802,6 +845,8 @@ def read_bom(path, columns=None, rules=None, root=None):
     raw = _read_excel(p, columns, widths) if p.suffix.lower() in (".xlsx", ".xlsm", ".xls") else _read_csv(p, widths)
     text_src = bool(raw.attrs.get("text"))
     raw = raw.fillna("")
+    long_cells = {}                                               # C4: cells too long to be read, by row
+    _blank_long_cells(raw, {j: CELL_MAX_ANY for j in range(raw.shape[1])}, long_cells)
     if raw.empty or not raw.astype(str).apply(lambda c: c.str.strip()).ne("").any().any():
         raise ValueError(f"{p}: the BOM file is empty")
     hdr_row = header_row(raw, columns)                            # the header may not be row 0
@@ -838,6 +883,10 @@ def read_bom(path, columns=None, rules=None, root=None):
     hwidth = max(widths[hdr_row:hdr_row + (2 if two else 1)]) if widths else 0   # the header row's own cells: Excel
                                                                   # saves an unnamed notes column as 'Footprint,'
     suppliers = _supplier_pairs(headers)
+    caps = {j: CELL_MAX for pair in list(alt) + list(suppliers) for j in pair if j is not None}
+    caps.update({comment: CELL_MAX} if comment is not None else {})
+    caps.update({j: CELL_MAX_BY_FIELD.get(f, CELL_MAX) for f, j in col.items()})
+    _blank_long_cells(df, caps, long_cells)                       # before any column is searched (the scans below too)
     maker_mpn = "mpn" in col and "manufacturer" not in col and bool(_MAKER_MPN_HEADER.fullmatch(str(headers[col["mpn"]]).strip()))
     metric_fp = "footprint" in col and metric_header(_hnorm(headers[col["footprint"]]))
     mixed_fp = "footprint" in col and mixed_header(_hnorm(headers[col["footprint"]]))   # 'Case (Metric / Imp.)'
@@ -853,6 +902,7 @@ def read_bom(path, columns=None, rules=None, root=None):
     for idx, row in df.iterrows():
         cells = [str(x).strip() for x in row]
         note, shifted = [], False
+        too_long = long_cells.get(idx) or []                      # cells of this row emptied above: the line is held
         n = max((j + 1 for j, c in enumerate(cells) if c), default=0)
         vj = col.get("value")
         split = (vj is not None and vj + 1 < len(cells) and re.fullmatch(r"\d+", cells[vj])
@@ -1000,8 +1050,8 @@ def read_bom(path, columns=None, rules=None, root=None):
             d["digikey"] = d.pop("mpn")
         if note:
             d["bom_note"] = "; ".join(note)
-        if lines and d.get("designator") and not any(v for f, v in d.items() if f != "designator"):
-            prev, q = lines[-1], re.match(r"\s*(\d+)", lines[-1].get("qty", ""))
+        if lines and d.get("designator") and not any(v for f, v in d.items() if f != "designator") and not too_long:
+            prev, q = lines[-1], re.match(_QTY_HEAD, lines[-1].get("qty", ""))
             if q and count_refs(prev["designator"]) < int(q.group(1)) and _same_classes(d["designator"], prev["designator"]) \
                     and count_refs(prev["designator"] + ", " + d["designator"]) <= int(q.group(1)):
                 prev["designator"] += ", " + d["designator"]            # designator list wrapped onto the next row
@@ -1011,7 +1061,7 @@ def read_bom(path, columns=None, rules=None, root=None):
         q = re.fullmatch(r"(\d+)(?:,0{1,2}|\.0+)", d.get("qty", ""))
         if q:                                                            # '1,0' / '2,00' (European Excel), '1.0':
             d["qty"] = q.group(1)                                        # not 10 / 200 pieces ('1,000' stays 1000)
-        q = re.fullmatch(r"(\d+),000", d.get("qty", "")) if decimal_comma else None
+        q = re.fullmatch(r"(\d{1,18}),000", d.get("qty", "")) if decimal_comma else None
         if q and count_refs(d.get("designator", "")) == int(q.group(1)):   # a ';' (decimal-comma) CSV: '1,000' on one
             d["qty"] = q.group(1)                                        # designator is 1,000 = 1 piece
         if _is_total(d) or not any(v for f, v in d.items() if f not in ("qty", "dnp", "fitted", "bom_note", "bom_hold")):
@@ -1058,6 +1108,10 @@ def read_bom(path, columns=None, rules=None, root=None):
             d["bom_hold"] = "; ".join(x for x in (d.get("bom_hold"), (     # cut ('... tantalum') was lost silently
                 f"the cell under {cut[0]!r} is longer than {SAID_CELL_MAX} characters and was not read whole: what it "
                 "says about the part past that is not known: shorten the cell")) if x)
+        for j, size, cap in too_long:                          # C4: never searched, so never half read
+            d["bom_hold"] = "; ".join(x for x in (d.get("bom_hold"), (
+                f"the cell under {str(headers[j])[:60]!r} is {size} characters long (the most read there is {cap}) and "
+                "was not read: what it says about the part is not known: shorten the cell")) if x)
         lines.append(d)
     if skipped:
         print(f"  note: {p.name}: skipped {skipped} row(s) that name no part (section headings, notes)", file=sys.stderr)
@@ -1197,7 +1251,7 @@ def _fill_merged(df, full, kept, spans, h, columns=None):
         for r0, c0, r1, c1 in spans:           # below with no Qty continue its designator list (read_bom joins them)
             if c0 != c1 or r1 <= r0 or r0 not in pos:
                 continue
-            q = re.match(r"\s*(\d+)", str(df.iat[pos[r0], qj]))
+            q = re.match(_QTY_HEAD, str(df.iat[pos[r0], qj]))
             if q and count_refs(str(df.iat[pos[r0], dj])) < int(q.group(1)):
                 grouped |= {r for r in range(r0 + 1, r1 + 1) if r in pos and not str(df.iat[pos[r], qj]).strip()}
     for r0, c0, r1, c1 in spans:
@@ -1393,6 +1447,30 @@ def _maker_and_mpn(cell):
     return pn, mk, note
 
 
+def _name_after(s):
+    """'PN (NAME)', 'PN [NAME]', 'PN - NAME', 'PN , NAME', 'PN, NAME' -> (PN, NAME), else None: the first place the
+    cell splits that way, NAME holding no comma or bracket. One pass over the cell: the pattern this replaces,
+    (.+?)\\s*(?:[(\\[]\\s*([^()\\[\\]]+?)\\s*[)\\]]|\\s+[-–,]\\s*([^,()\\[\\]]+?)|,\\s*([^,()\\[\\]]+?)), took time that grew with the
+    cube of a run of blanks (2,000 blanks: 12 s; review 2026-12-06 C4)."""
+    if not s or "\n" in s:
+        return None
+    last = max(s.rfind(c) for c in ",()[]")                       # NAME starts after the last comma or bracket
+    if s[-1] in ")]":                                             # PN (NAME): the bracket that closes at the end
+        o = max(s.rfind(c, 0, len(s) - 1) for c in ",()[]" if c != ",")
+        if o < 1 or s[o] not in "([":
+            return None
+        k, name = o, s[o + 1:-1].strip()
+    elif last >= 1 and s[last] == ",":                            # PN, NAME: the last comma
+        k, name = last, s[last + 1:].lstrip()
+    else:                                                         # PN - NAME: the first dash with a blank before it
+        k = next((i for i in range(max(last + 1, 2), len(s) - 1) if s[i] in "-–" and s[i - 1].isspace()), None)
+        if k is None:
+            return None
+        name = s[k + 1:].lstrip()
+    pn = s[:k].rstrip()
+    return (pn, name) if pn and name else None
+
+
 def _drop_maker(s, maker):
     """The line's own maker typed into its MPN cell ('Yageo RC0603FR-07470RL', 'C0603C104K5RACTU (KEMET)',
     'RK73H1JTTD1002F - KOA Speer') -> (part number, True). Only a name that is the Manufacturer cell's company
@@ -1400,9 +1478,9 @@ def _drop_maker(s, maker):
     in brackets stays (it may be part of the number, B2B-XH-A(LF)(SN), or a question for a person)."""
     if not maker or not str(maker).strip():
         return s, False
-    m = re.fullmatch(r"(.+?)\s*(?:[(\[]\s*([^()\[\]]+?)\s*[)\]]|\s+[-–,]\s*([^,()\[\]]+?)|,\s*([^,()\[\]]+?))", s)
-    if m and P.same_maker(next(g for g in m.groups()[1:] if g), maker) and _PN_CELL.fullmatch(m.group(1)):
-        return m.group(1), True
+    m = _name_after(s)
+    if m and P.same_maker(m[1], maker) and _PN_CELL.fullmatch(m[0]):
+        return m[0], True
     words = s.split()
     for k in range(1, min(4, len(words))):
         if P.same_maker(" ".join(words[:k]), maker) and _PN_CELL.fullmatch(" ".join(words[k:])):
@@ -1592,7 +1670,7 @@ def _uncached_message(p, sheet, refs):
 def _xlsx_frames(p):
     """[(sheet name, DataFrame of text, [formula cells with no saved value])] of an .xlsx / .xlsm. A sheet whose
     used range is huge (one cell at XFD1048576 in a 5 KB file) is read sparsely instead of as a dense grid."""
-    import zipfile
+    import zipfile, zlib
     try:
         with zipfile.ZipFile(p) as z:
             total = sum(i.file_size for i in z.infolist())
@@ -1604,10 +1682,11 @@ def _xlsx_frames(p):
                 if i.filename.startswith("xl/worksheets/") and i.filename.endswith(".xml"):
                     x = z.read(i)
                     has_f = has_f or bool(re.search(rb"<(?:\w+:)?f[ >/]", x))
-                    rows = [int(r) for r in re.findall(rb"<(?:\w+:)?row\b[^>]*?\br=\"(\d+)\"", x)] or [0]
+                    rows = [int(r[:10]) for r in re.findall(rb"<(?:\w+:)?row\b[^>]*?\br=\"(\d+)\"", x)] or [0]   # [:10]: int()'s digit limit
                     cols = [_col_no(c) for c in set(re.findall(rb"<(?:\w+:)?c\b[^>]*?\br=\"([A-Z]+)\d+\"", x))] or [0]
                     grid = max(grid, max(rows) * max(cols))
-    except (zipfile.BadZipFile, OSError, KeyError, RuntimeError) as e:
+    except (zipfile.BadZipFile, OSError, KeyError, RuntimeError, zlib.error, EOFError) as e:
+        # zlib.error / EOFError: a sheet's compressed data is damaged or cut off (a broken download or sync)
         raise ValueError(f"{p}: not a readable Excel workbook ({type(e).__name__}: {e})") from e
     try:
         if grid > MAX_XL_CELLS:
@@ -1807,9 +1886,12 @@ def _ref_spans(s):
     s = re.sub(r"(?<=[0-9A-Za-z])\s*([-–—~～:]|\.\.|\s(?i:to)\s)\s*(?=[A-Za-z]*\d)", "-",
                str(s or "").strip())                             # 'R1 – R4', 'C1~C4', 'R1..R4', 'R1 to R4' -> 'R1-R4'
     for tok in re.split(r"[,;/&+\s]+", s):
-        m = re.fullmatch(r"([A-Za-z]+)(\d+)[A-Za-z]?(?:-(?:\1)?(\d+)[A-Za-z]?)?", tok)
+        # {1,18}: a "number" of thousands of digits is no designator's (and int() refuses over 4300 digits): such a
+        m = re.fullmatch(r"([A-Za-z]+)(\d{1,18})[A-Za-z]?(?:-(?:\1)?(\d{1,18})[A-Za-z]?)?", tok)   # token is one place
         if not m:
-            if re.fullmatch(r"[A-Za-z]+\d+[A-Za-z0-9_.]*", tok):   # Altium channel designators (R1_CH1, R1_A): one each
+            if re.fullmatch(r"[A-Za-z]+\d+[A-Za-z0-9_.]*", tok) or \
+                    re.search(r"\d{19}", tok) and re.fullmatch(r"[A-Za-z]+\d+[A-Za-z]?-[A-Za-z]*\d+[A-Za-z]?", tok):
+                # Altium channel designators (R1_CH1, R1_A), and a range to a 19+ digit "number": one each
                 yield None, tok.upper(), None
             continue
         lo = int(m.group(2))
@@ -1952,8 +2034,8 @@ def triage(lines, index, provs, http, shared=None):
             notes.append(f"MPN '{ln['mpn']}' looks like a date Excel made of the part number; re-export the BOM with the "
                          "MPN column formatted as text")
         nref, qm = count_refs(ln.get("designator", "")), re.fullmatch(r"\s*(\d+)\s*", ln.get("qty", ""))
-        if nref and qm and int(qm.group(1)) != nref:
-            notes.append(f"Qty {qm.group(1)} but {nref} designator(s) ({ln['designator'][:60]}): check the BOM line")
+        if nref and qm and (len(qm.group(1)) > 18 or int(qm.group(1)) != nref):   # (int() refuses 4301+ digits)
+            notes.append(f"Qty {qm.group(1)[:20]} but {nref} designator(s) ({ln['designator'][:60]}): check the BOM line")
         if ln.get("lcsc_invalid"):
             notes.append(f"ignored malformed LCSC '{ln['lcsc_invalid']}'")
         if ln.get("bom_note"):

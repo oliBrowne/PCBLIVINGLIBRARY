@@ -1848,13 +1848,16 @@ SYMBOLS["FerriteBead"] = ("FerriteBead", "FB", "Ferrite bead",
                           [("1", "~", "passive", 0, 5.08, 270, 2.54), ("2", "~", "passive", 0, -5.08, 90, 2.54)])
 # a ferrite bead: designator FB, its description, or a bead series' part number (Murata BLM / BLE, TDK MPZ / MMZ,
 # Taiyo Yuden BK / FBMH, Laird / Wurth HZ / HI / MI / 742792 / 7427927, Bourns MH / MZ, Vishay ILBB)
+# the letters of each reference in a designator cell (R in R1, FB in FB12). (?<!...): one try per run of letters, so
+# the search is linear in the cell's length (a cell of 20,000 letters took seconds without it; review 2026-12-06 C4)
+_REF_LETTERS = re.compile(r"(?<![A-Za-z])[A-Za-z]+(?=\d)")
 FERRITE_MPN = re.compile(r"^(BLM\d|BLE\d|BLA\d|MPZ\d|MMZ\d|MAF\d|BK[PM]?\d{4}|FBMH|HZ\d{4}|HI\d{4}|MI\d{4}|7427\d|"
                          r"74279\d|MH\d{4}|MZ\d{4}|ILBB|FBMJ|BKH)")
 
 
 def is_ferrite(designator="", description="", mpn=""):
     """A ferrite bead (not an inductor): every designator FB, or its description or part number says so."""
-    refs = {r.upper() for r in re.findall(r"[A-Za-z]+(?=\d)", str(designator or ""))}
+    refs = {r.upper() for r in re.findall(_REF_LETTERS, str(designator or ""))}
     return bool((refs and refs <= {"FB"}) or re.search(r"(?i)\bbeads?\b|ferrite[- ]chip|chip[- ]ferrite", str(description or ""))
                 or FERRITE_MPN.match(_norm(mpn)))
 
@@ -1911,7 +1914,7 @@ def mechanical_symbol(fp_source, designator, pads, text=""):
     lib = parts[1]
     row = re.search(r"_1x(\d{2})(?:-1MP)?(?:_|$)", parts[2])
     conn_refs = {"J", "P", "X", "CN", "CON", "XS", "XP", "TB", "USB"}
-    refs = {re.match(r"[A-Z]+", r).group(0) for r in re.findall(r"[A-Za-z]+(?=\d)", str(designator or "").upper())}
+    refs = {re.match(r"[A-Z]+", r).group(0) for r in re.findall(_REF_LETTERS, str(designator or "").upper())}
     if lib == "Connector_USB" and re.match(r"USB_Micro-B_", parts[2]):
         if not refs or not refs <= conn_refs:
             return None, f"no standard symbol: designator {designator or '(none)'} on a {lib} land"
@@ -1928,7 +1931,7 @@ def mechanical_symbol(fp_source, designator, pads, text=""):
         return (f"Conn_01x{n:02d}" + ("_MountingPin" if mp else ""),
                 f"single-row connector, pins 1-{n} as the land numbers them" + (", mounting pads MP" if mp else ""))
     want = MECHANICAL.get(lib)
-    refs = {re.match(r"[A-Z]+", r).group(0) for r in re.findall(r"[A-Za-z]+(?=\d)", str(designator or "").upper())}
+    refs = {re.match(r"[A-Z]+", r).group(0) for r in re.findall(_REF_LETTERS, str(designator or "").upper())}
     if not want or not refs or not refs <= set(want):
         return None, f"no standard symbol: designator {designator or '(none)'} on a {lib} land"
     pads = set(pads)
@@ -2762,7 +2765,7 @@ def sensor_kind(texts=(), mpn="", designator=""):
         said.add("TH")
     m = _norm(mpn)
     said |= {k for k, rx in SENSOR_MPN if m and rx.match(m)}
-    refs = {re.match(r"[A-Z]+", r).group(0) for r in re.findall(r"[A-Za-z]+(?=\d)", str(designator or "").upper())}
+    refs = {re.match(r"[A-Z]+", r).group(0) for r in re.findall(_REF_LETTERS, str(designator or "").upper())}
     if refs and refs <= set(SENSOR_REFS):
         said |= {SENSOR_REFS[r] for r in refs}
     if not said:
