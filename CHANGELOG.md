@@ -244,13 +244,17 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
 - **A package only the BOM names is held until something confirms it.** A line with a maker part number whose
   Footprint cell or description names the package was built on that package with nothing to say the BOM was right:
   on 589 real open-source BOMs, B130LAW-7-F (SOD-123) was built on the BOM's SOD-323, SS34FA on SMC, a 1206 fuse on
-  an 0603 land. Such a part is now held with the reason spelled out ("only this BOM says which package ... has and no
-  part search has confirmed it") and what to do: add a free DigiKey or Mouser key, or compare the land with the
-  datasheet and release it yourself. Confirmed, so released as before: a part search listing that names the package,
-  the part number's own size or package code (`RC0603FR-0710KL`, `TPS54331DR`), KiCad's own symbol-and-footprint pair.
-  Not affected: lines with no part number, and lines that name no package (the land came from the part search or
-  KiCad). Expect fewer ready parts on a run with no distributor keys. See
-  [docs/part-lookup-keys.md](docs/part-lookup-keys.md).
+  an 0603 land. Such a part is now held, and the reason says which case it is and what to do: no part search ran
+  (add a free DigiKey or Mouser key), the listing names another package or none ecadlib can compare, several makers
+  list the number, no listing was found, or the line is do-not-populate. In every case you can compare the land
+  with the datasheet and release the part, or pick the footprint yourself, which settles the hold. Confirmed, so
+  released as before: a part search listing that names the land built, the part number's own size or package code
+  when it names that land (`RC0603FR-0710KL`, `TPS54331DR` on SOIC-8), KiCad's own symbol-and-footprint pair, a
+  KiCad footprint named after the part, a symbol in your own library that carries the same footprint. Not affected:
+  lines with no part number (or with `RED`, `0603`, `Conn_01x04` in that cell), and lines that name no package (the
+  land came from the part search or KiCad). Expect fewer ready parts on a run with no distributor keys: on the 145
+  real BOMs that have such parts, about one ready part in six is now held. The bundled demo shows it: 3 ready and 4
+  held (the LED waits), where it was 4 and 3. See [docs/part-lookup-keys.md](docs/part-lookup-keys.md).
 
 - **Fingerprint schema 8.** Libraries released earlier show no change after the upgrade: a part with no copper
   besides its pads keeps the same hashes, and older releases are compared through their saved files.

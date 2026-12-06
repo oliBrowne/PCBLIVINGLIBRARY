@@ -13,9 +13,10 @@ its package (a Footprint cell, or a size in the description), ecadlib does not t
 by itself: real BOMs name the wrong one often enough (a SOD-123 diode listed as SOD-323, a 1206 fuse on an 0603
 land). Such a part is released without a key only when the part number itself carries the size or package code
 (`RC0603FR-0710KL`, `TPS54331DR`) or KiCad's library has the part with its own footprint. Otherwise it is held with
-"only this BOM says which package ... has". With a DigiKey or Mouser key the listing's package confirms it and the part
-is released; without one, compare the land with the datasheet and release it in `ecadlib review`. Lines with no part
-number (`10k 0603`) are not affected.
+"only this BOM says which package ... has". With a DigiKey or Mouser key the part is released when the listing names
+the same package; when the listing names another one, or none ecadlib can compare, the part stays held and the
+reason says so. Either way you can compare the land with the datasheet and release the part in `ecadlib review`,
+or pick the footprint yourself. Lines with no part number (`10k 0603`) are not affected.
 
 The keys are yours. ecadlib keeps them on your computer (encrypted for your Windows account on Windows), sends each one
 only to the company it belongs to, and never sends them to us. See [API keys and AI costs](api-keys.md) for where they
