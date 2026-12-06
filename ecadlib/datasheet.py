@@ -7051,11 +7051,13 @@ def fill_plan(plan, reader, rules=None, log=print, parts=None):
             if not st.get(k) and it.get(k, {}).get("file") and RC._path(out, it[k]["file"]).exists():
                 st[k] = {"source": (it.get("source") or {}).get(k) or "plan", "file": it[k]["file"], "notes": [], "by": it["name"]}
         ln, mpn = _plan_line(it)
+        had = (st.get("symbol"), st.get("footprint"))
         try:
             r.src_datasheet(st, it, ln, {}, L.passive_kind(it), mpn, it["footprint"].get("ref") or AL.lib_name(it["name"]),
                             it["symbol"].get("ref") or it["name"])
         except Exception as e:
             st["tried"].append(f"datasheet: failed ({type(e).__name__}: {e})")
+            L.checks_cut_short(st, had, "datasheet", e)       # review 2026-12-06 (R1): as Run.resolve does
         todo.append((it, st, ln))
     r.flush_datasheets(log)
     for it, st, ln in todo:

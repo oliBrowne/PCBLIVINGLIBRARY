@@ -1182,6 +1182,41 @@ def cost_hint(msg):
                   "<plan.json>` for the cost, then raise [datasheet] max_cost_usd in ecadlib.toml", msg, flags=re.I | re.S)
 
 
+def line_clashes(st, item, ln, row, kind):
+    """The source-clash holds of a built part (chip_size_clash and _clashes: the land built against the BOM line's and
+    the part search's own package, kind, value and maker), written into its verify list. They read the BOM line, not
+    the files, so a re-run asks them again of a part it skips as finished (review 2026-12-06 R3: a description or
+    manufacturer edited after the part was released was never looked at, and the part stayed ready where a new run
+    holds it). Lines are only added: a hold a kept part already has stays until the part is built again (a re-run
+    with no part search would otherwise drop the hold the search's package raised)."""
+    # review 2026-11-25 (r1 F1): a maker land read in this pass (maker_land) replaced a standard land; the clash
+    # checks read only a land whose source names its outline, so they are asked about the land it replaced (the
+    # maker land was confirmed to be that package's): a clash the standard land had still holds the part
+    cst = dict(st, footprint=st["maker_land_from"]) if st.get("maker_land_from") else st
+    try:
+        size = chip_size_clash(cst, item, ln)
+    except Exception as e:                           # noqa: BLE001 -- on a re-run too: a check's own failure holds
+        size = f"check: the chip size check could not read this line ({type(e).__name__}): check the part by hand"
+    now = list(dict.fromkeys(c for c in [size] + _clashes(cst, item, ln, row, kind) if c))
+    st.setdefault("verify", [])
+    st["verify"].extend(c for c in now if c not in st["verify"])
+    return now
+
+
+def checks_cut_short(st, had, src, e):
+    """A source built a symbol or footprint into the part's state and then raised: its checks (a name match's variant
+    check, a read's pin table and land checks) never ran to their end, so what it built is never released unseen.
+    had: (st["symbol"], st["footprint"]) before the call. Adds one verify line naming each half the call built; used
+    by every caller that catches a source's exception (Run.resolve, flush_datasheets, datasheet.fill_plan: review
+    2026-12-06 R1, the batch pass and fill_plan released such a part with no hold). -> the halves built."""
+    built = [k for k, was in zip(("symbol", "footprint"), had) if st.get(k) and st[k] is not was]
+    if built:
+        st.setdefault("verify", [])
+        st["verify"].append(f"{' and '.join(built)} from {src}: an error stopped its checks ({type(e).__name__}): "
+                            f"compare with the datasheet")
+    return built
+
+
 class Run:
     def __init__(self, out, http, index, libs, sources, api_key=None, kicad_cache=None, refresh_index=False, gen_step=True,
                  rules=None, reader=None, store=None):
@@ -1355,10 +1390,7 @@ class Run:
             self.local(st, row, kind, fp_name, sym_name)
         except Exception as e:
             st["tried"].append(f"local library: failed ({type(e).__name__}: {e})")
-            built = [k for k, was in zip(("symbol", "footprint"), had) if st[k] and st[k] is not was]
-            if built:                         # as below: what an error cut short is never released unseen
-                st["verify"].append(f"{' and '.join(built)} from the local library: an error stopped its checks "
-                                    f"({type(e).__name__}): compare with the datasheet")
+            checks_cut_short(st, had, "the local library", e)   # what an error cut short is never released unseen
         for s in self.sources:
             if st["symbol"] and st["footprint"]:
                 break
@@ -1370,11 +1402,7 @@ class Run:
             except Exception as e:            # one bad source or part must not stop the run
                 msg = cost_hint(str(e)) if s == "datasheet" else str(e)
                 st["tried"].append(f"{s}: failed ({type(e).__name__}: {msg}{_where(e)})")
-                built = [k for k, was in zip(("symbol", "footprint"), had) if st[k] and st[k] is not was]
-                if built:                     # it built something, then an error cut its checks short (a name
-                    st["verify"].append(       # match's variant check, a pinout's pin table): never released unseen
-                        f"{' and '.join(built)} from {s}: an error stopped its checks ({type(e).__name__}): "
-                        f"compare with the datasheet")
+                checks_cut_short(st, had, s, e)
         bom_fp = str(ln.get("footprint") or "").strip()
         if st.get("hint_fp") and bom_fp and AX.lands_differ(st["hint_fp"], bom_fp):    # R-BF-5: the BOM's land is
             st["verify"].append(f"footprint: the BOM names {bom_fp} but the symbol's Footprint property is "   # built;
@@ -1382,13 +1410,7 @@ class Run:
         # review 2026-11-25 (r1 F1): a maker land read in this pass (maker_land) replaced a standard land; the clash
         # checks read only a land whose source names its outline, so they are asked about the land it replaced (the
         # maker land was confirmed to be that package's): a clash the standard land had still holds the part
-        cst = dict(st, footprint=st["maker_land_from"]) if st.get("maker_land_from") else st
-        clash = chip_size_clash(cst, item, ln)
-        if clash:
-            st["verify"].append(clash)
-        for clash in _clashes(cst, item, ln, row, kind):
-            if clash and clash not in st["verify"]:           # the line's own sources disagree: never the first read's
-                st["verify"].append(clash)
+        line_clashes(st, item, ln, row, kind)                 # the line's own sources disagree: never the first read's
         self._finish_found(st, row)
         if kind in ("NTC", "PTC", "VAR") and st["footprint"] and st["symbol"]:   # nothing else describes it (a BOM
             from . import stdparts as SP                    # line with only the MPN, no part search): what it is and
@@ -2652,10 +2674,12 @@ class Run:
             if isinstance(r, CC.Held):
                 self.cross_check_held(st, r)
             elif isinstance(r, dict):
+                had = (st["symbol"], st["footprint"])
                 try:
                     self.put_datasheet(st, r, job, fp_name, sym_name, r["sidecar"].get("via") or "batch")
                 except Exception as e:
                     st["tried"].append(f"datasheet: failed ({type(e).__name__}: {e})")
+                    checks_cut_short(st, had, "datasheet", e)     # review 2026-12-06 (R1): as Run.resolve does
             elif isinstance(r, Exception):
                 st["tried"].append(f"datasheet reader: failed ({r})")
                 self.read_failed(st, job, r, (getattr(self.reader, "cfg", None) or D.settings(self.rules)).get("folder"),
@@ -4368,6 +4392,9 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
             st["skipped"] = True
             for k in ("symbol", "footprint"):
                 r.written.setdefault(str(out / st[k]["file"]), st[k])
+            # review 2026-12-06 (R3): the fingerprint leaves out the cells only the clash holds read (description,
+            # manufacturer, the part search's row), so a ready part stays as built; the holds are asked again
+            line_clashes(st, it, ln, row, passive_kind(it, ln, str(row.get("src_description") or "")))
         else:
             todo.append((it, ln, row, fpr))
     redone = [old[it["name"]] for it, *_ in todo if it["name"] in old]
