@@ -501,6 +501,51 @@ def test_a_rerun_leaves_a_ready_part_alone_when_the_edit_contradicts_nothing(tmp
     assert built == [], built                                                   # skipped: not built again
 
 
+R22, R33 = RES.replace("RES 10k", "RES 22k"), RES.replace("RES 10k", "RES 33k")
+
+
+@lite
+def test_a_rerun_hold_goes_when_the_line_is_corrected_and_never_piles_up(tmp_path):
+    # second review of this branch: the holds a skipped re-run added were never taken out again (22k, then 33k, then
+    # the description put back: two holds, where a new folder says ready)
+    assert _lib(tmp_path, RES, ("standard",))["status"] == "ready"
+    a = _lib(tmp_path, R22, ("standard",))
+    assert a["status"] == "held" and len(a["hold_reasons"]) == 1 and "22k" in a["hold_reasons"][0], a["hold_reasons"]
+    b = _lib(tmp_path, R33, ("standard",))
+    assert b["status"] == "held" and len(b["hold_reasons"]) == 1 and "33k" in b["hold_reasons"][0], b["hold_reasons"]
+    assert _lib(tmp_path, R33, ("standard",))["hold_reasons"] == b["hold_reasons"]
+    back = _lib(tmp_path, RES, ("standard",))                      # ready when built, and the line is as built again
+    assert back["status"] == "ready" and not back.get("hold_reasons"), back.get("hold_reasons")
+    assert _lib(tmp_path, RES, ("standard",))["status"] == "ready"
+
+
+@lite
+def test_a_rerun_never_takes_out_a_hold_the_build_gave(tmp_path, monkeypatch):
+    built = []
+    real = L.Run.resolve
+    monkeypatch.setattr(L.Run, "resolve", lambda self, it, *a, **k: built.append(it["name"]) or real(self, it, *a, **k))
+    a = _lib(tmp_path, R22, ("standard",))                         # held by the build itself for the 22k
+    assert a["status"] == "held" and len(a["hold_reasons"]) == 1 and "22k" in a["hold_reasons"][0], a["hold_reasons"]
+    b = _lib(tmp_path, R33, ("standard",))                         # the re-run adds its own, the build's stays
+    assert b["status"] == "held" and len(b["hold_reasons"]) == 2, b["hold_reasons"]
+    for line in (R22, RES, RES):                                   # the re-run's goes; the build's is never lifted here
+        c = _lib(tmp_path, line, ("standard",))
+        assert c["status"] == "held" and c["hold_reasons"] == a["hold_reasons"], (line, c["hold_reasons"])
+    assert built == ["R1"] or len(built) == 1, built                 # all of it on skipped re-runs
+    import json
+    st = json.loads((tmp_path / "out" / "librarian_state.json").read_text(encoding="utf-8"))
+    part = next(v for v in st.values() if isinstance(v, dict) and v.get("verify"))
+    assert not part.get("rerun_clashes"), part.get("rerun_clashes")
+    # a hold of another kind the part carries (not a line clash) survives a clash coming and going
+    part["verify"].append("symbol X matched by a near name")
+    name = next(k for k, v in st.items() if v is part)
+    (tmp_path / "out" / "librarian_state.json").write_text(json.dumps(st), encoding="utf-8")
+    for line in (R33, RES):
+        c = _lib(tmp_path, line, ("standard",))
+        assert c["status"] == "held" and any("near name" in h for h in c["hold_reasons"]) \
+            and any("22k" in h for h in c["hold_reasons"]), (name, line, c["hold_reasons"])
+
+
 # ---------------------------------------------------------------- R4: the assistant does not review its own read
 def _held_read(tmp_path, monkeypatch, **sidecar):
     monkeypatch.setattr(PT, "check_pdf", lambda *a, **k: {"status": "unchecked", "why": "no pin table"})

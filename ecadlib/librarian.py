@@ -1182,13 +1182,20 @@ def cost_hint(msg):
                   "<plan.json>` for the cost, then raise [datasheet] max_cost_usd in ecadlib.toml", msg, flags=re.I | re.S)
 
 
-def line_clashes(st, item, ln, row, kind):
+def line_clashes(st, item, ln, row, kind, rerun=False):
     """The source-clash holds of a built part (chip_size_clash and _clashes: the land built against the BOM line's and
     the part search's own package, kind, value and maker), written into its verify list. They read the BOM line, not
     the files, so a re-run asks them again of a part it skips as finished (review 2026-12-06 R3: a description or
     manufacturer edited after the part was released was never looked at, and the part stayed ready where a new run
-    holds it). Lines are only added: a hold a kept part already has stays until the part is built again (a re-run
-    with no part search would otherwise drop the hold the search's package raised)."""
+    holds it). A hold the build itself gave stays until the part is built again (a re-run with no part search would
+    otherwise drop the hold the search's package raised). rerun: the part is skipped as finished; the lines such a
+    re-run adds are remembered in st["rerun_clashes"] and exactly those are taken out again first on the next one,
+    so a line put right is released as it was built and a line edited twice carries one hold, not two. A part held
+    when built is never released here: only what a re-run added is ever removed."""
+    if rerun:
+        prev = st.pop("rerun_clashes", None)
+        if isinstance(prev, list) and prev:
+            st["verify"] = [v for v in st.get("verify") or [] if v not in prev]
     # review 2026-11-25 (r1 F1): a maker land read in this pass (maker_land) replaced a standard land; the clash
     # checks read only a land whose source names its outline, so they are asked about the land it replaced (the
     # maker land was confirmed to be that package's): a clash the standard land had still holds the part
@@ -1199,7 +1206,10 @@ def line_clashes(st, item, ln, row, kind):
         size = f"check: the chip size check could not read this line ({type(e).__name__}): check the part by hand"
     now = list(dict.fromkeys(c for c in [size] + _clashes(cst, item, ln, row, kind) if c))
     st.setdefault("verify", [])
-    st["verify"].extend(c for c in now if c not in st["verify"])
+    added = [c for c in now if c not in st["verify"]]
+    st["verify"].extend(added)
+    if rerun and added:
+        st["rerun_clashes"] = added
     return now
 
 
@@ -4394,7 +4404,7 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
                 r.written.setdefault(str(out / st[k]["file"]), st[k])
             # review 2026-12-06 (R3): the fingerprint leaves out the cells only the clash holds read (description,
             # manufacturer, the part search's row), so a ready part stays as built; the holds are asked again
-            line_clashes(st, it, ln, row, passive_kind(it, ln, str(row.get("src_description") or "")))
+            line_clashes(st, it, ln, row, passive_kind(it, ln, str(row.get("src_description") or "")), rerun=True)
         else:
             todo.append((it, ln, row, fpr))
     redone = [old[it["name"]] for it, *_ in todo if it["name"] in old]

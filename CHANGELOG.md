@@ -119,7 +119,9 @@ From the 2026-11-23 code review. None of these was seen being used.
     (`DBZ`) now holds a part built on another three-lead land.
   - **A re-run checks an edited description or manufacturer.** A ready part is still skipped and not built again,
     but the checks that compare the BOM line with the land, value and maker are asked again, so a line edited to
-    name another size, value or maker holds the part as a new run would.
+    name another size, value or maker holds the part as a new run would. The hold goes again when the line is put
+    right, and a line edited twice carries one hold, not two; a hold the part got when it was built is never lifted
+    this way.
   - **Your assistant no longer reviews its own datasheet read.** With `reader = "assistant"` and the opt-in AI hold
     reviewer on, the same assistant could mark its own read ready. Such a read now carries a hold only a person can
     lift.
