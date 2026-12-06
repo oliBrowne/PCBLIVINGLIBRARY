@@ -713,8 +713,6 @@ def _ep_net(texts, name, names):
     if not target or target in ("EP", "PAD", "EPAD", "TAB"):
         return False
     others = {norm_name(n) for n in names} - {target}
-    if target in GROUNDS:
-        others -= {"GND"} if target == "GND" else set()
     rows = []
     for t in texts:
         got = _ep_statements(t)
@@ -726,8 +724,8 @@ def _ep_net(texts, name, names):
     agree = False
     for said in rows:
         words = re.findall(r"[A-Za-z0-9_+\-]+", said.replace("\u0305", ""))
-        mine = any(norm_name(w) == target for w in words if w.upper() == w or w.upper() != "GROUND") \
-            or target in GROUNDS and target in ("GND", "GROUND") and any(w.lower() == "ground" for w in words)
+        mine = any(norm_name(w) == target for w in words) \
+            or target in ("GND", "GROUND") and any(w.lower() == "ground" for w in words)
         other = [w for w in words if w.upper() == w and len(w) >= 2 and norm_name(w) != target
                  and (norm_name(w) in others or norm_name(w) in GROUNDS - {"GROUND", "EPAD"})]
         if other:
