@@ -2538,6 +2538,9 @@ class Run:
         # (the folder file's name only, never its path)
         first = urls[0] if urls else (local.name, place) if local else ("a web search", "web search")
         maker = st.get("maker") or (st.get("found", {}).get("manufacturer") or ("",))[0] or None
+        from . import stdparts as SP                  # the part's kind as the BOM and the part search say it, never the
+        kind_said = SP.fuse_kind(ln.get("designator"), " ".join(str(x or "") for x in (   # read's: a fuse's unnumbered
+            item.get("description"), ln.get("description"), ln.get("value"), row.get("src_description"))))   # two pads
         if self.reader is None:
             self.reader = D.Reader(self.out, Path(self._kicad_args[0] or self.out / "cache").parent, self.api_key, self.rules, self.http)
         rd = self.reader
@@ -2546,7 +2549,7 @@ class Run:
             # are still asked for offline, from a PDF already downloaded or saved; MCP assistant_reads, 2026-12-01)
             try:
                 job = rd.job(mpn or item["name"], urls, fp_name, name=item["name"], fp_needed=not st["footprint"],
-                             mpn=mpn or None, maker=maker)
+                             mpn=mpn or None, maker=maker, kind=kind_said)
                 job["search_package"] = case_land(search_case(row)) or ""   # an independent source (crosscheck)
                 job["search_description"] = str(row.get("src_description") or "")   # the part's kind (pin_drawing)
                 if self.reading(st) and not rd.answered(job):
@@ -2571,7 +2574,7 @@ class Run:
             rd.recollect()
         refused_before = self.reading(st)             # (a link that no longer gives a PDF at all: said no more)
         job = rd.job(mpn or item["name"], urls, fp_name, name=item["name"], fp_needed=not st["footprint"],
-                     mpn=mpn or None, maker=maker)
+                     mpn=mpn or None, maker=maker, kind=kind_said)
         job["search_package"] = case_land(search_case(row)) or ""   # an independent source (crosscheck)
         job["search_description"] = str(row.get("src_description") or "")   # the part's kind (pin_drawing)
         if refused_before and not rd.answered(job):   # (an earlier answer: the API fetched the link)
@@ -2858,10 +2861,32 @@ class Run:
                 st["verify"].append(clash)
                 st["review"].append(clash)
 
-        def need_pins():                              # EPM240F100: the handbook has no pinout; checked before anything
-            if not st["symbol"] and not (res.get("symbol") or {}).get("pins"):   # is written, after the footprint's holds
-                raise D.DatasheetError("no symbol: the datasheet read gives no pin list for this part (the PDF may leave "
-                                       "the pinout to a separate document), so it is held rather than built without its pins")
+        # a fuse (the BOM's designator and the part search's words say so, not the read) on a land of two pads, read
+        # from its datasheet with no pin list: KiCad's generic Fuse / Polyfuse symbol, pins 1 and 2 on pads 1 and 2, as
+        # stdparts.mechanical_symbol gives a fuse on KiCad's own land. A fuse has no polarity: either way round is the
+        # same part. Only for a land built here from the read (its pads are checked to be exactly 1 and 2 before it is
+        # written); its release still needs the land confirmed by an independent source (read_confirmed)
+        fuse_sym, fuse_ok = None, []
+        if job.get("kind") == "F" and not st["symbol"] and not st["footprint"] \
+                and not (res.get("symbol") or {}).get("pins"):
+            fuse_sym = "Polyfuse" if SP.PTC.search(" ".join(str(x or "") for x in (
+                job.get("search_description"), (st.get("found", {}).get("description") or ("",))[0],
+                (st.get("names") or ["", "", ""])[2], job.get("part")))) else "Fuse"
+
+        def need_pins(text=None):                     # EPM240F100: the handbook has no pinout; checked before anything
+            if st["symbol"] or (res.get("symbol") or {}).get("pins"):   # is written, after the footprint's holds
+                return
+            if fuse_sym and text is not None:
+                pads = {m.group(1) for m in re.finditer(r'\(pad\s+"([^"]*)"\s+(smd|thru_hole|connect)\b', text) if m.group(1)}
+                if pads == {"1", "2"}:
+                    fuse_ok.append(True)
+                    return
+                raise D.DatasheetError(f"no symbol: the datasheet read gives no pin list for this fuse, and its land has "
+                                       f"pads {sorted(pads)}, not the generic fuse symbol's 1 and 2, so it is held")
+            if fuse_ok:
+                return
+            raise D.DatasheetError("no symbol: the datasheet read gives no pin list for this part (the PDF may leave "
+                                   "the pinout to a separate document), so it is held rather than built without its pins")
         maker = st.get("maker") or (st.get("found", {}).get("manufacturer") or ("",))[0]
         std = self.standard_land(res["spec"], res["sidecar"].get("package_from_pdf"), maker) if not st["footprint"] else None
         settled = (res.get("cross_check") or {}).get("standard")
@@ -2949,7 +2974,7 @@ class Run:
                     st["review"].append(f"symbol: pin {old} (N.C., the cut lead) left out: it has no lead and no pad")
             hs = res["spec"].get("height_max") and "datasheet height_max" or sp.get("height_max") and "standard package table"
             h = F.dim((res["spec"] if hs == "datasheet height_max" else sp)["height_max"])[2] if hs else None   # this part's own height first
-            need_pins()
+            need_pins(text)
             self.put_fp(st, text, fp_name, f"standard:{SP.kicad_ref(pkg)}", None, h, hs or "", sp)
             st["alt_own_land"] = bool(st.get("alternate"))   # from the alternate's own read, not the base part's name
             got.append(f"footprint {SP.kicad_ref(pkg)} (identified from the read)")
@@ -2972,11 +2997,19 @@ class Run:
                     raise
                 raise D.DatasheetError(f"no footprint: the datasheet read left {', '.join(unres)} unresolved ({e})") from e
             h = F.dim(res["spec"]["height_max"])[2] if res["spec"].get("height_max") else None
-            need_pins()
+            need_pins(text)
             self.put_fp(st, text, fp_name, f"datasheet:{url}", None, h, "datasheet height_max", res["spec"])
             st["alt_own_land"] = bool(st.get("alternate"))
             got.append("footprint")
         need_pins()
+        if not st["symbol"] and fuse_ok:              # a fuse's two pads: the generic symbol (fuse_sym, above)
+            text, name = SP.symbol_text(fuse_sym, job.get("part") or "")
+            self.put_kicad_sym(st, [K._find_symbol(sexpr.parse(text), name)], sym_name, fp_name, f"standard:{name}",
+                               [("MPN", job["part"])] if job.get("part") else [])
+            got.append(f"symbol {name} (generic: a fuse has no polarity, pins 1 and 2 on the land's pads 1 and 2; the "
+                       "BOM and the part search call it a fuse)")
+            st["review"].append(f"symbol: the generic {name} symbol, as the datasheet numbers no pins (a fuse has no "
+                                "polarity; the BOM's designator and the part search's words make it a fuse)")
         if not st["symbol"]:
             from . import house_style as HS              # active-low pins in your library's notation ([style])
             sym, renamed = HS.adapt_symbol(res["symbol"], HS.active(self.rules, self.out))
