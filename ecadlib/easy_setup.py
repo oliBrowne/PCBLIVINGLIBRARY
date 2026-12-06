@@ -459,6 +459,21 @@ def _record_install(kind, value):
         UC.save_settings({"installed": inst})
 
 
+def altium_command(cmd):
+    """The words that run this ecadlib -> the menu's command= value, as cmd.exe takes it: the program's path always in
+    quotes (a space, as in C:\\Program Files or a user name, and & ( ) ^ all end an unquoted word), the other words
+    quoted when they need it. A path Altium's .ini cannot carry as it is (not plain ASCII) goes in its 8.3 short form."""
+    from . import altium_menu as AM
+    words = [str(c) for c in cmd]
+    if words and not words[0].isascii() and os.name == "nt":
+        words[0] = AM._short_path(words[0])
+    if any('"' in w for w in words):
+        raise ValueError("the path of this ecadlib has a quotation mark in it, which Altium's menu cannot run: "
+                         "install ecadlib in a folder without one")
+    return " ".join(f'"{w}"' if i == 0 or not re.fullmatch(r"[A-Za-z0-9_.:/\\=+-]+", w) else w
+                    for i, w in enumerate(words))
+
+
 def install_altium_menu(ws_root):
     """Write the Altium menu script project into <workspace>/altium-menu, run by this ecadlib. -> {folder, project,
     steps}. Altium keeps its list of installed script projects to itself, so the last step is one click inside Altium."""
@@ -466,7 +481,7 @@ def install_altium_menu(ws_root):
     ws = Path(ws_root).resolve()
     out = ws / "altium-menu"
     cmd = UC.self_command()
-    command = " ".join(f'"{c}"' if " " in c else c for c in cmd)
+    command = altium_command(cmd)
     # build() names this folder in the menu file on Windows, or leaves that file out when the folder can't go in one
     # (an accented user name): the menu bar below needs no menu file
     rep = AM.build(out, workspace=str(ws), library=str(ws / "altium-library"), command=command)
@@ -505,7 +520,8 @@ def _set_ini_command(ini, command):
     out, done = [], False
     for ln in lines:
         if ln.strip().lower().startswith("command") and "=" in ln and not done:
-            out.append(f"command={command}")
+            from .altium_menu import ini_value     # all in quotes: one more pair, which Altium's reader takes off
+            out.append(f"command={ini_value(command)}")
             done = True
         else:
             out.append(ln)

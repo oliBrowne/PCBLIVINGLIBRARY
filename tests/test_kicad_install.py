@@ -12,7 +12,7 @@ SYM10 = ('(sym_lib_table\n\t(version 7)\n\t(lib (name "Device") (type "KiCad") (
 FP9 = ('(fp_lib_table\n  (version 7)\n  (lib (name "Resistor_SMD")(type "KiCad")(uri "${KICAD9_FOOTPRINT_DIR}/Resistor_SMD.pretty")'
        '(options "")(descr "x"))\n)\n')
 MULTI = ('(sym_lib_table\n  (version 7)\n  (lib\n    (name "mylib")\n    (type "KiCad")\n    (uri "/old/place/mylib.kicad_sym")\n'
-         '    (options "")\n    (descr "")\n  )\n  (lib (name "Device")(type "KiCad")(uri "${KICAD9_SYMBOL_DIR}/Device.kicad_sym")'
+         '    (options "")\n    (descr "ecadlib library (/old/place)")\n  )\n  (lib (name "Device")(type "KiCad")(uri "${KICAD9_SYMBOL_DIR}/Device.kicad_sym")'
          '(options "")(descr ""))\n)\n')
 
 
