@@ -149,3 +149,43 @@ def test_a_plan_entry_whose_allow_block_is_not_an_object_is_refused_by_name(tmp_
             raise AssertionError("synced a broken plan")
         except ValueError as e:
             assert f'"{field}" must be an object' in str(e), e
+
+
+@lite
+def test_parts_table_is_replaced_whole_or_not_at_all(tmp_path):
+    """export-parts wrote parts.csv / .json / .xlsx in place: a run stopped half way (Ctrl-C, a full disk, the
+    computer going to sleep on a network drive) left a cut-off table. A cut-off .csv reads as a valid, shorter table
+    (a PLM import takes it as the whole library), and a cut-off .json / .xlsx reads as no table at all, so the rows
+    kept for released parts that are held now (previous_rows) were dropped by the next export. The old file now
+    stays whole until the new one is complete."""
+    from ecadlib import parts_export as PE, sheetsafe as SS
+    import openpyxl
+    rows = [dict(dict.fromkeys(PE.COLUMNS, ""), **{"Part ID": f"P{i}", "Status": "ready", "Other Parameters": {}})
+            for i in range(5)]
+    for fmt in ("csv", "json", "xlsx"):
+        out = tmp_path / f"parts.{fmt}"
+        PE.write(rows, out, fmt)
+        before = out.read_bytes()
+        assert sorted(PE.previous_rows(out)) == [f"P{i}" for i in range(5)]
+        real = (SS.DictWriter.writerow, json.dumps, openpyxl.Workbook.save)
+        calls = []
+
+        def cut(*a, **k):                                 # the run dies after part of the table went out
+            calls.append(1)
+            if fmt == "xlsx":
+                Path(a[1]).write_bytes(before[:200])
+            if fmt != "csv" or len(calls) > 2:
+                raise KeyboardInterrupt
+            return real[0](*a, **k)
+        SS.DictWriter.writerow, PE.json.dumps, openpyxl.Workbook.save = (
+            cut if fmt == "csv" else real[0], cut if fmt == "json" else real[1], cut if fmt == "xlsx" else real[2])
+        try:
+            PE.write(rows + [dict(rows[0], **{"Part ID": "P9"})], out, fmt)
+            raise AssertionError("the write was not interrupted")
+        except KeyboardInterrupt:
+            pass
+        finally:
+            SS.DictWriter.writerow, PE.json.dumps, openpyxl.Workbook.save = real
+        assert out.read_bytes() == before, f"{fmt}: the table was left cut off"
+        assert [p.name for p in tmp_path.iterdir() if p.name != out.name and p.name.startswith(("parts", ".parts"))
+                and fmt in p.name] == [], sorted(p.name for p in tmp_path.iterdir())
