@@ -98,7 +98,12 @@ From the 2026-11-23 code review. None of these was seen being used.
     with its leads only, on a symbol whose extra pin is named `GND`, `VSS` or `PGND`, was released without anything
     saying the pad is ground, even when the same page called it the switch node, a negative rail or floating. Now
     the page's text must say the exposed or thermal pad is that ground (for example "Exposed pad: connect to GND"),
-    with no "not", "float", "or" or other net in the sentence; otherwise the part is held. A pin named for the pad
+    with no "not", "float", "or" or other net in the sentence; otherwise the part is held. The ground has to follow
+    the pad's words in the same sentence or table row ("GND pin: connect to the plane near the thermal pad" says
+    nothing of the pad), and a pad the page calls a drain, cathode, output or input, ties to ground through a
+    capacitor or resistor, or names in capitals (`Exposed pad = BOOT`) is held, as is a `VSS` the page gives a
+    voltage. A table row is no longer read into the next row, so "Thermal pad - Connect to GND" above an `NC` row
+    is confirmed. A pin named for the pad
     itself (`EP`, `PAD`, `Exposed Pad`) is set aside as before. The pad's number printed in brackets or in the
     middle of a large QFN drawing is now seen too (footnote marks such as `(1)` beside the drawing are not read as
     pin numbers).

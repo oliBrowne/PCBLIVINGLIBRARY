@@ -115,6 +115,90 @@ def test_what_a_page_says_of_the_pad():
     assert PD.pad_is_ground("GND", {1: "Exposed pad: GND.", 2: "The thermal pad must float."}, [1, 2], pins)   # any page
 
 
+PAD_PINS = [("1", "VIN"), ("2", "SW"), ("3", "GND"), ("4", "FB"), ("5", "EN"), ("6", "BST"), ("7", "PG"), ("8", "SS"),
+            ("9", "GND")]
+
+
+def _pad_says(text, name="GND"):
+    pins = PAD_PINS[:-1] + [("9", name)]
+    return PD.pad_is_ground(name, text if isinstance(text, dict) else {1: text}, [1], pins)
+
+
+def test_a_ground_that_is_not_said_of_the_pad_is_no_evidence():
+    # second review of this branch: each of these confirmed a pad that is not ground. The ground must FOLLOW the pad
+    # word in its own sentence or row with only linking words between
+    for text in (
+            "GND pin: connect to the ground plane near the thermal pad.",                # a sentence about another pin
+            "GND 3 Ground. Connect to the ground plane near the thermal pad",
+            "Connect GND (pin 3) to the ground plane close to the exposed pad.",
+            "Place the bypass capacitor close to the GND pad.",                           # its own GND is no evidence
+            "GND pad", "ground pad", "Ground pad (pin 3)", "The ground pad must be soldered.",
+            "The exposed pad is connected to the drain. Place ground vias around the exposed pad.",
+            "EP\nDrain connection of the power FET\nGND\nGround",                         # table cells on their own lines
+            "Exposed pad\nCathode\nGND\nGround",
+            "The exposed pad is the anode; connect the anode to ground through R1",
+            "PART-2: exposed pad is ground.\nPART-1: exposed pad is the drain",           # one variant only
+            "For the PART-1 the exposed pad is ground; for the PART-2 the exposed pad is VOUT.",
+            "Exposed pad: connect to GND\nthrough a 10 nF capacitor.",
+            "Exposed pad: connect to GND through a 0 ohm resistor",
+            "Exposed pad: connect to GND via a ferrite bead",
+            "Exposed pad (DRAIN). GND", "EP Drain. GND 3 Ground", "The exposed pad is the cathode. GND",
+            "The exposed pad is the output (OUT). GND", "Exposed pad tied to source. Source is normally grounded",
+            "Die attach paddle is connected to the collector. Ground", "Thermal pad: high-side MOSFET drain; GND pin 3",
+            "Exposed pad = BOOT. GND", "Exposed pad, HV. Keep away from ground",          # a name the page gives the pad
+            "Exposed Pad: PVIN. Ground plane clearance required.", "Thermal pad: connected to LX. Ground return GND",
+            "Thermal pad 9 - Connect to PVDD plane; GND", "EP LX Ground return of the inductor",
+            "The backside paddle is the RF and DC ground of pin 2 only for the B part; in the A part it is the collector",
+            "Exposed pad, 5 V, ground", "Exposed pad is live. Do NOT ground.",
+            "Exposed pad must be connected to the same potential as pin 4. Ground",
+            "Exposed pad. Connect to GND\nDo not connect it to the power ground.",        # the next line carries it on
+            "Exposed pad should be tied to analog ground AGND"):
+        assert _pad_says(text), text
+    for text in ("Exposed pad: VSS. VSS = -15 V typ",                                    # the net itself is no ground
+                 "Exposed pad: VSS\nVSS is the negative supply, -15 V", "EP VSS\nNegative supply input",
+                 "VSS 9 Exposed pad\nNegative power supply", "Exposed pad: VSS (most negative supply)",
+                 "Exposed pad: connect to VSS.\nSupply range: VSS -5 V to -15 V", "Exposed pad: connect to GND"):
+        assert _pad_says(text, "VSS"), text
+    assert _pad_says("Exposed pad: connect to GND. In this circuit GND = -5 V.")
+
+
+def test_ordinary_rows_and_sentences_that_call_the_pad_ground_are_confirmed():
+    for text in (
+            "EP - Exposed Pad. Internally connected to GND. Connect to a large ground plane to maximize thermal "
+            "performance.",                                                              # Maxim's row
+            "9 EP Exposed pad, connect to ground\n8 EN Enable input",                     # the next row is another pin's
+            "Thermal pad - Connect to GND\nNC - No connection",
+            "EP GND Exposed pad, connect to ground", "- Thermal pad - Connect to GND plane for heat dissipation.",
+            "Exposed Pad. The exposed pad must be connected to ground.",
+            "EPAD Exposed Pad. Connect the exposed pad to GND.",
+            "Exposed pad should be soldered to PCB ground for optimal thermal performance.",
+            "The exposed thermal pad is internally connected to GND. Solder it to a large ground plane.",
+            "GND 9 (EP) Ground. The exposed pad must be soldered to a large PCB and connected to GND for maximum power "
+            "dissipation.",
+            "The exposed pad must be connected to\nGND. Use several vias.",               # a sentence broken before GND
+            "Exposed pad: connect to the ground plane through multiple thermal vias.",
+            "The exposed pad is at ground potential.",
+            "NOTES\n1. EXPOSED PAD. THE EXPOSED PAD MUST BE CONNECTED TO GND.",
+            "EXPOSED PAD (PIN 9) MUST BE SOLDERED TO THE PCB GROUND PLANE"):
+        assert _pad_says(text) is None, (text, _pad_says(text))
+    assert _pad_says("Exposed pad: VSS\nVDD 8 Supply, 1.8 V to 5.5 V", "VSS") is None
+    assert _pad_says("EP Exposed pad. Must be connected to VSS.", "VSS") is None
+    assert _pad_says("Thermal pad: PGND", "PGND") is None
+    # held, and that is accepted: a choice; a ground before the pad's word or in a sentence of its own
+    assert _pad_says("Exposed pad. Connect to the ground plane or copper pour connected to GND")
+    assert _pad_says("9 GND Exposed pad. Ground.") and _pad_says("GND 9 Exposed pad")
+
+
+def test_a_page_stuffed_with_pad_words_is_held_quickly():
+    import time
+    for text in ("EP " * 66000, "exposed pad " * 17000, ("exposed pad GND " + "VIN " * 20 + "\n") * 2500,
+                 ("The exposed pad is connected to ground and " + "x " * 50 + "\n") * 1500, "a" * 200000,
+                 "Exposed pad: connect to GND. " + "EP is ground. " * 60):
+        t0 = time.time()
+        assert _pad_says(text), text[:40]
+        assert time.time() - t0 < 1.0, (text[:40], time.time() - t0)
+
+
 def test_the_pad_number_guard_sees_brackets_and_a_number_inside_the_drawing():
     def qfn(per, pitch=12.0):
         half, out, k = pitch * (per + 1) / 2, [], 1
