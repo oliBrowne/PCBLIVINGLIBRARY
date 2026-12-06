@@ -241,6 +241,17 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
 
 ### Changed
 
+- **A package only the BOM names is held until something confirms it.** A line with a maker part number whose
+  Footprint cell or description names the package was built on that package with nothing to say the BOM was right:
+  on 589 real open-source BOMs, B130LAW-7-F (SOD-123) was built on the BOM's SOD-323, SS34FA on SMC, a 1206 fuse on
+  an 0603 land. Such a part is now held with the reason spelled out ("only this BOM says which package ... has and no
+  part search has confirmed it") and what to do: add a free DigiKey or Mouser key, or compare the land with the
+  datasheet and release it yourself. Confirmed, so released as before: a part search listing that names the package,
+  the part number's own size or package code (`RC0603FR-0710KL`, `TPS54331DR`), KiCad's own symbol-and-footprint pair.
+  Not affected: lines with no part number, and lines that name no package (the land came from the part search or
+  KiCad). Expect fewer ready parts on a run with no distributor keys. See
+  [docs/part-lookup-keys.md](docs/part-lookup-keys.md).
+
 - **Fingerprint schema 8.** Libraries released earlier show no change after the upgrade: a part with no copper
   besides its pads keeps the same hashes, and older releases are compared through their saved files.
 

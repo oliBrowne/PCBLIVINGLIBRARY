@@ -1022,6 +1022,103 @@ def _clashes(st, item, ln, row, kind):
     return out
 
 
+def _search_names_package(row, diode, kind):
+    """True when a part search's listing of this very part says which package it has: its package field, or a
+    description naming a chip size, a table land or an IC outline. A listing several makers share is not this part's."""
+    from . import stdparts as SP
+    if not row or row.get("src_several"):
+        return False
+    if str(row.get("src_package") or "").strip() or str(row.get("src_package_device") or "").strip():
+        return True
+    text = str(row.get("src_description") or "").strip()
+    if not text:
+        return False
+    return _names_package(text, diode, kind)
+
+
+def _names_package(text, diode, kind):
+    """True when a text names a package: a chip size, a table land, an IC outline, a plain pin header's rows and pitch."""
+    from . import stdparts as SP
+    text = str(text or "").strip()
+    if not text:
+        return False
+    size = SP.chip_size(text)
+    return bool(size and not str(size).startswith("conflict")) or bool(_lands_named(text, diode, kind=kind)) \
+        or bool(_families_named(text)) or bool(SP.header_land(text))
+
+
+def _bom_package_text(item, ln, diode, kind):
+    """What on the BOM's own line names the part's package, as '<cell> <text>', or '': its footprint cell (any text
+    there names a land), else a description or value that names one. A line that names none did not choose the land."""
+    for w, t in (("footprint", ln.get("footprint")), ("footprint", (item.get("footprint") or {}).get("kicad"))):
+        if str(t or "").strip():
+            return f"{w} {str(t).strip()[:50]!r}"
+    for w, t in (("description", ln.get("description")), ("value", ln.get("value"))):
+        if _names_package(t, diode, kind):
+            return f"{w} {str(t).strip()[:50]!r}"
+    return ""
+
+
+def _mpn_names_package(st, item, ln, row, built):
+    """True when the part number's own code names the land built: a chip size its maker's rule reads (RC0603...,
+    LTST-C193...), a thermistor series' size, a tantalum case, an IC maker's ordering code (TI 'DR': SOIC)."""
+    from . import stdparts as SP, mpn_decode as MD
+    par = _par(item)
+    mpn = par.get("Manufacturer Part Number", "")
+    makers = list(dict.fromkeys(str(m or "").strip() for m in (ln.get("manufacturer"), (row or {}).get("src_manufacturer"),
+                                                               par.get("Manufacturer"))))
+    chip = SP.chip_size(built, strict=True)
+    if chip and not str(chip).startswith("conflict"):
+        return any(SP.mpn_size(mpn, m)[1] == chip for m in makers) or SP.sensor_size(mpn) == chip
+    if built in SP.TANT_LAND.values():
+        d = MD.decode(mpn)
+        return bool(d and d["kind"] == "CP" and d.get("case") and d["case"].split("-")[0] == built.split("-")[1])
+    pins = _built_pins(built)
+    code = next((c for m in makers if m and pins and (c := MD.ic_package(mpn, m, pins))), None)
+    return bool(code) and not any("package code" in str(v) for v in st.get("verify") or [])
+
+
+def package_unconfirmed(st, item, ln, row, kind):
+    """'package: ...' when a part with a maker part number was built on a KiCad or standard land that only its own BOM
+    line names, and nothing independent says the BOM is right. New real BOMs 2026-12-06: B130LAW-7-F (a SOD-123 part)
+    built on the BOM's SOD-323, SS34FA on SMC, an 0603 land for a 1206 fuse; the BOM was wrong about its own part and
+    no rule could know. Oliver 12-06: hold every such part and say that this is the reason. Confirmed, so not held:
+    a part search listing of this part that names its package (a clash with it holds elsewhere), the part number's
+    own size or package code, KiCad's own symbol-and-land pair (also when the BOM names the land that KiCad's symbol,
+    or the symbol in the user's own library, carries in its Footprint property) or its land
+    named after this very part. Not asked: a
+    line with no part number (the BOM is all there is), another source's land (EasyEDA, a datasheet read, the user's
+    library, the shared store: their own checks), a line that names no package itself (the land came from the part
+    search, the part number or KiCad), a part already held for its package."""
+    fp, sym = st.get("footprint") or {}, st.get("symbol") or {}
+    src = str(fp.get("source") or "")
+    mpn = str(_par(item).get("Manufacturer Part Number") or "").strip()
+    if not fp or not sym or not mpn or st.get("no_bom_part") or not src.startswith(("kicad:", "standard:")):
+        return None
+    built = src.split(":")[-1]
+    if st.get("kicad_pair") or any("its maker's own land, no look needed" in str(t) for t in st.get("tried") or []):
+        return None
+    hint = str(st.get("hint_fp") or "").split(":")[-1].strip()
+    if hint and hint == built and str(sym.get("source") or "").startswith(("kicad:", "local:")):
+        return None                                # the symbol for this part (KiCad's, or the user's own library's)
+                                                   # names the same land in its Footprint property
+    if src.startswith("kicad:") and land_named_after(src[len("kicad:"):], mpn, kind, search_case(row or {})):
+        return None                                # the land the BOM names is KiCad's land for this very part number
+    diode = kind in ("D", "LED") or built.startswith("D_")
+    if _search_names_package(row, diode, "D" if diode else kind) or _mpn_names_package(st, item, ln, row, built):
+        return None
+    if any(str(v).startswith(("footprint", "part search:")) for v in st.get("verify") or []):
+        return None                                # already held for its land, or for a part number nobody lists
+    said = _bom_package_text(item, ln, diode, "D" if diode else kind)
+    if not said:                                   # the BOM names no package: the land is not the BOM's word
+        return None
+    searched = bool((row or {}).get("src_description")) and not (row or {}).get("src_several")
+    return (f"package: only this BOM says which package {mpn} has (its {said}; land built: {src}) and no part search "
+            f"has confirmed it" + (" (the listing found names no package)" if searched else "") +
+            ": add a free DigiKey or Mouser key (docs/part-lookup-keys.md) and run again so ecadlib can confirm it, "
+            "or compare the land with the datasheet and release the part yourself")
+
+
 _SAME_OUTLINE = ({"SOT-23-6", "SC-74-6_1.55x2.9mm_P0.95mm"},)   # SC-74 / SOT-457: the SOT-23-6 outline and land
 
 
@@ -1389,6 +1486,12 @@ class Run:
         for clash in _clashes(cst, item, ln, row, kind):
             if clash and clash not in st["verify"]:           # the line's own sources disagree: never the first read's
                 st["verify"].append(clash)
+        try:                                        # Oliver 12-06: a package only the BOM names is held, with the reason
+            doubt = package_unconfirmed(cst, item, ln, row, kind)
+        except Exception as e:                       # noqa: BLE001 -- a check's own failure holds the part
+            doubt = f"check: the package check could not read this line ({type(e).__name__}): check the part by hand"
+        if doubt and doubt not in st["verify"]:
+            st["verify"].append(doubt)
         self._finish_found(st, row)
         if kind in ("NTC", "PTC", "VAR") and st["footprint"] and st["symbol"]:   # nothing else describes it (a BOM
             from . import stdparts as SP                    # line with only the MPN, no part search): what it is and
