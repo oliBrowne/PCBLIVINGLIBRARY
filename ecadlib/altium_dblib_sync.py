@@ -764,14 +764,56 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
                 out.append(w)
         return out
     users = {}                                          # model file -> Part Numbers of the rows that use it
+    file_refs = {}                                      # model file, any case -> [(Part Number, the Ref its row names)]
     for t, (_, rows) in tables.items():
         for r in rows:
             for _, d, w in KINDS:
                 try:
                     if r.get(f"{w} Ref"):
                         users.setdefault(f"{d}/{AL.file_stem(r[f'{w} Ref'])}.{d}", []).append(r.get("Part Number", ""))
+                        file_refs.setdefault(f"{d}/{AL.file_stem(r[f'{w} Ref'])}.{d}".casefold(), []).append(
+                            (r.get("Part Number", ""), str(r[f"{w} Ref"])))
                 except (ValueError, TypeError, AttributeError):
                     pass
+    in_plan = {}
+    for it in items:
+        in_plan.setdefault(str(it.get("name") or "").casefold(), it)
+
+    def model_taken(it, k, d, w, rel, ref, src):
+        """Why the item's model file may not be written as `rel`: the table has another part's row on that file under
+        another name ('A/B' and 'A_B' are both A_B.SchLib; 'SYM' and 'sym' are one file on Windows), and the file to
+        write does not hold that part's drawing, so its row would name an entry that is gone. Within one run the
+        first item wins (`copied`, `folded`); this is the same rule against a part synced by an earlier run, whatever
+        the order of the plan. A row this run rewrites onto the same model (a shared symbol renamed in the plan) or
+        onto another file is no such claim. None: free."""
+        theirs = [(pn, oref) for pn, oref in file_refs.get(rel.casefold(), ())       # the same Ref: one shared model
+                  if _pk(pn) != _pk(it["name"]) and oref != ref]
+        if not theirs:
+            return None
+        try:
+            names = {str(c["name"]).upper() for c in (AL.read_schlib(src)[1] if d == "SchLib" else AL.read_pcblib(src))}
+        except Exception:                               # unreadable: the read-back below says so
+            return None
+        for pn, oref in theirs:
+            try:
+                o_rel, stored = f"{d}/{AL.file_stem(oref)}.{d}", AL.lib_name(oref).upper()
+            except ValueError:                          # typed into the workbook: names no file ecadlib wrote
+                continue
+            if o_rel == rel and stored in names:        # the file to write holds that drawing too
+                continue
+            other = in_plan.get(_pk(pn))
+            if other is not None and other.get("status") == "ready":
+                now = (other.get(k) or {}).get("ref")
+                try:
+                    moves = bool(now) and (now == ref or f"{d}/{AL.file_stem(now)}.{d}".casefold() != rel.casefold())
+                except ValueError:
+                    moves = False
+                if moves and not RC.publish_problems(other, base, rules):
+                    continue                            # its row is rewritten by this run: onto this model, or away
+            return (f"{rel} is also the file of the {w.lower()} {oref!r} of {pn}, a part already in this library "
+                    f"(the names {oref!r} and {ref!r} give one file name), and this part's file does not hold it: not "
+                    f"replaced, as {pn} would lose its {w.lower()}; rename one of them")
+        return None
 
     def plans_text(ps):
         named = [(plans.get(p) or {}).get("path") or p for p in ps if p != "?"]
@@ -898,6 +940,7 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
             src = Path(src) if Path(src).is_absolute() else base / src
             rel = f"{d}/{AL.file_stem(ref)}.{d}"
             dst = to / rel
+            first = rel.casefold() not in folded
             if folded.setdefault(rel.casefold(), rel) != rel:
                 problems.append(f"{rel}: same file name as {folded[rel.casefold()]} (the names differ only in case, "
                                 "and Windows file names ignore case): rename one of them")
@@ -914,6 +957,12 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
                 if moved and moved not in notes:
                     notes.append(moved)
             data = src.read_bytes()
+            taken = model_taken(it, k, d, w, rel, ref, src)
+            if taken:                                       # nothing written: the part in the library keeps its file
+                problems.append(taken)
+                if first:                                   # nor its file name (a name differing only in case)
+                    del folded[rel.casefold()]
+                continue
             if rel in copied:
                 if copied[rel] != data:
                     problems.append(f"{rel}: another plan item already wrote different content this run")
