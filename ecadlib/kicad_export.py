@@ -1285,6 +1285,11 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
             note = f"; its footprint {lib}:{fpn} is now {fps[fpn].get('by')}'s, written anew"
         rep["kept"].append({"part": it["name"], "symbol_name": r["symbol_name"], "symbol": True,
                             "footprint": fpn if fpn in fps else None})
+        # what stays may be KiCad library content (CC-BY-SA 4.0): its credit stays with it. The last export says
+        # whether the library held any (the part's source may be another one by now), as does the part itself.
+        from .store_client import item_origin
+        rep["kicad_content"] |= bool(mine.get("kicad_content")) or any(
+            item_origin(it, k).startswith("kicad:") for k in ("symbol", "footprint"))
         rep["warnings"].append(f"{it['name']}: held ({'; '.join(why)}); the version exported before stays in {lib} "
                                f"until it passes the check again{note}")
         return True
