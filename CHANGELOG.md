@@ -81,6 +81,13 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **Shared store (still switched off): a snapshot is dated by when the store made it**, not by its download. One
+  made more than 9 days ago, or with no date, builds no part.
+- **Shared store: only two datasheet reads by two different AI models, from two contributors, confirm a part**, and
+  only when both builds attest the same sources, spec and package with an ecadlib new enough. Standard-table and
+  KiCad parts are always built on your computer and only compared with the store. A new store counts its
+  maintainers' evidence only, and its workflows pin actions by commit.
+
 - **Right parts held by how the pinout drawing is drawn.** A KiCad symbol matched by name is checked against the
   datasheet's pinout drawing before it is released. Three kinds of drawing held right parts: a QFN drawn with its
   leads only, no number on the exposed pad, while the symbol has the pad as its last pin, on ground (BQ25601); a
