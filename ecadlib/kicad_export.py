@@ -1499,6 +1499,10 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
                 pass
             except Exception as e:             # one bad part must not stop the export
                 rep["errors"].append(f"footprint {fpn} ({it['name']}): {type(e).__name__}: {e}")
+                fp_src.pop(fpn, None)
+                if it["name"] in before:       # exported before: that version stays (keep), as for a held part,
+                    held.append((it, [f"files: footprint {fpn} was not written ({type(e).__name__}: {e})"]))   # never
+                    continue                   # its symbol with no footprint and its old .kicad_mod removed as stale
                 fpn = None
         elif fpn is None:
             notes.append("no footprint in the plan")
@@ -1544,6 +1548,11 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
             row["symbol"] = how
         except Exception as e:
             rep["errors"].append(f"symbol {it['name']}: {type(e).__name__}: {e}")
+            if it["name"] in before:           # exported before: that version stays (keep), not "left the plan"
+                if row["footprint"] in fp_undo and fps[row["footprint"]].get("by") == it["name"]:
+                    undo_fp(row["footprint"])
+                held.append((it, [f"files: symbol {sname} was not written ({type(e).__name__}: {e})"]))
+                continue
         rep["parts"].append(row)
     taken = set()                              # held parts exported before and not kept: not "left the plan"
     for it, why in held:

@@ -189,3 +189,42 @@ def test_parts_table_is_replaced_whole_or_not_at_all(tmp_path):
         assert out.read_bytes() == before, f"{fmt}: the table was left cut off"
         assert [p.name for p in tmp_path.iterdir() if p.name != out.name and p.name.startswith(("parts", ".parts"))
                 and fmt in p.name] == [], sorted(p.name for p in tmp_path.iterdir())
+
+
+@lite
+def test_kicad_export_keeps_a_released_part_whose_files_fail_to_write_this_time(tmp_path):
+    """A part exported before whose footprint (or symbol) raised during a later export (a full disk, a file another
+    program holds: any error while its files were read or staged) lost its .kicad_mod as a "stale" file while its
+    symbol stayed in the library with an empty Footprint field, or lost its symbol with the note "not in this plan".
+    It is now kept as exported before, like a part the release check holds, and the error is still reported."""
+    from ecadlib import kicad_export as KX, sexpr
+    items = [_part(tmp_path, i, f"P{i}", f"S{i}", f"FP{i}") for i in range(3)]
+    plan, out = _plan(tmp_path, items), tmp_path / "kicad"
+    quiet = lambda *a, **k: None
+    rep = KX.export(plan, out, "ecadlib", log=quiet)
+    assert not rep["errors"] and len(rep["parts"]) == 3, rep["errors"]
+
+    def state():
+        syms = {str(s[1]): {str(p[1]): str(p[2]) for p in sexpr.find(s, "property")}
+                for s in sexpr.find(sexpr.parse((out / "ecadlib.kicad_sym").read_text(encoding="utf-8")), "symbol")}
+        return ({k: v["Footprint"] for k, v in syms.items()},
+                {p.name: p.read_bytes() for p in (out / "ecadlib.pretty").glob("*.kicad_mod")})
+    before, real = state(), Path.write_bytes
+    for nth in (1, 2):                                    # the first staged file is P0's footprint source, the second
+        calls = []                                        # its symbol source
+
+        def write_bytes(self, data):
+            calls.append(self)
+            if len(calls) == nth:
+                raise OSError(28, "No space left on device")
+            return real(self, data)
+        Path.write_bytes = write_bytes
+        try:
+            rep = KX.export(plan, out, "ecadlib", log=quiet)
+        finally:
+            Path.write_bytes = real
+        assert len(rep["errors"]) == 1 and "P0" in rep["errors"][0] and "No space left" in rep["errors"][0], rep["errors"]
+        assert state() == before, (nth, state()[0], sorted(state()[1]), rep["warnings"])
+        assert [k["part"] for k in rep["kept"]] == ["P0"], rep["kept"]
+    rep = KX.export(plan, out, "ecadlib", log=quiet)        # and the next good run is a plain export again
+    assert not rep["errors"] and not rep["kept"] and state() == before, (rep["errors"], rep["kept"])
