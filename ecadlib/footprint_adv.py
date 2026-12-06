@@ -65,6 +65,7 @@ MAX_EXCESS = 10.0                                    # courtyard_excess, mm (den
 MAX_HEADER_PITCH = 20.0                              # a header pitch in mm; the mil pitches start at 39
 MAX_HEADER_ROWS = 200                                # as a ball grid's rows / cols
 MAX_TABLE_PADS = 5000                                # pad_table pads + arrays (the checks compare pads in pairs)
+MIN_TABLE_PAD = 0.05                                 # a pad_table pad or hole, mm (the smallest lands are 0.1 mm or so)
 MAX_VIAS = 2500                                      # thermal_vias nx x ny on one pad
 # IPC-7351B land approximation for collapsing BGA balls (nominal ball -> nominal land, mm): 25 % smaller from 0.55 mm,
 # 20 % from 0.25 mm, 15 % below. Source: IPC-7351B section 14 (BGA), table "Collapsing ball land approximation", as
@@ -690,6 +691,11 @@ def check_pad_table(spec, pads=None):
     if raw and unit == "mil" and sizes and max(sizes) < 4 and not wrong:
         add("warning", "units", f"pad_table unit is mil but no pad or hole is bigger than {max(sizes):g} mil "
                                 f"({max(sizes) * 0.0254:.3f} mm): is the table in mm?")
+    for p in pads:                                         # a size is only above 0 by the schema: under 0.00005 mm it
+        if not p.get("poly") and not min(p["w"], p["h"]) >= MIN_TABLE_PAD:    # rounds to 0 and cannot be written
+            add("error", "size", f"pad {p['num'] or '(hole)'} ({p['_src']}): size {p['w']:g} x {p['h']:g} mm: no pad or "
+                                 f"hole is under {MIN_TABLE_PAD:g} mm (check w / h / d / drill and the table's unit)")
+            break
     pins = [p for p in pads if p["role"] in PIN_ROLES]
     nums = [p["num"] for p in pins]
     distinct = sorted(set(nums), key=lambda s: (len(s), s))

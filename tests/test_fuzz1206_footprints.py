@@ -131,3 +131,15 @@ def test_a_long_pad_number_does_not_exhaust_memory():
     skip = [c["message"] for c in rep["table_checks"] if c["rule"] == "numbers"]
     assert skip and skip[0].startswith("pin numbers skip 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 ..."), skip
 
+
+def test_a_table_pad_too_small_to_exist_is_refused():
+    """A pad_table size is only above 0 by the schema: a width under 0.00005 mm rounded to 0 and build() raised
+    ZeroDivisionError writing the pad's corner ratio; a little larger and a pad a micron wide was written, clean."""
+    for w in (5e-324, 0.00004, 0.001):
+        _refused(_table([{"number": 1, "x": 0, "y": 0, "w": w, "h": 0.8}, {"number": 2, "x": 2, "y": 0, "w": 1.0, "h": 0.8}]),
+                 "pad 1", "size")
+    _refused(_table([{"number": 1, "x": 0, "y": 0, "d": 0.001}, {"number": 2, "x": 2, "y": 0, "w": 1.0, "h": 0.8}]), "size")
+    mil = _table([{"number": 1, "x": 0, "y": 0, "w": 8, "h": 8}, {"number": 2, "x": 20, "y": 0, "w": 8, "h": 8}])
+    mil["pad_table"]["unit"] = "mil"                                    # 0.2 mm lands 0.5 mm apart: a real WLCSP size
+    from ecadlib import footprint_gen as FG
+    assert [p["w"] for p in FG.build(mil)[1]["pads"]] == [0.2032, 0.2032]
