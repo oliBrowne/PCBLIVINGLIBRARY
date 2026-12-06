@@ -256,9 +256,10 @@ def baseline(rep):
             "passing": sorted(c["id"] for c in rep["cases"] if c["pass"])}
 
 
-def check(rep, base, tol=0.01, subset=False):
-    """-> {"ok", "problems": [...], "fixed": [...], "text"}. subset: the run covers only some cases (no family rates;
-    baseline cases that are not in the run are skipped)."""
+def check(rep, base, tol=0.01, subset=False, allow_unverified=False):
+    """-> {"ok", "problems": [...], "fixed": [...], "unverified": [...], "text"}. subset: the run covers only some cases
+    (no family rates; baseline cases that are not in the run are skipped). allow_unverified: parts built from the
+    read's own numbers that nothing else bears out are listed, and do not fail the gate (they do by default)."""
     problems, lines = [], []
     fams = rep["summary"]["families"]
     for k, b in sorted(base["families"].items() if not subset else ()):
@@ -291,6 +292,21 @@ def check(rep, base, tol=0.01, subset=False):
             continue
         c = by.get(i) or {}
         problems.append(f"{i}: built wrong ({c.get('source', '?')}): " + "; ".join((c.get("errors") or [])[:3]))
+    # a part built from the read's own land or body, which KiCad's differs from and nothing else bears out, is not
+    # proved wrong, and it is not proved right either: 23 parts with every pad wrong came out "built wrong 0" and a
+    # green gate (full review 2026-11-23, 4.1). It is kept apart from built wrong, and the gate is not green with one
+    unv = [i for i in (rep["summary"].get("outcome") or {}).get("unverified") or []]
+    notes = []
+    for i in unv:
+        c = by.get(i) or {}
+        held = "; ".join((c.get("defect_holds") or [])[:2])
+        line = (f"{i}: built and unverified ({c.get('source', '?')}; "
+                + (f"the release check holds it: {held}" if held else "the release check found no defect in it")
+                + "): " + "; ".join((c.get("errors") or [])[:2]))
+        if allow_unverified:
+            notes.append(line)
+        elif i not in {p.split(":", 1)[0] for p in problems}:
+            problems.append(line)
     was = set(base["passing"])
     fixed =sorted(c["id"] for c in rep["cases"] if c["pass"] and c["id"] not in was)
     o, bo = rep["summary"]["overall"], base["overall"]
@@ -299,8 +315,14 @@ def check(rep, base, tol=0.01, subset=False):
     text = [head] + lines
     if fixed:
         text.append(f"newly passing ({len(fixed)}; `ecadlib eval gate --update` locks them in): " + ", ".join(fixed))
-    text += ([f"FAIL ({len(problems)}):"] + [f"  {p}" for p in problems]) if problems else ["OK: no family dropped, no passing case broke, nothing built wrong"]
-    return {"ok": not problems, "problems": problems, "fixed": fixed, "text": "\n".join(text)}
+    text.append(f"built wrong {len(wrong)}, unverified {len(unv)}")
+    if notes:
+        text += [f"UNVERIFIED ({len(notes)}; allowed by --allow-unverified, not proved right):"] + [f"  {p}" for p in notes]
+    text += ([f"FAIL ({len(problems)}):"] + [f"  {p}" for p in problems]) if problems else [
+        "OK: no family dropped, no passing case broke, nothing built wrong"
+        + (", nothing unverified" if not unv else f"; {len(unv)} unverified part{'s' if len(unv) != 1 else ''} allowed")]
+    return {"ok": not problems, "problems": problems, "fixed": fixed, "built_wrong": sorted(wrong), "unverified": sorted(unv),
+            "unverified_allowed": bool(allow_unverified and unv), "text": "\n".join(text)}
 
 
 def main(argv=None):
@@ -311,6 +333,9 @@ def main(argv=None):
     ap.add_argument("--tol", type=float, default=0.01, help="allowed drop of a family's pass rate (fraction, default 0.01)")
     ap.add_argument("--update", action="store_true", help="rewrite the baseline from this run")
     ap.add_argument("--make-replay", action="store_true", help="rebuild the replay pack from the set and the standard table")
+    ap.add_argument("--allow-unverified", action="store_true",
+                    help="do not fail for parts built from the read's own land or body that nothing else bears out "
+                         "(they are still listed; by default one such part fails the gate)")
     ap.add_argument("-o", "--out", help="keep the run's report and library here")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
@@ -334,7 +359,7 @@ def main(argv=None):
         o = rep["summary"]["overall"]
         print(f"baseline written: {bp} ({o['pass']}/{o['cases']} pass, {time.time() - t0:.1f} s)")
         return 0
-    res = check(rep, json.loads(bp.read_text(encoding="utf-8")), a.tol)
+    res = check(rep, json.loads(bp.read_text(encoding="utf-8")), a.tol, allow_unverified=a.allow_unverified)
     if a.json:
         print(json.dumps({k: v for k, v in res.items() if k != "text"}, indent=1))
     else:
@@ -348,7 +373,9 @@ def print_result(rep, base, res, t=None):
     t = t or TM.Term()
     o, bo = rep["summary"]["overall"], base["overall"]
     t.write(t.bold(f"Accuracy gate {rep['meta']['set']}: " + ("passed" if res["ok"] else "FAILED")
-                   + f" - {o['pass']}/{o['cases']} parts right (baseline {bo['pass']}/{bo['cases']}), {rep['meta']['wall_s']} s"))
+                   + f" - {o['pass']}/{o['cases']} parts right (baseline {bo['pass']}/{bo['cases']}), "
+                   f"built wrong {len(res.get('built_wrong') or [])}, unverified {len(res.get('unverified') or [])}, "
+                   f"{rep['meta']['wall_s']} s"))
     rows = []
     for k, b in sorted(base["families"].items()):
         f = rep["summary"]["families"].get(k)
@@ -364,6 +391,9 @@ def print_result(rep, base, res, t=None):
         t.write(f"  newly passing ({len(res['fixed'])}): " + ", ".join(res["fixed"]))
     for p in res["problems"]:
         t.write(f"  {t.status('failed', 'broke')}  {p}")
+    if res.get("unverified_allowed"):
+        t.write(f"  {len(res['unverified'])} unverified (built from the read's own numbers, not proved right; allowed by "
+                "--allow-unverified): " + ", ".join(res["unverified"]))
     nxt = []
     if res["problems"]:
         nxt.append(("ecadlib eval gate -o /tmp/gate", "keep the run's report and library to look at"))
