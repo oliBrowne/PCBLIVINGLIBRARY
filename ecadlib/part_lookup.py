@@ -157,19 +157,17 @@ class PartInfo:
 
 class NexarSourcing(L.NexarSupply):
     shapes = ("CHECKED against tests/nexar/schema.graphql (validated in tests): supSearchMpn/supSearch(q, country, "
-              "currency, limit, inStockOnly), SupPart.sellers{company{name} isAuthorized offers{sku inventoryLevel moq "
-              "orderMultiple factoryLeadDays packaging clickUrl prices{quantity price currency convertedPrice "
-              "convertedCurrency}}}, estimatedFactoryLeadDays, similarParts, specs{attribute{name shortname} displayValue}. "
+              "currency, limit, inStockOnly), SupPart.sellers{company{name} isAuthorized offers{sku}} (no prices or "
+              "stock are asked for), estimatedFactoryLeadDays, similarParts, specs{attribute{name shortname} displayValue}. "
               "ASSUMED: attribute names for passives (Resistance, Capacitance, Tolerance, Voltage Rating (DC), Dielectric, "
               "Power Rating, Case/Package); similarParts may be empty without a plan that includes it.")
     FIELDS = """fragment F on SupPart {
   mpn manufacturer { name } octopartUrl shortDescription estimatedFactoryLeadDays bestDatasheet { url }
   documentCollections { name documents { name url mimeType } }
   specs { attribute { name shortname } displayValue value }
-  sellers { company { name } isAuthorized
-    offers { sku inventoryLevel moq orderMultiple factoryLeadDays packaging clickUrl
-      prices { quantity price currency convertedPrice convertedCurrency } } }
-}"""
+  sellers { company { name } isAuthorized offers { sku } }
+}"""                                                  # an offer's SKU only (the LCSC number): prices, stock, order sizes
+    # and buying links are not asked for (pricing and stock were cut on 2026-10-19; full review 2026-11-23, 5.2)
     Q_PART = FIELDS + """
 query ($q: String!, $limit: Int, $country: String!, $currency: String!) {
   supSearchMpn(q: $q, limit: $limit, country: $country, currency: $currency) { hits results { part { ...F } } }
