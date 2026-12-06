@@ -2834,6 +2834,7 @@
 "made",
 "no_datasheet",
 "not_run",
+"outcome_words",
 "per_run_cap",
 "pin_state",
 "printed_names",
