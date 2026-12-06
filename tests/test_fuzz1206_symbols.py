@@ -112,6 +112,38 @@ def test_schlib_read_back_keeps_the_shown_pin_of_a_stack_shown():
                    "4": ("power_in", False)}, got
 
 
+@lite
+def test_symbol_cli_refuses_a_bad_pin_list_in_plain_words(tmp_path):
+    """`ecadlib symbol` on a JSON pin list with a pin without a number, a null name or entries that are not pins, a
+    pin number Altium cannot store or a symbol name with '|' ended in "internal error ... looks like a bug in ecadlib"
+    (ValueError / TypeError / AttributeError). They are the user's input: one plain line (PinListError), no file."""
+    import json
+    from ecadlib import symbol_layout as SL
+    bad = {"nonum.json": [{"name": "A"}], "notpins.json": [1, 2], "notlist.json": {"pins": "1,2,3"}, "nopins.json": {"name": "X"}, "number.json": 7,
+           "pipe.json": {"name": "a|b", "pins": [{"num": "1", "name": "A"}]},
+           "greek.json": [{"num": "\u03b1", "name": "VCC"}, {"num": "2", "name": "GND"}]}
+    for fn, d in bad.items():
+        (tmp_path / fn).write_text(json.dumps(d), encoding="utf-8")
+        out = tmp_path / (fn + ".SchLib")
+        try:
+            SL.main([str(tmp_path / fn), "-o", str(out)])
+            raise AssertionError(f"{fn}: no error")
+        except SL.PinListError as e:
+            assert str(e) and not out.exists(), (fn, e)
+    (tmp_path / "greek.csv").write_text("num,name\n\u03b1,VCC\n2,GND\n", encoding="utf-8")
+    try:
+        SL.main([str(tmp_path / "greek.csv"), "-o", str(tmp_path / "g.SchLib")])
+        raise AssertionError("no error")
+    except SL.PinListError as e:
+        assert "pin number" in str(e), e
+    # a null / missing name or type is an unnamed passive pin, a number given as a JSON number is that number
+    (tmp_path / "ok.json").write_text(json.dumps([{"num": 1, "name": None, "type": None}, {"num": 2}, {"num": "3", "name": "A"}]))
+    assert SL.main([str(tmp_path / "ok.json"), "-o", str(tmp_path / "ok.SchLib")]) == 0
+    from ecadlib import altium_lib as AL
+    got = sorted((r["num"], r["name"]) for r in AL.read_schlib(tmp_path / "ok.SchLib")[1][0]["records"] if r.get("RECORD") == "2")
+    assert got == [("1", ""), ("2", ""), ("3", "A")], got
+
+
 if __name__ == "__main__":
     import sys
     from tests import run_all

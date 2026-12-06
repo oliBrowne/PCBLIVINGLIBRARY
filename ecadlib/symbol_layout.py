@@ -837,6 +837,22 @@ class PinListError(ValueError):
     hint = "a pin CSV needs a header (num,name[,type][,group]) and one row per pin, each with its number"
 
 
+def usable_pins(src, pins):
+    """A pin list as read from a file -> the same pins, each a dict with its number as text and a name that is text
+    ('' for none); PinListError for a list that is no pin list or a pin without a number (a JSON pin list is the
+    user's file: {"name": "A"} with no num, null names and [1, 2] ended in an internal error)."""
+    if not isinstance(pins, list) or not all(isinstance(p, dict) for p in pins):
+        raise PinListError(f"{src}: not a pin list (a list of pins, each {{\"num\": ..., \"name\": ...}})")
+    out = []
+    for i, p in enumerate(pins, 1):
+        num = "" if p.get("num") is None or isinstance(p.get("num"), (dict, list, bool)) else str(p["num"]).strip()
+        name = "" if p.get("name") is None else str(p["name"])
+        if not num:
+            raise PinListError(f"{src}: pin {i} ({name or 'no name'}) has no pin number")
+        out.append(dict(p, num=num, name=name))
+    return out
+
+
 def pins_from_csv(path):
     """CSV/TSV with a header: number (num/pin/#), name, optional type, group. -> pins. Comma, tab or semicolon
     (Excel's CSV in many locales). A row with a name but no number is refused, never dropped."""
@@ -899,6 +915,8 @@ def load_pins(src, http=None):
         d = json.loads(Path(s).read_text(encoding="utf-8"))
         if isinstance(d, list):
             return Path(s).stem, d, {}
+        if not isinstance(d, dict) or not isinstance((d.get("symbol") if isinstance(d.get("symbol"), dict) else d).get("pins"), list):
+            raise PinListError(f"{s}: no pin list in it (a list of pins, or an object with \"pins\": [...])")
         d = d.get("symbol", d) if isinstance(d.get("symbol"), dict) else d
         extra = {k: d[k] for k in ("description", "designator", "footprint") if d.get(k)}
         return d.get("name") or d.get("mpn") or Path(s).stem, d["pins"], extra
@@ -947,9 +965,19 @@ def main(argv=None):
     name = a.name or name
     if not pins:                                         # never replace a symbol with a pinless one
         raise PinListError(f"{a.source}: no pins (is the header num,name? is it one row per pin?)")
-    sym = build(name, pins, extra.get("description", ""), extra.get("designator", "U?"), a.footprint or extra.get("footprint"),
-                rules={"symbols": sec})
-    out = Path(a.out or f"{AL.file_stem(name)}.SchLib")
+    pins = usable_pins(a.source, pins)
+    try:                                                 # a number or name an Altium library cannot store ('|', a
+        name = str(name)                                 # character outside cp1252) is the pin list's, not a bug
+        sym = build(name, pins, str(extra.get("description", "")), str(extra.get("designator", "U?")),
+                    a.footprint or extra.get("footprint"), rules={"symbols": sec})
+        out = Path(a.out or f"{AL.file_stem(name)}.SchLib")
+        data = AL.schlib_bytes([sym])
+    except ValueError as e:
+        if getattr(type(e), "plain_error", False):
+            raise
+        err = PinListError(f"{a.source}: {e}")
+        err.hint = "change it in the pin list (or name the symbol with --name) and run again"
+        raise err from e
     out.parent.mkdir(parents=True, exist_ok=True)
     AL.write_schlib(out, [sym])
     probs = check(sym, sec["grid"])
