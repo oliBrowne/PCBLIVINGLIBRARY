@@ -242,9 +242,9 @@ def read_file(f):
     f = Path(f)
     data = f.read_bytes()
     try:
-        if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
-            return data.decode("utf-16")
-        return data.decode("utf-8-sig")
+        text = data.decode("utf-16") if data[:2] in (b"\xff\xfe", b"\xfe\xff") else data.decode("utf-8-sig")
+        return text.replace("\r\n", "\n").replace("\r", "\n")   # as read_text does: Windows writes CRLF, and a
+        #                                                          caller that compares or rewrites the text must not see it
     except UnicodeDecodeError as e:
         raise RulesError(f"{f}: not UTF-8 text (byte {e.start}: {data[e.start:e.start + 1]!r}); save it as UTF-8 "
                          "(Notepad: Save as, Encoding UTF-8)") from None
