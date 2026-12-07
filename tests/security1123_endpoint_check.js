@@ -93,20 +93,22 @@ const crash = (n) => ({ ...good(), frames: [{ file: FILES[n + 3], line: 1, funct
   assert.strictEqual(rq({ "x-forwarded-for": "9.9.9.9, 8.8.8.8" }), "8.8.8.8");       // the nearest proxy's word, not the sender's
   assert.strictEqual(rq({}), "10.0.0.1");
 
-  // 4. a store failure between INCR and EXPIRE: the address is counted again from zero in the next hour
-  const db = new Map(); let failExpire = true;
-  const fetchImpl = async (url, o) => { const [cmd, k, v] = JSON.parse(o.body);
+  // 4. a store failure while an address's counter is made: nothing is left behind without an expiry, the address is
+  //    counted, and it is counted again from zero in the next hour
+  const db = new Map(); let failOnce = true;
+  const fetchImpl = async (url, o) => { const [cmd, k, v, ...more] = JSON.parse(o.body);
+    if (failOnce && k.includes(":ip:")) { failOnce = false; return { ok: false, status: 500 }; }
     if (cmd === "INCR") { const e = db.get(k) || { n: 0 }; e.n += 1; db.set(k, e); return { ok: true, json: async () => ({ result: e.n }) }; }
-    if (cmd === "EXPIRE") { if (failExpire && k.includes(":ip:")) { failExpire = false; return { ok: false, status: 500 }; } db.get(k).ttl = v; return { ok: true, json: async () => ({ result: 1 }) }; }
-    if (cmd === "SET") { if (db.has(k)) return { ok: true, json: async () => ({ result: null }) }; db.set(k, { n: 1, ttl: v }); return { ok: true, json: async () => ({ result: "OK" }) }; }
+    if (cmd === "EXPIRE") { db.get(k).ttl = v; return { ok: true, json: async () => ({ result: 1 }) }; }
+    if (cmd === "SET") { if (db.has(k)) return { ok: true, json: async () => ({ result: null }) }; db.set(k, { n: Number(v), ttl: more[more.indexOf("EX") + 1] }); return { ok: true, json: async () => ({ result: "OK" }) }; }
     return { ok: true, json: async () => ({ result: "OK" }) }; };
   const rs = ep.redisStore("https://kv.example", "t", fetchImpl);
   gh = fakeGitHub(); t = 1800000000000;
   await assert.rejects(ep.handle(good(), gh, { store: rs, ip: "4.4.4.4", now: t }), /store 500/);
   for (let n = 0; n < 30; n++) await ep.handle(good(), gh, { store: rs, ip: "4.4.4.4", now: t });
   assert.strictEqual((await ep.handle(good(), gh, { store: rs, ip: "4.4.4.4", now: t })).status, 429);
-  const stuck = [...db.entries()].filter(([k, e]) => k.includes(":ip:") && e.ttl === undefined);
-  assert.strictEqual(stuck.length, 1, "the counter that lost its expiry");
+  const stuck = [...db.entries()].filter(([, e]) => !(e.ttl > 0));
+  assert.deepStrictEqual(stuck, [], "no counter without an expiry");
   r = await ep.handle(good(), gh, { store: rs, ip: "4.4.4.4", now: t + 3600e3 });
   assert.ok(r.status === 200 || r.status === 201, "an hour later the address reports again: " + JSON.stringify(r));
 
