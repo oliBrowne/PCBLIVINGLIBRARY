@@ -97,6 +97,10 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **Free datasheet reads no longer loop on more pages that cannot help.** A maker's land that failed the land check
+  on a page the read already had was asked again with more and more pages (6, then 12, then 26 for one part), the same
+  failure each time. The part is now held at once, saying which page holds the land and what to check there, and a
+  read with more pages is never asked again for the same reasons. Such a read is listed as kind `wider`, not `first`.
 - **Shared store (still switched off): a snapshot is dated by when the store made it**, not by its download. One
   made more than 9 days ago, or with no date, builds no part.
 - **Shared store: only two datasheet reads by two different AI models, from two contributors, confirm a part**, and

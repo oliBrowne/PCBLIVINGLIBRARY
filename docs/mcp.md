@@ -38,6 +38,10 @@ It repeats until `assistant_reads` says nothing is waiting. Some parts ask for a
 must be read afresh rather than copied from the first answer (a copied answer agrees with any mistake). Claude Code
 and Codex can hand that read to a sub-agent; in Claude Desktop, answering it in a new chat is the honest equivalent.
 A third kind of read, `pins`, asks what the pinout drawing shows, to confirm the symbol.
+A read of kind `wider` is a part asked again with more pages, because its answer left something out or failed a
+check. It is not asked when more pages cannot help: a maker's land that fails the land check on a page already read,
+or a read with more pages that fell short the same way. The part is then held with the reason and the page to look
+at: fix the answer (`assistant_answer`, `replace: true`) where the page shows the mistake, or leave it for the user.
 
 When ecadlib could not download a datasheet (some makers' sites refuse scripts, or the server runs `--offline`), the
 read says needs_pdf, with the file to save. Claude Code and Codex can usually download it themselves; otherwise save

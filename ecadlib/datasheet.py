@@ -5020,7 +5020,16 @@ def read_hold(res, fp_from_read=True):
     own numbers, so only the symbol's checks count."""
     from . import ds_route as DR
     hold = DR.hold_reasons(res, fp_from_read)
-    return f"{HELD_FAILED}: {'; '.join(hold[:3])[:400]}" if hold else None
+    if not hold:
+        return None
+    said = "; ".join(hold[:3])
+    stop = (((res.get("sidecar") or {}).get("route") or {}).get("stopped")) if isinstance(res, dict) else None
+    if isinstance(stop, dict) and stop.get("why") and (not stop.get("land") or
+                                                       any(str(h).startswith("land pattern:") for h in hold)):
+        # the route ended here because more pages could not help (Reader._wider_futile): say so, and where to look
+        said = said if len(said) <= 300 else said[:300].rsplit(" ", 1)[0] + " ..."
+        return f"{HELD_FAILED}: {said}. {stop['why']}"
+    return f"{HELD_FAILED}: {said[:400]}"
 
 
 def cross_check_review(cc):
@@ -5852,6 +5861,9 @@ class Reader:
                                                 "served": (rec.get("message") or {}).get("model"),
                                                 "usage": (rec.get("message") or {}).get("usage") or rec.get("usage")}]
             nxt = self.router.next_step(job["rung"], job["level"], len(job["levels"]), kind, len(done))
+            stop = self._wider_futile(job, nxt, kind, why, res, done) if "message" in rec else None
+            if stop:                                  # more pages could not fix it: held on this answer, saying why
+                nxt = None
             best = job["route"].get("best")           # [rank, rung, level, answer no.] of the best answer so far
             more = self._package_retry(job, res, done) if nxt is None and "message" in rec else None
             if more is not None:                      # the read left the footprint's dimensions blank and the
@@ -5860,16 +5872,49 @@ class Reader:
             if nxt is None:
                 if best and tuple(best[0]) > rank:    # CY14U256LA-BA: the whole-PDF read came back with no pins and no
                     job = self._at(job, best[1], best[2])  # grid ("x"), after a 5-page read that had them: keep that one
-                    job["route"] = dict(job["route"], attempts=done, kept=f"answer {best[3]} (a later one was worse)")
+                    job["route"] = dict(job["route"], attempts=done, kept=f"answer {best[3]} (a later one was worse)",
+                                        **({"stopped": stop} if stop else {}))
                     job["final"] = True
                     return job
                 job["route"]["attempts"] = done
+                if stop:
+                    job["route"]["stopped"] = stop
                 job["final"] = "message" in rec
                 return job
             if best is None or rank > tuple(best[0]):
                 best = [list(rank), job["rung"], job["level"], len(done)]
             job = self._at(dict(job, route=dict(job["route"], attempts=done, best=best),
                                 earlier_keys=job.get("earlier_keys", []) + [job["key"]]), *nxt)   # (Reader.answered)
+
+    def _wider_futile(self, job, nxt, kind, why, res, done):
+        """Free reads ([datasheet] reader = "assistant"): when the route's next step, the same reader with more pages,
+        could not help -> {"why": what to tell, "land": whether it is about the maker's land}; else None. More pages
+        help an answer that left something out, not one whose values fail a check on a page it already read
+        (DRV8316CRRGFR, MCP end-to-end test 2026-12-07: TI's land read as outer ends when the drawing dimensions pad
+        centres was asked again with 6, 12 and then 26 pages, the same failure each time). So no wider read when:
+          - the answer before this one, with fewer pages, fell short with the same verdict and reasons: the wider read
+            changed nothing, so the next one would not either;
+          - every check that holds this answer is on the maker's land and its page was among the pages read: the
+            land's values are on that page and nowhere else.
+        The part is then held on this answer, and read_hold says why and where to look. Another model (a rung up)
+        is never stopped here, nor a paid route: its last answer gets the feedback turn with the checks' errors."""
+        if self.assistant is None or not nxt or nxt[0] != job.get("rung") or nxt[1] <= job.get("level", 0) or not why:
+            return None
+        prev = done[-2] if len(done) >= 2 else None
+        if isinstance(prev, dict) and prev.get("verdict") == kind and list(prev.get("why") or []) == list(why[:4]):
+            return {"why": f"no read with more pages was asked for: the read before this one ({prev.get('pages')} pages) "
+                           "fell short the same way, so more pages would not change it", "land": False}
+        from . import ds_route as DR
+        hard = DR.hard_failures(why, (res or {}).get("spec"))
+        if kind != "failed" or not hard or not all(str(w).startswith("land pattern:") for w in hard):
+            return None
+        lp = self._land_pages(job)
+        if not lp:                                    # the land's page was not sent (or can't be told): more may help
+            return None
+        return {"why": f"no read with more pages was asked for: the maker's land is on page{'s' if len(lp) > 1 else ''} "
+                       f"{', '.join(map(str, lp[:4]))} of the datasheet, which this read already had, so more pages "
+                       "would not change it. Look at that land again (are its spans measured between pad centres or "
+                       "across the pads' outer ends?) and fix the read", "land": True}
 
     def _package_retry(self, job, res, done):
         """The route ended on an answer that leaves a dimension the footprint needs blank (build_blockers, or a
@@ -6184,9 +6229,13 @@ class Reader:
             raise
         rec = dict(base, message=msg)
         self.results.put(job["key"], rec)
-        kind = self._judge(job, rec)[0] if "rung" in job else "ok"
+        kind, why, res = self._judge(job, rec) if "rung" in job else ("ok", [], None)
+        nx = step(kind)
+        if nx and self._wider_futile(job, nx, kind, why, res, list((job.get("route") or {}).get("attempts") or [])
+                                     + [{"verdict": kind, "why": why[:4], "pages": self._pages_sent(job)}]):
+            nx = None                                 # (as _walk: the route ends here)
         self.ledger.add(DR.attempt_record(job["part"], job.get("name"), model, msg, via, self._pages_sent(job),
-                                          job.get("n_pages"), kind, label(step(kind))))
+                                          job.get("n_pages"), kind, label(nx)))
         return rec
 
     def read_now(self, job, _guarded=False):
