@@ -165,7 +165,8 @@ assert "Biblioth\u00e8que" in (d / "sym-lib-table").read_bytes().decode("utf-8")
 (d / "plan.json").write_bytes(json.dumps([{"name": "R1", "status": "ready", "description": "10k\u03a9", "symbol": {"ref": "R", "file": "s"},
                                           "footprint": {}}], ensure_ascii=False).encode())
 assert PE.rows(d / "plan.json", include_held=True)[0]["Description"] == "10k\u03a9"     # no files: held, listed anyway
-assert KD.part_rows(d / "plan.json", "x", include_held=True)[0]["Parts"][0]["Description"] == "10k\u03a9"
+row = KD.part_rows(d / "plan.json", "x", include_held=True)[0]["Parts"][0]              # held: the row says so
+assert row["Description"].startswith("HELD, NOT RELEASED") and row["Description"].endswith("10k\u03a9"), row
 print("ok")
 '''
     env = dict(os.environ, LC_ALL="C", LANG="C", PYTHONCOERCECLOCALE="0", PYTHONUTF8="0", PYTHONIOENCODING="utf-8")
