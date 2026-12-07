@@ -463,9 +463,15 @@ class Workspace:
         rep = DS.sync(plan, to)
         act = lambda a: [r["name"] for r in rep["results"] if r.get("action") == a and r.get("kind", "part") == "part"]
         files = sorted(p for p in to.iterdir() if p.is_file()) if to.is_dir() else []   # every part held: none
+        parts = act("added") + act("updated") + act("up_to_date")      # by name: MCP test 2026-12-01, an agent
+        # told only "written: 1" could not say which part was in the library
+        # not written, with why: a model file or the table open in Altium (Windows), a model that does not read back
+        failed = [{"name": r["name"], "reason": r.get("detail") or "not written"} for r in rep["results"]
+                  if r.get("action") == "error"]
         return {"files": [self.rel(p) for p in files], "folder": self.rel(to),
-                "from_plan": True, "held": act("held"),
-                "written": len(act("added")) + len(act("updated")) + len(act("up_to_date"))}
+                "from_plan": True, "held": act("held"), "failed": failed, "parts": parts,
+                "written": len(parts),
+                **({"warning": rep["warning"]} if rep.get("warning") else {})}
 
     def export_kicad(self, bom, install=False):
         """Write the KiCad library for a BOM from the librarian's plan (ready parts; held ones stay out), into
@@ -487,6 +493,7 @@ class Workspace:
         rep = KX.export(plan, to, name, http=CachedHTTP(self.root / "http_cache", offline=self.offline, timeout=60),
                         rules=self.rules_in_use(), log=lambda *a, **k: None, models_var=var)
         out = {"folder": self.rel(to), "library": name, "written": len(rep["parts"]),
+               "parts": [p.get("part") if isinstance(p, dict) else str(p) for p in rep["parts"]],
                "held": [s["part"] for s in rep["skipped"]], "errors": [str(e) for e in rep["errors"]],
                "warnings": rep.get("warnings") or [], "models_at": rep.get("models_at", "")}
         if install and not rep["errors"]:
@@ -640,7 +647,7 @@ class Workspace:
                           "again. Where the datasheet really does not show it, leave the part held and tell the user why.")
         return r
 
-    def _assistant_base(self, bom):
+    def _assistant_base(self, bom, rid=None):
         """The BOM's request folders. A BOM path that is not a file is said as that: an agent that mistyped the path
         (MCP test 2026-12-01: sub-agents copied ".../-home-user/5..." as ".../-home-user-5...") was told no read was
         waiting, and concluded that agents working side by side broke each other."""
@@ -651,19 +658,36 @@ class Workspace:
         except OSError:
             found = False
         if not found:
+            hit = self._assistant_base_of(rid)        # round 2 (2026-12-01): sub-agents still mistyped the path; a read's
+            if hit is not None:                       # id is unique in the workspace, so it alone finds the BOM's folder
+                return hit
             raise ValueError(f"BOM not found: {str(bom)[:300]!r} is not a file. Pass the bom exactly as you passed it "
                              "to assistant_reads (copy the path character by character)")
         return DA.root(self._librarian_dir(p))
 
+    def _assistant_base_of(self, rid):
+        """The one BOM's request folder that holds a read with this exact id, or None (no id, a path-like id, none or
+        several have it). Only folders ecadlib made under <workspace>/librarian are looked at."""
+        from . import ds_assistant as DA
+        rid = str(rid or "").strip()
+        if not rid or rid in (".", "..") or any(c in rid for c in "/\\:"):
+            return None
+        try:
+            hits = [DA.root(d) for d in (self.root / "librarian").iterdir()
+                    if d.is_dir() and (DA.root(d) / rid / "request.md").is_file()]
+        except OSError:
+            return None
+        return hits[0] if len(hits) == 1 else None
+
     def assistant_read(self, bom, rid, pages=None, schema=True, page_text=True):
         """One read the calling assistant owes (ds_assistant.handout): its task, schema, pages. Changes nothing."""
         from . import ds_assistant as DA
-        return DA.handout(self._assistant_base(bom), rid, pages, schema=schema, text=page_text)
+        return DA.handout(self._assistant_base(bom, rid), rid, pages, schema=schema, text=page_text)
 
     def assistant_answer(self, bom, rid, answer, replace=False):
         """Check the calling assistant's answer against the read's schema and save it as that read's answer.json."""
         from . import ds_assistant as DA
-        base = self._assistant_base(bom)
+        base = self._assistant_base(bom, rid)
         r = DA.save_answer(base, rid, answer, replace=replace)
         left = DA.waiting(base)
         r["waiting"] = len(left)

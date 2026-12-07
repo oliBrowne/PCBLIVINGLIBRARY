@@ -36,6 +36,7 @@ def test_export_then_put_it_in_kicad(tmp_path, monkeypatch):
         ws.librarian_run(bom, ai=False)
     r = ws.export_kicad(bom)
     assert r["written"] >= 2 and "install" not in r and not r["errors"], r
+    assert len(r["parts"]) == r["written"] and all(isinstance(p, str) and p for p in r["parts"]), r
     lib = r["library"]
     assert re.fullmatch(r"ecadlib_[a-z0-9_]+", lib), lib
     folder = ws.root / r["folder"]

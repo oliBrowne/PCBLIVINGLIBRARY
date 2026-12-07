@@ -39,6 +39,7 @@ from . import altium_lib as AL
 from . import altium_native as AN
 from . import release_check as RC
 from . import sheetsafe as SS
+from . import fsutil as FS                             # atomic writes, retried while Windows holds a file open
 from .fsutil import read_ini_text                     # (text, encoding) of an INI Altium saved
 from .altium_export import (COLUMNS, dblib_links, excel_connection, fieldmap_section, table_section)
 
@@ -236,8 +237,12 @@ def write_xlsx(path, tables):
                     c.data_type = TYPE_STRING
         ws.freeze_panes = "B2"
     tmp = Path(path).with_name(f"{Path(path).name}.{os.getpid()}.tmp")   # its own name: two runs never share one
-    wb.save(tmp)
-    os.replace(tmp, path)
+    try:
+        wb.save(tmp)
+        FS.replace(tmp, path)               # retried on Windows while Altium's DbLib connection or Excel holds it
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def csv_text(tables):
@@ -579,7 +584,7 @@ SYNC_WAIT = 600                               # seconds a sync waits for another
 
 def sync(plan, target_dir, mode="dblib", name="ecadlib", prune=False, win_dir=None, svn_url=None,
          dry_run=False, base=None, runner=run_cmd, which=shutil.which, rules=None, overwrite_edits=False,
-         forget_missing=False):
+         forget_missing=False, take_over_rows=False):
     """Bring <target_dir> in line with the plan. plan: a plan.json path, or its items (model paths absolute or
     relative to `base`). Returns {"results": [...], "written": [...], "removed": [...], "dblib": path, ...};
     results are {"name", "action", "detail", "table"} with action added/updated/up_to_date/held/skipped/error,
@@ -587,7 +592,8 @@ def sync(plan, target_dir, mode="dblib", name="ecadlib", prune=False, win_dir=No
     footprint's STEP files (ecadlib_3d/..., written by ecadlib) are results with kind "3d".
     A model file changed in Altium since ecadlib's copy was built there is left as it is (a note says so) unless
     overwrite_edits (ecadlib.altium_native, <file>.ecadstate). forget_missing: drop the claim of a plan folder that
-    released rows here and is gone (its rows are kept, as the library's own). A real sync holds the library lock throughout
+    released rows here and is gone (its rows are kept, as the library's own). A row already in the table that ecadlib
+    did not write (typed in by hand) is left as it is and its part is an error, unless take_over_rows. A real sync holds the library lock throughout
     (change control: the model files copied are the settled ones)."""
     if mode not in EXT:
         raise ValueError(f"mode must be one of {sorted(EXT)}")
@@ -597,7 +603,7 @@ def sync(plan, target_dir, mode="dblib", name="ecadlib", prune=False, win_dir=No
         require_file(plan)
     if dry_run:
         return _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, runner, which, rules,
-                     overwrite_edits, forget_missing=forget_missing)
+                     overwrite_edits, forget_missing=forget_missing, take_over_rows=take_over_rows)
     import contextlib, tempfile
     from . import change_gate as CG
     from .fsutil import plan_lock
@@ -608,11 +614,12 @@ def sync(plan, target_dir, mode="dblib", name="ecadlib", prune=False, win_dir=No
                 raise ValueError(f"{target_dir}: another sync into this DbLib folder is running (waited {SYNC_WAIT:g} s"
                                  " for .ecadlib/sync.lock); wait for it to finish and run again")
         return _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, runner, which, rules,
-                     overwrite_edits, stage=stage, forget_missing=forget_missing, hold=hold)
+                     overwrite_edits, stage=stage, forget_missing=forget_missing, hold=hold,
+                     take_over_rows=take_over_rows)
 
 
 def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, runner, which, rules, overwrite_edits,
-          stage=None, forget_missing=False, hold=None):
+          stage=None, forget_missing=False, hold=None, take_over_rows=False):
     items = load_plan(plan) if isinstance(plan, (str, Path)) else plan
     base = Path(base or (Path(plan).parent if isinstance(plan, (str, Path)) else "."))
     to = Path(target_dir)
@@ -700,6 +707,7 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
     file_writers = {k: dict(v, plan=norm(v.get("plan"))) if isinstance(v, dict) and v.get("plan") else v
                     for k, v in (writers.get("files") or {}).items()}
     plans[me] = CG.seen_at(pf, to)                      # (relative and absolute: either may move, R-FX18-2)
+    rows_before = set(managed_rows), {k: list(v) for k, v in row_writers.items()}   # if the table can't be written
     own_lg = LG.Ledger(pf)
     own_lg = own_lg if own_lg.exists() else None
     pub_target = f"{mode}:{CG.project_key(base, to)}"
@@ -711,10 +719,12 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
     gone = sorted(w for w in {p for v in row_writers.values() for p in v} | {v.get("plan") for v in file_writers.values()
                                                                              if isinstance(v, dict)}
                   if w and w not in (me, "?") and folder_of(w) is None)
-    if forget_missing and gone:                         # the person says those plans are no more: their rows are kept
+    freed = set()                                       # rows --forget-missing-plans hands on this run: this plan
+    if forget_missing and gone:                         # may change them. The person says those plans are no more: their rows are kept
         for k in list(row_writers):                     # as rows of the library's own (not ecadlib's to change or prune)
             left = [p for p in row_writers[k] if p not in gone]
             if not left:
+                freed.add(_pk(k))
                 managed_rows.difference_update({m for m in managed_rows if _pk(m) == _pk(k)})
                 del row_writers[k]
             else:
@@ -781,6 +791,7 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
         for r in rows:                                  # are reported as duplicates below)
             where.setdefault(_pk(r.get("Part Number")), t)
     results, written, removed, copied, failed, prune_steps = [], [], [], {}, {}, set()
+    row_changed = set()                                 # parts whose table row this run adds, changes or moves
     for w in forgotten:
         results.append({"name": w, "action": "forgotten", "table": "", "kind": "plan",
                         "detail": "that plan folder is gone (--forget-missing-plans): its claim was dropped; the rows "
@@ -879,6 +890,17 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
             res["detail"] = f"duplicate part name in the plan (also {seen[it['name'].casefold()]!r}): rename one of them"
             continue
         seen[it["name"].casefold()] = it["name"]
+        theirs = find(it["name"], where[_pk(it["name"])]) if _pk(it["name"]) in where else None
+        if (theirs is not None and not take_over_rows and not managed(it["name"]) and _pk(it["name"]) not in freed
+                and not (own_lg is not None and own_lg.published(it["name"], pub_target))):
+            # a row someone typed into the table: not ecadlib's to rewrite, move, mark as its own or (later) prune.
+            # ecadlib's own: a row in the state file, or (the state file lost) one this plan's ledger published here
+            res["action"], res["table"] = "error", where[_pk(it["name"])]
+            res["detail"] = (f"a row with the Part Number {theirs.get('Part Number')} is already in the sheet "
+                             f"{res['table']} and ecadlib did not write it: the row is left as it is and this part is "
+                             "not synced. Rename that row or the part in the plan, or run dblib-sync again with "
+                             "--take-over-rows to let ecadlib rewrite the row as its own")
+            continue
         why = cross_plan_hold(it)                           # before any file is written for it
         if why:
             res["action"], res["detail"] = "held", why
@@ -972,7 +994,7 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
                         failed[rel] = err
                         notes.pop()
                         continue
-                    os.replace(tmp, dst)
+                    FS.replace(tmp, dst)
                     file_writers[rel] = {"plan": me, "sha256": _sha256(data)}
                     # what Altium rebuilds the file from (ecadlib.altium_native): svn needs it too
                     written += _copy_recipe(to, src, dst)
@@ -1002,6 +1024,7 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
             hdr += [c for c in want if c not in hdr]
             rows.append(want)
             where[_pk(it["name"])] = t
+            row_changed.add(it["name"])
             res["action"], res["detail"] = "added", "; ".join(notes)
             own(it["name"])
             continue
@@ -1019,6 +1042,8 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
             rows[rows.index(cur)] = new
         if changed:
             notes.insert(0, "row: " + ", ".join(changed))
+        if changed or old_t != t:
+            row_changed.add(it["name"])
         # a library kept as changed in Altium is a note, not an update: nothing was written for it
         res["action"] = "updated" if any(not n.endswith(AN.EDITED_NOTE) for n in notes) else "up_to_date"
         res["detail"] = "; ".join(notes)
@@ -1125,16 +1150,34 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
     # parts table, DbLib file, state: only rewritten when their content changes
     out = {"results": results, "written": written, "removed": removed, "dblib": str(lib), "mode": mode,
            "dry_run": dry_run}
+    locked = []                                         # the table / DbLib files another program held open
     def put(rel, text=None, writer=None, data=None):
         if not dry_run:
             to.mkdir(parents=True, exist_ok=True)
-            if writer:
-                writer()
-            else:
-                (to / rel).write_bytes(data if data is not None else text.encode("utf-8"))
+            try:                                        # atomic: a failed write leaves the old file whole
+                if writer:
+                    writer()
+                else:
+                    FS.write_bytes_atomic(to / rel, data if data is not None else text.encode("utf-8"))
+            except PermissionError:                     # Windows: open in Altium (its DbLib connection) or Excel,
+                if rel == STATE:                        # still, after the retries
+                    raise
+                locked.append(rel)
+                return False
         written.append(rel)
+        return True
     if tables and (tables != old or not xlsx.exists()):
-        put(xlsx.name, writer=lambda: write_xlsx(xlsx, {**others, **tables}))   # other sheets: as they were
+        if not put(xlsx.name, writer=lambda: write_xlsx(xlsx, {**others, **tables})):  # other sheets: as they were
+            # the rows are not in the table: the state keeps the rows it had (so --prune still knows ecadlib's), and
+            # no part whose row this run changes counts as synced; the model files written stay (and are recorded)
+            managed_rows, row_writers = rows_before
+            why = (f"{xlsx.name} (the DbLib table) is open in Altium or Excel, so its rows were not written: close it "
+                   "there (in Altium, close the DbLib or the project that uses it) and sync again")
+            for r in results:
+                if (r.get("kind", "part") == "part" and r["name"] in row_changed and r["action"] in ("added", "updated")) \
+                        or (r.get("kind") == "row" and r["action"] == "removed"):
+                    r["action"], r["detail"] = "error", "; ".join(filter(None, [why, r.get("detail")]))
+            tables = {}                                 # nor the .csv / DbLib for rows that are not there
     if tables:
         ct = csv_text(tables)
         if not csvf.exists() or csvf.read_bytes().decode("utf-8", "replace") != ct:
@@ -1165,6 +1208,11 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
     url = url or _kv(db[1]).get("SVNRepositoryURL") or None      # the one already in the file
     if mode == "svndblib" and not url:
         out["warning"] = "no SVN repository URL (pass --svn-url, or sync into an svn working copy)"
+    if locked:
+        out["locked"] = locked
+        out["warning"] = "; ".join(filter(None, [out.get("warning"), *(
+            f"{f} is open in Altium or Excel, so it was not updated: close it there and sync again"
+            for f in locked if f != xlsx.name)] + ([why] if xlsx.name in locked else [])))
     if tables and legacy:                           # the ASCII-named workbook replaces them
         for f in legacy:
             if f.suffix == ".xlsx" and not from_legacy:  # not what this run read: someone's edits may be in it
@@ -1243,13 +1291,18 @@ def main(argv=None):
     ap.add_argument("--forget-missing-plans", action="store_true",
                     help="another plan folder that synced into --to is gone (deleted, not renamed): drop its claim on its "
                          "rows and model files, so this plan may change them (its rows are kept)")
+    ap.add_argument("--take-over-rows", action="store_true",
+                    help="a row already in the table with a plan part's Part Number, which ecadlib did not write "
+                         "(typed in by hand): rewrite it from the plan and treat it as ecadlib's from now on "
+                         "(without this the row is left as it is and the part is reported)")
     ap.add_argument("-o", "--out", help="write the JSON report here")
     ap.add_argument("--rules", help="library rules file: house parameter names (default: ecadlib.toml found from the plan)")
     a = ap.parse_args(argv)
 
     try:
         out = sync(a.plan, a.to, "svndblib" if a.svn else "dblib", a.name, a.prune, a.win_dir, a.svn_url, a.dry_run,
-                   rules=a.rules, overwrite_edits=a.overwrite_edits, forget_missing=a.forget_missing_plans)
+                   rules=a.rules, overwrite_edits=a.overwrite_edits, forget_missing=a.forget_missing_plans,
+                   take_over_rows=a.take_over_rows)
     except ValueError as e:                        # a wrong --name, a library folder that isn't ecadlib's kind
         from .cliutil import refuse
         sys.exit(refuse("dblib-sync", e, "check the plan and --to / --name (`ecadlib dblib-sync -h`)"))

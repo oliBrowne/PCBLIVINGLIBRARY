@@ -17,6 +17,11 @@ a minor release may change command-line options and file formats.
   made), and only after your yes builds the library files and installs the library. Busy or closed Altium: the next
   ecadlib menu entry offers it. Windows only; it never starts Altium and never releases to Altium 365. Rebuild the
   menu (Add to Altium again) so its script asks; an older menu is refused.
+- **HTML BOM pages are read.** A BOM saved as a web page (KiCad's HTML BOM script, KiBoM's HTML output, Altium's
+  HTML export, or a web tool's `.xls` that is really HTML) was refused with "open it in Excel". ecadlib now reads the
+  page's BOM table itself, merged header cells included. A page with no BOM table (an interactive BOM), with two
+  BOM tables, or with cells that cannot be read for sure (a table, form field, struck-out or hidden text inside a
+  cell) is refused with a clear message rather than guessed. Found on real open-source BOMs: 16 pages now read.
 - **`edit_footprint` over MCP.** A held through-hole part whose datasheet prints no hole said "confirm it with
   `ecadlib fp-edit ... hole`", which an assistant with no shell (Claude Desktop) could not do. The new tool shows the
   pad table and asks you for the hole, renumbered pads or pads on one net on the ecadlib page, as `approve_part`
@@ -59,6 +64,17 @@ a minor release may change command-line options and file formats.
 
 ### Security
 
+- **Crash-report endpoint: a counter gets its expiry in the same step it is made**, so a store failure no longer
+  leaves one behind for good; one address written in different forms counts once.
+- **Privacy text (version 1.5) names every outside host the code asks** and states the crash-report limits. A test
+  reads the hosts out of the code and fails when the privacy texts do not name one.
+
+- **A very long BOM cell no longer ties the BOM reader up.** A cell thousands of characters long, cut into short
+  pieces by `/`, ` - ` or brackets, was compared piece by piece with every maker name, and one cell could take
+  minutes (a megabyte cell took two). A text over 200 characters is not a maker's name and is no longer compared.
+- **The setup page's key check does not follow a redirect.** `requests` takes only the `Authorization` header off a
+  redirect to another server, so an `x-api-key` would have gone along. The check now stops at the redirect.
+
 From the 2026-11-23 code review. None of these was seen being used.
 
 - **The local page needs this run's key.** A program on the computer that was not opened by ecadlib is refused (it
@@ -89,6 +105,77 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **A resistor Value written as a plain number is read as ohms when it can be nothing else.** `22`, `4.7`, `0`,
+  `49.9 1%` on R1 with no part number were held with only "Description is empty" (136 of 575 real open-source
+  BOMs). They are now described (`RES 22Ω 0402`) and released like `22R`: 359 parts on those BOMs, none lost. A
+  three- or four-digit number (`100`, `2150`) is read as ohms only when the same BOM writes two or more resistors
+  with k or M (`10k`, `4k7`), holds no chip code or size as a resistor Value (`103`, `0603`) and the number is an
+  E24 / E96 resistance; otherwise `100` may be the code for 10 Ω and the part stays held, as before. Still held: a
+  designator that is not R<number> (F1, RN1, RV1), a `Unit` / `Resistance` column or a unit in the Value header, a
+  part number that is not read or reads another value, a description naming another value (on any line built as
+  the same part), and power-rating fractions (`0.25`). Capacitors and inductors are unchanged.
+- **KiCad export: a part whose footprint step fails is left out and reported**, instead of being published with an
+  empty footprint field. An earlier exported version of the part is kept.
+- **DbLib sync: a row you typed in by hand is never rewritten or pruned.** Its part is reported as an error;
+  `--take-over-rows` hands the row to ecadlib. If `ecadlib_sync.json` is lost and the library folder has moved,
+  ecadlib can no longer prove its own rows and asks for `--take-over-rows` once.
+- **KiCad install: your own library row that points somewhere else is never replaced or removed**, the first backup
+  of a table is kept (later ones are numbered), and KiCad 7 gets footprints it can read (`LIB.kicad7.pretty`).
+- **Add to Altium works when ecadlib is installed in a folder with a space** in its path.
+- **KiCad library parts kept while held keep their CC-BY-SA credit.**
+- **Use in every project: two KiCad projects with the same name each get their own library name**, so the second no
+  longer re-points the first one's library. Existing installs keep their names.
+
+- **Change control: copper added to a released footprint is held.** A text string, arc, via, fill or region on any
+  copper layer (inner layers too), a KiCad copper zone and a keep-out change are now part of the fingerprint, in
+  Altium and KiCad files. Before, copper text across two pads went unnoticed and shipped as revision 1.
+- **A footprint with copper besides its pads** (a net tie, an antenna trace) can be released; it used to fail with
+  "footprint unreadable".
+- **Text edited inside a released .SchLib is settled.** Another MPN or manufacturer written into a released symbol
+  is held and the released file is put back. A changed description, designator, comment or Value is recorded as a
+  new revision. Before, the edit was reported on every run and never settled.
+- **`ecadlib parity` exits 1 and says "Nothing was compared"** when it compared no part; a missing .PcbLib or
+  .SchLib is a difference, not "skipped".
+
+- **The accuracy gate fails when a built part is unverified**, and shows "unverified" next to "built wrong"
+  everywhere. Before, 23 parts built from a misread land gave "built wrong 0, unverified 23" and a green gate.
+  `eval gate --allow-unverified` lists them without failing.
+- **Cost records: dated and Bedrock model names pay the model's long-prompt and cache-read prices.** A dated Haiku
+  read over 100K tokens was recorded at a fifth of its cost. A model with no known price still has no cost, never $0.
+- **`eval run --repeat N` with no cap given** shares the default cap across the whole command instead of spending
+  N times it.
+- **Cut features:** the Nexar part search no longer asks for prices or stock, and `kicad-pcm` no longer packages
+  SPICE model folders.
+
+- **Right parts held by how the pinout drawing is drawn.** A KiCad symbol matched by name is checked against the
+  datasheet's pinout drawing before it is released. Three kinds of drawing held right parts: a QFN drawn with its
+  leads only, no number on the exposed pad, while the symbol has the pad as its last pin, on ground (BQ25601); a
+  KiCad logic symbol whose gate pins carry no names (74LVC2G34, 74AHCT125: each gate's pins must now be the
+  drawing's `1A` / `1Y` / `/1OE` of one gate, its output the Y, its barred OE the inverted input); and a page that
+  draws the part's QFN beside its TSSOP (a drawing with pin numbers on four sides is another package). A swapped
+  pin, a gate's pins mixed with another gate's, a pad that names a supply, or a drawing whose text prints a number
+  for the pad is still held.
+- MCP `job_status` waits at most 50 s per call, whatever `wait_seconds` asks: Claude Code and Codex give up on a call
+  after 60 s, so an agent that asked for 600 s got an error instead of the progress.
+- MCP `assistant_read` and `assistant_answer` find the read by its id when the `bom` path is mistyped and only one
+  read has that id, instead of failing with "BOM not found" and losing the answer.
+- `export_dblib` and `export_kicad` (MCP and web UI) list the parts they wrote by name in `parts`, beside the count,
+  so an assistant can say which parts reached the library.
+- MCP `librarian_run` rows leave out `tried` when `why` already ends with it, and empty fields: a 31-part BOM's
+  answer went from 51 KB to 32 KB, small enough for Claude Code to show instead of saving it to a file.
+- A land-pattern table (Microchip's RECOMMENDED LAND PATTERN: Contact Pitch, Contact Pad Spacing and Width) is no
+  longer read as the part's dimension table. Its "E" is the contact pitch, so a right lead span was rejected for
+  "differing from the table": ATECC608A-TNGTLSS-G read with E 6.00 mm was held because the land table said 1.27 mm.
+- Datasheet page pick: a Texas Instruments datasheet's Package Option Addendum no longer stands in for the package
+  drawing, and its tape-and-reel pages no longer score for naming the part number, so the read is sent the
+  MECHANICAL DATA and LAND PATTERN DATA pages (BQ24075RGTR was sent neither; INA226AIDGSR missed its land pattern).
+- **DbLib folder with Altium open (Windows).** The DbLib's `.xlsx` table open in Altium (its DbLib connection) or
+  Excel made `dblib-sync` / the DbLib export stop with an error after the model files were already replaced, before
+  `ecadlib_sync.json` was written. The table, `.DbLib` and `.csv` are now written through a temp file and retried while
+  the file is held; a table that stays open is said ("close it there and sync again"), its rows count as not synced and
+  the state keeps the rows the table still has. The MCP `export_altium_dblib` reply and the web UI now list the parts
+  not written with the reason (`failed`), e.g. a `.SchLib` / `.PcbLib` open in Altium. `altium-pkg` copies libraries
+  through a temp file too, so one open in Altium is never left half written.
 - A two-lead diode such as a SOD-323 or SOD-123 read with its pin count but no pad list is no longer held for a blank pitch: two leads facing each other have no pitch. Before, BAT54JFILM read over MCP built no footprint.
 - A SOT-23-3 or SOT-23-5 (also SC-70, SC-59, SOT-323/353, TSOT) read with its pitch but no pad list is no longer held for an odd pin count: it gets the standard layout (pin 1 top left, numbered counter-clockwise) and a review note to check it against the drawing. Before, LMV321ILT read over MCP built no footprint. Other odd-count packages, or a pitch that does not fit the body, are still held.
 - A Microchip drawing page whose text comes out of the PDF as glyph names (`/g42/g50/g44/g38`, a subset font with no
@@ -187,6 +274,9 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   network, MELF, thermistor ...), and short codes must still be understood.
 
 ### Changed
+
+- **Fingerprint schema 8.** Libraries released earlier show no change after the upgrade: a part with no copper
+  besides its pads keeps the same hashes, and older releases are compared through their saved files.
 
 - Expect more holds: these checks hold some correct parts too (for example an MLCC from a maker ecadlib has no
   part-number rule for, with no dielectric on the line).
