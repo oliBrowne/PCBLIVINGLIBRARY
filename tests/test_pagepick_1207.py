@@ -308,6 +308,31 @@ def test_a_first_read_is_never_taken_for_a_copy():
         assert again is None and res["needs_review"] == [] and (f0 / "answer.json").is_file()
 
 
+# ---------------------------------------------------------------- a product name's number is not a pin count
+def test_a_number_after_a_product_word_is_not_a_pin_count():
+    # ESP32-C3-MINI-1-N4: the read named the module's land "ESP32-C3-MINI-1_13.2x16.6mm" and the self-check said
+    # "name ... says 1 pins, pin_count is 53"
+    for name in ("ESP32-C3-MINI-1_13.2x16.6mm", "ESP32-WROOM-32", "ESP32-S3-WROOM-1", "ESP-WROOM-02", "WE-PD-1050"):
+        assert D.name_facts(name)["count"] is None, name
+    e = copy.deepcopy(TD.GOOD)
+    e["package"]["name"] = "ESP32-C3-MINI-1_5x5mm"
+    assert not [r for r in D.process(e, "TESTPART", "u")["needs_review"] if "pins, pin_count is" in r]
+
+
+def test_a_package_names_pin_count_is_still_read_and_still_checked():
+    for name, n in (("SOIC-8_3.9x4.9mm_P1.27mm", 8), ("TSSOP-14_4.4x5mm_P0.65mm", 14), ("HTSSOP-20-1EP_4.4x6.5mm_P0.65mm", 20),
+                    ("VQFN-20-1EP_3x3mm_P0.5mm_EP1.45x1.45mm", 20), ("SOT-23-5", 5), ("TSOT-23-6_MK06A", 6), ("TO-252-2", 2),
+                    ("PowerPAK-SO-8_Single", 8), ("PG-TSDSON-8_3.3x3.3mm", 8), ("LFCSP-WQ-16-1EP_3x3mm", 16),
+                    ("PowerDI3333-8", 8), ("CP-16-23", 16), ("LGA-14_3x2.5mm_P0.5mm", 14)):
+        assert D.name_facts(name)["count"] == n, (name, D.name_facts(name)["count"])
+    assert D.name_facts("SOT-23")["count"] is None and D.name_facts("SOT-23-⑤")["count"] is None
+    e = copy.deepcopy(TD.GOOD)                       # a package name that disagrees with the pin count is still held
+    e["package"]["name"] = "VQFN-20-1EP_3x3mm_P0.5mm_EP1.45x1.45mm"
+    assert any("says 20 pins" in r for r in D.process(e, "TESTPART", "u")["needs_review"])
+    e["package"]["name"] = "PowerPAK-QFN-20_3x3mm"
+    assert any("says 20 pins" in r for r in D.process(e, "TESTPART", "u")["needs_review"])
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

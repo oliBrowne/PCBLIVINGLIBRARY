@@ -2692,6 +2692,15 @@ def name_facts(name):
         count = int(nums[1]) if len(nums) > 1 else None
     else:
         count = int(nums[0]) if nums else None
+        # a number after a word that is no package family is a product's variant, not a pin count: the read named
+        # ESP32-C3-MINI-1's land "ESP32-C3-MINI-1_13.2x16.6mm" and was failed for "says 1 pins, pin_count is 53"
+        # (2026-12-06; footprint_rules.parse_name has the same rule for a footprint's name). A number right after
+        # the first word (SOIC-8, PowerDI3333-8, CP-16-23) and one after a family word (PowerPAK-SO-8) still count
+        at = next(i for i, t in enumerate(toks) if i and t.isdecimal()) if nums else 0
+        if at > 1:
+            from .footprint_rules import PKG_FAMILY
+            if not any(PKG_FAMILY.search(w) for w in toks[:at]):
+                count = None
     num = r"(\d+(?:\.\d+)?)"
     pm = re.search(rf"_P{num}mm", name)
     bm = re.search(rf"_{num}x{num}(?:x{num})?mm", name)
