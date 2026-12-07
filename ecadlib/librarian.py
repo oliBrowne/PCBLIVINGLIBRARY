@@ -912,6 +912,17 @@ def _positions_clash(built, texts):
     return None
 
 
+def _built_pins(built):
+    """The lead count a KiCad / table land's name says: SOIC-8_3.9x4.9mm_P1.27mm 8, SOT-23-5 5, SOT-353_SC-70-5 5,
+    SOT-23 3 (KiCad's 3-lead name), TSSOP-16_4.4x5mm_P0.65mm 16; None for a name with no count."""
+    b = str(built or "")
+    m = re.match(r"(?i)(?:[A-Z]*SOIC|SO|[A-Z]*SSOP|[A-Z]*SOP|[A-Z]*TSOT-23|SOT-23|SC-70|SC-74|[A-Z]*DIP|[A-Z]*QFP)-(\d{1,3})"
+                 r"(?![\d.])", b)
+    if m:
+        return int(m.group(1))
+    return {"SOT-23": 3, "SOT-323_SC-70": 3, "SOT-353_SC-70-5": 5, "SOT-363_SC-70-6": 6}.get(b)
+
+
 def package_clash(st, item, ln, row, kind):
     """'footprint: ...' when the land built is a standard outline (a KiCad or table land: SOT-23-5, SOIC-8, D_SMA, a
     tantalum case, a chip size) and one of the line's own texts -- the BOM's footprint, description or value, the part
@@ -929,6 +940,13 @@ def package_clash(st, item, ln, row, kind):
              ("part search description", row.get("src_description"))]
     texts = [(w, str(t).strip()) for w, t in texts if str(t or "").strip()]
     mpn = _par(item).get("Manufacturer Part Number", "")
+    pins = _built_pins(built)                         # the maker's ordering code names a package too (MD.ic_package)
+    for maker in dict.fromkeys(str(m or "").strip() for m in (ln.get("manufacturer"), row.get("src_manufacturer"),
+                                                              _par(item).get("Manufacturer"))):
+        code = MD.ic_package(mpn, maker, pins) if maker and pins else None
+        if code:
+            texts.append((f"part number's {maker} package code {code[1]!r}", code[0]))
+            break
     if built in SP.TANT_LAND.values():                        # a tantalum case: size by code, words and part number
         have = built.split("-")[1]
         said = [(w, t, c) for w, t in texts for c in _tant_cases(t)]
@@ -1062,6 +1080,9 @@ def value_clash(item, ln, row):
             (prefix.group(1) in "kKM") == (cat == "Capacitors"):   # '10k' on a capacitor, '100n' on a resistor
         return (f"value: Value {value} is spelled with a {'resistance' if cat == 'Capacitors' else 'capacitance'} "
                 f"prefix but the part is filed under {cat}: check which part the BOM line is")
+    milli = re.fullmatch(r"(\d+(?:[.,]\d+)?)\s*m(?:R|r|[Oo]hms?|OHMS?)", value)
+    if not have and milli and cat == "Resistors":     # a shunt's '20mR' / '200 mOhm' (built-wrong hunt 2026-12-06: a
+        have = ("Resistors", float(milli.group(1).replace(",", ".")) / 1000)   # Value no reader took was never compared)
     readings = [have[1]] if have else []
     if not have and cat == "Resistors" and re.fullmatch(r"\d+(?:\.\d+)?", value):
         from .mpn_decode import _eia                             # a resistor's bare '22' is 22 ohm, '103' may be EIA
@@ -2079,7 +2100,9 @@ class Run:
             # (names printed with other numbers) or a disagreement: those stay with a person.
             d = None
             if v["status"] == "unchecked" and not v.get("doubt") and data:
-                d = self.drawn_kicad_pins(st, item, row, mpn, pins, data, (land, case, device))
+                logic = logic_pins(chain) if sym_lib in LOGIC_LIBS else None
+                d = self.drawn_kicad_pins(st, item, row, mpn, pins, data, (land, case, device),
+                                          **({"logic": logic} if logic else {}))
             if not d or d.get("status") != "agreed":
                 if d and d.get("why") and d.get("status") in ("disagreed", "waiting", "unchecked"):
                     st["tried"].append(f"kicad: {sym_ref} for {mpn}: pinout drawing: {d['status']}: {d['why']}")
@@ -2096,7 +2119,7 @@ class Run:
                            f"of {link}")
         return True
 
-    def drawn_kicad_pins(self, st, item, row, mpn, pins, data, packages):
+    def drawn_kicad_pins(self, st, item, row, mpn, pins, data, packages, logic=None):
         """The pinout drawing's verdict (ecadlib.pin_drawing) on a KiCad symbol matched by name + ordering suffix,
         when the datasheet's text layer has no pin table that names its pins: the same second read of the pinout
         pages' pictures and the same code checks a datasheet read's symbol gets. Only with the datasheet source on
@@ -2111,7 +2134,7 @@ class Run:
             if getattr(self.reader, "estimate_only", False):
                 return None
             job = {"data": data, "part": mpn, "name": item["name"]}
-            res = {"symbol": {"pins": [{"num": n, "name": nm} for n, nm in pins]}}
+            res = {"symbol": {"pins": [{"num": n, "name": nm} for n, nm in pins], "logic": logic}}
             text = " ".join(str(x or "") for x in (row.get("src_description"),
                                                    (st.get("found", {}).get("description") or ("",))[0]))
             v = PD.confirm(self.reader, job, res, PD.kind_of(text), [str(p or "") for p in packages])
@@ -2829,6 +2852,16 @@ class Run:
         if own:
             res = dict(res, cross_check=own)
             got.append("footprint")
+        fp = st.get("footprint") or {}
+        if str(fp.get("source") or "").startswith(("kicad:", "standard:")) and fp.get("kicad_mod"):
+            try:                                      # the land another source picked against this part's own read
+                clash = read_land_clash(res["spec"], (self.out / fp["kicad_mod"]).read_text(encoding="utf-8"),
+                                        str((st.get("maker_land_from") or fp).get("source")).split(":")[-1])
+            except Exception as e:                    # noqa: BLE001 -- a check that cannot run holds the part
+                clash = f"check: the read-against-land check could not run ({type(e).__name__}): check the part by hand"
+            if clash and clash not in st["verify"]:
+                st["verify"].append(clash)
+                st["review"].append(clash)
 
         def need_pins():                              # EPM240F100: the handbook has no pinout; checked before anything
             if not st["symbol"] and not (res.get("symbol") or {}).get("pins"):   # is written, after the footprint's holds
@@ -3031,6 +3064,71 @@ NEAR_POS, NEAR_PITCH, NEAR_SIZE = 0.3, 0.05, (0.4, 2.5)
 NEAR_SQUARE = (0.75, 1.34)      # a pad with no lead direction (an exposed pad, a square pad): its size is the package's
 
 
+def read_land_clash(spec, kicad_text, built):
+    """'footprint: ...' when a datasheet read of this part names a leaded or no-lead package whose pin count, pitch or
+    lead span the land built from another source (a KiCad or table land picked by the part search's package or the BOM)
+    does not have: a part search that names the wrong package of a family (an MSOP-8 listing on a SOIC-8 part, SC-70-5
+    on a SOT-23-5 one) builds a land the datasheet itself says is not this part's (built-wrong hunt 2026-12-06). The
+    read is not trusted to build; it only stops a land it contradicts. A read with no such numbers, or a land with no
+    rows of pads to measure, says nothing."""
+    from . import sexpr as SX
+    c = CC.critical(spec) if isinstance(spec, dict) else {}
+    if c.get("package_type") not in ("gullwing", "qfp", "qfn") or not c.get("pin_count"):
+        return None
+    try:
+        pads = [q for q in SX.pads(SX.parse(kicad_text)) if str(q["number"]).strip()]
+    except Exception:                                 # noqa: BLE001 -- the caller's note: the check could not run
+        raise ValueError("the land built does not parse")
+    # the leads only (review 2026-12-06): a number several pads share is an exposed pad, a tab or its thermal vias /
+    # paste split, and a pad much bigger than the usual lead pad is an exposed pad or a tab
+    count = {}
+    for q in pads:
+        count[str(q["number"])] = count.get(str(q["number"]), 0) + 1
+    areas = sorted(q["w"] * q["h"] for q in pads) or [0]
+    usual = areas[len(areas) // 2]
+    leads = [q for q in pads if count[str(q["number"])] == 1 and q["w"] * q["h"] <= 3 * usual
+             and not (c.get("has_ep") and abs(q["x"]) < 0.3 and abs(q["y"]) < 0.3)]
+    nums = {str(q["number"]) for q in leads}
+    if len(leads) < 3:
+        return None
+    say = lambda what: (f"footprint: the land built is {built} but this part's datasheet read gives {what}: "
+                        "check which package the part has")
+    n = c["pin_count"]
+    tab = isinstance(spec.get("tab"), dict) and spec["tab"]
+    # a read's pin count may count its exposed pad or tab as a pin, and a tab land may be built as a lead: one either way
+    dropped = len({str(q["number"]) for q in pads} - nums)   # a tab or exposed pad left out of the leads
+    slack = 1 if (c.get("has_ep") or tab or dropped) else 0
+    if abs(len(nums) - n) > slack:
+        return say(f"{n} pins (the land has {len(nums)})")
+    gaps = []
+    for axis, other in (("x", "y"), ("y", "x")):      # pads in one row share x (or y): their spacing is the pitch
+        rows = {}
+        for q in leads:
+            rows.setdefault(round(q[axis], 2), []).append(q[other])
+        for row in rows.values():
+            row = sorted(row)
+            gaps += [round(b - a, 3) for a, b in zip(row, row[1:]) if b - a > 0.05]
+    pitch = c.get("pitch")
+    if gaps and pitch:
+        have = min(gaps)
+        # a three-lead package (SOT-23, SC-70) has two leads on one side, two pitches apart: either reading of its
+        # pitch ('e' 0.95 or 'e1' 1.9) fits a SOT-23 land, and neither an SC-70's 1.3 mm
+        fits = [pitch[0]] + ([2 * pitch[0], pitch[0] / 2] if len(nums) == 3 else [])
+        if all(abs(have - p) > max(0.03, 0.03 * p) for p in fits):
+            return say(f"a {pitch[0]:g} mm pitch (the land's is {have:g} mm)")
+    span, foot = c.get("lead_span"), c.get("terminal_length")
+    if c["package_type"] == "gullwing" and span and foot:
+        xs = sorted({round(abs(q["x"]), 2) for q in leads})
+        ys = sorted({round(abs(q["y"]), 2) for q in leads})
+        both = lambda k: {q[k] > 0 for q in leads} == {True, False}   # rows on both sides: a span to measure
+        rows = (2 * xs[-1]) if len(xs) == 1 and both("x") else (2 * ys[-1]) if len(ys) == 1 and both("y") else None
+        want = span[0] - foot[0]
+        if rows is not None and abs(rows - want) > 0.8:
+            return say(f"a {span[0]:g} mm lead span (the land's rows are {rows:g} mm apart, about "
+                       f"{want:g} mm expected)")
+    return None
+
+
 def near_standard(mine, theirs):
     """The maker's land `mine` is a land for the package the standard land `theirs` is for: the same pad numbers, and
     each pad's centre within NEAR_POS of the standard pad of that number along one axis and NEAR_PITCH along the other
@@ -3193,6 +3291,30 @@ def series_land_check(cc, built, lands):
             out.update(status="agreed", checks=list(cc.get("checks") or []) + [rec])
             return out, ref, how
     return None
+
+
+LOGIC_LIBS = ("74xx", "74xGxx", "4xxx")        # KiCad's logic libraries: gate pins drawn with no names
+
+
+def logic_pins(chain):
+    """{pin number: (unit, electrical type, inverted)} of a KiCad symbol's pins, from its '<name>_<unit>_<style>'
+    sub-symbols, the plain style only (pin_drawing.logic_names); {} when it cannot be read."""
+    out = {}
+    try:
+        for node in chain[-1]:
+            if not (isinstance(node, list) and node[:1] == ["symbol"]):
+                continue
+            m = re.search(r"_(\d+)_(\d+)$", str(node[1]))
+            if m and m.group(2) not in ("0", "1"):       # (a De Morgan style's pins: the plain style is the part's)
+                continue
+            for it in node[2:]:
+                if isinstance(it, list) and it[:1] == ["pin"]:
+                    num = next((x[1] for x in it if isinstance(x, list) and x[:1] == ["number"]), None)
+                    if num is not None:
+                        out[str(num)] = (int(m.group(1)) if m else 0, str(it[1]), str(it[2]) == "inverted")
+    except (IndexError, TypeError, ValueError):
+        return {}
+    return out
 
 
 def lands_agree(a, b):
@@ -3687,6 +3809,90 @@ def passive_value(raw, cat):
     return v if v is not None and (u == unit or not u and m and m.group(1) in prefixes) else None
 
 
+_BARE_OHMS = re.compile(r"(\d+(?:\.\d+)?)((?:\s*(?:±|\+/-)?\s*\d+(?:\.\d+)?\s*%)?(?:\s+\d+(?:/\d+|\.\d+)?\s*m?W)?)")
+_OHM_STYLE = re.compile(r"\d+(?:[.,]\d+)?\s*[kKM]\d*\s*(?:Ω|[Oo]hms?)?(?:\s*(?:±|\+/-)?\s*\d+(?:\.\d+)?\s*%)?")
+_R_REF = re.compile(r"R\d{1,5}")
+_UNIT_HEADER = re.compile(r"(?i)ohm|Ω|\bk\b|\bM\b|unit|resist|multipl|\bval(?:ue)?\b|[(\[]")
+from .stdparts import IMPERIAL as _IMPERIAL
+_WATT_FRACTIONS = (0.05, 0.0625, 0.063, 0.1, 0.125, 0.2, 0.25, 0.33, 0.5, 0.75)
+
+
+def _e_series(digits):
+    """True when a whole number is a resistance of the E24 / E96 series ('100', '499', '2150', '1000'), not a
+    chip code or a slip ('103', '472', '1002')."""
+    sig = digits.lstrip("0").rstrip("0")
+    return bool(sig) and len(sig) <= 3 and (int(sig.ljust(3, "0")) in RC.E96 or (len(sig) <= 2 and int(sig.ljust(2, "0")) in RC.E24))
+
+
+def bare_ohms(raw, ohm_style=False):
+    """A resistor Value written as a plain number, with at most a tolerance and a power after it ('22', '4.7',
+    '49.9 1%', '0') -> ohms, when it can be nothing else: a number with a decimal point, of one or two digits, or
+    zero is no chip code (those are three or four whole digits). A fraction a power rating is written as ('0.25',
+    '0.125') is not read. A three- or four-digit whole number ('100', '2150') is ohms only on a BOM that writes its
+    other resistors with a unit (ohm_style, see mark_plain_ohms) and when it is an E24 / E96 resistance; on any
+    other BOM '100' may be the code for 10 ohm, so it stays unread (None)."""
+    m = _BARE_OHMS.fullmatch(str(raw or "").strip())
+    if not m:
+        return None
+    n = m.group(1)
+    if not n.strip("0."):
+        return 0.0
+    if "." in n or len(n) <= 2:
+        return None if float(n) in _WATT_FRACTIONS else float(n)
+    if len(n) <= 4 and ohm_style and _e_series(n) and n not in _IMPERIAL:
+        return float(n)
+    return None
+
+
+def mark_plain_ohms(lines, value_header=""):
+    """Sets ln['plain_ohms'] (ohms) on the BOM lines whose plain-number Value is read as a resistance (bare_ohms),
+    which passive_description then describes. Only a line whose every designator is R<number>, and only when nothing
+    on the BOM says the number may mean something else:
+    - the Value header or another column of the line names a unit or a second value ('Value (kOhm)', a 'Unit' or
+      'Resistance' column): the number is not the whole value;
+    - the line has a part number that mpn_decode does not read, or reads as another value (a '22' on a 22k part);
+    - the line's description names another resistance;
+    - any other line of the same Value, footprint and part number (they are built as one part) fails one of these.
+    A three- or four-digit number counts only on a BOM that writes two or more of its resistors with k / M ('10k',
+    '4k7') and holds no chip code or chip size as a resistor Value ('103', '4702', '0603')."""
+    from . import mpn_decode as MD
+    from .altium_export import description_values
+    if re.search(r"(?i)ohm|Ω|\bk\b|\bM\b|unit|[(\[]", str(value_header or "")):
+        return
+
+    def refs(ln):
+        return [t for t in re.split(r"[\s,;/|]+", str(ln.get("designator") or "")) if t]
+
+    def val(ln):
+        return str(ln.get("value") or "").strip()
+    rs = [ln for ln in lines if refs(ln) and all(_R_REF.fullmatch(t) for t in refs(ln))]
+    values = [val(ln) for ln in rs]
+    style = sum(1 for v in values if _OHM_STYLE.fullmatch(v)) >= 2 and not any(
+        re.fullmatch(r"\d{3,5}", v) and v.strip("0") and (v in _IMPERIAL or not _e_series(v)) for v in values)
+
+    def reads(ln):
+        v = bare_ohms(val(ln), style)
+        if v is None or ln not in rs:
+            return None
+        mpn = str(ln.get("mpn") or "").strip()
+        if mpn:
+            d = MD.decode(mpn)
+            if not d or d.get("kind") != "R" or d.get("value") is None or abs(d["value"] - v) > 0.011 * max(abs(d["value"]), abs(v)):
+                return None
+        if any(_UNIT_HEADER.search(str(h)) for h in T.other_cells(ln)):
+            return None
+        said = [float(x) for (c, x) in description_values(ln.get("description"), "Resistors") if c == "Resistors"]
+        if any(abs(x - v) > 1e-6 * max(abs(x), abs(v), 1e-15) for x in said):
+            return None
+        return v
+    key = lambda ln: (val(ln), str(ln.get("footprint") or "").strip(), str(ln.get("mpn") or "").strip().upper())
+    bad = {key(ln) for ln in lines if _BARE_OHMS.fullmatch(val(ln)) and reads(ln) is None}
+    for ln in rs:
+        v = reads(ln)
+        if v is not None and key(ln) not in bad:
+            ln["plain_ohms"] = v
+
+
 def passive_description(item, st, ln):
     """A resistor / capacitor / inductor no source described, in a distributor's words from its own BOM line: 'RES 10kΩ
     1% 0603', 'CAP 100nF 16V X7R 0402' (value, tolerance, voltage, dielectric, power, package; nothing guessed). ''
@@ -3696,6 +3902,14 @@ def passive_description(item, st, ln):
     v = passive_value(raw, cat) if cat in RU.PASSIVES and raw else None
     if v is None and cat in ("Capacitors", "Inductors") and raw:     # '100N', '4N7', '10U': BOM capitals
         v = passive_value(raw.lower(), cat)
+    if v is None and cat == "Resistors" and ln.get("plain_ohms") is not None and _BARE_OHMS.fullmatch(raw):
+        v = ln["plain_ohms"]                                        # '22', '4.7', '100' beside '10k' (mark_plain_ohms)
+        from . import mpn_decode as MD                              # the built part's own number, once more: a code
+        mpn = str(_par(item).get("Manufacturer Part Number") or "").strip()   # that reads another value, or none
+        d = MD.decode(mpn) if mpn else None
+        if mpn and (not d or d.get("value") is None or abs(d["value"] - v) > 0.011 * max(abs(d["value"]), abs(v))):
+            return ""
+        raw = _BARE_OHMS.fullmatch(raw).group(1) + "R" + _BARE_OHMS.fullmatch(raw).group(2)
     if v is None:
         return ""
     pkg = next((p for p in (package_of(str(t or "").split(":")[-1]) for t in (
@@ -4115,6 +4329,7 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
         raise ValueError(f"{bom}: the BOM has a header but no part rows")
     from . import mpn_decode as MD                                # an empty R / C Value from its part number's code
     MD.fill_lines(lines)                                          # (RC0603FR-0710KL: 10kΩ); a Value it contradicts held
+    mark_plain_ohms(lines, (mapping or {}).get("value"))          # '22', and '100' beside '10k', are ohms
     out.mkdir(parents=True, exist_ok=True)
     from . import migrate as MG, rebuild as LK           # versioned files (backed up, migrated) and library.lock.json
     MG.open_folder(out, log=log)
