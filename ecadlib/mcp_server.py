@@ -1249,6 +1249,13 @@ def _endpoints(text, name="ecadlib.toml"):
     return out
 
 
+def _rules_text(f):
+    """The settings file's text as every other reader takes it (rules.read_file): UTF-8, or UTF-16 with a BOM as
+    Notepad's "Unicode" and PowerShell 5 save it; RulesError naming the file for any other encoding."""
+    from .rules import read_file
+    return read_file(f)
+
+
 def _check_endpoints(ws, text):
     """save_rules from an agent may not change where requests go: the stored API key or token would follow the
     request to any URL (also a later `ecadlib upkeep --github` run by the person). The person edits base_url, provider,
@@ -1256,7 +1263,7 @@ def _check_endpoints(ws, text):
     from .rules import DEFAULTS, RulesError
     f = ws.rules_in_use() or ws.rules_file()        # the settings in force: `ecadlib init` puts ecadlib.toml beside
     try:                                             # the workspace, and a new workspace file would hide all of it
-        old = _endpoints(f.read_text(encoding="utf-8-sig"), f.name) if f.is_file() else {}
+        old = _endpoints(_rules_text(f), f.name) if f.is_file() else {}
     except RulesError:                               # a damaged file: compare with the defaults
         old = {}
     new = _endpoints(text if isinstance(text, str) else "", ws.rules_file().name)   # the parser save_rules writes with
@@ -1277,11 +1284,11 @@ def _check_endpoints(ws, text):
                          "go, or the spending limits): "
                          f"ask the user to edit {ws._label(f)} themselves" + keep)
     try:
-        old = _gates(f.read_text(encoding="utf-8-sig"), f.name) if f.is_file() else {}
+        old = _gates(_rules_text(f), f.name) if f.is_file() else {}
     except RulesError:
         old = {}
     new = _gates(text if isinstance(text, str) else "", mine.name)
-    for g, t, n in ((old, f.read_text(encoding="utf-8-sig") if f.is_file() else "", f.name),
+    for g, t, n in ((old, _rules_text(f) if f.is_file() else "", f.name),
                     (new, text if isinstance(text, str) else "", mine.name)):
         if "parameters.required" in g:           # each list in its own file's house names: compared as ecadlib's
             g["parameters.required"] = _canon_required(g["parameters.required"], _param_names(t, n))
@@ -1343,7 +1350,7 @@ def _check_allowed(ws, f, text, keep):
     from .rules import RulesError
     mine = ws.rules_file()
     try:
-        old_text = f.read_text(encoding="utf-8-sig") if f.is_file() else ""
+        old_text = _rules_text(f) if f.is_file() else ""
         old = _leaves(old_text, f.name)
     except (OSError, RulesError):
         old_text, old = "", {}
@@ -1411,7 +1418,7 @@ def _required_kept(ws, proposal):
         return None
     f = ws.rules_in_use() or ws.rules_file()
     try:
-        text = f.read_text(encoding="utf-8-sig") if f.is_file() else ""
+        text = _rules_text(f) if f.is_file() else ""
         cur = _gates(text, f.name).get("parameters.required", _gate_default("parameters.required"))
     except (OSError, RulesError):
         return None
