@@ -9,6 +9,10 @@ a minor release may change command-line options and file formats.
 
 ### Added
 
+- **`put_datasheet` over MCP.** When ecadlib could not download a datasheet, the read asked the assistant to save the
+  PDF at a path, which Claude Desktop and claude.ai cannot do, so the part stayed stuck. The new tool takes a link
+  (downloaded with ecadlib's usual checks) or the PDF itself, checks it is a whole PDF that opens and names the part,
+  and saves it where the next `assistant_reads` picks it up. It also works for a part with no datasheet link at all.
 - **HTML BOM pages are read.** A BOM saved as a web page (KiCad's HTML BOM script, KiBoM's HTML output, Altium's
   HTML export, or a web tool's `.xls` that is really HTML) was refused with "open it in Excel". ecadlib now reads the
   page's BOM table itself, merged header cells included. A page with no BOM table (an interactive BOM), with two
