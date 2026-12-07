@@ -176,7 +176,7 @@ def test_the_plan_loader_takes_a_plan_and_refuses_other_json(tmp_path):
     assert [i["name"] for i in X.load_plan(f)] == ["R-0603-10k", "U1"]
     f.write_text("[]")
     assert X.load_plan(f) == []
-    for other in ("null", "{}", '{"version": 0}', '"x"', "[null]", '[{"x": 1}]', '[{"name": ""}]', "7"):
+    for other in ("null", "{}", '{"version": 0}', '"x"', "[null]", '[{"x": 1}]', '[{"name": null}]', "7"):
         f.write_text(other)
         try:
             X.load_plan(f)
@@ -279,7 +279,7 @@ def test_a_mapped_cell_over_the_cap_holds_the_line_and_is_not_read(tmp_path):
                        ("Qty", 'R1,"{}",10k,0603,Yageo,RC0603FR-0710KL,x'),
                        ("Manufacturer", 'R1,1,10k,0603,"{}",RC0603FR-0710KL,x'),
                        ("Description", 'R1,1,10k,0603,Yageo,RC0603FR-0710KL,"{}"')):
-        ln = T.read_bom(_bom(tmp_path, row.format("1" * (T.CELL_MAX + 1))))[0][0]
+        ln = T.read_bom(_bom(tmp_path, row.format("1" * (T.CELL_MAX_BY_FIELD.get(field.lower(), T.CELL_MAX) + 1))))[0][0]
         assert field in ln.get("bom_hold", "") and "1" * 50 not in json.dumps(ln), (field, ln)
 
 
@@ -325,7 +325,7 @@ def test_the_librarian_holds_the_line_with_the_long_cell_and_releases_the_one_be
 @lite
 def test_a_long_cell_of_blanks_or_a_long_note_row_holds_nothing(tmp_path):
     lines, _ = T.read_bom(_bom(tmp_path, 'R1,1,10k,0603,,,"{}"'.format(" " * 5000), "R9,1,1k,0603,,,",
-                               ',,,,,,"{}"'.format("All parts RoHS. " * 100)))
+                               ',,,,,,"{}"'.format("All parts RoHS. " * 300)))
     assert [ln["designator"] for ln in lines] == ["R1", "R9"] and not any("bom_hold" in ln for ln in lines), lines
 
 
@@ -591,3 +591,292 @@ def test_a_qty_that_does_not_match_the_designators_is_still_said(tmp_path):
         lines, _ = T.read_bom(_bom(tmp_path / qty[:3], f'"R1, R2",{qty},10k,0603,,,'))
         note = str(T.triage(lines, KiCadIndex([]), [], None)[0])
         assert (said in note) if said else ("designator(s)" not in note), (qty, note[:400])
+
+
+# ================================================================ second round: what the review of this branch found
+PICO = "Comment,Description,Designator,Footprint,LibRef,Pins,Quantity\n"
+BLANK_ROW = '"","",",,","","","",3\n'                             # a real export's row of empty cells and commas
+PICO_ROWS = '"10uf 0603","Capacitor SMD 0603","C1,C9","C_0603_1608Metric","","",2\n' \
+            '"10k","Resistor SMD 0603","R1","R_0603_1608Metric","","",1\n'
+
+
+def _plan_commands(plan):
+    return {f"{c[0]} {c[-1] if len(c) > 2 else ''}": _cli(*c) for c in (("approve", plan, "status"), ("parity", plan),
+                                                   ("resolve", plan, "list"))}
+
+
+# ---------------------------------------------------------------- a plan the librarian wrote is read back
+@lite
+def test_a_plan_with_a_part_of_no_name_is_read_as_it_was_before(tmp_path):
+    # the librarian wrote such plans (a BOM row of empty cells and commas became a held part named ""), and then its
+    # own re-run, approve status, parity and resolve list refused the plan it had written
+    bom = _bom(tmp_path, "R1,1,10k,0603,Yageo,RC0603FR-0710KL,x", "C1,1,100n,0603,,,")
+    _librarian(tmp_path, bom)
+    plan = tmp_path / "lib" / "plan.json"
+    items = json.loads(plan.read_text())
+    before = _plan_commands(plan)
+    held = dict(items[0], name="", status="held", hold_reasons=["no part number and no value"], designators=",,")
+    plan.write_text(json.dumps(items + [held]))
+    assert [i["name"] for i in X.load_plan(plan)] == [i["name"] for i in items] + [""]
+    after = _plan_commands(plan)
+    for cmd, (code, text) in after.items():
+        assert code == before[cmd][0] and "is not a part" not in text and "internal error" not in text, (cmd, code, text)
+    _librarian(tmp_path, bom)                                       # the re-run reads the plan too: no PlanError
+    for name in (" ", 7, 2.5):
+        X.check_plan([{"name": name}], "plan.json", names_only=True)
+    for entry in (5, None, [], {}, {"name": None}, {"name": ["a"]}, {"mpn": "X"}):
+        try:
+            X.check_plan([entry], "plan.json", names_only=True)
+        except X.PlanError as e:
+            assert "entry #1 is not a part" in str(e)
+        else:
+            raise AssertionError(f"{entry!r} was taken as a part")
+    try:                                                            # the publishers still want a name to publish under
+        X.check_plan([dict(held)], "plan.json")
+    except X.PlanError as e:
+        assert "entry #1" in str(e)
+    else:
+        raise AssertionError("a part with no name was taken by a publisher's check")
+
+
+@lite
+def test_a_bom_row_of_empty_cells_and_commas_is_no_part_and_the_commands_work(tmp_path):
+    bom = tmp_path / "bom_PicoBoot.csv"
+    bom.write_text(PICO + BLANK_ROW + PICO_ROWS, encoding="utf-8")
+    lines, _ = T.read_bom(bom)
+    assert [ln["designator"] for ln in lines] == ["C1,C9", "R1"], lines
+    for k in (1, 2):                                               # the second run reads the first one's plan
+        items = _librarian(tmp_path, bom)
+        assert all(str(i["name"]).strip() for i in items), [i["name"] for i in items]
+    for cmd, (code, text) in _plan_commands(tmp_path / "lib" / "plan.json").items():
+        assert "is not a part" not in text and "internal error" not in text and code in (0, 1), (cmd, code, text)
+
+
+@lite
+def test_a_row_that_names_a_part_beside_a_designator_of_commas_is_still_a_line(tmp_path):
+    bom = tmp_path / "bom.csv"
+    bom.write_text(PICO + '"10uf 0603","Capacitor",",,","C_0603_1608Metric","","",3\n' + BLANK_ROW.replace(",,", " ; , ")
+                   + PICO_ROWS, encoding="utf-8")
+    lines, _ = T.read_bom(bom)
+    assert [(ln["designator"], ln["value"]) for ln in lines] == [(",,", "10uf 0603"), ("C1,C9", "10uf 0603"), ("R1", "10k")], lines
+
+
+@lite
+def test_approve_status_reads_the_plan_altium365_plan_writes(tmp_path):
+    bom = tmp_path / "bom.csv"
+    bom.write_text(PICO + BLANK_ROW + PICO_ROWS, encoding="utf-8")
+    plan = tmp_path / "plan.json"
+    code, text = _cli("altium365", "plan", bom, "-o", plan)
+    assert code == 0 and plan.exists(), (code, text)
+    code, text = _cli("approve", plan, "status")
+    assert code == 0 and "is not a part" not in text, (code, text)
+    items = json.loads(plan.read_text())                           # and one written before this fix, with the blank part
+    plan.write_text(json.dumps(items + [dict(items[0], name="")]))
+    code, text = _cli("approve", plan, "status")
+    assert code == 0 and "is not a part" not in text, (code, text)
+
+
+# ---------------------------------------------------------------- long cells: every reader, and the search itself
+SCH = Path(__file__).parent / "fixtures" / "kicad_sch"
+REASON = "characters long (the most read there is 1000) and was not read"
+
+
+def _long_field_holds(tmp_path, src):
+    import shutil
+    lines, _ = T.read_bom(src)
+    one = next(ln for ln in lines if ln.get("footprint"))
+    cell = ("0603 " * 4000)[:19999] + "x"                           # 20,000 characters: took 23.6 s in a schematic
+    d = tmp_path / "p"
+    shutil.copytree(SCH, d)
+    text = src.read_text(encoding="utf-8")
+    assert text.count(one["footprint"]) >= 1
+    (d / src.name).write_text(text.replace(one["footprint"], cell, 1), encoding="utf-8")
+    t = time.time()
+    got, _ = T.read_bom(d / src.name)
+    held = [ln for ln in got if "bom_hold" in ln]
+    assert len(held) == 1 and "20000 " + REASON in held[0]["bom_hold"] and "footprint" in held[0]["bom_hold"].lower(), held
+    assert "shorten" in held[0]["bom_hold"] and not held[0].get("footprint") and "0603 0603" not in json.dumps(got)
+    rest = [ln for ln in got if "bom_hold" not in ln]
+    assert rest and all(ln in lines for ln in rest), rest           # the other lines are read as they were
+    items = L.run(d / src.name, out=tmp_path / "lib", sources=["standard"], offline=True, cache=tmp_path / "c", log=QUIET)
+    assert time.time() - t < 15, time.time() - t
+    said = [i for i in items if any("20000 characters long" in h for h in i.get("hold_reasons") or [])]
+    assert len(said) == 1 and said[0]["status"] == "held", [(i["name"], i["status"], i.get("hold_reasons")) for i in items]
+
+
+@lite
+def test_a_long_field_in_a_schematic_holds_its_line_in_seconds(tmp_path):
+    _long_field_holds(tmp_path, SCH / "board.kicad_sch")
+
+
+@lite
+def test_a_long_field_in_a_netlist_holds_its_line_in_seconds(tmp_path):
+    _long_field_holds(tmp_path, SCH / "board_netlist_kicad7.xml")
+    (tmp_path / "net").mkdir()
+    _long_field_holds(tmp_path / "net", SCH / "board_netlist_kicad7.net")
+
+
+def test_lines_from_any_reader_are_capped_in_one_place():
+    lines = [{"designator": "R1" * 40000, "value": "v" * 1001, "description": "d" * 4000, "datasheet": "u" * 4001, "dnp": False,
+              "bom_note": "n" * 5000, "other_cells": "o" * 5000, "bom_hold": "already held"},
+             {"designator": ", ".join(f"C{i}" for i in range(3000)), "mpn": "GRM188R71C104KA01D", "qty": "3000"}]
+    T.cap_lines(lines)
+    a, b = lines
+    assert len(a["designator"]) == 80000 and a["value"] == "" and a["datasheet"] == "" and a["description"] == "d" * 4000 and len(a["bom_note"]) == 5000, a
+    assert a["bom_hold"].startswith("already held; ") and "'value' is 1001 characters long (the most read there is 1000)" \
+        in a["bom_hold"] and "'datasheet' is 4001 characters long (the most read there is 4000)" in a["bom_hold"], a
+    assert "bom_hold" not in b and T.count_refs(b["designator"]) == 3000
+
+
+def test_the_size_search_does_not_grow_with_the_square_of_the_text():
+    # called directly with a text no reader would pass: 80,000 characters took minutes
+    for unit in ("0603 ", "RC0603FR-0710KL, ", "EIA 0603 ", "mm 0603 ", "0603 metric ", "0603-"):
+        for strict in (False, True):
+            t = time.time()
+            SP.chip_size((unit * 20000)[:80000], strict=strict)
+            assert time.time() - t < 5, (unit, strict, time.time() - t)
+    # and what it reads is what it read: the text next to the code decides, however long the text before it
+    for text, want in (("R_0603_1608Metric", "0603"), ("Capacitor SMD 0603 (1608 Metric), square end terminal", "0603"),
+                       ("SRR1210A", None), ("CMR-1206S", None), ("RES-0603-10k", "0603"), ("43045-1210", None),
+                       ("4x0603", None), ("0603USB", None), ("RESC1608X55N", "0603"), ("0603 [mm]", "0201"),
+                       ("C0805-10uF", "0805"), ("FV1206-1", None), ("10k 0603 1%", "0603")):
+        assert SP.chip_size(text) == want, (text, SP.chip_size(text), want)
+        pad = "resistor thick film " * 200                         # 4,000 characters of words before it
+        assert SP.chip_size(pad + text) == want, (text, SP.chip_size(pad + text))
+        assert SP._in_part_number("X" * 500 + "-0603", 501, 505) and not SP._in_part_number("x " * 300 + "RES-0603", 604, 608)
+    long = "0603 " + "resistor " * 3000                            # past the most the search reads: the head is read
+    assert len(long) > SP.CHIP_TEXT_MAX and SP.chip_size(long) == "0603"
+
+
+# ---------------------------------------------------------------- a long description is read
+@lite
+def test_a_description_of_1400_characters_is_read_whole_and_the_line_released(tmp_path):
+    desc = ("Generic 0603 thick film chip resistor for general purpose use; " * 30)[:1400].strip()   # Flux.ai's style
+    assert 1300 < len(desc) <= 1400 and T.CELL_MAX < len(desc) < T.CELL_MAX_BY_FIELD["description"] == 4000
+    bom = _bom(tmp_path, f'R1,1,10k,0603,Yageo,RC0603FR-0710KL,"{desc}"', "R9,1,1k,0603,,,")
+    ln = T.read_bom(bom)[0][0]
+    assert ln["description"] == desc and "bom_hold" not in ln, ln
+    items = _librarian(tmp_path, bom)                              # built from the whole line, as before the cap
+    assert not [h for i in items for h in i.get("hold_reasons") or [] if "characters long" in h or "not read" in h], items
+    assert desc in json.dumps(items[0]) and items[1]["status"] == "ready", items[0]
+    ln = T.read_bom(_bom(tmp_path, 'R1,1,10k,0603,Yageo,RC0603FR-0710KL,"{}"'.format("d" * 4001)))[0][0]
+    assert "Description" in ln["bom_hold"] and "4001 characters long (the most read there is 4000)" in ln["bom_hold"], ln
+    ln = T.read_bom(_bom(tmp_path, 'R1,1,"{}",0603,Yageo,RC0603FR-0710KL,x'.format("1" * 1001)))[0][0]
+    assert "Value" in ln["bom_hold"] and "(the most read there is 1000)" in ln["bom_hold"], ln   # the others keep 1,000
+    t = time.time()                                                 # the slowest pattern found at the cap
+    for unit in (" ", "0603 ", "10uF ", "RC0603FR-0710KL, ", "a,"):
+        _librarian(tmp_path, _bom(tmp_path, 'R1,1,10k,0603,,,"{}"'.format((unit * 4000)[:3999] + "x"), name="slow.csv"))
+    assert time.time() - t < 30, time.time() - t
+
+
+# ---------------------------------------------------------------- step-gen: the bound, and the specs it built before
+@lite
+def test_step_gen_takes_up_to_4096_pins_and_makes_a_2500_ball_package_quickly(tmp_path):
+    assert SG.MAX_COUNT == 4096                                     # the largest real BGAs have about 2,900 balls
+    bga = json.loads(next(f for f in sorted(PKG.rglob("BGA-*.json"))).read_text(encoding="utf-8-sig"))
+    for k in ("depopulated", "ball_map"):
+        bga.pop(k, None)
+    bga.update(name="BGA-2500", rows=50, cols=50, pin_count=2500, body_length={"nom": 52.0}, body_width={"nom": 52.0})
+    f = tmp_path / "bga.json"
+    f.write_text(json.dumps(bga))
+    t = time.time()
+    code, text = _cli("step-gen", f, "-o", tmp_path / "bga.step")
+    assert code == 0 and (tmp_path / "bga.step").stat().st_size > 100000 and time.time() - t < 30, (code, text, time.time() - t)
+    for change in ({"pin_count": 4097}, {"rows": 5000}, {"rows": 100, "cols": 100, "pin_count": 10000},
+                   {"rows": 200, "cols": 200, "pin_count": 100}, {"rows": 65, "cols": 64}):
+        f.write_text(json.dumps(dict(bga, **change)))
+        t = time.time()
+        code, text = _cli("step-gen", f, "-o", tmp_path / "no.step")
+        assert _plain(code, text) and "4096" in text and not (tmp_path / "no.step").exists() and time.time() - t < 5, (change, text)
+
+
+@lite
+def test_step_gen_still_builds_a_spec_with_notes_of_its_own_or_a_bare_number(tmp_path):
+    # both built before the check was added: keys the builder does not know (a note, the datasheet's name) are not
+    # read, and a dimension written as a bare number is its nominal
+    n = 0
+    for src in sorted(PKG.glob("*.json")):
+        spec = json.loads(src.read_text(encoding="utf-8-sig"))
+        base = SG.generate(str(src))[0]
+        f = tmp_path / "s.json"
+        f.write_text(json.dumps(dict(spec, my_note="hand note", datasheet="x.pdf")))
+        assert SG.generate(str(f))[0] == base, src.name
+        for k, v in spec.items():
+            if isinstance(v, dict) and set(v) <= {"min", "nom", "max", "tol"} and (v.get("max") or v.get("nom")):
+                num = v["nom"] if "nom" in v else v["max"]
+                f.write_text(json.dumps(dict(spec, **{k: num})))
+                try:
+                    SG.generate(str(f))
+                except ValueError as e:
+                    assert "isn't valid" not in str(e), (src.name, k, str(e))   # not refused by the check
+                n += 1
+    assert n > 15, n
+    soic = json.loads((PKG / "SOIC-8_3.9x4.9mm_P1.27mm.json").read_text(encoding="utf-8-sig"))
+    f.write_text(json.dumps(dict(soic, body_width=3.9, note="x")))
+    want = SG.generate(dict(soic, body_width=3.9))[0]              # as the builder takes the same dict
+    assert SG.generate(str(f))[0] == want
+    for change, word in (({"body_width": "3.9"}, "body_width"), ({"body_width": True}, "body_width"),
+                         ({"pin_count": {"nom": 8}}, "pin_count"), ({"body_width": {"nom": 3.9, "note": "x"}}, "body_width"),
+                         ({"body_width": -3.9}, "body_width")):
+        f.write_text(json.dumps(dict(soic, **change)))
+        code, text = _cli("step-gen", f, "-o", tmp_path / "x.step")
+        assert _plain(code, text) and word in text and "no 3D model made" in text, (change, code, text)
+
+
+# ---------------------------------------------------------------- hand edits: the inside of the file too
+@lite
+def test_edits_of_the_wrong_shape_inside_are_refused_like_a_damaged_file(tmp_path):
+    plan = tmp_path / "plan.json"
+    plan.write_text("[]")
+    f = tmp_path / FE.FILE
+    for bad in ({"A": {"rename": "T=1"}}, {"A": {"rename": []}}, {"A": {"rename": {"T": {"x": 1}}}}, {"A": {"same_net": 5}},
+                {"A": {"same_net": ["T,R"]}}, {"A": {"same_net": [["T", 2, None]]}}, {"A": {"same_net": [[["T"], "R"]]}},
+                {"A": {"hole": "big"}}, {"A": {"hole": True}}, {"A": {"hole": [1]}}, {"A": {"rename": {"T": "1"}},
+                                                                                     "B": {"rename": "T=1"}}):
+        f.write_text(json.dumps(bad))
+        for call in (lambda: FE.load(tmp_path), lambda: FE.edit(plan, "PART-D", "rename", pairs=["T=1"], by="o", got=GOT),
+                     lambda: FE.apply(FE.for_part(FE.load(tmp_path), "A"), {"spec": dict(GOT["spec"]), "symbol": {"pins": []}})):
+            try:
+                call()
+            except FE.DamagedEdits as e:
+                assert str(f) in str(e) and "nothing is saved over it" in str(e), e
+            else:
+                raise AssertionError(f"{bad!r} was read as edits")
+        assert json.loads(f.read_text()) == bad                    # never saved over
+        code, text = _cli("fp-edit", "--part", "A", plan, "show")
+        assert _plain(code, text) and "cannot be read" in text, (bad, code, text)
+    good = {"A": {"rename": {"T": "1", "R": 2}, "same_net": [["1", "2"], ["3", "4"]], "hole": 0.8, "by": "oliver", "at": "2026-12-06"},
+            "B": {"hole": 1, "rename": {}, "same_net": []}, "C": {}}
+    f.write_text(json.dumps(good))
+    assert FE.load(tmp_path) == good
+    res, notes = FE.apply(FE.for_part(FE.load(tmp_path), "A"), {"spec": json.loads(json.dumps(GOT["spec"])), "symbol": {"pins": []}})
+    assert [p["number"] for p in res["spec"]["pad_table"]["pads"]] == ["1", "2"], res
+
+
+@lite
+def test_an_edit_that_waits_for_another_command_says_so(tmp_path, monkeypatch):
+    from ecadlib.approvals import plan_lock_dir
+    plan = tmp_path / "plan.json"
+    plan.write_text("[]")
+    monkeypatch.setattr(FE, "WAIT_SAY", 0.3)
+    holding, release = threading.Event(), threading.Event()
+
+    def hold():
+        with fsutil.plan_lock(plan_lock_dir(plan), wait=True):
+            holding.set()
+            release.wait(10)
+    th = threading.Thread(target=hold, daemon=True)
+    th.start()
+    assert holding.wait(5)
+    threading.Timer(1.2, release.set).start()
+    err = io.StringIO()
+    t = time.time()
+    with contextlib.redirect_stderr(err):
+        FE.edit(plan, "P1", "rename", pairs=["T=1"], by="o", got=GOT)
+    th.join(5)
+    assert time.time() - t >= 0.9 and "P1" in FE.load(tmp_path)    # it waited, then saved
+    assert err.getvalue().count("waiting for another ecadlib command to finish") == 1, err.getvalue()
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):                           # nobody holds it: nothing said
+        FE.edit(plan, "P2", "rename", pairs=["T=1"], by="o", got=GOT)
+    assert err.getvalue() == "" and set(FE.load(tmp_path)) == {"P1", "P2"}
