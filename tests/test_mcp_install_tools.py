@@ -63,8 +63,9 @@ def _fake_export(ws, monkeypatch):
 
 def _snapshot(*roots, skip=()):
     out = {}
+    skip = [Path(s).resolve() for s in skip]          # macOS: tmp_path is under /var, the workspace's root under /private/var
     for r in roots:
-        for d, _, files in os.walk(r):
+        for d, _, files in os.walk(Path(r).resolve()):
             for f in files:
                 p = Path(d) / f
                 if not any(p == s or s in p.parents for s in skip):
