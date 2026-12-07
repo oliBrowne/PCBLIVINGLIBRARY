@@ -1034,7 +1034,8 @@ def second_read(reader, job, first, first_pins, model):
         src_hash = hashlib.sha256(source[1] if source[0] == "base64" else ("url" + source[1]).encode()).hexdigest()
         key = "check-" + D.ResultCache.key(src_hash, cm, job["part"], job.get("package"), order or [0, None],
                                            f"{reader.effort}|check:{version(positions, pads)}")
-        msg, via = reader.check_message(job, cm, headers, body, key, len(order) if order else None)
+        msg, via = reader.check_message(dict(job, sent_pages=order) if order else job, cm, headers, body, key,
+                                        len(order) if order else None)   # (sent_pages: which datasheet page is which)
         second, pins, instr = parse(msg)
     except Unavailable as e:
         rec.update(status="unchecked", why=str(e), compared=[], agreed=[], disagreed=[], not_compared=[])

@@ -97,6 +97,9 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **Page numbers in a free read match what your assistant was shown.** A held part said "page 93" for a read of 6
+  pages: messages name the datasheet's own pages while the read's pictures counted from 1. Each picture is now
+  labelled with its datasheet page, and the feedback to a paid read names the page as that model was sent it.
 - **Shared store (still switched off): a snapshot is dated by when the store made it**, not by its download. One
   made more than 9 days ago, or with no date, builds no part.
 - **Shared store: only two datasheet reads by two different AI models, from two contributors, confirm a part**, and

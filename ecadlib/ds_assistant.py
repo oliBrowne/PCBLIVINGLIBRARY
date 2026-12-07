@@ -144,6 +144,27 @@ def _put(path, data):
     return True
 
 
+def datasheet_pages(job, pdf):
+    """The datasheet's own page number of each page of sent.pdf, in order, or None when they are 1, 2, 3 ... or not
+    known. A read sends a few picked pages (job offset: their original numbers; a cross-check's second read: sent_pages,
+    the same pages reversed); ecadlib's messages (not_built, the land page a read left out) cite the datasheet's own
+    numbers, while page-NN.png and sent.pdf count from 1 (e2e 2026-12-07: "page 93" cited for a 6-page read)."""
+    sent, off = job.get("sent_pages"), job.get("offset")
+    if not isinstance(sent, list):
+        if str(job.get("key") or "").startswith(KINDS):   # another read's offset is not this one's pages
+            return None
+        sent = off if isinstance(off, list) else None
+        if sent is None and isinstance(off, int) and not isinstance(off, bool) and off > 0:
+            from .datasheet import pdf_pages
+            sent = list(range(off + 1, off + 1 + (pdf_pages(pdf) or 0)))
+    if not sent or not all(isinstance(p, int) and not isinstance(p, bool) for p in sent):
+        return None
+    from .datasheet import pdf_pages
+    if pdf_pages(pdf) != len(sent) or sent == list(range(1, len(sent) + 1)):
+        return None
+    return list(sent)
+
+
 def request(base, job):
     """Write this request's folder (the pages, the instructions, the schema) and the READ_ME index -> the folder."""
     d = folder(base, job)
@@ -151,7 +172,7 @@ def request(base, job):
     if (d / "answer.json").is_file() and not same_request(d, job):   # an answer to no request this folder knows (its
         (d / "answer.json").replace(d / "answer.other-request.json")   # job.json gone or another's): set aside, never
     content, system = _blocks(job)                                    # taken for this one once job.json is written
-    files, texts, links, n_img = [], [], [], 0
+    files, texts, links, n_img, dpages = [], [], [], 0, None
     for b in content:
         if not isinstance(b, dict):
             continue
@@ -161,6 +182,7 @@ def request(base, job):
             new = _put(d / "sent.pdf", pdf)
             files.append("sent.pdf")
             files += _pages(pdf, d, again=new)
+            dpages = datasheet_pages(job, pdf)
         elif b.get("type") == "document" and src.get("type") == "url":
             links.append(str(src.get("url") or ""))
         elif b.get("type") == "image" and src.get("type") == "base64":
@@ -173,6 +195,7 @@ def request(base, job):
     if not files and not links and job.get("data"):          # a job without a built body: its whole PDF
         new = _put(d / "sent.pdf", job["data"])
         files += ["sent.pdf"] + _pages(job["data"], d, again=new)
+        dpages = datasheet_pages(job, job["data"])
     if not texts:
         from .datasheet import task_text
         texts.append(task_text(job.get("part"), job.get("package")))
@@ -211,12 +234,17 @@ def request(base, job):
            "matching schema.json (no comments, no text around it). Leave a value out, or empty, when the pages do not "
            "print it: a guessed number is worse than none, because ecadlib holds a part with a missing value but may "
            "build a wrong one.", "", "## Files", ""]
-    md += [f"- {f}" for f in files] or ["- (no pages: open the link below)"]
+    if dpages:                                               # which datasheet page each picture is
+        md += [f"These are pages {', '.join(map(str, dpages))} of the datasheet, in that order (sent.pdf has them as its "
+               f"pages 1-{len(dpages)}). In answer.json cite a page by its number in sent.pdf, as schema.json says; "
+               "ecadlib's own messages about this read name the datasheet's page numbers.", ""]
+    md += [f"- {f}" + (f" (datasheet page {dpages[int(f[5:7]) - 1]})" if dpages and re.fullmatch(r"page-\d\d\.png", f)
+                       and int(f[5:7]) <= len(dpages) else "") for f in files] or ["- (no pages: open the link below)"]
     md += [f"- link (not downloaded here): {u}" for u in links]
     md += ["", "## Task", "", *texts, "", "## Instructions (the model's system prompt)", "", system or "(none)", ""]
     _put(d / "request.md", "\n".join(md))
-    _put(d / "job.json", json.dumps({k: job.get(k) for k in ("part", "name", "package", "url", "key", "n_pages")},
-                                    indent=1, default=str))
+    _put(d / "job.json", json.dumps({**{k: job.get(k) for k in ("part", "name", "package", "url", "key", "n_pages")},
+                                     **({"datasheet_pages": dpages} if dpages else {})}, indent=1, default=str))
     try:                                                     # listed at once (the run's end lists exactly its own)
         had = json.loads((Path(base) / "waiting.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -461,6 +489,9 @@ def describe(base, d):
          "has_pdf": (d / "sent.pdf").is_file(), "schema_id": schema_id(d), "answered": (d / "answer.json").is_file()}
     if not _has_pages(d):
         r["needs_pdf"] = str(pdf_folder(base) / pdf_name(job.get("part")))
+    dp = job.get("datasheet_pages")
+    if isinstance(dp, list) and dp and all(isinstance(p, int) for p in dp):   # page N here is datasheet page dp[N-1]
+        r["datasheet_pages"] = dp
     return r
 
 
