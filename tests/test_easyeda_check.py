@@ -284,6 +284,38 @@ def test_the_benchmarks_easyeda_parts_are_built_right_or_not_at_all():
         assert got[mpn][0].startswith("standard:") and got[mpn][0].endswith(":" + land) and got[mpn][1], (mpn, got[mpn])
 
 
+def _case(mpn):
+    from ecadlib.eval import runner as R
+    data = json.loads((Path(R.__file__).parent / "sets" / "kicad-v1.json").read_text(encoding="utf-8"))
+    c = next(c for c in data["cases"] if c["mpn"] == mpn)
+    er = R.load_errata("kicad-v1")
+    return c, er, R.reference_numbers(c, er, data["references"])
+
+
+def test_a_land_checked_by_hand_scores_a_part_any_source_built():
+    """ISL8117FVEZ (live benchmark 2026-12-07): the set's KiCad reference is TI's HTSSOP-16 with a 3.4 x 5 mm exposed
+    pad; Renesas M16.173A has 3 x 3, and the set's errata hold its land checked by hand. The standard land built for it
+    (EP 3 x 3, pads 1.55 x 0.4 at +-2.875) follows that land, so it is scored right whichever source built it, not only
+    a datasheet read. LTV-352T's EasyEDA land (1.3 x 0.595 at +-3.15) is not Lite-On's (1.0 x 0.8 at +-3.25): still a
+    miss."""
+    from ecadlib import footprint_bench as B
+    from ecadlib.eval import runner as R, score as S
+    c, er, ref = _case("ISL8117FVEZ")
+    mine = B.numbers(_std("HTSSOP-16-1EP_4.4x5mm_P0.65mm_EP3x3mm"))
+    sc = S.score(mine, ref, None, None, None)
+    assert not sc["pass"]
+    assert R.other_source_land("standard", sc, er.get(c["mpn"]), mine) is True
+    assert R.other_source_land("datasheet", sc, er.get(c["mpn"]), mine) is False   # the read's own path decides that
+    c, er, ref = _case("LTV-352T")
+    ee = [("1", -3.15, -1.27), ("2", -3.15, 1.27), ("3", 3.15, 1.27), ("4", 3.15, -1.27)]
+    mine = B.numbers(_fp([(n, x, y, 1.3, 0.595) for n, x, y in ee]))
+    sc = S.score(mine, ref, None, None, None)
+    assert not sc["pass"] and R.other_source_land("easyeda", sc, er.get(c["mpn"]), mine) is False
+    maker = B.numbers(_fp([(n, x * 3.25 / 3.15, y, 1.0, 0.8) for n, x, y in ee]))
+    sc = S.score(maker, ref, None, None, None)
+    assert R.other_source_land("easyeda", sc, er.get(c["mpn"]), maker) is True
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

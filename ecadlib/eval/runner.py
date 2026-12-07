@@ -706,6 +706,17 @@ def hand_land(errata, mine, spec, fields, body):
     return bool(S.only_maker_land(fields, S.maker_land(mine, dict(spec or {}, land=hl)), body))
 
 
+def other_source_land(src, sc, errata, mine):
+    """A part built by another source (EasyEDA, the standard land) is right by the maker's land when its pads miss
+    KiCad's only where the case's land checked by hand (errata "land") has them: the hand-checked land is the truth
+    whoever built the part (ISL8117FVEZ, live benchmark 2026-12-07: the standard 3 x 3 mm exposed-pad land, which is
+    Renesas M16.173A's; KiCad's reference is TI's 3.4 x 5). A datasheet read keeps its own path (reads_own_land), and
+    with no hand-checked land KiCad's verdict stands."""
+    if src in ("datasheet", "none") or sc["pass"] or (sc["fields"].get("pads") or {}).get("ok", True):
+        return False
+    return bool(hand_land(errata, mine, None, sc["fields"], None))
+
+
 def unverified(row):
     """Built, wrong by KiCad, and right only by the read's own numbers (its land, or its body with nothing else bearing
     it out): not counted right, and not proved wrong."""
@@ -1020,7 +1031,7 @@ def run(set_name="kicad-v1", out="out/eval/run", limit=None, model=None, record=
                      # right by the maker's land only when a land checked by hand against the datasheet (the
                      # errata's "land") is the one built: the read's own land is the answer being scored, and a
                      # misread agrees with itself (full review 2026-11-10, 3.1). Without one: unverified
-                     "kicad_differs_maker_land": bool(own_land and hand),
+                     "kicad_differs_maker_land": bool(own_land and hand) or other_source_land(src, sc, erratas.get(c["mpn"]), mine),
                      "land_unverified": bool(own_land and hand is None),
                      "land_contradicted": bool(own_land and hand is False),
                      # a courtyard-only miss (every pad is KiCad's) around the read's body: the body must be borne out

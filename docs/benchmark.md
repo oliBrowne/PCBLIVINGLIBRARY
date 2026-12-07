@@ -293,5 +293,11 @@ report now says how many of them were held (`outcome.built_wrong_held` in report
 2026-12-07 built 10 wrong, all from EasyEDA footprints and all held; EasyEDA footprints are now checked against the
 standard land and the package's pin count before use (`ecadlib/easyeda_check.py`), and the 10 answers replayed through
 that check give 6 on KiCad's land, BTS6143D not built from EasyEDA, and 3 that still differ from KiCad (LTV-352T and
-FDMT800100DC on EasyEDA's land, ISL8117FVEZ on the standard land EasyEDA's exposed-pad size names), which need their
-datasheets to judge.
+FDMT800100DC on EasyEDA's land, ISL8117FVEZ on the standard land EasyEDA's exposed-pad size names). Checked against
+the makers' datasheets, none of those 3 is a bad land: ISL8117FVEZ's 3 x 3 mm exposed pad is Renesas M16.173A's (KiCad's
+reference is TI's 3.4 x 5); FDMT800100DC's EasyEDA land is the older Fairchild recommended land within about 0.15 mm,
+numbering the drain pad 8 (its own symbol does too) where the errata number it 9; LTV-352T's pads sit where KiCad's do,
+sized 1.3 x 0.6 where Lite-On prints 1.0 x 0.8 at 0.1 mm wider spacing (KiCad's 2.0 x 0.64 is not Lite-On's either).
+A land checked by hand in the errata now scores a part right whichever source built it, not only a datasheet read, so
+ISL8117FVEZ on the standard land counts right; LTV-352T's land was added to the errata and its EasyEDA land still
+counts wrong.
