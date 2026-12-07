@@ -929,10 +929,23 @@ def _lga_fit(spec, pads):
     return dict(spec, body_length=_d(Bx), body_width=_d(By), terminals=terms, rotation=rot)
 
 
-MAX_COUNT = 10000        # pins / rows / columns of one package: the largest made have a few thousand (LGA-7529, big
-#                          BGAs); 100,000 typed by mistake ran for minutes with nothing said
+MAX_COUNT = 4096         # pins / rows / columns of one package: the largest made have under 3,000 (big BGAs, LGA
+#                          sockets). 10,000 took 34 s and wrote an 89 MB file; 100,000 ran for minutes, nothing said
 MAX_MM = 1000.0          # a package dimension in mm: a metre is no package (1e308 overflowed inside the builder)
 _COUNTS = ("pin_count", "pins_left_right", "pins_top_bottom", "rows", "cols")    # footprint_gen.COUNTS
+
+
+def _as_written_by_hand(spec):
+    """The spec as the schema is asked about it, for the two harmless shapes a hand-written file has that this
+    builder always took (and `footprint gen` refuses): a key of its own the builder never reads (a note, the
+    datasheet's file name) is left out, and a dimension written as a bare number (\"body_width\": 3.9) is its nominal
+    ({\"nom\": 3.9}). Everything else is checked as written; the builder gets the file's own spec."""
+    if not isinstance(spec, dict):
+        return spec
+    from . import footprint_gen as F
+    known, dims = F.schema_keys()
+    return {k: {"nom": v} if k in dims and isinstance(v, (int, float)) and not isinstance(v, bool) else v
+            for k, v in spec.items() if k in known}
 
 
 def spec_problem(spec):
@@ -948,7 +961,8 @@ def spec_problem(spec):
                 yield from numbers(x, f"{path}/{k}")
         elif isinstance(v, (int, float)) and not isinstance(v, bool):
             yield path, v
-    for path, v in numbers(spec, ""):
+    read = _as_written_by_hand(spec)                # a key the builder never reads is not checked either
+    for path, v in numbers(read, ""):
         if isinstance(v, float) and not math.isfinite(v):
             return f"{path} is not a number a package can have ({v})"
         if abs(v) > MAX_MM and path.split("/")[0] not in _COUNTS and path.split("/")[0] not in ("pad_table", "source"):
@@ -957,10 +971,15 @@ def spec_problem(spec):
         v = spec.get(k) if isinstance(spec, dict) else None
         if isinstance(v, (int, float)) and not isinstance(v, bool) and v > MAX_COUNT:
             return f"{k} is {v:g}: more than any package has (the most taken is {MAX_COUNT})"
+    grid = [spec.get(k) for k in ("rows", "cols")] if isinstance(spec, dict) else []
+    if all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in grid) and grid and grid[0] * grid[1] > MAX_COUNT:
+        # every place of the grid is worked through, whatever pin_count says (200 x 200 ran out of memory)
+        return (f"rows x cols is {grid[0]:g} x {grid[1]:g} = {grid[0] * grid[1]:g} ball places: more than any package "
+                f"has (the most taken is {MAX_COUNT})")
     from . import footprint_gen as F
     from jsonschema import ValidationError
     try:
-        F.validate(spec)
+        F.validate(read)
     except ValidationError as e:
         where = "/".join(map(str, e.absolute_path))
         return f"the package spec isn't valid{' at ' + where if where else ''}: {e.message}"

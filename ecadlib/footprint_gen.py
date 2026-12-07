@@ -1235,15 +1235,27 @@ def descr(spec, r):
 _VALIDATOR = []
 
 
-def validate(spec):
-    """Raise jsonschema.ValidationError (the best match, as jsonschema.validate does) when the spec breaks the schema.
-    The validator is built once: jsonschema.validate re-checks the whole schema on every call (~80 ms)."""
+def _validator():
     import jsonschema                                   # a runtime dependency: never skip validation silently
     if not _VALIDATOR:
         schema = json.loads((Path(__file__).with_name("package_schema.json")).read_text(encoding="utf-8"))
         cls = jsonschema.validators.validator_for(schema)
         cls.check_schema(schema)
         _VALIDATOR.append(cls(schema))
+    return _VALIDATOR[0]
+
+
+def schema_keys():
+    """(every top-level key a package spec may have, those of them that are a toleranced dimension), from the schema."""
+    props = _validator().schema["properties"]
+    return set(props), {k for k, v in props.items() if v.get("$ref") == "#/$defs/dim"}
+
+
+def validate(spec):
+    """Raise jsonschema.ValidationError (the best match, as jsonschema.validate does) when the spec breaks the schema.
+    The validator is built once: jsonschema.validate re-checks the whole schema on every call (~80 ms)."""
+    import jsonschema
+    _validator()
     err = jsonschema.exceptions.best_match(_VALIDATOR[0].iter_errors(spec))
     if err is not None:
         raise err
