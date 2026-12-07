@@ -99,6 +99,34 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 - **A ROHM drawing page headed "Physical Dimension Tape and Reel Information" is sent to the datasheet read**; it
   was taken for a tape-and-reel page, so parts like BD33KA5WF were read without their package drawing.
+- **Fewer holds on what a read says it could not read, when the build does not use it.** A two-terminal part whose
+  maker's land sizes the pads is no longer held for an unsure terminal width (SRP4020-2R2M is now released on the
+  PDF's own land numbers). A note about "pad" numbering, positions or size no longer says the part "would be built
+  without" an exposed pad it does not have; it holds as the pads, saying they would be built as the read guessed
+  them.
+- **More maker lands are confirmed by the datasheet's own text.** A family sheet's land table (Panasonic FK cans:
+  one row per size code) is now checked on the row whose size code the part's own ordering line prints, with the gap,
+  pad length and pad width told apart by the table's and the drawing's letters; a read that is not that row is held
+  as disagreeing. A standard part and its vibration-proof twin on one line are told apart only by the column header
+  over each and the land page's section headings, else the part stays held. The row is taken only from the ordering
+  table's size-code column, the case size the row prints must be on the part's line, the PDF must be of the one
+  series the part number carries, and when the land page heads its tables ("Standard products") the column header
+  over the part number must name that heading, twin or not (EEE-FC1V101P, whose list prints only "Part No.", stays
+  held). A lone land drawing printed at 2:1 and IHLP sheets with two captioned layouts are not confirmed: wrong lands
+  agreed on the real sheets. A saved second read that names another
+  part of the series is no longer used, and a polarized part whose read-built land has no polarity mark is not
+  released.
+- **KiCad's own land found by name in three more cases.** A pin count that KiCad writes with a leading zero now
+  matches the maker's plain one (Hirose DF13-2P-1.25DSA is KiCad's Hirose_DF13-02P-1.25DSA; DF13-2P still never
+  matches DF13-12P or DF13-20P, and DSA never DS). A size such as "3.5mm" in a KiCad name is no longer taken for the
+  part number (Jack_3.5mm_CUI_SJ-3523-SMT_Horizontal). A short all-digit part number right after its maker's name
+  (BatteryHolder_Keystone_1042_1x18650 for Keystone 1042) is picked only when the BOM and the part search name that
+  maker, and it is still compared with the datasheet's land before release.
+- **The free check of a symbol's pins against the datasheet text reads more tables, and one false agreement is
+  gone.** A transistor's terminal word ("drain") now confirms a pin only as its row's own name, never inside a spec
+  line ("ID drain current VGS = 5 V" had confirmed D on pin 5). A pin's active-low bar is taken from its own row in
+  the PDF (bars printed letter by letter, "#1" pin numbers, a bar over a name with a small subscript after it), and
+  is only ever added.
 - **Shared store (still switched off): a snapshot is dated by when the store made it**, not by its download. One
   made more than 9 days ago, or with no date, builds no part.
 - **Shared store: only two datasheet reads by two different AI models, from two contributors, confirm a part**, and
@@ -148,6 +176,10 @@ From the 2026-11-23 code review. None of these was seen being used.
 - **Cut features:** the Nexar part search no longer asks for prices or stock, and `kicad-pcm` no longer packages
   SPICE model folders.
 
+- **Wide SOIC from the distributor gets its standard land.** DigiKey's '16-SOIC (0.295", 7.50mm Width)' has no "W"
+  in it, so it was read as a narrow SOIC and found no land at all. A SOIC 7 mm or more wide is now the wide body
+  (KiCad's SOIC-16W_7.5x10.3mm, SOIC-24W_7.5x15.4mm). Widths whose lands differ in pads (SOIC-20W and SOIC-28W
+  come in two lengths, 8-SOIC 5.30 mm too) still give no land.
 - **Right parts held by how the pinout drawing is drawn.** A KiCad symbol matched by name is checked against the
   datasheet's pinout drawing before it is released. Three kinds of drawing held right parts: a QFN drawn with its
   leads only, no number on the exposed pad, while the symbol has the pad as its last pin, on ground (BQ25601); a
@@ -275,6 +307,21 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   network, MELF, thermistor ...), and short codes must still be understood.
 
 ### Changed
+
+- **A package only the BOM names is held until something confirms it.** A line with a maker part number whose
+  Footprint cell or description names the package was built on that package with nothing to say the BOM was right:
+  on 589 real open-source BOMs, B130LAW-7-F (SOD-123) was built on the BOM's SOD-323, SS34FA on SMC, a 1206 fuse on
+  an 0603 land. Such a part is now held, and the reason says which case it is and what to do: no part search ran
+  (add a free DigiKey or Mouser key), the listing names another package or none ecadlib can compare, several makers
+  list the number, no listing was found, or the line is do-not-populate. In every case you can compare the land
+  with the datasheet and release the part, or pick the footprint yourself, which settles the hold. Confirmed, so
+  released as before: a part search listing that names the land built, the part number's own size or package code
+  when it names that land (`RC0603FR-0710KL`, `TPS54331DR` on SOIC-8), KiCad's own symbol-and-footprint pair, a
+  KiCad footprint named after the part, a symbol in your own library that carries the same footprint. Not affected:
+  lines with no part number (or with `RED`, `0603`, `Conn_01x04` in that cell), and lines that name no package (the
+  land came from the part search or KiCad). Expect fewer ready parts on a run with no distributor keys: on the 145
+  real BOMs that have such parts, about one ready part in six is now held. The bundled demo shows it: 3 ready and 4
+  held (the LED waits), where it was 4 and 3. See [docs/part-lookup-keys.md](docs/part-lookup-keys.md).
 
 - **Fingerprint schema 8.** Libraries released earlier show no change after the upgrade: a part with no copper
   besides its pads keeps the same hashes, and older releases are compared through their saved files.

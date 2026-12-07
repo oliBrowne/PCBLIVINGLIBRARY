@@ -12,7 +12,9 @@ from tests import test_datasheet as TD, test_librarian as TL
 
 FIX = Path(__file__).parent / "fixtures" / "kicad"
 FPS = Path(__file__).parent.parent / "out" / "footprints" / "ecadlib.pretty"
-CHECKED = ("TPS1234DSGR", "EEPART1")     # held to verify (ordering-suffix symbol, EasyEDA conversion), released anyway
+# held to verify (ordering-suffix symbol, EasyEDA conversion; since 2026-12-06 the two parts whose package only the
+# BOM names: no part search runs here), released anyway
+CHECKED = ("TPS1234DSGR", "EEPART1", "RES-0603-10k", "LED-RED-0603")
 REVIEWER = "Test Reviewer <reviewer@example.com>"
 
 
@@ -195,7 +197,7 @@ def test_plan_fields_escaping_and_names():
     with tempfile.TemporaryDirectory() as d:
         plan, items, http = _plan(d)
         data = json.loads(plan.read_text())
-        it = next(i for i in data if i["name"] == "RES-0603-10k")
+        it = next(i for i in data if i["name"] == "TPS1234DSGR")     # (ready by itself: a renamed part keeps no --allow)
         it["name"] = "RES 10k/0603"
         it["description"] = 'Resistor "10k" C:\\path\nsecond line'
         it["parameters"].append({"name": "Note (int'l)", "value": "a\\b \"c\""})
