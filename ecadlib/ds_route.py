@@ -541,6 +541,11 @@ DIM_SYM = re.compile(r"(?:[A-Za-z]{1,3}\d{0,2}|[\u03b8\u0398\u03b1]\d?)")       
 DIM_KEY = {"D", "E", "b", "e", "L", "D1", "E1", "HD", "HE"}
 DIM_COLS = {"min": "min", "min.": "min", "nom": "nom", "nom.": "nom", "typ": "nom", "typ.": "nom", "max": "max", "max.": "max"}
 ELECTRICAL = re.compile(r"\b(parameter|conditions?|test)\b", re.I)
+# A land-pattern table names pads, not the part: Microchip's RECOMMENDED LAND PATTERN prints "Contact Pitch  E  1.27"
+# beside C, X1 and Y1, and read as package dimensions its E (pitch) "conflicts" with the lead span E (ATECC608A
+# SOIC-8 p77, MCP test 2026-12-01: a correct 6 mm span was rejected for it).
+# Its own rows only: the package table of a Microchip DFN says "Contact Width b" and "Exposed Pad Width E2" too.
+LAND_ROW = re.compile(r"contact pad|contact pitch|land pattern|distance between pads|center pad", re.I)
 UNIT_HEAD = (("mm", re.compile(r"millimet|^mm$|\(mm\)", re.I)), ("in", re.compile(r"inch", re.I)),
              ("mil", re.compile(r"^mils?$|\(mils?\)", re.I)))
 
@@ -590,6 +595,8 @@ def _dim_table(tb, page_unit):
     sym_col = max(range(first), key=lambda k: sum(1 for r in body if k < len(r) and DIM_SYM.fullmatch(_sym(r[k]))),
                   default=None)
     if sym_col is None:
+        return None
+    if any(LAND_ROW.search(" ".join(r[:sym_col + 1])) for r in rows):
         return None
     out = {}
     for r in body:
@@ -1345,7 +1352,9 @@ def prices(model, prompt_tokens=0):
     p = D.price_of(model)                             # Claude's table, else ecadlib.llm (a local endpoint is $0)
     if not p:
         return None
-    lp = LONG_PROMPT.get(model)
+    # by the model's plain name: a dated snapshot (claude-haiku-5-5-20260115) or a Bedrock id (us.anthropic.claude-...)
+    # is the same model at the same prices, and missed this table (full review 2026-11-23, 4.3)
+    lp = LONG_PROMPT.get(D.base_model(model))
     if lp and prompt_tokens > lp[0]:
         p = lp[1]
     return p
@@ -1392,7 +1401,7 @@ def usage_usd(model, usage, batch=False):
     p = prices(model, tin + cw + cr)
     if not p:
         return None
-    read = CACHE_READ.get(model, p[0] * 0.1)
+    read = CACHE_READ.get(D.base_model(model), p[0] * 0.1)
     usd = (tin * p[0] + cw * p[0] * D.CACHE_WRITE + cr * read + tout * p[1]) / 1e6
     return round(usd * (D.BATCH_DISCOUNT if batch else 1.0), 6)
 
