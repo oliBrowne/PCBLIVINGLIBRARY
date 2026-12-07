@@ -104,6 +104,7 @@ def critical(spec):
     """The numbers a footprint stands on, from a footprint_gen spec (a read's, or a standard table entry), with the
     exposed pad the way footprint_gen.build lays it (orient_ep): the check compares what would be built."""
     from . import footprint_gen as FG
+    unbuildable = other_way_unbuildable(spec)
     spec = FG.orient_ep(spec)[0]
     ep = spec.get("exposed_pad")
     ep = ep if isinstance(ep, dict) else {}
@@ -133,7 +134,41 @@ def critical(spec):
     # whether the row split is this source's own word: a second source that gave none has no sides to compare (its
     # default split is nobody's reading)
     out["rows_given"] = any(spec.get(k) is not None for k in ("pins_left_right", "pins_top_bottom"))
+    out["turn_unbuildable"] = unbuildable
     return out
+
+
+def other_way_unbuildable(spec):
+    """True for a two-row no-lead package (qfn, rows on two sides only, an exposed pad, no pad table, no land of its
+    own) that builds as read and whose exposed pad, turned a quarter with the body (rows kept), would leave the rows no
+    room on the terminals: the builder refuses that way. Its own numbers then fix which way body and pad run, so a
+    second read giving both the other way round has only lettered D and E the other way, since the other way is no part
+    (AT24CS01-MAHM: UDFN-8 2 x 3, pad 1.5 x 1.3, terminals 0.35 mm; 12-07 benchmark run). A package that builds both
+    ways (LTC2942-1) says nothing; nor does a row too long for the turned body, which fixes the body but not which way
+    an oblong pad runs (Greptile #174); a read with a land of its own is decided by that land (land_axes); and a read
+    that does not build is never decided here."""
+    import copy
+    from . import footprint_gen as FG
+    ep = spec.get("exposed_pad") if isinstance(spec, dict) else None
+    if not isinstance(spec, dict) or spec.get("package_type") != "qfn" or not isinstance(ep, dict) \
+            or spec.get("pad_table") or spec.get("land") or ep.get("length") is None or ep.get("width") is None:
+        return False
+    try:
+        if FG.rows(spec)[1] != 0:                      # a quad has no other way to lie
+            return False
+        FG.build(spec)
+    except Exception:
+        return False
+    turned = copy.deepcopy(spec)
+    turned["body_length"], turned["body_width"] = spec.get("body_width"), spec.get("body_length")
+    turned["exposed_pad"]["length"], turned["exposed_pad"]["width"] = ep["width"], ep["length"]
+    try:
+        FG.build(turned)
+    except ValueError as e:
+        return "no room on the terminals" in str(e)
+    except Exception:
+        return False
+    return False
 
 
 def built_sides(spec):
@@ -535,7 +570,9 @@ def _turn(first, second, table):
         # a qfn body and pad that both turn still hold: LTC2942-1 (DFN-6 2 x 3 read, 3 x 2 printed) released that way
         # was built with its axes swapped (free re-score of the 2026-10-21 run)
         # unless the read's own land (the maker's pattern) fixes its axes: the second read printed D x E the other way
-        ok = first.get("package_type") in TURN_FREE and body == {1} or bool(first.get("land_axes"))
+        # or unless the read's numbers build only its own way round (other_way_unbuildable: AT24CS01-MAHM)
+        ok = first.get("package_type") in TURN_FREE and body == {1} or bool(first.get("land_axes")) or \
+            bool(first.get("turn_unbuildable")) and body == {1} and ep is not None and 1 in ep
     return [w for w, t in (("body", body), ("exposed pad", ep)) if t == {1}] if ok else []
 
 
@@ -651,6 +688,11 @@ def compare(first, second, kind="read"):
             rec.setdefault("tie_breaks", []).append(
                 f"{' and '.join(turned)} given with length and width the other way round by the second read; the "
                 "read's own land pattern (rows and exposed pad) runs the read's way, so the pads are built as read")
+        elif not table and first.get("turn_unbuildable") and "body" in turned:
+            rec.setdefault("tie_breaks", []).append(
+                f"{' and '.join(turned)} given with length and width the other way round by the second read; that "
+                "way round the part cannot be built (the exposed pad would leave the pad rows no room on the "
+                "terminals), so the pads are built as read")
     for w, pair in PAIRS:
         if w not in turned and 1 in (_turns(first, second, *pair, table) or ()):
             for d in rec["disagreed"]:
@@ -699,6 +741,72 @@ def numbered(num, name):
     return bool(re.fullmatch(rf"\s*(?:PIN|P|#)?[\s_#.-]*0*{re.escape(str(num).lstrip('0') or '0')}\s*", str(name or ""), re.I))
 
 
+ANY_NUMBER = re.compile(r"\s*(?:PIN|P|#)?[\s_#.-]*\d+\s*", re.I)    # a name that is only a pin number, any pin's
+
+
+def placeholder(num, a, b):
+    """One read names the pin by its own number only ("PIN 1": C3D08060G, whose datasheet labels its terminals so)
+    and the other gives a real name: the first gave no name, as an empty one gives none, so nothing is compared. A
+    name that is ANOTHER pin's number ("2" on pin 1) is a numbering difference and still differs."""
+    return (numbered(num, a) and not ANY_NUMBER.fullmatch(str(b or ""))) or \
+        (numbered(num, b) and not ANY_NUMBER.fullmatch(str(a or "")))
+
+
+PHRASE = re.compile(r"[;,()]")
+
+
+def _spelled_hit(short, words):
+    """A function of the short name ("C2" of "C2/B1/B2") that is the eval scorer's short form of a phrase of the other
+    ("collector TR2" of "collector TR2; base TR1 and TR2")."""
+    from .eval.score import short_form
+    from .pin_drawing import _alternates
+    phrases = [p.strip() for p in PHRASE.split(str(words or "")) if p.strip()]
+    return any(short_form(p, f) for f in _alternates(short) for p in phrases)
+
+
+def spelled_out(num, na, nb):
+    """na, nb: {num: name} of the two reads. Pin num is named in words by one read and by its short form in the other
+    (BCV61, Nexperia's pinning table: "collector TR2; base TR1 and TR2" against "C2/B1/B2"), and neither name fits
+    another pin of the other read that way: a short form that fits two pins ("S1": "Source 1", "Sense 1") tells
+    neither apart."""
+    for short, words in ((na, nb), (nb, na)):
+        if not _spelled_hit(short[num], words[num]):
+            continue
+        if any(_spelled_hit(short[m], words[num]) or _spelled_hit(short[num], words[m])
+               for m in short if m != num and m in words):
+            continue
+        return True
+    return False
+
+
+_ITEM = re.compile(r"\s*([A-Za-z]+?)[\s_]*(\d+)\s*")
+
+
+def stem_list(name):
+    """"a1, a2" -> "A": one letter (or word) with two or more different numbers, nothing else; None otherwise."""
+    items = [x for x in re.split(r"[,;/&+]|\band\b", str(name or ""), flags=re.I) if x.strip()]
+    m = [_ITEM.fullmatch(x) for x in items]
+    if len(items) < 2 or not all(m) or len({x.group(1).upper() for x in m}) != 1 or len({x.group(2) for x in m}) != len(m):
+        return None
+    return m[0].group(1).upper()
+
+
+def stems(num, na, nb):
+    """One read lists the same letter with two numbers on pin num ("a1, a2": BAT160A's common anode, both diodes'
+    anodes on pin 4) and the other gives the bare letter or its word ("A", "anode"): the same pin, when no other pin of
+    either read carries that letter (a second anode elsewhere, the series version's "k1, a2", the common-cathode
+    column's "k1, k2" all still differ)."""
+    for bare, listed in ((na, nb), (nb, na)):
+        st = stem_list(listed[num])
+        if not st or stem_list(bare[num]) or not (_names(st) & _names(bare[num])):
+            continue
+        carries = lambda name: bool(_names(st) & _names(re.sub(r"\d+\s*$", "", str(name or "").strip())))
+        if any(carries(x[m]) or stem_list(x[m]) == st for x in (bare, listed) for m in x if m != num):
+            continue
+        return True
+    return False
+
+
 def compare_pins(a, b, ep=()):
     """a, b: [(num, name)] from two reads -> list of disagreements (pin numbers, names). ep: the pad numbers that can
     only be the exposed pad (both reads have one, and the number is past the leads both count): one read may number
@@ -743,10 +851,15 @@ def compare_pins(a, b, ep=()):
     # one read giving a multi-function pin's other functions too ('PC6/~{RESET}' vs 'PC6': ATmega328P pin 29, MCP test
     # 2026-12-01) is the same pin, as pin_drawing compares KiCad's names with a drawing's (_one_of: every function the
     # shorter name lists is in the longer, with its active-low mark, and the shorter name fits that one pin only)
+    # a placeholder against a real name compares nothing (placeholder); a pin spelled out in words against its short
+    # form (spelled_out), or one letter twice against the bare letter (stems), is the same pin (12-07 benchmark run)
+    spelled = lambda n: not flipped(n) and (spelled_out(n, na, nb) or stems(n, na, nb))
     diff = [n for n in sorted(set(da) & set(db), key=key) if da[n] and db[n] and not same(n)
+            and not placeholder(n, na[n], nb[n])
             and (not (names_agree(na[n], nb[n]) or _one_of(na[n], nb[n], (list(na.values()), list(nb.values()))))
                  or flipped(n))
-            and not (n in ep and (ep_named(na[n]) or ep_named(nb[n])))]
+            and not (n in ep and (ep_named(na[n]) or ep_named(nb[n])))
+            and not spelled(n)]
     if diff:
         out.append({"field": "pin_names", "first": "; ".join(f"{n} {na[n]}" for n in diff[:12]),
                     "second": "; ".join(f"{n} {nb[n]}" for n in diff[:12])})
@@ -754,13 +867,13 @@ def compare_pins(a, b, ep=()):
 
 
 def names_compared(a, b):
-    """True when both reads name most of the pins they share (a name that is only the pin's own number is no name):
-    only then do their pin names say anything. A second read that leaves the names empty (AQY282GS, TC2030 in the
-    2026-10-23 cache) compared none, so it never agrees on them (review R-RT-3)."""
+    """True when both reads name most of the pins they share (a name that is only the pin's own number is no name, in
+    either read: placeholder): only then do their pin names say anything. A second read that leaves the names empty
+    (AQY282GS, TC2030 in the 2026-10-23 cache) compared none, so it never agrees on them (review R-RT-3)."""
     b = [(n, s) for n, s in b if not NO_PIN.search(str(s or ""))]
     na, nb = {str(n): str(s or "").strip() for n, s in a}, {str(n): str(s or "").strip() for n, s in b}
     shared = set(na) & set(nb)
-    named = [n for n in shared if na[n] and nb[n] and not (numbered(n, na[n]) and numbered(n, nb[n]))]
+    named = [n for n in shared if na[n] and nb[n] and not (numbered(n, na[n]) or numbered(n, nb[n]))]
     return bool(shared) and 2 * len(named) > len(shared)
 
 

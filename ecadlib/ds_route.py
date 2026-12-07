@@ -905,10 +905,15 @@ def pick_pages(texts, budget, part=None, package=None, marks=None, first=None):
             add(j, "drawing (continued)")
             # image-only pages right after it: TI's land pattern page for the same package has no text layer
             # (TLC5951DAP p51, "LAND PATTERN DATA - DAP", live benchmark 2026-10-21: never sent, so the thermal land
-            # was never read); up to two more
+            # was never read); up to two more, past the page budget as a continued pin table goes (12-07 run: two pin
+            # pages and the ordering page had filled the budget, and p51 was left out again)
             for k in (j + 1, j + 2):
                 if k < len(rows) and rows[k]["blank"] and not rows[k]["other"]:
-                    add(k, "drawing (continued, no text layer)")
+                    if len(keep) >= budget and k + 1 not in keep:
+                        keep.append(k + 1)
+                        why.setdefault(k + 1, []).append("drawing (continued, no text layer, over the page budget)")
+                    else:
+                        add(k, "drawing (continued, no text layer)")
                 else:
                     break
     extra = 0
@@ -1554,23 +1559,29 @@ def page_texts(data, limit=None):
 # less 29. Microchip's package drawing pages are written so (MCP1725, MCP test 2026-12-01): their "8-Lead Plastic
 # Small Outline (SN) [SOIC]" was not text to the page picker, so the SOIC drawing was never sent and the read failed
 _GLYPHS = re.compile(r"(?:/g\d{1,3})+")
+# the same fonts named another way (IRFS4115, International Rectifier, 12-07 benchmark run): "/c<n>" in the Mac order
+# as "/g<n>" ("/c39/c36/c55/c40" DATE), and "/G<n>" as the plain character code ("/G73/G82/G70/G83" IRFS): its D2Pak
+# outline page was not text to the page picker and was never sent on the first try.
+# Each kind: (runs, the code's offset to its character, lowest and highest number in the order)
+_GLYPH_KINDS = {"/g": (_GLYPHS, 29, 3, 97), "/c": (re.compile(r"(?:/c\d{1,3})+"), 29, 3, 97),
+                "/G": (re.compile(r"(?:/G\d{1,3})+"), 0, 32, 126)}
 
 
 def _glyph_names(text):
-    """The page's text with glyph-name runs written as characters, when the page's longer runs read as words in that
-    order (so the font is one of these); otherwise the text as it was. A glyph outside the order (Microchip's "±"
-    and "°") is dropped."""
-    if "/g" not in text:
-        return text
+    """The page's text with glyph-name runs written as characters, kind by kind (_GLYPH_KINDS), when that kind's
+    longer runs read as words in its order (so the font is one of these); otherwise the text as it was. A glyph outside
+    the order (Microchip's "±" and "°", IR's "®") is dropped."""
+    for tag, (runs_rx, off, lo, hi) in _GLYPH_KINDS.items():
+        if tag not in text:
+            continue
 
-    def word(m):
-        s = "".join(chr(int(n) + 29) for n in m.group(0).split("/g")[1:] if 3 <= int(n) <= 97)
-        return s
+        def word(m, tag=tag, off=off, lo=lo, hi=hi):
+            return "".join(chr(int(n) + off) for n in m.group(0).split(tag)[1:] if lo <= int(n) <= hi)
 
-    runs = [m for m in _GLYPHS.finditer(text) if m.group(0).count("/g") >= 4]
-    if not any(sum(c.isalpha() for c in word(m)) >= 3 for m in runs):
-        return text
-    return _GLYPHS.sub(word, text)
+        runs = [m for m in runs_rx.finditer(text) if m.group(0).count(tag) >= 4]
+        if any(sum(c.isalpha() for c in word(m)) >= 3 for m in runs):
+            text = runs_rx.sub(word, text)
+    return text
 
 
 def pages_main(argv=None):

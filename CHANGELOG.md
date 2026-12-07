@@ -371,6 +371,25 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
 - **`ecadlib confirm` no longer stops on a request file of the wrong shape** in the workspace's `confirm` folder:
   that file is skipped and the others are listed.
 
+- **Parts held although both datasheet reads said the same thing** (110-part benchmark, 2026-12-07) now build.
+  The cross-check took a pin named in words by one read and by its short form in the other ("collector TR2; base TR1
+  and TR2" and "C2/B1/B2") for a disagreement, and the same for a common anode listed as "a1, a2" against "A". A pin
+  one read names only by its own number ("PIN 1") is now left out of the name comparison, as an empty name is (the
+  names are then unchecked, never agreed). A two-row no-lead package whose second read gives the body and exposed pad
+  the other way round now agrees when the builder cannot make the part that way round (AT24CS01-MAHM: the turned
+  pad would leave the terminals no room). A swapped pin, a short name that fits two pins, or a turn the numbers
+  allow both ways still holds the part.
+- **A ceramic DIP is no longer held for a body "through its pin holes".** Its body is as wide as its row spacing, so
+  the outline's edges lie on the rows; a plain DIP is now left out of that check (UCC1895J builds KiCad's pads).
+- **TI's image-only land pattern page goes with the drawing even when the page budget is full** (two pages at most):
+  TLC5951DAP's thermal land page was left out because two pin pages and the ordering page had filled the budget.
+- **Datasheets whose text comes out as glyph codes are read** ("/G73/G82/G70" for "IRF", "/c39/c36" for "DA"):
+  International Rectifier's IRFS4115 package outline page was invisible to the page picker.
+- **A read's one feedback turn now goes wherever its route stops on the answer.** It went only where the route
+  would stop on a failed answer, so a read the route kept with its land written in the notes only (BCV61, at 6 of 13
+  pages) was never asked for it. An answer whose `other_json` came back empty is now asked once for its pin count,
+  land, pin places, tab and pad table, or to name what the pages do not print.
+
 ### Changed
 
 - **A package only the BOM names is held until something confirms it.** A line with a maker part number whose

@@ -1166,6 +1166,38 @@ def message_text(msg):
                    if isinstance(b, dict) and b.get("type") == "text")
 
 
+# the feedback turn's line for an answer whose package.other_json came back empty ("x", "{}"): pin_count, the land, the
+# pins' places and a tab go there, so nothing of them was given (BCV61, C3D08060G, KBU4A, GBU4A, SM13B-GHS-TB: 12-07
+# benchmark run, each with the facts in its notes or on its pages). It asks for what is printed and lets the answer
+# list what is not, so it never asks for a value the datasheet does not give
+OTHER_JSON_EMPTY = ("other_json: the answer's package.other_json is empty, so it gives no pin_count, land, pin places "
+                    "(pin_positions / pin_sides / pins_left_right), tab or pad_table: give in other_json (as JSON "
+                    "text) every one of these that the drawing, land pattern and pin pages print, as printed there, "
+                    "and name in unresolved what they do not print")
+
+
+def empty_other_json(msg):
+    """True when an answer in the wire shape gave package.other_json and it holds nothing ("x", "none", "{}", "")."""
+    try:
+        ext = json.loads(message_text(msg))
+    except (ValueError, TypeError, AttributeError):
+        return False
+    pkg = ext.get("package") if isinstance(ext, dict) else None
+    if not isinstance(pkg, dict) or "other_json" not in pkg:
+        return False
+    oj = pkg.get("other_json")
+    if isinstance(oj, dict):
+        return not oj
+    raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", str(oj or "").strip())
+    if "{" not in raw:
+        return not raw.startswith("[")
+    try:
+        got = json.loads(raw[raw.index("{"):raw.rindex("}") + 1])
+    except ValueError:
+        return False
+    return isinstance(got, dict) and not got
+
+
 def parse_message(msg):
     if not isinstance(msg, dict):
         raise DatasheetError("response is not a message object; rejected")
@@ -1913,10 +1945,12 @@ def body_on_holes(spec):
     """The hold line when a through-hole part's body outline (pad_table body) runs through its pin holes: an edge
     within a hole's radius of a whole row of pins, so the housing behind the row was not read (benchmark 2026-10-23,
     zoom run: S13B-EH side entry read 0 to 6.7 mm from the hole row, the mating side only; KiCad's housing reaches
-    1.5 mm behind the row, so the courtyard was 0.55 mm short). None otherwise."""
+    1.5 mm behind the row, so the courtyard was 0.55 mm short). None otherwise, and for a plain DIP (dip_table), whose
+    body sits between or on its rows by construction: a ceramic DIP is as wide as its row spacing (UCC1895J, TI's J
+    package, C max 7.62 mm on 7.62 mm rows: held in the 12-07 benchmark run with KiCad's pads exactly)."""
     got = _tht_layout(spec) if spec.get("package_type") in DRAWN_TABLE and (spec.get("pad_table") or {}).get("body") \
         else None                                     # (a body from body_length x body_width is the moulding's: a
-    if not got or not got[1]:                         # DIP's sits between its rows, CDIP up to the row spacing)
+    if not got or not got[1] or dip_table(spec):      # DIP's sits between its rows, CDIP up to the row spacing)
         return None
     pins, (x1, y1, x2, y2), _ = got
     r = min(min(p["drill"]) if isinstance(p.get("drill"), (tuple, list)) else p.get("drill") or 0.8 for p in pins) / 2
@@ -6393,10 +6427,17 @@ class Reader:
         send, cl = self._send_fn(job)
         judge = lambda m: self._verdict(job, m)
         n_att = len((job.get("route") or {}).get("attempts") or []) + 1
-        # one feedback turn, only where the route would otherwise stop on a failing answer (a stronger model or more
-        # pages come first), and only within [datasheet] max_attempts answers per part
-        allow = "rung" in job and n_att + 1 <= self.router.max_attempts and \
-            self.router.next_step(job["rung"], job["level"], len(job["levels"]), "failed", n_att) is None
+
+        # one feedback turn, only where the route stops on this answer (a stronger model or more pages come first), by
+        # the route's own verdict of it: an answer the route keeps (ok, or incomplete at its last step) whose failing
+        # check only the feedback turn asks about (a land left in the notes, an empty other_json) stops the route as
+        # well (BCV61, 12-07 benchmark run: ok at 6 of 13 pages, its land never asked for); and only within
+        # [datasheet] max_attempts answers per part
+        def allow(msg):
+            if "rung" not in job or n_att + 1 > self.router.max_attempts:
+                return False
+            kind = self._judge(job, {"message": msg, "model": job.get("model")})[0]
+            return self.router.next_step(job["rung"], job["level"], len(job["levels"]), kind, n_att) is None
         redo = 2 if "split_steps" in inf["plan"]["rails"] else 1   # the steps' redo is one step, with its retry
         guard = lambda b: self._guard_cost([dict(job, body=b, sync=True, calls=redo)])   # the feedback turn too
         try:
@@ -6463,6 +6504,8 @@ class Reader:
         if kind == "ok":
             why = self._land_left_out(job, res)
             kind = "failed" if why else kind
+        elif kind in ("incomplete", "failed") and empty_other_json(msg):   # (an ok answer is never asked again for
+            kind, why = "failed", [OTHER_JSON_EMPTY] + list(why or [])       # it: a part built right stays so)
         return kind, why
 
     def _land_left_out(self, job, res):

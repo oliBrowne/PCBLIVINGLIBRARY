@@ -63,7 +63,9 @@ def _better(k1, w1, k2, w2):
 def ask(job, inf, send, judge, client=None, allow_feedback=True, guard=None):
     """send(body) -> answer for this endpoint (Messages shape; a parse failure is still returned as the answer).
     judge(msg) -> (ok | incomplete | failed | refused | truncated, reasons). guard(body) raises DatasheetError when
-    the feedback turn would go over [datasheet] max_cost_usd: the first answer is then kept, nothing more is sent."""
+    the feedback turn would go over [datasheet] max_cost_usd: the first answer is then kept, nothing more is sent.
+    allow_feedback: True / False, or allow_feedback(msg) -> bool for a failing answer (the Reader's: whether its route
+    stops on that answer)."""
     p, prof = inf["plan"], inf["prof"]
     schema = job["body"]["output_config"]["format"]["schema"]
     notes, rec = [], record(inf)
@@ -77,7 +79,7 @@ def ask(job, inf, send, judge, client=None, allow_feedback=True, guard=None):
         served = next((s.get("model_served") for s in steps if s.get("model_served")), None)
         msg = _synth(ext, usage, job["body"]["model"], served)
         kind, why = judge(msg)
-        if kind == "failed" and fb:
+        if kind == "failed" and fb and (not callable(allow_feedback) or allow_feedback(msg)):
             from ..datasheet import DatasheetError
             try:
                 if guard:
@@ -99,7 +101,7 @@ def ask(job, inf, send, judge, client=None, allow_feedback=True, guard=None):
         msg = R.repair_message(send(body), schema, p)
         if fb:
             kind, why = judge(msg)
-            if kind == "failed":
+            if kind == "failed" and (not callable(allow_feedback) or allow_feedback(msg)):
                 msg = feedback(body, msg, kind, why, inf, send, judge, rec, guard, schema)[0]
     if notes:
         rec["notes"] = notes
