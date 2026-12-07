@@ -105,8 +105,8 @@ def test_easyeda_footprint_names():
     for f in sorted(Path(__file__).parent.glob("fixtures/easyeda*/*.json")):
         pkg = (json.loads(f.read_text()).get("result") or {}).get("packageDetail") or {}
         name = pkg.get("title") or ""
-        if not S.EASYEDA.match(name) or name in seen:
-            continue
+        if not S.EASYEDA.match(name) or name in seen or S.spec_from_name(name) is None:
+            continue                       # (LFPAK33's SOT-1210, a TO-252-5: families step_gen does not draw)
         seen.add(name)
         fp, t = K.convert_footprint(EC.footprint_to_kicad(pkg.get("dataStr") or {}, name))
         boxes = _solid_boxes(S.build(S.spec_from_name(name))[0])

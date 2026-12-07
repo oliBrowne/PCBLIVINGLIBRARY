@@ -802,6 +802,9 @@ def summarize(rows):
     built = [r for r in rows if made(r) and not not_run(r)]
     outcome = {"right": len(right_rows),
                "built_wrong": sorted(r["id"] for r in miss if made(r) and not unverified(r)),
+               # of those, the ones the librarian itself held (a person looks before release; 2026-12-07: all 10 EasyEDA
+               # builds were held for the routine conversion check): still built wrong, said beside it
+               "built_wrong_held": sorted(r["id"] for r in miss if made(r) and not unverified(r) and r.get("status") == "held"),
                # built, KiCad differs, and only the read's own numbers say it is right (not counted right)
                "unverified": sorted(r["id"] for r in miss if made(r) and unverified(r)),
                "not_built": sorted(r["id"] for r in miss if not made(r)),
@@ -1136,7 +1139,8 @@ def report_md(rep):
         head = (f"**Right: {right}/{o['cases']} ({_pct(o.get('right_rate', o['rate']))})**"
                 + (f": {o['pass']} match KiCad exactly and {len(dsr)} match the datasheet where KiCad differs (see "
                    "\"Right by the datasheet\")" if dsr else "") + ". " + pad
-                + (f"**Built wrong: {built}**; " + (f"**unverified: {len(uv)}** (built from the read's own land or body, "
+                + (f"**Built wrong: {built}**" + (f" ({len(oc['built_wrong_held'])} of them held for a person's look, "
+                   "not released)" if oc.get("built_wrong_held") else "") + "; " + (f"**unverified: {len(uv)}** (built from the read's own land or body, "
                    "which KiCad's differs from and nothing else bears out: not counted right); " if uv else "")
                    + f"{len(bad) - built - len(uv)} not built (held, no datasheet or not read). "
                    f"{len(bad)} {'part is' if len(bad) == 1 else 'parts are'} not right: see \"Wrong parts\" below."

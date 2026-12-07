@@ -93,6 +93,7 @@ def ee_as(mpn, lcsc, footprint_of=None):
     e["result"]["lcsc"]["number"] = lcsc
     if footprint_of:
         e["result"]["packageDetail"] = json.loads(Path(footprint_of).read_text(encoding="utf-8"))["result"]["packageDetail"]
+        e["result"]["dataStr"]["head"]["c_para"]["package"] = e["result"]["packageDetail"]["title"]   # one package
     return e
 
 

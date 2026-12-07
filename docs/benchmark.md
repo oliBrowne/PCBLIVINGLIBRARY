@@ -286,3 +286,12 @@ parts the code has not seen, which is why every read is held for a person unless
 **A stricter scorer (2026-11-12, PR #236).** A footprint drawn from the reader's own land now counts as right only
 when that land was checked by hand against the datasheet (the errata file cites the page); otherwise it scores as
 *unverified*, neither right nor built wrong. The headline above was scored before this change.
+
+**Built wrong, held or not (2026-12-07).** A part counts as built wrong whenever its footprint or symbol was built and
+is wrong, whether or not the librarian held it for a person's look: a person asked to compare could still pass it. The
+report now says how many of them were held (`outcome.built_wrong_held` in report.json). The live 110-part run of
+2026-12-07 built 10 wrong, all from EasyEDA footprints and all held; EasyEDA footprints are now checked against the
+standard land and the package's pin count before use (`ecadlib/easyeda_check.py`), and the 10 answers replayed through
+that check give 6 on KiCad's land, BTS6143D not built from EasyEDA, and 3 that still differ from KiCad (LTV-352T and
+FDMT800100DC on EasyEDA's land, ISL8117FVEZ on the standard land EasyEDA's exposed-pad size names), which need their
+datasheets to judge.

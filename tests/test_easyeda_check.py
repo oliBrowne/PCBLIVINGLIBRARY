@@ -1,7 +1,8 @@
 """Checks on EasyEDA footprints before they are built (ecadlib.easyeda_check, librarian.easyeda_land). The live 110-part
 benchmark of 2026-12-07 built 10 parts wrong, all from EasyEDA footprints: a 9-pad LFPAK33, a power package numbered
 another way, chip and QFP lands that are not the standard land. Run:  python -m tests.test_easyeda_check"""
-import copy, re, tempfile
+import copy, json, re, tempfile
+from pathlib import Path
 
 from ecadlib import easyeda_check as EK, stdparts as SP
 from tests import test_librarian as TL
@@ -34,7 +35,8 @@ def test_package_pins_reads_the_pin_count_of_a_package_name():
     assert EK.package_pins('8-SOIC (0.154", 3.90mm Width)') == ("SOIC", 8)
     assert EK.package_pins("8-PowerTDFN") == ("POWERTDFN", 8)
     assert EK.package_pins("SC-59, SOT-23-3") == ("SOT", 3)
-    for none in ("SOT-23", "TO-220", "LFPAK33", "0805", "C0201", "SMA", "SOD-123", "SC-70", ""):
+    assert EK.package_pins("HTSSOP-16-1EP") == ("HTSSOP", 16) and EK.package_pins("DIP8") == ("DIP", 8)
+    for none in ("SOT-23", "TO-220", "LFPAK33", "LFPAK56", "SOT-1210_L3.3-W2.6", "DualCool-88-8", "0805", "C0201", "SMA", "SOD-123", "SC-70", ""):
         assert EK.package_pins(none) is None, none
 
 
@@ -49,8 +51,12 @@ def test_count_problem_holds_pads_past_the_package_pin_count():
     assert "no pad 4" in EK.count_problem(gap, ["SOIC-8_ODD"])
     nine = _fp([(str(i), i, 0, 0.5, 1) for i in range(1, 10)])               # 9 pads on a 5-pin power package
     assert "pad 9" in EK.count_problem(nine, ["PG-TO252-5-11"])
-    assert EK.count_problem(_fp([("1", 0, 0, 1, 1), ("2", 2, 0, 1, 1), ("4", 4, 0, 1, 1), ("6", 2, 5, 5, 5)]),
-                            ["TO-252-5"]) is None                             # a cut lead (3) and the tab (6): fits
+    assert EK.count_problem(_fp([("1", 0, 0, 1, 1), ("2", 2, 0, 1, 1), ("4", 4, 0, 1, 1), ("5", 6, 0, 1, 1),
+                                 ("3", 2, 5, 5, 5)]), ["TO-252-5"]) is None   # lead 3 cut, the tab is pin 3: fits
+    # BTS6143D's EasyEDA land (live benchmark 2026-12-07): lead 3 cut and the tab numbered 6, not 3 as the maker does
+    bts = _fp([("1", 0, 0, 1, 1), ("2", 2, 0, 1, 1), ("4", 4, 0, 1, 1), ("5", 6, 0, 1, 1), ("6", 2, 5, 5, 5)])
+    assert "no pad 3 but a pad 6" in EK.count_problem(bts, ["TO-252-5_L6.5-W6.1-P1.14-LS10.0-BR"])
+    assert "pad 6, while its package 'TO-252-4' has 4 pins" in EK.count_problem(bts, ["TO-252-4"])
     assert EK.count_problem(nine, ["LFPAK33", "SOT-23"]) is None              # no pin count named: nothing said
 
 
@@ -148,7 +154,8 @@ def test_easyeda_land_sized_otherwise_gets_the_standard_land_and_keeps_its_symbo
 def test_easyeda_package_that_is_not_the_lines_package_is_not_used():
     # the BOM's footprint column says SOT-23; EasyEDA's footprint for this LCSC number is JLCPCB's real SOIC-8
     ee = TL.ee_as("EEPART7", "C2007", TL.SOIC8)
-    ee["result"]["packageDetail"]["title"] = "SOIC-8_L4.9-W3.9-P1.27-LS6.0-BL"
+    ee["result"]["packageDetail"]["title"] = ee["result"]["dataStr"]["head"]["c_para"]["package"] = \
+        "SOIC-8_L4.9-W3.9-P1.27-LS6.0-BL"
     it = _run("Q1,1,EEPART7,SOT-23,ACME,EEPART7,C2007,EasyEDA-only part,", ee)
     assert it["source"]["footprint"] != "easyeda:C2007" and it["source"]["symbol"] != "easyeda:C2007", it["source"]
     tried = " | ".join(it["librarian"]["tried"])
@@ -165,6 +172,48 @@ def test_easyeda_pads_past_the_pin_count_of_a_package_with_no_standard_land():
 def test_easyeda_land_of_an_unknown_package_with_fitting_pads_is_used():
     it = _run("Q1,1,EEPART5,,ACME,EEPART5,C2005,EasyEDA-only part,", _ee("EEPART5", "C2005", SOT23, "ODD-3_PACKAGE"))
     assert it["source"] == {"symbol": "easyeda:C2005", "footprint": "easyeda:C2005"}, it["source"]
+
+
+# ---------------------------------------------------------------- the live benchmark's real EasyEDA answers
+
+LIVE = Path(__file__).parent / "fixtures" / "easyeda_live"
+
+
+def _live(lcsc):
+    d = json.loads((LIVE / f"{lcsc}.json").read_text(encoding="utf-8"))
+    assert d.pop("_fixture").startswith("REAL:")
+    return d
+
+
+def test_the_benchmarks_easyeda_parts_are_built_right_or_not_at_all():
+    """2026-12-07, live 110-part benchmark on main 4d16ab5: these four were built wrong from EasyEDA's footprints. Each
+    is now built on KiCad's land for it, or not built from EasyEDA at all (BTS6143D: tab numbered 6, not the maker's
+    3). Scored against the benchmark's own KiCad references."""
+    from ecadlib import footprint_bench as B
+    from ecadlib.eval import runner as R, score as S
+    data = json.loads((Path(R.__file__).parent / "sets" / "kicad-v1.json").read_text(encoding="utf-8"))
+    by = {c["mpn"]: c for c in data["cases"]}
+    lines = {"C95232": ("U1", "BTS6143D"), "C458171": ("Q1", "BUK7M10-40EX"), "C3018562": ("C1", "C0805C104K5RACTU"),
+             "C49062": ("C2", "CL03A104KP3NNNC")}
+    bom = BOM_HEAD + "\n" + "\n".join(
+        f"{des},1,{'100nF' if des.startswith('C') else mpn},{by[mpn]['package']},{by[mpn]['manufacturer']},{mpn},{lc},"
+        f"\"{by[mpn]['description'].replace(chr(34), '')}\"," for lc, (des, mpn) in lines.items()) + "\n"
+    with tempfile.TemporaryDirectory() as d:
+        items, _ = TL.run(d, TL.FakeHTTP({lc: _live(lc) for lc in lines}), bom=bom, sources=["easyeda", "standard"])
+        got = {}
+        for it in items.values():
+            mpn = next(p["value"] for p in it["parameters"] if p["name"] == "Manufacturer Part Number")
+            fp = (it.get("footprint") or {}).get("kicad_mod")
+            ok = None
+            if fp:
+                mine = B.numbers((Path(d) / "out" / fp).read_text(encoding="utf-8"))
+                ok = S.score(mine, R.reference_numbers(by[mpn], {}, data["references"]), None, None, None)["pass"]
+            got[mpn] = (str(it["source"]["footprint"]), ok, it["librarian"]["tried"])
+    assert got["BTS6143D"][0] == "None" and any("no pad 3 but a pad 6" in t or "has 4 pins" in t
+                                                  for t in got["BTS6143D"][2]), got["BTS6143D"]
+    for mpn, land in (("BUK7M10-40EX", "LFPAK33"), ("C0805C104K5RACTU", "C_0805_2012Metric"),
+                      ("CL03A104KP3NNNC", "C_0201_0603Metric")):
+        assert got[mpn][0].startswith("standard:") and got[mpn][0].endswith(":" + land) and got[mpn][1], (mpn, got[mpn])
 
 
 if __name__ == "__main__":

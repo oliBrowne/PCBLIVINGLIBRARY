@@ -23,7 +23,7 @@ from . import footprint_bench as B
 # of one package, while a pad numbered as its neighbour is a whole pitch away (0.4 mm at least)
 PLACE_TOL = 0.3
 # the benchmark's own tolerances (eval.score.TOL pos / size): within them a land is the standard land
-SAME_POS, SAME_SIZE = 0.05, 0.10
+SAME_POS, SAME_SIZE, SAME_PITCH = 0.05, 0.10, 0.01
 
 # IC families whose leads are numbered 1..N with none cut: every number must have a pad
 FULL_FAMILIES = {"SOIC", "SO", "SOP", "SSOP", "TSSOP", "HTSSOP", "MSOP", "VSSOP", "QSOP", "TSOP", "QFP", "LQFP", "TQFP",
@@ -31,12 +31,16 @@ FULL_FAMILIES = {"SOIC", "SO", "SOP", "SSOP", "TSSOP", "HTSSOP", "MSOP", "VSSOP"
                  "VSON", "WSON", "USON", "DIP", "PDIP", "SOT", "SC", "TSOT"}
 # families whose name gives a pin count but whose makers cut leads (TO-252-5 with pin 3 on the tab only), or name the
 # pins the package was drawn for (8-PowerTDFN with 5 pins): no number may go past the count + 1, none must be there
-CUT_FAMILIES = {"TO", "DPAK", "D2PAK", "POWERTDFN", "POWERVDFN", "POWERWDFN", "POWERPAK", "PQFN", "LFPAK", "PG-TO",
+CUT_FAMILIES = {"TO", "DPAK", "D2PAK", "POWERTDFN", "POWERVDFN", "POWERWDFN", "POWERPAK", "PQFN", "PG-TO",
                 "POWERDI"}
-_FAM = "|".join(sorted(FULL_FAMILIES | CUT_FAMILIES, key=len, reverse=True))
-# 'SOIC-8', 'LQFP-100_L14.0-W14.0', 'SOT-23-6', 'TO-252-5', 'PG-TO252-5' / '8-SOIC', '8-PowerTDFN' (DigiKey's case)
-NAME_PINS = re.compile(rf"(?<![A-Z0-9])(?P<fam>{_FAM})(?:-?(?P<sub>\d{{2,3}}))?[-_ ](?P<n>\d{{1,3}})(?![\d.])", re.I)
-CASE_PINS = re.compile(rf"(?<![A-Z0-9.])(?P<n>\d{{1,3}})-(?P<fam>{_FAM})(?![A-Z])", re.I)
+_OUTLINE = {"SOT", "SC", "TO", "TSOT", "PG-TO"}   # the number after these names the outline, the next one the pins
+_FAM = "|".join(sorted((FULL_FAMILIES | CUT_FAMILIES) - _OUTLINE, key=len, reverse=True))
+_OUT = "|".join(sorted(_OUTLINE, key=len, reverse=True))
+_END = r"(?![\d.]|EP)"                            # 'HTSSOP-16-1EP': 1EP is the exposed pad, not a pin count
+# 'SOIC-8', 'LQFP-100_L14.0-W14.0' / 'SOT-23-6', 'TO-252-5', 'PG-TO252-5' / '8-SOIC', '8-PowerTDFN' (DigiKey's case)
+NAME_PINS = re.compile(rf"(?<![A-Z0-9])(?P<fam>{_FAM})[-_ ]?(?P<n>\d{{1,3}}){_END}", re.I)
+OUTLINE_PINS = re.compile(rf"(?<![A-Z0-9])(?P<fam>{_OUT})-?(?P<sub>\d{{2,3}}[A-Z]{{0,2}})[-_ ](?P<n>\d{{1,3}}){_END}", re.I)
+CASE_PINS = re.compile(rf"(?<![A-Z0-9.])(?P<n>\d{{1,3}})-(?P<fam>{_FAM}|{_OUT})(?![A-Z])", re.I)
 
 
 def package_pins(text):
@@ -44,9 +48,10 @@ def package_pins(text):
     6); 'TO-252-5' -> ('TO', 5); '8-PowerTDFN' -> ('POWERTDFN', 8). A bare 'SOT-23' or 'TO-220' (the number names
     the outline) -> None."""
     t = str(text or "")
-    for m in NAME_PINS.finditer(t):
-        if not (m.group("fam").upper() in ("SOT", "SC", "TO", "TSOT") and not m.group("sub")):
-            return m.group("fam").upper(), int(m.group("n"))
+    found = [m for rx in (OUTLINE_PINS, NAME_PINS) for m in rx.finditer(t)]
+    if found:
+        m = min(found, key=lambda m: m.start())
+        return m.group("fam").upper(), int(m.group("n"))
     m = CASE_PINS.search(t)
     if m:
         return m.group("fam").upper(), int(m.group("n"))
@@ -78,10 +83,12 @@ def count_problem(text, names):
         return f"pad {digits[-1]}, while its package {src!r} has {n} pins"
     if len(nums) > n + 1:
         return f"{len(nums)} pad numbers, while its package {src!r} has {n} pins"
-    if fam in FULL_FAMILIES:
-        missing = [i for i in range(1, n + 1) if str(i) not in nums]
-        if missing:
-            return f"no pad {', '.join(map(str, missing[:4]))}, while its package {src!r} has {n} pins numbered 1-{n}"
+    missing = [i for i in range(1, n + 1) if str(i) not in nums]
+    if fam in FULL_FAMILIES and missing:
+        return f"no pad {', '.join(map(str, missing[:4]))}, while its package {src!r} has {n} pins numbered 1-{n}"
+    if missing and str(n + 1) in nums:           # a lead's number left out and one past the count used: the tab
+        return (f"no pad {', '.join(map(str, missing[:4]))} but a pad {n + 1}, while its package {src!r} has {n} pins: "
+                f"numbered otherwise than the maker (a cut lead's number is usually the tab's)")
     return None
 
 
@@ -146,6 +153,10 @@ def lands_within(a, b, pos=SAME_POS, size=SAME_SIZE):
     except Exception:
         return False
     if not pa or sorted(p[0] for p in pa) != sorted(p[0] for p in pb):
+        return False
+    from .eval import score as S                 # the pitch as the benchmark measures it: 0.6 vs 0.66 mm is another
+    ta, tb = S.pitch([list(p) for p in pa]), S.pitch([list(p) for p in pb])    # 0201 land, though each pad is
+    if (ta is None) != (tb is None) or (ta is not None and abs(ta - tb) > SAME_PITCH + 1e-9):   # within 0.05 mm
         return False
     A, Bc = _centred(pa), _centred(pb)
     for turn in range(4):

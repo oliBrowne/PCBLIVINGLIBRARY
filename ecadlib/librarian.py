@@ -1872,8 +1872,8 @@ class Run:
         2026-12-07: 10 parts built wrong, all from EasyEDA footprints) -> (verdict, detail):
         ("reject", why): not used, nor EasyEDA's symbol. Its package (EasyEDA's own name for it: names) is another
             standard land than the line's; or its pads are not the standard land's pads numbered alike (a mirrored,
-            renumbered or other-pin-count land); or, for a package with no standard land, its pad numbers do not fit
-            the pin count the package's name gives (easyeda_check.count_problem).
+            renumbered or other-pin-count land); or its pad numbers do not fit the pin count a package
+            name gives (the BOM's, the part search's or EasyEDA's own: easyeda_check.count_problem).
         ("standard", (kicad ref, text, spec, height, how)): the standard land's pads numbered alike, sized otherwise:
             the standard land is built instead (ecadlib's checked land) and EasyEDA's symbol is kept.
         ("easyeda", how or None): used as it is (the standard land within the benchmark's tolerances, or no standard
@@ -1881,6 +1881,12 @@ class Run:
         from . import easyeda_check as EK, stdparts as SP
         names = [str(n) for n in names if str(n or "").strip()]
         line, k, desc, case = self.standard_line(st, item, ln, row, kind, mpn, fp_name)
+        said_by_line = [str(x) for x in (ln.get("footprint"), item["footprint"].get("kicad"), st.get("hint_fp"),
+                                         row.get("src_package")) if str(x or "").strip()]
+        for n in said_by_line + names:               # each package name on its own: the BOM's LQFP-100 against
+            why = EK.count_problem(text, [n])        # EasyEDA's 144 pads (LCSC listed the 144-pin part's land)
+            if why:
+                return "reject", f"it has {why}"
         own = said = None
         for n in names:                              # EasyEDA's own package name, as the standard table reads it
             r = resolve_standard([n], "", "", k, mpn, "")
@@ -1892,9 +1898,8 @@ class Run:
             return "reject", (f"its package {said!r} is {own['footprint']}, this line's is {line['footprint']} "
                               f"({line['fp_how']})")
         use = line if line["footprint"] else own
-        if not use:
-            why = EK.count_problem(text, names + [str(x or "") for x in (case, ln.get("footprint"), row.get("src_package"))])
-            return ("reject", f"it has {why}") if why else ("easyeda", None)
+        if not use:                                  # (the pin counts were checked above)
+            return "easyeda", None
         land = use["footprint"]
         sp = SP.spec(land)
         std, _ = SP.build(land, RU.density_for(sp, self.rules))
