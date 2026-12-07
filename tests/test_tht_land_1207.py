@@ -418,6 +418,17 @@ def test_two_lands_that_both_fit_or_a_land_with_no_symbol_are_not_used(tmp_path,
     assert ok and [s for s, _ in run.sym] == ["standard:Conn_01x02"]
 
 
+@lite
+def test_a_surface_land_is_left_to_the_series_land_check(tmp_path, monkeypatch):
+    # KiCad's land for the part has no hole: its copper is the read's to give, so nothing is used and nothing is said
+    # here (the land the read builds is compared with it afterwards: section E)
+    smd = _mod([], (-2.25, -3.6, 5.75, 5.0), smd=[("1", 0, 0, 2.4, 2.4), ("2", 3.5, 0, 2.4, 2.4)])
+    for read in (block([RING]), block([RING], first=5)):                        # (also where the pad numbers differ)
+        ok, st, run, _ = _adopt(tmp_path, monkeypatch, read, lands={f"TerminalBlock_Phoenix:{PT35H}": smd},
+                                lib=_lib(TerminalBlock_Phoenix=[PT35H]))
+        assert not ok and not run.fp and not st["tried"] and st["footprint"] is None
+
+
 # ---- the whole way: BOM line -> datasheet read -> release check
 QUIET = lambda *a, **k: None
 
@@ -426,10 +437,15 @@ class _Reader:
     cfg, estimate_only, model, offline, key, assistant = {}, False, "m", False, "k", None
 
 
+SKIPPED = {"mode": "auto", "status": "skipped", "why": "the read is held (unresolved: pad diameter); nothing can "
+           "stand in for it, so no second read was made", "checks": []}
+
+
 def _bom_run(tmp_path, monkeypatch, spec, lines=(ROW,), line="J57,1,TERM BLK 2POS,,1984617,Phoenix Contact,TERM BLK 2POS SIDE ENT 3.5MM PCB"):
     def src_datasheet(self, st, item, ln, row, kind, mpn, fp_name, sym_name):
         self.reader = _Reader()
         res = T.read(spec)
+        res["cross_check"] = dict(SKIPPED)
         res["sidecar"] = dict(res.get("sidecar") or {}, pdf={"url": "https://maker.example/ds.pdf", "where": "BOM"})
         job = {"url": "https://maker.example/ds.pdf", "where": "BOM", "part": mpn, "name": item["name"], "data": b"%PDF-1.4",
                "mpn": mpn, "designator": str(ln.get("designator") or "")}
@@ -452,6 +468,9 @@ def test_a_bom_line_is_released_on_kicads_land_and_stays_held_without_it(tmp_pat
     it = _bom_run(tmp_path / "a", monkeypatch, block([RING, PIN1]))
     assert it["status"] == "ready", it.get("hold_reasons")
     assert it["source"]["footprint"] == f"kicad:TerminalBlock_Phoenix:{PT35H}" and it["source"]["symbol"] == "standard:Conn_01x02"
+    # nothing of the read was written: its own cross-check and its notes on its own numbers are not the part's
+    assert "cross_check" not in it and not any(t.startswith("cross-check") for t in it["librarian"]["tried"])
+    assert not it["librarian"]["review"] and not it.get("verify"), (it["librarian"]["review"], it.get("verify"))
     # the pads the released footprint has are KiCad's: holes 3.5 mm apart, 1.2 mm, numbered 1 and 2
     for bad, lines in ((block([RING, PIN1], first=2, step=-1), (ROW,)),          # numbered from the wrong end
                        (block([RING, PIN1]), ()),                                # no order line: only the read's own name

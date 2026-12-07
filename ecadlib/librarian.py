@@ -2666,8 +2666,11 @@ class Run:
             return False
         names = ", ".join(r for r, _ in refs)
         try:
-            mine, _ = F.build(spec, RU.density_for(spec, self.rules))
             lands = [(r, why, K.load_footprint(r, self.http)[0]) for r, why in refs]
+            lands = [x for x in lands if any(q[5] for q in _land_parts(x[2])[0])]
+            if not lands:                              # a surface land: its copper is the read's to give, and the land
+                return False                           # the read builds is compared with it (series_land_agrees)
+            mine, _ = F.build(spec, RU.density_for(spec, self.rules))
         except Exception as e:
             st["tried"].append(f"kicad: {names} is named after this part, but it could not be compared with the "
                                f"datasheet read's pad table ({type(e).__name__}: {str(e)[:120]})")
@@ -3453,8 +3456,8 @@ class Run:
                            + (f"; read by {who}" + (f" after {n_ans - 1} earlier answers (see review.md)" if n_ans > 1 else "")
                               if who else ""))
         cc = res.get("cross_check")
-        if cc:
-            st["cross_check"] = cross_check_state(cc)
+        if cc and (got or not adopted):               # (KiCad's land and its generic symbol: the cross-check is of a
+            st["cross_check"] = cross_check_state(cc)                    # read that nothing was written from)
             st["tried"].append(f"cross-check ({cc['mode']}): {cc['status']}: {CC.summary_line(cc)}")
         if url:                                       # (a PDF from the [datasheet] folder of a line with no link has none)
             st["found"].setdefault("datasheet", (url, f"datasheet reader ({where})"))
@@ -3476,8 +3479,8 @@ class Run:
             st["tried"].append(f"datasheet reader output ({', '.join(got)}) confirmed: {checked}")
             st["review"].extend(f"datasheet read: {r}" for r in res["needs_review"])
         elif adopted and not got:                     # KiCad's own land and its generic symbol: nothing of the read
-            st["review"].extend(f"datasheet read: {r}" for r in res["needs_review"])   # was written, nothing of it to
-        else:                                                                           # compare (its notes are kept)
+            pass                                      # was written, so nothing of it is left to compare or to note
+        else:
             st["verify"].append(f"datasheet reader output ({', '.join(got)}): compare with {url or where}; "
                                 "see datasheet/*.review.md"
                                 + (f" ({len(res['needs_review'])} items flagged)" if res["needs_review"] else ""))
@@ -3817,6 +3820,7 @@ def lands_agree(a, b):
 
 
 HOLE_TOL = 0.15                        # mm: a hole (each side of a slot) as KiCad drills it and as a datasheet prints it
+NO_HOLE = "KiCad's land has no hole: its copper is compared, not its holes"     # holes_agree's answer for a surface land
 BODY_TOL, BODY_SIZE_TOL = 0.3, 0.6     # mm: where a land's housing (its courtyard) sits about its pads; its two sides
 
 
@@ -3893,10 +3897,10 @@ def holes_agree(a, b):
         (pa, ha), (pb, hb) = _land_parts(a), _land_parts(b)
     except Exception as e:
         return False, f"not readable ({type(e).__name__})"
+    if not any(p[5] for p in pb):
+        return False, NO_HOLE
     if not pa or sorted(p[0] for p in pa) != sorted(p[0] for p in pb):
         return False, "other pad numbers"
-    if not any(p[5] for p in pb):
-        return False, "KiCad's land has no hole: its copper is compared, not its holes"
     if not ha or not hb:
         return False, "no housing drawn to tell which way round the land goes"
     fits, elsewhere = [], None
