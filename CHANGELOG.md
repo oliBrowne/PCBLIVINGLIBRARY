@@ -9,6 +9,11 @@ a minor release may change command-line options and file formats.
 
 ### Added
 
+- **HTML BOM pages are read.** A BOM saved as a web page (KiCad's HTML BOM script, KiBoM's HTML output, Altium's
+  HTML export, or a web tool's `.xls` that is really HTML) was refused with "open it in Excel". ecadlib now reads the
+  page's BOM table itself, merged header cells included. A page with no BOM table (an interactive BOM), with two
+  BOM tables, or with cells that cannot be read for sure (a table, form field, struck-out or hidden text inside a
+  cell) is refused with a clear message rather than guessed. Found on real open-source BOMs: 16 pages now read.
 - **`edit_footprint` over MCP.** A held through-hole part whose datasheet prints no hole said "confirm it with
   `ecadlib fp-edit ... hole`", which an assistant with no shell (Claude Desktop) could not do. The new tool shows the
   pad table and asks you for the hole, renumbered pads or pads on one net on the ecadlib page, as `approve_part`
@@ -120,6 +125,18 @@ From the 2026-11-23 code review. None of these was seen being used.
   line ("ID drain current VGS = 5 V" had confirmed D on pin 5). A pin's active-low bar is taken from its own row in
   the PDF (bars printed letter by letter, "#1" pin numbers, a bar over a name with a small subscript after it), and
   is only ever added.
+- **KiCad export: a part whose footprint step fails is left out and reported**, instead of being published with an
+  empty footprint field. An earlier exported version of the part is kept.
+- **DbLib sync: a row you typed in by hand is never rewritten or pruned.** Its part is reported as an error;
+  `--take-over-rows` hands the row to ecadlib. If `ecadlib_sync.json` is lost and the library folder has moved,
+  ecadlib can no longer prove its own rows and asks for `--take-over-rows` once.
+- **KiCad install: your own library row that points somewhere else is never replaced or removed**, the first backup
+  of a table is kept (later ones are numbered), and KiCad 7 gets footprints it can read (`LIB.kicad7.pretty`).
+- **Add to Altium works when ecadlib is installed in a folder with a space** in its path.
+- **KiCad library parts kept while held keep their CC-BY-SA credit.**
+- **Use in every project: two KiCad projects with the same name each get their own library name**, so the second no
+  longer re-points the first one's library. Existing installs keep their names.
+
 - **Change control: copper added to a released footprint is held.** A text string, arc, via, fill or region on any
   copper layer (inner layers too), a KiCad copper zone and a keep-out change are now part of the fingerprint, in
   Altium and KiCad files. Before, copper text across two pads went unnoticed and shipped as revision 1.
