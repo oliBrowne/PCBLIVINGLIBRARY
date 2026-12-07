@@ -473,12 +473,13 @@ class Workspace:
                 "written": len(parts),
                 **({"warning": rep["warning"]} if rep.get("warning") else {})}
 
-    def export_kicad(self, bom, install=False):
+    def export_kicad(self, bom, install=False, for_install=False):
         """Write the KiCad library for a BOM from the librarian's plan (ready parts; held ones stay out), into
         kicad/<BOM>/ as ecadlib_<bom>.kicad_sym, .pretty, .3dshapes, as `ecadlib kicad-export` does. install: also
         put it into KiCad itself (kicad-install: KiCad's own symbol / footprint tables and a path variable for the
         folder, which its 3D model paths then use), so every project sees it. A library put in once keeps its model
-        paths on the variable when it is exported again."""
+        paths on the variable when it is exported again. for_install: the model paths use that variable, and KiCad is
+        not touched (the MCP tool kicad_install installs it after the person's yes)."""
         from . import kicad_export as KX, kicad_install as KI
         bom_path = self._bom_path(bom)
         self._read_bom(bom_path)
@@ -489,7 +490,7 @@ class Workspace:
         key = self._key(bom_path)
         name = KX.libname("ecadlib_" + (re.sub(r"[^a-z0-9]+", "_", key.lower()).strip("_") or "bom"))
         to = self.root / "kicad" / key
-        var = KI.var_name(name[len("ecadlib_"):]) if install else None
+        var = KI.var_name(name[len("ecadlib_"):]) if install or for_install else None
         rep = KX.export(plan, to, name, http=CachedHTTP(self.root / "http_cache", offline=self.offline, timeout=60),
                         rules=self.rules_in_use(), log=lambda *a, **k: None, models_var=var)
         out = {"folder": self.rel(to), "library": name, "written": len(rep["parts"]),

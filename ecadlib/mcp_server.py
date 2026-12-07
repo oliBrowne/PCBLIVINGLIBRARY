@@ -85,6 +85,21 @@ TOOLS = [
                     "then export again); `warning` says when the .DbLib or .csv could not be updated. Refused for a BOM "
                     "librarian_run has not run for (nothing is built or checked yet): run librarian_run first.",
      "inputSchema": {"type": "object", "required": ["bom"], "properties": {"bom": {"type": "string"}}}},
+    {"name": "altium_dblib_sync",
+     "description": "Sync the BOM's released parts into the user's own Altium DbLib folder (`ecadlib dblib-sync`; "
+                    "their own rows and files are kept). The dry run (default) lists the files it would write or "
+                    "delete and the parts left out, with why (held, no model, open in Altium): show the user. "
+                    "dry_run false answers with a request the user answers on the ecadlib page; then call again with "
+                    "the same arguments to make exactly that change.",
+     "inputSchema": {"type": "object", "required": ["bom", "to"],
+                     "properties": {"bom": {"type": "string"},
+                                    "to": {"type": "string", "description": "the folder, an absolute path"},
+                                    "name": {"type": "string", "description": "default ecadlib"},
+                                    "svn": {"type": "boolean", "default": False, "description": "an .SVNDbLib (never committed)"},
+                                    "prune": {"type": "boolean", "default": False,
+                                              "description": "delete ecadlib's rows and files the plan no longer has"},
+                                    "win_dir": {"type": "string", "description": "the folder's Windows path"},
+                                    "dry_run": {"type": "boolean", "default": True}}}},
     {"name": "librarian_run",
      "description": "BOM to library in one go: triage the BOM, fill every missing symbol and footprint (official KiCad "
                     "libraries, then EasyEDA, then the standard package tables), write the Altium .SchLib/.PcbLib models "
@@ -475,6 +490,17 @@ TOOLS = [
                      "properties": {"bom": {"type": "string"}, "name": {"type": "string", "description": "library name"},
                                     "driver": {"type": "string", "description": "ODBC driver name (default SQLite3 ODBC Driver)"},
                                     "include_held": {"type": "boolean", "default": False, "description": "also write held parts: asks the person first (their OK on the ecadlib page, once)"}}}},
+    {"name": "kicad_install",
+     "description": "Put the BOM's library into KiCad itself for every project (`ecadlib kicad-install`). The dry "
+                    "run (default) exports the released parts into kicad/<BOM>/ and lists the KiCad versions and "
+                    "settings folders found, the library table rows, path variable and files it would change: show "
+                    "the user. dry_run false answers with a request the user answers on the ecadlib page; then call "
+                    "again with the same arguments to make exactly that change. KiCad closed first, restarted after.",
+     "inputSchema": {"type": "object", "required": ["bom"],
+                     "properties": {"bom": {"type": "string"},
+                                    "kicad": {"type": "string", "description": "only this version, e.g. 9.0"},
+                                    "uninstall": {"type": "boolean", "default": False},
+                                    "dry_run": {"type": "boolean", "default": True}}}},
     {"name": "parity",
      "description": "Check that the BOM's KiCad and Altium libraries match: read both back from the files and compare "
                     "every part's pads (position, size, shape, rotation, drill, side, paste, mask), exposed pad, courtyard, "
@@ -652,6 +678,140 @@ def _edit_footprint(ws, args):
     return t
 
 
+def _kicad_install(ws, args):
+    """kicad_install: the KiCad library of a BOM put into KiCad's own tables (kicad_install.install). The dry run
+    exports the library into the workspace and plans the install; a real run is asked of the person
+    (confirm.ask_install) for exactly the KiCad files that dry run planned, and writes only those (expect)."""
+    from . import kicad_export as KX, kicad_install as KI
+    bom_path, plan_f, _ = ws._plan(args["bom"])
+    key = ws._key(bom_path)
+    name = KX.libname("ecadlib_" + (re.sub(r"[^a-z0-9]+", "_", key.lower()).strip("_") or "bom"))   # (export_kicad's)
+    folder, var = ws.root / "kicad" / key, KI.var_name(name[len("ecadlib_"):])
+    kicad = str(args.get("kicad") or "").strip() or None
+    if kicad and not re.fullmatch(r"\d{1,2}(\.\d{1,2})?", kicad):
+        raise ValueError(f"kicad {kicad[:20]!r}: give a KiCad version such as 9.0")
+    dry, uninstall = args.get("dry_run") is not False, args.get("uninstall") is True
+    out = {"dry_run": dry, "library": name, "folder": ws.rel(folder)}
+    if dry and not uninstall:                  # into the workspace only: the parts as the plan has them now
+        exp = ws.export_kicad(args["bom"], for_install=True)
+        out["export"] = {k: exp[k] for k in ("written", "parts", "held", "errors", "warnings")}
+        if not exp["written"]:
+            raise ValueError(f"nothing to put into KiCad: no part of {bom_path.name} is ready ({len(exp['held'])} held; "
+                             "held_parts says why)")
+    quiet = lambda *a, **k: None
+    if not uninstall:
+        try:
+            KI.library(folder, name)
+        except ValueError:
+            raise ValueError(f"no KiCad library {name} in {ws.rel(folder)} yet: call kicad_install with dry_run true "
+                             "first (it exports the library and lists the change)") from None
+    plan = KI.install(folder, name, kicad, var, True, uninstall, log=quiet)
+    want = {p: v["sha256"] for p, v in plan["planned"].items()}
+
+    def view(rep, done):
+        return {"kicad": [{"version": s, "config_dir": v["folder"], "status": v["status"], "entries": v["entries"],
+                           **({"variable": v["variable"]} if v.get("variable") else {}), "notes": v["notes"]}
+                          for s, v in rep["versions"].items()],
+                "writes": [{"path": p, "change": "new file" if w["new"] else "changed", "backup_first": w["backup"]}
+                           for p, w in plan["planned"].items()],
+                "variable": {"name": var, "value": str(folder)}, "warnings": rep["warnings"],
+                **({"backups": rep["backups"]} if done else {})}
+    out.update(view(plan, False))
+    if dry:
+        out["next"] = ("nothing to change in KiCad" if not want else
+                       "show the user this list; to make the change call kicad_install again with dry_run false "
+                       "(the user says yes on the ecadlib page), then restart KiCad")
+        return out
+    if not want:
+        out["next"] = "nothing to change in KiCad: " + ("not installed" if uninstall else "already installed")
+        return out
+    what = (f"{'Remove' if uninstall else 'Put'} the KiCad library {name} {'from' if uninstall else 'into'} KiCad "
+            + ", ".join(plan["versions"]))
+    CF.ask_install(ws.root, "kicad_install", {"tool": "kicad_install", "folder": str(folder), "library": name,
+                                              "var": var, "uninstall": uninstall, "kicad": kicad or "", "writes": want},
+                   {"what": what, "writes": sorted(want),
+                    "also": [f"A copy of each changed file is kept first, next to it (name.ecadlib-bak...)."] +
+                            [f"{e['table']}: {e['change']} the row {e['name']} -> {e['uri']}"
+                             for v in plan["versions"].values() for e in v["entries"]] +
+                            [f"{v['variable']['file']}: {var} = {v['variable']['value'] or '(removed)'}"
+                             for v in plan["versions"].values() if v.get("variable")] + plan["warnings"]})
+    rep = KI.install(folder, name, kicad, var, False, uninstall, log=quiet, expect=want)
+    out.update(view(rep, True))
+    out["dry_run"] = False
+    out["next"] = "restart KiCad (all its windows) to see the library" if not uninstall else "restart KiCad"
+    return out
+
+
+def _altium_dblib_sync(ws, args):
+    """altium_dblib_sync: a BOM's plan synced into the person's own DbLib folder (altium_dblib_sync.sync). The dry run
+    lists the files it would write or delete and the parts it leaves out; a real run is asked of the person
+    (confirm.ask_install) for exactly that change, checked against a fresh dry run first."""
+    import hashlib
+    from pathlib import Path
+    from . import altium_dblib_sync as DS, altium_native as AN
+    _, plan_f, _ = ws._plan(args["bom"])
+    raw = str(args.get("to") or "").strip()
+    to = Path(raw).expanduser()
+    if not raw or not to.is_absolute():
+        raise ValueError(f"to {raw[:200]!r}: give the DbLib folder as an absolute path on this computer")
+    to = to.resolve()
+    if to.exists() and not to.is_dir():
+        raise ValueError(f"{to} is a file: give the DbLib folder")
+    mode, name = ("svndblib" if args.get("svn") is True else "dblib"), str(args.get("name") or "ecadlib")
+    prune, win_dir = args.get("prune") is True, (str(args.get("win_dir") or "").strip() or None)
+    dry = args.get("dry_run") is not False
+    sync = lambda d: DS.sync(plan_f, to, mode, name, prune, win_dir, None, dry_run=d)
+    rep = sync(True)
+
+    def view(r):
+        parts = lambda *a: [x["name"] for x in r["results"] if x.get("kind", "part") == "part" and x["action"] in a]
+        return {"folder": str(to), "dblib": r["dblib"], "written" if not r["dry_run"] else "would_write": r["written"],
+                "removed" if not r["dry_run"] else "would_remove": r["removed"],
+                "parts": {"added": parts("added"), "updated": parts("updated"), "up_to_date": parts("up_to_date")},
+                "left_out": [{"name": x["name"], "action": x["action"], "why": x.get("detail") or x["action"]}
+                             for x in r["results"] if x.get("kind", "part") == "part"
+                             and x["action"] in ("held", "skipped", "error")],
+                "not_in_plan": [{"name": x["name"], "kind": x.get("kind"), "why": x.get("detail") or ""}
+                                for x in r["results"] if x["action"] == "not_in_plan"],
+                **({"locked": r["locked"]} if r.get("locked") else {}),
+                **({"warning": r["warning"]} if r.get("warning") else {})}
+    out = {"dry_run": dry, **view(rep)}
+    if dry:
+        out["next"] = ("nothing to write" if not rep["written"] and not rep["removed"] else
+                       "show the user this list and the parts left out; to write it call altium_dblib_sync again "
+                       "with dry_run false (the user says yes on the ecadlib page)")
+        return out
+    if not rep["written"] and not rep["removed"]:
+        out["next"] = "nothing to write: the folder already holds these parts"
+        return out
+    key = {"tool": "altium_dblib_sync", "plan": str(plan_f), "plan_sha256": hashlib.sha256(plan_f.read_bytes()).hexdigest(),
+           "to": str(to), "mode": mode, "name": name, "prune": prune, "win_dir": win_dir or "",
+           "writes": sorted(rep["written"]), "removes": sorted(rep["removed"])}
+    models = [w for w in rep["written"] if w.split("/")[0] in ("SchLib", "PcbLib")]
+    CF.ask_install(ws.root, "altium_dblib_sync", key,
+                   {"what": f"Sync {len(out['parts']['added']) + len(out['parts']['updated'])} part(s) into the "
+                            f"Altium library {name}{DS.EXT[mode]} in {to}",
+                    "writes": [str(to / w) for w in sorted(rep["written"])],
+                    "removes": [str(to / w) for w in sorted(rep["removed"])],
+                    "also": ["With each model file: its build recipe (.ecadbuild, .ecadstate) and 3D files under "
+                             "ecadlib_3d/ next to it; ecadlib_sync.json, NOTICE.txt (third-party terms) and the lock "
+                             "file .ecadlib/sync.lock in that folder."] if models else
+                            ["ecadlib_sync.json, NOTICE.txt (third-party terms) and the lock file .ecadlib/sync.lock "
+                             "in that folder."],
+                    "left_out": [{"name": x["name"], "why": x["why"]} for x in out["left_out"]]})
+    done = sync(False)
+    dirs = {w.split("/")[0] for w in models + rep["removed"]}
+    ok = set(rep["written"]) | set(rep["removed"]) | {DS.STATE, "NOTICE.txt"} | {
+        m + e for m in models for e in (AN.EXT, AN.STATE_EXT)}
+    extra = [w for w in done["written"] + done["removed"]
+             if w not in ok and not any(w.startswith(f"{d}/ecadlib_3d/") for d in dirs)]
+    out = {"dry_run": False, **view(done)}
+    if extra:                                  # (a fresh dry run just planned the same: never expected)
+        out["warning"] = "; ".join(filter(None, [out.get("warning"), "also written, not in the dry run: " + ", ".join(extra)]))
+    out["next"] = "open the .DbLib in Altium (it lists the parts from the .xlsx next to it)"
+    return out
+
+
 @_asked_over_mcp
 def call_tool(ws, name, args, progress=None):
     with contextlib.redirect_stdout(sys.stderr):          # library code prints progress; keep stdout for JSON-RPC
@@ -773,6 +933,8 @@ def call_tool(ws, name, args, progress=None):
             return ws.altium365_push(args["bom"], args.get("workspace"), dry_run=args.get("dry_run", True) is not False)
         if name == "export_altium_dblib":
             return ws.export_dblib(args["bom"])
+        if name == "altium_dblib_sync":
+            return _altium_dblib_sync(ws, args)
         if name == "upkeep_run":
             return ws.upkeep_run(args["bom"], args.get("checks") or None, args.get("apply") is True, args.get("workspace"))
         if name == "file_formats":
@@ -842,6 +1004,8 @@ def call_tool(ws, name, args, progress=None):
                                  "library path is for the person to set with `ecadlib kicad-dblib --driver`")
             _held_export_ok(ws, name, args)
             return ws.kicad_dblib(args["bom"], args.get("name") or "ecadlib", driver, args.get("include_held") is True)
+        if name == "kicad_install":
+            return _kicad_install(ws, args)
         if name == "altium_menu":
             return ws.altium_menu(_menu_win_dir(args.get("win_dir")), args.get("name") or "ecadlib",
                                   _menu_command(ws, args.get("command") or ""), args.get("port") or 8765)
@@ -906,7 +1070,8 @@ def _handout(h):
 INSTRUCTIONS = """ecadlib builds ECAD component libraries (Altium, Altium 365, KiCad) from a BOM.
 Usual flow: workspace_status (what needs attention) -> triage_bom (what the BOM lacks) -> librarian_run (fill symbols and
 footprints from free sources) -> held_parts / library_parts (what still needs a person) -> part_candidates + choose_part
-(fix a held part with the user) -> approve_part (the user's own sign-off) -> altium365_plan -> altium365_push.
+(fix a held part with the user) -> approve_part (the user's own sign-off) -> altium365_plan -> altium365_push (Altium
+365), or kicad_install (KiCad) or altium_dblib_sync (an Altium DbLib folder).
 Rules:
 - A slow tool may answer {"job": ..., "state": "running"}: call job_status with that id until it is done.
 - Free datasheet reads (no API key): you read the datasheets yourself. assistant_reads lists the reads a BOM still owes
@@ -927,6 +1092,9 @@ Rules:
   a request for the user to answer on the ecadlib page (it records their name and reason; `ecadlib confirm ID` shows
   it). You cannot answer it yourself; call again afterwards.
 - altium365_push defaults to a dry run; a real run only when the user asked for it.
+- kicad_install and altium_dblib_sync write outside the workspace (KiCad's settings, the user's library folder): run
+  the dry run, show the user its list, and only then call with dry_run false; that answers with a request the user
+  answers on the ecadlib page. Call again afterwards with the same arguments.
 - BOM and file paths are absolute, or relative to the workspace folder (workspace_info shows it).
 - Show held parts' `text` and `fix` sentences to the user as written."""
 
@@ -939,15 +1107,18 @@ READ_ONLY = {"workspace_info", "triage_history", "preview_footprint", "held_part
              "workspace_status", "doctor", "list_plugins", "parity", "ai_quote", "assistant_read"}
 DESTRUCTIVE = {"approve_footprint", "preview_symbol", "find_duplicates", "upkeep_run", "altium365_push",
                "save_rules", "apply_house_style", "house_style",
-               "file_formats"}
+               "file_formats", "kicad_install", "altium_dblib_sync"}
 OPEN_WORLD = {"triage_bom", "part_candidates", "librarian_run", "assistant_reads", "datasheet_batch", "datasheet_estimate", "ai_quote",
               "ai_read", "house_style_guide", "learn_house_style", "apply_house_style", "visual_check", "altium365_push",
-              "upkeep_run"}
-# --tools core: the BOM-to-library flow in 24 tools, for small models that lose their way among 50
+              "upkeep_run", "kicad_install"}
+# --tools core: the BOM-to-library flow in 26 tools, for small models that lose their way among 50. It ends with the
+# library in the tool: altium365_push (Altium 365), kicad_install (KiCad: it exports too) or altium_dblib_sync (an
+# Altium DbLib folder). export_altium_dblib, kicad_dblib and tool_packages only write copies into the workspace for a
+# person to bring in by hand; a small model is better off without three more ways to the same place.
 CORE = ["workspace_status", "workspace_info", "doctor", "upload_bom", "triage_bom", "librarian_run", "job_status", "held_parts",
         "library_parts", "part_candidates", "choose_part", "release_check", "approval_status", "approve_part",
         "ai_quote", "ai_read", "assistant_reads", "assistant_read", "assistant_answer", "list_example_specs", "preview_footprint", "approve_footprint", "altium365_plan",
-        "altium365_push"]
+        "altium365_push", "kicad_install", "altium_dblib_sync"]
 PROGRESS = {"librarian_run", "ai_read", "assistant_reads", "house_style_guide", "learn_house_style"}   # take progress= (and can be stopped)
 WORDS = {"bom": "BOM", "ai": "AI", "altium365": "Altium 365", "a365": "Altium 365", "kicad": "KiCad", "dblib": "DbLib"}
 

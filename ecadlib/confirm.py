@@ -13,6 +13,10 @@ arguments: it could write its own approval. Now such a call only asks:
   a footprint edit (edit_footprint)      the same: a hole size, pad numbers or pads on one net for a held part's
                                          datasheet footprint are your check from the datasheet (`ecadlib fp-edit`);
                                          the page saves the edit as you.
+  writing outside the workspace          the same (kicad_install: KiCad's own library tables and path variable;
+  (kicad_install, altium_dblib_sync)     altium_dblib_sync: your Altium DbLib folder): the call runs only as a dry run
+                                         that lists every file it would write; the page shows that list, and your yes
+                                         lets that very change run once, for a day (any other is asked again).
   a paid run (ai_read, datasheet_batch,  runs at once only within a cap you set yourself on the setup page (settings.json
   house_style_guide, visual_check,       mcp_max_cost_usd; never a rules file, which may have come with someone else's
   apply_house_style ai)                  project); otherwise the page shows the quote and grants that amount once, for a
@@ -33,7 +37,7 @@ from pathlib import Path
 
 REQUESTS = "confirm"                           # <workspace>/confirm/<id>.json
 GRANTS = "confirmed"                           # <user settings folder>/confirmed/<id>.json
-KINDS = ("release_anyway", "approve_part", "spend", "export_held", "footprint_edit")
+KINDS = ("release_anyway", "approve_part", "spend", "export_held", "footprint_edit", "install")
 VALID_S = 24 * 3600                            # a request, and a granted amount, lapse after a day
 _ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O, 1/I: read out and typed by a person
 _CALLER = contextvars.ContextVar("ecadlib_confirm_caller", default=None)   # {"tool": name} while an MCP tool call runs
@@ -315,6 +319,26 @@ def held_export(ws_root, plan, bom, tool, held):
                       f"or call {tool} without include_held. Then call {tool} again.", r)
 
 
+def ask_install(ws_root, tool, key, show):
+    """kicad_install / altium_dblib_sync over MCP, not a dry run: a write outside the workspace (KiCad's own settings,
+    the person's DbLib folder) is the person's decision. key: what their yes is bound to (the files the dry run
+    listed and what goes into them); show: what the page shows them ({"what", "writes", "removes", "also",
+    "left_out"}). Their yes on the page (a grant, used once, for a day) for exactly this change lets the call run;
+    otherwise the request is written down and NeedsPerson raised. -> None when it may run."""
+    hit = _spend_grant(ws_root, _digest("install", key), "install")
+    if hit:
+        f, g = hit
+        g["used_at"] = _now().isoformat(timespec="seconds")       # one call per yes
+        _write(f, g)
+        return None
+    r = request(ws_root, "install", key, dict(show, tool=str(tool)), tool)
+    raise NeedsPerson(f"Not written: {tool} changes files outside the workspace ({plain(show.get('what') or '')}), "
+                      "which is the person's decision: an assistant cannot make it. Show them the dry run (what it "
+                      f"adds or changes, and which parts it leaves out) and ask them to answer request {r['id']} on "
+                      f"the ecadlib page (Waiting for your answer; `{how(ws_root, r)}` shows it). Then call {tool} "
+                      "again with the same arguments: it runs once, and only the change they saw.", r)
+
+
 def ask_footprint_edit(ws_root, plan, bom, part, cmd, value):
     """edit_footprint over MCP: the request for the person, raised as NeedsPerson. The edit (fp_edit.edit) is a
     person's check from the datasheet (Oliver 2026-10-23: a hole is held until a person confirms it), so it is saved
@@ -387,6 +411,17 @@ def describe(r):
         lines.append("  Check it against the datasheet's drawing: the part is built with it and then waits for a "
                      "person's sign-off.")
         lines.append(f"  plan: {s.get('plan')}")
+    elif r["kind"] == "install":
+        lines.append(f"{s.get('what') or 'Write outside the workspace'}, asked by your assistant ({r.get('tool') or 'MCP'})")
+        lines.append("  It writes these files outside the workspace, and no others:")
+        lines += [f"    {w}" for w in s.get("writes") or []] or ["    (none)"]
+        if s.get("removes"):
+            lines.append("  It deletes:")
+            lines += [f"    {w}" for w in s.get("removes")]
+        lines += [f"  {a}" for a in s.get("also") or []]
+        if s.get("left_out"):
+            lines.append("  Left out:")
+            lines += [f"    {x.get('name')}: {x.get('why')}" if isinstance(x, dict) else f"    {x}" for x in s["left_out"]]
     elif r["kind"] == "approve_part":
         lines.append(f"Sign-off, asked by your assistant ({r.get('tool') or 'MCP'}): {s.get('decision')} {s.get('part')}"
                      + (f" as {s['role']}" if s.get("role") else "") + (f", comment: {s['comment']}" if s.get("comment") else ""))
@@ -407,6 +442,10 @@ def asks(r, who):
         return f"record {d} of {plain(s.get('part'))}" + (f" (role {plain(s['role'])})" if s.get("role") else "") + f" as {plain(who)}"
     if r["kind"] == "footprint_edit":
         return f"save the footprint edit ({_edit_words(s.get('edit'), s.get('value'))}) for {plain(s.get('part'))} as {plain(who)}"
+    if r["kind"] == "install":
+        n, m = len(s.get("writes") or []), len(s.get("removes") or [])
+        return (f"allow {plain(r.get('tool') or 'the tool')} to make this change outside the workspace ({n} "
+                f"file{'s' if n != 1 else ''} written" + (f", {m} deleted" if m else "") + "), once")
     if r["kind"] == "export_held":
         n = len(s.get("parts") or [])
         return f"allow {plain(r.get('tool') or 'the export')} to write held parts out ({n} held now), once"
@@ -427,7 +466,7 @@ def grant(ws_root, rid, user=None, reason="", log=print):
         raise ValueError(f"no request {rid or ''} is waiting in {ws_root} (it was answered, or is older than a day): "
                          "`ecadlib confirm` lists the ones that are")
     s = r["show"]
-    if r["kind"] != "spend":                   # a request file is not trusted: its plan must be this workspace's
+    if r["kind"] not in ("spend", "install"):  # a request file is not trusted: its plan must be this workspace's
         root, plan = Path(ws_root).resolve(), Path(str(s.get("plan") or "")).resolve()
         if root not in plan.parents or not plan.is_file():
             raise ValueError(f"request {r['id']} names a plan that is not in {ws_root}: not carried out")
@@ -458,8 +497,8 @@ def grant(ws_root, rid, user=None, reason="", log=print):
                 by=AP.identity(user, cwd=ws_root))
         result = {"part": s["part"], "saved": _edit_words(s["edit"], v)}
         log(f"  saved: ask your assistant to run the librarian on {s['part']} again to build it")
-    elif r["kind"] == "export_held":
-        g = {"id": r["id"], "kind": "export_held", "digest": r["digest"], "workspace": r["workspace"],
+    elif r["kind"] in ("export_held", "install"):          # a grant the tool checks against its own dry run again
+        g = {"id": r["id"], "kind": r["kind"], "digest": r["digest"], "workspace": r["workspace"],
              "by": AP.identity(user, cwd=ws_root), "at": _now().isoformat(timespec="seconds"), "used_at": None}
         _write(grants_dir() / f"{r['id']}.json", g)
         result = {"by": g["by"], "valid_until": (_now() + datetime.timedelta(seconds=VALID_S)).isoformat(timespec="seconds")}

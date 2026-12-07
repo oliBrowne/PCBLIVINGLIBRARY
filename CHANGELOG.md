@@ -9,6 +9,11 @@ a minor release may change command-line options and file formats.
 
 ### Added
 
+- **Your assistant can put the library into KiCad and your Altium DbLib folder.** Over MCP the library stopped in the
+  workspace: KiCad's tables and a DbLib folder needed `ecadlib kicad-install` or `ecadlib dblib-sync` at a terminal. The
+  new tools `kicad_install` and `altium_dblib_sync` first show what they would change (the KiCad versions found, the
+  library table rows and path variable, every file written, the parts left out and why), and change it only after
+  your yes on the ecadlib page, writing nothing but the files that list named. Both are in `--tools core`.
 - **HTML BOM pages are read.** A BOM saved as a web page (KiCad's HTML BOM script, KiBoM's HTML output, Altium's
   HTML export, or a web tool's `.xls` that is really HTML) was refused with "open it in Excel". ecadlib now reads the
   page's BOM table itself, merged header cells included. A page with no BOM table (an interactive BOM), with two
