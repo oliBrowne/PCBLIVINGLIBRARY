@@ -423,6 +423,12 @@ CODES = {
                               "it was left out of the symbol, as KiCad's symbol does.",
                               "Check in the datasheet that pin {pin} is a cut lead and not connected.",
                               [r"symbol: pin (?P<pin>\S+) \(N\.C\., the cut lead\) left out"]),
+    "datasheet.fuse_symbol": ("The datasheet numbers no pins for this fuse, so the generic {sym} symbol was used. A fuse has "
+                              "no polarity, so pins 1 and 2 on the land's two separate pads are right either way round. The "
+                              "BOM's designator and the part search's description both call the part a fuse.",
+                              "Check the part is a plain two-terminal fuse (not a holder, a clip or a part with a third "
+                              "terminal).",
+                              [r"symbol: the generic (?P<sym>Fuse|Polyfuse) symbol \(the datasheet numbers no pins"]),
     "datasheet.fuse_pads_numbered": ("The datasheet numbers neither pad of this two-pad fuse, so they were numbered 1 and 2. A "
                                      "fuse has no polarity, so either way round is the same part. The BOM's designator and "
                                      "the part search's description both call the part a fuse.",
