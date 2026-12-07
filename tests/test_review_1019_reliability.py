@@ -256,7 +256,8 @@ def test_librarian_leaves_easyeda_out_when_off():
         with mock.patch.dict(os.environ, {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}, clear=True):
             items = {i["name"]: i for i in L.run(b, [], Path(d) / "out2", cache=Path(d) / "cache", http=http,
                                                     log=lambda *a: None, rules={"providers": {"unofficial": True}})}
-        assert (items["EEPART1"]["source"].get("footprint") or "").startswith("easyeda"), items["EEPART1"]["source"]
+        # (EasyEDA builds last since 2026-12-07: the standard table builds the land, EasyEDA the symbol)
+        assert (items["EEPART1"]["source"].get("symbol") or "").startswith("easyeda"), items["EEPART1"]["source"]
 
 
 def test_init_flag_writes_the_choice_without_asking():

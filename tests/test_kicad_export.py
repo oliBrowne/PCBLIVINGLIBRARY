@@ -172,7 +172,11 @@ def test_include_held_reads_datasheet_schlib_back():
         assert items["DSPART1"]["status"] == "held" and items["DSPART1"]["source"]["symbol"].startswith("datasheet:")
         out = Path(d) / "kicad"
         rep = X.export(plan, out, "lib", include_held=True, http=http, log=lambda *a: None)
-        assert not rep["errors"] and not rep["skipped"], (rep["errors"], rep["skipped"])
+        # EEPART1 (SOT-23) is read too since EasyEDA builds last, and the fake read answers every part with DSPART1's
+        # 17 pins: the release check held it for that (the reviewer's --allow released it anyway), the export says so
+        assert any(f.startswith("pins: symbol pins without a pad") for f in items["EEPART1"]["allow"]["failures"])
+        errors = [e for e in rep["errors"] if not e.startswith("EEPART1: symbol pins without a pad")]
+        assert not errors and not rep["skipped"], (rep["errors"], rep["skipped"])
         row = next(r for r in rep["parts"] if r["part"] == "DSPART1")
         assert "SchLib read back" in row["symbol"], row
         sym = _syms(out / "lib.kicad_sym")["DSPART1"]
@@ -190,7 +194,7 @@ def test_include_held_reads_datasheet_schlib_back():
         assert nowhere["symbol"] is None and any("no symbol in the plan" in n for n in nowhere["notes"]), nowhere
         rep2 = X.export(plan, out, "lib", http=http, log=lambda *a: None)       # re-export without held: their files go
         assert not (out / "lib.pretty" / f"{X.kname(items['DSPART1']['footprint']['ref'])}.kicad_mod").exists()
-        assert "DSPART1" not in _syms(out / "lib.kicad_sym") and not rep2["errors"]
+        assert "DSPART1" not in _syms(out / "lib.kicad_sym") and not [e for e in rep2["errors"] if not e.startswith("EEPART1:")]
 
 
 def test_plan_fields_escaping_and_names():

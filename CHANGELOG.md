@@ -342,6 +342,16 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
 - Expect more holds: these checks hold some correct parts too (for example an MLCC from a maker ecadlib has no
   part-number rule for, with no dielectric on the line).
 
+- **EasyEDA is asked last.** Every EasyEDA conversion is held until a person has compared it, so EasyEDA answering
+  first kept parts held that the standard table or the datasheet read could have built: in the live 110-part
+  benchmark of 2026-12-07 (`--sources easyeda,standard,datasheet`) 10 parts were held on EasyEDA answers while the
+  parts built from datasheet reads were 34 of 34 right. EasyEDA now builds only what the other sources could not,
+  whatever `[sources] order` or `--sources` says, and the default order is `kicad, standard, datasheet, easyeda`. Its
+  facts (LCSC's datasheet link, maker, package) are still taken at its place in the order, so the datasheet read finds
+  the same links as before. EasyEDA's symbol beside another source's land now also needs the same pitch and spread of
+  pads. Parts held on an EasyEDA answer by an earlier version are built again on the next run. Expect more datasheet
+  reads (and their cost) on BOMs with LCSC numbers: a part EasyEDA would have built and held is now read first.
+
 ## [0.4.1] - 2026-11-22
 
 The first release since 0.4.0, with four weeks of work from `main`. Nothing in it needs a new setting, but a few

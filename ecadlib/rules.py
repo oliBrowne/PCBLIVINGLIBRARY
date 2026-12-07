@@ -27,7 +27,9 @@ CAT_REF = {"Resistors": "R", "Capacitors": "C", "Inductors": "L", "Diodes": "D",
            "Connectors": "J", "ICs": "U", "Misc": "U", "Thermistors": "TH",
            "Varistors": "RV"}
 PASSIVES = ("Resistors", "Capacitors", "Inductors")          # the categories with a generic symbol and a synthetic name
-DEFAULT_SOURCES = ("kicad", "easyeda", "standard", "datasheet")   # standard: ecadlib.stdparts (offline, before Claude)
+DEFAULT_SOURCES = ("kicad", "standard", "datasheet", "easyeda")   # standard: ecadlib.stdparts (offline, before Claude)
+# easyeda last (Oliver 2026-12-07): every EasyEDA conversion is held for a person's look, so it builds only what no
+# other source could; the librarian asks it last whatever the order (librarian.build_order)
 # store: the shared store of checked parts (ecadlib.store_client). Never in the default order and never written by
 # `ecadlib init`: it runs first by itself whenever [store] url is set (accept = "off" turns it off); an explicit order
 # may name it (harmless)
