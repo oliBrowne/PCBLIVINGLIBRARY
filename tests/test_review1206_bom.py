@@ -239,6 +239,7 @@ def test_r2_array_and_inductor_part_numbers_of_letter_digit_pieces_hold(tmp_path
     assert [s for s, _, _ in plan] == ["held"], plan
     # what only describes the part, and a designator / pin / signal in a sentence: no part number
     for cell in ["X7R-50V", "RES-0603-10K", "CAP-CER-100nF-50V", "C_0603_1608Metric", "0603-10K-1%", "100nF-16V-X7R",
+                 "C-EUC0805", "R-EU_R0603", "R-US_R0603",                # EAGLE's device names (2 real parts)
                  "decoupling U1 pin 14, see AN4545", "pull-up on SPI1 of ESP32-C3 module", "between C12-Pad1 and U3-pin4"]:
         lines = _read(tmp_path, f'Designator,Qty,Value,Footprint,MPN,Remarks\nR1,1,10k,0603,,"{cell}"\n')
         assert not _held(lines[0]), (cell, lines)

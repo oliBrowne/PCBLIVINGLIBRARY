@@ -1694,7 +1694,8 @@ def _spec_token(t, refs=False, units=False):
     if not pieces or all(re.fullmatch(r"\d+(?:[.,]\d+)?", x) for x in pieces):
         return False
     piece = _SPEC_PIECE_UNITS if units else _SPEC_PIECE
-    return all(piece.fullmatch(x) or _VALUE_ONLY.fullmatch(x) or SP.chip_size(x)
+    sized = lambda x: any(x[:k].isalpha() and SP.chip_size(x[k:]) for k in (1, 2, 3))   # EAGLE's 'C-EUC0805': C-EU, C0805
+    return all(piece.fullmatch(x) or _VALUE_ONLY.fullmatch(x) or SP.chip_size(x) or units and sized(x)
                or refs and _REF_LIKE.fullmatch(x) for x in pieces)
 
 
