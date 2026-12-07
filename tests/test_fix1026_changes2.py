@@ -24,8 +24,8 @@ def _demo():
     """A fresh copy of the offline demo workspace -> (work dir, library folder)."""
     if "dir" not in _DEMO:
         d = scratch("ecadlib-fix2-demo-", keep=True)          # shared by the run
-        r = _run(d, "demo", "-o", "ws")
-        assert r.returncode == 0, r.stdout + r.stderr
+        from tests.fixtures_lite import DEMO_PACKAGE, demo_released
+        demo_released(d / "ws", parts=DEMO_PACKAGE)        # the LED's package checked by a reviewer: 4 ready parts
         _DEMO["dir"] = d
     w = scratch("ecadlib-fix2-")
     shutil.copytree(_DEMO["dir"] / "ws", w / "ws")
