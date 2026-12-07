@@ -811,6 +811,9 @@ def run(plan, libs=(), a365=None, config=None, keep=(), do_merge=False, kinds=("
     from . import rules as RU                 # house rules may draw the courtyard on another mechanical layer
     cfg["courtyard"] = RU.layer_id(RU.load(None, start=base)["layers"]["courtyard"])
     items = json.loads(plan.read_text(encoding="utf-8"))
+    if not isinstance(items, list) or not all(isinstance(it, dict) for it in items):   # some other JSON file
+        raise ValueError(f"{plan}: not a librarian plan (expected a list of parts; plan.json is written by "
+                         "`ecadlib librarian`)")
     col = Collector(cfg, log)
     col.add_plan(items, base)
     for lib in libs:
