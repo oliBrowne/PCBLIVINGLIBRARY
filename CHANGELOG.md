@@ -125,6 +125,15 @@ From the 2026-11-23 code review. None of these was seen being used.
   line ("ID drain current VGS = 5 V" had confirmed D on pin 5). A pin's active-low bar is taken from its own row in
   the PDF (bars printed letter by letter, "#1" pin numbers, a bar over a name with a small subscript after it), and
   is only ever added.
+- **A resistor Value written as a plain number is read as ohms when it can be nothing else.** `22`, `4.7`, `0`,
+  `49.9 1%` on R1 with no part number were held with only "Description is empty" (136 of 575 real open-source
+  BOMs). They are now described (`RES 22Ω 0402`) and released like `22R`: 359 parts on those BOMs, none lost. A
+  three- or four-digit number (`100`, `2150`) is read as ohms only when the same BOM writes two or more resistors
+  with k or M (`10k`, `4k7`), holds no chip code or size as a resistor Value (`103`, `0603`) and the number is an
+  E24 / E96 resistance; otherwise `100` may be the code for 10 Ω and the part stays held, as before. Still held: a
+  designator that is not R<number> (F1, RN1, RV1), a `Unit` / `Resistance` column or a unit in the Value header, a
+  part number that is not read or reads another value, a description naming another value (on any line built as
+  the same part), and power-rating fractions (`0.25`). Capacitors and inductors are unchanged.
 - **KiCad export: a part whose footprint step fails is left out and reported**, instead of being published with an
   empty footprint field. An earlier exported version of the part is kept.
 - **DbLib sync: a row you typed in by hand is never rewritten or pruned.** Its part is reported as an error;
