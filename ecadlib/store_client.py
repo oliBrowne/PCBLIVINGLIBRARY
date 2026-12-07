@@ -19,19 +19,23 @@ Privacy (online mode): every lookup asks for store.json, withdrawn.json and the 
 slices, so that request names 1/256 of all parts, never a maker or a part number). Only on a hit is the record itself
 fetched, and that request does identify the exact part: its file name is the key id, which the public index lists
 beside the maker and part number. mode="snapshot" downloads the whole store as one zip (at most once per
-SNAPSHOT_TTL_S), unpacks it safely and answers every lookup from that folder: the host then learns nothing about
-which parts you look up. offline=True reads the cache only. Only https://, file:// URLs and folders are read: a
-plain http:// store or snapshot URL is refused (one trouble line), and every online answer is capped in size
-(FETCH_MAX_BYTES, RECORD_MAX_BYTES). No store request follows an HTTP redirect (an answer comes from the store's own
-URL or not at all), except the snapshot download's from github.com to GitHub's release file host, over https only
-(redirect_ok).
+SNAPSHOT_TTL_S), unpacks it safely and answers every lookup from that folder: the host then learns nothing about which
+parts you look up. offline=True reads the cache only. Only https://, file:// URLs and folders are read: a plain
+http:// store or snapshot URL is refused (one trouble line), and every online answer is capped in size
+(FETCH_MAX_BYTES, RECORD_MAX_BYTES). A snapshot is as old as what it holds, not as its download: the zip says when it
+was made (snapshot.json "made", written by `ecadlib store-repo snapshot`), and one made more than SNAPSHOT_MAX_AGE_S
+ago, or one that does not say when it was made, builds no part (a store whose weekly snapshot stopped would otherwise
+keep serving records it has since withdrawn). No store request follows an HTTP redirect (an answer comes from the
+store's own URL or not at all), except the snapshot download's from github.com to GitHub's release file host, over
+https only (redirect_ok).
 
 Caching (online mode, under cache_dir): store.json, the index shards and withdrawn.json are asked again after TTL_S;
 an older copy is used when the network fails. A record is immutable for its sha256, so it is kept for good by that
 hash. The first network failure of a Store stops it asking again for the rest of the run (cache only), so a BOM of
 500 lines waits for one timeout, not 500, and the log says "could not be reached" once. A copy older than MAX_AGE_S
 (an index shard, withdrawn.json, a snapshot) is never good enough to build a part from: such a lookup is a miss, with
-one trouble line saying how old the copy is.
+one trouble line saying how old the copy is. A copy dated in the future (this computer's clock was ahead when it was
+saved, or is behind now) has no age that can be trusted: it counts as too old.
 
 What a lookup checks before it returns a Hit: the record's sha256 is the index's, the index key id is the key's
 (store_keys.key_id), the record's own key, rev and status are the index entry's, and its level is the LOWER of the
@@ -60,7 +64,13 @@ TTL_S = 6 * 3600                    # store.json, index shards, withdrawn.json: 
 SNAPSHOT_TTL_S = 86400              # snapshot mode: the zip is downloaded again after this long
 SNAPSHOT_MAX_BYTES = 1024 * 2 ** 20  # unpacked size of a snapshot, and the download's size
 SNAPSHOT_MAX_MEMBERS = 500_000
-MAX_AGE_S = 7 * 86400               # an index / withdrawn list / snapshot older than this builds no part
+MAX_AGE_S = 7 * 86400               # an index / withdrawn list older than this builds no part
+SNAPSHOT_MAX_AGE_S = 9 * 86400      # snapshot mode: a snapshot MADE longer ago than this builds no part (the store makes
+#                                     one every week: a week, the day a download is kept, and a day for a late run);
+#                                     its download is held to MAX_AGE_S as before
+SNAPSHOT_DATE = "snapshot.json"     # in the zip: {"made": UTC time}, written by `ecadlib store-repo snapshot`
+CLOCK_SKEW_S = 300                  # a date this far in the future is still "now"; one further ahead is not believed
+NO_DATE = float("inf")              # the age of a copy whose date is missing, unreadable or in the future: too old
 HOLD_MAX_AGE_S = 30 * 86400         # a part that depends on the store is held once its withdrawn list is older than this
 FETCH_MAX_BYTES = 16 * 2 ** 20       # store.json, an index shard, withdrawn.json: the most an answer may hold
 RECORD_MAX_BYTES = 2 * SR.MAX_BYTES  # a record (store_record refuses one over MAX_BYTES anyway)
@@ -139,14 +149,27 @@ def item_origin(item, half):
     return origin(s, (item or {}).get("store"), half)
 
 
+def builds_here(record):
+    """A run's own sources make this record's part: its symbol or its footprint came from ecadlib's standard tables or
+    the KiCad libraries (or the record does not say where from). Only a record whose both halves were read from the
+    datasheet is something a run cannot make without a reader."""
+    try:
+        return not SR.builds_can_confirm(record)
+    except Exception:                                # a record that cannot be read is never built from
+        return True
+
+
 def decide(hit, accept="confirmed"):
     """What a run does with a hit: 'use' (build from it), 'second-opinion' (keep it to compare with the local build)
     or 'skip'. A disputed record is only ever a second opinion; a checked one is used only with accept='checked'; a
-    match through an `also` code or without a maker is never used, only compared."""
+    match through an `also` code or without a maker is never used, only compared. A record of a part the run's own
+    sources make (builds_here: a standard-table or KiCad-library part) is never used either, whatever its level: the
+    run builds the part itself, with today's choice of source and every hold that hangs on it (which a part drawn
+    straight from a record would skip), and the record is compared with that build."""
     if hit is None or accept not in ACCEPT or accept == "off" or hit.status not in ("active", "disputed") \
             or hit.level not in ("confirmed", "checked"):
         return "skip"
-    if hit.status == "disputed" or getattr(hit, "via", "exact") != "exact":
+    if hit.status == "disputed" or getattr(hit, "via", "exact") != "exact" or builds_here(hit.record):
         return "second-opinion"
     return "use" if hit.level == "confirmed" or accept == "checked" else "second-opinion"
 
@@ -157,6 +180,33 @@ def _version(v):
 
 def _rev(v):
     return v if isinstance(v, int) and not isinstance(v, bool) else None
+
+
+def age_of(at, now):
+    """Seconds from `at` to `now` (both seconds since 1970), for deciding whether a saved copy is still good: 0 or
+    more, or NO_DATE (older than every limit) when `at` is not a time or lies more than CLOCK_SKEW_S in the future.
+    A copy "from the future" must never count as brand new."""
+    if isinstance(at, bool) or not isinstance(at, (int, float)) or at != at:
+        return NO_DATE
+    age = now - at
+    return NO_DATE if age < -CLOCK_SKEW_S else max(0.0, age)
+
+
+def made_at(text):
+    """When a snapshot was made, from the text of its snapshot.json ({"made": "2026-11-23T04:23:00Z"}): seconds since
+    1970, or None when it does not say (not JSON, no "made", not a UTC date and time)."""
+    try:
+        made = json.loads(text).get("made")
+        if not isinstance(made, str) or not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|\+00:00)", made):
+            return None
+        import datetime
+        return datetime.datetime.fromisoformat(made.replace("Z", "+00:00")).timestamp()
+    except Exception:                                # garbage is "does not say"
+        return None
+
+
+def _days(age):
+    return "an unknown number of" if age == NO_DATE else f"{age / 86400:.0f}"
 
 
 def redirect_ok(src, dest):
@@ -189,6 +239,7 @@ class Store:
         self._mem, self._usable, self._down, self._root, self._tmp = {}, None, False, None, None
         self._down_msg, self._ages, self._snap_age, self._wd_state, self._stale_said = "", {}, 0.0, None, False
         self._old, self._snap_old, self._wd_old_said, self.withdrawn_age = set(), False, False, None
+        self._made_age = None                        # snapshot mode: how long ago the snapshot in use was made
         low = self.url.lower()
         self.remote = low.startswith(("https://", "http://"))
         if not self.url:
@@ -336,7 +387,7 @@ class Store:
         f = cache / "live" / rel
         old = self._read_cached(f)
         if old is not None and (self.offline or self._down or 0 <= self.now() - old["at"] < self.ttl):
-            self._ages[rel] = max(0.0, self.now() - old["at"])
+            self._ages[rel] = age_of(old["at"], self.now())
             if not 0 <= self.now() - old["at"] < self.ttl:
                 self._old.add(rel)                   # served from this computer because the store was not asked
             return ("ok", old["text"]) if isinstance(old.get("text"), str) else ("missing", None)
@@ -348,7 +399,7 @@ class Store:
         if text == "large":
             return "error", "bad"
         if old is not None:                          # the network failed: an old copy beats none (MAX_AGE_S decides
-            self._ages[rel] = max(0.0, self.now() - old["at"])   # whether it may build a part)
+            self._ages[rel] = age_of(old["at"], self.now())      # whether it may build a part)
             self._old.add(rel)
             if text == "down":
                 self._unreached("using the copy saved on this computer earlier")
@@ -386,8 +437,9 @@ class Store:
         return self._mem[rel]
 
     def age(self, *rels):
-        """Seconds since the oldest of these store files (or the snapshot) was read from the store itself."""
-        return max([self._snap_age] + [self._ages.get(r, 0.0) for r in rels])
+        """Seconds since the oldest of these store files (or the snapshot) was read from the store itself, or, for a
+        snapshot, since it was made if that is longer ago."""
+        return max([self._snap_age, self._made_age or 0.0] + [self._ages.get(r, 0.0) for r in rels])
 
     # ------------------------------------------------------------ snapshot mode
     def _folder(self):
@@ -400,9 +452,8 @@ class Store:
         tree = base / rel if re.fullmatch(r"tree-[\w-]+(/[^/\\:]+)?", rel) and ".." not in rel else base / "none"
         have = stamp is not None and (tree / "store.json").is_file()
         if have and (self.offline or 0 <= self.now() - stamp["at"] < self.snapshot_ttl):
-            self._root, self._snap_age = tree, max(0.0, self.now() - stamp["at"])
             self._snap_old = not 0 <= self.now() - stamp["at"] < self.snapshot_ttl
-            return tree
+            return self._serve(tree, age_of(stamp["at"], self.now()))
         data, err = self._download()
         new = self._unpack(data, base) if data is not None else None
         if new is not None:
@@ -417,10 +468,24 @@ class Store:
         else:
             self._root = tree if have else None
         if have and self._root == tree:              # an old copy serves: how old (MAX_AGE_S)
-            self._snap_age = max(0.0, self.now() - stamp["at"])
+            self._serve(tree, age_of(stamp["at"], self.now()))
             self._snap_old = True
+        elif self._root is not None:
+            self._serve(self._root, 0.0)
         self._down = self._root is None
         return self._root
+
+    def _serve(self, tree, downloaded):
+        """Answer lookups from this unpacked snapshot: how long ago it was downloaded (self._snap_age) and how long
+        ago it was made (self._made_age, from its snapshot.json "made"; one that does not say when it was made has no
+        age anyone can trust: NO_DATE)."""
+        try:
+            made = made_at((tree / SNAPSHOT_DATE).read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            made = None
+        self._made_age = NO_DATE if made is None else age_of(made, self.now())
+        self._root, self._snap_age = tree, downloaded
+        return tree
 
     def _download(self):
         if self.offline:
@@ -575,12 +640,23 @@ class Store:
         age = self.age("withdrawn.json")
         self.withdrawn_age = age
         if age > HOLD_MAX_AGE_S:
+            if (self._made_age or 0.0) > HOLD_MAX_AGE_S:
+                self._note(self._snapshot_old())
             return None, "stale"
         if ("withdrawn.json" in self._old or self._snap_old) and not self._wd_old_said:
             self._wd_old_said = True
             self._note(f"shared store could not be read; withdrawals were checked against the list saved on this "
                        f"computer {age / 86400:.0f} day(s) ago")
         return wd, None
+
+    def _snapshot_old(self):
+        if self._made_age == NO_DATE:
+            return ("shared store: its snapshot does not say when it was made (or gives a date in the future), so "
+                    "nobody can tell which withdrawals it is missing; its parts are not used. The store's maintainer "
+                    "makes a dated one with a current `ecadlib store-repo snapshot`")
+        return (f"shared store: its snapshot was made {_days(self._made_age)} days ago (more than "
+                f"{SNAPSHOT_MAX_AGE_S // 86400}), so it may be missing withdrawals since then; its parts are not used "
+                "until the store publishes a newer one")
 
     def _withdrawn(self):
         """As withdrawn(), but None when the list could not be read (a lookup then refuses: it cannot tell)."""
@@ -727,12 +803,20 @@ class Store:
             return None
         if self.is_withdrawn(kid, rev):
             return None
-        old = self.age(f"index/{ab}.json", "withdrawn.json")
-        if old > MAX_AGE_S:                          # a withdrawal since then would not be seen: never built from
+        made = self._made_age or 0.0                 # (snapshot mode: how long ago the snapshot was made)
+        old = max([self._snap_age] + [self._ages.get(r, 0.0) for r in (f"index/{ab}.json", "withdrawn.json")])
+        if old > MAX_AGE_S or made > SNAPSHOT_MAX_AGE_S:   # a withdrawal since then would not be seen: never built from
             if not self._stale_said:
                 self._stale_said = True
-                self._note(f"shared store: the copy saved on this computer is {old / 86400:.0f} days old (more than "
-                           f"{MAX_AGE_S // 86400}) and no newer one could be read; its parts are not used until it can")
+                if made > SNAPSHOT_MAX_AGE_S:
+                    self._note(self._snapshot_old())
+                elif old == NO_DATE:
+                    self._note("shared store: the copy saved on this computer is dated in the future (check this "
+                               "computer's clock) and no newer one could be read; its parts are not used until it can")
+                else:
+                    self._note(f"shared store: the copy saved on this computer is {old / 86400:.0f} days old (more "
+                               f"than {MAX_AGE_S // 86400}) and no newer one could be read; its parts are not "
+                               "used until it can")
             return None
         rel = f"parts/{SK.shard(e['key'])}/{kid}.json"
         got, text = self._raw(rel, sha)
@@ -857,6 +941,16 @@ def problems(item, store, accept=None):
                                                f"withdrawals could not be checked ({name})"))
 
 
+def _built_level(store, d, e):
+    """The level of the record a part was built from, as a lookup would give it now: the lower of the index's and the
+    record's own under this ecadlib's rules (level_now), so a record whose builds no longer confirm (an index written
+    by an older ecadlib still says they do) no longer stands behind the part. The index's level when the record
+    itself cannot be read here (nothing new to judge it by; withdrawals were checked)."""
+    idx = str(e.get("level") or "")
+    own = store.level_now(d["key_id"], e) if hasattr(store, "level_now") else idx
+    return own or idx
+
+
 def _problems(deps, store, accept):
     if store is None or not getattr(store, "enabled", False) or getattr(store, "accept", "confirmed") == "off" \
             or accept == "off":
@@ -903,10 +997,9 @@ def _problems(deps, store, accept):
             # only checked (the maintainers narrowed who may confirm), read as a lookup reads it (index and record)
             out.append((d, f"shared store record {label} is now only {safe(lv or 'unrated')}, and only a confirmed "
                            "record lifts a hold"))
-        elif d["kind"] == "built" and accept in ACCEPT and accept != "off" and \
-                LEVELS.index(str(e.get("level"))) < LEVELS.index("confirmed" if accept == "confirmed" else "checked") \
-                if str(e.get("level")) in LEVELS else d["kind"] == "built":
-            out.append((d, f"shared store record {label} is now only {safe(e.get('level') or 'unrated')} (below "
+        elif d["kind"] == "built" and not _level_ok(lv := _built_level(store, d, e), accept) \
+                and (lv not in LEVELS or (accept in ACCEPT and accept != "off")):
+            out.append((d, f"shared store record {label} is now only {safe(lv or 'unrated')} (below "
                            f"[store] accept = \"{accept}\")"))
     return out
 
