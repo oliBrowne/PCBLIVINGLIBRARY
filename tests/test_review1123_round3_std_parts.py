@@ -339,8 +339,9 @@ C8,10uF,Capacitor_SMD:C_1206_3216Metric,XQ7A106K016,Acme,
 C1,100n,Capacitor_SMD:C_0603_1608Metric,GRM188R71H104KA93D,Murata,
 C2,2.2uF,Capacitor_SMD:C_0603_1608Metric,XQ7A225K016,Acme,CAP CER 2.2UF 16V X5R 0603
 C4,10n,Capacitor_SMD:C_0603_1608Metric,,,
-""")
-    assert len(got) == 3 and all(s == "ready" for _, s, _, _ in got), got
+""")                                                 # (C2: Acme's number carries no size, so since 2026-12-06 its
+    assert len(got) == 3 and all(s == "ready" or "package: only this BOM" in w for _, s, w, _ in got), got   # package waits)
+    assert [s for r, s, _, _ in got if r.startswith(("C1", "C4"))] == ["ready", "ready"], got
 
 
 def test_a_ceramic_part_number_on_a_polarized_land_is_a_contradiction():

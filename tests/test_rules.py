@@ -181,6 +181,8 @@ def test_librarian_follows_a_house_rules_file():
     with tempfile.TemporaryDirectory() as d:
         (Path(d) / "ecadlib.toml").write_text(HOUSE)                     # found from <d>/out: no argument needed
         bom = TL.BOM.replace("Resistor 10k 0603", "Resistor 10k 1% 0603")
+        # a part number that carries its size: with ACME's made-up one the 0603 would be only the BOM's word (held)
+        bom = bom.replace("ACME,RC0603-10K", "Yageo,RC0603FR-0710KL")
         items, http = TL.run(d, bom=bom)
         out = Path(d) / "out"
         r1 = items["RES_0603_10K_1%"]
