@@ -97,6 +97,7 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **`assistant_answer` refuses what the build would refuse, naming the field.** A first read's answer is checked against the full output schema (a `pad_table` body as x/y/w/h is refused at `$.package.pad_table.body`), and a pad's own w/h or d now beats the pad table's default_pad, so shield slots are no longer drawn as the default's round pad.
 - **A resistor Value written as a plain number is read as ohms when it can be nothing else.** `22`, `4.7`, `0`,
   `49.9 1%` on R1 with no part number were held with only "Description is empty" (136 of 575 real open-source
   BOMs). They are now described (`RES 22Ω 0402`) and released like `22R`: 359 parts on those BOMs, none lost. A
