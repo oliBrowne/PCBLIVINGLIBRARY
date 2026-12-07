@@ -809,8 +809,9 @@ def by_value(pages, found, values):
     if isinstance(want, str):
         return want
     hold = []
+    count = {(pg, t[0], t[1]): len(r) for pg in {f[0] for f in found} for t, r in regions(pages[pg], whole=True)}
     for f in found:
-        if len(f[2]) < 3:
+        if count.get((f[0], f[1][0], f[1][1]), 0) < 3:
             continue                                  # a land title with no numbers of its own: no drawing to choose
         mine = caps.get((f[0], f[1][0], f[1][1])) or []
         if len(mine) != 1:

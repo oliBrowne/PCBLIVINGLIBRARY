@@ -137,6 +137,12 @@ def test_no_choice_between_two_drawings_without_a_sure_inductance():
     for sheet in (ihlp4040(right_caption=False), ihlp4040(captions=False)):
         v = check(LEFT, "FIXED IND 10UH", sheet=sheet)
         assert v["status"] == "unchecked" and "2 land drawings" in v["why"], v
+    # a third pad layout on the page with no caption (its sizes whole numbers, which the count of 'different
+    # drawings' does not see): it may be this part's as well as the captioned one
+    third = ihlp4040()
+    land_sheet(2.0, 3.0, 4.0, at=(100.0, 500.0), sheet=third, labels={"pad length": "2", "gap": "4", "pad width": "3"})
+    v = check(LEFT, "FIXED IND 10UH", sheet=third)
+    assert v["status"] == "unchecked" and "no caption" in v["why"], v
     assert LT.inductance(("FIXED IND 10UH 6.8A",)) == 10.0 and LT.inductance(("IND 4R7UH", "4.7 µH")) == 4.7
     assert isinstance(LT.inductance(("10uH", "1uH")), str) and isinstance(LT.inductance(("FIXED IND",)), str)
     assert abs(LT.inductance(("470nH",)) - 0.47) < 1e-9
