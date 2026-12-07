@@ -21,37 +21,35 @@ from .app import Workspace
 PROTOCOL = "2025-06-18"
 SUPPORTED = ("2025-11-25", PROTOCOL, "2025-03-26", "2024-11-05")
 
-PAGE = {"offset": {"type": "integer", "minimum": 0, "description": "skip this many parts (the next page of a long answer)"},
+PAGE = {"offset": {"type": "integer", "minimum": 0, "description": "skip this many parts (the next page)"},
         "limit": {"type": "integer", "minimum": 1, "description": "at most this many parts"}}
 TOOLS = [
     {"name": "workspace_info",
      "description": "Show the workspace folder, indexed KiCad libraries, symbol/footprint counts, part sources and uploaded BOMs.",
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "upload_bom",
-     "description": "Put a BOM into the workspace when the file is not on this computer (a remote client, or a BOM the "
-                    "user pasted): content is the CSV / TSV text, or content_base64 an .xlsx or .xls file. Returns the `bom` path "
-                    "to pass to triage_bom, librarian_run and the other BOM tools.",
+     "description": "Put a BOM into the workspace when its file is not on this computer (a remote client, or pasted): "
+                    "content is CSV / TSV text, content_base64 an .xlsx / .xls file. Returns the `bom` path for the BOM "
+                    "tools.",
      "inputSchema": {"type": "object", "required": ["filename"],
                      "properties": {"filename": {"type": "string", "description": "e.g. my_board.csv"},
                                     "content": {"type": "string", "description": "the file's text (CSV / TSV)"},
                                     "content_base64": {"type": "string", "description": "the file's bytes, base64 (.xlsx / .xls)"}}}},
     {"name": "triage_bom",
-     "description": "Triage a BOM (CSV/XLSX path) against the local library and part sources. Returns one row per line with "
-                    "status in_library / in_library (generated footprint) / available_easyeda / easyeda_footprint_only / "
-                    "needs_footprint_generation / unverified (source unreachable) / dnp (not fitted). Set summary_only "
-                    "for counts plus the lines that need work, which keeps large BOMs short.",
+     "description": "Triage a BOM against the library and part sources: per line a status in_library / in_library "
+                    "(generated footprint) / available_easyeda / easyeda_footprint_only / needs_footprint_generation / "
+                    "unverified (source unreachable) / dnp (not fitted). summary_only: counts plus the lines needing "
+                    "work (short for big BOMs).",
      "inputSchema": {"type": "object", "required": ["bom"],
                      "properties": {"bom": {"type": "string", "description": "path to the BOM file"},
                                     "summary_only": {"type": "boolean"}}}},
     {"name": "triage_history",
-     "description": "Past triages in this workspace (read-only, nothing is looked up again): without id, the list "
-                    "newest first with BOM, when, who ran it and status counts; with an id from that list, that "
-                    "triage's full result (one row per line with its status) and report files.",
+     "description": "Past triages (read-only, nothing looked up again): without id the list, newest first (BOM, when, "
+                    "who, status counts); with an id, that triage's full rows and report files.",
      "inputSchema": {"type": "object", "properties": {"id": {"type": "string", "description": "triage id from the list"}}}},
     {"name": "preview_footprint",
-     "description": "Generate an IPC-7351B footprint from package dimensions (ecadlib package_schema.json) without saving. "
-                    "Returns Z/G/X, pad list, courtyard and any warnings. Read dimensions from the datasheet drawing; "
-                    "never invent them.",
+     "description": "Generate an IPC-7351B footprint from package dimensions without saving: Z/G/X, pads, courtyard and "
+                    "warnings. Read dimensions from the datasheet drawing; never invent them.",
      "inputSchema": {"type": "object", "required": ["spec"],
                      "properties": {"spec": {"type": "object", "additionalProperties": True,
                                              "description": "package spec matching package_schema.json (start from "
@@ -59,17 +57,17 @@ TOOLS = [
                                     "density": {"type": "string", "enum": ["A", "B", "C"]}}}},
     {"name": "approve_footprint",
      "description": "Save a generated footprint into the workspace library as KiCad .kicad_mod and Altium .PcbLib. Only "
-                    "call after the user has reviewed the preview. Fails if a footprint with that name exists unless "
-                    "overwrite is true; ask the user before overwriting.",
+                    "call after the user has reviewed the preview. Fails if that name exists unless overwrite is true; "
+                    "ask the user before overwriting.",
      "inputSchema": {"type": "object", "required": ["spec"],
                      "properties": {"spec": {"type": "object", "additionalProperties": True,
                                              "description": "the same spec as preview_footprint"}, "density": {"type": "string", "enum": ["A", "B", "C"]},
                                     "overwrite": {"type": "boolean"}}}},
     {"name": "preview_symbol",
-     "description": "Lay out an IC symbol with pins grouped by function (power top, ground bottom, reset/clock/debug left, "
-                    "ports and peripherals right; same-name power pins stacked; multi-part above the rules' split_pins). "
-                    "Pins come from the datasheet pin table; never invent them. Returns the grouping, parts, problems "
-                    "and an SVG. save writes an Altium .SchLib into the workspace (ask before overwrite).",
+     "description": "Lay out an IC symbol with pins grouped by function (power top, ground bottom, control left, ports "
+                    "right; same-name power pins stacked; multi-part above split_pins). Pins come from the datasheet "
+                    "pin table; never invent them. Returns the grouping, parts, problems and an SVG; save writes an "
+                    "Altium .SchLib to the workspace (ask before overwrite).",
      "inputSchema": {"type": "object", "required": ["pins"],
                      "properties": {"pins": {"type": "array", "items": {"type": "object", "required": ["num", "name"],
                                              "properties": {"num": {"type": "string"}, "name": {"type": "string"},
@@ -78,63 +76,59 @@ TOOLS = [
                                     "stack": {"type": "string", "enum": ["stack", "hide", "none"]},
                                     "save": {"type": "boolean"}, "overwrite": {"type": "boolean"}}}},
     {"name": "export_altium_dblib",
-     "description": "Write the Altium DbLib (.DbLib + table) for a BOM into the workspace altium/<BOM>/ folder, from the "
-                    "librarian's plan: only release-checked ready parts, their .SchLib/.PcbLib copied beside it; held "
-                    "parts are listed in `held`. Parts not written are in `failed` ({name, reason}), e.g. a .SchLib / "
-                    ".PcbLib or the table open in Altium or Excel on Windows: tell the user the reason (close it there, "
-                    "then export again); `warning` says when the .DbLib or .csv could not be updated. Refused for a BOM "
-                    "librarian_run has not run for (nothing is built or checked yet): run librarian_run first.",
+     "description": "Write the Altium DbLib (.DbLib + table) for a BOM into altium/<BOM>/ from the librarian's plan: "
+                    "only release-checked ready parts, with their .SchLib/.PcbLib; held parts are in `held`. Parts not "
+                    "written are in `failed` ({name, reason}), e.g. a file open in Altium or Excel on Windows: tell the "
+                    "user the reason (close it, then export again). `warning` says when the .DbLib or .csv could not be "
+                    "updated. Refused until librarian_run has run for the BOM.",
      "inputSchema": {"type": "object", "required": ["bom"], "properties": {"bom": {"type": "string"}}}},
     {"name": "librarian_run",
-     "description": "BOM to library in one go: triage the BOM, fill every missing symbol and footprint (official KiCad "
-                    "libraries, then EasyEDA, then the standard package tables), write the Altium .SchLib/.PcbLib models "
-                    "and the release plan, and run the release check. Never pays for a model: parts only a datasheet "
-                    "read can finish are priced in `ai` (model, about / at most USD); show that to the user and only if "
-                    "they agree call ai_read, or read them yourself for free with assistant_reads. Slow (minutes for a big BOM; may come back as a job for job_status); "
-                    "finished parts are skipped on a re-run unless refresh / refresh_all is set. Returns ready/held counts and a review row per part "
-                    "saying what still needs a person: `says` holds each reason as a plain sentence (`text`) and the "
-                    "next step (`fix`); show those to the user, keep `code` for logic.",
+     "description": "BOM to library in one go: triage, fill every missing symbol and footprint (official KiCad, then "
+                    "EasyEDA, then standard package tables), write the Altium models and release plan, and run the "
+                    "release check. Never pays for a model: parts only a datasheet read can finish are priced in `ai` "
+                    "(model, about / at most USD); show that to the user and only if they agree call ai_read, or read "
+                    "them yourself for free with assistant_reads. Slow (may come back as a job); finished parts are "
+                    "skipped on a re-run unless refresh / refresh_all is set. Returns ready/held counts and a review "
+                    "row per part of what still needs a person: `says` gives each reason (`text`) and next step (`fix`) "
+                    "to show the user; `code` is for logic.",
      "inputSchema": {"type": "object", "required": ["bom"],
                      "properties": {"bom": {"type": "string"},
                                     "sources": {"type": "array", "items": {"type": "string", "enum": ["store", "kicad", "easyeda", "standard", "datasheet"]},
-                                                "description": "sources to try, in order (default the rules' [sources] "
-                                                               "order; the shared store, when [store] url is set, is "
-                                                               "always asked first)"},
+                                                "description": "sources to try, in order (default [sources]; the shared store, "
+                                                               "when [store] url is set, is always asked first)"},
                                     "refresh": {"type": "array", "items": {"type": "string"},
                                                 "description": "part names to redo"},
                                     "refresh_all": {"type": "boolean", "description": "redo every part"}}}},
     {"name": "release_check",
-     "description": "Re-run the release check on the librarian's plan for a BOM. allow asks to release the named held "
-                    "parts despite their failures: that is the person's decision, so the first call releases nothing "
-                    "and answers with a request for the person to answer on the ecadlib page (`ecadlib confirm ID` shows "
-                    "it), where they see why each part is held and give their reason; call again afterwards. unallow takes a release "
-                    "anyway back. Held parts are never pushed to Altium 365.",
+     "description": "Re-run the release check on a BOM's librarian plan. allow asks to release the named held parts "
+                    "despite their failures: that is the person's decision, so the first call releases nothing and "
+                    "answers with a request for the person to answer on the ecadlib page (`ecadlib confirm ID` shows "
+                    "it), where they see why each part is held and give their reason; call again afterwards. unallow "
+                    "takes a release anyway back. Held parts are never pushed to Altium 365.",
      "inputSchema": {"type": "object", "required": ["bom"],
                      "properties": {"bom": {"type": "string"},
                                     "user": {"type": "string", "description": "not used: the person is who confirms"},
                                     "allow": {"type": "array", "items": {"type": "string"}},
                                     "unallow": {"type": "array", "items": {"type": "string"}}}}},
     {"name": "held_parts",
-     "description": "List the parts the release check held in the librarian's plan for a BOM: what is missing (symbol, "
-                    "footprint) and why each is held: `reasons` has a plain sentence (`text`) and the next step (`fix`) "
-                    "per reason, to show the user as written. Use part_candidates / choose_part to fix one.",
+     "description": "Parts the release check held in a BOM's librarian plan: what is missing and why; each of `reasons` "
+                    "has a sentence (`text`) and next step (`fix`) to show the user as written. Fix one with "
+                    "part_candidates / choose_part.",
      "inputSchema": {"type": "object", "required": ["bom"], "properties": {"bom": {"type": "string"}}}},
     {"name": "part_candidates",
-     "description": "Ranked symbol or footprint candidates for one plan part (official KiCad library, the indexed local "
-                    "libraries, ecadlib package specs). Each has an id, why it ranked, its pin/pad count, whether its "
-                    "pins match the part's other half, and a suggested pin_map for a near miss. kind defaults to the "
-                    "missing half (both when nothing is missing). May fetch KiCad library files.",
+     "description": "Ranked symbol or footprint candidates for one plan part (official KiCad, local libraries, package "
+                    "specs): id, why it ranked, pin/pad count, whether pins match the other half, and a pin_map for a "
+                    "near miss. kind defaults to the missing half (both if none). May fetch KiCad library files.",
      "inputSchema": {"type": "object", "required": ["bom", "part"],
                      "properties": {"bom": {"type": "string"}, "part": {"type": "string"},
                                     "kind": {"type": "string", "enum": ["symbol", "footprint"]},
                                     "limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 10}}}},
     {"name": "choose_part",
-     "description": "Use a candidate from part_candidates (kicad:Lib:Name, local:Lib:Name or spec:Name) for one half of "
-                    "a plan part: converts it to Altium files, records the choice in the plan (a librarian re-run keeps "
-                    "it) and re-runs the release check. pin_map maps symbol pin numbers to pad numbers. Show the user "
-                    "the candidates and let them pick; do not choose on a guess. For a part already released the change "
-                    "is held until the person approves it themselves (`ecadlib part approve`, or the ecadlib page): "
-                    "a choice made over MCP is never that approval.",
+     "description": "Use a part_candidates id for one half of a plan part: converts it to Altium files, records it in "
+                    "the plan (kept on re-runs) and re-runs the release check. pin_map: symbol pin -> pad number. Show "
+                    "the user the candidates and let them pick; do not choose on a guess. For a part already released "
+                    "the change is held until the person approves it themselves (`ecadlib part approve`, or the ecadlib "
+                    "page): a choice made over MCP is never that approval.",
      "inputSchema": {"type": "object", "required": ["bom", "part", "kind", "candidate_id"],
                      "properties": {"bom": {"type": "string"}, "part": {"type": "string"},
                                     "kind": {"type": "string", "enum": ["symbol", "footprint"]},
@@ -142,9 +136,9 @@ TOOLS = [
                                     "user": {"type": "string", "description": "not used: see the description"},
                                     "pin_map": {"type": "object", "additionalProperties": {"type": "string"}}}}},
     {"name": "approval_status",
-     "description": "Sign-off state of the librarian's plan for a BOM: the approvals policy (approvals.json next to the "
-                    "plan; none = approvals are recorded but not enforced) and, per part, who approved and what is "
-                    "still missing. Parts awaiting approval are not pushed to Altium 365.",
+     "description": "Sign-off state of a BOM's librarian plan: the approvals policy (approvals.json; none = recorded, "
+                    "not enforced) and per part who approved and what is missing. Parts awaiting approval are not "
+                    "pushed to Altium 365.",
      "inputSchema": {"type": "object", "required": ["bom"], "properties": {"bom": {"type": "string"}}}},
     {"name": "approve_part",
      "description": "Ask for a person's approve or reject decision for one plan part (reject needs a comment). A sign-off "
@@ -157,12 +151,11 @@ TOOLS = [
                                     "user": {"type": "string"}, "role": {"type": "string"},
                                     "comment": {"type": "string"}}}},
     {"name": "edit_footprint",
-     "description": "A held part's datasheet footprint, as `ecadlib fp-edit` edits it (the hold lines that name "
-                    "`ecadlib fp-edit ... hole` or rename mean this tool). action show (default) lists the pad table as "
-                    "read and what the pad-table check says, and changes nothing. hole (mm; default the IPC-2222 "
-                    "suggestion the hold line gives), rename (pairs OLD=NEW, e.g. T=1) and same_net (groups A,B) ask "
-                    "for an edit; undo drops the part's edits. An edit is the person's check against the datasheet, so "
-                    "it is never saved by this call: it answers with a request for the person to answer on the ecadlib "
+     "description": "A held part's datasheet footprint, as `ecadlib fp-edit` edits it (hold lines naming it mean this "
+                    "tool). action show (default) lists the pad table as read and the pad-table check, changing "
+                    "nothing. hole (mm; default the IPC-2222 suggestion in the hold line), rename and same_net ask for "
+                    "an edit; undo drops the part's edits. An edit is the person's check against the datasheet, so it "
+                    "is never saved by this call: it answers with a request for the person to answer on the ecadlib "
                     "page. Once they have, show gives the edited table; then librarian_run with refresh [part] builds "
                     "the part, which stays held for a person's sign-off.",
      "inputSchema": {"type": "object", "required": ["bom", "part"],
@@ -175,28 +168,26 @@ TOOLS = [
                                     "groups": {"type": "array", "items": {"type": "string"},
                                                "description": "same_net: pads on one net, e.g. [\"1,26\"]"}}}},
     {"name": "find_duplicates",
-     "description": "Find duplicate parts (same MPN once packaging suffixes are stripped), footprints (same pad "
-                    "geometry) and symbols (same pinout) across the librarian's plan and the workspace's altium_models/ "
-                    "and footprints/. Each group has a recommended keeper. merge=true rewrites the plan to the keepers "
-                    "(duplicates are then skipped by push; library files are never changed): only when the user asks.",
+     "description": "Duplicate parts (same MPN without packaging suffixes), footprints (same pad geometry) and symbols "
+                    "(same pinout) across the plan and workspace libraries, each group with a recommended keeper. "
+                    "merge=true rewrites the plan to the keepers (push then skips duplicates; library files are never "
+                    "changed): only when the user asks.",
      "inputSchema": {"type": "object", "required": ["bom"],
                      "properties": {"bom": {"type": "string"}, "merge": {"type": "boolean", "default": False}}}},
     {"name": "datasheet_estimate",
-     "description": "Before reading datasheets with Claude: how many parts of the librarian plan still need a symbol or "
-                    "footprint and have a datasheet link, and the token count and cost (USD, batch price) of reading them. "
-                    "Exact input counts when the API key is set, rough otherwise. `ai` is the quote to show the user: "
-                    "its approve_usd is the approved_usd datasheet_batch needs. Sends nothing to the model.",
+     "description": "How many librarian-plan parts still need a symbol or footprint and have a datasheet link, and the "
+                    "tokens and cost (USD, batch price) of reading them with Claude (exact with an API key, rough "
+                    "otherwise). `ai` is the quote to show the user: its approve_usd is the approved_usd "
+                    "datasheet_batch needs. Sends nothing to the model.",
      "inputSchema": {"type": "object", "required": ["bom"], "properties": {"bom": {"type": "string"}}}},
     {"name": "datasheet_batch",
-     "description": "Fill a whole BOM from datasheets in one go: every part of the librarian plan that still has no symbol "
-                    "or footprint is read by Claude from its datasheet (BOM link, LCSC link, KiCad/EasyEDA link) as one "
-                    "Message Batch (half price), built into .SchLib/.PcbLib, marked verify (held until a person checks "
-                    "it) and the release check re-run. Costs money: call datasheet_estimate first, show its `ai` quote "
-                    "and pass approved_usd, the amount the user said yes to; the reads are capped to it and refused if "
-                    "the estimate has gone up. Needs the librarian's plan (librarian_run) first. wait=false (default) "
-                    "submits and returns at once; call again later (with the same approved_usd) to collect (the batch "
-                    "id is kept, nothing is paid twice). sync=true uses one Messages call per part instead of a batch "
-                    "(full price: the quote differs).",
+     "description": "Every librarian-plan part still missing a symbol or footprint is read by Claude from its datasheet "
+                    "link in one Message Batch (half price), built, marked verify (held until a person checks it), and "
+                    "the release check re-run. Costs money: call datasheet_estimate first, show its `ai` quote and pass "
+                    "approved_usd, the amount the user said yes to; the reads are capped to it and refused if the "
+                    "estimate has gone up. Needs librarian_run first. wait=false (default) submits and returns at once; "
+                    "call again later with the same approved_usd to collect (nothing is paid twice). sync=true: one "
+                    "Messages call per part (full price: the quote differs).",
      "inputSchema": {"type": "object", "required": ["bom", "approved_usd"],
                      "properties": {"bom": {"type": "string"}, "sync": {"type": "boolean", "default": False},
                                     "approved_usd": {"type": "number", "description": "USD the user approved"},
@@ -206,84 +197,83 @@ TOOLS = [
                                     "wait": {"type": "boolean", "default": False},
                                     "parts": {"type": "array", "items": {"type": "string"}, "description": "only these parts"}}}},
     {"name": "cross_checks",
-     "description": "For a BOM's librarian plan: which parts read from a datasheet were cross-checked against a second "
-                    "source (the standard package table, or a second read of only the critical numbers) and the outcome: "
-                    "agreed, disagreed (held, with both values), unchecked or skipped. Sends nothing.",
+     "description": "Which datasheet-read parts of a BOM's plan were cross-checked against a second source (standard "
+                    "package table, or a second read of the critical numbers), with the outcome: agreed, disagreed "
+                    "(held, both values), unchecked or skipped. Sends nothing.",
      "inputSchema": {"type": "object", "required": ["bom"], "properties": {"bom": {"type": "string"}}}},
     {"name": "library_parts",
-     "description": "A BOM's library plan part by part, in plain words: ready, held (each reason as a sentence plus the "
-                    "next step) or waiting for sign-off; the cross-check and KiCad/Altium results with both values when "
-                    "they disagree; the datasheet link and page; what the datasheet reads cost and which model. No network. "
-                    "A long plan comes in pages: offset and limit (the answer's page says the next offset), or part / "
-                    "status for only those parts.",
+     "description": "A BOM's library plan part by part, in plain words: ready, held (each reason with its next step) or "
+                    "awaiting sign-off; cross-check and KiCad/Altium results (both values when they disagree); "
+                    "datasheet link and page; datasheet read cost and model. No network. Pages: offset / limit (the "
+                    "answer gives the next offset); part / status narrow it.",
      "inputSchema": {"type": "object", "required": ["bom"],
                      "properties": {"bom": {"type": "string"}, "part": {"type": "string", "description": "only this part"},
                                     "status": {"type": "string", "description": "only parts with this status (ready, held, "
                                                                                  "awaiting_approval)"}, **PAGE}}},
     {"name": "build_altium_models",
-     "description": "Write the Altium .PcbLib files for a BOM's footprints that are in the KiCad libraries, plus generic "
-                    "Resistor/Capacitor .SchLib symbols, into the workspace altium_models/ folder.",
+     "description": "Write Altium .PcbLib files for a BOM's footprints found in the KiCad libraries, plus generic "
+                    "Resistor/Capacitor .SchLib symbols, into altium_models/.",
      "inputSchema": {"type": "object", "required": ["bom"], "properties": {"bom": {"type": "string"}}}},
     {"name": "altium365_plan",
-     "description": "Plan an Altium 365 release for a BOM: one managed component per part, marked ready when its "
-                    ".SchLib and .PcbLib exist. Sends nothing. A long plan comes in pages: offset and limit.",
+     "description": "Plan an Altium 365 release for a BOM: one managed component per part, ready when its .SchLib and "
+                    ".PcbLib exist. Sends nothing. Long plans come in pages (offset / limit).",
      "inputSchema": {"type": "object", "required": ["bom"], "properties": {"bom": {"type": "string"}, **PAGE}}},
     {"name": "altium365_push",
-     "description": "Release the ready parts of a BOM into an Altium 365 workspace and update parameters of parts already "
+     "description": "Release a BOM's ready parts into an Altium 365 workspace and update parameters of parts already "
                     "there. dry_run defaults to true and only returns the requests. A real push (dry_run false) changes "
-                    "the user's workspace: only do it when the user has explicitly asked for that push. A real push goes only to "
+                    "the user's workspace: only do it when the user has explicitly asked for that push. It goes only to "
                     "the workspace the rules name ([altium365] workspace; no workspace given = that one) and is refused "
                     "for any other or when none is configured. Needs NEXAR_TOKEN.",
      "inputSchema": {"type": "object", "required": ["bom"],
                      "properties": {"bom": {"type": "string"}, "workspace": {"type": "string", "description": "workspace URL (a real push: the configured one)"},
                                     "dry_run": {"type": "boolean", "default": True}}}},
     {"name": "upkeep_run",
-     "description": "Run the library upkeep checks for a BOM (its librarian plan when there is one): lifecycle (NRND/EOL, "
-                    "stock-outs), KiCad upstream source changes, Altium 365 drift, held changes to released parts. Reports only what "
-                    "is new since the last upkeep run; a check whose credentials are missing is skipped and says so. "
-                    "apply=true reconverts KiCad parts whose upstream sources changed (rewrites library files): only when "
-                    "the user asks. Never opens GitHub issues or PRs (that is the `ecadlib upkeep --github` CLI).",
+     "description": "Library upkeep checks for a BOM (its librarian plan if any): lifecycle (NRND/EOL, stock-outs), "
+                    "KiCad upstream changes, Altium 365 drift, held changes to released parts. Reports only what is new "
+                    "since the last run; a check missing credentials is skipped and says so. apply=true reconverts "
+                    "KiCad parts whose upstream changed (rewrites library files): only when the user asks. Never opens "
+                    "GitHub issues or PRs (`ecadlib upkeep --github` does).",
      "inputSchema": {"type": "object", "required": ["bom"],
                      "properties": {"bom": {"type": "string"},
                                     "checks": {"type": "array", "items": {"type": "string",
                                                "enum": ["lifecycle", "upstream", "a365", "changes", "store"]},
-                                               "description": "checks to run (default: all, or [upkeep] checks in ecadlib.toml)"},
+                                               "description": "checks to run (default all, or [upkeep] checks)"},
                                     "apply": {"type": "boolean", "default": False},
                                     "workspace": {"type": "string", "description": "Altium 365 workspace URL for the a365 check"}}}},
     {"name": "file_formats",
-     "description": "Which workspace files (plans, librarian state, caches, ecadlib.toml) are in an "
-                    "older or newer ecadlib format. migrate true upgrades the older ones in place (backups first); files "
-                    "from a newer ecadlib are never changed (upgrade ecadlib). Read-only unless migrate is true.",
+     "description": "Which workspace files (plans, librarian state, caches, ecadlib.toml) are in an older or newer "
+                    "ecadlib format. migrate true upgrades older ones in place (backups first); files from a newer "
+                    "ecadlib are never changed (upgrade ecadlib). Otherwise read-only.",
      "inputSchema": {"type": "object", "properties": {"migrate": {"type": "boolean", "default": False}}}},
     {"name": "rebuild_check",
-     "description": "Prove a BOM's library is reproducible: rebuild it from its library.lock.json offline (HTTP cache "
-                    "and cached model answers only, never a live call) in a temporary copy and report per part and file "
-                    "identical / identical after normalising dates / drift, plus inputs that changed. Changes nothing.",
+     "description": "Prove a BOM's library is reproducible: rebuild it offline from library.lock.json (HTTP cache and "
+                    "cached model answers only, never a live call) in a temporary copy; report per part and file "
+                    "identical / identical after normalising dates / drift, and changed inputs. Changes nothing.",
      "inputSchema": {"type": "object", "required": ["bom"], "properties": {"bom": {"type": "string"}}}},
     {"name": "project_bom",
-     "description": "Read the BOM straight from an Altium project (.PrjPcb, or a single .SchDoc): components from every "
-                    "schematic grouped by MPN / Design Item ID with designators and quantities, footprints, Altium 365 "
+     "description": "Read the BOM straight from an Altium project (.PrjPcb or one .SchDoc): every schematic's "
+                    "components grouped by MPN / Design Item ID, with designators, quantities, footprints, Altium 365 "
                     "GUIDs, ActiveBOM choices and per-variant quantities. variant applies one project variant (DNP / "
-                    "alternate parts). Writes a CSV that triage_bom and librarian_run accept (the project path works too).",
+                    "alternates). Writes a CSV for triage_bom and librarian_run (the project path works too).",
      "inputSchema": {"type": "object", "required": ["project"],
                      "properties": {"project": {"type": "string", "description": "path to the .PrjPcb or .SchDoc"},
                                     "variant": {"type": "string"}}}},
     {"name": "where_used",
-     "description": "Scan folders of Altium projects and report where each part is used (project, designators, quantity, "
-                    "revision, variants where it is not fitted), with flags: parts missing from the library, library parts "
-                    "used nowhere, duplicates in use, old Altium 365 revisions, NRND/obsolete parts. Read-only.",
+     "description": "Scan folders of Altium projects for where each part is used (project, designators, quantity, "
+                    "revision, variants where not fitted), flagging parts missing from the library, library parts used "
+                    "nowhere, duplicates in use, old Altium 365 revisions and NRND/obsolete parts. Read-only.",
      "inputSchema": {"type": "object", "required": ["projects"],
                      "properties": {"projects": {"type": "array", "items": {"type": "string"},
                                                  "description": "folders (searched recursively) or project files"},
                                     "part": {"type": "string", "description": "only this part (MPN, item id, LibRef or GUID)"},
                                     "plan": {"type": "string", "description": "librarian plan.json to compare against"}}}},
     {"name": "propose_rules",
-     "description": "Set up the library rules (ecadlib.toml: naming, required parameters, folders, layers, footprint density, "
-                    "BOM columns) with minimal effort: scan the user's existing libraries (Altium .SchLib/.PcbLib/.DbLib "
-                    "folders, parts tables, KiCad libraries, BOMs, an Altium 365 component list JSON) and propose each "
-                    "setting with evidence and a confidence. Writes nothing. Show the user the proposal and ask the "
-                    "`questions` (ambiguous settings) in plain words; pass their answers back as choices {key: value} to "
-                    "get the final toml. paths default to the workspace's --lib folders and uploaded BOMs.",
+     "description": "Propose the library rules (ecadlib.toml: naming, required parameters, folders, layers, footprint "
+                    "density, BOM columns) from the user's existing Altium and KiCad libraries, parts tables, BOMs or "
+                    "an Altium 365 component list, each setting with evidence and a confidence. Writes nothing. Show "
+                    "the user the proposal and ask the `questions` (ambiguous settings) in plain words; pass their "
+                    "answers back as choices {key: value} for the final toml. paths default to the --lib folders and "
+                    "uploaded BOMs.",
      "inputSchema": {"type": "object",
                      "properties": {"paths": {"type": "array", "items": {"type": "string"},
                                               "description": "folders or files to scan"},
@@ -293,8 +283,8 @@ TOOLS = [
                                                 "description": "answers: setting key -> value"},
                                     "full": {"type": "boolean", "description": "include every evidence line (default: short)"}}}},
     {"name": "save_rules",
-     "description": "Write the workspace's ecadlib.toml (the `toml` from propose_rules, possibly edited with the user). Only "
-                    "after the user has agreed to the proposal. If a different file exists nothing is written and the diff "
+     "description": "Write the workspace's ecadlib.toml (propose_rules' `toml`, maybe edited with the user), only after "
+                    "the user has agreed to the proposal. If a different file exists nothing is written and the diff "
                     "comes back (needs_confirm): show it and call again with overwrite true only when the user says to "
                     "replace it (the old file is kept as ecadlib.toml.bak). Only these may change over MCP: [naming], "
                     "[folders], [bom] columns, [symbols], parameters names / supplier_slots / defaults (not of a "
@@ -306,13 +296,13 @@ TOOLS = [
      "inputSchema": {"type": "object", "required": ["toml"],
                      "properties": {"toml": {"type": "string"}, "overwrite": {"type": "boolean", "default": False}}}},
     {"name": "learn_house_style",
-     "description": "Teach ecadlib the user's house style from their current library so new parts match it: naming, "
-                    "description patterns, how values are written (1% or ±1%), the parameters most parts carry, the "
-                    "active-low pin notation, and real example parts. `direction` is the user's own written instruction "
-                    "(e.g. 'IC descriptions start with the function in capitals'); it wins over what the library does. "
-                    "ai true: also prices having the configured model ([style] / [ai]) write a style guide and turn the "
-                    "direction into ecadlib.toml settings; the quote comes back as `ai` and nothing is sent until "
-                    "house_style_guide is called with the approved_usd the user agreed to. Writes house_style.json.",
+     "description": "Learn the user's house style from their library so new parts match it: naming, description "
+                    "patterns, value notation (1% or ±1%), common parameters, active-low pin notation and example "
+                    "parts. `direction` is the user's own written instruction (e.g. 'IC descriptions start with the "
+                    "function') and wins over the library. ai true also prices having the configured model write a "
+                    "style guide and turn the direction into ecadlib.toml settings; the quote comes back as `ai` and "
+                    "nothing is sent until house_style_guide is called with the approved_usd the user agreed to. Writes "
+                    "house_style.json.",
      "inputSchema": {"type": "object",
                      "properties": {"paths": {"type": "array", "items": {"type": "string"},
                                               "description": "library folders or files (default: the --lib folders)"},
@@ -330,11 +320,11 @@ TOOLS = [
                      "properties": {"bom": {"type": "string"}, "part": {"type": "string"}}}},
     {"name": "apply_house_style",
      "description": "Adapt a BOM's plan to the house style: exact fixes by code; ai true also lets the model reword "
-                    "descriptions and values (checked: no new numbers, manufacturer / part numbers / links never "
+                    "descriptions and values (checked: no new numbers; manufacturer / part numbers / links never "
                     "touched). ai costs money: without approved_usd nothing is sent and the result's `ai` is the quote "
-                    "to show the user; call again with approved_usd (the amount they said yes to) to have the model "
-                    "reword (each such call is a paid request). dry_run (default true) shows the changes; call again "
-                    "with dry_run false after the user agrees.",
+                    "to show the user; call again with approved_usd (the amount they said yes to) for the reword; each "
+                    "such call is a paid request. dry_run (default true) shows the changes; call again with dry_run "
+                    "false after the user agrees.",
      "inputSchema": {"type": "object", "required": ["bom"],
                      "properties": {"bom": {"type": "string"}, "part": {"type": "string"},
                                     "ai": {"type": "boolean", "default": False}, "model": {"type": "string"},
@@ -344,15 +334,15 @@ TOOLS = [
                                                          "description": "the user agreed to a model with no known price"},
                                     "dry_run": {"type": "boolean", "default": True}}}},
     {"name": "visual_check",
-     "description": "Visual proof of a part: renders our footprint (top view, pin 1, pitch, dimensions) and symbol next to "
-                    "the datasheet's drawing / pin-table pages and asks Claude whether they match (pitch, pad count and "
-                    "numbering, pin 1, top vs bottom view, body size, pin names/numbers). The Claude call costs money: "
-                    "call with render_only true first (sends nothing; its `ai` is the quote to show the user), then "
-                    "again with approved_usd, the amount they said yes to. Verdict pass / doubt / fail / "
-                    "skipped (no API key) with findings and the image paths, so you can look at them too.",
+     "description": "Visual proof of a part: renders our footprint and symbol next to the datasheet's drawing / "
+                    "pin-table pages and asks Claude whether they match (pitch, pad count and numbering, pin 1, top vs "
+                    "bottom view, body size, pin names/numbers). The Claude call costs money: call with render_only "
+                    "true first (sends nothing; its `ai` is the quote to show the user), then again with approved_usd, "
+                    "the amount they said yes to. Verdict pass / doubt / fail / skipped (no API key), with findings and "
+                    "the image paths to look at yourself.",
      "inputSchema": {"type": "object", "required": ["target"],
-                     "properties": {"target": {"type": "string", "description": "part name in the workspace, or a workspace path "
-                                                                                 "to a .kicad_mod / package spec .json"},
+                     "properties": {"target": {"type": "string", "description": "part name, or a workspace path to a "
+                                                                                 ".kicad_mod / package spec .json"},
                                     "datasheet": {"type": "string", "description": "datasheet PDF (workspace path or URL)"},
                                     "pages": {"type": "string", "description": "datasheet pages, e.g. 3,7-8 (default: picked by text)"},
                                     "symbol": {"type": "string", "description": "symbol file (.SchLib / symbol JSON / pin CSV)"},
@@ -362,9 +352,9 @@ TOOLS = [
                                     "price_unknown_ok": {"type": "boolean",
                                                          "description": "the user agreed to a model with no known price"}}}},
     {"name": "ai_quote",
-     "description": "What reading the datasheets of a BOM's librarian plan with the configured model would cost, sending "
-                    "nothing: parts to read, model, about / at most USD, the user's limit and whether an API key is set. "
-                    "Show it to the user before ai_read. With no key, or to pay nothing, use assistant_reads instead.",
+     "description": "Cost of reading the datasheets of a BOM's librarian plan with the configured model, sending "
+                    "nothing: parts, model, about / at most USD, the user's limit and whether an API key is set. Show "
+                    "it to the user before ai_read. With no key, or to pay nothing, use assistant_reads instead.",
      "inputSchema": {"type": "object", "required": ["bom"],
                      "properties": {"bom": {"type": "string"},
                                     "parts": {"type": "array", "items": {"type": "string"}, "description": "only these parts"}}}},
@@ -381,25 +371,23 @@ TOOLS = [
                                                          "description": "the user agreed to a model with no known price"},
                                     "parts": {"type": "array", "items": {"type": "string"}, "description": "only these parts"}}}},
     {"name": "assistant_reads",
-     "description": "Free datasheet reads, done by you (the assistant calling this server): no API key, nothing billed, "
-                    "nothing sent to an AI service. Runs the librarian on the BOM with every datasheet read handed to you, "
-                    "uses the answers you already gave (assistant_answer), builds those parts and re-runs the release check. "
-                    "Returns ready/held counts and `waiting`: the reads still owed, each with an id. For each: call "
-                    "assistant_read with its id, read the pages, then assistant_answer with the JSON. `not_built`: reads you "
-                    "answered whose part was still not built, each with why (fix the answer with replace true). Call this again "
-                    "when you have answered some: answered parts are built, and a part read from its datasheet may then "
-                    "ask for a second read (kind check), which you read afresh from the pages. Use it instead of "
-                    "ai_quote / ai_read when there is no API key or the user wants it free. Slow: may come back as a job.",
+     "description": "Free datasheet reads done by you (the assistant calling this server): no API key, nothing billed, "
+                    "nothing sent to an AI service. Runs the librarian with every datasheet read handed to you, builds "
+                    "the parts you answered and re-runs the release check. Returns ready/held counts and `waiting`, the "
+                    "reads still owed, each with an id: call assistant_read with it, read the pages, then "
+                    "assistant_answer with the JSON. `not_built`: answered reads whose part was not built, and why (fix "
+                    "with replace true). Call again after answering some: a part read from its datasheet may then ask "
+                    "for a second read (kind check), which you read afresh from the pages. Use it instead of ai_quote / "
+                    "ai_read with no API key or to pay nothing. Slow: may come back as a job.",
      "inputSchema": {"type": "object", "required": ["bom"],
                      "properties": {"bom": {"type": "string"}, **PAGE}}},
     {"name": "assistant_read",
-     "description": "One datasheet read for you to do (an id from assistant_reads): the task and the rules for it, the "
-                    "answer's JSON schema, the datasheet pages as pictures with their text layer, and the files' paths on "
-                    "this computer (open sent.pdf yourself if you can read local files). Read the package drawing and "
-                    "the pin table as the instructions say; copy values as printed and leave out what the pages do not "
-                    "print: never guess a number. A long datasheet comes a few pages at a time: `more_pages` lists the "
-                    "rest, ask for them with pages. Reads that share a schema_id share one schema: pass schema false after "
-                    "the first to save room. Changes nothing.",
+     "description": "One datasheet read for you to do: the task and its rules, the answer's JSON schema, the pages as "
+                    "pictures with their text layer, and local file paths (open sent.pdf yourself if you can). Read the "
+                    "package drawing and pin table as instructed; copy values as printed and leave out what the pages "
+                    "do not print: never guess a number. Long datasheets come a few pages at a time: `more_pages` lists "
+                    "the rest, ask for them with pages. Reads with the same schema_id share a schema: pass schema false "
+                    "after the first. Changes nothing.",
      "inputSchema": {"type": "object", "required": ["bom", "id"],
                      "properties": {"bom": {"type": "string"},
                                     "id": {"type": "string", "description": "the read's id from assistant_reads"},
@@ -407,18 +395,18 @@ TOOLS = [
                                     "schema": {"type": "boolean", "description": "include the answer's JSON schema (default true)"},
                                     "page_text": {"type": "boolean", "description": "include the pages' text layer (default true)"}}}},
     {"name": "assistant_answer",
-     "description": "Save your answer to one datasheet read (its id exactly as assistant_reads lists it): one JSON object matching the "
-                    "schema assistant_read gave. It is checked against the schema first; a wrong shape comes back with "
-                    "every error and nothing is saved, so fix it and send it again. Nothing is built yet: call "
-                    "assistant_reads when you have answered some, and ecadlib checks each answer like a paid model's "
-                    "(the same parser, cross-checks and holds) before any part is released.",
+     "description": "Save your answer to one datasheet read (its id exactly as assistant_reads lists it): one JSON "
+                    "object matching assistant_read's schema. A wrong shape comes back with every error and nothing is "
+                    "saved: fix it and send it again. Nothing is built yet: call assistant_reads after answering some; "
+                    "ecadlib checks each answer like a paid model's (same parser, cross-checks and holds) before any "
+                    "part is released.",
      "inputSchema": {"type": "object", "required": ["bom", "id", "answer"],
                      "properties": {"bom": {"type": "string"},
                                     "id": {"type": "string", "description": "the read's id from assistant_reads"},
                                     "answer": {"type": "object", "additionalProperties": True,
                                                "description": "the extraction, matching the read's schema"},
                                     "replace": {"type": "boolean",
-                                                "description": "replace an answer already saved for this read (to fix it: the next assistant_reads reads it again and builds the part again)"}}}},
+                                                "description": "replace an answer already saved for this read (the next assistant_reads builds the part again)"}}}},
     {"name": "house_style_guide",
      "description": "Have the model write the house style guide priced by learn_house_style (ai true), after the user "
                     "agreed to that cost. approved_usd is the amount they said yes to. Costs money.",
@@ -427,10 +415,10 @@ TOOLS = [
                                     "over_limit_ok": {"type": "boolean"}, "price_unknown_ok": {"type": "boolean"},
                                     "model": {"type": "string"}}}},
     {"name": "job_status",
-     "description": "A slow tool that did not finish in time came back with a job id: this waits up to wait_seconds "
-                    "(default the server's wait, about 45; at most 50, since clients stop waiting on a call after 60 s) and "
-                    "returns the tool's result once done, else the progress so far; call it again until done. cancel "
-                    "true asks the job to stop at its next part. Without id: the recent jobs.",
+     "description": "For a slow tool that answered with a job id: waits up to wait_seconds (default about 45; at most "
+                    "50, since clients stop waiting on a call after 60 s) and returns the tool's result once done, else "
+                    "the progress so far; call again until done. cancel true asks the job to stop at its next part. "
+                    "Without id: the recent jobs.",
      "inputSchema": {"type": "object",
                      "properties": {"id": {"type": "string", "description": "job id from the slow tool's answer"},
                                     "cancel": {"type": "boolean"},
@@ -440,19 +428,17 @@ TOOLS = [
      "description": "Return the example package specs (useful as templates for preview_footprint).",
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "workspace_status",
-     "description": "One-screen summary of the workspace (read-only): parts in each librarian plan with ready / held / "
-                    "waiting-for-sign-off counts, the last triage and the last upkeep run. Start here to see what needs "
-                    "attention.",
+     "description": "One-screen workspace summary (read-only): ready / held / waiting-for-sign-off counts per librarian "
+                    "plan, the last triage and the last upkeep run. Start here to see what needs attention.",
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "doctor",
-     "description": "Check the setup: Python version, packages and tools (pdftoppm, kicad-cli, git), which API keys are "
-                    "set (names only), whether the rules file is valid (file:line of the error), the workspace is "
-                    "writable and the library folders exist. Each check is OK / WARN / FAIL with a fix hint.",
+     "description": "Check the setup: Python, packages and tools (pdftoppm, kicad-cli, git), which API keys are set "
+                    "(names only), whether the rules file is valid (file:line of an error), the workspace is writable "
+                    "and the library folders exist. Each check is OK / WARN / FAIL with a fix hint.",
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "list_plugins",
-     "description": "Installed part-source and exporter plugins (Python entry points ecadlib.providers / ecadlib.exporters), "
-                    "the part-source order in use ([providers] order) and the [notify] webhook targets (names of their "
-                    "environment variables and whether they are set; never the URLs).",
+     "description": "Installed part-source and exporter plugins, the part-source order ([providers] order) and the "
+                    "[notify] webhook targets (their environment variable names and whether set; never the URLs).",
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "plugin_export",
      "description": "Run an exporter plugin on the librarian plan of a BOM; files go to <workspace>/exports/<name>/.",
@@ -460,44 +446,41 @@ TOOLS = [
                      "properties": {"name": {"type": "string", "description": "exporter name from list_plugins"},
                                     "bom": {"type": "string", "description": "the BOM the librarian ran on"}}}},
     {"name": "export_parts",
-     "description": "Write the library's parts table for a BOM's librarian plan with stable columns (Part ID, Status, "
-                    "Category, Description, Value, Manufacturer, Manufacturer Part Number, Datasheet, suppliers, symbol / "
-                    "footprint refs and files, KiCad lib ids, release check, sign-off, ...) as CSV, JSON or XLSX for PLM / "
-                    "ERP imports. Returns the workspace path of the file.",
+     "description": "Write a BOM's parts table with stable columns (part ID, status, values, maker and MPN, datasheet, "
+                    "suppliers, symbol / footprint refs, KiCad lib ids, release check, sign-off, ...) as CSV, JSON or "
+                    "XLSX for PLM / ERP imports. Returns the file's workspace path.",
      "inputSchema": {"type": "object", "required": ["bom"],
                      "properties": {"bom": {"type": "string"}, "format": {"type": "string", "enum": ["csv", "json", "xlsx"]},
                                     "include_held": {"type": "boolean", "default": False, "description": "also write held parts: asks the person first (their OK on the ecadlib page, once)"}}}},
     {"name": "kicad_dblib",
      "description": "Write the BOM's library as KiCad files (.kicad_sym, .pretty, lib tables) plus a KiCad 7+ database "
-                    "library: a .kicad_dbl (ODBC to SQLite) and the SQLite parts table, one table per category, and a "
-                    "Database row in sym-lib-table. KiCad needs an SQLite ODBC driver to open it.",
+                    "library (.kicad_dbl via ODBC to an SQLite parts table, one table per category, and a Database row "
+                    "in sym-lib-table). KiCad needs an SQLite ODBC driver to open it.",
      "inputSchema": {"type": "object", "required": ["bom"],
                      "properties": {"bom": {"type": "string"}, "name": {"type": "string", "description": "library name"},
                                     "driver": {"type": "string", "description": "ODBC driver name (default SQLite3 ODBC Driver)"},
                                     "include_held": {"type": "boolean", "default": False, "description": "also write held parts: asks the person first (their OK on the ecadlib page, once)"}}}},
     {"name": "parity",
-     "description": "Check that the BOM's KiCad and Altium libraries match: read both back from the files and compare "
-                    "every part's pads (position, size, shape, rotation, drill, side, paste, mask), exposed pad, courtyard, "
-                    "3D model, symbol pins (numbers, names, types), pin-to-pad mapping and key fields. kicad=true compares "
-                    "the KiCad export written by kicad_dblib (and its database rows). Returns counts and per-field diffs.",
+     "description": "Check that the BOM's KiCad and Altium libraries match, read back from the files: every part's "
+                    "pads, exposed pad, courtyard, 3D model, symbol pins, pin-to-pad mapping and key fields. kicad=true "
+                    "compares the kicad_dblib export (and its database rows). Returns counts and per-field diffs.",
      "inputSchema": {"type": "object", "required": ["bom"],
                      "properties": {"bom": {"type": "string"}, "kicad": {"type": "boolean", "default": False},
                                     "name": {"type": "string", "description": "KiCad library name (default ecadlib)"}}}},
     {"name": "tool_packages",
-     "description": "Package the BOM's library to plug into the tools: a KiCad Plugin and Content Manager zip (install "
-                    "with 'Install from File...'; libraries appear as PCM_<name>) and an Altium folder with a .LibPkg "
-                    "(compile to .IntLib), an install script project (.PrjScr) and a relative-path DbLib. Returns "
-                    "workspace paths and any problems found.",
+     "description": "Package the BOM's library for the tools: a KiCad PCM zip ('Install from File...'; libraries appear "
+                    "as PCM_<name>) and an Altium folder with a .LibPkg (compile to .IntLib), an install script project "
+                    "(.PrjScr) and a relative-path DbLib. Returns workspace paths and any problems.",
      "inputSchema": {"type": "object", "required": ["bom"],
                      "properties": {"bom": {"type": "string"}, "name": {"type": "string", "description": "library name"},
                                     "kicad": {"type": "integer", "enum": [7, 8, 9, 10], "default": 8,
                                               "description": "oldest KiCad version to install the zip"},
                                     "include_held": {"type": "boolean", "default": False, "description": "also write held parts: asks the person first (their OK on the ecadlib page, once)"}}}},
     {"name": "altium_menu",
-     "description": "Write the 'ecadlib' menu for Altium Designer into the workspace's altium_menu/ folder: a DelphiScript "
-                    "project (Add part from MPN, Check this project BOM, Open review queue) that runs ecadlib on the "
-                    "Altium PC and reinstalls the library, its settings and runner, and with win_dir a ready-made menu "
-                    "file (.DXPPrf). Never run inside Altium by ecadlib's tests.",
+     "description": "Write the 'ecadlib' menu for Altium Designer into altium_menu/: a DelphiScript project (Add part "
+                    "from MPN, Check this project BOM, Open review queue) that runs ecadlib on the Altium PC and "
+                    "reinstalls the library, its settings and runner, and with win_dir a ready-made menu file "
+                    "(.DXPPrf). Untested inside Altium.",
      "inputSchema": {"type": "object",
                      "properties": {"win_dir": {"type": "string", "description": "Windows folder of altium_menu/ on the Altium PC"},
                                     "name": {"type": "string", "description": "library name"},
