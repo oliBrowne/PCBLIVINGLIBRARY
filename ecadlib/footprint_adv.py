@@ -1264,7 +1264,7 @@ def table_geometry(spec):
 
 
 def _pin1_upper_left(pads, body, keepouts):
-    """Turn a pad table whose pin 1 lies right of the pins' centre and not above it half a turn about that centre, so
+    """Turn a pad table whose pin 1 lies right of the pins' centre and not above it half a turn about the origin, so
     pin 1 sits upper left (IPC-7351B zero orientation, KLC F1.2). A half turn changes no connection, only the angle
     the part is placed at. S28B-PHDSS (live benchmark 2026-10-21): JST draws its side-entry layout with No. 1 at
     the right end of the lower row; KiCad, like any IPC library, has it upper left. Returns (note or None, body);
@@ -1279,6 +1279,8 @@ def _pin1_upper_left(pads, body, keepouts):
     # column, 1 x N, drawn with pin 1 at the bottom)
     if not (p1["x"] > cx + 1e-6 and p1["y"] >= cy - 1e-6 or abs(p1["x"] - cx) <= 1e-6 and p1["y"] > cy + 1e-6):
         return None, body
+    cx = cy = 0.0         # the half turn is about the frame's origin, the package centre: the pins' middle is off it
+                          # when the pads differ (an LED's 1.0 and 2.1 mm pads: the origin ended 0.55 mm off the body)
     for p in pads:
         p["x"], p["y"] = _r4(2 * cx - p["x"]), _r4(2 * cy - p["y"])
         if p.get("poly"):

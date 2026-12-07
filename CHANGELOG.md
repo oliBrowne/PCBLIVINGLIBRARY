@@ -97,6 +97,7 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **A footprint turned so pin 1 is upper left keeps its origin at the package centre.** The half turn was made about the middle of the pin centres, so an LED with 1.0 and 2.1 mm pads ended up with its origin 0.55 mm off the body.
 - **A resistor Value written as a plain number is read as ohms when it can be nothing else.** `22`, `4.7`, `0`,
   `49.9 1%` on R1 with no part number were held with only "Description is empty" (136 of 575 real open-source
   BOMs). They are now described (`RES 22Ω 0402`) and released like `22R`: 359 parts on those BOMs, none lost. A
