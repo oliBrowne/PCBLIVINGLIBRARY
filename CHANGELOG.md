@@ -101,6 +101,12 @@ From the 2026-11-23 code review. None of these was seen being used.
   CON) whose footprint came from KiCad's Connector_Coaxial library now gets KiCad's own Conn_Coaxial symbol, when that
   symbol's footprint filter names the land and its pins 1 and 2 are exactly the land's pads, as a USB connector already
   gets KiCad's USB symbol. Before, U.FL-R-SMT-1(01) built its footprint and was held with "no symbol model".
+- **Shared store (still switched off): a snapshot is dated by when the store made it**, not by its download. One
+  made more than 9 days ago, or with no date, builds no part.
+- **Shared store: only two datasheet reads by two different AI models, from two contributors, confirm a part**, and
+  only when both builds attest the same sources, spec and package with an ecadlib new enough. Standard-table and
+  KiCad parts are always built on your computer and only compared with the store. A new store counts its
+  maintainers' evidence only, and its workflows pin actions by commit.
 
 - **A resistor Value written as a plain number is read as ohms when it can be nothing else.** `22`, `4.7`, `0`,
   `49.9 1%` on R1 with no part number were held with only "Description is empty" (136 of 575 real open-source
