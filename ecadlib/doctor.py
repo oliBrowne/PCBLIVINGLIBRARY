@@ -293,8 +293,9 @@ def locate(err, path):
     if m:
         return int(m.group(1))
     try:
-        lines = Path(path).read_text(encoding="utf-8-sig").splitlines()
-    except OSError:
+        from . import rules as RU
+        lines = RU.read_file(path).splitlines()
+    except (OSError, ValueError):
         return None
     m = re.search(re.escape(str(path)) + r": (\S+)", err)
     if not m:
