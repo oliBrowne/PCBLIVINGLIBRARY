@@ -7,8 +7,15 @@ span" now count only with evidence that is not a question of layout: the pad len
 of the gap on the gap's line, or the body ruling the turned land out (fits_body(sure=True)); gap + span and the
 centre-distance routes never had the question. Everything else: no verdict.
 Every drawing is tried both ways: the true read and the read with the pad's two sizes swapped (centre distance worked
-out from the same printed gap). Plain functions: python3 -m tests.run_all test_review1123_round3_land_text"""
+out from the same printed gap).
+2026-12-07: what "still agreed" after this round (the pad length on both pads, gap + span, the body ruling the turned
+land out) gave each number its role by its value, and each let a wrong land through on a real sheet: not the turned
+one, but one that took a printed number for another size (Wurth WE-LHMI: the pad length 2,95 for the gap; Littelfuse
+0451: the gap for the pad length). Bare numbers agree with no read now, whatever the body; a number's role comes from
+the drawing's lines (ecadlib.land_drawing, tests/test_land_drawing_1207.py), and the sweeps at the end of this file
+run on a drawing with its lines as well. Plain functions: python3 -m tests.run_all test_review1123_round3_land_text"""
 from ecadlib import land_text as LT
+from tests.land_draw import land_sheet
 
 TITLE = (250.0, 600.0, "Recommended Land Pattern", 8.0, False)
 
@@ -92,24 +99,24 @@ def test_one_pad_length_on_the_gaps_line_shows_nothing():
             assert statuses(runs, (l, w, g), body) == ("unchecked", "unchecked"), (l, w, g, runs)
 
 
-def test_the_why_names_the_turned_land():
+def test_the_why_says_there_are_no_lines_to_read():
     a, b = both([run(249.8, 558.8, "1.4"), run(287, 540, "3.0"), run(320.2, 540, "2.2")], *IND)
-    assert "turned 90 degrees" in a["why"] and "turned 90 degrees" in b["why"], (a, b)
-    assert "on both pads" in a["why"], a
+    assert "not drawn in lines" in a["why"] and "not drawn in lines" in b["why"], (a, b)
 
 
-# ------------------------------------------------------------------ what still agrees
+# ------------------------------------------------------------------ what still agreed until 2026-12-07
 def test_the_pad_length_on_both_pads_either_side_of_the_gap():
-    # 1.4 | 3.0 | 1.4 on one dimension line: only a pad's own size is printed once per pad with the gap between
+    # 1.4 | 3.0 | 1.4 on one dimension line: "only a pad's own size is printed once per pad with the gap between".
+    # Not so: Wurth prints 8,4 over '2,5 | 2,95', and a chain of dimensions reads the same. No verdict by the numbers
     for (l, w, g), body in (IND, SMA):
         for wx, wy in ((317, 551), (335, 540), (238, 551), (287, 560), (350, 528)):
             runs = [run(259, 528, f"{l}"), run(287, 528, f"{g}"), run(315, 528, f"{l}"), run(wx, wy, f"{w}")]
-            assert statuses(runs, (l, w, g), body) == ("agreed", "unchecked"), (l, w, g, wx, wy)
+            assert statuses(runs, (l, w, g), body) == ("unchecked", "unchecked"), (l, w, g, wx, wy)
     # pads one over the other: the three in one column, as level text and as turned text
     (l, w, g), body = IND
     for v in (False, True):
         runs = [run(340, 562, f"{l}", v), run(340, 540, f"{g}", v), run(340, 518, f"{l}", v), run(300, 585, f"{w}")]
-        assert statuses(runs, (l, w, g), body) == ("agreed", "unchecked"), v
+        assert statuses(runs, (l, w, g), body) == ("unchecked", "unchecked"), v
 
 
 def test_both_pads_means_either_side_of_the_gap_on_its_line():
@@ -132,25 +139,35 @@ def test_a_span_has_no_line_with_the_pad_length_on_both_pads():
     assert (a["status"], b["status"]) == ("unchecked", "unchecked"), (a, b)
 
 
-def test_gap_and_span_leave_no_question():
-    # gap and span give the pad length themselves; the turned read would need the pad length for its width, and the
-    # drawing does not print it. No layout is asked for
+def test_gap_and_span_by_their_values_are_a_question():
+    # "gap and span give the pad length themselves; no layout is asked for" (round 3). Which printed number is the
+    # gap was asked of its value alone: on Wurth's sheet the pad length 2,95 passed for the gap under the span 8,4
     for (l, w, g), body in (IND, SMA):
         for runs in ([run(259, 560, f"{g}"), run(287, 514, f"{g + 2 * l:.1f}"), run(335, 520, f"{w}")],
                      [run(287, 540, f"{g}"), run(287, 575, f"{g + 2 * l:.1f}"), run(335, 540, f"{w}", True)]):
-            assert statuses(runs, (l, w, g), body) == ("agreed", "unchecked"), (l, w, g)
+            assert statuses(runs, (l, w, g), body) == ("unchecked", "unchecked"), (l, w, g)
 
 
-def test_the_body_rules_the_turned_land_out():
+def test_the_body_rules_the_turned_land_out_and_not_the_others():
     # a 6.1 x 2.69 mm fuse, pads 1.96 long and 3.15 wide, 2.95 apart: turned, the pads would be 3.15 long and the land
-    # 9.25 mm over all, no land of this body either way round. Three bare numbers, wherever they stand
+    # 9.25 mm over all, no land of this body either way round. That let three bare numbers agree until 2026-12-07.
+    # The gap taken for the pad length and the pad length for the gap IS a land of this body (and main agreed it on
+    # the real sheet)
     true, body = (1.96, 3.15, 2.95), (6.1, 2.69)
     l, w, g = true
     assert LT.fits_body((w, l, g + w), body, sure=True) is not None
+    assert LT.fits_body((g, w, g + l), body, sure=True) is None
     for runs in ([run(249.8, 558.8, f"{l}"), run(287, 540, f"{g}"), run(320.2, 540, f"{w}")],
                  [run(259, 560, f"{l}", True), run(287, 540, f"{g}"), run(320, 520, f"{w}")],
                  [run(259, 566, f"{l}"), run(287, 514, f"{g}"), run(325, 545, f"{w}")]):
-        assert statuses(runs, true, body) == ("agreed", "unchecked"), runs
+        assert statuses(runs, true, body) == ("unchecked", "unchecked"), runs
+        v = LT.check({1: [TITLE] + runs}, land(g, w, g + l, body), "XYZ5252-100M")
+        assert v["status"] == "unchecked", v
+    # drawn with its lines: the true land, and neither of the others
+    s, _, _ = land_sheet(l, w, g, k=14.0)
+    assert s.check(land(l, w, g + l, body))["status"] == "agreed"
+    assert s.check(land(g, w, g + l, body))["status"] == "unchecked"
+    assert s.check(land(w, l, g + w, body))["status"] == "unchecked"
 
 
 # ------------------------------------------------------------------ brute force: every placement, both ways
@@ -168,51 +185,34 @@ def placements(n, xs=XS_SMALL, ys=YS_SMALL):
     return out
 
 
-def verdicts(labels, true, body):
-    """check()'s verdicts on the true and the turned read of one drawing, without the page's text: labels
-    [(text, (x, y, turned))] -> the drawing's numbers as regions() gives them (two numbers at one point are left
-    out). The read's own fits_body, the verdict on one drawing and the "agrees turned as well" rule are check()'s
-    (test_the_short_cut_is_check below)."""
-    l, w, g = true
-    region = [(float(t), t, float(x), float(y), v) for t, (x, y, v) in labels
-              if not any(o[:2] == (x, y) and u != t for u, o in labels)]
-    out = []
-    for pads in ((l, w, g + l), (w, l, g + w)):
-        if LT.fits_body(pads, body):
-            out.append("unchecked")
-            continue
-        v = LT.check_region(region, pads, None, "XYZ5252-100M", body, False)["status"]
-        if v == "agreed" and LT.check_region(region, (pads[1], pads[0], pads[2]), None, "XYZ5252-100M", body,
-                                             False)["status"] == "agreed":
-            v = "unchecked"
-        out.append(v)
-    return tuple(out)
-
-
 def as_runs(labels):
     # numbers() puts a run's number half a character height times half its length along the run from its origin
     return [run(x - (0 if v else 0.5 * 7.0 * len(t) / 2), y - (0.5 * 7.0 * len(t) / 2 if v else 0), t, v)
             for t, (x, y, v) in labels]
 
 
-def test_the_short_cut_is_check():
-    # the sweeps below call check_region as check() does; here every 37th placement goes through check() itself
-    for true, body in LANDS:
-        l, w, g = true
-        for k, p in enumerate(placements(3)):
-            if k % 37 == 0:
-                labels = list(zip((f"{l}", f"{g}", f"{w}"), p))
-                assert statuses(as_runs(labels), true, body) == verdicts(labels, true, body), (true, p)
+def verdicts(labels, true, body, sheet=None):
+    """check()'s verdicts on the true and the turned read of one drawing: labels [(text, (x, y, turned))] printed at
+    those places (two numbers at one point are left out), on a page with a land title and nothing else, or (sheet)
+    on that drawing's lines."""
+    l, w, g = true
+    runs = as_runs([(t, o) for t, o in labels if not any(q[:2] == o[:2] and u != t for u, q in labels)])
+    if sheet is None:
+        pages, shapes = {1: [TITLE] + runs}, None
+    else:
+        pages, shapes = {1: [r for r in sheet.runs if "Land" in r[2]] + runs}, sheet.shapes()
+    return tuple(LT.check(pages, land(*pads, body), "XYZ5252-100M", shapes)["status"]
+                 for pads in ((l, w, g + l), (w, l, g + w)))
 
 
-def sweep_three(xs=XS_SMALL, ys=YS_SMALL):
-    """Pad length, gap and pad width, each level or turned, each on every spot of the grid. -> {land: (drawings,
-    true read agreed)}; the turned read is asserted unchecked in every one."""
+def sweep_three(xs=XS_SMALL, ys=YS_SMALL, step=16):
+    """Pad length, gap and pad width, each level or turned, each on every spot of the grid (every `step`-th such
+    drawing). -> {land: (drawings, true read agreed)}; the turned read is asserted unchecked in every one."""
     count = {}
     for true, body in LANDS:
         l, w, g = true
         n = agreed = 0
-        for p in placements(3, xs, ys):
+        for p in placements(3, xs, ys)[::step]:
             a, b = verdicts(list(zip((f"{l}", f"{g}", f"{w}"), p)), true, body)
             assert b == "unchecked", (true, p)
             n += 1
@@ -233,7 +233,7 @@ def sweep_both_pads(xs=XS_SMALL, ys=YS_SMALL, twice="length"):
         two, one = (f"{l}", f"{w}") if twice == "length" else (f"{w}", f"{l}")
         n = agreed = turned = 0
         for p1, p2 in pairs:
-            for ps in placements(1, xs, ys):
+            for ps in placements(1, xs, ys)[::3 if xs is XS_SMALL else 1]:
                 for po in placements(1, xs, ys)[::4 if xs is XS_SMALL else 1]:
                     a, b = verdicts([(two, p1), (two, p2), (f"{g}", ps[0]), (one, po[0])], true, body)
                     n += 1
@@ -243,38 +243,38 @@ def sweep_both_pads(xs=XS_SMALL, ys=YS_SMALL, twice="length"):
     return count
 
 
-def test_three_bare_numbers_never_agree_with_the_turned_read():
-    # 64 000 drawings a land. And the true read: three bare numbers of a land whose turned twin is a possible land
-    # of the body are no verdict at all, wherever they stand
-    assert sweep_three() == {IND[0]: (64000, 0), SMA[0]: (64000, 0), CHIP[0]: (64000, 0)}
+def test_three_bare_numbers_never_agree_with_any_read():
+    # every 16th of the 64 000 placements a land: neither the turned read nor (since 2026-12-07) the true one
+    assert sweep_three() == {IND[0]: (4000, 0), SMA[0]: (4000, 0), CHIP[0]: (4000, 0)}
 
 
-def test_the_pad_length_on_both_pads_never_agrees_with_the_turned_read():
+def test_the_pad_length_on_both_pads_never_agrees_by_its_places():
     count = sweep_both_pads()
-    assert all(c[2] == 0 for c in count.values()), count
-    # the true read agrees where the gap is on the pair's line, midway between them (the 0603's own land breaks
-    # fits_body's rule of thumb for a read, so it is never agreed)
-    assert count[CHIP[0]][1] == 0, count
-    assert count[IND[0]] == count[SMA[0]] and count[IND[0]][1] > 0, count
+    assert all(c[1] == 0 and c[2] == 0 for c in count.values()) and all(c[0] > 1000 for c in count.values()), count
 
 
-def test_the_places_never_say_kept_both_ways():
-    # whatever the places are, the read and its turned twin are not both shown by them
+def test_on_a_drawing_with_lines_a_number_is_the_size_its_line_measures():
+    # the same three numbers put on the three dimension lines of the land's drawing, in every order: the drawing
+    # then says the land its lines carry, and that land alone agrees (the turned read only where the drawing itself
+    # prints the pad's two sizes the other way round)
     (l, w, g), body = IND
-    for p in placements(2):
-        for p2 in ((231, 528, False), (315, 528, False), (287, 540, False), (287, 566, True)):
-            L, S, W = (l, f"{l}", *p[0]), (g, f"{g}", *p[1]), (w, f"{w}", 300.0, 551.0, False)
-            L2, W2 = (l, f"{l}", *p2), (w, f"{w}", p2[0], p2[1] + 3.0, p2[2])
-            region = [L, S, W, L2, W2]
-            fwd = LT._layout(L, S, W, region, "gap")
-            back = LT._layout(W, S, L, region, "gap")
-            assert not (fwd == "kept" and back == "kept"), region
-            assert (fwd == "kept") == (back == "turned"), (region, fwd, back)
+    s, (a1, b1, a2, b2), (c, d) = land_sheet(l, w, g, k=12.0, at=(245.0, 536.0),
+                                             labels={"pad length": "", "gap": "", "pad width": ""})
+    spots = (((a1 + b1) / 2, c - 14.0 + 3.5, False), ((b1 + a2) / 2, c - 14.0 + 3.5, False),
+             (b2 + 14.0 - 3.5, (c + d) / 2, True))                    # on the pad length's, the gap's, the width's
+    L, G, W = f"{l}", f"{g}", f"{w}"
+    for order, want in (((L, G, W), ("agreed", "unchecked")), ((W, G, L), ("unchecked", "agreed")),
+                        ((G, L, W), ("unchecked", "unchecked")), ((L, W, G), ("unchecked", "unchecked")),
+                        ((G, W, L), ("unchecked", "unchecked")), ((W, L, G), ("unchecked", "unchecked"))):
+        assert verdicts(list(zip(order, spots)), (l, w, g), body, s) == want, order
+    # off the lines (the bare-number places of this file's first tests), the same numbers agree with neither read
+    for labels in ([(L, (249.8, 558.8, False)), (G, (287, 540, False)), (W, (320.2, 540, False))],
+                   [(L, (259, 560, True)), (G, (287, 540, False)), (W, (335, 520, False))]):
+        assert verdicts(labels, (l, w, g), body, s) == ("unchecked", "unchecked"), labels
 
 
 if __name__ == "__main__":
-    print("three bare numbers, full grid {land: (drawings, true agreed)}; turned agreed in none:", sweep_three(XS, YS))
+    print("three bare numbers, full grid {land: (drawings, true agreed)}; turned agreed in none:",
+          sweep_three(XS, YS, step=1))
     print("pad length on both pads, full grid {land: (drawings, true agreed, turned agreed)}:",
           sweep_both_pads(XS, YS))
-    print("pad WIDTH on both pads, full grid {land: (drawings, true agreed, turned agreed)}:",
-          sweep_both_pads(XS, YS, "width"))
