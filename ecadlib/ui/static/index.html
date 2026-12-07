@@ -1686,7 +1686,12 @@ $("#confirmlist").addEventListener("click", async ev => {
   } catch (e) { banner($("#confirmerr"), e.message); b.disabled = false; }
 });
 function startApp() {
-  loadConfirm().then(() => { if (location.hash === "#confirm" && !$("#confirm").hidden) $("#confirm").scrollIntoView(); }).catch(() => {});
+  // #confirm, or #confirm=<request id> (open_ecadlib_page): the request waiting for the person's answer
+  loadConfirm().then(() => {
+    const c = /^#confirm(?:=([A-Za-z0-9]+))?$/.exec(location.hash || ""); if (!c || $("#confirm").hidden) return;
+    const one = c[1] && [...document.querySelectorAll("[data-confirm]")].find(x => x.dataset.confirm === c[1].toUpperCase());
+    (one || $("#confirm")).scrollIntoView();
+  }).catch(() => {});
   if (typeof setInterval === "function") setInterval(() => { if (!document.hidden) loadConfirm().catch(() => {}); }, 15000);
   $("#steps").hidden = false;
   navState(); loadStatus().catch(e => banner($("#stout"), e.message));

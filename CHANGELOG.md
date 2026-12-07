@@ -9,6 +9,11 @@ a minor release may change command-line options and file formats.
 
 ### Added
 
+- **Your assistant can open the ecadlib page for you.** When it asks for your yes (a sign-off, a release anyway, a
+  paid run), it now calls `open_ecadlib_page`, which opens ecadlib's page in your browser at that request, so you no
+  longer need a terminal and `ecadlib start`. It approves nothing: you answer on the page. Without `--workspace`, `ecadlib mcp`
+  now uses the workspace picked on the setup page, the same one the page shows, and `workspace_info` says where its
+  workspace came from. See [docs/mcp.md](docs/mcp.md#which-workspace-and-opening-the-page).
 - **HTML BOM pages are read.** A BOM saved as a web page (KiCad's HTML BOM script, KiBoM's HTML output, Altium's
   HTML export, or a web tool's `.xls` that is really HTML) was refused with "open it in Excel". ecadlib now reads the
   page's BOM table itself, merged header cells included. A page with no BOM table (an interactive BOM), with two

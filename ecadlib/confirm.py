@@ -502,8 +502,8 @@ def open_page(ws_root, port=8765, opener=None, say=print):
         say("Answer it on the ecadlib page: press Open ecadlib in the small ecadlib window, then see Waiting for your "
             "answer at the top.")
     else:
-        say(f"Answer it on the ecadlib page: start it with `ecadlib start --workspace {_shell(ws_root)}`, then see "
-            "Waiting for your answer at the top.")
+        say(f"Answer it on the ecadlib page: ask your assistant to call open_ecadlib_page, or run `ecadlib start "
+            f"--workspace {_shell(ws_root)}`, then see Waiting for your answer at the top.")
     return False
 
 
