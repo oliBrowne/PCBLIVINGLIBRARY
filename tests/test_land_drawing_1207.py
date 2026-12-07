@@ -376,36 +376,218 @@ def test_a_table_of_sizes_has_no_dimension_lines():
 
 
 # ================================================================== units
+def twinned(l, w, g, legend=None, skip=(), **kw):
+    """land_sheet() with each size's inches printed just under it in brackets, as the sheets that give both units do
+    (skip: the sizes printed without), and a units legend."""
+    s, _, _ = land_sheet(l, w, g, **kw)
+    for r in list(s.runs):
+        if "Land" in r[2] or r[2] in skip:
+            continue
+        cx, cy = (r[0], r[1] + 0.25 * r[3] * len(r[2])) if r[4] else (r[0] + 0.25 * r[3] * len(r[2]), r[1])
+        s.text(cx + (5.0 if r[4] else 0.0), cy - (0.0 if r[4] else 5.0), f"({float(r[2]) / 25.4:.3f})", turned=r[4])
+    if legend:
+        s.text(330, 410, legend, 6.0)
+    return s
+
+
 def test_the_inch_numbers_are_never_the_land():
     (l, w, g), body = IND
-    inch = lambda v: f"{v / 25.4:.3f}"
-    s, _, _ = land_sheet(l, w, g)
-    twins = Sheet()
-    twins.paths = s.paths
-    twins.title(*[(r[0] + 0.25 * r[3] * len(r[2]), r[1]) for r in s.runs if "Land" in r[2]][0])
-    for r in s.runs:
-        if "Land" not in r[2]:                          # each size in mm with the same in inches just under it
-            cx, cy = (r[0], r[1] + 0.25 * r[3] * len(r[2])) if r[4] else (r[0] + 0.25 * r[3] * len(r[2]), r[1])
-            twins.text(cx, cy, r[2], turned=r[4])
-            twins.text(cx + (5.0 if r[4] else 0.0), cy - (0.0 if r[4] else 5.0), "(" + inch(float(r[2])) + ")", turned=r[4])
+    twins = twinned(l, w, g)
     assert twins.check(spec(l, w, g + l, body))["status"] == "agreed"
-    il, iw, ig = (float(inch(v)) for v in (l, w, g))
+    il, iw, ig = (float(f"{v / 25.4:.3f}") for v in (l, w, g))
     for b in (body, (body[0] / 25.4, body[1] / 25.4)):  # the inch numbers read as mm, with the body in mm or in inches
         v = twins.check(spec(il, iw, ig + il, b))
         assert v["status"] == "unchecked", (b, v)
 
 
+INCH_LAND = {"pad length": "0.055", "gap": "0.118", "pad width": "0.087"}      # 1.4, 3.0 and 2.2 mm, in inches
+AS_MM = spec(0.055, 0.087, 0.173, (0.205, 0.197))     # a read that took every inch number for mm, the body too
+
+
 def test_a_page_dimensioned_in_inches_only_is_not_read():
     # 0.055 x 0.087 inch pads: the numbers are the drawing's, and a read that took them for mm (body and all) would
     # agree with every one of them. The page says inches and prints no mm: nothing is converted, nothing agrees
-    s, _, _ = land_sheet(1.4, 2.2, 3.0, labels={"pad length": "0.055", "gap": "0.118", "pad width": "0.087"})
-    s.text(330, 440, "Dimensions in inches", 6.0)
-    v = s.check(spec(0.055, 0.087, 0.173, (0.205, 0.197)))
-    assert v["status"] == "unchecked" and "inches" in v["why"], v
-    # inches with the mm beside them is the usual sheet (Vishay: 'DIMENSIONS in inches [millimeters]')
-    s, _, _ = land_sheet(1.4, 2.2, 3.0)
-    s.text(330, 440, "DIMENSIONS in inches [millimeters]", 6.0)
-    assert s.check(spec(1.4, 2.2, 4.4, (5.2, 5.0)))["status"] == "agreed"
+    s, _, _ = land_sheet(1.4, 2.2, 3.0, labels=INCH_LAND)
+    s.text(330, 410, "Dimensions in inches", 6.0)
+    v = s.check(AS_MM)
+    assert v["status"] == "unchecked" and "in inches and prints no mm" in v["why"], v
+
+
+def test_where_the_page_names_inches_a_size_is_mm_only_with_its_inches_beside_it():
+    (l, w, g), body = IND
+    true = spec(l, w, g + l, body)
+    # the usual sheet in both units prints both for every size (Vishay 'in inches [millimeters]', Bourns 'MM (INCHES)')
+    for legend in ("DIMENSIONS in inches [millimeters]", "DIMENSIONS: MM (INCHES)", "Dimensions mm (inches)"):
+        assert twinned(l, w, g, legend).check(true)["status"] == "agreed", legend
+    # an inch drawing on a page that says mm somewhere else (its tape, its height): before 2026-12-07 a page that
+    # named mm at all was taken to be in mm, and the read that took the inches for mm agreed with every number
+    for other in ("Tape width 12 mm", "Unit height of 2 mm", "DIMENSIONS in inches [millimeters]"):
+        s, _, _ = land_sheet(l, w, g, labels=INCH_LAND)
+        s.text(330, 410, "Dimensions are in inches", 6.0).text(330, 400, other, 6.0)
+        v = s.check(AS_MM)
+        assert v["status"] == "unchecked" and "the page names inches" in v["why"] and "is in mm" in v["why"], (other, v)
+    # 'inches [millimeters]' over plain numbers: by its own legend they are inches. No verdict on the mm read either
+    s, _, _ = land_sheet(l, w, g)
+    s.text(330, 410, "DIMENSIONS in inches [millimeters]", 6.0)
+    v = s.check(true)
+    assert v["status"] == "unchecked" and "in inches is not printed beside it" in v["why"], v
+    # every size needs its twin: one printed without is not shown to be mm
+    for lone in ("1.4", "3.0", "2.2"):
+        v = twinned(l, w, g, "Dimensions: mm (inches)", skip=(lone,)).check(true)
+        assert v["status"] == "unchecked" and f"({lone})" in v["why"], (lone, v)
+    # a twin of another size, or one far from its number, shows nothing
+    s = twinned(l, w, g, "Dimensions: mm (inches)", skip=("2.2",))
+    s.text(120, 700, f"({2.2 / 25.4:.3f})")
+    assert s.check(true)["status"] == "unchecked"
+    # the land title's own unit settles it: 'Recommended Land Pattern: [mm]' on a page that names an inch reel
+    for title, want in (("Recommended Land Pattern: [mm]", "agreed"), ("Recommended Land Pattern", "unchecked"),
+                        ("Recommended Land Pattern: inch [mm]", "unchecked")):
+        s, _, _ = land_sheet(l, w, g, title=False)
+        s.title(322, 582, title).text(330, 410, "The parts are supplied 1000 pieces to a 13-inch reel of 12 mm tape.", 6.0)
+        v = s.check(true)
+        assert v["status"] == want and (want == "agreed" or "the page names inches" in v["why"]), (title, v)
+    # and a page that never names inches is in mm, as before
+    assert land_sheet(l, w, g)[0].check(true)["status"] == "agreed"
+
+
+def test_inches_stated_on_another_page_leave_a_page_without_a_unit_open():
+    (l, w, g), body = IND
+    true = spec(l, w, g + l, body)
+    run = lambda t: (60.0, 700.0, t, 8.0, False)
+
+    def verdict(first, sheet, read=true):
+        return LT.check({1: [run(t) for t in first], 2: list(sheet.runs)}, read, "XYZ5252-100M", {2: list(sheet.paths)})
+    inch_land = land_sheet(l, w, g, labels=INCH_LAND)[0]
+    plain = land_sheet(l, w, g)[0]
+    for legend in ("Dimensions are in inches", "DIMENSIONS: INCHES", "Unit: inch", "Outline (inches)",
+                   "DIMENSIONS in inches [millimeters]", "Dimensions: mm (inches)", "inch / mm"):
+        v = verdict([legend], inch_land, AS_MM)       # the inch drawing, read as mm
+        assert v["status"] == "unchecked" and "page 1 gives dimensions in inches" in v["why"], (legend, v)
+        assert verdict([legend], plain)["status"] == "unchecked", legend       # nothing says this page is in mm
+        assert verdict([legend], twinned(l, w, g))["status"] == "agreed", legend          # its twins do
+    stated, _, _ = land_sheet(l, w, g)
+    stated.text(330, 410, "Dimensions in mm", 6.0)
+    assert verdict(["Dimensions are in inches"], stated)["status"] == "agreed"            # the page's own legend does
+    titled, _, _ = land_sheet(l, w, g, title=False)
+    titled.title(322, 582, "Recommended Land Pattern: [mm]")
+    assert verdict(["Dimensions are in inches"], titled)["status"] == "agreed"
+    # an inch reel, an inch tolerance or a sentence on another page is no statement of the drawings' unit
+    for text in ("Packaging: 1000 pcs. per 13-inch reel", "Coplanarity 0.004 inch max", "Features", "7 inch reel"):
+        assert verdict([text], plain)["status"] == "agreed", text
+    assert verdict(["Dimensions are in inches"], twinned(l, w, g, skip=("2.2",)))["status"] == "unchecked"
+
+
+# ================================================================== a drawing that is not read whole
+def test_a_drawing_too_dense_to_read_or_one_whose_reading_breaks_gives_no_verdict():
+    (l, w, g), body = IND
+    true = spec(l, w, g + l, body)
+    s, _, _ = land_sheet(l, w, g)
+    assert s.check(true)["status"] == "agreed"
+    for k in range(LD.MOST // 8 + 1):                   # a page full of short slanted strokes around the drawing
+        x, y = 250.0 + (k % 100) * 1.5, 380.0 + (k // 100) * 2.0
+        s.paths.append(([(x + j, y + (j % 2)) for j in range(8)], False, False, True))
+    v = s.check(true)
+    assert v["status"] == "unchecked" and "more lines" in v["why"], v
+    cells, _, _ = land_sheet(l, w, g)                   # ... or of little boxes (a ruled table drawn cell by cell)
+    for k in range(LD.MOST_RECTS + 1):
+        x, y = 150.0 + (k % 60) * 4.0, 610.0 + (k // 60) * 4.0
+        cells.rect(x, y, x + 3.0, y + 3.0)
+    v = cells.check(true)
+    assert v["status"] == "unchecked" and "more lines" in v["why"], v
+    # a reading that breaks is no verdict (and never an agreement): the part keeps its hold
+    s, _, _ = land_sheet(l, w, g)
+    real = LD.read
+    try:
+        def broken(*a, **k):
+            raise ZeroDivisionError("a drawing this was not written for")
+        LD.read = broken
+        v = s.check(true)
+    finally:
+        LD.read = real
+    assert v["status"] == "unchecked" and "could not be read (ZeroDivisionError)" in v["why"], v
+    # two noughts printed on one dimension (2026-12-07: they dropped each other as inch twins and the read broke)
+    s, _, _ = land_sheet(l, w, g, labels={"gap": "0"})
+    s.text(336.0, 489.5, "0")
+    assert s.check(true)["status"] == "unchecked"
+    zero = (0.0, "0", 1.0, 1.0, False, (0, 0, 2, 2))
+    assert LD._sizes([zero, tuple(zero)]) and LD._sizes([zero, (3.0, "3.0", 5.0, 1.0, False, (4, 0, 6, 2))])[0][1] == "3.0"
+
+
+def test_a_page_read_only_in_part_is_a_page_not_read():
+    (l, w, g), body = IND
+    true = spec(l, w, g + l, body)
+    s, _, _ = land_sheet(l, w, g)
+    data = s.pdf()
+    assert LT.check_pdf(data, true, "X")["status"] == "agreed" and 1 in LD.page_paths(data, [1])
+    # one path of more segments than are read (a plot, a logo): what else it draws is unknown
+    long_ = land_sheet(l, w, g)[0]
+    long_._ops.append("50 50 m " + " ".join(f"{50 + (k % 400)} {50 + (k % 7)} l" for k in range(20001)) + " S")
+    data = long_.pdf()
+    assert LD.page_paths(data, [1]) == {}
+    v = LT.check_pdf(data, true, "X")
+    assert v["status"] == "unchecked" and "not drawn in lines this can read" in v["why"], v
+    # forms nested deeper than are read: what the innermost one draws is unknown
+    deep = land_sheet(l, w, g)[0]
+    for depth in (LD.DEPTH, LD.DEPTH + 3):
+        assert 1 not in LD.page_paths(nested_pdf(deep, depth), [1]), depth
+        assert LT.check_pdf(nested_pdf(deep, depth), true, "X")["status"] == "unchecked", depth
+    for depth in (1, 2, LD.DEPTH - 1):                  # read to the bottom: the dot is among the paths
+        data = nested_pdf(deep, depth)
+        assert any(p[0] == [(10.0, 10.0), (12.0, 12.0)] for p in LD.page_paths(data, [1])[1]), depth
+        assert LT.check_pdf(data, true, "X")["status"] == "agreed", depth
+
+
+def test_a_second_land_drawing_that_was_not_read_leaves_the_first_ones_agreement_open():
+    (l, w, g), body = IND
+    true = spec(l, w, g + l, body)
+    one, _, _ = land_sheet(l, w, g)
+    other = Sheet().title(300, 600, "Recommended Land Pattern")           # a second page with a land drawing
+    pages = {1: list(one.runs), 2: list(other.runs)}
+    # its drawing is an image (the page was read: no lines there): the first page's drawing stands, as before
+    assert LT.check(pages, true, "X", {1: list(one.paths), 2: []})["status"] == "agreed"
+    # its lines were not read (the page not read whole): they may draw another land
+    v = LT.check(pages, true, "X", {1: list(one.paths)})
+    assert v["status"] == "unchecked" and "not drawn in lines this can read" in v["why"], v
+    # too many lines to read, or a reading that broke
+    dense = [([(250.0 + j, 500.0 + (j % 2)) for j in range(LD.MOST + 1)], False, False, True)]
+    v = LT.check(pages, true, "X", {1: list(one.paths), 2: dense})
+    assert v["status"] == "unchecked" and "more lines" in v["why"], v
+    real = LD.read
+    try:
+        def broken(paths, *a, **k):
+            if paths and len(paths[0][0]) == 3 and paths[0][2] is False and paths[0][3] is True:
+                raise ValueError("the second page's drawing")
+            return real(paths, *a, **k)
+        LD.read = broken
+        mark = [([(250.0, 500.0), (260.0, 505.0), (270.0, 500.0)], False, False, True)]
+        v = LT.check(pages, true, "X", {1: list(one.paths), 2: mark})
+    finally:
+        LD.read = real
+    assert v["status"] == "unchecked" and "could not be read (ValueError)" in v["why"], v
+    assert LT.check(pages, true, "X", {1: list(one.paths), 2: mark})["status"] == "agreed"   # (lines that are no land)
+
+
+def nested_pdf(sheet, depth):
+    """The sheet's page with a dot drawn `depth` forms deep under it (form in form in form ...)."""
+    ops = "0.5 w\n" + "\n".join(sheet._ops) + "\n/X1 Do\n"
+    objs = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [5 0 R] /Count 1 >>",
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+            f"<< /Length {len(ops)} >>\nstream\n{ops}endstream",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> "
+            "/XObject << /X1 6 0 R >> >> /Contents 4 0 R >>"]
+    for k in range(depth):
+        last = k == depth - 1
+        body = "10 10 m 12 12 l S\n" if last else "/X1 Do\n"
+        res = "" if last else f" /Resources << /XObject << /X1 {7 + k} 0 R >> >>"
+        objs.append(f"<< /Type /XObject /Subtype /Form /BBox [0 0 612 792]{res} /Length {len(body)} >>\n"
+                    f"stream\n{body}endstream")
+    out, offs = b"%PDF-1.4\n", []
+    for i, o in enumerate(objs, 1):
+        offs.append(len(out))
+        out += f"{i} 0 obj\n{o}\nendobj\n".encode()
+    x = len(out)
+    out += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode() + b"".join(f"{o:010d} 00000 n \n".encode() for o in offs)
+    return out + f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{x}\n%%EOF\n".encode()
 
 
 # ================================================================== what is and is not a land drawing

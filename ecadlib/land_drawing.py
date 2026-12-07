@@ -27,6 +27,9 @@ TIP_AT = 2.0         # points: an arrow tip this near a line across it points at
 ON_EDGE = 1.0        # points: a dimension's end this near a pad's edge or centre line stands on it
 LEAST = 5.0          # points: pads drawn shorter, narrower or closer together than this are not read
 GAP = 6.0            # points: what may be missing of an extension line between the pads and a dimension's line
+DEPTH = 6            # forms inside forms: how deep a page's content is read
+MOST = 20000         # a drawing with more drawn points around its title is not read (real ones: under 1500),
+MOST_RECTS = 1500    # nor one with more rectangles there (real ones: under 150): the work grows with their square
 
 
 # ---------------------------------------------------------------- the PDF's paths
@@ -65,7 +68,10 @@ def page_paths(pdf_bytes, pages=None, limit=80):
     marks the sub-path's points after it with None between (no straight line is assumed across a curve). Left out:
     paths that paint nothing (a clip) or paint white, and paths of the page's own content that its clipping hides
     (Bourns leaves an older drawing in the file, clipped away: it is not on the page a person sees). {} when
-    pypdfium2 cannot read the file."""
+    pypdfium2 cannot read the file. A page that is not read whole has no entry (a drawing read from a part of its
+    lines could miss the outline that says it is no plain two-pad land): one that fails, one with a path of more
+    than 20000 segments or with more than 400000 points in all, one with forms nested DEPTH deep (the innermost
+    one's content is not listed)."""
     try:
         import ctypes
         import pypdfium2 as pdfium
@@ -87,18 +93,24 @@ def page_paths(pdf_bytes, pages=None, limit=80):
         for pg in (pages if pages is not None else range(1, min(len(doc), limit) + 1)):
             if not isinstance(pg, int) or not 1 <= pg <= len(doc):
                 continue
-            paths, forms, count = [], {0: (1, 0, 0, 1, 0, 0)}, 0
+            paths, forms, count, whole = [], {0: (1, 0, 0, 1, 0, 0)}, 0, True
             try:
-                for o in doc[pg - 1].get_objects(max_depth=6):
+                for o in doc[pg - 1].get_objects(max_depth=DEPTH):
                     lv = getattr(o, "level", 0)
                     up = forms.get(lv, (1, 0, 0, 1, 0, 0))
                     if o.type == R.FPDF_PAGEOBJ_FORM:
+                        if lv >= DEPTH - 1:               # (pypdfium2 lists this form and does not go into it)
+                            whole = False
+                            break
                         forms[lv + 1] = _then(o.get_matrix().get(), up)
                         continue
                     if o.type != R.FPDF_PAGEOBJ_PATH:
                         continue
                     n = R.FPDFPath_CountSegments(o.raw)
-                    if n <= 1 or n > 20000 or not R.FPDFPath_GetDrawMode(o.raw, ctypes.byref(fill), ctypes.byref(stroke)):
+                    if n > 20000:
+                        whole = False
+                        break
+                    if n <= 1 or not R.FPDFPath_GetDrawMode(o.raw, ctypes.byref(fill), ctypes.byref(stroke)):
                         continue
                     filled, stroked = bool(fill.value), bool(stroke.value)
                     if filled and white(R.FPDFPageObj_GetFillColor, o.raw):
@@ -137,10 +149,12 @@ def page_paths(pdf_bytes, pages=None, limit=80):
                                 continue
                     paths += mine
                     if count > 400000:
+                        whole = False
                         break
             except Exception:
                 continue
-            out[pg] = paths
+            if whole:
+                out[pg] = paths
     finally:
         doc.close()
     return out
@@ -196,14 +210,22 @@ def rectangles(paths):
                 horiz.append((min(a[0], b[0]), max(a[0], b[0]), (a[1] + b[1]) / 2))
             elif abs(a[0] - b[0]) <= EDGE / 2 and abs(a[1] - b[1]) > 2 * EDGE:
                 vert.append((min(a[1], b[1]), max(a[1], b[1]), (a[0] + b[0]) / 2))
+    ups, tops = {}, {}                                    # the uprights by their x, the level sides by their y
+    for k, v in enumerate(vert):
+        ups.setdefault(math.floor(v[2] / EDGE), []).append((k, v))
+    for h in horiz:
+        tops.setdefault(math.floor(h[2] / EDGE), []).append(h)
+    near = lambda index, at: [e for b in (-1, 0, 1) for e in index.get(math.floor(at / EDGE) + b, ())]
     for x0, x1, y0 in horiz:                              # a bottom side, its two uprights, and the top side
-        for ya, yb, xl in vert:
+        right = [v for _, v in sorted(near(ups, x1), key=lambda e: e[0])]
+        for _, (ya, yb, xl) in sorted(near(ups, x0), key=lambda e: e[0]):
             if abs(xl - x0) > EDGE or abs(ya - y0) > EDGE:
                 continue
-            for yc, yd, xr in vert:
+            for yc, yd, xr in right:
                 if abs(xr - x1) > EDGE or abs(yc - y0) > EDGE or abs(yd - yb) > EDGE:
                     continue
-                if any(abs(t0 - x0) <= EDGE and abs(t1 - x1) <= EDGE and abs(ty - yb) <= EDGE for t0, t1, ty in horiz):
+                if any(abs(t0 - x0) <= EDGE and abs(t1 - x1) <= EDGE and abs(ty - yb) <= EDGE
+                       for t0, t1, ty in near(tops, yb)):
                     out.append((x0, y0, x1, yb))
     uniq = []
     for q in out:
@@ -468,7 +490,7 @@ def reaches(dim, pair, lines):
 def _sizes(nums):
     """The sizes among the numbers printed on one dimension: not the inch twin of another of them (0.135 beside
     3.429), and not a whole number beside a number with a decimal point (the 2 of '2 places')."""
-    keep = [n for n in nums if not any(o is not n and abs(o[0] - 25.4 * n[0]) <= 0.02 * o[0] for o in nums)]
+    keep = [n for n in nums if not any(o is not n and o[0] > 0 and abs(o[0] - 25.4 * n[0]) <= 0.02 * o[0] for o in nums)]
     dec = [n for n in keep if "." in n[1]]
     return dec or keep
 
@@ -486,9 +508,15 @@ def read(paths, numbers, keep=None):
     edges, reaches the pads and carries one size; or {"why": ...} when the drawing does not show that much: no two
     equal rectangular pads that printed dimensions measure (their width and two sizes along the line through them),
     a second pair of rectangles that a printed dimension measures, more pads than two, two sizes printed on one
-    dimension, or two different sizes for one role.
+    dimension, two different sizes for one role, or more drawn points than MOST or rectangles than MOST_RECTS
+    ("unread": True with it: the drawing is there and was not read).
     keep(pair): which pairs of rectangles may be the pads at all (land_text: those that stand under the land title)."""
+    busy = {"why": "the page draws more lines around the land drawing's title than this reads", "unread": True}
+    if sum(len(p[0]) for p in paths) > MOST:
+        return busy
     rects = rectangles(paths)
+    if len(rects) > MOST_RECTS:
+        return busy
     cands = [c for c in pairs(rects) if keep is None or keep(c)]
     if not cands:
         return {"why": "the land drawing's lines show no two equal rectangular pads side by side (an image, or pads "

@@ -4,8 +4,9 @@ the numbers that drawing prints in the PDF's text layer, each with the role the 
 A maker's land (an inductor, a crystal, an aluminium can, a fuse) is in no standard table, so nothing but the read
 itself vouched for it, and every such part waited for a person. check(runs_by_page, land, part, shapes) looks for the
 land drawing's title on a page ("Recommended Land Pattern", "Typical Pad Layout", "PCB Layout", "Footprint" ...),
-takes the numbers printed around it (nearer to it than to any other drawing's title, and no farther than REACH), and
-asks whether the read's land is the one those numbers dimension:
+takes the drawing under it (two pads whose middle is nearer to it than to any other drawing's title, and no farther
+than REACH) and the numbers printed on that drawing's dimension lines, and asks whether the read's land is the one
+they dimension:
 
     pad length (along the line through both pads)
     pad width
@@ -29,7 +30,8 @@ no plain rectangles, arrowheads of another make, a number that is not on one dim
 only table_row (below) reads one.
 
 Only two-pad lands are checked (spec["land"] of a two-pin part, or a two-pad pad_table), the numbers are compared in
-mm as printed (a drawing in inches only is not converted: no verdict), within half the last printed digit.
+mm as printed, within half the last printed digit. A drawing in inches only is not converted (no verdict), and where
+the PDF names inches a size counts as mm only with the same size in inches printed beside it (in_mm).
 
 Only sizes count: these are left out because they are no land size: a tolerance, a number printed with its tolerance
 or followed by Max/Min/Typ (a body size), a radius or diameter (R, Ø), the inch twin of an mm number, a second number
@@ -62,6 +64,10 @@ _NOT_LAND = re.compile(r"(?i)\b(?:not\s+recommended|do\s+not|don'?t|avoid|incorr
                        r"unacceptable|bad|poor|NG)\b")                  # a title that warns against its own drawing
 _INCH = re.compile(r"(?i)\binch(?:es)?\b")
 _MM = re.compile(r"(?i)\bmm\b|millimet")
+# a page that states the unit of its dimensions: 'Dimensions are in inches', 'DIMENSIONS: MM (INCHES)', 'Unit: mm'
+_INCH_UNIT = re.compile(r"(?i)\b(?:dimensions?|units?)\b[^.;]{0,30}?\binch|[\[(]\s*inch(?:es)?\s*[\])]|"
+                        r"\binch(?:es)?\s*[\[(/]\s*(?:mm\b|millimet)|(?:\bmm|millimet\w*)\s*[\[(/]\s*inch")
+_MM_UNIT = re.compile(r"(?i)\b(?:dimensions?|units?)\b[^.;]{0,30}?(?:\bmm\b|millimet)|[\[(]\s*(?:mm|millimet\w*)\s*[\])]")
 _NUM = re.compile(r"(?<![\w.,±/])(\d+\.\d+|\.\d+|\d{1,2},\d{1,2}(?!\d)|0,\d{3}|\d+)(?![\w.,]|\s*%)")
 # a number followed by MAX / MIN / TYP (after its other unit, if any) or by its own tolerance is a body's size: a
 # maker prints the land's sizes plain ('3.0 Max.', '5.0 TYP.(.197)', '0.8 +0.2/-0.3', '6,36 ±0,2')
@@ -741,8 +747,9 @@ def _drawing(runs, paths, title):
     than REACH and nearer to it than to any other title of the page (as the numbers had to be, while the check went
     by numbers alone: the body's own drawing, with its two terminals, is under another title). The lines read are
     those up to REACH + 45 pt around the title; every number of the page that far around is offered as a label."""
-    if not paths:
-        return {"why": "the land drawing is not drawn in lines this can read (an image, or a PDF read without pypdfium2)"}
+    if not paths:                                     # None: the page's lines were not read, or not whole
+        return {"why": "the land drawing is not drawn in lines this can read (an image, a page with more lines than "
+                       "are read, or a PDF read without pypdfium2)", "unread": paths is None}
     tx, ty = title
     others = [(x, y) for x, y, _ in titles(runs) if (x, y) != (tx, ty)]
 
@@ -753,6 +760,41 @@ def _drawing(runs, paths, title):
     reach = REACH + 45.0
     nums = [n for n in drawn_numbers(runs, whole=True) if abs(n[2] - tx) <= reach and abs(n[3] - ty) <= reach]
     return LD.read(LD.in_box(paths, (tx, ty, tx, ty), reach), nums, under)
+
+
+def in_mm(pages, pg, title, drawing):
+    """The drawing as read (_drawing), or {"why": ...} when the PDF leaves open that its sizes are millimetres.
+    The numbers are compared as mm, so a drawing in inches whose read took them for mm (the body too) would agree
+    with every one of them. 2026-12-07: where the land drawing's page names inches, or another page states inches as
+    the unit of its dimensions and this page states no unit of its own, a size counts as mm only with the same size
+    in inches printed beside it (25.4 times smaller, no farther than 30 pt: the sheets that print both do so for
+    every size: Bourns '2.50 (.098)', Vishay '0.135 [3.429]', Coilcraft, Littelfuse), or when the land title itself
+    names mm and no inches ('Recommended Land Pattern: [mm]'). A page that names inches and no mm is not read at
+    all (check)."""
+    if not drawing.get("sizes"):
+        return drawing
+    runs = pages[pg]
+    text = " ".join(r[2] for r in runs)
+    where = None
+    if _INCH.search(text):
+        where = "the page names inches"
+    elif not _MM_UNIT.search(text):
+        other = next((p for p in sorted(pages) if p != pg and _INCH_UNIT.search(" ".join(r[2] for r in pages[p]))), None)
+        if other is not None:
+            where = f"page {other} gives dimensions in inches and the land drawing's page states no unit"
+    if not where:
+        return drawing
+    own = " ".join(r[2] for r in runs if len(r[2]) <= 60 and LAND_TITLE.search(r[2])
+                   and abs(r[0] + 0.25 * (r[3] or 1) * len(r[2]) - title[0]) < 0.01 and abs(r[1] - title[1]) < 0.01)
+    if _MM.search(own) and not _INCH.search(own):
+        return drawing
+    nums = [n for r in runs for n in numbers(r)]
+    for role, n in drawing["sizes"].items():
+        if not any(o[0] > 0 and abs(n[0] - 25.4 * o[0]) <= 0.02 * n[0] and math.hypot(o[2] - n[2], o[3] - n[3]) <= 30
+                   for o in nums):
+            return {"why": f"{where}, and nothing shows that the drawing's {role} ({n[1]}) is in mm: the same size "
+                           "in inches is not printed beside it"}
+    return drawing
 
 
 # ---------------------------------------------------------------- two drawings told apart by inductance
@@ -862,15 +904,23 @@ def check(pages, spec, part=None, shapes=None, values=()):
         runs = pages[pg]
         text = " ".join(r[2] for r in runs)
         if _INCH.search(text) and not _MM.search(text):
-            read.append((pg, {"why": "the page gives its dimensions in inches and prints no mm (they are not converted)"}))
+            d = {"why": "the page gives its dimensions in inches and prints no mm (they are not converted)"}
         else:
-            read.append((pg, _drawing(runs, (shapes or {}).get(pg), title)))
-    lands = {tuple(sorted((r, n[0]) for r, n in d["sizes"].items())) for _, d in read if d.get("sizes")}
+            try:
+                d = _drawing(runs, (shapes or {}).get(pg), title)
+            except Exception as e:                    # a drawing whose reading breaks is a drawing not read
+                d = {"why": f"the land drawing's lines could not be read ({type(e).__name__})", "unread": True}
+        read.append((pg, title, d))
+    lands = {tuple(sorted((r, n[0]) for r, n in d["sizes"].items())) for _, _, d in read if d.get("sizes")}
     if len(lands) > 1:                                # (two drawings that differ in a number with no decimal point)
         return {"status": "unchecked", "why": two.format(len(lands))}
-    why = None
-    for pg, drawing in read:
-        v = check_drawing(drawing, pads)
+    # a drawing that is there in lines and was not read (its page not read whole, too many lines, a reading that
+    # broke) may be another land than the one that was: no verdict, whatever another drawing says
+    why = next((d["why"] for _, _, d in read if d.get("unread")), None)
+    if why:
+        return {"status": "unchecked", "why": why}
+    for pg, title, drawing in read:
+        v = check_drawing(in_mm(pages, pg, title, drawing), pads)
         if v["status"] == "agreed":
             return dict(v, page=pg)
         why = why or v["why"]
