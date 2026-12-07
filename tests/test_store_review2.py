@@ -24,8 +24,9 @@ from tests import test_librarian as TL
 from tests.fixtures_lite import lite
 from tests.test_store_client import BASE, FakeHTTP as StoreHTTP, make_store
 from tests.test_store_librarian import DS_RULES, DS_SOURCES, OTHER_READER, _confirm, _datasheet_part, _no_dns, \
+    _read_record, \
     _reader, _record, _run as _run_in, _store
-from tests.test_store_record import AT, _kicad
+from tests.test_store_record import AT, _kicad, as_read
 
 FIX = Path(__file__).resolve().parent / "fixtures"
 NOW = "2026-11-23T10:00:00Z"
@@ -192,7 +193,7 @@ def test_2a_a_footprint_with_a_zone_and_dnp_is_never_built_or_indexed(tmp_path, 
     from ecadlib import store_repo as R
     _no_dns(monkeypatch)
     items, base = _kicad()
-    rec = _confirm(_record(items["TPS1234DSGR"], base))
+    rec = _confirm(_read_record(items["TPS1234DSGR"], base))
     bad = copy.deepcopy(rec)
     bad["footprint"]["kicad_mod"] = _inject(rec["footprint"]["kicad_mod"], ZONE).replace(
         "(attr smd", "(attr smd exclude_from_bom dnp", 1)
@@ -252,7 +253,13 @@ def test_2b_text_hash_is_the_whole_drawing_and_only_it_confirms(tmp_path, monkey
     assert len(both["evidence"]) == 2 and SR.level(both) == "checked"
     assert SR.level(SR.merge(rec, silk)) == "checked"
     assert SR.level(SR.merge(rec, dict(copy.deepcopy(rec), evidence=[dict(rec["evidence"][0], by="bob")]))) == \
-        "confirmed"
+        "checked"                                    # (a KiCad part: the same code run twice is one build)
+    read = as_read(rec, "model-a")                   # a datasheet read: a second read by another model confirms it
+    assert SR.level(SR.merge(read, dict(copy.deepcopy(read), evidence=[dict(
+        read["evidence"][0], by="bob", reader={"provider": "x", "model": "model-b"})]))) == "confirmed"
+    other = as_read(silk, "model-b")                 # ... but not a read that drew another drawing
+    other["evidence"][0]["by"] = "bob"
+    assert SR.level(SR.merge(read, other)) == "checked"
     sign = copy.deepcopy(silk)                        # a sign-off of another drawing confirms nothing either
     sign["evidence"].append(dict(rec["evidence"][0], kind="signoff", by="oli"))
     assert SR.level(sign) == "checked"
@@ -384,7 +391,7 @@ def test_4_ecadlib_own_parts_validate(tmp_path, monkeypatch):
 def _built(tmp_path, name="TPS1234DSGR"):
     """A workspace whose TPS1234DSGR was built from a confirmed store record: (folder, store root, record)."""
     items, base = _kicad()
-    rec = _confirm(_record(items[name], base))
+    rec = _confirm(_read_record(items[name], base))
     root = _store(tmp_path / "s", [rec])
     d = tmp_path / "ws"
     got = _run(d, bom=_bom_of(name), http=TL.FakeHTTP(), sources=["store"], store=SC.Store(str(root)))[0][name]

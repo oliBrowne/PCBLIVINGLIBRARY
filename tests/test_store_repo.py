@@ -6,7 +6,7 @@ from pathlib import Path
 
 from ecadlib import fp_share as FS, store_client as SC, store_keys as SK, store_record as SR, store_repo as SR2
 from tests.fixtures_lite import lite
-from tests.test_store_record import AT, _ev, _kicad, _offline
+from tests.test_store_record import AT, _ev, _kicad, _offline, as_read
 
 TPS = ("ACME", "TPS1234DSGR")
 MOVE = ("(at -2.4725 -1.905)", "(at -2.6 -1.905)")
@@ -20,11 +20,15 @@ def run(*argv):
     return code, buf.getvalue()
 
 
-def rec_of(name="TPS1234DSGR", by="alice", at=AT, **kw):
+def rec_of(name="TPS1234DSGR", by="alice", at=AT, model=None, **kw):
+    """The record of a fake-KiCad-library part; model: as a datasheet read by that reader model instead (as_read: the
+    kind of record two builds can confirm)."""
     items, base = _kicad()
     it = items[name]
     it.setdefault("field_sources", {})["Description"] = "KiCad library"    # a source gave it: shared (not the BOM's)
     rec = SR.from_item(it, base, by=by, at=at)
+    if model:
+        rec = as_read(rec, model)
     rec.update(kw)
     return rec
 
@@ -47,10 +51,13 @@ def put(path, rec):
     return path
 
 
-def store(tmp_path, *recs, maintainers=()):
-    """A store seeded by its maintainer (add --maintainer: also codes, several builds in one file are allowed)."""
+def store(tmp_path, *recs, maintainers=(), trusted=None):
+    """A store seeded by its maintainer (add --maintainer: also codes, several builds in one file are allowed).
+    trusted: store.json "trusted" (None: everyone's evidence counts; init itself writes the maintainers only)."""
     root = Path(tmp_path) / "store"
     SR2.init(root, name="test", maintainers=maintainers, at=AT)
+    meta = json.loads((root / "store.json").read_text(encoding="utf-8"))
+    SR2._write(root / "store.json", dict(meta, trusted=trusted))
     for i, r in enumerate(recs):
         code, out = run("add", root, put(Path(tmp_path) / "in" / f"{i}.json", r), "--at", AT, "--maintainer")
         assert code == 0, out
@@ -130,7 +137,7 @@ def test_add_takes_a_share_folder(tmp_path, monkeypatch):
 @lite
 def test_second_contributor_confirms(tmp_path, monkeypatch):
     _offline(monkeypatch)
-    root = store(tmp_path, rec_of(by="alice"), rec_of(by="bob", at="2026-11-25T08:00:00Z"))
+    root = store(tmp_path, rec_of(by="alice", model="model-a"), rec_of(by="bob", at="2026-11-25T08:00:00Z", model="model-b"))
     rec = json.loads(rec_path(root, *TPS).read_text())
     assert rec["rev"] == 1 and [e["by"] for e in rec["evidence"]] == ["alice", "bob"]   # evidence only: same rev
     h = SC.Store(str(root)).lookup(*TPS)
@@ -141,7 +148,7 @@ def test_second_contributor_confirms(tmp_path, monkeypatch):
 @lite
 def test_trusted_list_limits_whose_evidence_counts(tmp_path, monkeypatch):
     _offline(monkeypatch)
-    root = store(tmp_path, rec_of(by="alice"), rec_of(by="bob", at="2026-11-25T08:00:00Z"))
+    root = store(tmp_path, rec_of(by="alice", model="model-a"), rec_of(by="bob", at="2026-11-25T08:00:00Z", model="model-b"))
     meta = json.loads((root / "store.json").read_text())
     (root / "store.json").write_text(json.dumps(dict(meta, trusted=["alice"])))
     assert run("index", root)[0] == 0
@@ -151,7 +158,7 @@ def test_trusted_list_limits_whose_evidence_counts(tmp_path, monkeypatch):
 @lite
 def test_maintainer_seed_with_two_models(tmp_path, monkeypatch):
     _offline(monkeypatch)
-    rec = rec_of(by="oli")
+    rec = rec_of(by="oli", model="opus")
     rec["evidence"] = [_ev(rec, "oli", "opus"), _ev(rec, "oli", "haiku", at="2026-11-24T11:00:00Z")]
     assert SR.validate(rec) == []
     plain = store(Path(tmp_path) / "a", rec)
@@ -209,11 +216,12 @@ def _verify(pr, base, *more):
 @lite
 def test_verify_passes_a_clean_change(tmp_path, monkeypatch):
     _offline(monkeypatch)
-    base, pr = _pr(tmp_path, rec_of(by="alice"))
-    assert run("add", pr, put(Path(tmp_path) / "bob.json", rec_of(by="bob", at="2026-11-25T08:00:00Z")))[0] == 0
+    base, pr = _pr(tmp_path, rec_of(by="alice", model="model-a"))
+    assert run("add", pr, put(Path(tmp_path) / "bob.json", rec_of(by="bob", at="2026-11-25T08:00:00Z",
+                                                                 model="model-b")))[0] == 0
     code, out = _verify(pr, base, "--author", "bob")
     assert code == 0, out
-    assert "confirmed" in out                                         # the maintainer is told it promotes the part
+    assert "makes ACME|TPS1234DSGR confirmed" in out                                         # the maintainer is told it promotes the part
     code, out = _verify(pr, base, "--author", "mallory")             # evidence in someone else's name
     assert code == 1 and "mallory" in out, out
 
@@ -253,7 +261,7 @@ def test_verify_fails_a_wrong_path(tmp_path, monkeypatch):
 @lite
 def test_verify_evidence_only_appended(tmp_path, monkeypatch):
     _offline(monkeypatch)
-    base, pr = _pr(tmp_path, rec_of(by="alice"), rec_of(by="bob", at="2026-11-25T08:00:00Z"))
+    base, pr = _pr(tmp_path, rec_of(by="alice", model="model-a"), rec_of(by="bob", at="2026-11-25T08:00:00Z", model="model-b"))
     f = rec_path(pr, *TPS)
     for edit in (lambda r: r["evidence"].pop(1), lambda r: r["evidence"].pop(0),
                  lambda r: r["evidence"][0].update(at="2026-01-01T00:00:00Z")):
@@ -490,7 +498,7 @@ def test_withdraw_then_a_corrected_rev(tmp_path, monkeypatch):
 @lite
 def test_dispute_by_key_id(tmp_path, monkeypatch):
     _offline(monkeypatch)
-    root = store(tmp_path, rec_of(by="alice"), rec_of(by="bob", at="2026-11-25T08:00:00Z"))
+    root = store(tmp_path, rec_of(by="alice", model="model-a"), rec_of(by="bob", at="2026-11-25T08:00:00Z", model="model-b"))
     kid = SK.key_id(SK.key(*TPS))
     assert SC.Store(str(root)).lookup(*TPS).level == "confirmed"
     assert run("dispute", root, kid, "--reason", "pin 3 is EN, not FB", "--at", AT)[0] == 0
@@ -516,13 +524,15 @@ def test_snapshot_round_trip_and_deterministic(tmp_path, monkeypatch):
     _offline(monkeypatch)
     root = store(tmp_path, rec_of(by="alice", also=["TPS1234DSGT"]))
     a, b = Path(tmp_path) / "a.zip", Path(tmp_path) / "b.zip"
-    assert run("snapshot", root, "-o", a)[0] == 0 and run("snapshot", root, "-o", b)[0] == 0
+    import datetime
+    made = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    assert run("snapshot", root, "-o", a, "--at", made)[0] == 0 and run("snapshot", root, "-o", b, "--at", made)[0] == 0
     assert a.read_bytes() == b.read_bytes()
     import zipfile
     names = zipfile.ZipFile(a).namelist()
     assert {i.date_time for i in zipfile.ZipFile(a).infolist()} == {(1980, 1, 1, 0, 0, 0)}
     assert names == sorted(names) and "store.json" in names and "withdrawn.json" in names
-    assert all(re.fullmatch(r"store\.json|withdrawn\.json|index/[0-9a-f]{2}\.json|parts/[0-9a-f]{2}/[0-9a-f]{32}\.json",
+    assert all(re.fullmatch(r"snapshot\.json|store\.json|withdrawn\.json|index/[0-9a-f]{2}\.json|parts/[0-9a-f]{2}/[0-9a-f]{32}\.json",
                             n) for n in names), names
     http = ZipHTTP(a.read_bytes())
     url = "https://example.com/store"
@@ -536,11 +546,12 @@ def test_snapshot_round_trip_and_deterministic(tmp_path, monkeypatch):
 @lite
 def test_stats(tmp_path, monkeypatch):
     _offline(monkeypatch)
-    root = store(tmp_path, rec_of("TPS1234DSGR", by="alice"), rec_of("TPS1234DSGR", by="bob"),
-                 rec_of("RES-0603-10k", by="alice"))
+    root = store(tmp_path, rec_of("TPS1234DSGR", by="alice", model="model-a"),
+                 rec_of("TPS1234DSGR", by="bob", model="model-b"), rec_of("RES-0603-10k", by="alice"))
     s = SR2.stats(root)
     assert s["parts"] == 2 and s["level"] == {"checked": 1, "confirmed": 1} and s["status"] == {"active": 2}
-    assert s["source"] == {"kicad": 2} and s["license"] == {"CC-BY-SA-4.0": 2} and s["withdrawn"] == 0
+    assert s["source"] == {"datasheet": 1, "kicad": 1} and s["license"] == {"CC-BY-SA-4.0": 1, "MIT": 1}
+    assert s["withdrawn"] == 0
     code, out = run("stats", root)
     assert code == 0 and "confirmed" in out
 
@@ -566,8 +577,8 @@ def test_template_workflows_are_safe():
             if "/workflows/" in rel:
                 assert re.search(r"(?m)^permissions:\n  contents: (read|write)", text), rel
                 assert "${{ secrets." not in text, rel
-                for use in re.findall(r"uses: (\S+)", text):
-                    assert re.fullmatch(r"[\w-]+/[\w-]+@v\d+", use), (rel, use)
+                for use in re.findall(r"uses: (.+)", text):       # pinned by commit, the version in a comment
+                    assert re.fullmatch(r"[\w-]+/[\w-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+", use), (rel, use)
     v = (tpl / "github" / "workflows" / "verify.yml").read_text()
     assert re.search(r"(?m)^on:\n  pull_request:", v) and "contents: read" in v and not re.search(r":\s*write", v)
     assert "store-repo verify" in v and "--base" in v and "persist-credentials: false" in v
@@ -577,6 +588,7 @@ def test_template_workflows_are_safe():
     assert "schedule:" in n and "--all" in n and "git push" not in n and "contents: write" not in n
     s = (tpl / "github" / "workflows" / "snapshot.yml").read_text()
     assert "schedule:" in s and "store-repo snapshot" in s and "snapshot.zip" in s
+    assert "pip install --upgrade" not in s and "ecadlib-version.txt" in s    # (it can write releases: a pinned ecadlib)
     notice = (tpl / "NOTICE.md").read_text()
     for word in ("MIT", "CC-BY-SA 4.0", "KiCad", "EasyEDA", "pointer"):
         assert word in notice, word
@@ -704,8 +716,8 @@ def test_add_refuses_a_contributors_signoff(tmp_path, monkeypatch):
 def test_add_refuses_two_builders_in_one_file(tmp_path, monkeypatch):
     """test_add_two_builders_one_file: one new file carrying alice's and "bob"'s builds was confirmed at once."""
     _offline(monkeypatch)
-    rec = rec_of(by="alice")
-    rec["evidence"].append(_ev(rec, "bob", at="2026-11-24T00:00:00Z"))
+    rec = rec_of(by="alice", model="model-a")
+    rec["evidence"].append(_ev(rec, "bob", "model-b", at="2026-11-24T00:00:00Z"))
     assert SR.validate(rec) == [] and SR.level(rec) == "confirmed"
     root = store(tmp_path)
     before = tree(root)
@@ -774,8 +786,8 @@ def test_pointer_records_are_maintainer_only_and_never_confirmed(tmp_path, monke
     code, out = _verify(pr, base, "--author", "mallory")
     assert code == 1 and "pointer records are not accepted from contributors yet" in out, out
     assert _verify(pr, base, "--author", "mallory", "--maintainer")[0] == 0
-    two = copy.deepcopy(rec)                                         # two builders: confirmed, were it not a pointer
-    two["evidence"].append(_ev(two, "bob", at="2026-11-24T00:00:00Z"))
+    two = copy.deepcopy(rec)                                         # signed off: confirmed, were it not a pointer
+    two["evidence"].append(_ev(two, "bob", kind="signoff", at="2026-11-24T00:00:00Z"))
     assert SR.level(two) == "confirmed"
     root = store(Path(tmp_path) / "b", two)
     e = json.loads((root / "index" / f"{SK.shard(SK.key(*TPS))}.json").read_text())[SK.key_id(SK.key(*TPS))]

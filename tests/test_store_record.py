@@ -381,6 +381,18 @@ def _ev(rec, by, model=None, kind="build", **kw):
     return e
 
 
+def as_read(rec, model="model-a"):
+    """rec as a part read from its datasheet by `model` (same drawing; sources, licence and evidence to match): the
+    only kind of record two builds can confirm, and the only kind a run builds straight from the store."""
+    out = copy.deepcopy(rec)
+    for h in ("symbol", "footprint"):
+        out[h].update(source="datasheet", license="MIT", credit="")
+    for e in out["evidence"]:
+        e.update(reader={"provider": "anthropic", "model": model}, claims=SR.claims_hash(out))
+    assert SR.validate(out) == [], SR.validate(out)
+    return out
+
+
 @lite
 def test_level_agree_merge(tmp_path, monkeypatch):
     _offline(monkeypatch)
@@ -392,15 +404,18 @@ def test_level_agree_merge(tmp_path, monkeypatch):
     assert len(same["evidence"]) == 1                         # (an identical entry is not added twice)
     same = SR.add_evidence(rec, _ev(rec, "alice", at="2026-11-24T10:00:00Z"))
     assert len(same["evidence"]) == 2 and SR.level(same) == "checked"
-    two = SR.add_evidence(rec, _ev(rec, "bob"))
+    assert SR.level(SR.add_evidence(rec, _ev(rec, "bob"))) == "checked"   # a KiCad part: the same code, run twice
+    kicad, rec = rec, as_read(rec, "opus")                   # a datasheet read: two readers, two contributors
+    assert SR.level(SR.add_evidence(rec, _ev(rec, "bob", "opus"))) == "checked"
+    two = SR.add_evidence(rec, _ev(rec, "bob", "haiku"))
     assert SR.level(two) == "confirmed" and SR.validate(two) == []
     assert SR.level(two, trusted={"alice"}) == "checked"     # bob's evidence does not count yet
     assert SR.level(two, trusted={"alice", "bob"}) == "confirmed"
     assert SR.level(SR.add_evidence(rec, _ev(rec, "carol", kind="signoff"))) == "confirmed"
-    assert SR.level(SR.add_evidence(rec, _ev(rec, "ci", kind="kicad-exact"))) == "confirmed"
+    assert SR.level(SR.add_evidence(kicad, _ev(kicad, "carol", kind="signoff"))) == "confirmed"
+    assert SR.level(SR.add_evidence(kicad, _ev(kicad, "ci", kind="kicad-exact"))) == "confirmed"
     # two AI models by one name confirm only for a store maintainer (a seed run), never for a contributor's own word
-    a = SR.add_evidence(SR.add_evidence(rec, _ev(rec, "alice", "opus", at="2026-11-24T10:00:00Z")),
-                        _ev(rec, "alice", "haiku", at="2026-11-24T11:00:00Z"))
+    a = SR.add_evidence(rec, _ev(rec, "alice", "haiku", at="2026-11-24T11:00:00Z"))
     assert SR.level(a) == "checked" and SR.level(a, maintainers={"alice"}) == "confirmed"
     one = SR.add_evidence(rec, _ev(rec, "alice", "opus", at="2026-11-24T10:00:00Z"))
     assert SR.level(one, maintainers={"alice"}) == "checked"         # one model twice is one read
@@ -411,7 +426,7 @@ def test_level_agree_merge(tmp_path, monkeypatch):
     except SR.Conflict as e:
         assert "pads" in str(e)
     # merge: the same pads and pins add evidence; other pads or pins are a conflict naming what differs
-    other = SR.from_item(items["TPS1234DSGR"], base, by="bob", at="2026-11-25T08:00:00Z")
+    other = as_read(SR.from_item(items["TPS1234DSGR"], base, by="bob", at="2026-11-25T08:00:00Z"), "haiku")
     assert SR.agree(rec, other)
     m = SR.merge(dict(rec, also=["TPS1234DSGT"]), dict(other, also=["TPS1234DSGR-Q1"]))
     assert SR.level(m) == "confirmed" and m["also"] == ["TPS1234DSGT"] and m["rev"] == rec["rev"]   # (also: the
@@ -443,10 +458,10 @@ def test_level_agree_merge(tmp_path, monkeypatch):
 def test_two_reader_models_from_one_contributor_do_not_confirm(tmp_path, monkeypatch):
     _offline(monkeypatch)
     items, base = _kicad()
-    rec = SR.from_item(items["TPS1234DSGR"], base, by="alice", at=AT)
+    rec = as_read(SR.from_item(items["TPS1234DSGR"], base, by="alice", at=AT))
     a = SR.add_evidence(dict(rec, evidence=[_ev(rec, "alice", "model-a")]), _ev(rec, "alice", "model-b"))
     assert SR.level(a) == "checked"
-    b = SR.add_evidence(dict(rec, evidence=[_ev(rec, "alice", "model-a")]), _ev(rec, "bob", "model-a"))
+    b = SR.add_evidence(dict(rec, evidence=[_ev(rec, "alice", "model-a")]), _ev(rec, "bob", "model-b"))
     assert SR.level(b) == "confirmed"
 
 
