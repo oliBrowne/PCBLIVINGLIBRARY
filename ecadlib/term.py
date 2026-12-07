@@ -83,6 +83,30 @@ def _print_safe(text, stream):
         print(str(text).encode(enc, "replace").decode(enc, "replace"), file=stream)
 
 
+def lenient_streams(streams=None):
+    """Make stdout and stderr write "?" for a character their encoding cannot hold (a folder named "Łódź", a value's
+    "Ω" on a cp1252 pipe on Windows) instead of raising UnicodeEncodeError in whichever print() meets it first.
+    Called once when a command starts, so every print in every command is covered. Returns what to hand to
+    restore_streams(); a stream that is not a real text file (a test's StringIO) is left alone."""
+    changed = []
+    for st in (sys.stdout, sys.stderr) if streams is None else streams:
+        try:
+            if getattr(st, "errors", None) == "strict":      # utf-8 too: a file name with broken bytes cannot be encoded
+                st.reconfigure(errors="replace")
+                changed.append(st)
+        except (AttributeError, ValueError, OSError, LookupError):
+            pass
+    return changed
+
+
+def restore_streams(changed):
+    for st in changed:
+        try:
+            st.reconfigure(errors="strict")
+        except (AttributeError, ValueError, OSError, LookupError):
+            pass
+
+
 def term_width(stream, environ=None):
     """Columns to fit: $COLUMNS, else the terminal's width; None (no limit) when piped."""
     env = os.environ if environ is None else environ
