@@ -101,7 +101,7 @@ def test_claude_desktop_merge_keeps_other_servers_and_writes_only_on_confirm(tmp
         "ecadlib": {"command": "old-ecadlib", "args": ["mcp"], "env": {"ECADLIB_MCP_WAIT": "30"}}}}, indent=4)
     f.write_text(before, encoding="utf-8")
     p = ES.assistant_preview(ws, {"client": "claude_desktop"})
-    assert p["changed"] and p["can_write"] and "1 other server" in p["keeps"] and sys.executable in p["snippet"] and str(ws.resolve()) in p["snippet"]
+    assert p["changed"] and p["can_write"] and "1 other server" in p["keeps"] and json.dumps(sys.executable)[1:-1] in p["snippet"] and json.dumps(str(ws.resolve()))[1:-1] in p["snippet"]   # JSON: Windows backslashes are doubled
     assert f.read_text(encoding="utf-8") == before                         # a preview writes nothing
     assert "Write it" in _refused(ES.assistant_apply, ws, {"client": "claude_desktop", "digest": p["digest"]})
     assert "preview" in _refused(ES.assistant_apply, ws, {"client": "claude_desktop", "digest": "0" * 32,
