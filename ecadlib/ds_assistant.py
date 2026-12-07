@@ -255,12 +255,37 @@ def _pages(pdf, d, again=True):
 
 
 def _has_pages(d):
-    """Whether a request folder holds the pages to read: sent.pdf, or the pictures a pinout read sends instead."""
+    """Whether a request folder holds the pages to read: sent.pdf (one that is not broken), or the pictures a pinout
+    read sends instead."""
     try:
-        return any(p.is_file() and (p.name == "sent.pdf" or re.match(r"(page|image)-\d+\.(png|jpg)$", p.name))
+        return any(p.is_file() and (p.name == "sent.pdf" and not broken(d) or re.match(r"(page|image)-\d+\.(png|jpg)$", p.name))
                    for p in d.iterdir())
     except OSError:
         return False
+
+
+def broken(d):
+    """Why a read's sent.pdf gives nothing to read (it does not open, has no pages, or none of its pages could be
+    drawn), or None. It counted as the read's pages all the same: the read was handed out as "read the pictures
+    below" with no picture and no text, and an answer written from nothing was taken (audit 2026-12-07). With no
+    renderer on this computer an unopened-but-whole PDF is not called broken (sent.pdf alone is the read then)."""
+    f = Path(d) / "sent.pdf"
+    if not f.is_file() or _pics(Path(d)):
+        return None
+    try:
+        data = f.read_bytes()
+        import io, pypdf
+        from .datasheet import _quiet_pypdf
+        _quiet_pypdf()
+        n = len(pypdf.PdfReader(io.BytesIO(data)).pages)
+    except ImportError:
+        n = None
+    except Exception as e:
+        return f"the PDF ecadlib got for it does not open ({type(e).__name__})"
+    if n == 0:
+        return "the PDF ecadlib got for it has no pages"
+    from . import pdf_render as PR
+    return "the PDF ecadlib got for it is damaged: none of its pages could be drawn" if PR.renderer() else None
 
 
 def waiting(base):
@@ -461,6 +486,9 @@ def describe(base, d):
          "has_pdf": (d / "sent.pdf").is_file(), "schema_id": schema_id(d), "answered": (d / "answer.json").is_file()}
     if not _has_pages(d):
         r["needs_pdf"] = str(pdf_folder(base) / pdf_name(job.get("part")))
+    why = broken(d)
+    if why:                                         # (no pages to read: an answer is refused, as with no PDF)
+        r["broken_pdf"] = why + ": get the PDF again and save it where needs_pdf says"
     return r
 
 
@@ -483,6 +511,7 @@ def page_list(spec, n):
 
 
 PAGE_TEXT_EACH, PAGE_TEXT_ALL = 4000, 16000    # a read's text layer per page and in all: the pictures are the read
+PICTURE_BYTES = 3 * 2 ** 20                    # the pictures one handout sends: ~4 MB as base64, under clients' limits
 
 
 def handout(base, rid, pages=None, max_pages=6, text=True, schema=True, pictures=True):
@@ -517,6 +546,7 @@ def handout(base, rid, pages=None, max_pages=6, text=True, schema=True, pictures
                 out["pictures"].append((f, "image/jpeg" if f.endswith(".jpg") else "image/png", (d / f).read_bytes()))
             except OSError:
                 pass
+        send = _fit(d, out, send)
     if text and (d / "sent.pdf").is_file():
         from .ds_route import page_texts
         try:
@@ -533,6 +563,42 @@ def handout(base, rid, pages=None, max_pages=6, text=True, schema=True, pictures
     return out
 
 
+def _fit(d, out, send):
+    """Keep a handout's pictures within PICTURE_BYTES: six dense 150 dpi pages can pass what a client takes in one
+    answer (audit 2026-12-07). Page pictures after the first are left out from the end (out["left_out"], added to
+    more_pages: asked for with pages); a first page too big alone is drawn again at a lower dpi (out["low_dpi"]).
+    Close-ups of the drawing always go. -> the pages sent."""
+    pics, room = out["pictures"], PICTURE_BYTES - sum(len(b) for f, _, b in out["pictures"] if not f.startswith("page-"))
+    keep, cut, total = [], [], 0
+    for f, media, data in pics:
+        if not f.startswith("page-"):
+            continue
+        p = int(re.match(r"page-(\d+)", f).group(1))
+        if not keep and len(data) > room and (d / "sent.pdf").is_file():
+            try:
+                from . import pdf_render as PR
+                pdf = (d / "sent.pdf").read_bytes()
+                for dpi in (100, 72):
+                    data = PR.render_png(pdf, p, dpi)
+                    out["low_dpi"] = {"page": p, "dpi": dpi}
+                    if len(data) <= room:
+                        break
+            except Exception:
+                pass
+        if cut or keep and total + len(data) > room:     # (from the end: the pages left out are one range)
+            cut.append(p)
+            continue
+        keep.append((f, media, data))
+        total += len(data)
+    if not cut and "low_dpi" not in out:
+        return send
+    out["pictures"] = keep + [x for x in pics if not x[0].startswith("page-")]
+    out["left_out"] = cut
+    out["sent_pages"] = [p for p in send if p not in cut]
+    out["more_pages"] = sorted(set(out["more_pages"]) | set(cut))
+    return out["sent_pages"]
+
+
 def save_answer(base, rid, answer, replace=False):
     """Check an answer against the read's schema.json and write it as answer.json (atomically). -> {"saved": path,
     "warnings": [...]}; ValueError with every schema error (the model fixes them and sends it again) and nothing
@@ -541,7 +607,9 @@ def save_answer(base, rid, answer, replace=False):
     memory is not a datasheet read."""
     d = find(base, rid, exact=True)
     if not _has_pages(d):
-        raise ValueError(f"{d.name} has no datasheet pages yet, so it takes no answer (nothing saved): save the PDF where "
+        why = broken(d)
+        raise ValueError(f"{d.name} has no datasheet pages yet{f' ({why})' if why else ''}, so it takes no answer "
+                         "(nothing saved): save the PDF where "
                          "assistant_read says (needs_pdf) and call assistant_reads again, or leave it and tell the user "
                          "which PDF is missing")
     if isinstance(answer, str):

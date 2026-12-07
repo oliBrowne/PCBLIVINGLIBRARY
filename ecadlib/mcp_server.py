@@ -870,9 +870,15 @@ def _handout(h):
     head = [f"Datasheet read {info['id']} for {info['part']} ({info['what']}).",
             "Read the pictures below (and the text layer, which can miss what a drawing shows: the drawing wins), "
             "then call assistant_answer with bom, this id and answer = one JSON object matching the schema. "
-            "Copy values as printed, in the unit printed; leave out what the pages do not print, never guess.",
+            "Copy values as printed, in the unit printed; leave out what the pages do not print, never guess."
+            if not info.get("needs_pdf") else "This read has no pages to read yet (see below): do not answer it; an "
+            "answer written without the datasheet's pages is refused.",
             json.dumps({k: info.get(k) for k in ("id", "part", "mpn", "kind", "package_hint", "link", "pages",
                                                  "close_ups", "schema_id")}, ensure_ascii=False)]
+    if info.get("broken_pdf"):                       # sent.pdf is there but gives no page: not a read
+        head.append(f"The PDF for this read is broken ({info['broken_pdf']}). Fetch it again from its link" +
+                    (", or hand it over with put_datasheet (a link or the PDF itself)" if any(
+                        t["name"] == "put_datasheet" for t in TOOLS) else "") + ".")
     if info.get("needs_pdf"):
         head.append(f"No PDF yet: ecadlib could not get this part's datasheet (the site refused its download, the "
                     f"link is dead, or the server runs --offline). If you can, download it from its link and save it "
@@ -886,6 +892,13 @@ def _handout(h):
         head.append(f"Pages sent here: {', '.join(map(str, h['sent_pages'])) or 'none'}" +
                     (f"; not sent yet: {', '.join(map(str, h['more_pages']))} (ask with pages, e.g. "
                      f"{h['more_pages'][0]}-{h['more_pages'][-1]})" if h.get("more_pages") else "") + ".")
+    if h.get("left_out") or h.get("low_dpi"):        # (ds_assistant.PICTURE_BYTES: what one answer may carry)
+        head.append("To keep this answer's pictures under about 4 MB" +
+                    (f", pages {', '.join(map(str, h['left_out']))} were left out: ask for them with pages, e.g. "
+                     f"{h['left_out'][0]}-{h['left_out'][-1]}" if h.get("left_out") else "") +
+                    (f"{' and' if h.get('left_out') else ','} page {h['low_dpi']['page']} was drawn at "
+                     f"{h['low_dpi']['dpi']} dpi (open sent.pdf for full detail if you can read local files)"
+                     if h.get("low_dpi") else "") + ".")
     head.append("Files on this computer (open them yourself if you can read local files):\n" +
                 "\n".join(f"- {k}: {v}" for k, v in h["files"].items()))
     blocks = [{"type": "text", "text": "\n\n".join(head)}, {"type": "text", "text": h["text"]}]

@@ -28,8 +28,8 @@ read the datasheets yourself through ecadlib." The assistant then works through 
 
 - `assistant_reads` runs the librarian on the BOM (it never pays) and lists the datasheet reads still waiting, each
   with an id. Answers already given are used here: those parts are built and the release check runs again.
-- `assistant_read` hands over one read: what to read, the pages ecadlib picked as pictures (up to six at a time; `pages`
-  asks for others), their text layer, and the answer's JSON schema. After the first read it can pass
+- `assistant_read` hands over one read: what to read, the pages ecadlib picked as pictures (up to six at a time and
+  about 4 MB of pictures; `pages` asks for others), their text layer, and the answer's JSON schema. After the first read it can pass
   `schema: false`, since every read of the same kind shares one schema (the same schema_id).
 - `assistant_answer` checks the answer against the schema and saves it. A wrong answer is refused with every error
   listed and nothing saved, so the assistant can fix it and send it again.
@@ -43,6 +43,9 @@ When ecadlib could not download a datasheet (some makers' sites refuse scripts, 
 read says needs_pdf, with the file to save. Claude Code and Codex can usually download it themselves; otherwise save
 the PDF there and ask again. A datasheet you already have can go in your `[datasheet] folder` (see
 `ecadlib.toml`), named `<part number>.pdf`.
+
+A PDF that ecadlib got but that is broken (it does not open, or none of its pages can be drawn) is said as
+broken_pdf: the read takes no answer until the PDF is fetched again.
 
 An answer is checked twice. `assistant_answer` refuses one that does not match the schema or that the parser cannot
 use (a dimension that is not a number, say), so the assistant fixes it while the pages are still open. The build then
