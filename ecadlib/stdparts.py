@@ -1668,6 +1668,21 @@ def _count_first(text, start, have):
     return int(first.group(1)) if first and have and abs(int(first.group(1)) - have) >= 2 else None
 
 
+LEADS_TAB = re.compile(r"\((\d{1,2})\s*Leads?\s*\+\s*Tab\)", re.I)
+
+
+def leads_tab_clash(text, name):
+    """The lead count a part search's case states beside its tab ('TO-263-6, D2PAK (5 Leads + Tab), TO-263BA': 5) when
+    the tab land 'name' has another number of leads (TO-263-2: two) -> that count, else None. The family word alone
+    (D2PAK, DPAK) names the two-lead land; the case's own count says which member of the family the part is."""
+    m = LEADS_TAB.search(str(text or ""))
+    try:
+        e = _tab_entry(name) if m else None
+    except Exception:                                 # no pad table to count: nothing to compare
+        e = None
+    return int(m.group(1)) if e and len(e[1]) != int(m.group(1)) else None
+
+
 def count_first_clash(text, name):
     """_count_first for any package word of a part search's case text against the table land `name` the text is taken
     to name -> the count that is not the land's, or None."""

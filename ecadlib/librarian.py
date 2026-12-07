@@ -3937,6 +3937,8 @@ def case_or_device_land(case, device, kind=None):
     if re.fullmatch(r"(?i)\s*T?SOT-?23[- ]THIN\s*", str(device or "")):   # 'SOT-23-THIN': the thin body with no lead
         device = ""                                                        # count, not the three-lead SOT-23
     d = case_land(device, kind) if str(device or "").strip() else None
+    if d and SP.leads_tab_clash(case, d):             # the case counts five leads beside the tab, the device package
+        return None                                   # says only 'D2PAK' (the two-lead land): not that land
     if n and d != n and str(device or "").strip() and (SP.POWER_PKG.search(n) or SP.POWER_PKG.search(str(device))) \
             and not any(SP._norm(w) == SP._norm(n) or SP.ALIASES.get(SP._norm(w)) == n
                         for w in re.split(r"\s*,\s*", str(device))):
@@ -3977,6 +3979,8 @@ def case_land(case, kind=None):
             n = None
     if n and re.search(r"(?i)TO-?236", str(case)) and n != "SOT-23":       # TO-236 is SOT-23's JEDEC name: a text
         return None                                                        # naming it and another land names two
+    if n and SP.leads_tab_clash(case, n):                                  # 'D2PAK (5 Leads + Tab)': not the two-lead
+        return None                                                        # TO-263-2 its family word names
     return n
 
 
