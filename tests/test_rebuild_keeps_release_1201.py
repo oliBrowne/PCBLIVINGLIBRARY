@@ -14,10 +14,16 @@ PINS = [{"num": "1", "name": "G", "type": "input", "side": "left"},
         {"num": "3", "name": "D", "type": "passive", "side": "right"}]
 
 
+DESC = "P-channel MOSFET"
+
+
 def _sym(lib, desc):
-    """The librarian's own write of P's .SchLib (and its recipe, which write_schlib writes and announces)."""
+    """The librarian's own write of P's .SchLib (and its recipe, which write_schlib writes and announces). desc is the
+    gate pin's description: written in the file and the recipe, and not fingerprinted (the symbol's own description is,
+    since fingerprint schema 8), so "desc A" and "desc B" are the same revision in other bytes."""
     it = item(items_of(lib / "plan.json"), P)
-    AL.write_schlib(lib / it["symbol"]["file"], [AL.ic_symbol(it["symbol"]["ref"], PINS, desc, "Q?", it["footprint"]["ref"])])
+    pins = [dict(p, description=desc) if p["num"] == "1" else p for p in PINS]
+    AL.write_schlib(lib / it["symbol"]["file"], [AL.ic_symbol(it["symbol"]["ref"], pins, DESC, "Q?", it["footprint"]["ref"])])
 
 
 def _run(lib, write=None, writer="librarian", chosen_by=None):
@@ -38,7 +44,7 @@ def _events(lib, part=P):
 
 
 def _released(tmp):
-    """P released with an ic_symbol (description A): a person's choice in resolve is its approval."""
+    """P released with an ic_symbol (gate pin description A): a person's choice in resolve is its approval."""
     plan, lib = demo()
     rows, _ = _run(lib, lambda l, its: _sym(l, "desc A"), chosen_by=ANN)
     assert LG.Ledger(lib).head(P)["revision"] == 2, rows
@@ -65,7 +71,7 @@ def test_a_rebuild_that_lost_a_half_keeps_the_release_without_a_proposal(tmp_pat
 
 @lite
 def test_the_librarians_own_same_fingerprint_rebuild_is_no_outside_edit(tmp_path, monkeypatch):
-    """The librarian rebuilds P with another description (not fingerprinted: the same digest, other bytes). A later run
+    """The librarian rebuilds P with another pin description (not fingerprinted: the same digest, other bytes). A later run
     that does not rebuild P must not call the librarian's recipe "edited outside ecadlib" and put back half a pair."""
     lib = _released(tmp_path)
     head = LG.Ledger(lib).head(P)
@@ -88,11 +94,12 @@ def test_a_held_librarian_change_goes_when_its_rebuild_is_the_release_again(tmp_
     """A librarian change held earlier (here: the pin S renamed) is stale once the librarian's own rebuild comes out as
     the released revision again: it is superseded, not shown as "r2 kept: a change waits for approval"."""
     lib = _released(tmp_path)
-    renamed = [dict(p, name="SRC") if p["num"] == "2" else p for p in PINS]
+    renamed = [dict(p, name="SRC") if p["num"] == "2" else dict(p, description="desc A") if p["num"] == "1" else p
+               for p in PINS]
 
     def rename(l, items):
         it = item(items, P)
-        AL.write_schlib(l / it["symbol"]["file"], [AL.ic_symbol(it["symbol"]["ref"], renamed, "desc A", "Q?",
+        AL.write_schlib(l / it["symbol"]["file"], [AL.ic_symbol(it["symbol"]["ref"], renamed, DESC, "Q?",
                                                                 it["footprint"]["ref"])])
     _run(lib, rename)
     assert LG.Ledger(lib).proposal(P), _events(lib)
@@ -109,8 +116,9 @@ def test_a_held_hand_edit_survives_a_rebuild_that_is_the_release(tmp_path, monke
     even when the librarian rebuilds the released revision."""
     lib = _released(tmp_path)
     it = item(items_of(lib / "plan.json"), P)
-    renamed = [dict(p, name="SRC") if p["num"] == "2" else p for p in PINS]
-    AL.write_schlib(lib / it["symbol"]["file"], [AL.ic_symbol(it["symbol"]["ref"], renamed, "desc A", "Q?",
+    renamed = [dict(p, name="SRC") if p["num"] == "2" else dict(p, description="desc A") if p["num"] == "1" else p
+               for p in PINS]
+    AL.write_schlib(lib / it["symbol"]["file"], [AL.ic_symbol(it["symbol"]["ref"], renamed, DESC, "Q?",
                                                               it["footprint"]["ref"])])
     _run(lib, writer="hand-edit")
     assert LG.Ledger(lib).proposal(P), _events(lib)
