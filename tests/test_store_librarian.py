@@ -13,7 +13,7 @@ from ecadlib import datasheet as D, fp_share as FS, librarian as L, release_chec
 from tests import test_datasheet as TD, test_librarian as TL
 from tests.fixtures_lite import lite, scratch
 from tests.test_store_client import BASE, FakeHTTP as StoreHTTP
-from tests.test_store_record import AT, _kicad
+from tests.test_store_record import AT, _kicad, as_read
 
 _DS = {}
 DS_SOURCES = ["kicad", "easyeda", "datasheet"]              # (no standard table: the footprint is the read's own)
@@ -59,11 +59,25 @@ def _record(item, base, by="alice", reader=None):
 OTHER_READER = {"provider": "other-ai", "model": "other-model-1"}
 
 
-def _confirm(rec):
-    """A second contributor's matching build: level confirmed (store_record.level)."""
-    two = SR.add_evidence(rec, dict(rec["evidence"][0], by="bob"))
-    assert SR.level(two) == "confirmed"
+THIRD_READER = {"provider": "third-ai", "model": "third-model-1"}
+
+
+def _confirm(rec, signoff=None):
+    """rec made confirmed (store_record.level). A datasheet read: a second contributor's matching read by another
+    reader model. A KiCad or standard-table part (the same code on every computer: no build confirms it), or
+    signoff=True: a maintainer's sign-off."""
+    first = rec["evidence"][0]
+    if SR.builds_can_confirm(rec) if signoff is None else not signoff:
+        two = SR.add_evidence(rec, dict(first, by="bob", reader=dict(THIRD_READER)))
+    else:
+        two = SR.add_evidence(rec, dict(first, kind="signoff", by="maint", reader=None))
+    assert SR.level(two) == "confirmed" and SR.validate(two) == [], SR.validate(two)
     return two
+
+
+def _read_record(item, base, by="alice"):
+    """A fake-KiCad-library part's record as a datasheet read (as_read): the kind a run builds from the store."""
+    return as_read(_record(item, base, by=by), "model-a")
 
 
 def _as_also(rec, mpn="DSPART1"):
@@ -132,10 +146,10 @@ def _tamper(rec):
 
 # ---------------------------------------------------------------- (a) + (g) a confirmed record builds the part
 @lite
-def test_confirmed_record_builds_the_part_with_kicad_credit(tmp_path, monkeypatch):
+def test_confirmed_record_builds_the_part(tmp_path, monkeypatch):
     _no_dns(monkeypatch)
     items, base = _kicad()
-    recs = {n: _confirm(_record(items[n], base)) for n in ("RES-0603-10k", "TPS1234DSGR")}
+    recs = {n: _confirm(_read_record(items[n], base)) for n in ("RES-0603-10k", "TPS1234DSGR")}
     root = _store(tmp_path / "store", recs.values())
     d = tmp_path / "ws"
     d.mkdir()
@@ -145,12 +159,42 @@ def test_confirmed_record_builds_the_part_with_kicad_credit(tmp_path, monkeypatc
         assert it["status"] == "ready", (n, it["hold_reasons"])
         assert it["source"] == {"symbol": f"store:{kid}@r1", "footprint": f"store:{kid}@r1"}, it["source"]
         assert FS.digest(_fp_text(it, d)) == rec["footprint"]["hash"]
-        assert it["store"]["footprint"].startswith("kicad:") and it["store"]["level"] == "confirmed"
-        credit = {p["name"]: p["value"] for p in it["parameters"]}.get("Library Credit", "")
-        assert "CC-BY-SA" in credit or "KiCad" in credit, it["parameters"]
+        assert it["store"]["footprint"] == "datasheet" and it["store"]["level"] == "confirmed"
         assert any("from the shared store's record" in t for t in it["librarian"]["tried"]), it["librarian"]["tried"]
-    assert "KiCad" in (d / "out" / "NOTICE.txt").read_text(encoding="utf-8")
     assert not any(l.startswith("  store:") for l in log), log            # a store that answers: no trouble line
+
+
+@lite
+def test_confirmed_kicad_record_is_compared_and_the_part_built_here(tmp_path, monkeypatch):
+    """Review 2026-11-25 S1: a part this run's own sources make (a KiCad-library or standard-table part) is never
+    drawn straight from a record, however well confirmed: the run builds it itself, with today's choice of source and
+    every hold that hangs on it, and the record is only compared. The plan is the one a run without a store makes."""
+    _no_dns(monkeypatch)
+    items, base = _kicad()
+    recs = {n: _confirm(_record(items[n], base)) for n in ("RES-0603-10k", "TPS1234DSGR")}
+    assert all(SR.level(r) == "confirmed" for r in recs.values())
+    root = _store(tmp_path / "store", recs.values())
+    plain, with_store = tmp_path / "plain", tmp_path / "ws"
+    plain.mkdir(), with_store.mkdir()
+    want = _run(plain)[0]
+    for accept in ("confirmed", "checked"):
+        d = with_store / accept
+        d.mkdir()
+        got = _run(d, store=SC.Store(str(root), accept=accept))[0]
+        for n in recs:
+            it = got[n]
+            assert it["source"] == want[n]["source"] and it["source"]["footprint"].startswith("kicad:"), it["source"]
+            assert it["status"] == want[n]["status"] and it["hold_reasons"] == want[n]["hold_reasons"]
+            assert FS.digest(_fp_text(it, d)) == recs[n]["footprint"]["hash"]
+            assert "store" not in it                                       # nothing of the part came from the store
+            assert any("kept as a second opinion" in t for t in it["librarian"]["tried"]), it["librarian"]["tried"]
+            assert it["store_check"]["result"] == "agreed, not independent" and not it["store_check"].get("lifted")
+            credit = {p["name"]: p["value"] for p in it["parameters"]}.get("Library Credit", "")
+            assert "CC-BY-SA" in credit or "KiCad" in credit, it["parameters"]
+    d = tmp_path / "only"                                                  # with nothing but the store to ask: not built
+    d.mkdir()
+    got = _run(d, http=TL.FakeHTTP(), sources=["store"], store=SC.Store(str(root)))[0]
+    assert all(got[n]["status"] == "held" and got[n]["source"]["footprint"] is None for n in recs)
 
 
 # ---------------------------------------------------------------- (b) accept levels
@@ -158,7 +202,7 @@ def test_confirmed_record_builds_the_part_with_kicad_credit(tmp_path, monkeypatc
 def test_checked_record_needs_accept_checked(tmp_path, monkeypatch):
     _no_dns(monkeypatch)
     items, base = _kicad()
-    rec = _record(items["RES-0603-10k"], base)
+    rec = _read_record(items["RES-0603-10k"], base)
     assert SR.level(rec) == "checked"
     root = _store(tmp_path / "store", [rec])
     bom = TL.BOM.splitlines()[0] + "\n" + TL.BOM.splitlines()[1] + "\n"
@@ -238,7 +282,7 @@ def test_store_off_changes_nothing_and_an_explicit_order_is_kept(tmp_path, monke
         json.dumps(plans["without"], sort_keys=True, default=str)
     # a store set: asked first, though [sources] order does not name it ("store" is never needed there)
     items, base = _kicad()
-    root = _store(tmp_path / "s", [_confirm(_record(items["RES-0603-10k"], base))])
+    root = _store(tmp_path / "s", [_confirm(_read_record(items["RES-0603-10k"], base))])
     d = tmp_path / "order"
     d.mkdir()
     rules = {"store": {"url": str(root)}, "sources": {"order": ["kicad", "easyeda"]}}
@@ -260,7 +304,7 @@ def test_store_off_changes_nothing_and_an_explicit_order_is_kept(tmp_path, monke
 def test_withdrawn_record_holds_the_part_on_the_next_run_and_upkeep_lists_it(tmp_path, monkeypatch):
     _no_dns(monkeypatch)
     items, base = _kicad()
-    rec = _confirm(_record(items["RES-0603-10k"], base))
+    rec = _confirm(_read_record(items["RES-0603-10k"], base))
     kid = SK.key_id(rec["key"]["key"])
     root = _store(tmp_path / "s", [rec])
     bom = "\n".join(TL.BOM.splitlines()[:2]) + "\n"
@@ -290,7 +334,7 @@ def test_withdrawn_record_holds_the_part_on_the_next_run_and_upkeep_lists_it(tmp
 def test_disputed_record_holds_a_part_built_from_it(tmp_path, monkeypatch):
     _no_dns(monkeypatch)
     items, base = _kicad()
-    rec = _confirm(_record(items["RES-0603-10k"], base))
+    rec = _confirm(_read_record(items["RES-0603-10k"], base))
     kid = SK.key_id(rec["key"]["key"])
     bom = "\n".join(TL.BOM.splitlines()[:2]) + "\n"
     root = _store(tmp_path / "s", [rec])
@@ -325,17 +369,19 @@ def test_unreachable_store_completes_with_one_note(tmp_path, monkeypatch):
 @lite
 def test_bom_package_clash_holds_a_store_part(tmp_path, monkeypatch):
     _no_dns(monkeypatch)
-    items, base = _kicad()
-    root = _store(tmp_path / "s", [_confirm(_record(items["RES-0603-10k"], base))])
-    bom = TL.BOM.splitlines()[0] + "\n" + TL.BOM.splitlines()[1].replace("R_0603_1608Metric", "R_1206_3216Metric") + "\n"
+    part, base = _datasheet_part()                            # a datasheet read with 17 pads
+    root = _store(tmp_path / "s", [_confirm(_record(part, base, by="carol"))])
+    line = next(l for l in TL.BOM.splitlines() if l.startswith("U3,"))
+    assert ",DSPART1,," in line
+    bom = TL.BOM.splitlines()[0] + "\n" + line.replace(",DSPART1,,", ",DSPART1,SOIC-8_3.9x4.9mm_P1.27mm,", 1) + "\n"
     d = tmp_path / "ws"
     d.mkdir()
     got = _run(d, bom=bom, http=TL.FakeHTTP(), sources=["store"], store=SC.Store(str(root)))[0]
     assert len(got) == 1, got.keys()
     it = list(got.values())[0]
     assert it["source"]["footprint"].startswith("store:")
-    assert it["status"] == "held" and any("R_1206_3216Metric" in r and "shared store" in r for r in it["hold_reasons"]), \
-        it["hold_reasons"]
+    assert it["status"] == "held" and any("SOIC-8_3.9x4.9mm_P1.27mm" in r and "shared store" in r
+                                          for r in it["hold_reasons"]), it["hold_reasons"]
 
 
 # ---------------------------------------------------------------- (j) --offline asks nothing
