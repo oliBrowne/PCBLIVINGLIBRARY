@@ -62,9 +62,9 @@ def test_dblib_a_new_part_never_takes_the_model_file_of_a_released_part(tmp_path
     earlier lost when a new part came before it in the plan: the new part's file replaced the released one's
     ("SchLib/A_B.SchLib updated"), and the released row stayed in the table naming a symbol / footprint its file no
     longer held. The released part keeps its file; the new one is refused with the reason."""
-    for old_sym, new_sym, old_fp, new_fp in (("A/B", "A_B", "FP1", "FP2"), ("S1", "S2", "FP/A", "FP_A"),
-                                             ("SYM", "sym", "FP1", "FP2"), ("S1", "S2", "FP_A", "fp_a")):   # Windows
-        d = tmp_path / f"{AL.file_stem(new_sym)}-{AL.file_stem(new_fp)}"
+    for k, (old_sym, new_sym, old_fp, new_fp) in enumerate((("A/B", "A_B", "FP1", "FP2"), ("S1", "S2", "FP/A", "FP_A"),
+                                                            ("SYM", "sym", "FP1", "FP2"), ("S1", "S2", "FP_A", "fp_a"))):
+        d = tmp_path / f"case{k}"                             # (not named after the models: two differ only in case)
         d.mkdir()
         lib = d / "dblib"
         one = _part(d, 0, "P_ONE", old_sym, old_fp, "A")
