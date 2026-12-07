@@ -4614,6 +4614,17 @@
 "run",
 "serve_in_thread"
 ],
+"ecadlib/mcp_prompts.py":[
+"<dictcomp>",
+"<genexpr>",
+"<lambda>",
+"<listcomp>",
+"<module>",
+"<setcomp>",
+"_text",
+"get",
+"offered"
+],
 "ecadlib/mcp_server.py":[
 "<dictcomp>",
 "<genexpr>",

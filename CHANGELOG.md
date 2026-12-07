@@ -9,6 +9,10 @@ a minor release may change command-line options and file formats.
 
 ### Added
 
+- **Ready-made prompts over MCP.** Claude Code now shows ecadlib's `bom_to_library`, `read_waiting_datasheets` and
+  `why_held` as slash commands: the assistant walks a BOM through triage, the librarian, the free datasheet reads
+  and the release check, or explains why parts are held. Each tells the assistant never to approve or release a part
+  for you and to stop and ask wherever ecadlib asks you; it ends by sending you to ecadlib's page for the sign-off.
 - **HTML BOM pages are read.** A BOM saved as a web page (KiCad's HTML BOM script, KiBoM's HTML output, Altium's
   HTML export, or a web tool's `.xls` that is really HTML) was refused with "open it in Excel". ecadlib now reads the
   page's BOM table itself, merged header cells included. A page with no BOM table (an interactive BOM), with two
