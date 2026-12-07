@@ -207,8 +207,9 @@ def test_each_source_and_review():
         out = Path(d) / "out"
         for n in ("RES-0603-10k", "LED-RED-0603", "TPS1234DSGR", "EEPART1"):
             assert (out / items[n]["symbol"]["file"]).exists() and (out / items[n]["footprint"]["kicad_mod"]).exists()
-        for n in ("RES-0603-10k", "LED-RED-0603"):
-            assert items[n]["status"] == "ready", (n, items[n]["hold_reasons"])
+        for n in ("RES-0603-10k", "LED-RED-0603"):      # built; their package is only the BOM's word (ACME's numbers
+            why = items[n]["hold_reasons"]              # carry no size, no part search here): held for that alone
+            assert items[n]["status"] == "held" and len(why) == 1 and "package: only this BOM" in why[0], (n, why)
         # a symbol matched by its MPN minus a reel suffix ('R') is the same part: ready, nothing to check
         assert items["TPS1234DSGR"]["status"] == "ready", items["TPS1234DSGR"]["hold_reasons"]
         # an EasyEDA conversion: built, held for a person
@@ -231,7 +232,10 @@ def test_each_source_and_review():
         assert {i["name"]: i["status"] for i in plan} == {n: i["status"] for n, i in items.items()}
         rev = (out / "review.md").read_text()
         held = rev.split("## Held: fix these first")[1].split("\n## ")[0]
-        assert "### DSPART1 (held)" in held and "### RES-0603-10k" not in held, held
+        assert "### DSPART1 (held)" in held and "### TPS1234DSGR" not in held, held
+        # the hold for a package only the BOM names says so in plain words, with what to do about it
+        assert "### RES-0603-10k (held)" in held and "Only the BOM says which package RC0603-10K has" in held and "no part search has confirmed it" in held, held
+        assert "Add a free DigiKey or Mouser key" in held, held
         assert "The datasheet reader is not set up (no model API key)." in rev or "needs datasheet reader (no API key)" in rev
         assert (out / "review.html").exists() and "DSPART1" in (out / "review.html").read_text()
         for f in ("review.csv", "release_check.md", "release_check.csv", "triage.md", "librarian_state.json"):

@@ -139,9 +139,10 @@ def test_fuse_on_a_kicad_fuse_land_gets_the_fuse_symbol(tmp_path):
                             "F2,1,1.1A,Fuse_1206_3216Metric,Bourns,MF-NSMF110-2,PTC resettable fuse 1.1A 1206\n"
                             "R1,1,10k,Fuse_1206_3216Metric,Yageo,X1,\n")
     f1, f2 = got["0466.500NR"], got["MF-NSMF110-2"]
-    assert f1["status"] == "ready" and f1["source"]["symbol"] == "standard:Fuse", (f1["source"], f1["hold_reasons"])
+    from tests.fixtures_lite import built_right      # (no part search offline: the 1206 is the BOM's word alone)
+    assert built_right(f1) and f1["source"]["symbol"] == "standard:Fuse", (f1["source"], f1["hold_reasons"])
     assert f1["description"] == "Fuse 500mA 1206", f1["description"]
-    assert f2["status"] == "ready" and f2["source"]["symbol"] == "standard:Polyfuse", (f2["source"], f2["hold_reasons"])
+    assert built_right(f2) and f2["source"]["symbol"] == "standard:Polyfuse", (f2["source"], f2["hold_reasons"])
     r1 = next(i for n, i in got.items() if n not in ("0466.500NR", "MF-NSMF110-2"))
     assert r1["source"]["symbol"] != "standard:Fuse"
 
