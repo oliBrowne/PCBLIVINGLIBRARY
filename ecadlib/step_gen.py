@@ -280,12 +280,12 @@ def gullwing(spec, H):
         out.append(side_profile(tpath, (-1, 0) if tab.get("side", "R") == "L" else (1, 0), -tab.get("offset", 0.0),
                                 dim(tab["width"])[1], f"tab {tab['number']}"))
     p1 = next((p for p in pos if str(p["number"]) == "1"), pos[0])
-    if spec.get("polarized") and len(pos) == 2:
-        x0 = -E1 / 2 + dt + 0.05
-        out.append(box(x0, -D / 2 + dt + 0.05, H - MARK_T, x0 + 0.2 * E1, D / 2 - dt - 0.05, H, "polarity band", COL["mark"]))
+    sx = -1 if p1["side"] == "L" else 1
+    if spec.get("polarized") and len(pos) == 2:     # the band is at lead 1's end (a diode's cathode), left or right
+        xa, xb = sorted((sx * (E1 / 2 - dt - 0.05), sx * (E1 / 2 - dt - 0.05 - 0.2 * E1)))
+        out.append(box(xa, -D / 2 + dt + 0.05, H - MARK_T, xb, D / 2 - dt - 0.05, H, "polarity band", COL["mark"]))
     else:
         r = min(0.3, 0.12 * min(E1, D))
-        sx = -1 if p1["side"] == "L" else 1
         sy = -math.copysign(1, p1["offset"]) if abs(p1["offset"]) > 1e-6 else 0
         out.append(mark_dot(sx * (E1 / 2 - dt - 1.6 * r), sy * (D / 2 - dt - 1.6 * r), r, H - MARK_T))
     return out
@@ -311,7 +311,9 @@ OUT = {"L": (-1, 0), "R": (1, 0), "B": (0, -1), "T": (0, 1)}
 
 
 def qfp(spec, H):
-    Bx, By = _n(spec, "body_length"), _n(spec, "body_width")
+    from . import footprint_gen as F
+    spec = F.qfp_frame(spec)[0]                 # a body read the other way round (JEDEC's labels on a 14x20): turned
+    Bx, By = _n(spec, "body_length"), _n(spec, "body_width")       # as the footprint turns it, so the leads clear it
     Ex = _n(spec, "lead_span")
     Ey = dim(spec.get("lead_span_y") or spec["lead_span"])[1]
     b, Lf = _n(spec, "terminal_width"), _n(spec, "terminal_length")
@@ -849,8 +851,8 @@ BALL_SLACK = 0.1                                # mm a BGA ball's centre may sit
 def fit_rotation(spec, pads, checked=False):
     """Rotation (0 / 90 / 180 / 270) that puts each lead of the model on the footprint pad with the same number, or None.
     A footprint name does not fix the orientation: EasyEDA draws the same SOT-23-3_L2.9-W1.3-... with the pin rows
-    along x (C2002) or along y (C8545). The spec's own rotation is kept while its leads sit on their pads; another one
-    is returned only when all of its leads sit on their pads (and the spec's do not); None when no rotation fits.
+    along x (C2002) or along y (C8545). Of the rotations that put every lead on its pad, the one that puts the leads
+    nearest the middles of their pads is returned (the spec's own when it is as near as any); None when none fits.
     checked: NO_FIT (not None) when the leads are numbered like the pads and none of the four rotations fits."""
     t = spec.get("package_type")
     if t not in BUILDERS or not pads:
@@ -877,10 +879,15 @@ def fit_rotation(spec, pads, checked=False):
         return None
     def fits(rot):
         return all(any(_on_pad(*_turn(cx, cy, rot), p, sl) for p in by_num[n]) for n, cx, cy, sl in leads)
+    def off(rot):                               # how far the leads sit from the middles of their pads, in all
+        return sum(min(math.hypot(_turn(cx, cy, rot)[0] - p["x"], _turn(cx, cy, rot)[1] - p["y"]) for p in by_num[n])
+                   for n, cx, cy, sl in leads)
     own = int(spec.get("rotation") or 0) % 360
-    if fits(own):
-        return own
-    return next((r for r in (0, 90, 180, 270) if r != own and fits(r)), NO_FIT if checked else None)
+    # a small part's pads take its leads a quarter or half turn round as well (an 0603 within the slack), the spec's
+    # own turn included: the turn that puts the leads nearest their pads is the one (the spec's own when it is as
+    # near as any), so lead 1 and the polarity mark come out at pad 1 and not sideways or at the other end
+    ok = [r for r in (0, 90, 180, 270) if fits(r)]
+    return min(ok, key=lambda r: (round(off(r), 6), r != own, r)) if ok else (NO_FIT if checked else None)
 
 
 NO_FIT = "no fit"
@@ -1001,6 +1008,9 @@ def generate(src, height=None, name=None, pads=None):
         spec = src
     elif str(src).endswith(".json"):                 # a spec path, never a footprint name: a missing file is not found
         spec = json.loads(Path(src).read_text(encoding="utf-8-sig"))      # UTF-8 (a BOM too), not the locale's
+        if not isinstance(spec, dict):
+            raise ValueError(f"{src}: not a package spec (expected a JSON object with name, package_type and "
+                             f"dimensions, got a {type(spec).__name__})")
     else:
         spec = spec_from_name(str(src))
         if spec is None:

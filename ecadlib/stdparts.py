@@ -1170,7 +1170,9 @@ def _candidates(a):
     for g, n in _generic():
         if g["fam"] != a["fam"] or g["pins"] != a["pins"]:
             continue
-        if a["fam"] == "SOIC" and g["w"] != a["w"] and not a["body"]:
+        # a SOIC named without its 'W' is the narrow one, unless its width in words is the wide body's: a distributor's
+        # '16-SOIC (0.295", 7.50mm Width)' (or '300 mil') is KiCad's SOIC-16W_7.5x..., the width below picks the entry
+        if a["fam"] == "SOIC" and g["w"] != a["w"] and not a["body"] and not (a.get("body_w") or 0) >= 7.0:
             continue
         if a["w"] and not g["w"] and g["body"][0] < 4.0:   # 'SOIC-8W 3.9x4.9': W and a narrow body contradict
             continue

@@ -56,6 +56,43 @@ a minor release may change command-line options and file formats.
 
 ### Security
 
+- **A footprint an assistant saves over MCP now needs your yes.** `approve_footprint` used to save whatever land the
+  assistant passed, under any name, and the librarian then used it ahead of KiCad's library and the standard table and
+  released BOM parts on it with no hold (a 1206 land was released for an 0603 resistor in the review). The call now
+  only asks: the ecadlib page shows the name, pads, pitch, span and body, whether a footprint of that name exists
+  already, and which parts of your plans would take it, and saves it on your Yes. The list of parts is worked out
+  when the page shows the request, from the plans as they are then, so it is also right for a request asked before
+  the librarian ran; it is part of what your Yes is checked against. A name KiCad's library or the standard table
+  already has is refused over MCP, and again when you answer. `preview_symbol` with `save` asks the same way, and the
+  page lists the symbol's pins (number, name, type; the first 100) so you can check them against the datasheet. The
+  page's own footprint generator and the command line are unchanged. See
+  [docs/mcp.md](docs/mcp.md#what-only-you-can-grant).
+- **A BOM line that names a KiCad or standard-table footprint keeps it.** A footprint saved in the workspace under
+  another name (`R_0603_ACME`) was taken, by its package, for a line that names `R_0603_1608Metric` exactly, and the
+  part was released on it. A workspace footprint is now matched by package only for a line that names no KiCad-library
+  or standard-table footprint (an empty cell, `0603`, a name no library has); it is still taken by its own name. A
+  library you give with `--lib` is used as before.
+- **Your Yes on the page is for exactly what it showed.** The answer used to name only the request's id, so a request
+  file changed between the page showing it and your click was carried out as changed (a $0.50 approval became
+  $5,000 in the review). The page now sends back a fingerprint of what it showed and the answer is refused when the
+  request, or the hold reasons it lists, are different by then. A grant is bound to the request's own content and to
+  the workspace the page runs in, never to what the request file claims.
+- **A request is tied to the part as it was when asked.** A release anyway, a sign-off and an OK to write held parts
+  now carry a content stamp of each part they name. If the assistant rebuilds a part while the request waits (by
+  replacing a datasheet answer), your Yes is refused, an OK given before no longer counts, and it must ask again.
+- **Datasheet links written so that two programs read two servers are not downloaded.** A link such as
+  `http://127.0.0.1:80\@datasheets.example.com/x.pdf` passed the check as `datasheets.example.com` while the download
+  went to this computer (or a router, or a cloud metadata address). A backslash, blank, control character or `user@`
+  part before the path now refuses the link, also for a page's PDF link and a redirect. So a link with a login in it
+  (`https://user:password@host/x.pdf`) is no longer downloaded: take the login out, or put the PDF in the datasheets
+  folder. A server name with letters outside ASCII (`www.würth-elektronik.de`) is downloaded as before, checked under
+  the name it is sent to; one that two programs encode as two names (`straße.de`) is refused.
+- **`ecadlib mcp --http --no-auth`** refuses a request from any web page, also one on another local port, unless its
+  origin was given with `--allow-origin`; every POST must be `Content-Type: application/json`.
+- **A cache key that is not a plain file name is refused**, so a changed `job.json` in a datasheet request folder can
+  no longer name a file outside the workspace to delete.
+- docs/mcp.md and `ecadlib confirm` now say plainly that the page confirm stops an assistant that has only MCP, not
+  one with a shell on your account.
 - **Crash-report endpoint: a counter gets its expiry in the same step it is made**, so a store failure no longer
   leaves one behind for good; one address written in different forms counts once.
 - **Privacy text (version 1.5) names every outside host the code asks** and states the crash-report limits. A test
@@ -97,6 +134,58 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **A librarian re-run no longer holds a released part for a change it did not make.** When the datasheet read
+  failed this time and the run built no symbol (or no footprint), the part was held as "symbol removed"; the run now
+  keeps the released files and says so. A rebuild that wrote the released content in other bytes records the pair
+  (a `rebuilt` ledger line), so a later run no longer takes its recipe for an edit outside ecadlib; a recipe edited
+  outside ecadlib is still put back. When a run builds the released revision again it clears the librarian's own stale held change.
+- The datasheet cross-check no longer holds a part when one read names only one function of a multi-function pin
+  (ATmega328P pin 29: `PC6/~RESET` in one read, `PC6` in the other). A lost active-low mark, another pin, or a
+  function shared by two pins still holds it.
+- **Fewer holds on what a read says it could not read, when the build does not use it.** A two-terminal part whose
+  maker's land sizes the pads is no longer held for an unsure terminal width (SRP4020-2R2M is now released on the
+  PDF's own land numbers). A note about "pad" numbering, positions or size no longer says the part "would be built
+  without" an exposed pad it does not have; it holds as the pads, saying they would be built as the read guessed
+  them.
+- **More maker lands are confirmed by the datasheet's own text.** A family sheet's land table (Panasonic FK cans:
+  one row per size code) is now checked on the row whose size code the part's own ordering line prints, with the gap,
+  pad length and pad width told apart by the table's and the drawing's letters; a read that is not that row is held
+  as disagreeing. A standard part and its vibration-proof twin on one line are told apart only by the column header
+  over each and the land page's section headings, else the part stays held. The row is taken only from the ordering
+  table's size-code column, the case size the row prints must be on the part's line, the PDF must be of the one
+  series the part number carries, and when the land page heads its tables ("Standard products") the column header
+  over the part number must name that heading, twin or not (EEE-FC1V101P, whose list prints only "Part No.", stays
+  held). A lone land drawing printed at 2:1 and IHLP sheets with two captioned layouts are not confirmed: wrong lands
+  agreed on the real sheets. A saved second read that names another
+  part of the series is no longer used, and a polarized part whose read-built land has no polarity mark is not
+  released.
+- **KiCad's own land found by name in three more cases.** A pin count that KiCad writes with a leading zero now
+  matches the maker's plain one (Hirose DF13-2P-1.25DSA is KiCad's Hirose_DF13-02P-1.25DSA; DF13-2P still never
+  matches DF13-12P or DF13-20P, and DSA never DS). A size such as "3.5mm" in a KiCad name is no longer taken for the
+  part number (Jack_3.5mm_CUI_SJ-3523-SMT_Horizontal). A short all-digit part number right after its maker's name
+  (BatteryHolder_Keystone_1042_1x18650 for Keystone 1042) is picked only when the BOM and the part search name that
+  maker, and it is still compared with the datasheet's land before release.
+- **The free check of a symbol's pins against the datasheet text reads more tables, and one false agreement is
+  gone.** A transistor's terminal word ("drain") now confirms a pin only as its row's own name, never inside a spec
+  line ("ID drain current VGS = 5 V" had confirmed D on pin 5). A pin's active-low bar is taken from its own row in
+  the PDF (bars printed letter by letter, "#1" pin numbers, a bar over a name with a small subscript after it), and
+  is only ever added.
+- **Shared store (still switched off): a snapshot is dated by when the store made it**, not by its download. One
+  made more than 9 days ago, or with no date, builds no part.
+- **Shared store: only two datasheet reads by two different AI models, from two contributors, confirm a part**, and
+  only when both builds attest the same sources, spec and package with an ecadlib new enough. Standard-table and
+  KiCad parts are always built on your computer and only compared with the store. A new store counts its
+  maintainers' evidence only, and its workflows pin actions by commit.
+
+- **A resistor Value written as a plain number is read as ohms when it can be nothing else.** `22`, `4.7`, `0`,
+  `49.9 1%` on R1 with no part number were held with only "Description is empty" (136 of 575 real open-source
+  BOMs). They are now described (`RES 22Ω 0402`) and released like `22R`: 359 parts on those BOMs, none lost. A
+  three- or four-digit number (`100`, `2150`) is read as ohms only when the same BOM writes two or more resistors
+  with k or M (`10k`, `4k7`), holds no chip code or size as a resistor Value (`103`, `0603`) and the number is an
+  E24 / E96 resistance; otherwise `100` may be the code for 10 Ω and the part stays held, as before. Still held: a
+  designator that is not R<number> (F1, RN1, RV1), a `Unit` / `Resistance` column or a unit in the Value header, a
+  part number that is not read or reads another value, a description naming another value (on any line built as
+  the same part), and power-rating fractions (`0.25`). Capacitors and inductors are unchanged.
 - **KiCad export: a part whose footprint step fails is left out and reported**, instead of being published with an
   empty footprint field. An earlier exported version of the part is kept.
 - **DbLib sync: a row you typed in by hand is never rewritten or pruned.** Its part is reported as an error;
@@ -130,6 +219,10 @@ From the 2026-11-23 code review. None of these was seen being used.
 - **Cut features:** the Nexar part search no longer asks for prices or stock, and `kicad-pcm` no longer packages
   SPICE model folders.
 
+- **Wide SOIC from the distributor gets its standard land.** DigiKey's '16-SOIC (0.295", 7.50mm Width)' has no "W"
+  in it, so it was read as a narrow SOIC and found no land at all. A SOIC 7 mm or more wide is now the wide body
+  (KiCad's SOIC-16W_7.5x10.3mm, SOIC-24W_7.5x15.4mm). Widths whose lands differ in pads (SOIC-20W and SOIC-28W
+  come in two lengths, 8-SOIC 5.30 mm too) still give no land.
 - **Right parts held by how the pinout drawing is drawn.** A KiCad symbol matched by name is checked against the
   datasheet's pinout drawing before it is released. Three kinds of drawing held right parts: a QFN drawn with its
   leads only, no number on the exposed pad, while the symbol has the pad as its last pin, on ground (BQ25601); a
@@ -255,6 +348,28 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
 - Lines with no part number: words that say nothing about the build (EAGLE's "European symbol", makers, function
   notes, DNP) no longer hold a plain resistor or capacitor; a word holds when it names another build (tantalum, array,
   network, MELF, thermistor ...), and short codes must still be understood.
+- **A folder name or value the console cannot show prints as "?"** instead of stopping `init`, `status` or any
+  other command.
+- **A settings file saved as UTF-16** (Notepad's "Unicode") is read by `init`, `doctor`, the MCP server and
+  everywhere else. A file in another encoding is named in the message.
+- **`ecadlib footprint gen` no longer writes a footprint whose own check reports an error.** It exits non-zero;
+  `--write-failed` writes the file anyway so you can look at it.
+- **3D models:** the polarity band sits at pad 1's end; a QFP read the other way round gets a real model; a small
+  two-lead part is turned to a footprint drawn upright or with pad 1 on the right.
+- **Held parts written with `--include-held`** are marked in the footprint and the KiCad database row as well as
+  the symbol. A footprint is marked only when every part using it in that export is held.
+- **`dedupe`, `step-gen` and `check`** say what is wrong with a wrong or cut-off file instead of "internal error".
+- **`assistant_read` with a page range far past the datasheet** (`"1-99999999999"`) no longer uses all memory and
+  takes the MCP server down: the range is cut to the read's pages first.
+- **A sign-off comment, role or part that starts with `--`** (asked over MCP) no longer ends your Yes with a network
+  error and the request still waiting: it is recorded as text, and a command's refusal inside an answer is shown.
+- **A page that cannot take your answer says so.** A page opened by a second `ecadlib start` or the Altium / KiCad
+  menu showed a Yes button that always failed; it now shows the request and the one way to answer it.
+- **One unreadable request no longer hides the others.** A request file whose values are of the wrong type (a number
+  where part names belong) made the page's Waiting for your answer list fail and `ecadlib confirm` stop with a
+  traceback, for every waiting request. Such a file is now left out and cannot be answered.
+- **`ecadlib confirm` no longer stops on a request file of the wrong shape** in the workspace's `confirm` folder:
+  that file is skipped and the others are listed.
 - **Footprint edits made by hand are no longer lost** (2026-12-06 review). A `footprint_edits.json` that was cut
   off or held something else (a sync conflict, a full disk) was read as "no edits", and the next edit of any part
   saved over it: every other part's renamed pads, same-net groups and confirmed holes were gone with no warning. Now
@@ -288,6 +403,21 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
 - **A designator or quantity with thousands of digits** no longer stops the run.
 
 ### Changed
+
+- **A package only the BOM names is held until something confirms it.** A line with a maker part number whose
+  Footprint cell or description names the package was built on that package with nothing to say the BOM was right:
+  on 589 real open-source BOMs, B130LAW-7-F (SOD-123) was built on the BOM's SOD-323, SS34FA on SMC, a 1206 fuse on
+  an 0603 land. Such a part is now held, and the reason says which case it is and what to do: no part search ran
+  (add a free DigiKey or Mouser key), the listing names another package or none ecadlib can compare, several makers
+  list the number, no listing was found, or the line is do-not-populate. In every case you can compare the land
+  with the datasheet and release the part, or pick the footprint yourself, which settles the hold. Confirmed, so
+  released as before: a part search listing that names the land built, the part number's own size or package code
+  when it names that land (`RC0603FR-0710KL`, `TPS54331DR` on SOIC-8), KiCad's own symbol-and-footprint pair, a
+  KiCad footprint named after the part, a symbol in your own library that carries the same footprint. Not affected:
+  lines with no part number (or with `RED`, `0603`, `Conn_01x04` in that cell), and lines that name no package (the
+  land came from the part search or KiCad). Expect fewer ready parts on a run with no distributor keys: on the 145
+  real BOMs that have such parts, about one ready part in six is now held. The bundled demo shows it: 3 ready and 4
+  held (the LED waits), where it was 4 and 3. See [docs/part-lookup-keys.md](docs/part-lookup-keys.md).
 
 - **Fingerprint schema 8.** Libraries released earlier show no change after the upgrade: a part with no copper
   besides its pads keeps the same hashes, and older releases are compared through their saved files.

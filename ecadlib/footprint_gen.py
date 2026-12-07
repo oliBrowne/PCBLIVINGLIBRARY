@@ -1309,6 +1309,8 @@ def main(argv=None):
     g.add_argument("-o", "--out", default="out/footprints/ecadlib.pretty")
     g.add_argument("--density", choices="ABC")
     g.add_argument("--rules", help="library rules file: [footprint] density (default: ecadlib.toml found from here)")
+    g.add_argument("--write-failed", action="store_true",
+                   help="write a footprint whose check reports an error anyway, to look at it (the command still fails)")
     c = sub.add_parser("compare", help="compare a generated footprint's pads with a reference (path or URL)")
     c.add_argument("mine")
     c.add_argument("ref")
@@ -1338,6 +1340,12 @@ def main(argv=None):
                 print(f"{spec['name']}: not written: {shorts(rep)}", file=sys.stderr)
                 bad += 1
                 continue
+            errs = [c["message"] for c in rep.get("checks", []) if c["level"] == "error"]
+            if errs and not a.write_failed:                           # the footprint's own check failed: no file that
+                print(f"{spec['name']}: not written: {'; '.join(errs)}\n"   # looks usable is left behind
+                      "  hint: fix the spec; --write-failed writes the file anyway, to look at it", file=sys.stderr)
+                bad += 1
+                continue
             from . import sexpr
             sexpr.parse(txt)                                          # sanity: balanced S-expression
             from .fsutil import portable_stem                            # a package named NUL: NUL_.kicad_mod
@@ -1360,7 +1368,7 @@ def main(argv=None):
                   + (f"  WARN {rep['warning']}" if "warning" in rep else "")
                   + "".join(f"\n    {c['level']}: {c['message']}" for c in rep.get("table_checks", []) if c["level"] != "info")
                   + "".join(f"\n    error: {c['message']}" for c in rep.get("checks", []) if c["level"] == "error"))
-            bad += any(c["level"] == "error" for c in rep.get("checks", []))
+            bad += bool(errs)
         if bad:
             sys.exit(f"{bad} footprint spec(s) failed: fix them before using the footprints")
     else:

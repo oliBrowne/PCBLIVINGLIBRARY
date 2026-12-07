@@ -268,14 +268,36 @@ def plan_fields(item, lib, fp_name, props, rules=None):
 HELD_MARK = "HELD, NOT RELEASED"
 
 
+def held_text(desc, reasons):
+    """(description, status) for a held part written because --include-held asked: the description starts with HELD,
+    NOT RELEASED and the first reason; the status carries all of them. The same words in the symbol, the footprint
+    and the database row."""
+    why = "; ".join(str(r) for r in reasons or [] if r) or "it did not pass the release check"
+    desc = str(desc or "")
+    desc = desc if desc.startswith(HELD_MARK) else f"{HELD_MARK} ({why[:120]}). {desc}".strip()
+    return desc, f"{HELD_MARK}: {why}"[:400]
+
+
+def mark_held_footprint(text, reasons):
+    """A .kicad_mod's text with its description (descr, which the footprint chooser shows) marked as held."""
+    tree = sexpr.parse(text, keep_quotes=True)
+    node = next((x for x in tree if isinstance(x, list) and x and str(x[0]) == "descr"), None)
+    desc = held_text(str(node[1]) if node and len(node) > 1 else "", reasons)[0]
+    if node is not None:
+        node[1:] = [Q(desc)]
+    else:                                      # no description yet: after the header (version, generator, layer)
+        k = next((i for i, x in enumerate(tree) if isinstance(x, list) and x and str(x[0]) not in
+                  ("version", "generator", "generator_version", "layer")), len(tree))
+        tree.insert(max(k, 2), ["descr", Q(desc)])
+    return sexpr.dumps(tree) + "\n"
+
+
 def mark_held(sym, reasons):
     """A held part written by --include-held, marked in the symbol itself (full review 2026-11-10: it sat in the same
     library as the released parts with nothing in KiCad to tell them apart): the description, which the symbol chooser
     shows, starts with HELD, NOT RELEASED and the first reason, and an 'ecadlib Status' field carries all of them."""
-    why = "; ".join(str(r) for r in reasons or [] if r) or "it did not pass the release check"
-    desc = next((str(p[2]) for p in sexpr.find(sym, "property") if p[1] == "Description"), "")
-    desc = desc if desc.startswith(HELD_MARK) else f"{HELD_MARK} ({why[:120]}). {desc}".strip()
-    return set_fields(sym, [("Description", desc), ("ecadlib Status", f"{HELD_MARK}: {why}"[:400])])
+    desc, status = held_text(next((str(p[2]) for p in sexpr.find(sym, "property") if p[1] == "Description"), ""), reasons)
+    return set_fields(sym, [("Description", desc), ("ecadlib Status", status)])
 
 
 def set_fields(sym, fields):
@@ -1363,6 +1385,7 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
         held.append((it, why))
 
     fp_undo = {}                               # footprint name -> (file, bytes before | None, written-hash before | None)
+    held_why = {}                              # part written while held (--include-held) -> its reasons
 
     def undo_fp(fpn):
         """Take back the footprint file this run wrote for a part that is held after all."""
@@ -1572,12 +1595,21 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
                     notes.append(f"symbol pins without a pad in {row['footprint']}: {', '.join(missing)}")
                     row["held"] = True
             if row["held"]:                    # --include-held: the library says so where the part is picked
-                mark_held(sym, (it.get("hold_reasons") if status == "held" else None) or why or notes)
+                held_why[it["name"]] = (it.get("hold_reasons") if status == "held" else None) or why or notes
+                mark_held(sym, held_why[it["name"]])
             symbols[sname] = sym
             row["symbol"] = how
         except Exception as e:
             rep["errors"].append(f"symbol {it['name']}: {type(e).__name__}: {e}")
         rep["parts"].append(row)
+    for fpn in sorted(fp_undo):                # a footprint this run wrote that only held parts use says so as well
+        users = [r for r in rep["parts"] if r.get("footprint") == fpn and r.get("symbol")]
+        if users and all(r.get("held") for r in users):   # (one a released part uses too stays as released)
+            f = pretty / f"{fpn}.kicad_mod"
+            try:
+                put(f, mark_held_footprint(f.read_text(encoding="utf-8"), held_why.get(users[0]["part"])))
+            except (OSError, ValueError, IndexError) as e:
+                rep["warnings"].append(f"footprint {fpn}: used only by held parts, and could not be marked as held ({e})")
     taken = set()                              # held parts exported before and not kept: not "left the plan"
     for it, why in held:
         if not keep(it, why) and it["name"] in before:

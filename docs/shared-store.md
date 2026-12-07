@@ -18,10 +18,18 @@ with any library part.
 
 | Level | What it means | What ecadlib does with it (default) |
 |---|---|---|
-| confirmed | Passed the checks, and a second independent build (another person, or another AI model reading the datasheet) drew exactly the same part: the same pads and pins **and** the same whole drawing (silk, fab and courtyard lines, text, attributes, symbol graphics); or a person signed that drawing off; or it is the KiCad library's own part for that exact part number | Used, then checked on your computer like any part |
+| confirmed | Passed the checks, and a second independent build (another person's datasheet read, by another AI model) drew exactly the same part: the same pads and pins **and** the same whole drawing (silk, fab and courtyard lines, text, attributes, symbol graphics), from the same sources, spec and package; or a person signed that drawing off; or it is the KiCad library's own part for that exact part number | A part read from its datasheet: used, then checked on your computer like any part. A standard-table or KiCad-library part: built on your computer as always, and compared with the record (**second opinion**, below) |
 | checked | One build that passed the checks (or several that agree on pads and pins but not on the whole drawing) | Not used on its own, and never releases anything: it is only compared with your own build (**second opinion**, below) |
 | disputed | Someone reported a concrete difference | Not used on its own; parts already built from it are held |
 | withdrawn | Pulled from the store, with a reason | Never used; parts already built from it are held |
+
+**What counts as a second build.** Two people who ran the same code on the same input made one build, not two. So
+builds confirm a record only when it is a datasheet read, the two reads were made by two different AI models (a read
+that does not name its model counts for nothing), by two contributors whose evidence the store counts, each with an
+ecadlib new enough (older builds stop confirming when a release changes how a part is chosen or drawn). A part from
+ecadlib's standard tables or from the KiCad libraries is the same on every computer, so no number of builds confirms
+it; and because your own run makes such a part for free, with today's choice of source and every hold that goes with
+it, ecadlib never draws it from a record: it builds it itself and compares.
 
 **Second opinion.** A record the store does not let you use directly is compared with your own build of the part. If
 the two differ, the part is held and the review names both, so you can compare them with the datasheet. If they agree
@@ -57,7 +65,11 @@ DbLib sync, KiCad export, `ecadlib export`, the plugins): the store must vouch f
 The last three holds last only as long as the cause: once the store can be read again, the next run takes them out.
 Releasing such a part yourself (`--allow`, or Release in the review) keeps it released on later runs: the hold's
 text does not change from run to run. Parts that do not depend on the store are never affected, whatever these
-settings. A copy of the store saved on your computer that is more than 7 days old is never used to build a part.
+settings. A copy of the store saved on your computer that is more than 7 days old is never used to build a part, nor is a
+copy dated in the future (a clock that was wrong). In `mode = "snapshot"` the age that counts is when the store made
+the snapshot, not when you downloaded it: a snapshot made more than 9 days ago, or one that does not say when it was
+made, builds no part, and once it is more than 30 days old the parts built from it are held. A withdrawal reaches
+snapshot users with the store's next weekly snapshot, so up to a week later than `mode = "online"`.
 
 **Footprints from strangers.** A store footprint was drawn on someone else's computer. The store takes only a plain
 footprint: pads, outlines on silk, fab and courtyard, its reference and value and one `${REFERENCE}` text, `smd` or

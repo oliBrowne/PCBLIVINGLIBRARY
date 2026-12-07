@@ -194,7 +194,7 @@ A few seconds, offline, no API keys. It builds a 7-part library (0603 resistors,
 MOSFET, a SOT-223 regulator and a SOIC-16 chip) from a BOM bundled with ecadlib:
 
 ```
-7 parts: 4 ready, 3 held in 0.7 s (held: AMS1117-3.3, CH340C, AO3401A; that is expected, see the review)
+7 parts: 3 ready, 4 held in 0.7 s (held: KT-0603R, AMS1117-3.3, CH340C, AO3401A; that is expected, see the review)
 written:
   ecadlib-demo/librarian/demo_bom_demo/plan.json     the library plan
   ecadlib-demo/librarian/demo_bom_demo/review.md     review: what to check, part by part

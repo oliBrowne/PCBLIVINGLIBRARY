@@ -58,9 +58,14 @@ TOOLS = [
                                                             "list_example_specs)"},
                                     "density": {"type": "string", "enum": ["A", "B", "C"]}}}},
     {"name": "approve_footprint",
-     "description": "Save a generated footprint into the workspace library as KiCad .kicad_mod and Altium .PcbLib. Only "
-                    "call after the user has reviewed the preview. Fails if a footprint with that name exists unless "
-                    "overwrite is true; ask the user before overwriting.",
+     "description": "Ask the person to save a generated footprint into the workspace library (KiCad .kicad_mod and "
+                    "Altium .PcbLib). Nothing is saved by this call: the librarian uses a workspace footprint ahead of "
+                    "KiCad's library and the standard table, so the call writes a request and the person answers it on "
+                    "the ecadlib page (Waiting for your answer), which shows the name, pads, pitch, span, body and the "
+                    "BOM parts that would take it; their yes saves it. Show them the preview and the datasheet "
+                    "drawing first. A name KiCad's library or the standard package table already has is refused: "
+                    "choose a name of its own. Fails if the workspace has a footprint of that name unless overwrite "
+                    "is true.",
      "inputSchema": {"type": "object", "required": ["spec"],
                      "properties": {"spec": {"type": "object", "additionalProperties": True,
                                              "description": "the same spec as preview_footprint"}, "density": {"type": "string", "enum": ["A", "B", "C"]},
@@ -69,7 +74,9 @@ TOOLS = [
      "description": "Lay out an IC symbol with pins grouped by function (power top, ground bottom, reset/clock/debug left, "
                     "ports and peripherals right; same-name power pins stacked; multi-part above the rules' split_pins). "
                     "Pins come from the datasheet pin table; never invent them. Returns the grouping, parts, problems "
-                    "and an SVG. save writes an Altium .SchLib into the workspace (ask before overwrite).",
+                    "and an SVG. save asks the person to save it as an Altium .SchLib in the workspace: nothing is "
+                    "written by the call, they answer on the ecadlib page (Waiting for your answer) and their yes "
+                    "saves it (refused if one of that name exists, unless overwrite).",
      "inputSchema": {"type": "object", "required": ["pins"],
                      "properties": {"pins": {"type": "array", "items": {"type": "object", "required": ["num", "name"],
                                              "properties": {"num": {"type": "string"}, "name": {"type": "string"},
@@ -652,6 +659,48 @@ def _edit_footprint(ws, args):
     return t
 
 
+def _approve_footprint(ws, args):
+    """approve_footprint over MCP (review 2026-12-06, M1): never saved on the call's word. The librarian takes a
+    workspace footprint ahead of KiCad's library and the standard table and releases the part with it, so the save is
+    asked of the person (confirm.ask_save_footprint: the page shows the name, the pads and which BOM parts would
+    take it) and made on their yes. A name KiCad's library or the standard table has is refused outright: it would
+    replace a trusted land for every BOM. The same footprint already in the workspace needs nothing."""
+    density, overwrite = args.get("density"), bool(args.get("overwrite"))
+    spec = ws.footprint_name(args["spec"])
+    done = ws.footprint_saved(spec, density)              # (also checks the spec, before anyone is asked)
+    if done:
+        return done
+    name = spec["name"]
+    trusted = ws.trusted_footprint(name)
+    if trusted:
+        raise ValueError(f"not saved: {trusted} already has a footprint named {name}, and a workspace footprint of "
+                         "that name would be used in its place for every BOM. Save it under a name of its own (the "
+                         "part's or the maker's package name); a footprint that must replace a library one is saved "
+                         "by the person themselves, in the footprint generator of the ecadlib page")
+    if (ws.gen_dir / f"{name}.kicad_mod").exists() and not overwrite:
+        raise FileExistsError(f"{name} is already in the workspace library; approve again with overwrite to replace it")
+    CF.ask_save_footprint(ws.root, name, spec, density, overwrite, ws.footprint_facts(spec, density))
+
+
+def _preview_symbol(ws, args):
+    """preview_symbol: the layout; with save, the write into the workspace is asked of the person, as a footprint's
+    is (confirm.ask_save_symbol): an Altium 365 plan made from a triage takes a workspace symbol by its name."""
+    from . import altium_lib, symbol_layout as SL
+    pins, name = args["pins"], args.get("name") or "PART"
+    if isinstance(pins, str):                             # a pin file: its pins as they are now go into the request
+        name_, pins, _ = SL.load_pins(ws._bom_path(pins))
+        name = name if name != "PART" else name_
+    out = ws.preview_symbol(pins, name, args.get("split"), args.get("stack"), False, False)
+    if args.get("save") is not True:
+        return out
+    overwrite = args.get("overwrite") is True
+    f = ws.models / "SchLib" / (altium_lib.file_stem(ws.safe_name(name, strict=True, what="symbol")) + ".SchLib")
+    if f.exists() and not overwrite:
+        raise FileExistsError(f"{f.name} is already in the workspace; save again with overwrite to replace it")
+    CF.ask_save_symbol(ws.root, name, pins, args.get("split"), args.get("stack"), overwrite,
+                       {"pins": out["pins"], "parts": out["parts"], "problems": out["problems"], "file": ws.rel(f)})
+
+
 @_asked_over_mcp
 def call_tool(ws, name, args, progress=None):
     with contextlib.redirect_stdout(sys.stderr):          # library code prints progress; keep stdout for JSON-RPC
@@ -680,10 +729,9 @@ def call_tool(ws, name, args, progress=None):
             r = ws.preview_footprint(args["spec"], args.get("density"))
             return {"name": r["name"], "report": r["report"]}
         if name == "preview_symbol":
-            return ws.preview_symbol(args["pins"], args.get("name") or "PART", args.get("split"), args.get("stack"),
-                                     args.get("save") is True, args.get("overwrite") is True)
+            return _preview_symbol(ws, args)
         if name == "approve_footprint":
-            return ws.approve_footprint(args["spec"], args.get("density"), bool(args.get("overwrite")))
+            return _approve_footprint(ws, args)
         if name == "librarian_run":
             ref = args.get("refresh")
             ref = [] if args.get("refresh_all") is True or ref is True else (ref or None)   # [] = redo every part
@@ -1219,6 +1267,13 @@ def _endpoints(text, name="ecadlib.toml"):
     return out
 
 
+def _rules_text(f):
+    """The settings file's text as every other reader takes it (rules.read_file): UTF-8, or UTF-16 with a BOM as
+    Notepad's "Unicode" and PowerShell 5 save it; RulesError naming the file for any other encoding."""
+    from .rules import read_file
+    return read_file(f)
+
+
 def _check_endpoints(ws, text):
     """save_rules from an agent may not change where requests go: the stored API key or token would follow the
     request to any URL (also a later `ecadlib upkeep --github` run by the person). The person edits base_url, provider,
@@ -1226,7 +1281,7 @@ def _check_endpoints(ws, text):
     from .rules import DEFAULTS, RulesError
     f = ws.rules_in_use() or ws.rules_file()        # the settings in force: `ecadlib init` puts ecadlib.toml beside
     try:                                             # the workspace, and a new workspace file would hide all of it
-        old = _endpoints(f.read_text(encoding="utf-8-sig"), f.name) if f.is_file() else {}
+        old = _endpoints(_rules_text(f), f.name) if f.is_file() else {}
     except RulesError:                               # a damaged file: compare with the defaults
         old = {}
     new = _endpoints(text if isinstance(text, str) else "", ws.rules_file().name)   # the parser save_rules writes with
@@ -1247,11 +1302,11 @@ def _check_endpoints(ws, text):
                          "go, or the spending limits): "
                          f"ask the user to edit {ws._label(f)} themselves" + keep)
     try:
-        old = _gates(f.read_text(encoding="utf-8-sig"), f.name) if f.is_file() else {}
+        old = _gates(_rules_text(f), f.name) if f.is_file() else {}
     except RulesError:
         old = {}
     new = _gates(text if isinstance(text, str) else "", mine.name)
-    for g, t, n in ((old, f.read_text(encoding="utf-8-sig") if f.is_file() else "", f.name),
+    for g, t, n in ((old, _rules_text(f) if f.is_file() else "", f.name),
                     (new, text if isinstance(text, str) else "", mine.name)):
         if "parameters.required" in g:           # each list in its own file's house names: compared as ecadlib's
             g["parameters.required"] = _canon_required(g["parameters.required"], _param_names(t, n))
@@ -1313,7 +1368,7 @@ def _check_allowed(ws, f, text, keep):
     from .rules import RulesError
     mine = ws.rules_file()
     try:
-        old_text = f.read_text(encoding="utf-8-sig") if f.is_file() else ""
+        old_text = _rules_text(f) if f.is_file() else ""
         old = _leaves(old_text, f.name)
     except (OSError, RulesError):
         old_text, old = "", {}
@@ -1381,7 +1436,7 @@ def _required_kept(ws, proposal):
         return None
     f = ws.rules_in_use() or ws.rules_file()
     try:
-        text = f.read_text(encoding="utf-8-sig") if f.is_file() else ""
+        text = _rules_text(f) if f.is_file() else ""
         cur = _gates(text, f.name).get("parameters.required", _gate_default("parameters.required"))
     except (OSError, RulesError):
         return None
