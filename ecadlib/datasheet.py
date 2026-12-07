@@ -4288,22 +4288,25 @@ UNSURE_SERVER = ("written so that its server cannot be read for certain (before 
 def _idna_host(host):
     """A host name with letters outside ASCII (www.würth-elektronik.de) as it is sent on the wire
     (www.xn--wrth-elektronik-zvb.de), or None when that is not certain: the name cannot be encoded; Python's encoder
-    and the HTTP client's (the `idna` package `requests` uses) give two names (straße.de: strasse.de to one,
+    and the HTTP client's (`requests`, as it prepares the address) give two names (straße.de: strasse.de to one,
     xn--strae-oqa.de to the other); or it encodes to plain ASCII, i.e. it is an ordinary name or an address written
     in look-alike characters (full-width "127.0.0.1", a circled "localhost")."""
+    from urllib.parse import urlsplit
     try:
         ours = host.encode("idna").decode("ascii").lower()
     except (UnicodeError, ValueError):
         return None
     try:
-        import idna
+        from requests.models import PreparedRequest
     except ImportError:
-        idna = None
-    if idna is not None:
+        PreparedRequest = None
+    if PreparedRequest is not None:                   # the name as the HTTP client itself would send it
         try:
-            if idna.encode(host, uts46=True).decode("ascii").lower() != ours:
+            sent = PreparedRequest()
+            sent.prepare_url(f"http://{host}/", None)
+            if (urlsplit(sent.url).hostname or "").lower() != ours:
                 return None
-        except (idna.IDNAError, UnicodeError, ValueError, IndexError):
+        except Exception:
             return None
     return ours if any(label.startswith("xn--") for label in ours.split(".")) else None
 
