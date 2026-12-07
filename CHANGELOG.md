@@ -101,6 +101,9 @@ From the 2026-11-23 code review. None of these was seen being used.
   pins from the free text-layer check, so a datasheet-read symbol waited for you: a description that wraps onto the
   row and glues to the pin name ("ground terminal forGND 1"), a pin named like a BGA ball with two numbers ("L1 8,
   9"), and the exposed pad printed by name only ("PGND PowerPAD"). TPS563201 and TPS63020 now confirm all their pins.
+- The datasheet cross-check no longer holds a part when one read names only one function of a multi-function pin
+  (ATmega328P pin 29: `PC6/~RESET` in one read, `PC6` in the other). A lost active-low mark, another pin, or a
+  function shared by two pins still holds it.
 - **Fewer holds on what a read says it could not read, when the build does not use it.** A two-terminal part whose
   maker's land sizes the pads is no longer held for an unsure terminal width (SRP4020-2R2M is now released on the
   PDF's own land numbers). A note about "pad" numbering, positions or size no longer says the part "would be built
@@ -307,6 +310,17 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
 - Lines with no part number: words that say nothing about the build (EAGLE's "European symbol", makers, function
   notes, DNP) no longer hold a plain resistor or capacitor; a word holds when it names another build (tantalum, array,
   network, MELF, thermistor ...), and short codes must still be understood.
+- **A folder name or value the console cannot show prints as "?"** instead of stopping `init`, `status` or any
+  other command.
+- **A settings file saved as UTF-16** (Notepad's "Unicode") is read by `init`, `doctor`, the MCP server and
+  everywhere else. A file in another encoding is named in the message.
+- **`ecadlib footprint gen` no longer writes a footprint whose own check reports an error.** It exits non-zero;
+  `--write-failed` writes the file anyway so you can look at it.
+- **3D models:** the polarity band sits at pad 1's end; a QFP read the other way round gets a real model; a small
+  two-lead part is turned to a footprint drawn upright or with pad 1 on the right.
+- **Held parts written with `--include-held`** are marked in the footprint and the KiCad database row as well as
+  the symbol. A footprint is marked only when every part using it in that export is held.
+- **`dedupe`, `step-gen` and `check`** say what is wrong with a wrong or cut-off file instead of "internal error".
 
 ### Changed
 
