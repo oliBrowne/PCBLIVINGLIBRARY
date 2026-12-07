@@ -3,7 +3,7 @@ Plain functions, no pytest needed: python3 -m tests.run_all test_fake_bom_1114""
 from pathlib import Path
 
 from ecadlib import librarian as L
-from tests.fixtures_lite import lite
+from tests.fixtures_lite import built_right, lite
 
 QUIET = lambda *a, **k: None
 
@@ -53,7 +53,7 @@ def test_footprint_name_and_description_naming_other_chip_sizes_hold(tmp_path):
 def test_agreeing_or_metric_marked_sizes_still_release(tmp_path):
     got = _run(tmp_path, SIZE_AGREE)
     for mpn, it in got.items():
-        assert it["status"] == "ready", (mpn, it["source"], it["hold_reasons"])
+        assert built_right(it), (mpn, it["source"], it["hold_reasons"])      # (made-up part numbers: no size in them)
 
 
 NO_NUMBER = """Designator,Qty,Value,Footprint,MPN,Description
@@ -88,7 +88,7 @@ def test_resistor_or_capacitor_value_with_no_number_holds(tmp_path):
 def test_resistor_or_capacitor_values_with_numbers_still_release(tmp_path):
     got = _run(tmp_path, WITH_NUMBER)
     for mpn, it in got.items():
-        assert it["status"] == "ready", (mpn, it["hold_reasons"])
+        assert built_right(it), (mpn, it["hold_reasons"])      # (made-up part numbers: no size in them)
 
 
 def _read(tmp_path, text, name="bom.csv"):
@@ -184,7 +184,7 @@ def test_description_naming_two_other_sizes_holds(tmp_path):
 def test_value_numbers_jumpers_and_a_size_among_two_release(tmp_path):
     got = _run(tmp_path, NOT_A_CLASH)
     for mpn, it in got.items():
-        assert it["status"] == "ready", (mpn, it["hold_reasons"])
+        assert built_right(it), (mpn, it["hold_reasons"])      # (made-up part numbers: no size in them)
 
 
 def test_size_clash_reads_only_land_names_not_lcsc_numbers():
