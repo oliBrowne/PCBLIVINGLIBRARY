@@ -520,10 +520,9 @@ class KiCadLibrary:
         with footprint_by_series. A land matches when the MPN starts with its series token, KiCad's lower-case 'x'
         standing for any one character ('NR-30xx': NR3015T2R2M; 'XxL4020': XFL4020-102MEB), no digit follows it in the
         MPN (NR30151... is another number), and the land's maker is the part's (the BOM's or the part search's).
-        2026-12-01."""
+        2026-12-01. And, 2026-12-07, the lands of every other library that are named after the part's maker and its
+        type (maker_lands: Relay_SPDT_Omron_G5V-1 for G5V-1-DC5), by that method's stricter rule."""
         mk = _maker_key(maker)
-        if len(mk) < 3:
-            return []
         raw = re.sub(r"[\s(].*$", "", str(mpn or "").upper().strip())
         flat, at = "", []
         for i, c in enumerate(raw):
@@ -531,7 +530,7 @@ class KiCadLibrary:
                 flat += c
                 at.append(i)
         hits = []
-        for name, libs in sorted(self.footprints.items()):
+        for name, libs in sorted(self.footprints.items()) if len(mk) >= 3 else ():
             if "Inductor_SMD" not in libs or LAND_VARIANT_NAME.search(name) or \
                     re.search(r"(?i)CommonMode|Choke|Coupled|Array", name):
                 continue
@@ -546,7 +545,90 @@ class KiCadLibrary:
             g = re.match(rx, flat) if series else None
             if g and not (g.end() < len(flat) and raw[at[g.end() - 1] + 1:at[g.end() - 1] + 2].isdigit()):
                 hits.append(f"Inductor_SMD:{name}")
+        hits = hits if len(hits) <= 3 else []
+        return hits + [r for r in self.maker_lands(mpn, maker) if r not in hits]
+
+    def _lands_of(self, maker):
+        """[(Lib:Name, the name's '_' tokens after its maker)] of the lands named after this maker (maker_tokens),
+        outside the generic packages (Package_*: named after no maker's part) and the variants of a plain land."""
+        mk, known, out = _maker_key(maker), {}, []
+        if not str(maker or "").strip():
+            return out
+        kept = self.__dict__.setdefault("_by_maker", {})     # one pass over the index for a maker, not for each part
+        if str(maker) in kept:
+            return kept[str(maker)]
+
+        def same(tok):
+            if tok not in known:
+                known[tok] = bool(re.search(r"[A-Za-z]{2}", tok)) and (_same_maker(mk, _maker_key(tok)) or
+                                                                     P.same_maker(tok, maker))
+            return known[tok]
+        for name, libs in sorted(self.footprints.items()):
+            if LAND_VARIANT_NAME.search(name) or libs[0].startswith("Package_"):
+                continue
+            after = maker_tokens(name, same)
+            if after:
+                out.append((f"{libs[0]}:{name}", after))
+        kept[str(maker)] = out
+        return out
+
+    def maker_lands(self, mpn, maker):
+        """KiCad's lands named after a maker and one of its types (Relay_SPDT_Omron_G5V-1, Potentiometer_Bourns_3296W_
+        Vertical, Crystal_SMD_SeikoEpson_FA128-4Pin_2.0x1.6mm, RotaryEncoder_Bourns_Vertical_PEC12R-3x17F-Sxxxx) that
+        are this part's, found from the MPN and the maker only, never from a datasheet read -> ['Lib:Name'] (at most
+        3, else none). The land's maker must be the part's (the BOM's or the part search's). The MPN must be the land's
+        type (its first part-number token after the maker, KiCad's lower-case 'x' any one character, a '-4Pin' pad
+        count aside, pin-count zeros as unpad reads them), or that type and then an ordering code after a '-', '/',
+        '.' or a space: 'G5V-1' + '-DC5'. A letter or digit that runs on makes another type (G5V-1 is not G5V-12 or
+        G5V-1A), and a land whose type is longer than the MPN is another part's (S2B-ZR is not S2B-ZR-SM4A-TF). Of two
+        types that both start the MPN the longer is the part's (G6K-2P-Y, not G6K-2P). An inductor's land keeps its
+        own rule (series_lands). Like those, these lands only CHECK what a read gives (series_land_check, Run.
+        kicad_land_adopted): the name alone never releases one."""
+        raw = re.sub(r"[\s(].*$", "", str(mpn or "").upper().strip())
+        best = {}
+        for ref, after in self._lands_of(maker) if len(re.sub(r"[^A-Z0-9]", "", raw)) >= 4 else ():
+            if ref.startswith("Inductor_SMD:"):
+                continue
+            tok = re.sub(r"(?i)-\d+Pin$", "", next((t for t in after if _pn_token(t)), ""))
+            for typ, m in {(tok, raw), (unpad(tok), unpad(raw))}:
+                pat = re.sub(r"[^A-Za-z0-9]", "", typ)
+                fixed = re.sub(r"x", "", pat)
+                if len(fixed) < 4 or not re.search(r"[A-Z]", fixed) or not re.search(r"\d", fixed):
+                    continue                           # a size, a bare number or a word: too little to name a part
+                flat = [(i, c) for i, c in enumerate(m) if c.isalnum()]
+                rx = "".join("[A-Z0-9]" if c == "x" else re.escape(c.upper()) for c in pat)
+                g = re.match(rx, "".join(c for _, c in flat))
+                if g and (g.end() == len(flat) or flat[g.end()][0] > flat[g.end() - 1][0] + 1):
+                    best.setdefault(len(fixed), set()).add(ref)   # (the next character of the MPN: after a separator)
+        hits = sorted(best[max(best)]) if best else []
         return hits if len(hits) <= 3 else []
+
+    def type_lands(self, lines, maker):
+        """KiCad's lands named after the type that this maker's own document prints beside a part's order number: a
+        Phoenix Contact 1984617 is 'PT 1,5/2-3,5-H' on its datasheet's ordering line, and KiCad names
+        TerminalBlock_Phoenix_PT-1,5-2-3.5-H_1x02_P3.50mm_Horizontal after that type. lines: the printed lines that
+        hold the order number, each the texts set on it (order_lines) -> ['Lib:Name'] (at most 3), found without a
+        datasheet read. The land's maker must be the part's, and its whole type must stand on such a line as a name of
+        its own (type_in_text: 'MKDS 1,5/ 2' is not found inside 'MKDS 1,5/ 2-5,08', a 2-way type not inside a 12-way
+        one). When the lines name more than one type KiCad has a land for, none is taken; a name that only goes on,
+        after a space, where a shorter one stops ('... -H THR') is the one type. They only CHECK what a read gives,
+        as maker_lands'."""
+        texts = [str(t) for line in lines or () for t in line]
+        found = {}
+        for ref, after in self._lands_of(maker) if texts else ():
+            stop = next((i for i, t in enumerate(after) if LAYOUT_TOKEN.fullmatch(t)), len(after))
+            runs = tuple(r.upper() for r in re.findall(r"[A-Za-z0-9]+", "_".join(after[:stop])))
+            if len(runs) < 3 or not re.search(r"[A-Z]", runs[0]) or not any(r.isdigit() for r in runs):
+                continue                               # a series' name alone ('AK300') is not a type
+            at = found[runs][1] if runs in found else {(k, i) for k, t in enumerate(texts) for i in type_in_text(runs, t)}
+            if at:
+                found.setdefault(runs, ([], at))[0].append(ref)
+        if not found:
+            return []
+        top = max(found, key=len)
+        if any(runs != top[:len(runs)] or not at <= found[top][1] for runs, (_, at) in found.items()):
+            return []                                  # two types on the order number's lines: not chosen between
+        return found[top][0] if len(found[top][0]) <= 3 else []
 
     def footprint_by_prefix(self, name):
         hits = sorted((len(n), f"{libs[0]}:{n}") for n, libs in self.footprints.items() if name and n.startswith(name + "_"))
@@ -584,6 +666,70 @@ def _maker_key(maker):
 def _same_maker(a, b):
     """One maker key starts the other ('wurth' / 'wurthelektronik', 'bourns' / 'bournsinc'), 3 letters at least."""
     return min(len(a), len(b)) >= 3 and (a.startswith(b) or b.startswith(a))
+
+
+def maker_tokens(name, same):
+    """The '_' tokens of a KiCad land's name after the one that is its maker (same(token) says so): ['PT-1,5-2-3.5-H',
+    '1x02', 'P3.50mm', 'Horizontal'] of TerminalBlock_Phoenix_PT-1,5-2-3.5-H_1x02_P3.50mm_Horizontal, ['G5V-1'] of
+    Relay_SPDT_Omron_G5V-1. A maker and a type joined by a '-' count too (Relay_SPST_RAYEX-L90B: ['L90B']; the type has
+    a digit, a maker's second word has none: Taiyo-Yuden). None when no token is the maker."""
+    toks = str(name).split("_")
+    for i, t in enumerate(toks):
+        head, _, rest = t.partition("-")
+        if rest and re.search(r"\d", rest) and same(head):
+            return [rest] + toks[i + 1:]
+        if same(t):
+            return toks[i + 1:]
+    return None
+
+
+# the tokens of a KiCad land's name that say its layout, not its type: rows x pins ('1x02', '2x05', '1x02-1MP'), the
+# pitch ('P3.50mm'), a size ('2.0x1.6mm', '5.0mm') and how the part stands
+LAYOUT_TOKEN = re.compile(r"(?i)\d+x\d+(?:-\d*MP)?|P\d[\d.]*mm|[\d.]+(?:x[\d.]+)*mm|Horizontal|Vertical|\d+-?Degree")
+# what stands between two parts of a type name as its maker writes it: one of - , . / (KiCad's '-' or '_'), with at
+# most one space after it ('PT 1,5/ 2-5,0-H')
+_NAME_JOIN = re.compile(r"[-,./][  ]?")
+
+
+def type_in_text(runs, text):
+    """Where a type name stands in a text as a name of its own -> [character offset]. runs: the name's runs of letters
+    and digits, upper case (PT 1 5 2 3 5 H for KiCad's 'PT-1,5-2-3.5-H'): the text must give the same runs in a row,
+    joined as a maker joins a name (_NAME_JOIN; a plain space only after a run of letters: 'PT 1,5', 'H THR', never
+    between two table cells '2  3.5'), and the name must not go on before or after ('MKDS 1,5/ 2' inside 'MKDS 1,5/
+    2-5,08' is another type; a word after a space, 'BK', is not part of it)."""
+    t = str(text or "")
+    toks = [(m.group(0).upper(), m.start(), m.end()) for m in re.finditer(r"[A-Za-z0-9]+", t)]
+    out, n = [], len(runs)
+    for i in range(len(toks) - n + 1 if n else 0):
+        if tuple(x[0] for x in toks[i:i + n]) != tuple(runs):
+            continue
+        gaps = [(t[toks[k][2]:toks[k + 1][1]], toks[k][0]) for k in range(i, i + n - 1)]
+        if not all(_NAME_JOIN.fullmatch(g) or (g in (" ", " ") and was.isalpha()) for g, was in gaps):
+            continue
+        head, tail = t[:toks[i][1]], t[toks[i + n - 1][2]:]
+        if re.search(r"[-,./+]$", head) or re.match(r"[-,./+][  ]?[A-Za-z0-9]", tail):
+            continue                                  # a piece of a longer name
+        out.append(toks[i][1])
+    return out
+
+
+def order_lines(pdf_bytes, number):
+    """The printed lines of a PDF's text layer that hold an order number ('1984617', also set as '19 84 61 7') ->
+    [[text, ...]]: each line's texts as they are set (land_text.placed_runs: one text per stretch with no wide gap,
+    so a table's cells stay apart). [] for a part number that is not 6 to 12 digits and nothing else: only such a
+    number says nothing of the type by itself, and the maker's document is where the type stands beside it."""
+    from . import land_text as LT
+    digits = re.sub(r"\s", "", str(number or ""))
+    if not re.fullmatch(r"\d{6,12}", digits) or not pdf_bytes:
+        return []
+    rx = re.compile(r"(?<![0-9A-Za-z])" + r"[  ]?".join(digits) + r"(?![0-9A-Za-z])")
+    out = []
+    for _, runs in sorted(LT.placed_runs(pdf_bytes).items()):
+        for _, line in LT._page_lines(runs):
+            texts = [str(r[2]) for r in line]
+            if any(rx.search(t) for t in texts):
+                out.append(texts)
+    return out
 
 
 LAND_VARIANT_NAME = re.compile(r"HandSolder|ThermalVias|_Pad\d|Mask", re.I)    # a variant of the plain land
@@ -2489,6 +2635,76 @@ class Run:
         st["tried"].append(f"{fp['source']} confirmed against the datasheet's own land: {how}")
         return True
 
+    def kicad_land_adopted(self, st, res, job, fp_name, sym_name):
+        """A through-hole part with no footprint yet, whose datasheet read gives a pad table: KiCad's own land for this
+        very part, found without the read (KiCadLibrary.maker_lands: the MPN and the maker; type_lands: the type name
+        the PDF's text layer prints beside the order number), is used in place of pads built from the read when the
+        read's pad table is that land (holes_agree: every pad's number and place, every hole's size, the housing's
+        place and size) -> True when it was put. A datasheet prints a drilling plan, not copper: the ring is KiCad's,
+        and nothing of the read's own numbers is built, so what the read says of its pad copper holds nothing. The
+        land is never looked up by the name the read gave its package. Nothing is put when the read may not be this
+        part's (UNSURE_READ), when no land or more than one fits, or when no symbol would stand on the land (the
+        land's own generic symbol, stdparts.mechanical_symbol: a single-row connector's Conn_01xNN; else the read's
+        pins, which keep their own check)."""
+        from . import stdparts as SP
+        spec = res.get("spec") or {}
+        if st["footprint"] or not spec.get("pad_table") or \
+                any(UNSURE_READ.search(str(r)) for r in res.get("needs_review") or ()):
+            return False
+        maker = st.get("maker") or (st.get("found", {}).get("manufacturer") or ("",))[0]
+        part = str(job.get("mpn") or job.get("part") or "")
+        try:
+            lib = self.kicad()
+            refs = [(r, "named after the MPN's type") for r in lib.maker_lands(part, maker)]
+            lines = order_lines(job.get("data"), part) if maker and not refs else []
+            refs += [(r, f"named after the type the datasheet prints beside the order number {part}")
+                     for r in lib.type_lands(lines, maker)]
+        except Exception as e:
+            st["tried"].append(f"kicad: no land looked up for the read's pad table ({type(e).__name__})")
+            return False
+        if not refs:
+            return False
+        names = ", ".join(r for r, _ in refs)
+        try:
+            mine, _ = F.build(spec, RU.density_for(spec, self.rules))
+            lands = [(r, why, K.load_footprint(r, self.http)[0]) for r, why in refs]
+        except Exception as e:
+            st["tried"].append(f"kicad: {names} is named after this part, but it could not be compared with the "
+                               f"datasheet read's pad table ({type(e).__name__}: {str(e)[:120]})")
+            return False
+        fits, said = [], []
+        for ref, why, text in lands:
+            same, how = holes_agree(mine, text)
+            (fits if same else said).append((ref, why, text, how))
+        if len(fits) != 1:
+            st["tried"].append(f"kicad: {names} is named after this part, but " + (
+                "more than one of them is the read's land: not chosen between" if fits else
+                "the datasheet read's pad table is not that land (" + "; ".join(f"{r}: {h}" for r, _, _, h in said)[:300]
+                + "): not used"))
+            return False
+        ref, why, text, how = fits[0]
+        try:
+            pads = {str(p["number"]) for p in sexpr.pads(sexpr.parse(text))
+                    if str(p["number"]).strip() and p["type"] != "np_thru_hole"}
+        except Exception:
+            return False
+        mpn = str(job.get("mpn") or "")
+        key, sym_how = (None, "") if st["symbol"] else SP.mechanical_symbol(
+            f"kicad:{ref}", job.get("designator"), pads, " ".join(str(x or "") for x in (job.get("search_description"), mpn)))
+        if not st["symbol"] and not key and not (res.get("symbol") or {}).get("pins"):
+            st["tried"].append(f"kicad: {ref} is the read's land ({how}), but the read gives no pin list and the land "
+                               f"has no generic symbol ({sym_how}): not used")
+            return False
+        self.put_fp(st, text, fp_name, f"kicad:{ref}", self.http)
+        st["tried"].append(f"kicad: footprint {ref} ({why}): the datasheet read's pad table is this land ({how}), so "
+                           "KiCad's land is used and no pad is built from the read's numbers")
+        if key:
+            stext, name = SP.symbol_text(key, mpn)
+            self.put_kicad_sym(st, [K._find_symbol(sexpr.parse(stext), name)], sym_name, fp_name, f"standard:{name}",
+                               [("MPN", mpn)] if mpn else [])
+            st["tried"].append(f"standard: symbol {name} ({sym_how}, pads match)")
+        return True
+
     def pinout_agrees(self, st, item, ln, row, mpn, text, name):
         """A family-table pinout (SOT-23 regulators, transistors: makers differ) confirmed by this MPN's datasheet: its
         named pins all agree, in one column of one table, with the PDF's text layer (ecadlib.pin_text) -> True."""
@@ -2782,6 +2998,7 @@ class Run:
                              mpn=mpn or None, maker=maker)
                 job["search_package"] = case_land(search_case(row)) or ""   # an independent source (crosscheck)
                 job["search_description"] = str(row.get("src_description") or "")   # the part's kind (pin_drawing)
+                job["mpn"], job["designator"] = mpn or "", str(ln.get("designator") or "")   # (kicad_land_adopted)
                 if self.reading(st) and not rd.answered(job):
                     self.refused(st, job, None, cfg.get("folder"))
                 self.folder_file_failed(st, job)
@@ -2807,6 +3024,7 @@ class Run:
                      mpn=mpn or None, maker=maker)
         job["search_package"] = case_land(search_case(row)) or ""   # an independent source (crosscheck)
         job["search_description"] = str(row.get("src_description") or "")   # the part's kind (pin_drawing)
+        job["mpn"], job["designator"] = mpn or "", str(ln.get("designator") or "")   # (kicad_land_adopted)
         if refused_before and not rd.answered(job):   # (an earlier answer: the API fetched the link)
             self.refused(st, job, None, cfg.get("folder"))
         self.folder_file_failed(st, job)
@@ -3096,6 +3314,9 @@ class Run:
                 raise D.DatasheetError("no symbol: the datasheet read gives no pin list for this part (the PDF may leave "
                                        "the pinout to a separate document), so it is held rather than built without its pins")
         maker = st.get("maker") or (st.get("found", {}).get("manufacturer") or ("",))[0]
+        # a through-hole part's own KiCad land, found without the read and confirmed by the read's holes: used as it
+        # is, before anything is built from the read's numbers (a person's fp-edit of the pad table is built instead)
+        adopted = not st["footprint"] and not edited and self.kicad_land_adopted(st, res, job, fp_name, sym_name)
         std = self.standard_land(res["spec"], res["sidecar"].get("package_from_pdf"), maker) if not st["footprint"] else None
         settled = (res.get("cross_check") or {}).get("standard")
         if settled and not st["footprint"]:           # the read gave this table package's sizes the other way round
@@ -3254,7 +3475,9 @@ class Run:
         if checked:                                   # an independent source agrees: released with no person's look
             st["tried"].append(f"datasheet reader output ({', '.join(got)}) confirmed: {checked}")
             st["review"].extend(f"datasheet read: {r}" for r in res["needs_review"])
-        else:
+        elif adopted and not got:                     # KiCad's own land and its generic symbol: nothing of the read
+            st["review"].extend(f"datasheet read: {r}" for r in res["needs_review"])   # was written, nothing of it to
+        else:                                                                           # compare (its notes are kept)
             st["verify"].append(f"datasheet reader output ({', '.join(got)}): compare with {url or where}; "
                                 "see datasheet/*.review.md"
                                 + (f" ({len(res['needs_review'])} items flagged)" if res["needs_review"] else ""))
@@ -3510,11 +3733,16 @@ def series_land_check(cc, built, lands):
     land that is the same land (lands_agree: every pad's place and size) added as an agreeing independent source, or
     None. Every pad the read placed is compared, so nothing the land stands on is left uncompared (as with the land
     drawing's printed numbers); a disagreement elsewhere in the record is never overruled (only those two statuses
-    are taken)."""
+    are taken). A maker-named land of any other kind than a two-pad inductor's (KiCadLibrary.maker_lands: a
+    connector, a relay, a switch) must also carry its housing the way the read's land does (housed_alike): such a
+    part has an end that matters, and lands_agree alone takes a land numbered from the wrong end as the same land
+    turned half round."""
     if not cc or cc.get("status") not in ("self-checked", "unchecked"):
         return None
     for ref, text, *why in lands:
         same, how = lands_agree(built, text)
+        if same and not str(ref).startswith("Inductor_SMD:") and "device package" not in str(why[0] if why else ""):
+            same = housed_alike(built, text)[0]
         if same:
             rec = {"source": "kicad land", "against": f"KiCad's {ref} ({why[0] if why else 'named after the MPN series'})",
                    "status": "agreed", "compared": ["land"], "agreed": ["pads"], "disagreed": [], "not_compared": [],
@@ -3586,6 +3814,135 @@ def lands_agree(a, b):
         if ok:
             return True, f"{len(A)} pads within {worst:.2f} mm" + (f", turned {turn * 90} degrees" if turn else "")
     return False, "pads differ by more than 0.15 mm"
+
+
+HOLE_TOL = 0.15                        # mm: a hole (each side of a slot) as KiCad drills it and as a datasheet prints it
+BODY_TOL, BODY_SIZE_TOL = 0.3, 0.6     # mm: where a land's housing (its courtyard) sits about its pads; its two sides
+
+
+def _land_parts(text):
+    """A .kicad_mod as the comparisons below read it -> (pads, housing). pads: [(number, x, y, w, h, hole w, hole h)]
+    of the pads on the front or through the board, their places about the middle of all of them; no hole: 0, 0; a slot:
+    its two sides as it lies; an unnumbered hole is a mounting hole. housing: the courtyard's centre about that same
+    middle and its two sides (x, y, w, h), or None when the land draws none."""
+    from . import footprint_check as C
+    t = sexpr.parse(text)
+    pads = []
+    for p, r in zip(sexpr.find(t, "pad"), C._pad_rects(t)):
+        if not any(l.startswith(("F.", "*.", "F&B.")) for l in r["layers"]):
+            continue                                   # a pad on the back only
+        d = sexpr.first(p, "drill")
+        dims = [float(v) for v in d[1:] if isinstance(v, str) and v != "oval"] if d else []   # (not its (offset x y))
+        dw, dh = (dims[0], dims[-1]) if dims else (0.0, 0.0)
+        if round(r["rot"] / 90) % 2:
+            dw, dh = dh, dw
+        if r["num"] or dw:                             # (a paste-only window is no pad)
+            pads.append((str(r["num"]), r["x"], r["y"], r["w"], r["h"], dw, dh))
+    if not pads:
+        return [], None
+    cx = (min(p[1] for p in pads) + max(p[1] for p in pads)) / 2
+    cy = (min(p[2] for p in pads) + max(p[2] for p in pads)) / 2
+    box = sexpr.courtyard_bbox(t)
+    housing = ((box[0] + box[2]) / 2 - cx, (box[1] + box[3]) / 2 - cy, box[2] - box[0], box[3] - box[1]) if box else None
+    return [(n, x - cx, y - cy, w, h, dw, dh) for n, x, y, w, h, dw, dh in pads], housing
+
+
+def _quarter_turns(pads, housing, turns):
+    """_land_parts' pads and housing turned by that many quarter turns about the pads' middle."""
+    for _ in range(turns):
+        pads = [(n, -y, x, h, w, dh, dw) for n, x, y, w, h, dw, dh in pads]
+        housing = housing and (-housing[1], housing[0], housing[3], housing[2])
+    return pads, housing
+
+
+def _pads_fit(A, Bp, by_hole, numbered=True, slack=1.0):
+    """Every pad of A lies on a pad of Bp of its own, with the same number (numbered), within LAND_POS_TOL -> the
+    largest difference, or None. by_hole: a hole lies on a hole of its size (HOLE_TOL; its copper, which a datasheet's
+    drilling plan does not print, is not compared) and a surface pad on one of its size (LAND_SIZE_TOL); else every
+    pad's copper is compared and no hole, as lands_agree does. slack: a factor on the tolerances."""
+    left, worst = list(Bp), 0.0
+    for n, x, y, w, h, dw, dh in A:
+        cand = [q for q in left if q[0] == n or not numbered]
+        if not cand:
+            return None
+        q = min(cand, key=lambda q: abs(q[1] - x) + abs(q[2] - y))
+        left.remove(q)
+        d = max(abs(q[1] - x), abs(q[2] - y))
+        if by_hole and bool(dw) != bool(q[5]):
+            return None                                # a hole against a surface pad
+        hole = max(abs(q[5] - dw), abs(q[6] - dh)) if by_hole else 0.0
+        size = 0.0 if by_hole and dw else max(abs(q[3] - w), abs(q[4] - h))
+        if d > LAND_POS_TOL * slack or hole > HOLE_TOL * slack or size > LAND_SIZE_TOL * slack:
+            return None
+        worst = max(worst, d, hole, size)
+    return worst
+
+
+def holes_agree(a, b):
+    """The land a datasheet read gives (a: the .kicad_mod built from its pad table) and a KiCad land found without the
+    read (b) are one through-hole land -> (True, how) or (False, why). What a datasheet prints is compared: every
+    pad's number and place (as lands_agree: about the pads' middle, a whole land turned by quarter turns is the same
+    land, a mirrored one never), every hole's size in place of its copper (a drilling plan prints no ring, and each
+    library sizes it by its own rule), a surface pad's size, and the housing: where the courtyard sits about the pads
+    and its two sides (BODY_TOL, BODY_SIZE_TOL). The housing is what tells which way round a land goes where its
+    holes do not: a row of holes looks the same turned half round, so there KiCad's housing must sit off the holes'
+    middle (or be longer one way) and the read's must sit the same way. Holes under a housing that looks the same
+    either way, a read that places no housing, a sibling type with the same holes under another housing (a vertical
+    for a horizontal one), a land with no hole at all (lands_agree compares its copper): none agrees."""
+    try:
+        (pa, ha), (pb, hb) = _land_parts(a), _land_parts(b)
+    except Exception as e:
+        return False, f"not readable ({type(e).__name__})"
+    if not pa or sorted(p[0] for p in pa) != sorted(p[0] for p in pb):
+        return False, "other pad numbers"
+    if not any(p[5] for p in pb):
+        return False, "KiCad's land has no hole: its copper is compared, not its holes"
+    if not ha or not hb:
+        return False, "no housing drawn to tell which way round the land goes"
+    fits, elsewhere = [], None
+    for turn in range(4):
+        A, h = _quarter_turns(pa, ha, turn)
+        worst = _pads_fit(A, pb, True)
+        if worst is None:
+            continue
+        if max(abs(h[0] - hb[0]), abs(h[1] - hb[1])) > BODY_TOL or max(abs(h[2] - hb[2]), abs(h[3] - hb[3])) > BODY_SIZE_TOL:
+            elsewhere = (f"the pads and holes agree, but the housing does not: the read's is {h[2]:.1f} x {h[3]:.1f} mm, "
+                         f"{h[0]:+.2f} / {h[1]:+.2f} mm off the pads' middle, KiCad's {hb[2]:.1f} x {hb[3]:.1f} mm, "
+                         f"{hb[0]:+.2f} / {hb[1]:+.2f} mm")
+            continue
+        fits.append((turn, worst))
+    if not fits:
+        return False, elsewhere or f"pads or holes differ by more than {LAND_POS_TOL} mm"
+    turn, worst = fits[0]
+    alike = lambda h: max(abs(h[0] - hb[0]), abs(h[1] - hb[1])) <= 2 * BODY_TOL and \
+        max(abs(h[2] - hb[2]), abs(h[3] - hb[3])) <= 2 * BODY_SIZE_TOL
+    for more in range(1, 4):                           # KiCad's holes turned onto themselves: the housing must tell,
+        B, hk = _quarter_turns(pb, hb, more)           # KiCad's and the read's, each by a clear margin
+        if _pads_fit(B, pb, True, numbered=False, slack=2.0) is None:
+            continue
+        if alike(hk) or alike(_quarter_turns(pa, ha, (turn + more) % 4)[1]):
+            return False, (f"the holes look the same turned {more * 90} degrees and so does the housing: they do "
+                           "not tell which way round the land goes")
+    return True, (f"{len(pa)} pads' numbers, places and holes within {worst:.2f} mm, the housing in the same place"
+                  + (f", turned {turn * 90} degrees" if turn else ""))
+
+
+def housed_alike(a, b):
+    """Two lands that lands_agree calls the same also carry their housing the same way round: at a turn where every
+    pad fits, the courtyards' centres sit within BODY_TOL of each other about the pads -> (True, '') or (False, why).
+    For a part with an end that matters (a connector, a relay) on pads that look the same turned half round: a read
+    that numbers the pads from the wrong end fits KiCad's land turned, with its housing on the other side."""
+    try:
+        (pa, ha), (pb, hb) = _land_parts(a), _land_parts(b)
+    except Exception as e:
+        return False, f"not readable ({type(e).__name__})"
+    if not ha or not hb:
+        return False, "no housing drawn to tell which way round the land goes"
+    for turn in range(4):
+        A, h = _quarter_turns(pa, ha, turn)
+        if _pads_fit(A, pb, False) is not None and max(abs(h[0] - hb[0]), abs(h[1] - hb[1])) <= BODY_TOL:
+            return True, ""
+    return False, "the pads agree, but the housing sits another way round about them"
 
 
 def rest_after_name(mpn, name):
