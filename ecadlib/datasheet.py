@@ -6399,6 +6399,28 @@ class Reader:
         cl.sampling = inf.get("sampling") or {}      # temperature / seed where the model takes them (ecadlib.llm.sampling)
         return (lambda body: cl.messages(body, {})), cl
 
+    def _copied_answer(self, job, msg):
+        """reader = "assistant": is this step's answer the answer an earlier step of the part's route got, sent again
+        (the same JSON, however it is laid out)? -> that step's key, or None. A wider step is asked only because the
+        narrower read left something out, so its answer given again reads none of the pages added for it: W25Q64JVSSIQ
+        (1000-part review 2026-12-06), whose 28-page read's answer.json was its 6-page answer word for word, drawing
+        page and all unread, and the part was held on the first read's gaps. Five wider reads of that run were such
+        copies. Nothing is changed here (_ask sets the file aside and asks again)."""
+        try:
+            got = json.loads(msg["content"][0]["text"])
+        except (KeyError, IndexError, TypeError, ValueError):
+            return None
+        for k in job.get("earlier_keys") or ():
+            rec = self.results.get(k)
+            if not rec or (rec.get("page_offset") == job.get("offset") and str(k)[:16] == str(job["key"])[:16]):
+                continue                              # the same pages of the same PDF asked again (a ladder's next
+            try:                                      # model): not a read of more pages
+                if json.loads(rec["message"]["content"][0]["text"]) == got:
+                    return k
+            except (KeyError, IndexError, TypeError, ValueError):
+                continue
+        return None
+
     def _ask(self, job):
         """One answer for this step of the part's route, with the support rails (feedback_retry) and, for a guided
         or non-PDF model, the rails its plan names (ecadlib.llm.rails). reader = "assistant": answer.json from the
@@ -6406,10 +6428,20 @@ class Reader:
         if self.assistant is not None:
             from . import ds_assistant as DA
             msg = DA.answer(self.assistant, job)
-            self.assistant_asked.add(DA.folder(self.assistant, job).name)
+            here = DA.folder(self.assistant, job)
+            self.assistant_asked.add(here.name)
+            copied = msg is not None and self._copied_answer(job, msg)
+            if copied:                                # an earlier step's answer sent again for this step's pages: not
+                try:                                  # an answer to it. Set aside, so the folder waits again
+                    (here / "answer.json").replace(here / DA.COPIED)
+                except OSError:
+                    pass
+                msg = None
             if msg is None:
                 d = DA.request(self.assistant, job)
-                raise AssistantPending(f"waiting for your assistant to read it: {d} (see {DA.README} there)")
+                raise AssistantPending(f"waiting for your assistant to read it: {d} (see {DA.README} there" + (
+                    f"; the answer.json it had was this part's earlier read of fewer pages sent again, set aside as "
+                    f"{DA.COPIED}: read these pages afresh)" if copied else ")"))
             return msg
         from .llm import run as LR
         inf = self.info(job.get("model") or self.model)

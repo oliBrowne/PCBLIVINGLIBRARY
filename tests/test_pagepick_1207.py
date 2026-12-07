@@ -249,6 +249,65 @@ def test_the_whole_pdf_step_is_only_for_a_cut_pdf_within_the_page_budget():
         assert j["levels"] == [None] and j["offset"] == 0, (j["levels"], j["offset"])
 
 
+# ---------------------------------------------------------------- a wider read answered with the narrower read's answer
+ASSIST = {"datasheet": {"reader": "assistant", "page_budget": 60}}
+
+
+def _run(d, data, rules=ASSIST):
+    """One run in reader = "assistant" mode -> (result, None), or (None, the request folder the part waits on)."""
+    rd = _reader(d, data, rules)
+    try:
+        return rd.read_now(rd.job(PART, [(URL, "BOM")], HINT)), None
+    except D.AssistantPending as e:
+        (f,) = [p for p in DA.root(Path(d) / "out").iterdir() if p.is_dir() and str(p) in str(e)]
+        return None, f
+
+
+def test_a_wider_read_answered_with_a_copy_of_the_narrower_answer_is_asked_again():
+    """W25Q64JVSSIQ (2026-12-06): the 28-page re-read's answer.json was the 6-page answer word for word ("The attached
+    PDF (6 pages ..."), so the pages added for it were never read and the part was held on the first read's gaps."""
+    data = TR.pdf_lines(TR.ldo_pages(50))
+    with tempfile.TemporaryDirectory() as d:
+        _, f0 = _run(d, data)
+        (f0 / "answer.json").write_text(json.dumps(TR.INCOMPLETE), encoding="utf-8")
+        _, f1 = _run(d, data)                                    # incomplete: the whole PDF is asked for
+        assert f1 is not None and f1 != f0, (f0, f1)
+        (f1 / "answer.json").write_text(json.dumps(TR.INCOMPLETE, indent=2), encoding="utf-8")   # the same answer
+        res, again = _run(d, data)
+        assert res is None and again == f1, (res, again)         # not taken: still waiting, on the same folder
+        assert not (f1 / "answer.json").exists() and (f1 / "answer.copied.json").is_file()
+        assert f1.name in DA.waiting(DA.root(Path(d) / "out"))
+        res, again = _run(d, data)                               # and it stays so
+        assert res is None and again == f1
+        (f1 / "answer.json").write_text(json.dumps(TR.GOOD), encoding="utf-8")                   # read afresh
+        res, again = _run(d, data)
+        assert again is None and [a["verdict"] for a in res["sidecar"]["route"]["attempts"]] == ["incomplete", "ok"]
+
+
+def test_a_wider_read_with_an_answer_of_its_own_is_taken_even_when_it_is_still_incomplete():
+    data = TR.pdf_lines(TR.ldo_pages(50))
+    fresh = copy.deepcopy(TR.INCOMPLETE)
+    fresh["notes"] = ["read again from all 50 pages: the body length is not printed"]
+    with tempfile.TemporaryDirectory() as d:
+        _, f0 = _run(d, data)
+        (f0 / "answer.json").write_text(json.dumps(TR.INCOMPLETE), encoding="utf-8")
+        _, f1 = _run(d, data)
+        (f1 / "answer.json").write_text(json.dumps(fresh), encoding="utf-8")
+        res, again = _run(d, data)
+        assert again is None and (f1 / "answer.json").is_file() and not (f1 / "answer.copied.json").exists()
+        assert [a["verdict"] for a in res["sidecar"]["route"]["attempts"]] == ["incomplete", "incomplete"]
+        assert any("body_length" in r for r in res["needs_review"]), res["needs_review"]   # held on its own gaps
+
+
+def test_a_first_read_is_never_taken_for_a_copy():
+    data = TR.pdf_lines(TR.ldo_pages(30))
+    with tempfile.TemporaryDirectory() as d:
+        _, f0 = _run(d, data)
+        (f0 / "answer.json").write_text(json.dumps(TR.GOOD), encoding="utf-8")
+        res, again = _run(d, data)
+        assert again is None and res["needs_review"] == [] and (f0 / "answer.json").is_file()
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
