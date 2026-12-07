@@ -2782,6 +2782,7 @@ class Run:
                              mpn=mpn or None, maker=maker)
                 job["search_package"] = case_land(search_case(row)) or ""   # an independent source (crosscheck)
                 job["search_description"] = str(row.get("src_description") or "")   # the part's kind (pin_drawing)
+                job["two_pad"] = two_pad_said(item, ln, row, mpn)   # a fuse: its two unnumbered pads (number_two_pads)
                 if self.reading(st) and not rd.answered(job):
                     self.refused(st, job, None, cfg.get("folder"))
                 self.folder_file_failed(st, job)
@@ -2807,6 +2808,7 @@ class Run:
                      mpn=mpn or None, maker=maker)
         job["search_package"] = case_land(search_case(row)) or ""   # an independent source (crosscheck)
         job["search_description"] = str(row.get("src_description") or "")   # the part's kind (pin_drawing)
+        job["two_pad"] = two_pad_said(item, ln, row, mpn)   # a fuse: its two unnumbered pads (number_two_pads)
         if refused_before and not rd.answered(job):   # (an earlier answer: the API fetched the link)
             self.refused(st, job, None, cfg.get("folder"))
         self.folder_file_failed(st, job)
@@ -3284,6 +3286,19 @@ class Run:
             return {"status": "waiting", "why": str(e)}
         except Exception as e:                         # a check that breaks never releases a part: it stays held
             return {"status": "unchecked", "why": f"the pinout drawing check failed ({type(e).__name__}: {str(e)[:120]})"}
+
+
+def two_pad_said(item, ln, row, mpn=""):
+    """'Fuse' / 'Polyfuse' when the BOM line's designators AND the part search's own description both call the part a
+    plain two-terminal fuse (stdparts.fuse_part: never a holder, clip, block, cover or kit, never the read's word),
+    else None. A fuse has no polarity; this is what lets its datasheet read have its two unnumbered pads numbered
+    (datasheet.number_two_pads)."""
+    from . import stdparts as SP
+    item, ln, row = item or {}, ln or {}, row or {}
+    if not str(mpn or "").strip() or "MPN mismatch" in str(row.get("notes") or ""):
+        return None                                   # no part number, or the part search answered for another one
+    return SP.fuse_part(ln.get("designator"), row.get("src_description"), row.get("src_package"),
+                        (item.get("description"), ln.get("description"), ln.get("value")), mpn)[0]
 
 
 LAND_POS_TOL, LAND_SIZE_TOL = 0.15, 0.15        # mm: a maker's land drawn by KiCad and read from the datasheet

@@ -3418,11 +3418,139 @@ def basic_span(spec, review):
                           "taken for the land; check the drawing's lead tip tolerance")
 
 
-def process(ext, part, datasheet, model=MODEL, offset=0, msg=None, n_sent=None, facts=None, tables=None, package=None):
+# ---------------------------------------------------------------- a two-terminal part with no polarity (a fuse)
+# What a read says when its two terminals are NOT interchangeable: a polarity, an anode or cathode, a + or - terminal,
+# a pin 1 or its mark. "non-polarized", "no polarity", a tolerance's +/- and a PTC's "positive temperature
+# coefficient" say none. Wide on purpose: a word too many only keeps the part held as it was
+POLARITY_SAID = re.compile(
+    r"(?i)(?<!non-)(?<!non )(?<!non)(?<!un)(?<!not )(?<!bi)polari[sz]ed|(?<!no )(?<!non-)(?<!non )(?<!without )polarity|"
+    r"cathode|anode|\bpositive\b(?!\s+temp)|\bnegative\b(?!\s+temp)|\bplus\b|\bminus\b|"
+    r"\(\s*[+\u2212-]\s*\)|(?<![\w.+/\u00b1\u2212-])\+\s*(?:terminal|side|marks?|pads?|pins?|leads?|poles?|end|sign)\b|"
+    r"\b(?:terminal|side|mark(?:ed)?|pad|pin|lead|pole|end|sign)\s*(?:is\s*)?\+(?![\w.+/\u00b1\u2212-])|"
+    r"\b(?:pin|pad|terminal|lead)\s*#?\s*(?:1|one)\b(?![.,]\d)|\bindex\b|\bdot\b|\bband\b|\bstripe\b|\bnotch|\bchamfer|"
+    r"\bbevel|\borientation\b|asymmetr|\bkeyed\b")
+# a pad's label that is a polarity by itself: "A" / "K", "+" / "-"
+POLARITY_LABEL = re.compile(r"(?i)^\s*(?:pad|pin|terminal)?\s*\(?\s*(?:[AKC]|[+\u2212-]|an|ca|cat|pos|neg)\s*\)?\s*$")
+# an unresolved entry that only says the pads (or terminals) carry no numbers: every word of it is one of these, and
+# it holds no digit ("pad 1 location", "pad numbering and pad width", "pad 2 position guessed" say more)
+NUMBERING_NOTE = frozenset("pad pads pin pins terminal terminals land lands numbering numbers number numbered unnumbered "
+                           "not no none neither nor on in of by to for the a an this that these are is were was be shown "
+                           "given printed marked labelled labeled indicated assigned defined stated identified drawn "
+                           "drawing datasheet document figure layout pattern anywhere".split())
+
+
+def numbering_note(u):
+    """Does an unresolved entry only say that the drawing numbers no pad? ("pad numbering (pads not numbered on the
+    drawing)", "pin numbers not shown".) A word it does not know, or a digit, may be a second unknown: then no."""
+    words = re.findall(r"[^\W\d_]+", str(u).lower())
+    return bool(words) and not re.search(r"\d", str(u)) and all(w in NUMBERING_NOTE for w in words) \
+        and any(w.startswith("number") or w == "unnumbered" for w in words)
+
+
+def polarity_marks(spec, ext):
+    """What a read says that makes its two terminals not interchangeable -> the list of what was found ([]: nothing).
+    The read's own polarity fields (polarized, a pin 1 side, a pin 1 pad of its own size), and POLARITY_SAID in its
+    words: the package's name and description, the symbol's description, the notes, the unresolved entries and the
+    pads' labels. A fuse's read has none; a diode's, an LED's or a tantalum's has."""
+    spec, ext = spec if isinstance(spec, dict) else {}, ext if isinstance(ext, dict) else {}
+    pkg = ext.get("package") if isinstance(ext.get("package"), dict) else {}
+    out = []
+    if spec.get("polarized") is True or pkg.get("polarized") is True:
+        out.append("polarized")
+    if spec.get("pin1_side") or pkg.get("pin1_side"):
+        out.append("pin1_side")
+    for src in (spec, pkg):
+        land = src.get("land") if isinstance(src.get("land"), dict) else {}
+        out += [f"land.{k}" for k in ("pin1_length", "pin1_width") if land.get(k) is not None and f"land.{k}" not in out]
+    said = [("name", spec.get("name")), ("description", spec.get("description")), ("name", pkg.get("name")),
+            ("description", pkg.get("description")), ("drawing", pkg.get("drawing")),
+            ("symbol description", ext.get("symbol_description")),
+            ("pin table", (ext.get("pin_table") or {}).get("figure") if isinstance(ext.get("pin_table"), dict) else None)]
+    said += [("note", n) for n in ext.get("notes") or ()]
+    said += [("unresolved", u) for src in (spec, pkg) for u in src.get("unresolved") or () if not numbering_note(u)]
+    labels = []
+    for src in (spec, pkg):
+        t = src.get("pad_table") if isinstance(src.get("pad_table"), dict) else {}
+        rows = [t.get("default_pad")] + list(t.get("pads") or ()) + list(t.get("arrays") or ()) if t else []
+        labels += [q.get("label") for q in rows if isinstance(q, dict) and q.get("label")]
+    for where, text in said + [("pad label", x) for x in labels]:
+        m = POLARITY_SAID.search(str(text or "")) or (where == "pad label" and POLARITY_LABEL.match(str(text or "")))
+        if m and f"{where}: {m.group(0).strip()!r}" not in out:
+            out.append(f"{where}: {m.group(0).strip()!r}")
+    return out
+
+
+def not_two_terminals(spec, ext):
+    """What a read says that makes its part something other than two separate terminals -> the list of what was found
+    ([]: nothing): pads it puts on one net (same_net, asked of the read as given: process() drops a group the pin table
+    does not bear out, and a clip's two pads are one terminal all the same), pins joined to a pad, an exposed pad, a
+    tab, a pin list, a pin count other than two."""
+    spec, ext = spec if isinstance(spec, dict) else {}, ext if isinstance(ext, dict) else {}
+    pkg = ext.get("package") if isinstance(ext.get("package"), dict) else {}
+    out = [k for k in ("same_net", "joined_pins", "exposed_pad", "tab") if spec.get(k) or pkg.get(k)]
+    if any(src.get("pin_count") not in (None, 2) for src in (spec, pkg)):
+        out.append("pin_count")
+    if ext.get("pins"):
+        out.append("pins")
+    return out
+
+
+def number_two_pads(spec, ext, kind, review):
+    """A pad table of two pads that the drawing does not number, of a part with no polarity: numbered 1 and 2 (from
+    the left, or from the first by position), in place. kind: what the BOM's designator and the part search both
+    call the part (stdparts.fuse_part: 'Fuse' / 'Polyfuse'), never the read's word; without it nothing is numbered
+    and the read is held as before ("pad_table: no pad numbered 1").
+    Only when the two pads can be either way round: both unnumbered, plain SMD rectangles of one size on one line,
+    apart from each other, no other pad, array or hole, no pin list, nothing the read joins (same_net), and no polarity
+    or pin 1 anywhere in the read (polarity_marks). An unresolved entry that only says the pads are not numbered
+    (numbering_note) is then settled; every other entry stays and holds as it did."""
+    t = spec.get("pad_table") if isinstance(spec.get("pad_table"), dict) else None
+    if not kind or not isinstance(kind, str) or not t or spec.get("package_type") != "custom":
+        return
+    pads = t.get("pads")
+    if not isinstance(pads, list) or len(pads) != 2 or not all(isinstance(q, dict) for q in pads) or t.get("arrays"):
+        return
+    if not_two_terminals(spec, ext):
+        return
+    base = t.get("default_pad") if isinstance(t.get("default_pad"), dict) else {}
+    rows = [dict(base, **{k: v for k, v in q.items() if v is not None}) for q in pads]
+    num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+    for q in rows:
+        if q.get("number") not in (None, "") or q.get("type") not in (None, "smd") or q.get("role") not in (None, "pin") \
+                or any(q.get(k) for k in ("polygon", "drill", "drill_h", "rotation", "thermal_vias", "d")) \
+                or str(q.get("shape") or "rect") not in ("rect", "roundrect") \
+                or not all(num(q.get(k)) for k in ("x", "y", "w", "h")) or q["w"] <= 0 or q["h"] <= 0:
+            return
+    a, b = rows
+    eps = 1e-6
+    if abs(a["w"] - b["w"]) > eps or abs(a["h"] - b["h"]) > eps:
+        return                                        # two pads of other sizes: one of them means something
+    dx, dy = abs(a["x"] - b["x"]), abs(a["y"] - b["y"])
+    if not (dy <= eps and dx - a["w"] > eps or dx <= eps and dy - a["h"] > eps):
+        return                                        # not on one line, or touching / overlapping: one copper
+    if polarity_marks(spec, ext):
+        return
+    first = min((0, 1), key=lambda i: (rows[i]["x"], rows[i]["y"]))
+    pads[first]["number"], pads[1 - first]["number"] = "1", "2"
+    left = [u for u in spec.get("unresolved") or [] if not numbering_note(u)]
+    if left:
+        spec["unresolved"] = left
+    else:
+        spec.pop("unresolved", None)
+    what = "resettable fuse" if kind == "Polyfuse" else "fuse"
+    review.append(f"pad numbers: the drawing numbers neither pad of this two-pad part, and a {what} has no polarity "
+                  f"(the BOM's designator and the part search both call it a {what}): numbered 1 and 2 from the "
+                  f"{'left' if dy <= eps else 'lower y'}; either way round is the same part")
+
+
+def process(ext, part, datasheet, model=MODEL, offset=0, msg=None, n_sent=None, facts=None, tables=None, package=None,
+            two_pad=None):
     """Extraction -> {spec, symbol, sidecar, needs_review}. Never alters a value to make a check pass.
     n_sent: how many pages were sent when offset is an int (--pages A-B), so citations past them are caught too.
     facts / tables: the ordering table and dimension tables read in code (ds_route), checked against the read.
-    package: the BOM's footprint / package for the part (never the model's words): evidence a check may trust."""
+    package: the BOM's footprint / package for the part (never the model's words): evidence a check may trust.
+    two_pad: 'Fuse' / 'Polyfuse' when the BOM's designator and the part search both call the part a fuse
+    (stdparts.fuse_part, never the model's words): its two unnumbered pads are numbered (number_two_pads)."""
     review = [f"{INJECTION}: {q[:200]!r}" for q in ext["embedded_instructions"]]
     n = len(offset) if isinstance(offset, list) else n_sent   # auto page selection: page k sent is offset[k - 1]
     if n:
@@ -3434,6 +3562,7 @@ def process(ext, part, datasheet, model=MODEL, offset=0, msg=None, n_sent=None, 
         ordering_check(ext["package"], facts, review)
         table_check(ext["package"], tables, offset, review)
     spec, prov = to_spec(ext["package"], part, datasheet, model, offset, review)
+    number_two_pads(spec, ext, two_pad, review)
     basic_span(spec, review)
     dp = _depop_positions(spec, ext, review)
     if dp:
@@ -6028,7 +6157,8 @@ class Reader:
         # the job's pages, as _judge reads them: its cache key holds them, while a record's page_offset can be 0 (a batch
         # answer collected by a run without this part, from a state file with no 'sent', or adopted after a lost create)
         res = process(ext, job["part"], job["url"], rec.get("model") or self.model, job["offset"], rec["message"],
-                      facts=job.get("facts"), tables=job.get("tables"), package=job.get("package"))
+                      facts=job.get("facts"), tables=job.get("tables"), package=job.get("package"),
+                      two_pad=job.get("two_pad"))     # a fuse by the BOM and the part search (librarian.src_datasheet)
         active_low_from_pdf(res, job)
         res["sidecar"]["pdf"], res["sidecar"]["via"] = job["prov"], rec.get("via")
         if job.get("route"):

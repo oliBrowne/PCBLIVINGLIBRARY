@@ -423,6 +423,11 @@ CODES = {
                               "it was left out of the symbol, as KiCad's symbol does.",
                               "Check in the datasheet that pin {pin} is a cut lead and not connected.",
                               [r"symbol: pin (?P<pin>\S+) \(N\.C\., the cut lead\) left out"]),
+    "datasheet.fuse_pads_numbered": ("The datasheet numbers neither pad of this two-pad fuse, so they were numbered 1 and 2. A "
+                                     "fuse has no polarity, so either way round is the same part. The BOM's designator and "
+                                     "the part search's description both call the part a fuse.",
+                                     "Check the part is a plain two-terminal fuse.",
+                                     [r"pad numbers: the drawing numbers neither pad of this two-pad part"]),
     "symbol.unknown_pin_type": ("The datasheet gives pin types ecadlib does not know ({pins}), so those pins were drawn as "
                                 "passive, which KiCad's ERC and Altium's checks treat as anything goes.",
                                 "Set each listed pin's electrical type in the symbol (input, output, power ...) from the datasheet.",
