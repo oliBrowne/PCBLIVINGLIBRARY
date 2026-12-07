@@ -64,10 +64,9 @@ TOOLS = [
                                              "description": "the same spec as preview_footprint"}, "density": {"type": "string", "enum": ["A", "B", "C"]},
                                     "overwrite": {"type": "boolean"}}}},
     {"name": "preview_symbol",
-     "description": "Lay out an IC symbol with pins grouped by function (power top, ground bottom, control left, ports "
-                    "right; same-name power pins stacked; multi-part above split_pins). Pins come from the datasheet "
-                    "pin table; never invent them. Returns the grouping, parts, problems and an SVG; save writes an "
-                    "Altium .SchLib to the workspace (ask before overwrite).",
+     "description": "Lay out an IC symbol with pins grouped by function (power top, ground bottom, control left, ports right; "
+                    "multi-part above split). Pins come from the datasheet pin table; never invent them. Returns the grouping, "
+                    "problems and an SVG; save writes an Altium .SchLib to the workspace (ask before overwrite).",
      "inputSchema": {"type": "object", "required": ["pins"],
                      "properties": {"pins": {"type": "array", "items": {"type": "object", "required": ["num", "name"],
                                              "properties": {"num": {"type": "string"}, "name": {"type": "string"},
@@ -151,13 +150,11 @@ TOOLS = [
                                     "user": {"type": "string"}, "role": {"type": "string"},
                                     "comment": {"type": "string"}}}},
     {"name": "edit_footprint",
-     "description": "A held part's datasheet footprint, as `ecadlib fp-edit` edits it (hold lines naming it mean this "
-                    "tool). action show (default) lists the pad table as read and the pad-table check, changing "
-                    "nothing. hole (mm; default the IPC-2222 suggestion in the hold line), rename and same_net ask for "
-                    "an edit; undo drops the part's edits. An edit is the person's check against the datasheet, so it "
-                    "is never saved by this call: it answers with a request for the person to answer on the ecadlib "
-                    "page. Once they have, show gives the edited table; then librarian_run with refresh [part] builds "
-                    "the part, which stays held for a person's sign-off.",
+     "description": "A held part's datasheet footprint, as `ecadlib fp-edit` edits it. show (default) lists the pad table and its"
+                    " check, changing nothing. hole (mm; default the hold line's IPC-2222 suggestion), rename and same_net ask "
+                    "for an edit; undo drops the part's edits. An edit is the person's check against the datasheet, so this call "
+                    "never saves it: it answers with a request for the person to answer on the ecadlib page. Then show gives the "
+                    "edited table, and librarian_run with refresh [part] builds the part, held for a person's sign-off.",
      "inputSchema": {"type": "object", "required": ["bom", "part"],
                      "properties": {"bom": {"type": "string"}, "part": {"type": "string"},
                                     "action": {"type": "string", "enum": ["show", "hole", "rename", "same_net", "undo"],
@@ -181,13 +178,12 @@ TOOLS = [
                     "datasheet_batch needs. Sends nothing to the model.",
      "inputSchema": {"type": "object", "required": ["bom"], "properties": {"bom": {"type": "string"}}}},
     {"name": "datasheet_batch",
-     "description": "Every librarian-plan part still missing a symbol or footprint is read by Claude from its datasheet "
-                    "link in one Message Batch (half price), built, marked verify (held until a person checks it), and "
-                    "the release check re-run. Costs money: call datasheet_estimate first, show its `ai` quote and pass "
-                    "approved_usd, the amount the user said yes to; the reads are capped to it and refused if the "
-                    "estimate has gone up. Needs librarian_run first. wait=false (default) submits and returns at once; "
-                    "call again later with the same approved_usd to collect (nothing is paid twice). sync=true: one "
-                    "Messages call per part (full price: the quote differs).",
+     "description": "Every plan part still missing a symbol or footprint is read by Claude from its datasheet in one Message "
+                    "Batch (half price), built, marked verify (held until a person checks it), and the release check re-run. "
+                    "Costs money: call datasheet_estimate first, show its `ai` quote and pass approved_usd, the amount the user "
+                    "said yes to; reads are capped to it and refused if the estimate went up. Needs librarian_run first. wait "
+                    "false (default) submits and returns; call again with the same approved_usd to collect (nothing is paid "
+                    "twice). sync true: one full-price call per part (another quote).",
      "inputSchema": {"type": "object", "required": ["bom", "approved_usd"],
                      "properties": {"bom": {"type": "string"}, "sync": {"type": "boolean", "default": False},
                                     "approved_usd": {"type": "number", "description": "USD the user approved"},
@@ -228,11 +224,10 @@ TOOLS = [
                      "properties": {"bom": {"type": "string"}, "workspace": {"type": "string", "description": "workspace URL (a real push: the configured one)"},
                                     "dry_run": {"type": "boolean", "default": True}}}},
     {"name": "upkeep_run",
-     "description": "Library upkeep checks for a BOM (its librarian plan if any): lifecycle (NRND/EOL, stock-outs), "
-                    "KiCad upstream changes, Altium 365 drift, held changes to released parts. Reports only what is new "
-                    "since the last run; a check missing credentials is skipped and says so. apply=true reconverts "
-                    "KiCad parts whose upstream changed (rewrites library files): only when the user asks. Never opens "
-                    "GitHub issues or PRs (`ecadlib upkeep --github` does).",
+     "description": "Library upkeep for a BOM: lifecycle (NRND/EOL, stock-outs), KiCad upstream changes, Altium 365 drift, held "
+                    "changes to released parts. Reports only what is new since the last run; a check missing credentials says it "
+                    "was skipped. apply true reconverts KiCad parts whose upstream changed (rewrites library files): only when "
+                    "the user asks. Never opens GitHub issues or PRs.",
      "inputSchema": {"type": "object", "required": ["bom"],
                      "properties": {"bom": {"type": "string"},
                                     "checks": {"type": "array", "items": {"type": "string",
@@ -268,12 +263,10 @@ TOOLS = [
                                     "part": {"type": "string", "description": "only this part (MPN, item id, LibRef or GUID)"},
                                     "plan": {"type": "string", "description": "librarian plan.json to compare against"}}}},
     {"name": "propose_rules",
-     "description": "Propose the library rules (ecadlib.toml: naming, required parameters, folders, layers, footprint "
-                    "density, BOM columns) from the user's existing Altium and KiCad libraries, parts tables, BOMs or "
-                    "an Altium 365 component list, each setting with evidence and a confidence. Writes nothing. Show "
-                    "the user the proposal and ask the `questions` (ambiguous settings) in plain words; pass their "
-                    "answers back as choices {key: value} for the final toml. paths default to the --lib folders and "
-                    "uploaded BOMs.",
+     "description": "Propose the library rules (ecadlib.toml) from the user's Altium and KiCad libraries, parts tables, BOMs or "
+                    "an Altium 365 component list, each setting with evidence and a confidence. Writes nothing. Show the proposal"
+                    " and ask its `questions` in plain words; pass the answers back as choices {key: value} for the final toml. "
+                    "paths default to the --lib folders and uploaded BOMs.",
      "inputSchema": {"type": "object",
                      "properties": {"paths": {"type": "array", "items": {"type": "string"},
                                               "description": "folders or files to scan"},
@@ -296,13 +289,11 @@ TOOLS = [
      "inputSchema": {"type": "object", "required": ["toml"],
                      "properties": {"toml": {"type": "string"}, "overwrite": {"type": "boolean", "default": False}}}},
     {"name": "learn_house_style",
-     "description": "Learn the user's house style from their library so new parts match it: naming, description "
-                    "patterns, value notation (1% or ±1%), common parameters, active-low pin notation and example "
-                    "parts. `direction` is the user's own written instruction (e.g. 'IC descriptions start with the "
-                    "function') and wins over the library. ai true also prices having the configured model write a "
-                    "style guide and turn the direction into ecadlib.toml settings; the quote comes back as `ai` and "
-                    "nothing is sent until house_style_guide is called with the approved_usd the user agreed to. Writes "
-                    "house_style.json.",
+     "description": "Learn the user's house style from their library so new parts match it: naming, descriptions, value notation,"
+                    " common parameters, active-low pins, example parts. `direction` is the user's own written instruction and "
+                    "wins over the library. ai true also prices having the model write a style guide and settings from the "
+                    "direction: the quote comes back as `ai`, and nothing is sent until house_style_guide is called with the "
+                    "approved_usd the user agreed to. Writes house_style.json.",
      "inputSchema": {"type": "object",
                      "properties": {"paths": {"type": "array", "items": {"type": "string"},
                                               "description": "library folders or files (default: the --lib folders)"},
@@ -334,12 +325,11 @@ TOOLS = [
                                                          "description": "the user agreed to a model with no known price"},
                                     "dry_run": {"type": "boolean", "default": True}}}},
     {"name": "visual_check",
-     "description": "Visual proof of a part: renders our footprint and symbol next to the datasheet's drawing / "
-                    "pin-table pages and asks Claude whether they match (pitch, pad count and numbering, pin 1, top vs "
-                    "bottom view, body size, pin names/numbers). The Claude call costs money: call with render_only "
-                    "true first (sends nothing; its `ai` is the quote to show the user), then again with approved_usd, "
-                    "the amount they said yes to. Verdict pass / doubt / fail / skipped (no API key), with findings and "
-                    "the image paths to look at yourself.",
+     "description": "Renders our footprint and symbol beside the datasheet's drawing and pin-table pages and asks Claude whether "
+                    "they match (pitch, pads and numbering, pin 1, view, body, pin names). The Claude call costs money: call with"
+                    " render_only true first (sends nothing; its `ai` is the quote to show the user), then again with "
+                    "approved_usd, the amount they said yes to. Verdict pass / doubt / fail / skipped (no API key), with findings"
+                    " and image paths to look at yourself.",
      "inputSchema": {"type": "object", "required": ["target"],
                      "properties": {"target": {"type": "string", "description": "part name, or a workspace path to a "
                                                                                  ".kicad_mod / package spec .json"},
@@ -371,13 +361,12 @@ TOOLS = [
                                                          "description": "the user agreed to a model with no known price"},
                                     "parts": {"type": "array", "items": {"type": "string"}, "description": "only these parts"}}}},
     {"name": "assistant_reads",
-     "description": "Free datasheet reads done by you (the assistant calling this server): no API key, nothing billed, "
-                    "nothing sent to an AI service. Runs the librarian with every datasheet read handed to you, builds "
-                    "the parts you answered and re-runs the release check. Returns ready/held counts and `waiting`, the "
-                    "reads still owed, each with an id: call assistant_read with it, read the pages, then "
-                    "assistant_answer with the JSON. `not_built`: answered reads whose part was not built, and why (fix "
-                    "with replace true). Call again after answering some: a part read from its datasheet may then ask "
-                    "for a second read (kind check), which you read afresh from the pages. Use it instead of ai_quote / "
+     "description": "Free datasheet reads done by you, the assistant calling this server: no API key, nothing billed or sent to "
+                    "an AI service. Runs the librarian with every datasheet read handed to you, builds the parts you answered and"
+                    " re-runs the release check. Returns ready/held counts and `waiting`, the reads still owed, each with an id: "
+                    "call assistant_read with it, read the pages, then assistant_answer with the JSON. `not_built`: answered "
+                    "reads whose part was not built, and why (fix with replace true). Call again after answering: a part may then"
+                    " ask for a second read (kind check), which you read afresh from the pages. Use it instead of ai_quote / "
                     "ai_read with no API key or to pay nothing. Slow: may come back as a job.",
      "inputSchema": {"type": "object", "required": ["bom"],
                      "properties": {"bom": {"type": "string"}, **PAGE}}},
@@ -941,8 +930,8 @@ def _annotate():
         t["title"] = " ".join(WORDS.get(w, w) for w in n.split("_"))
         t["title"] = t["title"][0].upper() + t["title"][1:]
         ro = n in READ_ONLY
-        t["annotations"] = {"title": t["title"], "readOnlyHint": ro, "destructiveHint": (not ro) and n in DESTRUCTIVE,
-                            "openWorldHint": n in OPEN_WORLD}
+        t["annotations"] = {"readOnlyHint": ro, "destructiveHint": (not ro) and n in DESTRUCTIVE,   # (the title once,
+                            "openWorldHint": n in OPEN_WORLD}             # as the tool's own: it is only the name spelt out)
 
 
 _annotate()

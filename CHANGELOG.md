@@ -274,8 +274,8 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
 
 ### Changed
 
-- **Shorter MCP tool descriptions.** The tool list an assistant receives with every request is about 2,700
-  characters shorter (45,392 to under 42,700), with repeated and padded wording cut. Every sentence about cost,
+- **Shorter MCP tool descriptions.** The tool list an assistant receives with every request is about 4,700
+  characters shorter (45,392 to under 40,700), with repeated and padded wording cut and each tool's title sent once. Every sentence about cost,
   your yes, sign-off, what is held and what is refused over MCP is kept. This makes room for new tools.
 - **A package only the BOM names is held until something confirms it.** A line with a maker part number whose
   Footprint cell or description names the package was built on that package with nothing to say the BOM was right:
