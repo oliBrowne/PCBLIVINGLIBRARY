@@ -9,6 +9,7 @@ anywhere. Each read the run needs is written to a folder instead, exactly as the
         request.md      the instructions (the model's system prompt) and the task for this part
         sent.pdf        the PDF pages a model would be sent; page-01.png ... the same pages as pictures
         image-01.png    close-ups of the drawing, where the run makes them
+        zoom-03-1.png   a drawing page (no text layer, or bigger than A4) again in parts, sharp enough to read
         schema.json     the shape the answer must have
         answer.json     <- written by your assistant (Claude Code, Claude Desktop, any chat that reads PDFs/images)
 
@@ -211,7 +212,12 @@ def request(base, job):
            "matching schema.json (no comments, no text around it). Leave a value out, or empty, when the pages do not "
            "print it: a guessed number is worse than none, because ecadlib holds a part with a missing value but may "
            "build a wrong one.", "", "## Files", ""]
-    md += [f"- {f}" for f in files] or ["- (no pages: open the link below)"]
+    md += [f"- {f}" for f in files if not f.startswith("zoom-")] or ["- (no pages: open the link below)"]
+    big = sorted({_zoom_page(f) for f in files if _zoom_page(f)})
+    if big:                                                  # a drawing's small print, sharp enough to read
+        md += [f"- zoom-NN-K.png: {'page' if len(big) == 1 else 'pages'} {', '.join(map(str, big))} again in "
+               "overlapping parts (left to right, then top to bottom), drawn sharper: read the dimensions from these "
+               "parts and how they fit together from the whole page"]
     md += [f"- link (not downloaded here): {u}" for u in links]
     md += ["", "## Task", "", *texts, "", "## Instructions (the model's system prompt)", "", system or "(none)", ""]
     _put(d / "request.md", "\n".join(md))
@@ -236,7 +242,7 @@ def _pages(pdf, d, again=True):
         return []
     have = [f"page-{p:02d}.png" for p in range(1, (n or 0) + 1)]
     if not again and n and all((d / f).is_file() for f in have):
-        return have
+        return have + sorted(f.name for f in d.glob("zoom-*.png"))
     for old in d.glob("page-*.png"):              # a longer PDF's pages from before: not this one's
         m = re.fullmatch(r"page-(\d+)\.png", old.name)
         if m and int(m.group(1)) > (n or 0):
@@ -244,14 +250,77 @@ def _pages(pdf, d, again=True):
                 old.unlink()
             except OSError:
                 pass
-    out = []
+    for old in d.glob("zoom-*.png"):              # drawn again below, for this PDF's own large pages
+        try:
+            old.unlink()
+        except OSError:
+            pass
+    try:
+        from .ds_route import page_texts
+        texts = [x or "" for x in page_texts(pdf) or []]
+    except Exception:
+        texts = None                                # (no text layer read: only a large page is cut up)
+    out, zooms = [], []
     for p in range(1, (n or 0) + 1):
         try:
             _put(d / f"page-{p:02d}.png", PR.render_png(pdf, p, 150))
             out.append(f"page-{p:02d}.png")
         except Exception:
             break                                   # (no renderer here: sent.pdf alone)
+        if len(zooms) < ZOOM_MAX:
+            sparse = texts is not None and len((texts[p - 1] if p <= len(texts) else "") or "") < ZOOM_TEXT
+            zooms += _zooms(PR, pdf, p, d, ZOOM_MAX - len(zooms), sparse)
+    return out + zooms
+
+
+ZOOM_PAGE_PT, ZOOM_MAX, ZOOM_SEND, ZOOM_TEXT = 1050, 24, 8, 200
+# A page longer than legal (1008 pt), or one with next to no text layer (a drawing scanned or drawn as strokes, whose
+# numbers are only in the picture), is also drawn in overlapping parts, each about 1,500 px. A picture is shrunk to
+# about 1,568 px before a model sees it: a whole drawing page is then 100-140 dpi and its small print can't be read
+# (Molex 47553's A3 sales drawing on a letter page, 2026-12-07). 24 parts at most; assistant_read sends 8 at a time.
+
+
+def _tiles(w, h, sparse=False):
+    """A w x h pt page -> [((left, right), (top, bottom)) as fractions, ...], a tenth of overlap between parts:
+    letter-size parts for a large page, quarters for a drawing with no text layer, none for any other page."""
+    import math
+    if max(w, h) > ZOOM_PAGE_PT:
+        nx, ny = (math.ceil(w / 612 - 0.05), math.ceil(h / 792 - 0.05)) if h >= w else \
+            (math.ceil(w / 792 - 0.05), math.ceil(h / 612 - 0.05))
+    elif sparse:
+        nx = ny = 2
+    else:
+        return []
+    nx, ny = max(nx, 1), max(ny, 1)
+    if nx * ny < 2:
+        return []
+
+    def cuts(k):
+        return [(max(0.0, i / k - 0.05), min(1.0, (i + 1) / k + 0.05)) for i in range(k)]
+    return [(c, r) for r in cuts(ny) for c in cuts(nx)]
+
+
+def _zooms(PR, pdf, p, d, room, sparse):
+    try:
+        w, h = PR.page_size(pdf, p)
+        tiles = _tiles(w, h, sparse)[:room]
+    except Exception:
+        return []
+    out = []
+    for k, (cols, band) in enumerate(tiles, 1):
+        long_in = max(w * (cols[1] - cols[0]), h * (band[1] - band[0])) / 72
+        dpi = int(min(300, max(150, 1500 / long_in)))
+        try:
+            _put(d / f"zoom-{p:02d}-{k}.png", PR.render_png(pdf, p, dpi, band=band, cols=cols))
+        except Exception:
+            break
+        out.append(f"zoom-{p:02d}-{k}.png")
     return out
+
+
+def _zoom_page(name):
+    m = re.fullmatch(r"zoom-(\d+)-\d+\.png", name)
+    return int(m.group(1)) if m else None
 
 
 def _has_pages(d):
@@ -436,7 +505,7 @@ def _files(d):
 
 
 def _pics(d):
-    return [f for f in _files(d) if re.match(r"(page|image)-\d+\.(png|jpg)$", f)]
+    return [f for f in _files(d) if re.match(r"(?:(page|image)-\d+|zoom-\d+-\d+)\.(png|jpg)$", f)]
 
 
 def schema_id(d):
@@ -458,6 +527,7 @@ def describe(base, d):
     r = {"id": d.name, "part": job.get("name") or job.get("part"), "mpn": job.get("part"), "kind": k,
          "what": KIND_SAYS[k], "package_hint": job.get("package"), "link": job.get("url") or None,
          "pages": sum(f.startswith("page-") for f in pics), "close_ups": sum(f.startswith("image-") for f in pics),
+         "zooms": sum(f.startswith("zoom-") for f in pics),
          "has_pdf": (d / "sent.pdf").is_file(), "schema_id": schema_id(d), "answered": (d / "answer.json").is_file()}
     if not _has_pages(d):
         r["needs_pdf"] = str(pdf_folder(base) / pdf_name(job.get("part")))
@@ -502,6 +572,7 @@ def handout(base, rid, pages=None, max_pages=6, text=True, schema=True, pictures
     rest = [p for p in want if p not in send]
     chosen = [f"page-{p:02d}.png" for p in send if f"page-{p:02d}.png" in page_pics]
     chosen += [f for f in pics if f.startswith("image-")]     # close-ups of the drawing: always, they are the point
+    chosen += [f for f in pics if _zoom_page(f) in send][:ZOOM_SEND]   # a sent drawing page's parts
     out = {"read": info, "text": (d / "request.md").read_text(encoding="utf-8"),
            "files": {f: str((d / f).resolve()) for f in _files(d) if f != "answer.json"},
            "sent_pages": send, "more_pages": rest}
