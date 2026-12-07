@@ -5,6 +5,7 @@
     validate(record)               -> schema problems ([] = a good record); what the store repo's checks run
     build(record, out_dir)         -> the part's files rebuilt from the record alone + a plan item for release_check
     level(record) / agree(a, b) / pins_hash(...) / add_evidence(record, entry) / merge(existing, incoming)
+    claims_hash(record) / counts(record, entry) / independent(record, a, b) / uncounted(record, entry)
 
 What may be shared. Only a part the release check passed (status ready, the check run again now finds nothing,
 no --allow override, no open verify note or hold) whose symbol AND footprint came from an allowed source:
@@ -28,11 +29,17 @@ geometry hash (fp_share.digest, HASH_V), the pin-to-pad map (pin N on pad N: wha
 ecadlib version, the datasheet reader's provider and model when it was read, the hashes, the check rules run clean).
 
 Trust (level): `confirmed` when the evidence that attests the record's whole drawing (its footprint_hash, pins_hash
-AND text_hash are the record's: _confirms) holds a `signoff`, a `kicad-exact` entry, or `build` entries from two
-contributors; else `checked`. An entry with the same pads and pins but another drawing (another text_hash: other silk,
-fab or courtyard lines, text, attributes, symbol graphics) still merges as evidence, but confirms nothing. One
-contributor counts once, whatever reader models their builds used. A disputed record is `checked` (second opinion
-only). Two records agree when the pads (geometry hash, same digest version) and the pins (pins_hash: pin number,
+AND text_hash are the record's: _confirms) holds a `signoff`, a `kicad-exact` entry, or two INDEPENDENT `build`
+entries; else `checked`. Two builds are independent (independent()) only when they are two datasheet reads by two
+different reader models, from two contributors (or both from a store maintainer's seed run). Two runs of the same
+code on the same input are one build however many people ran it: a record whose symbol or footprint came from
+ecadlib's standard tables or the KiCad libraries is never confirmed by builds (it needs a sign-off or a `kicad-exact`
+entry), nor is a pair read by the same model, or by a model that is not named. A build counts toward `confirmed`
+(counts()) only when it also attests the record's claims (claims_hash: both sources, the footprint's spec, the
+package, the body height: its `claims` field; an entry without one, as every entry made before the field existed,
+never counts) and was made by ecadlib MIN_CONFIRM_ECADLIB or newer. An entry with the same pads and pins but another
+drawing (another text_hash: other silk, fab or courtyard lines, text, attributes, symbol graphics) still merges as
+evidence, but confirms nothing. A disputed record is `checked` (second opinion only). Two records agree when the pads (geometry hash, same digest version) and the pins (pins_hash: pin number,
 normalised name with its active-low bar, KiCad electrical type, pad, and the footprint's mounting-pad count) are the
 same.
 
@@ -67,7 +74,15 @@ FIELDS = {"key": {"maker", "mpn", "key"}, "part": {"description", "datasheet", "
           "body": {"height_mm", "height_src", "model"}}
 DATASHEET = {"url", "sha256", "revision"}
 EVIDENCE = {"kind", "by", "at", "ecadlib", "reader", "footprint_hash", "pins_hash", "text_hash", "checks"}
-EVIDENCE_MORE = {"revision"}                    # a sign-off: the datasheet revision it was checked against
+EVIDENCE_MORE = {"revision", "claims"}          # a sign-off: the datasheet revision it was checked against; a build:
+#                                                 claims_hash of the record it was shared in (what it attests beyond
+#                                                 the drawing: the sources, the spec, the package, the body height)
+CLAIMS_V = 1
+# The oldest ecadlib whose build counts toward `confirmed` (level). RAISE IT to the new version with every release that
+# changes which source a part is taken from, how a land is drawn from a read, or what a part is held for: a build by an
+# older ecadlib then stops confirming (the record drops to `checked`: compared, never used on its own), so a mistake
+# an older version made the same way on two computers is not taken past the fix.
+MIN_CONFIRM_ECADLIB = "0.4.1"
 KINDS = ("build", "signoff", "kicad-exact")
 STATUSES = ("active", "disputed")
 MAX_BYTES = 400_000
@@ -444,7 +459,7 @@ def from_item(item, base=".", rules=None, by="", lock=None, at=None):
         "kind": "build", "by": str(by or ""), "at": at or _now(), "ecadlib": __version__,
         "reader": {"provider": str(ds.get("provider") or ""), "model": str(ds.get("model") or "")}
         if read and ds else None,
-        "footprint_hash": h, "pins_hash": pins_hash(rec), "text_hash": rec["text_hash"],
+        "footprint_hash": h, "pins_hash": pins_hash(rec), "text_hash": rec["text_hash"], "claims": claims_hash(rec),
         "checks": [r for r in RC.RULES if not (r == "parity" and mode == "off")]})
     bad = validate(rec)                             # never a record the store (or this module) would refuse
     if bad:
@@ -609,26 +624,93 @@ def rehash(record):
     record["text_hash"] = text_hash(record)
     for e in record.get("evidence") or []:
         e.update(footprint_hash=fp.get("hash"), pins_hash=pins_hash(record), text_hash=record["text_hash"])
+        if "claims" in e:                           # (an entry that never attested the claims is not made to)
+            e["claims"] = claims_hash(record)
     return record
+
+
+def claims_hash(record):
+    """Hash (32 hex digits) of what a record says about the part beyond its drawing and pins, which decides holds on
+    the computer that uses it: where the symbol and the footprint came from, the footprint's spec (the package
+    dimensions a land check compares), the package name and the body height. A `build` entry carries the claims_hash
+    of the record it was shared in (`claims`); one whose claims are not the record's, or that names none, attests the
+    drawing only and does not count toward `confirmed` (counts)."""
+    fp, sym = record.get("footprint") or {}, record.get("symbol") or {}
+    return SK.digest({"v": CLAIMS_V, "symbol": sym.get("source"), "footprint": fp.get("source"),
+                      "spec": fp.get("spec"), "package": (record.get("part") or {}).get("package"),
+                      "height_mm": (record.get("body") or {}).get("height_mm")})[:32]
+
+
+def _version(v):
+    """A version text as numbers to compare ((0,) for anything that is not one: older than every version)."""
+    return tuple(int(x) for x in re.findall(r"\d+", v)[:4]) if isinstance(v, str) and re.match(r"\d+(\.\d+)+", v) \
+        else (0,)
+
+
+def _reader(e):
+    """The reader model a build names (lower case), or "" when it names none."""
+    r = e.get("reader")
+    return str(r.get("model") or "").strip().lower() if isinstance(r, dict) else ""
+
+
+def uncounted(record, e):
+    """Why a `build` entry does not count toward `confirmed` ("" when it does): another drawing, no or other claims,
+    an ecadlib older than MIN_CONFIRM_ECADLIB, no contributor name."""
+    if not _confirms(record, e):
+        return "it attests another drawing (or other pads and pins) than the record's"
+    if not e.get("by"):
+        return "it names no contributor"
+    if not isinstance(e.get("claims"), str) or not e.get("claims"):
+        return "it does not say which sources, spec and package it was built with (made before builds recorded that)"
+    if e.get("claims") != claims_hash(record):
+        return "it was built with other sources, another spec, package or body height than the record states"
+    if _version(e.get("ecadlib")) < _version(MIN_CONFIRM_ECADLIB):
+        return (f"it was made by ecadlib {str(e.get('ecadlib'))[:20]}, older than {MIN_CONFIRM_ECADLIB} (the oldest "
+                "whose builds confirm)")
+    return ""
+
+
+def counts(record, e):
+    """This `build` entry may count toward `confirmed` (uncounted says why not)."""
+    return isinstance(e, dict) and e.get("kind") == "build" and not uncounted(record, e)
+
+
+def builds_can_confirm(record):
+    """Builds can confirm this record at all: both its symbol and its footprint were read from the datasheet. A half
+    from ecadlib's standard tables or the KiCad libraries is the same code run on the same input on every computer,
+    so a second build of it shows nothing new (such a record is confirmed by a sign-off or a `kicad-exact` entry)."""
+    return all(kind_of((record.get(h) or {}).get("source")) == "datasheet" for h in ("symbol", "footprint"))
+
+
+def independent(record, a, b, maintainers=()):
+    """Two `build` entries of the record that count (counts) are two independent builds: the record is a datasheet
+    read (builds_can_confirm), the two name different reader models (a build that names none is independent of
+    nothing), and they come from two contributors or both from a store maintainer (whose seed run with two models can
+    be checked; a contributor's own word for it cannot)."""
+    if not builds_can_confirm(record):
+        return False
+    ra, rb = _reader(a), _reader(b)
+    if not ra or not rb or ra == rb:
+        return False
+    return a.get("by") != b.get("by") or a.get("by") in set(maintainers)
 
 
 def level(record, trusted=None, maintainers=()):
     """'confirmed' or 'checked' (module doc): only evidence with the record's own pads, pins and text_hash counts.
     trusted: contributor names whose evidence counts (None: everyone's).
     maintainers: names (the store's own, store.json) whose two builds with two different AI models count as two:
-    a contributor's own word for which model read the datasheet cannot be checked, a maintainer's seed run can."""
+    a contributor's own word for which model read the datasheet cannot be checked, a maintainer's seed run can.
+    Anything this cannot read is `checked`."""
     if record.get("status") != "active":
         return "checked"
     ev = [e for e in record.get("evidence") or [] if isinstance(e, dict) and _confirms(record, e)
           and (trusted is None or e.get("by") in trusted)]
     if any(e.get("kind") in ("signoff", "kicad-exact") for e in ev):
         return "confirmed"
-    builds = [e for e in ev if e.get("kind") == "build" and e.get("by")]
-    if len({e["by"] for e in builds}) >= 2:
+    builds = [e for e in ev if counts(record, e)]
+    if any(independent(record, a, b, maintainers) for i, a in enumerate(builds) for b in builds[i + 1:]):
         return "confirmed"
-    models = {(e["reader"].get("provider"), e["reader"].get("model")) for e in builds
-              if e["by"] in set(maintainers) and isinstance(e.get("reader"), dict) and e["reader"].get("model")}
-    return "confirmed" if len(models) >= 2 else "checked"
+    return "checked"
 
 
 def add_evidence(record, entry):
@@ -1053,6 +1135,8 @@ def _evidence(p, record, hashes):
             p.append(f"{w}: pins_hash does not match the record's pins and pin_map")
         if not isinstance(e.get("text_hash"), str) or not re.fullmatch(r"[0-9a-f]{32}", e["text_hash"]):
             p.append(f"{w}: text_hash is the text_hash of the build it attests (32 hex digits)")
+        if "claims" in e and not (isinstance(e["claims"], str) and re.fullmatch(r"[0-9a-f]{32}", e["claims"])):
+            p.append(f"{w}: claims is the claims_hash of the record it was built as (32 hex digits)")
 
 
 # ---------------------------------------------------------------- the part from the record alone
