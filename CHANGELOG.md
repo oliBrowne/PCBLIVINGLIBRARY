@@ -97,6 +97,9 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **Datasheet reads see what each dimension means for each package type.** The read's schema kept only the first
+  sentence of each dimension's description, so a gull-wing part (DPAK, SOIC) was told only the chip meaning of
+  body length; it now carries the whole description (gull-wing body length runs along the pin rows).
 - **Shared store (still switched off): a snapshot is dated by when the store made it**, not by its download. One
   made more than 9 days ago, or with no date, builds no part.
 - **Shared store: only two datasheet reads by two different AI models, from two contributors, confirm a part**, and
