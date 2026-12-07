@@ -9,6 +9,11 @@ a minor release may change command-line options and file formats.
 
 ### Added
 
+- **HTML BOM pages are read.** A BOM saved as a web page (KiCad's HTML BOM script, KiBoM's HTML output, Altium's
+  HTML export, or a web tool's `.xls` that is really HTML) was refused with "open it in Excel". ecadlib now reads the
+  page's BOM table itself, merged header cells included. A page with no BOM table (an interactive BOM), with two
+  BOM tables, or with cells that cannot be read for sure (a table, form field, struck-out or hidden text inside a
+  cell) is refused with a clear message rather than guessed. Found on real open-source BOMs: 16 pages now read.
 - **`edit_footprint` over MCP.** A held through-hole part whose datasheet prints no hole said "confirm it with
   `ecadlib fp-edit ... hole`", which an assistant with no shell (Claude Desktop) could not do. The new tool shows the
   pad table and asks you for the hole, renumbered pads or pads on one net on the ecadlib page, as `approve_part`
@@ -97,6 +102,15 @@ From the 2026-11-23 code review. None of these was seen being used.
   with the wrong MPN and footprint. An `.xlsx` cell with a carriage return or tab (Excel stores `_x000D_`,
   `_x0009_`) is read as Excel shows it, not with `_x000D_` on the end of the part number. A Qty or designator cell
   of thousands of pasted digits is read as text; it ended triage with an internal error.
+- **A resistor Value written as a plain number is read as ohms when it can be nothing else.** `22`, `4.7`, `0`,
+  `49.9 1%` on R1 with no part number were held with only "Description is empty" (136 of 575 real open-source
+  BOMs). They are now described (`RES 22Ω 0402`) and released like `22R`: 359 parts on those BOMs, none lost. A
+  three- or four-digit number (`100`, `2150`) is read as ohms only when the same BOM writes two or more resistors
+  with k or M (`10k`, `4k7`), holds no chip code or size as a resistor Value (`103`, `0603`) and the number is an
+  E24 / E96 resistance; otherwise `100` may be the code for 10 Ω and the part stays held, as before. Still held: a
+  designator that is not R<number> (F1, RN1, RV1), a `Unit` / `Resistance` column or a unit in the Value header, a
+  part number that is not read or reads another value, a description naming another value (on any line built as
+  the same part), and power-rating fractions (`0.25`). Capacitors and inductors are unchanged.
 - **KiCad export: a part whose footprint step fails is left out and reported**, instead of being published with an
   empty footprint field. An earlier exported version of the part is kept.
 - **DbLib sync: a row you typed in by hand is never rewritten or pruned.** Its part is reported as an error;
