@@ -311,9 +311,28 @@ def test_a_land_checked_by_hand_scores_a_part_any_source_built():
     mine = B.numbers(_fp([(n, x, y, 1.3, 0.595) for n, x, y in ee]))
     sc = S.score(mine, ref, None, None, None)
     assert not sc["pass"] and R.other_source_land("easyeda", sc, er.get(c["mpn"]), mine) is False
-    maker = B.numbers(_fp([(n, x * 3.25 / 3.15, y, 1.0, 0.8) for n, x, y in ee]))
+    maker = dict(B.numbers(_fp([(n, x * 3.25 / 3.15, y, 1.0, 0.8) for n, x, y in ee])), courtyard=[-4.0, -2.0, 4.0, 2.0])
     sc = S.score(maker, ref, None, None, None)
     assert R.other_source_land("easyeda", sc, er.get(c["mpn"]), maker) is True
+
+
+def test_a_hand_checked_land_does_not_excuse_a_slid_pad_or_a_courtyard_off_the_pads():
+    """Review 2026-12-07: the land's numbers check pad size and the distance across the rows only. A pad slid along its
+    row into its neighbour, or a courtyard missing or not around the pads, is still a miss for a part no read built."""
+    from ecadlib import footprint_bench as B
+    from ecadlib.eval import runner as R, score as S
+    c, er, ref = _case("ISL8117FVEZ")
+    std = _std("HTSSOP-16-1EP_4.4x5mm_P0.65mm_EP3x3mm")
+    slid = B.numbers(std)
+    slid["pads"] = [[p[0], p[1], p[2] + (0.3 if p[0] == "5" else 0)] + list(p[3:]) for p in slid["pads"]]
+    sc = S.score(slid, ref, None, None, None)
+    assert not sc["pass"] and R.other_source_land("standard", sc, er.get(c["mpn"]), slid) is False
+    bare = dict(B.numbers(std), courtyard=[])
+    sc = S.score(bare, ref, None, None, None)
+    assert R.other_source_land("standard", sc, er.get(c["mpn"]), bare) is False
+    tiny = dict(B.numbers(std), courtyard=[-0.5, -0.5, 0.5, 0.5])
+    sc = S.score(tiny, ref, None, None, None)
+    assert R.other_source_land("standard", sc, er.get(c["mpn"]), tiny) is False
 
 
 if __name__ == "__main__":

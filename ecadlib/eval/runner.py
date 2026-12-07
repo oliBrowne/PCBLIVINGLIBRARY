@@ -714,6 +714,18 @@ def other_source_land(src, sc, errata, mine):
     with no hand-checked land KiCad's verdict stands."""
     if src in ("datasheet", "none") or sc["pass"] or (sc["fields"].get("pads") or {}).get("ok", True):
         return False
+    # with no read behind it nothing places the pads along their row or draws the courtyard: the land's numbers check
+    # only the pads' size and their distance across the rows, so a pad slid along its row (into its neighbour) must
+    # still sit on KiCad's place, and a courtyard that differs must at least enclose every pad (review 2026-12-07)
+    t = S.TOL
+    if ((sc["fields"]["pads"].get("worst") or {}).get("row", 0) > t["pos"] + 1e-9
+            or any("copper gap" in str(e) for e in sc["fields"]["pads"].get("error", "").split(";"))):
+        return False
+    if not (sc["fields"].get("courtyard") or {}).get("ok", True):
+        cy, pads = (mine or {}).get("courtyard"), [p for p in (mine or {}).get("pads") or [] if not p[5]]
+        if not cy or not pads or any(p[1] - p[3] / 2 < cy[0] - 1e-6 or p[1] + p[3] / 2 > cy[2] + 1e-6
+                                     or p[2] - p[4] / 2 < cy[1] - 1e-6 or p[2] + p[4] / 2 > cy[3] + 1e-6 for p in pads):
+            return False
     return bool(hand_land(errata, mine, None, sc["fields"], None))
 
 
