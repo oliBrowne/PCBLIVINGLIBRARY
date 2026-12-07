@@ -528,7 +528,8 @@ def test_fill_plan_and_cli():
         for n in ("DSPART1", "DSPART2"):
             assert after[n]["source"]["footprint"].startswith("datasheet:") and after[n]["status"] == "held"
             assert any(r.startswith("verify: datasheet reader output") for r in after[n]["hold_reasons"])
-        assert after["RES-0603-10k"]["status"] == before["RES-0603-10k"]["status"] == "ready"
+        assert after["RES-0603-10k"]["status"] == before["RES-0603-10k"]["status"]       # untouched by the batch
+        assert after["RES-0603-10k"]["hold_reasons"] == before["RES-0603-10k"]["hold_reasons"]
         assert "DSPART1" in (Path(d) / "out" / "release_check.md").read_text()
         state = json.loads((Path(d) / "out" / "librarian_state.json").read_text())
         assert state["DSPART1"]["footprint"]["file"]
