@@ -265,7 +265,8 @@ SAID_CELL_MAX = 1000                                              # characters o
 # signed URL; a designator list of a big decoupling group runs to thousands of characters, so it gets the most a
 # spreadsheet cell can hold at all (Excel's 32,767), and the designator readers are linear in its length.
 CELL_MAX = 1000
-CELL_MAX_BY_FIELD = {"designator": 32767, "datasheet": 4000}
+CELL_MAX_BY_FIELD = {"designator": 32767, "datasheet": 4000, "description": 4000}   # a generic part's description
+#                     runs to 1,500 characters in real BOMs (Flux.ai); none seen is over 2,000
 CELL_MAX_ANY = max(CELL_MAX_BY_FIELD.values())                    # any cell at all, before the header is known
 
 
@@ -287,6 +288,30 @@ def _blank_long_cells(df, caps, long_cells):
                 long_cells.setdefault(df.index[k], []).append((j, n, cap))
             if n > cap or not n:
                 df.iat[k, j] = ""
+
+
+# what read_bom itself puts on a line (notes, hold reasons, the cells of unmapped columns joined): not a cell
+# (and not the designator list: a spreadsheet's cell is capped above; a schematic reader joins the references of
+# one part itself, and thousands of test points on one line are an ordinary line; its readers are linear)
+_NOT_CELLS = ("bom_note", "bom_hold", "other_cells", "designator")
+
+
+def cap_lines(lines):
+    """The same cap for the lines of EVERY reader (a spreadsheet's cells are emptied before they are searched, above;
+    a KiCad schematic's or netlist's fields and an Altium project's parameters come here as they were written): a
+    field longer than its cap is emptied and the line held with the reason, so no later search runs on it (one
+    Footprint field of 20,000 characters in a .kicad_sch took 23 s, 80,000 over three minutes). In place."""
+    for ln in lines:
+        for f, v in list(ln.items()):
+            if not isinstance(v, str) or f in _NOT_CELLS:
+                continue
+            cap = CELL_MAX_BY_FIELD.get(f, CELL_MAX)
+            if len(v) > cap:
+                ln[f] = ""
+                ln["bom_hold"] = "; ".join(x for x in (ln.get("bom_hold"), (
+                    f"the cell under {f!r} is {len(v)} characters long (the most read there is {cap}) and "
+                    "was not read: what it says about the part is not known: shorten the cell")) if x)
+    return lines
 
 
 def admin_header(header):
@@ -819,6 +844,13 @@ def _json_not_bom(p):
 
 
 def read_bom(path, columns=None, rules=None, root=None):
+    """(lines, mapping) of a BOM file, a KiCad schematic / netlist or an Altium project (_read_bom), every line's
+    fields within the cell caps whatever read them (cap_lines)."""
+    lines, mapping = _read_bom(path, columns, rules, root)
+    return cap_lines(lines), mapping
+
+
+def _read_bom(path, columns=None, rules=None, root=None):
     """columns: the rules' [bom] columns ({field: header}), applied over the fuzzy header match. rules: for an Altium
     project, the house parameter names to read the MPN / manufacturer from (default: ecadlib.toml found from the project).
     root: a KiCad schematic's sub-sheets and an Altium project's documents must be inside this folder (servers pass
@@ -1064,8 +1096,11 @@ def read_bom(path, columns=None, rules=None, root=None):
         q = re.fullmatch(r"(\d{1,18}),000", d.get("qty", "")) if decimal_comma else None
         if q and count_refs(d.get("designator", "")) == int(q.group(1)):   # a ';' (decimal-comma) CSV: '1,000' on one
             d["qty"] = q.group(1)                                        # designator is 1,000 = 1 piece
-        if _is_total(d) or not any(v for f, v in d.items() if f not in ("qty", "dnp", "fitted", "bom_note", "bom_hold")):
-            continue                                                     # 'Total;;;12' footer / a bare sum, not a part
+        if _is_total(d) or not any(v for f, v in d.items() if f not in ("qty", "dnp", "fitted", "bom_note", "bom_hold")
+                                   and not (f == "designator" and not re.search(r"[^\s,;]", v))):
+            continue                                                     # 'Total;;;12' footer / a bare sum, not a part;
+            # nor a row of empty cells whose Designator is only ',,' (a real export's first row: it became a held
+            # part with no name, which the commands that read the plan back then refused)
         if _not_a_part(d):                                               # 'Resistors' heading, 'Notes: ...' row
             skipped += 1
             continue

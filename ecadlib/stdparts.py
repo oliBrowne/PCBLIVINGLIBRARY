@@ -823,18 +823,26 @@ CHIP_WORD = {"R", "C", "L", "D", "F", "LED", "CP", "RES", "CAP", "IND", "FUSE", 
 # part number's suffix ('FV1206-1', '0603-2Pin')
 _VALUE_AFTER = re.compile(r"-\d+(?:[.,]\d+)?\s*(?:[kKMR]\d*|[pnuµ]F|[nuµm]H|%|V|W|ohm|Ω)(?![A-Za-z])")
 _CHIP_GLUE = re.compile(r"(?:" + "|".join(sorted(CHIP_WORD, key=len, reverse=True)) + r")-?", re.I)
+_GLUE_WINDOW = 80                       # characters before a size code that can be glued to it (the longest chip
+#                                         word is far shorter)
+_DASH_DIGIT, _LETTER = re.compile(r"-\d"), re.compile(r"[A-Za-z]")
+_METRIC_AFTER = re.compile(r"M(?:etric)?(?![A-Za-z])", re.I)
+_IPC_NAME_BEFORE = re.compile(r"(?:RES|CAP|IND|LED|DIO|FUS)C$", re.I)
 
 
 def _in_part_number(t, a, b):
     """A size code at t[a:b] that is part of a part number or an array, not a chip size: glued to letters other than
     a chip word ('SRR1210A', 'XxL4020', 'CMR-1206S', '0603USB', 'MAPI-2010', 'ASPIAIG-F4020'), to other digits by a
     dash ('43045-1210', 'FV1206-1', '0603-2Pin'), or a count of chips ('4x0603')."""
-    before, after = t[:a], t[b:]
+    # only the text next to the code is looked at, so the time does not grow with the text's length (a footprint
+    # field of 20,000 characters took 20 s when every code searched all the text before it; review 2026-12-06 C4).
+    # The answer is the same: a run of glued characters longer than the window is no chip word either
+    before = t[max(0, a - _GLUE_WINDOW):a]
     glue = re.search(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*-?$", before)
     if glue and not _CHIP_GLUE.fullmatch(glue.group(0)):
         return True
-    if re.match(r"-\d", after) and not _VALUE_AFTER.match(after) or \
-            re.match(r"[A-Za-z]", after) and not re.match(r"M(?:etric)?(?![A-Za-z])", after, re.I):
+    if _DASH_DIGIT.match(t, b) and not _VALUE_AFTER.match(t, b) or \
+            _LETTER.match(t, b) and not _METRIC_AFTER.match(t, b):
         return True
     return False
 
@@ -854,6 +862,13 @@ def _chip_dims(t):
     return None
 
 
+# The most of a text chip_size reads. Every field of a BOM line is capped where it is read (bom_triage.cap_lines:
+# 4,000 characters at most, a longer one holds the line), so no reader's text is cut here, joined fields included;
+# the bound is for a direct caller: a few of the searches below still grow with the square of the length (80,000
+# characters took 5 s), and 16,000 take a quarter of a second
+CHIP_TEXT_MAX = 16000
+
+
 def chip_size(text, strict=False):
     """Imperial size code from a footprint / description text, or None. Bare 4-digit codes are imperial (the
     industry default); metric needs a marker (1608Metric, 1608M, '0603 (1608)' gives both and they must agree).
@@ -861,23 +876,26 @@ def chip_size(text, strict=False):
     text means the text names that part's own land, so no size at all ('L_Coilcraft_0805HQ_2012Metric',
     'R_Shunt_Vishay_WSK2512_6332Metric', 'Anaren_0805_2012Metric-6'); a description keeps its other codes."""
     t = str(text or "")
+    if len(t) > CHIP_TEXT_MAX:                      # a direct caller's text longer than any field a reader passes
+        cut = max((m.end() for m in re.finditer(r"[^A-Za-z0-9.]", t[CHIP_TEXT_MAX - 200:CHIP_TEXT_MAX])), default=0)
+        t = t[:CHIP_TEXT_MAX - 200 + cut] if cut else ""            # cut between words, never inside a code
     found, glued = set(), False
     m = re.search(r"(?:RES|CAP|IND|LED|DIO|FUS)C(\d{4})X\d+", t, re.I)       # IPC-7351 names: RESC1608X55N
     if m and m.group(1) in METRIC:
         found.add(METRIC[m.group(1)])
+    dims = _chip_dims(t)                                            # once: the body 'L x W' the text gives
     for m in re.finditer(r"(?<![0-9])(\d{4,5})\s*(?:_?Metric|M)(?![A-Za-z0-9])", t, re.I):
         if re.match(r"[\s:,(\[-]*\d{4,5}(?![0-9.])", t[m.end():]):
             continue                                                # '0603 Metric 1608': read below
         if m.group(1) in METRIC:
             found.add(METRIC[m.group(1)])
-            if _chip_dims(t) and _chip_dims(t) != METRIC[m.group(1)]:     # '0603 Metric (1.6 x 0.8 mm)': the body
-                found.add(f"conflict:{m.group(1)} metric, body {_chip_dims(t)}")   # disagrees: held
+            if dims and dims != METRIC[m.group(1)]:                # '0603 Metric (1.6 x 0.8 mm)': the body
+                found.add(f"conflict:{m.group(1)} metric, body {dims}")   # disagrees: held
             glued |= bool(re.match(r"-\d", t[m.end():]))           # 'Metric-6': a 6-pad part on that size
     # a metric / mm word next to the code, not glued to it: '0603 (metric)', 'Metric 0603', 'mm: 0603', '0603 [mm]'.
     # 'mm' counts only in brackets or before a colon ('0603, mm' and 'mm 0603' are unclear); a word between two codes
     # belongs to the one after it ('0603 [Metric 1608]', '0603 size, metric 1608': 1608 is the metric code); body
     # dimensions in the text ('1.6x0.8') that fit the imperial reading decide for it
-    dims = _chip_dims(t)
     # an imperial / inch word names its code imperial ('1608 Metric - 0603 Imperial', 'Imperial 0603'): the word right
     # after a code is that code's, else the code right after it takes it (R-FX9-5)
     imp = {}
@@ -936,7 +954,7 @@ def chip_size(text, strict=False):
         if code in IMPERIAL and unclear and code != dims and not _in_part_number(t, m.start(), m.end()):
             found.add(f"conflict:{code} imperial or metric?")
             continue
-        if code in IMPERIAL and not re.search(r"(?:RES|CAP|IND|LED|DIO|FUS)C$", t[:m.start()], re.I):
+        if code in IMPERIAL and not _IPC_NAME_BEFORE.search(t[max(0, m.start() - 4):m.start()]):
             if _in_part_number(t, m.start(), m.end()):
                 glued = True
             else:
