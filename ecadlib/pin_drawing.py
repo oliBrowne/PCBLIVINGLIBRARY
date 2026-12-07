@@ -573,6 +573,29 @@ def _pad_said(about, at, want):
     return None, None
 
 
+PIN_TABLE = re.compile(r"(?i)\b(?:pin|terminal)s?\b[^\n]{0,40}\b(?:functions?|descriptions?|definitions?|assignments?)\b")
+PIN_TABLE_ON = re.compile(r"(?i)\b(?:pin|terminal)s?\b[^\n]{0,60}\(\s*cont(?:inued|'d|\.)?\s*\)")
+
+
+def pad_pages(texts, page_list, deep=4):
+    """The pages whose text may say what the exposed pad is: the drawing's pages, and after each the pages its pin
+    table goes on over ('Table 7-1. Pin Functions (continued)' in the page's first lines; the pad's row is the table's
+    last, so it is often there: BQ25601, replay 2026-12-07). Every doubt rule of pad_is_ground reads those pages too."""
+    out = []
+    for p in page_list:
+        if p not in out:
+            out.append(p)
+        if not isinstance(p, int) or not PIN_TABLE.search(str((texts or {}).get(p) or "")):
+            continue
+        for q in range(p + 1, p + 1 + deep):
+            head = "\n".join([x for x in str((texts or {}).get(q) or "").split("\n") if x.strip()][:3])
+            if not PIN_TABLE_ON.search(head):
+                break
+            if q not in out:
+                out.append(q)
+    return out
+
+
 def pad_is_ground(name, texts, page_list, pins=()):
     """None when the text of the drawing's pages says the exposed / thermal pad is the ground the symbol names it
     (review 2026-12-06 D1: setting the pad pin aside confirmed its net name with nothing), else why not. Evidence is
@@ -953,7 +976,7 @@ def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=
             if texts is None:                                 # 'VSS') claims the pad is that net: the page must say so
                 from .pin_text import page_texts
                 texts = page_texts(data)
-            why = pad_is_ground(pad[1], texts, page_list, pins)
+            why = pad_is_ground(pad[1], texts, pad_pages(texts, page_list), pins)
             if why:
                 return {"status": "unchecked", "why": f"the drawing leaves the exposed pad out and the symbol names it "
                         f"{pad[1]} (pin {pad[0]}): {why}", "drawing": mapping}

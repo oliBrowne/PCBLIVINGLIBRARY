@@ -108,7 +108,8 @@ From the 2026-11-23 code review. None of these was seen being used.
     nothing of the pad), and a pad the page calls a drain, cathode, output or input, ties to ground through a
     capacitor or resistor, or names in capitals (`Exposed pad = BOOT`) is held, as is a `VSS` the page gives a
     voltage. A table row is no longer read into the next row, so "Thermal pad - Connect to GND" above an `NC` row
-    is confirmed. A pin named for the pad
+    is confirmed. When the pin table goes on over the page ("Pin Functions (continued)"), that page is read
+    for the pad's row too, under the same rules (BQ25601's "Thermal Pad" row). A pin named for the pad
     itself (`EP`, `PAD`, `Exposed Pad`) is set aside as before. The pad's number printed in brackets or in the
     middle of a large QFN drawing is now seen too (footnote marks such as `(1)` beside the drawing are not read as
     pin numbers).

@@ -640,3 +640,34 @@ def test_a_word_that_only_looks_like_a_package_name_does_not_stop_the_sot23_layo
                  "MSOP", "DFN", "dfn-6", "WSON", "son-8", "LQFP48", "also in soic", "msop", "Tssop", "wson", "pdip", "SOP", "DIP", "qfn"):
         assert D.sot_layout(dict(base, description=desc), {"name": "SOT-23", "drawing": ""}) is None, desc
 
+
+
+# The pad's row of a pin table that goes on over the page (998-part replay, 2026-12-07: BQ25601RTWR was held because
+# the drawing is on page 5 and the 'Thermal Pad' row on page 6, under 'Table 7-1. Pin Functions (continued)').
+PIN_TABLE_P5 = ("7 Pin Configuration and Functions\nFigure 7-1. RTW Package 24-Pin WQFN Top View\n"
+                "Table 7-1. Pin Functions\nPIN\nTYPE(1) DESCRIPTION\nNAME NO.\nGND\n17\nP Ground.\n18\n"
+                "NC\n8\n- No Connect. Keep the pins float.\n10\n")
+PIN_TABLE_P6 = ("Table 7-1. Pin Functions (continued)\nPIN\nTYPE(1) DESCRIPTION\nNAME NO.\n"
+                "VAC 1 AI Charge input voltage sense. This pin must be connected to VBUS pin.\n"
+                "Thermal Pad — P\nThermal pad and ground reference. This pad is ground reference for the device and "
+                "it is also the \nthermal pad used to conduct heat from the device. This pad should be tied externally "
+                "to a ground plane \nthrough PCB vias under the pad.\n(1) AI = Analog input, P = Power\n")
+
+
+def test_the_pad_row_on_the_continued_page_of_the_pin_table_is_read():
+    pins = [(str(i), n) for i, n in sorted(BQ25601.items(), key=lambda kv: int(kv[0]))] + [("25", "GND")]
+    pages = lambda texts, page_list: PD.pad_pages(texts, page_list)
+    texts = {5: PIN_TABLE_P5, 6: PIN_TABLE_P6, 7: "8 Specifications\nThe thermal pad must float."}
+    assert pages(texts, [5, 52]) == [5, 6, 52]                    # the table goes on over the page: that page too
+    assert PD.pad_is_ground("GND", texts, [5], pins)              # page 5 alone says nothing of the pad
+    assert PD.pad_is_ground("GND", texts, pages(texts, [5]), pins) is None
+    # a continued page that says the pad is something else holds, as on any page
+    bad = {**texts, 6: PIN_TABLE_P6.replace("Thermal pad and ground reference. This pad is ground reference",
+                                         "Thermal pad. This pad is connected to SW")}
+    assert PD.pad_is_ground("GND", bad, pages(bad, [5]), pins)
+    # the next page is read only when it carries the table on, and only one table deep per page that does
+    assert pages({5: PIN_TABLE_P5, 6: "8 Specifications\nExposed pad: connect to GND."}, [5]) == [5]
+    assert pages({5: PIN_TABLE_P5, 6: "Table 7-2. Device Comparison (continued)\nGND"}, [5]) == [5]
+    assert pages({5: "a drawing with no table", 6: PIN_TABLE_P6}, [5]) == [5]
+    more = {5: PIN_TABLE_P5, 6: PIN_TABLE_P6, 7: PIN_TABLE_P6}
+    assert pages(more, [5]) == [5, 6, 7]
