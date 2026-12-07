@@ -1404,6 +1404,15 @@ def to_spec(pkg, part, datasheet, model, offset, review):
             unres = [u for u in unres if not re.match(r"\s*terminal_length\b", str(u))]
             review.append("terminal_length: not read, and not needed: the maker's land sizes the pads (check the land "
                           "against the drawing)")
+    if t in ("chip", "molded") and not foot and spec.get("terminal_width") is None:
+        # the same for the terminal's width: the maker's land gives every pad its width too (_two_terminal takes it
+        # only into the IPC sum the land replaces), so a width the read could not tie to a terminal places no copper
+        # (SRP4020-2R2M, run 2026-12-05: "terminal_width (0.6 +/- 0.3 bottom-view callout; not clear which terminal
+        # extent it measures)" held a part whose land the PDF's own land numbers confirmed). A land entry stays
+        if any(re.match(r"\s*terminal_width\b", str(u)) for u in unres):
+            unres = [u for u in unres if not re.match(r"\s*terminal_width\b", str(u))]
+            review.append("terminal_width: not read, and not needed: the maker's land sizes the pads (check the land "
+                          "against the drawing)")
     molded = ["terminal_width"] if t == "molded" and not F.lead_land(spec) else []   # else the pads are as wide as
     # the body (review 196 R-RD-1); the maker's land, when read, sizes them instead
     need = [k for k in NEED.get(t, []) if not (k == "pitch" and one_lead_per_side(spec))]   # SOD-123: no pitch (R-RD-8)
@@ -3545,9 +3554,10 @@ def active_low_from_pdf(res, job):
     data = job.get("data")
     if data is None or not (res.get("symbol") or {}).get("pins"):
         return
-    from . import pdf_overline as PO
+    from . import pdf_overline as PO, pin_text as PT
     pages = job.get("offset") if isinstance(job.get("offset"), list) else None
-    pins, done = PO.mark(res["symbol"]["pins"], PO.overlined(data, pages))
+    rows = PT.row_bars(data, [(p.get("num"), p.get("name")) for p in res["symbol"]["pins"]], pages)
+    pins, done = PO.mark(res["symbol"]["pins"], PO.overlined(data, pages), rows)
     if done:
         res["symbol"]["pins"] = pins
         res["needs_review"].append("pin names the datasheet prints with a bar over them, marked active low: "
@@ -5100,6 +5110,10 @@ def _own_second_read(msg, body, base, here, job):
         raise CC.Unavailable(f"{here.name}/answer.json is not in the second read's own schema"
                              + (f" ({', '.join(extra[:4])} not in it)" if extra else "")
                              + ": answer it afresh from its pages (see request.md there)")
+    other = CC.other_part(text, job.get("part"))
+    if other:                                         # another part of the series answered here (D1, 2026-12-06: the
+        raise CC.Unavailable(f"{here.name}/answer.json names {other}, not {job.get('part')}: it is another part's "   # FK1V101P
+                             "answer; answer it afresh from its pages (see request.md there)")   # folder held FK1C221P's)
     stem = here.name.rsplit("-check-", 1)[0]
     mine = _pad_rows(got["package"].get("pad_table_json"))
     for f in Path(base).glob(f"{glob.escape(stem)}-*/answer.json"):
@@ -5988,6 +6002,9 @@ class Reader:
         its tokens and USD go to cost.jsonl. -> (message, via). Raises crosscheck.Unavailable."""
         from . import crosscheck as CC, ds_route as DR
         rec = self.results.get_check(key)
+        if rec and "message" in rec and CC.other_part(CC._text_of(rec["message"]), job["part"]):
+            rec = None                                # another part's answer cached under this key (D1, 2026-12-06):
+            #                                           never used; the read is asked for afresh below
         if rec and "message" in rec:                  # (an assistant's answer is named so in the report, cached or not)
             return rec["message"], "assistant" if rec.get("via") == "assistant" else "cached"
         if self.assistant is not None:                # reader = "assistant": its own folder (<part>-check-<key>), read
