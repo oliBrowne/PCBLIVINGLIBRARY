@@ -39,6 +39,8 @@ def test_a_broken_pdf_is_said_and_takes_no_answer(tmp_path, monkeypatch):
                         ("assistant_answer", {"bom": bom, "id": w["id"], "answer": D.to_wire(TC.first())})])
         text = _text(res[1])
         assert "Read the pictures below" not in text and "broken" in text and "do not answer" in text, text[:900]
+        assert "No PDF yet" not in text and "refused its download" not in text, text[:1500]   # only the broken PDF said
+        assert w["needs_pdf"] in text and "assistant_reads again" in text and "where needs_pdf says" not in text, text[:1500]
         assert not [b for b in res[1]["content"] if b["type"] == "image"] and "Answer schema" not in text
         refused = res[2]["content"][0]["text"]
         assert res[2]["isError"] and "no datasheet pages" in refused and "does not open" in refused, refused

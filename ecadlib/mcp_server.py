@@ -876,10 +876,14 @@ def _handout(h):
             json.dumps({k: info.get(k) for k in ("id", "part", "mpn", "kind", "package_hint", "link", "pages",
                                                  "close_ups", "schema_id")}, ensure_ascii=False)]
     if info.get("broken_pdf"):                       # sent.pdf is there but gives no page: not a read
-        head.append(f"The PDF for this read is broken ({info['broken_pdf']}). Fetch it again from its link" +
+        why = info["broken_pdf"].split(": get the PDF again")[0]     # (describe's own "save it where needs_pdf says")
+        head.append(f"The PDF for this read is broken ({why}). Fetch it again from its link" +
+                    (f" and save it as {info['needs_pdf']}" if info.get("needs_pdf") else "") +
                     (", or hand it over with put_datasheet (a link or the PDF itself)" if any(
-                        t["name"] == "put_datasheet" for t in TOOLS) else "") + ".")
-    if info.get("needs_pdf"):
+                        t["name"] == "put_datasheet" for t in TOOLS) else "") +
+                    ", then call assistant_reads again: the read is then asked for again with the PDF's pages. "
+                    "Otherwise leave this read unanswered and tell the user which PDF to get again.")
+    if info.get("needs_pdf") and not info.get("broken_pdf"):   # (a broken PDF was got: not "the site refused" it)
         head.append(f"No PDF yet: ecadlib could not get this part's datasheet (the site refused its download, the "
                     f"link is dead, or the server runs --offline). If you can, download it from its link and save it "
                     f"as {info['needs_pdf']}, then call assistant_reads again: the read is then asked for again with "
