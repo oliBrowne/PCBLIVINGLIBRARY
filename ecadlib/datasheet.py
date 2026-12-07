@@ -4197,7 +4197,8 @@ def mentions_part(texts, mpn, short=False, whole=False):
     that holds it (MAX22201-MAX22207). False: none of these. None: it can't be told (no text layer, a scanned PDF, a
     text layer in a font that does not read, no part number), never a rejection. short: a few words (a running header), not a page:
     no minimum length of text. whole: the whole MPN only, never a shorter prefix of it (a package document found by
-    search: "S13B" of S13B-EH is in every JST series' S13B-xx part, "KBU4" of KBU4A in a tray table)."""
+    search: "S13B" of S13B-EH is in every JST series' S13B-xx part, "KBU4" of KBU4A in a tray table).
+    Also True (not short, not whole): the document's part-numbering key spells the part (numbering_key)."""
     main = re.split(r"[#/]", str(mpn or "").strip().upper())[0]                         # #PBF, /NOPB tails off
     base = re.sub(r",\s*\d{3}$", "", main)         # Nexperia / NXP packing code (74LVC1G04GW,125; BAS16,215): the
     #   sheet prints 74LVC1G04GW, never the reel; its 3 digits were taken for the part number's numeric core (2026-11-19).
@@ -4244,7 +4245,46 @@ def mentions_part(texts, mpn, short=False, whole=False):
         if m.group(1) == lead.group(1) and m.group(3) in (None, m.group(1)) and len(a) == len(b) == len(lead.group(2)) \
                 and min(a, b) <= lead.group(2) <= max(a, b):
             return True
-    return False
+    return not short and numbering_key(texts, main) is not None
+
+
+def numbering_key(texts, mpn):
+    """A datasheet that never prints the part number whole can still spell it: its part-numbering key is one line
+    with a sample number set out field by field ("0451 001. M R L": series, ampere code, quantity, packaging,
+    lead-free) and a table lists each rating's code ("002." for 2 A). -> (the key line, the part's code) when a line
+    of 3 to 10 fields is the part number (0451002.MRL) but for ONE field, else None. Kept narrow, as the name check is
+    all that stands between a wrong PDF saved under the part's name and a read of it:
+    - the first field is the part number's own start, 4 letters and digits or more with a digit among them (the
+      series: a key of another series, 0452 or 0154, says nothing), and every other field but one is the part's, in place;
+    - the part's code in that one field has the sample's form (digit for digit, letter for letter, the same
+      punctuation), is 3 characters or more and no plain number or word (002., 2R5, 4K7: "100" or "TR" is in any
+      text), and the document prints it as a word of its own on another line;
+    - a sample of another length (0154 001. D R T L for 0154002.DRT) says nothing."""
+    main = str(mpn or "").strip().upper()
+    if not main or re.search(r"\s", main):
+        return None
+    lines = [ln.split() for t in texts or [] for ln in (t or "").upper().splitlines()]
+    form = lambda s: re.sub(r"[A-Z]", "A", re.sub(r"\d", "9", s))
+    for i, toks in enumerate(lines):
+        if not 3 <= len(toks) <= 10 or sum(map(len, toks)) != len(main) or "".join(toks) == main:
+            continue
+        first = re.sub(r"[^A-Z0-9]", "", toks[0])
+        if len(first) < 4 or not re.search(r"\d", first) or not main.startswith(toks[0]):
+            continue
+        at, other = 0, []
+        for t in toks:
+            if main[at:at + len(t)] != t:
+                other.append((main[at:at + len(t)], t))
+            at += len(t)
+        if len(other) != 1:
+            continue
+        code, sample = other[0]
+        if form(code) != form(sample) or len(code) < 3 or \
+                not (re.search(r"[^A-Z0-9]", code) or (re.search(r"\d", code) and re.search(r"[A-Z]", code))):
+            continue
+        if any(code in words for j, words in enumerate(lines) if j != i):
+            return " ".join(toks), code
+    return None
 
 
 # a status banner on a datasheet ("END OF LIFE", "Last Time Buy: 2027-03-31") or a drawing's title-block field
