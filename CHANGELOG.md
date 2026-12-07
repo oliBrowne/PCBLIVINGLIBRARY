@@ -97,6 +97,10 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **A wider free read says why it was asked.** When your assistant's answer was judged incomplete (a value such as
+  the body length or pin count missing), ecadlib asked for the same part again with more pages under a new id, but
+  that read's `request.md` and the `assistant_read` handout gave no reason. Both now list what the earlier answer
+  lacked, in the checks' own words, so the assistant knows what to look for.
 - **A resistor Value written as a plain number is read as ohms when it can be nothing else.** `22`, `4.7`, `0`,
   `49.9 1%` on R1 with no part number were held with only "Description is empty" (136 of 575 real open-source
   BOMs). They are now described (`RES 22Ω 0402`) and released like `22R`: 359 parts on those BOMs, none lost. A

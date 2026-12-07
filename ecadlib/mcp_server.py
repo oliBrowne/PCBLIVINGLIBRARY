@@ -882,6 +882,11 @@ def _handout(h):
         head.append("This is the second read of the cross-check: read the pages afresh and do not reuse or copy your "
                     "first answer for this part (a copied answer agrees with any mistake). If you can, have a sub-agent "
                     "or a fresh session answer it.")
+    if info.get("fell_short"):
+        head.append("This read is asked again with more pages (or another try) because the earlier answer for this part "
+                    "fell short of ecadlib's checks: " + "; ".join(info["fell_short"]) + ". Look for these in the pages "
+                    "here in particular and answer the whole schema afresh; if the pages still do not print a value, "
+                    "leave it out rather than guess.")
     if h.get("sent_pages") or h.get("more_pages"):
         head.append(f"Pages sent here: {', '.join(map(str, h['sent_pages'])) or 'none'}" +
                     (f"; not sent yet: {', '.join(map(str, h['more_pages']))} (ask with pages, e.g. "
