@@ -196,7 +196,7 @@ def setup_workspace(start="."):
     """The [setup] workspace of the ecadlib.toml found from `start` (relative paths start at that file), or None."""
     try:
         f = RU.find(start)
-        ws = (RU.parse_text(f.read_text(encoding="utf-8"), f.name).get("setup") or {}).get("workspace") if f else None
+        ws = (RU.parse_text(RU.read_file(f), f.name).get("setup") or {}).get("workspace") if f else None
     except Exception:
         return None
     if not isinstance(ws, str) or not ws.strip():
@@ -334,7 +334,7 @@ def config_defaults(cmd, argv, environ=None, start="."):
         return argv, notes
     try:
         f = RU.find(start)
-        raw = RU.parse_text(f.read_text(encoding="utf-8-sig"), f.name) if f else {}
+        raw = RU.parse_text(RU.read_file(f), f.name) if f else {}
         st = raw.get("setup") or {}
     except Exception:
         f, st = None, {}
@@ -604,7 +604,7 @@ def build_demo(ws, tool="both", bom=None, log=print):
     if root.resolve() == Path(root.resolve().anchor):
         raise ValueError(f"refusing to build the demo at the filesystem root ({root}); give a folder, e.g. -o ecadlib-demo")
     rules_f = root / "ecadlib.toml"
-    if rules_f.exists() and not rules_f.read_text(encoding="utf-8").startswith(DEMO_HEADER):
+    if rules_f.exists() and not rules_f.read_bytes().decode("utf-8", "replace").startswith(DEMO_HEADER):
         raise ValueError(f"{root} has its own ecadlib.toml; the demo needs a folder of its own (e.g. -o ecadlib-demo)")
     if not rules_f.exists():                  # the demo's own rules: standard parts only, so a stray ecadlib.toml in a
         rules_f.write_text(                   # parent folder cannot change the result, and nothing goes on the network
