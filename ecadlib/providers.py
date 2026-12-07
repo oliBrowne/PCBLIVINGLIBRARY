@@ -240,12 +240,19 @@ def maker_key(name):
     return _MAKER_ALIAS.get(joined, joined)          # the whole name only: "ON Shore Technology" is not onsemi
 
 
+MAKER_NAME_MAX = 200                    # characters: the longest names in use (two companies and a note) are under 100
+
+
 def same_maker(a, b):
     """Do two maker names name the same company? Equal keys; one key starting the other at a word's end when the shorter
     has at least 4 letters and is no shared first word ("Murata" / "Murata Power Solutions", not "Micron" / "Micronas"
     or "Analog Devices" / "Analog Power"); or a one-word name of 3+
     letters that is the other's first word ("MDD" / "MDD Microdiode"). Never a substring elsewhere: "ON" is not in
-    "Monolithic", "TI" is not "Tiger", "ON" is not "ON Shore Technology"."""
+    "Monolithic", "TI" is not "Tiger", "ON" is not "ON Shore Technology".
+    A text over MAKER_NAME_MAX characters is no maker's name: it is not read (2026-11-23 review, 2.10: a BOM cell of
+    thousands of pieces between '/' or brackets was compared piece by piece, and one cell took minutes)."""
+    if any(isinstance(x, str) and len(x) > MAKER_NAME_MAX for x in (a, b)):
+        return False
     for x, y in ((a, b), (b, a)):              # DigiKey's "Analog Devices Inc./Maxim Integrated", "EPCOS - TDK
         if not isinstance(x, str):             # Electronics", "Amphenol ICC (FCI)": either name
             continue

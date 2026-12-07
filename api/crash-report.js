@@ -148,7 +148,9 @@ function redisStore(url, token, fetchImpl = fetch) {
     return (await r.json()).result;
   };
   return {
-    async incr(k, ttl) { const n = await cmd("INCR", k); if (n === 1) await cmd("EXPIRE", k, ttl); return n; },
+    // A new counter is made together with its expiry, in one command, so a store failure can never leave a counter
+    // (and the keyed address hash in its name) behind for good. Only an existing counter is raised with INCR.
+    async incr(k, ttl) { return (await cmd("SET", k, "1", "NX", "EX", ttl)) === "OK" ? 1 : cmd("INCR", k); },
     async once(k, ttl) { return (await cmd("SET", k, "1", "NX", "EX", ttl)) === "OK"; },
   };
 }
@@ -161,8 +163,8 @@ function store() {
   return MEMORY || (MEMORY = memoryStore());
 }
 
-// Counters are per window (the window's number is in the key), so a counter that lost its expiry (the store failed
-// between INCR and EXPIRE) is simply never read again: no address can be locked out for good (review 2026-11-23, 2.5).
+// Counters are per window (the window's number is in the key), so whatever happens to one counter, it is never read
+// again after its window: no address can be locked out for good (review 2026-11-23, 2.5).
 const over = async (st, key, [max, ttl], now) => (await st.incr(`crash:${key}:${Math.floor(now / 1000 / ttl)}`, ttl)) > max;
 
 // The address a counter is kept under: never the address itself, and not a plain hash of it either (all IPv4 addresses
@@ -171,8 +173,10 @@ const over = async (st, key, [max, ttl], now) => (await st.incr(`crash:${key}:${
 // when counted by /64; second review 2026-11-23, I4).
 const PROCESS_KEY = crypto.randomBytes(32);          // no secret given (the tests): one per process, never stored
 function ipGroup(ip) {
-  const a = String(ip || "?").trim().toLowerCase();
-  if (!a.includes(":") || /^::ffff:\d+\.\d+\.\d+\.\d+$/.test(a)) return a;
+  const a = String(ip || "?").trim().toLowerCase().replace(/^\[([^\]]*)\].*$/, "$1").replace(/%.*$/, "");   // [addr]:port, addr%zone
+  const v4 = /^(?:(?:0{0,4}:){1,6}ffff:)?(\d+\.\d+\.\d+\.\d+)(?::\d+)?$/.exec(a);       // an IPv4 address written the IPv6 way is that IPv4 address
+  if (v4) return v4[1];
+  if (!a.includes(":")) return a;
   const [head, tail = ""] = a.split("::");
   const h = head ? head.split(":") : [], t = tail ? tail.split(":") : [];
   const full = a.includes("::") ? [...h, ...new Array(Math.max(0, 8 - h.length - t.length)).fill("0"), ...t] : h;
@@ -292,3 +296,4 @@ module.exports.ipKey = ipKey;
 module.exports.clientIp = clientIp;
 module.exports.secretFrom = secretFrom;
 module.exports.LIMITS = LIMITS;
+module.exports.ipGroup = ipGroup;
