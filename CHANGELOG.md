@@ -97,7 +97,9 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
-- **EasyEDA footprints are checked before they are used.** The live 110-part benchmark built 10 parts wrong, every one from an EasyEDA footprint (a 9-pad LFPAK33, a power package numbered another way, chip and QFP lands that are not the standard land). An EasyEDA footprint is now compared with the standard land of its package when there is one: pads numbered or placed otherwise and it is not used, nor EasyEDA's symbol, and the next source builds the part; the same pads sized otherwise and the standard land is built instead, keeping EasyEDA's symbol (a chip resistor or capacitor is then built by the standard source alone; a diode or LED keeps EasyEDA's own land). Pad numbers that do not fit the pin count any package name gives (the BOM's, the part search's, EasyEDA's own) are refused, as is a tab numbered past the leads in place of a cut lead. EasyEDA's symbol beside another source's land is used only when EasyEDA's own footprint is that land. EasyEDA parts are still held for a person's look; this stops a wrong one being built at all. Replaying the benchmark's 10 real EasyEDA answers: 6 now match KiCad, BTS6143D is refused (Infineon numbers its tab 3, EasyEDA 6), and the other 3 were checked against the makers' datasheets: none is a bad land. The benchmark now scores a part right by a land checked by hand in the errata whichever source built it (ISL8117FVEZ's 3 x 3 mm exposed pad), and LTV-352T's Lite-On land was added to the errata. The benchmark report now says how many built-wrong parts were held.
+- The datasheet cross-check no longer holds a part when one read names only one function of a multi-function pin
+  (ATmega328P pin 29: `PC6/~RESET` in one read, `PC6` in the other). A lost active-low mark, another pin, or a
+  function shared by two pins still holds it.
 - **Fewer holds on what a read says it could not read, when the build does not use it.** A two-terminal part whose
   maker's land sizes the pads is no longer held for an unsure terminal width (SRP4020-2R2M is now released on the
   PDF's own land numbers). A note about "pad" numbering, positions or size no longer says the part "would be built
@@ -304,6 +306,18 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
 - Lines with no part number: words that say nothing about the build (EAGLE's "European symbol", makers, function
   notes, DNP) no longer hold a plain resistor or capacitor; a word holds when it names another build (tantalum, array,
   network, MELF, thermistor ...), and short codes must still be understood.
+- **A folder name or value the console cannot show prints as "?"** instead of stopping `init`, `status` or any
+  other command.
+- **A settings file saved as UTF-16** (Notepad's "Unicode") is read by `init`, `doctor`, the MCP server and
+  everywhere else. A file in another encoding is named in the message.
+- **`ecadlib footprint gen` no longer writes a footprint whose own check reports an error.** It exits non-zero;
+  `--write-failed` writes the file anyway so you can look at it.
+- **3D models:** the polarity band sits at pad 1's end; a QFP read the other way round gets a real model; a small
+  two-lead part is turned to a footprint drawn upright or with pad 1 on the right.
+- **Held parts written with `--include-held`** are marked in the footprint and the KiCad database row as well as
+  the symbol. A footprint is marked only when every part using it in that export is held.
+- **`dedupe`, `step-gen` and `check`** say what is wrong with a wrong or cut-off file instead of "internal error".
+- **EasyEDA footprints are checked before they are used.** The live 110-part benchmark built 10 parts wrong, every one from an EasyEDA footprint (a 9-pad LFPAK33, a power package numbered another way, chip and QFP lands that are not the standard land). An EasyEDA footprint is now compared with the standard land of its package when there is one: pads numbered or placed otherwise and it is not used, nor EasyEDA's symbol, and the next source builds the part; the same pads sized otherwise and the standard land is built instead, keeping EasyEDA's symbol (a chip resistor or capacitor is then built by the standard source alone; a diode or LED keeps EasyEDA's own land). Pad numbers that do not fit the pin count any package name gives (the BOM's, the part search's, EasyEDA's own) are refused, as is a tab numbered past the leads in place of a cut lead. EasyEDA's symbol beside another source's land is used only when EasyEDA's own footprint is that land. EasyEDA parts are still held for a person's look; this stops a wrong one being built at all. Replaying the benchmark's 10 real EasyEDA answers: 6 now match KiCad, BTS6143D is refused (Infineon numbers its tab 3, EasyEDA 6), and the other 3 were checked against the makers' datasheets: none is a bad land. The benchmark now scores a part right by a land checked by hand in the errata whichever source built it (ISL8117FVEZ's 3 x 3 mm exposed pad), and LTV-352T's Lite-On land was added to the errata. The benchmark report now says how many built-wrong parts were held.
 
 ### Changed
 
