@@ -829,11 +829,18 @@ def page_scores(texts, part=None, package=None, marks=None):
         if first_mech is None and (s["drawing"] or s["land"] or addendum) and i >= n // 3:   # (TI: drawings follow it)
             first_mech = i
         s["blank"] = len(t.strip()) < 40 and not addendum   # (a short "Addendum-Page 2" is not an image drawing)
-        if s["solo"] and not any(s[c] for c in CATS) and CAPTION.search(t) and any(re.search(r"\d", x) for x in ptoks):
+        numbered = any(re.search(r"\d", x) for x in ptoks)
+        if s["solo"] and not any(s[c] for c in CATS) and CAPTION.search(t) and (numbered or own_counts):
             if boiler is None:
                 boiler = _boilerplate(texts)
             body = "\n".join(ln for ln in t.splitlines() if _line_key(ln) not in boiler).strip()
-            if len(body) < 120 and CAPTION.search(body) and not MARK_NOISE.search(body):
+            if not numbered:                          # the pin count printed apart from the family word: "10.5 8-PIN
+                # JEDEC 208MIL BROAD SMALL OUTLINE INTEGRATED CIRCUIT (SOIC) PACKAGE (B)" over a picture (ISSI
+                # IS25LP128F p176, 2026-12-06: drawing 0, so the part's only drawing was never sent). Every count in
+                # the title must be this package's: a 14-pin SOIC's page is not an 8-pin SOIC's drawing
+                counts = {int(m_.group(1)) for m_ in _COUNT_RX.finditer(body)}
+                numbered = bool(counts) and counts <= own_counts
+            if numbered and len(body) < 120 and CAPTION.search(body) and not MARK_NOISE.search(body):
                 s["drawing"] = max(s["drawing"], 5)   # the running header and footer aside, an image drawing captioned
                                                       # only "Package Name TO252-3" (ROHM BD33FC0FP p35)
         s["mark"] = ""

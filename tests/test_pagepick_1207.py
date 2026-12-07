@@ -142,6 +142,51 @@ def test_an_ordering_key_entry_with_a_mil_width_gives_the_family_not_a_pin_count
     assert toks == {"SO8"}, toks                                 # a count printed after the family still is one
 
 
+# ---------------------------------------------------------------- a drawing page that is only a picture and a title
+HEAD = "TESTFLASH128\nTest Silicon Inc. - www.example.com {}\nRev. A1\n"
+
+
+def _picture_pages(**at):
+    """SYNTHETIC flash datasheet whose package drawings are pictures: each drawing page's text is the running header
+    and the section title."""
+    t = [HEAD.format(i + 1) + FILL for i in range(80)]
+    at = {"p74": "11. ORDERING INFORMATION - Valid Part Numbers\nTESTFLASH128-JBLE TESTFLASH128-JMLE TESTFLASH128-JGLE\n"
+                 "B = 8-pin SOIC 208mil\nM = 16-pin SOIC 300mil\nG = 24-ball TFBGA 6x8mm", **at}
+    for k, v in at.items():
+        t[int(k[1:])] = HEAD.format(int(k[1:]) + 1) + v
+    return t
+
+
+def test_a_picture_page_titled_with_this_packages_family_and_pin_count_is_its_drawing():
+    # IS25LP128F-JBLE p176: "10.5 8-PIN JEDEC 208MIL BROAD SMALL OUTLINE INTEGRATED CIRCUIT (SOIC) PACKAGE (B)" over a
+    # picture; scored drawing 0, so no request sent the part's only drawing
+    texts = _picture_pages(p67="10.2 16-LEAD PLASTIC SMALL OUTLINE PACKAGE (300 MILS BODY WIDTH) (M)",
+                           p68="10.3 24-BALL THIN PROFILE FINE PITCH BGA 6X8MM 4X6 BALL ARRAY (G)",
+                           p69="10.5 8-PIN JEDEC 208MIL BROAD SMALL OUTLINE INTEGRATED CIRCUIT (SOIC) PACKAGE (B)")
+    rows, own, _, _ = R.page_scores(texts, "TESTFLASH128-JBLE", "TESTFLASH128-JBLE")
+    assert own == {"SO8"}, own
+    assert rows[69]["drawing"] >= 5, rows[69]
+    pages, why = R.pick_pages(texts, 6, "TESTFLASH128-JBLE", "TESTFLASH128-JBLE")
+    assert 70 in pages and "drawing" in why[70], (pages, why)
+    assert rows[67]["drawing"] == 0 and rows[68]["drawing"] == 0 and not {68, 69} & set(pages), (rows[67], rows[68], pages)
+
+
+def test_a_picture_page_of_another_pin_count_or_with_no_count_stays_no_drawing():
+    other = _picture_pages(p69="10.5 14-PIN SMALL OUTLINE INTEGRATED CIRCUIT (SOIC) PACKAGE (D)")   # this family, 14 pins
+    assert R.page_scores(other, "TESTFLASH128-JBLE", "TESTFLASH128-JBLE")[0][69]["drawing"] == 0
+    both = _picture_pages(p69="10.5 8-PIN AND 16-PIN SMALL OUTLINE INTEGRATED CIRCUIT (SOIC) PACKAGE")   # two counts
+    assert R.page_scores(both, "TESTFLASH128-JBLE", "TESTFLASH128-JBLE")[0][69]["drawing"] == 0
+    bare = _picture_pages(p69="SMALL OUTLINE INTEGRATED CIRCUIT (SOIC) PACKAGE")                    # no count at all
+    assert R.page_scores(bare, "TESTFLASH128-JBLE", "TESTFLASH128-JBLE")[0][69]["drawing"] == 0
+    prose = _picture_pages(p69="The 8-pin SOIC package is shipped in tubes of 95 parts or on reels of 2000 parts; "
+                               "moisture sensitivity level 1 per the JEDEC standard, peak reflow at 260 C")
+    assert R.page_scores(prose, "TESTFLASH128-JBLE", "TESTFLASH128-JBLE")[0][69]["drawing"] == 0   # a text page
+    reel = _picture_pages(p69="8-PIN SOIC PACKAGE TAPE AND REEL")                                   # not the outline
+    assert R.page_scores(reel, "TESTFLASH128-JBLE", "TESTFLASH128-JBLE")[0][69]["drawing"] == 0
+    # as before: a short page naming only a family is not taken for a drawing
+    assert R.page_scores(_pages(5, p2="LQFP Package"), "X", "LQFP-48")[0][2]["drawing"] == 0
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
