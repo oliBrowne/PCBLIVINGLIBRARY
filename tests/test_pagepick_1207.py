@@ -187,6 +187,68 @@ def test_a_picture_page_of_another_pin_count_or_with_no_count_stays_no_drawing()
     assert R.page_scores(_pages(5, p2="LQFP Package"), "X", "LQFP-48")[0][2]["drawing"] == 0
 
 
+# ---------------------------------------------------------------- a 41-60 page PDF under a 60-page budget
+def _reader(d, data, rules=WIDE):
+    return TR.reader(d, {URL: data}, rules=rules)
+
+
+def test_a_pdf_within_the_page_budget_is_read_whole_after_its_cut_left_something_out():
+    """page_budget 60 over auto_pages 40: a 50-page PDF was cut to the pages the keyword picker finds and never read
+    whole, whatever the answer left out (USB2514B's pin pages, ESP32-C3-MINI-1's drawing, L7805's order code)."""
+    data = TR.pdf_lines(TR.ldo_pages(50))
+    old_cut = D.prepare(data, None, 40, D.MAX_PAGES)[1]
+    assert isinstance(old_cut, list) and len(old_cut) < 50, old_cut
+    api = TR.ModelAPI(lambda m, n: TR.GOOD if n == 50 else TR.INCOMPLETE)
+    with tempfile.TemporaryDirectory() as d, TB.patched(api):
+        rd = _reader(d, data)
+        j = rd.job(PART, [(URL, "BOM")], HINT)
+        # the first request is the one of before: the same pages, the same key (a saved answer still answers it)
+        assert j["offset"] == old_cut, (j["offset"], old_cut)
+        assert j["key"] == D.ResultCache.key(j["src_hash"], j["model"], PART, HINT, old_cut, rd.effort), j["key"]
+        res = rd.read_now(j)
+        assert [n for _, n in api.sent] == [len(old_cut), 50], api.sent
+        assert [a["verdict"] for a in res["sidecar"]["route"]["attempts"]] == ["incomplete", "ok"]
+        assert [a["pages"] for a in res["sidecar"]["route"]["attempts"]] == [len(old_cut), "all"]
+        assert res["needs_review"] == [], res["needs_review"]      # read whole: no "only some pages were sent"
+
+
+def test_a_cut_that_reads_right_is_kept_and_nothing_more_is_asked():
+    data = TR.pdf_lines(TR.ldo_pages(50))
+    api = TR.ModelAPI(lambda m, n: TR.GOOD)
+    with tempfile.TemporaryDirectory() as d, TB.patched(api):
+        rd = _reader(d, data)
+        res = rd.read_now(rd.job(PART, [(URL, "BOM")], HINT))
+        assert len(api.sent) == 1 and api.sent[0][1] < 50, api.sent
+        assert [a["verdict"] for a in res["sidecar"]["route"]["attempts"]] == ["ok"]
+
+
+def test_the_whole_pdf_step_is_only_for_a_cut_pdf_within_the_page_budget():
+    api = TR.ModelAPI(lambda m, n: TR.INCOMPLETE)
+    with tempfile.TemporaryDirectory() as d, TB.patched(api):
+        # 30 pages: sent whole the first time, nothing wider to ask
+        small = TR.pdf_lines(TR.ldo_pages(30))
+        j = _reader(d, small).job(PART, [(URL, "BOM")], HINT)
+        assert j["levels"] == [None] and j["offset"] == 0, (j["levels"], j["offset"])
+    with tempfile.TemporaryDirectory() as d, TB.patched(api):
+        # 50 pages, no page budget ([datasheet] page_budget = 0): the cut of before, and no second step
+        data = TR.pdf_lines(TR.ldo_pages(50))
+        j = _reader(d, data, {"datasheet": {"page_budget": 0}}).job(PART, [(URL, "BOM")], HINT)
+        assert j["levels"] == [None] and isinstance(j["offset"], list), j["levels"]
+        # the default budget (6): picked pages, wider picks, then one cut of the whole PDF, as before
+        j = _reader(d, data, {}).job(PART, [(URL, "BOM")], HINT)
+        assert j["levels"][-1] is None and j["levels"].count(None) == 1 and isinstance(j["levels"][0], list), j["levels"]
+    with tempfile.TemporaryDirectory() as d, TB.patched(api):
+        # 70 pages under the 60-page budget: page picking as before (one whole-PDF step at the end)
+        big = TR.pdf_lines(TR.ldo_pages(70))
+        j = _reader(d, big).job(PART, [(URL, "BOM")], HINT)
+        assert j["levels"].count(None) == 1 and j["levels"][-1] is None, j["levels"]
+    with tempfile.TemporaryDirectory() as d, TB.patched(api):
+        # 50 pages with no text layer: nothing to pick by, so the first request was the whole PDF already
+        blank = TR.pdf_lines([[] for _ in range(50)])
+        j = _reader(d, blank).job(PART, [(URL, "BOM")], HINT)
+        assert j["levels"] == [None] and j["offset"] == 0, (j["levels"], j["offset"])
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

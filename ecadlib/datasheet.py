@@ -5735,12 +5735,32 @@ class Reader:
                 "facts": facts, "tables": tables, "more_urls": more, "maker": maker,
                 "route": {"route": self.router.route, "ladder": self.router.ladder, "start": reason, "picked": why,
                           "attempts": []}}
-        first = self._at(base, rung, 0)
+        first = self._or_whole(self._at(base, rung, 0))
         if len(lv) > 1 and self.results.get(first["key"]) is None:
             whole = self._at(base, rung, len(lv) - 1)  # read whole before page picking existed: keep that answer
             if self.results.get(whole["key"]):
                 first = whole
         return self._walk(first)
+
+    def _or_whole(self, first):
+        """A PDF within [datasheet] page_budget whose first request was still cut (it is over auto_pages: page_budget
+        60 with auto_pages 40 cuts a 41-60 page PDF to the pages select_pages finds by keyword) gets the whole PDF as
+        the wider step of its route -> the first step, with that step added. The first request stays the cut it was
+        (the same pages, the same key: an answer already saved for it is kept), so the whole PDF is read only after an
+        answer that left something out. Before, the cut was the route's only step: USB2514B's pin pages (9-11 of 57),
+        ESP32-C3-MINI-1's drawing (35-37 of 48) and L7805's order codes were never sent, whatever the answer missed
+        (1000-part review 2026-12-06). Unchanged: a PDF sent whole, one over the page budget (its pages are picked,
+        ds_route.levels), pages a person chose, and a PDF too big to send whole."""
+        n = first.get("n_pages")
+        if first["levels"] != [None] or first.get("pages") or not isinstance(first["offset"], list) or not n \
+                or n > (self.page_budget or 0):
+            return first
+        wide = dict(first, levels=[None, None])
+        try:
+            whole = self._at(wide, first["rung"], 1)
+        except DatasheetError:                        # over the request's size limit: the cut is all there is
+            return first
+        return wide if whole["key"] != first["key"] else first
 
     def _next_link(self, job, error):
         """A part sent as a URL the API could not fetch (API_FETCH_FAILED; not billed): the same step of its route with
@@ -5895,7 +5915,10 @@ class Reader:
                              f"{'first try' if level == 0 else 'widened'})", picked_why=why)
         else:
             earlier = [p for L in base["levels"][:level] if isinstance(L, list) for p in L]
-            sent, offset, hint, note = prepare(base["data"], base["pages"], self.auto_pages, page_limit(model), earlier)
+            auto = self.auto_pages
+            if auto and level and lv is None and base["levels"][level - 1] is None:   # the whole PDF after its cut
+                auto = max(auto, self.page_budget or 0)                               # (_or_whole)
+            sent, offset, hint, note = prepare(base["data"], base["pages"], auto, page_limit(model), earlier)
             src = ("base64", sent)
             prov["note"] = note + (" (the picked pages could not be cut from this PDF)" if isinstance(lv, list) else "")
         if src[0] == "base64":
@@ -6021,7 +6044,7 @@ class Reader:
                     package_doc=prov["outline"][-1]["from"], earlier_keys=job.get("earlier_keys", []) + [job["key"]],
                     route=dict(job["route"], picked=why, attempts=done, best=None,
                                package_doc=prov["outline"][-1]["from"]))
-        return self._at(base, job["rung"], 0)
+        return self._or_whole(self._at(base, job["rung"], 0))
 
     def _result(self, job, rec):
         ext = parse_message(rec["message"])
