@@ -297,7 +297,9 @@ def test_review_non_interactive_never_prompts_and_prints_the_fix():
         text = out.getvalue()
         assert rc == 2 and not asked
         assert "CH340C" in text and "There is no symbol for this part yet." in text and "fix: Pick a symbol" in text
-        assert "datasheet: https://www.lcsc.com/datasheet/C84681.pdf" in text and "3 parts held" in text
+        assert "datasheet: https://www.lcsc.com/datasheet/C84681.pdf" in text and "4 parts held" in text
+        # 2026-12-06: the LED's package is only the BOM's word: the reason and the way out, in plain words
+        assert "Only the BOM says which package KT-0603R has" in text and "fix: Add a free DigiKey or Mouser key" in text
         assert "The pinout of Q_PMOS_GSD comes from the AO3401A family table" in text     # held for a person's look
         assert "files:" not in text and "plan.json:" not in text.split("\n", 1)[1]      # machine reasons stay in the plan
 

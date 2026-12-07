@@ -16,24 +16,6 @@ property LCSC=C1525 at=(at 0 0 0) hidden
 graphics polyline unitCAP-0402-100nF_1_1: 2 bbox(-2.032,-0.762,2.032,0.762) #d6a2061611
 pin 1 "~" passive line unit=CAP-0402-100nF_1_1 at=(at 0 5.08 270) length=4.318
 pin 2 "~" passive line unit=CAP-0402-100nF_1_1 at=(at 0 -5.08 90) length=4.318
-### kicad/demo_bom_demo/ecadlib_demo.kicad_sym:KT-0603R
-(pin_numbers hide)
-(pin_names (offset 1.016) hide)
-(exclude_from_sim no)
-(in_bom yes)
-(on_board yes)
-property Reference=D at=(at -5.08 2.032 0)
-property Value=RED at=(at -5.08 -4.826 0)
-property Footprint=ecadlib_demo:LED_0603_1608Metric at=(at 0 0 0) hidden
-property Datasheet=https://www.lcsc.com/datasheet/C2286.pdf at=(at 0 0 0) hidden
-property Description="LED red 0603" at=(at 0 0 0) hidden
-property MPN=KT-0603R at=(at 0 0 0) hidden
-property Manufacturer="Hubei KENTO Elec" at=(at 0 0 0) hidden
-property "LCSC URL"=https://www.lcsc.com/product-detail/C2286.html at=(at 0 0 0) hidden
-property LCSC=C2286 at=(at 0 0 0) hidden
-graphics polyline unitKT-0603R_1_1: 9 bbox(-1.27,-2.794,2.032,1.27) #7f1f2eba92
-pin 1 K passive line unit=KT-0603R_1_1 at=(at -5.08 0 0) length=3.81
-pin 2 A passive line unit=KT-0603R_1_1 at=(at 5.08 0 180) length=3.81
 ### kicad/demo_bom_demo/ecadlib_demo.kicad_sym:RES-0603-10k
 (pin_numbers hide)
 (pin_names (offset 1.016) hide)
@@ -73,8 +55,6 @@ pin 2 "~" passive line unit=RES-0603-4.7k_1_1 at=(at 0 -5.08 90) length=2.54
 ### kicad/demo_bom_demo/ecadlib_demo.sqlite
 table Capacitors: Part ID,Symbol,Footprint,Value,Datasheet,Description,Manufacturer,MPN,LCSC URL,LCSC
 row Capacitors: ["CAP-0402-100nF", "ecadlib_demo:CAP-0402-100nF", "ecadlib_demo:C_0402_1005Metric", "100nF", "https://www.lcsc.com/datasheet/C1525.pdf", "Capacitor 100nF 16V X7R 0402", "Samsung Electro-Mechanics", "CL05B104KO5NNNC", "https://www.lcsc.com/product-detail/C1525.html", "C1525"]
-table Diodes: Part ID,Symbol,Footprint,Value,Datasheet,Description,Manufacturer,MPN,LCSC URL,LCSC
-row Diodes: ["KT-0603R", "ecadlib_demo:KT-0603R", "ecadlib_demo:LED_0603_1608Metric", "RED", "https://www.lcsc.com/datasheet/C2286.pdf", "LED red 0603", "Hubei KENTO Elec", "KT-0603R", "https://www.lcsc.com/product-detail/C2286.html", "C2286"]
 table Resistors: Part ID,Symbol,Footprint,Value,Datasheet,Description,Manufacturer,MPN,LCSC URL,LCSC
 row Resistors: ["RES-0603-10k", "ecadlib_demo:RES-0603-10k", "ecadlib_demo:R_0603_1608Metric", "10k", "https://www.lcsc.com/datasheet/C25804.pdf", "Resistor 10k 1% 0603", "UNI-ROYAL", "0603WAF1002T5E", "https://www.lcsc.com/product-detail/C25804.html", "C25804"]
 row Resistors: ["RES-0603-4.7k", "ecadlib_demo:RES-0603-4.7k", "ecadlib_demo:R_0603_1608Metric", "4.7k", "https://www.lcsc.com/datasheet/C23162.pdf", "Resistor 4.7k 1% 0603", "UNI-ROYAL", "0603WAF4701T5E", "https://www.lcsc.com/product-detail/C23162.html", "C23162"]
