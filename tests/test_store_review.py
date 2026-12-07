@@ -19,6 +19,7 @@ from tests import test_librarian as TL
 from tests.fixtures_lite import lite
 from tests.test_store_client import BASE, FakeHTTP as StoreHTTP, make_store, record as fake_record
 from tests.test_store_librarian import DS_RULES, DS_SOURCES, OTHER_READER, _confirm, _datasheet_part, _no_dns, \
+    _read_record, \
     _reader, _record, _run as _run_in, _store, _as_also
 from tests.test_store_record import AT, _kicad
 
@@ -122,13 +123,14 @@ def test_b2_same_reader_model_is_not_an_independent_read(tmp_path, monkeypatch):
     it, base = _datasheet_part()
     # (records confirmed and found through `also`: a second opinion that could lift, were it independent; a checked
     # record never lifts: test_store_review2)
-    same = _as_also(_confirm(_record(it, base, by="carol")))  # read by the same model as this machine's read
+    same = _as_also(_confirm(_record(it, base, by="carol"), signoff=True))   # read by this machine's reader model
+    #                                                                          only (confirmed by a sign-off)
     got = _ds_run(tmp_path / "same", [same])
     assert got["status"] == "held" and got["store_check"]["result"] == "agreed, not independent"
     assert "not an independent read" in got["store_check"]["why"]
     unknown = _record(it, base, by="carol", reader=None)
     unknown["evidence"][0]["reader"] = None                  # the record does not say who read it
-    got = _ds_run(tmp_path / "unknown", [_as_also(_confirm(unknown))])
+    got = _ds_run(tmp_path / "unknown", [_as_also(_confirm(unknown, signoff=True))])
     assert got["status"] == "held" and got["store_check"]["result"] == "agreed, not independent"
     got = _ds_run(tmp_path / "other", [_as_also(_confirm(_record(it, base, by="carol", reader=OTHER_READER)))])
     assert got["status"] == "ready" and got["store_check"]["result"] == "agreed", got["hold_reasons"]
@@ -214,7 +216,7 @@ def test_b4_b5_a_lift_keeps_the_review_items_and_is_taken_back(tmp_path, monkeyp
 def test_b6_also_and_no_maker_matches_are_never_used(tmp_path, monkeypatch):
     _no_dns(monkeypatch)
     items, base = _kicad()
-    rec = _confirm(_record(items["TPS1234DSGR"], base))
+    rec = _confirm(_read_record(items["TPS1234DSGR"], base))
     root = _store(tmp_path / "s", [rec])
     kid, e = next(iter(json.loads((root / "index" / f"{SK.shard(rec['key']['key'])}.json").read_text()).items()))
     e["also"] = [SK.key("ACME", "TPS1234P")]
@@ -290,7 +292,7 @@ def test_c2_store_footprint_extras_hold_the_part(tmp_path, monkeypatch):
 def test_c3_store_holds_whatever_the_sources_and_cannot_tell(tmp_path, monkeypatch):
     _no_dns(monkeypatch)
     items, base = _kicad()
-    rec = _confirm(_record(items["RES-0603-10k"], base))
+    rec = _confirm(_read_record(items["RES-0603-10k"], base))
     kid = SK.key_id(rec["key"]["key"])
     root = _store(tmp_path / "s", [rec])
     d = tmp_path / "ws"
@@ -334,7 +336,7 @@ def test_c4_a_stale_copy_builds_nothing_and_says_how_old(tmp_path):
 def test_c5_publishers_see_withdrawals_without_a_store_argument(tmp_path, monkeypatch):
     _no_dns(monkeypatch)
     items, base = _kicad()
-    rec = _confirm(_record(items["RES-0603-10k"], base))
+    rec = _confirm(_read_record(items["RES-0603-10k"], base))
     kid = SK.key_id(rec["key"]["key"])
     root = _store(tmp_path / "s", [rec])
     d = tmp_path / "ws"
