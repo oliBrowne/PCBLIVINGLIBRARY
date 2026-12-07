@@ -4,8 +4,8 @@ Codex or Claude Code pointed at a URL, and anything behind a tunnel.
     ecadlib mcp --http --workspace /path/to/workspace [--host 127.0.0.1] [--port 8766] [--token ...]
 
 One endpoint (default /mcp): POST a JSON-RPC message, get the answer as application/json (no server-sent events: the
-tools answer within the --wait time or hand back a job id). GET answers 405, as the spec allows for a server that
-never pushes. Same tools and handling as stdio (ecadlib.mcp_server.handle).
+tools answer within the --wait time or hand back a job id; so no progress notifications either). GET answers 405, as
+the spec allows for a server that never pushes. Same tools and handling as stdio (ecadlib.mcp_server.handle).
 
 Safety, because a tunnel puts this on the internet even when it listens on 127.0.0.1:
 - every request needs "Authorization: Bearer <token>" (or the bare token) (--token / ECADLIB_MCP_TOKEN, else a new one is printed);
@@ -181,8 +181,9 @@ def make_server(ws, host="127.0.0.1", port=8766, path="/mcp", token=None, origin
                 msg = json.loads(raw.decode("utf-8-sig", errors="replace")) if raw.strip() else None
             except (ValueError, RecursionError):
                 return self._send(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}})
-            resp = M.respond(ws, msg)                       # one message or a batch; a bug is an error response
-            if resp is None:                                # a notification or a response from the client
+            resp = M.respond(ws, msg, scope=self.headers.get("Mcp-Session-Id"))   # one message or a batch; a bug
+            if resp is None:                                # is an error response. None: a notification, a response
+                                                            # from the client, or a call the client cancelled
                 return self._send(202)
             headers = {}
             if isinstance(msg, dict) and msg.get("method") == "initialize":
