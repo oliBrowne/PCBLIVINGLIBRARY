@@ -38,6 +38,16 @@ def table_name(item):
     return "_" + t if t.casefold().startswith("sqlite_") else t      # SQLite reserves sqlite_* names
 
 
+def mark_held_row(row, reasons):
+    """A held part's row (written because --include-held asked) says so where KiCad shows it: the Description starts
+    with HELD, NOT RELEASED, and an 'ecadlib Status' column carries the reasons, as in the symbol."""
+    from . import kicad_export as X
+    dk = next((k for k in row if k.casefold() == "description"), "Description")
+    sk = next((k for k in row if k.casefold() == "ecadlib status"), "ecadlib Status")
+    row[dk], row[sk] = X.held_text(row.get(dk), reasons)
+    return row
+
+
 def part_rows(plan, lib, include_held=False, rules=None):
     """{table: [row dict]} plus the parts left out, from plan.json, using kicad_export's field names."""
     from . import kicad_export as X
@@ -80,6 +90,8 @@ def part_rows(plan, lib, include_held=False, rules=None):
             if k.casefold() not in low:
                 low.add(k.casefold())
                 row[k] = v
+        if status == "held" or why:           # only here because --include-held asked: marked, like its symbol
+            mark_held_row(row, it.get("hold_reasons") if status == "held" else why)
         tables.setdefault(t, []).append(row)
     return tables, skipped
 
@@ -304,8 +316,11 @@ def build(plan, out, name="ecadlib", include_held=False, rules=None, driver=DEFA
         owner = {p["symbol_name"]: p["part"] for p in parts if p.get("symbol")}
         own_fp = {p["part"]: p.get("footprint") for p in parts}
         fps = set((xr.get("footprints") or {}))
+        held_x = {p["part"] for p in xr.get("parts", []) if isinstance(p, dict) and p.get("held") and p.get("symbol")}
         for t, rows in list(tables.items()):
             for r in list(rows):
+                if r["Part ID"] in held_x and not str(r.get("Description") or "").startswith("HELD, NOT RELEASED"):
+                    mark_held_row(r, ["kicad-export wrote it while held (see kicad_export.json)"])   # held at export only
                 sname = (r.get("Symbol") or ":").split(":", 1)[-1]
                 if owner.get(sname, r["Part ID"]) != r["Part ID"]:   # two part names, one KiCad name: the symbol is
                     rows.remove(r)                                    # the other part's (kicad-export reported it)

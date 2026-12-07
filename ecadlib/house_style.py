@@ -943,7 +943,7 @@ def summary(prof):
 
 def _rules_raw(path):
     try:
-        return RU.parse_text(Path(path).read_text(encoding="utf-8"), Path(path).name) if Path(path).is_file() else {}
+        return RU.parse_text(RU.read_file(path), Path(path).name) if Path(path).is_file() else {}
     except (RU.RulesError, OSError):
         return {}
 
