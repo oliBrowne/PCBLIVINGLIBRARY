@@ -97,6 +97,34 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **Fewer holds on what a read says it could not read, when the build does not use it.** A two-terminal part whose
+  maker's land sizes the pads is no longer held for an unsure terminal width (SRP4020-2R2M is now released on the
+  PDF's own land numbers). A note about "pad" numbering, positions or size no longer says the part "would be built
+  without" an exposed pad it does not have; it holds as the pads, saying they would be built as the read guessed
+  them.
+- **More maker lands are confirmed by the datasheet's own text.** A family sheet's land table (Panasonic FK cans:
+  one row per size code) is now checked on the row whose size code the part's own ordering line prints, with the gap,
+  pad length and pad width told apart by the table's and the drawing's letters; a read that is not that row is held
+  as disagreeing. A standard part and its vibration-proof twin on one line are told apart only by the column header
+  over each and the land page's section headings, else the part stays held. The row is taken only from the ordering
+  table's size-code column, the case size the row prints must be on the part's line, the PDF must be of the one
+  series the part number carries, and when the land page heads its tables ("Standard products") the column header
+  over the part number must name that heading, twin or not (EEE-FC1V101P, whose list prints only "Part No.", stays
+  held). A lone land drawing printed at 2:1 and IHLP sheets with two captioned layouts are not confirmed: wrong lands
+  agreed on the real sheets. A saved second read that names another
+  part of the series is no longer used, and a polarized part whose read-built land has no polarity mark is not
+  released.
+- **KiCad's own land found by name in three more cases.** A pin count that KiCad writes with a leading zero now
+  matches the maker's plain one (Hirose DF13-2P-1.25DSA is KiCad's Hirose_DF13-02P-1.25DSA; DF13-2P still never
+  matches DF13-12P or DF13-20P, and DSA never DS). A size such as "3.5mm" in a KiCad name is no longer taken for the
+  part number (Jack_3.5mm_CUI_SJ-3523-SMT_Horizontal). A short all-digit part number right after its maker's name
+  (BatteryHolder_Keystone_1042_1x18650 for Keystone 1042) is picked only when the BOM and the part search name that
+  maker, and it is still compared with the datasheet's land before release.
+- **The free check of a symbol's pins against the datasheet text reads more tables, and one false agreement is
+  gone.** A transistor's terminal word ("drain") now confirms a pin only as its row's own name, never inside a spec
+  line ("ID drain current VGS = 5 V" had confirmed D on pin 5). A pin's active-low bar is taken from its own row in
+  the PDF (bars printed letter by letter, "#1" pin numbers, a bar over a name with a small subscript after it), and
+  is only ever added.
 - **Shared store (still switched off): a snapshot is dated by when the store made it**, not by its download. One
   made more than 9 days ago, or with no date, builds no part.
 - **Shared store: only two datasheet reads by two different AI models, from two contributors, confirm a part**, and
@@ -146,6 +174,10 @@ From the 2026-11-23 code review. None of these was seen being used.
 - **Cut features:** the Nexar part search no longer asks for prices or stock, and `kicad-pcm` no longer packages
   SPICE model folders.
 
+- **Wide SOIC from the distributor gets its standard land.** DigiKey's '16-SOIC (0.295", 7.50mm Width)' has no "W"
+  in it, so it was read as a narrow SOIC and found no land at all. A SOIC 7 mm or more wide is now the wide body
+  (KiCad's SOIC-16W_7.5x10.3mm, SOIC-24W_7.5x15.4mm). Widths whose lands differ in pads (SOIC-20W and SOIC-28W
+  come in two lengths, 8-SOIC 5.30 mm too) still give no land.
 - **Right parts held by how the pinout drawing is drawn.** A KiCad symbol matched by name is checked against the
   datasheet's pinout drawing before it is released. Three kinds of drawing held right parts: a QFN drawn with its
   leads only, no number on the exposed pad, while the symbol has the pad as its last pin, on ground (BQ25601); a
