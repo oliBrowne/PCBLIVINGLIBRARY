@@ -101,6 +101,11 @@ From the 2026-11-23 code review. None of these was seen being used.
   on a page the read already had was asked again with more and more pages (6, then 12, then 26 for one part), the same
   failure each time. The part is now held at once, saying which page holds the land and what to check there, and a
   read with more pages is never asked again for the same reasons. Such a read is listed as kind `wider`, not `first`.
+- **A librarian re-run no longer holds a released part for a change it did not make.** When the datasheet read
+  failed this time and the run built no symbol (or no footprint), the part was held as "symbol removed"; the run now
+  keeps the released files and says so. A rebuild that wrote the released content in other bytes records the pair
+  (a `rebuilt` ledger line), so a later run no longer takes its recipe for an edit outside ecadlib; a recipe edited
+  outside ecadlib is still put back. When a run builds the released revision again it clears the librarian's own stale held change.
 - The datasheet cross-check no longer holds a part when one read names only one function of a multi-function pin
   (ATmega328P pin 29: `PC6/~RESET` in one read, `PC6` in the other). A lost active-low mark, another pin, or a
   function shared by two pins still holds it.
