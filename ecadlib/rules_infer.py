@@ -1155,7 +1155,7 @@ def propose(paths=(), a365=None, choices=None, existing=None, extra=None):
         raw = RU.merge(raw, extra)
     old_text, old_raw = "", {}
     if existing and Path(existing).is_file():
-        old_text = Path(existing).read_text(encoding="utf-8")
+        old_text = RU.read_file(existing)
         old_raw = RU.parse_text(old_text, Path(existing).name)
     merged_raw = RU.merge(old_raw, raw)
     errors = []
@@ -1186,7 +1186,7 @@ def save(text, path, overwrite=False):
     raw = RU.parse_text(text, path.name)
     RU.validate(raw, path.name)
     if path.exists():
-        old = path.read_text(encoding="utf-8")
+        old = RU.read_file(path)                        # UTF-8, or UTF-16 as Notepad's "Unicode" saves it
         if old == text:
             return {"saved": False, "path": str(path), "diff": "", "unchanged": True}
         d = RU.diff(old, text, path.name)
@@ -1252,7 +1252,7 @@ def main(argv=None, inp=input, environ=None):
             return 2
     broken = None                                       # an existing file that does not parse: --force replaces it
     try:
-        old_raw = RU.parse_text(out.read_text(encoding="utf-8"), out.name) if out.is_file() else {}
+        old_raw = RU.parse_text(RU.read_file(out), out.name) if out.is_file() else {}
     except (RU.RulesError, OSError) as e:
         old_raw, broken = {}, e
     ans = FR.ask_setup(old_raw, {"tool": a.tool, "libs": a.lib, "workspace": a.workspace, "sources": sources,
