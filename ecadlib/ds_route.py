@@ -1226,7 +1226,9 @@ def unread_copper(spec):
         if top in NOT_COPPER + ADVISORY or top not in SCHEMA["properties"]:
             continue
         v = spec.get(top)
-        if top in FEATURES:
+        if top == "pad_table" and "_pad_table_" not in "_" + re.sub(r"[^a-z0-9]+", "_", str(u).lower()) + "_":
+            why = "the pads would be built as the read guessed them"   # some pad's place, number or size (PAD_WORD)
+        elif top in FEATURES:
             why = "the part would be built without it" if v in (None, [], {}) else "it would be built as the read guessed it"
         elif num(v) or isinstance(v, dict) and (num(v.get("nom")) or num(v.get("min")) and num(v.get("max"))):
             if ONLY_LIMITS.search(str(u)):
@@ -1298,7 +1300,7 @@ def named_field(u):
     ('lead span' is lead_span), the longest name at the earliest place, one that changes copper before an advisory
     one; an exposed pad by its usual words (EP, thermal pad). '' when it names none."""
     from .datasheet import SCHEMA
-    from .crosscheck import EP_WORDS
+    from .crosscheck import EP_TEXT
     known = (set(SCHEMA["properties"]) | set(ADVISORY)) - {"unresolved"}
     top = unresolved_field(u).split(".")[0].lower()
     if top in known:
@@ -1308,7 +1310,14 @@ def named_field(u):
     copper = [f for _, _, f in found if f not in NOT_COPPER + ADVISORY]
     if copper or found:
         return copper[0] if copper else found[0][2]
-    return "exposed_pad" if EP_WORDS.search(str(u)) or re.search(r"\bEP\b", str(u)) else ""
+    if EP_TEXT.search(str(u)) or re.search(r"\bEP\b", str(u)):
+        return "exposed_pad"
+    return "pad_table" if PAD_WORD.search(str(u)) else ""
+
+
+# an entry about some pad that names no field ("pad numbering", "pad 4 X position", "pad (annular ring) diameter"):
+# the pads (named_field: pad_table), never the exposed pad unless EP_TEXT says so
+PAD_WORD = re.compile(r"\bpads?\b", re.I)
 
 
 # an unresolved entry that says the thing does not apply to this part: nothing was guessed
