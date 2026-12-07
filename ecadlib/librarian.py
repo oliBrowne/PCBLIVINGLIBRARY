@@ -3937,6 +3937,13 @@ def case_or_device_land(case, device, kind=None):
     if re.fullmatch(r"(?i)\s*T?SOT-?23[- ]THIN\s*", str(device or "")):   # 'SOT-23-THIN': the thin body with no lead
         device = ""                                                        # count, not the three-lead SOT-23
     d = case_land(device, kind) if str(device or "").strip() else None
+    if n and d != n and str(device or "").strip() and (SP.POWER_PKG.search(n) or SP.POWER_PKG.search(str(device))) \
+            and not any(SP._norm(w) == SP._norm(n) or SP.ALIASES.get(SP._norm(w)) == n
+                        for w in re.split(r"\s*,\s*", str(device))):
+        return None                                   # a power package (the case's land: LFPAK56 from 'SC-100, SOT-669';
+    #                                                   or the device package's word: 'PowerSO-8' beside an 8-SOIC case):
+    #                                                   the device package, where given, must list the case's land
+    #                                                   ('LFPAK56, Power-SO8'; not 'LFPAK', 'LFPAK56E', '8-SO')
     if n == "SOT-23" and not d and SP.names_only(device, "SOT-23") == (True, False):
         return None                                   # the group 'TO-236-3, SC-59, SOT-23-3' and a device package
     if not d or d == n:                               # 'SC-59': this part is the SC-59 body, not SOT-23's

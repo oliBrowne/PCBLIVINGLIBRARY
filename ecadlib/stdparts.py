@@ -88,7 +88,8 @@ ALIASES = {
     "SC82AB": "SC-82AB",                          # 4 leads, 2 x 2.1 mm body (SOT-343 is a different land)
     "SC74": "SC-74-6_1.55x2.9mm_P0.95mm", "SC746": "SC-74-6_1.55x2.9mm_P0.95mm",   # JEITA SC-74 = Nexperia SOT457
     "SOT457": "SC-74-6_1.55x2.9mm_P0.95mm",
-}
+    "SOT669": "LFPAK56",                          # Nexperia's outline code: one land (KiCad's LFPAK56 is drawn from it).
+}                                                 # The word LFPAK itself stays a family of several lands (POWER_PKG)
 DIODE_ALIASES = {
     # JEITA SC-90 is the flat-lead SOD-323F (SC-76 is the gull-wing SOD-323)
     "SOD123": "D_SOD-123", "SOD123F": "D_SOD-123F", "SOD323": "D_SOD-323", "SC76": "D_SOD-323", "SC90": "D_SOD-323F",
