@@ -1,6 +1,8 @@
 """The ground pin a maker calls VSS is KiCad's GND, and the exposed pad KiCad calls GNDPAD is the pad a datasheet
 calls GND: one net, two spellings (ENS210 pins 4/5 VSS, LTC4060EDHC pin 17 GND; free re-score 2026-10-23). Other
-grounds stay apart: AGND, PGND and DGND are nets of their own, and a ground on a supply pin is still a short."""
+grounds stay apart where KiCad's symbol has more than one: AGND, PGND and DGND are then nets of their own (on KiCad's
+only ground the plain GND and a ground by its domain are that one net, 2026-12-07, tests/test_eval_names_1207; PGND
+is never AGND), and a ground on a supply pin is still a short."""
 from ecadlib.eval import score as S
 
 
@@ -24,9 +26,11 @@ def test_a_gnd_exposed_pad_is_kicad_gndpad():
 
 def test_named_grounds_stay_apart():
     for ours, kicads in (("AGND", "GND"), ("PGND", "GND"), ("GND", "DGND"), ("PGND", "AGND"), ("VSS", "AGND")):
-        ref = [("1", "A"), ("2", kicads)]
-        mine = [("1", "A"), ("2", ours)]
+        ref = [("1", "A"), ("2", kicads), ("3", "SGND")]      # KiCad's symbol has a second ground: two nets
+        mine = [("1", "A"), ("2", ours), ("3", "SGND")]
         assert not _names(mine, ref)["ok"], (ours, kicads)
+        # its only ground: the plain ground and the ground by its domain are one net; two domains are not
+        assert _names(mine[:2], ref[:2])["ok"] == ("GND" in (ours, kicads) or "VSS" in (ours, kicads)), (ours, kicads)
 
 
 def test_ground_on_a_supply_pin_is_still_wrong():

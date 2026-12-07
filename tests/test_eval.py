@@ -127,7 +127,10 @@ def test_symbol_pins_and_names():
     ref = [("1", "~{RESET}"), ("2", "VDD"), ("3", "GND"), ("4", "PA0"), ("5", "PA1")]
     assert S.score_symbol([("1", "R\\E\\S\\E\\T\\"), ("2", "VDD"), ("3", "GND"), ("4", "PA0"), ("5", "PA1")], ref)["symbol_names"]["ok"]
     r = S.score_symbol([("1", "RESET"), ("2", "VCC"), ("3", "AGND"), ("4", "PB0"), ("5", "PA1")], ref)
-    assert r["symbol_pins"]["ok"] and not r["symbol_names"]["ok"] and r["symbol_names"]["matched"] == 2
+    # RESET without its bar and PB0 are wrong; VCC is the one supply KiCad calls VDD and AGND its one ground (2026-12-07,
+    # tests/test_eval_names_1207: two spellings of one pin)
+    f = r["symbol_names"]
+    assert r["symbol_pins"]["ok"] and not f["ok"] and (f["matched"], f["inverted"]) == (4, 1) and "'PB0' vs 'PA0'" in f["error"]
     r = S.score_symbol([("1", "A"), ("2", "B")], ref)
     assert not r["symbol_pins"]["ok"] and "missing ['3', '4', '5']" in r["symbol_pins"]["error"]
     assert "symbol_names" not in S.score_symbol([("1", ""), ("2", "")], [("1", "~"), ("2", "~")])   # R/C: numbers only
@@ -372,8 +375,10 @@ def test_symbol_names_swapped_between_pins_fail():
     mine = [("1", "VOUT"), ("2", "VIN")] + ref[2:]
     r = S.score_symbol(mine, ref)
     assert not r["symbol_names"]["ok"] and r["symbol_names"]["moved"] == 2, r
-    noise = [("1", "VIN"), ("2", "OUT")] + ref[2:]          # a different name, not another pin's: tolerated as before
-    assert S.score_symbol(noise, ref)["symbol_names"]["ok"]
+    noise = [("1", "VIN"), ("2", "SENSE")] + ref[2:]        # a different name, not another pin's: not moved, and not
+    f = S.score_symbol(noise, ref)["symbol_names"]          # right either (every named pin must agree)
+    assert not f["ok"] and f["moved"] == 0 and f["matched"] == 9, f
+    assert S.score_symbol([("1", "VIN"), ("2", "OUT")] + ref[2:], ref)["symbol_names"]["ok"]   # the one output: a spelling
     gnd = [("1", "GND"), ("2", "GND"), ("3", "GND")]         # repeated names are never "moved"
     assert S.score_symbol([("1", "GND"), ("2", "GND"), ("3", "VSS")], gnd)["symbol_names"].get("moved") == 0
 

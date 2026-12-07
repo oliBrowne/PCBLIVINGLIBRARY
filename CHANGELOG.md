@@ -370,6 +370,16 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   traceback, for every waiting request. Such a file is now left out and cannot be answered.
 - **`ecadlib confirm` no longer stops on a request file of the wrong shape** in the workspace's `confirm` folder:
   that file is skipped and the others are listed.
+- **Benchmark scoring: every pin name must agree with KiCad's.** A part was scored right when four named pins in
+  five agreed, so a symbol with another function's name on a pin could pass, while a right part could fail on
+  spelling alone (`N/C` against KiCad's `NC` was read as two functions). Every named pin must now agree, by the
+  same name or by a general rule for two spellings of one pin: `N/C`, `N.C.` and `NC`; a pin's listed functions
+  where KiCad names one of them (`P0.7/VREF`, KiCad's `P0.7`); `EP` on the footprint's exposed pad where KiCad
+  names its ground; a ground by its domain (`PGND`) where KiCad's symbol has one ground; `VCC` and `VDD`, `IN` and
+  `VIN`, `OUT` and `VOUT` where the symbol has only one of them; `RESETn` for `~{RESET}`; a minus sign or dash for
+  a hyphen; `VOSNS1+` for `VOSNS1` where the name has no minus leg. `VSS` is no longer read as `GND` where KiCad's
+  own symbol has a pin of each (a negative supply). The cross-check reads `N/C` as `NC` as well.
+  See [docs/benchmark.md](docs/benchmark.md).
 
 ### Changed
 

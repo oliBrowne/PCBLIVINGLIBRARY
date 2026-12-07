@@ -94,13 +94,18 @@ def test_check_item_unreadable_kicad_footprint_is_one_hold_not_a_numbering_crash
 
 
 # ---------------------------------------------------------------- eval.score
-def test_score_symbol_names_pass_exactly_at_the_share():
-    # TOL["names"] = 0.8: 4 of 5 names agreeing is the share itself and passes (>=), 3 of 5 fails
+def test_score_symbol_names_one_different_name_fails():
+    # TOL["names"] = 1.0 (it was 0.8: full review 2026-11-23, 4.2): every named pin must agree, so one name of five that
+    # KiCad has nowhere fails the part; a looser share asked for with --tol names=0.8 still passes it at the share
+    # itself (>=) and fails 3 of 5
     from ecadlib.eval import score as S
+    assert S.TOL["names"] == 1.0
     ref = [("1", "ALPHA"), ("2", "BRAVO"), ("3", "CHARLIE"), ("4", "DELTA"), ("5", "FOXTROT")]
+    assert S.score_symbol(ref, ref)["symbol_names"]["ok"]
     at = S.score_symbol(ref[:4] + [("5", "ZULU")], ref)["symbol_names"]
-    assert at["ok"] and (at["matched"], at["named"], at["moved"]) == (4, 5, 0), at
-    under = S.score_symbol(ref[:3] + [("4", "YANKEE"), ("5", "ZULU")], ref)["symbol_names"]
+    assert not at["ok"] and (at["matched"], at["named"], at["moved"]) == (4, 5, 0), at
+    assert S.score_symbol(ref[:4] + [("5", "ZULU")], ref, {"names": 0.8})["symbol_names"]["ok"]
+    under = S.score_symbol(ref[:3] + [("4", "YANKEE"), ("5", "ZULU")], ref, {"names": 0.8})["symbol_names"]
     assert not under["ok"] and (under["matched"], under["moved"]) == (3, 0), under
 
 

@@ -247,7 +247,8 @@ def printed_names(sc, mine_pins, ref_pins, text, tol=None):
                 and (f" {n} {o} " in words or _abbreviates(v, o))):
             fixed[n] = ours[n]
             used.append(n)
-    if not used or not S.score_symbol(mine_pins, list(fixed.items()), tol).get("symbol_names", {"ok": False})["ok"]:
+    if not used or not S.score_symbol(mine_pins, list(fixed.items()), tol,     # the footprint's exposed pad, as first scored
+                                      f.get("pads")).get("symbol_names", {"ok": False})["ok"]:
         return False
     sc["fields"]["symbol_names"] = dict(f, ok=True, error="", printed=used,
                                         note=f"the datasheet's own pin names on {len(used)} pins")
@@ -279,7 +280,8 @@ def apply_errata(sc, mine_pins, errata, ref_pins=None, tol=None):
             if ref_pins:                              # the pins the erratum does not cover must still agree with KiCad
                 fixed_ref = dict((str(n), v) for n, v in ref_pins)
                 fixed_ref.update((str(n), v) for n, v in e["ours"])
-                if not S.score_symbol(mine_pins, list(fixed_ref.items()), tol).get(field, {"ok": True})["ok"]:
+                pads = (sc["fields"].get("symbol_names") or {}).get("pads")     # the exposed pad, as first scored
+                if not S.score_symbol(mine_pins, list(fixed_ref.items()), tol, pads).get(field, {"ok": True})["ok"]:
                     continue
         sc["fields"][field] = dict(f, ok=True, error="", erratum=e["why"])
         fixed.append(field)

@@ -16,13 +16,18 @@ use the body centre). Fields, each {ok, error, ...}:
   pads          every pad matched by number: centre within TOL["pos"], size within TOL["size"], drill within TOL["drill"]
   courtyard     every edge of the courtyard box within TOL["courtyard"]
   symbol_pins   (when the reference knows the pins) the same pin numbers
-  symbol_names  (when the reference names its pins) at least TOL["names"] of the names agree after normalising
-                (case, overbars ~{X} / X\\ / a combining bar, spaces, '/', '#', leading 'n')
+  symbol_names  (when the reference names its pins) every name agrees (TOL["names"]: the share that must, 1.0) after
+                normalising (case, overbars ~{X} / X\\ / a combining bar, spaces, dashes, '/', '#', leading 'n') or by
+                one of the rules for two spellings of one pin (same_name, short_form, one_of, listed, opamp, ground_pad,
+                plus_leg, and in score_symbol a ground by its domain and the exposed pad's own name)
 A case passes when every field present passes (origin is information only)."""
 import math, re
 from collections import Counter
 
-TOL = {"pos": 0.05, "size": 0.10, "drill": 0.05, "pitch": 0.01, "courtyard": 0.25, "pin1": 0.25, "names": 0.8}
+TOL = {"pos": 0.05, "size": 0.10, "drill": 0.05, "pitch": 0.01, "courtyard": 0.25, "pin1": 0.25, "names": 1.0}
+# names: the share of KiCad's named pins whose name must agree. It was 0.8, so a part with a fifth of its pins given
+# another function's name (CLKOUT on KiCad's RESET pin) was scored right (full review 2026-11-23, 4.2). Every named pin
+# must now agree, by the name itself or by one of the rules for two spellings of one pin
 # a pad whose copper gap to its nearest pad of another number is less than this share of KiCad's fails, whatever the
 # size tolerance says: on a 0.4 mm pitch QFN a pad 0.1 mm too wide halves the gap (full review 2026-11-10, 3.3; the
 # same share change_diff.GAP_KEEP treats as a major change)
@@ -138,13 +143,23 @@ WORDS = {"ENABLE": "EN", "GROUND": "GND", "INPUT": "IN", "OUTPUT": "OUT", "CATHO
 OVERLINE = dict.fromkeys(map(ord, "\u0305\u0304"))     # a combining overline / macron: the bar PDF text gives (AM26LS31CN G̅)
 
 
-NC_RX = re.compile(r"^(NC|DNC|N/C)$")                   # norm_name() of a no-connect pin's name
+NC_RX = re.compile(r"^(NC|DNC)$")                       # norm_name() of a no-connect pin's name (N/C, N.C. too)
 # one pin, two spellings (norm_name): the plain ground (a maker's VSS is KiCad's GND, ENS210; a GND exposed pad KiCad's
-# GNDPAD, LTC4060EDHC; AGND, PGND, DGND ... are nets of their own and are not in it), and a regulator's input and output
-# (AP1117's VIN / VOUT, KiCad's VI / VO), and the exposed pad with no net in its name (MC33063MNTXG: ours EP, KiCad's
-# PAD); unswapped() keeps them apart where a symbol swaps two of them
+# GNDPAD, LTC4060EDHC; AGND, PGND, DGND ... are nets of their own and are not in it: ground_net), and a regulator's
+# input and output (AP1117's VIN / VOUT, KiCad's VI / VO), and the exposed pad with no net in its name (MC33063MNTXG:
+# ours EP, KiCad's PAD); unswapped() keeps them apart where a symbol swaps two of them, and VSS from GND where
+# KiCad's own symbol has a pin of each
 PLAIN_GROUND = {"GND", "VSS", "GNDPAD"}
 SPELLINGS = (PLAIN_GROUND, {"VIN", "VI"}, {"VOUT", "VO"}, {"PAD", "EP", "EPAD", "EXPOSEDPAD", "THERMALPAD"})
+# one name too, but only in a symbol that has one of the kind on each side (unswapped): the input and the output
+# however they are spelt (OPA569DWP's VO, KiCad's OUT) and the supply (TLP2361, AM26LS31CN: the datasheet's VCC,
+# KiCad's VDD). A switch's logic IN beside its supply VIN, OUT beside VOUT, VCC beside VDD are pins of their own
+INPUT, OUTPUT, SUPPLY = {"IN", "VIN", "VI"}, {"OUT", "VOUT", "VO"}, {"VCC", "VDD"}
+LONE = (INPUT, OUTPUT, SUPPLY)
+# what a maker calls the exposed pad itself (TI's PowerPAD, a tab): on the footprint's exposed pad it names the pin
+# KiCad calls by its ground net (score_symbol)
+PAD_WORDS = SPELLINGS[-1] | {"TAB", "POWERPAD", "GNDPAD"}
+MINUS = dict.fromkeys(map(ord, "\u2212\u2013\u2010\u2011"), "-")    # a minus sign or dash PDF text gives (LTM4671: TSENSE0\u2013)
 
 
 def pad_or_nc(name):
@@ -157,13 +172,25 @@ def same_name(ours, ref, groups=SPELLINGS):
     return ours == ref or any(ours in g and ref in g for g in groups)
 
 
+def _many(group, names):
+    """names (one symbol's) hold more than one name of the group's kind: an input and a supply input (IN beside VIN),
+    two outputs, or for the supply any second rail (VDDIO, AVCC, VBAT beside VDD: rail())."""
+    return len({x for x in names if x in group or group is SUPPLY and rail(x) == "supply"}) > 1
+
+
 def unswapped(pairs):
-    """The SPELLINGS groups a symbol does not swap: [(ours, KiCad's)] per pin, norm_name()d. Two spellings of one group
-    each on the other's pin (IR4301: KiCad's GND on pin 2 and VSS on pin 7, ours VSS on 2 and GND on 7) are two
-    connections swapped, not one name spelled two ways; one of ours on two of KiCad's (LTC4060EDHC: GND on 16 and on
-    the pad 17, KiCad's GND and GNDPAD) is one net."""
+    """The groups of spellings that are one name in this symbol: [(ours, KiCad's)] per pin, norm_name()d. Of SPELLINGS
+    those it does not swap: two spellings of one group each on the other's pin (IR4301: KiCad's GND on pin 2 and VSS
+    on pin 7, ours VSS on 2 and GND on 7) are two connections swapped, not one name spelled two ways; one of ours on
+    two of KiCad's (LTC4060EDHC: GND on 16 and on the pad 17, KiCad's GND and GNDPAD) is one net. A GND pin and a
+    VSS pin in KiCad's own symbol are two nets, and VSS is no plain ground there (AD5274BRM, IR4301: the negative
+    supply; the two symbols of the 331 with both). Of LONE those of which each symbol has one name only (OUT1, OUTB,
+    VOUT2 are never in a group)."""
     moved = {(a, b) for a, b in pairs if a != b}
-    return tuple(g for g in SPELLINGS if not any(a in g and b in g and (b, a) in moved for a, b in moved))
+    ours, kicad = {a for a, _ in pairs}, {b for _, b in pairs}
+    spellings = [g - {"VSS"} if g is PLAIN_GROUND and {"GND", "VSS"} <= kicad else g for g in SPELLINGS]
+    return tuple(g for g in spellings if not any(a in g and b in g and (b, a) in moved for a, b in moved)) \
+        + tuple(g for g in LONE if not _many(g, ours) and not _many(g, kicad))
 
 
 def active_low(s, names=()):
@@ -183,14 +210,43 @@ def active_low(s, names=()):
 VOLTS_RX = re.compile(r"\(?\s*(\d+)\.(\d+)\s*V\s*\)?")   # "AVDD (1.8V)": KiCad writes the voltage as a suffix, AVDD_1V8
 
 
+SMALL_N = re.compile(r"[A-Z][A-Z0-9_]*[A-Z0-9]n")
+
+
+def _functions(name):
+    """The functions of a pin name: split at a "/" between two of them, never at one that starts a function (its
+    active-low mark: /RST/C2CK is /RST and C2CK)."""
+    return [x.strip() for x in re.split(r"(?<=[^/])/(?=[^/])", str(name or "")) if x.strip()]
+
+
+def small_n(name, other, names=()):
+    """A maker's active-low mark written as a small n after an upper-case name (STULPI01A: ST prints RESETn,
+    CSn/PWRDN and PSWn, "active low") as KiCad writes it (~{RESET}, ~{CS}/PWRDN): each function of the name on its
+    own, and only where the other side's name of the pin marks that function active low. Beside a name with no mark
+    (KiCad's RESETN) the small n is a letter of the name, as an upper-case N always is (SDN, EN, GAIN); beside
+    RESET_N the names already agree as written. Not the negative leg of a pair (CLKn beside CLKp). other: the other
+    side's name of this pin; names: this symbol's pin names. Any other name comes back unchanged. Only score_symbol
+    reads names so."""
+    parts = re.split(r"(/)", str(name or ""))
+    if not any(SMALL_N.fullmatch(p.strip()) for p in parts):
+        return name
+    from ..house_style import pin_low
+    low = {norm_name(base) for base, st in map(pin_low, _functions(other)) if st and st != "suffix_n"}
+    legs = {x.strip() for o in names for x in str(o or "").split("/")}
+    return "".join("~{" + p.strip()[:-1] + "}" if SMALL_N.fullmatch(p.strip()) and norm_name(p.strip()[:-1]) in low
+                   and p.strip()[:-1] + "p" not in legs else p for p in parts)
+
+
 def norm_name(s):
-    s = VOLTS_RX.sub(r"\1V\2", str(s or "")).translate(OVERLINE).upper().replace("~{", "").replace("_{", "").replace("^{", "").replace("}", "").replace("\\", "").replace(" ", "")
+    s = VOLTS_RX.sub(r"\1V\2", str(s or "")).translate(OVERLINE).translate(MINUS).upper().replace("~{", "").replace("_{", "").replace("^{", "").replace("}", "").replace("\\", "").replace(" ", "")
     s = s.replace("~", "")
     s = re.sub(r"^(N(?=[A-Z]{2,})|/|#)", "", s)
+    # "N/C", "N.C." and "N / C" are KiCad's "NC": one name, read before the "/" rule below, which took N/C for two
+    # functions and sorted them into "CN" (AL8860MP, 12-07 paid run: 7 'N/C' vs 'NC')
+    s = re.sub(r"^N[./]?C\.?$", "NC", s)
     if "/" in s:                                      # a multi-function pin: the same functions in any order
         s = "/".join(sorted(x for x in s.split("/") if x))   # (KiCad's TA0.2/P1.3 is the datasheet's P1.3/TA0.2)
     s = re.sub(r"[/#*_-]", "", s)
-    s = re.sub(r"^N\.C\.?$", "NC", s)                 # "N.C." is KiCad's "NC"
     return WORDS.get(s, s)                            # a pin spelled out ("Enable") is the same pin as KiCad's "EN"
 
 
@@ -234,6 +290,10 @@ def short_form(ours, ref, _part=False):
     rt, ot = re.split(r"[/]", str(ref).upper()), re.split(r"[/]", raw)
     if len(rt) > 1 and len(rt) == len(ot):            # GND/HS: part by part, each anchored by the others
         return all(norm_name(x) == norm_name(y) or short_form(x, y, _part=True) for x, y in zip(ot, rt))
+    fn = [norm_name(x) for x in ot if norm_name(x)]
+    if len(rt) == 1 and len(fn) > 1 and all(len(x) > 1 for x in fn):   # ours lists several functions ("SDA/SCL"):
+        return False                                  # letters from across them (norm_name joins them sorted: SCLSDA)
+    # spell no one pin's name. listed() names the function KiCad has
     words = [w for w in re.split(r"[\s_-]+", raw) if w]
     one = norm_name(raw)                              # one word: letters from across it (HS), not just its start (IN is
     if len(words) > 1:                                # not INHIBIT). Standing alone a two-letter cut of one word is too
@@ -258,6 +318,27 @@ def one_of(ours, ref):
     return bool(o) and len(parts) > 1 and all(len(x) > 1 for x in parts) and o in parts
 
 
+def listed(ours, ref):
+    """The mirror of one_of: ours lists the pin's several functions joined by "/" and KiCad's name is one of them
+    (C8051F320-GQ: the datasheet's P0.7/VREF, KiCad's P0.7; MKE02Z16VLD4's PTA5/RESET, KiCad's PTA5; BQ24004's
+    GND/HEATSINK, KiCad's GND). one_of's guards (each function a name of two letters or more, no no-connect on either
+    side), and two of its own: a pin "NC/FB" may be left open, and a name that lists a ground and a supply ("VCC/GND")
+    is no one pin's name. score_symbol adds the guard that needs the other pins (one_pin)."""
+    parts = [norm_name(x) for x in str(ours or "").split("/") if x.strip()]
+    if any(NC_RX.match(x) for x in parts) or {"gnd", "supply"} <= {rail(x) for x in parts}:
+        return False
+    return one_of(ref, ours)
+
+
+def _mark(name, other, names):
+    """Is the pin active low by its name's mark, as compared with the other side's name: of a multi-function name the
+    mark of the function the other side names (ours PC6/~{RESET} on KiCad's ~{RESET}), since active_low() reads no
+    mark in a name with a "/" inside; else the whole name's. A "/" that starts a function is its mark."""
+    parts = _functions(name)
+    hit = [x for x in parts if norm_name(x) == norm_name(other)] if len(parts) > 1 else []
+    return active_low(hit[0] if hit else name, names)
+
+
 def opamp(ours, ref):
     """KiCad's op-amp and amplifier symbols name the inputs by their sign only and the rails V+ / V- (LM324Q, AD8231:
     "+", "V+", "V-"), where the maker names them 1IN+, VCC, GND. ours names KiCad's pin when it is a non-inverting
@@ -272,9 +353,43 @@ def opamp(ours, ref):
     return False
 
 
+def ground_pad(ours, ref, pairs):
+    """The maker's ground on KiCad's exposed pad (ours VSS / GNDPAD / GND where KiCad has EP or PAD: A4950K, DAC60504,
+    TXB0104RGY) is one net on one more pin, when ground still sits on a pin KiCad calls ground too. pairs: the part's
+    other pins as (ours, KiCad's), norm_name()d. Ground taken off its own pin and put on the pad is a swap."""
+    return ref in SPELLINGS[-1] and rail(ours) == "gnd" and any(rail(o) == "gnd" and rail(k) == "gnd" for o, k in pairs)
+
+
 def rail(name):
     """'gnd' / 'supply' for a normalised power pin name, else None."""
     return "gnd" if GROUND_RX.match(name or "") else "supply" if SUPPLY_RX.match(name or "") else None
+
+
+def ground_net(name):
+    """A normalised name of a ground net, plain or by its domain: GND, AGND, DGND, PGND, SGND, VSS, AVSS, VSSA, GNDPAD.
+    Narrower than rail(): not a numbered ground (an isolator's GND1 and GND2 are two nets), a negative rail (VEE,
+    V-) or a ground sense pin (GNDS, GNDSNS)."""
+    return bool(re.fullmatch(r"[ADPS]?GND[ADP]?|[ADP]?VSS[ADP]?|GNDPAD", name or ""))
+
+
+def _minus(name):
+    """The name as written ends with a minus sign (IN-, VOSNS0^{-}, a dash from PDF text): the negative leg of a pair,
+    which norm_name() no longer shows (it drops the dash)."""
+    return re.sub(r"[\s{}]", "", str(name or "").translate(MINUS)).endswith("-")
+
+
+def plus_leg(ours, ref, others):
+    """A plus sign after a name where the other side writes the bare name is the same pin when the name is no pair
+    in either symbol (LTM4671's J10: VOSNS1 in the datasheet's pin functions and in KiCad, VOSNS1+ in its pinout
+    table and circuits; channels 0 and 3 have VOSNS0+ / VOSNS0-, channel 1 the one sense pin). ours, ref: the names
+    as written. others: the symbol's other pins as (ours, KiCad's), norm_name()d, without those that carry this same
+    pair of names. Not when another pin has the bare name (its minus leg too: VOSNS0- is VOSNS0 to norm_name) or the
+    name with its plus: there the plus tells two pins apart. A minus sign is the other leg, never the bare name."""
+    o, k = norm_name(ours), norm_name(ref)
+    long, short, bare = (o, k, ref) if len(o) > len(k) else (k, o, ours)
+    if len(short) < 2 or long != short + "+" or _minus(bare):
+        return False
+    return not any(x in (short, long) for pair in others for x in pair)
 
 
 def _f(ok, error="", **kw):
@@ -364,8 +479,10 @@ def score_footprint(mine, ref, tol=None, renumber=None):
     return out
 
 
-def score_symbol(mine_pins, ref_pins, tol=None):
-    """Pin lists [(num, name)] -> {symbol_pins, symbol_names?}. mine_pins None = no symbol made."""
+def score_symbol(mine_pins, ref_pins, tol=None, pads=None):
+    """Pin lists [(num, name)] -> {symbol_pins, symbol_names?}. mine_pins None = no symbol made. pads: the pin numbers
+    of the reference footprint's exposed pads (ep_numbers; None when no footprint is at hand): only there is a pad
+    word of ours (EP, Thermal Pad) the pin KiCad calls by its ground net."""
     t = dict(TOL, **(tol or {}))
     if not ref_pins:
         return {}
@@ -394,14 +511,43 @@ def score_symbol(mine_pins, ref_pins, tol=None):
                              + (f"; pin number used twice {twice[:8]}" if twice else ""),
                              ours=len(a), ref=len(b), **({"nc_not_in_kicad": nc} if nc else {}),
                              **({"ep_not_in_kicad": ep} if ep else {}))}
+    ours, kicads = a, b                               # the names as written, for the messages
+    a = {n: small_n(s, kicads.get(n), ours.values()) for n, s in ours.items()}       # RESETn on KiCad's ~{RESET}
+    b = {n: small_n(s, ours.get(n), kicads.values()) for n, s in kicads.items()}
     named = {n: norm_name(s) for n, s in b.items() if norm_name(s) and not re.fullmatch(r"PIN\d+", norm_name(s))}
     if named:
-        groups = unswapped([(norm_name(a.get(n)), s) for n, s in named.items()])
-        same = [n for n, s in named.items() if same_name(norm_name(a.get(n)), s, groups) or short_form(a.get(n), b[n])
-                or one_of(a.get(n), b[n]) or opamp(a.get(n), b[n])]
+        mine = {n: norm_name(a.get(n)) for n in named}
+        groups = unswapped([(mine[n], s) for n, s in named.items()])
+        # ours' whole name is KiCad's name of another pin, one KiCad names otherwise: that pin's name moved here. It
+        # is then no list of this pin's functions (VSSA/VSS on KiCad's VSS beside its VSS/VSSA), nor the spelled-out
+        # form of this pin's short name (AD7616: REFINOUTGND on KiCad's REFGND beside its REFINOUTGND)
+        others = lambda n: any(m != n and k == mine[n] != named[n] for m, k in named.items())
+        # ours lists KiCad's name among the pin's functions (listed), and on no other pin that KiCad names otherwise:
+        # SDA/SCL on one pin and SCL/SDA on the next name neither (as pin_drawing._one_of: the shorter name must fit
+        # one pin only); GND/HEATSINK on two pins KiCad calls GND is one name
+        one_pin = lambda n: not others(n) and not any(m != n and k != named[n] and listed(a.get(m), b[n])
+                                                      for m, k in named.items())
+        # KiCad's symbol draws one ground net (one ground name in all): the plain ground and a ground by its domain
+        # are then that one net, either way round (LT8610: the datasheet's PGND on 7 and 8 and GND on the pad, KiCad's
+        # GND on all three). Two ground names of KiCad's are two nets: PGND where it has AGND is a real difference, and
+        # so is GND for both. Two domains never agree (ours PGND on KiCad's only ground AGND: one of them is wrong)
+        one_ground = len({k for k in named.values() if rail(k) == "gnd"}) == 1
+        by_domain = lambda o, k: one_ground and ground_net(o) and (o in PLAIN_GROUND or k in PLAIN_GROUND)
+        pads = None if pads is None else {str(p) for p in pads}
+
+        def respelled(n, s):                          # the rules that need the symbol's other pins, or its footprint
+            # the footprint's exposed pad named as the pad where KiCad names its ground net (AL8860MP, AT24CS01-MAHM:
+            # 9 EP, KiCad's GND). Never on a lead, and not on a pad whose net is not ground: EP would hide a VIN,
+            # switch-node or drain pad, which must carry the net's name
+            return (listed(a.get(n), b[n]) and one_pin(n)
+                    or ground_net(s) and (by_domain(mine[n], s) or n in (pads or ()) and mine[n] in PAD_WORDS)
+                    or ground_pad(mine[n], s, [(mine[m], k) for m, k in named.items() if m != n])
+                    or plus_leg(a.get(n), b[n], ((mine[m], k) for m, k in named.items() if (mine[m], k) != (mine[n], s))))
+        same = [n for n, s in named.items() if same_name(mine[n], s, groups) or short_form(a.get(n), b[n]) and not others(n)
+                or one_of(a.get(n), b[n]) or opamp(a.get(n), b[n]) or respelled(n, s)]
         # the same name with the active-low mark on one side only: the pin's sense is inverted, never naming noise
-        inverted = sorted((n for n in same if active_low(a.get(n), a.values()) != active_low(b[n], b.values())), key=_natural)
-        diff = [f"{n}: {a.get(n)!r} vs {b[n]!r}" for n in sorted(set(named) - set(same), key=_natural)]
+        inverted = sorted((n for n in same if _mark(a.get(n), b[n], a.values()) != _mark(b[n], a.get(n), b.values())), key=_natural)
+        diff = [f"{n}: {ours.get(n)!r} vs {kicads[n]!r}" for n in sorted(set(named) - set(same), key=_natural)]
         once = Counter(named.values())
         # a name KiCad has on one other pin, as KiCad spells it, another spelling of it or spelled out (ours VIN / VOUT
         # on KiCad's VO / VI pins, "Switch Emitter" / "Switch Collector" on its SwC / SwE pins: swapped, hunt and review
@@ -419,9 +565,10 @@ def score_symbol(mine_pins, ref_pins, tol=None):
                                  f"{len(same)}/{len(named)} pin names agree"                          # not naming noise
                                  + (f" ({len(moved)} on the wrong pin)" if moved else "")
                                  + (f" ({len(inverted)} active low on one side only: "
-                                    + ", ".join(f"{n}: {a.get(n)!r} vs {b[n]!r}" for n in inverted[:4]) + ")" if inverted else "")
+                                    + ", ".join(f"{n}: {ours.get(n)!r} vs {kicads[n]!r}" for n in inverted[:4]) + ")" if inverted else "")
                                  + "; " + "; ".join(diff[:4]),
-                                 matched=len(same), named=len(named), moved=len(moved), inverted=len(inverted))
+                                 matched=len(same), named=len(named), moved=len(moved), inverted=len(inverted),
+                                 **({} if pads is None else {"pads": sorted(pads, key=_natural)}))
     return out
 
 
@@ -700,7 +847,7 @@ def verdict(fields):
 
 def score(mine_fp, ref_fp, mine_pins=None, ref_pins=None, tol=None):
     """One case -> {pass, fields, errors}. mine_fp None = no footprint made."""
-    sym = score_symbol(mine_pins, ref_pins, tol)
+    sym = score_symbol(mine_pins, ref_pins, tol, ep_numbers(drop_vias(ref_fp)) if ref_fp else None)
     if mine_fp is None:
         fields = {"footprint": _f(False, "no footprint")}
     else:

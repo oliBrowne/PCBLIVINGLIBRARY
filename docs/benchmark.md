@@ -105,8 +105,9 @@ where the misses are.
   datasheet: the PDF goes to Claude, the answer is checked, and the footprint generator builds the land.
 * **The answer key.** KiCad's footprint and symbol for the part. A part is right when every pad is within 0.05 mm
   of KiCad's (centre) and 0.10 mm (size), the pitch, pad numbers, pin 1 and courtyard agree, and the symbol has
-  KiCad's pins with at least 80 % of the names. The origin is reported but does not fail a part (KiCad puts THT
-  origins on pin 1). Thermal vias are not compared.
+  KiCad's pins and every pin name agrees with KiCad's (the same name, or a known spelling of it: `N/C` for `NC`,
+  a pin's several functions where KiCad names one of them, `EP` on the exposed pad where KiCad names its ground).
+  The origin is reported but does not fail a part (KiCad puts THT origins on pin 1). Thermal vias are not compared.
 * **Right by the datasheet.** The maker's datasheet is the truth and KiCad's library the fallback (project rule since
   2026-10-21). KiCad works most lands out from the package dimensions (IPC-7351B) and sizes some courtyards from a
   nominal body per pin count (every DIP-16 is 20.32 mm long). So a part that misses KiCad only where it follows the
