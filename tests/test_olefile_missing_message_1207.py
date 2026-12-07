@@ -42,6 +42,33 @@ def test_reading_an_altium_library_without_olefile_says_what_to_install(tmp_path
         assert rc == 2 and "pip install olefile" in out.getvalue() and "Traceback" not in out.getvalue(), out.getvalue()
 
 
+@lite
+def test_a_built_part_without_olefile_is_not_called_damaged(tmp_path):
+    """The release check caught the ModuleNotFoundError as "file does not read back", which showed as "The symbol file
+    is damaged and does not open" on every built part (MCP test 2026-12-07): the file was never opened at all."""
+    from ecadlib import release_check as RC
+    for f in ("X.SchLib", "X.PcbLib"):
+        (tmp_path / f).write_bytes(OLE)
+    item = {"name": "X", "symbol": {"file": "X.SchLib", "ref": "X"}, "footprint": {"file": "X.PcbLib", "ref": "X"}}
+    with _no_olefile():
+        fails = [m for r, m in RC.check_item(item, str(tmp_path))[0] if r == "files"]
+    assert len(fails) == 2 and all("not checked" in m and "olefile" in m for m in fails), fails
+    for m in fails:
+        e = M.explain(f"files: {m}")
+        assert e["code"] == "files.missing_package" and "damaged" not in e["text"], e
+        assert "olefile is not installed" in e["text"] and "pip install olefile" in e["fix"], e
+    broken = tmp_path / "Y.SchLib"                                 # a file that really does not open: still damaged
+    broken.write_bytes(b"not an OLE file at all")
+    with mock.patch.object(AL, "read_schlib", side_effect=ValueError("not an OLE2 structured storage file")):
+        fails = [m for r, m in RC.check_item(dict(item, symbol={"file": "Y.SchLib", "ref": "Y"}), str(tmp_path))[0]
+                 if r == "files"]
+    assert any(M.explain(f"files: {m}")["code"] == "files.unreadable" for m in fails), fails
+    with mock.patch.object(AL, "read_schlib", side_effect=ModuleNotFoundError("gone", name="ecadlib.gone")):
+        fails = [m for r, m in RC.check_item(dict(item, symbol={"file": "Y.SchLib", "ref": "Y"}), str(tmp_path))[0]
+                 if r == "files"]                              # a missing ecadlib module is a bug, not an install
+    assert any("does not read back (ModuleNotFoundError" in m for m in fails), fails
+
+
 def test_another_missing_package_is_named_and_a_missing_ecadlib_module_is_still_a_bug():
     text, fix = M.friendly_error(ModuleNotFoundError("No module named 'PIL'", name="PIL"))
     assert text == "The Python package pillow is not installed." and "pip install pillow" in fix, (text, fix)

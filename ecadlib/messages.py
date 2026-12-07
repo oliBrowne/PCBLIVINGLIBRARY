@@ -118,6 +118,11 @@ CODES = {
     "files.missing": ("The {kind} file is missing.",
                       "Fill the library again so the file is written.",
                       [r"^files: (?P<kind>symbol|footprint) file missing"]),
+    "files.missing_package": ("The {kind} file could not be checked: the Python package {package} is not installed.",
+                              "Install it with pip install {package} (it comes with ecadlib; `ecadlib doctor` checks "
+                              "every package), then check the parts again.",
+                              [r"^files: (?P<kind>symbol|footprint) file not checked: the Python package "
+                               r"(?P<package>[\w.-]+) is not installed"]),
     "files.unreadable": ("The {kind} file is damaged and does not open.",
                          "Fill the library again; if it happens again, report it with the file attached.",
                          [r"^files: (?P<kind>symbol|footprint) file does not read back"]),

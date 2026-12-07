@@ -559,6 +559,13 @@ def check_item(item, base=".", rules=None):
                 r = r[1] if kind == "symbol" else r
                 if not r:
                     raise ValueError("library is empty")
+            except ModuleNotFoundError as e:   # a package not installed (olefile): the file was never opened, so it
+                if not e.name or e.name.startswith("ecadlib"):   # is not "damaged" (MCP test 2026-12-07)
+                    add("files", f"{kind} file does not read back ({type(e).__name__}: {e})")
+                    continue
+                pkg = e.name.split(".")[0]
+                add("files", f"{kind} file not checked: the Python package {pkg} is not installed (pip install {pkg})")
+                continue
             except Exception as e:             # unreadable: altium_lib's reader is the gate
                 add("files", f"{kind} file does not read back ({type(e).__name__}: {e})")
                 continue
