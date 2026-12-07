@@ -184,8 +184,11 @@ def test_bom38_pipe_in_a_cell_keeps_the_table():
 
 def test_bom56_html_xls_is_refused_and_prose_is_not_a_header():
     page = "<html><body><table><tr><td>Designator</td><td>MPN</td></tr><tr><td>R1</td><td>X</td></tr></table></body></html>"
-    for f in (_write(page, ".xls"), _write('<?xml version="1.0"?>\n<Workbook xmlns="urn:schemas-microsoft-com:office:'
-                                           'spreadsheet"></Workbook>', ".xls")):
+    lines, _ = T.read_bom(_write(page, ".xls"))                # an HTML table is read as the table it is (2026-12-06)
+    assert [(d["designator"], d["mpn"]) for d in lines] == [("R1", "X")], lines
+    for f in (_write("<html><body><p>Designator, MPN</p><p>R1, X</p></body></html>", ".xls"),
+              _write('<?xml version="1.0"?>\n<Workbook xmlns="urn:schemas-microsoft-com:office:'
+                     'spreadsheet"></Workbook>', ".xls")):
         try:
             T.read_bom(f)
             raise AssertionError("read")
