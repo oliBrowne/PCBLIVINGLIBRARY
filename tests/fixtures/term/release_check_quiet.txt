@@ -1,2 +1,2 @@
 
-4 ready, 3 held  (held: AMS1117-3.3, CH340C, AO3401A)
+3 ready, 4 held  (held: KT-0603R, AMS1117-3.3, CH340C, AO3401A)
