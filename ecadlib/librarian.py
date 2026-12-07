@@ -3931,6 +3931,8 @@ def case_or_device_land(case, device, kind=None):
     package is used only when the case names no land, or when the case is a group that lists the device package's land
     by name ('SOT-23-6 Thin, TSOT-23-6' + 'TSOT-23-6'); a device package naming another land than the case: None."""
     from . import stdparts as SP
+    if SP.tsop2_land(case, device):                   # '44-TSOP (0.400", 10.16mm Width)' + '44-TSOP II': the case gives
+        return SP.tsop2_land(case, device)            # the count and width, the device package the type (both needed)
     n = case_land(case, kind)
     if re.fullmatch(r"(?i)\s*T?SOT-?23[- ]THIN\s*", str(device or "")):   # 'SOT-23-THIN': the thin body with no lead
         device = ""                                                        # count, not the three-lead SOT-23

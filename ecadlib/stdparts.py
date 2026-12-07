@@ -2317,6 +2317,24 @@ def dip_plain(case, device="", kind=None, desc=""):
     return True, ""
 
 
+# ---- the 400 mil TSOP type II, by a part search's case and device package together. DigiKey's case '44-TSOP (0.400",
+# 10.16mm Width)' gives the count and the body width; that it is the type II outline (leads on the two long sides,
+# 0.8 mm pitch at 44 leads: JEDEC's memory TSOP) is said by the device package, '44-TSOP II'. Both, with one count.
+TSOP2_CASE = re.compile(r'\s*(\d{2})-TSOP\s*\(0?\.400",\s*10\.16mm Width\)\s*', re.I)
+TSOP2_DEVICE = re.compile(r"\s*(?:(\d{2})-TSOP[- ]?(?:II|2)|TSOP[- ]?(?:II|2)-(\d{2}))\s*", re.I)
+
+
+def tsop2_land(case, device):
+    """The checked table's 400 mil TSOP-II land for a part search's case and device package ('44-TSOP (0.400",
+    10.16mm Width)' + '44-TSOP II' -> TSOP-II-44_10.16x18.41mm_P0.8mm), or None: the case alone (no type), another
+    count on either side, a lead count beside it ('..., 40 Leads'), or a count the table has no land for."""
+    c, d = TSOP2_CASE.fullmatch(str(case or "")), TSOP2_DEVICE.fullmatch(str(device or ""))
+    if not c or not d or int(c.group(1)) != int(d.group(1) or d.group(2)):
+        return None
+    hits = [n for n in packages() if re.fullmatch(rf"TSOP-II-{int(c.group(1))}_10\.16x[\d.]+mm_P[\d.]+mm", n)]
+    return hits[0] if len(hits) == 1 else None
+
+
 HEADER_NOT_PLAIN = re.compile(r"(?i)RCPT|RECEPT|SOCKET|FEMALE|SHROUD|\bBOX|R/A|RIGHT\s*ANGLE|\bSMD\b|\bSMT\b|SURFACE|"
                               r"LOCK|\bKEY|POLARI|\bDUAL\b|DOUBLE|\b[2-9]\s*ROWS?\b|WIRE|IDC|BREAKAWAY|FRICTION|PRESS|"
                               r"SHUNT|JUMPER|SOLDER\s*CUP|\bPOSTS?\b|\bPIN\s*STRIP\b|SWISS|MACHINED")
