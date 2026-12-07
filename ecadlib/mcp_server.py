@@ -94,10 +94,9 @@ TOOLS = [
      "inputSchema": {"type": "object", "required": ["bom"], "properties": {"bom": {"type": "string"}}}},
     {"name": "altium_dblib_sync",
      "description": "Sync the BOM's released parts into the user's own Altium DbLib folder (`ecadlib dblib-sync`; "
-                    "their own rows and files are kept). The dry run (default) lists the files it would write or "
-                    "delete and the parts left out, with why (held, no model, open in Altium): show the user. "
-                    "dry_run false answers with a request the user answers on the ecadlib page; then call again with "
-                    "the same arguments to make exactly that change.",
+                    "their own rows are kept). The dry run (default) lists the files it would write or delete and the "
+                    "parts left out, with why: show the user. dry_run false asks them on the ecadlib page; then call "
+                    "again with the same arguments to make exactly that change.",
      "inputSchema": {"type": "object", "required": ["bom", "to"],
                      "properties": {"bom": {"type": "string"},
                                     "to": {"type": "string", "description": "the folder, an absolute path"},
@@ -499,10 +498,10 @@ TOOLS = [
                                     "include_held": {"type": "boolean", "default": False, "description": "also write held parts: asks the person first (their OK on the ecadlib page, once)"}}}},
     {"name": "kicad_install",
      "description": "Put the BOM's library into KiCad itself for every project (`ecadlib kicad-install`). The dry "
-                    "run (default) exports the released parts into kicad/<BOM>/ and lists the KiCad versions and "
-                    "settings folders found, the library table rows, path variable and files it would change: show "
-                    "the user. dry_run false answers with a request the user answers on the ecadlib page; then call "
-                    "again with the same arguments to make exactly that change. KiCad closed first, restarted after.",
+                    "run (default) exports the released parts into kicad/<BOM>/ and lists the KiCad versions, table "
+                    "rows, path variable and files it would change: show the user. dry_run false asks them on the "
+                    "ecadlib page; then call again with the same arguments to make exactly that change. KiCad closed "
+                    "first, restarted after.",
      "inputSchema": {"type": "object", "required": ["bom"],
                      "properties": {"bom": {"type": "string"},
                                     "kicad": {"type": "string", "description": "only this version, e.g. 9.0"},
