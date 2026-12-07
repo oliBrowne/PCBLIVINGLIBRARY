@@ -791,6 +791,33 @@ def build(name, density=None):
     return F.build(spec(name), density)
 
 
+def as_drawn(name, pads):
+    """A read's built pads ({number: {x, y, w, h}}) in the frame of the table land 'name', where KiCad draws that land
+    from pad 1 (a through-hole land: DIP, TO-220, TO-92, an axial diode; the entry's footprint_origin): moved so that
+    pad 1 sits on the land's pad 1, at the quarter turn (never mirrored) that brings the pads nearest the land's. A
+    land's origin and its turn are no copper: a DIP drawn from its middle, or with its rows across the page, is the
+    same land, and one with its pins counted the other way round is not. Any other land (drawn from its middle, as a
+    read is), or a read with other pad numbers than the land's: the pads as given."""
+    if ((packages().get(name) or {}).get("pad_table") or {}).get("footprint_origin") != "pin1":
+        return pads
+    ref = {str(p["num"]): p for p in build(name)[1].get("pads") or []}
+    if "1" not in ref or set(ref) != set(pads):
+        return pads
+    best = None
+    for k in range(4):
+        out = {}
+        for n, p in pads.items():
+            x, y = p["x"] - pads["1"]["x"], p["y"] - pads["1"]["y"]
+            for _ in range(k):
+                x, y = -y, x
+            w, h = (p["h"], p["w"]) if k % 2 else (p["w"], p["h"])
+            out[n] = dict(p, x=x + ref["1"]["x"], y=y + ref["1"]["y"], w=w, h=h)
+        far = max(max(abs(out[n]["x"] - ref[n]["x"]), abs(out[n]["y"] - ref[n]["y"])) for n in ref)
+        if best is None or far < best[0] - 1e-9:
+            best = (far, out)
+    return best[1]
+
+
 @functools.lru_cache(maxsize=1)
 def _generic():
     """Every generic IC footprint name in KiCad's library (the table's kicad_generic_names, built and checked or
