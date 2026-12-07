@@ -41,7 +41,10 @@ _lines) agrees only when the read's numbers are all on one line that names the p
                                                         image drawing, a table row not named, anything unsure
 
 never "disagreed": a number missing from the text is no proof the read is wrong (the drawing may be an image), so
-the part keeps the hold it had. Only "agreed" counts as an independent source (crosscheck.run)."""
+the part keeps the hold it had. Only "agreed" counts as an independent source (crosscheck.run). The one exception
+(2026-12-06): a family land table's row that the part's own ordering line names, with the gap, pad length and pad
+width told apart by the table's and the drawing's letters (table_row), is this part's land in print, so a read that
+is not that row is "disagreed"."""
 import math, re
 
 LAND_TITLE = re.compile(r"(?i)(?:land(?:ing)?\s*(?:pattern|pad|layout|dimension|size)|"
@@ -420,10 +423,439 @@ def check_region(region, pads, line_text=None, part=None, size=None, can=False):
     return {"status": "unchecked", "why": why or "the printed numbers do not give the read's land"}
 
 
+# ---------------------------------------------------------------- a family land TABLE: the row the part's own line names
+# 2026-12-06 (D1, Pattern 1). Panasonic's FK / FC sheets print one land table for the whole family, a row per size
+# code ('E (ø8x6.2L)  2.2  4.0  1.6' under 'Size code  a  b  c'), and the characteristics list prints the part number
+# on a line with its size code. The row is this part's land only when: the whole part number stands on a table line
+# (not in a sentence); exactly one word of that line labels a land-table row, compared whole (D is not D8), and it
+# stands in the ordering table's size-code column (_code_column); exactly one row with that label prints three sizes;
+# the case size the row's label prints ('E (ø8x6.2L)') is printed on the part's line, as numbers (_line_has_size);
+# the PDF's series page headings name one series, which the part number carries, on the part's ordering page
+# (_same_series); and, when the land page prints a section heading over the row's table, the line also names another
+# part number (the vibration-proof twin, same size code), or the code labels more than one row on the land pages, the
+# word over the part number's column ('Standard') names the section heading right over the row's table, and the
+# twin's word ('Vibration-proof') another one (_bind). Review A of 2026-12-06 (finding 3) added the size-code column,
+# the case size, the series, and the heading tie with no twin on the line. Which of the three numbers is the gap, the
+# pad length and the pad width is the table
+# header's letters tied to the drawing's: the letter the drawing prints on both pads, with another one between them on
+# one line, is the pad length, the one between the gap, the third the width (as _on_both_pads reads numbers). Never
+# the read's choice. With all of it: "agreed" when the read's land is that row, else "disagreed" (the part's own row
+# says otherwise); anything short of it: "unchecked".
+_LABEL = re.compile(r"\s*([A-Z]{1,2}\d{0,3})(?:\s*[(（][^)）]*[)）])?\s*")
+_PROSE = re.compile(r"[a-z]{3}")                      # a sentence's word: an ordering line prints codes and numbers
+_WORD = re.compile(r"[A-Za-z][A-Za-z\-]{3,}[.:]?")    # a header's word ('Standard', 'Vibration-proof')
+
+
+def _norm(s):
+    return re.sub(r"[^A-Z0-9]", "", str(s or "").upper())
+
+
+def _centre(run):
+    x, y, t, size, vertical = run[:5]
+    places = run[5] if len(run) > 5 else None
+    if places:
+        return sum(p[0] for p in places) / len(places), sum(p[1] for p in places) / len(places)
+    half = 0.25 * (size or 1) * len(t.strip())
+    return (x, y + half) if vertical else (x + half, y)
+
+
+def _words(run):
+    """[(word, x0, x1)] of an unrotated run, each word's own place when the run has its characters' places."""
+    x, y, t, size = run[:4]
+    places = run[5] if len(run) > 5 else None
+    nonspace = [k for k, ch in enumerate(t) if not ch.isspace()]
+    out = []
+    for m in re.finditer(r"\S+", t):
+        if places and len(places) == len(nonspace):
+            xs = [places[nonspace.index(k)][0] for k in range(m.start(), m.end())]
+            out.append((m.group(0), min(xs) - 0.3 * (size or 1), max(xs) + 0.3 * (size or 1)))
+        else:
+            out.append((m.group(0), x + 0.5 * (size or 1) * m.start(), x + 0.5 * (size or 1) * m.end()))
+    return out
+
+
+def _page_lines(runs):
+    """[(y, [runs by x])]: the unrotated runs of one printed line (a label's baseline may sit 2 pt under its numbers)."""
+    out = []
+    for r in sorted((r for r in runs if not r[4]), key=lambda r: r[1]):
+        if out and abs(r[1] - out[-1][0]) <= 3.0:
+            out[-1][1].append(r)
+        else:
+            out.append([r[1], [r]])
+    return [(y, sorted(rs, key=lambda r: r[0])) for y, rs in out]
+
+
+def _land_rows(pages):
+    """[(page, y, label, text, numbers, pure)]: the lines of a page with a land title that start with one size-code
+    label ('E', 'D8', 'H13', 'E (ø8x6.2L)') followed by numbers. pure: every run after the label is one size and nothing
+    else (a dimension table's '0.7±0.1' or '0 to +0.15' is no land size)."""
+    out = []
+    for pg in sorted(pages):
+        runs = pages[pg]
+        if not any(t[2] for t in titles(runs)):
+            continue
+        for y, rs in _page_lines(runs):
+            lab = [k for k, r in enumerate(rs) if _LABEL.fullmatch(r[2])]
+            if len(lab) != 1:
+                continue
+            after = rs[lab[0] + 1:]
+            nums = [n for r in after for n in numbers(r) if "." in n[1]]
+            if not nums:
+                continue
+            pure = all(len(numbers(r)) == 1 and r[2].strip() == numbers(r)[0][1] for r in after) \
+                if all("," not in r[2] for r in after) else False
+            out.append((pg, y, _LABEL.fullmatch(rs[lab[0]][2]).group(1), rs[lab[0]][2].strip(), nums, pure))
+    return out
+
+
+def _part_lines(pages, mpn):
+    """[(page, y, words, (i, j))]: the printed lines that hold the whole part number as one word or as up to three
+    words written apart ('EEE FK1E101P'); words: [(word, x0, x1)] of the line."""
+    out = []
+    for pg in sorted(pages):
+        for y, rs in _page_lines(pages[pg]):
+            ws = [w for r in rs for w in _words(r)]
+            for i in range(len(ws)):
+                for j in range(i + 1, min(i + 3, len(ws)) + 1):
+                    if not all(_norm(w[0]) for w in ws[i:j]):
+                        break
+                    joined = _norm("".join(w[0] for w in ws[i:j]))
+                    if joined == mpn:
+                        out.append((pg, y, ws, (i, j)))
+                    if not mpn.startswith(joined):
+                        break
+    return out
+
+
+def _is_part_number(word):
+    n = _norm(word)
+    return len(n) >= 6 and re.search(r"[A-Z]", n) and re.search(r"\d", n)
+
+
+_DASH = re.compile(r"[-‐–—―ーｰ−]+")
+_CODE_HEAD = re.compile(r"(?i)\b(?:size|case)[\s\-]*code")     # a size-code column's header ('Size code*1')
+_CODE_LIKE = re.compile(r"[(（]?[A-Z]{1,2}\d{0,3}[)）]?")        # what a size-code column prints: E, D8, (C)
+_SERIES_HEAD = re.compile(r"\s*([A-Z][A-Z0-9\-]{0,9})\s+(?:[Ss]eries|SERIES)\s*")   # a page heading 'FK series'
+_PAREN = re.compile(r"[(（]([^)）]*)[)）]")
+
+
+def _extent(run):
+    """(x0, x1) of a run across the page, turned text included (its glyphs' places when it has them)."""
+    x, y, t, size, vertical = run[:5]
+    places = run[5] if len(run) > 5 else None
+    if places:
+        xs = [p[0] for p in places]
+        return min(xs) - 0.35 * (size or 1), max(xs) + 0.35 * (size or 1)
+    return (x, x + (size or 1)) if vertical else (x, x + 0.5 * (size or 1) * len(t))
+
+
+def _header_words(runs, y, x0, x1):
+    """The words of the column header over a word at (x0..x1, y): walking up its column past the table's lines (part
+    numbers, dashes or nothing in the column), the first other words there start the header; its words are those of
+    the unrotated runs over the column from there up to 100 pt higher (letters, four or more: no part number, no
+    number). A page title far above, or another table's header, is not this column's header."""
+    top = None
+    for ly, rs in _page_lines(runs):
+        if ly <= y + 2:
+            continue
+        ws = [w for r in rs for w in _words(r) if w[1] < x1 and w[2] > x0]
+        if ws and not all(_is_part_number(w[0]) or _DASH.fullmatch(w[0]) for w in ws):
+            top = ly
+            break
+    if top is None:
+        return set()
+    out = set()
+    for r in runs:
+        if r[4] or not top - 3 <= r[1] <= top + 100:
+            continue
+        for w, a, b in _words(r):
+            if a < x1 and b > x0 and _WORD.fullmatch(w):
+                out.add(w.rstrip(".:").lower())
+    return out
+
+
+def _heading_words(run):
+    t = run[2]
+    if len(t) > 60 or len(t.split()) > 6 or run[4]:
+        return set()
+    return {w.rstrip(".:").lower() for w in t.split() if _WORD.fullmatch(w)}
+
+
+def _code_column(runs, y, word, labels):
+    """True when the ordering line's word (word, x0, x1) at y stands in the table's size-code column: (1) a header
+    run over it (either text direction) says 'Size code' / 'Case code', and every word printed in that column between
+    the header and this line looks like a code ('E', 'D8', '(C)') or a dash; or (2) two or more other ordering lines
+    (lines with a part number) within 60 pt print a word in this column, every one of them a land-table label, and
+    those labels are not all one (a column that prints the same letter on every line is a style, not a size).
+    Review A (2026-12-06, finding 3 C): a letter in another column that happens to label a land row is no size code."""
+    _, x0, x1 = word
+    heads = [r for r in runs if r[1] > y + 2 and _CODE_HEAD.search(r[2])
+             and _extent(r)[0] < x1 and _extent(r)[1] > x0]
+    if heads:
+        h = min(heads, key=lambda r: r[1])
+        between = [w for ly, rs in _page_lines(runs) if y + 2 < ly < h[1] - (0 if h[4] else 2)
+                   for r in rs if r is not h for w in _words(r) if w[1] < x1 and w[2] > x0]
+        if all(_CODE_LIKE.fullmatch(w[0]) or _DASH.fullmatch(w[0]) for w in between):
+            return True
+    cx = (x0 + x1) / 2
+    seen = []
+    for ly, rs in _page_lines(runs):
+        if abs(ly - y) <= 1.5 or abs(ly - y) > 60:
+            continue
+        ws = [w for r in rs for w in _words(r)]
+        if not any(_is_part_number(w[0]) for w in ws):
+            continue
+        col = [w[0] for w in ws if abs((w[1] + w[2]) / 2 - cx) <= 3]
+        if col:
+            seen.append(col)
+    return len(seen) >= 2 and all(len(c) == 1 and c[0] in labels for c in seen) and \
+        len({c[0] for c in seen} | {word[0]}) >= 2
+
+
+def _label_size(row):
+    """(diameter, length or None) the row's label prints ('E (ø8x6.2L)' -> (8.0, 6.2), 'D (ø6.3)' -> (6.3, None)),
+    None when it prints no size, or a string when it prints one this cannot read."""
+    m = _PAREN.search(row[3])
+    if not m:
+        return None
+    nums = re.findall(r"\d+(?:[.,]\d+)?", m.group(1))
+    if not nums:
+        return None
+    if len(nums) > 2 or not re.search(r"[øØ⌀φΦ]", m.group(1)):
+        return f"its label {row[3]} prints a size this check cannot read"
+    vals = [float(n.replace(",", ".")) for n in nums]
+    return vals[0], (vals[1] if len(vals) > 1 else None)
+
+
+def _line_has_size(ws, span, size):
+    """True when the ordering line's own words (the part number's left out) print the diameter and the length as
+    numbers of their own (8 and 8.0 are one number)."""
+    i, j = span
+    vals = [float(w[0].replace(",", ".")) for k, w in enumerate(ws)
+            if not i <= k < j and re.fullmatch(r"\d+(?:[.,]\d+)?", w[0])]
+    want = [v for v in size if v is not None]
+    for v in want:
+        k = next((k for k, x in enumerate(vals) if abs(x - v) <= 0.005), None)
+        if k is None:
+            return False
+        vals.pop(k)
+    return True
+
+
+def _series_names(runs):
+    return {m.group(1) for r in runs if not r[4] and len(r[2]) <= 30 for m in [_SERIES_HEAD.fullmatch(r[2])] if m}
+
+
+def _same_series(pages, hits, row, mpn):
+    """None when the land table and the part's ordering line are of one series, else why not. Review A (2026-12-06,
+    finding 3 D): a PDF of two series whose second ordering table reuses the size codes, its own land table missing
+    (an image, another file), would bind that series' parts to the first one's table. The tie: the PDF's series page
+    headings ('FK series', a short run of its own) name one series and no other, the part number carries that name,
+    the part's ordering page prints that heading, and the land table's page prints that one or none. A PDF that names
+    no series, or two, is not tied (unchecked); a series named only inside a sentence does not count."""
+    by_page = {pg: _series_names(runs) for pg, runs in pages.items()}
+    names = set().union(*by_page.values()) if by_page else set()
+    if len(names) != 1:
+        return ("the PDF's page headings name " + (f"{len(names)} series ({', '.join(sorted(names))})" if names else
+                "no series") + ", so nothing ties the part's ordering line to this land table's series")
+    name = next(iter(names))
+    if _norm(name) not in mpn:
+        return f"the PDF is the {name} series, and the part number does not carry {name}"
+    if any(by_page.get(h[0]) != {name} for h in hits):
+        return f"the page of the part's ordering line does not print the {name} series heading"
+    if by_page.get(row[0]) not in (set(), {name}):
+        return "the land table's page names another series"
+    return None
+
+
+def _letter_header(runs, row):
+    """(y, letters) of the column letters over a three-size row's numbers, or None."""
+    nums = sorted(row[4], key=lambda n: n[2])
+    for y, rs in sorted(_page_lines(runs), key=lambda l: l[0]):
+        if y <= row[1] + 2 or y > row[1] + 150:
+            continue
+        lets = [(r[2].strip(), _centre(r)[0]) for r in rs if re.fullmatch(r"\s*[A-Za-z]\s*", r[2])]
+        cols = [[t for t, x in lets if abs(x - n[2]) <= 4] for n in nums]
+        if all(len(c) == 1 for c in cols) and len({c[0] for c in cols}) == 3:
+            return y, [c[0] for c in cols]
+    return None
+
+
+def _sections(pages, rows, row):
+    """(the section heading runs over the row's table, every other short heading run of the land pages). A section
+    heading is a short run (six words or fewer, a word of four letters or more, no units legend) printed above the
+    table's top row and no more than 40 pt over its column header, other than the header line over the table itself.
+    Over-reading here only holds parts (the part must then name the heading)."""
+    pg, runs = row[0], pages[row[0]]
+    same = sorted((r for r in rows if r[0] == pg and len(r[4]) == len(row[4])), key=lambda r: r[1])
+    block = [row]
+    for r in same:                                    # the table: rows of its width, no more than 15 pt apart
+        if r[1] > block[-1][1] and r[1] - block[-1][1] <= 15:
+            block.append(r)
+    top = max(r[1] for r in block)
+    hd = _letter_header(runs, row)
+    hy = hd[0] if hd else top + 12
+    nums = [n for r in block for n in r[4]]
+    tx0 = min(min(_extent(r)[0] for r in runs if not r[4] and abs(r[1] - b[1]) <= 3 and r[2].strip() == b[3])
+              for b in block) if block else 0
+    tx1 = max(n[2] for n in nums) + 10
+    band, other = [], []
+    for p in pages:
+        if not any(t[2] for t in titles(pages[p])):
+            continue
+        for r in pages[p]:
+            if not _heading_words(r) or _LEGEND.search(r[2]):
+                continue
+            x0, x1 = _extent(r)
+            over_table = abs(r[1] - hy) <= 3 and x0 < tx1 and x1 > tx0
+            if p == pg and top + 2 < r[1] <= hy + 40 and not over_table:
+                band.append(r)
+            else:
+                other.append(r)
+    return band, other
+
+
+def _bind(pages, rows, row, hits, sectioned_by_rows):
+    """None when nothing on the land pages needs telling apart, or when the column header over this part number names
+    the section heading right over the row's table (the nearest above its top row; a word that any other heading of
+    the land pages also prints is no tie) and the twin part number's header names another heading, not this one;
+    else why not.
+    Review A (2026-12-06, finding 3 A): whenever the land page prints section headings over its tables ('Standard
+    products' / 'Vibration-proof products'), the tie is needed even when the line names no twin: a twin on a line of
+    its own, its own table an image, would otherwise take the standard row."""
+    band, other = _sections(pages, rows, row)
+    own, twins = set(), []
+    for pg, y, ws, (i, j) in hits:
+        own |= _header_words(pages[pg], y, ws[i][1], ws[j - 1][2])
+        twins += [_header_words(pages[pg], y, a, b) for k, (w, a, b) in enumerate(ws)
+                  if not i <= k < j and _is_part_number(w)]
+    if not band and not twins and not sectioned_by_rows:
+        return None
+    if not band:
+        return ("the size code labels more than one row of the land pages, or the line names another part number, "
+                "and the land page prints no section heading over the row's table to tell them apart")
+    near = min(band, key=lambda r: r[1])            # the heading right over the table; the rest are no tie
+    heading = _heading_words(near)
+    elsewhere = set().union(*(_heading_words(r) for r in other + band if r is not near))
+    theirs = set().union(*twins) if twins else set()
+    mine = ((own - theirs) & heading) - elsewhere
+    where = near[2].strip()
+    if not mine:
+        return (f"the column header over this part number ({', '.join(sorted(own)) or 'none'}) does not name the "
+                f"section heading over the row's table ('{where}')")
+    for t in twins:
+        if (t - own) & heading or not (t - own) & elsewhere:
+            return ("the column header over the other part number on its line does not name another section heading "
+                    f"of the land pages ({', '.join(sorted(t)) or 'none'})")
+    return None
+
+
+def _roles(runs, row):
+    """{"gap": n, "pad length": n, "pad width": n} of a three-size row by its table's column letters and the land
+    drawing's letters (see above), or why not."""
+    nums = sorted(row[4], key=lambda n: n[2])
+    header = _letter_header(runs, row)
+    if not header:
+        return "no column letters over the row's three numbers"
+    hy, letters = header
+    seen = {L: [] for L in letters}
+    for r in runs:
+        t = r[2].strip()
+        if t in seen and not (not r[4] and abs(r[1] - hy) <= 3):
+            seen[t].append((r, _centre(r)))
+    twice = [L for L in letters if len(seen[L]) == 2]
+    once = [L for L in letters if len(seen[L]) == 1]
+    if len(twice) != 1 or len(once) != 2:
+        return ("the land drawing does not print the column letters " + ", ".join(letters) +
+                " once each and one of them on both pads")
+    (ra, pa), (rb, pb) = seen[twice[0]]
+    mid = None
+    for L in once:
+        rc, pc = seen[L][0]
+        if not ra[4] == rb[4] == rc[4]:
+            continue
+        for k, j in ((1, 0), (0, 1)):
+            sep = abs(pa[j] - pb[j])
+            if abs(pa[k] - pc[k]) <= 2 and abs(pb[k] - pc[k]) <= 2 and sep >= 12 and \
+                    abs(pc[j] - (pa[j] + pb[j]) / 2) <= 0.2 * sep:
+                mid = L
+    if mid is None:
+        return f"the land drawing does not print '{twice[0]}' on both pads with another letter between them"
+    width = next(L for L in once if L != mid)
+    by = dict(zip(letters, nums))
+    return {"gap": by[mid], "pad length": by[twice[0]], "pad width": by[width]}
+
+
+def table_row(pages, pads, part):
+    """The verdict of the land-table row the part's own ordering line names (see above), or None when the text has no
+    such line: no line that holds the whole part number and a word that labels a land-table row."""
+    mpn = _norm(part)
+    if not _is_part_number(mpn):
+        return None
+    rows = _land_rows(pages)
+    labels = {r[2] for r in rows}
+    if not labels:
+        return None
+    hits = []
+    for pg, y, ws, (i, j) in _part_lines(pages, mpn):
+        others = [w for k, w in enumerate(ws) if not i <= k < j]
+        lab = [w for w in others if w[0] in labels]
+        if lab:
+            hits.append((pg, y, ws, (i, j), others, lab))
+    if not hits:
+        return None
+    no = lambda why: {"status": "unchecked", "why": why}
+    for pg, y, ws, span, others, lab in hits:
+        if any(_PROSE.search(w[0]) for w in others) or sum(bool(re.fullmatch(r"[\d.,]+", w[0])) for w in others) < 2:
+            return no(f"{part} is printed with a land-table code in a sentence, not on an ordering line of a table")
+    codes = set().union(*({w[0] for w in h[5]} for h in hits))
+    if len(codes) != 1:
+        return no(f"the ordering line of {part} names {len(codes)} land-table codes ({', '.join(sorted(codes))})")
+    for pg, y, ws, span, others, lab in hits:          # the code must stand in the size-code column (review A, 3 C)
+        if not all(_code_column(pages[pg], y, w, labels) for w in lab):
+            return no(f"the ordering line of {part} prints {lab[0][0]}, but nothing shows that column is the size "
+                      "code (no 'Size code' header over it, no neighbouring lines of codes in it)")
+    code = codes.pop()
+    mine = [r for r in rows if r[2] == code]
+    three = [r for r in mine if r[5] and len(r[4]) == 3]
+    if len(three) != 1:
+        return no(f"{len(three)} land-table rows labelled {code} print three sizes (gap, pad length, pad width)")
+    row = three[0]
+    size = _label_size(row)                            # the row's printed size is the line's own (review A, 3 B)
+    if isinstance(size, str):
+        return no(f"land-table row {row[3]}: {size}")
+    if size and not all(_line_has_size(h[2], h[3], size) for h in hits):
+        return no(f"the land-table row {row[3]} prints a case size that the ordering line of {part} does not")
+    why = _same_series(pages, hits, row, mpn)          # one series, or no tie (review A, 3 D)
+    if why:
+        return no(f"size code {code} of {part}: {why}")
+    twin = [w[0] for h in hits for w in h[4] if _is_part_number(w[0])]
+    why = _bind(pages, rows, row, [h[:4] for h in hits], len(mine) > 1)
+    if why:
+        return no(f"size code {code} of {part}: {why}" + (f" (its line also names {twin[0]})" if twin else ""))
+    roles = _roles(pages[row[0]], row)
+    if isinstance(roles, str):
+        return no(f"land-table row {row[3]}: {roles}")
+    along, across, centre = pads
+    read = {"gap": centre - along, "pad length": along, "pad width": across}
+    printed = {k: n[1] for k, n in roles.items()}
+    off = [k for k, n in roles.items() if abs(read[k] - n[0]) > _tol(n[1]) + (0.01 if k == "gap" else 0)]
+    if off:
+        said = "; ".join(f"{k} read {read[k]:.3g}, printed {roles[k][1]}" for k in off)
+        return {"status": "disagreed", "page": row[0], "row": row[3], "printed": printed,
+                "why": f"the land table's row {row[3]} (size code {code}, on {part}'s own ordering line) gives "
+                       f"another land: {said}"}
+    return {"status": "agreed", "page": row[0], "row": row[3], "printed": printed}
+
+
 def check(pages, spec, part=None):
     """pages: {page: [(x, y, text, size, vertical)]} (placed_runs). -> the verdict (see the module text). A PDF that
     prints two or more land drawings with different numbers (a family sheet: one land per size) gives no verdict: the
-    read's numbers may be another size's drawing, which would agree just as well."""
+    read's numbers may be another size's drawing, which would agree just as well. One way past that (2026-12-06):
+    the land TABLE's row whose size code the part's own ordering line prints (table_row).
+    Removed the same day (review): a wider spread for a lone 2:1 drawing, and the choice of one of two drawings by an
+    inductance caption. Both handed the drawing to check_region, which gives each number its role by value alone, and
+    on the real sheets (Wurth WE-LHMI, Vishay IHLP) wrong lands agreed: those parts stay unchecked."""
     pads = two_pads(spec)
     if not pads:
         return {"status": "unchecked", "why": "not a two-pad land"}
@@ -435,14 +867,18 @@ def check(pages, spec, part=None):
     bad = fits_body(pads, size, can=can)
     if bad:
         return {"status": "unchecked", "why": bad}
+    row = table_row(pages, pads, part)
+    if row is not None:                               # the part's own ordering line names a land-table row: that row
+        return row                                    # alone is its land (another drawing's agreement is no answer)
     found = []
     for pg in sorted(pages):
         runs = pages[pg]
         line_text = [(y, t, size if len(rest) > 1 and rest[1] else 0) for x, y, t, size, *rest in runs if not rest[0]]
-        found += [(pg, region, line_text) for _, region in regions(runs)]
+        for title, region in regions(runs):
+            found.append((pg, region, line_text))
     if not found:
         return {"status": "unchecked", "why": "no land drawing title in the PDF's text"}
-    drawn = {tuple(sorted(n[1] for n in r)) for _, r, _ in found if len(r) >= 3}
+    drawn = {tuple(sorted(n[1] for n in r)) for _, r, *_ in found if len(r) >= 3}
     if len(drawn) > 1:
         return {"status": "unchecked", "why": f"the PDF prints {len(drawn)} land drawings with different numbers, so "
                                               "the text cannot show which one is this part's"}
