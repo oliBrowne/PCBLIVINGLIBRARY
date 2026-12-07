@@ -102,7 +102,8 @@ def test_the_librarian_keeps_the_standard_land_while_the_request_waits(tmp_path,
         it = next(i for i in ws._plan(bom)[2] if i["name"] == "RES-0603-10k")
         return it["status"], it["source"]["footprint"]
     assert not _call(ws, "librarian_run", bom=bom)[0]
-    assert land() == ("ready", "standard:Resistor_SMD:R_0603_1608Metric")
+    first = land()         # (held since #352: offline, only the BOM names its package; the land is what matters here)
+    assert first[1] == "standard:Resistor_SMD:R_0603_1608Metric", first
     err, text = _call(ws, "approve_footprint", spec=_spec(ws, "R_1206_3216Metric", "R_0603_1608Metric"))
     assert err and "standard package table" in text, text
     err, text = _call(ws, "approve_footprint", spec=_spec(ws, "R_1206_3216Metric", "R_0603_Handmade"))
@@ -112,7 +113,7 @@ def test_the_librarian_keeps_the_standard_land_while_the_request_waits(tmp_path,
     lines = "\n".join(_shown(ws.root, req[0]["id"])["lines"])
     assert "RES-0603-10k" not in lines, lines              # its line names the standard land: it keeps that one
     assert not _call(ws, "librarian_run", bom=bom, refresh_all=True)[0]
-    assert land() == ("ready", "standard:Resistor_SMD:R_0603_1608Metric")   # still the standard land, still released
+    assert land() == first                                 # still the standard land, and the status it had
     assert len(_waiting(ws, "save_footprint")) == 1 and not list(ws.gen_dir.glob("*.kicad_mod"))
 
 
@@ -685,12 +686,12 @@ def test_a_workspace_footprint_of_another_name_never_replaces_the_land_a_line_na
     ws, bom = _bom_ws(tmp_path, monkeypatch)
     assert not _call(ws, "librarian_run", bom=bom)[0]
     before = _lands(ws, bom)
-    assert before["RES-0603-10k"] == ("ready", "standard:Resistor_SMD:R_0603_1608Metric"), before
+    assert before["RES-0603-10k"][1] == "standard:Resistor_SMD:R_0603_1608Metric", before
     ws.approve_footprint(_spec(ws, "R_1206_3216Metric", "R_0603_ACME"))    # (the person's own save: the same files)
     ws.approve_footprint(dict(_spec(ws, "SOIC-8_3.9x4.9mm_P1.27mm", "ACME_SOIC-8"), pitch=1.0))
     assert not _call(ws, "librarian_run", bom=bom, refresh_all=True)[0]
     after = _lands(ws, bom)
-    assert after["RES-0603-10k"] == before["RES-0603-10k"], after          # names R_0603_1608Metric: kept, released
+    assert after["RES-0603-10k"] == before["RES-0603-10k"], after          # names R_0603_1608Metric: land and status kept
     assert after["TPS1234DSGR"] == before["TPS1234DSGR"], after            # names SOIC-8_3.9x4.9mm_P1.27mm: kept
     assert after["LED-RED-0603"] == before["LED-RED-0603"], after
     assert after["RES-0603-2k"][1] == "local:ecadlib:R_0603_ACME", after   # names no land: the workspace's, as before
