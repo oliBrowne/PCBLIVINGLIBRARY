@@ -32,7 +32,7 @@ def test_offline_house_style_guide_makes_no_model_call(tmp_path, monkeypatch):
 def _res_bom(path, n):
     pk = ["0402", "0603", "0805", "1206"]
     path.write_text("Designator,Qty,Value,Footprint,Manufacturer,Mfr. Part #\n" + "".join(
-        f"R{i},1,{i}k,R_{pk[i % 4]},ACME,RES{pk[i % 4]}-{i}K-T\n" for i in range(1, n + 1)))
+        f"R{i},1,{i}k,R_{pk[i % 4]},Yageo,RC{pk[i % 4]}FR-07{i}KL\n" for i in range(1, n + 1)))
     return str(path)
 
 
