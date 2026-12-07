@@ -1860,6 +1860,41 @@ def shared_designators(lines):
     return {i: "designator on two lines: " + "; ".join(v) + (" ..." if i in more else "") for i, v in out.items()}
 
 
+def trusted_land(cell):
+    """The KiCad-library or standard-table land a BOM line's footprint cell names exactly ('R_0603_1608Metric',
+    'Resistor_SMD:R_0603_1608Metric'; case is not told apart, as file names are not on Windows and macOS), else ''.
+    '0603' or 'SOIC-8' names a package, not a land."""
+    from . import stdparts as SP
+    low = str(cell or "").strip().split(":")[-1].strip().lower()
+    if not low:
+        return ""
+    return next((n for names in (SP.packages(), SP.kicad_names()) for n in names if n.lower() == low), "")
+
+
+def local_footprint(index, ln, pkg, sym_fp=""):
+    """The footprint of the indexed libraries (the person's --lib libraries and the workspace's own footprints) a BOM
+    line takes: (its key when the line, or its library symbol, names it; else the key of one matched by the line's
+    package, or None). The BOM's land first (R-BF-5), then the symbol's unless the BOM names another, then one of the
+    line's package. A workspace-generated footprint (index.generated) is matched by package only for a line that
+    names no KiCad-library or standard-table land exactly: the line that names R_0603_1608Metric keeps that land
+    whatever 0603 footprint the workspace has under another name (code review of the 2026-12-06 fixes: an
+    R_0603_ACME saved with a 1206's dimensions replaced it). It still wins by its exact name; a library given
+    with --lib keeps its place. The one selection: the triage and the save request's page (confirm) both ask here."""
+    cell = ln.get("footprint", "")
+    fp_key, _ = index.footprint(cell)
+    if not fp_key and sym_fp:
+        from .altium_export import lands_differ
+        if not lands_differ(sym_fp, cell):
+            fp_key, _ = index.footprint(sym_fp)
+    if fp_key:
+        return fp_key, None
+    cls = re.match(r"[A-Z]+", str(ln.get("designator") or "").upper())
+    own = getattr(index, "generated", None)
+    skip = {"without": own} if isinstance(own, (set, frozenset)) and own and trusted_land(cell) else {}
+    return None, index.find_footprint_for_package(
+        pkg, cls.group(0) if cls else "", hint=f"{cell} {ln.get('description', '')}", **skip)
+
+
 def triage(lines, index, provs, http, shared=None):
     """shared: {line number in `lines` (1-based): designator-on-two-lines note}, for a caller that triages a BOM a line
     at a time (the web UI and MCP report progress per line) and so must work them out on the whole BOM; None = from
@@ -1895,14 +1930,8 @@ def triage(lines, index, provs, http, shared=None):
                 how = f"Comment/Value {pn}; MPN {own} is a variant of it: check"   # a suggestion: held (librarian)
             if sym:
                 break
-        fp_key, _ = index.footprint(ln.get("footprint", ""))    # the BOM's land first (R-BF-5), then the symbol's
-        sym_fp = str(sym.props.get("Footprint", "") or "") if sym else ""                 # unless the BOM names another
-        if not fp_key and sym_fp:
-            from .altium_export import lands_differ
-            if not lands_differ(sym_fp, ln.get("footprint", "")):
-                fp_key, _ = index.footprint(sym_fp)
-        gen_fp = None if fp_key else index.find_footprint_for_package(
-            pkg, cls.group(0) if cls else "", hint=f"{ln.get('footprint', '')} {ln.get('description', '')}")
+        sym_fp = str(sym.props.get("Footprint", "") or "") if sym else ""
+        fp_key, gen_fp = local_footprint(index, ln, pkg, sym_fp)
         notes, src, errored, work, unconfigured, desc, sheet, desc_from = [], None, False, dict(ln), [], "", "", ""
         sheet_from = ""                                # the source whose link is `sheet`
         src_pkg = src_pkg_from = src_height = src_device = ""       # the package text (and body height) a source gives for this exact MPN

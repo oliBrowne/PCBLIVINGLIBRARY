@@ -94,7 +94,8 @@ class Workspace:
         return Path(bom) if Path(bom).is_absolute() else self.inside(bom)
 
     def _index(self):
-        return KiCadIndex(self.libs + [str(self.root / "footprints")])
+        own = str(self.root / "footprints")          # generated here: never ahead of a trusted land a line names
+        return KiCadIndex(self.libs + [own], generated=[own])
 
     def _read_bom(self, bom_path):
         try:
@@ -449,12 +450,10 @@ class Workspace:
 
     def footprint_facts(self, spec, density=None):
         """What a person is shown before a footprint an assistant generated is saved into the workspace library: the
-        pad count, pitch, land span (toe to toe) and body from the spec as the generator builds it; whether the
-        workspace, KiCad's library or the standard table has a footprint of that name; and the parts of this
-        workspace's librarian plans that would take it: those whose footprint has this name, and those whose
-        footprint is of the same package size (a line that names no footprint the libraries have takes a workspace
-        footprint of its package). At most 30 parts are listed; `more` counts the rest."""
-        from .kicad_index import package_of
+        pad count, pitch, land span (toe to toe) and body from the spec as the generator builds it, and whether the
+        workspace, KiCad's library or the standard table has a footprint of that name. The parts of the workspace's
+        plans that would take it are not recorded here: the page works them out when it shows the request
+        (confirm._takers), from the plans as they are then."""
         spec = self.footprint_name(spec)
         name, rep = spec["name"], self.preview_footprint(spec, density)["report"]
 
@@ -463,20 +462,6 @@ class Workspace:
                 v = v.get("nom", (v["min"] + v["max"]) / 2 if isinstance(v.get("min"), (int, float))
                           and isinstance(v.get("max"), (int, float)) else v.get("max"))
             return round(float(v), 3) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
-        low, pkg, lines = name.lower(), package_of(name), []
-        for plan in sorted((self.root / "librarian").glob("*/plan.json")):
-            try:
-                items = json.loads(plan.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                continue
-            for it in items if isinstance(items, list) else []:
-                fp = it.get("footprint") if isinstance(it, dict) else None
-                ref = str((fp or {}).get("ref") or "") if isinstance(fp, dict) else ""
-                why = "its footprint has this name" if ref and ref.split(":")[-1].lower() == low else \
-                    f"its footprint is of the same package, {pkg}" if ref and pkg and package_of(ref.split(":")[-1]) == pkg else None
-                if why:
-                    lines.append({"plan": plan.parent.name, "part": str(it.get("name")), "why": why,
-                                  "status": str(it.get("status") or "")})
         homes = self._footprint_homes(name)
         std = "ecadlib's standard package table" in homes
         return {"pads": len(rep.get("pads") or []), "pitch": nom(spec.get("pitch")), "type": str(rep.get("type") or ""),
@@ -484,8 +469,7 @@ class Workspace:
                 "body": [x for x in (nom(spec.get("body_length")), nom(spec.get("body_width"))) if x is not None],
                 "in_workspace": (self.gen_dir / f"{name}.kicad_mod").exists(), "in_standard": std,
                 "in_kicad": any(h != "ecadlib's standard package table" for h in homes),
-                "warnings": [f"{c['rule']}: {c['message']}" for c in rep.get("checks", []) if c.get("level") == "error"],
-                "lines": lines[:30], "more": max(0, len(lines) - 30)}
+                "warnings": [f"{c['rule']}: {c['message']}" for c in rep.get("checks", []) if c.get("level") == "error"]}
 
     def build_altium_models(self, bom):
         """Write the Altium files an Altium 365 release needs, for every BOM line that has a footprint:
@@ -646,7 +630,8 @@ class Workspace:
         reader = None if ai else self._datasheet_reader(out, batch=False, estimate=True, offline=offline)
         items = L.run(str(bom_path), self.libs + [str(self.root / "footprints")], out,
                       list(sources) if sources else None, refresh, False, list(allow), offline,
-                      self.root / "http_cache", 0.5, provs, log=note, rules=self.rules(), reader=reader)
+                      self.root / "http_cache", 0.5, provs, log=note, rules=self.rules(), reader=reader,
+                      generated=[str(self.root / "footprints")])
         r = self._librarian_summary(bom_path, items, log)
         if not ai:
             from . import ai_cost as AC
@@ -705,7 +690,7 @@ class Workspace:
         rd.say = note
         items = L.run(str(bom_path), self.libs + [str(self.root / "footprints")], out, None, None, False, [],
                       self.offline, self.root / "http_cache", 0.5, self._librarian_providers(), log=note, rules=rules,
-                      reader=rd)
+                      reader=rd, generated=[str(self.root / "footprints")])
         r = self._librarian_summary(bom_path, items, log)
         base = DA.root(out)
         wait = [DA.describe(base, base / w) for w in DA.waiting(base)]
