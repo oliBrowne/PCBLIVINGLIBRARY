@@ -21,9 +21,28 @@ def _kicad():
     if "kicad" not in _LIBS:
         d = scratch("ecadlib-store-kicad-", keep=True)
         items, _ = TL.run(d)
+        package_confirmed(items, Path(d) / "out")
         _LIBS["kicad"] = items, Path(d) / "out"
     items, out = _LIBS["kicad"]
     return copy.deepcopy(items), out
+
+
+def package_confirmed(items, out):
+    """The run's parts as after a part search confirmed their packages: the fake library run has no part search, so
+    since 2026-12-06 a part whose package only the BOM names is held (librarian.package_unconfirmed). That hold is
+    settled here (as _datasheet_part settles a read's hold), the release check run again."""
+    import json
+    from ecadlib import release_check as RC
+    mine = lambda v: str(v).startswith("package: only this BOM")
+    f = Path(out) / "librarian_state.json"
+    state = json.loads(f.read_text(encoding="utf-8"))
+    for st in state.values():
+        if isinstance(st, dict) and st.get("verify"):
+            st["verify"] = [v for v in st["verify"] if not mine(v)]
+    f.write_text(json.dumps(state), encoding="utf-8")
+    for it in items.values():
+        it["verify"] = [v for v in it.get("verify") or [] if not mine(v)]
+    RC.apply(list(items.values()), out)
 
 
 def _standard():

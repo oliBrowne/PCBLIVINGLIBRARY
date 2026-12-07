@@ -293,14 +293,15 @@ def test_a_deleted_or_cut_ledger_is_never_silently_adopted():
 def test_a_new_library_and_new_parts_are_still_baselined():
     plan, lib = demo()
     items = items_of(plan)
-    new = json.loads(json.dumps(item(items, "KT-0603R")))
-    new["name"] = "KT-0603G"
+    # (a part that passed the check by itself: a copy of one released anyway, KT-0603R, has no ledger line of its own)
+    new = json.loads(json.dumps(item(items, "CAP-0402-100nF")))
+    new["name"] = "CAP-0402-100nF-B"
     for prm in new["parameters"]:
         if prm["name"] == "Manufacturer Part Number":
-            prm["value"] = "KT-0603G"
+            prm["value"] = "CL05B104KO5NNNC-B"
     items.append(new)
     status, _ = CG.publish_guard(plan, items, "kicad")
-    assert status["KT-0603G"] is None and LG.Ledger(lib).head("KT-0603G")["decision"] == "baseline"
+    assert status["CAP-0402-100nF-B"] is None and LG.Ledger(lib).head("CAP-0402-100nF-B")["decision"] == "baseline"
 
 
 def test_a_broken_ledger_line_is_a_plain_error():

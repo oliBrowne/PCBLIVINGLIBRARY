@@ -83,7 +83,11 @@ def test_t011_chosen_footprint_gets_its_own_file():
     with tempfile.TemporaryDirectory() as d:
         d = Path(d)
         (d / "bom.csv").write_text(bom, encoding="utf-8")
-        assert _run(d, d / "home", "librarian", "bom.csv", "-o", "lib", "--offline", "--sources", "standard").returncode == 0
+        assert _run(d, d / "home", "librarian", "bom.csv", "-o", "lib", "--offline", "--sources", "standard").returncode == 2
+        # 2: both LEDs wait for their package to be confirmed (no part search offline); a reviewer checks and releases
+        r = _run(d, d / "home", "release-check", "lib/plan.json", "--allow", "KT-0603R", "--allow", "KT-0603G",
+                 "--user", "Demo Reviewer <reviewer@example.com>", "--reason", "packages checked against the datasheets")
+        assert r.returncode == 0, r.stdout + r.stderr
         lib = d / "lib"
         shared = lib / "models/KiCad/LED_0603_1608Metric.kicad_mod"
         before = shared.read_bytes()
