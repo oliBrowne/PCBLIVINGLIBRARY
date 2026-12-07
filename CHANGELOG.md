@@ -350,7 +350,11 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   facts (LCSC's datasheet link, maker, package) are still taken at its place in the order, so the datasheet read finds
   the same links as before. EasyEDA's symbol beside another source's land now also needs the same pitch and spread of
   pads. Parts held on an EasyEDA answer by an earlier version are built again on the next run. Expect more datasheet
-  reads (and their cost) on BOMs with LCSC numbers: a part EasyEDA would have built and held is now read first.
+  reads (and their cost) on BOMs with LCSC numbers: a part EasyEDA would have built and held is now read first. EasyEDA's
+  own package label (the part search's case when only EasyEDA gave one) no longer picks or confirms a standard land:
+  it is a CAD label, not a distributor's listing, and with EasyEDA last the standard table would otherwise have
+  released such parts with no second source. Changing the default order changes the rules' fingerprint, so
+  `ecadlib rebuild` reports that the library rules changed.
 
 ## [0.4.1] - 2026-11-22
 

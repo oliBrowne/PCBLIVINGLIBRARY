@@ -217,8 +217,9 @@ def test_each_source_and_review():
         assert src["RES-0603-10k"] == ("kicad:Device:R", "kicad:Resistor_SMD:R_0603_1608Metric"), src
         assert src["LED-RED-0603"] == ("kicad:Device:LED", "kicad:LED_SMD:LED_0603_1608Metric"), src
         assert src["TPS1234DSGR"] == ("kicad:Regulator_Test:TPS1234DSG", "kicad:Package_SO:SOIC-8_3.9x4.9mm_P1.27mm"), src
-        # EasyEDA builds last (2026-12-07): the standard table builds the SOT-23 land, EasyEDA only the symbol
-        assert src["EEPART1"] == ("easyeda:C2002", "standard:Package_TO_SOT_SMD:SOT-23"), src
+        # (EasyEDA builds last since 2026-12-07, but the SOT-23 is only EasyEDA's own label: the standard table does
+        # not build from it, so EasyEDA builds the part, held)
+        assert src["EEPART1"] == ("easyeda:C2002", "easyeda:C2002"), src
         assert src["DSPART1"] == (None, None) and src["NOWHERE1"] == (None, None), src
         out = Path(d) / "out"
         for n in ("RES-0603-10k", "LED-RED-0603", "TPS1234DSGR", "EEPART1"):

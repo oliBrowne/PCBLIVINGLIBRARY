@@ -95,6 +95,23 @@ def test_easyedas_symbol_is_not_put_beside_a_standard_land_of_another_size():
         it["librarian"]["tried"]
 
 
+def test_a_package_only_easyeda_names_releases_nothing():
+    # review 2026-12-07: with EasyEDA last, the standard table built the land from EasyEDA's own package name (the
+    # triage's only case text, no BOM package) and the part came out ready, where EasyEDA's build had been held.
+    # EasyEDA's CAD label is not a part search's listing: the standard table does not build from it, nor does it
+    # confirm a package; the datasheet read (or EasyEDA, held) gets the part
+    for line, land in (("D1,1,SS14,,ACME,SS14,C2002,Schottky diode 40V 1A,", "D_SOD-123"),
+                       ("D2,1,RED,,ACME,XL-1608SURC,C2002,LED red,", "LED_0603_1608Metric"),
+                       ("Q1,1,MMBT3904X,,ACME,MMBT3904X,C2002,NPN transistor,", "SOT-23")):
+        mpn = line.split(",")[5]
+        pay = TL.ee_land(mpn, "C2002", land)
+        pay["result"]["description"] = "diode"
+        it, calls = _run(line, ["kicad", "easyeda", "standard", "datasheet"], http=TL.FakeHTTP({"C2002": pay}))
+        assert it["status"] == "held", (mpn, it["source"], it["hold_reasons"])
+        assert not str(it["source"]["footprint"] or "").startswith("standard:") or it["source"]["symbol"] \
+            and str(it["source"]["symbol"]).startswith("easyeda:"), (mpn, it["source"])
+
+
 if __name__ == "__main__":
     for n, f in list(globals().items()):
         if n.startswith("test_"):
