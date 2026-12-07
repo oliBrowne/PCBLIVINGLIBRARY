@@ -94,12 +94,13 @@ def loose_names(pins):
 
 
 _TAB = re.compile(r"(?<=\d)\s*,\s*(?i:tab)\b")
+_DASH_IN = re.compile(r"(?<=\d)[\u2010\u2011\u2012\u2013\u2212](?=\d)")      # '5\u201312': a range's dash, however it is printed
 
 
 def _cells(line):
     """A text line -> its tokens, with "2, 3" kept as one cell and ranges written out."""
     line = _TAB.sub("", line)                           # 'OUT 2, Tab': pin 2 (the tab is that pin too)
-    line = _LIST.sub(",", line.replace("–", "-").replace("–", "-"))
+    line = _LIST.sub(",", _DASH_IN.sub("-", line.replace("–", "-")))
     return line.split()
 
 
@@ -112,6 +113,32 @@ def _numbers(cell):
         else:
             out.append(part)
     return out
+
+
+# A cell that prints a run of pins ('5-12', '1,3-5'). It is a number cell only where a table puts its pin numbers:
+# first on the line ('5-12 N.C. No connection') or right after a no-connect name ('N.C. 5-12'), never further in
+# ('VCC supply current 25-100 uA' names no pin), and only when it runs upwards from a pin number (1 or more).
+_CELL_RUN = re.compile(r"^\d{1,3}(?:-\d{1,3})?(?:,\d{1,3}(?:-\d{1,3})?)*$")
+RUN_MOST = 64             # the longest run of pins one cell may print
+
+
+def _run_cell(cell):
+    if "-" not in cell or not _CELL_RUN.match(cell):
+        return False
+    for part in cell.split(","):
+        a, _, b = part.partition("-")
+        if b and not 1 <= int(a) < int(b) <= min(300, int(a) + RUN_MOST):
+            return False
+    return True
+
+
+def _number_cell(cells, i, started):
+    """Is cells[i] a pin-number cell? One number, a ball, a list of them; or a run of pins (_run_cell) where a
+    table's numbers stand."""
+    c = cells[i]
+    if _CELL_NUM.match(c):
+        return True
+    return _run_cell(c) and (i == 0 or not started and i <= 3 and bool(_NC_ROW.match(" ".join(cells[:i]).strip(" .,;:()"))))
 
 
 _LONE_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9+\-−–_/#~]{0,11}$")
@@ -151,17 +178,127 @@ def _joined_lines(text):
     return out
 
 
+# A numbered legend beside a drawing or under a table: '1.Gate', '2: V DD', '1. BASE 2. EMITTER 3. COLLECTOR'. An item
+# is a pin number, a dot or a colon, and a name of one to three short words; a decimal ('1.5 V') is none.
+_LEGEND = re.compile(r"(?:^|(?<=\s))(\d{1,2})\s*[.:]\s*(?=[A-Za-z~/+(])")
+_LEGEND_WORD = re.compile(r"^[A-Za-z0-9+\-−_/#~.()]{1,14}$")
+_STYLE = re.compile(r"(?i)\bstyle\s*\d")
+
+
+def _legend_items(line):
+    """'1.Gate 2.Source 3.Drain' -> [('1', 'Gate'), ('2', 'Source'), ('3', 'Drain')]; [] for any other line: the line
+    must be legend items from its first character to its last, each name one to three short words (no sentence, no
+    value)."""
+    s = str(line or "").strip()
+    marks = list(_LEGEND.finditer(s))
+    if not marks or marks[0].start() != 0:
+        return []
+    out = []
+    for m, nxt in zip(marks, marks[1:] + [None]):
+        name = s[m.end():nxt.start() if nxt else len(s)].strip().rstrip(".,;")
+        words = name.split()
+        if not 1 <= len(words) <= 3 or len(name) > 24 or not all(_LEGEND_WORD.match(w) for w in words) \
+                or not re.search(r"[A-Za-z]", name):
+            return []
+        out.append((m.group(1), name))
+    return out
+
+
+def _legends(lines):
+    """{line number: [(pin number, name)]} for the lines of a page that are a numbered legend: items numbered 1, 2,
+    ... K in order (two or more), on one line or on lines one under the other. Left out: a list under a 'STYLE n'
+    heading (a package outline's list of pinouts: diode_orders reads those), and every list of a page on which two
+    lists give one name different numbers (two packages or two parts: which is this part's is not in the text)."""
+    blocks, cur, last = [], [], 0                      # cur: [(line, number, name)] of the list being read
+    for li, raw in enumerate(lines):
+        items = _legend_items(raw)
+        for n, name in items:
+            if int(n) == last + 1:
+                cur.append((li, n, name))
+                last += 1
+                continue
+            if len(cur) >= 2:
+                blocks.append(cur)
+            cur, last = ([(li, n, name)], 1) if n == "1" else ([], 0)
+        if not items and raw.strip():
+            if len(cur) >= 2:
+                blocks.append(cur)
+            cur, last = [], 0
+    if len(cur) >= 2:
+        blocks.append(cur)
+    keep = []
+    for blk in blocks:
+        above = next((lines[k] for k in range(blk[0][0] - 1, -1, -1) if lines[k].strip()), "")
+        if _STYLE.search(above) or _STYLE.search(lines[blk[0][0]]):
+            continue
+        keep.append(blk)
+    said = [{norm_name(name): n for _, n, name in blk} for blk in keep]
+    if any(a is not b and any(k in b and b[k] != v for k, v in a.items()) for a in said for b in said):
+        return {}
+    out = {}
+    for blk in keep:
+        for li, n, name in blk:
+            out.setdefault(li, []).append((n, name))
+    return out
+
+
+_CONT_OPEN = re.compile(r"^\((?=[^)]*[A-Z])[A-Za-z0-9+\-/#~_]{2,10}\)$")      # '(IO3)'; not a footnote's '(1)', '(a)'
+_JOINER = {"or", "and", "/", "&"}
+
+
+def _wrapped(cells, nums, lines, li):
+    """The second line of a name cell the table wrapped, as cells, or None: a row that prints its number first and
+    then only its name ('7 /HOLD or /RESET': one to three words, no type or description after them), and a next line
+    that goes on with the name: it starts with a bracketed other name ('(IO3) I/O Hold or Reset Input') or the row's
+    last word hands over to it ('7 /HOLD or' over '/RESET I/O ...'). A next line that is a row of its own (it starts
+    with a pin number), a heading or blank is none, and a no-connect row is never added to."""
+    if nums[0][0] != 0 or li + 1 >= len(lines) or not all(c[:1].isdigit() for _, c in nums if c):
+        return None                                    # (a ball table's rows are left as they were read)
+    words = cells[nums[-1][0] + 1:]
+    if not 1 <= len(words) <= 3 or _TABLE_HEAD.search(lines[li + 1]) or _NC_ROW.match(" ".join(words).strip(" .,;:()")):
+        return None
+    more = _cells(lines[li + 1])
+    if not more or _number_cell(more, 0, False) or more[0] in EMPTY:
+        return None
+    hands_over = len(words) >= 2 and (words[-1].lower() in _JOINER or len(words[-1]) > 1 and words[-1][-1] in "/&")
+    return more if _CONT_OPEN.match(more[0]) or hands_over else None
+
+
+_BALL_ROWS = "ABCDEFGHJKLMNPRTUVWY"                  # the letters JEDEC gives a ball grid's rows (no I, O, Q, S, X, Z)
+
+
+def _ball_grid(tokens):
+    """Are these cells ('A1', 'B2', 'C1') the balls of a grid, as a table's BGA column prints them: two or more row
+    letters, running on from A with none left out? A1 / K1 (anodes and cathodes), E1 / B1 / C1, I1 / O1 or a lone A1
+    are pin NAMES that only look like balls."""
+    letters = {re.sub(r"\d+$", "", t) for t in tokens}
+    if any(len(x) != 1 for x in letters):
+        return True                                    # 'AA12': a big grid's row
+    if any(x not in _BALL_ROWS for x in letters):
+        return False
+    at = sorted(_BALL_ROWS.index(x) for x in letters)
+    return len(at) >= 2 and at == list(range(len(at)))
+
+
 def _rows(text, at=None):
     """Lines of a page -> [(joined name candidates, [cells that are pin-number cells])]. at: a list that is given
     each row's line number (in _joined_lines)."""
-    rows = []
-    for li, raw in enumerate(_joined_lines(text)):
+    rows, where = [], []
+    lines = _joined_lines(text)
+    legend = _legends(lines)
+    named = []                                         # (row, how many of its number cells are plain numbers)
+    for li, raw in enumerate(lines):
+        if li in legend:                               # '1.Gate 2.Source 3.Drain': a row for each item
+            for n, name in legend[li]:
+                rows.append(([n] + name.split(), [(0, n)]))
+                where.append(li)
+            continue
         cells = _cells(raw)
         if len(cells) < 2:
             continue
         nums, started = [], False                      # the table's number cells: one run of them ("1 1", "6,7,8 1",
         for i, c in enumerate(cells):                  # "— 4"), not the numbers in the description after it
-            if _CELL_NUM.match(c):
+            if _number_cell(cells, i, started):
                 nums.append((i, c))
                 started = True
             elif started and c in EMPTY:
@@ -175,9 +312,36 @@ def _rows(text, at=None):
             nums.pop()
         if not any(c for _, c in nums):
             continue
+        more = _wrapped(cells, nums, lines, li)
+        words = cells[nums[-1][0] + 1:]
+        if more:                                       # the name cell's second line belongs to this row
+            cells = cells + more
         rows.append((cells, nums))
-        if at is not None:
-            at.append(li)
+        where.append(li)
+        k = next((j for j, (_, c) in enumerate(nums) if not c or not c[0].isdigit()), len(nums))
+        if nums[0][0] == 0 and 0 < k < len(nums) and all(c and not c[0].isdigit() and "," not in c for _, c in nums[k:]):
+            named.append((len(rows) - 1, k))           # "1 A1 anode": pin 1, and a name that looks like a ball?
+        if more and len(words) == 3:                   # a name of four words or more ('/HOLD or /RESET (IO3)'): the
+            rows.append((cells[:nums[-1][0] + 1] + ["".join(words)] + more, nums))   # first line's words as one
+            where.append(li)
+    if named and not _ball_grid({c for r, k in named for _, c in rows[r][1][k:]}):
+        for r, k in reversed(named):                   # names, not a second column of balls: the row read that way too
+            rows.insert(r + 1, (rows[r][0], rows[r][1][:k]))
+            where.insert(r + 1, where[r])
+    if legend:                                         # a legend whose name a table row of the page gives another
+        mine = {k for k, li in enumerate(where) if li in legend}        # number: not used (which is right is not
+        said = {}                                                       # in the text)
+        for k in sorted(set(range(len(rows))) - mine):
+            for nm in _row_names(*rows[k]):
+                said.setdefault(nm, set()).update(x for _, c in rows[k][1] for x in _numbers(c) if x)
+        clash = any(key in said and rows[k][1][0][1] not in said[key]
+                    for k in mine for nm in [norm_name("".join(rows[k][0][1:]))]
+                    for key in {nm} | TERMINAL_ALT.get(nm, set()))
+        if clash:
+            rows = [r for k, r in enumerate(rows) if k not in mine]
+            where = [li for k, li in enumerate(where) if k not in mine]
+    if at is not None:
+        at.extend(where)
     if any(len(n) >= 2 and n[0][0] == 0 and n[1][0] == 1 and n[0][1].isdigit() and n[1][1].isdigit() for _, n in rows):
         for k, (cells, nums) in enumerate(rows):       # a table with two number columns: the dash that leads a row is
             if cells[0] in EMPTY and nums[0][0] == 1:  # the first column's empty cell ("- 3 CE": no such pin in that
