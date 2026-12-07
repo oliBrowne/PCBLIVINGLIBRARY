@@ -80,3 +80,10 @@ def test_the_read_lists_the_parts_and_sends_those_of_its_pages():
         assert [p[0] for p in h["pictures"]] == ["page-01.png"]
         h = DA.handout(base, f.name)
         assert sum(p[0].startswith("zoom-") for p in h["pictures"]) == DA.ZOOM_SEND
+
+
+def test_a_page_printed_twice_is_cut_up_once():
+    """Molex 47553's PDF holds its drawing twice: 4 parts of page 1 rather than the same 4 parts twice."""
+    with tempfile.TemporaryDirectory() as d:
+        files = DA._pages(_pdf([("", (612, 792)), ("", (612, 792))]), Path(d))
+        assert [f for f in files if f.startswith("zoom-")] == [f"zoom-01-{k}.png" for k in range(1, 5)], files

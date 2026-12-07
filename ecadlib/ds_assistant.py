@@ -260,14 +260,17 @@ def _pages(pdf, d, again=True):
         texts = [x or "" for x in page_texts(pdf) or []]
     except Exception:
         texts = None                                # (no text layer read: only a large page is cut up)
-    out, zooms = [], []
+    out, zooms, seen = [], [], set()
     for p in range(1, (n or 0) + 1):
         try:
-            _put(d / f"page-{p:02d}.png", PR.render_png(pdf, p, 150))
+            png = PR.render_png(pdf, p, 150)
+            _put(d / f"page-{p:02d}.png", png)
             out.append(f"page-{p:02d}.png")
         except Exception:
             break                                   # (no renderer here: sent.pdf alone)
-        if len(zooms) < ZOOM_MAX:
+        same = png in seen                          # a page printed twice (Molex 47553): its parts once
+        seen.add(png)
+        if len(zooms) < ZOOM_MAX and not same:
             sparse = texts is not None and len((texts[p - 1] if p <= len(texts) else "") or "") < ZOOM_TEXT
             zooms += _zooms(PR, pdf, p, d, ZOOM_MAX - len(zooms), sparse)
     return out + zooms
