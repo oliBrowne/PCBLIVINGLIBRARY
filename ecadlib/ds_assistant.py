@@ -399,8 +399,6 @@ def rejected(base, state):
             w = why[-1][len("datasheet: failed ("):]
             w = w[:-1] if w.endswith(")") else w
             w = re.sub(r"^\w*Error: ", "", w)
-            if w.startswith(("AssistantPending", "waiting for your assistant")):
-                continue                                       # a newer read of it waits, with the reasons (describe)
             out.append({"part": name, "id": by_part[name][1], "why": w})
     return out
 

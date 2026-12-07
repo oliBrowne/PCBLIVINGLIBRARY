@@ -40,11 +40,8 @@ def test_a_first_read_says_nothing_of_the_kind(tmp_path):
 
 
 @lite
-def test_not_built_leaves_out_a_part_whose_next_read_waits(tmp_path):
+def test_not_built_gives_the_checks_reason(tmp_path):
     d = DA.request(tmp_path, job())
     (d / "answer.json").write_text("{}", encoding="utf-8")
-    pending = {"STM32G071RBT6": {"footprint": None, "tried": [
-        "datasheet: failed (AssistantPending: waiting for your assistant to read it: somewhere)"]}}
-    assert DA.rejected(tmp_path, pending) == []               # the waiting read carries the reasons instead
     failed = {"STM32G071RBT6": {"footprint": None, "tried": ["datasheet: failed (DatasheetError: pin count 63)"]}}
     assert DA.rejected(tmp_path, failed) == [{"part": "STM32G071RBT6", "id": d.name, "why": "pin count 63"}]
