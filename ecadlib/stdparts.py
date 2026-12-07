@@ -1951,6 +1951,85 @@ def mechanical_symbol(fp_source, designator, pads, text=""):
     return ("Polyfuse", "resettable (PTC) fuse, 2 pins") if PTC.search(str(text)) else ("Fuse", "fuse, 2 pins")
 
 
+# A fuse whose land is built from its own datasheet (librarian.put_datasheet). A fuse has no pin list: the datasheet
+# numbers neither terminal, and either way round is the same part. What makes a part a fuse is never the read: every
+# designator of its BOM line is an F AND the part search's own description says fuse (DigiKey 'FUSE BRD MNT 2A
+# 125VAC/VDC 2SMD', 'PTC RESET FUSE 6V 500MA 1206'; Mouser 'Surface Mount Fuses OMF 125V 1.25A') ...
+FUSE_SAID = re.compile(r"(?i)\bfuses?\b")
+# ... and nothing says it is one of the things sold beside a fuse. Review 2026-12-06: 'FUSE HLDR CART ...' and 'FUSE
+# CLIP ...' were taken for fuses. A clip is ONE terminal on joined pads (a fuse symbol across them shorts the fuse
+# out), a holder or block can have more pads than two, and its land is the holder's. Asked of the part search's
+# description and of the BOM line's own words
+BESIDE_A_FUSE = re.compile(r"(?i)hold(?:er|ers|r|rs)\b|hld(?:r|rs|er|ers)?\b|\bclips?\b|\bblocks?\b|\bbloks?\b|\bblks?\b|"
+                           r"\bcovers?\b|\bcaps?\b|\bkits?\b|accessor|\bcarriers?\b|\bsockets?\b|\bpullers?\b|\bbases?\b|"
+                           r"\bboots?\b|\badapt[eo]rs?\b|\binsulat|\bretain|\bspares?\b|\breplacement|\bassortments?\b|"
+                           r"\bsamples?\b")
+# ... written as one word with it or not ('FUSEHOLDER', 'FUSEHLDR', 'fuseclip', 'fused'): a word that holds 'fuse' is a
+# fuse only as these (Polyfuse and Multifuse are makers' names for a resettable one)
+PLAIN_FUSE_WORDS = frozenset("fuse fuses polyfuse polyfuses multifuse multifuses".split())
+# ... nor that it is another part with the word in its name (an eFuse or hot-swap IC, a fusible resistor, a diode,
+# varistor or connector 'with fuse'). Asked of the part search's description only: its words are a distributor's own
+# few, where a BOM's free text says what the fuse is for ('input fuse of the LED driver'). Any doubt holds the part
+FUSE_IN_NAME_ONLY = re.compile(
+    r"(?i)\bwith\b|\bw/|e-?fuse|electronic|hot[ -]?swap|\bICs?\b|\bctrl|controller|driver|regulator|(?<!poly)switch|\bSW\b|"
+    r"monitor|supervisor|protector|resist|\bRES\b|fusible|diode|\bTVS\b|zener|\bLEDs?\b|thyristor|sidac|varistor|"
+    r"\bMOVs?\b|\bGDTs?\b|gas discharge|arrest|suppress|capacitor|\bCAP\b|inductor|\bIND\b|ferrite|\bbeads?\b|\bchokes?\b|"
+    r"thermistor|crystal|oscillator|\bXTAL\b|transistor|mosfet|\bFETs?\b|relay|transformer|sensor|module|\bconn\b|"
+    r"connector|header|\bjacks?\b|\bplugs?\b|receptacle|terminal|\bterm\b|indicat|\balarm|\blamps?\b|battery|antenna|"
+    r"filter|\barrays?\b|\bnetworks?\b|\bdual\b|\btriple\b|\bquad\b|protect|\bprot\b|\bheater")
+# the part search's package, where 'Square End Block' is a fuse's own shape: a holder's, clip's or cover's is none ...
+FUSE_PACKAGE_NOT = re.compile(r"(?i)hold(?:er|ers|r|rs)\b|\bhldrs?\b|\bclips?\b|\bcovers?\b|\bcaps?\b|\bkits?\b|accessor|"
+                              r"\bcarriers?\b|\bsockets?\b")
+# ... but for a fuse sold fitted in its holder, as its package says it ('2-SMD, Square End Block with Holder', Littelfuse
+# 154): the land is then the assembly's own, and it counts only when the text also says it has two terminals
+WITH_HOLDER = re.compile(r"(?i)\bwith\s+holder\b")
+# how many terminals the text gives the part: '2SMD', '2-SMD', '3 terminal', '4 pin' (never a size: '0603 SMD'), and a
+# package named with its lead count ('8-SOIC', 'SOT-23-3')
+FUSE_TERMINALS = re.compile(r"(?i)(?<![\w.])(\d{1,2})\s*-?\s*(?:SMD|SMT|pins?|pos(?:itions?)?|leads?|term(?:inal)?s?|pads?|"
+                            r"poles?|contacts?)\b")
+FUSE_PACKAGE_LEADS = (re.compile(r"(?<![\w.])(\d{1,3})\s*-\s*[A-Za-z]"), re.compile(r"(?i)\b(?:T?SOT|TO|SC)-?\d+[A-Z]*-(\d+)\b"))
+
+
+def fuse_part(designator, said, package="", line=(), mpn=""):
+    """(symbol key, why) for a part that is a plain two-terminal fuse by what the BOM and the part search say of it,
+    or (None, why not): 'Fuse', or 'Polyfuse' for a resettable (PTC) one. designator: the BOM line's designators (all
+    must be F). said: the part search's description, which must call it a fuse and nothing else (FUSE_SAID,
+    BESIDE_A_FUSE, FUSE_IN_NAME_ONLY). package: the part search's package. line: the BOM line's own description and
+    value (they may not call it a holder either). mpn: a resettable fuse's series (PTC).
+    The datasheet read is never asked: a read can call anything a fuse. A terminal count the text gives must be two;
+    a fuse sold in its holder counts only when the text gives that count (WITH_HOLDER). Unsure is None: the part is
+    then held for its pin list as before."""
+    refs = {re.match(r"[A-Z]+", r).group(0) for r in re.findall(r"[A-Za-z]+(?=\d)", str(designator or "").upper())}
+    said, package = str(said or ""), str(package or "")
+    line = [str(t or "") for t in (line or ())]
+    if refs != {"F"}:
+        return None, f"designator {designator or '(none)'} is not a fuse's"
+    if not FUSE_SAID.search(said):
+        return None, "the part search does not call the part a fuse"
+    for t in [said] + line:
+        m = BESIDE_A_FUSE.search(t)
+        odd = m.group(0) if m else next((w for w in re.findall(r"[A-Za-z]+", t) if "fuse" in w.lower()
+                                         and w.lower() not in PLAIN_FUSE_WORDS), None)
+        if odd:
+            return None, f"'{t.strip()[:60]}' says {odd.lower()}: a fuse's holder, clip, cover or kit is no fuse"
+    m = FUSE_IN_NAME_ONLY.search(said)
+    if m:
+        return None, f"the part search's '{said.strip()[:60]}' says {m.group(0).lower()}: not known to be a plain fuse"
+    bare = WITH_HOLDER.sub(" ", package)
+    m = FUSE_PACKAGE_NOT.search(bare)
+    if m:
+        return None, f"the part search's package '{package.strip()[:60]}' is a {m.group(0).lower()}'s"
+    counts = {int(n) for t in [said, package] + line for n in FUSE_TERMINALS.findall(t)}
+    counts |= {int(n) for rx in FUSE_PACKAGE_LEADS for n in rx.findall(package)}
+    if counts - {2}:
+        return None, f"the part search gives the part {sorted(counts - {2})[0]} terminals, not two"
+    if bare != package and counts != {2}:
+        return None, "sold in its holder, and nothing says the part has two terminals"
+    if PTC.search(" ".join([said] + line + [str(mpn or "")])):
+        return "Polyfuse", "a resettable (PTC) fuse by the BOM's designator and the part search's description"
+    return "Fuse", "a fuse by the BOM's designator and the part search's description"
+
+
 for _k, _d in (("D", "Diode"), ("D_Schottky", "Schottky diode"), ("D_Zener", "Zener diode"), ("D_TVS", "TVS diode (unidirectional)")):
     SYMBOLS[_k] = (_k, "D", f"{_d} (pin 1 = cathode)", _diode_body(_k), [("1", "K", "passive", -5.08, 0, 0, 3.81), ("2", "A", "passive", 5.08, 0, 180, 3.81)])
 
