@@ -521,6 +521,22 @@ def test_a_siblings_table_on_the_laid_out_page_needs_the_tables_title_to_name_th
     assert PT._rival_table(TABLE, UCC) is None and PT._rival_table(TABLE + SIBLING, UCC)
 
 
+def test_a_laid_out_table_over_two_pages_is_checked_for_a_sibling_on_both():
+    pins = [(1, "VIN"), (2, "GND"), (3, "EN"), (4, "FB"), (5, "PG"), (6, "BST"), (7, "SW"), (8, "VOUT")]
+    one = "Pin Functions\nNO. NAME DESCRIPTION\n1 VIN Input supply\n2 GND Ground\n3 EN Enable input\n4 FB Feedback input\n"
+    two = "Pin Functions (continued)\nNO. NAME DESCRIPTION\n5 PG Power good output\n6 BST Bootstrap\n7 SW Switch node\n8 VOUT Output\n"
+    sibling = "Pin Functions - other device\nNO. NAME DESCRIPTION\n1 SW Switch node\n2 BST Bootstrap\n3 PG Power good\n4 VOUT Output\n"
+    first = {1: "x\n", 2: "VIN\nGND\nEN\nFB\n", 3: "PG\nBST\nSW\nVOUT\n"}
+    v = _two_readings(first, {1: "x", 2: one, 3: two}, pins, pin_count=8, blank=True)
+    assert v["status"] == "agreed" and "pages 2 and 3" in v["where"] and "laid out" in v["where"], v
+    for laid in ({1: "x", 2: one, 3: two + sibling}, {1: "x", 2: one + sibling, 3: two}):
+        v = _two_readings(first, laid, pins, pin_count=8, blank=True)
+        assert v["status"] == "unchecked", (laid, v)
+    for what, wrong in _wrong_reads(pins):
+        v = _two_readings(first, {1: "x", 2: one, 3: two}, wrong, pin_count=8, blank=True)
+        assert v["status"] != "agreed", (what, wrong, v)
+
+
 def test_another_packages_table_laid_out_is_still_a_doubt():
     # a second pin table (another package of the family) prints the same names with other numbers: read as laid out
     # too, and which table is this part's is not in the text

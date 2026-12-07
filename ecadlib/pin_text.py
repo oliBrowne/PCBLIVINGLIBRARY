@@ -1554,8 +1554,9 @@ def check_pdf(pdf_bytes, pins, pin_count=None, part=None, package=(), blank=Fals
     and its name on another), the pages that hold a pin table (_table_pages) are read once more as they are laid
     out (layout_texts), every other page as before, with the same rules. Only an agreement is taken from the second
     reading: a doubt, a disagreement or an unconfirmed no-connect pin of the first is never set aside by it. And the
-    agreeing table must be the only one on its page that gives these pins numbers, or the one titled for this part
-    (_rival_table): a page laid out shows a sibling's table beside it that the first reading may not have followed."""
+    agreeing table must be the only one on its page (on both its pages, when it runs over two) that gives these pins
+    numbers, or the one titled for this part (_rival_table): a page laid out shows a sibling's table beside it that
+    the first reading may not have followed."""
     if not pdf_bytes:
         return {"status": "unchecked", "why": "none of the part's datasheet links gave a PDF to check it against"}
     figures = page_figures(pdf_bytes)
@@ -1572,7 +1573,9 @@ def check_pdf(pdf_bytes, pins, pin_count=None, part=None, package=(), blank=Fals
         return first
     again = check({**texts, **{pg: laid[pg] for pg in tables}}, pins, figures=figures, pin_count=pin_count, part=part,
                   package=package, bars=bars, blank=blank)
-    if again.get("status") != "agreed" or _rival_table(laid.get(again.get("page")), named, part):
+    over = re.search(r"\(pages (\d+) and (\d+)\)", str(again.get("where") or ""))       # check's two-page table
+    pages = [int(x) for x in over.groups()] if over else [again.get("page")]
+    if again.get("status") != "agreed" or any(_rival_table(laid.get(pg), named, part) for pg in pages):
         return first
     again["where"] = f"{again.get('where') or 'pin table'}, read as the page is laid out"
     return again
