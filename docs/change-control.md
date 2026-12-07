@@ -12,7 +12,10 @@ from the command line, the web UI and MCP alike. `tests/test_change_control.py` 
 writes library files does not go through the gate, and `tests/test_change_control_round4.py` when a publisher does
 not settle the library before it reads it. A writer that builds released parts again (`librarian --refresh`, the
 web UI's Redo all, `rebuild LIB` in place) first settles what is on disk, so a hand edit is held (its bytes kept in
-the blob store, a `hold` ledger line) before the rebuild overwrites it.
+the blob store, a `hold` ledger line) before the rebuild overwrites it. When a librarian run builds no
+symbol or no footprint for a released part (the datasheet read failed this time), it keeps the released files instead of
+holding a change that removes them. When it builds the released revision again, it clears its own held change for that
+part (a `superseded` ledger line), so an old held change does not wait for an approval that would change nothing.
 
 ## What counts as a change
 
@@ -155,7 +158,9 @@ and approved files. The next approval does not report that as a newer hand edit 
 ## The ledger
 
 `library.ledger.jsonl` sits next to `plan.json`. It is append-only, one JSON line per event (release, hold, approve,
-reject, revert, publish, retired, overwritten), sorted keys, so it diffs well in git. The exact bytes of every released
+reject, revert, publish, retired, overwritten, rebuilt), sorted keys, so it diffs well in git. A `rebuilt` line records
+a library file and recipe that a librarian run wrote for a released part with the same content in other bytes (a new
+description, say): a later run leaves that pair as it is, and still puts back a recipe edited after it. The exact bytes of every released
 file, and of the 3D models its recipe names, are kept in `.ecadlib/blobs`, which is what `part revert` and a hold
 restore. `ecadlib migrate` stamps the ledger's schema version.
 
