@@ -422,7 +422,7 @@ def test_a_lost_ledger_and_stamp_with_untouched_files_exports_as_before():
     plan, lib = demo()
     _lose_all(lib, stamp=False)
     rep = KX.export(plan, lib.parent / "kx", "t", log=_quiet)
-    assert not rep["errors"] and LG.Ledger(lib).head("KT-0603R")["revision"] == 1
+    assert not rep["errors"] and LG.Ledger(lib).head("CAP-0402-100nF")["revision"] == 1
     # security review 2026-11-23 (2.4): AO3401A was released anyway, and that is proved by its ledger line alone.
     # With the ledger gone the plan's allow block does not count: the part waits for a person to release it again.
     assert LG.Ledger(lib).head("AO3401A") is None
@@ -627,7 +627,7 @@ def test_a_part_held_at_its_first_build_and_fixed_by_hand_is_no_lost_release():
     head = LG.Ledger(lib).head("AO3401A")
     assert head and head["revision"] == 1 and head.get("writer") == "release-allow", (rc, head)
     rep = KX.export(plan, lib.parent / "kx", "t", log=_quiet)
-    assert not rep["errors"] and LG.Ledger(lib).head("KT-0603R")["revision"] == 1
+    assert not rep["errors"] and LG.Ledger(lib).head("CAP-0402-100nF")["revision"] == 1
 
 
 def test_a_lock_without_statuses_is_no_sign_of_a_lost_release():
@@ -641,7 +641,7 @@ def test_a_lock_without_statuses_is_no_sign_of_a_lost_release():
     rep = KX.export(plan, lib.parent / "kx", "t", log=_quiet)
     # 2026-11-23 (2.4): no refusal, as before; AO3401A itself (released anyway, its ledger line lost with the ledger)
     # now waits for a person to release it again, so the part that shows the upgrade is one that passes the check
-    assert not rep["errors"] and LG.Ledger(lib).head("KT-0603R")["revision"] == 1
+    assert not rep["errors"] and LG.Ledger(lib).head("CAP-0402-100nF")["revision"] == 1
     assert LG.Ledger(lib).head("AO3401A") is None
 
 
