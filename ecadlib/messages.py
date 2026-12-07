@@ -675,6 +675,8 @@ ERRORS = {
     "permission": ("ecadlib is not allowed to write {name}.", "Pick a folder you can write to, or fix its permissions."),
     "locked": ("Someone else is changing this library right now.", "Wait a moment and try again."),
     "bad_value": ("{what} is not valid[: {why}].", "Fix it and try again."),
+    "missing_package": ("The Python package {name} is not installed.",
+                        "Install it with pip install {name} and try again; `ecadlib doctor` checks every package."),
     "unexpected": ("Something went wrong[ ({what})].", "Run `ecadlib report-bug` to report it (you see the text before anything is sent); --debug shows the traceback."),
 }
 
@@ -697,6 +699,9 @@ def friendly_error(exc):
         return error("network", host=host)
     if isinstance(exc, OSError) and exc.errno == errno.ENOSPC:
         return error("unexpected", what="the disk is full")
+    if isinstance(exc, ModuleNotFoundError) and exc.name and not exc.name.startswith("ecadlib"):   # not installed:
+        top = exc.name.split(".")[0]                                                       # the fix, not a bug report
+        return error("missing_package", name={"PIL": "pillow", "yaml": "pyyaml", "fitz": "pymupdf"}.get(top, top))
     if isinstance(exc, ValueError):
         return error("bad_value", what="A value", why=clean(str(exc))[:160])
     return error("unexpected", what=clean(f"{type(exc).__name__}: {exc}")[:160])

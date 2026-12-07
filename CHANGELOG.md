@@ -97,6 +97,10 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **A missing olefile says what to install.** Without the olefile package, reading an Altium `.SchLib`, `.PcbLib`
+  or `.SchDoc` stopped with a bare "No module named 'olefile'": `ecadlib project` printed it as a warning and the MCP
+  server reported it as an internal error to send as a bug report. It now says plainly that olefile is missing and
+  to run `pip install olefile`; a missing package over MCP is no longer treated as a bug.
 - **A resistor Value written as a plain number is read as ohms when it can be nothing else.** `22`, `4.7`, `0`,
   `49.9 1%` on R1 with no part number were held with only "Description is empty" (136 of 575 real open-source
   BOMs). They are now described (`RES 22Ω 0402`) and released like `22R`: 359 parts on those BOMs, none lost. A

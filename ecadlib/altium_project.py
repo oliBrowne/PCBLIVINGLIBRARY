@@ -151,7 +151,6 @@ def _resolve(text, params):
 
 def read_schdoc(path, rules=None):
     """-> {path, header, components: [...], warnings: [...]}. One entry per RECORD=1 (multi-part parts repeat)."""
-    import olefile
     path = Path(path)
     warnings = []
     from .altium_lib import ole_open
