@@ -1081,6 +1081,8 @@ def _search_confirms(row, built, diode, kind):
     case, device = str(row.get("src_package") or "").strip(), str(row.get("src_package_device") or "").strip()
     if case or device:
         land = case_or_device_land(case, device, kind)
+        if built in SP.TANT_LAND.values():         # a tantalum: its EIA case ('2917 (7343 Metric)'), whatever height
+            return _tant_cases(f"{case} {device}") == {built.split("-")[1]}
         return bool(land) and (land == built or (land in SP.packages() and built in SP.packages()
                                                  and SP._same_land([built, land])))
     return _names_built(row.get("src_description"), built, diode, kind)
@@ -1124,8 +1126,8 @@ def _mpn_names_package(st, item, ln, row, built, diode, kind):
     makers = [m for m in dict.fromkeys(str(m or "").strip() for m in (ln.get("manufacturer"), (row or {}).get("src_manufacturer"),
                                                                       par.get("Manufacturer"))) if m]
     chip = SP.chip_size(built, strict=True)
-    if chip and not str(chip).startswith("conflict"):
-        return any(SP.mpn_size(mpn, m)[1] == chip for m in makers) or \
+    if chip and not str(chip).startswith("conflict"):          # (no maker named anywhere: mpn_size's own no-maker rule)
+        return any(SP.mpn_size(mpn, m)[1] == chip for m in makers or [""]) or \
             ((st.get("kind") or kind) in SENSOR_KINDS and SP.sensor_size(mpn) == chip)
     if built in SP.TANT_LAND.values():
         d = MD.decode(mpn)

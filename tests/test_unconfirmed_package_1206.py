@@ -109,6 +109,11 @@ def test_review_a_listing_naming_another_or_no_exact_package_does_not_confirm():
                 row={"src_package": "0603 (1608 Metric)"}) is None
     assert _ask("standard:Package_TO_SOT_SMD:SOT-23", "XY1234Z", "Acme", ln={"footprint": "SOT-23"},
                 row={"src_package": "TO-236-3, SC-59, SOT-23-3"}) is None
+    tant = "standard:Capacitor_Tantalum_SMD:CP_EIA-7343-31_Kemet-D"
+    assert _ask(tant, "293D107X9010D2TE3", "Vishay", ln={"footprint": "7343"}, kind="CP",
+                row={"src_package": "2917 (7343 Metric)"}) is None
+    assert _ask(tant, "293D107X9010D2TE3", "Vishay", ln={"footprint": "7343"}, kind="CP",
+                row={"src_package": "2312 (6032 Metric)"})
 
 
 def test_review_an_ordering_code_confirms_only_the_land_it_names():
@@ -123,6 +128,8 @@ def test_review_an_ordering_code_confirms_only_the_land_it_names():
 def test_review_size_rules_keep_their_maker_and_kind():
     # another maker's number that fits a size rule only when no maker is asked
     assert _ask("standard:Capacitor_SMD:C_0603_1608Metric", "0603B104K500CT", "Acme Corp", ln={"footprint": "0603"}, kind="C")
+    # ... and a line that names no maker at all reads the number by mpn_size's own no-maker rule, as before
+    assert _ask("standard:Resistor_SMD:R_0603_1608Metric", "RC0603FR-0710KL", "", ln={"footprint": "0603"}, kind="R") is None
     # NCP1851 is a charger IC, not Murata's NCP18 thermistor series
     assert _ask("standard:Resistor_SMD:R_0603_1608Metric", "NCP1851", "onsemi", ln={"footprint": "0603"}, kind="R")
     assert _ask("standard:Resistor_SMD:R_0603_1608Metric", "NCP18XH103F03RB", "Murata", ln={"footprint": "0603"},
