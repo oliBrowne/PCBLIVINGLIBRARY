@@ -165,7 +165,7 @@ def test_gate2_rg23_a_ledger_cut_back_at_a_line_boundary_fails_closed():
     assert LG.Ledger(lib).head(KT)["revision"] == 2
     led = lib / "library.ledger.jsonl"
     rows = led.read_text(encoding="utf-8").splitlines(keepends=True)
-    cut = next(i for i, l in enumerate(rows) if json.loads(l).get("part") == KT and json.loads(l)["revision"] == 2
+    cut = next(i for i, l in enumerate(rows) if json.loads(l).get("part") == KT and json.loads(l).get("revision") == 2
                if json.loads(l).get("event") == "release")
     led.write_text("".join(rows[:cut]), encoding="utf-8")
     plan_before = (lib / "plan.json").read_bytes()

@@ -115,6 +115,20 @@ def _numbers(cell):
 
 
 _LONE_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9+\-−–_/#~]{0,11}$")
+# A bar the text layer gives letter by letter (D2 F2): Allegro's '¯R¯ ¯E¯ ¯S¯ ¯E¯ ¯T¯ 12' (a macron round each
+# letter), Epson's '#1 S̅ T̅' (a combining overline after each, the letters spaced). Joined into one barred name, each
+# letter with its combining overline (R̅E̅S̅E̅T̅), as one cell.
+_MACRON_RUN = re.compile(r"(?:¯[A-Za-z0-9]¯[ \t]*)+")
+_SPACED_BAR = re.compile(r"(?<!\S)[A-Za-z0-9]\u0305(?:[ \t]+[A-Za-z0-9]\u0305)+(?!\S)")
+_HASH_NUM = re.compile(r"^(\s*)#(\d{1,3})(?=\s)")     # '#1 S̅T̅': a table that prints its pin numbers '#1', '#2'
+
+
+def _unbar(line):
+    """A text line with a name barred letter by letter joined into one name (R̅E̅S̅E̅T̅), and a leading '#N' pin number
+    read as N."""
+    line = _MACRON_RUN.sub(lambda m: "".join(c + "\u0305" for c in re.findall(r"¯([A-Za-z0-9])¯", m.group())) + " ", line)
+    line = _SPACED_BAR.sub(lambda m: re.sub(r"[ \t]+", "", m.group()), line)
+    return _HASH_NUM.sub(r"\1\2", line)
 
 
 def _joined_lines(text):
@@ -122,7 +136,7 @@ def _joined_lines(text):
     ('Vref', 'RS') followed by a line that is one pin number ('5') and then the row's type and description ('O SN65HVD230
     and ...') is the row 'Vref 5'. A number after a sentence, and a drawing's labels and values ('IN+B' / '2' / 'IN+A 2'
     in a layout example), are left alone."""
-    lines = str(text or "").splitlines()
+    lines = [_unbar(ln) for ln in str(text or "").splitlines()]
     out, i = [], 0
     while i < len(lines):
         a = lines[i].strip()
@@ -177,23 +191,27 @@ def _find(rows, name, num, found=None, loose=False):
     matched, for the variant check in check(). loose: the name may be matched by its class (loose_names), but only
     when no line of the page prints it letter for letter."""
     target = norm_name(name)
-    alts = {target} | TERMINAL_ALT.get(target, set())   # 'GATE' is the 'G' of a transistor's drawing, and back
-    named = []
+    # 'GATE' is the 'G' of a transistor's drawing, and back; but only as the row's own name, its leading words (D2 F7:
+    # 'ID drain current VGS = 5 V', a spec line, 'named' D on 5)
+    alts = TERMINAL_ALT.get(target, set())
+    named, lead = [], []
     for cells, nums in rows:
         first = nums[0][0]
         words = cells[:first]                          # the name is printed before the numbers ("OUT A 1 1 O ...")
         if not words:                                  # or after them ("1 OUT A ...": number first)
             words = cells[nums[-1][0] + 1:][:3]
         named.append({norm_name("".join(words[k:j])) for k in range(len(words)) for j in range(k + 1, min(len(words), k + 3) + 1)})
+        lead.append({norm_name("".join(words[:j])) for j in range(1, min(len(words), 3) + 1)})
+    hits = [target in c or bool(alts & d) for c, d in zip(named, lead)]
     if target in ("+", "-"):                           # a bare sign is printed only as a whole name: the '-' cell
         exact = any(norm_name("".join(c[:n[0][0]] or c[n[-1][0] + 1:][:3])) == target   # of '15 IN2 -' in a
                     and all(re.fullmatch(r"[\d,]+", x) for _, x in n) for c, n in rows)        # drawing is IN2-'s
     else:
-        exact = any(alts & c for c in named)
+        exact = any(hits)
     kind = loose_class(target) if loose and not exact else None
     cols, seen = set(), False
-    for (cells, nums), cand in zip(rows, named):
-        if not (alts & cand) and not (kind and any(loose_class(c) == kind for c in cand)):
+    for (cells, nums), cand, hit in zip(rows, named, hits):
+        if not hit and not (kind and any(loose_class(c) == kind for c in cand)):
             continue
         seen = True
         for col, (_, c) in enumerate(nums):
@@ -442,13 +460,19 @@ def _printed_low(rows, name, num, col, names=()):
     return False
 
 
+def _bar_num(w):
+    """A word of bar_rows' line as a pin-number cell: '12', '3,', '#1' (a table that prints its numbers '#1')."""
+    w = w.strip(",;:()").replace("–", "-")
+    return w[1:] if re.fullmatch(r"#\d{1,3}", w) else w
+
+
 def _drawn_low(lines, name, num):
     """Is `name` on the row of pin `num` printed with a bar over it, as the reader sees the page (bar_rows' lines)?
     True / False when every line that has the name within three words of the number says the same, else None (the
     row was not found, or two lines differ)."""
     target, hits = norm_name(name), []
     for line in lines or ():
-        at = [i for i, (_, w, _) in enumerate(line) if str(num) in _numbers(w.strip(",;:()").replace("–", "-"))]
+        at = [i for i, (_, w, _) in enumerate(line) if str(num) in _numbers(_bar_num(w))]
         mine = [(min(abs(i - k) for k in at), b) for i, (_, w, b) in enumerate(line)
                 if at and i not in at and norm_name(w.strip(",;:()")) == target]
         if mine and min(mine)[0] <= 3:                 # the copy nearest the number (two as near, a drawing printed
@@ -1337,27 +1361,105 @@ def bar_rows(pdf_bytes, pages):
                     return bool(OV.FONT_BAR.search(buf.value.decode("latin-1", "replace")))
                 words = []
                 for m in re.finditer(r"\S+", text):
-                    core = re.search(r"[A-Za-z0-9].*[A-Za-z0-9]|[A-Za-z0-9]", m.group().replace("̅", " "))
+                    core = re.search(r"[A-Za-z0-9].*[A-Za-z0-9]|[A-Za-z0-9]", re.sub("[̅¯]", " ", m.group()))
                     if not core:
                         continue
                     a, b = m.start() + core.start(), m.start() + core.end()
-                    box = [tp.get_charbox(i) for i in range(a, b) if text[i] != "̅"]
+                    keep = [i for i in range(a, b) if text[i] not in "̅¯"]
+                    box = [tp.get_charbox(i) for i in keep]
                     if not box or any(q[3] - q[1] <= 0 for q in box):
                         continue
-                    barred = "̅" in m.group() or all(font_bar(i) for i in range(a, b)) \
-                        or bool(drawn) and OV._under_bar(tp, drawn, a, b)
-                    words.append((box[0][0], (box[0][1] + box[0][3]) / 2, max(q[3] - q[1] for q in box), m.group(), barred))
+                    # a bar over the name's own letters, its subscript left out (D2 F2: STM's VCC with a bar, LO
+                    # printed small and low after it, is one run 'VCCLO'): the letters before the first smaller one
+                    size = [R.FPDFText_GetFontSize(tp.raw, i) for i in keep]
+                    head = next((k for k, z in enumerate(size) if z < 0.9 * size[0]), len(keep))
+                    barred = bool(re.search("[̅¯]", m.group())) or all(font_bar(i) for i in range(a, b)) \
+                        or bool(drawn) and OV._under_bar(tp, drawn, a, b) \
+                        or bool(drawn) and 0 < head < len(keep) and all(z < 0.9 * size[0] for z in size[head:]) \
+                        and OV._under_bar(tp, drawn, keep[0], keep[head - 1] + 1)
+                    words.append((box[0][0], (box[0][1] + box[0][3]) / 2, max(q[3] - q[1] for q in box), m.group(), barred,
+                                  box[-1][2], len(keep)))
                 lines = []
-                for x, y, h, w, barred in sorted(words, key=lambda r: (-r[1], r[0])):
+                for x, y, h, w, barred, right, k in sorted(words, key=lambda r: (-r[1], r[0])):
                     if lines and abs(lines[-1][0] - y) <= 0.5 * max(h, lines[-1][1]):
-                        lines[-1][2].append((x, w, barred))
+                        lines[-1][2].append((x, w, barred, right, k, h))
                     else:
-                        lines.append([y, h, [(x, w, barred)]])
-                out[p] = [sorted(ln[2]) for ln in lines]
+                        lines.append([y, h, [(x, w, barred, right, k, h)]])
+                out[p] = [_letter_bars(sorted(ln[2])) for ln in lines]
             except Exception:
                 continue
     finally:
         doc.close()
+    return out
+
+
+def _letter_bars(line):
+    """bar_rows' words of one line [(x, word, barred, right, letters, height)] -> [(x, word, barred)], with a name the
+    PDF bars letter by letter (Allegro's R¯ E¯ S¯ E¯ T¯, each letter a word of its own) joined into one barred word:
+    one-letter barred words side by side, each starting within a letter's width of the last one's end."""
+    out = []
+    for x, w, barred, right, k, h in line:
+        if out and barred and k == 1 and out[-1][2] and out[-1][4] and x - out[-1][3] <= 0.8 * h:
+            px, pw, _, _, _ = out[-1]
+            out[-1] = (px, pw + w, True, right, True)
+        else:
+            out.append((x, w, barred, right, barred and k == 1))
+    return [(x, re.sub("[̅¯]", "", w) if one and len(re.sub("[^A-Za-z0-9]", "", w)) > 1 else w, b)
+            for x, w, b, _, one in out]
+
+
+def row_bars(pdf_bytes, pins, pages=None):
+    """{pin number: True} for the pins whose OWN row in the PDF prints the name with an active-low bar (D2 F2: the bar
+    is settled row by row, not by counting the name over the whole PDF): a line of the PDF's text, as the reader sees it
+    (bar_rows), that has the name within three words of the pin's number with a bar over it, a bar the text itself
+    carries (R̅E̅S̅E̅T̅, ¯R¯ ¯E¯ ..., a combining overline), or the mark the text prints (/EN, EN#, nRESET) on a table row
+    of that number; and no such line printing it plainly (a table row with no bar beside a drawing with one: not
+    settled). Pins already marked active low are left out. pages: 1-based, None for all of the text's pages."""
+    import hashlib
+    if not pdf_bytes:
+        return {}
+    key = (hashlib.sha256(bytes(pdf_bytes)).hexdigest(), tuple(pages) if pages else None,
+           tuple((str(n), str(nm)) for n, nm in pins))
+    if key not in _ROW_BARS:
+        if len(_ROW_BARS) > 32:
+            _ROW_BARS.clear()
+        _ROW_BARS[key] = _row_bars(pdf_bytes, pins, pages)
+    return dict(_ROW_BARS[key])
+
+
+_ROW_BARS = {}
+
+
+def _row_bars(pdf_bytes, pins, pages):
+    from .eval.score import active_low
+    names = [nm for _, nm in pins]
+    want = [(str(n).strip(), str(nm or "").strip()) for n, nm in pins
+            if str(n).strip() and str(nm or "").strip() and not active_low(nm, names) and not NC.match(str(nm).strip())]
+    if not want:
+        return {}
+    texts = page_texts(pdf_bytes)
+    look, printed = {}, {}
+    for pg, text in texts.items():
+        if pages and pg not in pages:
+            continue
+        rows = _rows(text)
+        for n, nm in want:
+            target = norm_name(nm)
+            for cells, nums in rows:
+                if target in _row_names(cells, nums) and any(n in _numbers(c) for _, c in nums):
+                    look.setdefault(pg, set()).add(n)
+                    if _printed_low([(cells, nums)], nm, n, next(k for k, (_, c) in enumerate(nums) if n in _numbers(c)),
+                                    names):
+                        printed[n] = True
+    if not look:
+        return {}
+    seen = bar_rows(pdf_bytes, sorted(look))
+    out = {}
+    for n, nm in want:
+        got = [_drawn_low(seen.get(pg) or (), nm, n) for pg in sorted(look) if n in look[pg]]
+        got = [g for g in got if g is not None]
+        if (printed.get(n) or True in got) and False not in got:
+            out[n] = True
     return out
 
 
