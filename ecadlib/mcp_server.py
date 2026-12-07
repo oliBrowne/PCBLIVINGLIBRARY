@@ -424,7 +424,8 @@ TOOLS = [
                     "part has no datasheet link, for an assistant that cannot save files itself (Claude Desktop, "
                     "claude.ai). Pass part (its part number) or id (the read's id), and either url (a link to the PDF: "
                     "ecadlib downloads it, with its usual checks) or content_base64 (the PDF itself, at most 24 MB). "
-                    "It must be a whole PDF that opens and names the part; anything else is refused and nothing saved. "
+                    "It must be a whole PDF that opens and names the part, else nothing is saved (a scan with no text "
+                    "is saved but said unconfirmed, and its part held for a person). "
                     "Then call assistant_reads: the read is asked for again with the PDF's pages.",
      "inputSchema": {"type": "object", "required": ["bom"],
                      "properties": {"bom": {"type": "string"},

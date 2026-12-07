@@ -43,8 +43,10 @@ When ecadlib could not download a datasheet (some makers' sites refuse scripts, 
 read says needs_pdf, with the file to save. Claude Code and Codex can usually download it themselves; otherwise save
 the PDF there and ask again. An assistant that cannot save files (Claude Desktop, claude.ai) hands it over with
 `put_datasheet` instead: a link ecadlib downloads with its usual checks, or the PDF itself as base64 (up to 24 MB).
-The same works for a part with no datasheet link at all. It is saved only if it is a whole PDF that opens and names
-the part; the next `assistant_reads` then asks for the read with its pages. A datasheet you already have can go in your `[datasheet] folder` (see
+The same works for a part with no datasheet link at all (`assistant_reads` lists those under no_datasheet). It is
+saved only if it is a whole PDF that opens and names the part; the next `assistant_reads` then asks for the read with
+its pages. A scan with no text to check is saved too, but said unconfirmed, and the part stays held until you check
+the PDF is the part's. A datasheet you already have can go in your `[datasheet] folder` (see
 `ecadlib.toml`), named `<part number>.pdf`.
 
 An answer is checked twice. `assistant_answer` refuses one that does not match the schema or that the parser cannot

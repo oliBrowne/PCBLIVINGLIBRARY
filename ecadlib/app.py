@@ -633,6 +633,12 @@ class Workspace:
             state = {}
         bad = DA.rejected(base, state)
         r["not_built"] = bad
+        # a part with no datasheet link has no read to wait on (librarian: "no datasheet URL known"), so needs_pdf never
+        # names it: say put_datasheet takes its PDF too (MCP test 2026-12-07)
+        nolink = sorted(i["name"] for i in items if i.get("status") == "held" and any(
+            str(t).startswith("datasheet: no datasheet URL known") for t in (i.get("librarian") or {}).get("tried") or ()))
+        if nolink:
+            r["no_datasheet"] = nolink
         r["next"] = ("Nothing waits for a datasheet read. Show the user what is ready and what is held (held_parts)."
                      if not wait else
                      f"{len(wait)} datasheet read(s) wait for you. For each: assistant_read with its id, read the pages, "
@@ -646,6 +652,11 @@ class Workspace:
                           "the pages again with assistant_read; where the datasheet shows what is missing or wrong, fix "
                           "the answer and save it with assistant_answer and replace true, then call assistant_reads "
                           "again. Where the datasheet really does not show it, leave the part held and tell the user why.")
+        if nolink:
+            r["next"] += (f" {len(nolink)} held part(s) have no datasheet link (no_datasheet: {', '.join(nolink[:8])}"
+                          f"{', ...' if len(nolink) > 8 else ''}): if you find a part's datasheet, save it as "
+                          "datasheet/assistant/pdfs/<part number>.pdf or pass it to put_datasheet (part, and url or "
+                          "content_base64), then call assistant_reads again; otherwise tell the user which PDFs to find.")
         return r
 
     def _assistant_base(self, bom, rid=None):
@@ -701,8 +712,9 @@ class Workspace:
     def put_datasheet(self, bom, part=None, rid=None, url=None, content=None):
         """Save a part's datasheet where its read expects it (datasheet/assistant/pdfs/<MPN>.pdf) for an assistant that
         cannot write files (Claude Desktop, claude.ai): from url (ecadlib's own downloader, with its checks) or from
-        content (the PDF's bytes). Refused, with nothing saved, unless it is a whole PDF that opens, has pages and names
-        the part. -> {"saved", "file", "part", "pages", "reads", "next"}."""
+        content (the PDF's bytes). Refused, with nothing saved, unless it is a whole PDF that opens, has pages and does
+        not name another part only; one with no text to tell by is saved with confirmed false and a note (its read's
+        review keeps the part with a person). -> {"saved", "file", "part", "pages", "confirmed", "reads", "next"}."""
         from . import datasheet as D, ds_assistant as DA, ds_route as DR
         if not part and not rid:
             raise ValueError("put_datasheet needs part (the part number) or id (a read's id from assistant_reads)")
@@ -776,6 +788,14 @@ class Workspace:
         if other or said is False:
             raise ValueError(f"this PDF is not {mpn}'s datasheet ({other or f'its first pages do not mention {mpn}'}): "
                              "nothing saved")
+        # said None: no text to tell by (a scanned datasheet, a text layer that does not read). Refusing would leave a
+        # part whose only datasheet is a scan with no way in over MCP, so it is saved, said so here, and the read of it
+        # carries a review line (Reader.job: "has no text to tell by ... (a scan?)") that keeps the part with a person
+        # whatever the reads agree on (MCP test 2026-12-07: any image-only PDF was taken for any part, unsaid)
+        unsure = None if said else (f"could not confirm this PDF is {mpn}'s datasheet: it has no text to read (a scan?). "
+                                    f"It is saved and read, and {mpn}'s review says so: the part stays held until a "
+                                    f"person checks the PDF is {mpn}'s. Look at its first page yourself; if it is "
+                                    "another part's, put_datasheet the right PDF (it replaces this one)")
         f = DA.pdf_folder(base) / DA.pdf_name(mpn)
         f.parent.mkdir(parents=True, exist_ok=True)
         had = f.is_file()
@@ -783,11 +803,15 @@ class Workspace:
         write_bytes_atomic(f, data)
         reads = [r["id"] for r in (DA.describe(base, base / w) for w in DA.waiting(base))
                  if "needs_pdf" in r and D._mpn_key(r.get("mpn")) == D._mpn_key(mpn)]
-        return {"saved": f"pdfs/{f.name}", "file": str(f.resolve()), "part": mpn, "pages": n, "replaced": had,
-                "reads": reads,
-                "next": (f"call assistant_reads with this bom: {', '.join(reads)} (no pages) is then asked for again "
-                         f"with this PDF's {n} page(s) under a new id; answer that one" if reads else
-                         f"call assistant_reads with this bom: it reads {mpn} from this PDF and lists the read it needs")}
+        r = {"saved": f"pdfs/{f.name}", "file": str(f.resolve()), "part": mpn, "pages": n, "replaced": had,
+             "confirmed": not unsure, "reads": reads,
+             "next": (f"call assistant_reads with this bom: {', '.join(reads)} (no pages) is then asked for again "
+                      f"with this PDF's {n} page(s) under a new id; answer that one" if reads else
+                      f"call assistant_reads with this bom: it reads {mpn} from this PDF and lists the read it needs")}
+        if unsure:
+            r["note"] = unsure
+            r["next"] = f"{unsure}. Then {r['next']}"
+        return r
 
     def _offline_note(self, q):
         """--offline: a quote says the reads wait for a run without it (not that no key is stored)."""

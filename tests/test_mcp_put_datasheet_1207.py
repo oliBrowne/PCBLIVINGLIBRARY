@@ -126,6 +126,62 @@ def test_a_link_goes_through_ecadlibs_own_downloader(tmp_path):
     assert r["isError"] and "https" in r["content"][0]["text"] and len(calls) == 2, r
 
 
+@lite
+def test_a_scan_with_no_text_is_saved_but_said_unconfirmed_and_its_read_flagged(tmp_path):
+    """mentions_part can't tell a PDF with no text layer: it was saved for any part, unsaid (MCP test 2026-12-07). It
+    is still saved (a part whose only datasheet is a scan has no other way in over MCP), but the answer says it is
+    unconfirmed, and the read of it carries the review line that keeps the part with a person."""
+    from tests import test_crosscheck as TC
+    from tests.test_review1123_round2_second_read import scan_pdf
+    api = TA._api()
+    ws, bom = _workspace(tmp_path)
+    with TB.patched(api):
+        rid = _reads(ws, bom)["DSPART1"]["id"]
+        r = _rpc(ws, [("put_datasheet", {"bom": bom, "id": rid, "content_base64": base64.b64encode(scan_pdf()).decode()})])[1]
+        assert not r["isError"], r
+        got = _body(r)
+        assert got["confirmed"] is False and "could not confirm" in got["note"] and "DSPART1" in got["note"], got
+        assert "held" in got["note"] and got["next"].startswith(got["note"]) and "assistant_reads" in got["next"], got
+        assert (_pdfs(ws, bom) / "DSPART1.pdf").read_bytes() == scan_pdf()
+        again = _reads(ws, bom)["DSPART1"]
+        assert again["has_pdf"] and "needs_pdf" not in again, again
+        a = _rpc(ws, [("assistant_answer", {"bom": bom, "id": again["id"], "answer": D.to_wire(TC.first())})])[1]
+        assert not a["isError"], a
+        r = _body(_rpc(ws, [("assistant_reads", {"bom": bom})])[1])          # built from the scan: held, and said why
+        assert "DSPART1" in r["held_parts"], r
+        review = (ws._librarian_dir(ws._bom_path(bom)) / "review.md").read_text(encoding="utf-8")
+        assert "no text to tell by that it is DSPART1's" in review, review[-3000:]
+
+        ok = _body(_rpc(ws, [("put_datasheet", {"bom": bom, "part": "DSPART1",
+                                                "content_base64": base64.b64encode(_pdf()).decode()})])[1])
+        assert ok["confirmed"] is True and "note" not in ok and ok["replaced"], ok
+    assert api.calls == []
+
+
+@lite
+def test_a_part_with_no_datasheet_link_is_named_with_put_datasheet(tmp_path):
+    """No link: no read waits for it, so needs_pdf never named it and nothing pointed to put_datasheet."""
+    from tests.test_no_link_assistant_pdf_1120 import NO_LINK
+    api = TA._api()
+    ws = Workspace(tmp_path, [], providers=["digikey"], offline=True)
+    bom = str(ws.save_upload("bom.csv", NO_LINK.encode()))
+    with TB.patched(api):
+        r = _body(_rpc(ws, [("assistant_reads", {"bom": bom})])[1])
+        assert r["no_datasheet"] == ["DSPART1"] and "put_datasheet" in r["next"] and "DSPART1" in r["next"], r
+        got = _body(_rpc(ws, [("put_datasheet", {"bom": bom, "part": "DSPART1",
+                                                 "content_base64": base64.b64encode(_pdf()).decode()})])[1])
+        assert got["saved"] == "pdfs/DSPART1.pdf" and got["confirmed"], got
+        r = _body(_rpc(ws, [("assistant_reads", {"bom": bom})])[1])
+        assert "no_datasheet" not in r and "DSPART1" in {w["part"] for w in r["waiting"]}, r
+    assert api.calls == []
+
+    ws2 = Workspace(tmp_path / "two", [], providers=["digikey"], offline=True)   # every part linked: no such line
+    bom2 = str(ws2.save_upload("bom.csv", TB.BOM2.encode()))
+    with TB.patched(api):
+        r = _body(_rpc(ws2, [("assistant_reads", {"bom": bom2})])[1])
+    assert "no_datasheet" not in r and "no datasheet link" not in r["next"], r
+
+
 def test_put_datasheet_is_listed_with_the_free_reads():
     tool = next(t for t in M.TOOLS if t["name"] == "put_datasheet")
     assert "put_datasheet" in M.CORE and "put_datasheet" in M.OPEN_WORLD and "put_datasheet" not in M.READ_ONLY
