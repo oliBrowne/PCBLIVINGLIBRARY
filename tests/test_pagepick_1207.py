@@ -59,6 +59,89 @@ def test_the_wider_pin_words_do_not_make_a_revision_or_contents_page_a_pin_page(
     assert R.page_scores(_pages(5, p2="Each pin has a diode to VDD"), "X", None)[0][2]["pinout"] == 0   # prose
 
 
+# ---------------------------------------------------------------- a body width in mil is not a pin count
+def test_a_body_width_in_mil_or_mm_is_not_a_pin_count():
+    # W25Q64JV p67 "10.1 8-Pin SOIC 208-mil (Package Code SS)" read as SO208: another package's drawing
+    assert R.package_tokens("10.1 8-Pin SOIC 208-mil (Package Code SS)") == {"SO8"}
+    assert R.package_tokens("16-pin SOIC 300mil") == {"SO16"} == R.package_tokens("10.3 16-Pin SOIC 300-mil")
+    assert R.package_tokens("8-pin SOIC 150-mil") == {"SO8"} == R.package_tokens("8-pin SOIC 150 mils")
+    assert R.package_tokens("SOIC 208mil") == {"SO"} == R.package_tokens("SOP 150 mil")      # no count: the family
+    assert R.package_tokens("QFN 4mm x 4mm") == {"QFN"} and R.package_tokens("TSSOP 4.4mm") == {"TSSOP"}
+    # what was a pin count still is
+    assert R.package_tokens("SOIC 8") == {"SO8"} and R.package_tokens("TSSOP 20") == {"TSSOP20"}
+    assert R.package_tokens("SOIC-16 WB") == {"SO16"} and R.package_tokens("LQFP-100") == {"QFP100"}
+    assert R.package_tokens("SOIC 8 MIL-STD-883 screened") == {"SO8"}                         # not a width
+    assert R.package_tokens("QFN 3x3") == {"QFN"} and R.package_tokens("WSON 6x5-mm") == {"SON"}   # as before
+
+
+def _flash():
+    """SYNTHETIC serial flash datasheet, three packages: the ordering key names them by pin count and body width."""
+    dims = "Symbol Millimeters Inches\nMin Nom Max Min Nom Max\nA 1.75 1.95 2.16\nA1 0.05 0.15 0.25\nb 0.35 0.42 0.48\n" \
+           "D 5.18 5.28 5.38\nE1 5.13 5.23 5.33\ne 1.27 BSC"
+    return _pages(70, p0="TESTFLASH64 3V 64M-BIT SERIAL FLASH MEMORY",
+                  p5="Pin Configuration SOIC 208-mil\nFigure 1a. Pin Assignments, 8-pin SOIC 208-mil (Package Code SS)\n"
+                     "PIN NO. PIN NAME I/O FUNCTION\n1 /CS I Chip Select Input\n2 DO (IO1) I/O Data Output",
+                  p59="10.1 8-Pin SOIC 208-mil (Package Code SS)\n" + dims,
+                  p60="10.2 8-Pad WSON 6x5-mm (Package Code ZP)\n" + dims,
+                  p61="10.3 16-Pin SOIC 300-mil (Package Code SF)\n" + dims,
+                  p65="11. ORDERING INFORMATION\nValid part numbers: TESTFLASH64SSIQ TESTFLASH64SFIQ TESTFLASH64ZPIQ\n"
+                      "TESTFLASH64 xx I Q\nSS = 8-pin SOIC 208-mil  SF = 16-pin SOIC 300-mil  ZP = 8-pad WSON 6x5-mm")
+
+
+def test_the_parts_own_drawing_titled_with_a_mil_width_is_sent():
+    texts = _flash()
+    rows, own, _, _ = R.page_scores(texts, "TESTFLASH64SSIQ", "TESTFLASH64SSIQ")
+    assert own == {"SO8"}, own
+    assert rows[59]["own"] and not rows[59]["other"], rows[59]
+    pages, why = R.pick_pages(texts, 6, "TESTFLASH64SSIQ", "TESTFLASH64SSIQ")
+    assert 60 in pages and "drawing" in why[60], (pages, why)
+    # the other packages' drawings stay another package's: the 16-pin SOIC and the WSON are not sent in its place
+    assert rows[61]["other"] and rows[60]["other"] and not {61, 62} & set(pages), (rows[60], rows[61], pages)
+    rows16, own16, _, _ = R.page_scores(texts, "TESTFLASH64SFIQ", "TESTFLASH64SFIQ")
+    assert own16 == {"SO16"} and rows16[61]["own"] and rows16[59]["other"], (own16, rows16[59], rows16[61])
+
+
+def test_a_page_of_the_same_family_at_another_body_width_is_another_packages():
+    """Once the width is no pin count, "SOIC 300-mil" alone names only the family: it would match an 8-pin SOIC. The
+    part's ordering key prints its width (SS = 8-pin SOIC 208-mil), so a page that names the family at another width
+    only stays another package's (W25Q64JV p7, the 16-pin part's pin page; W25Q16JV's two 8-pin SOIC drawings)."""
+    assert R.body_mils("8-Pin SOIC 208-mil") == {"SO": {208}} == R.body_mils("SOP 208mil")
+    assert R.body_mils("SOIC 150 mils, TSSOP 173-mil") == {"SO": {150}, "TSSOP": {173}}
+    assert R.body_mils("SOIC-8, 100 mil pitch, MIL-STD-883") == {}
+    texts = _flash()
+    texts[6] = "3.4 Pin Configuration SOIC 300-mil\n3.5 Pin Description SOIC 300-mil\nPIN NO. PIN NAME I/O FUNCTION\n" \
+               "1 /HOLD (IO3) I/O Hold Input\n2 VCC Power Supply"
+    texts[62] = texts[59].replace("10.1 8-Pin SOIC 208-mil (Package Code SS)", "10.4 8-Pin SOIC 150-mil (Package Code SN)")
+    texts[65] = "11. ORDERING INFORMATION\nValid part numbers: TESTFLASH64SSIQ TESTFLASH64SFIQ TESTFLASH64ZPIQ " \
+                "TESTFLASH64SNIQ\nTESTFLASH64 xx I Q\nSS = 8-pin SOIC 208-mil  SF = 16-pin SOIC 300-mil  " \
+                "ZP = 8-pad WSON 6x5-mm  SN = 8-pin SOIC 150-mil"
+    rows, own, _, _ = R.page_scores(texts, "TESTFLASH64SSIQ", "TESTFLASH64SSIQ")
+    assert own == {"SO8"} and rows[5]["own"] and rows[59]["own"], (own, rows[5], rows[59])
+    assert rows[6]["other"] and rows[62]["other"] and not rows[6]["own"] and not rows[62]["own"], (rows[6], rows[62])
+    pages, why = R.pick_pages(texts, 6, "TESTFLASH64SSIQ", "TESTFLASH64SSIQ")
+    assert {6, 60} <= set(pages) and not {7, 63} & set(pages), (pages, why)
+    assert "pinout" in why[6] and "drawing" in why[60], why
+    # the 150-mil part of the same family: its own drawing, not the 208-mil one
+    rows, own, _, _ = R.page_scores(texts, "TESTFLASH64SNIQ", "TESTFLASH64SNIQ")
+    assert own == {"SO8"} and rows[62]["own"] and rows[59]["other"], (own, rows[59], rows[62])
+    pages, why = R.pick_pages(texts, 6, "TESTFLASH64SNIQ", "TESTFLASH64SNIQ")
+    assert 63 in pages and 60 not in pages and "drawing" in why[63], (pages, why)
+    # the 16-pin part: the 300-mil pages are its own
+    rows, own, _, _ = R.page_scores(texts, "TESTFLASH64SFIQ", "TESTFLASH64SFIQ")
+    assert own == {"SO16"} and rows[6]["own"] and rows[61]["own"] and rows[5]["other"], (own, rows[5], rows[6], rows[61])
+    # a part whose width is not known (no ordering key): a page naming the family and a width is not ruled out by it
+    rows, own, _, _ = R.page_scores(_pages(8, p3="Package outline SOIC 150-mil\nA1 0.10 0.25 mm Min Max"), "X", "SOIC-8")
+    assert own == {"SO8"} and rows[3]["own"], (own, rows[3])
+
+
+def test_an_ordering_key_entry_with_a_mil_width_gives_the_family_not_a_pin_count():
+    texts = ["Order code: TESTFL32SA TESTFL32SB TESTFL32WA\nPackage: S = SOIC 208mil  W = WSON 6x5mm\nA = industrial B = extended"]
+    toks, why, _ = R.ordering_key(texts, "TESTFL32SA")
+    assert toks == {"SO"} or toks == set(), (toks, why)          # never SO208
+    toks, _, _ = R.ordering_key(["Order code: TESTFL32SA TESTFL32WA\nPackage: S = SOIC 8  W = WSON 8"], "TESTFL32SA")
+    assert toks == {"SO8"}, toks                                 # a count printed after the family still is one
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
