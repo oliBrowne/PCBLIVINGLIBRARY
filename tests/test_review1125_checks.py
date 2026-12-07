@@ -116,7 +116,7 @@ def test_confirm_records_the_name_it_showed(tmp_path, monkeypatch):
     from ecadlib.ui import server as S                # answered on the page since the decision of 2026-12-01
     (shown,) = S.confirm_list(ws)["waiting"]
     assert "Ann Lee" in shown["asks"], shown
-    S.confirm_answer(ws, {"id": r["id"], "answer": "yes"})
+    S.confirm_answer(ws, {"id": r["id"], "answer": "yes", "shown": shown["shown"]})
     who = [a.get("who") for a in json.loads(plan.read_text())[0].get("approvals") or []]
     assert who and all("Ann Lee" in str(w) for w in who), who
 
