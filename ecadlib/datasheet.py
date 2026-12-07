@@ -224,7 +224,13 @@ class DatasheetError(Exception):
 
 
 class AssistantPending(DatasheetError):
-    """[datasheet] reader = "assistant": the read's pages are in their folder and no answer.json is there yet."""
+    """[datasheet] reader = "assistant": the read's pages are in their folder and no answer.json is there yet. Its
+    text is the plain sentence a person and the assistant see (ds_assistant.pending_line); rid: the read's id (its
+    folder's name)."""
+
+    def __init__(self, msg, rid=None):
+        super().__init__(msg)
+        self.rid = rid
 
 
 class APIError(DatasheetError):
@@ -5999,7 +6005,7 @@ class Reader:
             self.assistant_asked.add(here.name)
             if msg is None:
                 d = DA.request(self.assistant, ajob)
-                raise CC.Unavailable(f"waiting for your assistant's second read: {d.name} (see READ_ME.md there)")
+                raise CC.Unavailable(f"waiting for your assistant's second read: {d.name} (in datasheet/assistant/)")
             _own_second_read(msg, body, self.assistant, here, job)
             CC.parse(msg)                             # (kept only once it reads: a fixed answer.json is read again)
             self.results.put(key, {"key": key, "part": job["part"], "url": job.get("url", ""), "model": "assistant",
@@ -6281,7 +6287,7 @@ class Reader:
             self.assistant_asked.add(DA.folder(self.assistant, job).name)
             if msg is None:
                 d = DA.request(self.assistant, job)
-                raise AssistantPending(f"waiting for your assistant to read it: {d} (see {DA.README} there)")
+                raise AssistantPending(DA.pending_line(self.assistant, job, d), rid=d.name)
             return msg
         from .llm import run as LR
         inf = self.info(job.get("model") or self.model)
@@ -7044,6 +7050,8 @@ def fill_plan(plan, reader, rules=None, log=print, parts=None):
         try:
             r.src_datasheet(st, it, ln, {}, L.passive_kind(it), mpn, it["footprint"].get("ref") or AL.lib_name(it["name"]),
                             it["symbol"].get("ref") or it["name"])
+        except AssistantPending as e:                 # waiting, not failed: said plainly (as the librarian says it)
+            st["tried"].append(f"datasheet: {e}")
         except Exception as e:
             st["tried"].append(f"datasheet: failed ({type(e).__name__}: {e})")
         todo.append((it, st, ln))

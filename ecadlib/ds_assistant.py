@@ -384,13 +384,49 @@ def rejected(base, state):
     for name, st in sorted((state or {}).items()):
         if name not in by_part or not isinstance(st, dict) or st.get("footprint"):
             continue
-        why = [t for t in st.get("tried") or [] if isinstance(t, str) and t.startswith("datasheet: failed (")]
+        why = [t for t in st.get("tried") or [] if isinstance(t, str) and t.startswith(("datasheet: failed (", WAITING))]
         if why:
-            w = why[-1][len("datasheet: failed ("):]
-            w = w[:-1] if w.endswith(")") else w
-            w = re.sub(r"^\w*Error: ", "", w)
+            w = why[-1]
+            if w.startswith(WAITING):                 # the read was asked again: why, and what it waits for
+                w = w[len("datasheet: "):]
+            else:
+                w = w[len("datasheet: failed ("):]
+                w = w[:-1] if w.endswith(")") else w
+            w = re.sub(r"^(?:\w*Error|AssistantPending): ", "", w)   # (a state from before 2026-12-07 said the class)
             out.append({"part": name, "id": by_part[name][1], "why": w})
     return out
+
+
+WAITING = "datasheet: waiting for your assistant"
+
+
+def pending_line(base, job, d):
+    """The plain sentence for a part whose datasheet read waits for your assistant (the librarian's "tried", review.md,
+    MCP assistant_reads' not_built): which read it waits for, by its id, and where its folder is; when the read is asked
+    again, why: the earlier answer's checks in their own words. It was the exception's raw text, "AssistantPending:
+    waiting for your assistant to read it: <path> (see READ_ME.md there)", with READ_ME.md one folder up and the reason
+    the read was asked again left out (e2e 2026-12-07). Keeps "waiting for your assistant" and the folder's name, which
+    still_waiting / answered look for. No "; " (a review line splits there)."""
+    d = Path(d)
+    off = job.get("offset")
+    n = f"{len(off)} pages, " if isinstance(off, list) and off else "" if off else "every page, "   # offset 0: all
+    prev = ((job.get("route") or {}).get("attempts") or [None])[-1]
+    why = [re.sub(r"\s*;\s*", ", ", str(w)).strip() for w in (prev or {}).get("why") or () if str(w).strip()] \
+        if isinstance(prev, dict) and prev.get("verdict") in ("incomplete", "failed") else []
+    if not why:
+        return f"waiting for your assistant to read the datasheet ({n}read {d.name}, in datasheet/assistant/)"
+    was = ""
+    for k in reversed(job.get("earlier_keys") or []):  # the earlier answer's own read, when its folder is here
+        e = folder(base, dict(job, key=k))
+        if (e / "answer.json").is_file():
+            was = f", read {e.name}"
+            break
+    p = prev.get("pages")
+    p = f"{p} pages" if isinstance(p, int) else "every page" if p == "all" else ""
+    said = (p + was).lstrip(", ")
+    more = f" (and {len(why) - 1} more)" if len(why) > 1 else ""
+    return (f"waiting for your assistant to read the datasheet again ({n}read {d.name}, in datasheet/assistant/): the "
+            f"earlier answer{f' ({said})' if said else ''} fell short of ecadlib's checks: {why[0][:240]}{more}")
 
 
 def kind_of(name):

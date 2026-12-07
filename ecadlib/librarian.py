@@ -1369,7 +1369,10 @@ class Run:
                 getattr(self, f"src_{s}")(st, item, ln, row, kind, mpn, fp_name, sym_name)
             except Exception as e:            # one bad source or part must not stop the run
                 msg = cost_hint(str(e)) if s == "datasheet" else str(e)
-                st["tried"].append(f"{s}: failed ({type(e).__name__}: {msg}{_where(e)})")
+                if isinstance(e, D.AssistantPending):   # no failure: the read waits for your assistant, said plainly
+                    st["tried"].append(f"{s}: {e}")     # (it was "failed (AssistantPending: ...)": e2e 2026-12-07)
+                else:
+                    st["tried"].append(f"{s}: failed ({type(e).__name__}: {msg}{_where(e)})")
                 built = [k for k, was in zip(("symbol", "footprint"), had) if st[k] and st[k] is not was]
                 if built:                     # it built something, then an error cut its checks short (a name
                     st["verify"].append(       # match's variant check, a pinout's pin table): never released unseen
