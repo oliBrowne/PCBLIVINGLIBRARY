@@ -100,11 +100,14 @@ def load_plan(plan):
 def check_plan(items, plan, names_only=False):
     """A librarian plan: a list of part entries, each with a name and symbol / footprint / parameters of the right
     shape. Raises PlanError naming the entry and field at fault (a hand edit gone wrong), before anything is written.
-    names_only: only that it is a list of parts with names (load_plan)."""
+    names_only: only that it is a list of parts, each with a "name" (load_plan). A blank name is taken there: the
+    librarian and `altium365 plan` have written held parts named "" (a BOM row that names nothing), and the commands
+    that read a plan back (the re-run, approve status, parity, resolve list) must read what was written."""
     if not isinstance(items, list):
         raise PlanError(f"{plan}: not a librarian plan (expected a list of parts, got a JSON {type(items).__name__})")
     for k, it in enumerate(items, 1):
-        if not isinstance(it, dict) or not isinstance(it.get("name"), (str, int, float)) or not str(it["name"]).strip():
+        named = isinstance(it, dict) and isinstance(it.get("name"), (str, int, float)) and not isinstance(it["name"], bool)
+        if not named or not names_only and not str(it["name"]).strip():
             raise PlanError(f"{plan}: entry #{k} is not a part (a part needs a \"name\")")
         if names_only:
             continue
