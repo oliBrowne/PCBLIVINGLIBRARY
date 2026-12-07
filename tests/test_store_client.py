@@ -275,7 +275,14 @@ test_from_rules = lite(test_from_rules)
 
 
 def test_decide_table():
-    h = lambda level, status="active": SC.Hit({}, "A|B", "x", 1, level, status, "s")
+    read = {h: {"source": "datasheet"} for h in ("symbol", "footprint")}     # a datasheet read: what a run may use
+    h = lambda level, status="active", rec=read: SC.Hit(rec, "A|B", "x", 1, level, status, "s")
+    # a part the run's own sources make (KiCad library, standard table), or a record that does not say: only compared
+    for rec in ({}, {"symbol": {"source": "datasheet"}, "footprint": {"source": "kicad:Lib:Name"}},
+                {"symbol": {"source": "standard:R_US"}, "footprint": {"source": "datasheet"}},
+                {"symbol": {"source": "datasheet"}, "footprint": {"source": "easyeda:C1"}}, {"symbol": 1}, None):
+        assert SC.decide(h("confirmed", rec=rec)) == SC.decide(h("checked", rec=rec), "checked") == "second-opinion"
+        assert SC.decide(h("confirmed", rec=rec), "off") == "skip"
     assert SC.decide(h("confirmed")) == "use" and SC.decide(h("checked")) == "second-opinion"
     assert SC.decide(h("checked"), accept="checked") == "use"
     assert SC.decide(h("confirmed", "disputed")) == "second-opinion"
@@ -296,8 +303,12 @@ test_entry_and_status = lite(test_entry_and_status)
 
 
 def zip_of(root, prefix="", extra=()):
+    """The store folder as its snapshot zip, made now (snapshot.json: a client uses no snapshot without that date)."""
+    import datetime
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        made = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        z.writestr(prefix + "snapshot.json", json.dumps({"made": made}))
         for f in sorted(Path(root).rglob("*")):
             if f.is_file():
                 z.write(f, prefix + f.relative_to(root).as_posix())
