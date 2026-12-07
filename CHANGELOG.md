@@ -56,6 +56,43 @@ a minor release may change command-line options and file formats.
 
 ### Security
 
+- **A footprint an assistant saves over MCP now needs your yes.** `approve_footprint` used to save whatever land the
+  assistant passed, under any name, and the librarian then used it ahead of KiCad's library and the standard table and
+  released BOM parts on it with no hold (a 1206 land was released for an 0603 resistor in the review). The call now
+  only asks: the ecadlib page shows the name, pads, pitch, span and body, whether a footprint of that name exists
+  already, and which parts of your plans would take it, and saves it on your Yes. The list of parts is worked out
+  when the page shows the request, from the plans as they are then, so it is also right for a request asked before
+  the librarian ran; it is part of what your Yes is checked against. A name KiCad's library or the standard table
+  already has is refused over MCP, and again when you answer. `preview_symbol` with `save` asks the same way, and the
+  page lists the symbol's pins (number, name, type; the first 100) so you can check them against the datasheet. The
+  page's own footprint generator and the command line are unchanged. See
+  [docs/mcp.md](docs/mcp.md#what-only-you-can-grant).
+- **A BOM line that names a KiCad or standard-table footprint keeps it.** A footprint saved in the workspace under
+  another name (`R_0603_ACME`) was taken, by its package, for a line that names `R_0603_1608Metric` exactly, and the
+  part was released on it. A workspace footprint is now matched by package only for a line that names no KiCad-library
+  or standard-table footprint (an empty cell, `0603`, a name no library has); it is still taken by its own name. A
+  library you give with `--lib` is used as before.
+- **Your Yes on the page is for exactly what it showed.** The answer used to name only the request's id, so a request
+  file changed between the page showing it and your click was carried out as changed (a $0.50 approval became
+  $5,000 in the review). The page now sends back a fingerprint of what it showed and the answer is refused when the
+  request, or the hold reasons it lists, are different by then. A grant is bound to the request's own content and to
+  the workspace the page runs in, never to what the request file claims.
+- **A request is tied to the part as it was when asked.** A release anyway, a sign-off and an OK to write held parts
+  now carry a content stamp of each part they name. If the assistant rebuilds a part while the request waits (by
+  replacing a datasheet answer), your Yes is refused, an OK given before no longer counts, and it must ask again.
+- **Datasheet links written so that two programs read two servers are not downloaded.** A link such as
+  `http://127.0.0.1:80\@datasheets.example.com/x.pdf` passed the check as `datasheets.example.com` while the download
+  went to this computer (or a router, or a cloud metadata address). A backslash, blank, control character or `user@`
+  part before the path now refuses the link, also for a page's PDF link and a redirect. So a link with a login in it
+  (`https://user:password@host/x.pdf`) is no longer downloaded: take the login out, or put the PDF in the datasheets
+  folder. A server name with letters outside ASCII (`www.würth-elektronik.de`) is downloaded as before, checked under
+  the name it is sent to; one that two programs encode as two names (`straße.de`) is refused.
+- **`ecadlib mcp --http --no-auth`** refuses a request from any web page, also one on another local port, unless its
+  origin was given with `--allow-origin`; every POST must be `Content-Type: application/json`.
+- **A cache key that is not a plain file name is refused**, so a changed `job.json` in a datasheet request folder can
+  no longer name a file outside the workspace to delete.
+- docs/mcp.md and `ecadlib confirm` now say plainly that the page confirm stops an assistant that has only MCP, not
+  one with a shell on your account.
 - **Crash-report endpoint: a counter gets its expiry in the same step it is made**, so a store failure no longer
   leaves one behind for good; one address written in different forms counts once.
 - **Privacy text (version 1.5) names every outside host the code asks** and states the crash-report limits. A test
@@ -322,6 +359,17 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
 - **Held parts written with `--include-held`** are marked in the footprint and the KiCad database row as well as
   the symbol. A footprint is marked only when every part using it in that export is held.
 - **`dedupe`, `step-gen` and `check`** say what is wrong with a wrong or cut-off file instead of "internal error".
+- **`assistant_read` with a page range far past the datasheet** (`"1-99999999999"`) no longer uses all memory and
+  takes the MCP server down: the range is cut to the read's pages first.
+- **A sign-off comment, role or part that starts with `--`** (asked over MCP) no longer ends your Yes with a network
+  error and the request still waiting: it is recorded as text, and a command's refusal inside an answer is shown.
+- **A page that cannot take your answer says so.** A page opened by a second `ecadlib start` or the Altium / KiCad
+  menu showed a Yes button that always failed; it now shows the request and the one way to answer it.
+- **One unreadable request no longer hides the others.** A request file whose values are of the wrong type (a number
+  where part names belong) made the page's Waiting for your answer list fail and `ecadlib confirm` stop with a
+  traceback, for every waiting request. Such a file is now left out and cannot be answered.
+- **`ecadlib confirm` no longer stops on a request file of the wrong shape** in the workspace's `confirm` folder:
+  that file is skipped and the others are listed.
 
 ### Changed
 

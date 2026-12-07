@@ -1671,19 +1671,20 @@ async function loadConfirm() {
   $("#confirmlist").innerHTML = w.map(r => `<div class="banner s-warn" style="display:block" data-confirm="${esc(r.id)}">
     <div class="mono small">request ${esc(r.id)} · asked ${when(r.asked_at)}</div>
     <pre class="small" style="white-space:pre-wrap;margin:6px 0">${(r.lines || []).map(esc).join("\n")}</pre>
-    ${r.reason ? `<label class="field small">Your reason <input type="text" data-reason size="40" placeholder="why it may go out anyway"></label>` : ""}
-    <div class="row" style="margin-top:6px"><button class="primary small" data-answer="yes">Yes: ${esc(r.asks)}</button>
-    <button class="small" data-answer="no">No</button></div></div>`).join("");
+    ${d.can_answer === false ? `<div class="small">Asked: ${esc(r.asks)}</div><div class="small" style="margin-top:6px">${esc(d.how || "")}</div>` :
+    `${r.reason ? `<label class="field small">Your reason <input type="text" data-reason size="40" placeholder="why it may go out anyway"></label>` : ""}
+    <div class="row" style="margin-top:6px"><button class="primary small" data-answer="yes" data-shown="${esc(r.shown || "")}">Yes: ${esc(r.asks)}</button>
+    <button class="small" data-answer="no">No</button></div>`}</div>`).join("");
 }
 $("#confirmlist").addEventListener("click", async ev => {
   const b = ev.target.closest && ev.target.closest("[data-answer]"); if (!b) return;
   const box = b.closest("[data-confirm]"), r = box.querySelector("[data-reason]");
   b.disabled = true;
   try {
-    await api("/api/confirm/answer", { id: box.dataset.confirm, answer: b.dataset.answer, reason: r ? r.value : "" });
+    await api("/api/confirm/answer", { id: box.dataset.confirm, answer: b.dataset.answer, reason: r ? r.value : "", shown: b.dataset.shown || "" });
     toast(b.dataset.answer === "yes" ? "Done. Your assistant can try again now." : "Refused.");
     await loadConfirm();
-  } catch (e) { banner($("#confirmerr"), e.message); b.disabled = false; }
+  } catch (e) { banner($("#confirmerr"), e.message); b.disabled = false; loadConfirm().catch(() => {}); }
 });
 function startApp() {
   loadConfirm().then(() => { if (location.hash === "#confirm" && !$("#confirm").hidden) $("#confirm").scrollIntoView(); }).catch(() => {});
