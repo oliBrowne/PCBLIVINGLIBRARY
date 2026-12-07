@@ -255,7 +255,7 @@ def test_pad_and_footprint_details_are_fingerprinted():
         ("smd -> through_hole", _kmod(SMD, attr="through_hole"), "geometry-minor", "footprint attributes smd -> through_hole"),
         ("keepout", _kmod(SMD, '(zone (net 0) (net_name "") (layer "F.Cu") (hatch edge 0.5) (keepout (tracks not_allowed) '
                                '(vias not_allowed) (pads allowed) (copperpour not_allowed) (footprints allowed)) '
-                               '(polygon (pts (xy -1 -1) (xy 1 -1) (xy 1 1) (xy -1 1))))'), "geometry-minor", "keepout zones"),
+                               '(polygon (pts (xy -1 -1) (xy 1 -1) (xy 1 1) (xy -1 1))))'), "geometry-major", "keep-outs changed"),
         ("edge cuts", _kmod(SMD, '(fp_line (start -3 0) (end 3 0) (stroke (width 0.1)) (layer "Edge.Cuts"))'), "geometry-major",
          "board edge (Edge.Cuts)"),
         ("pad property", _kmod([_smd(1, -1, 0, extra=" (property pad_prop_heatsink)"), SMD[1]]), "geometry-minor",
