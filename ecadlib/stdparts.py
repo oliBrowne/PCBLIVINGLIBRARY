@@ -1147,6 +1147,13 @@ def _close(x, y, tol=0.051):
     return abs(x - y) <= tol
 
 
+# Bodies JEDEC registers by their width, one outline for each pin count: the 4.4 mm TSSOP (MO-153) and the 5.3 mm SSOP
+# (MO-150). Only for these may a distributor's width in words be the body's longer side (ic_package). A maker's own
+# short wide body is not one land: the 7.5 mm SOIC-8 is sold with 10.3 and with 11.5 mm between its lead tips, and a
+# four-lead SO body at 1.27 and at 2.54 mm pitch, under one width.
+JEDEC_WIDTH = {("TSSOP", 4.4), ("SSOP", 5.3)}
+
+
 def _candidates(a):
     out = []
     for g, n in _generic():
@@ -1160,8 +1167,8 @@ def _candidates(a):
             continue
         if a["body"] and not all(_close(x, y) for x, y in zip(g["body"], a["body"])):
             continue
-        if a.get("body_w") and not _close(g["body"][0], a["body_w"]):
-            continue
+        if a.get("body_w") and _close(g["body"][0], a["body_w"]) == bool(a.get("long_side")):
+            continue                                      # (long_side: the width is the body's LONGER side, see ic_package)
         named = re.search(r"_(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)mm", n)       # '(3.00mm Width)' is the width, not the
         if a.get("body_w_words") and not (named and _close(float(named.group(1)), a["body_w_words"])):   # shorter
             continue                                                         # side: SSOP-8_5.3x3mm is 5.3 mm wide
@@ -1210,8 +1217,15 @@ def ic_package(text, defaults=True):
         return None, f"{label}: no body size in the name (several bodies share it)"
     if (a["ep"] or a["fam"] in NO_LEAD) and not a["epsize"]:
         return None, f"{label}: no exposed-pad size in the name; give e.g. _EP2.1x2.1mm"
+    pitch = a["pitch"]
     a = _defaults(a) if defaults else dict(a, fam="SOIC" if a["fam"] == "SO" else a["fam"])
     c = _candidates(a)
+    if not c and (a["fam"], a.get("body_w_words")) in JEDEC_WIDTH:
+        # '8-TSSOP (0.173", 4.40mm Width)': a width in words is the body ACROSS the leads, and on a short package that
+        # is the longer side (JEDEC MO-153 AA is 4.4 x 3.0: KiCad's TSSOP-8_4.4x3mm). Tried only when no package of
+        # that family and pin count has the width as its shorter side, and without the family's default pitch: every
+        # KiCad package with that width counts, so two pitches stay ambiguous.
+        c = _candidates(dict(a, pitch=pitch, long_side=True))
     if not c and a["fam"] in NO_LEAD:                     # VQFN/WQFN/...: same land as QFN, height differs
         for fam in ("QFN", "DFN") if a["fam"] not in ("QFN", "DFN") else ():
             c = _candidates(dict(a, fam=fam))
