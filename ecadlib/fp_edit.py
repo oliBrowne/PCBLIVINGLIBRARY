@@ -32,6 +32,9 @@ def _base(plan):
     return p.parent if p.suffix.lower() == ".json" else p
 
 
+WAIT_SAY = 2.0           # seconds an edit waits for the plan's lock before it says that it is waiting
+
+
 class DamagedEdits(ValueError):
     """footprint_edits.json is there and cannot be used: unreadable, cut off, or not a JSON object of parts."""
 
@@ -53,7 +56,26 @@ def load(base):
         raise DamagedEdits(_damaged(f, "it is not whole JSON")) from None
     if not isinstance(edits, dict) or not all(isinstance(v, dict) for v in edits.values()):
         raise DamagedEdits(_damaged(f, "it is not a list of edits by part"))
+    for part, e in edits.items():                   # each edit as edit() saves it: apply() reads them as such
+        why = _wrong_shape(e)
+        if why:
+            raise DamagedEdits(_damaged(f, f"{str(part)[:60]!r}: {why}"))
     return edits
+
+
+def _wrong_shape(e):
+    """What in one part's saved edit is not the shape edit() writes (rename {old: new}, same_net [[pad, pad ...]],
+    hole a number), or None."""
+    name = lambda v: isinstance(v, (str, int, float)) and not isinstance(v, bool)
+    ren, nets, hole = e.get("rename"), e.get("same_net"), e.get("hole")
+    if ren is not None and not (isinstance(ren, dict) and all(name(v) for v in ren.values())):
+        return "its \"rename\" is not a list of old and new pad numbers"
+    if nets is not None and not (isinstance(nets, list) and all(isinstance(g, list) and all(isinstance(p, str) for p in g)
+                                                                for g in nets)):
+        return "its \"same_net\" is not a list of pad groups"
+    if hole is not None and not name(hole) or isinstance(hole, str):
+        return "its \"hole\" is not a number"
+    return None
 
 
 def _damaged(f, why):
@@ -72,7 +94,15 @@ def _locked(plan):
     file: the CLI and the ecadlib page (an edit asked over MCP) can save at once, and neither's edit is lost."""
     from .approvals import plan_lock_dir
     from .fsutil import plan_lock
-    with plan_lock(plan_lock_dir(_base(plan) / "plan.json"), wait=True):
+    where = plan_lock_dir(_base(plan) / "plan.json")
+    with plan_lock(where, wait=True, timeout=WAIT_SAY) as got:
+        if got:
+            yield
+            return
+    # held by a long command (the librarian keeps it while it builds): said once, then waited for
+    print("ecadlib fp-edit: waiting for another ecadlib command to finish with this plan (the edit is saved as soon "
+          "as it does) ...", file=sys.stderr, flush=True)
+    with plan_lock(where, wait=True):
         yield
 
 
