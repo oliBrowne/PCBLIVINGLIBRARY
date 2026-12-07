@@ -99,8 +99,8 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 - A datasheet read of TI's TO-92 formed leads (2.6 mm) or a 6 x 6 mm tact switch's holes (6.5 x 4.5 mm) no longer
   fails the pitch self-check. LM317LCLPR's whole-PDF read, which had the body outline, was set aside for it and an
-  earlier read with no body was kept, so the part was not built. The tact switch's 6.5 mm also no longer counts as
-  "implausible (unit mislabelled?)", which kept the Omron B3F-1000 from being built.
+  earlier read with no body was kept, so the part was not built. A 6.5 mm pitch is still
+  flagged "implausible (unit mislabelled?)", as for every part over 5 mm.
 - **Fewer holds on what a read says it could not read, when the build does not use it.** A two-terminal part whose
   maker's land sizes the pads is no longer held for an unsure terminal width (SRP4020-2R2M is now released on the
   PDF's own land numbers). A note about "pad" numbering, positions or size no longer says the part "would be built

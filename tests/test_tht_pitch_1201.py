@@ -54,11 +54,10 @@ def test_tact_switch_and_to92_pitches_are_standard_and_an_odd_pitch_is_still_que
         assert [r for r in review if "not a standard pitch" in r], (pitch, review)
 
 
-def test_a_tact_switch_pitch_is_not_implausible_in_the_sanity_check():
-    # the 31-part rebuild of 2026-12-01: B3F-1000 still failed "pitch: 6.5 mm is implausible", so nothing was built
-    review = []
-    D.sanity({"package_type": "custom", "pitch": 6.5}, review)
-    assert not [r for r in review if "pitch" in r and "implausible" in r], review
-    review = []
-    D.sanity({"package_type": "custom", "pitch": 7.0}, review)
-    assert [r for r in review if "pitch" in r and "implausible" in r], review
+def test_a_pitch_over_5_mm_is_still_implausible_in_the_sanity_check():
+    # 6.5 is a standard pitch for the self-check, but the 0.2-5 mm sanity range stays for every part (#351's review:
+    # a buzzer's 6.5 mm lead spacing stays flagged), so the B3F's 6.5 mm still asks for a look
+    for pitch in (6.5, 7.0):
+        review = []
+        D.sanity({"package_type": "custom", "pitch": pitch}, review)
+        assert [r for r in review if "pitch" in r and "implausible" in r], (pitch, review)
