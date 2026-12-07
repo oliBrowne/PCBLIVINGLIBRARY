@@ -97,6 +97,9 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **A part with a numbered tab (DPAK / TO-252-5, its fin as pin 6) is no longer held for "pin count 6 vs 5"** when
+  the check read leaves the tab out of its count but lists the same pins, the tab's included. A check read that
+  lists a different set of pins, or is two short, still holds the part.
 - **Shared store (still switched off): a snapshot is dated by when the store made it**, not by its download. One
   made more than 9 days ago, or with no date, builds no part.
 - **Shared store: only two datasheet reads by two different AI models, from two contributors, confirm a part**, and
