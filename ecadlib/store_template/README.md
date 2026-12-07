@@ -10,10 +10,15 @@ your machine like any part it builds itself.
   whole drawing). Never used on its own and never releases anything: ecadlib only compares it with your own build of
   the part, holds the part if they differ, and notes it if they agree.
 - **confirmed**: checked, and a second independent build drew exactly the same part: the same pads and pins and the
-  same whole drawing (silk, fab, courtyard, text and symbol graphics; the record's `text_hash`), by another
-  contributor, or by two AI models in a maintainer's seed run; or a maintainer signed that drawing off; or it is the
-  KiCad library's own entry for that exact part number. By default ecadlib uses only confirmed parts without a person
-  looking, and only a confirmed record's agreement can release a part someone built themselves.
+  same whole drawing (silk, fab, courtyard, text and symbol graphics; the record's `text_hash`), from the same
+  sources, spec and package; or a maintainer signed that drawing off; or it is the KiCad library's own entry for that
+  exact part number. Independent means two datasheet reads by two different AI models, from two contributors whose
+  evidence this store counts (or both from a maintainer's seed run), each made by an ecadlib that is new enough. Two
+  people who ran the same code on the same input made one build, not two: a part from ecadlib's standard tables or
+  the KiCad libraries is never confirmed by builds, only by a sign-off or as KiCad's own entry. By default ecadlib
+  uses only confirmed datasheet-read parts without a person looking; a standard-table or KiCad part it always builds
+  itself and only compares with the record. Only a confirmed record's agreement can release a part someone built
+  themselves.
 - **disputed**: a maintainer marked it after a concrete report of a difference: compared only, never used, until a
   maintainer has settled it.
 - **withdrawn**: never used. A library that holds a part built from a withdrawn record (or released by its agreement)
@@ -25,7 +30,10 @@ EasyEDA pointer records (an LCSC number and hashes, no drawing) are informationa
 yet, so they are never confirmed, never used and never a second opinion, and only a maintainer adds them.
 
 What this store claims is "passed the release check, and N independent builds agree". No automatic check can prove a
-footprint matches its datasheet: check before you order boards.
+footprint matches its datasheet: check before you order boards. A build is a contributor's word: nothing proves that
+a second GitHub account ran a second build, so a confirmation is only as strong as the review that merged it. That is
+why `store.json` `"trusted"` lists whose evidence counts. A new store counts its maintainers' only; the maintainers
+add a contributor's name once they know their builds (`"trusted": null` counts everyone's).
 
 ## Layout
 
@@ -43,7 +51,9 @@ Privacy: a lookup first fetches one index file, which is one 1/256 slice of the 
 the part IS in the store, the lookup then fetches that part's record, and the record's file name identifies the part:
 GitHub then learns which part was looked up. A part that is not in the store is not revealed. `[store] mode =
 "snapshot"` downloads the whole store as one zip instead (attached to the `snapshot` release every week) and reveals
-nothing about single parts.
+nothing about single parts. The zip says when it was made. A withdrawal reaches snapshot users with the next weekly
+zip, so up to a week later than online users; ecadlib builds nothing from a snapshot made more than 9 days ago, or
+from one that does not say when it was made, and after 30 days it holds the parts that were built from it.
 
 ## Maintainer checklist
 
@@ -61,9 +71,13 @@ The checks only bind once the repository is set up like this (Settings of the re
 4. Review every change outside `parts/` and `index/` by hand, above all `.github/`: a pull request's `verify` check runs
    that pull request's OWN copy of the workflows, so a green check proves nothing about a change to them. `verify`
    prints a WARNING line when a pull request touches `.github/`.
-5. `ecadlib-version.txt` pins the ecadlib the pull-request check installs (read from the base branch, never from the
-   pull request). Bump it after a new ecadlib release has passed the nightly re-check, which always runs the newest
-   release.
+5. `ecadlib-version.txt` pins the ecadlib the pull-request check and the weekly snapshot install (read from the base
+   branch, never from the pull request). Bump it after a new ecadlib release has passed the nightly re-check, which
+   always runs the newest release.
+6. Keep the weekly snapshot running: GitHub switches a scheduled workflow off after 60 days without activity in the
+   repository. When it stops, snapshot users stop getting parts from the store after 9 days.
+7. `store.json` `"trusted"` starts as the maintainers only. Add a contributor's GitHub name when you know their
+   builds; take it out again (and run `ecadlib store-repo index .`) if you stop trusting them.
 
 ## Taking part
 
