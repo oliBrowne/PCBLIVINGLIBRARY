@@ -9,6 +9,7 @@ a minor release may change command-line options and file formats.
 
 ### Added
 
+- **Add ecadlib to Claude Desktop, Claude Code or Codex in one click.** The setup page has three new buttons next to Add to Altium and Add to KiCad: each shows what it would add to that assistant's settings and writes only when you press Write it (the old file kept as `.ecadlib-bak`, your other servers and comments untouched). There is also a Claude Desktop extension: `python3 scripts/build_mcpb.py` builds `ecadlib-<version>.mcpb`. See [docs/mcp.md](docs/mcp.md#installing-it-in-one-click).
 - **HTML BOM pages are read.** A BOM saved as a web page (KiCad's HTML BOM script, KiBoM's HTML output, Altium's
   HTML export, or a web tool's `.xls` that is really HTML) was refused with "open it in Excel". ecadlib now reads the
   page's BOM table itself, merged header cells included. A page with no BOM table (an interactive BOM), with two

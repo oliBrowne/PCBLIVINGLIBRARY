@@ -570,6 +570,16 @@ def make_handler(ws: Workspace, access=None):
                 self.close_connection = True
 
         def _post(self, u):
+            if u.path in ES.PERSON_ROUTES:              # setup page: writes the person's own assistant settings, so
+                b = self._json()                        # only their press on a page ecadlib opened, never the run's key
+                if not access.session(self._key()):
+                    return self._send(403, {"error": "press this on the setup page ecadlib opened itself: press Setup "
+                                                     "in the small ecadlib window, or run `ecadlib start --setup`"})
+                with write_lock:
+                    try:
+                        return self._send(200, ES.PERSON_ROUTES[u.path](ws.root, b))
+                    except (ValueError, PermissionError, OSError) as e:
+                        return self._send(400, {"error": (str(e) or type(e).__name__)[:800]})
             if u.path in ES.POST_ROUTES:                # setup page (ecadlib.easy_setup)
                 b = self._json()
                 with write_lock if u.path in ES.WRITES else contextlib.nullcontext():
