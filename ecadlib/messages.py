@@ -236,6 +236,22 @@ CODES = {
                                   "the right footprint.",
                                   [r"^(?:verify: )?footprint: the land built is (?P<have>.+?) but this part's datasheet "
                                    r"read gives (?P<said>.+?): check which package"]),
+    "librarian.package_unconfirmed_searched": ("Only the BOM says which package {mpn} has (its {said}): {why}.",
+                                               "Compare the footprint with the datasheet and release the part "
+                                               "yourself, or fix the BOM line.",
+                                               [r"^(?:verify: )?package: only this BOM says which package (?P<mpn>.+?) has "
+                                                r"\(its (?P<said>.+?); land built: \S+\) and "
+                                                r"(?P<why>a do-not-populate line is not looked up in any part search|"
+                                                r"the part search lists this number under several makers, so no listing "
+                                                r"is this part's|the part search's listing does not name this package "
+                                                r"\(.+?\)|the part search found no listing of this part number):"]),
+    "librarian.package_unconfirmed": ("Only the BOM says which package {mpn} has (its {said}); no part search has "
+                                      "confirmed it.",
+                                      "Add a free DigiKey or Mouser key and run again, so the part search can confirm "
+                                      "the package. Or compare the footprint with the datasheet and release the part "
+                                      "yourself.",
+                                      [r"^(?:verify: )?package: only this BOM says which package (?P<mpn>.+?) has "
+                                       r"\(its (?P<said>.+?); land built: "]),
     "librarian.land_kind_clash": ("The part is filed under {cat}, but its footprint {land} is another kind's land.",
                                   "Check which part the BOM line is, then fix its value, description or footprint.",
                                   [r"^(?:verify: )?footprint: the part is filed under (?P<cat>\w+) but the land built "
