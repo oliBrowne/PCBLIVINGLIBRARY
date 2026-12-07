@@ -530,6 +530,8 @@ _PAD_LINK = _PAD_LABEL | set("is are be it this that the a an to and also must s
                              "connected tie tied solder soldered attach attached bond bonded internally electrically "
                              "directly at pcb board large solid system =".split())
 _PAD_COPULA = set("is are = : , to".split())
+_PAD_VERB = set("connect connects tie solder attach bond".split())   # 'Connect GND to ...': GND is what is connected,
+#                                                                       until a 'to' or 'at' says where the pad goes
 _LINE_GOES_ON = re.compile(r"(?:\b(?:to|the|a|an|is|are|be|and|of|with|at|by|for|from|in|on)|,)$", re.I)
 _TOKEN = re.compile(r"[A-Za-z0-9_]+|\S")
 _CAPS = re.compile(r"[A-Z][A-Z0-9_]+")
@@ -547,12 +549,14 @@ def _pad_said(about, at, want):
     mostly_caps = sum(c.isupper() for c in about) > sum(c.islower() for c in about)
     label = True                    # nothing but the pad's own words so far
     copula, first = False, True     # a linking word seen; nothing but numbers and marks seen
+    verb = False                    # an imperative with nothing yet saying where to
     for m in _TOKEN.finditer(about, at):
         tok, low = m.group(), m.group().lower()
         if m.start() in nets:
-            return ("ground", None) if nets[m.start()] == want else (None, None)
+            return ("ground", None) if nets[m.start()] == want and not verb else (None, None)
         if m.start() in grounds:
-            return "ground", None
+            return (None, None) if verb else ("ground", None)
+        verb = low in _PAD_VERB or verb and low not in ("to", "at")
         if tok in ".;":
             if not label:
                 return None, None

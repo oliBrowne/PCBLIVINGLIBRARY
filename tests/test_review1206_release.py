@@ -152,6 +152,8 @@ def test_a_ground_that_is_not_said_of_the_pad_is_no_evidence():
             "Exposed pad, 5 V, ground", "Exposed pad is live. Do NOT ground.",
             "Exposed pad must be connected to the same potential as pin 4. Ground",
             "Exposed pad. Connect to GND\nDo not connect it to the power ground.",        # the next line carries it on
+            "Exposed pad. Connect GND pin 3 to the plane with a short trace.",            # GND is what is connected
+            "EP - Exposed Pad. Tie the GND pins together.",
             "Exposed pad should be tied to analog ground AGND"):
         assert _pad_says(text), text
     for text in ("Exposed pad: VSS. VSS = -15 V typ",                                    # the net itself is no ground
