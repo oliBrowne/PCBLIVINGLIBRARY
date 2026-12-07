@@ -65,6 +65,9 @@ CATS = {
                        r"soldering footprint|solder lands|\bfootprint\b|pad layout|soldering pad|焊盘|"
                        r"recommended\s+(?:pcb\s+)?mounting\s+pads?", re.I),   # Panasonic (AQY282GS)
     "pinout": re.compile(r"pin (configurations?|functions?|descriptions?|assignments?|definitions?)|pinning information|"
+                         # Microchip's headings: "Pin Diagrams", "Pin Allocation Tables", "TABLE 3-1: 36-QFN PIN LIST"
+                         # (PIC16F18446 p6-9 and USB2514B p9-11 were never sent: 1000-part review 2026-12-06)
+                         r"pin (diagrams?|allocation tables?|lists?|layouts?)|"
                          r"\bpinouts?\b|terminal functions?|terminal configuration|signal descriptions?|"   # TI MSP430:
                          r"\(top view\)|top view|引脚", re.I),     # "Table 7-1. Signal Descriptions", the ball-name table
     "ordering": re.compile(r"ordering information|order(ing)? code|orderable|package option addendum|device comparison|"
