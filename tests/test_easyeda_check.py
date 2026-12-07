@@ -1,0 +1,174 @@
+"""Checks on EasyEDA footprints before they are built (ecadlib.easyeda_check, librarian.easyeda_land). The live 110-part
+benchmark of 2026-12-07 built 10 parts wrong, all from EasyEDA footprints: a 9-pad LFPAK33, a power package numbered
+another way, chip and QFP lands that are not the standard land. Run:  python -m tests.test_easyeda_check"""
+import copy, re, tempfile
+
+from ecadlib import easyeda_check as EK, stdparts as SP
+from tests import test_librarian as TL
+
+
+def _fp(pads):
+    """A .kicad_mod with smd pads [(number, x, y, w, h)]."""
+    body = "\n".join(f'  (pad "{n}" smd rect (at {x} {y}) (size {w} {h}) (layers "F.Cu" "F.Paste" "F.Mask"))'
+                     for n, x, y, w, h in pads)
+    return f'(footprint "T" (layer "F.Cu")\n{body}\n)\n'
+
+
+def _std(name):
+    return SP.build(name)[0]
+
+
+def _renumber(text, swap):
+    """Swap pad numbers a <-> b in a .kicad_mod."""
+    def sub(m):
+        n = m.group(1)
+        return f'(pad "{swap.get(n, n)}"'
+    return re.sub(r'\(pad "([^"]*)"', sub, text)
+
+
+def test_package_pins_reads_the_pin_count_of_a_package_name():
+    assert EK.package_pins("SOIC-8_L4.9-W3.9-P1.27-LS6.0-BL") == ("SOIC", 8)
+    assert EK.package_pins("LQFP-100_L14.0-W14.0-P0.50-LS16.0-BL") == ("LQFP", 100)
+    assert EK.package_pins("SOT-23-6") == ("SOT", 6) and EK.package_pins("TO-252-5_L6.5-W6.1") == ("TO", 5)
+    assert EK.package_pins("PG-TO252-5-11") == ("PG-TO", 5)
+    assert EK.package_pins('8-SOIC (0.154", 3.90mm Width)') == ("SOIC", 8)
+    assert EK.package_pins("8-PowerTDFN") == ("POWERTDFN", 8)
+    assert EK.package_pins("SC-59, SOT-23-3") == ("SOT", 3)
+    for none in ("SOT-23", "TO-220", "LFPAK33", "0805", "C0201", "SMA", "SOD-123", "SC-70", ""):
+        assert EK.package_pins(none) is None, none
+
+
+def test_count_problem_holds_pads_past_the_package_pin_count():
+    soic = _std("SOIC-8_3.9x4.9mm_P1.27mm")
+    assert EK.count_problem(soic, ["SOIC-8_ODD"]) is None
+    ep = soic.replace(")\n", ")\n", 1).rstrip()[:-1] + '  (pad "9" smd rect (at 0 0) (size 2 3) (layers "F.Cu"))\n)\n'
+    assert EK.count_problem(ep, ["SOIC-8_ODD"]) is None                       # an exposed pad numbered 9 fits
+    ten = ep[:-2] + '  (pad "10" smd rect (at 0 1) (size 1 1) (layers "F.Cu"))\n)\n'
+    assert "pad 10" in EK.count_problem(ten, ["SOIC-8_ODD"])
+    gap = _renumber(soic, {"4": "9"})                                        # lead 4 numbered 9: no pad 4
+    assert "no pad 4" in EK.count_problem(gap, ["SOIC-8_ODD"])
+    nine = _fp([(str(i), i, 0, 0.5, 1) for i in range(1, 10)])               # 9 pads on a 5-pin power package
+    assert "pad 9" in EK.count_problem(nine, ["PG-TO252-5-11"])
+    assert EK.count_problem(_fp([("1", 0, 0, 1, 1), ("2", 2, 0, 1, 1), ("4", 4, 0, 1, 1), ("6", 2, 5, 5, 5)]),
+                            ["TO-252-5"]) is None                             # a cut lead (3) and the tab (6): fits
+    assert EK.count_problem(nine, ["LFPAK33", "SOT-23"]) is None              # no pin count named: nothing said
+
+
+def test_pads_placed_alike_takes_a_turned_or_resized_land_and_refuses_a_renumbered_one():
+    soic = _std("SOIC-8_3.9x4.9mm_P1.27mm")
+    assert EK.pads_placed_alike(soic, soic)[0]
+    turned = _fp([(n, -y, x, h, w) for n, x, y, w, h in EK._pads(soic)])
+    ok, how = EK.pads_placed_alike(turned, soic)
+    assert ok and "turned" in how, how
+    smaller = _fp([(n, x * 0.97, y, w * 0.8, h * 0.9) for n, x, y, w, h in EK._pads(soic)])
+    assert EK.pads_placed_alike(smaller, soic)[0] and not EK.lands_within(smaller, soic)
+    assert EK.lands_within(soic, soic) and EK.lands_within(turned, soic)
+    mirrored = _renumber(soic, {"1": "4", "4": "1", "2": "3", "3": "2", "5": "8", "8": "5", "6": "7", "7": "6"})
+    ok, why = EK.pads_placed_alike(mirrored, soic)
+    assert not ok and "not numbered where" in why, why
+    swapped = _renumber(soic, {"1": "2", "2": "1"})                          # one pair: pin 1 on pin 2's pad
+    assert not EK.pads_placed_alike(swapped, soic)[0]
+    lfpak = _std("LFPAK33")
+    nine = _fp([(str(i), 0.65 * i, 0, 0.4, 1) for i in range(1, 10)])
+    ok, why = EK.pads_placed_alike(nine, lfpak)
+    assert not ok and "9 pad numbers" in why, why
+
+
+def test_split_exposed_pad_is_placed_alike_but_not_the_same_land():
+    qfn = next(n for n in SP.packages() if n.startswith("QFN-16-1EP_3x3mm"))
+    std = _std(qfn)
+    pads = EK._pads(std)
+    ep = max(pads, key=lambda p: p[3] * p[4])
+    n, x, y, w, h = ep
+    split = [p for p in pads if p is not ep] + [(n, x + dx * w / 4, y + dy * h / 4, w / 2.2, h / 2.2)
+                                                for dx in (-1, 1) for dy in (-1, 1)]
+    text = _fp(split)
+    assert EK.pads_placed_alike(text, std)[0] and not EK.lands_within(text, std)
+
+
+# ---------------------------------------------------------------- in the librarian (synthetic EasyEDA payloads)
+
+BOM_HEAD = TL.BOM.split("\n")[0]
+
+
+def _ee(mpn, lcsc, shapes=None, title=None):
+    e = TL.ee_as(mpn, lcsc)
+    pd = e["result"]["packageDetail"]
+    if shapes is not None:
+        pd["dataStr"]["shape"] = shapes + [s for s in pd["dataStr"]["shape"] if not s.startswith("PAD~")]
+    if title is not None:
+        pd["title"] = pd["dataStr"]["head"]["c_para"]["package"] = title
+        e["result"]["dataStr"]["head"]["c_para"]["package"] = title
+    return e
+
+
+def _run(bom_line, ee):
+    lcsc = ee["result"]["lcsc"]["number"]
+    with tempfile.TemporaryDirectory() as d:
+        items, _ = TL.run(d, TL.FakeHTTP({lcsc: ee}), bom=BOM_HEAD + "\n" + bom_line + "\n", sources=["easyeda"])
+        return next(iter(items.values()))
+
+
+def _pad(n, x, y, w=2.3622, h=3.5433):
+    return f"PAD~RECT~{x}~{y}~{w}~{h}~1~~{n}~0~~0~gge{n}~0~~Y~0"
+
+
+SOT23 = [_pad(1, 3996.2598, 3003.937), _pad(2, 4003.7402, 3003.937), _pad(3, 4000.0, 2996.063)]
+
+
+def test_a_renumbered_easyeda_land_is_not_used_nor_its_symbol():
+    # pads 1 and 3 swapped against SOT-23's: the collector on the base's pad
+    bad = [_pad(3, 3996.2598, 3003.937), _pad(2, 4003.7402, 3003.937), _pad(1, 4000.0, 2996.063)]
+    it = _run("Q1,1,EEPART9,,ACME,EEPART9,C2009,EasyEDA-only part,", _ee("EEPART9", "C2009", bad))
+    assert it["source"] == {"symbol": None, "footprint": None}, it["source"]
+    tried = " | ".join(it["librarian"]["tried"])
+    assert "not used, nor its symbol" in tried and "standard land SOT-23" in tried, tried
+    assert it["status"] == "held"
+
+
+def test_easyeda_land_that_is_the_standard_land_is_used_as_it_is():
+    std = EK._pads(_std("SOT-23"))                       # the standard SOT-23 drawn in EasyEDA's units (10 mil)
+    shapes = [_pad(n, round(4000 + x / 0.254, 4), round(3000 + y / 0.254, 4), round(w / 0.254, 4), round(h / 0.254, 4))
+              for n, x, y, w, h in std]
+    it = _run("Q1,1,EEPART8,,ACME,EEPART8,C2008,EasyEDA-only part,", _ee("EEPART8", "C2008", shapes))
+    assert it["source"]["footprint"] == "easyeda:C2008", (it["source"], it["librarian"]["tried"])
+    assert any("the standard land SOT-23" in t for t in it["librarian"]["tried"]), it["librarian"]["tried"]
+    assert any("EasyEDA C2008 conversion" in v for v in it["verify"])           # still held for a person's look
+
+
+def test_easyeda_land_sized_otherwise_gets_the_standard_land_and_keeps_its_symbol():
+    # the synthetic SOT-23: the standard land's three pads, numbered alike, 0.6 x 0.9 mm instead of 1.475 x 0.6 mm
+    it = _run("Q1,1,EEPART4,,ACME,EEPART4,C2004,EasyEDA-only part,", TL.ee_as("EEPART4", "C2004"))
+    assert it["source"] == {"symbol": "easyeda:C2004", "footprint": "standard:Package_TO_SOT_SMD:SOT-23"}, it["source"]
+    assert any("numbered alike" in t and "standard land is built" in t for t in it["librarian"]["tried"])
+    assert any("EasyEDA C2004 conversion" in v for v in it["verify"])           # the symbol still waits for a look
+    assert "model" not in it["footprint"]                                         # (EasyEDA's 3D model went with it)
+
+
+def test_easyeda_package_that_is_not_the_lines_package_is_not_used():
+    # the BOM's footprint column says SOT-23; EasyEDA's footprint for this LCSC number is JLCPCB's real SOIC-8
+    ee = TL.ee_as("EEPART7", "C2007", TL.SOIC8)
+    ee["result"]["packageDetail"]["title"] = "SOIC-8_L4.9-W3.9-P1.27-LS6.0-BL"
+    it = _run("Q1,1,EEPART7,SOT-23,ACME,EEPART7,C2007,EasyEDA-only part,", ee)
+    assert it["source"]["footprint"] != "easyeda:C2007" and it["source"]["symbol"] != "easyeda:C2007", it["source"]
+    tried = " | ".join(it["librarian"]["tried"])
+    assert "is SOIC-8_3.9x4.9mm_P1.27mm, this line's is SOT-23" in tried, tried
+
+
+def test_easyeda_pads_past_the_pin_count_of_a_package_with_no_standard_land():
+    shapes = [_pad(i, 3990 + 5 * i, 3000) for i in range(1, 10)] + [_pad(9, 4010, 3010, 20, 10)]
+    it = _run("Q1,1,EEPART6,,ACME,EEPART6,C2006,power MOSFET,", _ee("EEPART6", "C2006", shapes, "PG-TO252-5-11_ODD"))
+    assert it["source"]["footprint"] != "easyeda:C2006", it["source"]
+    assert any("pad 9, while its package" in t for t in it["librarian"]["tried"]), it["librarian"]["tried"]
+
+
+def test_easyeda_land_of_an_unknown_package_with_fitting_pads_is_used():
+    it = _run("Q1,1,EEPART5,,ACME,EEPART5,C2005,EasyEDA-only part,", _ee("EEPART5", "C2005", SOT23, "ODD-3_PACKAGE"))
+    assert it["source"] == {"symbol": "easyeda:C2005", "footprint": "easyeda:C2005"}, it["source"]
+
+
+if __name__ == "__main__":
+    for name, fn in list(globals().items()):
+        if name.startswith("test_"):
+            fn()
+            print("ok", name)

@@ -25,7 +25,8 @@ def test_librarian_ne555_footprint_text_and_10pt_symbol_font():
     with tempfile.TemporaryDirectory() as d:
         items, _ = TL.run(d, TL.FakeHTTP({"C7593": NE555}), bom=bom)
         it = items["NE555DR"]
-        assert it["source"]["footprint"] == "easyeda:C7593", it["source"]
+        # (the synthetic NE555's SOIC-8 is the standard land's pads, sized otherwise: the standard land is built)
+        assert it["source"]["footprint"] == "standard:Package_SO:SOIC-8_3.9x4.9mm_P1.27mm", it["source"]
         hdr, _ = AL.read_schlib(Path(d) / "out" / it["symbol"]["file"])
         assert hdr["FONTNAME1"] == "Times New Roman" and hdr["SIZE1"] == "10", hdr               # Altium's default font
         # the footprint: designator on silk above the courtyard, comment on Mechanical 13 below, 1 mm / 0.15 mm

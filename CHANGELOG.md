@@ -97,6 +97,7 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **EasyEDA footprints are checked before they are used.** The live 110-part benchmark built 10 parts wrong, every one from an EasyEDA footprint (a 9-pad LFPAK33, a power package numbered another way, chip and QFP lands that are not the standard land). An EasyEDA footprint is now compared with the standard land of its package when there is one: pads numbered or placed otherwise and it is not used, nor EasyEDA's symbol, and the next source builds the part; the same pads sized otherwise and the standard land is built instead, keeping EasyEDA's symbol. Without a standard land, pad numbers past the pin count the package's name gives are refused. EasyEDA parts are still held for a person's look as before; this stops a wrong one being built at all.
 - **A resistor Value written as a plain number is read as ohms when it can be nothing else.** `22`, `4.7`, `0`,
   `49.9 1%` on R1 with no part number were held with only "Description is empty" (136 of 575 real open-source
   BOMs). They are now described (`RES 22Ω 0402`) and released like `22R`: 359 parts on those BOMs, none lost. A

@@ -1,0 +1,167 @@
+"""Checks on a footprint converted from EasyEDA (librarian.src_easyeda) before it is built into a part.
+
+EasyEDA's library is drawn by many hands and is not checked against the makers' datasheets: the live 110-part benchmark
+of 2026-12-07 built 10 parts wrong, every one from an EasyEDA footprint (a 9-pad LFPAK33, a power package numbered
+another way, chip and QFP lands that are not the standard land). ecadlib checks such a footprint against what is known
+about the part's package without it:
+
+* the standard land of the package (ecadlib.stdparts: KiCad's own land, built and checked), when the package is one:
+  EasyEDA's pads must be the same pads, numbered and placed alike (pads_placed_alike), or the footprint is not used at
+  all, nor the symbol drawn for its numbering. Pads placed alike but sized otherwise: the standard land is built in
+  their place (lands_within), and EasyEDA's symbol, numbered as the standard land is, is kept.
+* else the pin count the package's name gives (SOIC-8, LQFP-100, 8-PowerTDFN, TO-252-5): pad numbers past it, or too
+  many of them, or (for packages whose leads are never cut) a lead number missing, and the footprint is not used.
+
+Pure functions on .kicad_mod text; librarian.src_easyeda decides what to build."""
+import math
+import re
+
+from . import footprint_bench as B
+
+# where a pad may sit from the standard land's pad of its number (mm), after both are centred on their pads and one is
+# turned 0 / 90 / 180 / 270 degrees: a lead's pad moves in or out along its lead by a few tenths between two lands
+# of one package, while a pad numbered as its neighbour is a whole pitch away (0.4 mm at least)
+PLACE_TOL = 0.3
+# the benchmark's own tolerances (eval.score.TOL pos / size): within them a land is the standard land
+SAME_POS, SAME_SIZE = 0.05, 0.10
+
+# IC families whose leads are numbered 1..N with none cut: every number must have a pad
+FULL_FAMILIES = {"SOIC", "SO", "SOP", "SSOP", "TSSOP", "HTSSOP", "MSOP", "VSSOP", "QSOP", "TSOP", "QFP", "LQFP", "TQFP",
+                 "HTQFP", "PQFP", "QFN", "VQFN", "WQFN", "UQFN", "TQFN", "HVQFN", "DFN", "TDFN", "WDFN", "UDFN", "SON",
+                 "VSON", "WSON", "USON", "DIP", "PDIP", "SOT", "SC", "TSOT"}
+# families whose name gives a pin count but whose makers cut leads (TO-252-5 with pin 3 on the tab only), or name the
+# pins the package was drawn for (8-PowerTDFN with 5 pins): no number may go past the count + 1, none must be there
+CUT_FAMILIES = {"TO", "DPAK", "D2PAK", "POWERTDFN", "POWERVDFN", "POWERWDFN", "POWERPAK", "PQFN", "LFPAK", "PG-TO",
+                "POWERDI"}
+_FAM = "|".join(sorted(FULL_FAMILIES | CUT_FAMILIES, key=len, reverse=True))
+# 'SOIC-8', 'LQFP-100_L14.0-W14.0', 'SOT-23-6', 'TO-252-5', 'PG-TO252-5' / '8-SOIC', '8-PowerTDFN' (DigiKey's case)
+NAME_PINS = re.compile(rf"(?<![A-Z0-9])(?P<fam>{_FAM})(?:-?(?P<sub>\d{{2,3}}))?[-_ ](?P<n>\d{{1,3}})(?![\d.])", re.I)
+CASE_PINS = re.compile(rf"(?<![A-Z0-9.])(?P<n>\d{{1,3}})-(?P<fam>{_FAM})(?![A-Z])", re.I)
+
+
+def package_pins(text):
+    """A package name -> (family, pin count) or None. 'SOIC-8_L4.9-W3.9-P1.27' -> ('SOIC', 8); 'SOT-23-6' -> ('SOT',
+    6); 'TO-252-5' -> ('TO', 5); '8-PowerTDFN' -> ('POWERTDFN', 8). A bare 'SOT-23' or 'TO-220' (the number names
+    the outline) -> None."""
+    t = str(text or "")
+    for m in NAME_PINS.finditer(t):
+        if not (m.group("fam").upper() in ("SOT", "SC", "TO", "TSOT") and not m.group("sub")):
+            return m.group("fam").upper(), int(m.group("n"))
+    m = CASE_PINS.search(t)
+    if m:
+        return m.group("fam").upper(), int(m.group("n"))
+    return None
+
+
+def _pads(text):
+    """Numbered copper pads of a .kicad_mod: [(number, x, y, w, h)]."""
+    return [(str(p[0]), p[1], p[2], p[3], p[4]) for p in B.numbers(text)["pads"] if str(p[0] or "").strip()]
+
+
+def count_problem(text, names):
+    """The pin count the package names give against the footprint's pad numbers -> a message, or None (no count known,
+    or the pads fit it). An exposed pad or tab numbered count + 1 (or a repeat of a lead's number) fits."""
+    got = None
+    for n in names:
+        got = package_pins(n)
+        if got:
+            src = str(n)
+            break
+    if not got:
+        return None
+    fam, n = got
+    nums = {p[0] for p in _pads(text)}
+    digits = sorted(int(x) for x in nums if x.isdecimal())
+    if not nums:
+        return f"no numbered pads, while its package {src!r} has {n} pins"
+    if digits and digits[-1] > n + 1:
+        return f"pad {digits[-1]}, while its package {src!r} has {n} pins"
+    if len(nums) > n + 1:
+        return f"{len(nums)} pad numbers, while its package {src!r} has {n} pins"
+    if fam in FULL_FAMILIES:
+        missing = [i for i in range(1, n + 1) if str(i) not in nums]
+        if missing:
+            return f"no pad {', '.join(map(str, missing[:4]))}, while its package {src!r} has {n} pins numbered 1-{n}"
+    return None
+
+
+def _centred(ps):
+    cx = (min(p[1] for p in ps) + max(p[1] for p in ps)) / 2
+    cy = (min(p[2] for p in ps) + max(p[2] for p in ps)) / 2
+    return [(n, x - cx, y - cy, w, h) for n, x, y, w, h in ps]
+
+
+def _turned(ps, turn):
+    out = []
+    for n, x, y, w, h in ps:
+        for _ in range(turn):
+            x, y, w, h = -y, x, h, w
+        out.append((n, x, y, w, h))
+    return out
+
+
+def _near(p, q, tol):
+    """Pad p sits on pad q: centres within tol, or p's centre inside q (a piece of a split exposed pad)."""
+    return max(abs(p[1] - q[1]), abs(p[2] - q[2])) <= tol or \
+        (abs(p[1] - q[1]) <= q[3] / 2 + 1e-9 and abs(p[2] - q[2]) <= q[4] / 2 + 1e-9)
+
+
+def pads_placed_alike(a, b, tol=PLACE_TOL):
+    """Footprint a's pads are b's pads numbered alike: the same pad numbers, and each pad of either sits on a pad of
+    the same number in the other, at one of four quarter turns -> (True, how) or (False, why). Pad sizes are not
+    compared. A mirrored or otherwise renumbered land fails (pad 1 where the other has pad 4)."""
+    try:
+        pa, pb = _pads(a), _pads(b)
+    except Exception as e:
+        return False, f"not readable ({type(e).__name__})"
+    if not pa or not pb:
+        return False, "no numbered pads"
+    na, nb = {p[0] for p in pa}, {p[0] for p in pb}
+    if na != nb:
+        extra, missing = sorted(na - nb, key=_natural), sorted(nb - na, key=_natural)
+        return False, (f"{len(na)} pad numbers, the standard land has {len(nb)}"
+                       + (f" (extra {', '.join(extra[:4])})" if extra else "")
+                       + (f" (missing {', '.join(missing[:4])})" if missing else ""))
+    A, Bc = _centred(pa), _centred(pb)
+    for turn in range(4):
+        R = _turned(A, turn)
+        on = lambda p, q: _near(p, q, tol) or _near(q, p, tol)
+        if all(any(on(p, q) for q in Bc if q[0] == p[0]) for p in R) and \
+                all(any(on(q, p) for p in R if p[0] == q[0]) for q in Bc):
+            return True, f"{len(pa)} pads numbered and placed alike" + (f", turned {turn * 90} degrees" if turn else "")
+    # the nearest wrong one, for the message: which pad sits furthest from its number's place
+    R, worst = A, None
+    for p in R:
+        d = min(math.hypot(p[1] - q[1], p[2] - q[2]) for q in Bc if q[0] == p[0])
+        if worst is None or d > worst[1]:
+            worst = (p[0], d)
+    return False, f"pads not numbered where the standard land's are (pad {worst[0]} is {worst[1]:.2f} mm from its place)"
+
+
+def lands_within(a, b, pos=SAME_POS, size=SAME_SIZE):
+    """The same land within pos / size mm, pad by pad, at one of four quarter turns -> bool. The pad lists must match
+    one for one (a split exposed pad is another land)."""
+    try:
+        pa, pb = _pads(a), _pads(b)
+    except Exception:
+        return False
+    if not pa or sorted(p[0] for p in pa) != sorted(p[0] for p in pb):
+        return False
+    A, Bc = _centred(pa), _centred(pb)
+    for turn in range(4):
+        left = list(Bc)
+        ok = True
+        for n, x, y, w, h in _turned(A, turn):
+            cand = [q for q in left if q[0] == n]
+            q = min(cand, key=lambda q: abs(q[1] - x) + abs(q[2] - y))
+            if max(abs(q[1] - x), abs(q[2] - y)) > pos + 1e-9 or max(abs(q[3] - w), abs(q[4] - h)) > size + 1e-9:
+                ok = False
+                break
+            left.remove(q)
+        if ok:
+            return True
+    return False
+
+
+def _natural(s):
+    return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", str(s))]

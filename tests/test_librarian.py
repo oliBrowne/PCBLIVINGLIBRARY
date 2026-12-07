@@ -99,10 +99,24 @@ def ee_as(mpn, lcsc, footprint_of=None):
 SOIC8 = Path(__file__).parent / "fixtures" / "easyeda_live" / "C5423.json"   # REAL: JLCPCB's SOIC-8 footprint
 
 
+def ee_land(mpn, lcsc, land):
+    """The synthetic EasyEDA payload with the standard land `land` (a stdparts table name) as its footprint, drawn in
+    EasyEDA's 10 mil units: EasyEDA's footprint checks (easyeda_check) find it to be that land, so it is used."""
+    from ecadlib import easyeda_check as EK, stdparts as SP
+    e = ee_as(mpn, lcsc)
+    pd = e["result"]["packageDetail"]
+    pads = [f"PAD~RECT~{4000 + x / 0.254:.4f}~{3000 + y / 0.254:.4f}~{w / 0.254:.4f}~{h / 0.254:.4f}~1~~{n}~0~~0~gge{n}~0~~Y~0"
+            for n, x, y, w, h in EK._pads(SP.build(land)[0])]
+    pd["dataStr"]["shape"] = pads + [s for s in pd["dataStr"]["shape"] if not s.startswith("PAD~")]
+    pd["title"] = pd["dataStr"]["head"]["c_para"]["package"] = e["result"]["dataStr"]["head"]["c_para"]["package"] = land
+    return e
+
+
 def run(d, http=None, bom=BOM, **kw):
     b = Path(d) / "bom.csv"
     b.write_text(bom)
-    http = http or FakeHTTP({"C2002": EE, "C3003": ee_as("TPS1234DSGR", "C3003", SOIC8)})
+    # EEPART1's footprint is the standard SOT-23 land, so EasyEDA's footprint checks pass it (easyeda_check)
+    http = http or FakeHTTP({"C2002": ee_land("EEPART1", "C2002", "SOT-23"), "C3003": ee_as("TPS1234DSGR", "C3003", SOIC8)})
     with mock.patch.dict(os.environ, {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}, clear=True):
         items = L.run(b, [], Path(d) / "out", cache=Path(d) / "cache", http=http, log=lambda *a: None, **kw)
     return {i["name"]: i for i in items}, http
@@ -241,17 +255,19 @@ def test_each_source_and_review():
 def test_fallback_order():
     with tempfile.TemporaryDirectory() as d:
         items, _ = run(d, sources=["easyeda", "kicad", "datasheet"])
-        assert items["TPS1234DSGR"]["source"] == {"symbol": "easyeda:C3003", "footprint": "easyeda:C3003"}, items["TPS1234DSGR"]["source"]
+        # (JLCPCB's real SOIC-8 is the standard SOIC-8's pads with smaller pads: the standard land is built)
+        assert items["TPS1234DSGR"]["source"] == {"symbol": "easyeda:C3003",
+                                                  "footprint": "standard:Package_SO:SOIC-8_3.9x4.9mm_P1.27mm"}, items["TPS1234DSGR"]["source"]
         assert items["RES-0603-10k"]["source"]["symbol"] == "kicad:Device:R"      # C1001 is blocked: falls through to kicad
         assert "easyeda C1001: ProxyError" in items["RES-0603-10k"]["librarian"]["tried"][0]
     with tempfile.TemporaryDirectory() as d:
         items, _ = run(d, sources=["kicad"])
         assert items["EEPART1"]["source"] == {"symbol": None, "footprint": None} and items["EEPART1"]["status"] == "held"
     with tempfile.TemporaryDirectory() as d:                 # the KiCad index is down: next source, reported
-        http = FakeHTTP({"C2002": EE})
+        http = FakeHTTP({"C2002": EE})       # (the synthetic SOT-23: the standard land's pads, sized otherwise)
         del http.routes[L.TREE.format(repo="kicad-symbols", page=1)]
         items, _ = run(d, http=http)
-        assert items["EEPART1"]["source"]["footprint"] == "easyeda:C2002"
+        assert items["EEPART1"]["source"]["footprint"] == "standard:Package_TO_SOT_SMD:SOT-23"
         assert "kicad: library index unavailable" in items["RES-0603-10k"]["librarian"]["tried"][0]
 
 
