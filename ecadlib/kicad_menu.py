@@ -17,7 +17,7 @@ for every part added or filled, so one plan makes the whole library) and ecadlib
 ecadlib.pretty, ecadlib.3dshapes, kicad_export.json). The job itself lists the library in the project's library tables
 (${KIPRJMOD}/ecadlib/... rows), so a window closed while it works loses nothing, and for a KiCad 7 window (--kicad 7)
 writes the library in KiCad 7's file formats; the plugin places the footprint. Nothing here needs KiCad."""
-import argparse, csv, json, re, sys
+import argparse, csv, json, os, re, sys
 from pathlib import Path
 
 from . import altium_menu as AM
@@ -274,6 +274,33 @@ def global_nick(project):
     return f"{LIB}_" + (re.sub(r"[^a-z0-9]+", "_", stem.lower()).strip("_") or "project")
 
 
+def own_global_nick(project, lib, **where):
+    """(nick, other): the name this project's library goes into KiCad's own tables under. ecadlib_<project>, as
+    global_nick, unless KiCad already has that name's path variable on ANOTHER project's library (two projects called
+    `controller` in two folders): then ecadlib_<project>_<6 hex of this library's folder>, the same on every run, and
+    other = that other library's folder. A project put into KiCad before keeps its name (its variable is its own
+    folder), and so does one that moved (the folder the variable names holds no library any more)."""
+    import hashlib
+    from . import kicad_install as KI
+    nick, lib = global_nick(project), Path(lib).resolve()
+    where = {k: v for k, v in where.items() if k in ("environ", "home", "platform")}
+
+    def another(folder):
+        try:
+            if os.path.samefile(folder, lib):
+                return False
+        except OSError:
+            pass
+        if os.path.normcase(os.path.normpath(folder)) == os.path.normcase(os.path.normpath(str(lib))):
+            return False
+        return (Path(folder) / f"{LIB}.kicad_sym").is_file() or (Path(folder) / f"{LIB}.pretty").is_dir()
+    others = sorted({v for v in KI.var_values(KI.var_name(nick[len(LIB) + 1:]), **where).values() if another(v)})
+    if not others:
+        return nick, None
+    tag = hashlib.sha256(os.path.normcase(lib.as_posix()).encode("utf-8")).hexdigest()[:6]
+    return f"{nick}_{tag}", others[0]
+
+
 def install_everywhere(cfg, project, kicad=None, progress=None, **where):
     """The window's "Use in every project": this project's library into KiCad's own symbol / footprint tables as
     ecadlib_<project>, with a path variable (ECADLIB_DIR_<PROJECT>) for its folder. The library is exported again
@@ -284,7 +311,7 @@ def install_everywhere(cfg, project, kicad=None, progress=None, **where):
     if not (lib / f"{LIB}.kicad_sym").is_file():
         return {"status": "error", "message": "Nothing is in this project's ecadlib library yet.",
                 "fix": "add a part or fill the library first, then put it into KiCad"}
-    nick = global_nick(project)
+    nick, other = own_global_nick(project, lib, **where)       # a name of its own: never another project's
     var = KI.var_name(nick[len(LIB) + 1:])
     if progress:
         progress.step(1, 3, "writing the 3D model paths for every project")
@@ -309,7 +336,9 @@ def install_everywhere(cfg, project, kicad=None, progress=None, **where):
     if ok:
         res.update(status="ready", message=(
             f"{nick} is in KiCad's own library tables ({', '.join('KiCad ' + s_ for s_ in ok)}), with {var} for its folder, "
-            f"so every project can use it."))
+            f"so every project can use it."
+            + (f" Another project with the same name is already in KiCad as {global_nick(project)} ({other}), so this "
+               f"one has a name of its own and that one is left as it is." if other else "")))
         res["fix"] = ("Close KiCad (all its windows) and open it again before you change any library settings: "
                       "KiCad reads its tables when it starts, and saving them from a window opened before would drop the row.")
         if problems:
