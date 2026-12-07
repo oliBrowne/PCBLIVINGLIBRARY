@@ -141,12 +141,13 @@ def critical(spec):
 def other_way_unbuildable(spec):
     """True for a two-row no-lead package (qfn, rows on two sides only, an exposed pad, no pad table, no land of its
     own) that builds as read and whose exposed pad, turned a quarter with the body (rows kept), would leave the rows no
-    room on the terminals: the builder refuses that way. Its own numbers then fix which way body and pad run, so a
-    second read giving both the other way round has only lettered D and E the other way, since the other way is no part
-    (AT24CS01-MAHM: UDFN-8 2 x 3, pad 1.5 x 1.3, terminals 0.35 mm; 12-07 benchmark run). A package that builds both
-    ways (LTC2942-1) says nothing; nor does a row too long for the turned body, which fixes the body but not which way
-    an oblong pad runs (Greptile #174); a read with a land of its own is decided by that land (land_axes); and a read
-    that does not build is never decided here."""
+    room on the terminals: the builder refuses that way, and at the nominal numbers the pad and both terminals are
+    longer than the turned body across the rows, while as read they fit. Its own numbers then fix which way body and
+    pad run, so a second read giving both the other way round has only lettered D and E the other way, since the other
+    way is no part (AT24CS01-MAHM: UDFN-8 2 x 3, pad 1.5 x 1.3, terminals 0.35 mm; 12-07 benchmark run). A package
+    that builds both ways (LTC2942-1) says nothing; nor does a row too long for the turned body, which fixes the body
+    but not which way an oblong pad runs (Greptile #174); a read with a land of its own is decided by that land
+    (land_axes); and a read that does not build is never decided here."""
     import copy
     from . import footprint_gen as FG
     ep = spec.get("exposed_pad") if isinstance(spec, dict) else None
@@ -157,6 +158,12 @@ def other_way_unbuildable(spec):
         if FG.rows(spec)[1] != 0:                      # a quad has no other way to lie
             return False
         FG.build(spec)
+        # and at the nominal numbers, not only by the builder's clearances: the pad fits between the terminals across
+        # the rows as read, and turned it would run over them (pad + both terminals longer than the body across)
+        T = FG.dim(spec["terminal_length"])[1]
+        across, along = FG.dim(spec["body_length"])[1], FG.dim(spec["body_width"])[1]
+        if not (FG.dim(ep["length"])[1] + 2 * T <= across and FG.dim(ep["width"])[1] + 2 * T > along):
+            return False
     except Exception:
         return False
     turned = copy.deepcopy(spec)
@@ -752,27 +759,64 @@ def placeholder(num, a, b):
         (numbered(num, b) and not ANY_NUMBER.fullmatch(str(a or "")))
 
 
-PHRASE = re.compile(r"[;,()]")
+_ITEMS = r"[A-Za-z]{0,4}\d+(?:\s*(?:,|&|\band\b)\s*[A-Za-z]{0,4}\d+)+"     # "TR1 and TR2", "Q1, Q2 & Q3"
+_LISTED = re.compile(rf"(?P<head>[A-Za-z][A-Za-z\s-]*?)\s+(?P<items>{_ITEMS})", re.I)
+_WORDY = re.compile(r"[A-Za-z]{3,}\s+\S")          # a name in words ("collector TR2"), not a short form
 
 
-def _spelled_hit(short, words):
-    """A function of the short name ("C2" of "C2/B1/B2") that is the eval scorer's short form of a phrase of the other
-    ("collector TR2" of "collector TR2; base TR1 and TR2")."""
+def phrases(words):
+    """A pin name in words split into its functions: "collector TR2; base TR1 and TR2" -> "collector TR2", "base TR1",
+    "base TR2" (one word over a list of numbered items is that word for each item)."""
+    out = []
+    for p in re.split(r"[;()]", str(words or "")):
+        p = p.strip()
+        m = _LISTED.fullmatch(p) if p else None
+        if m:
+            items = re.split(r",|&|\band\b", m.group("items"), flags=re.I)
+            out += [f"{m.group('head').strip()} {i.strip()}" for i in items if i.strip()]
+        else:
+            out += [x.strip() for x in p.split(",") if x.strip()]
+    return out
+
+
+def _fits(f, p):
+    """One function of a short name ("C2") names one phrase in words ("collector TR2"): the eval scorer's short form,
+    or the same name."""
     from .eval.score import short_form
+    return short_form(p, f) or names_agree(p, f)
+
+
+def _covers(short, words):
+    """Every function of the short name fits a phrase of the words and every phrase is fitted by a function: the same
+    pin, all of it ("C2/B1/B2" and "collector TR2; base TR1 and TR2"). One function fitting one phrase is not enough:
+    the bases moved to another pin still leave "C2" fitting "collector TR2" (review 12-07, C1)."""
     from .pin_drawing import _alternates
-    phrases = [p.strip() for p in PHRASE.split(str(words or "")) if p.strip()]
-    return any(short_form(p, f) for f in _alternates(short) for p in phrases)
+    if not _WORDY.search(str(words or "")):
+        return False
+    fs, ps = [f for f in _alternates(short) if norm_pin_name(f)], phrases(words)
+    return bool(fs and ps) and all(any(_fits(f, p) for p in ps) for f in fs) and \
+        all(any(_fits(f, p) for f in fs) for p in ps)
+
+
+def _touches(short, words):
+    """Any function of one name fits any phrase or function of the other, or the two names agree: the names could
+    be the same pin's."""
+    from .pin_drawing import _alternates, _one_of
+    ps = phrases(words)
+    ps += [t for p in ps for t in _alternates(p)]
+    return names_agree(short, words) or _one_of(short, words, ([short], [words])) or \
+        any(_fits(f, p) for f in _alternates(short) for p in ps)
 
 
 def spelled_out(num, na, nb):
-    """na, nb: {num: name} of the two reads. Pin num is named in words by one read and by its short form in the other
-    (BCV61, Nexperia's pinning table: "collector TR2; base TR1 and TR2" against "C2/B1/B2"), and neither name fits
-    another pin of the other read that way: a short form that fits two pins ("S1": "Source 1", "Sense 1") tells
-    neither apart."""
+    """na, nb: {num: name} of the two reads. Pin num is named in words by one read and by its short form in the other,
+    function for function (_covers: BCV61, Nexperia's pinning table: "collector TR2; base TR1 and TR2" against
+    "C2/B1/B2"), and neither name could be another pin's of the other read (_touches): a short form that fits two pins
+    ("S1": "Source 1", "Sense 1") tells neither apart."""
     for short, words in ((na, nb), (nb, na)):
-        if not _spelled_hit(short[num], words[num]):
+        if not _covers(short[num], words[num]):
             continue
-        if any(_spelled_hit(short[m], words[num]) or _spelled_hit(short[num], words[m])
+        if any(_touches(short[m], words[num]) or _touches(short[num], words[m])
                for m in short if m != num and m in words):
             continue
         return True
@@ -786,7 +830,8 @@ def stem_list(name):
     """"a1, a2" -> "A": one letter (or word) with two or more different numbers, nothing else; None otherwise."""
     items = [x for x in re.split(r"[,;/&+]|\band\b", str(name or ""), flags=re.I) if x.strip()]
     m = [_ITEM.fullmatch(x) for x in items]
-    if len(items) < 2 or not all(m) or len({x.group(1).upper() for x in m}) != 1 or len({x.group(2) for x in m}) != len(m):
+    if len(items) < 2 or not all(m) or len({x.group(1).upper() for x in m}) != 1 or \
+            len({x.group(2) for x in m}) != len(m):
         return None
     return m[0].group(1).upper()
 
@@ -851,8 +896,9 @@ def compare_pins(a, b, ep=()):
     # one read giving a multi-function pin's other functions too ('PC6/~{RESET}' vs 'PC6': ATmega328P pin 29, MCP test
     # 2026-12-01) is the same pin, as pin_drawing compares KiCad's names with a drawing's (_one_of: every function the
     # shorter name lists is in the longer, with its active-low mark, and the shorter name fits that one pin only)
-    # a placeholder against a real name compares nothing (placeholder); a pin spelled out in words against its short
-    # form (spelled_out), or one letter twice against the bare letter (stems), is the same pin (12-07 benchmark run)
+    # a placeholder against a real name compares nothing for that pin (placeholder), and then the names are not
+    # compared at all (names_compared); a pin spelled out in words against its short form, function for function
+    # (spelled_out), or one letter twice against the bare letter (stems), is the same pin (12-07 benchmark run)
     spelled = lambda n: not flipped(n) and (spelled_out(n, na, nb) or stems(n, na, nb))
     diff = [n for n in sorted(set(da) & set(db), key=key) if da[n] and db[n] and not same(n)
             and not placeholder(n, na[n], nb[n])
@@ -867,13 +913,17 @@ def compare_pins(a, b, ep=()):
 
 
 def names_compared(a, b):
-    """True when both reads name most of the pins they share (a name that is only the pin's own number is no name, in
-    either read: placeholder): only then do their pin names say anything. A second read that leaves the names empty
-    (AQY282GS, TC2030 in the 2026-10-23 cache) compared none, so it never agrees on them (review R-RT-3)."""
+    """True when both reads name most of the pins they share (a name that is only the pin's own number is no name):
+    only then do their pin names say anything. A second read that leaves the names empty (AQY282GS, TC2030 in the
+    2026-10-23 cache) compared none, so it never agrees on them (review R-RT-3). Nor when any shared pin is named by its
+    own number in one read and by a real name in the other (placeholder): that pin's name was never compared, and a
+    pin-out the second read gave only as numbers says nothing about which pin is which (review 12-07, C2)."""
     b = [(n, s) for n, s in b if not NO_PIN.search(str(s or ""))]
     na, nb = {str(n): str(s or "").strip() for n, s in a}, {str(n): str(s or "").strip() for n, s in b}
     shared = set(na) & set(nb)
-    named = [n for n in shared if na[n] and nb[n] and not (numbered(n, na[n]) or numbered(n, nb[n]))]
+    if any(na[n] and nb[n] and placeholder(n, na[n], nb[n]) for n in shared):
+        return False
+    named = [n for n in shared if na[n] and nb[n] and not (numbered(n, na[n]) and numbered(n, nb[n]))]
     return bool(shared) and 2 * len(named) > len(shared)
 
 

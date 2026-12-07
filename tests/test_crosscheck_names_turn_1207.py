@@ -8,7 +8,7 @@ the PDFs. Every rule has the wrong parts it must keep held next to it.
 (4) A two-row no-lead package whose body and exposed pad the second read gives the other way round, when the builder
     cannot make the part the other way (AT24CS01-MAHM, UDFN-8 2 x 3: the 1.5 mm pad leaves 0.35 mm terminals no
     room across 2.0 mm): the second read only lettered D and E the other way."""
-from ecadlib import crosscheck as CC
+from ecadlib import crosscheck as CC, footprint_gen as FG
 
 
 def r(mn, nom, mx):
@@ -45,6 +45,24 @@ def test_words_that_fit_another_pin_or_a_swap_still_disagree():
     assert "pin_names" in fields(a, b)
     # ground against supply is never a short form
     assert "pin_names" in fields([("1", "GND"), ("2", "VO")], [("1", "Supply voltage"), ("2", "Output voltage")])
+
+
+def test_a_name_that_fits_only_part_of_the_pin_still_disagrees():
+    # review 12-07 (C1): the bases moved to pin 2, in words or in the short form, or left out: "C2" still fits
+    # "collector TR2" on pin 1, but B1 and B2 (or "base TR1", "base TR2") are named on another pin or nowhere
+    moved_words = [("1", "collector TR2"), ("2", "collector TR1; base TR1 and TR2"), ("3", "emitter TR1"),
+                   ("4", "emitter TR2")]
+    moved_short = [("1", "C2"), ("2", "C1/B1/B2"), ("3", "E1"), ("4", "E2")]
+    no_base = [("1", "collector TR2"), ("2", "collector TR1"), ("3", "emitter TR1"), ("4", "emitter TR2")]
+    for a, b in ((moved_words, BCV61_SHORT), (BCV61_SHORT, moved_words), (moved_short, BCV61_WORDS),
+                 (BCV61_WORDS, moved_short), (no_base, BCV61_SHORT), (BCV61_SHORT, no_base)):
+        assert "pin_names" in fields(a, b), (a, b)
+    # one listed item too many or too few
+    assert "pin_names" in fields([("1", "C2/B1")], [("1", "collector TR2; base TR1 and TR2")])
+    assert "pin_names" in fields([("1", "C2/B1/B2/B3")], [("1", "collector TR2; base TR1 and TR2")])
+    # the list read out item by item, or with commas, is the same pin
+    assert fields([("1", "C2/B1/B2")], [("1", "collector TR2; base TR1; base TR2")]) == []
+    assert fields([("1", "C2/B1/B2")], [("1", "collector TR2; base TR1, TR2")]) == []
 
 
 # ---------------------------------------------------------------- (2) one letter twice on one pin
@@ -85,6 +103,21 @@ def test_another_pins_number_or_a_real_swap_still_disagrees():
     a = [("1", "VCC"), ("2", "GND"), ("3", "OUT"), ("4", "IN")]
     assert "pin_names" in fields(a, [("1", "GND"), ("2", "VCC"), ("3", "OUT"), ("4", "PIN 4")])
     assert CC.compare_pins(a, [("1", "VCC"), ("2", "GND"), ("3", "OUT"), ("4", "PIN 4")]) == []
+
+
+def test_one_placeholder_pin_leaves_the_names_unchecked_not_agreed():
+    # review 12-07 (C2): an op-amp whose second read names one pin by its number only never confirms the pin-out:
+    # the pin it left as a number is the one a wrong variant would move
+    built = [("1", "OUT"), ("2", "V-"), ("3", "+IN"), ("4", "-IN"), ("5", "V+")]
+    second = [("1", "OUT"), ("2", "Pin 2"), ("3", "+IN"), ("4", "-IN"), ("5", "V+")]
+    assert CC.compare_pins(built, second) == []
+    rec = CC.against_read({}, {}, built, second)
+    assert "pin_names" in rec["not_compared"] and "pin_names" not in rec["agreed"], rec
+    assert CC.pins_status([dict(rec, source="second read")]) == "unchecked"
+    # both reads giving the number only (a header's "Pin_1" against "1") is no placeholder: compared as before
+    hdr = [(str(i), f"Pin_{i}") for i in range(1, 5)]
+    assert CC.names_compared(hdr, [(str(i), str(i)) for i in range(1, 5)]) is False   # (no names at all)
+    assert CC.names_compared(built, built)
 
 
 # ---------------------------------------------------------------- (4) a turn the builder rules out
@@ -132,6 +165,23 @@ def test_a_turn_both_ways_buildable_or_a_read_that_cannot_be_built_still_holds()
     alone = dict(AT24, exposed_pad={"length": AT24["exposed_pad"]["width"], "width": AT24["exposed_pad"]["length"]})
     rec = CC.against_read(CC.critical(AT24), CC.critical(dict(alone, pin_sides=None)), [], [])
     assert rec["status"] == "disagreed", rec
+
+
+def test_a_turn_the_builder_refuses_only_for_its_clearance_decides_nothing():
+    # review 12-07: the builder keeps 0.2 mm between pad and terminals and measures from the shortest terminal, so it
+    # refuses a 1.45 mm pad across 2.0 mm with 0.25 mm terminals that fit there (1.45 + 2 x 0.25 = 1.95): that way
+    # round is a part after all
+    near = dict(AT24, terminal_length=r(0.2, 0.25, 0.3), exposed_pad={"length": r(1.2, 1.3, 1.4),
+                                                                      "width": r(1.35, 1.45, 1.55)})
+    turned = dict(near, body_length=near["body_width"], body_width=near["body_length"],
+                  exposed_pad={"length": near["exposed_pad"]["width"], "width": near["exposed_pad"]["length"]})
+    try:
+        FG.build(turned)
+        raise AssertionError("the builder should refuse it turned")
+    except ValueError as e:
+        assert "no room on the terminals" in str(e)
+    assert CC.critical(near)["turn_unbuildable"] is False
+    assert CC.against_read(CC.critical(near), second(near), [], [])["status"] == "disagreed"
 
 
 def test_only_a_two_row_no_lead_package_with_an_exposed_pad_is_decided_by_the_builder():

@@ -1,8 +1,8 @@
 """A ceramic DIP's body is as wide as its row spacing (TI's J package: C max 0.300 in = the 7.62 mm rows), so both long
 edges of the body a read gives lie on the pin rows. body_on_holes took that for a side-entry connector's housing read
 only up to its hole row (S13B-EH, the case it was written for) and held UCC1895J (12-07 benchmark run), whose pads are
-KiCad's DIP-20_W7.62mm exactly. A plain DIP (dip_table) sits between or on its rows by construction: nothing of it is
-behind a row."""
+KiCad's DIP-20_W7.62mm exactly. A plain DIP (dip_table) sits between or on its columns, centred on them: nothing of
+it is behind a column; its ends are still tested."""
 from ecadlib import datasheet as D
 
 from tests.test_built_wrong_1023 import dip, eh
@@ -22,6 +22,19 @@ def test_a_ceramic_dip_body_on_its_rows_is_not_held():
     s = cdip(n=18)
     s["pad_table"]["body"].update(x1=-0.125, x2=7.745)
     assert D.body_on_holes(s) is None
+
+
+def test_a_dip_body_off_its_columns_or_short_of_its_ends_still_holds():
+    # review 12-07: only the column test is left out, and only for a body centred on the columns, within a hole of them
+    s = cdip()
+    s["pad_table"]["body"].update(x1=0.0, x2=6.6)                       # on one column, short of the other: off centre
+    assert D.body_on_holes(s)
+    s = cdip()
+    s["pad_table"]["body"].update(x1=0.0, x2=8.3)                       # on one column, a hole past the other
+    assert D.body_on_holes(s)
+    s = cdip()
+    s["pad_table"]["body"].update(y1=0.1)                               # an end through the first pair of holes
+    assert D.body_on_holes(s)
 
 
 def test_a_connector_or_a_dip_shaped_part_that_is_no_plain_dip_still_holds():

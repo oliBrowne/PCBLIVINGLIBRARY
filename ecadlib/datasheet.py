@@ -1177,13 +1177,18 @@ OTHER_JSON_EMPTY = ("other_json: the answer's package.other_json is empty, so it
 
 
 def empty_other_json(msg):
-    """True when an answer in the wire shape gave package.other_json and it holds nothing ("x", "none", "{}", "")."""
+    """True when an answer in the wire shape gave package.other_json and it holds nothing ("x", "none", "{}", ""), and
+    it named nothing unresolved either: an answer that says what the pages do not print has answered for it (C3D08060G,
+    12-07 run: "{}" and nothing unresolved; review 12-07: one that lists what is missing is not asked again)."""
     try:
         ext = json.loads(message_text(msg))
     except (ValueError, TypeError, AttributeError):
         return False
     pkg = ext.get("package") if isinstance(ext, dict) else None
     if not isinstance(pkg, dict) or "other_json" not in pkg:
+        return False
+    if any(str(u or "").strip() for u in (pkg.get("unresolved") if isinstance(pkg.get("unresolved"), list) else
+                                           [pkg.get("unresolved")])):
         return False
     oj = pkg.get("other_json")
     if isinstance(oj, dict):
@@ -1785,14 +1790,19 @@ def _tht_layout(spec):
 def dip_table(spec):
     """True when a pad table is a plain DIP: two columns of N/2 through-hole pins 2.54 mm apart, the columns 300, 400,
     600 or 900 mil apart, numbered down one column and back up the other (counter-clockwise from pin 1)."""
+    return dip_axis(spec) is not None
+
+
+def dip_axis(spec):
+    """"x" or "y", the axis across a plain DIP's two columns (dip_table), or None for any other pad table."""
     got = _tht_layout(spec)
     if not got or got[2]:                             # a mounting hole or shield beside the pins: not a plain DIP
-        return False
+        return None
     pins = got[0]
     n = len(pins)
     if n < 4 or n % 2:
-        return False
-    for xy in ((lambda p: p["x"], lambda p: p["y"]), (lambda p: p["y"], lambda p: p["x"])):
+        return None
+    for axis, xy in (("x", (lambda p: p["x"], lambda p: p["y"])), ("y", (lambda p: p["y"], lambda p: p["x"]))):
         across, along = xy
         cols = sorted({round(across(p), 2) for p in pins})
         if len(cols) != 2 or not any(abs(cols[1] - cols[0] - w) <= 0.1 for w in DIP_ROWS):
@@ -1811,8 +1821,8 @@ def dip_table(spec):
         other = by[cols[1] if col is by[cols[0]] else cols[0]]
         back = [str(p["num"]) for p in (other[::-1] if col[0] is one else other)]
         if down == [str(i) for i in range(1, n // 2 + 1)] and back == [str(i) for i in range(n // 2 + 1, n + 1)]:
-            return True
-    return False
+            return axis
+    return None
 
 
 HOLES_UNREAD = re.compile(r"\s*(drill|holes?|land(\s+pattern)?|pad[ _]table)\b", re.I)
@@ -1945,19 +1955,25 @@ def body_on_holes(spec):
     """The hold line when a through-hole part's body outline (pad_table body) runs through its pin holes: an edge
     within a hole's radius of a whole row of pins, so the housing behind the row was not read (benchmark 2026-10-23,
     zoom run: S13B-EH side entry read 0 to 6.7 mm from the hole row, the mating side only; KiCad's housing reaches
-    1.5 mm behind the row, so the courtyard was 0.55 mm short). None otherwise, and for a plain DIP (dip_table), whose
-    body sits between or on its rows by construction: a ceramic DIP is as wide as its row spacing (UCC1895J, TI's J
-    package, C max 7.62 mm on 7.62 mm rows: held in the 12-07 benchmark run with KiCad's pads exactly)."""
+    1.5 mm behind the row, so the courtyard was 0.55 mm short). None otherwise. A plain DIP's (dip_table) two columns
+    are not tested when the body sits between or on them, centred: a ceramic DIP is as wide as its row spacing
+    (UCC1895J, TI's J package, C max 7.62 mm on 7.62 mm rows: held in the 12-07 benchmark run with KiCad's pads
+    exactly); its ends still are, and a body wider than the columns or off their centre still holds."""
     got = _tht_layout(spec) if spec.get("package_type") in DRAWN_TABLE and (spec.get("pad_table") or {}).get("body") \
         else None                                     # (a body from body_length x body_width is the moulding's: a
-    if not got or not got[1] or dip_table(spec):      # DIP's sits between its rows, CDIP up to the row spacing)
+    if not got or not got[1]:                         # DIP's sits between its rows, CDIP up to the row spacing)
         return None
     pins, (x1, y1, x2, y2), _ = got
+    dip = dip_axis(spec)
     r = min(min(p["drill"]) if isinstance(p.get("drill"), (tuple, list)) else p.get("drill") or 0.8 for p in pins) / 2
-    for coord, edges in ((lambda p: p["y"], (y1, y2)), (lambda p: p["x"], (x1, x2))):
+    for axis, coord, edges in (("y", lambda p: p["y"], (y1, y2)), ("x", lambda p: p["x"], (x1, x2))):
         rows = {}
         for p in pins:
             rows.setdefault(round(coord(p), 2), []).append(p)
+        if axis == dip:                               # the DIP's two columns, and the body across them: on a column
+            (c0, c1), (lo, hi) = sorted(rows), sorted(edges)       # is within a hole of it, as the test below has it
+            if lo >= c0 - r and hi <= c1 + r and abs((lo + hi) - (c0 + c1)) / 2 <= 0.1:
+                continue
         for c, row in rows.items():
             if len(row) >= 2 and any(abs(e - c) < r for e in edges):
                 return ("no footprint: the body outline read runs through a row of pin holes, so the housing behind "
@@ -6441,7 +6457,7 @@ class Reader:
         redo = 2 if "split_steps" in inf["plan"]["rails"] else 1   # the steps' redo is one step, with its retry
         guard = lambda b: self._guard_cost([dict(job, body=b, sync=True, calls=redo)])   # the feedback turn too
         try:
-            return LR.ask(job, inf, send, judge, cl, allow_feedback=allow, guard=guard)
+            return LR.ask(job, inf, send, judge, cl, allow_feedback=allow, guard=guard, prefer=self._prefer(job, n_att))
         except APIError:
             raise                                     # no answer came back: nothing to record
         except DatasheetError as e:                   # the rails gave up (steps off-format, family too hard, no text):
@@ -6477,9 +6493,10 @@ class Reader:
             send = (lambda b, _send=send: _send({**b, **smp}))
         info = dict(msg.get("ecadlib") or LR.record(inf))
         guard = lambda b: self._guard_cost([dict(job, body=b, sync=True)])
+        prefer = self._prefer(job, len(job["route"]["attempts"]))
         try:
             with logging_to(self.log_file, self.say):
-                keep, msg2 = LR.feedback(job["body"], msg, kind, why, inf, send, judge, info, guard)
+                keep, msg2 = LR.feedback(job["body"], msg, kind, why, inf, send, judge, info, guard, prefer=prefer)
         except DatasheetError as e:
             if not getattr(e, "maybe_billed", False):
                 self._release(job["key"])
@@ -6493,6 +6510,33 @@ class Reader:
         rec = dict(rec, message=dict(keep, ecadlib=info))
         self.results.put(job["key"], rec)
         return rec
+
+    def _prefer(self, job, n_cur):
+        """-> prefer(first, retry, (kind, why), (kind2, why2)) for the feedback turn (llm.run.ask / feedback): keep the
+        retry only when the route would stop on it as well and rates it at least as well as the first answer (its own
+        verdict, _judge, ranked as ds_route.effective_kind: ok, incomplete, failed); the feedback turn's verdicts
+        (_verdict) break a tie. A retry the route rates worse never replaces the answer the route would have kept, nor
+        one it would go on from (review 12-07, I1: the land turn sent where the route stops on an ok answer swapped it
+        for a failed retry, and the route then bought more pages). n_cur: the route's answers counting the first."""
+        from . import ds_route as DR
+        from .llm import rails as LRR, run as LR
+
+        def route(msg):
+            if (msg or {}).get("stop_reason") in ("refusal", "max_tokens"):
+                return "failed", ["no usable answer"], None
+            return self._judge(job, {"message": msg, "model": job.get("model")})
+
+        def prefer(first, retry, fb1, fb2):
+            (k1, w1, r1), (k2, w2, r2) = route(first), route(retry)
+            if "rung" in job and \
+                    self.router.next_step(job["rung"], job["level"], len(job["levels"]), k2, n_cur) is not None:
+                return False
+            e1 = DR.effective_kind(k1, w1, (r1 or {}).get("spec"))
+            e2 = DR.effective_kind(k2, w2, (r2 or {}).get("spec"))
+            if LRR.rank(e1) != LRR.rank(e2):
+                return LRR.rank(e2) < LRR.rank(e1)
+            return LR._better(*fb1, *fb2)
+        return prefer
 
     def _verdict(self, job, msg):
         """ok | incomplete | failed (with datasheet's reasons) | refused | truncated, for one answer."""
