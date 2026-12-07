@@ -370,3 +370,27 @@ if __name__ == "__main__":
 
 
 clean_all(globals())        # R-G2-8: the scratch folders a test makes go when it ends
+
+
+def test_add_to_altium_command_survives_a_space_in_the_install_path():
+    """The Windows app in C:\\Program Files, or a Windows user name with a space: Altium's .ini reader takes one pair of
+    quotes off a value that is all in quotes, so the path must still be quoted for cmd.exe after that."""
+    from unittest import mock
+    from ecadlib import altium_menu as AM
+    for cmd, want in (([r"C:\Program Files\ecadlib\ecadlib.exe"], r'"C:\Program Files\ecadlib\ecadlib.exe"'),
+                      ([r"C:\Users\Jane Doe\venv\Scripts\python.exe", "-m", "ecadlib"],
+                       r'"C:\Users\Jane Doe\venv\Scripts\python.exe" -m ecadlib'),
+                      ([r"C:\R&D\py\python.exe", "-m", "ecadlib"], r'"C:\R&D\py\python.exe" -m ecadlib'),
+                      ([r"C:\tools\ecadlib.exe"], r'"C:\tools\ecadlib.exe"')):
+        assert ES.altium_command(cmd) == want
+        with _home() as d, mock.patch.object(UC, "self_command", return_value=cmd):
+            for _ in range(2):                                   # a second press rewrites the kept .ini the same way
+                r = ES.install_altium_menu(d / "ws")
+                ini = Path(r["folder"]) / "ecadlib_menu.ini"
+                line = next(l for l in ini.read_text(encoding="utf-8").splitlines() if l.startswith("command="))
+                assert AM.profile_value(line.split("=", 1)[1]) == want, line     # what the menu's .pas reads
+    try:
+        ES.altium_command(['C:\\a"b\\ecadlib.exe'])
+        raise AssertionError("a quote in the path was accepted")
+    except ValueError:
+        pass
