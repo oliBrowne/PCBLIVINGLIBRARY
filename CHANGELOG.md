@@ -100,6 +100,11 @@ From the 2026-11-23 code review. None of these was seen being used.
 - **A part with a numbered tab (DPAK / TO-252-5, its fin as pin 6) is no longer held for "pin count 6 vs 5"** when
   the check read leaves the tab out of its count but lists the same pins, the tab's included. A check read that
   lists a different set of pins, or is two short, still holds the part.
+- **A librarian re-run no longer holds a released part for a change it did not make.** When the datasheet read
+  failed this time and the run built no symbol (or no footprint), the part was held as "symbol removed"; the run now
+  keeps the released files and says so. A rebuild that wrote the released content in other bytes records the pair
+  (a `rebuilt` ledger line), so a later run no longer takes its recipe for an edit outside ecadlib; a recipe edited
+  outside ecadlib is still put back. When a run builds the released revision again it clears the librarian's own stale held change.
 - The datasheet cross-check no longer holds a part when one read names only one function of a multi-function pin
   (ATmega328P pin 29: `PC6/~RESET` in one read, `PC6` in the other). A lost active-low mark, another pin, or a
   function shared by two pins still holds it.
