@@ -24,6 +24,7 @@ from . import footprint_bench as B
 PLACE_TOL = 0.3
 # the benchmark's own tolerances (eval.score.TOL pos / size): within them a land is the standard land
 SAME_POS, SAME_SIZE, SAME_PITCH = 0.05, 0.10, 0.01
+TWO_PAD_PITCH = 0.25          # mm: two chip lands of one size differ in pad spacing by a tenth or two, sizes by 0.5+
 
 # IC families whose leads are numbered 1..N with none cut: every number must have a pad
 FULL_FAMILIES = {"SOIC", "SO", "SOP", "SSOP", "TSSOP", "HTSSOP", "MSOP", "VSSOP", "QSOP", "TSOP", "QFP", "LQFP", "TQFP",
@@ -32,11 +33,13 @@ FULL_FAMILIES = {"SOIC", "SO", "SOP", "SSOP", "TSSOP", "HTSSOP", "MSOP", "VSSOP"
 # families whose name gives a pin count but whose makers cut leads (TO-252-5 with pin 3 on the tab only), or name the
 # pins the package was drawn for (8-PowerTDFN with 5 pins): no number may go past the count + 1, none must be there
 CUT_FAMILIES = {"TO", "DPAK", "D2PAK", "POWERTDFN", "POWERVDFN", "POWERWDFN", "POWERPAK", "PQFN", "PG-TO",
-                "POWERDI"}
+                "POWERDI", "POWERSO"}
 _OUTLINE = {"SOT", "SC", "TO", "TSOT", "PG-TO"}   # the number after these names the outline, the next one the pins
 _FAM = "|".join(sorted((FULL_FAMILIES | CUT_FAMILIES) - _OUTLINE, key=len, reverse=True))
 _OUT = "|".join(sorted(_OUTLINE, key=len, reverse=True))
-_END = r"(?![\d.]|EP)"                            # 'HTSSOP-16-1EP': 1EP is the exposed pad, not a pin count
+_END = r"(?![\d.xX×]|EP)"                        # 'HTSSOP-16-1EP': 1EP is the exposed pad; 'QFN 4x4': a body size
+# an SO-8 sized power package (PowerPAK SO-8, SO-8FL, Power-SO8): leads joined on the drain side, fewer pads than 8
+POWER_SO = re.compile(r"(?i)power|\bSO-?8-?FL\b|\bFL\b")
 # 'SOIC-8', 'LQFP-100_L14.0-W14.0' / 'SOT-23-6', 'TO-252-5', 'PG-TO252-5' / '8-SOIC', '8-PowerTDFN' (DigiKey's case)
 NAME_PINS = re.compile(rf"(?<![A-Z0-9])(?P<fam>{_FAM})[-_ ]?(?P<n>\d{{1,3}}){_END}", re.I)
 OUTLINE_PINS = re.compile(rf"(?<![A-Z0-9])(?P<fam>{_OUT})-?(?P<sub>\d{{2,3}}[A-Z]{{0,2}})[-_ ](?P<n>\d{{1,3}}){_END}", re.I)
@@ -51,7 +54,10 @@ def package_pins(text):
     found = [m for rx in (OUTLINE_PINS, NAME_PINS) for m in rx.finditer(t)]
     if found:
         m = min(found, key=lambda m: m.start())
-        return m.group("fam").upper(), int(m.group("n"))
+        fam = m.group("fam").upper()
+        if fam in ("SO", "SOIC", "SOP") and POWER_SO.search(t):
+            fam = "POWERSO"
+        return fam, int(m.group("n"))
     m = CASE_PINS.search(t)
     if m:
         return m.group("fam").upper(), int(m.group("n"))
@@ -130,6 +136,11 @@ def pads_placed_alike(a, b, tol=PLACE_TOL):
                        + (f" (extra {', '.join(extra[:4])})" if extra else "")
                        + (f" (missing {', '.join(missing[:4])})" if missing else ""))
     A, Bc = _centred(pa), _centred(pb)
+    if len(nb) > 2 and self_turns(Bc, tol):  # a near-square land (SOT-343, SC-82AB) fits itself turned, renumbered:
+        if lands_within(a, b):               # a turned, renumbered pinout would pass on positions alone, so only the
+            return True, f"{len(pa)} pads, the same land"    # same land, pad sizes too, is taken
+        return False, ("a land that fits itself turned with other pad numbers (near-square): only the very same land "
+                       "is taken, and this one's pads differ")
     for turn in range(4):
         R = _turned(A, turn)
         on = lambda p, q: _near(p, q, tol) or _near(q, p, tol)
@@ -143,6 +154,46 @@ def pads_placed_alike(a, b, tol=PLACE_TOL):
         if worst is None or d > worst[1]:
             worst = (p[0], d)
     return False, f"pads not numbered where the standard land's are (pad {worst[0]} is {worst[1]:.2f} mm from its place)"
+
+
+def self_turns(ps, tol):
+    """A centred land that fits itself turned 90 / 180 / 270 degrees, pads on other numbers' places, within tol but not
+    exactly (SOT-343: pad 1 is the wider one; SC-82AB) -> those turns. There a turned, renumbered pinout passes on
+    positions alone. A land that is exactly symmetric (SOIC-8 turned 180 degrees) is the same land turned: not one."""
+    out = []
+    for turn in (1, 2, 3):
+        R = _turned(ps, turn)
+        moved, fits, exact = False, True, True
+        for p in R:
+            q = min(ps, key=lambda q: math.hypot(p[1] - q[1], p[2] - q[2]))
+            d = max(abs(p[1] - q[1]), abs(p[2] - q[2]))
+            if d > tol:
+                fits = False
+                break
+            moved = moved or q[0] != p[0]
+            exact = exact and d <= SAME_POS and max(abs(p[3] - q[3]), abs(p[4] - q[4])) <= SAME_SIZE
+        if fits and moved and not exact:
+            out.append(turn)
+    return out
+
+
+def same_frame(a, b, pitch=SAME_PITCH, span=0.6):
+    """Two lands of one package size: the same pitch (the benchmark's measure) and the same spread of pad centres
+    (within span mm, either way round: a maker moves pads out along their leads). SC-70-5 against SOT-23-5, 0402 against 0603, MSOP-8 against TSSOP-8 are
+    placed alike pad by pad at 0.3 mm but are other packages -> (True, '') or (False, why)."""
+    from .eval import score as S
+    pa, pb = _pads(a), _pads(b)
+    ta, tb = S.pitch([list(p) for p in pa]), S.pitch([list(p) for p in pb])
+    if len({p[0] for p in pb}) <= 2:               # a chip's two pads: their spacing is the land's design, not the
+        pitch = TWO_PAD_PITCH                       # package's (0805: 1.9 or 2.0 mm); 0402 vs 0603 is 0.6 mm apart
+    if (ta is None) != (tb is None) or (ta is not None and abs(ta - tb) > pitch + 1e-9):
+        return False, f"pitch {ta} mm, the standard land's {tb} mm"
+    ext = lambda ps: sorted((max(p[1] for p in ps) - min(p[1] for p in ps), max(p[2] for p in ps) - min(p[2] for p in ps)))
+    ea, eb = ext(pa), ext(pb)
+    if max(abs(x - y) for x, y in zip(ea, eb)) > span + 1e-9:
+        return False, (f"pad centres spread {ea[0]:.2f} x {ea[1]:.2f} mm, the standard land's {eb[0]:.2f} x "
+                       f"{eb[1]:.2f} mm: another size of package")
+    return True, ""
 
 
 def lands_within(a, b, pos=SAME_POS, size=SAME_SIZE):

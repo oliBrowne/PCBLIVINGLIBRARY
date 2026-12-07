@@ -174,6 +174,74 @@ def test_easyeda_land_of_an_unknown_package_with_fitting_pads_is_used():
     assert it["source"] == {"symbol": "easyeda:C2005", "footprint": "easyeda:C2005"}, it["source"]
 
 
+# ---------------------------------------------------------------- the independent review of 2026-12-07
+
+def _titled(e, title):
+    pd = e["result"]["packageDetail"]
+    pd["title"] = pd["dataStr"]["head"]["c_para"]["package"] = e["result"]["dataStr"]["head"]["c_para"]["package"] = title
+    return e
+
+
+def test_a_smaller_package_whose_pads_sit_near_the_lines_is_refused():
+    # BOM SOT-23-5, EasyEDA's land is SC-70-5 (0.65 mm pitch): within 0.3 mm pad by pad, but another package
+    ee = _titled(TL.ee_land("EEPART3", "C2003", "SOT-353_SC-70-5"), "SC-70-5_L2.0-W1.3-P0.65-LS2.1-BR")
+    it = _run("U1,1,EEPART3,SOT-23-5,ACME,EEPART3,C2003,some part,", ee)
+    assert it["source"] == {"symbol": None, "footprint": None}, it["source"]
+    assert any("this line's is SOT-23-5" in t for t in it["librarian"]["tried"]), it["librarian"]["tried"]
+    b = lambda n: SP.build(n)[0]
+    assert not EK.same_frame(b("MSOP-8_3x3mm_P0.65mm"), b("TSSOP-8_4.4x3mm_P0.65mm"))[0]
+    assert not EK.same_frame(b("C_0402_1005Metric"), b("C_0603_1608Metric"))[0]
+
+
+def test_a_near_square_land_renumbered_by_a_quarter_turn_is_refused():
+    for n in ("SOT-343_SC-70-4", "SC-82AB"):
+        t = _std(n)
+        turned = re.sub(r'\(pad "([1-4])"', lambda m: f'(pad "{int(m.group(1)) % 4 + 1}"', t)
+        assert EK.pads_placed_alike(t, t)[0] and not EK.pads_placed_alike(turned, t)[0], n
+    soic = _std("SOIC-8_3.9x4.9mm_P1.27mm")                       # exactly symmetric: turned 180 is the same land
+    assert EK.self_turns(EK._centred(EK._pads(soic)), EK.PLACE_TOL) == []
+
+
+def test_a_diode_keeps_its_own_land_with_its_own_symbol():
+    # KiCad's D_ land has pad 1 = cathode; which end EasyEDA's symbol calls pin 1 is not known: not mixed
+    pads = [_pad(1, 4000 - 1.7 / 0.254, 3000, 1.0 / 0.254, 1.3 / 0.254), _pad(2, 4000 + 1.7 / 0.254, 3000, 1.0 / 0.254, 1.3 / 0.254)]
+    e = _ee("DPART1", "C2010", pads, "SOD-123_L2.8-W1.8-LS3.7-RD")
+    it = _run("D1,1,DPART1,SOD-123,ACME,DPART1,C2010,Schottky diode 40V 1A SOD-123,", e)
+    assert it["source"] == {"symbol": "easyeda:C2010", "footprint": "easyeda:C2010"}, it["source"]
+    assert any("polarized" in t for t in it["librarian"]["tried"])
+
+
+def test_a_chip_capacitor_on_easyedas_resized_land_is_built_by_the_standard_source():
+    e = _titled(_live("C3018562"), "C0805")
+    with tempfile.TemporaryDirectory() as d:
+        bom = BOM_HEAD + "\nC1,1,100nF,0805,KEMET,C0805C104K5RACTU,C3018562,\"CAP CER 0.1UF 50V X7R 0805\",\n"
+        items, _ = TL.run(d, TL.FakeHTTP({"C3018562": e}), bom=bom, sources=["easyeda", "standard"])
+    it = next(iter(items.values()))
+    assert it["source"] == {"symbol": "standard:C", "footprint": "standard:Capacitor_SMD:C_0805_2012Metric"}, it["source"]
+    assert not any("EasyEDA" in v for v in it["verify"]), it["verify"]
+
+
+def test_easyedas_symbol_is_not_taken_beside_another_sources_land_it_was_not_numbered_for():
+    d0 = _live("C5423")
+    swap = {"1": "4", "4": "1", "2": "3", "3": "2", "5": "8", "8": "5", "6": "7", "7": "6"}
+    sh = d0["result"]["packageDetail"]["dataStr"]["shape"]
+    d0["result"]["packageDetail"]["dataStr"]["shape"] = [
+        "~".join(f[:8] + [swap.get(f[8], f[8])] + f[9:]) if (f := x.split("~"))[0] == "PAD" else x for x in sh]
+    with tempfile.TemporaryDirectory() as d:
+        bom = BOM_HEAD + "\nU1,1,LM358DR,SOIC-8_3.9x4.9mm_P1.27mm,TI,LM358DR,C5423,test part,\n"
+        items, _ = TL.run(d, TL.FakeHTTP({"C5423": d0}), bom=bom, sources=["kicad", "easyeda"])
+    it = next(iter(items.values()))
+    assert it["source"]["symbol"] is None and it["source"]["footprint"].startswith("kicad:"), it["source"]
+    assert any("symbol not used" in t for t in it["librarian"]["tried"]), it["librarian"]["tried"]
+
+
+def test_package_names_that_are_not_pin_counts():
+    assert EK.package_pins("QFN 4x4-24") is None and EK.package_pins("DFN 3x3") is None
+    assert EK.package_pins("PowerPAK SO-8") == ("POWERSO", 8) and EK.package_pins("SO-8FL") == ("POWERSO", 8)
+    five = _fp([("1", 0, 0, 1, 1), ("2", 1.27, 0, 1, 1), ("3", 2.54, 0, 1, 1), ("4", 3.81, 0, 1, 1), ("5", 2, 4, 4, 3)])
+    assert EK.count_problem(five, ["PowerPAK SO-8"]) is None and EK.count_problem(five, ["SOIC-8"])
+
+
 # ---------------------------------------------------------------- the live benchmark's real EasyEDA answers
 
 LIVE = Path(__file__).parent / "fixtures" / "easyeda_live"

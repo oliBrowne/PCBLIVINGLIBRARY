@@ -1824,7 +1824,7 @@ class Run:
             st["found"].setdefault("easyeda_description", (res.extra["description"], f"EasyEDA {lcsc}"))
         if res.package:
             st["found"].setdefault("package", (res.package, f"EasyEDA {lcsc}"))
-        got, used = [], False
+        got, used, verdict = [], False, None
         if not st["footprint"]:
             pkg = (result.get("packageDetail") or {})
             notes = []
@@ -1841,12 +1841,32 @@ class Run:
                 self.put_fp(st, std, fp_name, f"standard:{ref}", None, h, "standard package table", sp)
                 got.append(f"footprint {ref} (EasyEDA's {pkg.get('title', '')} is that package, numbered alike, "
                            f"with other pad sizes: the standard land is built; {how})")
+                if st.get("kind") in SHARED_KINDS or kind in SHARED_KINDS:
+                    # a chip R / C / L takes the one shared symbol whatever source drew it: EasyEDA's adds nothing,
+                    # and the standard source's symbol needs no person's look
+                    st["tried"].append(f"easyeda {lcsc}: " + ", ".join(got) + "; symbol left to the standard source")
+                    return
             else:
                 model = self.easyeda_model(st, pkg.get("dataStr") or {}, lcsc)
                 self.put_fp(st, text, fp_name, f"easyeda:{lcsc}", None, model=model)
                 st["footprint"]["notes"] = notes + st["footprint"]["notes"]
                 got.append(f"footprint {pkg.get('title', '')}" + (f" ({why})" if why else ""))
                 used = True
+        if not st["symbol"] and not used and st["footprint"] and verdict is None:
+            # another source built the land (KiCad by the BOM's footprint): EasyEDA's symbol is numbered for EasyEDA's
+            # own footprint, so it is used only when that footprint's pads are this land's, numbered alike
+            from . import easyeda_check as EK
+            pkg = (result.get("packageDetail") or {})
+            try:
+                theirs = EC.footprint_to_kicad(pkg.get("dataStr") or {}, pkg.get("title") or fp_name, [])
+                built = (self.out / st["footprint"]["kicad_mod"]).read_text(encoding="utf-8")
+                alike, how = EK.pads_placed_alike(theirs, built)
+            except Exception as e:
+                alike, how = False, f"not compared ({type(e).__name__})"
+            if not alike:
+                st["tried"].append(f"easyeda {lcsc}: symbol not used: EasyEDA's footprint {pkg.get('title', '')} is "
+                                   f"not this part's land numbered alike ({how}), and its symbol is numbered for it")
+                return
         if not st["symbol"]:
             ds = result.get("dataStr") or {}
             if not ds.get("shape") and result.get("subparts"):
@@ -1882,15 +1902,16 @@ class Run:
         names = [str(n) for n in names if str(n or "").strip()]
         line, k, desc, case = self.standard_line(st, item, ln, row, kind, mpn, fp_name)
         said_by_line = [str(x) for x in (ln.get("footprint"), item["footprint"].get("kicad"), st.get("hint_fp"),
-                                         row.get("src_package")) if str(x or "").strip()]
+                                         "" if row.get("src_several") else row.get("src_package"))   # (not a clone's)
+                        if str(x or "").strip()]
         for n in said_by_line + names:               # each package name on its own: the BOM's LQFP-100 against
             why = EK.count_problem(text, [n])        # EasyEDA's 144 pads (LCSC listed the 144-pin part's land)
             if why:
                 return "reject", f"it has {why}"
         own = said = None
-        for n in names:                              # EasyEDA's own package name, as the standard table reads it
-            r = resolve_standard([n], "", "", k, mpn, "")
-            if r["footprint"]:
+        for n in names + [re.sub(r"_L\d.*$", "", n) for n in names]:   # EasyEDA's own package name, as the standard
+            r = resolve_standard([n], "", "", k, mpn, "")                 # table reads it (with its _L..-W.. sizes,
+            if r["footprint"]:                                            # else without them: SC-70-5_L2.0-W1.25..)
                 own, said = r, n
                 break
         if own and line["footprint"] and own["footprint"] != line["footprint"] \
@@ -1908,6 +1929,14 @@ class Run:
             return "reject", f"against the standard land {land} ({use['fp_how']}): {how}"
         if EK.lands_within(text, std):
             return "easyeda", f"the standard land {land}: {how}"
+        frame, why = EK.same_frame(text, std)
+        if not frame:                                # SC-70-5 pads near SOT-23-5's: another package
+            return "reject", f"against the standard land {land} ({use['fp_how']}): {why}"
+        if k in ("D", "LED", "CP") or re.match(r"(?:D|LED|CP)_", land):
+            # a polarized part: which end EasyEDA's symbol calls pin 1 is not known to be the standard land's (KiCad's
+            # pad 1 = cathode / +): its own land stays with its own symbol, held for a person's look as every
+            # EasyEDA conversion is
+            return "easyeda", f"the standard land {land}'s pads, sized otherwise; polarized, so kept with its symbol"
         h = F.dim(sp["height_max"])[2] if sp.get("height_max") else None
         return "standard", (use["kicad_ref"], std, sp, h, use["fp_how"])
 

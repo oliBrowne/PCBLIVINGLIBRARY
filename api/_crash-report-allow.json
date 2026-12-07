@@ -2671,7 +2671,9 @@
 "count_problem",
 "lands_within",
 "package_pins",
-"pads_placed_alike"
+"pads_placed_alike",
+"same_frame",
+"self_turns"
 ],
 "ecadlib/easyeda_convert.py":[
 "<dictcomp>",
