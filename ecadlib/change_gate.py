@@ -1415,9 +1415,11 @@ def same_content(lg, head, item, path, data, base):
     keys = ("symbol",) if kind == "symbol" else ("footprint", "model")
     if not (bool(old) and all(old.get(k) == new.get(k) for k in keys)):
         return False
-    # a .SchLib also carries the part's identity (MPN, Value, Manufacturer ... as parameters). The fingerprint takes
-    # those from the plan, so it cannot see them edited in the file: compare them with the released copy's here, or
-    # another MPN / value would ship under the released revision (full review 2026-11-10)
+    # a .SchLib also carries the part's identity (MPN, Value, Manufacturer ... as parameters). Since fingerprint
+    # schema 8 the symbol half records them (symbol "file": the gate holds another MPN or maker and makes any other
+    # edit a new revision, so it is settled by the next run); a head whose snapshot cannot be read again has none, so
+    # they are still compared with the released copy's
+    # here, or another MPN / value would ship under the released revision (full review 2026-11-10)
     return kind != "symbol" or _same_fields(lg, head, item, path, data, base)
 
 

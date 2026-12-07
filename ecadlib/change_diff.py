@@ -7,25 +7,30 @@
 Classes, most severe first (default policy in brackets, see change_gate.POLICY):
   identity        MPN or manufacturer changed; the value as a number changed (10k -> 1k), its unit (100nF -> 100nH)
                   or what follows it (100nF 50V -> 100nF 6.3V); a second MPN / manufacturer field names another part;
-                  a rating field (Voltage, Tolerance, Power, Current, Dielectric ...) states another quantity   [hold]
+                  a rating field (Voltage, Tolerance, Power, Current, Dielectric ...) states another quantity;
+                  an MPN / manufacturer parameter edited inside the .SchLib symbol itself                       [hold]
   electrical      a pin's name (as a signal) or type changed, pins swapped names, a pin or pad added or removed,
                   pads renumbered, a pin lost its pad, a pin became hidden, its hidden net, it moved to another unit,
                   the number of units, alternate pin functions; for every copy of a pin number; pins that now share
-                  a pin end (they connect), pins of other names or types that no longer share one               [hold]
+                  a pin end (they connect), pins of other names or types that no longer share one; footprint
+                  copper besides the pads on any copper layer (track, arc, fill, region, text, via, copper zone):
+                  it can join two pads                                                                          [hold]
   geometry-major  a pad moved, rotated, changed side, drill, copper offset, copper layers or paste / mask on-off
                   (also all paste windows over a pad gone); a pad size changed beyond SIZE_MINOR; pad shape changed
-                  (other than square <-> rounded corners); custom pad copper shape; zone connection; footprint copper
-                  and copper zones; Edge.Cuts; KiCad assembly flags (exclude_from_bom, dnp ...); the footprint changed
+                  (other than square <-> rounded corners); custom pad copper shape; zone connection; keep-outs;
+                  Edge.Cuts; KiCad assembly flags (exclude_from_bom, dnp ...); the footprint changed
                   to another land pattern; the 3D model's origin or rotation moved                              [hold]
   geometry-minor  pad size within SIZE_MINOR, corner rounding, paste / mask margins and windows, courtyard, inner-layer
-                  copper of a THT pad, keepouts, footprint type and settings, pad property / pin function, the
+                  copper of a THT pad, footprint type and settings, pad property / pin function, the
                   footprint renamed with the same land pattern, 3D model added / removed / hidden / height / file; a symbol
                   pin end moved; power pins of one net and type no longer sharing an end, the number of display
                   modes (body styles) (both a warn at least); in a new body style or unit, pins that share an end
                   where body style 1 does not, or a pin that is another signal than in body style 1: electrical [warn]
   cosmetic        silkscreen, fab drawing, texts, symbol graphics, pin positions / lengths that keep the pin end in
                   place, pin shapes, a pin name written
-                  another way (RESET# -> ~{RESET}), the value written another way (100nF -> 100n), other fields                                                                                  [pass]
+                  another way (RESET# -> ~{RESET}), the value written another way (100nF -> 100n), other fields;
+                  the text a .SchLib symbol carries itself (its description, comment, designator prefix, Value and
+                  other parameters: the source symbol's, which ecadlib's own writers change on a re-run)       [pass]
 
 Tolerances: a length change within TOL["noise"] (parity's position tolerance, 1 um) is no change; SIZE_MINOR is the
 pad-size band that counts as minor (max(50 um, 10 % of that side), the 50 um floor no more than 10 % of the pad's
@@ -298,6 +303,35 @@ def _fields(o, n, out):
 
 
 # ---------------------------------------------------------------- symbol
+def _symbol_file(a, b, name, out):
+    """What a .SchLib symbol carries itself (fingerprint symbol "file"): its designator prefix, comment, description and
+    parameters. The description, the comment, the designator prefix and a Value parameter are the SOURCE symbol's
+    (KiCad's "Resistor, US symbol", Value "R_US", Reference "R"; the designator also follows the part's category),
+    not the part's: ecadlib's own writers change them on a re-run (another [symbols] style, another source symbol, a
+    reworded upstream description), so a change to them is cosmetic, as the KiCad reader has it for the same
+    properties. It passes and makes a new revision. A parameter that names a part or its maker (MPN, Manufacturer)
+    is no writer's to change inside a released symbol: an identity change, held. Compared only when both
+    fingerprints recorded them."""
+    from .fingerprint import MFR_KEYS, MPN_KEYS
+    if a is None or b is None or a == b:
+        return
+    where = f"inside the symbol {_f(name)}" if name else "inside the symbol"
+    for k in ("designator", "comment", "description"):
+        if a.get(k) != b.get(k):
+            _chg(out, "cosmetic", "symbol", f"file {k}", a.get(k), b.get(k),
+                 f"the {k} {where} changed from {_f(a.get(k))} to {_f(b.get(k))}")
+    pa, pb = a.get("params") or {}, b.get("params") or {}
+    for k in sorted(set(pa) | set(pb)):
+        if pa.get(k) == pb.get(k) or k == "Description" and a.get("description") != b.get("description"):
+            continue                           # the description is told once
+        ident = str(k).strip().lower() in MPN_KEYS + MFR_KEYS
+        txt = (f"parameter {k} {where} added ({_f(pb.get(k))})" if k not in pa else
+               f"parameter {k} {where} removed (was {_f(pa.get(k))})" if k not in pb else
+               f"parameter {k} {where} changed from {_f(pa.get(k))} to {_f(pb.get(k))}")
+        _chg(out, "identity" if ident else "cosmetic", "symbol", f"file parameter {k}", pa.get(k), pb.get(k),
+             txt + (" (edited in the library file)" if ident else ""))
+
+
 def _symbol(o, n, out):
     so, sn = o.get("symbol"), n.get("symbol")
     if so is None and sn is None:
@@ -309,6 +343,7 @@ def _symbol(o, n, out):
     if so.get("name") != sn.get("name"):
         _chg(out, "cosmetic", "symbol", "name", so.get("name"), sn.get("name"),
              f"symbol renamed {_f(so.get('name'))} -> {_f(sn.get('name'))}")
+    _symbol_file(so.get("file"), sn.get("file"), sn.get("name"), out)
     po, pn = so.get("pins") or {}, sn.get("pins") or {}
     gone, new = sorted(set(po) - set(pn), key=_natkey), sorted(set(pn) - set(po), key=_natkey)
     if gone and new and len(gone) == len(new) and sorted(po[g]["name"] for g in gone) == sorted(pn[x]["name"] for x in new):
@@ -835,9 +870,7 @@ def _footprint(o, n, out):
     if fo.get("windows") != fn.get("windows"):
         _chg(sub, "geometry-minor", "footprint", "windows", len(fo.get("windows") or []), len(fn.get("windows") or []),
              f"paste / mask windows changed ({len(fo.get('windows') or [])} -> {len(fn.get('windows') or [])})")
-    if fo.get("copper") != fn.get("copper"):
-        _chg(sub, "geometry-major", "footprint", "copper", len(fo.get("copper") or []), len(fn.get("copper") or []),
-             "footprint copper (not pads) changed")
+    _copper(fo.get("copper") or [], fn.get("copper") or [], sub)
     ca, cb = fo.get("courtyard"), fn.get("courtyard")
     if (ca is None) != (cb is None) or ca and any(abs(p - q) > TOL["noise"] for p, q in zip(ca, cb)):
         _chg(sub, "geometry-minor", "footprint", "courtyard", ca, cb, f"courtyard {_f(ca)} -> {_f(cb)} mm")
@@ -860,6 +893,39 @@ def _footprint(o, n, out):
     if (ao.get("edge") or []) != (an.get("edge") or []):     # a cutout or slot the board is milled with
         _chg(out, "geometry-major", "footprint", "edge", len(ao.get("edge") or []), len(an.get("edge") or []),
              f"board edge (Edge.Cuts) in the footprint changed ({_n_items(ao.get('edge'), an.get('edge'))})")
+
+
+_CU_KIND = {"line": "track", "rect": "filled rectangle", "poly": "filled shape", "zone": "copper zone"}
+
+
+def _cu_text(e):
+    """One fingerprint copper entry ([kind, layer, keep-out?, ...]) in words."""
+    kind, lay = str(e[0]), str(e[1])
+    what = "keep-out" if len(e) > 2 and e[2] is True else _CU_KIND.get(kind, kind)
+    if kind == "text" and len(e) > 3:
+        what += f" {_f(e[3])}"
+    return what if lay == "keepout" else f"{what} on {lay}"
+
+
+def _copper(co, cn, out):
+    """Footprint copper besides the pads (tracks, arcs, fills, regions, text, vias on any copper layer) and keep-outs.
+    Copper can join two pads, so any change to it is electrical; a keep-out change is a major geometry change."""
+    if co == cn:
+        return
+    key = lambda e: json.dumps(e, sort_keys=True, default=str)
+    ko = lambda e: isinstance(e, list) and len(e) > 2 and e[2] is True
+    old, new = {key(e): e for e in co}, {key(e): e for e in cn}
+    gone, came = [e for k, e in old.items() if k not in new], [e for k, e in new.items() if k not in old]
+    for keep, cls, what, label in ((False, "electrical", "copper", "footprint copper besides the pads changed"),
+                                   (True, "geometry-major", "keepouts", "footprint keep-outs changed")):
+        g, c = [e for e in gone if ko(e) == keep], [e for e in came if ko(e) == keep]
+        if not g and not c:
+            continue
+        said = [f"added: {_cu_text(e)}" for e in c[:3]] + [f"removed: {_cu_text(e)}" for e in g[:3]]
+        more = len(c) + len(g) - len(said)
+        _chg(out, cls, "footprint", what, len([e for e in co if ko(e) == keep]), len([e for e in cn if ko(e) == keep]),
+             f"{label} ({'; '.join(said)}{f'; and {more} more' if more > 0 else ''})"
+             + (": copper there can join pads" if not keep else ""))
 
 
 # KiCad footprint attributes: what goes on the BOM and the pick-and-place file is a change to the assembly
@@ -893,8 +959,8 @@ def _foot_more(fo, fn, out):
     za, zb = fo.get("zones"), fn.get("zones")
     if za is not None and zb is not None and za != zb:
         ka, kb = [z for z in za if z.get("keepout")], [z for z in zb if z.get("keepout")]
-        if ka != kb:
-            _chg(out, "geometry-minor", "footprint", "keepouts", len(ka), len(kb), f"keepout zones changed ({_n_items(ka, kb)})")
+        if ka != kb and not any(c["what"] == "keepouts" for c in out):   # (told once: the outline is in "copper" too)
+            _chg(out, "geometry-major", "footprint", "keepouts", len(ka), len(kb), f"keepout zones changed ({_n_items(ka, kb)}): where copper may not go")
         ca, cb = [z for z in za if not z.get("keepout")], [z for z in zb if not z.get("keepout")]
         if ca != cb:
             _chg(out, "geometry-major", "footprint", "zones", len(ca), len(cb), f"copper zones changed ({_n_items(ca, cb)})")
@@ -1020,7 +1086,9 @@ def diff(old, new):
         if k not in seen:
             seen.add(k)
             uniq.append(c)
-    return sorted(uniq, key=lambda c: RANK[c["class"]])
+    # most severe first; in a class, the text a symbol file carries itself (its description, comment ...) comes last,
+    # so a line cut short ("+3 more") leads with the pins and pads
+    return sorted(uniq, key=lambda c: (RANK[c["class"]], c["area"] == "symbol" and str(c["what"]).startswith("file ")))
 
 
 def diff_stored(old, new):
