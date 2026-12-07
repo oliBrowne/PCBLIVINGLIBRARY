@@ -496,23 +496,26 @@ _DATE_CELL = re.compile(r"(?:19|20)\d\d-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01]
 
 
 def _exp_value(value, designator):
-    """A Value written with an exponent ('1E-07', '1.00E+03', '4E7') -> (the value as BOM text, a hold or None).
-    Review 2026-12-06 (B4): 'digits E digits' with no decimal point and no minus is also how BOMs write an R as the
-    decimal point (4E7 = 4.7 ohm, 2E2 = 2.2 ohm; mpn_decode.fill_lines reads it so), and every such Value was
-    rewritten as Excel's exponent (4E7 -> 40000000) and released. Only a negative exponent or a mantissa with a
-    point is one number; the other spelling is held as typed on a resistor, capacitor or inductor line (and on a
-    line whose kind the designator does not say), and left as typed on any other line (a name there, not a number).
-    A number above what a part of the kind can be (1 Gohm, 1 F, 1 H: an exponent Value is in ohms, farads, henries)
-    is held too."""
+    """A Value written with an exponent ('1E-07', '4.7E+03', '4E7', '4.00E+07') -> (the value as BOM text, a hold or
+    None). Review 2026-12-06 (B4): 'digits E digits' is also how BOMs write an R as the decimal point (4E7 = 4.7 ohm,
+    2E2 = 2.2 ohm; mpn_decode.fill_lines reads it so), and every such Value was rewritten as Excel's exponent
+    (4E7 -> 40000000) and released. Round 2: Excel itself turns a typed 4E7 into 4.00E+07 (and 1E3 into 1.00E+03),
+    so a whole mantissa (no decimals, or only zeros) with an exponent that is not negative reads two ways however it
+    is spelled ('4E7', '4E+07', '4.00E+07', '+1E3'): held as typed on a resistor, capacitor or inductor line (and
+    on a line whose kind the designator does not say). Only a negative exponent or a mantissa with real decimals
+    ('4.7E+03') is one number. On any other line 'digits E digits' is left as typed (a name there, not a number) and
+    Excel's spelling is converted. A number above what a part of the kind can be (1 Gohm, 1 F, 1 H: an exponent
+    Value is in ohms, farads, henries) is held too."""
     kinds = {k[0] for k in _classes(designator)} if _classes(designator) else set()
     passive = not kinds or bool(kinds & set("RCL")) or "FB" in _classes(designator)
-    m = re.fullmatch(r"(\d+)[eE](\d+)", value.strip())           # ('1E+03' with its sign is Excel's own spelling)
-    if m:
+    m = re.fullmatch(r"\+?(\d+)(?:\.0*)?[eE]\+?(\d+)", value.strip())
+    if m and (passive or re.fullmatch(r"\d+[eE]\d+", value.strip())):
         if not passive:
             return value, None
-        return value, (f"Value {value} reads two ways: {m.group(1)}.{m.group(2)} (the E as the decimal point, as in "
-                       f"4E7 = 4.7 ohm) or {m.group(1)} x 10^{int(m.group(2))}: write it with its unit "
-                       f"({m.group(1)}R{m.group(2)}, or the number in full)")
+        dec = m.group(2) if re.fullmatch(r"\d+[eE]\d+", value.strip()) else str(int(m.group(2)))   # '4E07' as typed
+        return value, (f"Value {value} reads two ways: {m.group(1)}.{dec} (the E as the decimal point, as in 4E7 = "
+                       f"4.7 ohm; Excel shows a typed 4E7 as 4.00E+07) or {m.group(1)} x 10^{int(m.group(2))}: "
+                       f"write it with its unit ({m.group(1)}R{dec}, or the number in full)")
     text = _plain_number(value)
     try:
         x = abs(float(value))
@@ -939,7 +942,8 @@ def read_bom(path, columns=None, rules=None, root=None):
         unshown = []
         for f in ("value", "footprint", "mpn"):                   # review 2026-12-06 (B3): the cell is a number whose
             j = col.get(f)                                        # Excel format shows a unit or a multiplier with it
-            if j is not None and (idx, j) in shown:               # (0.0"k": 4.7k): read as shown; when what is shown
+            if j is not None and (idx, j) in shown and not (f != "value" and _EXP.fullmatch(shown[(idx, j)])):
+                                                                  # (0.0"k": 4.7k): read as shown; when what is shown
                 if shown[(idx, j)] and not (f == "value" and shown[(idx, j)].endswith("%")):   # is not known (or is a
                                                                   # percent: no value), the line is held
                     note.append(f"{headers[j]} {cells[j]} is shown as {shown[(idx, j)]} by the cell's number format: "

@@ -333,7 +333,7 @@ def test_b3_format_number_renders_a_simple_prefix_or_suffix():
     assert f(4.7, '0.0"k"') == "4.7k" and f(10, '0"k"') == "10k" and f(2.2, '0.0"M"') == "2.2M"
     assert f(100, '0" nF"') == "100 nF" and f(0.1, '0.0"uF"') == "0.1uF" and f(4.7, "0.0\\k") == "4.7k"
     assert f(0.01, "0%") == "1%" and f(603, "0000") == "0603" and f(47, 'General"R"') == "47R"
-    for v, fmt in [(4.7, "General"), (4.7, "0.00"), (4.7, '"$"#,##0.00'), (4.7, "[$€-407]#,##0.00"), (4.7, "0.0E+00"),
+    for v, fmt in [(4.7, "General"), (4.7, "0.00"), (4.7, '"$"#,##0.00'), (4.7, "[$€-407]#,##0.00"), (4.7, "##0.0E+0"),
                    (4.7, "# ?/?"), (4.7, "_-* #,##0.00_-;-* #,##0.00_-"), (True, '0"k"'), ("x", '0"k"')]:
         assert f(v, fmt) is None, (v, fmt)                               # the number as stored, as before
     for v, fmt in [(4.75, '0.0"k"'), (4700, '0.0,"k"'), (-4.7, '0.0"k";-0.0"M"'), (3, '[>=1000]0.0,"k";0"R"'), (0.015, "0%")]:
@@ -420,17 +420,113 @@ def test_b4_digits_e_digits_is_held_not_rewritten(tmp_path):
 
 @lite
 def test_b4_a_real_exponent_is_still_converted_and_range_checked(tmp_path):
-    for des, value, want in [("C1", "1E-07", "100n"), ("C1", "1e-7", "100n"), ("R1", "4.7E0", "4.7"), ("R1", "1.00E+03", "1000"),
-                             ("C1", "2.2E-06", "2.2u"), ("R1", "1.5E+05", "150000")]:
+    for des, value, want in [("C1", "1E-07", "100n"), ("C1", "1e-7", "100n"), ("R1", "4.7E0", "4.7"), ("R1", "4.7E+03", "4700"),
+                             ("C1", "2.2E-06", "2.2u"), ("R1", "1.5E+05", "150000"), ("C1", "1.00E-07", "100n")]:
         lines = _read(tmp_path, f"Designator,Qty,Value,Footprint\n{des},1,{value},0603\n")
         assert lines[0]["value"] == want and not lines[0].get("bom_hold"), (des, value, lines)
-    for des, value in [("C1", "1.0E+03"), ("R1", "1.5E+10"), ("L1", "1.0E+01")]:   # 1000 F, 15 Gohm, 10 H
+    for des, value in [("C1", "1.5E+03"), ("R1", "1.5E+10"), ("L1", "1.5E+01")]:   # 1500 F, 15 Gohm, 15 H
         lines = _read(tmp_path, f"Designator,Qty,Value,Footprint\n{des},1,{value},0603\n")
         assert "more than a part" in str(lines[0].get("bom_hold")), (des, value, lines)
     lines = _read(tmp_path, "Designator,Qty,Value,Footprint\nU1,1,5E3,SOT-23\n")   # an IC's name: left as typed
     assert lines[0]["value"] == "5E3" and not lines[0].get("bom_hold"), lines
     plan = _plan(tmp_path, "Designator,Qty,Value,Footprint,Description\nR1,1,4.7E0,0603,RES\nC1,1,1e-7,0603,CAP\n")
     assert sorted(s for s, _, _ in plan) == ["ready", "ready"], plan
+
+
+@lite
+def test_r2_excels_spelling_of_a_typed_4e7_is_held(tmp_path):
+    # round 2: Excel writes a typed 4E7 as 4.00E+07; it was released as a 40000000 ohm resistor
+    for des, value in [("R1", "4.00E+07"), ("R1", "1.00E+03"), ("R1", "4E+07"), ("R1", "4.E7"), ("R1", "+1E3"), ("R1", "1.0E3"),
+                       ("C1", "1.00E+02"), ("L1", "4.00E+07"), ("", "2.00E+02")]:
+        lines = _read(tmp_path, f"Designator,Qty,Value,Footprint,Description\n{des},1,{value},0603,chip\n")
+        assert lines[0]["value"] == value and "reads two ways" in str(lines[0].get("bom_hold")), (des, value, lines)
+    plan = _plan(tmp_path, "Designator,Qty,Value,Footprint,Description\nR1,1,4.00E+07,0603,RES\nR2,1,2.00E+02,0603,RES\n")
+    assert [s for s, _, _ in plan] == ["held", "held"], plan
+    # a mantissa with real decimals, or a negative exponent, is one number: converted as before
+    for des, value, want in [("R1", "4.7E+03", "4700"), ("R1", "4.70E+03", "4700"), ("R1", "1.05E+04", "10500"),
+                             ("C1", "1.00E-07", "100n"), ("C1", "1E-07", "100n"), ("Y1", "8.00E+06", "8000000")]:
+        lines = _read(tmp_path, f"Designator,Qty,Value,Footprint\n{des},1,{value},0603\n")
+        assert lines[0]["value"] == want and not lines[0].get("bom_hold"), (des, value, lines)
+    plan = _plan(tmp_path, "Designator,Qty,Value,Footprint,Description\nR1,1,4.7E+03,0603,RES\n")
+    assert [(s, n) for s, n, _ in plan] == [("ready", "RES-0603-4700")], plan
+
+
+def _xlsx(tmp_path, rows):
+    """A one-sheet .xlsx BOM; a cell given as (number, number format) carries that format."""
+    import openpyxl
+    wb = openpyxl.Workbook()
+    for r, row in enumerate(rows):
+        for c, cell in enumerate(row):
+            v, fmt = cell if isinstance(cell, tuple) else (cell, None)
+            if v is not None:
+                x = wb.active.cell(row=r + 1, column=c + 1, value=v)
+                if fmt:
+                    x.number_format = fmt
+    wb.save(tmp_path / "bom.xlsx")
+    return tmp_path / "bom.xlsx"
+
+
+HEAD = ["Designator", "Qty", "Value", "Footprint", "Description"]
+
+
+@lite
+def test_r2_xlsx_backslash_literal_alone_is_read_as_shown(tmp_path):
+    # round 2: the first look at xl/styles.xml asked for two backslashes where the file holds one, so a workbook whose
+    # only such format was 0.0\k was read as the bare number (a 4.7 ohm resistor for 4.7k)
+    for fmt, want in [("0.0\\k", "4.7k"), ("0.0\\ \\k", "4.7 k")]:
+        path = _xlsx(tmp_path, [HEAD, ["R1", 1, (4.7, fmt), "0603", "RES"]])
+        assert BI.xlsx_number_formats(path), fmt
+        lines, _ = BT.read_bom(path)
+        assert lines[0]["value"] == want and not lines[0].get("bom_hold"), (fmt, lines)
+    path = _xlsx(tmp_path, [HEAD, ["R1", 1, (4.7, "0.0\\µ\\F"), "0603", "RES"]])
+    L.run(path, out=tmp_path / "lib", sources=["standard"], offline=True, cache=tmp_path / "cache", log=lambda *a, **k: None)
+    plan = json.loads((tmp_path / "lib" / "plan.json").read_text(encoding="utf-8"))
+    assert [i["status"] for i in plan] == ["held"], plan                 # 4.7µF on a resistor: no 4.7 ohm part
+    path = _xlsx(tmp_path, [HEAD, ["R1", 1, (4.7, "0.00"), "0603", "RES"], ["R2", 1, (10, "#,##0"), "0603", "RES"],
+                            ["R3", 1, (22, "0.00_ "), "0603", "RES"], ["R4", 1, (33, "0_);[Red]\\(0\\)"), "0603", "RES"]])
+    lines, _ = BT.read_bom(path)                                         # ordinary formats: the number, no hold
+    assert [l["value"] for l in lines] == ["4.7", "10", "22", "33"] and not any(l.get("bom_hold") for l in lines), lines
+
+
+def test_r2_zero_padding_beside_text_is_kept():
+    f = BI.format_number
+    assert f(603, '"C"0000') == "C0603" and f(47, '000"R"') == "047R" and f(603, '"RC"0000"-ND"') == "RC0603-ND"
+    assert f(4.7, '00.0"k"') == "04.7k" and f(402, '0000" pkg"') == "0402 pkg" and f(0, '000"R"') == "000R"
+    assert f(0.5, '#.0"k"') == ".5k" and f(4700, '#,##0"k"') == "4700k"   # (thousands separators are left out)
+    assert f(10, '0"R"') == "10R" and f(4.7, '0.0#"k"') == "4.7k" and f(603, "0000") == "0603"   # as before
+
+
+def test_r2_formats_that_are_not_rendered_exactly_hold():
+    f = BI.format_number
+    for v, fmt in [(1e-07, 'General"R"'), (1e-07, 'General" k"'), (123456789012.5, 'General"R"'),   # General shortens
+                   (4.7, "0.0µF"), (4.7, "0.0 Ω"), (4.7, "0°"), (4.7, "0(k)"), (47, "0R"), (4.7, "0.0k"),   # unquoted
+                   (47, '0"k"0'), (4.7, '0.0?"k"'), (4.7, '?0.0"k"'), (10, '0/"k"'), (4.7, '"$"0.0"k"'), (10, '#.#"k"'),
+                   (4.7, '0.0"k'), (4.7, "0" * 300 + '"k"'), (4.7, "0." + "0" * 300)]:
+        assert f(v, fmt) == "", (v, fmt, f(v, fmt))
+    assert f(47, 'General"R"') == "47R" and f(4.7, 'General"R"') == "4.7R" and f(0.125, 'General" k"') == "0.125 k"
+    import time
+    t = time.time()
+    for n in (20000, 40000):                                             # 15 s a cell before
+        for fmt in ["0" * n + '"k"x', '0"' + "a" * n, "0" + '" "' * n + "x", "0" + "\\" * n + '"k"', "#," * n + '0"k"x']:
+            f(4.7, fmt)
+    assert time.time() - t < 2, time.time() - t
+
+
+@lite
+def test_r2_xlsx_cells_with_such_formats_hold_or_read_as_shown(tmp_path):
+    rows = [HEAD, ["C1", 1, (4.7, "0.0µF"), "0603", "CAP"], ["R1", 1, (4.7, "0.0 Ω"), "0603", "RES"],
+            ["R2", 1, (4.7, "0(k)"), "0603", "RES"], ["C2", 1, (1e-07, 'General"F"'), "0603", "CAP"],
+            ["R3", 1, (47, '000"R"'), "0603", "RES"], ["R4", 1, (10, '0"k"'), (603, '"R"0000'), "RES"],
+            ["R5", 1, (40000000, "0.00E+00"), "0603", "RES"], ["R6", 1, (4700, "0.00E+00"), "0603", "RES"],
+            ["R7", 1, 4.7, "0603", "RES"]]
+    lines, _ = BT.read_bom(_xlsx(tmp_path, rows))
+    by = {l["designator"]: l for l in lines}
+    for r in ("C1", "R1", "R2", "C2"):
+        assert "number format" in str(by[r].get("bom_hold")), (r, by[r])
+    assert by["R3"]["value"] == "047R" and by["R4"]["value"] == "10k" and by["R4"]["footprint"] == "R0603", lines
+    assert "reads two ways" in str(by["R5"].get("bom_hold")), by["R5"]   # shown as 4.00E+07: a typed 4E7
+    assert by["R6"]["value"] == "4700" and by["R7"]["value"] == "4.7", lines
+    assert not any(by[r].get("bom_hold") for r in ("R3", "R4", "R6", "R7")), lines
 
 
 # ------------------------------------------------------------------ B5: designators of two kinds, a Value with no unit
