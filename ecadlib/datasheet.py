@@ -4281,22 +4281,53 @@ def _nat64_ipv4(ip):
 
 
 UNSURE_SERVER = ("written so that its server cannot be read for certain (before the path: a backslash, a blank, a "
-                 "control character, a user@ part, or a server name with letters outside a-z and 0-9)")
+                 "control character, a user@ part, or a server name with letters outside ASCII that does not "
+                 "encode to one certain name)")
 
 
-def _one_server(url, host):
+def _idna_host(host):
+    """A host name with letters outside ASCII (www.würth-elektronik.de) as it is sent on the wire
+    (www.xn--wrth-elektronik-zvb.de), or None when that is not certain: the name cannot be encoded; Python's encoder
+    and the HTTP client's (the `idna` package `requests` uses) give two names (straße.de: strasse.de to one,
+    xn--strae-oqa.de to the other); or it encodes to plain ASCII, i.e. it is an ordinary name or an address written
+    in look-alike characters (full-width "127.0.0.1", a circled "localhost")."""
+    try:
+        ours = host.encode("idna").decode("ascii").lower()
+    except (UnicodeError, ValueError):
+        return None
+    try:
+        import idna
+    except ImportError:
+        idna = None
+    if idna is not None:
+        try:
+            if idna.encode(host, uts46=True).decode("ascii").lower() != ours:
+                return None
+        except (idna.IDNAError, UnicodeError, ValueError, IndexError):
+            return None
+    return ours if any(label.startswith("xn--") for label in ours.split(".")) else None
+
+
+def _one_server(url, host, sent=None):
     """Does every program read the same server out of this link? The link's part before its path (scheme://host:port)
     goes through keyhosts.split_host, the reading a key's server is judged by: a backslash, a blank or control
     character, a user@ part, or a host the HTTP client would send to under another name is not one server
     (review 2026-12-06, S3: "http://127.0.0.1:80\\@datasheets.example.com/x.pdf" is datasheets.example.com to
     urlsplit and 127.0.0.1 to requests, which made the request). host: what urlsplit read; it must be that server.
     An address in a form split_host does not take (an IPv4 address inside an IPv6 one, a zone) is left to the
-    address checks, which refuse what they must; a backslash later in the path names no other server."""
+    address checks, which refuse what they must; a backslash later in the path names no other server.
+    sent: the IDNA form of a host name outside ASCII (_idna_host): the link is judged with that name in its place."""
     import ipaddress
     from .keyhosts import _ODD, split_host
     m = re.match(r"\s*([A-Za-z][A-Za-z0-9+.-]*://[^/?#]*)", str(url))
     if not m:
         return False
+    if sent:                                          # a name outside ASCII: the link's server part must be that
+        a = re.fullmatch(r"([A-Za-z][A-Za-z0-9+.-]*://)([^@\\:\[\]]+)(:\d*)?", m.group(1))      # name and a port,
+        if not a or _ODD.search(m.group(1)) or a.group(2).lower().rstrip(".") != host.lower().rstrip("."):
+            return False                              # nothing else; then judged as the name it is sent under
+        got = split_host(a.group(1) + sent + (a.group(3) or ""))
+        return got is not None and got[1] == sent.rstrip(".")
     got = split_host(m.group(1))
     if got is not None:
         return got[1] == host.lower().rstrip(".")
@@ -4333,8 +4364,14 @@ def unsafe_download(url, public=False, resolve=True):
         return f"{u.scheme or 'no'} scheme: only http(s) links are downloaded"
     if not host:
         return "no host"
-    if not _one_server(url, host):
+    sent = None
+    if not host.isascii():                            # www.würth-elektronik.de: checked, and looked up, under the
+        sent = _idna_host(host)                       # name the request is sent to (IDNA), as before 2026-12-06
+        if not sent:
+            return UNSURE_SERVER
+    if not _one_server(url, host, sent):
         return UNSURE_SERVER
+    host = sent or host
     if _NO_FETCH_HOSTS.fullmatch(host):
         return f"{host} is this machine or a cloud metadata service"
     numeric = _numeric_ipv4(host)
