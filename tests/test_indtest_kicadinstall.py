@@ -377,7 +377,7 @@ def test_demo_in_a_non_ascii_folder_with_the_c_locale(tmp_path):
     cwd = tmp_path / "Projekte Ωµ"
     cwd.mkdir()
     r = _sub(["demo"], cwd, env={"LC_ALL": "C", "LANG": "C", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0"})
-    assert r.returncode == 0 and "7 parts: 4 ready, 3 held" in r.stdout, (r.stdout + r.stderr)[-800:]
+    assert r.returncode == 0 and "7 parts: 3 ready, 4 held" in r.stdout, (r.stdout + r.stderr)[-800:]
     assert "Projekte Ωµ" in (cwd / "ecadlib-demo" / "librarian" / "demo_bom_demo" / "triage.md").read_text(encoding="utf-8")
 
 

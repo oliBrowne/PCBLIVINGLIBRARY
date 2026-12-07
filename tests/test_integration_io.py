@@ -319,7 +319,8 @@ def test_export_parts_formats():
     t = rs[3]
     assert (t["Category"], t["Manufacturer Part Number"], t["KiCad Symbol"], t["Release Check"]) == \
         ("ICs", "TPS1234DSGR", "lib:TPS1234DSGR", "pass"), t         # TPS1234DSG + R (reel): the same part, passes
-    assert rs[2]["Release Check"] == "pass", rs[2]                   # RES-0603-10k passes on its own
+    # RES-0603-10k: its package is only the BOM's word (no part search here), released anyway by the reviewer
+    assert rs[2]["Release Check"] == "allowed", rs[2]
     assert t["Other Parameters"]["Temperature Range"] == "-40..125 C"
     assert len(PE.rows(plan, "lib", include_held=True)) == 6
     d = plan.parent

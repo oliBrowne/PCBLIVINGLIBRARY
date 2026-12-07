@@ -50,8 +50,9 @@ def test_resistor_or_capacitor_value_holding_only_a_rating_holds(tmp_path):
 @lite
 def test_value_with_a_rating_beside_it_still_releases(tmp_path):
     got = _run(tmp_path, VALUE_AND_RATING)
-    for mpn, it in got.items():
-        assert it["status"] == "ready", (mpn, it["hold_reasons"])
+    for mpn, it in got.items():        # (W1..W8 are no real part numbers: since 2026-12-06 the package the BOM names
+        why = [r for r in it["hold_reasons"] if "package: only this BOM" not in r]   # for them waits to be confirmed)
+        assert not why and "rating" not in str(it["hold_reasons"]), (mpn, it["hold_reasons"])
 
 
 def test_names_value_spellings():
