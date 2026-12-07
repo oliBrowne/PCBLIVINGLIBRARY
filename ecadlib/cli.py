@@ -183,6 +183,7 @@ def _quiet_stdout():
 def main(argv=None):
     from . import term
     flags, argv0 = (term.VERBOSITY, term.JSON), sys.argv     # -q / -v / --json and sys.argv are this call's: an in-process
+    streams = term.lenient_streams()                         # a narrow console prints "?" instead of stopping the command
     try:
         code = _main(argv)
         sys.stdout.flush()                                   # a closed pipe shows up here for buffered output
@@ -193,6 +194,7 @@ def main(argv=None):
         return _quiet_stdout()
     finally:                                                 # caller (a test, an embedding app) keeps its own
         (term.VERBOSITY, term.JSON), sys.argv = flags, argv0
+        term.restore_streams(streams)
 
 
 def _main(argv=None):
