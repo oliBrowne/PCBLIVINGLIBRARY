@@ -6,7 +6,8 @@
 2. Fork this repository, check out your fork, and run `ecadlib store-repo add . FOLDER --author YOUR-GITHUB-NAME` in
    it. That adds new parts, adds your build as evidence to parts that are already here (when your pads and pins
    agree; it confirms the part only when your whole drawing is the same too, its `text_hash`, and add says so when it
-   is not), refuses parts whose pads or pins differ, and updates `index/`. It applies the same rules as the `verify`
+   is not, or when your build does not count toward confirmed for another reason: a part from the standard tables or
+   the KiCad libraries, which another build never confirms; the same AI model as the first build; an old ecadlib), refuses parts whose pads or pins differ, and updates `index/`. It applies the same rules as the `verify`
    check below, so what it writes passes: anything it refuses is a maintainer's to add.
 3. Commit and open a pull request. The `verify` check rebuilds each changed record with the ecadlib version in
    `ecadlib-version.txt` and runs its release check. `ecadlib store-repo verify . --base origin/main --author
