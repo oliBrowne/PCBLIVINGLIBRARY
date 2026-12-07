@@ -97,6 +97,7 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **A drawing page whose only text is its dimension remark is sent** ("All dimensions are in mm, tolerance is ±0.1mm unless otherwise noted": XINGLIGHT XL-2835WWC-02 p7); a tape, reel or reliability page with the same remark is not.
 - **A resistor Value written as a plain number is read as ohms when it can be nothing else.** `22`, `4.7`, `0`,
   `49.9 1%` on R1 with no part number were held with only "Description is empty" (136 of 575 real open-source
   BOMs). They are now described (`RES 22Ω 0402`) and released like `22R`: 359 parts on those BOMs, none lost. A
