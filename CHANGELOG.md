@@ -97,6 +97,9 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- The datasheet cross-check no longer holds a part when one read names only one function of a multi-function pin
+  (ATmega328P pin 29: `PC6/~RESET` in one read, `PC6` in the other). A lost active-low mark, another pin, or a
+  function shared by two pins still holds it.
 - **Fewer holds on what a read says it could not read, when the build does not use it.** A two-terminal part whose
   maker's land sizes the pads is no longer held for an unsure terminal width (SRP4020-2R2M is now released on the
   PDF's own land numbers). A note about "pad" numbering, positions or size no longer says the part "would be built
