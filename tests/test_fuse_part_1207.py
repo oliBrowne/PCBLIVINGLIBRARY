@@ -28,7 +28,9 @@ def test_a_holder_clip_block_cover_cap_kit_or_accessory_is_no_fuse():
                  "FUSE HOLDER COVER 5X20MM", "COVER FUSE HOLDER PCB 5X20MM", "FUSE COVER CLEAR", "FUSEHOLDER CAP 5X20MM",
                  "FUSE CAP SCREW TYPE", "FUSE KIT 0603 FAST 10 VALUES", "KIT FUSE SMD 1206", "FUSE ACCESSORY INSULATING BOOT",
                  "Fuse Holder Accessories 5x20 carrier", "FUSE CARRIER 5X20", "FUSE SOCKET PCB", "FUSE PULLER",
-                 "FUSE BASE 2 POLE", "FUSE ADAPTER", "SPARE FUSE ASSORTMENT",
+                 "FUSE BASE 2 POLE", "FUSE ADAPTER", "SPARE FUSE ASSORTMENT", "FUSE TAP ATO 10A", "FUSE BOX 6 WAY",
+                 "FUSE PANEL 10POS", "FUSE HOUSING INLINE", "FUSE SHROUD 5X20", "FUSE CONTACT PCB 5MM", "FUSE TESTER",
+                 "FUSE TOOL", "FUSE EXTRACTOR", "FUSE LABEL SET", "FUSE MARKER",
                  # ... written as one word with "fuse", beside a plain "fuse" that would pass for the part's kind
                  "FUSEHLDR FOR 5X20MM FUSE", "FUSECLIP 5MM FOR FUSE", "FUSEBLOCK 2 FUSE 30A", "FUSE HLD 5X20MM PCB",
                  "Fuseholders for 5x20 fuse", "FUSEHOLDER 5X20 FUSE INCLUDED 2A"):

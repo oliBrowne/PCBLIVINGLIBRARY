@@ -1963,7 +1963,8 @@ FUSE_SAID = re.compile(r"(?i)\bfuses?\b")
 BESIDE_A_FUSE = re.compile(r"(?i)hold(?:er|ers|r|rs)\b|hld(?:r|rs|er|ers)?\b|\bclips?\b|\bblocks?\b|\bbloks?\b|\bblks?\b|"
                            r"\bcovers?\b|\bcaps?\b|\bkits?\b|accessor|\bcarriers?\b|\bsockets?\b|\bpullers?\b|\bbases?\b|"
                            r"\bboots?\b|\badapt[eo]rs?\b|\binsulat|\bretain|\bspares?\b|\breplacement|\bassortments?\b|"
-                           r"\bsamples?\b")
+                           r"\bsamples?\b|\btaps?\b|\bbox(?:es)?\b|\bpanels?\b|\bhousings?\b|\bshrouds?\b|\bcontacts?\b|"
+                           r"\btesters?\b|\btools?\b|\bextract|\blabels?\b|\bmarkers?\b")
 # ... written as one word with it or not ('FUSEHOLDER', 'FUSEHLDR', 'fuseclip', 'fused'): a word that holds 'fuse' is a
 # fuse only as these (Polyfuse and Multifuse are makers' names for a resettable one)
 PLAIN_FUSE_WORDS = frozenset("fuse fuses polyfuse polyfuses multifuse multifuses".split())
