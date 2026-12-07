@@ -1194,7 +1194,10 @@ def main(argv=None):
             results.append((f, [("error", "format", "not a KiCad footprint")]))
             bad += 1
             continue
-        issues = FC.check(text) if a.geometry_only else check(text, filename=f.name)
+        try:
+            issues = FC.check(text) if a.geometry_only else check(text, filename=f.name)
+        except ValueError as e:                    # cut short or not balanced: a finding for this file, the rest go on
+            issues = [("error", "format", f"the file cannot be read as a KiCad footprint ({e})")]
         if a.errors:
             issues = [i for i in issues if i[0] == "error"]
         results.append((f, issues))
