@@ -20,7 +20,7 @@ entry <dir>/<rest> with <dir> one of symbols, footprints, 3dmodels, plugins, res
 to the global tables as "<prefix><lib>" (prefix default "PCM_"), with a ${KICADn_3RD_PARTY}/... URI. So:
   * symbols' Footprint fields say "<prefix><lib>:<footprint>" (--prefix "" if your KiCad prefix is empty);
   * footprints' 3D models point at ${KICADn_3RD_PARTY}/3dmodels/<identifier_>/<lib>.3dshapes/<file>, n = --kicad;
-  * SPICE models attached by sim-models go to symbols/<lib>.sim/ and Sim.Library points there the same way.
+  * SPICE model files (a <lib>.sim/ folder) are not packaged: simulation models are not part of ecadlib.
 --kicad 7 writes KiCad 7 files (symbol library 20220914, footprints 20221018) so KiCad 7 can install it; 8 (the
 default) keeps kicad_export's KiCad 8 files, which KiCad 8, 9 and 10 open. metadata.json says the minimum version.
 
@@ -376,9 +376,8 @@ def stage(exp, lib, identifier, prefix, kicad):
     sym = exp / f"{lib}.kicad_sym"
     if sym.is_file():
         files[f"symbols/{lib}.kicad_sym"] = symbol_text(sym.read_text(encoding="utf-8"), lib, prefix, var, cid, kicad).encode()
-    for f in sorted((exp / f"{lib}.sim").glob("*")) if (exp / f"{lib}.sim").is_dir() else []:
-        if f.is_file():
-            files[f"symbols/{lib}.sim/{f.name}"] = f.read_bytes()
+    # a <lib>.sim/ folder of SPICE models is not packaged: simulation models were cut from ecadlib and kicad-export
+    # writes none, so one in the folder was put there by hand (full review 2026-11-23, 5.2)
     for f in sorted((exp / f"{lib}.pretty").glob("*.kicad_mod")) if (exp / f"{lib}.pretty").is_dir() else []:
         files[f"footprints/{lib}.pretty/{f.name}"] = footprint_text(f.read_text(encoding="utf-8"), lib, var, cid, kicad).encode()
     for f in sorted((exp / f"{lib}.3dshapes").glob("*")) if (exp / f"{lib}.3dshapes").is_dir() else []:

@@ -247,6 +247,7 @@ def test_ux3_ui_dblib_export_uses_the_plan(tmp_path):
     ws, plan = _demo(tmp_path / "ws")
     r = ws.export_dblib("uploads/demo/demo_bom.csv")
     assert r["from_plan"] and r["held"] == ["AMS1117-3.3", "CH340C", "AO3401A"] and r["written"] == 4, r
+    assert len(r["parts"]) == 4 and not set(r["parts"]) & set(r["held"]), r      # by name, not a bare count
     assert any(f.endswith(".DbLib") for f in r["files"]), r
 
 
