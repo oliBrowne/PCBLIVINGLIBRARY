@@ -190,7 +190,7 @@ def test_part_built_by_older_version_is_built_again():
         state = json.loads(sf.read_text())
         assert state[name]["built_with"]["ecadlib"] != "0.0.1" and not state[name].get("skipped")
         # a ready part from another version is kept (updates never rebuild library parts behind its back)
-        other = "LED-RED-0603"
+        other = "TPS1234DSGR"            # (ready by itself; the LED's package is only the BOM's word, held)
         state[other]["built_with"] = {"ecadlib": "0.0.1", "rules_sha256": "old"}
         sf.write_text(json.dumps(state))
         with mock.patch.dict(os.environ, {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}, clear=True):
