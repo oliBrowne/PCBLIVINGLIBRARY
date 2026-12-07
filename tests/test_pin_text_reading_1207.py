@@ -160,7 +160,8 @@ def test_a_run_of_pins_confirms_only_what_its_row_says():
 
 def test_a_range_in_a_spec_line_names_no_pin():
     for line in ("VCC supply current 25-100 uA", "Operating temperature 0-70 C", "Output current IOUT 5-20 mA",
-                 "see Figure 5-12 for the timing", "12-5 N.C.", "1-200 N.C.", "0-7 N.C.", "2012-2014 N.C."):
+                 "see Figure 5-12 for the timing", "12-5 N.C.", "1-200 N.C.", "0-7 N.C.", "2012-2014 N.C.",
+                 "- 1-32 MHz precision digitally controlled internal oscillator"):
         assert not PT._rows(line), (line, PT._rows(line))
     page = RTC.format(nc="No connection") + "VCC supply current 25-100 uA\n"
     wrong = [(n, nm) if nm != "VCC" else ("30", nm) for n, nm in [(str(a), b) for a, b in RTC_PINS]]

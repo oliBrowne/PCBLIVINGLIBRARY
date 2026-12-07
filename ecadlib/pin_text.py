@@ -138,7 +138,9 @@ def _number_cell(cells, i, started):
     c = cells[i]
     if _CELL_NUM.match(c):
         return True
-    return _run_cell(c) and (i == 0 or not started and i <= 3 and bool(_NC_ROW.match(" ".join(cells[:i]).strip(" .,;:()"))))
+    name = " ".join(cells[:i])                         # (a dash is no name here: '- 1-32 MHz oscillator' is a list's item)
+    return _run_cell(c) and (i == 0 or not started and i <= 3 and bool(_NC_ROW.match(name.strip(" .,;:()")))
+                             and not _DASHES.match(name))
 
 
 _LONE_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9+\-−–_/#~]{0,11}$")
