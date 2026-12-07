@@ -379,6 +379,13 @@ def test_the_laid_out_page_puts_a_subscript_back_and_keeps_numbers_apart():
     lines = PT.layout_texts(_pdf(items))[1].splitlines()
     assert "4 VDD Supply" in lines and "5 OUT Output" in lines and "6 EN Enable" in lines, lines
     assert not any("51" in ln.split() for ln in lines), lines
+    # ST3232: 'T1' with a lowered 'IN'. The ink of a '1' ends well before the character does, and the subscript
+    # starts where the character ends; a raised footnote mark a space away from its word is not joined to it
+    items = [(100, 700, 10, "11"), (140, 700, 10, "T1"), (152.2, 698, 6.5, "IN"), (230, 700, 10, "First transmitter input"),
+             (100, 680, 10, "16"), (140, 680, 10, "VCC"), (163.5, 683, 6.5, "(1)"), (230, 680, 10, "Supply voltage")]
+    lines = PT.layout_texts(_pdf(items))[1].splitlines()
+    assert "11 T1IN First transmitter input" in lines, lines
+    assert any(ln.split()[:2] == ["16", "VCC"] for ln in lines), lines
 
 
 def test_a_drawings_labels_laid_out_do_not_agree_with_a_mirrored_read():
@@ -463,6 +470,30 @@ def test_only_a_pin_tables_page_is_read_as_it_is_laid_out():
     for what, wrong in _wrong_reads(UCC):
         v = _two_readings(AS_WRITTEN, {1: DRAWN, 2: TABLE}, wrong, pin_count=6, blank=True)
         assert v["status"] != "agreed", (what, wrong, v)
+
+
+SIBLING = ("Pin Functions - UCC27512\nPIN\nI/O DESCRIPTION\nNO. NAME\n1 IN+ I Noninverting input\n"
+           "2, 5 GND - Ground: All signals referenced to this pin.\n3 VDD I Bias supply input.\n"
+           "4 OUT O Sourcing/sinking current output of driver.\n6 IN- I Inverting input\n")
+UCC2 = [(1, "IN+"), (2, "GND"), (3, "VDD"), (4, "OUT"), (5, "GND"), (6, "IN-")]
+
+
+def test_a_siblings_table_on_the_laid_out_page_needs_the_tables_title_to_name_this_part():
+    # UCC27511's table and UCC27512's on one page: both lists are printed there, so the page alone does not say which
+    # is this part's. The second reading is taken only when the part number is known and the table's title names it
+    laid = {1: DRAWN, 2: TABLE + SIBLING}
+    assert _two_readings(AS_WRITTEN, laid, UCC, pin_count=6, blank=True)["status"] == "unchecked"
+    assert _two_readings(AS_WRITTEN, laid, UCC2, pin_count=6, blank=True)["status"] == "unchecked"
+    v = _two_readings(AS_WRITTEN, laid, UCC, pin_count=6, part="UCC27511DBVR")
+    assert v["status"] == "agreed" and v["page"] == 2, v
+    assert _two_readings(AS_WRITTEN, laid, UCC2, pin_count=6, part="UCC27512DRSR")["status"] == "agreed"
+    # the sibling's pin list for this part, and this part's for the sibling: the agreeing table is titled for the other
+    assert _two_readings(AS_WRITTEN, laid, UCC2, pin_count=6, part="UCC27511DBVR")["status"] == "unchecked"
+    assert _two_readings(AS_WRITTEN, laid, UCC, pin_count=6, part="UCC27512DRSR")["status"] == "unchecked"
+    # two tables with no title that names a device: never settled, whatever the part
+    bare = {1: DRAWN, 2: (TABLE + SIBLING).replace(" - UCC27511", "").replace(" - UCC27512", "")}
+    assert _two_readings(AS_WRITTEN, bare, UCC, pin_count=6, part="UCC27511DBVR")["status"] == "unchecked"
+    assert PT._rival_table(TABLE, UCC) is None and PT._rival_table(TABLE + SIBLING, UCC)
 
 
 def test_another_packages_table_laid_out_is_still_a_doubt():

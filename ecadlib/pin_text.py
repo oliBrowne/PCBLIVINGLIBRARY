@@ -1506,6 +1506,44 @@ def _table_pages(texts, pins):
     return out
 
 
+def _rival_table(text, pins, part=None):
+    """Why a page may hold another part's pin table beside the one these pins agree with, or None. The page's rows
+    fall into tables (_breaks: a heading or a blank line starts another). The table that prints most of the pins with
+    their own numbers is this read's. Another table of the page that names two or more of the pins and prints them
+    with other numbers only (UCC27512's table under UCC27511's: VDD 3, GND 2 and 5, IN+ 1) is a sibling's or another
+    package's, and which of the two is this part's is not in the text. The tables' own titles may say it: this
+    part's number begins with a device the agreeing table's title names and the other tables' titles name devices,
+    none of them this part ('Pin Functions - UCC27511' over 'Pin Functions - UCC27512', part UCC27511DBVR)."""
+    at = []
+    rows = _rows(text, at)
+    cut = _breaks(text, rows)
+    table = lambda k: sum(1 for b in cut if b <= k)
+    own, other = {}, {}                                # table -> the pins it prints with their number / with others
+    for k, (cells, nums) in enumerate(rows):
+        names = _row_names(cells, nums)
+        printed = {x for _, c in nums for x in _numbers(c) if x}
+        for i, (n, nm) in enumerate(pins):
+            key = norm_name(nm)
+            if key in names or TERMINAL_ALT.get(key, set()) & names:
+                (own if str(n).strip() in printed else other).setdefault(table(k), set()).add(i)
+    if not own:
+        return None
+    mine = max(own, key=lambda t: (len(own[t]), -t))
+    rivals = sorted(t for t in other if t != mine and len(other[t] - own.get(t, set())) >= 2)
+    if not rivals:
+        return None
+    lines = _joined_lines(text)
+
+    def titled(t):
+        first = min(k for k in range(len(rows)) if table(k) == t)
+        return _titled_for("\n".join(lines[at[first - 1] + 1 if first else 0:at[first]]))
+    if part and _is_part(titled(mine), part) and all(titled(t) and not _is_part(titled(t), part) for t in rivals):
+        return None
+    k = next(k for k in range(len(rows)) if table(k) == rivals[0] and any(
+        norm_name(nm) in _row_names(*rows[k]) for i, (_, nm) in enumerate(pins) if i in other[rivals[0]]))
+    return f"another pin table on the page prints these names with other numbers ('{' '.join(rows[k][0][:4])}')"
+
+
 def check_pdf(pdf_bytes, pins, pin_count=None, part=None, package=(), blank=False):
     """check() on a PDF: its text layer's tables and its pinout drawings (page_figures). No PDF: unchecked.
     package: this part's land name and case texts (a table with one column per package then checks its column).
@@ -1513,7 +1551,9 @@ def check_pdf(pdf_bytes, pins, pin_count=None, part=None, package=(), blank=Fals
     (pypdf gives a table's cells in the order the file wrote them: 'VCC 2 8' as '82', a row's number on one line
     and its name on another), the pages that hold a pin table (_table_pages) are read once more as they are laid
     out (layout_texts), every other page as before, with the same rules. Only an agreement is taken from the second
-    reading: a doubt, a disagreement or an unconfirmed no-connect pin of the first is never set aside by it."""
+    reading: a doubt, a disagreement or an unconfirmed no-connect pin of the first is never set aside by it. And the
+    agreeing table must be the only one on its page that gives these pins numbers, or the one titled for this part
+    (_rival_table): a page laid out shows a sibling's table beside it that the first reading may not have followed."""
     if not pdf_bytes:
         return {"status": "unchecked", "why": "none of the part's datasheet links gave a PDF to check it against"}
     figures = page_figures(pdf_bytes)
@@ -1530,7 +1570,7 @@ def check_pdf(pdf_bytes, pins, pin_count=None, part=None, package=(), blank=Fals
         return first
     again = check({**texts, **{pg: laid[pg] for pg in tables}}, pins, figures=figures, pin_count=pin_count, part=part,
                   package=package, bars=bars, blank=blank)
-    if again.get("status") != "agreed":
+    if again.get("status") != "agreed" or _rival_table(laid.get(again.get("page")), named, part):
         return first
     again["where"] = f"{again.get('where') or 'pin table'}, read as the page is laid out"
     return again
@@ -1782,11 +1822,13 @@ LAYOUT_PAGES = 80         # as page_texts reads
 
 
 def _glyph_words(textpage, raw):
-    """One page's words where the reader sees them: [[x0, baseline, text, height, x1]], from each character's own box
-    and origin (pypdfium2). Characters on one baseline with no space between them are one word; rotated text is
-    left out (as glyph_runs does)."""
+    """One page's words where the reader sees them: [[x0, baseline, text, height, x1, end]], from each character's
+    own box and origin (pypdfium2). Characters on one baseline with no space between them are one word; rotated text
+    is left out (as glyph_runs does). x0, x1 and height are the ink's; end is where the last character's own width
+    ends (a narrow '1' has room after its ink: what follows 'T1' starts at its end, not at its ink)."""
     import ctypes
     left, right, low, top, ox, oy = (ctypes.c_double() for _ in range(6))
+    loose = raw.FS_RECTF()
     ref = ctypes.byref
     words, cur = [], None
     for k in range(textpage.count_chars()):
@@ -1803,15 +1845,19 @@ def _glyph_words(textpage, raw):
             continue
         base = oy.value if raw.FPDFText_GetCharOrigin(textpage.raw, k, ref(ox), ref(oy)) else low.value
         h = top.value - low.value
+        end = right.value
+        if raw.FPDFText_GetLooseCharBox(textpage.raw, k, ref(loose)) and right.value <= loose.right <= right.value + h:
+            end = loose.right
         if cur and abs(base - cur[1]) <= 0.12 * max(cur[3], 1) \
                 and -0.5 * max(cur[3], 1) <= left.value - cur[4] <= 0.6 * max(cur[3], h, 1):
             cur[2] += c
             cur[3] = max(cur[3], h)
             cur[4] = max(cur[4], right.value)
+            cur[5] = max(cur[5], end)
         else:
             if cur:
                 words.append(cur)
-            cur = [left.value, base, c, h, right.value]
+            cur = [left.value, base, c, h, right.value, end]
     if cur:
         words.append(cur)
     return words
@@ -1826,12 +1872,12 @@ def _scripts_joined(words):
         for key in range(int(w[0]) - 4, int(w[0]) + 5):
             for p in ends.get(key, ()):
                 off = abs(w[1] - p[1])
-                if -0.3 * p[3] <= w[0] - p[4] <= 0.25 * p[3] and off <= 0.75 * p[3] \
+                if -0.3 * p[3] <= w[0] - p[5] <= 0.25 * p[3] and off <= 0.75 * p[3] \
                         and (off <= 0.12 * max(p[3], 1) or w[3] <= 0.9 * p[3]) \
                         and not (_INT.match(w[2]) and p[2][-1:].isdigit()):
                     p[2] += w[2]
-                    p[4] = max(p[4], w[4])
-                    ends.setdefault(int(p[4]), []).append(p)
+                    p[4], p[5] = max(p[4], w[4]), max(p[5], w[5])
+                    ends.setdefault(int(p[5]), []).append(p)
                     break
             else:
                 continue
@@ -1839,7 +1885,7 @@ def _scripts_joined(words):
         else:
             w = list(w)
             out.append(w)
-            ends.setdefault(int(w[4]), []).append(w)
+            ends.setdefault(int(w[5]), []).append(w)
     return out
 
 
