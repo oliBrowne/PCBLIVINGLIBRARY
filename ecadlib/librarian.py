@@ -3890,6 +3890,8 @@ def case_land(case, kind=None):
         lands = {v for v in SP.ALIASES.values() if v} | {v for v in SP.DIODE_ALIASES.values() if v}
         hits = [l for l in sorted(lands) if SP.names_only(case, l, group=True) == (True, True)]
         n = hits[0] if len(hits) == 1 else None
+        if n and SP.count_first_clash(case, n):                  # '8-SOT-23': eight leads, not the three-lead SOT-23
+            n = None
     if n and re.search(r"(?i)TO-?236", str(case)) and n != "SOT-23":       # TO-236 is SOT-23's JEDEC name: a text
         return None                                                        # naming it and another land names two
     return n

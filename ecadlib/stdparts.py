@@ -6,12 +6,14 @@ part kinds whose pinout is standard, the symbol) offline and deterministically. 
     ecadlib stdparts bench [--kicad DIR] [--fixture F] every table entry against KiCad's official footprint
     ecadlib stdparts coverage BOM [BOM ...]            how many BOM lines this source resolves (no network)
 
-Footprints come only from package_specs/standard.json.gz: 631 packages, each with its KiCad name and library. Their
+Footprints come only from package_specs/standard.json.gz: 664 packages, each with its KiCad name and library. Their
 dimensions are the KiCad footprint generator's size definitions (JEDEC / IPC-SM-782 / manufacturer package drawings,
 built here with footprint_gen's IPC-7351B equations) or, for the packages KiCad draws by hand (SOD, SMA/SMB/SMC, MELF,
 SOT-223, SOT-89, SC-82AB, SOD-882, PowerDI-123, DO-15, DO-34, DO-35, DO-41, DO-201AD, DPAK/D2PAK, TO-220, TO-92), the published recommended land as a pad table. Every entry was built and
 compared with kicad-footprints (pads and courtyard within footprint_bench tolerances) before it went into the table;
-`bench` repeats that check.
+`bench` repeats that check. The plain DIP (2.54 mm pitch; 7.62, 10.16 and 15.24 mm rows), SOT-553, SOT-23-8 / TSOT-23-8
+and the 44-lead 400 mil TSOP-II are pad tables of KiCad's own land too (its generator draws them from sizes
+footprint_gen has no family for).
 
 What resolves (first match wins; footprint text = the BOM footprint, the KiCad footprint name, a KiCad symbol's
 Footprint property; then the description and value; then the MPN):
@@ -71,6 +73,8 @@ ALIASES = {
     "SOT235": "SOT-23-5", "SOT25": "SOT-23-5", "SOT753": "SOT-23-5",
     "SOT236": "SOT-23-6", "SOT26": None,          # SOT-26 is also sold as SC-74 (1.5 mm body)
     "TSOT235": "TSOT-23-5", "TSOT236": "TSOT-23-6", "TSOT23": None,
+    "SOT238": "SOT-23-8", "TSOT238": "TSOT-23-8",    # JEDEC MO-178 BA / MO-193 BA: KiCad draws both with the same copper
+    "SOT553": "SOT-553",                              # JEDEC MO-293 (TI DRL-5). SOT-563 / SOT-666 are not in the table
     "SOT323": "SOT-323_SC-70", "SC70": None, "SC703": "SOT-323_SC-70",
     "SOT353": "SOT-353_SC-70-5", "SC705": "SOT-353_SC-70-5", "SC88A": "SOT-353_SC-70-5",
     "SOT363": "SOT-363_SC-70-6", "SC706": "SOT-363_SC-70-6", "SC88": "SOT-363_SC-70-6",
@@ -1628,6 +1632,25 @@ def _beside_package(text, name, span):
     return None
 
 
+def _count_first(text, start, have):
+    """The lead count a distributor writes before a package name (text[start:]), '8-SOT-23' like '8-SOIC', when it
+    is not the land's `have`: eight leads are not the three-lead SOT-23. One either way says nothing (a tab or an
+    exposed pad counted as a lead, or not). -> the count, or None."""
+    first = re.search(r"(?<![\w.])(\d{1,2})-\s*$", text[:start])
+    return int(first.group(1)) if first and have and abs(int(first.group(1)) - have) >= 2 else None
+
+
+def count_first_clash(text, name):
+    """_count_first for any package word of a part search's case text against the table land `name` the text is taken
+    to name -> the count that is not the land's, or None."""
+    have = (packages().get(name) or {}).get("pin_count")
+    for m in PKG_WORD.finditer(str(text or "")):
+        n = _count_first(str(text), m.start(), have)
+        if n:
+            return n
+    return None
+
+
 def named_package(text, diode=False, weak=False, kind=None, strict=False):
     """SOT/SOD/DO-214/TO names -> (table name, how) / (None, why) / (None, None). weak (a description): a bare family
     name (SOT-23, TO-220 ...) counts only for a transistor or diode, where it means the 3-lead package. strict (a
@@ -1670,6 +1693,7 @@ def named_package(text, diode=False, weak=False, kind=None, strict=False):
             return None, f"{m.group(0).strip()} {other.group(0).strip()}: not the plain {name} land (another lead form or size)"
         said = [int(x) for c in LEAD_COUNT.finditer(rest) for x in c.groups() if x]
         have = (packages().get(name) or {}).get("pin_count") if name else None
+        said = said or ([_count_first(str(text), m.start(), have)] if name and _count_first(str(text), m.start(), have) else [])
         if name and have and said and have not in said:
             return None, (f"{m.group(0).strip()} with {said[0]} leads: {name} has {have}; name the package with its "
                           "lead count (SOT-23-5, SOT-353)")
