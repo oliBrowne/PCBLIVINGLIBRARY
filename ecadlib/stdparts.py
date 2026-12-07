@@ -2259,6 +2259,64 @@ def case_text(text, desc=""):
     return t
 
 
+# ---- the plain DIP, by a part search's case. A DIP's land is its pin count and row spacing (2.54 mm pitch, KiCad's
+# 0.8 mm hole in a 1.6 mm pad, pins numbered down one row and back up the other), so DigiKey's '16-DIP (0.300", 7.62mm)'
+# names KiCad's DIP-16_W7.62mm. Only the plain moulded DIP: a shrink DIP (SDIP, 1.778 mm pitch), a ceramic or bridge
+# body (CDIP, EDIP), a module, formed leads or a lead count ('14-DIP ..., 8 Leads') is another text and never matches.
+DIP_CASE = re.compile(r'\s*(\d{1,2})-P?DIP\s*\(0?\.(300|400|600)",\s*(7\.62|10\.16|15\.24)mm\)\s*', re.I)
+DIP_ROW = {"300": "7.62", "400": "10.16", "600": "15.24"}
+# the device package beside it, when one is given: the same count as a plain, skinny or moulded DIP ('16-PDIP',
+# '28-SPDIP', '8-MDIP', 'PDIP-8'). Anything else (SDIP, PSDIP, CERDIP, a module, an SMD form) is not the plain DIP
+DIP_DEVICE = re.compile(r"\s*(?:(\d{1,2})-(?:P|SP|M)?DIP|(?:P|SP|M)?DIP-?(\d{1,2}))\s*", re.I)
+# a description that names a part whose body is not the moulded DIP between its rows (a display's face, a bridge, a
+# switch, an oscillator can ...), unless it also says the part is an IC, a driver of such a thing, or an optocoupler
+# ('IC DRVR 7 SEGMENT 8 DIGIT 24DIP', '8-Digit LED Display Driver'); a relay only when it is a solid-state one
+DIP_NOT_PLAIN = re.compile(r"(?i)display|dsply|\d\s*-?\s*seg\b|segment|\bdigits?\b|bar\s*-?\s*graph|light\s*bar|dot\s*matrix|"
+                           r"alpha-?numeric|bridge|rectif|\bswitch|\bSW\b|oscillat|\bOSC\b|\bXTAL\b|\bXO\b|crystal|resonat|"
+                           r"transformer|\bXFMR\b|\bXFRMR\b|sensor|buzzer")
+DIP_IC = re.compile(r"(?i)\bICs?\b|\bdriver|\bdrvr\b|\bdecoder|\bcontroller|\bctrlr?\b|\binterface|\btransceiver|\bMCU\b|"
+                    r"microcontroller|\bopto")
+# ...and what is never the plain DIP: the shrink DIP's 1.778 mm pitch, a module, a socket
+DIP_NEVER = re.compile(r"(?i)shrink|\bS-?DIP\b|\bPS-?DIP\b|1\.778|0\.07\s*\"|\bmodule|\bsocket")
+DIP_RELAY_OK = re.compile(r"(?i)\bSSR\b|solid[\s-]*state|photo\s*-?\s*(?:mos|relay|voltaic)|\bopto|mosfet")
+
+
+def dip_case(case):
+    """KiCad's plain DIP land a part search's case names: '28-DIP (0.300", 7.62mm)' -> 'DIP-28_W7.62mm' (also PDIP,
+    and the 400 / 600 mil rows), whether or not the checked table holds that row; any other wording -> None."""
+    m = DIP_CASE.fullmatch(str(case or ""))
+    if not m or DIP_ROW[m.group(2)] != m.group(3):
+        return None
+    return f"DIP-{int(m.group(1))}_W{m.group(3)}mm"
+
+
+def dip_plain(case, device="", kind=None, desc=""):
+    """May the DIP land a case names (dip_case) be BUILT for this part with no drawing read? -> (True, '') or (False,
+    why). The part's kind is an IC, a transistor array or unknown (never a diode or LED: a bridge or a display is not
+    the moulded DIP body; never a resistor, capacitor or inductor: those kinds get the generic two-pin symbol); its
+    device package, when the search gives one, is a plain DIP of the same count; and its description names no other
+    body or pitch."""
+    name = dip_case(case)
+    if not name:
+        return False, "the case is not a plain DIP with its row spacing"
+    if name not in packages():
+        return False, f"{name} is not in the checked standard table"
+    if kind not in (None, "", "U", "Q"):
+        return False, f"a DIP case on a part of kind {kind}: not built from the case alone"
+    dev = str(device or "").strip()
+    if dev:
+        d = DIP_DEVICE.fullmatch(dev)
+        if not d or int(d.group(1) or d.group(2)) != spec_pins(name):
+            return False, f"the device package {dev!r} is not a plain DIP of that pin count"
+    desc = str(desc or "")
+    word = DIP_NEVER.search(desc) or (None if DIP_IC.search(desc) else DIP_NOT_PLAIN.search(desc))
+    if word:
+        return False, f"{word.group(0).strip()!r} in the description: the body or pitch may not be the plain DIP's"
+    if re.search(r"(?i)\brelays?\b", desc) and not DIP_RELAY_OK.search(desc):
+        return False, "a relay that is not a solid-state one: its body may not be the plain DIP's"
+    return True, ""
+
+
 HEADER_NOT_PLAIN = re.compile(r"(?i)RCPT|RECEPT|SOCKET|FEMALE|SHROUD|\bBOX|R/A|RIGHT\s*ANGLE|\bSMD\b|\bSMT\b|SURFACE|"
                               r"LOCK|\bKEY|POLARI|\bDUAL\b|DOUBLE|\b[2-9]\s*ROWS?\b|WIRE|IDC|BREAKAWAY|FRICTION|PRESS|"
                               r"SHUNT|JUMPER|SOLDER\s*CUP|\bPOSTS?\b|\bPIN\s*STRIP\b|SWISS|MACHINED")

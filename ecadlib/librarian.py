@@ -3296,14 +3296,85 @@ NEAR_POS, NEAR_PITCH, NEAR_SIZE = 0.3, 0.05, (0.4, 2.5)
 NEAR_SQUARE = (0.75, 1.34)      # a pad with no lead direction (an exposed pad, a square pad): its size is the package's
 
 
+DIP_FIT = 0.35                  # mm a read's pin may sit from the land's pad of its number (a row read 0.3 mm wide)
+
+
+def _dip_land(kicad_text):
+    """A land that is a plain dual-in-line land (every numbered pad a plated hole, two rows 300 / 400 / 600 / 900 mil
+    apart, 2.54 mm pitch, numbered down one row and back up the other: datasheet.dip_table) -> ({number: (x, y)},
+    its smallest hole), else None."""
+    from . import footprint_bench as FB
+    pads = [q for q in FB.numbers(kicad_text)["pads"] if str(q[0]).strip()]
+    if len(pads) < 4 or any(not q[5] for q in pads) or len({str(q[0]) for q in pads}) != len(pads):
+        return None
+    table = {"package_type": "custom", "pad_table": {"unit": "mm", "y_axis": "down", "origin": "center", "pads": [
+        {"number": str(q[0]), "x": q[1], "y": q[2], "type": "tht", "shape": "circle", "d": max(q[3], q[4]), "drill": q[5]}
+        for q in pads]}}
+    if not D.dip_table(table):
+        return None
+    return {str(q[0]): (q[1], q[2]) for q in pads}, min(q[5] for q in pads)
+
+
+def dip_read_clash(spec, kicad_text, built):
+    """read_land_clash for a plain DIP land (KiCad's Package_DIP, the standard table's DIP rows: picked by the part
+    search's case, never drawn from this part's datasheet) against a read whose pad table gives the part's pins:
+    'footprint: ...' when the read's pins are not through-hole, are not the land's numbers, do not sit on the land's
+    pads of the same numbers (the read turned by quarter turns, never mirrored: another row spacing, a shrink pitch,
+    a numbering that runs the other way), or when the hole or the lead the datasheet prints is larger than the land's
+    hole. A land that is no DIP, or a read with no pad table, says nothing here."""
+    from . import footprint_adv as FA
+    if not isinstance(spec, dict) or spec.get("package_type") not in D.DRAWN_TABLE or not spec.get("pad_table"):
+        return None
+    land = _dip_land(kicad_text)
+    if not land:
+        return None
+    at, hole = land
+    say = lambda what: (f"footprint: the land built is {built} but this part's datasheet read gives {what}: "
+                        "check which package the part has")
+    laid = D._tht_layout(spec) or (D._tht_layout(D._unsized_dip(spec)) if D._unsized_dip(spec) else None)
+    if not laid:
+        try:
+            kinds = {q["kind"] for q in FA.table_layout(spec)[0] if q["role"] == "pin"}
+        except Exception:                             # a table that cannot be laid out says nothing
+            return None
+        return say("pads that are not through-hole (the land is a through-hole DIP)") if kinds == {"smd"} else None
+    pins = {str(q["num"]): (q["x"], q["y"]) for q in laid[0]}
+    if set(pins) != set(at) or len(pins) != len(laid[0]):
+        return say(f"{len(laid[0])} pins numbered {', '.join(sorted(pins, key=lambda v: (len(v), v))[:6])}"
+                   f"{' ...' if len(pins) > 6 else ''} (the land has {len(at)})")
+    near = min(((ax - bx) ** 2 + (ay - by) ** 2) ** 0.5 for a, (ax, ay) in pins.items() for b, (bx, by) in pins.items() if a != b)
+    if abs(near - 2.54) > 0.15:
+        return say(f"pins {near:.3g} mm apart (the land's pitch is 2.54 mm)")
+    mid = lambda pts: (sum(x for x, _ in pts.values()) / len(pts), sum(y for _, y in pts.values()) / len(pts))
+    (cx, cy), (lx, ly) = mid(pins), mid(at)
+    off = min(max(((u - (at[n][0] - lx)) ** 2 + (v - (at[n][1] - ly)) ** 2) ** 0.5
+                  for n, (u, v) in ((n, turn(x - cx, y - cy)) for n, (x, y) in pins.items()))
+              for turn in (lambda x, y: (x, y), lambda x, y: (-y, x), lambda x, y: (-x, -y), lambda x, y: (y, -x)))
+    if off > DIP_FIT:
+        return say(f"its pins at other places (one is {off:.2f} mm from the land's pad of its number, however the "
+                   "part is turned: another row spacing or another pin numbering)")
+    drills = [min(q["drill"]) if isinstance(q.get("drill"), (tuple, list)) else q.get("drill") for q in laid[0]]
+    drills = [d for d in drills if isinstance(d, (int, float)) and d > 0]
+    if drills and not D.holes_unread(spec) and D._tht_layout(spec) and max(drills) > hole + 0.05:
+        return say(f"a {max(drills):g} mm hole (the land's is {hole:g} mm)")
+    lead = D._lead_max(spec)
+    if lead and lead > hole - 0.1:
+        return say(f"leads up to {lead:g} mm wide (the land's hole is {hole:g} mm)")
+    return None
+
+
 def read_land_clash(spec, kicad_text, built):
     """'footprint: ...' when a datasheet read of this part names a leaded or no-lead package whose pin count, pitch or
     lead span the land built from another source (a KiCad or table land picked by the part search's package or the BOM)
     does not have: a part search that names the wrong package of a family (an MSOP-8 listing on a SOIC-8 part, SC-70-5
     on a SOT-23-5 one) builds a land the datasheet itself says is not this part's (built-wrong hunt 2026-12-06). The
     read is not trusted to build; it only stops a land it contradicts. A read with no such numbers, or a land with no
-    rows of pads to measure, says nothing."""
+    rows of pads to measure, says nothing. A read that is a pad table is compared only with a plain DIP land
+    (dip_read_clash)."""
     from . import sexpr as SX
+    dip = dip_read_clash(spec, kicad_text, built)     # a through-hole pad table against a plain DIP land
+    if dip:
+        return dip
     c = CC.critical(spec) if isinstance(spec, dict) else {}
     if c.get("package_type") not in ("gullwing", "qfp", "qfn") or not c.get("pin_count"):
         return None
@@ -3762,6 +3833,10 @@ def resolve_standard(texts, case, device, kind, mpn, desc, **line):
     if res["footprint"] or not case or kind == "CP" or "disagree" in str(res.get("fp_how") or ""):
         return res                                    # (a case whose own size codes disagree, '0402 (1006 Metric)',
     land = case_or_device_land(case, device, kind)    # names no land by any reading: held as before)
+    if land and land == SP.dip_case(case):            # a DIP is built from its case only when everything the search
+        plain, why = SP.dip_plain(case, device, kind, " ".join(str(x or "") for x in (desc, line.get("search"))))
+        if not plain:                                 # says of the part is the plain moulded DIP (stdparts.dip_plain)
+            return dict(res, fp_how=f"the part search's case {case!r} names {land}, not built: {why}")
     if land:
         named = SP.resolve(list(texts) + [land], kind, mpn, desc, **line)
         if named["footprint"] == land:
@@ -3876,10 +3951,9 @@ def case_land(case, kind=None):
     from . import stdparts as SP
     if not str(case or "").strip():
         return None
-    dip = re.fullmatch(r'\s*(\d{1,2})-P?DIP\s*\(0?\.(300|400|600)",\s*(7\.62|10\.16|15\.24)mm\)\s*', str(case), re.I)
-    if dip and {"300": "7.62", "400": "10.16", "600": "15.24"}[dip.group(2)] == dip.group(3):
-        return f"DIP-{int(dip.group(1))}_W{dip.group(3)}mm"     # '28-DIP (0.300", 7.62mm)': KiCad's DIP-28_W7.62mm (a
-    for k in dict.fromkeys((kind, "D")):                         # DIP's land is its pin count and row spacing)
+    if SP.dip_case(case):                                        # '28-DIP (0.300", 7.62mm)': KiCad's DIP-28_W7.62mm (a
+        return SP.dip_case(case)                                 # DIP's land is its pin count and row spacing)
+    for k in dict.fromkeys((kind, "D")):
         try:
             n = SP.footprint_for([case], kind=k)[0]
         except Exception:
