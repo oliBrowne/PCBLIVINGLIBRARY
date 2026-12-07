@@ -54,8 +54,8 @@ def test_choose_footprint_relinks_a_standard_symbol():
     with tempfile.TemporaryDirectory() as d:
         d = Path(d)
         (d / "bom.csv").write_text(bom, encoding="utf-8")
-        assert _run(d, d / "home", "librarian", "bom.csv", "-o", "lib", "--offline", "--sources", "standard").returncode == 0
-        lib = d / "lib"
+        assert _run(d, d / "home", "librarian", "bom.csv", "-o", "lib", "--offline", "--sources", "standard").returncode == 2
+        lib = d / "lib"                 # (2: both LEDs wait for their package to be confirmed, no part search offline)
         items = {i["name"]: i for i in json.loads((lib / "plan.json").read_text(encoding="utf-8"))}
         assert items["KT-0603R"]["source"]["symbol"].startswith("standard:"), items["KT-0603R"]["source"]
         green_sym = (lib / items["KT-0603G"]["symbol"]["file"]).read_bytes()
