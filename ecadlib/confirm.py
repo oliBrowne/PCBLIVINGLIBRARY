@@ -425,11 +425,76 @@ def _mm(v):
     return f"{v:g}" if isinstance(v, (int, float)) and not isinstance(v, bool) else "?"
 
 
+_TAKERS = {}                                   # the last answer of _takers, by what it read
+
+
+def _takers(root, name):
+    """The parts of this workspace's librarian plans, as they are now, whose BOM line would take a workspace
+    footprint of this name: asked of the triage's own selection (bom_triage.local_footprint) with the footprint
+    added to the workspace's own, per part from what the plan folder keeps of its line (the footprint cell and
+    description in librarian_state.json, the designator and package in triage.csv). Worked out when the page shows
+    the request, not when it was asked (code review of the 2026-12-06 fixes: asked before any plan existed, the page
+    said no part would take it for good). The person's --lib libraries are not read here, so a line that takes one of
+    those by name is listed too. -> [{"plan", "part", "why", "status"}]; a plan that cannot be read lists nothing."""
+    import csv
+    from . import bom_triage as T
+    from .kicad_index import KiCadIndex, package_of
+    root, name = Path(root), str(name)
+    own = root / "footprints"
+    try:
+        plans = sorted((root / "librarian").glob("*/plan.json"))
+        files = [p.with_name(n) for p in plans for n in ("plan.json", "librarian_state.json", "triage.csv")]
+        files += sorted(own.rglob("*.kicad_mod"))
+    except OSError:
+        return []
+    sig = [str(root), name]
+    for f in files:
+        try:
+            st = f.stat()
+            sig.append((str(f), st.st_mtime_ns, st.st_size))
+        except OSError:
+            continue
+    if _TAKERS.get("sig") == sig:
+        return _TAKERS["out"]
+    try:
+        index = KiCadIndex([own], generated=[own])
+    except OSError:
+        return []
+    key = f"ecadlib:{name}"
+    index.footprints.setdefault(key, {"path": "", "has_3d": False})
+    index.generated.add(key)
+    out = []
+    for plan in plans:
+        try:
+            items = json.loads(plan.read_text(encoding="utf-8"))
+            state = json.loads(plan.with_name("librarian_state.json").read_text(encoding="utf-8"))
+            with open(plan.with_name("triage.csv"), encoding="utf-8-sig", newline="") as fh:
+                rows = [r for r in csv.DictReader(fh) if not str(r.get("status") or "").startswith("dnp")]
+            for it in items:
+                names = (state.get(it["name"]) or {}).get("names") or ["", "", ""]
+                par = {p.get("name"): str(p.get("value") or "") for p in it.get("parameters") or []}
+                mpn, val = par.get("Manufacturer Part Number", ""), par.get("Value", "")
+                row = next((r for r in rows if (r.get("mpn") == mpn if mpn else not r.get("mpn") and r.get("value") == val)), {})
+                ln = {"footprint": str(names[1] or ""), "description": str(names[2] or ""), "value": val,
+                      "designator": row.get("designator") or ""}
+                pkg = row.get("package") or package_of(ln["footprint"], ln["description"], val)
+                by_name, by_package = T.local_footprint(index, ln, pkg)
+                why = "its BOM line names this footprint" if by_name == key else \
+                    f"its BOM line names no library footprint and has the package {pkg}" if by_package == key else None
+                if why:
+                    out.append({"plan": plan.parent.name, "part": str(it["name"]), "why": why,
+                                "status": str(it.get("status") or "")})
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, IndexError):
+            continue
+    _TAKERS.update(sig=sig, out=out)
+    return out
+
+
 def _footprint_lines(s, root=None):
-    """What the person is shown of a footprint to save: the facts recorded when it was asked, and whether the
-    workspace has one of that name now."""
+    """What the person is shown of a footprint to save: the facts recorded when it was asked, and, as they are when
+    the page shows it, whether the workspace has one of that name and which parts of its plans would take it."""
     f, name = s.get("facts") if isinstance(s.get("facts"), dict) else {}, str(s.get("name"))
-    span, body = f.get("span") or [], f.get("body") or []
+    span, body = (f.get(k) if isinstance(f.get(k), list) else [] for k in ("span", "body"))
     out = [f"  {f.get('pads', '?')} pads" + (f", pitch {_mm(f.get('pitch'))} mm" if f.get("pitch") else "")
            + (f", land span {' x '.join(_mm(x) for x in span)} mm (toe to toe)" if span else "")
            + (f", body {' x '.join(_mm(x) for x in body)} mm" if body else "")
@@ -445,19 +510,43 @@ def _footprint_lines(s, root=None):
     for k, where in (("in_kicad", "KiCad's library"), ("in_standard", "ecadlib's standard package table")):
         if f.get(k):
             out.append(f"  {where} has a footprint of that name: parts would take this one instead of it.")
-    lines = [x for x in f.get("lines") or [] if isinstance(x, dict)]
+    lines = _takers(root, name) if root is not None else []
     if lines:
-        out.append("  Parts of this workspace's plans that could take it (in place of the footprint they have):")
-        out += [f"    - {x.get('part')} ({x.get('why')}; {x.get('status')}; plan {x.get('plan')})" for x in lines]
-        if f.get("more"):
-            out.append(f"    - and {f['more']} more")
+        out.append("  Found in this workspace's plans as they are now, these parts would take it (in place of the "
+                   "footprint they have):")
+        out += [f"    - {x['part']} ({x['why']}; {x['status']}; plan {x['plan']})" for x in lines[:TAKERS_SHOWN]]
+        if len(lines) > TAKERS_SHOWN:
+            out.append(f"    - and {len(lines) - TAKERS_SHOWN} more")
+        out.append("  Other lines of the same package may take it too: every BOM line here that names this footprint, "
+                   "or has its package and names no footprint of KiCad's library or the standard table, takes it "
+                   "ahead of KiCad's library and the standard table. Check it against the datasheet's drawing.")
     else:
-        out.append("  No part of this workspace's plans would take it now.")
-    out.append("  Every later BOM line here that names this footprint, or names none and has its package, takes it "
-               "ahead of KiCad's library and the standard table. Check it against the datasheet's drawing.")
-    for c in f.get("warnings") or []:
+        out.append("  No part of this workspace's plans, as they are now, would take it. Every later BOM line here "
+                   "that names this footprint, or has its package and names no footprint of KiCad's library or the "
+                   "standard table, takes it ahead of KiCad's library and the standard table. Check it against the "
+                   "datasheet's drawing.")
+    for c in f.get("warnings") if isinstance(f.get("warnings"), list) else []:
         out.append(f"  warning: {c}")
     return out
+
+
+TAKERS_SHOWN = 30                              # parts listed on the page; the rest are counted
+PINS_SHOWN = 100                               # pins of a symbol listed on the page; the rest are counted
+
+
+def _names(v):
+    """A request's list of part names as text; ValueError when it is no list (a file made by hand)."""
+    if not isinstance(v, (list, tuple)):
+        raise ValueError("the request's parts are not a list")
+    return [str(n) for n in v]
+
+
+def _pin_lines(pins):
+    """A symbol's pins as the person reads them: number, name and electrical type, one a line."""
+    if not isinstance(pins, list) or not all(isinstance(p, dict) for p in pins):
+        return ["  Its pins cannot be read: a yes saves nothing."]
+    out = [f"    pin {p.get('num')}: {p.get('name')}" + (f" ({p['type']})" if p.get("type") else "") for p in pins[:PINS_SHOWN]]
+    return out + ([f"    and {len(pins) - PINS_SHOWN} more"] if len(pins) > PINS_SHOWN else [])
 
 
 def _edit_words(cmd, value):
@@ -466,10 +555,10 @@ def _edit_words(cmd, value):
         return f"hole {value:g} mm" if isinstance(value, (int, float)) else "hole: the IPC-2222 suggestion"
     if cmd == "rename":                                  # one pair per item (fp_edit.rename_pairs): said one by one
         return "renumber " + " and ".join("pad {} as {}".format(*(plain(x) for x in str(v).partition("=")[::2]))
-                                          for v in value or [])
+                                          for v in (value if isinstance(value, (list, tuple)) else []))
     if cmd == "same-net":
         return "; ".join("put pads " + " and ".join(plain(x) for x in str(v).split(",")) + " on one net"
-                         for v in value or [])
+                         for v in (value if isinstance(value, (list, tuple)) else []))
     return "drop the footprint edits" if cmd == "undo" else f"the edit {plain(str(cmd))!r}"
 
 
@@ -488,19 +577,23 @@ def describe(r, root=None):
         f = s.get("facts") if isinstance(s.get("facts"), dict) else {}
         lines.append(f"Save a symbol into the workspace library, asked by your assistant ({r.get('tool') or 'MCP'}): "
                      f"{s.get('name')}")
-        lines.append(f"  {f.get('pins', '?')} pins in {f.get('parts', '?')} part(s); file {f.get('file')}")
+        pins = s.get("pins")                   # counted and listed from the pins a yes saves, not from a number
+        lines.append(f"  {len(pins) if isinstance(pins, list) else '?'} pins in {f.get('parts', '?')} part(s); "
+                     f"file {f.get('file')}")       # in the file (code review of the 2026-12-06 fixes)
+        lines += _pin_lines(pins)
         lines.append("  It REPLACES the symbol of that name in the workspace." if s.get("overwrite") else
                      "  Saved only if the workspace has no symbol of that name.")
-        lines += [f"  problem: {p}" for p in f.get("problems") or []]
+        lines += [f"  problem: {p}" for p in (f.get("problems") if isinstance(f.get("problems"), list) else [])]
         lines.append("  An Altium 365 plan made from a triage takes it for the BOM lines whose Library Ref is this "
                      "name. Check the pins against the datasheet's pin table.")
     elif r["kind"] == "release_anyway":
-        lines.append(f"Release anyway, asked by your assistant ({r.get('tool') or 'MCP'}): {', '.join(s.get('parts') or [])}")
+        parts = _names(s.get("parts") or [])
+        lines.append(f"Release anyway, asked by your assistant ({r.get('tool') or 'MCP'}): {', '.join(parts)}")
         try:
-            items = {i["name"]: i for i in json.loads(Path(s["plan"]).read_text(encoding="utf-8"))}
+            items = {str(i["name"]): i for i in json.loads(Path(str(s["plan"])).read_text(encoding="utf-8"))}
         except (OSError, ValueError, KeyError, TypeError):
             items = {}
-        for n in s.get("parts") or []:
+        for n in parts:
             it = items.get(n)
             if not it:
                 lines.append(f"  {n}: no longer in the plan")
@@ -512,19 +605,20 @@ def describe(r, root=None):
                     lines.append(f"    - {e['text']} {e.get('note') or ''}".rstrip())
         lines.append(f"  plan: {s.get('plan')}")
     elif r["kind"] == "export_held":
+        parts = _names(s.get("parts") or [])
         lines.append(f"Write out held parts, asked by your assistant ({r.get('tool') or 'MCP'}): "
-                     f"{', '.join(s.get('parts') or []) or 'none held now'}")
+                     f"{', '.join(parts) or 'none held now'}")
         try:
-            items = {i["name"]: i for i in json.loads(Path(s["plan"]).read_text(encoding="utf-8"))}
+            items = {str(i["name"]): i for i in json.loads(Path(str(s["plan"])).read_text(encoding="utf-8"))}
         except (OSError, ValueError, KeyError, TypeError):
             items = {}
-        for n in s.get("parts") or []:
+        for n in parts:
             it = items.get(n)
             if it and it.get("status") == "held":
                 lines.append(f"  {n} is held:")
                 for e in M.explain_all(it.get("hold_reasons") or []):
                     lines.append(f"    - {e['text']} {e.get('note') or ''}".rstrip())
-        if not s.get("parts"):
+        if not parts:
             lines.append("  No part is held in the plan now; a part that fails the export's own check would be "
                          "written too, marked held.")
         lines.append("  They would go into the files with the ready parts, still marked held.")
@@ -552,7 +646,7 @@ def asks(r, who):
     the person answers what is recorded whatever the lines above it show."""
     s = r.get("show") or {}
     if r["kind"] == "release_anyway":
-        return f"release {plain(', '.join(str(n) for n in s.get('parts') or []))} anyway, as {plain(who)}"
+        return f"release {plain(', '.join(_names(s.get('parts') or [])))} anyway, as {plain(who)}"
     if r["kind"] == "save_footprint":
         return f"save the footprint {plain(s.get('name'))} into the workspace library as {plain(who)}"
     if r["kind"] == "save_symbol":
@@ -564,12 +658,26 @@ def asks(r, who):
     if r["kind"] == "footprint_edit":
         return f"save the footprint edit ({_edit_words(s.get('edit'), s.get('value'))}) for {plain(s.get('part'))} as {plain(who)}"
     if r["kind"] == "export_held":
-        n = len(s.get("parts") or [])
+        n = len(_names(s.get("parts") or []))
         return f"allow {plain(r.get('tool') or 'the export')} to write held parts out ({n} held now), once"
     tool = plain(r.get("tool") or "the paid step")
     if s.get("price_known"):
         return f"allow {tool} to spend up to {_money(s.get('approve_usd'))}, once"
     return f"allow {tool} to run once without a cost estimate"
+
+
+def readable(ws_root, who=None):
+    """The waiting requests that can be shown, each with its lines and what "yes" does: [(request, lines, asks)].
+    A request file whose show holds values of another type than its kind has ("parts": 5, made by hand or by another
+    program) is left out, as one of another shape is (pending): it must not stop the page, or `ecadlib confirm`,
+    for every other request (review 2026-12-06, C7)."""
+    out = []
+    for r in pending(ws_root):
+        try:
+            out.append((r, describe(r, ws_root), asks(r, who if who is not None else "")))
+        except Exception:                      # whatever the file holds: not a request anyone can answer
+            continue
+    return out
 
 
 def shown(r, who, root=None):
@@ -600,7 +708,11 @@ def grant(ws_root, rid, user=None, reason="", log=print, seen=None, ws=None):
         raise ValueError(f"no request {rid or ''} is waiting in {ws_root} (it was answered, or is older than a day): "
                          "`ecadlib confirm` lists the ones that are")
     root = Path(ws_root).resolve()
-    if seen is not None and not hmac.compare_digest(str(seen), shown(r, user or AP.identity(None, cwd=ws_root), root)):
+    try:                                       # what cannot be shown was never read by anyone: not carried out
+        now = shown(r, user or AP.identity(None, cwd=ws_root), root)
+    except Exception:
+        raise ValueError(f"request {r['id']} cannot be read (its file is not one ecadlib wrote): not carried out") from None
+    if seen is not None and not hmac.compare_digest(str(seen), now):
         raise ValueError(f"request {r['id']} is not what the page showed you any more (it, or the part it is about, "
                          "changed): look at it again, then answer")
     s = r["show"]
@@ -625,7 +737,7 @@ def grant(ws_root, rid, user=None, reason="", log=print, seen=None, ws=None):
             raise ValueError("not released: a release anyway needs your reason")
         plan, result = Path(s["plan"]), {}
         names = {i["name"]: i.get("status") for i in json.loads(plan.read_text(encoding="utf-8"))}
-        for n in s["parts"]:
+        for n in _names(s["parts"]):
             if names.get(n) != "held":
                 result[n] = names.get(n) or "not in the plan"
                 continue
@@ -680,13 +792,31 @@ def _save(ws, root, r, who, log):
         ws = Workspace(root)
     try:
         if r["kind"] == "save_footprint":
+            # the name and the trusted-name check again (code review of the 2026-12-06 fixes: only the MCP call made
+            # them, so a request file made by hand saved a footprint named as a KiCad or standard-table land)
+            name = ws.footprint_name(k["spec"])["name"]
+            if name != str(k.get("name")):
+                raise ValueError(f"request {r['id']} would save the footprint under another name ({plain(name)}) "
+                                 "than the one it shows: not saved")
+            trusted = ws.trusted_footprint(name)
+            if trusted:
+                raise ValueError(f"not saved: {trusted} already has a footprint named {plain(name)}, and a workspace "
+                                 "footprint of that name would be used in its place for every BOM. A footprint that "
+                                 "must replace a library one is saved by you, in the footprint generator of the "
+                                 "ecadlib page")
             now, was = ws.footprint_facts(k["spec"], k.get("density") or None), r["show"].get("facts") or {}
-            if any(_plain_json(now.get(x)) != _plain_json(was.get(x)) for x in ("pads", "pitch", "span", "body", "type")):
+            if not isinstance(was, dict) or any(_plain_json(now.get(x)) != _plain_json(was.get(x)) for x in ("pads", "pitch", "span", "body", "type")):
                 raise ValueError(f"request {r['id']} would not build the footprint it shows: not saved")
             res = ws.approve_footprint(k["spec"], k.get("density") or None, bool(k.get("overwrite")))
             out = {"name": res["name"], "files": res["files"], "warnings": res["warnings"], "by": who}
         else:
-            res = ws.preview_symbol(k["pins"], str(k["name"]), k.get("split"), k.get("stack"), True, bool(k.get("overwrite")))
+            pins, was = k["pins"], r["show"].get("facts")
+            if not isinstance(pins, list) or not all(isinstance(p, dict) for p in pins):   # (a file's path is read
+                raise ValueError(f"request {r['id']} names no pins: not saved")             # when asked, never here)
+            now = ws.preview_symbol(pins, str(k["name"]), k.get("split"), k.get("stack"), False, False)
+            if not isinstance(was, dict) or any(_plain_json(now.get(x)) != _plain_json(was.get(x)) for x in ("pins", "parts")):
+                raise ValueError(f"request {r['id']} would not build the symbol it shows: not saved")
+            res = ws.preview_symbol(pins, str(k["name"]), k.get("split"), k.get("stack"), True, bool(k.get("overwrite")))
             out = {"name": res["name"], "files": [res["file"]], "by": who}
     except FileExistsError as e:
         raise ValueError(f"not saved: {e}") from None
@@ -743,26 +873,26 @@ def main(argv=None, opener=None):
     ap.add_argument("--user", help=argparse.SUPPRESS)     # (answered on the page now, which records who you are)
     a = ap.parse_args(argv)
     ws = Path(a.workspace)
-    waiting = pending(ws)
+    waiting = readable(ws)                     # (a request that cannot be shown is left out: C7)
     if not a.id:
         if not waiting:
             print(f"Nothing is waiting for your answer in {ws}.")
             return 0
-        for r in waiting:
+        for r, lines, _ in waiting:
             print(f"{r['id']}  (asked {r['asked_at']})")
-            for line in describe(r, ws):
+            for line in lines:
                 print(f"  {line}")
             print(f"  to answer: on the ecadlib page (Waiting for your answer); `{how(ws, r)}` shows it")
         return 0
     rid = _valid_id(a.id)
-    r = next((x for x in waiting if x["id"] == rid), None)
+    r, lines = next(((x, ls) for x, ls, _ in waiting if x["id"] == rid), (None, None))
     if not r:
         print(f"ecadlib confirm: no request {a.id} is waiting in {ws} (it was answered, or is older than a day); "
               "`ecadlib confirm` lists the ones that are", file=sys.stderr)
         return 2
     # decision 2026-12-01 (review 2026-11-25 X1): no answer is taken here. A terminal is no proof of a person (an
     # assistant with a shell runs this under `script` and types yes), so the answer is given on the local page
-    for line in describe(r, ws):
+    for line in lines:
         print(line)
     open_page(ws, a.port, opener=opener)
     return 0

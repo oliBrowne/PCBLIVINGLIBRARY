@@ -325,10 +325,14 @@ def confirm_list(root, can_answer=True):
     from .. import confirm as CF
     from ..approvals import identity
     who = identity(None, cwd=root)
-    out = {"who": CF.plain(who), "can_answer": bool(can_answer), "waiting": [
-        {"id": r["id"], "kind": r["kind"], "asked_at": r.get("asked_at"), "lines": CF.describe(r, root),
-         "asks": CF.asks(r, who), "shown": CF.shown(r, who, root),
-         "reason": r["kind"] == "release_anyway"} for r in CF.pending(root)]}
+    waiting = []
+    for r, lines, asks in CF.readable(root, who):          # (one that cannot be shown is left out: review 2026-12-06, C7)
+        try:
+            waiting.append({"id": r["id"], "kind": r["kind"], "asked_at": r.get("asked_at"), "lines": lines,
+                            "asks": asks, "shown": CF.shown(r, who, root), "reason": r["kind"] == "release_anyway"})
+        except Exception:
+            continue
+    out = {"who": CF.plain(who), "can_answer": bool(can_answer), "waiting": waiting}
     if not can_answer:
         out["how"] = HOW_TO_ANSWER
     return out
