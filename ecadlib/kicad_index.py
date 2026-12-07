@@ -184,8 +184,14 @@ class Symbol:
 
 
 class KiCadIndex:
-    def __init__(self, roots):
+    def __init__(self, roots, generated=()):
+        """generated: those of the roots that are a workspace's own footprints folder (what its footprint generator
+        and approve_footprint saved), not a library the person gave with --lib; their keys are in self.generated
+        (bom_triage.local_footprint: such a footprint, matched only by its package, never replaces a KiCad-library
+        or standard-table land the BOM line names exactly)."""
         self.symbols, self.footprints = [], {}       # footprints: "lib:name" -> {"path", "has_3d"}
+        self.generated = set()
+        own = {str(Path(g).resolve()) for g in generated or ()}
         for root in roots:
             root = Path(root)
             for f in root.rglob("*.kicad_sym"):
@@ -194,6 +200,8 @@ class KiCadIndex:
                 for m in d.glob("*.kicad_mod"):
                     txt = m.read_text(encoding="utf-8", errors="replace")
                     self.footprints[f"{d.stem}:{m.stem}"] = {"path": str(m), "has_3d": "(model " in txt}
+                    if str(root.resolve()) in own:
+                        self.generated.add(f"{d.stem}:{m.stem}")
 
     def _load_sym(self, f):
         try:
@@ -248,15 +256,17 @@ class KiCadIndex:
         fp = str(s.props.get("Footprint", "")).split(":")[-1]
         return pref is None or not fp or fp.startswith(pref)
 
-    def find_footprint_for_package(self, package, ref_class="", hint=""):
+    def find_footprint_for_package(self, package, ref_class="", hint="", without=()):
         """Best-effort: an indexed footprint whose name mentions the package (e.g. 0603, SOIC8).
         For 2-terminal passives the footprint family must match the designator class
-        (an LED 0603 must not land on R_0603)."""
+        (an LED 0603 must not land on R_0603). without: keys that are no candidate."""
         if not package:
             return None
         pref, hits = self.CLASS_PREFIX.get(ref_class), []
         array = re.search(r"array|network|\b\d+ ?x ?\d{4}\b", str(hint or ""), re.I)
         for k in self.footprints:
+            if k in without:
+                continue
             name = k.split(":")[-1]
             if package_of(name) == package and (pref is None or name.startswith(pref)):
                 if pref is None and re.match(r"(R|C|L|D|LED)_", name):

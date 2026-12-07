@@ -4728,7 +4728,8 @@ def handoff_says(reader, progress):
 
 def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_index=False, allow=(), offline=False,
         cache="out/http_cache", rate=0.5, providers=None, http=None, api_key=None, log=print, gen_step=True,
-        rules=None, user=None, datasheet_batch=False, reader=None, progress=None, store=None, reason=""):
+        rules=None, user=None, datasheet_batch=False, reader=None, progress=None, store=None, reason="",
+        generated=()):
     """Whole pipeline; returns the plan items. datasheet_batch: parts that reach the datasheet source are read as one
     Message Batch after every other source ran (reader: a ready datasheet.Reader, e.g. for --no-wait / --estimate). refresh: None = resume, [] = redo all, [names] = redo those.
     rules: library rules (a loaded dict or a path); None uses the ecadlib.toml found from `out` (defaults when none).
@@ -4776,7 +4777,7 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
     from . import timing as TI                       # wall time per step (timing.jsonl, `ecadlib status`)
     t_run = time.time()
     log(f"  BOM: {len(lines)} lines; looking them up in your libraries and the part sources (triage) ...")
-    index = KiCadIndex(libs)
+    index = KiCadIndex(libs, generated=generated)    # generated: those of libs that are the workspace's own footprints
     from . import plugins as PL                      # providers: None = [providers] order, else P.DEFAULT_ORDER
     provs = [c(http) for c in PL.select(providers, rules, default=P.DEFAULT_ORDER)]
     rows = T.triage(lines, index, provs, http)
