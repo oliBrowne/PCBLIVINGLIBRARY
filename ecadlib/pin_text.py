@@ -1485,13 +1485,55 @@ def pin_orders_pdf(pdf_bytes, names, part=None, package=None, doubts=None):
     return pin_orders(page_texts(pdf_bytes), names, page_figures(pdf_bytes), part, package, doubts) if pdf_bytes else []
 
 
+# A line that heads a pin table: its title ('Pin Functions', 'TABLE 3-1: PIN FUNCTION TABLE', 'Pin description') or
+# its row of column names ('PIN NAME', 'NO. NAME', 'Pin Symbol Description'). A drawing's caption ('Pin
+# configuration', 'Figure 2') is none.
+_PIN_TABLE = re.compile(r"(?i)\bpin\s+(?:functions?|descriptions?|assignments?|names?|definitions?|"
+                        r"configurations?\s+and\s+functions?)\b|"
+                        r"^\s*(?:(?:PINS?|NAMES?|NO\.?|NUMBER|SYMBOL|FUNCTIONS?|DESCRIPTION|TYPE|I/O)\s*){2,}$")
+
+
+def _table_pages(texts, pins):
+    """The pages of `texts` that hold a pin table of these pins: a line that heads one (_PIN_TABLE) and at least
+    half of the pins' names printed somewhere on the page."""
+    names = {norm_name(nm) for _, nm in pins}
+    out = set()
+    for page, text in (texts or {}).items():
+        if any(_PIN_TABLE.search(ln) for ln in str(text or "").splitlines()):
+            flat = norm_name(text)
+            if 2 * sum(1 for n in names if n in flat) >= len(names):
+                out.add(page)
+    return out
+
+
 def check_pdf(pdf_bytes, pins, pin_count=None, part=None, package=(), blank=False):
     """check() on a PDF: its text layer's tables and its pinout drawings (page_figures). No PDF: unchecked.
-    package: this part's land name and case texts (a table with one column per package then checks its column)."""
+    package: this part's land name and case texts (a table with one column per package then checks its column).
+    The text is read as the PDF hands it over (page_texts). When that reading finds no table that names every pin
+    (pypdf gives a table's cells in the order the file wrote them: 'VCC 2 8' as '82', a row's number on one line
+    and its name on another), the pages that hold a pin table (_table_pages) are read once more as they are laid
+    out (layout_texts), every other page as before, with the same rules. Only an agreement is taken from the second
+    reading: a doubt, a disagreement or an unconfirmed no-connect pin of the first is never set aside by it."""
     if not pdf_bytes:
         return {"status": "unchecked", "why": "none of the part's datasheet links gave a PDF to check it against"}
-    return check(page_texts(pdf_bytes), pins, figures=page_figures(pdf_bytes), pin_count=pin_count, part=part,
-                 package=package, bars=lambda pages: bar_rows(pdf_bytes, pages), blank=blank)
+    figures = page_figures(pdf_bytes)
+    bars = lambda pages: bar_rows(pdf_bytes, pages)
+    texts = page_texts(pdf_bytes)
+    first = check(texts, pins, figures=figures, pin_count=pin_count, part=part, package=package, bars=bars, blank=blank)
+    named = [(n, str(nm).strip()) for n, nm in pins or [] if str(n).strip() and str(nm or "").strip()
+             and not NC.match(str(nm).strip())]
+    if first.get("status") != "unchecked" or first.get("doubt") or "page" in first or len(named) < 2:
+        return first                                   # a verdict, or a table found and a doubt about it
+    laid = layout_texts(pdf_bytes)
+    tables = _table_pages(laid, named)
+    if not tables:
+        return first
+    again = check({**texts, **{pg: laid[pg] for pg in tables}}, pins, figures=figures, pin_count=pin_count, part=part,
+                  package=package, bars=bars, blank=blank)
+    if again.get("status") != "agreed":
+        return first
+    again["where"] = f"{again.get('where') or 'pin table'}, read as the page is laid out"
+    return again
 
 
 def bar_rows(pdf_bytes, pages):
@@ -1734,3 +1776,105 @@ def page_texts(pdf_bytes, limit=80):
         return out
     except Exception:
         return {}
+
+
+LAYOUT_PAGES = 80         # as page_texts reads
+
+
+def _glyph_words(textpage, raw):
+    """One page's words where the reader sees them: [[x0, baseline, text, height, x1]], from each character's own box
+    and origin (pypdfium2). Characters on one baseline with no space between them are one word; rotated text is
+    left out (as glyph_runs does)."""
+    import ctypes
+    left, right, low, top, ox, oy = (ctypes.c_double() for _ in range(6))
+    ref = ctypes.byref
+    words, cur = [], None
+    for k in range(textpage.count_chars()):
+        u = raw.FPDFText_GetUnicode(textpage.raw, k)
+        if u in (0x02, 0xAD, 0xFFFE) and not raw.FPDFText_IsGenerated(textpage.raw, k):
+            u = 0x2D                                   # a '-' that ends its line ('IN-' in a table cell): pdfium takes it
+        #                                                for a word broken over two lines and hides the character
+        c = chr(u) if 32 < u < 0x110000 and u != 0xFFFF and not 0xD800 <= u <= 0xDFFF else ""
+        if not c or c.isspace() or not raw.FPDFText_GetCharBox(textpage.raw, k, ref(left), ref(right), ref(low), ref(top)) \
+                or top.value - low.value <= 0 or abs(raw.FPDFText_GetCharAngle(textpage.raw, k)) > 0.02:
+            if cur:
+                words.append(cur)
+            cur = None
+            continue
+        base = oy.value if raw.FPDFText_GetCharOrigin(textpage.raw, k, ref(ox), ref(oy)) else low.value
+        h = top.value - low.value
+        if cur and abs(base - cur[1]) <= 0.12 * max(cur[3], 1) \
+                and -0.5 * max(cur[3], 1) <= left.value - cur[4] <= 0.6 * max(cur[3], h, 1):
+            cur[2] += c
+            cur[3] = max(cur[3], h)
+            cur[4] = max(cur[4], right.value)
+        else:
+            if cur:
+                words.append(cur)
+            cur = [left.value, base, c, h, right.value]
+    if cur:
+        words.append(cur)
+    return words
+
+
+def _scripts_joined(words):
+    """_glyph_words with a subscript or superscript joined to the word it hangs on ('V' and a lowered 'DD' are VDD;
+    pypdf prints 'V DD'): a word that starts where another ends, on its line or a little under or over it and then
+    smaller. Two numbers are never joined (a footnote's raised 1 after a pin number is not a digit of it)."""
+    out, ends = [], {}
+    for w in sorted(words, key=lambda w: (w[0], -w[1])):
+        for key in range(int(w[0]) - 4, int(w[0]) + 5):
+            for p in ends.get(key, ()):
+                off = abs(w[1] - p[1])
+                if -0.3 * p[3] <= w[0] - p[4] <= 0.25 * p[3] and off <= 0.75 * p[3] \
+                        and (off <= 0.12 * max(p[3], 1) or w[3] <= 0.9 * p[3]) \
+                        and not (_INT.match(w[2]) and p[2][-1:].isdigit()):
+                    p[2] += w[2]
+                    p[4] = max(p[4], w[4])
+                    ends.setdefault(int(p[4]), []).append(p)
+                    break
+            else:
+                continue
+            break
+        else:
+            w = list(w)
+            out.append(w)
+            ends.setdefault(int(w[4]), []).append(w)
+    return out
+
+
+def _layout_lines(words):
+    """Words -> the page's lines from its top down, each line's words from left to right with one space between
+    them. Words stand on one line when their baselines are within a third of a letter's height."""
+    lines = []
+    for w in sorted(words, key=lambda w: -w[1]):
+        for ln in reversed(lines[-4:]):
+            if abs(w[1] - ln[0]) <= 0.3 * max(w[3], ln[1]):
+                ln[2].append(w)
+                break
+        else:
+            lines.append([w[1], w[3], [w]])
+    return [" ".join(w[2] for w in sorted(ln[2], key=lambda w: w[0])) for ln in lines]
+
+
+def layout_texts(pdf_bytes, limit=LAYOUT_PAGES):
+    """{page: text} with each page's lines as the reader sees them (pypdfium2: every character's own place), or {}
+    when the PDF cannot be read. pypdf (page_texts) hands a page over in the order the file wrote it, which for many
+    tables is cell by cell: a row's number and its name on different lines, two cells run together ('82' for pins 8
+    and 2). Here a line is what stands on one baseline, left to right, so a table row is one line."""
+    try:
+        import pypdfium2 as pdfium
+        import pypdfium2.raw as raw
+        pdf = pdfium.PdfDocument(bytes(pdf_bytes))
+    except Exception:
+        return {}
+    out = {}
+    try:
+        for i in range(min(len(pdf), limit)):
+            try:
+                out[i + 1] = "\n".join(_layout_lines(_scripts_joined(_glyph_words(pdf[i].get_textpage(), raw))))
+            except Exception:
+                out[i + 1] = ""
+    finally:
+        pdf.close()
+    return out
