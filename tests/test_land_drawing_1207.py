@@ -627,3 +627,21 @@ def test_text_and_lines_the_page_clips_away_are_not_read():
     assert "1.6" in [r[2] for r in LT.placed_runs(data)[1]]
     for land in ((l, w, g + l), (1.6, 2.4, 4.8)):
         assert LT.check_pdf(data, spec(*land, body), "X")["status"] == "unchecked", land
+
+
+# ================================================================== the cross-check hands over the description
+def test_the_distributors_description_goes_to_the_land_check_and_the_read_does_not_choose():
+    seen = {}
+    real = LT.check_pdf
+
+    def fake(data, spec, part=None, values=()):
+        seen.update(part=part, values=tuple(values))
+        return {"status": "unchecked", "why": "x"}
+    LT.check_pdf = fake
+    try:
+        CC.land_printed({"data": b"%PDF", "part": "IHLP4040DZER100M01", "search_description": "FIXED IND 10UH 6.8A",
+                         "value": "0.47uH"},
+                        {"spec": dict(spec(*LEFT, IHLP4040_BODY), description="Inductor 0.47 uH")})
+    finally:
+        LT.check_pdf = real
+    assert seen == {"part": "IHLP4040DZER100M01", "values": ("FIXED IND 10UH 6.8A",)}, seen
