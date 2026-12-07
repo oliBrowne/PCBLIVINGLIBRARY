@@ -110,7 +110,7 @@ def test_the_librarian_keeps_the_standard_land_while_the_request_waits(tmp_path,
     req = _waiting(ws, "save_footprint")
     assert len(req) == 1
     lines = "\n".join(_shown(ws.root, req[0]["id"])["lines"])
-    assert "RES-0603-10k (its footprint is of the same package, 0603; ready" in lines, lines   # who would take it
+    assert "RES-0603-10k" not in lines, lines              # its line names the standard land: it keeps that one
     assert not _call(ws, "librarian_run", bom=bom, refresh_all=True)[0]
     assert land() == ("ready", "standard:Resistor_SMD:R_0603_1608Metric")   # still the standard land, still released
     assert len(_waiting(ws, "save_footprint")) == 1 and not list(ws.gen_dir.glob("*.kicad_mod"))
@@ -602,3 +602,285 @@ def test_the_docs_say_what_the_page_confirm_does_not_stop():
     for text in (CF.__doc__, doc):
         flat = " ".join(text.split())
         assert "only MCP" in flat and "shell" in flat, flat[:200]
+
+
+# ================================================================== second round: the code review of these fixes
+BOMX = ("U7,1,OPAMP1,SOIC-8,ACME,OPAMP1,,Op amp SOIC-8,\nU8,1,OPAMP2,,ACME,OPAMP2,,Op amp SOIC-8,\n"
+        "R9,1,1k,0603,ACME,RC0603-1K,,Resistor 1k 0603,\nR10,1,2k,,ACME,RC0603-2K,,Resistor 2k 0603,\n")
+
+
+def _bom_ws(tmp_path, monkeypatch, libs=()):
+    from ecadlib import mcp_server as M
+    from ecadlib.app import Workspace
+    from tests import test_datasheet_batch as TB
+    _home(tmp_path, monkeypatch)
+    ws = Workspace(tmp_path / "ws", list(libs), providers=["digikey"], offline=True)
+    ws.mcp_options = M.Options(confine=True)
+    return ws, str(ws.save_upload("bom.csv", (TB.BOM2 + BOMX).encode()))
+
+
+def _lands(ws, bom):
+    return {i["name"]: (i["status"], i["source"].get("footprint")) for i in ws._plan(bom)[2]}
+
+
+def _page(ws, name):
+    r = next(x for x in _waiting(ws, "save_footprint") if x["show"]["name"] == name)
+    return r, _shown(ws.root, r["id"])
+
+
+def _listed(shown):
+    return sorted(x.strip()[2:].split(" (")[0] for x in shown["lines"] if x.strip().startswith("- "))
+
+
+# ------------------------------------------------------------------ 1: who would take the footprint, as it is now
+@lite
+def test_the_page_lists_who_takes_the_footprint_as_the_plans_are_when_it_is_shown(tmp_path, monkeypatch):
+    """The reviewer's m2 B and m4: asked before any plan exists the page said no part would take it, for good; and a
+    line with no footprint name that takes it by its package (OPAMP2) was not listed."""
+    ws, bom = _bom_ws(tmp_path, monkeypatch)
+    err, text = _call(ws, "approve_footprint", spec=_spec(ws, "R_1206_3216Metric", "R_0603_ACME"))
+    assert err and "Not saved" in text, text
+    r, before = _page(ws, "R_0603_ACME")
+    assert "lines" not in r["show"]["facts"], r["show"]["facts"]           # no list is frozen into the request
+    assert not _listed(before) and any("as they are now" in x for x in before["lines"]), before["lines"]
+    assert not _call(ws, "librarian_run", bom=bom)[0]
+    _, after = _page(ws, "R_0603_ACME")
+    assert _listed(after) == ["RES-0603-1k", "RES-0603-2k"], after["lines"]   # not the 10k: its line names the standard land
+    assert after["shown"] != before["shown"]                                # so a yes to the old page is refused
+    try:
+        CF.grant(ws.root, r["id"], ANN, seen=before["shown"], ws=ws, log=lambda *a: None)
+        raise AssertionError("a yes to the page without the parts was carried out")
+    except ValueError as e:
+        assert "not what the page showed" in str(e), e
+    soic = dict(_spec(ws, "SOIC-8_3.9x4.9mm_P1.27mm", "ACME_SOIC-8"), pitch=1.0)
+    assert _call(ws, "approve_footprint", spec=soic)[0]
+    r2, page = _page(ws, "ACME_SOIC-8")
+    assert _listed(page) == ["OPAMP1", "OPAMP2"], page["lines"]             # OPAMP2 names no footprint: by its package
+    text = "\n".join(page["lines"])
+    assert "OPAMP2 (its BOM line names no library footprint and has the package SOIC8; held" in text, text
+    assert "may take it too" in text and "ahead of KiCad's library" in text, text
+    # the list is what happens: after the person's yes to both, exactly the listed parts have the workspace footprint
+    assert _answer(ws.root, r["id"], "yes", ANN) == 0 and _answer(ws.root, r2["id"], "yes", ANN) == 0
+    assert not _call(ws, "librarian_run", bom=bom, refresh_all=True)[0]
+    took = sorted(n for n, (_, src) in _lands(ws, bom).items() if str(src).startswith("local:ecadlib:"))
+    assert took == ["OPAMP1", "OPAMP2", "RES-0603-1k", "RES-0603-2k"], _lands(ws, bom)
+
+
+@lite
+def test_the_page_names_a_part_whose_line_names_the_footprint(tmp_path, monkeypatch):
+    from tests import test_datasheet_batch as TB
+    ws, _ = _bom_ws(tmp_path, monkeypatch)
+    bom = str(ws.save_upload("named.csv", (TB.BOM2 + "R11,1,5m,R_Shunt_ACME_WSL,ACME,WSL-5M,,Shunt 5 mOhm,\n").encode()))
+    assert not _call(ws, "librarian_run", bom=bom)[0]
+    assert _call(ws, "approve_footprint", spec=_spec(ws, "R_1206_3216Metric", "R_Shunt_ACME_WSL"))[0]
+    _, page = _page(ws, "R_Shunt_ACME_WSL")
+    assert any("RES-5m (its BOM line names this footprint; held" in x for x in page["lines"]), page["lines"]
+
+
+# ------------------------------------------------------------------ 2: the land a line names exactly is kept
+@lite
+def test_a_workspace_footprint_of_another_name_never_replaces_the_land_a_line_names(tmp_path, monkeypatch):
+    """The reviewer's m4: R_0603_ACME with a 1206's dimensions, saved on the person's yes, was then built for the
+    line that names R_0603_1608Metric, and the part released on it."""
+    ws, bom = _bom_ws(tmp_path, monkeypatch)
+    assert not _call(ws, "librarian_run", bom=bom)[0]
+    before = _lands(ws, bom)
+    assert before["RES-0603-10k"] == ("ready", "standard:Resistor_SMD:R_0603_1608Metric"), before
+    ws.approve_footprint(_spec(ws, "R_1206_3216Metric", "R_0603_ACME"))    # (the person's own save: the same files)
+    ws.approve_footprint(dict(_spec(ws, "SOIC-8_3.9x4.9mm_P1.27mm", "ACME_SOIC-8"), pitch=1.0))
+    assert not _call(ws, "librarian_run", bom=bom, refresh_all=True)[0]
+    after = _lands(ws, bom)
+    assert after["RES-0603-10k"] == before["RES-0603-10k"], after          # names R_0603_1608Metric: kept, released
+    assert after["TPS1234DSGR"] == before["TPS1234DSGR"], after            # names SOIC-8_3.9x4.9mm_P1.27mm: kept
+    assert after["LED-RED-0603"] == before["LED-RED-0603"], after
+    assert after["RES-0603-2k"][1] == "local:ecadlib:R_0603_ACME", after   # names no land: the workspace's, as before
+    assert after["RES-0603-1k"][1] == "local:ecadlib:R_0603_ACME", after   # "0603" is a package, not a land
+    assert after["OPAMP2"][1] == "local:ecadlib:ACME_SOIC-8", after
+
+
+@lite
+def test_a_workspace_footprint_still_wins_by_its_own_name_and_a_lib_library_keeps_its_place(tmp_path, monkeypatch):
+    from ecadlib import bom_triage as T
+    from ecadlib.kicad_index import KiCadIndex
+    mod = "(footprint \"X\" (layer \"F.Cu\"))"
+    for lib, name in (("ws/footprints/ecadlib.pretty", "R_0603_ACME"), ("ws/footprints/ecadlib.pretty", "R_0603_1608Metric"),
+                      ("house/House.pretty", "R_0603_House")):
+        (tmp_path / lib).mkdir(parents=True, exist_ok=True)
+        (tmp_path / lib / f"{name}.kicad_mod").write_text(mod)
+    own, house = str(tmp_path / "ws" / "footprints"), str(tmp_path / "house")
+    line = lambda fp: {"designator": "R1", "footprint": fp, "description": "Resistor 10k 0603", "value": "10k"}
+    assert T.trusted_land("Resistor_SMD:R_0603_1608Metric") == "R_0603_1608Metric" and T.trusted_land("r_0603_1608metric")
+    assert not T.trusted_land("0603") and not T.trusted_land("") and not T.trusted_land("R_0603_ACME")
+    ix = KiCadIndex([own], generated=[own])
+    assert ix.generated == {"ecadlib:R_0603_ACME", "ecadlib:R_0603_1608Metric"}
+    assert T.local_footprint(ix, line("R_0603_ACME"), "0603") == ("ecadlib:R_0603_ACME", None)          # by its name
+    assert T.local_footprint(ix, line("R_0603_1608Metric"), "0603") == ("ecadlib:R_0603_1608Metric", None)   # the person's
+    (tmp_path / "ws/footprints/ecadlib.pretty/R_0603_1608Metric.kicad_mod").unlink()                    # own replacement
+    ix = KiCadIndex([own], generated=[own])
+    assert T.local_footprint(ix, line("R_0603_1608Metric"), "0603") == (None, None)       # the trusted land is built
+    assert T.local_footprint(ix, line("Resistor_SMD:R_0603_1608Metric"), "0603") == (None, None)
+    assert T.local_footprint(ix, line(""), "0603") == (None, "ecadlib:R_0603_ACME")
+    assert T.local_footprint(ix, line("0603"), "0603") == (None, "ecadlib:R_0603_ACME")
+    assert T.local_footprint(ix, line("R_0603_Unknown"), "0603") == (None, "ecadlib:R_0603_ACME")   # no trusted land
+    # a library the person gave with --lib is theirs: by package it is taken as before, whatever the line names
+    lib = KiCadIndex([house])
+    assert lib.generated == set()
+    assert T.local_footprint(lib, line("R_0603_1608Metric"), "0603") == (None, "House:R_0603_House")
+    both = KiCadIndex([house, own], generated=[own])
+    assert T.local_footprint(both, line("R_0603_1608Metric"), "0603") == (None, "House:R_0603_House")
+    assert KiCadIndex([own]).generated == set()           # (the same folder given as --lib on the command line: a --lib)
+
+
+# ------------------------------------------------------------------ 3: C7, a show whose values are of another type
+@lite
+def test_a_request_whose_show_has_values_of_another_type_does_not_stop_the_others(tmp_path, monkeypatch):
+    import contextlib, io
+    from ecadlib.ui import server as S
+    _home(tmp_path, monkeypatch)
+    ws = tmp_path / "ws"
+    plan = _plan(ws, "awaiting_approval")
+    r = _ask(CF.ask_decision, ws, plan, "bom.csv", "U1", "approve", tool="approve_part")
+    now, p = r["asked_at"], str(plan)
+    bad = [("AAAAA2", "release_anyway", {"plan": p, "parts": [1]}), ("AAAAA3", "release_anyway", {"plan": p, "parts": 5}),
+           ("AAAAA4", "export_held", {"plan": p, "parts": [1, None, {"a": 1}], "tool": "export_parts"}),
+           ("AAAAA5", "export_held", {"plan": p, "parts": 7}), ("AAAAA6", "approve_part", {"plan": 5, "part": None, "decision": ["x"]}),
+           ("AAAAA7", "save_footprint", {"name": None, "facts": {"span": 3, "body": "x", "warnings": 4}}),
+           ("AAAAA8", "save_symbol", {"name": None, "facts": {"problems": 3}, "pins": 5}),
+           ("AAAAA9", "footprint_edit", {"plan": 1, "edit": "rename", "value": 5}),
+           ("BBBBB2", "footprint_edit", {"plan": 1, "edit": "same-net", "value": [1]}), ("BBBBB3", "spend", {"text": 5, "what": []})]
+    for rid, kind, show in bad:
+        (ws / CF.REQUESTS / f"{rid}.json").write_text(json.dumps({"id": rid, "kind": kind, "key": dict(show), "show": show,
+                                                                   "asked_at": now, "tool": "t"}))
+    got = S.confirm_list(ws)                               # /api/confirm: was a 400 for every waiting request
+    ids = [w["id"] for w in got["waiting"]]
+    assert r["id"] in ids and "AAAAA3" not in ids and "AAAAA5" not in ids, ids      # the unreadable ones are left out
+    for w in got["waiting"]:
+        assert all(isinstance(x, str) for x in w["lines"]) and isinstance(w["asks"], str), w
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        assert CF.main(["--workspace", str(ws)]) == 0      # `ecadlib confirm`: was a traceback
+    assert r["id"] in out.getvalue() and "AAAAA3" not in out.getvalue(), out.getvalue()
+    for rid, _, _ in bad:                                  # and a yes to one of them is an answer, never a crash
+        try:
+            CF.grant(ws, rid, ANN, reason="x", seen="0" * 64, log=lambda *a: None)
+            raise AssertionError(f"{rid} was carried out")
+        except ValueError:
+            pass
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        assert CF.main(["AAAAA3", "--workspace", str(ws)]) == 2
+
+
+# ------------------------------------------------------------------ 4: a host name outside ASCII
+def test_a_datasheet_link_with_a_host_name_outside_ascii_is_downloaded_as_before():
+    for url in ("https://www.würth-elektronik.de/datasheet/744043100.pdf", "https://WWW.Würth-Elektronik.com/x.pdf",
+                "https://www.xn--wrth-elektronik-zvb.de/datasheet/744043100.pdf", "https://www.микрон.рф/ds/1.pdf",
+                "https://www.村田.jp/ds.pdf", "https://www.würth-elektronik.de:8443/a b.pdf",
+                "https://katalog.we-online.de/pbs/datasheet/Würth_744043100.pdf"):
+        assert D.unsafe_download(url, public=True, resolve=False) is None, url
+    seen = []
+    orig, D._resolve = D._resolve, lambda host: seen.append(host) or ["127.0.0.1"]
+    try:                                                   # looked up, and judged, under the name the request is sent to
+        assert D.unsafe_download("https://www.würth-elektronik.de/x.pdf")
+    finally:
+        D._resolve = orig
+    assert seen == ["www.xn--wrth-elektronik-zvb.de"], seen
+    for url in ("http://１２７.0.0.1/x.pdf", "http://ｌocalhost/x.pdf", "http://127。0。0。1/x.pdf",
+                "http://ⓛocalhost/x.pdf", "http://würth\\@datasheets.example.com/x.pdf", "http://user:pw@würth.de/x.pdf",
+                "http://​würth.de/x.pdf", "http://www.wür th.de/x.pdf", "http://a..ü.de/x.pdf",
+                "http://" + "ü" * 70 + ".de/x.pdf", "http://straße.de/x.pdf"):
+        assert D.unsafe_download(url, public=False, resolve=False), url   # an address or another name once encoded, a
+    # host that cannot be encoded, or one two encoders read as two names (straße.de: strasse.de or xn--strae-oqa.de)
+
+
+def test_the_changelog_says_a_link_with_a_user_part_is_refused():
+    log = " ".join((Path(__file__).parent.parent / "CHANGELOG.md").read_text(encoding="utf-8").split("## [0.4.1]")[0].split())
+    assert "user:password@" in log and "würth" in log.lower(), "the userinfo refusal and the IDNA host are not in the changelog"
+
+
+# ------------------------------------------------------------------ 5: a save request made by hand, at the grant
+@lite
+def test_a_hand_made_save_request_is_checked_again_at_the_yes(tmp_path, monkeypatch):
+    _home(tmp_path, monkeypatch)
+    ws, bom, _ = _demo(tmp_path)
+    assert _call(ws, "approve_footprint", spec=_spec(ws, "R_0402_1005Metric", "MYPART"))[0]
+    r = _waiting(ws, "save_footprint")[0]
+    f = ws.root / CF.REQUESTS / f"{r['id']}.json"
+    for name in ("R_0603_1608Metric", "r_0603_1608metric"):               # a name the standard table has
+        spec = dict(r["key"]["spec"], name=name)
+        f.write_text(json.dumps(dict(r, key=dict(r["key"], name=name, spec=spec), show=dict(r["show"], name=name, spec=spec))))
+        page = _shown(ws.root, r["id"])
+        try:
+            CF.grant(ws.root, r["id"], ANN, seen=page["shown"], ws=ws, log=lambda *a: None)
+            raise AssertionError("a footprint was saved over MCP under a name the standard table has")
+        except ValueError as e:
+            assert "standard package table already has a footprint named" in str(e), e
+        assert not list(ws.gen_dir.glob("[Rr]_0603_1608*"))
+    spec = dict(r["key"]["spec"], name="OTHERNAME")                        # the name shown is not the one saved
+    f.write_text(json.dumps(dict(r, key=dict(r["key"], spec=spec), show=dict(r["show"], spec=spec))))
+    try:
+        CF.grant(ws.root, r["id"], ANN, seen=_shown(ws.root, r["id"])["shown"], ws=ws, log=lambda *a: None)
+        raise AssertionError("saved under another name than the one shown")
+    except ValueError as e:
+        assert "another name" in str(e), e
+    assert not list(ws.gen_dir.glob("OTHERNAME*")) and not list(ws.gen_dir.glob("MYPART*"))
+    f.write_text(json.dumps(r))                                            # the request as asked is still saved
+    assert _answer(ws.root, r["id"], "yes", ANN) == 0 and (ws.gen_dir / "MYPART.kicad_mod").is_file()
+
+
+PINS = [{"num": "1", "name": "VCC", "type": "power"}, {"num": "2", "name": "GND", "type": "power"},
+        {"num": "3", "name": "OUT", "type": "output"}]
+
+
+@lite
+def test_a_symbol_request_whose_counts_are_not_its_pins_is_not_saved(tmp_path, monkeypatch):
+    _home(tmp_path, monkeypatch)
+    ws, bom, _ = _demo(tmp_path)
+    assert _tool(ws, "preview_symbol", pins=PINS, name="ACME_REG3", save=True)[0]
+    r = _waiting(ws, "save_symbol")[0]
+    f, sch = ws.root / CF.REQUESTS / f"{r['id']}.json", ws.models / "SchLib" / "ACME_REG3.SchLib"
+    more = PINS + [{"num": str(n), "name": f"IO{n}", "type": "io"} for n in range(4, 9)]
+    f.write_text(json.dumps(dict(r, key=dict(r["key"], pins=more), show=dict(r["show"], pins=more))))   # facts: 3 pins
+    page = _shown(ws.root, r["id"])
+    assert any(x.strip().startswith("8 pins") for x in page["lines"]), page["lines"]   # the page counts the pins itself
+    try:
+        CF.grant(ws.root, r["id"], ANN, seen=page["shown"], ws=ws, log=lambda *a: None)
+        raise AssertionError("saved a symbol other than the one the request's facts name")
+    except ValueError as e:
+        assert "would not build the symbol it shows" in str(e), e
+    assert not sch.exists()
+    for pins in ("pins.csv", 5, [1, 2]):                                  # pins that are no list of pins
+        f.write_text(json.dumps(dict(r, key=dict(r["key"], pins=pins), show=dict(r["show"], pins=pins))))
+        try:
+            CF.grant(ws.root, r["id"], ANN, ws=ws, log=lambda *a: None)
+            raise AssertionError(f"saved a symbol from pins {pins!r}")
+        except ValueError:
+            pass
+    assert not sch.exists()
+
+
+# ------------------------------------------------------------------ 6: the symbol's pins on the page
+@lite
+def test_the_symbol_request_shows_its_pins(tmp_path, monkeypatch):
+    _home(tmp_path, monkeypatch)
+    ws, bom, _ = _demo(tmp_path)
+    assert _tool(ws, "preview_symbol", pins=PINS, name="ACME_REG3", save=True)[0]
+    r = _waiting(ws, "save_symbol")[0]
+    page = _shown(ws.root, r["id"])
+    text = "\n".join(page["lines"])
+    assert "3 pins in 1 part" in text and "pin 1: VCC (power)" in text and "pin 3: OUT (output)" in text, text
+    f = ws.root / CF.REQUESTS / f"{r['id']}.json"
+    swapped = [dict(PINS[0], name="GND"), dict(PINS[1], name="VCC"), PINS[2]]      # two pin names swapped in the file
+    f.write_text(json.dumps(dict(r, key=dict(r["key"], pins=swapped), show=dict(r["show"], pins=swapped))))
+    again = _shown(ws.root, r["id"])
+    assert "pin 1: GND (power)" in "\n".join(again["lines"]) and again["shown"] != page["shown"]
+    try:
+        CF.grant(ws.root, r["id"], ANN, seen=page["shown"], ws=ws, log=lambda *a: None)
+        raise AssertionError("a yes to the first pin list saved another")
+    except ValueError as e:
+        assert "not what the page showed" in str(e), e
+    f.write_text(json.dumps(r))
+    assert _answer(ws.root, r["id"], "yes", ANN) == 0 and (ws.models / "SchLib" / "ACME_REG3.SchLib").is_file()
+    big = [{"num": str(n), "name": f"P{n}", "type": "io"} for n in range(1, 201)]   # a long list is cut, and says so
+    assert _tool(ws, "preview_symbol", pins=big, name="ACME_BIG", save=True)[0]
+    lines = _shown(ws.root, _waiting(ws, "save_symbol")[0]["id"])["lines"]
+    assert any("and 100 more" in x for x in lines) and sum("pin " in x and ": P" in x for x in lines) == 100, lines[:8]

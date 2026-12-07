@@ -258,14 +258,22 @@ arguments of a tool call:
   page saves the edit under your name. The agent then runs `librarian_run` on that part to build it, and the part
   still waits for your sign-off.
 - **Saving a footprint or a symbol into the workspace library.** The librarian takes a footprint of the workspace
-  library ahead of KiCad's library and the standard package table, for every BOM line that names it or, naming none,
-  has its package, and releases the part with it. So `approve_footprint` saves nothing by itself: the call writes a
-  request, and the page shows the name, the pad count, pitch, land span and body, whether the workspace, KiCad's
-  library or the standard table already has a footprint of that name, and which parts of the workspace's plans would
-  take it. Your yes saves it; the agent has nothing more to call. A name that KiCad's library or the standard table
-  already has (`R_0603_1608Metric`) is refused outright over MCP: it would replace a trusted land for every BOM. Save
-  such a footprint yourself, in the page's footprint generator or on the command line, which work as before.
-  `preview_symbol` with `save` asks the same way before it writes a `.SchLib`.
+  library ahead of KiCad's library and the standard package table, for every BOM line that names it, and for every
+  line that has its package and names no footprint of KiCad's library or the standard table (an empty cell, `0603`,
+  a name no library has), and releases the part with it. A line that names a KiCad or standard-table footprint
+  exactly (`R_0603_1608Metric`) keeps that one, whatever the workspace holds under another name. So
+  `approve_footprint` saves nothing by itself: the call writes a request, and the page shows the name, the pad count,
+  pitch, land span and body, whether the workspace, KiCad's library or the standard table already has a footprint of
+  that name, and which parts of the workspace's plans would take it. That list is worked out each time the page shows
+  the request, from the plans as they are then (for each part: the footprint cell and package of its BOM line, asked
+  of the same selection the librarian uses). It does not read the libraries you gave with `--lib`, and a BOM the
+  librarian has not run for has no plan, so other lines of the same package may take the footprint too; the page
+  says so. Your yes saves it; the agent has nothing more to call. A name that KiCad's library or the standard table
+  already has (`R_0603_1608Metric`) is refused outright over MCP, and again when you answer: it would replace a
+  trusted land for every BOM. Save such a footprint yourself, in the page's footprint generator or on the command
+  line, which work as before. `preview_symbol` with `save` asks the same way before it writes a `.SchLib`; the page
+  lists the pins it would save (number, name, type; the first 100, then a count), and the save is refused when the
+  pins are not the ones the request counted.
 
 Your yes is for what you were shown. The page sends back, with the answer, a fingerprint of the request exactly as
 it showed it (its text, the hold reasons, what Yes does); if the request file or the part's hold reasons are
