@@ -152,7 +152,7 @@ def main(argv=None):
         nr = (rep["summary"].get("not_run") or {}).get("cases", 0)
         oc = rep["summary"].get("outcome") or {}        # the headline counts right (KiCad or the datasheet), not pass
         print(f"report: {a.out}/report.md ({o.get('right', o['pass'])}/{o['cases']} right, {o['pass']} matching KiCad; "
-              f"built wrong {len(oc.get('built_wrong') or [])})" if not nr else
+              f"{R.outcome_words(oc)})" if not nr else
               f"report: {a.out}/report.md ({nr} not run: no API key; {rep['summary']['ran']['pass']}/"
               f"{rep['summary']['ran']['cases']} of the rest pass)")
     return 0
