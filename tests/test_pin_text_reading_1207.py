@@ -259,6 +259,30 @@ def test_a_legend_still_has_to_give_each_name_its_own_number():
     _all_held(ONE_LINE, [(1, "E"), (2, "B"), (3, "C")], pin_count=3, blank=True)
 
 
+def test_a_legend_gives_a_pin_order_only_to_its_own_package():
+    # what a transistor's release rests on (librarian.pin_order): one order, and no doubt about whose order it is
+    def order(texts, land):
+        doubts = []
+        return PT.pin_orders(texts, "BEC", package=(land,), doubts=doubts), doubts
+    one = {1: "2N3904\nNPN General Purpose Amplifier\nTO-92\n1. EMITTER 2. BASE 3. COLLECTOR\n"}
+    assert order(one, "TO-92_Inline") == (["EBC"], [])
+    got, doubts = order(one, "SOT-23")                 # the family's SOT-23 part: the TO-92 legend is not its order
+    assert got == [] and doubts, (got, doubts)
+    family = {1: "2N3904 / MMBT3904\nNPN General Purpose Amplifier\nTO-92 SOT-23\n1. EMITTER 2. BASE 3. COLLECTOR\n"}
+    for land in ("SOT-23", "TO-92_Inline"):            # both packages named over the one legend
+        got, doubts = order(family, land)
+        assert got == [] and doubts, (land, got, doubts)
+    bare = {1: "NPN General Purpose Amplifier\n1. EMITTER 2. BASE 3. COLLECTOR\n"}
+    got, doubts = order(bare, "SOT-23")                # no package named anywhere
+    assert got == [] and doubts, (got, doubts)
+    apart = {1: "2N3904\nNPN General Purpose Amplifier\n1. EMITTER 2. BASE 3. COLLECTOR\n",
+             2: "Package outline TO-92\n", 3: "Package outline SOT-23\n"}
+    got, doubts = order(apart, "SOT-23")               # two packages in the PDF, none named at the legend
+    assert got == [] and doubts, (got, doubts)
+    two = {1: "MMBT3904\nSOT-23\n1. BASE 2. EMITTER 3. COLLECTOR\n", 2: "2N3904\nTO-92\n1. EMITTER 2. BASE 3. COLLECTOR\n"}
+    assert len(order(two, "SOT-23")[0]) != 1           # each page its own order: the caller takes neither
+
+
 def test_two_legends_that_differ_settle_nothing():
     # two packages on one page, each with its own order: which is this part's is not in the text
     page = "SOT-23\n1.Gate\n2.Source\n3.Drain\nSOT-323\n1.Source\n2.Gate\n3.Drain\n"
