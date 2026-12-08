@@ -7,8 +7,34 @@ whole instead of a truncated one that no later command can read.
 On Windows a rename over a file that another process has open (the web UI reading the plan, a virus scanner, a
 search indexer) fails with PermissionError for as long as it is open, where the old in-place write worked: replace()
 retries for a few seconds before giving up."""
-import contextlib, os, re, threading, time
+import contextlib, json, os, re, threading, time
 from pathlib import Path
+
+
+class StateError(ValueError):
+    """One of ecadlib's own record files holds whole JSON of the wrong shape (null, a list, a part's record that is a
+    number: a hand edit or another file saved over it). Said in plain words, exit 2 (cliutil.friendly), as a file
+    that is not JSON at all is."""
+    plain_error = True
+    hint = "restore the file from a backup or version control (it is written by ecadlib, not by hand)"
+
+
+def read_state(path, what, each=None, keys=None):
+    """A record file's JSON object. StateError when it is not an object; each: every value must be an object too
+    (a record per part); keys: {key: type} of the fields that, when there, must be of that type. A file that is not
+    JSON raises json.JSONDecodeError as before."""
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    kind = lambda v: {dict: "object", list: "list", str: "text", type(None): "null"}.get(type(v), type(v).__name__)
+    if not isinstance(data, dict):
+        raise StateError(f"{path}: not {what} (expected a JSON object, got a JSON {kind(data)})")
+    if each:
+        bad = next((k for k, v in data.items() if not isinstance(v, dict)), None)
+        if bad is not None:
+            raise StateError(f"{path}: not {what} ({str(bad)[:60]!r} is a JSON {kind(data[bad])}, not an object)")
+    for k, t in (keys or {}).items():
+        if data.get(k) is not None and not isinstance(data[k], t):
+            raise StateError(f"{path}: not {what} ({k!r} is a JSON {kind(data[k])})")
+    return data
 
 
 def report_file(stem, ext):
