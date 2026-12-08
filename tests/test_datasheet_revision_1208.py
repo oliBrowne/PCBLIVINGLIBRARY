@@ -4,12 +4,19 @@ A web search gave the iCE40 family sheet's current revision first. It names the 
 the orderable part ICE40HX8K-BG121 only in its ordering table on page 46 of 55, so the store refused it ("doesn't
 mention"), and Mouser's and DigiKey's copies of it the same way. A 2013 revision that predates the BG121 package was
 taken instead: its page 4 says "The iCE40-1K device", which the range rule read as the part numbers ICE40 to ICE41.
+
+The range rule is fixed. Taking a family sheet that names the part only further in was tried and dropped after a
+review: a board guide's bill of materials, a selector guide, a migration guide, an application note and a
+cross-reference guide all name a part on an ordering-like page, and each was taken as the part's datasheet with
+nothing to say so. Such a sheet is still refused when it is one of several links, and read but flagged when it is
+the only file (Reader._not_this_part: "unnamed", which holds the part for a check).
 """
 import tempfile
 
 from ecadlib import datasheet as D
 from tests import test_datasheet_batch as TB
 from tests.test_datasheet_downloads import Scripted
+from tests.test_ds_route import pdf_lines
 
 FILLER = " Features: low quiescent current, wide input range, thermal shutdown, small package, RoHS compliant."
 PART = "ICE40HX8K-BG121"
@@ -26,69 +33,6 @@ def test_a_density_or_a_voltage_is_no_part_number_range():
     assert D.mentions_part(["LT1761 THRU LT1763 regulators" + FILLER], "LT1762EMS8") is True
 
 
-def _family_sheet(order_page):
-    pages = [FAMILY] + ["Architecture overview: logic blocks, RAM, PLL." + FILLER] * 6
-    pages.insert(order_page, "Ordering Information. Part Number ICE40HX8K-BG121 Grade Commercial." + FILLER)
-    return pages
-
-
-def test_a_family_sheet_that_names_the_whole_part_in_its_ordering_table_at_the_back_is_taken():
-    texts = _family_sheet(6)
-    assert D.mentions_part(texts[:D.MENTION_PAGES], PART) is False             # its first pages name the family only
-    assert D.named_further_in(texts, PART) is True
-    pdf = TB.pdf_with(texts)
-    url = "https://www.latticesemi.com/view_document?document_id=49312"
-    with tempfile.TemporaryDirectory() as d:
-        st = D.PdfStore(d, Scripted({url: [pdf]}), sleep=lambda s: None)
-        data, prov = st.fetch(url, mpn=PART)
-        assert data == pdf, prov
-    assert D.Reader._not_this_part(pdf, PART) is None                          # a file taken on its name: the same
-
-
-def test_another_parts_sheet_that_lists_the_part_further_in_is_still_refused():
-    # a regulator's sheet lists the inductor to use: the whole part number is on a later page, but its first pages
-    # never name the part's own series
-    pages = ["TPS62130 3-V to 17-V 3-A Step-Down Converter" + FILLER] * 6 + \
-            ["Recommended inductors: SRP4020-2R2M (Bourns), XAL4020-222ME (Coilcraft)." + FILLER]
-    assert D.named_further_in(pages, "SRP4020-2R2M") is False
-    pdf = TB.pdf_with(pages)
-    url = "https://www.ti.com/lit/ds/symlink/tps62130.pdf"
-    with tempfile.TemporaryDirectory() as d:
-        st = D.PdfStore(d, Scripted({url: [pdf]}), sleep=lambda s: None)
-        try:
-            st.fetch(url, mpn="SRP4020-2R2M")
-            raise AssertionError("taken")
-        except D.DatasheetError as e:
-            assert "doesn't mention SRP4020-2R2M" in str(e), e
-    assert D.Reader._not_this_part(pdf, "SRP4020-2R2M") == ("unnamed", None)
-
-
-def test_only_the_whole_part_number_counts_further_in():
-    # the family's other packages (and a shorter prefix of the part) on the ordering page are not this part
-    texts = [FAMILY] * 5 + ["Ordering Information. ICE40HX8K-CB132, ICE40HX8K-CT256, ICE40HX4K-BG121." + FILLER]
-    assert D.named_further_in(texts, PART) is False
-    assert D.named_further_in(None, PART) is None                             # no text layer: can't tell
-    assert D.named_further_in([FAMILY] * 5, "") is None
-
-
-def test_a_board_guide_a_sibling_line_or_related_products_are_no_family_sheet():
-    # an evaluation board's user guide: the family on page 1, the part in its bill of materials at the back
-    guide = ["iCE40HX-8K Breakout Board User Guide. Evaluation board for the iCE40 FPGA family." + FILLER] + \
-            ["Board layout, jumpers and headers, programming the board." + FILLER] * 6 + \
-            ["Appendix B. Bill of Materials. Part Number ICE40HX8K-CT256 FPGA; FT2232H; N25Q032." + FILLER]
-    assert D.named_further_in(guide, "ICE40HX8K-CT256") is False
-    # a sibling line's "pin-compatible devices", another gate's "related products": no ordering table names them
-    sib = ["STM32F101x8 STM32F101xB Access line, ARM-based 32-bit MCU." + FILLER] * 5 + \
-          ["Pin-compatible devices: STM32F103C8T6 (performance line), STM32F102C8T6." + FILLER]
-    assert D.named_further_in(sib, "STM32F103C8T6") is False
-    logic = ["SN74LVC1G08 Single 2-Input Positive-AND Gate." + FILLER] * 5 + \
-            ["Ordering information: SN74LVC1G08DBVR. Related products: SN74LVC1G04DBVR inverter." + FILLER]
-    assert D.named_further_in(logic, "SN74LVC1G04DBVR") is False          # its first pages call it no family's sheet
-    # the part number made of two table cells ("iCE40HX8K | BG121") is not the part number
-    cells = [FAMILY] * 5 + ["Ordering Information. Device | Package: iCE40HX8K  BG121 CB132 CT256" + FILLER]
-    assert D.named_further_in(cells, PART) is False
-
-
 def test_a_range_is_two_part_numbers_alike_the_second_after_the_first():
     for text, part in (("AD5272/74. 1024-/256-Position digital rheostats", "AD5274BRM"),
                        ("ADM2582E-2587E isolated RS-485 transceivers", "ADM2587EBRWZ"),
@@ -99,22 +43,76 @@ def test_a_range_is_two_part_numbers_alike_the_second_after_the_first():
         assert D.mentions_part([text + FILLER], part) is False, text
 
 
-def test_a_pdf_that_is_no_family_sheet_is_never_read_whole():
-    from ecadlib import ds_route as DR
-    other = ["TPS62130 3-V to 17-V 3-A Step-Down Converter" + FILLER] * 200
-    pdf = TB.pdf_with(other)
-    asked, was = [], DR.page_texts
+def _refused(pdf, part, url="https://docs.maker.example/doc.pdf"):
+    with tempfile.TemporaryDirectory() as d:
+        st = D.PdfStore(d, Scripted({url: [pdf]}), sleep=lambda s: None)
+        try:
+            st.fetch(url, mpn=part)
+        except D.DatasheetError as e:
+            return str(e)
+    return None
 
-    def counted(data, limit=None):
-        asked.append(limit)
-        return was(data, limit)
-    DR.page_texts = counted
-    D._FURTHER.clear()                                                    # (another test read the same PDF)
-    try:
-        assert D.named_in_family_sheet(pdf, "SRP4020-2R2M") is False
-        assert asked == [D.MENTION_PAGES], asked                           # its first pages only
-        fam = TB.pdf_with(_family_sheet(6))
-        assert D.named_in_family_sheet(fam, PART) is True and D.named_in_family_sheet(fam, PART) is True
-        assert asked[1:] == [D.MENTION_PAGES, D.FURTHER_PAGES, D.MENTION_PAGES], asked   # read further once
-    finally:
-        DR.page_texts = was
+
+def test_a_family_sheet_that_names_the_part_only_in_its_ordering_table_is_refused_not_taken():
+    pages = [FAMILY] + ["Architecture overview: logic blocks, RAM, PLL." + FILLER] * 5 + \
+            ["Ordering Information. Part Number ICE40HX8K-BG121 Grade Commercial." + FILLER]
+    pdf = TB.pdf_with(pages)
+    why = _refused(pdf, PART, "https://www.latticesemi.com/view_document?document_id=49312")
+    assert why and f"doesn't mention {PART}" in why, why
+    assert D.Reader._not_this_part(pdf, PART) == ("unnamed", None)           # the only file: read, but flagged
+
+
+def test_another_parts_sheet_that_lists_the_part_further_in_is_refused():
+    # a regulator's sheet lists the inductor to use: the whole part number is on a later page only
+    pages = ["TPS62130 3-V to 17-V 3-A Step-Down Converter" + FILLER] * 6 + \
+            ["Recommended inductors: SRP4020-2R2M (Bourns), XAL4020-222ME (Coilcraft)." + FILLER]
+    pdf = TB.pdf_with(pages)
+    why = _refused(pdf, "SRP4020-2R2M", "https://www.ti.com/lit/ds/symlink/tps62130.pdf")
+    assert why and "doesn't mention SRP4020-2R2M" in why, why
+    assert D.Reader._not_this_part(pdf, "SRP4020-2R2M") == ("unnamed", None)
+
+
+FILL = ["Typical connection, power-up sequencing and configuration of the device are described in this section.",
+        "Each bank has its own supply; unused inputs are tied low through a resistor; see the tables below."]
+
+
+def _board_guide():
+    """An evaluation board's user guide whose cover is a picture: the FPGA in its bill of materials at the back."""
+    pages = [[], ["Introduction", "The iCE40HX-8K Breakout Board lets you evaluate the iCE40 LP/HX family of FPGAs."]
+             + FILL]
+    pages += [["Board layout and jumpers"] + FILL for _ in range(6)]
+    return pages + [["Appendix B. Bill of Materials", "Item Qty Reference Part Number Description",
+                     "1 1 U1 iCE40HX8K-CT256 FPGA, 7680 LUTs, 256-ball caBGA", "2 1 U2 FT2232HL USB to serial"]]
+
+
+def _selector_guide():
+    pages = [["Low Power FPGA Product Selector Guide 2026", "iCE40 UltraPlus Family, iCE40 LP/HX Family"] + FILL]
+    pages += [["iCE40 LP/HX Family overview", "HX8K 7680 BG121 CB132 CT256"] + FILL for _ in range(5)]
+    return pages + [["iCE40 LP/HX Family Ordering Part Numbers", "Part Number Density Package Grade",
+                     "iCE40HX8K-BG121 8K BG121 Commercial", "iCE40HX8K-CT256 8K CT256 Commercial"]]
+
+
+def _migration_guide():
+    pages = [["STM32F1 Series to GD32F1 Series Migration Guide", "Revision 1.2"] + FILL]
+    pages += [["1 Introduction", "This document helps move a design from the STM32F1 series to the GD32F1 series."]
+              + FILL for _ in range(6)]
+    return pages + [["Table 3. Part number cross reference", "ST part number GigaDevice part number Package",
+                     "STM32F103C8T6 GD32F103C8T6 LQFP48"]]
+
+
+def _cross_reference():
+    pages = [["Logic Cross-Reference Guide 2026", "74LVC1G single gates against the SN74LVC1G series"] + FILL]
+    pages += [["How to read the tables"] + FILL for _ in range(6)]
+    return pages + [["Single-gate logic", "Function Competitor part number Our part number Package",
+                     "Inverter SN74LVC1G04DBVR 74LVC1G04GV SOT753"]]
+
+
+def test_a_guide_or_cross_reference_that_names_the_part_late_is_no_datasheet():
+    for what, pages, part in (("board guide", _board_guide(), "ICE40HX8K-CT256"),
+                              ("selector guide", _selector_guide(), PART),
+                              ("migration guide", _migration_guide(), "STM32F103C8T6"),
+                              ("cross-reference", _cross_reference(), "SN74LVC1G04DBVR")):
+        pdf = pdf_lines(pages)
+        why = _refused(pdf, part)
+        assert why and f"doesn't mention {part}" in why, (what, why)
+        assert D.Reader._not_this_part(pdf, part) == ("unnamed", None), what

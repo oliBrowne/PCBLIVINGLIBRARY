@@ -529,13 +529,11 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   With no foot read, the land is still checked against the leads: each pad must reach 0.3 mm in from the shortest lead
   tip (a two-terminal part: under the body, 0.3 mm or a tenth of its length in from its end), or the read fails as
   before; a land centre read as the pad's outer end no longer passes.
-- **A family datasheet that names the part only in its ordering table is taken** (iCE40 LP/HX: ICE40HX8K-BG121 is on
-  page 46 of 55; the current revision was refused and a 2013 one without the BG121 package was taken instead). Only
-  when its first pages call it the family's sheet ("iCE40 LP/HX Family"), its first page is no board's guide,
-  application note or errata sheet, and a page with ordering words names the whole part number as a word of its own.
-  A PDF that is no such sheet is still read no further than its first pages. A size, voltage or speed after a dash is
-  no longer read as a range of part numbers ("iCE40-1K"; "LM2596-12" was LM2512 to LM2596): a range's two numbers must
-  end alike and go up (ADM2582E-2587E and AD5272/74 still count).
+- **A size, voltage or speed after a dash is no longer read as a range of part numbers** ("iCE40-1K" was the part
+  numbers ICE40 to ICE41, so a 2013 iCE40 sheet without the BG121 package was taken for ICE40HX8K-BG121; "LM2596-12"
+  was LM2512 to LM2596). A range's two numbers must end alike and go up (ADM2582E-2587E and AD5272/74 still count).
+  A family sheet that names the part only in its ordering table further in is still refused, as a board guide's
+  bill of materials or a cross-reference guide would be.
 
 ### Changed
 

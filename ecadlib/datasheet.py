@@ -4207,89 +4207,6 @@ def mentions_part(texts, mpn, short=False, whole=False):
     return False
 
 
-FURTHER_PAGES = 120                                   # pages a family sheet's ordering table is looked for on
-ORDERING = re.compile(r"\border(?:ing)?\s+(?:information|codes?|guide|numbers?|part\s+numbers?)\b|\bordering\b|"
-                      r"\borderable\b|\bpart\s+(?:numbers?|no\.?)\b", re.I)
-# the first page of a document that lists the part without being its datasheet: a board's guide (its bill of
-# materials), an errata sheet, a reference design (with OTHER_DOC: user's guides, application notes, notices)
-NOT_A_SHEET = re.compile(r"\berrata\b|\bsilicon\s+anomal|\b(?:breakout|starter|eval(?:uation)?|demo|development)\s+"
-                         r"(?:board|kit)s?\b|\breference\s+design\b", re.I)
-
-
-def named_further_in(texts, mpn):
-    """A family datasheet whose first pages name the family only, and its ordering table further in the orderable part
-    (iCE40 LP/HX, ICE40HX8K-BG121 on page 46 of 55, 2026-12-08): True when its first pages call it the part's
-    family's sheet (_family_up_front) and a page with ordering words (Ordering Information, Part Number) names the
-    whole MPN as a word of its own (never a shorter prefix: the family's other densities and packages are on the same
-    page; never across table cells). False when any of this is missing: a regulator's sheet that lists the inductor
-    to use, a board's user guide whose bill of materials names the part, a sibling line's "pin-compatible devices".
-    None when it can't be told (no text layer, no part number). Up to FURTHER_PAGES pages are read."""
-    if not texts:
-        return None
-    texts = list(texts)[:FURTHER_PAGES]
-    up = _family_up_front(texts[:MENTION_PAGES], mpn)
-    if up is not True:
-        return up
-    whole = mentions_part(texts, mpn, whole=True)
-    if not whole:
-        return whole
-    pats = _whole_words(mpn)
-    return any(ORDERING.search(t or "") and any(p.search(str(t or "").upper()) for p in pats) for t in texts)
-
-
-def _family_up_front(first, mpn):
-    """Do a PDF's first pages call it the sheet of the part's family: the part's stem (its leading letters and first
-    digits, ICE40 of ICE40HX8K-BG121, 4 characters or more) at the start of a word, with "family" or "series" a few
-    words on ("iCE40 LP/HX Family Data Sheet"), and the first page's title no board's guide, application note,
-    notice or errata -> True / False; None with no part number."""
-    key = re.sub(r"[^A-Z0-9]", "", re.split(r"[#/]", str(mpn or "").strip().upper())[0])
-    if len(key) < 4:
-        return None
-    stem = re.match(r"\d*[A-Z]+\d+", key)
-    if not stem or len(stem.group()) < 4:
-        return False
-    head = str((first or [""])[0] or "")[:300]
-    if OTHER_DOC.search(head) or NOT_A_SHEET.search(head):
-        return False
-    text = " ".join(t or "" for t in first or []).upper()
-    return bool(re.search(r"(?<![A-Z0-9])" + re.escape(stem.group()) + r"[A-Z0-9 /,+&.-]{0,30}?\b(?:FAMILY|FAMILIES|"
-                          r"SERIES)\b", text))
-
-
-def _whole_words(mpn):
-    """The MPN as a word of the text: its letters and digits in order, a space, dash or underscore allowed only where
-    it has one (ICE40HX8K-BG121 as "iCE40HX8K-BG121"); also with its reel or plating tail left off (-TR, (LF))."""
-    main = re.split(r"[#/]", str(mpn or "").strip().upper())[0]
-    forms = [main, re.sub(r"-(?:G|T|TR|R|RL|LF|PBF|E\d|T\d|R\d)$", "", re.sub(r"(?:\([A-Z0-9]{1,4}\))+$", "", main))]
-    out = []
-    for f in dict.fromkeys(forms):
-        parts = re.findall(r"[A-Z0-9]+", f)
-        if parts:
-            out.append(re.compile(r"(?<![A-Z0-9])" + r"[\s_-]?".join(map(re.escape, parts)) + r"(?![A-Z0-9])"))
-    return out
-
-
-_FURTHER = {}                                         # (the PDF's sha256, MPN) -> named_further_in, this process
-
-
-def named_in_family_sheet(data, mpn, first=None):
-    """mentions_part found no part on a PDF's first pages: is it a family sheet that names the part further in
-    (named_further_in)? Its first pages are read first (first: their text, when read already); the rest, up to
-    FURTHER_PAGES, only when those call it the part's family's sheet, and once a PDF and part this process (a PDF that
-    is no such sheet is never read whole: a 500-page handbook)."""
-    from . import ds_route as DR
-    first = DR.page_texts(data, MENTION_PAGES) if first is None else first
-    up = _family_up_front(first, mpn) if first else None
-    if up is not True:
-        return up
-    key = (hashlib.sha256(bytes(data)).hexdigest(), str(mpn))
-    if key not in _FURTHER:
-        if len(_FURTHER) > 256:
-            _FURTHER.clear()
-        _FURTHER[key] = named_further_in(DR.page_texts(data, FURTHER_PAGES), mpn)
-    return _FURTHER[key]
-
-
 # a status banner on a datasheet ("END OF LIFE", "Last Time Buy: 2027-03-31") or a drawing's title-block field
 # ("PCN 2019-114") is no notice's title: an end-of-life notice says so ("End of Life Notification")
 PCN = r"\bPCN\b(?!\s*[-#:]?\s*[\d-]+\s*$)"
@@ -4857,12 +4774,9 @@ class PdfStore:
                 other = not_a_datasheet(DR.page_texts(data, 1), NEVER_DATASHEET)   # page's link is (R-FX19-4)
                 if other:
                     raise DatasheetError(f"the PDF at {meta.get('url') or url}: {other}")
-            first = DR.page_texts(data, MENTION_PAGES)
-            said = mentions_part(first, mpn)
+            said = mentions_part(DR.page_texts(data, MENTION_PAGES), mpn)
             if said is False and (meta.get("pages") or pdf_pages(data) or 0) > MENTION_BIG:
                 said = mentions_part(DR.page_texts(data, MENTION_DEEP), mpn)
-            if said is False and named_in_family_sheet(data, mpn, first):
-                said = True                           # a family sheet: the part in its ordering table at the back
             if said is False:
                 raise DatasheetError(f"the PDF at {meta.get('url') or url} doesn't mention {mpn}")
         return data, meta
@@ -6040,12 +5954,9 @@ class Reader:
             other = not_a_datasheet(DR.page_texts(data, 1), NEVER_DATASHEET)
             if other:
                 return "other", other
-            first = DR.page_texts(data, MENTION_PAGES)
-            said = mentions_part(first, mpn)
+            said = mentions_part(DR.page_texts(data, MENTION_PAGES), mpn)
             if said is False and (pdf_pages(data) or 0) > MENTION_BIG:
                 said = mentions_part(DR.page_texts(data, MENTION_DEEP), mpn)
-            if said is False and named_in_family_sheet(data, mpn, first):
-                said = True
         except Exception:                             # a PDF whose text does not read: it cannot be told
             return "untold", None
         return None if said else ("unnamed", None) if said is False else ("untold", None)
