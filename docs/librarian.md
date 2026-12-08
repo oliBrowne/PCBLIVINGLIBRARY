@@ -309,7 +309,9 @@ this. When a BGA read names fewer than half its balls, ecadlib looks for the fil
 - Else, with `web_search_pinout = true` (the default) and `web_search` on, one web search for the device's pin-out file,
   billed and capped like the datasheet search and written to `cost.jsonl` as "web search (pin-out file)". What it
   found is written to `web_search.json` before any of it is downloaded, so a run stopped half way (Ctrl-C, a crash)
-  never pays for it again; an answer that can't be read is billed once and remembered as finding nothing. When no file
+  never pays for it again; an answer that can't be read or priced is billed once at its worst case and remembered as
+  finding nothing (so are the datasheet and package-drawing searches'). One datasheet downloaded on one run and sent
+  as its link on another is the same datasheet: it is searched for once. When no file
   it found gives pins, the search is not made again for 30 days for that datasheet (delete the entry to search sooner), and the links that may still give a file (a site that was down, a web
   page that may be a bot check, two files that disagree) are tried again on each run, for free. A search the cost cap
   cuts short says so and keeps nothing. No search is made by a read of your own assistant, an offline run or an
@@ -330,7 +332,8 @@ this. When a BGA read names fewer than half its balls, ecadlib looks for the fil
   of its own; two files that read give the same pins; and every ball the datasheet names itself has the same name in
   the file (VCCIO for the file's VCCIO1, GND for its GNDIO and IO/GCLK0 for its IO1_B3/GCLK0 agree). A file of up to
   16 MB, 60 PDF pages, 20,000 rows, 256 columns and 500,000 cells (counted in the workbook's XML before it is read,
-  whatever its parts are named and however they are written: UTF-16, a namespace prefix; a workbook with a DTD is
+  whatever its parts are named and however they are written: UTF-16 with or without a byte-order mark, a namespace
+  prefix; a workbook with a DTD is
   refused), with no run of PDF text longer than 400 characters and no glyph without a place, is read. Balls written
   with a leading zero (A01) are the grid's. A heading that lists the device with its own variants or ordering codes
   ("EPM240, EPM240G", "EPM240 and EPM240G", "EPM240T100, EPM240F100") is the device's.
@@ -355,7 +358,8 @@ this. When a BGA read names fewer than half its balls, ecadlib looks for the fil
   two-line header is never read as part of the header, the first row's wrapped cell is never read into the header, and
   a space-aligned table's two-line header is never joined by its cells (its words are not under each other).
 - A generic I/O name the file gives many balls becomes KiCad's form, IO<bank>_<ball>, with the pin's optional function
-  after a slash (IO1_E1/GCLK1); a ball whose bank the file does not give refuses the file.
+  after a slash (IO1_E1/GCLK1); the bank is its number however the file writes it (B1, Bank 1, I/O Bank 3A, 1A), or
+  its one-word name (Bottom). A ball whose bank the file does not give, or gives as no bank's name, refuses the file.
 - The pins always wait for a person's look: the review names the file, its pages or sheet and its column ("check it is
   this part's pin-out"), and the hold's fix opens the file's link. With the cross-check on, a second read of the
   datasheet is compared only with the balls the datasheet names itself (it names no others): a name with a word or a

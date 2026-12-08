@@ -210,13 +210,22 @@ def _xml_cells(z):
 
 
 def _xml_encoding(head):
-    """The encoding of an XML part by its first bytes: a UTF-16 or -32 one (by its byte-order mark, or a "<" with its
-    zero bytes) -> its codec, or None (UTF-8)."""
+    """The encoding of an XML part by its first bytes: a UTF-16 or -32 one (by its byte-order mark, or by where its
+    first character's zero bytes are, whatever that character is: "<", or a space or a line break before it) -> its
+    codec, or None (UTF-8, which has no zero byte)."""
     for bom, enc in ((b"\xff\xfe\x00\x00", "utf-32-le"), (b"\x00\x00\xfe\xff", "utf-32-be"), (b"\xff\xfe", "utf-16-le"),
-                     (b"\xfe\xff", "utf-16-be"), (b"<\x00\x00\x00", "utf-32-le"), (b"\x00\x00\x00<", "utf-32-be"),
-                     (b"<\x00", "utf-16-le"), (b"\x00<", "utf-16-be")):
+                     (b"\xfe\xff", "utf-16-be")):
         if head.startswith(bom):
             return enc
+    h = head[:4]
+    if len(h) == 4 and h[0] and not any(h[1:]):
+        return "utf-32-le"
+    if len(h) == 4 and not any(h[:3]) and h[3]:
+        return "utf-32-be"
+    if len(h) >= 2 and h[0] and not h[1]:
+        return "utf-16-le"
+    if len(h) >= 2 and not h[0] and h[1]:
+        return "utf-16-be"
     return None
 
 
@@ -1220,6 +1229,9 @@ def _cut(cells, starts):
     return row
 
 
+BANK_NUMBER = re.compile(r"(?i)(?:i/?o\s*)?(?:bank\s*|b(?=\d))?(\d+[A-Z]?)")   # a bank's number in its cell
+
+
 def named(pins):
     """[(ball, name, optional, bank)] -> [(ball, pin name)]: the file's names, but a generic I/O name the file gives
     many balls (IO) as the KiCad library writes it, IO<bank>_<ball>[/<optional function>]: one name per pin."""
@@ -1227,10 +1239,14 @@ def named(pins):
     out = []
     for ball, n, opt, bank in pins:
         if n.upper() in many:
-            digits = re.sub(r"^(?:BANK\s*|B(?=\d))", "", bank.strip(), flags=re.I) if bank else ""   # (B1, Bank 1)
-            if not digits:                        # (a bank given on a group's first row only, or none at all)
+            if not bank:                          # (a bank given on a group's first row only, or none at all)
                 raise NotThisFile(f"ball {ball} is a general I/O pin whose bank the file does not give")
-            n = f"IO{digits}_{ball}" + (f"/{opt}" if opt and not EMPTY.match(opt) else "")
+            m, b = BANK_NUMBER.fullmatch(bank.strip()), bank.strip()   # its number: B1, Bank 1, I/O Bank 3A, 1A,
+            if m:                                 # 14; else a bank named in one word (Bottom, BL) as it is
+                b = m.group(1).upper()
+            elif not re.fullmatch(r"[A-Za-z0-9]+", b) or re.fullmatch(r"(?i)bank|b|io", b):
+                raise NotThisFile(f"ball {ball} is a general I/O pin whose bank {bank[:30]!r} is no bank's name")
+            n = f"IO{b}_{ball}" + (f"/{opt}" if opt and not EMPTY.match(opt) else "")
         out.append((ball, n))
     return out
 

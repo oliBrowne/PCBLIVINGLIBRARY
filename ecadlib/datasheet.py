@@ -3785,6 +3785,30 @@ PDF_KEYWORDS = [(re.compile(p, re.I), w) for p, w in (
 MAX_DOWNLOAD = 64 * 2 ** 20
 FILE_MAX = 16 * 2 ** 20                               # a pin-out file (PdfStore.file_bytes): pinout_files.MAX_BYTES
 PAGE_MAX = 8 * 2 ** 20                                # a product page (PdfStore.page_html): its links are near its top
+
+
+def _link_digest(url):
+    """A datasheet's digest when it is sent as its link ("url" + the link's sha256, as Reader.read keys it), or None."""
+    return "url" + hashlib.sha256(url.encode()).hexdigest() if isinstance(url, str) and url else None
+
+
+def _pinout_none(st):
+    """The "searched, nothing found" entry of a part's pin-out file for its datasheet: its digest, and its link's
+    when that is another (a datasheet downloaded is known by its sha256, one sent as its link by the link's)."""
+    from . import ds_search as WS
+    entry = WS.Found.none(st["digest"])
+    return dict(entry, link=st["link"]) if st.get("link") and st["link"] != st["digest"] else entry
+
+
+def _pinout_searched(st, saved):
+    """Was the part's pin-out file searched for this datasheet, under NONE_DAYS ago: by its digest, or by its link's
+    (the same datasheet downloaded on one run, sent as its link on another)."""
+    from . import ds_search as WS
+    if WS.Found.none_for(saved, st["digest"]):
+        return True
+    link = st.get("link")
+    return bool(link) and isinstance(saved, dict) and (
+        WS.Found.none_for(saved, link) or saved.get("link") == link and WS.Found.none_for(dict(saved, none=link), link))
 DOWNLOAD_S = 120                                      # wall-clock limit for one datasheet download
 
 
@@ -5592,6 +5616,9 @@ class Reader:
                 return got
             found.drop(part)                          # it gave its PDF once and no longer does: search again
         urls = self._search_links(part, package, attempts, maker)
+        if urls is None and getattr(self, "_search_crashed", False):   # paid for, its answer unreadable: not made
+            found.put(part, WS.Found.none(WS.NO_DATASHEET))           # (and paid for) again on every run
+            return None, None
         if urls is None:                              # no search was made, or it failed: nothing is remembered
             return None, None
         for url in urls:
@@ -5673,18 +5700,24 @@ class Reader:
             self._search_crashed = True
         # a search stopped half way (the cost cap allowed no further turn, an error after some links) did not finish: _web_search does not
         # remember it as one that found nothing
-        self._search_cut = bool(err) or bool(turns) and turns[-1].get("stop_reason") == "pause_turn"
-        how = "usage" if WS.usd(model, turns) is not None and not err else "estimate"
-        usd = WS.usd(model, turns, unknown=est or 0.0)   # each turn with no usage (or no price) holds its worst case
-        # the failed request may still have been billed (a timeout, a body cut off): hold its worst case. An HTTP error
-        # response (4xx / 5xx, Client.request: no maybe_billed) or a request never sent is not billed, as _release
-        # reads it (review R-CE-4)
-        billed = getattr(err, "maybe_billed", None) if err else False
-        if err and (billed if billed is not None else getattr(err, "status", None) is None):
-            usd += est or 0.0
+        try:
+            self._search_cut = bool(err) or bool(turns) and turns[-1].get("stop_reason") == "pause_turn"
+            how = "usage" if WS.usd(model, turns) is not None and not err else "estimate"
+            usd = WS.usd(model, turns, unknown=est or 0.0)   # each turn with no usage (or no price) holds its worst case
+            # the failed request may still have been billed (a timeout, a body cut off): hold its worst case. An HTTP
+            # error response (4xx / 5xx, Client.request: no maybe_billed) or a request never sent is not billed, as
+            # _release reads it (review R-CE-4)
+            billed = getattr(err, "maybe_billed", None) if err else False
+            if err and (billed if billed is not None else getattr(err, "status", None) is None):
+                usd += est or 0.0
+            served = (turns[-1] if turns and isinstance(turns[-1], dict) else {}).get("model")
+        except Exception as e:                        # noqa: BLE001 -- an answer this code can't price, after it was
+            urls, usage, err, how, served = [], {}, e, "estimate", None   # sent: the worst case of each turn held,
+            usd = (est or 0.0) * max(1, len(turns or ()))   # and (as a crash) not made again (_search_crashed)
+            self._search_cut, self._search_crashed = False, True
         self.committed_usd += usd
         self.ledger.add({"part": part, "name": part, "model": model,
-                         "model_served": (turns[-1] if turns else {}).get("model"), "via": where,
+                         "model_served": served if isinstance(served, str) else None, "via": where,
                          "input_tokens": usage.get("input_tokens", 0), "output_tokens": usage.get("output_tokens", 0),
                          "web_searches": usage.get("web_search_requests", 0), "usd": round(usd, 6), "how": how,
                          "verdict": f"search failed: {err}" if err else f"{len(urls)} links"})
@@ -5767,6 +5800,9 @@ class Reader:
                 found.drop(key)
         if not got:
             urls = self._search_links(part, package, attempts, maker, kind="package", refs=list(codes))
+            if urls is None and getattr(self, "_search_crashed", False):   # paid for, its answer unreadable: not
+                found.put(key, WS.Found.none(prov.get("sha256")))         # made (and paid for) again on every run
+                return missing("a web search's answer could not be read")
             if urls is None:                          # no search was made, or it failed: nothing is remembered
                 return None
             for url in urls:
@@ -6152,6 +6188,9 @@ class Reader:
         st = memo[key] = {"files": [], "tried": [], "found": WS.Found(self.dir), "fkey": f"{part} pin-out file",
                           # (a PDF sent as its link: its link's)
                           "digest": prov.get("sha256") or job.get("src_hash") or WS.NO_DATASHEET,
+                          # (and its link's, as a datasheet sent as its link is known: one downloaded on one run and
+                          # sent as its link on the next is the same datasheet, never searched for twice)
+                          "link": _link_digest(job.get("url") or prov.get("url")),
                           "saved": None, "links": None, "searched": False, "cut": False, "took": {},
                           "budget": [PINOUT_DOWNLOADS], "quiet": bool(self._no_downloads())}
         files, tried, took, budget = st["files"], st["tried"], st["took"], st["budget"]
@@ -6218,7 +6257,7 @@ class Reader:
             if got in (None, "failed", "offline") or st["quiet"]:   # (a site down, offline: tried again next run)
                 return st
             if got == "page":                         # a bot check, or the file moved: no search now; the link is
-                entry = dict(WS.Found.none(st["digest"]), links=[saved])   # tried again for free, and searched
+                entry = dict(_pinout_none(st), links=[saved])   # tried again for free, and searched
                 found.put(fkey, entry)                # for after Found.none's days
                 saved = st["saved"] = entry
                 st["hold"] = True
@@ -6250,7 +6289,7 @@ class Reader:
             return st
         if st.get("hold"):                            # the saved link gave a web page this run: no search for it now
             return st
-        if WS.Found.none_for(saved, st["digest"]):    # searched for this datasheet before: not paid for again
+        if _pinout_searched(st, saved):               # searched for this datasheet before: not paid for again
             tried.append(f"a web search on {saved['at']} found no pin-out file that reads (delete \"{fkey}\" "
                          "from web_search.json to search again)")
             return st
@@ -6266,14 +6305,14 @@ class Reader:
         if cut and not urls:                          # the cost cap stopped it before it found a link
             tried.append("web search: cut short by [datasheet] max_cost_usd before it found a link")
         if urls is None and getattr(self, "_search_crashed", False):   # a search paid for whose answer could not
-            found.put(fkey, WS.Found.none(st["digest"]))   # be read: not made (and paid for) again on every run
+            found.put(fkey, _pinout_none(st))         # be read: not made (and paid for) again on every run
             st["saved"] = found.get(fkey)
             return st
         if urls is None:                              # no search was made (a cap, a failure): nothing remembered
             return st
         st.update(links=[u for u in dict.fromkeys(urls) if u not in sheet][:PINOUT_FILES], searched=True, cut=cut)
         if not cut:                                   # what was paid for is kept before anything is downloaded: a
-            entry = WS.Found.none(st["digest"])       # run stopped from here on (an error, Ctrl-C) never searches
+            entry = _pinout_none(st)                  # run stopped from here on (an error, Ctrl-C) never searches
             found.put(fkey, dict(entry, links=st["links"]) if st["links"] else entry)   # again: its links are tried
             st["saved"] = found.get(fkey)             # for free next run (_pinout_remember settles it)
         for url in st["links"]:
@@ -6307,7 +6346,7 @@ class Reader:
                                                                                     "bad link", "datasheet")]
         if st.get("searched"):
             from . import ds_search as WS
-            entry = WS.Found.none(st["digest"])
+            entry = _pinout_none(st)
             found.put(fkey, dict(entry, links=keep) if keep else entry)
         elif isinstance(saved, dict) and keep != links:
             found.put(fkey, dict(saved, links=keep) if keep else {k: v for k, v in saved.items() if k != "links"})

@@ -96,7 +96,10 @@ a minor release may change command-line options and file formats.
   what a search found is saved before anything is downloaded, so a stopped run never pays for it again; a search that
   gave no pins is not made again for 30 days for that datasheet, and the links it found that may still give a file (a
   site that was down, a web page, two files that disagree) are tried again for free; a search whose answer can't be
-  read is billed once and remembered as finding nothing. A part makes 12 downloads at most for it, 16 MB each (a
+  read or priced is billed once at its worst case and remembered as finding nothing (the datasheet and package-drawing
+  searches too), and one datasheet downloaded on one run and sent as its link on the next is searched for once. A
+  generic I/O pin's bank is its number however the file writes it ("B1", "Bank 1", "I/O Bank 3A"). A part makes 12
+  downloads at most for it, 16 MB each (a
   product page 8 MB), and its product pages leave half of them for the links kept and the search's; a file a download
   way gets (browser headers, curl_cffi, the browser) is the file, read to 16 MB at most whatever way gets it. A
   workbook's cells are counted whatever its sheet parts are named and however they are written. No search is made by an assistant's read (`--read-with-assistant`), an offline run or an

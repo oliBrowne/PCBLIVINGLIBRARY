@@ -83,7 +83,7 @@ def test_a_file_the_reader_refuses_or_a_dead_link_is_not_tried_again():
         s = []
         ext, lines = pinout_lines(search_reader(d, {T.TXT: T.altera_txt("EPM570"), gone: 404}, s, found=(T.TXT, gone)),
                                   PROV)                         # (another density's file: the reader refuses it)
-        assert ext["pins"] == [] and _ws(d)[KEY] == {"none": PROV["sha256"], "at": _ws(d)[KEY]["at"]}, _ws(d)
+        assert ext["pins"] == [] and _ws(d)[KEY]["none"] == PROV["sha256"] and "links" not in _ws(d)[KEY], _ws(d)
 
 
 def test_a_web_page_is_never_kept_as_the_file():
