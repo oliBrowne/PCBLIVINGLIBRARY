@@ -1893,7 +1893,8 @@ def _identify_tab(read, pins=None, bom=None):
     table): a tab numbered on its own but on one lead's net may take that lead's number (tab_joins); a tab numbered
     past a cut N.C. lead fits the land that numbers the tab as that lead, built with the read's number (_cut_lead,
     tab_renumber). bom: the BOM's package; when the drawing names the family without a lead count ("D2Pak
-    (TO-263AB)") and the BOM counts the same family's leads (TO-263-2), the BOM's count is the land's, but only where
+    (TO-263AB)"), or the read's name counts as the BOM does (a name taken from the BOM's package hint), and the BOM
+    counts the same family's leads (TO-263-2), the BOM's count is the land's, but only where
     the drawing agrees with it: it places exactly that many leads, or it is JEDEC's TO-263AB, two leads and the tab
     (a BOM's word alone never drops a lead the drawing places: review 2026-12-08, a regulator's full middle lead).
     Then the land's tab number may be a lead of the read on the tab's net that the count leaves out: the middle lead
@@ -1907,10 +1908,11 @@ def _identify_tab(read, pins=None, bom=None):
         return None, "the read's package name is no DPAK / D2PAK / SOT-223 family", {}
     prefix, counted = TAB_PREFIX[_norm(m.group(1).replace("\u00b2", "2"))], int(m.group(2)) if m.group(2) else None
     by_bom = None
-    if counted is None and bom:                       # the drawing names the family only: the BOM counts the leads
-        mb = TAB_FAMILY.search(str(bom).upper())
-        if mb and mb.group(2) and TAB_PREFIX[_norm(mb.group(1).replace("\u00b2", "2"))] == prefix:
-            by_bom = int(mb.group(2))
+    if bom:                                           # the BOM counts the leads: the drawing names the family only, or
+        mb = TAB_FAMILY.search(str(bom).upper())      # the read's name counts as the BOM does (it can be the BOM's
+        if mb and mb.group(2) and TAB_PREFIX[_norm(mb.group(1).replace("\u00b2", "2"))] == prefix and \
+                counted in (None, int(mb.group(2))):  # package hint: IRFS4115 "TO-263-2", 2026-12-08), never where it
+            by_bom = int(mb.group(2))                 # counts otherwise
     pos = read.get("pin_positions") or []
     try:
         tab_no = str(read["tab"]["number"])

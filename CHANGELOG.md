@@ -462,7 +462,9 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   goes). Nothing in a read tells a stub from a full lead it missed, so such a land is released only when the
   datasheet's own words name the two-lead package and the drawing places no lead there; otherwise it is built but
   held for a look. The read's own words for three leads (TO-263AA, TO-263-3, "3 Leads + Tab", "three-lead", "(3L)",
-  "3 terminals", TI's R-PSFM-G3) stop the BOM's count.
+  "3 terminals", TI's R-PSFM-G3) stop the BOM's count. A read whose name counts the leads as the BOM does (often the
+  BOM's package hint, "TO-263-2") takes the same path; before, no land fitted it and the read's own pads were built
+  (IRFS4115 in a fresh read, 2026-12-08: leads 1 and 3 and tab 4 built for KiCad's 1, 2 (tab) and 3).
 - **An in-line bridge rectifier whose datasheet prints no hole or pad size is built on KiCad's land for its case**
   (KBU4A, GBU4A, DNA40U2200GU in the 110-part benchmark: Vishay and IXYS draw the case, mark "- ~ ~ +" on it and print
   neither holes nor pin numbers). KiCad's Diode_THT lands for the KBU, KBL, GBU, GBL and GUFP cases are built exactly
