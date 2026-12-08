@@ -1335,12 +1335,17 @@ def mode_of(cfg):
     return m if m in MODES else "auto"
 
 
+DIP_CONFIRMS = ("pitch", "body_width", "body_length")   # what a second read can confirm of a rescued DIP's read
+
+
 def held_anyway(reader, job, res):
     """The hard-failing checks (ds_route.hold_reasons) of a read the librarian is sure to hold, or None. A read that
     fails one is held only after every rescue (librarian.put_datasheet: the cross-check's table settle, a checked
-    standard land or tab land the read identifies, a person's fp-edit), so it counts only when none of them can
-    apply: no standard table names its package (the caller's check), stdparts identifies no package or tab from it,
-    and no fp-edit is saved for the part. Then a second read cannot change the outcome."""
+    standard land or tab land the read identifies, a plain DIP's KiCad land (stdparts.dip_rescue), a person's
+    fp-edit), so it counts only when none of them can apply: no standard table names its package (the caller's
+    check), stdparts identifies no package or tab from it, no plain DIP whose pitch or body the read gives (a DIP
+    read with neither is held for a person whatever a second read says: nothing to compare), and no fp-edit is saved
+    for the part. Then a second read cannot change the outcome."""
     from . import ds_route as DR, stdparts as SP
     hold = DR.hold_reasons(res, job.get("fp_needed"))
     if not hold:
@@ -1349,8 +1354,13 @@ def held_anyway(reader, job, res):
     known = list((res.get("sidecar") or {}).get("package_from_pdf") or [])
     try:
         if SP.identify(spec, known[0] if len(known) == 1 else None)[0] or \
-                SP.identify_tab(spec, [(q.get("num"), q.get("name")) for q in pins])[0]:
+                SP.identify_tab(spec, [(q.get("num"), q.get("name")) for q in pins], job.get("package"))[0]:
             return None
+        if dip_possible(reader, job, spec, pins) and any(spec.get(k) is not None for k in DIP_CONFIRMS):
+            return None                               # a plain DIP drawn nowhere: KiCad's DIP land (librarian.dip_land);
+        #                                               a second read can confirm the pitch or body it stands on and the
+        #                                               names. With none of those read it is held for a person anyway
+        #                                               (the cross-check has nothing to compare), so no read is paid for
     except Exception:                                 # a read stdparts cannot judge: not sure, so it is checked
         return None
     try:
@@ -1392,7 +1402,7 @@ def run(reader, job, res, model):
         checks.append(second_read(reader, job, first, first_pins, model))
     # a table check too weak to stand alone (one field, e.g. only the pin count of a pad-table entry) can hold a part
     # but cannot accept it: when the second read could not be made, the part stays unchecked
-    standard = _settle_turn(checks) or _settle_tab(checks, res["spec"], first_pins)
+    standard = _settle_turn(checks) or _settle_tab(checks, res["spec"], first_pins, job.get("package"))
     # a second read of a package drawing found by web search reads the same pages again: it cannot tell whether that
     # drawing is this part's package, so it is no independent source (R-FX19-1)
     web = [o.get("from") for o in (job.get("prov") or {}).get("outline") or () if o.get("code") == "web search"]
@@ -1436,7 +1446,7 @@ def run(reader, job, res, model):
         out["uncompared"] = missing
     if unsure:
         out["unresolved"] = unsure
-    if (missing or unsure) and not standard_possible(job, res, first_pins):
+    if (missing or unsure) and not standard_possible(job, res, first_pins, reader):
         out["status"] = status = "self-checked"
     if pads_unchecked and status != "disagreed":
         out["pads"] = PADS_UNCHECKED
@@ -1457,18 +1467,31 @@ def uncompared(first, checks):
     return [f for f in first.get("build") or () if f not in seen]
 
 
-def standard_possible(job, res, pins=None):
+def standard_possible(job, res, pins=None, reader=None):
     """Can the librarian build a checked standard land in place of this read's own pads (librarian.put_datasheet:
-    stdparts.identify, identify_tab)? False when stdparts names none or cannot judge the read: then the read's own
-    numbers are all the footprint can come from."""
+    stdparts.identify, identify_tab, the DIP rescue)? False when stdparts names none or cannot judge the read: then the
+    read's own numbers are all the footprint can come from."""
     from . import stdparts as SP
     spec = res.get("spec") or {}
     known = list((res.get("sidecar") or {}).get("package_from_pdf") or [])
     try:
         return bool(SP.identify(spec, known[0] if len(known) == 1 else None, job.get("maker"))[0]
-                    or SP.identify_tab(spec, pins)[0])
+                    or SP.identify_tab(spec, pins, job.get("package"))[0]
+                    or dip_possible(reader, job, spec, (res.get("symbol") or {}).get("pins") or []))
     except Exception:
         return False
+
+
+def dip_possible(reader, job, spec, pins):
+    """Will librarian.dip_land build KiCad's plain DIP land for this read (stdparts.dip_job, on the same inputs: the
+    job's part search words and the reader's [datasheet] standard_land, which "off" turns it off with)? pins: the
+    symbol's pin records."""
+    from . import stdparts as SP
+    if reader is None or not job.get("data") or not hasattr(reader, "_page_texts") or \
+            str((getattr(reader, "cfg", None) or {}).get("standard_land") or "auto") == "off":
+        return False
+    return bool(SP.dip_job(spec, [q.get("num") for q in pins], job,
+                           lambda: reader._page_texts(job["data"], job.get("src_hash")))[0])
 
 
 def built_from_read(rec):
@@ -1540,7 +1563,7 @@ def _settle_turn(checks):
 ONLY_HERE = re.compile(r"only here: (.+)$")
 
 
-def _settle_tab(checks, spec, pins=None):
+def _settle_tab(checks, spec, pins=None, bom=None):
     """A power package with a tab whose read names exactly one checked tab land (stdparts.identify_tab: the drawing's
     family, the tab's number, every lead at its place, the body length), where the other source differs only in how it
     counts the tab: one pin more or less (PSMN5R2-60YL: 5 with the tab, 4 without), the tab given as an exposed pad,
@@ -1555,7 +1578,7 @@ def _settle_tab(checks, spec, pins=None):
     if not any(c["status"] == "disagreed" for c in checks):
         return None
     from . import stdparts as S
-    name, how = S.identify_tab(spec, pins)
+    name, how = S.identify_tab(spec, pins, bom)
     if name:                                          # a cut lead's number on the tab: the read's (tab_renumber)
         ren = S.tab_renumber(spec, name, pins)
         pads = {ren.get(str(p["number"]), str(p["number"])) for p in S.packages()[name]["pad_table"]["pads"]
