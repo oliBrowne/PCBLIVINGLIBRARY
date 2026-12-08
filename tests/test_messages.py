@@ -107,6 +107,10 @@ EXAMPLES = {
     "datasheet.archived": "datasheet from the Internet Archive's copy of https://x/a.pdf saved 2022-04-13 (the link gave no PDF "
                           "here): the maker may have a newer revision; check the package drawing against the current datasheet",
     "datasheet.some_pages": "only some pages were sent (pages 1-4 of 40): check nothing was missed",
+    "datasheet.pinout_file": "the pins came from the maker's pin-out file https://www.latticesemi.com/view_document?"
+                             "document_id=49386 (sheet HX8K, column 'BG121'): check it is this part's pin-out",
+    "datasheet.pinout_missing": "no pin-out file: the datasheet names few of the package's balls, and https://docs.altera."
+                                "com/x: the file does not name EPM240",
     "datasheet.outline_doc": "the package drawing came from 98ASS23174W (https://www.nxp.com/docs/en/package-information/"
                              "98ASS23174W.pdf), appended from page 55: check it is this part's package",
     "datasheet.outline_missing": "the datasheet has no drawing of this package, only its document number: 98ASS23174W (named "
@@ -419,7 +423,7 @@ def test_every_parity_field_has_a_specific_code():
 
 
 NOTE_SITES = {   # file -> number of places that append a review / verify note (each has an EXAMPLES entry above)
-    "librarian.py": 44, "datasheet.py": 11,
+    "librarian.py": 45, "datasheet.py": 11,
 }
 
 

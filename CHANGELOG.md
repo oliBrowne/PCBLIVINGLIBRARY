@@ -69,6 +69,42 @@ a minor release may change command-line options and file formats.
   number, a revision or a drawing word; never a 3D model, certificate, manual, catalogue, notice or a file on another
   host) that is short and about the part is appended like a package document. No search and nothing billed. The review
   names it, and the part waits for a person's look.
+- **A ball-grid part whose datasheet has no ball map gets its pins from the maker's pin-out file** (FPGAs and CPLDs:
+  EPM240F100, EPM1270M256, ICE40HX8K-BG121 and M2GL090T-FG484 in the 110-part benchmark were held with no pins, because
+  their datasheets point to a file of its own). When a read of a BGA names fewer than half its balls, ecadlib looks
+  for that file on the part's product pages (the BOM's links and the page its datasheet came from), then, with
+  `[datasheet] web_search_pinout` (on by default, and only while `web_search` is on), with one web search billed like
+  the datasheet search and counted in `max_cost_usd`. A spreadsheet (XLSX, XLS), a text table (tab, comma or space
+  aligned) or a PDF table is read only when its own heading names the device (never its family alone, a letter-suffix
+  variant such as EPM240Z for EPM240, or another density beside it), exactly one column is this package's (its code, or
+  its pin count and kind: F100 is "100-Pin FBGA"), every ball of the read's grid is given once with a name on a line of
+  its own, and two files that read give the same pins. Intel's own PDFs read (checked 12-08 against the real EPM240 and
+  EPM1270 files, and Lattice's iCE40 workbook, with no ball named otherwise than an independent reading of them): two
+  package headings set close enough to read as one ("100-Pin FBGA 100-Pin MBGA") are cut apart over their own balls,
+  and a long list of pin numbers run into the next column's balls is cut where that column starts. A table with a
+  second header in it, a cell wrapped over two lines (the first row's too), a footnote mark left in a name (a raised
+  digit in a PDF, a superscript in a workbook, XLS or XLSX, in UTF-16 too), two columns' headings run together in one
+  header cell, a name, optional function or bank of two words (a column set close runs into it: "CLK I", "12 IO"), two
+  balls in one cell with no comma between them, a bus index or active-low star glued to a name (DQ[0], WE*: never cut
+  off as a mark), a heading naming another device beside this one (5M240Z beside EPM240, EPM240Z beside EPM240G; a
+  list of the device's own variants or ordering codes reads), two columns that fit the package (never told apart by
+  the first row's cells) or a ball the datasheet itself names otherwise (a word or a digit more: "20 TMS", "CLK10" for
+  CLK1) refuses the file, and a caption under one table is never the next table's heading. Anything else gives no pins: the part stays held, never with half a symbol. A generic I/O name becomes
+  KiCad's IO<bank>_<ball>[/function]. The pins always wait for a person's look, and a second read of the datasheet is
+  compared only with the balls the datasheet names. The file that gave the pins is kept in `web_search.json` as
+  "<part> pin-out file" (and on disk with the PDFs: only that file), and read first on every later run, offline too;
+  what a search found is saved before anything is downloaded, so a stopped run never pays for it again; a search that
+  gave no pins is not made again for 30 days for that datasheet, and the links it found that may still give a file (a
+  site that was down, a web page, two files that disagree) are tried again for free; a search whose answer can't be
+  read or priced is billed once at its worst case and remembered as finding nothing (the datasheet and package-drawing
+  searches too), and one datasheet downloaded on one run and sent as its link on the next is searched for once. A
+  generic I/O pin's bank is its number however the file writes it ("B1", "Bank 1", "I/O Bank 3A"). A part makes 12
+  downloads at most for it, 16 MB each (a
+  product page 8 MB), and its product pages leave half of them for the links kept and the search's; a file a download
+  way gets (browser headers, curl_cffi, the browser) is the file, read to 16 MB at most whatever way gets it. A
+  workbook's cells are counted whatever its sheet parts are named and however they are written. No search is made by an assistant's read (`--read-with-assistant`), an offline run or an
+  estimate, and an `ecadlib eval` re-score or replay downloads nothing (it reads the file a live run kept). See
+  docs/librarian.md.
 
 ### Security
 
@@ -551,6 +587,14 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   With no foot read, the land is still checked against the leads: each pad must reach 0.3 mm in from the shortest lead
   tip (a two-terminal part: under the body, 0.3 mm or a tenth of its length in from its end), or the read fails as
   before; a land centre read as the pad's outer end no longer passes.
+- **A size, voltage or speed after a dash is no longer read as a range of part numbers** ("iCE40-1K" was the part
+  numbers ICE40 to ICE41, so a 2013 iCE40 sheet without the BG121 package was taken for ICE40HX8K-BG121; "LM2596-12"
+  was LM2512 to LM2596, "LM1117-33" LM1117 to LM1133). A dash between two numbers is a range when the second repeats
+  the first's letters (MAX22201-MAX22207, either way round, or MAX3221E-MAX3223) or has three digits or more and the
+  same ending (ADM2582E-2587E); a slash names the parts it lists and no others (AD5272/74 and ADM2587E/82E count,
+  MAX1617A/MAX1619 is not MAX1618).
+  A family sheet that names the part only in its ordering table further in is still refused, as a board guide's
+  bill of materials or a cross-reference guide would be.
 
 ### Changed
 

@@ -1527,8 +1527,8 @@ def billed_model(model, msg=None):
     """The model to price a response at: the one it says served it (a server-side fallback re-runs a declined request
     on another model, billed at that model's rates) when that model has a known price, else the one requested."""
     from . import datasheet as D
-    served = (msg or {}).get("model")
-    return served if served and served != model and D.price_of(served) else model
+    served = msg.get("model") if isinstance(msg, dict) else None
+    return served if isinstance(served, str) and served and served != model and D.price_of(served) else model
 
 
 def attempt_record(part, name, model, msg, via, pages_sent, pages_total, verdict, nxt=None, error=None):
