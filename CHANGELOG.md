@@ -64,9 +64,11 @@ a minor release may change command-line options and file formats.
 - **A datasheet with no package drawing gets the drawing its product page lists** (Neutrik's connectors in the
   110-part benchmark: the product sheet the BOM's page link gives has photos only, and the drawing is a PDF of its own
   on the same page). When the BOM links a maker's product page and the PDF it gave holds no drawing of the part's
-  package, the page is read again and the first PDF on it named for the part (its whole part number in the file name
-  or the link's text; never a 3D model, certificate, manual, catalogue, notice or another site's copy) that is short
-  and about the part is appended like a package document. No search and nothing billed. The review names it.
+  package, the page already fetched is looked at again (its links read from where it was served) and the first PDF on
+  it named for the part (its whole part number in the file name or the link's text, with nothing after it but a sheet
+  number, a revision or a drawing word; never a 3D model, certificate, manual, catalogue, notice or a file on another
+  host) that is short and about the part is appended like a package document. No search and nothing billed. The review
+  names it, and the part waits for a person's look.
 
 ### Security
 
@@ -502,6 +504,9 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   maker's land sizes every pad the build takes none, and the read already said so; the schema line made such a read
   "failed", so the route kept a worse answer (LTV-352T in a fresh stand-in run, 2026-12-08: the all-pages read with
   Lite-On's land was dropped for the 6-page read with no land, which built nothing). Every other schema error stands.
+  With no foot read, the land is still checked against the leads: each pad must reach 0.3 mm in from the shortest lead
+  tip (a two-terminal part: under the body, 0.3 mm or a tenth of its length in from its end), or the read fails as
+  before; a land centre read as the pad's outer end no longer passes.
 
 ### Changed
 

@@ -227,12 +227,12 @@ archive = true             # false: never ask the Internet Archive
 
 ### When the drawing is a PDF of its own on the product page
 
-Some makers' datasheets have no package drawing: a connector's product sheet can be photos and ratings only, with the drawing a separate PDF that the product page lists beside it (Neutrik). When the BOM links that product page and the PDF it gave holds no drawing of the part's package, ecadlib reads the page again and appends the first PDF on it that is named for the part (its whole part number in the file name or the link's text), like a package document the datasheet names. It is free: no search, only the page the BOM already links.
+Some makers' datasheets have no package drawing: a connector's product sheet can be photos and ratings only, with the drawing a separate PDF that the product page lists beside it (Neutrik). When the BOM links that product page and the PDF it gave holds no drawing of the part's package, ecadlib looks again at the page it already fetched and appends the first PDF on it that is named for the part, like a package document the datasheet names. It is free: no search, only the page the BOM already links.
 
-* Never a 3D model, certificate, declaration, manual, guide, catalogue section, notice, packing or ordering document, another site's copy, or a sibling part's drawing. A file whose name or link says drawing, dimensions, outline or PCB layout is tried first, at most two in all.
+* Named for the part means its whole part number in the file name or the link's text, with nothing after it but a sheet number, a revision or a drawing word: `st-nc3fbh2-da.PDF` and `NC3FBH2-DA-3.pdf` are NC3FBH2-DA's, never NC3FBH2's.
+* Never a 3D model, certificate, declaration, manual, guide, catalogue section, notice, packing or ordering document, or a file on another host than the page's. A file whose name or link says drawing, dimensions, outline or PCB layout is tried first, at most two in all. Links are read from where the page was served (after any redirect).
 * The PDF must be short (8 pages at most), not the datasheet itself, and about the part: a drawing with no text counts when its file is named for the part.
-* The part's review says the drawing came from the product page, with its link, and from which page it was appended. A part read from such a drawing is judged like any other read (a through-hole read built from its own pad table still waits for a person).
-* The page is kept in the cache folder, so a re-run does not download it again.
+* The part's review says the drawing came from the product page, with its link, and from which page it was appended. Such a part always waits for a person's look.
 
 ### Fewer pages, a model per part, and what it cost (`ds_route.py`)
 

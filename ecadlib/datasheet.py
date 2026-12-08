@@ -4576,7 +4576,8 @@ class PdfStore:
         self.ways = [w.strip() for w in ways if w.strip() in PF.TIERS]   # never the hand-off: that is always last
         self.handoff, self.prefer, self._left = handoff, {}, threading.local()
         self.refusals = []                            # (link, where, page it was on) every way refused, in order
-        self.pages = {}                               # product page link -> its HTML, as followed to the PDF (page_html)
+        self.pages = {}                               # product page link -> (its HTML, where it was served from), as
+                                                      # followed to the PDF this run (page_html)
         self.fns = {"headers": lambda url, part: PF.headers_get(url, timeout=self._headers_s()),
                     "impersonate": lambda url, part: self._tool("impersonate").get(url),
                     "browser": lambda url, part: self._tool("browser").get(url),
@@ -4767,28 +4768,18 @@ class PdfStore:
                 raise DatasheetError(f"the PDF at {meta.get('url') or url} doesn't mention {mpn}")
         return data, meta
 
-    def _keep_page(self, url, data):
-        """A product page followed to its PDF: its HTML kept for this run and in the cache folder (<stem>.html)."""
+    def _keep_page(self, url, data, final=None):
+        """A product page followed to its PDF: its HTML and the address it was served from (after any redirect: its
+        relative links point from there), kept for this run."""
         text = data.decode("utf-8", "replace") if isinstance(data, bytes) else str(data)
-        self.pages[url] = text
-        try:
-            self.dir.mkdir(parents=True, exist_ok=True)
-            (self.dir / f"{hashlib.sha256(url.encode()).hexdigest()[:24]}.html").write_text(text, encoding="utf-8")
-        except OSError:                               # a cache folder it can't write: this run's copy is enough
-            pass
+        self.pages[url] = (text, final or url)
 
     def page_html(self, url):
-        """The HTML of a product page a link was followed from (_keep_page): this run's copy, the cache folder's, or a
-        fresh download (ecadlib's own request and the [datasheet] download ways, never the hand-off) -> str or None
-        (offline and not kept, not public, refused, not HTML)."""
+        """A product page a link was followed from (_keep_page): this run's copy, else a fresh download (ecadlib's own
+        request and the [datasheet] download ways, never the hand-off) -> (html, the address it was served from), or
+        None (offline, not public, refused, not HTML)."""
         if url in self.pages:
             return self.pages[url]
-        f = self.dir / f"{hashlib.sha256(url.encode()).hexdigest()[:24]}.html"
-        try:
-            if f.exists():
-                return self.pages.setdefault(url, f.read_text(encoding="utf-8", errors="replace"))
-        except OSError:
-            pass
         if self.offline or unsafe_download(url, True):
             return None
         was = public_only()
@@ -4802,7 +4793,7 @@ class PdfStore:
         if err or not 200 <= (status or 0) < 300 or not data or not looks_html(data) or \
                 (final and final != url and unsafe_download(final, True)):
             return None
-        self._keep_page(url, data)
+        self._keep_page(url, data, final)
         return self.pages[url]
 
     def _fetch(self, url, where="", follow=True, part=None, handoff=True, _page=None, public=False):
@@ -4844,7 +4835,7 @@ class PdfStore:
             html = looks_html(data)
             link = pdf_link(data, final or url, docs=True, part=part) if html and follow else None
             if link and link != url:
-                self._keep_page(url, data)            # its other documents: the drawing (Reader._page_drawing)
+                self._keep_page(url, data, final)     # its other documents: the drawing (Reader._page_drawing)
                 try:
                     pdf, meta = self._fetch(link, where, follow=False, part=part, handoff=handoff, _page=url,
                                             public=public)
@@ -5596,7 +5587,7 @@ class Reader:
             if hashlib.sha256(b).hexdigest() == prov.get("sha256"):
                 attempts.append({"url": url, "where": where, "error": "the datasheet itself"})
                 return None
-            pages = DR.page_texts(b)
+            pages = DR.page_texts(b) or []            # None: a PDF pypdf can't read
             notice = a_notice(pages)
             if notice:                                # a change notice names the part and its package (M2GL090T)
                 attempts.append({"url": url, "where": where, "error": notice})
@@ -5942,8 +5933,9 @@ class Reader:
         page = prov.get("page_url")
         if not page or not OD.drawing_missing(texts, part, package):
             return None
-        html = self.store.page_html(page)
-        links = OD.page_drawings(html, page, part, have=(prov.get("url"), prov.get("final_url"))) if html else []
+        got = self.store.page_html(page)              # (html, where it was served from): its links point from there
+        links = OD.page_drawings(got[0], got[1], part, have=(prov.get("url"), prov.get("final_url")),
+                                 hosts=(page,)) if got else []
         own, tried = DR.page_scores(texts, part, package)[1], []
         for link in links:
             try:
@@ -5951,11 +5943,14 @@ class Reader:
             except DatasheetError as e:
                 tried.append(str(e)[:160])
                 continue
-            pages, n = DR.page_texts(b), pdf_pages(b) or 0
+            n = pdf_pages(b) or 0                     # counted first: a catalogue's text is not read for nothing
             why = "the datasheet itself" if hashlib.sha256(b).hexdigest() == prov.get("sha256") else \
-                f"{n} pages, not a drawing" if n > PAGE_DRAWING_PAGES else a_notice(pages) or \
-                (None if OD.names_it(pages, part, (), own, meta.get("url") or link) else f"names neither {part} nor "
-                 "its package")
+                f"{n} pages, not a drawing" if n > PAGE_DRAWING_PAGES else None
+            if not why:
+                pages = DR.page_texts(b) or []        # None: a PDF pypdf can't read (an image-only drawing then counts
+                why = a_notice(pages) or (            # by its file's name, as names_it says)
+                    None if OD.names_it(pages, part, (), own, meta.get("url") or link) else
+                    f"names neither {part} nor its package")
             if why:
                 tried.append(f"{link}: {why}")
                 continue
