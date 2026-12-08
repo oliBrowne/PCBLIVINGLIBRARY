@@ -355,5 +355,8 @@ D1,,SOD-123,DIODE GEN PURP 100V 150MA SOD123,1N4148W,
 def test_ordinary_lines_stay_ready(tmp_path):
     plan = _run(tmp_path, ORDINARY)
     st = {n: (i["status"], _why(i)) for n, i in plan.items()}
-    assert len(plan) == 11 and all(s == "ready" for s, _ in st.values()), st
+    # 2026-12-06: 1N4148W's SOD-123 is only the BOM's word (many makers, no size in the number, no part search
+    # offline), so it waits for that alone; the other ten stay ready (their numbers carry the size, or they have none)
+    held = {n: w for n, (s, w) in st.items() if s != "ready"}
+    assert len(plan) == 11 and list(held) == ["1N4148W"] and "package: only this BOM" in held["1N4148W"], st
     assert all(_fp(i).startswith("standard:") for i in plan.values()), {n: _fp(i) for n, i in plan.items()}

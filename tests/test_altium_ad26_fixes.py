@@ -25,7 +25,8 @@ def test_librarian_ne555_footprint_text_and_10pt_symbol_font():
     with tempfile.TemporaryDirectory() as d:
         items, _ = TL.run(d, TL.FakeHTTP({"C7593": NE555}), bom=bom)
         it = items["NE555DR"]
-        assert it["source"]["footprint"] == "easyeda:C7593", it["source"]
+        # (the synthetic NE555's SOIC-8 is the standard land's pads, sized otherwise: the standard land is built)
+        assert it["source"]["footprint"] == "standard:Package_SO:SOIC-8_3.9x4.9mm_P1.27mm", it["source"]
         hdr, _ = AL.read_schlib(Path(d) / "out" / it["symbol"]["file"])
         assert hdr["FONTNAME1"] == "Times New Roman" and hdr["SIZE1"] == "10", hdr               # Altium's default font
         # the footprint: designator on silk above the courtyard, comment on Mechanical 13 below, 1 mm / 0.15 mm
@@ -190,7 +191,7 @@ def test_part_built_by_older_version_is_built_again():
         state = json.loads(sf.read_text())
         assert state[name]["built_with"]["ecadlib"] != "0.0.1" and not state[name].get("skipped")
         # a ready part from another version is kept (updates never rebuild library parts behind its back)
-        other = "LED-RED-0603"
+        other = "TPS1234DSGR"            # (ready by itself; the LED's package is only the BOM's word, held)
         state[other]["built_with"] = {"ecadlib": "0.0.1", "rules_sha256": "old"}
         sf.write_text(json.dumps(state))
         with mock.patch.dict(os.environ, {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}, clear=True):

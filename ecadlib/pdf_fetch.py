@@ -156,7 +156,8 @@ class Impersonate:
             return self._get(url)
 
     def _get(self, url):
-        from .datasheet import MAX_DOWNLOAD, DOWNLOAD_S, public_only, redirect_refused
+        from .datasheet import MAX_DOWNLOAD, DOWNLOAD_S, _PUBLIC, public_only, redirect_refused
+        cap = getattr(_PUBLIC, "limit", None) or MAX_DOWNLOAD   # (a pin-out file's: datasheet.FILE_MAX)
         try:
             from curl_cffi import requests as cr
         except Exception as e:
@@ -185,7 +186,7 @@ class Impersonate:
             try:
                 for chunk in r.iter_content():
                     buf += chunk
-                    if len(buf) > MAX_DOWNLOAD:
+                    if len(buf) > cap:
                         break
                     if time.monotonic() - t0 > DOWNLOAD_S:
                         return 0, None, "", url, f"download too slow ({len(buf) >> 10} KB in {DOWNLOAD_S} s); stopped"
@@ -314,6 +315,7 @@ class _State:
     def __init__(self):
         self.pw = self.browser = self.ctx = self.why = self.engine = self.pid = self.proc = self.route = None
         self.warm, self.public = set(), getattr(self, "public", False)   # (kept when a dead browser is started again)
+        self.limit = None                             # the bytes a call reads at most (None: MAX_DOWNLOAD)
         self.leftover = []                            # pages to close once the call's answer has gone back
         self.own, self.opening = set(), False        # the pages get() opened itself; True while it opens one
 
@@ -621,7 +623,7 @@ class Browser:
                         size = int((r.headers or {}).get("content-length") or 0)
                     except ValueError:
                         size = 0
-                    if size > MAX_DOWNLOAD:
+                    if size > (s.limit or MAX_DOWNLOAD):
                         target = r.url
                         break
                     try:
@@ -629,8 +631,8 @@ class Browser:
                     except PWError:                   # its body went to a download
                         target = r.url
                         break
-                    if len(body or b"") > MAX_DOWNLOAD:   # no length sent: refused once read, as a download is
-                        return 0, None, "", url, f"larger than {MAX_DOWNLOAD >> 20} MB"
+                    if len(body or b"") > (s.limit or MAX_DOWNLOAD):   # no length sent: refused once read, as a
+                        return 0, None, "", url, f"larger than {(s.limit or MAX_DOWNLOAD) >> 20} MB"   # download is
                     if is_pdf(body):
                         return r.status, body, r.headers.get("content-type", ""), r.url, None
                     target = r.url                    # Chrome's PDF viewer hands back its own page instead
@@ -641,7 +643,7 @@ class Browser:
                         continue
                     return 0, None, "", url, f"the browser's download did not start in {self.timeout} s"
                 if target is not None:                # fetched again by the page: a time limit and a size cap, no file
-                    return self._fetch_in_page(page, target)
+                    return self._fetch_in_page(page, target, s.limit)
                 resp = nav.get("last")
                 if resp is None:
                     if waited < self.timeout and nav_err is None:
@@ -665,7 +667,7 @@ class Browser:
                 pass
             s.leftover.append(page)                   # closed by get() after this answer is handed back (_tidy)
 
-    def _fetch_in_page(self, page, url):
+    def _fetch_in_page(self, page, url, cap=None):
         """The PDF fetched again by the page itself: the same browser, cookies and TLS, with a time limit and
         MAX_DOWNLOAD as ecadlib's own request has. A fetch must come from the PDF's own site, so the page first moves
         to a blank page of that site, made here (the site's home page may redirect elsewhere, or to another site);
@@ -700,7 +702,7 @@ class Browser:
         if not urlparse(page.url).path.endswith("__ecadlib_blank__"):
             return 0, None, "", url, f"browser: the page went to {page.url[:120]} instead of a blank one"
         try:
-            status, ctype, n, err = page.evaluate(_FETCH_JS, [url, MAX_DOWNLOAD, int(limit * 1000)])
+            status, ctype, n, err = page.evaluate(_FETCH_JS, [url, cap or MAX_DOWNLOAD, int(limit * 1000)])
             if err:
                 return 0, None, "", url, err
             buf = bytearray()
@@ -751,6 +753,8 @@ class Browser:
                 self._worker, self._s = _Worker(), _State()
             s = self._s
             s.public = public_only()                  # (the worker thread's route check: a web search's link)
+            from .datasheet import _PUBLIC
+            s.limit = getattr(_PUBLIC, "limit", None)   # (and the size a pin-out file may be: datasheet.FILE_MAX)
             try:
                 got = self._worker.call(lambda: self._get(url, s), limit)
             except concurrent.futures.TimeoutError:   # stuck (a site that stopped sending): a new worker and browser

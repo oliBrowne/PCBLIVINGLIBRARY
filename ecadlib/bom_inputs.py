@@ -368,11 +368,13 @@ def xlsx_hidden(path):
     return out
 
 
-def xls_read(path):
+def xls_read(path, shown=False):
     """An old binary Excel workbook (.xls, Excel 97-2003) through xlrd (BSD-3; .xlsx needs no xlrd):
     ({sheet name: rows of cell values}, hidden as xlsx_hidden gives it, merged as xlsx_merged gives it). Values are
     None (empty / error cell), str, float, bool or datetime, as pandas would give them. ImportError when xlrd is not
-    installed; ValueError for a file xlrd can't read (truncated, encrypted, not a workbook)."""
+    installed; ValueError for a file xlrd can't read (truncated, encrypted, not a workbook).
+    shown=True (read_bom): a number whose cell format shows something else than the number (0.0"k": 4.7k) comes as
+    text, the number and what is shown (shown_cell)."""
     import os
     import xlrd                                                # ImportError: the caller says what to install
     with open(os.devnull, "w") as log:                         # xlrd prints its warnings; stdout is MCP's JSON-RPC
@@ -396,11 +398,58 @@ def xls_read(path):
             spans = sorted((r0, c0, r1 - 1, c1 - 1) for r0, r1, c0, c1 in (sh.merged_cells or ()))   # xlrd: ends exclusive
             if spans:
                 merged[sh.name] = spans
-            sheets[sh.name] = [[_xls_value(t, v, wb.datemode) for t, v in zip(sh.row_types(r), sh.row_values(r))]
+            sheets[sh.name] = [[_xls_value(t, v, wb.datemode, _xls_format(wb, sh, r, c) if shown else None)
+                                for c, (t, v) in enumerate(zip(sh.row_types(r), sh.row_values(r)))]
                                for r in range(sh.nrows)]          # each row only as long as its last cell
     except Exception as e:
         raise ValueError(f"{path}: not a readable Excel workbook ({type(e).__name__}: {e})") from e
     return sheets, hidden, merged
+
+
+def _xls_format(wb, sh, r, c):
+    """The number format string of an .xls cell ('0.0"k"'), or None when the workbook was opened without its
+    formatting records (the fallback open: nothing is known about the cell's format)."""
+    try:
+        if not wb.formatting_info or sh.cell_type(r, c) != 2:      # 2: XL_CELL_NUMBER
+            return None
+        return wb.format_map[wb.xf_list[sh.cell_xf_index(r, c)].format_key].format_str
+    except Exception:
+        return None
+
+
+def xlsx_number_formats(path):
+    """{sheet name: {(row, column): (number, shown_cell text)}} (0-based) for the numeric cells of an .xlsx whose number
+    format shows something else than the stored number (format_number); {} when no style of the workbook can do that, or openpyxl
+    is missing. Read in a second pass only when xl/styles.xml has such a format, so an ordinary workbook costs one
+    look at its styles."""
+    try:
+        with zipfile.ZipFile(path) as z:
+            styles = z.read("xl/styles.xml") if "xl/styles.xml" in z.namelist() else b""
+    except (zipfile.BadZipFile, OSError, KeyError, RuntimeError):
+        return {}
+    import html
+    codes = [html.unescape(c.decode("utf-8", "replace")) for c in re.findall(rb'formatCode="([^"]*)"', styles)]
+    probes = (4.7, 603.0, 40000000.0, 0.01, 0.0, -1.0)       # (round 2: the regex here asked for two backslashes
+    if not re.search(rb'numFmtId="(?:9|10|11)"', styles) and \
+            not any(format_number(x, c) is not None for c in codes for x in probes):   # where the file holds one: 0.0\k)
+        return {}
+    try:
+        import openpyxl
+        wb = openpyxl.load_workbook(path, data_only=True)
+    except Exception:
+        return {}
+    out = {}
+    for ws in wb.worksheets:
+        got = {}
+        for (r, c), cell in getattr(ws, "_cells", {}).items():
+            v = cell.value
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and not cell.is_date:
+                shown = shown_cell(v, cell.number_format)
+                if shown is not None:
+                    got[(r - 1, c - 1)] = (v, shown)
+        if got:
+            out[ws.title] = got
+    return out
 
 
 def _password_protected(path, err):
@@ -416,13 +465,189 @@ def _password_protected(path, err):
         return False
 
 
-def _xls_value(t, v, datemode):
+SHOWN = "\x1f"    # in a cell read with shown=True: '<the stored number>' SHOWN '<what the cell's format shows, or nothing>'
+
+
+_FMT_CURRENCY = re.compile(r"\[\$[^\]]*\]|[$€£¥]|\b(?:USD|EUR|GBP|CNY|RMB|JPY|CHF)\b")
+_FMT_COLOR = re.compile(r"\[(?:Black|Blue|Cyan|Green|Magenta|Red|White|Yellow|Color ?\d+)\]", re.I)
+_FMT_PLAIN = frozenset(("general", "@", "0", "0.0", "0.00", "0.000", "#,##0", "#,##0.00"))
+_FMT_BARE = "-+():!^&'~{}<>= "         # what Excel shows as typed without quotes
+FMT_MAX = 255                          # Excel takes no longer number format; a longer one is not read (held)
+
+
+def _fmt_tokens(sec):
+    """One section of a number format as [(kind, text)], or None when a character in it is not understood (a letter
+    or sign typed without quotes: 0.0µF, 0°, 0(k); a condition; a fraction's slash). Kinds: 'lit' (text shown: "k",
+    \\k, a bare - + ( ) : ! space ...; '_x' shows a space, '*x' nothing), 'dig' (0 # ?), 'dot', 'comma', 'pct',
+    'exp' (E+ / E-), 'gen' (General), 'frac' (a fraction's slash). One pass, no backtracking."""
+    out, i, n = [], 0, len(sec)
+    while i < n:
+        c = sec[i]
+        if c == '"':
+            j = sec.find('"', i + 1)
+            if j < 0:
+                return None
+            out.append(("lit", sec[i + 1:j]))
+            i = j + 1
+        elif c == "\\":
+            if i + 1 >= n:
+                return None
+            out.append(("lit", sec[i + 1]))
+            i += 2
+        elif c == "_":
+            out.append(("lit", " "))
+            i += 2
+        elif c == "*":
+            i += 2
+        elif c in "0#?":
+            out.append(("dig", c))
+            i += 1
+        elif c == ".":
+            out.append(("dot", c))
+            i += 1
+        elif c == ",":
+            out.append(("comma", c))
+            i += 1
+        elif c == "%":
+            out.append(("pct", c))
+            i += 1
+        elif c in "Ee" and sec[i + 1:i + 2] in ("+", "-"):
+            out.append(("exp", sec[i + 1]))
+            i += 2
+        elif sec[i:i + 7].lower() == "general":
+            out.append(("gen", ""))
+            i += 7
+        elif c in _FMT_BARE:
+            out.append(("lit", c))
+            i += 1
+        elif c == "/":
+            out.append(("frac", c))
+            i += 1
+        else:
+            return None
+    return out
+
+
+def _fmt_sections(f):
+    """A number format cut at the ';' that stand outside quotes."""
+    out, cur, i, quoted = [], "", 0, False
+    while i < len(f):
+        c = f[i]
+        if c == "\\" and not quoted:
+            cur, i = cur + f[i:i + 2], i + 2
+            continue
+        if c == '"':
+            quoted = not quoted
+        if c == ";" and not quoted:
+            out.append(cur)
+            cur = ""
+        else:
+            cur += c
+        i += 1
+    return out + [cur]
+
+
+def format_number(v, fmt):
+    """What Excel shows for the number v in a cell whose number format is fmt, when that differs in meaning from the
+    bare number: -> None (show the number as it is stored: General, 0.00, #,##0, a currency, a fraction) or the
+    text shown. Review 2026-12-06 (B3): a Value cell formatted 0.0"k" shows 4.7k and stores 4.7; the reader took 4.7
+    and a 4.7 ohm resistor was released. Rendered: text before / after the digits (0.0"k" -> '4.7k', 0" nF" ->
+    '100 nF', 0.0\\k -> '4.7k'), a percent format (0.01 -> '1%'), zero padding ('0000' on 603 -> '0603', "C"0000 ->
+    'C0603', 000"R" on 47 -> '047R'), and Excel's exponent format (0.00E+00 on 40000000 -> '4.00E+07': read_bom
+    reads that as any typed exponent Value). Thousands separators are left out (4,700k -> '4700k').
+    '' (shown, but not known how; read_bom holds the line) for a format that shows text and that this does not
+    render exactly as Excel does: sections by sign for a number that is not positive, a condition, thousands
+    scaling, digits the format rounds away, a '?' digit, General with text on a number Excel would shorten, text
+    between the digits, any character Excel takes unquoted that is none of 0 # ? . , (0.0µF, 0.0 Ω, 0°, 0(k)), and
+    a format longer than Excel allows (FMT_MAX). Round 2 of the review: never a text other than what the sheet
+    shows (zero padding beside text was dropped: "C"0000 on 603 gave C603)."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or not fmt:
+        return None
+    f = str(fmt).strip()
+    if f.lower() in _FMT_PLAIN:
+        return None
+    unread = ""
+    if len(f) > FMT_MAX:
+        return unread
+    bare = _FMT_CURRENCY.sub("", _FMT_COLOR.sub("", str(fmt)))
+    sections = _fmt_sections(bare)
+    toks = [_fmt_tokens(s) for s in sections[:3]]
+    text = lambda ts: ts is None or any(k == "pct" or k == "lit" and re.search(r"[^\s\-+()]", t) for k, t in ts)
+    # (a sign or brackets alone are how a format writes its negative numbers: '#,##0.00_);(#,##0.00)')
+    core = lambda ts: "".join(t if k in ("dig", "dot", "comma") else "E" if k == "exp" else "G" if k == "gen" else ""
+                              for k, t in ts or ())
+    shows = any(text(ts) for ts in toks)
+    special = any("E" in c or re.search(r",+(?:\.|$)", c) or c.replace(",", "").partition(".")[0].count("0") > 1
+                  for c in map(core, toks))                # an exponent, thousands scaling, zero padding
+    if not shows and not special:
+        return None                                        # nothing but the number: as stored
+    if any(k == "frac" for ts in toks for k, _ in ts or ()):
+        return unread if shows else None                   # a fraction (# ?/?): as stored, as before
+    if len(sections) > 1 and v <= 0 or v < 0 or toks[0] is None or shows and _FMT_CURRENCY.search(str(fmt)):
+        return unread                                      # (a currency sign beside other text: '$4.7k' is no value)
+    ts = toks[0]
+    idx = [i for i, (k, _) in enumerate(ts) if k in ("dig", "dot", "comma", "exp", "gen")]
+    if not idx or any(ts[i][0] in ("lit", "pct") for i in range(idx[0], idx[-1] + 1)):
+        return unread                                      # no digits, or text between them (0"k"0)
+    pre = "".join(t for _, t in ts[:idx[0]])
+    post = "".join(t for _, t in ts[idx[-1] + 1:])
+    c = core(ts)
+    pct = sum(1 for k, _ in ts if k == "pct")
+    if pct > 1:
+        return unread
+    x = v * 100 if pct else v
+    if c == "G":
+        whole = x == int(x) and abs(x) < 1e11
+        num = str(int(x)) if whole else repr(float(x))
+        if not whole and ("e" in num or len(num) > 11):    # Excel's General shortens these; 1e-07 is no '100n'
+            return unread
+    elif "G" in c:
+        return unread
+    elif "E" in c:
+        m = re.fullmatch(r"0(?:\.(0+))?E0{2}", c)
+        if shows or not m or ts[[k for k, _ in ts].index("exp")][1] != "+":
+            return unread if shows else None               # another exponent format: the number as stored, as before
+        return pre + f"{x:.{len(m.group(1) or '')}E}" + post
+    else:
+        if re.search(r",+(?:\.|$)", c) or c.count(".") > 1 or "?" in c:
+            return unread                                  # thousands scaling (0.0,), a ? digit (a space when unused)
+        ipart, _, frac = c.replace(",", "").partition(".")
+        if not re.fullmatch(r"#*0*", ipart) or not re.fullmatch(r"0*#*", frac) or "." in c and not frac:
+            return unread
+        num = f"{x:.{len(frac)}f}"
+        if abs(float(num) - x) > 1e-9 * max(abs(x), 1e-12):
+            return unread if shows or ipart.count("0") > 1 else None   # the format rounds the stored number: 4.75
+        whole, _, dec = num.partition(".")                             # shown as 4.8
+        keep = frac.count("0")                             # '0.0##': at least one decimal, at most three
+        dec = dec[:keep] + dec[keep:].rstrip("0")
+        if frac and not dec:
+            return unread                                  # '#.#' on 10 shows '10.'
+        whole = "" if whole == "0" and "0" not in ipart else whole.zfill(ipart.count("0"))
+        if not whole and not dec:
+            return unread
+        num = whole + ("." + dec if dec else "")
+        if not shows and not (len(num) > 1 and num[0] == "0" and num[1] != "."):
+            return None                                    # no text and no zero put before the number: as stored
+    return pre + num + post
+
+
+def shown_cell(v, fmt):
+    """The cell text for a number whose format shows something else (read_bom: bom_triage._take_shown), or None."""
+    shown = format_number(v, fmt)
+    if shown is None:
+        return None
+    from .bom_triage import _plain_number
+    return _plain_number(v) + SHOWN + shown
+
+
+def _xls_value(t, v, datemode, fmt=None):
     import datetime
     import xlrd
     if t == xlrd.XL_CELL_TEXT:
         return v
     if t == xlrd.XL_CELL_NUMBER:
-        return v
+        shown = shown_cell(v, fmt) if fmt else None
+        return v if shown is None else shown
     if t == xlrd.XL_CELL_BOOLEAN:
         return bool(v)
     if t == xlrd.XL_CELL_DATE:

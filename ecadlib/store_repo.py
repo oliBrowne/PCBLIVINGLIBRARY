@@ -8,7 +8,7 @@ its GitHub Actions run inside a checkout of the public store repository, with `p
                                    [--maintainer] [--author NAME]
     ecadlib store-repo withdraw ROOT KEY --reason TEXT [--issue URL]
     ecadlib store-repo dispute ROOT KEY --reason TEXT [--issue URL]
-    ecadlib store-repo snapshot ROOT -o snapshot.zip
+    ecadlib store-repo snapshot ROOT -o snapshot.zip        (the zip says when it was made: snapshot.json)
     ecadlib store-repo stats ROOT
 Exit 0 ok, 1 problems found (one line each), 2 cannot run (usage, no such part, not a store).
 
@@ -17,8 +17,9 @@ plus what only this side keeps: withdrawn/<ab>/<key_id>.r<rev>.json (a withdrawn
 index can never serve it, kept for the audit trail), disputes.json (why each dispute was raised) and the files of
 store_template/ (README, LICENSE, NOTICE.md, CONTRIBUTING.md, .github/ workflows, templates and CODEOWNERS) and
 ecadlib-version.txt (the ecadlib the verify workflow installs, read from the base branch). store.json also holds
-"maintainers" (their two builds with two AI models confirm: store_record.level) and "trusted" (null: everyone's evidence
-counts; a list: only those names and the maintainers').
+"maintainers" (their two builds with two AI models confirm: store_record.level) and "trusted" (a list: only the
+evidence of those names and the maintainers' counts; init writes the maintainers, since a second GitHub account is
+all it takes to add a second build, and the maintainers add contributors they have come to know; null: everyone's).
 
 Index. An entry {"key", "also", "rev", "sha256", "level", "status"} is listed in the shard of the record's own MPN and
 in the shard of every `also` code (shards go by MPN; the client looks a code up only in that code's shard). `also`
@@ -64,6 +65,7 @@ MAX_FILE = 400_000
 TEXT = (".json", ".md", ".yml", ".yaml", ".txt")
 LEGAL = ("LICENSE", "NOTICE.md")
 SNAP = ("store.json", "withdrawn.json")
+SNAP_DATE = "snapshot.json"         # in the zip only: {"made": UTC time} (store_client.SNAPSHOT_DATE)
 ZIP_TIME = (1980, 1, 1, 0, 0, 0)
 VERSION_FILE = "ecadlib-version.txt"
 CODEOWNERS = ".github/CODEOWNERS"
@@ -221,7 +223,9 @@ def init(root, name=None, maintainers=(), force=False, at=None, log=print):
     for d in ("index", "parts"):
         (root / d).mkdir(exist_ok=True)
     meta = {"schema": SK.SCHEMA, "name": name or root.resolve().name, "shards": SK.SHARDS, "min_ecadlib": __version__,
-            "maintainers": list(dict.fromkeys(maintainers)), "trusted": None, "updated": at or _now()}
+            "maintainers": list(dict.fromkeys(maintainers)), "trusted": list(dict.fromkeys(maintainers)),
+            "updated": at or _now()}       # trusted: a new store counts its maintainers' evidence only; they add the
+    #                                        contributors whose builds they have come to know (null: everyone's)
     files = {"store.json": _text(meta), "withdrawn.json": _text([]), VERSION_FILE: __version__ + "\n"}
     files.update({rel: src.read_text(encoding="utf-8") for rel, src in template_files().items()})
     owners = " ".join(f"@{m}" for m in meta["maintainers"])
@@ -439,6 +443,12 @@ def add(root, sources, dispute=False, at=None, log=print, maintainer=False, auth
             probs.append(f"{f}: refused: evidence by {other[0].get('by')!r} gives a text_hash that is not this file's "
                          "drawing (an entry attests the drawing it is shared with)")
             continue
+        other = [e for e in rec["evidence"] if SK.digest(e) not in had and "claims" in e
+                 and e.get("claims") != SR.claims_hash(rec)]
+        if other:
+            probs.append(f"{f}: refused: evidence by {other[0].get('by')!r} gives claims that are not this file's "
+                         "sources, spec, package and body height (an entry attests the record it is shared in)")
+            continue
         if not maintainer:
             mine = []
             if kid in wd:
@@ -510,7 +520,7 @@ def add(root, sources, dispute=False, at=None, log=print, maintainer=False, auth
         else:
             log(f"merged into {k} r{new['rev']}: {len(new['evidence']) - len(old['evidence'])} evidence entries, "
                 f"{len(new.get('also') or []) - len(old.get('also') or [])} codes added")
-        for line in other_drawing_notes(old, new):
+        for line in other_drawing_notes(old, new) + uncounted_notes(old, new):
             log(line)
         if level_of(new, trusted, maint) == "confirmed" and (
                 old is None or level_of(old, trusted, maint) != "confirmed"):
@@ -816,6 +826,23 @@ def other_drawing_notes(old, new):
     return out
 
 
+def uncounted_notes(old, new):
+    """Notes for the `build` entries new adds over old (None: a new record) that attest the record's drawing and still
+    do not count toward `confirmed` (store_record.uncounted: no or other claims, an old ecadlib), and one note when
+    the record is of a kind no build confirms (store_record.builds_can_confirm)."""
+    had = {SK.digest(e) for e in (old or {}).get("evidence") or [] if isinstance(e, dict)}
+    added = [e for e in new.get("evidence") or [] if isinstance(e, dict) and SK.digest(e) not in had
+             and e.get("kind") == "build" and e.get("text_hash") == new.get("text_hash")]
+    k = new["key"]["key"]
+    out = [f"note: {k}: the build by {e.get('by')!r} is merged as evidence but does not count toward confirmed: "
+           f"{SR.uncounted(new, e)}" for e in added if SR.uncounted(new, e)]
+    if added and old is not None and not SR.builds_can_confirm(new):
+        out.append(f"note: {k}: this part comes from the standard tables or the KiCad libraries, which give every "
+                   "computer the same drawing, so another build does not confirm it (a maintainer's sign-off or a "
+                   "kicad-exact entry does)")
+    return out
+
+
 def _dupes(record):
     seen, out = set(), []
     for e in record.get("evidence") or []:
@@ -916,8 +943,8 @@ def verify(root, changed=None, base=None, old=None, all_records=False, maintaine
                         not isinstance(old_rec, dict) or level_of(old_rec, trusted, maint) != "confirmed"):
                     notes.append(f"{rel}: note: this change makes {new['key']['key']} confirmed (used without a "
                                  "person looking): check who built it")
-                notes += [f"{rel}: {x}" for x in other_drawing_notes(old_rec if isinstance(old_rec, dict) else None,
-                                                                     new)]
+                base_rec = old_rec if isinstance(old_rec, dict) else None
+                notes += [f"{rel}: {x}" for x in other_drawing_notes(base_rec, new) + uncounted_notes(base_rec, new)]
         probs += [f"{rel}: {x}" for x in mine]
         if mine and isinstance(new, dict) and isinstance(new.get("key"), dict):
             failing[new["key"].get("key")] = mine[0]
@@ -960,23 +987,34 @@ def verify(root, changed=None, base=None, old=None, all_records=False, maintaine
 
 
 # ---------------------------------------------------------------- snapshot, stats
-def snapshot(root, out, log=print):
-    """A deterministic zip of store.json, withdrawn.json, index/ and parts/ (sorted names, fixed times)."""
+def snapshot(root, out, at=None, log=print):
+    """A zip of store.json, withdrawn.json, index/ and parts/ (sorted names, fixed file times) and snapshot.json
+    {"made": at}: when this snapshot was made (UTC; default now). A client dates a snapshot by that, never by its
+    download, and uses none that does not say (store_client.SNAPSHOT_MAX_AGE_S). The same store and the same `at`
+    give the same bytes."""
     root, out = Path(root), Path(out)
     _meta(root)
+    made = at or _now()
+    try:
+        ok = datetime.datetime.fromisoformat(str(made).replace("Z", "+00:00")).utcoffset() == datetime.timedelta(0)
+    except ValueError:
+        ok = False
+    if not ok or not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", str(made)):
+        raise Unusable(f"--at {made!r}: a UTC date and time like 2026-11-23T04:23:00Z")
     names = [n for n in SNAP if (root / n).is_file()]
     names += sorted(f.relative_to(root).as_posix() for f in (root / "index").glob("*.json"))
     names += sorted(f.relative_to(root).as_posix() for f in (root / "parts").glob("*/*.json"))
-    names.sort()
+    data = {n: (root / n).read_bytes() for n in names}
+    data[SNAP_DATE] = _text({"made": made}).encode("utf-8")
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_name(out.name + ".tmp")
     with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
-        for n in names:
+        for n in sorted(data):
             zi = zipfile.ZipInfo(n, ZIP_TIME)
             zi.compress_type, zi.create_system, zi.external_attr = zipfile.ZIP_DEFLATED, 3, 0o644 << 16
-            z.writestr(zi, (root / n).read_bytes())
+            z.writestr(zi, data[n])
     tmp.replace(out)
-    log(f"snapshot: {len(names)} files -> {out}")
+    log(f"snapshot: {len(names)} files, made {made} -> {out}")
     return out
 
 
@@ -1042,6 +1080,7 @@ def _parser():
     p = sub.add_parser("snapshot", help="zip the store for offline use (deterministic)")
     p.add_argument("root")
     p.add_argument("-o", "--out", default="snapshot.zip")
+    p.add_argument("--at", help=argparse.SUPPRESS)
     p = sub.add_parser("stats", help="counts by level, status, source and licence")
     p.add_argument("root")
     return ap
@@ -1063,7 +1102,7 @@ def main(argv=None):
                 print(f"  {k}: " + (", ".join(f"{n} {v}" for n, v in s[k].items()) or "-"))
             return 0
         if a.cmd == "snapshot":
-            snapshot(a.root, a.out)
+            snapshot(a.root, a.out, a.at)
             return 0
         if a.cmd == "add":
             probs = add(a.root, a.records, a.dispute, a.at, maintainer=a.maintainer, author=a.author)
