@@ -1280,9 +1280,12 @@ def read_plan(folder):
     if not f.is_file():
         return []
     try:
-        return json.loads(f.read_text(encoding="utf-8"))
+        items = json.loads(f.read_text(encoding="utf-8"))
     except ValueError:
         return []
+    from .kicad_export import check_plan           # whole JSON that is no plan (null, {}, another file's content):
+    check_plan(items, f, names_only=True)          # PlanError in plain words, not an internal error further on
+    return items
 
 
 def write_plan(plan, items, rules=None):

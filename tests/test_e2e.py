@@ -120,7 +120,8 @@ def test_golden_path_runs_from_an_empty_folder():
     assert st["STM32F103C8T6"] == ("ready", "kicad", "kicad"), st
     assert st["LM358DR"] == ("ready", "kicad", "kicad") and p["LM358DR"].get("allow"), st     # suffix match, reviewed
     assert st["RES-0603-10k"] == ("ready", "kicad", "kicad") and st["CAP-0603-100nF"] == ("ready", "kicad", "kicad"), st
-    assert st["EEPART1"] == ("ready", "easyeda", "easyeda") and p["EEPART1"].get("allow"), st  # converted, reviewed
+    # converted, reviewed; the synthetic SOT-23's pads are the standard land's, sized otherwise: that land is built
+    assert st["EEPART1"] == ("ready", "easyeda", "standard") and p["EEPART1"].get("allow"), st
     assert st["DSPART16"][0] == "ready" and p["DSPART16"].get("allow"), st        # read by Claude, released after review
     for n, doubt in (("LM358DR", "ordering suffix"), ("EEPART1", "EasyEDA C2002 conversion")):
         assert any(doubt in f for f in p[n]["allow"]["failures"]), p[n]["allow"]       # what the reviewer signed off
