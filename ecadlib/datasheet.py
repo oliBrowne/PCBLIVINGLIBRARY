@@ -5048,6 +5048,13 @@ class ResultCache:
         h = hashlib.sha256(json.dumps([part, package, pages, effort]).encode()).hexdigest()[:12]
         return f"{src_hash[:16]}-{re.sub(r'[^A-Za-z0-9.-]', '_', model)}-{schema_version()}-{h}"
 
+    def any(self):
+        """Whether any answer is saved at all (a no-key run looks in the cache only then)."""
+        try:
+            return any(f.suffix == ".json" for f in self.dir.iterdir())
+        except OSError:
+            return False
+
     @staticmethod
     def plain_key(key):
         """Is this key a plain file name, as key() makes them? A key also comes from a request folder's job.json
