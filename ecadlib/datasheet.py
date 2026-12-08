@@ -1166,6 +1166,46 @@ def message_text(msg):
                    if isinstance(b, dict) and b.get("type") == "text")
 
 
+# the feedback turn's line for an answer whose package.other_json came back empty ("x", "{}"): pin_count, the land, the
+# pins' places and a tab go there, so nothing of them was given (BCV61, C3D08060G, KBU4A, GBU4A, SM13B-GHS-TB: 12-07
+# benchmark run, each with the facts in its notes or on its pages). It asks for what is printed and lets the answer
+# list what is not, so it never asks for a value the datasheet does not give
+OTHER_JSON_EMPTY = ("other_json: the answer's package.other_json is empty, so it gives no pin_count, land, pin places "
+                    "(pin_positions / pin_sides / pins_left_right), tab or pad_table: give in other_json (as JSON "
+                    "text) every one of these that the drawing, land pattern and pin pages print, as printed there, "
+                    "and name in unresolved what they do not print")
+
+
+_FILLER = re.compile(r"\s*(?:none|n/?a|nil|null|nothing|x|-+|\{\}|\[\])?\s*\.?\s*$", re.I)   # says nothing
+
+
+def empty_other_json(msg):
+    """True when an answer in the wire shape gave package.other_json and it holds nothing ("x", "none", "{}", ""), and
+    it named nothing unresolved either: an answer that says what the pages do not print has answered for it (C3D08060G,
+    12-07 run: "{}" and nothing unresolved; review 12-07: one that lists what is missing is not asked again)."""
+    try:
+        ext = json.loads(message_text(msg))
+    except (ValueError, TypeError, AttributeError):
+        return False
+    pkg = ext.get("package") if isinstance(ext, dict) else None
+    if not isinstance(pkg, dict) or "other_json" not in pkg:
+        return False
+    if any(not _FILLER.match(str(u or "")) for u in (pkg.get("unresolved") if isinstance(pkg.get("unresolved"), list)
+                                                     else [pkg.get("unresolved")])):
+        return False
+    oj = pkg.get("other_json")
+    if isinstance(oj, dict):
+        return not oj
+    raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", str(oj or "").strip())
+    if "{" not in raw:
+        return not raw.startswith("[")
+    try:
+        got = json.loads(raw[raw.index("{"):raw.rindex("}") + 1])
+    except ValueError:
+        return False
+    return isinstance(got, dict) and not got
+
+
 def parse_message(msg):
     if not isinstance(msg, dict):
         raise DatasheetError("response is not a message object; rejected")
@@ -1767,14 +1807,19 @@ def _tht_layout(spec):
 def dip_table(spec):
     """True when a pad table is a plain DIP: two columns of N/2 through-hole pins 2.54 mm apart, the columns 300, 400,
     600 or 900 mil apart, numbered down one column and back up the other (counter-clockwise from pin 1)."""
+    return dip_axis(spec) is not None
+
+
+def dip_axis(spec):
+    """"x" or "y", the axis across a plain DIP's two columns (dip_table), or None for any other pad table."""
     got = _tht_layout(spec)
     if not got or got[2]:                             # a mounting hole or shield beside the pins: not a plain DIP
-        return False
+        return None
     pins = got[0]
     n = len(pins)
     if n < 4 or n % 2:
-        return False
-    for xy in ((lambda p: p["x"], lambda p: p["y"]), (lambda p: p["y"], lambda p: p["x"])):
+        return None
+    for axis, xy in (("x", (lambda p: p["x"], lambda p: p["y"])), ("y", (lambda p: p["y"], lambda p: p["x"]))):
         across, along = xy
         cols = sorted({round(across(p), 2) for p in pins})
         if len(cols) != 2 or not any(abs(cols[1] - cols[0] - w) <= 0.1 for w in DIP_ROWS):
@@ -1793,8 +1838,8 @@ def dip_table(spec):
         other = by[cols[1] if col is by[cols[0]] else cols[0]]
         back = [str(p["num"]) for p in (other[::-1] if col[0] is one else other)]
         if down == [str(i) for i in range(1, n // 2 + 1)] and back == [str(i) for i in range(n // 2 + 1, n + 1)]:
-            return True
-    return False
+            return axis
+    return None
 
 
 HOLES_UNREAD = re.compile(r"\s*(drill|holes?|land(\s+pattern)?|pad[ _]table)\b", re.I)
@@ -1927,17 +1972,29 @@ def body_on_holes(spec):
     """The hold line when a through-hole part's body outline (pad_table body) runs through its pin holes: an edge
     within a hole's radius of a whole row of pins, so the housing behind the row was not read (benchmark 2026-10-23,
     zoom run: S13B-EH side entry read 0 to 6.7 mm from the hole row, the mating side only; KiCad's housing reaches
-    1.5 mm behind the row, so the courtyard was 0.55 mm short). None otherwise."""
+    1.5 mm behind the row, so the courtyard was 0.55 mm short). None otherwise. A plain DIP's (dip_table) two columns
+    are not tested when the body sits between or on them, centred, and is as wide as the body_width the read gives: a
+    ceramic DIP is as wide as its row spacing (UCC1895J, TI's J package, C max 7.62 mm on 7.62 mm rows: held in the
+    12-07 benchmark run with KiCad's pads exactly); its ends still are, and a body wider than the columns, off their
+    centre or narrower than the read's body_width still holds."""
     got = _tht_layout(spec) if spec.get("package_type") in DRAWN_TABLE and (spec.get("pad_table") or {}).get("body") \
         else None                                     # (a body from body_length x body_width is the moulding's: a
     if not got or not got[1]:                         # DIP's sits between its rows, CDIP up to the row spacing)
         return None
     pins, (x1, y1, x2, y2), _ = got
+    dip = dip_axis(spec)
     r = min(min(p["drill"]) if isinstance(p.get("drill"), (tuple, list)) else p.get("drill") or 0.8 for p in pins) / 2
-    for coord, edges in ((lambda p: p["y"], (y1, y2)), (lambda p: p["x"], (x1, x2))):
+    for axis, coord, edges in (("y", lambda p: p["y"], (y1, y2)), ("x", lambda p: p["x"], (x1, x2))):
         rows = {}
         for p in pins:
             rows.setdefault(round(coord(p), 2), []).append(p)
+        if axis == dip:                               # the DIP's two columns, and the body across them: on a column
+            (c0, c1), (lo, hi) = sorted(rows), sorted(edges)       # is within a hole of it, as the test below has it
+            bw = [v for v in (_dim(spec.get("body_width")) or ()) if isinstance(v, (int, float))] \
+                if spec.get("body_width") else []     # and as wide as the body the read gives (a relay's housing read
+            if bw and min(bw) - 0.15 <= hi - lo <= max(bw) + 0.15 and \
+                    lo >= c0 - r and hi <= c1 + r and abs((lo + hi) - (c0 + c1)) / 2 <= 0.1:
+                continue                              # only between its pins is narrower: review 12-07, second round)
         for c, row in rows.items():
             if len(row) >= 2 and any(abs(e - c) < r for e in edges):
                 return ("no footprint: the body outline read runs through a row of pin holes, so the housing behind "
@@ -4304,6 +4361,69 @@ def _nat64_ipv4(ip):
     return [ipaddress.IPv4Address(bytes(x)) for x in (b[12:16], b[6:8] + b[9:11], b[7:8] + b[9:12], b[9:13])]
 
 
+UNSURE_SERVER = ("written so that its server cannot be read for certain (before the path: a backslash, a blank, a "
+                 "control character, a user@ part, or a server name with letters outside ASCII that does not "
+                 "encode to one certain name)")
+
+
+def _idna_host(host):
+    """A host name with letters outside ASCII (www.würth-elektronik.de) as it is sent on the wire
+    (www.xn--wrth-elektronik-zvb.de), or None when that is not certain: the name cannot be encoded; Python's encoder
+    and the HTTP client's (`requests`, as it prepares the address) give two names (straße.de: strasse.de to one,
+    xn--strae-oqa.de to the other); or it encodes to plain ASCII, i.e. it is an ordinary name or an address written
+    in look-alike characters (full-width "127.0.0.1", a circled "localhost")."""
+    from urllib.parse import urlsplit
+    try:
+        ours = host.encode("idna").decode("ascii").lower()
+    except (UnicodeError, ValueError):
+        return None
+    try:
+        from requests.models import PreparedRequest
+    except ImportError:
+        PreparedRequest = None
+    if PreparedRequest is not None:                   # the name as the HTTP client itself would send it
+        try:
+            sent = PreparedRequest()
+            sent.prepare_url(f"http://{host}/", None)
+            if (urlsplit(sent.url).hostname or "").lower() != ours:
+                return None
+        except Exception:
+            return None
+    return ours if any(label.startswith("xn--") for label in ours.split(".")) else None
+
+
+def _one_server(url, host, sent=None):
+    """Does every program read the same server out of this link? The link's part before its path (scheme://host:port)
+    goes through keyhosts.split_host, the reading a key's server is judged by: a backslash, a blank or control
+    character, a user@ part, or a host the HTTP client would send to under another name is not one server
+    (review 2026-12-06, S3: "http://127.0.0.1:80\\@datasheets.example.com/x.pdf" is datasheets.example.com to
+    urlsplit and 127.0.0.1 to requests, which made the request). host: what urlsplit read; it must be that server.
+    An address in a form split_host does not take (an IPv4 address inside an IPv6 one, a zone) is left to the
+    address checks, which refuse what they must; a backslash later in the path names no other server.
+    sent: the IDNA form of a host name outside ASCII (_idna_host): the link is judged with that name in its place."""
+    import ipaddress
+    from .keyhosts import _ODD, split_host
+    m = re.match(r"\s*([A-Za-z][A-Za-z0-9+.-]*://[^/?#]*)", str(url))
+    if not m:
+        return False
+    if sent:                                          # a name outside ASCII: the link's server part must be that
+        a = re.fullmatch(r"([A-Za-z][A-Za-z0-9+.-]*://)([^@\\:\[\]]+)(:\d*)?", m.group(1))      # name and a port,
+        if not a or _ODD.search(m.group(1)) or a.group(2).lower().rstrip(".") != host.lower().rstrip("."):
+            return False                              # nothing else; then judged as the name it is sent under
+        got = split_host(a.group(1) + sent + (a.group(3) or ""))
+        return got is not None and got[1] == sent.rstrip(".")
+    got = split_host(m.group(1))
+    if got is not None:
+        return got[1] == host.lower().rstrip(".")
+    if _ODD.search(m.group(1)) or "@" in m.group(1):
+        return False
+    try:                                              # a literal address split_host has no form for: judged below
+        ipaddress.ip_address(host.split("%")[0])
+        return True
+    except ValueError:
+        return False
+
+
 def unsafe_download(url, public=False, resolve=True):
     """Why a datasheet link must not be downloaded, or None: only http(s), and never this machine (loopback), a
     link-local address (cloud metadata at 169.254.169.254) or another non-routable address. A datasheet link comes
@@ -4328,6 +4448,14 @@ def unsafe_download(url, public=False, resolve=True):
         return f"{u.scheme or 'no'} scheme: only http(s) links are downloaded"
     if not host:
         return "no host"
+    sent = None
+    if not host.isascii():                            # www.würth-elektronik.de: checked, and looked up, under the
+        sent = _idna_host(host)                       # name the request is sent to (IDNA), as before 2026-12-06
+        if not sent:
+            return UNSURE_SERVER
+    if not _one_server(url, host, sent):
+        return UNSURE_SERVER
+    host = sent or host
     if _NO_FETCH_HOSTS.fullmatch(host):
         return f"{host} is this machine or a cloud metadata service"
     numeric = _numeric_ipv4(host)
@@ -4919,6 +5047,14 @@ class ResultCache:
         h = hashlib.sha256(json.dumps([part, package, pages, effort]).encode()).hexdigest()[:12]
         return f"{src_hash[:16]}-{re.sub(r'[^A-Za-z0-9.-]', '_', model)}-{schema_version()}-{h}"
 
+    @staticmethod
+    def plain_key(key):
+        """Is this key a plain file name, as key() makes them? A key also comes from a request folder's job.json
+        (ds_assistant.forget_replaced), which anything writing there can change: "../../x/victim" named a file
+        outside the cache to delete (review 2026-12-06, S7). Such a key reads nothing, writes nothing and deletes
+        nothing."""
+        return isinstance(key, str) and bool(re.fullmatch(r"[A-Za-z0-9._-]+", key)) and key.strip(".") != ""
+
     def _load(self, f):
         try:
             rec = json.loads(f.read_text(encoding="utf-8")) if f.exists() else None
@@ -4931,6 +5067,8 @@ class ResultCache:
         answer this parser reads that an earlier one rejected (put_rejected) is the record, marked reparsed. With no
         answer under this schema, one read under the schema before its ADDED_FIELDS is the record, marked
         legacy_schema (the same request less the new optional fields: a re-score or a re-run stays free)."""
+        if not self.plain_key(key):
+            return None
         rec = self._get(key)
         seg = f"-{schema_version()}-"
         if rec is None and not key.startswith("check-") and seg in key:
@@ -4954,7 +5092,10 @@ class ResultCache:
 
     def forget(self, key):
         """Drop what is cached for this request (its record and a rejected answer): your assistant replaced its answer,
-        so the next read takes the new one (ds_assistant.forget_replaced)."""
+        so the next read takes the new one (ds_assistant.forget_replaced). False: not dropped (the file is held
+        open, or the key is no plain file name: nothing is deleted on its word)."""
+        if not self.plain_key(key):
+            return False
         for f in (self.dir / f"{key}.json", self.dir / "rejected" / f"{key}.json"):
             try:
                 f.unlink()
@@ -4968,6 +5109,8 @@ class ResultCache:
         """Keep an answer the parser rejected, apart from the answers it reads: a later parser fix reads it again for free
         (S28B-PHDSS, live benchmark 2026-10-23: "0.7 +0.1/0" was rejected and only the error was kept, so checking the
         fix meant paying for the read again)."""
+        if not self.plain_key(key):
+            raise ValueError("the cache key is not a plain file name")
         (self.dir / "rejected").mkdir(parents=True, exist_ok=True)
         write_text_atomic(self.dir / "rejected" / f"{key}.json", json.dumps(rec, indent=1))
 
@@ -4988,6 +5131,8 @@ class ResultCache:
         return None
 
     def put(self, key, rec):
+        if not self.plain_key(key):
+            raise ValueError("the cache key is not a plain file name")
         self.dir.mkdir(parents=True, exist_ok=True)
         write_text_atomic(self.dir / f"{key}.json", json.dumps(rec, indent=1))   # own temp file per writer
 
@@ -5872,9 +6017,7 @@ class Reader:
             if rec is None:
                 return job
             kind, why, res = self._judge(job, rec)
-            gaps = len(((res or {}).get("spec") or {}).get("unresolved") or []) + len(why)
-            eff = DR.effective_kind(kind, why, (res or {}).get("spec"))   # incomplete + a hard failure: as failed
-            rank = ({"ok": 2, "incomplete": 1}.get(eff, 0), -gaps) if "message" in rec else (-1, 0)
+            rank = self._answer_rank(kind, why, res) if "message" in rec else (-1, 0)
             done = job["route"]["attempts"] + [{"model": job["model"], "pages": len(job["offset"]) if isinstance(job["offset"], list)
                                                 else "all", "verdict": kind, "why": why[:4], "via": rec.get("via"),
                                                 "served": (rec.get("message") or {}).get("model"),
@@ -6319,14 +6462,21 @@ class Reader:
         send, cl = self._send_fn(job)
         judge = lambda m: self._verdict(job, m)
         n_att = len((job.get("route") or {}).get("attempts") or []) + 1
-        # one feedback turn, only where the route would otherwise stop on a failing answer (a stronger model or more
-        # pages come first), and only within [datasheet] max_attempts answers per part
-        allow = "rung" in job and n_att + 1 <= self.router.max_attempts and \
-            self.router.next_step(job["rung"], job["level"], len(job["levels"]), "failed", n_att) is None
+
+        # one feedback turn, only where the route stops on this answer (a stronger model or more pages come first), by
+        # the route's own verdict of it: an answer the route keeps (ok, or incomplete at its last step) whose failing
+        # check only the feedback turn asks about (a land left in the notes, an empty other_json) stops the route as
+        # well (BCV61, 12-07 benchmark run: ok at 6 of 13 pages, its land never asked for); and only within
+        # [datasheet] max_attempts answers per part
+        def allow(msg):
+            if "rung" not in job or n_att + 1 > self.router.max_attempts:
+                return False
+            kind = self._judge(job, {"message": msg, "model": job.get("model")})[0]
+            return self.router.next_step(job["rung"], job["level"], len(job["levels"]), kind, n_att) is None
         redo = 2 if "split_steps" in inf["plan"]["rails"] else 1   # the steps' redo is one step, with its retry
         guard = lambda b: self._guard_cost([dict(job, body=b, sync=True, calls=redo)])   # the feedback turn too
         try:
-            return LR.ask(job, inf, send, judge, cl, allow_feedback=allow, guard=guard)
+            return LR.ask(job, inf, send, judge, cl, allow_feedback=allow, guard=guard, prefer=self._prefer(job, n_att))
         except APIError:
             raise                                     # no answer came back: nothing to record
         except DatasheetError as e:                   # the rails gave up (steps off-format, family too hard, no text):
@@ -6362,9 +6512,10 @@ class Reader:
             send = (lambda b, _send=send: _send({**b, **smp}))
         info = dict(msg.get("ecadlib") or LR.record(inf))
         guard = lambda b: self._guard_cost([dict(job, body=b, sync=True)])
+        prefer = self._prefer(job, len(job["route"]["attempts"]))
         try:
             with logging_to(self.log_file, self.say):
-                keep, msg2 = LR.feedback(job["body"], msg, kind, why, inf, send, judge, info, guard)
+                keep, msg2 = LR.feedback(job["body"], msg, kind, why, inf, send, judge, info, guard, prefer=prefer)
         except DatasheetError as e:
             if not getattr(e, "maybe_billed", False):
                 self._release(job["key"])
@@ -6379,6 +6530,47 @@ class Reader:
         self.results.put(job["key"], rec)
         return rec
 
+    @staticmethod
+    def _answer_rank(kind, why, res):
+        """The route's ranking of one answer (_walk): its kind (an incomplete one with a hard failure as failed:
+        ds_route.effective_kind), then the fewer gaps (unresolved entries and failed checks)."""
+        from . import ds_route as DR
+        gaps = len(((res or {}).get("spec") or {}).get("unresolved") or []) + len(why)
+        eff = DR.effective_kind(kind, why, (res or {}).get("spec"))
+        return ({"ok": 2, "incomplete": 1}.get(eff, 0), -gaps)
+
+    def _prefer(self, job, n_cur):
+        """-> prefer(first, retry, (kind, why), (kind2, why2)) for the feedback turn (llm.run.ask / feedback): keep the
+        retry only when the route would stop on it as well and rates it at least as well as the first answer (its own
+        verdict, _judge, ranked as ds_route.effective_kind: ok, incomplete, failed); the feedback turn's verdicts
+        (_verdict) break a tie. A retry the route rates worse never replaces the answer the route would have kept, nor
+        one it would go on from (review 12-07, I1: the land turn sent where the route stops on an ok answer swapped it
+        for a failed retry, and the route then bought more pages), nor one the route ranks below an earlier step's
+        answer (_answer_rank: a retry that lists more unresolved would send _walk back to that earlier answer where it
+        kept the first; review 12-07, second round). n_cur: the route's answers counting the first."""
+        from . import ds_route as DR
+        from .llm import rails as LRR, run as LR
+
+        def route(msg):
+            if (msg or {}).get("stop_reason") in ("refusal", "max_tokens"):
+                return "failed", ["no usable answer"], None
+            return self._judge(job, {"message": msg, "model": job.get("model")})
+
+        def prefer(first, retry, fb1, fb2):
+            (k1, w1, r1), (k2, w2, r2) = route(first), route(retry)
+            if "rung" in job and \
+                    self.router.next_step(job["rung"], job["level"], len(job["levels"]), k2, n_cur) is not None:
+                return False
+            best = (job.get("route") or {}).get("best")
+            if best and tuple(best[0]) > self._answer_rank(k2, w2, r2):
+                return False
+            e1 = DR.effective_kind(k1, w1, (r1 or {}).get("spec"))
+            e2 = DR.effective_kind(k2, w2, (r2 or {}).get("spec"))
+            if LRR.rank(e1) != LRR.rank(e2):
+                return LRR.rank(e2) < LRR.rank(e1)
+            return LR._better(*fb1, *fb2)
+        return prefer
+
     def _verdict(self, job, msg):
         """ok | incomplete | failed (with datasheet's reasons) | refused | truncated, for one answer."""
         if (msg or {}).get("stop_reason") == "refusal":
@@ -6389,6 +6581,8 @@ class Reader:
         if kind == "ok":
             why = self._land_left_out(job, res)
             kind = "failed" if why else kind
+        elif kind in ("incomplete", "failed") and empty_other_json(msg):   # (an ok answer is never asked again for
+            kind, why = "failed", [OTHER_JSON_EMPTY] + list(why or [])       # it: a part built right stays so)
         return kind, why
 
     def _land_left_out(self, job, res):
