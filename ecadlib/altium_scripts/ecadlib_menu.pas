@@ -7,7 +7,8 @@
     OpenReviewQueue   opens the ecadlib web UI at the review queue (starts it when it is not running)
   FinishBackgroundJob (not a menu entry) puts a job the dialog left running into the library: Keep working closes the
                     dialog so Altium stays free, and ecadlib calls this through X2.EXE -RScriptingSystem:RunScript when
-                    the job is done (`ecadlib altium-menu wake`). Jobs waiting for it are listed in waiting.txt.
+                    the job is done (`ecadlib altium-menu wake`). Jobs waiting for it are listed in waiting.txt. A job an AI
+                    assistant handed over (MCP altium_put_in) is put in only after your yes.
   ecadlib_build.pas in this project adds BuildLibrariesInAltium (File > Run Script) and BuildLibraries(Folder),
   which Reinstall calls so Altium writes the library files itself.
 
@@ -592,11 +593,21 @@ End;
 
 Procedure FinishBackgroundJob;
 { ecadlib runs this in Altium (altium-menu wake) when a job the dialog left running is done: the dialog opens on its
-  result and the part goes into the library as if you had waited. Nothing happens when no job is waiting. }
+  result and the part goes into the library as if you had waited. Nothing happens when no job is waiting.
+  A job your AI assistant handed over (ecadlib's MCP tool altium_put_in: from=mcp in its request.ini) is put in only
+  after you say yes here; No skips it (skipped.txt), and Altium then builds and installs nothing. }
 Var
     J : String;
 Begin
     J := DoneWaitingJob;
-    If J <> '' Then
-        OpenFinished(J);
+    If J = '' Then
+        Exit;
+    If Asked(J, 'from') = 'mcp' Then
+        If Not ConfirmNoYes('ecadlib: ' + Asked(J, 'title') + #13#10 + #13#10 + 'Your AI assistant built this with ecadlib and asks to put it into your library.' + #13#10 + 'Altium then builds the library files and installs the library again.' + #13#10 + #13#10 + 'Put it in now? (No skips it.)') Then
+        Begin
+            MarkJob(J, 'skipped.txt');
+            MarkJob(J, 'finished.txt');
+            Exit;
+        End;
+    OpenFinished(J);
 End;
