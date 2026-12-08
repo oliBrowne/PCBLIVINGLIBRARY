@@ -706,6 +706,29 @@ def hand_land(errata, mine, spec, fields, body):
     return bool(S.only_maker_land(fields, S.maker_land(mine, dict(spec or {}, land=hl)), body))
 
 
+def other_source_land(src, sc, errata, mine):
+    """A part built by another source (EasyEDA, the standard land) is right by the maker's land when its pads miss
+    KiCad's only where the case's land checked by hand (errata "land") has them: the hand-checked land is the truth
+    whoever built the part (ISL8117FVEZ, live benchmark 2026-12-07: the standard 3 x 3 mm exposed-pad land, which is
+    Renesas M16.173A's; KiCad's reference is TI's 3.4 x 5). A datasheet read keeps its own path (reads_own_land), and
+    with no hand-checked land KiCad's verdict stands."""
+    if src in ("datasheet", "none") or sc["pass"] or (sc["fields"].get("pads") or {}).get("ok", True):
+        return False
+    # with no read behind it nothing places the pads along their row or draws the courtyard: the land's numbers check
+    # only the pads' size and their distance across the rows, so a pad slid along its row (into its neighbour) must
+    # still sit on KiCad's place, and a courtyard that differs must at least enclose every pad (review 2026-12-07)
+    t = S.TOL
+    if ((sc["fields"]["pads"].get("worst") or {}).get("row", 0) > t["pos"] + 1e-9
+            or any("copper gap" in str(e) for e in sc["fields"]["pads"].get("error", "").split(";"))):
+        return False
+    if not (sc["fields"].get("courtyard") or {}).get("ok", True):
+        cy, pads = (mine or {}).get("courtyard"), [p for p in (mine or {}).get("pads") or [] if not p[5]]
+        if not cy or not pads or any(p[1] - p[3] / 2 < cy[0] - 1e-6 or p[1] + p[3] / 2 > cy[2] + 1e-6
+                                     or p[2] - p[4] / 2 < cy[1] - 1e-6 or p[2] + p[4] / 2 > cy[3] + 1e-6 for p in pads):
+            return False
+    return bool(hand_land(errata, mine, None, sc["fields"], None))
+
+
 def unverified(row):
     """Built, wrong by KiCad, and right only by the read's own numbers (its land, or its body with nothing else bearing
     it out): not counted right, and not proved wrong."""
@@ -802,6 +825,9 @@ def summarize(rows):
     built = [r for r in rows if made(r) and not not_run(r)]
     outcome = {"right": len(right_rows),
                "built_wrong": sorted(r["id"] for r in miss if made(r) and not unverified(r)),
+               # of those, the ones the librarian itself held (a person looks before release; 2026-12-07: all 10 EasyEDA
+               # builds were held for the routine conversion check): still built wrong, said beside it
+               "built_wrong_held": sorted(r["id"] for r in miss if made(r) and not unverified(r) and r.get("status") == "held"),
                # built, KiCad differs, and only the read's own numbers say it is right (not counted right)
                "unverified": sorted(r["id"] for r in miss if made(r) and unverified(r)),
                "not_built": sorted(r["id"] for r in miss if not made(r)),
@@ -1017,7 +1043,7 @@ def run(set_name="kicad-v1", out="out/eval/run", limit=None, model=None, record=
                      # right by the maker's land only when a land checked by hand against the datasheet (the
                      # errata's "land") is the one built: the read's own land is the answer being scored, and a
                      # misread agrees with itself (full review 2026-11-10, 3.1). Without one: unverified
-                     "kicad_differs_maker_land": bool(own_land and hand),
+                     "kicad_differs_maker_land": bool(own_land and hand) or other_source_land(src, sc, erratas.get(c["mpn"]), mine),
                      "land_unverified": bool(own_land and hand is None),
                      "land_contradicted": bool(own_land and hand is False),
                      # a courtyard-only miss (every pad is KiCad's) around the read's body: the body must be borne out
@@ -1136,7 +1162,8 @@ def report_md(rep):
         head = (f"**Right: {right}/{o['cases']} ({_pct(o.get('right_rate', o['rate']))})**"
                 + (f": {o['pass']} match KiCad exactly and {len(dsr)} match the datasheet where KiCad differs (see "
                    "\"Right by the datasheet\")" if dsr else "") + ". " + pad
-                + (f"**Built wrong: {built}**; " + (f"**unverified: {len(uv)}** (built from the read's own land or body, "
+                + (f"**Built wrong: {built}**" + (f" ({len(oc['built_wrong_held'])} of them held for a person's look, "
+                   "not released)" if oc.get("built_wrong_held") else "") + "; " + (f"**unverified: {len(uv)}** (built from the read's own land or body, "
                    "which KiCad's differs from and nothing else bears out: not counted right); " if uv else "")
                    + f"{len(bad) - built - len(uv)} not built (held, no datasheet or not read). "
                    f"{len(bad)} {'part is' if len(bad) == 1 else 'parts are'} not right: see \"Wrong parts\" below."

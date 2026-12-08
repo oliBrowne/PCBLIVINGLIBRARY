@@ -236,7 +236,8 @@ def test_a_read_held_with_nothing_to_rescue_it_skips_the_cross_checks_second_rea
     assert "check" not in sent, sent                  # no second read paid for a part that is held anyway (both parts)
     ext["package"]["terminal_width"].update(min=0.18, nom=0.25, max=0.3)    # the same read, right: checked and built
     it, sent = _librarian(ext)
-    assert sent.count("check") == 2 and not any(D.HELD_FAILED in t for t in it["librarian"]["tried"]), sent
+    # (3: EEPART1 is read too since EasyEDA builds last, 2026-12-07)
+    assert sent.count("check") == 3 and not any(D.HELD_FAILED in t for t in it["librarian"]["tried"]), sent
 
 
 @lite
