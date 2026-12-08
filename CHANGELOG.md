@@ -147,6 +147,10 @@ From the 2026-11-23 code review. None of these was seen being used.
   misread came back. STM32G071RBT6 was read twice with the land's 10.30 mm taken as centre to centre, then asked for
   40 pages, and the assistant gave up. The next read's request now lists the checks' reasons, as a paid read's
   feedback turn does, and `assistant_reads` shows them as `earlier_answer_refused`.
+- **A librarian run with no API key uses the datasheet answers already saved.** Parts read earlier, by a paid
+  read or by your assistant over MCP, said "needs datasheet reader (no API key)" on `librarian --refresh` without a
+  key and lost the symbol and footprint the saved answer had built. They are built from the saved answer again, and
+  nothing is sent anywhere. A run with no saved answer at all downloads nothing, as before.
 - A datasheet read of TI's TO-92 formed leads (2.6 mm) or a 6 x 6 mm tact switch's holes (6.5 x 4.5 mm) no longer
   fails the pitch self-check. LM317LCLPR's whole-PDF read, which had the body outline, was set aside for it and an
   earlier read with no body was kept, so the part was not built. A 6.5 mm pitch is still
