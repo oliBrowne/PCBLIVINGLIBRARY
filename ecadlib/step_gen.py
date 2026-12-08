@@ -280,12 +280,12 @@ def gullwing(spec, H):
         out.append(side_profile(tpath, (-1, 0) if tab.get("side", "R") == "L" else (1, 0), -tab.get("offset", 0.0),
                                 dim(tab["width"])[1], f"tab {tab['number']}"))
     p1 = next((p for p in pos if str(p["number"]) == "1"), pos[0])
-    if spec.get("polarized") and len(pos) == 2:
-        x0 = -E1 / 2 + dt + 0.05
-        out.append(box(x0, -D / 2 + dt + 0.05, H - MARK_T, x0 + 0.2 * E1, D / 2 - dt - 0.05, H, "polarity band", COL["mark"]))
+    sx = -1 if p1["side"] == "L" else 1
+    if spec.get("polarized") and len(pos) == 2:     # the band is at lead 1's end (a diode's cathode), left or right
+        xa, xb = sorted((sx * (E1 / 2 - dt - 0.05), sx * (E1 / 2 - dt - 0.05 - 0.2 * E1)))
+        out.append(box(xa, -D / 2 + dt + 0.05, H - MARK_T, xb, D / 2 - dt - 0.05, H, "polarity band", COL["mark"]))
     else:
         r = min(0.3, 0.12 * min(E1, D))
-        sx = -1 if p1["side"] == "L" else 1
         sy = -math.copysign(1, p1["offset"]) if abs(p1["offset"]) > 1e-6 else 0
         out.append(mark_dot(sx * (E1 / 2 - dt - 1.6 * r), sy * (D / 2 - dt - 1.6 * r), r, H - MARK_T))
     return out
@@ -311,7 +311,9 @@ OUT = {"L": (-1, 0), "R": (1, 0), "B": (0, -1), "T": (0, 1)}
 
 
 def qfp(spec, H):
-    Bx, By = _n(spec, "body_length"), _n(spec, "body_width")
+    from . import footprint_gen as F
+    spec = F.qfp_frame(spec)[0]                 # a body read the other way round (JEDEC's labels on a 14x20): turned
+    Bx, By = _n(spec, "body_length"), _n(spec, "body_width")       # as the footprint turns it, so the leads clear it
     Ex = _n(spec, "lead_span")
     Ey = dim(spec.get("lead_span_y") or spec["lead_span"])[1]
     b, Lf = _n(spec, "terminal_width"), _n(spec, "terminal_length")
@@ -849,8 +851,8 @@ BALL_SLACK = 0.1                                # mm a BGA ball's centre may sit
 def fit_rotation(spec, pads, checked=False):
     """Rotation (0 / 90 / 180 / 270) that puts each lead of the model on the footprint pad with the same number, or None.
     A footprint name does not fix the orientation: EasyEDA draws the same SOT-23-3_L2.9-W1.3-... with the pin rows
-    along x (C2002) or along y (C8545). The spec's own rotation is kept while its leads sit on their pads; another one
-    is returned only when all of its leads sit on their pads (and the spec's do not); None when no rotation fits.
+    along x (C2002) or along y (C8545). Of the rotations that put every lead on its pad, the one that puts the leads
+    nearest the middles of their pads is returned (the spec's own when it is as near as any); None when none fits.
     checked: NO_FIT (not None) when the leads are numbered like the pads and none of the four rotations fits."""
     t = spec.get("package_type")
     if t not in BUILDERS or not pads:
@@ -877,10 +879,15 @@ def fit_rotation(spec, pads, checked=False):
         return None
     def fits(rot):
         return all(any(_on_pad(*_turn(cx, cy, rot), p, sl) for p in by_num[n]) for n, cx, cy, sl in leads)
+    def off(rot):                               # how far the leads sit from the middles of their pads, in all
+        return sum(min(math.hypot(_turn(cx, cy, rot)[0] - p["x"], _turn(cx, cy, rot)[1] - p["y"]) for p in by_num[n])
+                   for n, cx, cy, sl in leads)
     own = int(spec.get("rotation") or 0) % 360
-    if fits(own):
-        return own
-    return next((r for r in (0, 90, 180, 270) if r != own and fits(r)), NO_FIT if checked else None)
+    # a small part's pads take its leads a quarter or half turn round as well (an 0603 within the slack), the spec's
+    # own turn included: the turn that puts the leads nearest their pads is the one (the spec's own when it is as
+    # near as any), so lead 1 and the polarity mark come out at pad 1 and not sideways or at the other end
+    ok = [r for r in (0, 90, 180, 270) if fits(r)]
+    return min(ok, key=lambda r: (round(off(r), 6), r != own, r)) if ok else (NO_FIT if checked else None)
 
 
 NO_FIT = "no fit"
@@ -929,6 +936,70 @@ def _lga_fit(spec, pads):
     return dict(spec, body_length=_d(Bx), body_width=_d(By), terminals=terms, rotation=rot)
 
 
+MAX_COUNT = 4096         # pins / rows / columns of one package: the largest made have under 3,000 (big BGAs, LGA
+#                          sockets). 10,000 took 34 s and wrote an 89 MB file; 100,000 ran for minutes, nothing said
+MAX_MM = 1000.0          # a package dimension in mm: a metre is no package (1e308 overflowed inside the builder)
+_COUNTS = ("pin_count", "pins_left_right", "pins_top_bottom", "rows", "cols")    # footprint_gen.COUNTS
+
+
+def _as_written_by_hand(spec):
+    """The spec as the schema is asked about it, for the two harmless shapes a hand-written file has that this
+    builder always took (and `footprint gen` refuses): a key of its own the builder never reads (a note, the
+    datasheet's file name) is left out, and a dimension written as a bare number (\"body_width\": 3.9) is its nominal
+    ({\"nom\": 3.9}). Everything else is checked as written; the builder gets the file's own spec."""
+    if not isinstance(spec, dict):
+        return spec
+    from . import footprint_gen as F
+    known, dims = F.schema_keys()
+    return {k: {"nom": v} if k in dims and isinstance(v, (int, float)) and not isinstance(v, bool) else v
+            for k, v in spec.items() if k in known}
+
+
+def spec_problem(spec):
+    """What is wrong with a package spec read from a .json file, in plain words, or None: a number that is not finite
+    (NaN, Infinity, 1e999) or far too large, a count over MAX_COUNT, then package_schema.json as `footprint gen`
+    checks it (footprint_gen.validate: a dimension typed as text or a list, a missing field's type, ...)."""
+    def numbers(v, path):
+        if isinstance(v, dict):
+            for k, x in v.items():
+                yield from numbers(x, f"{path}/{k}" if path else str(k))
+        elif isinstance(v, list):
+            for k, x in enumerate(v):
+                yield from numbers(x, f"{path}/{k}")
+        elif isinstance(v, (int, float)) and not isinstance(v, bool):
+            yield path, v
+    read = _as_written_by_hand(spec)                # a key the builder never reads is not checked either
+    for path, v in numbers(read, ""):
+        if isinstance(v, float) and not math.isfinite(v):
+            return f"{path} is not a number a package can have ({v})"
+        if abs(v) > MAX_MM and path.split("/")[0] not in _COUNTS and path.split("/")[0] not in ("pad_table", "source"):
+            return f"{path} is {v:g}: far too large for a package dimension in mm"
+    for k in _COUNTS:
+        v = spec.get(k) if isinstance(spec, dict) else None
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and v > MAX_COUNT:
+            return f"{k} is {v:g}: more than any package has (the most taken is {MAX_COUNT})"
+    grid = [spec.get(k) for k in ("rows", "cols")] if isinstance(spec, dict) else []
+    if all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in grid) and grid and grid[0] * grid[1] > MAX_COUNT:
+        # every place of the grid is worked through, whatever pin_count says (200 x 200 ran out of memory)
+        return (f"rows x cols is {grid[0]:g} x {grid[1]:g} = {grid[0] * grid[1]:g} ball places: more than any package "
+                f"has (the most taken is {MAX_COUNT})")
+    from . import footprint_gen as F
+    from jsonschema import ValidationError
+    try:
+        F.validate(read)
+    except ValidationError as e:
+        where = "/".join(map(str, e.absolute_path))
+        return f"the package spec isn't valid{' at ' + where if where else ''}: {e.message}"
+    return None
+
+
+def check_spec(spec, src):
+    """ValueError naming the file when a spec file's content cannot be a package (spec_problem)."""
+    why = spec_problem(spec)
+    if why:
+        raise ValueError(f"{spec.get('name', src) if isinstance(spec, dict) else src}: no 3D model made: {why}")
+
+
 def generate(src, height=None, name=None, pads=None):
     """spec dict, spec .json path or footprint name -> (STEP text, info). Raises ValueError when the
     footprint family is unknown. pads: the footprint's pads (designator, x, y, w, h, rot; model coordinates, y up);
@@ -937,10 +1008,17 @@ def generate(src, height=None, name=None, pads=None):
         spec = src
     elif str(src).endswith(".json"):                 # a spec path, never a footprint name: a missing file is not found
         spec = json.loads(Path(src).read_text(encoding="utf-8-sig"))      # UTF-8 (a BOM too), not the locale's
+        if not isinstance(spec, dict):
+            raise ValueError(f"{src}: not a package spec (expected a JSON object with name, package_type and "
+                             f"dimensions, got a {type(spec).__name__})")
     else:
         spec = spec_from_name(str(src))
         if spec is None:
             raise ValueError(f"{src}: no package spec and the footprint name is not a known package family")
+    if not isinstance(src, dict) and str(src).endswith(".json"):
+        check_spec(spec, src)                       # a spec written by hand: checked as `footprint gen` checks it
+        from . import footprint_gen as F
+        spec = F.whole_counts(spec)                 # "pin_count": 8.0 is 8
     if pads and spec.get("lga"):
         spec = _lga_fit(spec, pads)
     elif pads:
@@ -955,7 +1033,8 @@ def generate(src, height=None, name=None, pads=None):
         solids, info = build(spec, height)
         info["name"] = name or spec["name"]
         text = write_step(solids, info["name"])                      # zero-size dimensions fail here (zero-length edge)
-    except (KeyError, TypeError, IndexError, ZeroDivisionError) as e:     # incomplete spec: no model, not a crash
+    except (KeyError, TypeError, IndexError, ZeroDivisionError, OverflowError) as e:   # incomplete
+        # spec, or a size no solid can be made of: no model, not a crash
         raise ValueError(f"{spec.get('name', src)}: spec incomplete for a 3D model ({type(e).__name__}: {e})")
     rep = check(text)
     if rep["errors"]:

@@ -169,6 +169,10 @@ A tunnel puts the server on the internet even though it listens on 127.0.0.1, so
   either, ecadlib makes a new one at each start and prints it. Keep it secret: anyone with the URL and the token can
   use every tool you offer.
 - `--no-auth` is only allowed on 127.0.0.1 or localhost, and then only requests addressed to a local name are answered.
+  With `--no-auth`, a request from any web page (also one served from another port of this computer) is refused
+  unless its origin was given with `--allow-origin`: an MCP client sends no `Origin` header.
+- A `POST` must carry `Content-Type: application/json`, as every MCP client sends it. A web page's form or plain-text
+  post, which a browser sends without asking the server first, is refused.
 - A request from a web page (it carries an `Origin` header) is refused unless the page is on this computer or you
   allow it with `--allow-origin`. Only an origin given with `--allow-origin` gets the CORS answers a browser needs
   (the `OPTIONS` preflight and `Access-Control-Allow-Origin`), so only a page there can read the replies, and its
@@ -228,7 +232,7 @@ set. The quotes come from `datasheet_estimate` (its `ai`, for `datasheet_batch`;
 
 ## What only you can grant
 
-An agent cannot write its own approval. Four things are yours alone, and the server does not take them from the
+An agent cannot write its own approval. These things are yours alone, and the server does not take them from the
 arguments of a tool call:
 
 - **A paid run.** The amount the agent passes as `approved_usd` is not your yes. A paid tool starts at once only
@@ -253,22 +257,79 @@ arguments of a tool call:
   renumbered pads or pads on one net are your check against the datasheet, so the call only asks: your yes on the
   page saves the edit under your name. The agent then runs `librarian_run` on that part to build it, and the part
   still waits for your sign-off.
+- **Saving a footprint or a symbol into the workspace library.** The librarian takes a footprint of the workspace
+  library ahead of KiCad's library and the standard package table, for every BOM line that names it, and for every
+  line that has its package and names no footprint of KiCad's library or the standard table (an empty cell, `0603`,
+  a name no library has), and releases the part with it. A line that names a KiCad or standard-table footprint
+  exactly (`R_0603_1608Metric`) keeps that one, whatever the workspace holds under another name. So
+  `approve_footprint` saves nothing by itself: the call writes a request, and the page shows the name, the pad count,
+  pitch, land span and body, whether the workspace, KiCad's library or the standard table already has a footprint of
+  that name, and which parts of the workspace's plans would take it. That list is worked out each time the page shows
+  the request, from the plans as they are then (for each part: the footprint cell and package of its BOM line, asked
+  of the same selection the librarian uses). It does not read the libraries you gave with `--lib`, and a BOM the
+  librarian has not run for has no plan, so other lines of the same package may take the footprint too; the page
+  says so. Your yes saves it; the agent has nothing more to call. A name that KiCad's library or the standard table
+  already has (`R_0603_1608Metric`) is refused outright over MCP, and again when you answer: it would replace a
+  trusted land for every BOM. Save such a footprint yourself, in the page's footprint generator or on the command
+  line, which work as before. `preview_symbol` with `save` asks the same way before it writes a `.SchLib`; the page
+  lists the pins it would save (number, name, type; the first 100, then a count), and the save is refused when the
+  pins are not the ones the request counted.
+
+Your yes is for what you were shown. The page sends back, with the answer, a fingerprint of the request exactly as
+it showed it (its text, the hold reasons, what Yes does); if the request file or the part's hold reasons are
+different by the time you click, the answer is refused and the page shows the request as it is now. A release
+anyway, a sign-off and an OK to write held parts are also tied to the content of each part they name: if the agent
+rebuilt a part after asking (for example by replacing a datasheet answer), the old request is refused and dropped,
+an OK already given no longer counts, and the agent has to ask again.
 
 `ecadlib confirm` without an ID lists what is waiting; with an ID it shows that request and says where to answer
 it. It no longer takes an answer at the terminal: an agent with a shell could run it under a pseudo-terminal and type
 `yes` itself. The page takes the answer only in a tab ecadlib opened itself (ecadlib's window: Open ecadlib, or
 `ecadlib start`), never from the key your own programs use or a page opened with it (`ecadlib ui --no-browser`'s
-link, a menu's link). Requests lapse after a day.
+link, a menu's link). A page that cannot take the answer (one a second `ecadlib start` or the Altium / KiCad menu
+opened) shows the request without a Yes button and says where to answer: press Open ecadlib in the small ecadlib
+window, or, when ecadlib was started by a menu and has no window, stop it and run `ecadlib start`. Requests lapse
+after a day.
 
-What this does not do: an agent that runs as you, with a shell, can still start ecadlib itself with a browser
-setting of its own, or drive your browser. Nothing on one account can stop that. The page makes sure an agent cannot answer by
-accident or by typing `yes`; it is not a wall against an agent set on getting around it.
+What this does not do, said plainly: the page confirm stops an agent that has only MCP (Claude Desktop, a remote
+agent over HTTP). It does not stop an agent that has a shell on your account (Claude Code, Codex in a terminal). With
+a shell the command line does the same things with no page at all (`ecadlib release-check --allow`,
+`ecadlib approve`, `ecadlib fp-edit`, saving a footprint), the page's older routes (release anyway, sign-off and a
+paid read from the parts list) accept the key that any program of yours can read, and such an agent can also start
+ecadlib with a browser setting of its own or drive your browser. Nothing on one account can stop that. The page makes
+sure an agent cannot answer by accident or by typing `yes`; it is not a wall against an agent set on getting around
+it. If releases must be a person's, do not give the agent a shell on the account that makes them.
 
 `save_rules` takes only harmless settings from an agent: naming, folders, BOM columns, symbol style, parameter
 names and defaults (not of a required parameter), supplier slots, the assembly / 3D body / silkscreen / designator
 layers, footprint density and `[style] apply`. A release gate may be made stricter. Everything else (model prices
 and profiles, the datasheet checks and folder, sources, providers, the shared store, where requests and keys go,
 spending limits) is refused: edit `ecadlib.toml` yourself, or use the rules page.
+
+## Altium open on the same PC
+
+With Altium Designer open on the Windows PC where `ecadlib mcp` runs, the agent can hand parts straight to it with
+`altium_put_in`: `mpn` for one part (like the menu's *Add part from MPN*), or `bom` for a BOM in the workspace (like
+*Fill the library*).
+
+First install the ecadlib menu in Altium: press **Add to Altium** on ecadlib's setup page (`ecadlib start`), or run
+`ecadlib altium-menu build --out <folder>` and, with Altium closed, `ecadlib altium-menu install-menu --out <folder>`.
+The tool uses only the menu your setup installed. A menu built by an older ecadlib is refused until you build it again,
+because only a new one asks you before it puts in an agent's parts.
+
+What happens:
+
+1. ecadlib makes a job in the menu's `jobs` folder, as the menu does, and runs it here with the menu's settings: its
+   workspace, its library folder, and no paid model. A part that is held, waiting for sign-off or already in the
+   library is reported back and Altium is not asked.
+2. The job is then left as *Keep working* leaves one, and ecadlib asks the running Altium to finish it.
+3. Altium asks you whether to put it in. Yes opens the ecadlib dialog on the result, and Altium builds the library
+   files and installs the library again. No skips it; the agent is told.
+
+When Altium is busy (a dialog is open), ecadlib waits up to two minutes and then says so; the agent can call again
+with the `job` it was given. When Altium is closed, the next ecadlib menu entry offers the job. ecadlib never starts
+Altium, the tool does nothing on Linux or macOS but say so, and it never releases to Altium 365: a menu whose
+workspace names an Altium 365 workspace is refused (use `altium365_plan` and `altium365_push`).
 
 ## Other limits
 

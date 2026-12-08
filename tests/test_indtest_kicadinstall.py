@@ -236,7 +236,7 @@ def test_rerun_init_yes_turns_online_lookups_and_the_reader_back_on():
         return FR.ask_setup({"sources": {"order": order}}, given={"tool": "kicad", "libs": ["x"], "workspace": "ws"},
                             inp=lambda q: next(it), out=lambda *a: None, environ={})["sources"]
     assert ask(["standard"], ["y", "n", "y"]) == ["kicad", "standard", "datasheet"]
-    assert ask(["standard"], ["y", "y", "n"]) == ["kicad", "easyeda", "standard"]
+    assert ask(["standard"], ["y", "y", "n"]) == ["kicad", "standard", "easyeda"]     # EasyEDA last (2026-12-07)
     assert ask(["kicad", "standard"], ["y", "n", "n"]) is None                  # unchanged: nothing written
     assert ask(["standard", "kicad"], ["n", "n"]) == ["standard"]
 
@@ -377,7 +377,7 @@ def test_demo_in_a_non_ascii_folder_with_the_c_locale(tmp_path):
     cwd = tmp_path / "Projekte Ωµ"
     cwd.mkdir()
     r = _sub(["demo"], cwd, env={"LC_ALL": "C", "LANG": "C", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0"})
-    assert r.returncode == 0 and "7 parts: 4 ready, 3 held" in r.stdout, (r.stdout + r.stderr)[-800:]
+    assert r.returncode == 0 and "7 parts: 3 ready, 4 held" in r.stdout, (r.stdout + r.stderr)[-800:]
     assert "Projekte Ωµ" in (cwd / "ecadlib-demo" / "librarian" / "demo_bom_demo" / "triage.md").read_text(encoding="utf-8")
 
 
