@@ -336,8 +336,8 @@ def test_librarian_embeds_generated_models():
             assert any(x.startswith("3D: generated STEP") for x in f["notes"]) and not S.check(data.decode())["errors"], (n, f["notes"])
             assert items[n]["release_check"]["height"] and not any(r.startswith("height") for r in items[n]["hold_reasons"]), items[n]
         assert any("datasheet height_max" in x for x in st["DSPART1"]["footprint"]["notes"])
-        f = st["EEPART1"]["footprint"]                                                           # EasyEDA SOT-23-3_L2.9-W1.3-...
-        assert any(x.startswith("3D: generated STEP (gullwing") for x in f["notes"]), f["notes"]
+        f = st["EEPART1"]["footprint"]          # read from LCSC's datasheet link (EasyEDA builds last since 2026-12-07)
+        assert any(x.startswith("3D: generated STEP") for x in f["notes"]), f["notes"]
     with tempfile.TemporaryDirectory() as d:                                                     # --box: old behaviour
         TL.run(d, gen_step=False)
         st = json.loads((Path(d) / "out" / "librarian_state.json").read_text())

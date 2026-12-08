@@ -217,6 +217,8 @@ def test_each_source_and_review():
         assert src["RES-0603-10k"] == ("kicad:Device:R", "kicad:Resistor_SMD:R_0603_1608Metric"), src
         assert src["LED-RED-0603"] == ("kicad:Device:LED", "kicad:LED_SMD:LED_0603_1608Metric"), src
         assert src["TPS1234DSGR"] == ("kicad:Regulator_Test:TPS1234DSG", "kicad:Package_SO:SOIC-8_3.9x4.9mm_P1.27mm"), src
+        # (EasyEDA builds last since 2026-12-07, but the SOT-23 is only EasyEDA's own label: the standard table does
+        # not build from it, so EasyEDA builds the part, held)
         assert src["EEPART1"] == ("easyeda:C2002", "easyeda:C2002"), src
         assert src["DSPART1"] == (None, None) and src["NOWHERE1"] == (None, None), src
         out = Path(d) / "out"
@@ -260,10 +262,16 @@ def test_each_source_and_review():
 def test_fallback_order():
     with tempfile.TemporaryDirectory() as d:
         items, _ = run(d, sources=["easyeda", "kicad", "datasheet"])
+        # EasyEDA is asked last whatever the order (2026-12-07): KiCad builds what it has, EasyEDA is not needed
+        assert items["TPS1234DSGR"]["source"] == {"symbol": "kicad:Regulator_Test:TPS1234DSG",
+                                                  "footprint": "kicad:Package_SO:SOIC-8_3.9x4.9mm_P1.27mm"}, items["TPS1234DSGR"]["source"]
+        assert any("easyeda C3003: not needed" in t for t in items["TPS1234DSGR"]["librarian"]["tried"])
+        assert items["RES-0603-10k"]["source"]["symbol"] == "kicad:Device:R"
+    with tempfile.TemporaryDirectory() as d:
+        items, _ = run(d, sources=["easyeda"])
         # (JLCPCB's real SOIC-8 is the standard SOIC-8's pads with smaller pads: the standard land is built)
         assert items["TPS1234DSGR"]["source"] == {"symbol": "easyeda:C3003",
                                                   "footprint": "standard:Package_SO:SOIC-8_3.9x4.9mm_P1.27mm"}, items["TPS1234DSGR"]["source"]
-        assert items["RES-0603-10k"]["source"]["symbol"] == "kicad:Device:R"      # C1001 is blocked: falls through to kicad
         assert "easyeda C1001: ProxyError" in items["RES-0603-10k"]["librarian"]["tried"][0]
     with tempfile.TemporaryDirectory() as d:
         items, _ = run(d, sources=["kicad"])
@@ -294,14 +302,16 @@ def test_datasheet_source_held_until_allowed():
     with tempfile.TemporaryDirectory() as d, mock.patch.object(D, "call", fake_call):
         items, _ = run(d, api_key="sk-test")
         it = items["DSPART1"]
-        assert calls == [({"type": "url", "url": "https://example.com/ds.pdf"}, "sk-test")], calls
+        # EEPART1 is read too, from LCSC's link EasyEDA gave: EasyEDA builds last (2026-12-07), its facts come first
+        assert calls == [({"type": "url", "url": "https://example.com/ds.pdf"}, "sk-test"),
+                         ({"type": "url", "url": "https://www.lcsc.com/datasheet/C2002.pdf"}, "sk-test")], calls
         assert it["source"] == {"symbol": "datasheet:https://example.com/ds.pdf", "footprint": "datasheet:https://example.com/ds.pdf"}
         assert it["status"] == "held" and any(r.startswith("verify: datasheet reader output") for r in it["hold_reasons"]), it["hold_reasons"]
         assert abs(it["release_check"]["height"] - 1.0) < 1e-3 and not any(r.startswith(("pins", "footprint", "height")) for r in it["hold_reasons"]), it["hold_reasons"]
         assert list((Path(d) / "out" / "datasheet").glob("DSPART1.review.md"))
         items, _ = run(d, api_key="sk-test", allow=["DSPART1"])
         assert items["DSPART1"]["status"] == "ready" and items["DSPART1"]["release_check"]["result"] == "allowed"
-        assert items["DSPART1"]["allow"]["failures"] and len(calls) == 1          # resumed: no second API call
+        assert items["DSPART1"]["allow"]["failures"] and len(calls) == 2          # resumed: no API call again
         items, _ = run(d, api_key="sk-test")                                       # --allow is kept in the plan
         assert items["DSPART1"]["status"] == "ready"
 

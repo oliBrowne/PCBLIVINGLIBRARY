@@ -2,7 +2,7 @@
 models and the altium365 plan, run the release check, and stop with a review list.
 
     python3 -m ecadlib.librarian examples/sample_bom.csv --lib examples/kicad_lib --lib out/footprints -o out/librarian \
-        [--sources kicad,easyeda,standard,datasheet] [--allow PART] [--box] [--refresh [PART ...]] [--refresh-index] [--offline]
+        [--sources kicad,standard,datasheet,easyeda] [--allow PART] [--box] [--refresh [PART ...]] [--refresh-index] [--offline]
 
 Per plan item (one per unique part), parts the triage found in a --lib library are converted from there; for
 anything still missing, the sources are tried in --sources order, each filling only what is still missing:
@@ -52,7 +52,21 @@ from . import fp_tidy as FT, symbol_layout as SL
 from .kicad_index import KiCadIndex, METRIC_TO_IMPERIAL, norm_mpn, package_of, two_readings
 
 TREE = "https://gitlab.com/api/v4/projects/kicad%2Flibraries%2F{repo}/repository/tree?ref=master&recursive=true&per_page=100&page={page}"
-SOURCES = RU.SOURCES                             # store, kicad, easyeda, standard, datasheet
+SOURCES = RU.SOURCES                             # store, kicad, standard, datasheet, easyeda
+
+
+def build_order(sources, facts=False):
+    """The order the librarian asks sources to build a part: the given order with EasyEDA moved last (Oliver
+    2026-12-07). Every EasyEDA conversion is held until a person has compared it, so EasyEDA first kept parts held that
+    the standard table or the datasheet read would have built (live benchmark 2026-12-07: datasheet-built parts 34/34
+    right, EasyEDA's 10 held). facts=True: EasyEDA's own place keeps an "easyeda-facts" step (its datasheet link, maker,
+    package for the sources after it; Run.easyeda_facts), when another source now follows it."""
+    order = list(sources or ())
+    if "easyeda" not in order or order[-1] == "easyeda":
+        return order
+    if facts:
+        return [("easyeda-facts" if s == "easyeda" else s) for s in order] + ["easyeda"]
+    return [s for s in order if s != "easyeda"] + ["easyeda"]
 IMP2MET = {v: k for k, v in METRIC_TO_IMPERIAL.items()}
 PASSIVE = {"R": ("Device:R", "Resistor_SMD:R_{}_{}Metric"), "C": ("Device:C", "Capacitor_SMD:C_{}_{}Metric"),
            "CP": ("Device:C_Polarized", None), "L": ("Device:L", "Inductor_SMD:L_{}_{}Metric"), "LED": ("Device:LED", "LED_SMD:LED_{}_{}Metric"),
@@ -1124,13 +1138,22 @@ def _names_built(text, built, diode, kind):
     return False
 
 
+def easyeda_case(row):
+    """True when the triage's case text for the line came from EasyEDA's component (src_package_from "easyeda"): its
+    own CAD package label, not a part search's listing. Review 2026-12-07: once EasyEDA builds last, the standard table
+    built lands from that label alone and released them (SS14 on D_SOD-123 with no person and no second source), where
+    EasyEDA's own build had been held. So it neither picks a standard land (case_from_search) nor confirms one
+    (_search_confirms); a distributor's listing (DigiKey, Mouser, Nexar, the JLCPCB / LCSC search) still does."""
+    return str((row or {}).get("src_package_from") or "").strip().lower() == "easyeda"
+
+
 def _search_confirms(row, built, diode, kind):
     """True when a part search's listing of this very part names the land built: the land its case and device
     package give (case_or_device_land, as the sources read them; a device package naming another land than the
     case gives none), or, when the listing has no package field, a description that names it (_names_built). A
     listing several makers share is not this part's."""
     from . import stdparts as SP
-    if not row or row.get("src_several"):
+    if not row or row.get("src_several") or easyeda_case(row):
         return False
     case, device = str(row.get("src_package") or "").strip(), str(row.get("src_package_device") or "").strip()
     if case or device:
@@ -1571,8 +1594,8 @@ class Run:
         kind, fp_name, sym_name = passive_kind(item, ln, search), item["footprint"]["ref"], item["symbol"]["ref"]
         st["passive"], st["folder"] = is_passive_part(item, ln), item.get("folder")
         st["kind"], st["names"] = kind, [item["footprint"].get("kicad") or "", ln.get("footprint") or "", item.get("description") or ""]
-        st["search_device"] = "" if row.get("src_several") else str(row.get("src_package_device") or "")
-        st["search_case"] = "" if row.get("src_several") else str(row.get("src_package") or "")
+        st["search_device"] = "" if row.get("src_several") or easyeda_case(row) else str(row.get("src_package_device") or "")
+        st["search_case"] = "" if row.get("src_several") or easyeda_case(row) else str(row.get("src_package") or "")
         sensor_hold(st, item, ln, row, kind)
         had = (st["symbol"], st["footprint"])
         try:
@@ -1583,10 +1606,20 @@ class Run:
             if built:                         # as below: what an error cut short is never released unseen
                 st["verify"].append(f"{' and '.join(built)} from the local library: an error stopped its checks "
                                     f"({type(e).__name__}): compare with the datasheet")
-        for s in self.sources:
+        plan = build_order(self.sources, facts=True)    # EasyEDA builds last (build_order); at its own place in the
+        for i, s in enumerate(plan):                     # order it gives only its facts ("easyeda-facts")
             if st["symbol"] and st["footprint"]:
+                if "easyeda" in plan[i:] and st.get("easyeda_lcsc"):
+                    st["tried"].append(f"easyeda {st['easyeda_lcsc']}: not needed (the other sources built the part; "
+                                       "EasyEDA, held for a person's look whenever it is used, is asked last)")
                 break
             if dnp and s == "datasheet":
+                continue
+            if s == "easyeda-facts":
+                try:
+                    self.easyeda_facts(st, ln, row, mpn)
+                except Exception as e:                    # noqa: BLE001 -- said again if EasyEDA is asked to build
+                    st["tried"].append(f"easyeda: its part data could not be read ({type(e).__name__}: {e})")
                 continue
             had = (st["symbol"], st["footprint"])
             try:
@@ -1599,6 +1632,8 @@ class Run:
                     st["verify"].append(       # match's variant check, a pinout's pin table): never released unseen
                         f"{' and '.join(built)} from {s}: an error stopped its checks ({type(e).__name__}): "
                         f"compare with the datasheet")
+        for k in ("easyeda_answer", "easyeda_mismatch", "easyeda_lcsc"):   # (the run's own notes: not kept in state)
+            st.pop(k, None)
         bom_fp = str(ln.get("footprint") or "").strip()
         if st.get("hint_fp") and bom_fp and AX.lands_differ(st["hint_fp"], bom_fp):    # R-BF-5: the BOM's land is
             st["verify"].append(f"footprint: the BOM names {bom_fp} but the symbol's Footprint property is "   # built;
@@ -2024,26 +2059,38 @@ class Run:
                 return
         st["tried"].append(f"kicad: no footprint for '{bom_fp or fp_name}'")
 
-    def src_easyeda(self, st, item, ln, row, kind, mpn, fp_name, sym_name):
+    def easyeda_facts(self, st, ln, row, mpn, quiet=True):
+        """EasyEDA's component for the line's LCSC number -> (lcsc, data, parsed result), or None (said in tried unless
+        quiet). Fills what it tells of the part (st["found"]: its datasheet link, maker, LCSC number, description,
+        package) and keeps the answer for src_easyeda. Asked at EasyEDA's place in the source order even though EasyEDA
+        builds last (build_order), so the sources after that place (the datasheet read: its link) see these facts as
+        before. A component that is another part than the BOM's MPN fills nothing and is said once in review."""
+        if "easyeda_answer" in st:
+            return st["easyeda_answer"]
+        say = (lambda m: None) if quiet else st["tried"].append
         m = re.match(r"C\d+", ln.get("lcsc") or row.get("lcsc") or "")
         if not m:
-            st["tried"].append("easyeda: no LCSC number")
-            return
+            say("easyeda: no LCSC number")
+            return None
         lcsc = m.group(0)
         r = self.http.get(P.EasyEDA.URL.format(lcsc), headers=P.EasyEDA.HEADERS)
         if not r.ok:
-            st["tried"].append(f"easyeda {lcsc}: {r.error or f'HTTP {r.status}'}")
-            return
+            say(f"easyeda {lcsc}: {r.error or f'HTTP {r.status}'}")
+            return None                               # (not kept: asked again when EasyEDA is to build)
         data = r.json()
         res = P.parse_easyeda(data, P.SourceResult("easyeda", lcsc=lcsc))
         if not res.found:
-            st["tried"].append(f"easyeda {lcsc}: no component")
-            return
+            say(f"easyeda {lcsc}: no component")
+            return None
+        st["easyeda_answer"] = None
         bare = norm_mpn(mpn) == norm_mpn(lcsc)      # the dialog's "type an LCSC number": the number is the MPN too
         if mpn and res.mpn and not bare and norm_mpn(res.mpn) != norm_mpn(mpn):
-            st["tried"].append(f"easyeda {lcsc}: is {res.mpn}, BOM says {mpn}; not used")
-            st["review"].append(f"LCSC {lcsc} is {res.mpn}, not {mpn}: fix the BOM's LCSC number")
-            return
+            st["easyeda_mismatch"] = f"easyeda {lcsc}: is {res.mpn}, BOM says {mpn}; not used"
+            fix = f"LCSC {lcsc} is {res.mpn}, not {mpn}: fix the BOM's LCSC number"
+            if fix not in st["review"]:
+                st["review"].append(fix)
+            say(st["easyeda_mismatch"])
+            return None
         result = data["result"]
         url = (result.get("lcsc") or {}).get("url") or ""
         if url.startswith("http"):
@@ -2057,6 +2104,18 @@ class Run:
             st["found"].setdefault("easyeda_description", (res.extra["description"], f"EasyEDA {lcsc}"))
         if res.package:
             st["found"].setdefault("package", (res.package, f"EasyEDA {lcsc}"))
+        st["easyeda_lcsc"], st["easyeda_answer"] = lcsc, (lcsc, data, res)
+        return st["easyeda_answer"]
+
+    def src_easyeda(self, st, item, ln, row, kind, mpn, fp_name, sym_name):
+        had = "easyeda_answer" in st
+        got = self.easyeda_facts(st, ln, row, mpn, quiet=False)
+        if got is None:
+            if had and st.get("easyeda_mismatch"):     # found at EasyEDA's place in the order, said now
+                st["tried"].append(st["easyeda_mismatch"])
+            return
+        lcsc, data, res = got
+        result = data["result"]
         got, used, verdict = [], False, None
         if not st["footprint"]:
             pkg = (result.get("packageDetail") or {})
@@ -2094,6 +2153,9 @@ class Run:
                 theirs = EC.footprint_to_kicad(pkg.get("dataStr") or {}, pkg.get("title") or fp_name, [])
                 built = (self.out / st["footprint"]["kicad_mod"]).read_text(encoding="utf-8")
                 alike, how = EK.pads_placed_alike(theirs, built)
+                if alike:                            # and of one package size (a standard land built first, now that
+                    alike, why = EK.same_frame(theirs, built)    # EasyEDA is asked last: BUK7M10-40EX's SOT-1210)
+                    how = why or how
             except Exception as e:
                 alike, how = False, f"not compared ({type(e).__name__})"
             if not alike:
@@ -2133,7 +2195,8 @@ class Run:
             land and nothing against it)."""
         from . import easyeda_check as EK, stdparts as SP
         names = [str(n) for n in names if str(n or "").strip()]
-        line, k, desc, case = self.standard_line(st, item, ln, row, kind, mpn, fp_name)
+        line, k, desc, case = self.standard_line(st, item, ln, row, kind, mpn, fp_name, easyeda_ok=True)   # (a check:
+        #                         EasyEDA's footprint against the land its own listing's package names may only refuse)
         said_by_line = [str(x) for x in (ln.get("footprint"), item["footprint"].get("kicad"), st.get("hint_fp"),
                                          "" if row.get("src_several") else row.get("src_package"))   # (not a clone's)
                         if str(x or "").strip()]
@@ -2192,11 +2255,12 @@ class Run:
         st["tried"].append(f"easyeda {lcsc}: 3D model {ref['title'] or ref['uuid']}, height {info['height']} mm")
         return {"text": placed, "info": info, "ref": ref}
 
-    def standard_line(self, st, item, ln, row, kind, mpn, fp_name):
-        """What the standard source makes of this line: (stdparts.resolve result, kind, description, case text)."""
+    def standard_line(self, st, item, ln, row, kind, mpn, fp_name, easyeda_ok=False):
+        """What the standard source makes of this line: (stdparts.resolve result, kind, description, case text).
+        easyeda_ok: EasyEDA's own package label counts as the case (easyeda_land's check only; easyeda_case)."""
         from . import stdparts as SP
         bom_desc = " ".join(dict.fromkeys(str(x) for x in (item.get("description"), ln.get("description")) if x))
-        case = self.case_from_search(st, item, ln, row)
+        case = self.case_from_search(st, item, ln, row, easyeda_ok)
         desc = " ".join(x for x in (bom_desc, row.get("src_description") if case and   # the source that gave this
                                     row.get("src_package_from") == row.get("src_description_from") else "") if x)   # case
         k = kind or SP.part_kind(item["folder"], item["footprint"].get("kicad") or fp_name, desc, ln.get("designator"))
@@ -2322,7 +2386,7 @@ class Run:
             return ""      # KiCad's maker unknown, this part is that maker's, or no maker is named: the part is then
             #                taken as KiCad's maker's (its Manufacturer filled from the symbol's datasheet link)
         land = str(land_ref).split(":")[-1]
-        case = SP.case_text(row.get("src_package"))
+        case = "" if easyeda_case(row) else SP.case_text(row.get("src_package"))
         if case and not row.get("src_several"):
             kinds = [kind] + (["D"] if land.startswith("D_") else [])
             if any(SP.footprint_for(["", case], k, mpn)[0] == land for k in kinds) \
@@ -2344,7 +2408,8 @@ class Run:
         from . import stdparts as SP
         land = str(st.get("hint_fp") or "")
         code = re.sub(r"[^A-Z0-9]", "", str(mpn or "").upper())[len(norm_mpn(sym_ref.split(":")[-1])):]
-        if ONSEMI_CASE.get(code) != land.split(":")[-1] or not land.startswith("Package_TO_SOT_SMD:") or row.get("src_several"):
+        if ONSEMI_CASE.get(code) != land.split(":")[-1] or not land.startswith("Package_TO_SOT_SMD:") or row.get("src_several") \
+                or easyeda_case(row):
             return False
         land = land.split(":")[-1]
         named, only = SP.names_only(row.get("src_package"), land, group=True)
@@ -2797,14 +2862,14 @@ class Run:
         return (data, (prov.get("archived") or {}).get("of")) if data is not None else (None, None)
 
     @staticmethod
-    def case_from_search(st, item, ln, row):
+    def case_from_search(st, item, ln, row, easyeda_ok=False):
         """The part search's case text for this exact MPN, when the BOM says nothing of the package itself (no footprint,
         no package or chip size in the description: then the two could disagree) and the MPN is not sold by several
         makers the BOM does not pick between (a clone's case is not this part's) -> text or ''."""
         from . import stdparts as SP
         from .kicad_index import PKG_RE
         case = SP.case_text(row.get("src_package"))
-        if not case or row.get("src_several"):
+        if not case or row.get("src_several") or (easyeda_case(row) and not easyeda_ok):
             return ""
         if any(str(x or "").strip() for x in (ln.get("footprint"), item["footprint"].get("kicad"), st.get("hint_fp"))):
             return ""
@@ -3804,7 +3869,7 @@ def search_case(row):
     """The part search's case text for this exact MPN (DigiKey / Mouser): '' when several makers sell the MPN (a
     clone's case is not this part's) or no case was given."""
     from . import stdparts as SP
-    if row.get("src_several"):
+    if row.get("src_several") or easyeda_case(row):   # (EasyEDA's own CAD label is no listing: easyeda_case)
         return ""
     return SP.case_text(row.get("src_package"), row.get("src_description")) or ""
 
@@ -4129,7 +4194,8 @@ def _fingerprint(item, ln, row):
                        ln.get("footprint"), ln.get("datasheet"), row.get("local_symbol"), row.get("local_footprint")])
 
 
-BUILD_REV = 3              # bump when a source's conversion changes what it writes (1: before the build_rev stamp; 3: descriptions)
+BUILD_REV = 4              # bump when a source's conversion changes what it writes (1: before the build_rev stamp; 3: descriptions;
+#                            4: EasyEDA asked last, so a part held on EasyEDA is built again from the other sources)
 
 
 def _built_now(st, rules):
