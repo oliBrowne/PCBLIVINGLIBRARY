@@ -135,6 +135,8 @@ From the 2026-11-23 code review. None of these was seen being used.
 ### Fixed
 
 - **`assistant_answer` refuses what the build would refuse, naming the field.** A first read's answer is checked against the full output schema (a `pad_table` body as x/y/w/h is refused at `$.package.pad_table.body`), and a pad's own w/h or d now beats the pad table's default_pad, so shield slots are no longer drawn as the default's round pad.
+- A part held because the two datasheet reads give different pin names now says which names (`2 GND; 4 GND vs
+  2 #2; 4 #4`) instead of "disagree on the numbers (? vs ?)".
 - **A librarian re-run no longer holds a released part for a change it did not make.** When the datasheet read
   failed this time and the run built no symbol (or no footprint), the part was held as "symbol removed"; the run now
   keeps the released files and says so. A rebuild that wrote the released content in other bytes records the pair
@@ -434,6 +436,26 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   Wolfspeed's own recommended land (Rev. H p5: lead pads 1.540 x 3.556, tab 10.668 x 8.890, about a millimetre off
   KiCad's TO-263-2_TabPin1), as C3D02065E is; BCV61's pin 1 named "C2/B1/B2" is the datasheet's "collector TR2; base
   TR1 and TR2", where KiCad names only the collector. Both checked by hand against the PDFs the 2026-12-06 run read.
+- **A plain DIP that its datasheet never draws gets KiCad's DIP land** instead of being held for a blank pad table
+  (16550: TI's PC16550D sheet prints only "PDIP (40) 52.58 mm x 13.97 mm" in its device table and draws the PLCC).
+  Only when the BOM names a plain DIP-N, the read found no drawing at all (no lands, pads, lead or land sizes) and
+  names nothing but that DIP, the read's pin table numbers exactly 1..N, the PDF prints one body for that package
+  whose width is a JEDEC 300 or 600 mil DIP's and whose length holds N/2 pins at 2.54 mm, any pitch or body the read
+  gives is that DIP's too, the read says through-hole or nothing about mounting, neither the read nor the part search
+  says gull-wing, SMD, shrink, 400 mil, optocoupler, bridge, DIP switch or socket, and the part search names no other
+  package (SOIC, SSOP, QFN, QFP, CFP, PLCC and the like): the rows come from that body, printed on a line that names
+  that DIP and no other package, never from a bare "DIP-40". Eight pins or more only (smaller DIPs are mostly
+  optocouplers and bridges with lead-form options). A read with no pitch or body is built but held for a look, with
+  no second read paid for (nothing for it to compare). Off with `[datasheet] standard_land = "off"`.
+- **A D2PAK or DPAK whose drawing names only its family takes the lead count from the BOM** (TO-263-2, TO-252-2) where
+  the drawing agrees: it places that many leads, or the datasheet's own words name the two-lead package (JEDEC's
+  TO-263AB, "2 Leads + Tab", in the read's name, description, drawing or the drawing code it read). Then the middle
+  lead cut under the tab, on the tab's net, takes the tab's number as KiCad's land does (IRFS4115: IR's "D2Pak
+  (TO-263AB)", 1 Gate, 2 and 4 Drain, 3 Source, now builds KiCad's TO-263-2, not a three-lead land; the symbol's pin 4
+  goes). Nothing in a read tells a stub from a full lead it missed, so such a land is released only when the
+  datasheet's own words name the two-lead package and the drawing places no lead there; otherwise it is built but
+  held for a look. The read's own words for three leads (TO-263AA, TO-263-3, "3 Leads + Tab", "three-lead", "(3L)",
+  "3 terminals", TI's R-PSFM-G3) stop the BOM's count.
 
 ### Changed
 
