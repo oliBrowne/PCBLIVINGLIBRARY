@@ -172,3 +172,60 @@ def test_a_header_is_built_with_kicads_pad_rule_and_held_for_a_look(tmp_path, mo
     status, fp, holds = _run(tmp_path, monkeypatch, header("pad diameter not printed; hole diameter ambiguous "
                                                            "(0.9 or 1.1)"), pins, "", "", "XS8B-PHDSS", row)
     assert status == "held" and not fp, (status, fp, holds)
+
+
+# ---------------------------------------------------------------- review 2026-12-08: every word must agree
+def test_review_1208_a_bridge_land_needs_every_word_of_the_part_to_name_its_case():
+    first = lambda read=KBU, said=(), cells=(): SP.bridge_rescue(read, AS_DRAWN, said, cells)[0]
+    assert first(cells=("KBU", "4-SIP, KBU")) == "Diode_Bridge_Vishay_KBU"
+    assert first(cells=("", "4-SIP, GBU")) is None                       # the part search's case names another
+    assert first(cells=("TO-220-4",)) is None and first(cells=("D3K",)) is None
+    assert first(cells=("4-SIP, KBU (with heatsink)",)) is None          # more than the case and its lead count
+    assert first(cells=("Diode_Bridge_Vishay_KBU",)) is None
+    assert first(said=("bridge rectifier, GBJ package",)) is None and first(said=("Bridge D3K",)) is None
+    assert first(said=("BRIDGE RECT 1PHASE 400V 4A SURFACE MOUNT KBU",)) is None
+    assert first(dict(KBU, name="KBU-SMD")) is None                      # the read's own words: a surface-mount form
+    assert first(dict(KBU, unresolved=["land pattern not printed"])) is None   # the hole may be printed: KiCad's
+    assert first(dict(KBU, unresolved=["drill tolerance not given"])) is None  # would replace it
+    job = {"package": "KBU", "bom_text": "Single-Phase Bridge Rectifier, 35V Vrms, 4.0A If, KBU package",
+           "search_case": "4-SIP, KBU", "search_package": "", "search_description": "BRIDGE RECT 1PHASE 50V 4A KBU"}
+    assert SP.bridge_job(KBU, AS_DRAWN, job)[0] == "Diode_Bridge_Vishay_KBU"
+    assert SP.bridge_job(KBU, AS_DRAWN, dict(job, search_case="4-SIP, GBU"))[0] is None
+    assert SP.bridge_job(KBU, AS_DRAWN, dict(job, bom_text="Bridge rectifier, D3K"))[0] is None
+    assert SP.bridge_job(KBU, AS_DRAWN, dict(job, package="TO-220-4"))[0] is None
+    gufp = {"package": "GUFP", "bom_text": "690V Vrms, 40A If, GUFP(X025B)", "search_case": "", "search_package": "",
+            "search_description": ""}
+    assert SP.bridge_job(GUFP, THREE_PHASE, gufp)[0] == "Diode_Bridge_IXYS_GUFP"
+
+
+def test_review_1208_the_header_rule_needs_the_copper_to_be_the_only_unknown():
+    for second in ("the hole diameter is ambiguous (0.9 or 1.1)", "finished hole size uncertain: 0.9 or 1.1",
+                   "the drawing may be for the 4-pin version", "PCB layout shown is for the right-angle variant",
+                   "mounting peg holes not dimensioned", "row spacing not dimensioned", "pin 1 location uncertain"):
+        spec = header(unresolved=["height_max", "pad diameter not printed", second])
+        assert DR.rule_sized_copper(spec) == [], second
+    for note in ("pad diameter not given; hole diameter not given; only the pc board layout is shown",
+                 "pad size not given, only hole size given, hole not dimensioned",
+                 "pads not shown, only holes; hole size not given", "only pad size given, hole not given",
+                 "pad size not given; drawing is not the recommended footprint", "pad size is given"):
+        assert not DR.pad_copper_only(note), note
+        assert DR.rule_sized_copper(header(note)) == [], note
+    assert DR.rule_sized_copper(header(package_type="custom")) == []    # a TO-92 or an LED drawn as a pad table
+    staggered = header()
+    staggered["pad_table"]["arrays"][1]["x"] = -1.0                      # the second row half a pitch off the first
+    assert DR.rule_sized_copper(staggered) == []
+    assert DR.rule_sized_copper(header())                                 # (the header itself still is)
+
+
+@lite
+def test_review_1208_a_to92_with_unprinted_pads_stays_held_unbuilt(tmp_path, monkeypatch):
+    to92 = dict(name="TO-92", package_type="custom", pin_count=3, pitch=1.27,
+                drill={"min": 0.75, "nom": 0.75, "max": 0.8}, body_length={"min": 4.4, "nom": 4.6, "max": 4.8},
+                body_width={"min": 3.4, "nom": 3.6, "max": 3.8}, unresolved=["pad diameter not printed"],
+                pad_table={"unit": "mm", "y_axis": "up", "origin": "pin1", "footprint_origin": "pin1",
+                           "default_pad": {"type": "tht", "drill": 0.75},
+                           "pads": [{"number": i + 1, "x": 1.27 * i, "y": 0, "type": "tht"} for i in range(3)],
+                           "body": {"x1": -1.03, "y1": -1.8, "x2": 3.57, "y2": 1.8}})
+    status, fp, holds = _run(tmp_path, monkeypatch, to92, [("1", "E"), ("2", "B"), ("3", "C")], "", "", "XBC547",
+                             {"src_description": "TRANS NPN 45V 0.1A TO-92", "src_manufacturer": "Acme"})
+    assert status == "held" and not fp, (status, fp, holds)

@@ -1254,21 +1254,34 @@ HEADER_PITCH_MAX = 2.54 + 0.01   # a wire-to-board header's pitch: KiCad sizes i
 
 def pad_copper_only(u):
     """An unresolved note that says only that a pad's copper size is not printed: every word in PAD_COPPER_WORDS, no
-    number, a copper word in it, and a hole named only as what alone is given ("only the hole diameter")."""
+    number, a copper word in it, and, clause by clause (split at ; , . and brackets), a hole named only as what alone
+    is given ("only the hole diameter", never "hole not given" or "only pad size given, hole not given") and every
+    clause that says something is not there naming the copper ("drawing is not the recommended footprint" is a second
+    unknown). Review 2026-12-08: "only" anywhere in the note let a doubted hole through."""
     t = str(u)
     words = re.findall(r"[^\W\d_]+", t.lower())
-    if not words or re.search(r"\d", t) or not set(words) <= PAD_COPPER_WORDS or not set(words) & PAD_COPPER_CORE:
+    if not words or re.search(r"\d", t) or not set(words) <= PAD_COPPER_WORDS or not set(words) & PAD_COPPER_CORE \
+            or not set(words) & {"not", "no", "only"}:       # ("pad size is given" says nothing is missing)
         return False
-    return not set(words) & {"hole", "holes"} or "only" in words
+    for clause in re.split(r"[;,.()\[\]]", t.lower()):
+        cw = set(re.findall(r"[^\W\d_]+", clause))
+        negated = bool(cw & {"not", "no"})
+        if cw & {"hole", "holes"} and ("only" not in cw or negated):
+            return False
+        if negated and not cw & PAD_COPPER_CORE:
+            return False
+    return True
 
 
 def rule_sized_pads(spec):
     """Every through-hole pin pad of the read's pad table has a hole and no size of its own, the read gives the drill
     (the hole is the drawing's) and no note doubts it, and the pins stand in straight rows at one pitch of 2.54 mm or
     less (a wire-to-board header, S28B-PHDSS): footprint_adv.tht_pad_size sizes them by KiCad's connector rule, as
-    KiCad's own footprints of such headers are sized."""
+    KiCad's own footprints of such headers are sized. Only a connector read (a TO-92 at 1.27 mm, an LED or a DIP
+    drawn as a pad table are not headers: KiCad's lands for them are not that rule's), in one row or two rows on one
+    grid (not staggered)."""
     from . import footprint_adv as FA
-    if not spec.get("pad_table") or not spec.get("drill") or any(
+    if spec.get("package_type") != "connector" or not spec.get("pad_table") or not spec.get("drill") or any(
             re.match(r"\s*(drill|holes?)\b", str(x), re.I) for x in spec.get("unresolved") or []):
         return False
     try:
@@ -1277,6 +1290,18 @@ def rule_sized_pads(spec):
         return False
     pins = [p for p in pads if p["role"] == "pin"]
     if len(pins) < 2 or len(pins) != len(pads) or any(p["kind"] != "thru_hole" or not p.get("auto_size") for p in pins):
+        return False
+    r3 = lambda v: round(v, 3)
+    for row_of, along_of in (("y", "x"), ("x", "y")):  # rows along x (one or two y values), else along y
+        rows = {}
+        for p in pins:
+            rows.setdefault(r3(p[row_of]), set()).add(r3(p[along_of]))
+        if len(rows) <= 2:
+            short, long_ = sorted(rows.values(), key=len)[0], sorted(rows.values(), key=len)[-1]
+            if not short <= long_:                    # two rows off each other's grid: staggered
+                return False
+            break
+    else:
         return False
     steps = []
     for p in pins:
@@ -1293,7 +1318,11 @@ def rule_sized_copper(spec):
     connector rule sizes (rule_sized_pads): built, and held for a person's look (card to Oliver 2026-12-08), not held
     unbuilt as a guess. [] otherwise."""
     notes = [u for u in (spec or {}).get("unresolved") or [] if named_field(u) == "pad_table" and pad_copper_only(u)]
-    return notes if notes and rule_sized_pads(spec) else []
+    # a second unknown in a note of its own (an ambiguous hole, another variant's drawing, mounting pegs, row spacing):
+    # the read is not sure of more than the copper, so nothing stands in for it (review 2026-12-08)
+    if not notes or any(str(u) not in set(map(str, notes)) for u in open_unresolved(spec)):
+        return []
+    return notes if rule_sized_pads(spec) else []
 
 
 # check_pad_table's numbering errors (datasheet.py writes them "pad_table: ..."): no pin 1, a pad listed twice, a count

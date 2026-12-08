@@ -965,6 +965,19 @@ BRIDGE_MINUS = re.compile(r"^(?:-|\u2212|DC-|-DC|-VDC)$", re.I)
 BRIDGE_AC = re.compile(r"^(?:~|AC|~\d|AC\d|AC~|~AC|AC[ _]?IN\d?)$", re.I)
 # what a read says it could not find, when that is the copper: no hole, no land (a bridge datasheet draws the case only)
 BRIDGE_NO_COPPER = re.compile(r"\s*(drill|holes?|land(\s+pattern)?)\b", re.I)
+# ... and the hole among them: a printed land prints its holes, so a read that says the hole is not printed has no
+# copper of its own, and any hole or pad size in its pad table is its guess (a note on the land alone is not enough:
+# the hole may be printed, and KiCad's would replace it; review 2026-12-08)
+BRIDGE_NO_HOLE = re.compile(r"\s*(drill|holes?)\b", re.I)
+# other bridge and rectifier cases than BRIDGE_CASES, and surface-mount words: named anywhere in what the BOM, the part
+# search or the read say of the part, the part is not one of KiCad's in-line cases (review 2026-12-08: GBJ, D3K)
+BRIDGE_OTHER = re.compile(r"(?<![A-Z0-9])(?:KBPC?\w*|KBJ\w*|GBJ\w*|GBPC?\w*|D[23]K\w*|DBS\w*|WO[BG]\w*|MB[SF]\w*|"
+                          r"TBS\w*|KMB\w*|ABS\d*|RS-?\d+\w*|MINIDIP|SMD|SMT|SURFACE[\s-]*MOUNT\w*|GULL[\s-]*WING)"
+                          r"(?![A-Z0-9])")
+# what a BOM package cell or a part search's case text may hold besides the case word: the lead count, single in-line
+# words. Anything else left in it names another package (TO-220-4, i4-Pac, a KiCad land's name)
+BRIDGE_CELL_WORDS = re.compile(r"(?<![A-Z0-9])(?:\d+-?SIP|SIP-?\d*|\d+|THROUGH|HOLE|THT|TH|LEADS?|PINS?|SINGLE|IN-?LINE|"
+                               r"PACKAGE|CASE)(?![A-Z0-9])")
 BRIDGE_BODY_TOL = 0.3       # KiCad's fab body against the read's min..max (KBU: 7.2 mm drawn, Vishay 6.6-7.1)
 
 
@@ -1008,17 +1021,21 @@ def _covers(d, v, tol):
     return None
 
 
-def bridge_rescue(read, pins, said=()):
+def bridge_rescue(read, pins, said=(), cells=()):
     """An in-line bridge rectifier whose datasheet prints its case but no copper -> (KiCad's land for that case, {the
     read's pin number: KiCad's}, how) or (None, {}, why). Every one of: the read's own words (name, description,
-    drawing, the drawing code it read) name one case of BRIDGE_CASES and nothing in what the BOM and the part search
-    say (said) names another case or an SMD package; the read gives no land, no hole of its own (drill) and says it
-    could not find the hole or land (a pad table it gives is a guess, and goes); its pins are the case's leads, one
+    drawing, the drawing code it read) name one case of BRIDGE_CASES and nothing in them or in what the BOM and the
+    part search say (said: their descriptions and cells) names another case (BRIDGE_OTHER), an SMD or a DIP package,
+    or another package a package table knows; a BOM package cell or a part search case text (cells) holds nothing but
+    the case, its lead count and single in-line words (BRIDGE_CELL_WORDS); the read gives no land, no hole of its own
+    (drill) and says it could not find the hole (BRIDGE_NO_HOLE: a pad table it gives is then a guess, and goes); its
+    pins are the case's leads, one
     "+", one "-" and the rest AC, numbered 1..n with "+" and "-" at the two ends (the row as drawn); its body, both
     sizes, is KiCad's for the case (BRIDGE_BODY_TOL) and so is any pitch it gives. The pins are then numbered as
     KiCad numbers the land: "+" 1, the AC leads in the read's order, "-" last. KiCad's hole and pad are its
     contributor's choice, not the maker's, so the librarian holds the part for a person's look (card to Oliver
     2026-12-08: KBU4A, GBU4A, DNA40U2200GU)."""
+    from . import ds_route as DR
     if read.get("package_type") not in (None, "", "custom") or read.get("mount") not in (None, "", "tht"):
         return None, {}, f"the read names a {read.get('package_type') or read.get('mount')} package"
     src = read.get("source") if isinstance(read.get("source"), dict) else {}
@@ -1027,14 +1044,24 @@ def bridge_rescue(read, pins, said=()):
         return None, {}, "the read names no in-line bridge case" if not cases else \
             f"the read names several bridge cases ({', '.join(sorted(cases))})"
     case = next(iter(cases))
+    own = [read.get("name"), read.get("description"), read.get("drawing"), src.get("drawing")]
+    if any(BRIDGE_OTHER.search(str(t or "").upper()) or LISTED_SO.search(str(t or "")) for t in own):
+        return None, {}, "the read's own words name a surface-mount form or another case"
+    said = [str(t or "") for t in list(said) + list(cells)]
     other = _bridge_case(*said) - {case}
-    if other or any(LISTED_SO.search(str(t or "")) or re.search(r"(?i)(?<![a-z])dip", str(t or "")) for t in said):
+    if other or any(BRIDGE_OTHER.search(t.upper()) or LISTED_SO.search(t) or re.search(r"(?i)(?<![a-z])dip", t) or
+                    DR.package_tokens(DR.norm_text(t).upper()) - {f"SIP{k}" for k in range(2, 13)} for t in said):
         return None, {}, f"the BOM or the part search names another package ({', '.join(sorted(other)) or 'not ' + case})"
+    for t in cells:                                   # a package cell holds the case and its lead count, nothing more
+        left = BRIDGE_CELL_WORDS.sub(" ", re.sub(rf"(?<![A-Z0-9]){case}(?![A-Z0-9])", " ", str(t or "").upper()))
+        if re.search(r"[A-Z]{2}", re.sub(r"[^A-Z0-9]+", " ", left)):
+            return None, {}, f"the BOM or the part search's package '{t}' is more than the {case} case"
     name, n, pitch, _, _, (x1, y1, x2, y2), along = BRIDGE_CASES[case]
     if read.get("land") or read.get("drill"):
         return None, {}, "the read gives a land or a hole of its own: its numbers decide"
-    if not any(BRIDGE_NO_COPPER.match(str(u)) for u in read.get("unresolved") or []):
-        return None, {}, "the read does not say the datasheet prints no hole or land"
+    if not any(BRIDGE_NO_HOLE.match(str(u)) and not re.search(r"(?i)\b(min|max|tol\w*|limits?)\b", str(u))
+               for u in read.get("unresolved") or []):
+        return None, {}, "the read does not say the datasheet prints no hole"
     if read.get("pin_count") not in (None, n):
         return None, {}, f"the read counts {read.get('pin_count')} pins, the {case} case has {n} leads"
     pins = [(str(num), str(nm or "").strip()) for num, nm in pins or []]
@@ -1063,8 +1090,10 @@ def bridge_rescue(read, pins, said=()):
 
 def bridge_job(read, pins, job):
     """bridge_rescue for a datasheet job (librarian.bridge_land): what the BOM and the part search say of the part
-    (job package, search_package, search_description). pins: [(number, name)]."""
-    return bridge_rescue(read, pins, (job.get("package"), job.get("search_package"), job.get("search_description")))
+    (descriptions: the BOM line's bom_text, the search's search_description; cells: the BOM's package, the search's
+    case text search_case and the land it names, search_package). pins: [(number, name)]."""
+    return bridge_rescue(read, pins, (job.get("bom_text"), job.get("search_description")),
+                         (job.get("package"), job.get("search_case"), job.get("search_package")))
 
 
 @functools.lru_cache(maxsize=4096)

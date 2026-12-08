@@ -467,17 +467,20 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   held for a look** (KBU4A, GBU4A, DNA40U2200GU in the 110-part benchmark: Vishay and IXYS draw the case, mark
   "- ~ ~ +" on it and print neither holes nor pin numbers). KiCad's Diode_THT lands for the KBU, KBL, GBU, GBL and GUFP
   cases are built exactly as KiCad draws them, with the pins numbered as KiCad numbers the case ("+" 1, the AC leads,
-  "-" last). Only when the datasheet's own words name one of those cases and nothing in the BOM or the part search
-  names another, the read says it found no hole or land and gives none of its own, its pins are one "+", one "-" and
+  "-" last). Only when the datasheet's own words name one of those cases and nothing in the BOM, the part search or
+  the read names another case, another package or a surface-mount form (a BOM package cell or the search's case text
+  may hold only the case and its lead count), the read says the hole is not printed and gives no hole or land of its
+  own, its pins are one "+", one "-" and
   the AC leads with "+" and "-" at the ends of the row, and the body it reads, both sizes, and any pitch it reads are
   KiCad's for that case. KiCad's hole and pad are its contributors' choice, not the maker's, so the part waits for a
   person, and no second read is paid for. These lands are never offered by the standard table's own search (a
   datasheet symbol numbered its own way would put "+" on the "-" pad). Off with `[datasheet] standard_land = "off"`.
 - **A header whose datasheet prints the holes but no pad size is built with KiCad's connector pad rule and held for a
   look** (S28B-PHDSS: JST's PC board layout gives 0.7 mm holes at 2 mm and no pad), instead of being held with nothing
-  built. Only when the read's note says nothing but that the pad copper is not printed, the read gives the drill and
-  no note doubts it, and the pins stand in straight rows at one pitch of 2.54 mm or less; a note with a second unknown
-  (an ambiguous hole, another variant's drawing, mounting pegs) still holds as before.
+  built. Only for a connector read whose only open note says nothing but that the pad copper is not printed, that
+  gives the drill with no note doubting it, and whose pins stand in one row or two rows on one grid at one pitch of
+  2.54 mm or less; any second unknown (an ambiguous hole, another variant's drawing, mounting pegs, row spacing), in
+  that note or a note of its own, still holds as before, and so does a TO-92, an LED or a DIP read as a pad table.
 
 ### Changed
 

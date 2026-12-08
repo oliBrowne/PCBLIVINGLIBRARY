@@ -7503,6 +7503,12 @@ def main(argv=None):
                 f.write_text(json.dumps({"page_offset": offset, "message": msg}, indent=2) + "\n", encoding="utf-8")
                 raise DatasheetError(f"{e} (the answer is saved in {f})")
         held = read_hold(res)                         # as the librarian: a read that can build wrong is not written
+        from . import ds_route as DR
+        if not held and DR.rule_sized_copper(res["spec"]):   # a header's pads sized by KiCad's connector rule
+            res["needs_review"].append("footprint: the datasheet prints the holes but no pad size, so the pads were "
+                                       "sized by KiCad's connector rule (the hole plus 0.5 mm of copper around it, "
+                                       "narrower where the pins are close); check them against the maker's recommended "
+                                       "land")
         if held:
             f = Path(a.from_response) if a.from_response else \
                 Path(a.out) / (_plain_stem(a.part) + ".response.json")
