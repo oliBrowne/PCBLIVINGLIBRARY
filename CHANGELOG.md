@@ -146,6 +146,10 @@ From the 2026-11-23 code review. None of these was seen being used.
   on a page the read already had was asked again with more and more pages (6, then 12, then 26 for one part), the same
   failure each time. The part is now held at once, saying which page holds the land and what to check there, and a
   read with more pages is never asked again for the same reasons. Such a read is listed as kind `wider`, not `first`.
+- **A librarian run with no API key uses the datasheet answers already saved.** Parts read earlier, by a paid
+  read or by your assistant over MCP, said "needs datasheet reader (no API key)" on `librarian --refresh` without a
+  key and lost the symbol and footprint the saved answer had built. They are built from the saved answer again, and
+  nothing is sent anywhere. A run with no saved answer at all downloads nothing, as before.
 - A datasheet read of TI's TO-92 formed leads (2.6 mm) or a 6 x 6 mm tact switch's holes (6.5 x 4.5 mm) no longer
   fails the pitch self-check. LM317LCLPR's whole-PDF read, which had the body outline, was set aside for it and an
   earlier read with no body was kept, so the part was not built. A 6.5 mm pitch is still
