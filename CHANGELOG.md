@@ -595,6 +595,19 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   MAX1617A/MAX1619 is not MAX1618).
   A family sheet that names the part only in its ordering table further in is still refused, as a board guide's
   bill of materials or a cross-reference guide would be.
+- **A header's pad-copper note is read as a whole** (S13B-EH: "through-hole pad copper size and shape (pad_table
+  w/h/d): not printed - page 2 gives only the hole phi0.9 +0.1/0; left null" held a read that is right). When the
+  datasheet prints a header's holes but no pad copper, KiCad's connector-rule pads are built only when the whole note
+  is one of a few shapes: the copper said missing ("pad (annular ring) diameter not printed", "no pad size given"),
+  only the hole given ("the PC board layout prints only the hole diameter", "page 2 gives only the hole phi0.9
+  +0.1/0"), or the field left null, joined by ; , : or a dash. A hole value in the note must be the read's drill (its
+  nominal or min, a tolerance's ends its max and min), and every pin's hole in the pad table must be that drill or
+  inside its printed tolerance. Any other wording holds the read unbuilt: three reviews of the old word-by-word
+  reading found notes that said the copper is printed somewhere else ("pad copper size given on the recommended
+  footprint - not on the drawing") or doubted something else and were built all the same, some of them on main too.
+  Every note the 998-part replay and the 110-part stand-in reads give builds as before, plus S13B-EH's. And when the
+  pages read print a recommended land (a "land pattern" heading in the PDF's text), KiCad's rule never stands in for
+  it, whatever the note says: the read is held and asked to read the pad size from that page.
 
 ### Changed
 
