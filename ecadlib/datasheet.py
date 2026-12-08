@@ -4187,13 +4187,35 @@ def mentions_part(texts, mpn, short=False, whole=False):
             w = re.match(r"\d+", w) if w[:1].isdigit() else None
             if w and m.group(1) + w.group() == key[:n]:
                 return True
-    for m in re.finditer(r"\b([A-Z]+)(\d+)[A-Z]*(?:\s*[-–—/]\s*|\s+(?:THRU|TO)\s+)([A-Z]+)?(\d+)", raw) if lead else ():
+    for m in re.finditer(r"\b([A-Z]+)(\d+)[A-Z]*(?:\s*[-–—/]\s*|\s+(?:THRU|TO)\s+)([A-Z]+)?(\d+)(?=([A-Z.]?))", raw) if lead else ():
         a, b = m.group(2), m.group(4)                 # MAX22201-MAX22207, AD5272/74
+        if m.group(3) is None and m.group(5):         # a size, a speed or a voltage, never a part number: "iCE40-1K"
+            continue                                  # (ICE40HX8K-BG121, 2026-12-08), "iCE40-12K", "LM2596-5.0"
         b = a[:len(a) - len(b)] + b if len(b) < len(a) else b
         if m.group(1) == lead.group(1) and m.group(3) in (None, m.group(1)) and len(a) == len(b) == len(lead.group(2)) \
                 and min(a, b) <= lead.group(2) <= max(a, b):
             return True
     return False
+
+
+def named_further_in(texts, mpn):
+    """A family datasheet whose first pages name the family only, and its ordering table further in the orderable part
+    (iCE40 LP/HX, ICE40HX8K-BG121 on page 46 of 55, 2026-12-08): True when a page names the whole MPN (mentions_part
+    whole, never a shorter prefix: the family's other densities and packages are on the same page) and the first pages
+    name the part's stem (its leading letters and first digits, ICE40) at the start of a word; False when either is
+    missing (a regulator's sheet that lists the inductor to use names its whole part number on a later page, but never
+    its series up front); None when it can't be told (no text layer, no part number)."""
+    if not texts:
+        return None
+    whole = mentions_part(texts, mpn, whole=True)
+    if not whole:
+        return whole
+    key = re.sub(r"[^A-Z0-9]", "", re.split(r"[#/]", str(mpn or "").strip().upper())[0])
+    stem = re.match(r"\d*[A-Z]+\d+", key)
+    if not stem or len(stem.group()) < 4:
+        return False
+    first = " ".join(t or "" for t in texts[:MENTION_PAGES]).upper()
+    return bool(re.search(r"(?<![A-Z0-9])" + re.escape(stem.group()), first))
 
 
 # a status banner on a datasheet ("END OF LIFE", "Last Time Buy: 2027-03-31") or a drawing's title-block field
@@ -4766,6 +4788,8 @@ class PdfStore:
             said = mentions_part(DR.page_texts(data, MENTION_PAGES), mpn)
             if said is False and (meta.get("pages") or pdf_pages(data) or 0) > MENTION_BIG:
                 said = mentions_part(DR.page_texts(data, MENTION_DEEP), mpn)
+            if said is False and named_further_in(DR.page_texts(data), mpn):
+                said = True                           # a family sheet: the part in its ordering table at the back
             if said is False:
                 raise DatasheetError(f"the PDF at {meta.get('url') or url} doesn't mention {mpn}")
         return data, meta
@@ -5891,6 +5915,8 @@ class Reader:
             said = mentions_part(DR.page_texts(data, MENTION_PAGES), mpn)
             if said is False and (pdf_pages(data) or 0) > MENTION_BIG:
                 said = mentions_part(DR.page_texts(data, MENTION_DEEP), mpn)
+            if said is False and named_further_in(DR.page_texts(data), mpn):
+                said = True
         except Exception:                             # a PDF whose text does not read: it cannot be told
             return "untold", None
         return None if said else ("unnamed", None) if said is False else ("untold", None)
