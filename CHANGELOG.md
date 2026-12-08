@@ -78,8 +78,10 @@ a minor release may change command-line options and file formats.
   aligned) or a PDF table is read only when its own heading names the device (never its family alone, a letter-suffix
   variant such as EPM240Z for EPM240, or another density beside it), exactly one column is this package's (its code, or
   its pin count and kind: F100 is "100-Pin FBGA"), every ball of the read's grid is given once with a name on a line of
-  its own, and two files that read give the same pins. Anything else gives no pins: the part stays held, never with half
-  a symbol. A generic I/O name becomes KiCad's IO<bank>_<ball>[/function]. The pins always wait for a person's look.
+  its own, and two files that read give the same pins. A table with a second header in it, a cell wrapped over two
+  lines (the first row's too) or a footnote mark left in a name (a raised digit in a PDF, a superscript in a workbook)
+  refuses the file, and a caption under one table is never the next table's heading. Anything else gives no pins: the
+  part stays held, never with half a symbol. A generic I/O name becomes KiCad's IO<bank>_<ball>[/function]. The pins always wait for a person's look.
   The file that gave the pins is kept in `web_search.json` as "<part> pin-out file" (and on disk with the PDFs), and read
   first on every later run, offline too; a search that gave no pins is not made again for 30 days for that datasheet,
   and the links it found that may still give a file (a site that was down, two files that disagree) are tried again

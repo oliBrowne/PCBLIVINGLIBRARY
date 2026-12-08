@@ -40,7 +40,12 @@ MAX_PAGE_CHARS = 30000            # characters on one PDF page, and in one of it
 MAX_LINE_CHARS = 2000             # a table row a few hundred (the run maker's cost grows with a line's length squared)
 BALL = re.compile(r"[A-Z]{1,2}\d{1,2}")
 EMPTY = re.compile(r"^(?:|[-–—]+|N/?A|N/?C|NONE|\*)$", re.I)   # in a package's column: not bonded in it
-NOTE_MARK = re.compile(r"\s*(?:\(\d{1,2}\)|\[\d{1,2}\]|\*+)\s*$")       # a footnote mark after a name: VCCIO1 (2)
+# footnote marks after a name, one or several: "VCCIO1 (2)", "VCCINT (1), (2)", "(1,2)", "(Note 1)", "[3]", "*",
+# a dagger, superscript digits
+_MARK = r"(?:\(\s*(?:notes?\s*)?\d{1,2}(?:\s*[,;]\s*\d{1,2})*\s*\)|\[\d{1,2}(?:\s*[,;]\s*\d{1,2})*\]|\*+|" \
+        r"[\u2020\u2021\u00a7]+|[\u00b9\u00b2\u00b3\u2070-\u2079]+(?:,[\u00b9\u00b2\u00b3\u2070-\u2079]+)*)"
+NOTE_MARK = re.compile(r"(?:\s*[,;]?\s*" + _MARK + r")+\s*$", re.I)
+MARK_LEFT = re.compile(_MARK + r"|\(\s*\d|\bnotes?\s*\d", re.I)   # a mark (or half of one) still in a name: not a name
 
 # a column's header, by what it holds (checked in this order, so "Optional Function(s)" is never the pin's name)
 OPTIONAL_HDR = re.compile(r"\b(?:optional|dual|alternate|alt\.?|secondary|configuration|special)\b", re.I)
@@ -53,6 +58,7 @@ GENERIC_BALL_HDR = re.compile(r"^\s*(?:pin|ball|pin\s*number|ball\s*number|pin\s
 DOC_WORDS = {"PINOUT", "PINOUTS", "PIN", "PINS", "OUT", "FILE", "FILES", "PACKAGE", "PACKAGES", "INFORMATION", "INFO",
              "FOR", "THE", "OF", "DEVICE", "DEVICES", "TABLE", "TABLES", "ASSIGNMENT", "ASSIGNMENTS", "LIST", "XLSX",
              "XLS", "CSV", "TXT", "PDF", "DEDICATED"}
+TYPE_HDR = re.compile(r"^\s*(?:(?:pin|ball|pad|i/?o|buffer|signal)\s*)?(?:type|direction|dir\.?)\s*$", re.I)
 COUNT_KIND = re.compile(r"(\d{2,4})\s*-?\s*(?:pin|ball|lead)?s?\s+([A-Za-z][A-Za-z ]*?)\s*(?:\(\d\))?\s*$", re.I)
 GENERIC_IO = re.compile(r"^(?:I/?O|GPIO|USER\s*I/?O)$", re.I)
 
@@ -113,6 +119,7 @@ def _xlsx(data):
         z = zipfile.ZipFile(io.BytesIO(data))
         if sum(i.file_size for i in z.infolist()) > MAX_UNZIPPED or "xl/workbook.xml" not in z.namelist():
             return []
+        marked = _superscripted(z)
         import openpyxl
         wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
     except Exception:
@@ -126,7 +133,8 @@ def _xlsx(data):
             except Exception:                         # noqa: BLE001 -- not a read-only sheet
                 pass
             for r in ws.iter_rows(max_col=MAX_COLS, values_only=True):
-                if not _counted(rows, [] if r.count(None) == len(r) else [_cell(v) for v in r[:MAX_COLS]], left):
+                row = [] if r.count(None) == len(r) else [_cell(v) for v in r[:MAX_COLS]]
+                if not _counted(rows, [Marked(c) if c in marked else c for c in row] if marked else row, left):
                     return []                         # more than any pin-out: no tables from it
                 if len(rows) >= MAX_ROWS:
                     break
@@ -135,6 +143,37 @@ def _xlsx(data):
         return []
     finally:
         wb.close()
+    return out
+
+
+class Marked(str):
+    """A spreadsheet cell's text with part of it set as a superscript (rich text: "VCC" and a raised footnote "1" read
+    as "VCC1"): the mark can't be told from the name, so it is never a pin's name, optional function or bank."""
+
+
+def _superscripted(z):
+    """The texts (as _cell gives them) of a workbook's strings, shared or in a sheet's cell, that set part of
+    themselves as a superscript."""
+    import xml.etree.ElementTree as ET
+    out = set()
+    local = lambda el: el.tag.rsplit("}", 1)[-1]
+    for n in z.namelist():
+        if not (n == "xl/sharedStrings.xml" or n.startswith("xl/worksheets/") and n.endswith(".xml")):
+            continue
+        data = z.read(n)
+        if b"superscript" not in data:
+            continue
+        for _, el in ET.iterparse(io.BytesIO(data)):
+            tag = local(el)
+            if tag in ("si", "is"):
+                if any(local(v) == "vertAlign" and v.get("val") == "superscript" for v in el.iter()):
+                    text = "".join((c.text or "") if local(c) == "t" else "".join(t.text or "" for t in c if local(t) == "t")
+                                   for c in el if local(c) in ("t", "r"))
+                    out.add(_cell(text))
+                if tag == "si":
+                    el.clear()
+            elif tag == "row":
+                el.clear()
     return out
 
 
@@ -238,10 +277,12 @@ def _pdf(data):
         segs = [(x, x1, y, t, s) for x, y, t, s, v, places in runs[page] if not v and t.strip()
                 for x1 in [max((p[0] for p in places or ()), default=x) + 0.3 * s]]
         lines = _lines(segs)
-        top = " ".join(_text_of(ln) for ln in lines[:3])
+        tabs = _pdf_page_tables(lines)
+        first = min((t.pop("at") for t in tabs), default=len(lines))
+        top = " ".join(_text_of(ln) for ln in lines[:min(3, first)])   # (above its first table: never its rows)
         if re.search(r"[A-Za-z]{2,}\d", top) or not heading:
             heading = top                         # (a device's name: letters and a number)
-        out += [dict(t, where=f"page {page}", heading=heading) for t in _pdf_page_tables(lines)]
+        out += [dict(t, where=f"page {page}", heading=heading) for t in tabs]
     return out
 
 
@@ -253,7 +294,9 @@ def _pdf_runs(data):
     a page or a line too long for a table is not read (the run maker's cost grows with a line's length squared), and a
     footnote mark set small and raised at the end of a word ("VCCINT" and a superscript 1) is left out, as "(1)" is
     (NOTE_MARK). None when pdfium can't read the file."""
+    import ctypes
     from . import land_text as LT
+    ox, oy = ctypes.c_double(), ctypes.c_double()
     try:
         import pypdfium2 as pdfium
         import pypdfium2.raw as raw
@@ -275,7 +318,9 @@ def _pdf_runs(data):
                     if line > MAX_LINE_CHARS:
                         raise ValueError("a line longer than a table row")
                     left, bottom, right, top = tp.get_charbox(k)
-                    chars.append((c, left, bottom, right, top, raw.FPDFText_GetCharAngle(tp.raw, k)))
+                    raw.FPDFText_GetCharOrigin(tp.raw, k, ctypes.byref(ox), ctypes.byref(oy))
+                    chars.append((c, left, bottom, right, top, raw.FPDFText_GetCharAngle(tp.raw, k),
+                                  raw.FPDFText_GetFontSize(tp.raw, k), oy.value))
             except Exception:                     # noqa: BLE001 -- a page that can't be read: none of its tables
                 continue
             out[i + 1] = LT._runs_of(_drop_raised(chars))
@@ -285,33 +330,38 @@ def _pdf_runs(data):
 
 
 def _drop_raised(chars):
-    """Characters [(char, left, bottom, right, top, angle)] without the footnote marks set small and raised at the end
-    of a word: NOTE_GLYPHS right after a glyph of the word (a space between them allowed), each under 0.8 of its height
-    and lifted by more than a quarter of it, and nothing of the word after them (a space, a line's end or a wide gap
-    next). A raised glyph with more of the word after it is kept (not a mark)."""
+    """Characters [(char, left, bottom, right, top, angle[, font size, baseline])] -> [(char, left, bottom, right,
+    top, angle)] without the footnote marks set small and raised at the end of a word: NOTE_GLYPHS (and a comma
+    between two of them: "1,2") right after a glyph of the word (a space between them allowed), each set under 0.8 of
+    the word's font size with its baseline lifted by more than a quarter of it (by the glyph's box against the word's
+    last glyph's, when the font size is not known), and nothing of the word after them (a space, a line's end or a
+    wide gap next). A raised glyph with more of the word after it is kept (not a mark)."""
     out, ref, pend = [], None, []
     for ch in chars:
         c, left, bottom, right, top = ch[:5]
         if c in "\r\n":
             pend, ref = [], None
-            out.append(ch)
+            out.append(ch[:6])
             continue
         if c.isspace():
             if pend:
                 pend, ref = [], None              # the marks ended the word: left out
-            out.append(ch)
+            out.append(ch[:6])
             continue
         h = ref[4] - ref[2] if ref is not None else 0
         last = pend[-1] if pend else ref
-        if ref is not None and left - last[3] > 1.2 * max(h, 1.0):
+        size = ref[6] if ref is not None and len(ref) > 7 and len(ch) > 7 and ref[6] > 0 else None
+        if ref is not None and left - last[3] > 1.2 * max(size or h, 1.0):
             pend, ref = [], None                  # a wide gap: the word ended (its marks left out)
-        elif ref is not None and c in NOTE_GLYPHS and h > 0 and top - bottom < 0.8 * h and \
-                bottom > ref[2] + 0.25 * h and left - last[3] < 0.5 * h:
+        elif ref is not None and (c in NOTE_GLYPHS or c == "," and pend) and (
+                size and ch[6] < 0.8 * size and ch[7] > ref[7] + 0.25 * size and left - last[3] < 0.5 * size or
+                not size and h > 0 and top - bottom < 0.8 * h and bottom > ref[2] + 0.25 * h and
+                left - last[3] < 0.5 * h):
             pend.append(ch)
             continue
-        out += pend                               # more of the word after them: no mark
+        out += [p[:6] for p in pend]              # more of the word after them: no mark
         pend = []
-        out.append(ch)
+        out.append(ch[:6])
         ref = ch
     return out
 
@@ -334,7 +384,14 @@ def _lines(segs):
 
 def _is_data(line):
     return any(re.fullmatch(r"\d{1,4}", w) or BALL.fullmatch(w) for _, _, t in line["runs"]
-               for w in re.split(r"[\s,;]+", t.strip()) if w)
+               for w in re.split(r"[\s,;]+", t.strip()) if w) and not _head_row([t for _, _, t in line["runs"]])
+
+
+def _head_words(line):
+    """Does a PDF line hold a column's heading (a header's line, never a row's wrapped cell)?"""
+    return any(_head_cell(t) or re.search(r"(?i)\b(?:number|orientation|function\(?s?\)?|name|bank|type|optional|"
+                                          r"package|pins?|balls?|pads?|signals?|description|no\.)\b", t)
+               or re.fullmatch(r"[A-Z]{1,4}\d{1,4}", t.strip()) for _, _, t in line["runs"])
 
 
 def _pdf_page_tables(lines):
@@ -348,6 +405,7 @@ def _pdf_page_tables(lines):
                 lines[j]["y"] - (head[-1] if head else lines[i])["y"] <= (1.6 if head else 3.2) * lines[j]["h"]:
             head.append(lines[j])                 # the lines stacked tight above it ("100-Pin" over "FBGA"), never
             j -= 1                                # a caption or a section heading
+        top = head.pop(0) if len(head) >= 2 and not _head_words(head[0]) and _head_words(head[1]) else None
         cols = _columns(list(reversed(head)))
         if len(cols) < 2:
             i += 1
@@ -355,10 +413,16 @@ def _pdf_page_tables(lines):
         end = i + 1                               # the block: the lines down to a wide gap
         while end < len(lines) and lines[end]["y"] >= lines[end - 1]["y"] - 3.0 * lines[end]["h"]:
             end += 1
-        spans = _spans(cols, lines[i:end])
+        spans = _spans(cols, lines[i:end] + ([top] if top else []))
         gaps = sorted(a["y"] - b["y"] for a, b in zip(lines[i:end], lines[i + 1:end]) if _is_data(a) and _is_data(b))
         pitch = gaps[len(gaps) // 2] if len(gaps) >= 2 else None
         rows, merged, k, last = [[c["label"] for c in cols]], {}, i, None
+        if top:                                   # (a line the first row's wrapped cell starts on: never a header's)
+            cells = _place(top["runs"], spans, 0.5 * top["h"])
+            rows.append(cells or [""] * len(cols))
+            if cells is None:                     # (its text under no column: the row can't be read)
+                merged[1] = set(range(len(cols)))
+            last = "top"
         while k < end:
             ln = lines[k]
             cells = _place(ln["runs"], spans, 0.5 * ln["h"])
@@ -367,8 +431,14 @@ def _pdf_page_tables(lines):
             tight = k > i and lines[k - 1]["y"] - ln["y"] < (0.75 * pitch if pitch else 1.4 * ln["h"])
             data = _is_data(ln)
             open_ = [c for c, a in enumerate(rows[-1]) if a.endswith(",")] if len(rows) > 1 else []
-            if len(rows) > 1 and (tight and not data and last in ("data", "more") or
-                                  data and open_ and all(c in open_ for c, b in enumerate(cells) if b)):
+            listed = [c for c in open_ if re.fullmatch(r"(?:[A-Z]{1,2}\d{1,2}\s*,\s*)+", rows[-1][c])]
+            if last == "top" and data:            # the row whose top line came before: its wrapped columns merged
+                _join(rows, merged, cells, top=True)
+                last = "data"
+            elif len(rows) > 1 and (tight and not data and last in ("data", "more") or
+                                    data and open_ and all(c in open_ for c, b in enumerate(cells) if b) or
+                                    data and any(cells[c] for c in listed)):   # a ball list broken after a comma:
+                                                  # the rest of the row's line, a name beside it too (merged: refused)
                 _join(rows, merged, cells)        # closer than the rows are to each other: more of the row above (a
                 last = "more"                     # wrapped cell set at the top), or a ball list broken after a comma
             elif data and tight and last == "own":
@@ -381,9 +451,12 @@ def _pdf_page_tables(lines):
         above, a = [], j                          # the title: the lines just above the header, up to a wide gap
         while a >= 0 and len(above) < 3 and not (_is_data(lines[a]) and len(lines[a]["runs"]) > 2) and \
                 lines[a]["y"] - lines[a + 1]["y"] <= 3.0 * lines[a]["h"]:   # (never another table's row)
+            if a >= 1 and _is_data(lines[a - 1]) and \
+                    lines[a - 1]["y"] - lines[a]["y"] < lines[a]["y"] - lines[a + 1]["y"]:
+                break                             # nearer the table above: its caption, set under it
             above.insert(0, _text_of(lines[a]))
             a -= 1
-        out.append({"title": " ".join(above), "rows": rows, "merged": merged, "wraps": True})
+        out.append({"title": " ".join(above), "rows": rows, "merged": merged, "wraps": True, "at": j + 1})
         i = max(k, i + 1)
     return out
 
@@ -519,15 +592,16 @@ def _tail_other(where, device):
     return name != tail and re.sub(r"\d", "9", name) == re.sub(r"\d", "9", tail)
 
 
-def _other_package(texts, codes, count):
-    """Do the texts name another package of as many balls (FCV484 beside FG484): a word of letters and the count."""
+def _other_package(texts, codes, count, grid=None):
+    """Do the texts name another package of as many balls (FCV484 beside FG484, WB9 beside FB9): a word of letters and
+    the count, never a ball of the read's grid (C9)."""
     if not count:
         return False
-    mine = {re.sub(r"\d+$", "", c) for c in codes}
+    mine, balls = {re.sub(r"\d+$", "", c) for c in codes}, {str(b).upper() for b in grid or ()}
     for words in _word_lists(texts):
         for w in words:
-            m = re.fullmatch(r"([A-Z]{1,5})(\d{2,4})", w)
-            if m and int(m.group(2)) == int(count) and m.group(1) not in mine:
+            m = re.fullmatch(r"([A-Z]{1,5})(\d{1,4})", w)
+            if m and int(m.group(2)) == int(count) and m.group(1) not in mine and w not in balls:
                 return True
     return False
 
@@ -596,14 +670,35 @@ def package_column(header, codes, count, file_named_code):
     return None, "no column of this package"
 
 
+def _head_cell(cell, codes=(), count=None):
+    """Is the cell a column's heading: a pin name's, a bank's, a ball number's, an optional function's, a pin type's,
+    a package's (by its code or its count and kind)?"""
+    c = str(cell or "").strip()
+    if not c or len(c) > 60:
+        return False
+    return bool(NAME_HDR.search(c) or BANK_HDR.match(c) or GENERIC_BALL_HDR.match(c) or TYPE_HDR.match(c) or
+                OPTIONAL_HDR.search(c) and re.search(r"function|name", c, re.I) or
+                re.match(r"\s*(?:pad|pin|ball)\s*(?:number|no\.?|#)", c, re.I) or
+                re.match(r"\s*\d{1,4}\s*-?\s*(?:pin|ball|lead)s?\b", c, re.I) or
+                any(re.fullmatch(re.escape(k) + r"(?:\s*\(\d\))?", c.upper()) for k in codes))
+
+
+def _head_row(row, codes=(), count=None):
+    """Is the row a header: two of its cells or more head columns?"""
+    return sum(_head_cell(c, codes, count) for c in row) >= 2
+
+
 def _subseq(short, word):
     it = iter(word)
     return all(c in it for c in short)
 
 
-def _roles(header, pkg):
-    """The name, optional-function and bank columns of a header (pkg: the package column, never one of them)."""
-    name = [i for i, h in enumerate(header) if i != pkg and h and NAME_HDR.search(h) and not OPTIONAL_HDR.search(h)]
+def _roles(header, pkg, lower=None):
+    """The name, optional-function and bank columns of a header (pkg: the package column, never one of them). lower: a
+    two-row header's lower row, whose own label decides what a column is not (a bank's under a heading above it)."""
+    name = [i for i, h in enumerate(header) if i != pkg and h and NAME_HDR.search(h) and not OPTIONAL_HDR.search(h)
+            and not (lower and i < len(lower) and (BANK_HDR.search(lower[i]) or OPTIONAL_HDR.search(lower[i]) or
+                                                     GENERIC_BALL_HDR.match(lower[i]) or TYPE_HDR.match(lower[i])))]
     if len(name) > 1:                             # "Pin Name" beside "Function" (a description): the one called a name
         name = [i for i in name if re.search(r"name", header[i], re.I)] or name
     opt = [i for i, h in enumerate(header) if i != pkg and h and OPTIONAL_HDR.search(h) and re.search(r"function|name", h, re.I)]
@@ -617,13 +712,14 @@ def _header_at(rows, codes, count, file_named_code):
     package names) is read as the two rows' cells joined."""
     clash = None
     for r in range(min(len(rows), 40)):
-        for header in ([rows[r]] + ([[f"{a} {b}".strip() for a, b in zip(rows[r - 1], rows[r])]] if r else [])):
+        two = r and sum(bool(c) for c in rows[r - 1]) >= 2   # (a title above the header is one cell: never joined)
+        for header in ([rows[r]] + ([[f"{a} {b}".strip() for a, b in zip(rows[r - 1], rows[r])]] if two else [])):
             pkg, why = package_column(header, codes, count, file_named_code)
             if pkg is None:
                 if why.startswith("columns ") and _roles(header, -1)[0] is not None:
                     clash = clash or why          # a header whose package columns are two: said, never chosen from
                 continue
-            name, opt, bank = _roles(header, pkg)
+            name, opt, bank = _roles(header, pkg, rows[r] if header is not rows[r] else None)
             if name is not None:
                 return r, pkg, name, opt, bank, why
     return clash
@@ -647,7 +743,7 @@ class _Refused(Exception):
     gives no pins (another of its tables is never read in its place)."""
 
 
-LONE_NOTE = re.compile(r"^\s*(?:\(\d{1,2}\)|\[\d{1,2}\]|[*\u2020\u2021\u00a7]|notes?\b)", re.I)
+LONE_NOTE = re.compile(r"\s*(?:" + _MARK + r"|notes?\s*:?\s*\d{0,2}\s*:?)\s*", re.I)   # the whole line: a mark, "Notes:"
 
 
 def pins_of(table, codes, count, file_named_code):
@@ -668,38 +764,45 @@ def pins_of(table, codes, count, file_named_code):
         rows = _recut(table["spans"], rows, r)
         if rows is None:
             raise _Refused(f"{why}: a row's cell lies across two of the header's columns")
-    body = [(at, row) for at, row in enumerate(rows[r + 1:], r + 1) if any(row) and len(row) > pkg]
+    head = [_norm(c) for c in rows[r]]
+    body = []
+    for at, row in enumerate(rows[r + 1:], r + 1):
+        if not any(row):
+            continue
+        if _head_row(row, codes, count):          # another header below: the same one again (a table carried on), or
+            if [_norm(c) for c in row] != head:   # another table's, whose columns are not this one's
+                raise _Refused(f"{why}: row {at + 1} is another table's header ({' | '.join(c for c in row if c)[:80]})"
+                               ": two tables in one")
+            continue
+        if len(row) > pkg:
+            body.append((at, row))
     balls_at = {}
     for at, row in body:
         balls = _balls(row[pkg])
         if balls is None and any(BALL.fullmatch(x) for x in re.split(r"[\s,;]+", str(row[pkg]).upper()) if x):
             raise _Refused(f"{why}: the cell {row[pkg]!r} is not a list of balls")
         balls_at[at] = balls or []
-    if table.get("wraps"):                        # a PDF: a cell's second line not joined to its row
-        texts = {name: "name", opt: "optional function"}
-        for k, (at, row) in enumerate(body):
-            filled = {c for c, v in enumerate(row) if v}
-            if balls_at[at] or not filled or not filled <= set(texts) - {None} or LONE_NOTE.match(" ".join(row)):
-                continue
-            near = [balls_at[b][0] for b, _ in body[max(0, k - 1):k + 2] if balls_at[b]]
-            if near:
-                c = min(filled)
-                raise _Refused(f"{why}: a line next to ball {near[0]}'s row has text in its {texts[c]} column alone "
-                               f"({row[c][:30]!r}): one cell over two lines")
+    if table.get("wraps"):                        # a PDF: a cell's other line not joined to its row
+        _lone_lines(body, balls_at, pkg, {name: "name", opt: "optional function", bank: "bank"}, why)
     out, seen, merged = [], {}, table.get("merged") or {}
     for at, row in body:
         balls = balls_at[at]
         if not balls:
             continue                              # another table's line on the page, a note, a pad not bonded here
         nm = _name(row[name] if name < len(row) else "")
-        if not nm or len(nm) > 40 or not nm.isprintable() or not re.search(r"[A-Za-z]", nm):
+        if not nm or len(nm) > 40 or not nm.isprintable() or not re.search(r"[A-Za-z]", nm) or MARK_LEFT.search(nm) \
+                or isinstance(row[name], Marked):
             raise _Refused(f"{why}: ball {balls[0]} has no usable name ({nm[:30]!r})")
         wrapped = {name, opt, bank} & set(merged.get(at, ()))
         if wrapped:                               # a PDF line read as part of this row: a name is never wrapped
-            what = "name" if name in wrapped else "optional function" if opt in wrapped else "bank"
-            raise _Refused(f"{why}: the {what} of ball {balls[0]} runs over two lines ({nm[:30]!r})")
+            c = name if name in wrapped else opt if opt in wrapped else bank
+            what = {name: "name", opt: "optional function", bank: "bank"}[c]
+            raise _Refused(f"{why}: the {what} of ball {balls[0]} runs over two lines ({row[c][:30]!r})")
         o = _name(row[opt]) if opt is not None and opt < len(row) else ""
         b = _name(row[bank]) if bank is not None and bank < len(row) else ""
+        if MARK_LEFT.search(f"{o} {b}") or any(isinstance(row[c], Marked) for c in (opt, bank)
+                                                if c is not None and c < len(row)):
+            raise _Refused(f"{why}: ball {balls[0]}'s optional function or bank holds a note's mark ({o or b!r})")
         o, b = ("" if EMPTY.match(o) else o), ("" if EMPTY.match(b) else b)   # "—": none
         for ball in balls:
             if ball in seen:
@@ -707,6 +810,34 @@ def pins_of(table, codes, count, file_named_code):
             seen[ball] = nm
             out.append((ball, nm, o, b))
     return (out, why) if out else (None, f"{why}: no balls in it")
+
+
+def _norm(cell):
+    return re.sub(r"\s+", " ", str(cell or "")).strip().upper()
+
+
+def _lone_lines(body, balls_at, pkg, roles, why):
+    """A PDF table's line with no ball, next to a ball's row, that holds text in the name, optional-function or bank
+    column, nothing in the package's column and nothing in a column whose every cell is a short word (a pad's number,
+    another package's ball, its type): the other line of a cell the row wraps (set at the top of the row or at its
+    bottom), never a row of its own (a pad not bonded in this package fills its number). Raises _Refused. A line that
+    is nothing but a note's mark is passed over."""
+    roles = {c: w for c, w in roles.items() if c is not None}
+    width = max((len(row) for _, row in body), default=0)
+    shown = [row for at, row in body if balls_at[at]]
+    token = {c for c in range(width) if c not in roles and c != pkg and
+             sum(bool(row[c]) for row in shown if c < len(row)) >= max(1, len(shown) // 2) and
+             all(re.fullmatch(r"[\w./+#-]{1,8}", row[c]) for row in shown if c < len(row) and row[c])}
+    for k, (at, row) in enumerate(body):
+        filled = {c for c, v in enumerate(row) if v}
+        if balls_at[at] or not filled & set(roles) or row[pkg] or filled & token or \
+                LONE_NOTE.fullmatch(" ".join(c for c in row if c)):
+            continue
+        near = [balls_at[b][0] for b, _ in body[max(0, k - 1):k + 2] if balls_at[b]]
+        if near:
+            c = min(filled & set(roles))
+            raise _Refused(f"{why}: a line next to ball {near[0]}'s row has text in its {roles[c]} column and no ball "
+                           f"({row[c][:30]!r}): one cell over two lines")
 
 
 def _recut(spans, rows, r):
@@ -786,7 +917,7 @@ def read(data, part, codes, count=None, grid=None):
         if mine is not True:
             why.append(f"{where}: {mine}")
             continue
-        own_code = names_code(texts, device, codes) and not _other_package(texts, codes, count)
+        own_code = names_code(texts, device, codes) and not _other_package(texts, codes, count, grid)
         try:
             got, w = pins_of(t, codes, count, own_code)
         except _Refused as e:                     # one of the device's own tables can't be read: nothing is
@@ -855,11 +986,13 @@ def _same_pin(a, b):
     if na == nb:
         if a[3] and b[3] and a[3].upper() != b[3].upper() or a[2] and b[2] and a[2].upper() != b[2].upper():
             return None                           # one name in two banks, or with two optional functions
-        return a if (bool(a[3]), bool(a[2])) >= (bool(b[3]), bool(b[2])) else b   # the one that says more
+        return (a[0], a[1], a[2] or b[2], a[3] or b[3])   # what each table says of it, together
     for x, y in ((a, b), (b, a)):
         if GENERIC_IO.match(x[1]) and x[2] and not EMPTY.match(x[2]) and \
                 y[1].upper() in (x[2].upper(), f"{x[1]}/{x[2]}".upper()):
-            return x
+            if x[3] and y[3] and x[3].upper() != y[3].upper():
+                return None
+            return (x[0], x[1], x[2], x[3] or y[3])
     return None
 
 

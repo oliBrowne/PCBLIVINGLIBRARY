@@ -317,8 +317,14 @@ this. When a BGA read names fewer than half its balls, ecadlib looks for the fil
   density beside it; exactly one column is this package's, by its code (BG121) or its pin count and kind (EPM240F100's
   F100 is "100-Pin FBGA", never "100-Pin MBGA"), or a "Pin" / "Ball" column under a heading that names the package
   code and no other package of as many balls; every ball of the read's grid is given once, each with a name on a line
-  of its own (a PDF cell wrapped over two lines is refused, a raised footnote digit is left off); and two files that
-  read give the same pins. A file of up to 16 MB, 60 PDF pages, 20,000 rows and 256 columns is read.
+  of its own; and two files that read give the same pins. A file of up to 16 MB, 60 PDF pages, 20,000 rows, 256
+  columns and 500,000 cells is read.
+- What refuses a file, because it could give a ball the wrong name: a table with a second, different header in it (two
+  tables run together); any cell a PDF wraps over two lines, the first row's too, and a name wrapped beside a ball list
+  broken after a comma; a footnote mark left in a name (a raised digit is left off, judged by its font size and
+  baseline, however many marks follow a name; a superscript in a workbook cell refuses it); a ball in two tables
+  under different names. A caption set under one table is never taken as the next table's heading, and a title line
+  above a two-line header is never read as part of the header.
 - A generic I/O name the file gives many balls becomes KiCad's form, IO<bank>_<ball>, with the pin's optional function
   after a slash (IO1_E1/GCLK1); a ball whose bank the file does not give refuses the file.
 - The pins always wait for a person's look: the review names the file, its pages or sheet and its column ("check it is
