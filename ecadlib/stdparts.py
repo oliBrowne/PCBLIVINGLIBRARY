@@ -1033,8 +1033,8 @@ def bridge_rescue(read, pins, said=(), cells=()):
     "+", one "-" and the rest AC, numbered 1..n with "+" and "-" at the two ends (the row as drawn); its body, both
     sizes, is KiCad's for the case (BRIDGE_BODY_TOL) and so is any pitch it gives. The pins are then numbered as
     KiCad numbers the land: "+" 1, the AC leads in the read's order, "-" last. KiCad's hole and pad are its
-    contributor's choice, not the maker's, so the librarian holds the part for a person's look (card to Oliver
-    2026-12-08: KBU4A, GBU4A, DNA40U2200GU)."""
+    contributor's choice, not the maker's: the librarian says so in a note, and releases the part like any read
+    (Oliver 2026-12-08, "Yes, and release them": KBU4A, GBU4A, DNA40U2200GU)."""
     from . import ds_route as DR
     if read.get("package_type") not in (None, "", "custom") or read.get("mount") not in (None, "", "tht"):
         return None, {}, f"the read names a {read.get('package_type') or read.get('mount')} package"

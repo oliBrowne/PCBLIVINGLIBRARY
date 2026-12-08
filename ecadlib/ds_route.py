@@ -1214,8 +1214,8 @@ def unread_copper(spec):
     num = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool)
     out = []
     dip = None
-    ruled = set(map(str, rule_sized_copper(spec or {})))   # a header's pad copper, sized by KiCad's rule: built, and
-    for u in (spec or {}).get("unresolved") or []:          # held for a person's look by the librarian instead
+    ruled = set(map(str, rule_sized_copper(spec or {})))   # a header's pad copper, sized by KiCad's rule: built, with
+    for u in (spec or {}).get("unresolved") or []:          # a note saying so (librarian)
         if str(u) in ruled:
             continue
         top = named_field(u)
@@ -1315,8 +1315,8 @@ def rule_sized_pads(spec):
 
 def rule_sized_copper(spec):
     """The read's notes that only its pad copper is not printed (pad_copper_only), on a header whose pads KiCad's
-    connector rule sizes (rule_sized_pads): built, and held for a person's look (card to Oliver 2026-12-08), not held
-    unbuilt as a guess. [] otherwise."""
+    connector rule sizes (rule_sized_pads): built, with a note, and released like any read (Oliver 2026-12-08, "Yes,
+    and release them"), not held unbuilt as a guess. [] otherwise."""
     notes = [u for u in (spec or {}).get("unresolved") or [] if named_field(u) == "pad_table" and pad_copper_only(u)]
     # a second unknown in a note of its own (an ambiguous hole, another variant's drawing, mounting pegs, row spacing):
     # the read is not sure of more than the copper, so nothing stands in for it (review 2026-12-08)

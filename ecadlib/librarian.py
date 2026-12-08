@@ -1170,12 +1170,17 @@ def easyeda_case(row):
 def _search_confirms(row, built, diode, kind):
     """True when a part search's listing of this very part names the land built: the land its case and device
     package give (case_or_device_land, as the sources read them; a device package naming another land than the
-    case gives none), or, when the listing has no package field, a description that names it (_names_built). A
-    listing several makers share is not this part's."""
+    case gives none), or, when the listing has no package field, a description that names it (_names_built); for
+    KiCad's land for an in-line bridge's case, each of them names that case and no other package. A listing several
+    makers share is not this part's."""
     from . import stdparts as SP
     if not row or row.get("src_several") or easyeda_case(row):
         return False
     case, device = str(row.get("src_package") or "").strip(), str(row.get("src_package_device") or "").strip()
+    bridge = SP.bridge_case_of(built)                # KiCad's land for an in-line bridge's case, never in the table a
+    if bridge:                                       # listing is read with (stdparts.BRIDGE_CASES): it names the case
+        said = [t for t in (case, device) if t] or [str(row.get("src_description") or "")]
+        return all(SP._bridge_case(t) == {bridge[0]} and not SP.BRIDGE_OTHER.search(t.upper()) for t in said)
     if case or device:
         land = case_or_device_land(case, device, kind)
         if built in SP.TANT_LAND.values():         # a tantalum: its EIA case ('2917 (7343 Metric)'), whatever height
@@ -1241,11 +1246,13 @@ def package_unconfirmed(st, item, ln, row, kind):
     no rule could know. Oliver 12-06: hold every such part and say that this is the reason. Confirmed, so not held:
     a part search listing of this part that names the land built (_search_confirms), the part number's own size or
     package code when it names that land, KiCad's own symbol-and-land pair (also when the BOM names the land that
-    KiCad's symbol, or the symbol in the user's own library, carries in its Footprint property) or its land named
-    after this very part. Not asked: a line with no part number, or whose part number cell holds none
-    (_no_part_number: the BOM is all there is), another source's land (EasyEDA, a datasheet read, the user's library,
-    the shared store: their own checks), a line that names no package itself (the land came from the part search, the
-    part number or KiCad), a part already held for its footprint. The note says which case it is: no part search ran
+    KiCad's symbol, or the symbol in the user's own library, carries in its Footprint property), its land named
+    after this very part, or a bridge case the datasheet's own words name (KiCad's land for it, built from the read:
+    stdparts.bridge_rescue checks the BOM names no other case and the read's body is the case's). Not asked: a line
+    with no part number, or whose part number cell holds none (_no_part_number: the BOM is all there is), another
+    source's land (EasyEDA, a datasheet read, the user's library, the shared store: their own checks), a line that
+    names no package itself (the land came from the part search, the part number or KiCad), a part already held for
+    its footprint. The note says which case it is: no part search ran
     (a key helps), the listing names another or no comparable package, several makers list the number, no listing
     was found, a do-not-populate line is never looked up."""
     row = row or {}
@@ -1258,6 +1265,10 @@ def package_unconfirmed(st, item, ln, row, kind):
     built = src.split(":")[-1]
     if st.get("kicad_pair") or any("its maker's own land, no look needed" in str(t) for t in st.get("tried") or []):
         return None
+    from . import stdparts as SP
+    if st.get("bridge_case_read") and (SP.bridge_case_of(built) or ("",))[0] == st["bridge_case_read"]:
+        return None                                # a bridge case the datasheet's own words name, its body KiCad's for
+        #                                            the case (put_datasheet: stdparts.bridge_rescue): not the BOM's alone
     hint = str(st.get("hint_fp") or "").split(":")[-1].strip()
     if hint and hint == built and str(sym.get("source") or "").startswith(("kicad:", "local:")):
         return None                                # the symbol for this part (KiCad's, or the user's own library's)
@@ -3430,10 +3441,11 @@ class Run:
                 got.append(f"footprint {SP.kicad_ref(pkg)} (KiCad's plain DIP land)")
                 st["review"].append(f"standard land: KiCad's {pkg} ({found}); {why}. Check the part's rows (300 or "
                                     "600 mil) and that it has no lead-form option")
-            elif bridge and pkg == bridge[0]:         # KiCad's hole and pad, not the maker's: a person looks first
-                case, n, _, size, drill = SP.bridge_case_of(pkg)
+            elif bridge and pkg == bridge[0]:         # KiCad's hole and pad, not the maker's: released like any read,
+                case, n, _, size, drill = SP.bridge_case_of(pkg)   # with a note (Oliver 2026-12-08: "Yes, and release them")
+                st["bridge_case_read"] = case         # the datasheet names the case, not only the BOM (package_unconfirmed)
                 got.append(f"footprint {SP.kicad_ref(pkg)} (KiCad's land for the {case} case)")
-                st["verify"].append(f"footprint: the datasheet prints no hole or pad size for its {case} case, so KiCad's "
+                st["review"].append(f"footprint: the datasheet prints no hole or pad size for its {case} case, so KiCad's "
                                     f"{pkg} land was used ({drill:g} mm holes, {size:g} mm pads) and the pins were "
                                     f"numbered as KiCad numbers the case (+ 1, - {n}); check the holes and pads "
                                     "against the maker's recommendation")
@@ -3448,7 +3460,8 @@ class Run:
             st["review"].extend(pad_table_problems(res["spec"]))
             from . import ds_route as DR
             if DR.rule_sized_copper(res["spec"]):     # a header's holes printed, its pad copper not: KiCad's rule sized
-                st["verify"].append("footprint: the datasheet prints the holes but no pad size, so the pads were "   # it
+                st["review"].append("footprint: the datasheet prints the holes but no pad size, so the pads were "   # it,
+                                    # released like any read, with this note (Oliver 2026-12-08: "Yes, and release them")
                                     "sized by KiCad's connector rule (the hole plus 0.5 mm of copper around it, "
                                     "narrower where the pins are close); check them against the maker's recommended "
                                     "land")

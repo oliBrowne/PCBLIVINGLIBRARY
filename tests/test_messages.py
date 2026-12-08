@@ -139,11 +139,11 @@ EXAMPLES = {
                                   "under the tab on the BOM's 'TO-252-2' and the drawing's 2 leads alone (the datasheet's "
                                   "own words do not name that package, as TO-263AB or \"2 Leads + Tab\" would); check "
                                   "the part has no full middle lead (else its land needs a pad for lead 2)",
-    "datasheet.bridge_land": "verify: footprint: the datasheet prints no hole or pad size for its KBU case, so KiCad's "
+    "datasheet.bridge_land": "footprint: the datasheet prints no hole or pad size for its KBU case, so KiCad's "
                              "Diode_Bridge_Vishay_KBU land was used (1.4 mm holes, 2.8 mm pads) and the pins were "
                              "numbered as KiCad numbers the case (+ 1, - 4); check the holes and pads against the "
                              "maker's recommendation",
-    "datasheet.rule_sized_pads": "verify: footprint: the datasheet prints the holes but no pad size, so the pads were "
+    "datasheet.rule_sized_pads": "footprint: the datasheet prints the holes but no pad size, so the pads were "
                                  "sized by KiCad's connector rule (the hole plus 0.5 mm of copper around it, narrower "
                                  "where the pins are close); check them against the maker's recommended land",
     "datasheet.joined_land": "joined_pins: pins 5,6,7,8 and the exposed pad are one pad on the maker's land; that merged "

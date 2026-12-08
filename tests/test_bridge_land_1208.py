@@ -1,5 +1,5 @@
-"""KiCad's land where the datasheet prints no copper, built and held for a person's look (card to Oliver 2026-12-08,
-110-part benchmark: KBU4A, GBU4A, DNA40U2200GU, S28B-PHDSS).
+"""KiCad's land where the datasheet prints no copper, built and released like any read, with a note saying so (Oliver
+2026-12-08, "Yes, and release them"; 110-part benchmark: KBU4A, GBU4A, DNA40U2200GU, S28B-PHDSS).
   A  an in-line bridge rectifier (KBU, KBL, GBU, GBL, GUFP) whose datasheet draws the case but prints no hole or pad
      size and no pin numbers gets KiCad's land for the case, its pins numbered as KiCad numbers it (+ 1, - last);
      the lands are never in the table identify searches (a standard land under a read's own "- ~ ~ +" numbering
@@ -92,27 +92,41 @@ def test_no_bridge_land_when_anything_is_off():
 
 
 @lite
-def test_the_cross_check_pays_for_no_second_read_of_a_bridge(tmp_path):
+def test_the_cross_check_reads_a_bridge_again_as_it_can_release_it(tmp_path):
+    # Oliver 2026-12-08, "Yes, and release them": KiCad's land for the case is a rescue like a standard land, so the
+    # read is not held anyway and the second read that can release it is paid for
     reader = type("Rd", (), {"cfg": {}, "out": tmp_path})()
     job = {"package": "KBU", "search_package": "", "search_description": "", "name": "KBU4A", "part": "KBU4A"}
     res = {"spec": copy.deepcopy(KBU), "symbol": {"pins": [{"num": n, "name": s} for n, s in AS_DRAWN]}}
-    assert CC.bridge_possible(reader, job, res) and CC.held_anyway(reader, job, res) == CC.BRIDGE_HELD
+    assert DR.hold_reasons(res, None)                                    # the read alone (no hole) would be held
+    assert CC.bridge_possible(reader, job, res) and CC.held_anyway(reader, job, res) is None
     assert not CC.bridge_possible(reader, dict(job, fp_needed=False), res)
     off = type("Rd", (), {"cfg": {"standard_land": "off"}, "out": tmp_path})()
-    assert not CC.bridge_possible(off, job, res)
+    assert not CC.bridge_possible(off, job, res) and CC.held_anyway(off, job, res)   # no rescue: held, not paid for
+    other = dict(job, package="GBU")                                     # the BOM names another case: no rescue
+    assert not CC.bridge_possible(reader, other, res) and CC.held_anyway(reader, other, res)
 
 
-DK = {"src_description": "BRIDGE RECT 1PHASE 50V 4A KBU", "src_manufacturer": "Acme"}
+DK = {"src_description": "BRIDGE RECT 1PHASE 50V 4A KBU", "src_manufacturer": "Acme", "src_package": "4-SIP, KBU"}
+
+
+def _notes(item):
+    return [str(r) for r in (item.get("librarian") or {}).get("review") or item.get("review") or ()]
 
 
 @lite
-def test_a_bridge_is_built_on_kicads_land_and_held_for_a_look(tmp_path, monkeypatch):
+def test_a_bridge_is_built_on_kicads_land_and_released_with_a_note(tmp_path, monkeypatch):
+    # Oliver 2026-12-08, "Yes, and release them": a second read that agrees releases it; KiCad's land is said in a note
     status, fp, holds = _run(tmp_path, monkeypatch, KBU, AS_DRAWN, "", "KBU", "XKBU4A", DK)
-    assert (status, fp) == ("held", "standard:Diode_THT:Diode_Bridge_Vishay_KBU"), holds
-    assert "datasheet.bridge_land" in {M.explain(h)["code"] for h in holds}, holds
+    assert (status, fp) == ("ready", "standard:Diode_THT:Diode_Bridge_Vishay_KBU"), holds
+    assert _run.item["cross_check"]["status"] == "agreed", _run.item["cross_check"]
+    assert any("KiCad's" in n and "check the holes and pads" in n for n in _notes(_run.item)), _notes(_run.item)
+    assert "datasheet.bridge_land" not in {M.explain(h)["code"] for h in holds}, holds
+    # a read that guessed a pad table: the table goes, so its unchecked pads hold nothing
     status, fp, holds = _run(tmp_path, monkeypatch, GUFP, THREE_PHASE, "", "GUFP", "XDNA40U",
-                             {"src_description": "BRIDGE RECT 3PHASE 2.2KV 40A GUFP", "src_manufacturer": "Acme"})
-    assert (status, fp) == ("held", "standard:Diode_THT:Diode_Bridge_IXYS_GUFP"), holds
+                             {"src_description": "BRIDGE RECT 3PHASE 2.2KV 40A GUFP", "src_manufacturer": "Acme",
+                              "src_package": "5-SIP, GUFP"})
+    assert (status, fp) == ("ready", "standard:Diode_THT:Diode_Bridge_IXYS_GUFP"), holds
     # the BOM names another case: no KiCad land stands in, held unbuilt as before
     status, fp, holds = _run(tmp_path, monkeypatch, KBU, AS_DRAWN, "", "GBU", "XKBU4A", DK)
     assert status == "held" and not fp, (status, fp, holds)
@@ -132,7 +146,7 @@ def header(note="pad (annular ring) diameter not given on drawing", pitch=2.0, d
                                 "body": {"x1": -7.95, "y1": -0.5, "x2": 1.95, "y2": 9.0}}), **kw)
 
 
-def test_a_headers_unprinted_pad_copper_is_sized_by_kicads_rule_and_held_for_a_look():
+def test_a_headers_unprinted_pad_copper_is_sized_by_kicads_rule():
     for note in ("pad (annular ring) diameter not given on drawing", "pad (copper) diameters: only hole sizes are given",
                  "pad copper size (only hole diameter given)", "pad diameter not printed"):
         spec = header(note)
@@ -162,12 +176,15 @@ def test_a_second_unknown_a_doubted_hole_or_a_wide_pitch_still_holds_unbuilt():
 
 
 @lite
-def test_a_header_is_built_with_kicads_pad_rule_and_held_for_a_look(tmp_path, monkeypatch):
+def test_a_header_is_built_with_kicads_pad_rule_and_a_note_not_a_hold_of_its_own(tmp_path, monkeypatch):
     pins = [(str(i), str(i)) for i in range(1, 9)]
     row = {"src_description": "CONN HEADER R/A 8POS 2MM", "src_manufacturer": "Acme"}
     status, fp, holds = _run(tmp_path, monkeypatch, header(), pins, "", "", "XS8B-PHDSS", row)
-    assert status == "held" and fp and fp.startswith("datasheet"), (status, fp, holds)
-    assert "datasheet.rule_sized_pads" in {M.explain(h)["code"] for h in holds}, holds
+    assert fp and fp.startswith("datasheet"), (status, fp, holds)
+    assert "datasheet.rule_sized_pads" not in {M.explain(h)["code"] for h in holds}, holds
+    assert any("KiCad's connector rule" in n for n in _notes(_run.item)), _notes(_run.item)
+    # it waits only as every through-hole read's own pad table does: no second source compares holes yet
+    assert all(h.startswith("verify: datasheet reader output") for h in holds), holds
     # a note with a second unknown: held unbuilt, as before
     status, fp, holds = _run(tmp_path, monkeypatch, header("pad diameter not printed; hole diameter ambiguous "
                                                            "(0.9 or 1.1)"), pins, "", "", "XS8B-PHDSS", row)
@@ -229,3 +246,33 @@ def test_review_1208_a_to92_with_unprinted_pads_stays_held_unbuilt(tmp_path, mon
     status, fp, holds = _run(tmp_path, monkeypatch, to92, [("1", "E"), ("2", "B"), ("3", "C")], "", "", "XBC547",
                              {"src_description": "TRANS NPN 45V 0.1A TO-92", "src_manufacturer": "Acme"})
     assert status == "held" and not fp, (status, fp, holds)
+
+
+# ---------------------------------------------------------------- release: the BOM's case is not the BOM's word alone
+def test_a_listing_that_names_the_bridge_case_confirms_kicads_land_for_it():
+    from ecadlib import librarian as L
+    ok = lambda built="Diode_Bridge_Vishay_KBU", **row: L._search_confirms(row, built, True, "D")
+    assert ok(src_package="4-SIP, KBU") and ok(src_package_device="KBU")
+    assert ok(src_description="BRIDGE RECT 1PHASE 50V 4A KBU")              # no package field: the description
+    assert ok("Diode_Bridge_IXYS_GUFP", src_package="5-SIP, GUFP")
+    assert not ok(src_package="4-SIP, GBU") and not ok(src_package="4-SIP") and not ok(src_package="KBU / KBL")
+    assert not ok(src_package="4-SIP, KBU", src_package_device="GBU")         # every package field must name it
+    assert not ok(src_description="BRIDGE RECT 1PHASE 50V 4A KBPC") and not ok(src_description="KBU SMD")
+    assert not ok(src_package="4-SIP, KBU", src_several="yes")                # clones: the listing is not this part's
+
+
+def test_a_bridge_case_the_datasheet_names_is_not_the_boms_word_alone():
+    from ecadlib import librarian as L
+    st = lambda **kw: dict({"footprint": {"source": "standard:Diode_THT:Diode_Bridge_Vishay_KBU"},
+                            "symbol": {"source": "datasheet:x"}, "verify": [], "tried": []}, **kw)
+    item = {"parameters": [{"name": "Manufacturer Part Number", "value": "KBU4A"}], "folder": "", "description": ""}
+    ln = {"manufacturer": "Vishay", "mpn": "KBU4A", "footprint": "KBU"}
+    assert L.package_unconfirmed(st(bridge_case_read="KBU"), item, ln, {}, "D") is None
+    assert L.package_unconfirmed(st(), item, ln, {}, "D")                     # not built from the read: asked
+    assert L.package_unconfirmed(st(bridge_case_read="GBU"), item, ln, {}, "D")   # another case than the land's
+
+
+@lite
+def test_a_bridge_with_no_part_search_is_released_on_the_datasheets_own_case(tmp_path, monkeypatch):
+    status, fp, holds = _run(tmp_path, monkeypatch, KBU, AS_DRAWN, "", "KBU", "XKBU4A", {"src_manufacturer": "Acme"})
+    assert (status, fp) == ("ready", "standard:Diode_THT:Diode_Bridge_Vishay_KBU"), holds
