@@ -69,16 +69,34 @@ Answer with one line of JSON and nothing after it:
 {{"urls": ["<best direct PDF link>", "<second choice>", ...]}}"""
 
 
+# the part is an FPGA or CPLD whose datasheet has no ball map: the maker publishes each device's pin-out as a file of
+# its own (110-part benchmark 2026-12-07: Altera's MAX II pin information PDFs, Lattice's iCE40 pinout spreadsheets,
+# Microchip's IGLOO2 pin assignment tables). Any file type is a candidate; pinout_files.read takes only a table that
+# names the device and has this package's column
+PINOUT_PROMPT = """Find the pin-out file for the electronic part {mpn}{maker}{package}.
+
+Its datasheet has no ball map{refs}. Makers of FPGAs and CPLDs publish each device's pin-out (which signal is on
+which pin or ball of each package) as a file of its own: a spreadsheet (XLSX, XLS, CSV), a text table (TXT) or a PDF
+table, often called the device's pin-out, pin information, pin assignment table or package pin list. I need direct
+links to that file for this exact device (not another density of the family) that has a column for this package.
+Prefer the manufacturer's own site. Never give a datasheet aggregator or mirror site, and never a change notice.
+
+Answer with one line of JSON and nothing after it:
+{{"urls": ["<best direct link>", "<second choice>", ...]}}"""
+
+
 def tool_type(model):
     from . import datasheet as D
     return TOOL if D.base_model(model) in NEW_TOOL_MODELS else TOOL_BASIC
 
 
 def request_body(mpn, model, maker=None, package=None, max_uses=MAX_USES, kind="datasheet", refs=()):
-    """kind: "datasheet" (the part's datasheet) or "package" (its package drawing, PACKAGE_PROMPT; refs: the
-    document numbers the datasheet gives for it)."""
-    said = f"; it names the document {', '.join(refs)} for it" if refs else ""
-    text = (PACKAGE_PROMPT if kind == "package" else PROMPT).format(
+    """kind: "datasheet" (the part's datasheet), "package" (its package drawing, PACKAGE_PROMPT; refs: the
+    document numbers the datasheet gives for it) or "pinout" (an FPGA's pin-out file, PINOUT_PROMPT; refs: the
+    device and the package code)."""
+    said = (f" (the device is {refs[0]}, the package {refs[1]})" if len(refs or ()) > 1 else "") if kind == "pinout" \
+        else f"; it names the document {', '.join(refs)} for it" if refs else ""
+    text = {"package": PACKAGE_PROMPT, "pinout": PINOUT_PROMPT}.get(kind, PROMPT).format(
         mpn=mpn, maker=f" made by {maker}" if maker else "", package=f" (package {package})" if package else "",
         refs=said)
     from . import datasheet as D
