@@ -450,7 +450,8 @@ def test_librarian_batch_one_request_per_part():
         creates = api.of("/v1/messages/batches")
         assert len(creates) == 1 and not api.of("/v1/messages")                     # nothing synchronous
         reqs = creates[0][3]["requests"]
-        assert sorted(r["custom_id"] for r in reqs) == ["DSPART1", "DSPART2"], reqs
+        # EEPART1 too: EasyEDA is asked last (2026-12-07), so its part is read before EasyEDA would build it
+        assert sorted(r["custom_id"] for r in reqs) == ["DSPART1", "DSPART2", "EEPART1"], reqs
         p = reqs[0]["params"]
         assert "fallbacks" not in p and "anthropic-beta" not in creates[0][2] and creates[0][2]["x-api-key"] == KEY
         assert p["output_config"]["format"]["schema"] == D.wire_schema() and p["max_tokens"] == D.MAX_TOKENS
@@ -500,7 +501,7 @@ def test_expired_and_no_key_and_sync_fallback():
     api = FakeAPI()
     with tempfile.TemporaryDirectory() as d:
         items, _, _ = run2(d, api, reader_kw={"batch": False})
-        assert len(api.of("/v1/messages")) == 2 and not api.of("/batches")
+        assert len(api.of("/v1/messages")) == 3 and not api.of("/batches")      # DSPART1, DSPART2, EEPART1
         assert api.of("/v1/messages")[0][3]["fallbacks"] == "default"            # sync calls keep the refusal fallback
         assert items["DSPART1"]["source"]["footprint"].startswith("datasheet:")
 

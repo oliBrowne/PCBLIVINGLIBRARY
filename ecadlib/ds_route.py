@@ -913,10 +913,15 @@ def pick_pages(texts, budget, part=None, package=None, marks=None, first=None):
             add(j, "drawing (continued)")
             # image-only pages right after it: TI's land pattern page for the same package has no text layer
             # (TLC5951DAP p51, "LAND PATTERN DATA - DAP", live benchmark 2026-10-21: never sent, so the thermal land
-            # was never read); up to two more
+            # was never read); up to two more, past the page budget as a continued pin table goes (12-07 run: two pin
+            # pages and the ordering page had filled the budget, and p51 was left out again)
             for k in (j + 1, j + 2):
                 if k < len(rows) and rows[k]["blank"] and not rows[k]["other"]:
-                    add(k, "drawing (continued, no text layer)")
+                    if len(keep) >= budget and k + 1 not in keep and j + 1 in keep:   # (only after a page that went)
+                        keep.append(k + 1)
+                        why.setdefault(k + 1, []).append("drawing (continued, no text layer, over the page budget)")
+                    else:
+                        add(k, "drawing (continued, no text layer)")
                 else:
                     break
     extra = 0
@@ -1562,23 +1567,45 @@ def page_texts(data, limit=None):
 # less 29. Microchip's package drawing pages are written so (MCP1725, MCP test 2026-12-01): their "8-Lead Plastic
 # Small Outline (SN) [SOIC]" was not text to the page picker, so the SOIC drawing was never sent and the read failed
 _GLYPHS = re.compile(r"(?:/g\d{1,3})+")
+# the same fonts named another way (IRFS4115, International Rectifier, 12-07 benchmark run): "/c<n>" in the Mac order
+# as "/g<n>" ("/c39/c36/c55/c40" DATE), and "/G<n>" as the plain character code ("/G73/G82/G70/G83" IRFS): its D2Pak
+# outline page was not text to the page picker and was never sent on the first try. Which order such a font uses is
+# not known beforehand, so each order is tried and the one whose runs read as a datasheet's words is taken
+# (_GLYPH_WORDS), or none (review 12-07: letters alone are no evidence, any order gives letters)
+_GLYPH_RUNS = {"/c": re.compile(r"(?:/c\d{1,3})+"), "/G": re.compile(r"(?:/G\d{1,3})+")}
+_GLYPH_ORDERS = (29, 0)                     # the code's offset to its character: the Mac order, the plain code
+_GLYPH_WORDS = re.compile(r"(?<![A-Za-z])(?:package|outline|dimensions?|drawing|lead|pins?|pads?|land|pattern|notes?|"
+                          r"millimeters?|inch(?:es)?|view|table|code|date|part|number|marking|information|recommended|"
+                          r"footprint|plastic|body|tape|reel|device|circuit|current|voltage|test|typical|fig)"
+                          r"(?![A-Za-z])", re.I)
+
+
+def _glyph_word(m, tag, off):
+    """One run of glyph names as characters at that offset; a code outside printable ASCII is dropped."""
+    return "".join(chr(int(n) + off) for n in m.group(0).split(tag)[1:] if 32 <= int(n) + off <= 126)
 
 
 def _glyph_names(text):
     """The page's text with glyph-name runs written as characters, when the page's longer runs read as words in that
     order (so the font is one of these); otherwise the text as it was. A glyph outside the order (Microchip's "±"
-    and "°") is dropped."""
-    if "/g" not in text:
-        return text
+    and "°") is dropped. "/c" and "/G" runs: in the order whose longer runs give at least two of a datasheet's
+    common words, more than the other order gives (_GLYPH_WORDS)."""
+    if "/g" in text:
+        def word(m):
+            return "".join(chr(int(n) + 29) for n in m.group(0).split("/g")[1:] if 3 <= int(n) <= 97)
 
-    def word(m):
-        s = "".join(chr(int(n) + 29) for n in m.group(0).split("/g")[1:] if 3 <= int(n) <= 97)
-        return s
-
-    runs = [m for m in _GLYPHS.finditer(text) if m.group(0).count("/g") >= 4]
-    if not any(sum(c.isalpha() for c in word(m)) >= 3 for m in runs):
-        return text
-    return _GLYPHS.sub(word, text)
+        runs = [m for m in _GLYPHS.finditer(text) if m.group(0).count("/g") >= 4]
+        if any(sum(c.isalpha() for c in word(m)) >= 3 for m in runs):
+            text = _GLYPHS.sub(word, text)
+    for tag, rx in _GLYPH_RUNS.items():
+        if tag not in text:
+            continue
+        runs = [m for m in rx.finditer(text) if m.group(0).count(tag) >= 4]
+        hits = {off: len(_GLYPH_WORDS.findall(" ".join(_glyph_word(m, tag, off) for m in runs))) for off in _GLYPH_ORDERS}
+        best = max(_GLYPH_ORDERS, key=lambda o: hits[o])
+        if hits[best] >= 2 and all(hits[o] < hits[best] for o in _GLYPH_ORDERS if o != best):
+            text = rx.sub(lambda m, tag=tag, off=best: _glyph_word(m, tag, off), text)
+    return text
 
 
 def pages_main(argv=None):

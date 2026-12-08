@@ -104,6 +104,7 @@ def critical(spec):
     """The numbers a footprint stands on, from a footprint_gen spec (a read's, or a standard table entry), with the
     exposed pad the way footprint_gen.build lays it (orient_ep): the check compares what would be built."""
     from . import footprint_gen as FG
+    unbuildable = other_way_unbuildable(spec)
     spec = FG.orient_ep(spec)[0]
     ep = spec.get("exposed_pad")
     ep = ep if isinstance(ep, dict) else {}
@@ -133,7 +134,48 @@ def critical(spec):
     # whether the row split is this source's own word: a second source that gave none has no sides to compare (its
     # default split is nobody's reading)
     out["rows_given"] = any(spec.get(k) is not None for k in ("pins_left_right", "pins_top_bottom"))
+    out["turn_unbuildable"] = unbuildable
     return out
+
+
+def other_way_unbuildable(spec):
+    """True for a two-row no-lead package (qfn, rows on two sides only, an exposed pad, no pad table, no land of its
+    own) that builds as read and whose exposed pad, turned a quarter with the body (rows kept), would leave the rows no
+    room on the terminals: the builder refuses that way, and at the nominal numbers the pad and both terminals are
+    longer than the turned body across the rows, while as read they fit. Its own numbers then fix which way body and
+    pad run, so a second read giving both the other way round has only lettered D and E the other way, since the other
+    way is no part (AT24CS01-MAHM: UDFN-8 2 x 3, pad 1.5 x 1.3, terminals 0.35 mm; 12-07 benchmark run). A package
+    that builds both ways (LTC2942-1) says nothing; nor does a row too long for the turned body, which fixes the body
+    but not which way an oblong pad runs (Greptile #174); a read with a land of its own is decided by that land
+    (land_axes); and a read that does not build is never decided here."""
+    import copy
+    from . import footprint_gen as FG
+    ep = spec.get("exposed_pad") if isinstance(spec, dict) else None
+    if not isinstance(spec, dict) or spec.get("package_type") != "qfn" or not isinstance(ep, dict) \
+            or spec.get("pad_table") or spec.get("land") or ep.get("length") is None or ep.get("width") is None:
+        return False
+    try:
+        if FG.rows(spec)[1] != 0:                      # a quad has no other way to lie
+            return False
+        FG.build(spec)
+        # and at the nominal numbers, not only by the builder's clearances: the pad fits between the terminals across
+        # the rows as read, and turned it would run over them (pad + both terminals longer than the body across)
+        T = FG.dim(spec["terminal_length"])[1]
+        across, along = FG.dim(spec["body_length"])[1], FG.dim(spec["body_width"])[1]
+        if not (FG.dim(ep["length"])[1] + 2 * T <= across and FG.dim(ep["width"])[1] + 2 * T > along):
+            return False
+    except Exception:
+        return False
+    turned = copy.deepcopy(spec)
+    turned["body_length"], turned["body_width"] = spec.get("body_width"), spec.get("body_length")
+    turned["exposed_pad"]["length"], turned["exposed_pad"]["width"] = ep["width"], ep["length"]
+    try:
+        FG.build(turned)
+    except ValueError as e:
+        return "no room on the terminals" in str(e)
+    except Exception:
+        return False
+    return False
 
 
 def built_sides(spec):
@@ -535,7 +577,9 @@ def _turn(first, second, table):
         # a qfn body and pad that both turn still hold: LTC2942-1 (DFN-6 2 x 3 read, 3 x 2 printed) released that way
         # was built with its axes swapped (free re-score of the 2026-10-21 run)
         # unless the read's own land (the maker's pattern) fixes its axes: the second read printed D x E the other way
-        ok = first.get("package_type") in TURN_FREE and body == {1} or bool(first.get("land_axes"))
+        # or unless the read's numbers build only its own way round (other_way_unbuildable: AT24CS01-MAHM)
+        ok = first.get("package_type") in TURN_FREE and body == {1} or bool(first.get("land_axes")) or \
+            bool(first.get("turn_unbuildable")) and body == {1} and ep is not None and 1 in ep
     return [w for w, t in (("body", body), ("exposed pad", ep)) if t == {1}] if ok else []
 
 
@@ -651,6 +695,11 @@ def compare(first, second, kind="read"):
             rec.setdefault("tie_breaks", []).append(
                 f"{' and '.join(turned)} given with length and width the other way round by the second read; the "
                 "read's own land pattern (rows and exposed pad) runs the read's way, so the pads are built as read")
+        elif not table and first.get("turn_unbuildable") and "body" in turned:
+            rec.setdefault("tie_breaks", []).append(
+                f"{' and '.join(turned)} given with length and width the other way round by the second read; that "
+                "way round the part cannot be built (the exposed pad would leave the pad rows no room on the "
+                "terminals), so the pads are built as read")
     for w, pair in PAIRS:
         if w not in turned and 1 in (_turns(first, second, *pair, table) or ()):
             for d in rec["disagreed"]:
@@ -699,6 +748,121 @@ def numbered(num, name):
     return bool(re.fullmatch(rf"\s*(?:PIN|P|#)?[\s_#.-]*0*{re.escape(str(num).lstrip('0') or '0')}\s*", str(name or ""), re.I))
 
 
+ANY_NUMBER = re.compile(r"\s*(?:PIN|P|#)?[\s_#.-]*\d+\s*", re.I)    # a name that is only a pin number, any pin's
+
+
+def placeholder(num, a, b, na=None, nb=None):
+    """One read names the pin by its own number only ("PIN 1": C3D08060G, whose datasheet labels its terminals so)
+    and the other gives a real name: the first gave no name, as an empty one gives none, so nothing is compared. A
+    name that is ANOTHER pin's number ("2" on pin 1) is a numbering difference and still differs. Only a pin numbered
+    by a number is so: a pin whose id is letters ("S1", "TAB", "EP", ball "A1") named by its id is named (review 12-07,
+    second round). na, nb: {num: name} of the two reads; the real name another pin carries in the numbered read moved
+    there ([PIN 1, GND] against [GND, PIN 2]), which is a difference, not a placeholder."""
+    if not str(num).strip().isdecimal():
+        return False
+
+    def moved(real, own):                             # the same name, not an alias (EP for GND is names_agree's)
+        return own is not None and any(str(m) != str(num) and _names(real) & _names(x) for m, x in own.items())
+    if numbered(num, a) and not ANY_NUMBER.fullmatch(str(b or "")):
+        return not moved(b, na)
+    if numbered(num, b) and not ANY_NUMBER.fullmatch(str(a or "")):
+        return not moved(a, nb)
+    return False
+
+
+_ITEMS = r"[A-Za-z]{0,4}\d+(?:\s*(?:,|&|\band\b)\s*[A-Za-z]{0,4}\d+)+"     # "TR1 and TR2", "Q1, Q2 & Q3"
+_LISTED = re.compile(rf"(?P<head>[A-Za-z][A-Za-z\s-]*?)\s+(?P<items>{_ITEMS})", re.I)
+_WORDY = re.compile(r"[A-Za-z]{3,}\s+\S")          # a name in words ("collector TR2"), not a short form
+
+
+def phrases(words):
+    """A pin name in words split into its functions: "collector TR2; base TR1 and TR2" -> "collector TR2", "base TR1",
+    "base TR2" (one word over a list of numbered items is that word for each item)."""
+    out = []
+    for p in re.split(r"[;()]", str(words or "")):
+        p = p.strip()
+        m = _LISTED.fullmatch(p) if p else None
+        if m:
+            items = re.split(r",|&|\band\b", m.group("items"), flags=re.I)
+            out += [f"{m.group('head').strip()} {i.strip()}" for i in items if i.strip()]
+        else:
+            out += [x.strip() for x in p.split(",") if x.strip()]
+    return out
+
+
+def _fits(f, p):
+    """One function of a short name ("C2") names one phrase in words ("collector TR2"): the eval scorer's short form,
+    or the same name."""
+    from .eval.score import short_form
+    return short_form(p, f) or names_agree(p, f)
+
+
+def _covers(short, words):
+    """Every function of the short name fits a phrase of the words and every phrase is fitted by a function: the same
+    pin, all of it ("C2/B1/B2" and "collector TR2; base TR1 and TR2"). One function fitting one phrase is not enough:
+    the bases moved to another pin still leave "C2" fitting "collector TR2" (review 12-07, C1)."""
+    from .pin_drawing import _alternates
+    if not _WORDY.search(str(words or "")):
+        return False
+    fs, ps = [f for f in _alternates(short) if norm_pin_name(f)], phrases(words)
+    return bool(fs and ps) and all(any(_fits(f, p) for p in ps) for f in fs) and \
+        all(any(_fits(f, p) for f in fs) for p in ps)
+
+
+def _touches(short, words):
+    """Any function of one name fits any phrase or function of the other, or the two names agree: the names could
+    be the same pin's."""
+    from .pin_drawing import _alternates, _one_of
+    ps = phrases(words)
+    ps += [t for p in ps for t in _alternates(p)]
+    return names_agree(short, words) or _one_of(short, words, ([short], [words])) or \
+        any(_fits(f, p) for f in _alternates(short) for p in ps)
+
+
+def spelled_out(num, na, nb):
+    """na, nb: {num: name} of the two reads. Pin num is named in words by one read and by its short form in the other,
+    function for function (_covers: BCV61, Nexperia's pinning table: "collector TR2; base TR1 and TR2" against
+    "C2/B1/B2"), and neither name could be another pin's of the other read (_touches): a short form that fits two pins
+    ("S1": "Source 1", "Sense 1") tells neither apart."""
+    for short, words in ((na, nb), (nb, na)):
+        if not _covers(short[num], words[num]):
+            continue
+        if any(_touches(short[m], words[num]) or _touches(short[num], words[m])
+               for m in short if m != num and m in words):
+            continue
+        return True
+    return False
+
+
+_ITEM = re.compile(r"\s*([A-Za-z]+?)[\s_]*(\d+)\s*")
+
+
+def stem_list(name):
+    """"a1, a2" -> "A": one letter (or word) with two or more different numbers, nothing else; None otherwise."""
+    items = [x for x in re.split(r"[,;/&+]|\band\b", str(name or ""), flags=re.I) if x.strip()]
+    m = [_ITEM.fullmatch(x) for x in items]
+    if len(items) < 2 or not all(m) or len({x.group(1).upper() for x in m}) != 1 or \
+            len({x.group(2) for x in m}) != len(m):
+        return None
+    return m[0].group(1).upper()
+
+
+def stems(num, na, nb):
+    """One read lists the same letter with two numbers on pin num ("a1, a2": BAT160A's common anode, both diodes'
+    anodes on pin 4) and the other gives the bare letter or its word ("A", "anode"): the same pin, when no other pin of
+    either read carries that letter (a second anode elsewhere, the series version's "k1, a2", the common-cathode
+    column's "k1, k2" all still differ)."""
+    for bare, listed in ((na, nb), (nb, na)):
+        st = stem_list(listed[num])
+        if not st or stem_list(bare[num]) or not (_names(st) & _names(bare[num])):
+            continue
+        carries = lambda name: bool(_names(st) & _names(re.sub(r"\d+\s*$", "", str(name or "").strip())))
+        if any(carries(x[m]) or stem_list(x[m]) == st for x in (bare, listed) for m in x if m != num):
+            continue
+        return True
+    return False
+
+
 def compare_pins(a, b, ep=()):
     """a, b: [(num, name)] from two reads -> list of disagreements (pin numbers, names). ep: the pad numbers that can
     only be the exposed pad (both reads have one, and the number is past the leads both count): one read may number
@@ -743,23 +907,36 @@ def compare_pins(a, b, ep=()):
     # one read giving a multi-function pin's other functions too ('PC6/~{RESET}' vs 'PC6': ATmega328P pin 29, MCP test
     # 2026-12-01) is the same pin, as pin_drawing compares KiCad's names with a drawing's (_one_of: every function the
     # shorter name lists is in the longer, with its active-low mark, and the shorter name fits that one pin only)
+    # a placeholder against a real name compares nothing for that pin (placeholder), and then the names are not
+    # compared at all (names_compared); a pin spelled out in words against its short form, function for function
+    # (spelled_out), or one letter twice against the bare letter (stems), is the same pin (12-07 benchmark run)
+    spelled = lambda n: not flipped(n) and (spelled_out(n, na, nb) or stems(n, na, nb))
     diff = [n for n in sorted(set(da) & set(db), key=key) if da[n] and db[n] and not same(n)
+            and not placeholder(n, na[n], nb[n], na, nb)
             and (not (names_agree(na[n], nb[n]) or _one_of(na[n], nb[n], (list(na.values()), list(nb.values()))))
                  or flipped(n))
-            and not (n in ep and (ep_named(na[n]) or ep_named(nb[n])))]
+            and not (n in ep and (ep_named(na[n]) or ep_named(nb[n])))
+            and not spelled(n)]
     if diff:
         out.append({"field": "pin_names", "first": "; ".join(f"{n} {na[n]}" for n in diff[:12]),
                     "second": "; ".join(f"{n} {nb[n]}" for n in diff[:12])})
     return out
 
 
-def names_compared(a, b):
+def names_compared(a, b, ep=()):
     """True when both reads name most of the pins they share (a name that is only the pin's own number is no name):
     only then do their pin names say anything. A second read that leaves the names empty (AQY282GS, TC2030 in the
-    2026-10-23 cache) compared none, so it never agrees on them (review R-RT-3)."""
+    2026-10-23 cache) compared none, so it never agrees on them (review R-RT-3). Nor when any shared pin is named by its
+    own number in one read and by a real name in the other (placeholder): that pin's name was never compared, and a
+    pin-out the second read gave only as numbers says nothing about which pin is which (review 12-07, C2). ep: the
+    exposed pad's number (ep_numbers), whose name compare_pins sets aside when either read names it as the pad."""
     b = [(n, s) for n, s in b if not NO_PIN.search(str(s or ""))]
     na, nb = {str(n): str(s or "").strip() for n, s in a}, {str(n): str(s or "").strip() for n, s in b}
     shared = set(na) & set(nb)
+    ep = {str(n) for n in ep}
+    if any(na[n] and nb[n] and placeholder(n, na[n], nb[n], na, nb) and
+           not (n in ep and (ep_named(na[n]) or ep_named(nb[n]))) for n in shared):
+        return False
     named = [n for n in shared if na[n] and nb[n] and not (numbered(n, na[n]) and numbered(n, nb[n]))]
     return bool(shared) and 2 * len(named) > len(shared)
 
@@ -1002,9 +1179,10 @@ def against_read(first, second, first_pins, pins):
     """compare() with the second read's numbers, then its pin list -> the check record (no source fields)."""
     c = compare(first, second, "read")
     if first_pins and pins:
-        extra = compare_pins(first_pins, pins, ep_numbers(first, second, first_pins, pins))
+        ep = ep_numbers(first, second, first_pins, pins)
+        extra = compare_pins(first_pins, pins, ep)
         fields = ["pins", "pin_names"]
-        if "pin_names" not in {d["field"] for d in extra} and not names_compared(first_pins, pins):
+        if "pin_names" not in {d["field"] for d in extra} and not names_compared(first_pins, pins, ep):
             fields = ["pins"]                         # empty names on one side: not compared, never agreed (R-RT-3)
             c["not_compared"].append("pin_names")
         c["compared"] += fields
@@ -1157,12 +1335,17 @@ def mode_of(cfg):
     return m if m in MODES else "auto"
 
 
+DIP_CONFIRMS = ("pitch", "body_width", "body_length")   # what a second read can confirm of a rescued DIP's read
+
+
 def held_anyway(reader, job, res):
     """The hard-failing checks (ds_route.hold_reasons) of a read the librarian is sure to hold, or None. A read that
     fails one is held only after every rescue (librarian.put_datasheet: the cross-check's table settle, a checked
-    standard land or tab land the read identifies, a person's fp-edit), so it counts only when none of them can
-    apply: no standard table names its package (the caller's check), stdparts identifies no package or tab from it,
-    and no fp-edit is saved for the part. Then a second read cannot change the outcome."""
+    standard land or tab land the read identifies, a plain DIP's KiCad land (stdparts.dip_rescue), a person's
+    fp-edit), so it counts only when none of them can apply: no standard table names its package (the caller's
+    check), stdparts identifies no package or tab from it, no plain DIP whose pitch or body the read gives (a DIP
+    read with neither is held for a person whatever a second read says: nothing to compare), and no fp-edit is saved
+    for the part. Then a second read cannot change the outcome."""
     from . import ds_route as DR, stdparts as SP
     hold = DR.hold_reasons(res, job.get("fp_needed"))
     if not hold:
@@ -1171,8 +1354,13 @@ def held_anyway(reader, job, res):
     known = list((res.get("sidecar") or {}).get("package_from_pdf") or [])
     try:
         if SP.identify(spec, known[0] if len(known) == 1 else None)[0] or \
-                SP.identify_tab(spec, [(q.get("num"), q.get("name")) for q in pins])[0]:
+                SP.identify_tab(spec, [(q.get("num"), q.get("name")) for q in pins], job.get("package"))[0]:
             return None
+        if dip_possible(reader, job, spec, pins) and any(spec.get(k) is not None for k in DIP_CONFIRMS):
+            return None                               # a plain DIP drawn nowhere: KiCad's DIP land (librarian.dip_land);
+        #                                               a second read can confirm the pitch or body it stands on and the
+        #                                               names. With none of those read it is held for a person anyway
+        #                                               (the cross-check has nothing to compare), so no read is paid for
     except Exception:                                 # a read stdparts cannot judge: not sure, so it is checked
         return None
     try:
@@ -1214,7 +1402,7 @@ def run(reader, job, res, model):
         checks.append(second_read(reader, job, first, first_pins, model))
     # a table check too weak to stand alone (one field, e.g. only the pin count of a pad-table entry) can hold a part
     # but cannot accept it: when the second read could not be made, the part stays unchecked
-    standard = _settle_turn(checks) or _settle_tab(checks, res["spec"], first_pins)
+    standard = _settle_turn(checks) or _settle_tab(checks, res["spec"], first_pins, job.get("package"))
     # a second read of a package drawing found by web search reads the same pages again: it cannot tell whether that
     # drawing is this part's package, so it is no independent source (R-FX19-1)
     web = [o.get("from") for o in (job.get("prov") or {}).get("outline") or () if o.get("code") == "web search"]
@@ -1258,7 +1446,7 @@ def run(reader, job, res, model):
         out["uncompared"] = missing
     if unsure:
         out["unresolved"] = unsure
-    if (missing or unsure) and not standard_possible(job, res, first_pins):
+    if (missing or unsure) and not standard_possible(job, res, first_pins, reader):
         out["status"] = status = "self-checked"
     if pads_unchecked and status != "disagreed":
         out["pads"] = PADS_UNCHECKED
@@ -1279,18 +1467,31 @@ def uncompared(first, checks):
     return [f for f in first.get("build") or () if f not in seen]
 
 
-def standard_possible(job, res, pins=None):
+def standard_possible(job, res, pins=None, reader=None):
     """Can the librarian build a checked standard land in place of this read's own pads (librarian.put_datasheet:
-    stdparts.identify, identify_tab)? False when stdparts names none or cannot judge the read: then the read's own
-    numbers are all the footprint can come from."""
+    stdparts.identify, identify_tab, the DIP rescue)? False when stdparts names none or cannot judge the read: then the
+    read's own numbers are all the footprint can come from."""
     from . import stdparts as SP
     spec = res.get("spec") or {}
     known = list((res.get("sidecar") or {}).get("package_from_pdf") or [])
     try:
         return bool(SP.identify(spec, known[0] if len(known) == 1 else None, job.get("maker"))[0]
-                    or SP.identify_tab(spec, pins)[0])
+                    or SP.identify_tab(spec, pins, job.get("package"))[0]
+                    or dip_possible(reader, job, spec, (res.get("symbol") or {}).get("pins") or []))
     except Exception:
         return False
+
+
+def dip_possible(reader, job, spec, pins):
+    """Will librarian.dip_land build KiCad's plain DIP land for this read (stdparts.dip_job, on the same inputs: the
+    job's part search words and the reader's [datasheet] standard_land, which "off" turns it off with)? pins: the
+    symbol's pin records."""
+    from . import stdparts as SP
+    if reader is None or not job.get("data") or not hasattr(reader, "_page_texts") or \
+            str((getattr(reader, "cfg", None) or {}).get("standard_land") or "auto") == "off":
+        return False
+    return bool(SP.dip_job(spec, [q.get("num") for q in pins], job,
+                           lambda: reader._page_texts(job["data"], job.get("src_hash")))[0])
 
 
 def built_from_read(rec):
@@ -1362,7 +1563,7 @@ def _settle_turn(checks):
 ONLY_HERE = re.compile(r"only here: (.+)$")
 
 
-def _settle_tab(checks, spec, pins=None):
+def _settle_tab(checks, spec, pins=None, bom=None):
     """A power package with a tab whose read names exactly one checked tab land (stdparts.identify_tab: the drawing's
     family, the tab's number, every lead at its place, the body length), where the other source differs only in how it
     counts the tab: one pin more or less (PSMN5R2-60YL: 5 with the tab, 4 without), the tab given as an exposed pad,
@@ -1377,7 +1578,7 @@ def _settle_tab(checks, spec, pins=None):
     if not any(c["status"] == "disagreed" for c in checks):
         return None
     from . import stdparts as S
-    name, how = S.identify_tab(spec, pins)
+    name, how = S.identify_tab(spec, pins, bom)
     if name:                                          # a cut lead's number on the tab: the read's (tab_renumber)
         ren = S.tab_renumber(spec, name, pins)
         pads = {ren.get(str(p["number"]), str(p["number"])) for p in S.packages()[name]["pad_table"]["pads"]

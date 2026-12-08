@@ -236,7 +236,7 @@ def test_rerun_init_yes_turns_online_lookups_and_the_reader_back_on():
         return FR.ask_setup({"sources": {"order": order}}, given={"tool": "kicad", "libs": ["x"], "workspace": "ws"},
                             inp=lambda q: next(it), out=lambda *a: None, environ={})["sources"]
     assert ask(["standard"], ["y", "n", "y"]) == ["kicad", "standard", "datasheet"]
-    assert ask(["standard"], ["y", "y", "n"]) == ["kicad", "easyeda", "standard"]
+    assert ask(["standard"], ["y", "y", "n"]) == ["kicad", "standard", "easyeda"]     # EasyEDA last (2026-12-07)
     assert ask(["kicad", "standard"], ["y", "n", "n"]) is None                  # unchanged: nothing written
     assert ask(["standard", "kicad"], ["n", "n"]) == ["standard"]
 
