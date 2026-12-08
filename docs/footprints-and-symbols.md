@@ -172,7 +172,7 @@ python3 -m ecadlib stdparts coverage BOM [BOM ...]
 python3 -m tests.test_stdparts
 ```
 
-The librarian's `standard` source (default order `kicad, easyeda, standard, datasheet`) builds parts whose package is
+The librarian's `standard` source (default order `kicad, standard, datasheet, easyeda`) builds parts whose package is
 fully set by standard data, with no API call. Footprints come only from `package_specs/standard.json.gz`: 623 KiCad
 generic packages (510 gullwing / no-lead from the KiCad footprint generator's JEDEC size files, built with
 `footprint_gen`'s IPC-7351B equations; 74 R/C/L/D/LED/fuse chips; 31 hand-drawn ones such as SOD-123, SMA/SMB/SMC,

@@ -105,8 +105,8 @@ def test_easyeda_footprint_names():
     for f in sorted(Path(__file__).parent.glob("fixtures/easyeda*/*.json")):
         pkg = (json.loads(f.read_text()).get("result") or {}).get("packageDetail") or {}
         name = pkg.get("title") or ""
-        if not S.EASYEDA.match(name) or name in seen:
-            continue
+        if not S.EASYEDA.match(name) or name in seen or S.spec_from_name(name) is None:
+            continue                       # (LFPAK33's SOT-1210, a TO-252-5: families step_gen does not draw)
         seen.add(name)
         fp, t = K.convert_footprint(EC.footprint_to_kicad(pkg.get("dataStr") or {}, name))
         boxes = _solid_boxes(S.build(S.spec_from_name(name))[0])
@@ -336,8 +336,8 @@ def test_librarian_embeds_generated_models():
             assert any(x.startswith("3D: generated STEP") for x in f["notes"]) and not S.check(data.decode())["errors"], (n, f["notes"])
             assert items[n]["release_check"]["height"] and not any(r.startswith("height") for r in items[n]["hold_reasons"]), items[n]
         assert any("datasheet height_max" in x for x in st["DSPART1"]["footprint"]["notes"])
-        f = st["EEPART1"]["footprint"]                                                           # EasyEDA SOT-23-3_L2.9-W1.3-...
-        assert any(x.startswith("3D: generated STEP (gullwing") for x in f["notes"]), f["notes"]
+        f = st["EEPART1"]["footprint"]          # read from LCSC's datasheet link (EasyEDA builds last since 2026-12-07)
+        assert any(x.startswith("3D: generated STEP") for x in f["notes"]), f["notes"]
     with tempfile.TemporaryDirectory() as d:                                                     # --box: old behaviour
         TL.run(d, gen_step=False)
         st = json.loads((Path(d) / "out" / "librarian_state.json").read_text())

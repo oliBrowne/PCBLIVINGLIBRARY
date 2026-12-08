@@ -350,7 +350,10 @@ def _supplier_number(par, field, rules):
 DOUBTS = (("symbol", "kicad:", re.compile(r"symbol (\S+) matched by .*check")),
           ("footprint", "kicad:", re.compile(r"footprint (\S+) chosen by (?:shortest|footprint named)")),
           (None, "easyeda:", re.compile(r"EasyEDA (\S+) conversion: ")),
-          ("symbol", "standard:", re.compile(r"symbol pinout (\S+) from the .+ family table")))
+          ("symbol", "standard:", re.compile(r"symbol pinout (\S+) from the .+ family table")),
+          # librarian.package_unconfirmed: the land the BOM named, built with nothing else to confirm it (its source
+          # whole, so the note goes once a person picks another footprint)
+          ("footprint", "", re.compile(r"package: only this BOM says which package .+? has \(its .+; land built: (\S+)\) ")))
 
 
 def _doubt(note):

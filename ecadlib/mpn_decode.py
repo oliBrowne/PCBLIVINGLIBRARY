@@ -172,7 +172,7 @@ def fill_lines(lines):
             continue
         toks = [t for t in re.split(r"[\s,;/|]+", str(ln.get("designator") or "")) if re.search(r"[A-Za-z]", t)]
         ours = lambda t: any(c.upper() in KIND_PREFIX[d["kind"]] for c in      # R1; R_AUX1 (leading R); AUX_R1
-                             re.findall(r"^[A-Za-z]+(?=\d|_)|[A-Za-z]+(?=\d)", t))   # (the R before the 1)
+                             re.findall(r"^[A-Za-z]+(?=\d|_)|(?<![A-Za-z])[A-Za-z]+(?=\d)", t))   # (the R before the 1)
         if toks and not all(ours(t) for t in toks):
             continue                                  # a designator of another kind (an R code on C1): not ours
         text, value = value_text(d), str(ln.get("value") or "").strip()
@@ -249,7 +249,9 @@ _TSSOP = '{n}-TSSOP (0.173", 4.40mm Width)'
 _MSOP = '{n}-TSSOP, {n}-MSOP (0.118", 3.00mm Width)'
 _SSOP = '{n}-SSOP (0.209", 5.30mm Width)'
 _DIP = '{n}-DIP (0.300", 7.62mm)'
-_SOT = {3: "TO-236-3, SC-59, SOT-23-3", 5: "SC-74A, SOT-753", 6: "SOT-23-6"}
+# (3 leads: DigiKey writes 'TO-236-3, SC-59, SOT-23-3', which names no one land -- KiCad's SOT-23-3 is another body --
+# so the code could never contradict a land; the maker's code is the TO-236 SOT-23: review 2026-12-06 R2)
+_SOT = {3: "SOT-23", 5: "SC-74A, SOT-753", 6: "SOT-23-6"}
 _SOT_THIN = {5: "SOT-23-5 Thin, TSOT-23-5", 6: "SOT-23-6 Thin, TSOT-23-6"}
 _SC70 = {3: "SC-70, SOT-323", 5: "5-TSSOP, SC-70-5, SOT-353", 6: "6-TSSOP, SC-88, SOT-363"}
 # TI package designators (ti.com "Package designators"). Codes not mapped (None) are listed so the longest code is

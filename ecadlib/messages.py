@@ -231,10 +231,53 @@ CODES = {
                                   "the right footprint.",
                                   [r"^(?:verify: )?footprint: the land built is (?P<have>.+?) but this part's datasheet "
                                    r"read gives (?P<said>.+?): check which package"]),
+    "librarian.package_unconfirmed_searched": ("Only the BOM says which package {mpn} has (its {said}): {why}.",
+                                               "Compare the footprint with the datasheet and release the part "
+                                               "yourself, or fix the BOM line.",
+                                               [r"^(?:verify: )?package: only this BOM says which package (?P<mpn>.+?) has "
+                                                r"\(its (?P<said>.+?); land built: \S+\) and "
+                                                r"(?P<why>a do-not-populate line is not looked up in any part search|"
+                                                r"the part search lists this number under several makers, so no listing "
+                                                r"is this part's|the part search's listing does not name this package "
+                                                r"\(.+?\)|the part search found no listing of this part number):"]),
+    "librarian.package_unconfirmed": ("Only the BOM says which package {mpn} has (its {said}); no part search has "
+                                      "confirmed it.",
+                                      "Add a free DigiKey or Mouser key and run again, so the part search can confirm "
+                                      "the package. Or compare the footprint with the datasheet and release the part "
+                                      "yourself.",
+                                      [r"^(?:verify: )?package: only this BOM says which package (?P<mpn>.+?) has "
+                                       r"\(its (?P<said>.+?); land built: "]),
     "librarian.land_kind_clash": ("The part is filed under {cat}, but its footprint {land} is another kind's land.",
                                   "Check which part the BOM line is, then fix its value, description or footprint.",
                                   [r"^(?:verify: )?footprint: the part is filed under (?P<cat>\w+) but the land built "
                                    r"is (?P<land>\S+), another kind's land"]),
+    "datasheet.tab_stub_drawn": ("The datasheet's drawing places lead {lead}, but the BOM's package and the datasheet's "
+                                 "two-lead name say it is the middle lead cut short under the tab, so the land "
+                                 "{package} has no pad for it.",
+                                 "Check on the datasheet's drawing that lead {lead} is cut short under the tab. If it "
+                                 "is a full lead, pick a land with a pad for it.",
+                                 [r"^(?:verify: )?footprint: the drawing places lead (?P<lead>\S+), which "
+                                  r"(?P<package>\S+) has no pad for: "]),
+    "datasheet.tab_stub_unnamed": ("Lead {lead}, on the tab's net, was taken as the middle lead cut short under the tab "
+                                   "from the BOM's package {bom} alone; the datasheet's own words do not name that "
+                                   "package.",
+                                   "Check on the datasheet's drawing that lead {lead} is cut short under the tab. If it "
+                                   "is a full lead, pick a land with a pad for it.",
+                                   [r"^(?:verify: )?footprint: lead (?P<lead>\S+), on the tab's net, was taken as the "
+                                    r"middle lead cut short under the tab on the BOM's '?(?P<bom>[^' ]+)'? and "]),
+    "datasheet.bridge_land": ("The datasheet prints no hole or pad size for this {case} case, so KiCad's land {package} "
+                              "was used ({drill} mm holes, {pad} mm pads), with the pins numbered as KiCad numbers "
+                              "that case: + first, - last.",
+                              "If the maker recommends other holes or pads for this case, change them with "
+                              "ecadlib fp-edit; check the + and - pins against the markings on the case.",
+                              [r"^(?:verify: )?footprint: the datasheet prints no hole or pad size for its "
+                               r"(?P<case>\S+) case, so KiCad's (?P<package>\S+) land was used \((?P<drill>[\d.]+) mm "
+                               r"holes, (?P<pad>[\d.]+) mm pads\)"]),
+    "datasheet.rule_sized_pads": ("The datasheet prints the holes but no pad size, so the pads were sized by KiCad's "
+                                  "connector rule (the hole plus 0.5 mm of copper around it).",
+                                  "If the maker recommends other pads, change them with ecadlib fp-edit.",
+                                  [r"^(?:verify: )?footprint: the datasheet prints the holes but no pad size, so the "
+                                   r"pads were sized by KiCad's connector rule"]),
     "librarian.value_prefix": ("The Value {value} is spelled like another kind of part, but the part is filed under {cat}.",
                                "Check which part the BOM line is, then fix its value or description.",
                                [r"^(?:verify: )?value: Value (?P<value>.+?) is spelled with a \w+ prefix but the part "
@@ -250,6 +293,11 @@ CODES = {
     "librarian.check_failed": ("The {name} check could not read this BOM line, so the part is held.",
                                "Check the part by hand, then release it or fix the BOM line.",
                                [r"^(?:verify: )?check: the (?P<name>[a-z ]+) check could not read this line"]),
+    "librarian.edits_unreadable": ("The footprint edits made by hand for this library cannot be read, so the part is "
+                                   "held rather than built without them.",
+                                   "Put back a good copy of footprint_edits.json, or move it away and make the edits "
+                                   "again (ecadlib fp-edit), then run again.",
+                                   [r"^(?:verify: )?check: .*footprint_edits\.json cannot be read"]),
     "librarian.maker_clash": ("The BOM names the maker {bom}, but {said}.",
                               "Check whose part it is, then fix the BOM's maker or part number.",
                               [r"^(?:verify: )?maker: the BOM names (?P<bom>.+?) but (?P<said>the part (?:number|search) "
@@ -361,7 +409,18 @@ CODES = {
                              [r"datasheet from your folder: (?P<file>.+?(?i:\.pdf)) in the datasheet folder"]),
     "datasheet.outline_doc": ("The package drawing came from a separate document, {doc} ({src}), added to the datasheet.",
                               "Check the drawing in {doc} is this part's package.",
-                              [r"the package drawing came from (?P<doc>\S+) \((?P<src>.+)\), appended from page"]),
+                              [r"the package drawing came from (?P<doc>.+?) \((?P<src>.+)\), appended from page"]),
+    "datasheet.pinout_file": ("The symbol's pins came from the maker's pin-out file ({where}), because the datasheet "
+                              "has no ball map.",
+                              "Open {url}, check it is this exact device and package and that every pin of the symbol "
+                              "is the one its column gives, then release it anyway.",
+                              [r"^(?:verify: )?(?:datasheet(?: read)?: )?the pins came from the maker's pin-out file (?P<url>\S+) "
+                               r"\((?P<where>.+)\): check it"]),
+    "datasheet.pinout_missing": ("The datasheet names few of the package's balls, and no pin-out file of the maker's "
+                                 "could be used ({why}).",
+                                 "Download the device's pin-out file from the maker's site and check the pins by hand.",
+                                 [r"^(?:verify: )?(?:datasheet(?: read)?: )?no pin-out file: the datasheet names few of "
+                                  r"the package's balls, and (?P<why>.+)"]),
     "datasheet.outline_missing": ("The datasheet has no drawing of this package, only its document number: {doc}.",
                                   "Download that document, save it under its number (.pdf) in your datasheet folder and run again.",
                                   [r"the datasheet has no drawing of this package, only its document number: (?P<doc>\S+)"]),
@@ -369,6 +428,11 @@ CODES = {
                                 "instead of the pads read from the drawing.",
                                 "Check the package code on the datasheet's drawing is {package}.",
                                 [r"standard land: the datasheet read identified (?P<package>\S+) \(.*\); (?P<why>.+?), so the checked standard land"]),
+    "datasheet.dip_rescue": ("The datasheet draws no outline of this DIP, only its body size, so KiCad's plain DIP land "
+                             "{package} was used for the BOM's DIP.",
+                             "Check the part's rows (300 or 600 mil) on the datasheet and that it has no lead-form "
+                             "option such as gull-wing leads.",
+                             [r"standard land: KiCad's (?P<package>\S+) \(.*\); .*\. Check the part's rows"]),
     "datasheet.maker_land_kept_standard": ("The datasheet prints the maker's own land, but {why}, so the checked standard land "
                                            "{package} was used.",
                                            "Nothing to do unless you want the maker's pads: compare the footprint with the "
@@ -387,6 +451,12 @@ CODES = {
                                 "Open the PDF and check it names this part and its package, then release it anyway if "
                                 "it does.",
                                 [r"datasheet: a person confirms the PDF read is this part's \((?P<why>.+)\)"]),
+    "datasheet.assistant_read": ("Your assistant read this datasheet, so its own review cannot release the part: a person "
+                                 "compares the read with the PDF.",
+                                 "Open the PDF beside the symbol and footprint and compare them, then release it anyway if "
+                                 "they match. A read through an API key is checked independently.",
+                                 [r"datasheet: a person compares this read with the PDF \(your assistant read it, so its own "
+                                  r"review is not an independent check\)"]),
     "datasheet.joined_land": ("The maker's land joins pins {pins} into one pad, so that pad was built instead of the standard "
                               "package's separate pads, and the symbol has one pin for it.",
                               "Check on the datasheet's land drawing that those pins share the pad.",
@@ -544,7 +614,10 @@ CODES = {
 NOTES = {"cannot be overridden": "This one cannot be released anyway.",
          "not covered by --allow": "It is new since the part was released anyway."}
 OVERRIDE = re.compile(r"\s*\((cannot be overridden|not covered by --allow)\)\s*$")
-_COMPILED = [(code, re.compile(p)) for code, (_, _, ps) in CODES.items() for p in ps]
+# lines that quote a downloaded file's own words (a cell, a sheet's name): their own pattern first, so no other code's
+# pattern can match those words (second review of the pin-out finder, 2026-12-08)
+FIRST = ("datasheet.pinout_file", "datasheet.pinout_missing")
+_COMPILED = [(code, re.compile(p)) for code in sorted(CODES, key=lambda c: c not in FIRST) for p in CODES[code][2]]
 
 
 def _num(v):
@@ -628,9 +701,18 @@ def _refused_advice(code, v):
 
 
 def _crosscheck_detail(detail):
-    """First disagreement of a crosscheck.summary_line: "<against>: pitch read 0.5, table 0.65; ..." -> values."""
-    m = re.search(r"(?:^|: |; )(?P<field>[a-z ]+?) read (?P<first>[^,;:]+), (?P<other>table|second read) (?P<second>[^;]+)", detail)
-    return {k: v.strip() for k, v in m.groupdict().items()} if m else {"field": "the numbers", "first": "?", "second": "?"}
+    """First disagreement of a crosscheck.summary_line: "<against>: pitch read 0.5, table 0.65; ..." -> values. Pin
+    names come as "pin names read 2 GND; 4 GND, second read 2 #2; 4 #4": a value may hold "; " itself, so the second
+    value has as many "; "-parts as the first (crosscheck lists the same pins on both sides) and the line's other parts
+    after it ("; standard:SOIC-8 agrees ...", "; held: ...") stay out (FA-20H, MCP test 2026-12-01: the hold said "the
+    numbers (? vs ?)"; review 2026-12-01: a value ran to the end of the line)."""
+    m = re.search(r"(?:^|: |; )(?P<field>[a-z ]+?) read (?P<first>[^,:]+), (?P<other>table|second read) (?P<rest>.+)",
+                  detail)
+    if not m:
+        return {"field": "the numbers", "first": "?", "second": "?"}
+    v = {k: m.group(k).strip() for k in ("field", "first", "other")}
+    v["second"] = "; ".join(m.group("rest").split("; ")[:v["first"].count("; ") + 1]).strip()
+    return v
 
 
 def explain(reason):

@@ -273,7 +273,8 @@ def test_fuzz_mcp_tools():
     from ecadlib import mcp_server as M
     from ecadlib.app import Workspace
     skip = {"datasheet_batch", "a365_pull", "a365_status", "altium365_push", "visual_check", "librarian_run",
-            "part_candidates", "upkeep_run", "agent_run", "propose_rules"}          # network or minutes-long: test_ui covers
+            "part_candidates", "upkeep_run", "agent_run", "propose_rules",          # network or minutes-long: test_ui covers
+            "altium_put_in"}                     # on Windows it would hand parts to a real Altium: test_altium_put_in
     tools = [t for t in M.TOOLS if t["name"] not in skip]
     strs = ["", "x", "R1", "STM32F103C8T6", "../x", "/etc/passwd", "uploads", "symbol", "footprint", "approve", "a" * 200]
     tracebacks = []
