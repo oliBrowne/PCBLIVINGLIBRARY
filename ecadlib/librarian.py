@@ -1241,11 +1241,13 @@ def package_unconfirmed(st, item, ln, row, kind):
     no rule could know. Oliver 12-06: hold every such part and say that this is the reason. Confirmed, so not held:
     a part search listing of this part that names the land built (_search_confirms), the part number's own size or
     package code when it names that land, KiCad's own symbol-and-land pair (also when the BOM names the land that
-    KiCad's symbol, or the symbol in the user's own library, carries in its Footprint property) or its land named
-    after this very part. Not asked: a line with no part number, or whose part number cell holds none
-    (_no_part_number: the BOM is all there is), another source's land (EasyEDA, a datasheet read, the user's library,
-    the shared store: their own checks), a line that names no package itself (the land came from the part search, the
-    part number or KiCad), a part already held for its footprint. The note says which case it is: no part search ran
+    KiCad's symbol, or the symbol in the user's own library, carries in its Footprint property), its land named
+    after this very part, or a bridge case the datasheet's own words name (KiCad's land for it, built from the read:
+    stdparts.bridge_rescue checks the BOM names no other case and the read's body is the case's). Not asked: a line
+    with no part number, or whose part number cell holds none (_no_part_number: the BOM is all there is), another
+    source's land (EasyEDA, a datasheet read, the user's library, the shared store: their own checks), a line that
+    names no package itself (the land came from the part search, the part number or KiCad), a part already held for
+    its footprint. The note says which case it is: no part search ran
     (a key helps), the listing names another or no comparable package, several makers list the number, no listing
     was found, a do-not-populate line is never looked up."""
     row = row or {}
@@ -1258,6 +1260,10 @@ def package_unconfirmed(st, item, ln, row, kind):
     built = src.split(":")[-1]
     if st.get("kicad_pair") or any("its maker's own land, no look needed" in str(t) for t in st.get("tried") or []):
         return None
+    from . import stdparts as SP
+    if st.get("bridge_case_read") and (SP.bridge_case_of(built) or ("",))[0] == st["bridge_case_read"]:
+        return None                                # a bridge case the datasheet's own words name, its body KiCad's for
+        #                                            the case (put_datasheet: stdparts.bridge_rescue): not the BOM's alone
     hint = str(st.get("hint_fp") or "").split(":")[-1].strip()
     if hint and hint == built and str(sym.get("source") or "").startswith(("kicad:", "local:")):
         return None                                # the symbol for this part (KiCad's, or the user's own library's)
@@ -1449,6 +1455,51 @@ def cost_hint(msg):
                   "<plan.json>` for the cost, then raise [datasheet] max_cost_usd in ecadlib.toml", msg, flags=re.I | re.S)
 
 
+def line_clashes(st, item, ln, row, kind, rerun=False):
+    """The source-clash holds of a built part (chip_size_clash and _clashes: the land built against the BOM line's and
+    the part search's own package, kind, value and maker), written into its verify list. They read the BOM line, not
+    the files, so a re-run asks them again of a part it skips as finished (review 2026-12-06 R3: a description or
+    manufacturer edited after the part was released was never looked at, and the part stayed ready where a new run
+    holds it). A hold the build itself gave stays until the part is built again (a re-run with no part search would
+    otherwise drop the hold the search's package raised). rerun: the part is skipped as finished; the lines such a
+    re-run adds are remembered in st["rerun_clashes"] and exactly those are taken out again first on the next one,
+    so a line put right is released as it was built and a line edited twice carries one hold, not two. A part held
+    when built is never released here: only what a re-run added is ever removed."""
+    if rerun:
+        prev = st.pop("rerun_clashes", None)
+        if isinstance(prev, list) and prev:
+            st["verify"] = [v for v in st.get("verify") or [] if v not in prev]
+    # review 2026-11-25 (r1 F1): a maker land read in this pass (maker_land) replaced a standard land; the clash
+    # checks read only a land whose source names its outline, so they are asked about the land it replaced (the
+    # maker land was confirmed to be that package's): a clash the standard land had still holds the part
+    cst = dict(st, footprint=st["maker_land_from"]) if st.get("maker_land_from") else st
+    try:
+        size = chip_size_clash(cst, item, ln)
+    except Exception as e:                           # noqa: BLE001 -- on a re-run too: a check's own failure holds
+        size = f"check: the chip size check could not read this line ({type(e).__name__}): check the part by hand"
+    now = list(dict.fromkeys(c for c in [size] + _clashes(cst, item, ln, row, kind) if c))
+    st.setdefault("verify", [])
+    added = [c for c in now if c not in st["verify"]]
+    st["verify"].extend(added)
+    if rerun and added:
+        st["rerun_clashes"] = added
+    return now
+
+
+def checks_cut_short(st, had, src, e):
+    """A source built a symbol or footprint into the part's state and then raised: its checks (a name match's variant
+    check, a read's pin table and land checks) never ran to their end, so what it built is never released unseen.
+    had: (st["symbol"], st["footprint"]) before the call. Adds one verify line naming each half the call built; used
+    by every caller that catches a source's exception (Run.resolve, flush_datasheets, datasheet.fill_plan: review
+    2026-12-06 R1, the batch pass and fill_plan released such a part with no hold). -> the halves built."""
+    built = [k for k, was in zip(("symbol", "footprint"), had) if st.get(k) and st[k] is not was]
+    if built:
+        st.setdefault("verify", [])
+        st["verify"].append(f"{' and '.join(built)} from {src}: an error stopped its checks ({type(e).__name__}): "
+                            f"compare with the datasheet")
+    return built
+
+
 class Run:
     def __init__(self, out, http, index, libs, sources, api_key=None, kicad_cache=None, refresh_index=False, gen_step=True,
                  rules=None, reader=None, store=None):
@@ -1622,10 +1673,7 @@ class Run:
             self.local(st, row, kind, fp_name, sym_name)
         except Exception as e:
             st["tried"].append(f"local library: failed ({type(e).__name__}: {e})")
-            built = [k for k, was in zip(("symbol", "footprint"), had) if st[k] and st[k] is not was]
-            if built:                         # as below: what an error cut short is never released unseen
-                st["verify"].append(f"{' and '.join(built)} from the local library: an error stopped its checks "
-                                    f"({type(e).__name__}): compare with the datasheet")
+            checks_cut_short(st, had, "the local library", e)   # what an error cut short is never released unseen
         plan = build_order(self.sources, facts=True)    # EasyEDA builds last (build_order); at its own place in the
         for i, s in enumerate(plan):                     # order it gives only its facts ("easyeda-facts")
             if st["symbol"] and st["footprint"]:
@@ -1650,11 +1698,7 @@ class Run:
                     st["tried"].append(f"{s}: {e}")     # (it was "failed (AssistantPending: ...)": e2e 2026-12-07)
                 else:
                     st["tried"].append(f"{s}: failed ({type(e).__name__}: {msg}{_where(e)})")
-                built = [k for k, was in zip(("symbol", "footprint"), had) if st[k] and st[k] is not was]
-                if built:                     # it built something, then an error cut its checks short (a name
-                    st["verify"].append(       # match's variant check, a pinout's pin table): never released unseen
-                        f"{' and '.join(built)} from {s}: an error stopped its checks ({type(e).__name__}): "
-                        f"compare with the datasheet")
+                checks_cut_short(st, had, s, e)
         for k in ("easyeda_answer", "easyeda_mismatch", "easyeda_lcsc"):   # (the run's own notes: not kept in state)
             st.pop(k, None)
         bom_fp = str(ln.get("footprint") or "").strip()
@@ -1664,13 +1708,7 @@ class Run:
         # review 2026-11-25 (r1 F1): a maker land read in this pass (maker_land) replaced a standard land; the clash
         # checks read only a land whose source names its outline, so they are asked about the land it replaced (the
         # maker land was confirmed to be that package's): a clash the standard land had still holds the part
-        cst = dict(st, footprint=st["maker_land_from"]) if st.get("maker_land_from") else st
-        clash = chip_size_clash(cst, item, ln)
-        if clash:
-            st["verify"].append(clash)
-        for clash in _clashes(cst, item, ln, row, kind):
-            if clash and clash not in st["verify"]:           # the line's own sources disagree: never the first read's
-                st["verify"].append(clash)
+        line_clashes(st, item, ln, row, kind)                 # the line's own sources disagree: never the first read's
         try:                                        # Oliver 12-06: a package only the BOM names is held, with the reason
             doubt = package_unconfirmed(st, item, ln, row, kind)   # (st: a maker land a read confirmed is not asked)
         except Exception as e:                       # noqa: BLE001 -- a check's own failure holds the part
@@ -2963,6 +3001,7 @@ class Run:
                              mpn=mpn or None, maker=maker)
                 job["search_package"] = case_land(search_case(row)) or ""   # an independent source (crosscheck)
                 job["search_description"] = str(row.get("src_description") or "")   # the part's kind (pin_drawing)
+                job["search_case"], job["bom_text"] = search_case(row), str(item.get("description") or "")   # (bridge_land)
                 if self.reading(st) and not rd.answered(job):
                     self.refused(st, job, None, cfg.get("folder"))
                 self.folder_file_failed(st, job)
@@ -3011,6 +3050,7 @@ class Run:
                      mpn=mpn or None, maker=maker)
         job["search_package"] = case_land(search_case(row)) or ""   # an independent source (crosscheck)
         job["search_description"] = str(row.get("src_description") or "")   # the part's kind (pin_drawing)
+        job["search_case"], job["bom_text"] = search_case(row), str(item.get("description") or "")   # (bridge_land)
         if refused_before and not rd.answered(job):   # (an earlier answer: the API fetched the link)
             self.refused(st, job, None, cfg.get("folder"))
         self.folder_file_failed(st, job)
@@ -3089,10 +3129,12 @@ class Run:
             if isinstance(r, CC.Held):
                 self.cross_check_held(st, r)
             elif isinstance(r, dict):
+                had = (st["symbol"], st["footprint"])
                 try:
                     self.put_datasheet(st, r, job, fp_name, sym_name, r["sidecar"].get("via") or "batch")
                 except Exception as e:
                     st["tried"].append(f"datasheet: failed ({type(e).__name__}: {e})")
+                    checks_cut_short(st, had, "datasheet", e)     # review 2026-12-06 (R1): as Run.resolve does
             elif isinstance(r, Exception):
                 st["tried"].append(f"datasheet reader: failed ({r})")
                 self.read_failed(st, job, r, (getattr(self.reader, "cfg", None) or D.settings(self.rules)).get("folder"),
@@ -3144,6 +3186,23 @@ class Run:
             return None
         return (name, how, "the datasheet draws no outline of this DIP, only its body size; a plain DIP's land is "
                 "fixed by its pin count and rows") if name else None
+
+    def bridge_land(self, res, job):
+        """An in-line bridge rectifier whose datasheet prints its case and no copper (stdparts.bridge_rescue) ->
+        (KiCad's land for the case, how, why, {the read's pin number: KiCad's}) or None. Never with [datasheet]
+        standard_land = off (no standard land stands in for the datasheet's)."""
+        from . import stdparts as SP
+        rd = getattr(self, "reader", None)
+        cfg = getattr(rd, "cfg", None) or D.settings(getattr(self, "rules", None))
+        if str(cfg.get("standard_land") or "auto") == "off":
+            return None
+        try:
+            name, ren, how = SP.bridge_job(res.get("spec") or {}, [(q.get("num"), q.get("name")) for q in
+                                                                   (res.get("symbol") or {}).get("pins") or []], job)
+        except Exception:                             # noqa: BLE001 -- an odd read: no rescue
+            return None
+        return (name, how, "the datasheet prints the case but no hole or land, so KiCad's land for the case stands in",
+                ren) if name else None
 
     def maker_land(self, st, res, job, fp_name, url):
         """The maker's recommended land wins over a standard table's (Oliver 2026-11-25): a part whose footprint the
@@ -3339,6 +3398,15 @@ class Run:
                                    "and the datasheet prints no recommended land; pads from the body would reach past "
                                    "them, so the part is held (save the maker's land or pick a pull-back footprint)")
         rescued = None                                # the DIP rescue's land (dip_land), said so in the review
+        # an in-line bridge whose datasheet prints its case and no copper: KiCad's land for the case, the read's pins
+        # numbered as KiCad numbers it (never under another source's symbol, whose numbers this cannot change)
+        bridge = None if std or st["footprint"] or st["symbol"] or edited else self.bridge_land(res, job)
+        if bridge:
+            std, ren = bridge[:3], bridge[3]
+            res = dict(res, spec={k: v for k, v in res["spec"].items() if k != "pad_table"},   # (the read's guessed
+                       symbol=dict(res["symbol"], pins=sorted(                                  # pads go)
+                           (dict(q, num=ren.get(str(q["num"]), q["num"])) for q in res["symbol"]["pins"]),
+                           key=lambda q: int(q["num"]))))
         if not std and not st["footprint"] and not (res["spec"].get("land") or res["spec"].get("pad_table")):
             # DPAK / D2PAK / SOT-223: the IPC tab is the exposed tab only
             tab, found = SP.identify_tab(res["spec"], [(q["num"], q["name"]) for q in (res.get("symbol") or {}).get("pins") or []],
@@ -3428,6 +3496,14 @@ class Run:
                 got.append(f"footprint {SP.kicad_ref(pkg)} (KiCad's plain DIP land)")
                 st["review"].append(f"standard land: KiCad's {pkg} ({found}); {why}. Check the part's rows (300 or "
                                     "600 mil) and that it has no lead-form option")
+            elif bridge and pkg == bridge[0]:         # KiCad's hole and pad, not the maker's: released like any read,
+                case, n, _, size, drill = SP.bridge_case_of(pkg)   # with a note (Oliver 2026-12-08: "Yes, and release them")
+                st["bridge_case_read"] = case         # the datasheet names the case, not only the BOM (package_unconfirmed)
+                got.append(f"footprint {SP.kicad_ref(pkg)} (KiCad's land for the {case} case)")
+                st["review"].append(f"footprint: the datasheet prints no hole or pad size for its {case} case, so KiCad's "
+                                    f"{pkg} land was used ({drill:g} mm holes, {size:g} mm pads) and the pins were "
+                                    f"numbered as KiCad numbers the case (+ 1, - {n}); check the holes and pads "
+                                    "against the maker's recommendation")
             else:
                 got.append(f"footprint {SP.kicad_ref(pkg)} (identified from the read)")
                 st["review"].append(f"standard land: the datasheet read identified {pkg} ({found}); {why}, so the checked "
@@ -3437,6 +3513,13 @@ class Run:
             if held:                                  # checked land, no settle), a read that still fails a check
                 raise D.DatasheetError(held)          # that can build it wrong is held, nothing written
             st["review"].extend(pad_table_problems(res["spec"]))
+            from . import ds_route as DR
+            if DR.rule_sized_copper(res["spec"]):     # a header's holes printed, its pad copper not: KiCad's rule sized
+                st["review"].append("footprint: the datasheet prints the holes but no pad size, so the pads were "   # it,
+                                    # released like any read, with this note (Oliver 2026-12-08: "Yes, and release them")
+                                    "sized by KiCad's connector rule (the hole plus 0.5 mm of copper around it, "
+                                    "narrower where the pins are close); check them against the maker's recommended "
+                                    "land")
             if res.get("cross_check"):                # built from the read's own numbers: an agreement that compared
                 res = dict(res, cross_check=CC.built_from_read(res["cross_check"]))   # not all of them is none (review 2026-11-23, 1.7)
             try:
@@ -3507,6 +3590,12 @@ class Run:
             if unsure:                                # review 2026-11-25 (r1 F2): a PDF that may be another part's is a
                 st["verify"].append(f"datasheet: a person confirms the PDF read is this part's ({unsure[0][:160]})")
                 # person's to confirm, never the opt-in AI hold reviewer's (its LOOKS reads the line above only)
+            if getattr(self.reader, "assistant", None) is not None or res["sidecar"].get("via") == "assistant" \
+                    or v.get("via") == "assistant" or any(CC._assistant(c) for c in (cc or {}).get("checks") or ()):
+                # review 2026-12-06 (R4): the AI hold reviewer is your assistant too. A read it made, or checked with
+                # its own second look, is not its to pass a third time (decision 2026-12-01: not independent of itself)
+                st["verify"].append(ASSISTANT_READ + " (your assistant read it, so its own review is not an "
+                                    "independent check)")
             if self.store is not None and getattr(self.store, "enabled", False) and res["needs_review"]:
                 st["read_review"] = [str(r) for r in res["needs_review"]]   # (a store agreement lifting the hold
                 #                                                           moves them to the review list)
@@ -3541,8 +3630,8 @@ NEAR_SQUARE = (0.75, 1.34)      # a pad with no lead direction (an exposed pad, 
 
 
 def read_land_clash(spec, kicad_text, built):
-    """'footprint: ...' when a datasheet read of this part names a leaded or no-lead package whose pin count, pitch or
-    lead span the land built from another source (a KiCad or table land picked by the part search's package or the BOM)
+    """'footprint: ...' when a datasheet read of this part names a leaded or no-lead package whose pin count, pitch,
+    lead span, body or exposed pad the land built from another source (a KiCad or table land picked by the part search's package or the BOM)
     does not have: a part search that names the wrong package of a family (an MSOP-8 listing on a SOIC-8 part, SC-70-5
     on a SOT-23-5 one) builds a land the datasheet itself says is not this part's (built-wrong hunt 2026-12-06). The
     read is not trusted to build; it only stops a land it contradicts. A read with no such numbers, or a land with no
@@ -3602,7 +3691,59 @@ def read_land_clash(spec, kicad_text, built):
         if rows is not None and abs(rows - want) > 0.8:
             return say(f"a {span[0]:g} mm lead span (the land's rows are {rows:g} mm apart, about "
                        f"{want:g} mm expected)")
+    # review 2026-12-06 (R2): a no-lead or QFP land of the same pin count and pitch for another body (a 3x3 mm
+    # listing on a 2x2 mm DFN-8), and a gull-wing read that left its lead span or foot blank, were not compared.
+    # The land's extent across its facing rows of leads (outer pad edge to outer pad edge) stands a known way past
+    # the body, or the lead span, it is for; the windows hold every land of the standard table against its own entry
+    # with 0.4 mm or more to spare each way (tests/test_review1206_release.py)
+    ext = _lead_extent(leads)
+    body = [v[0] for v in (c.get("body_length"), c.get("body_width")) if v]
+    kind = c["package_type"]
+    if ext and kind in ("qfp", "gullwing") and span and not (kind == "gullwing" and foot):
+        spans = [span[0]] + [v[0] for v in [CC._val(spec.get("lead_span_y"))] if v]
+        lo, hi = (0.2, 1.8) if kind == "qfp" else (-0.2, 2.25)
+        if not _extent_fits(ext, spans, lo, hi):
+            return say(f"a {'/'.join(f'{v:g}' for v in dict.fromkeys(spans))} mm lead span (the land's leads reach "
+                       f"{'/'.join(f'{v:g}' for v in ext)} mm, outer edge to outer edge)")
+    elif ext and body and len(ext) + len(body) > 2 and not (kind == "gullwing" and span and foot):
+        # (two rows and one body number: it may be the side along the rows, which the land's extent does not show)
+        lo, hi = {"qfn": (-0.2, 1.2), "qfp": (2.0, 5.6), "gullwing": (0.55, 5.8)}[kind]
+        along = (max(len(nums), n) // 2 - 1) * (min(gaps) if gaps else 0) if len(ext) == 1 else 0
+        if len(ext) == 1 and len(body) == 2:          # two rows: the body's other side holds the leads along a row
+            body = [b for b, o in zip(body, body[::-1]) if o >= along - 0.3] or body
+        if not _extent_fits(ext, body, lo, hi):
+            return say(f"a {'x'.join(f'{v:g}' for v in body)} mm body (the land's leads reach "
+                       f"{'/'.join(f'{v:g}' for v in ext)} mm, outer edge to outer edge)")
+    ep = sorted(v[0] for v in (c.get("ep_length"), c.get("ep_width")) if v)
+    centre = [q for q in pads if q not in leads and abs(q["x"]) < 0.3 and abs(q["y"]) < 0.3]
+    if len(ep) == 2 and centre and kind in ("qfn", "qfp"):      # both have an exposed pad: one of another size class
+        q = max(centre, key=lambda q: q["w"] * q["h"])
+        have = sorted((q["w"], q["h"]))
+        if any(abs(a - b) > 1.0 and abs(a - b) > 0.4 * max(a, b) for a, b in zip(ep, have)):
+            return say(f"a {ep[0]:g}x{ep[1]:g} mm exposed pad (the land's is {have[0]:g}x{have[1]:g} mm)")
     return None
+
+
+def _lead_extent(leads):
+    """The distance from outer pad edge to outer pad edge across each pair of facing rows of a land's lead pads ->
+    [x extent, y extent] (one number for a two-row land), [] when no leads face each other. A lead pad's long side
+    points out of the body, so it says which side the pad is on."""
+    out = []
+    for a, s, o in (("x", "w", "h"), ("y", "h", "w")):
+        side = [q for q in leads if q[s] > 1.05 * q[o]]
+        if len(side) >= 2 and {q[a] > 0 for q in side} == {True, False}:
+            out.append(round(max(q[a] + q[s] / 2 for q in side) - min(q[a] - q[s] / 2 for q in side), 3))
+    return out
+
+
+def _extent_fits(ext, sizes, lo, hi):
+    """Each extent of a land stands lo .. hi past a size of the package (its body, or its lead span), each size used
+    once: which is the length and which the width is not a land's or a read's to say."""
+    sizes = list(sizes)
+    fit = lambda e, b: lo <= e - b <= hi
+    if len(ext) == 1 or len(sizes) == 1:
+        return any(fit(e, b) for e in ext for b in sizes)
+    return any(fit(ext[0], a) and fit(ext[1], b) for a, b in (sizes[:2], sizes[1::-1]))
 
 
 def near_standard(mine, theirs):
@@ -4449,12 +4590,16 @@ def built_pins(out, st, sym_name):
     return [{"num": str(r.get("num")), "name": str(r.get("name") or "")} for r in sym["records"] if r.get("RECORD") == "2"]
 
 
+ASSISTANT_READ = "datasheet: a person compares this read with the PDF"    # the hold on a read your assistant made
+
+
 def unconfirmed(note):
     """A `verify` hold that waits only for someone to confirm an unconfirmed build (a datasheet read nothing
-    independent confirmed, a near-name KiCad match, an EasyEDA conversion, a family pinout: release_check.DOUBTS), which
+    independent confirmed, the line beside it that says your assistant made that read (ASSISTANT_READ), a near-name
+    KiCad match, an EasyEDA conversion, a family pinout: release_check.DOUBTS), which
     an independent build with the same pads and pins answers (Run.second_opinion). Never a BOM clash, a field, a
     datasheet that may be another part's, or any other hold."""
-    return str(note).startswith("datasheet reader output (") or RC._doubt(note) is not None
+    return str(note).startswith(("datasheet reader output (", ASSISTANT_READ)) or RC._doubt(note) is not None
 
 
 def _record_lands(rec):
@@ -4912,6 +5057,9 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
             st["skipped"] = True
             for k in ("symbol", "footprint"):
                 r.written.setdefault(str(out / st[k]["file"]), st[k])
+            # review 2026-12-06 (R3): the fingerprint leaves out the cells only the clash holds read (description,
+            # manufacturer, the part search's row), so a ready part stays as built; the holds are asked again
+            line_clashes(st, it, ln, row, passive_kind(it, ln, str(row.get("src_description") or "")), rerun=True)
         else:
             todo.append((it, ln, row, fpr))
     redone = [old[it["name"]] for it, *_ in todo if it["name"] in old]
