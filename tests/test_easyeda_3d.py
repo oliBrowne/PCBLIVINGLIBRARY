@@ -217,8 +217,11 @@ def test_box_mode_uses_the_model_outline_without_embedding_it():
 def test_a_bad_model_falls_back_to_the_generated_package():
     """NE555 (SOIC-8): a model that is not a STEP file leaves the step_gen package model, as before."""
     bom = TL.BOM.split("\n")[0] + "\nU1,1,NE555DR,,TI,NE555DR,C7593,timer,\n"
+    odd = copy.deepcopy(NE555)          # a package with no standard land: EasyEDA's own footprint (and model) is used
+    for head in (odd["result"]["packageDetail"], odd["result"]["dataStr"]["head"]["c_para"]):
+        head["title" if "title" in head else "package"] = "SOP-8_ODD"
     with tempfile.TemporaryDirectory() as d:
-        items, _ = TL.run(d, Http({"C7593": NE555}, {"ec3b9f9b31a74655be3e55848dbee9c1": "<html>blocked</html>"}), bom=bom)
+        items, _ = TL.run(d, Http({"C7593": odd}, {"ec3b9f9b31a74655be3e55848dbee9c1": "<html>blocked</html>"}), bom=bom)
         it = items["NE555DR"]
         assert any("not a STEP file" in t for t in it["librarian"]["tried"]), it["librarian"]["tried"]
         assert any("generated STEP" in n for n in it["librarian"]["notes"]), it["librarian"]["notes"]
