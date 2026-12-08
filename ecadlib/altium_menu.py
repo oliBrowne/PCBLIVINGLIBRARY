@@ -56,6 +56,9 @@ How a menu entry talks to ecadlib (no stdout parsing, no quoting of user text on
      -RScriptingSystem:RunScript(ProjectName=...|ProcName=...ecadlib_menu.pas>FinishBackgroundJob) (8.3 paths), and
      Altium opens the dialog on the result, builds and installs the library (finished.txt). When Altium is closed or
      busy then, the next menu entry offers the job.
+  6. an AI assistant hands parts over the same way (MCP altium_put_in, put_in below): it makes a job with from=mcp in
+     the installed menu's jobs\\, runs it, marks it as Keep working does and calls wake; FinishBackgroundJob asks the
+     person before it puts such a job in (No: skipped.txt).
 
 Where parts go: the workspace is an ordinary ecadlib workspace (`ecadlib ui --workspace` shows it); parts added from
 the menu collect in <workspace>/uploads/altium-menu/parts.csv and the librarian runs on that list (finished parts are
@@ -1910,15 +1913,17 @@ def wake(job, x2=None, busy=altium_busy, start=subprocess.Popen, sleep=time.slee
             return done
         exe, hwnd = (x2, 0) if x2 is not None else running_altium()
         if not exe:
-            return {"status": "waiting", "message": "Altium is not running: the next ecadlib menu entry offers this job"}
+            return {"status": "waiting", "reason": "closed",
+                    "message": "Altium is not running: the next ecadlib menu entry offers this job"}
         cmd = wake_command(exe, here)
         if cmd is None:
-            return {"status": "waiting", "message": f"{here} has a space or non-ASCII character Altium cannot take on a "
-                                                    "command line: the next ecadlib menu entry offers this job"}
+            return {"status": "waiting", "reason": "path",
+                    "message": f"{here} has a space or non-ASCII character Altium cannot take on a "
+                               "command line: the next ecadlib menu entry offers this job"}
         if busy(hwnd):
             if waited >= patience_s:
-                return {"status": "waiting", "message": "a dialog stayed open in Altium: the next ecadlib menu entry "
-                                                        "offers this job"}
+                return {"status": "waiting", "reason": "busy",
+                        "message": "a dialog stayed open in Altium: the next ecadlib menu entry offers this job"}
             sleep(every_s)
             waited += every_s
             continue
@@ -1928,7 +1933,213 @@ def wake(job, x2=None, busy=altium_busy, start=subprocess.Popen, sleep=time.slee
             sleep(1)
             if (job / "finished.txt").is_file():
                 return done
-    return {"status": "waiting", "message": "Altium did not take the job: the next ecadlib menu entry offers it"}
+    return {"status": "waiting", "reason": "not_taken",
+            "message": "Altium did not take the job: the next ecadlib menu entry offers it"}
+
+
+# ------------------------------------------------------------------ an assistant hands parts to the open Altium (MCP)
+# altium_put_in (ecadlib.mcp_server) makes a job in the installed menu's jobs\ folder exactly as the dialog makes one,
+# runs it as `run-job` does, and leaves it as Keep working leaves one (background.txt, waiting.txt); wake then asks the
+# running Altium to run FinishBackgroundJob. request.ini says from=mcp, and FinishBackgroundJob asks the person first.
+PUT_IN_MARK = "Asked(J, 'from') = 'mcp'"     # in a menu .pas that asks before it puts an assistant's job in
+PUT_IN_ACTIONS = ("add-part", "fill")        # job kinds the dialog already finishes (OpenFinished / Finish)
+PUT_IN_PATIENCE_S = 120                      # how long wake waits for a dialog open in Altium before it says so
+JOB_ID_RE = re.compile(r"^\d{8}-\d{6}-\d{1,6}$")
+INSTALL_STEPS = ("Install the ecadlib menu first: on ecadlib's setup page (`ecadlib start`) press Add to Altium, or run "
+                 "`ecadlib altium-menu build --out <folder>` and then, with Altium closed, `ecadlib altium-menu "
+                 "install-menu --out <folder>`. Only a menu your own setup installed is used.")
+
+
+def installed_menu(settings=None):
+    """The menu folder the person's own ecadlib setup names: the folder of installed.altium_menu in ecadlib's settings
+    (Add to Altium, or `altium-menu install-menu`). None when there is none. Nothing an agent passes picks another."""
+    if settings is None:
+        from . import userconfig as UC
+        settings = UC.load_settings()
+    proj = str(((settings or {}).get("installed") or {}).get("altium_menu") or "").strip()
+    if not proj:
+        return None
+    p = Path(proj)
+    return p.parent if p.name.lower() == PROJECT.lower() else None
+
+
+def record_installed_menu(out):
+    """`altium-menu install-menu` (the person puts the menu into Altium): name its folder in ecadlib's settings, as Add
+    to Altium does, so altium_put_in can find it."""
+    from . import userconfig as UC
+    with UC._WRITE:
+        inst = dict(UC.load_settings().get("installed") or {})
+        inst["altium_menu"] = str(Path(out).resolve() / PROJECT)
+        UC.save_settings({"installed": inst})
+
+
+def _list_encoding(data):
+    """The encoding to add a line to waiting.txt in: what its byte-order mark says, else the ANSI code page that
+    TStringList.LoadFromFile / SaveToFile use without one (ecadlib_menu.pas AddWaiting)."""
+    if data.startswith(b"\xff\xfe"):
+        return "utf-16-le"
+    if data.startswith(b"\xef\xbb\xbf"):
+        return "utf-8"
+    return "mbcs" if os.name == "nt" else "utf-8"
+
+
+def add_waiting(here, job, sleep=time.sleep):
+    """AddWaiting in Python: put `job` on <here>/waiting.txt (one path a line, CRLF), appended, so a line Altium wrote
+    is never read back and rewritten. Retried a few times while Altium has the file open."""
+    f = Path(here) / "waiting.txt"
+    for attempt in range(5):
+        try:
+            data = f.read_bytes() if f.is_file() else b""
+            enc = _list_encoding(data)
+            head = "\r\n" if data and not data.endswith((b"\n", b"\n\x00")) else ""
+            with f.open("ab") as fh:
+                fh.write((head + str(job) + "\r\n").encode(enc))
+            return f
+        except PermissionError:
+            if attempt == 4:
+                raise
+            sleep(0.2)
+
+
+def _new_job(here, now=None):
+    """jobs\\<yyyymmdd-hhnnss>-<n> in the menu folder, named as StartJob names one."""
+    import random
+    jobs = Path(here) / "jobs"
+    jobs.mkdir(exist_ok=True)
+    stamp = (now or datetime.datetime.now()).strftime("%Y%m%d-%H%M%S")
+    for _ in range(50):
+        d = jobs / f"{stamp}-{random.randrange(100000)}"
+        try:
+            d.mkdir()
+            return d
+        except FileExistsError:
+            continue
+    raise OSError(f"{jobs}: could not make a new job folder")
+
+
+def _menu_problem(here):
+    """Why the menu folder cannot take an assistant's job ('' = it can)."""
+    if here is None:
+        return "menu_not_installed", "The ecadlib menu is not installed in Altium on this PC. " + INSTALL_STEPS
+    missing = [n for n in (INI, PROJECT, UNIT) if not (here / n).is_file()]
+    if missing:
+        return "menu_not_installed", (f"The ecadlib menu your setup names ({here}) is gone or incomplete (no "
+                                      f"{', '.join(missing)}). " + INSTALL_STEPS)
+    try:
+        pas = (here / UNIT).read_text(encoding="utf-8", errors="replace")
+    except OSError as e:
+        return "menu_not_installed", f"{here / UNIT}: {e}"
+    if PUT_IN_MARK not in pas:
+        return "menu_outdated", (f"The ecadlib menu in {here} is from an older ecadlib, which would put an assistant's "
+                                 "parts in without asking you. Update it: press Add to Altium on ecadlib's setup page "
+                                 f"again, or run `ecadlib altium-menu build --out \"{here}\"` (your settings are kept).")
+    try:
+        str(here / "jobs" / "20260101-000000-99999").encode(_list_encoding(b""))
+    except UnicodeEncodeError:
+        return "menu_path", (f"{here} has characters the menu's job list (waiting.txt) cannot hold in this PC's code "
+                             "page: use the ecadlib menu in Altium for this part.")
+    return "", ""
+
+
+def _put_in_outcome(job, w):
+    """The tool's answer after wake: what Altium did with the job."""
+    if (job / "finished.txt").is_file() or w.get("status") == "ok":
+        if (job / "skipped.txt").is_file():
+            return ("declined", "Altium asked and the answer was No: it built and installed nothing. The files ecadlib "
+                                "wrote stay in the library folder; ask again later, or use the ecadlib menu in Altium.")
+        return ("put_in", "Altium put it in: the ecadlib dialog in Altium showed the result, then Altium built the "
+                          "library files and installed the library again (you said yes there).")
+    why = w.get("reason")
+    if why == "closed":
+        return ("altium_closed", "Altium is closed: the next ecadlib menu entry in Altium offers this job (you say yes "
+                                 "there). ecadlib never starts Altium.")
+    if why == "busy":
+        return ("altium_busy", "A dialog is open in Altium (it may be ecadlib's own question about this job): once it "
+                               "is closed, answer ecadlib's question in Altium, or the next ecadlib menu entry offers the "
+                               "job. Call altium_put_in again with this job to ask Altium once more.")
+    if why == "path":
+        return ("menu_path", w.get("message") or "Altium cannot be called with this menu folder: the next ecadlib menu "
+                                                 "entry offers this job.")
+    return ("waiting", "Altium did not take the job yet: the next ecadlib menu entry offers it, or call altium_put_in "
+                       "again with this job.")
+
+
+def put_in(ws, mpn="", bom="", manufacturer="", job="", nt=None, settings=None, run=None, wake_fn=None, now=None):
+    """MCP altium_put_in: hand a part (mpn: the dialog's add-part) or a BOM in the MCP workspace (bom: its fill) to the
+    Altium running on this PC, through the installed ecadlib menu's own job mechanism. The job runs here as `run-job`
+    runs it (the menu's workspace and library folder, no paid model); when Altium has something to install, the job
+    is left as Keep working leaves it and wake asks the running Altium to run FinishBackgroundJob, which asks the
+    person before it builds and installs anything. job= asks Altium again about a job this made. Windows only; never
+    starts Altium, never releases to Altium 365, never installs a library from Python. -> {"status", "message", ...}."""
+    nt = (os.name == "nt") if nt is None else nt
+    if not nt:
+        return {"status": "not_windows", "message": "Altium Designer and its ecadlib menu run on Windows; this ecadlib "
+                "runs elsewhere, so nothing was done. Run the ecadlib MCP server on the Altium PC, or add the parts "
+                "from the ecadlib menu in Altium."}
+    run = run or run_job
+    wake_fn = wake_fn or wake
+    mpn, bom, job = (str(x or "").strip() for x in (mpn, bom, job))
+    if sum(bool(x) for x in (mpn, bom, job)) != 1:
+        raise ValueError("give one of mpn (one part), bom (a BOM in this workspace) or job (ask Altium again about a "
+                         "job altium_put_in made)")
+    here = installed_menu(settings)
+    here = Path(here) if here is not None else None
+    code, why = _menu_problem(here)
+    if code:
+        return {"status": code, "message": why}
+    cfg = load_config(here / INI)
+    out = {"menu": str(here), "menu_workspace": str(Path(cfg["workspace"]).resolve()),
+           "same_workspace": Path(cfg["workspace"]).resolve() == Path(ws.root).resolve()}
+    a365 = _a365_url(_workspace(cfg))
+    if a365:
+        return {**out, "status": "altium365", "message": "The ecadlib menu on this PC releases parts to Altium 365 "
+                f"([altium365] workspace in {out['menu_workspace']}\\ecadlib.toml), and altium_put_in never releases. "
+                "Use altium365_plan, then altium365_push (a dry run first) when the user asks for a release."}
+    if job:
+        if not JOB_ID_RE.match(job) or not (here / "jobs" / job / "request.ini").is_file():
+            raise ValueError(f"job {job[:40]!r}: not a job in {here / 'jobs'} (give the job altium_put_in answered)")
+        d = here / "jobs" / job
+        req = dict(read_ini(d / "request.ini")["request"])
+        if req.get("from") != "mcp" or not (d / "background.txt").is_file():
+            raise ValueError(f"job {job}: not one altium_put_in handed to Altium (only those can be asked about again)")
+        res = dict(read_ini(d / "result.ini")["result"]) if (d / "result.ini").is_file() else {}
+    else:
+        if mpn and not MPN_RE.match(mpn):
+            raise ValueError(f"not a manufacturer part number: {mpn[:80]!r} (letters, digits and - _ . + / # , ( ) only)")
+        req = {"action": "add-part" if mpn else "fill", "config": str(here / INI), "dialog": "1", "from": "mcp"}
+        if mpn:
+            req.update(title=mpn, mpn=mpn, manufacturer=_one_line(manufacturer)[:80])
+        else:
+            p = ws._bom_path(bom).resolve()
+            if p != ws.root and ws.root not in p.parents:
+                raise ValueError(f"bom {bom[:80]!r}: give a BOM in this workspace (upload_bom puts one there)")
+            if not p.is_file():
+                raise ValueError(f"bom {bom[:80]!r}: no such file in the workspace")
+            req.update(title="Fill the library", project=str(p))
+        d = _new_job(here, now)
+        write_result(d / "request.ini", req, section="request")      # UTF-16 with a BOM, as TIniFile reads it
+        res = run(d)
+        (d / "log.txt").write_text("run by ecadlib's MCP server (altium_put_in), not by ecadlib_run.cmd\r\n",
+                                   encoding="utf-8")
+        (d / "exit.txt").write_text("0\r\n", encoding="ascii")          # after result.ini, as ecadlib_run.cmd does
+    out.update(job=d.name, action=req.get("action"), result={k: res.get(k, "") for k in ("status", "message", "fix", "part")
+                                                              if res.get(k)})
+    if not res.get("install") or res.get("status") == "error":
+        if not job:
+            (d / "finished.txt").write_text("finished.txt\r\n", encoding="ascii")    # nothing for Altium to do
+        st = res.get("status") or "error"
+        return {**out, "status": "nothing_to_install" if st != "error" else "error",
+                "message": (res.get("message") or "ecadlib wrote no result") + (" " + res["fix"] if res.get("fix") else "")
+                           + " Nothing was handed to Altium."}
+    if not job:
+        (d / "background.txt").write_text("background.txt\r\n", encoding="ascii")    # as KeepWorking marks it
+        add_waiting(here, d)
+    if (d / "finished.txt").is_file():
+        w = {"status": "ok"}
+    else:
+        w = wake_fn(d, patience_s=PUT_IN_PATIENCE_S)
+    st, msg = _put_in_outcome(d, w)
+    return {**out, "status": st, "message": f"{res.get('message') or ''} {msg}".strip()}
 
 
 def prune_jobs(jobs_dir, days=14, keep=None, now=None):
@@ -2029,6 +2240,11 @@ def main(argv=None):
               "nothing (already as wanted)") + "".join(f"\n  backup: {b}" for b in rep["backups"]))
         if not a.remove:
             print("  start Altium: the ecadlib menu is in the schematic, PCB and library editors, before Window")
+            if (Path(a.out) / PROJECT).is_file():       # named in ecadlib's settings, for MCP altium_put_in
+                try:
+                    record_installed_menu(a.out)
+                except (OSError, ValueError) as e:
+                    print(f"  (not noted in ecadlib's settings: {e})")
         return 0
     if a.cmd == "build":
         try:

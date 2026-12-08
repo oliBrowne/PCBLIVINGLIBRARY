@@ -9,6 +9,14 @@ a minor release may change command-line options and file formats.
 
 ### Added
 
+- **MCP `altium_put_in`: an assistant hands parts to the Altium open on the same PC.** It goes through the ecadlib
+  menu your own setup installed (Add to Altium, or `altium-menu install-menu`, which now notes its folder): `mpn`
+  builds one part as *Add part from MPN* does, `bom` fills the library from a BOM in the workspace as *Fill the
+  library* does. The job runs like the menu's own, is left as *Keep working* leaves one, and the running Altium is
+  asked to finish it (`wake`); Altium asks you first (FinishBackgroundJob asks before it puts in a job an assistant
+  made), and only after your yes builds the library files and installs the library. Busy or closed Altium: the next
+  ecadlib menu entry offers it. Windows only; it never starts Altium and never releases to Altium 365. Rebuild the
+  menu (Add to Altium again) so its script asks; an older menu is refused.
 - **HTML BOM pages are read.** A BOM saved as a web page (KiCad's HTML BOM script, KiBoM's HTML output, Altium's
   HTML export, or a web tool's `.xls` that is really HTML) was refused with "open it in Excel". ecadlib now reads the
   page's BOM table itself, merged header cells included. A page with no BOM table (an interactive BOM), with two
@@ -138,6 +146,10 @@ From the 2026-11-23 code review. None of these was seen being used.
   pins from the free text-layer check, so a datasheet-read symbol waited for you: a description that wraps onto the
   row and glues to the pin name ("ground terminal forGND 1"), a pin named like a BGA ball with two numbers ("L1 8,
   9"), and the exposed pad printed by name only ("PGND PowerPAD"). TPS563201 and TPS63020 now confirm all their pins.
+- A datasheet read of TI's TO-92 formed leads (2.6 mm) or a 6 x 6 mm tact switch's holes (6.5 x 4.5 mm) no longer
+  fails the pitch self-check. LM317LCLPR's whole-PDF read, which had the body outline, was set aside for it and an
+  earlier read with no body was kept, so the part was not built. A 6.5 mm pitch is still
+  flagged "implausible (unit mislabelled?)", as for every part over 5 mm.
 - A part held because the two datasheet reads give different pin names now says which names (`2 GND; 4 GND vs
   2 #2; 4 #4`) instead of "disagree on the numbers (? vs ?)".
 - **A librarian re-run no longer holds a released part for a change it did not make.** When the datasheet read
