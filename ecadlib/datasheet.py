@@ -2732,8 +2732,10 @@ def check_pins(spec, ext, review):
 
 
 # ---------------------------------------------------------------- self-check: the extraction against itself and family norms
+# 2.6: TI's TO-92 formed leads (LP0003A, 2.6 +-0.2); 4.5 and 6.5: a 6 x 6 mm tact switch's holes (Omron B3F). Each
+# real pitch failed the self-check, and a route then kept an earlier read that had no body (MCP test 2026-12-01)
 STD_PITCH = (0.3, 0.35, 0.4, 0.5, 0.635, 0.65, 0.75, 0.8, 0.95, 1.0, 1.1, 1.25, 1.27, 1.5, 1.7, 1.778, 1.9, 2.0, 2.29, 2.3, 2.5, 2.54,
-             3.0, 3.5, 3.81, 3.96, 5.0, 5.08)
+             2.6, 3.0, 3.5, 3.81, 3.96, 4.5, 5.0, 5.08, 6.5)
 FAMILY_CODES = re.compile(r"(T?SOT|SSOT|SuperSOT|SOD|TO|DO|SC|SMA|SMB|SMC|D?PAK|DO-?\d+)\d*", re.I)   # first number is the outline, not pins
 # package_type -> (pitch mm range or None, longest body side mm range, pin_count range). A family the schema gains
 # later (BGA, connectors, ...) has no entry: it gets the generic checks and an info line saying so.
