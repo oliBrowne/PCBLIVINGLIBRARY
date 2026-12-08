@@ -24,8 +24,9 @@ R1,1,10k,R_0603_1608Metric,ACME,RES0603X,C1003,Resistor 10k 0603
 
 def _easyeda_run(d):
     from tests import test_librarian as TL
-    http = TL.FakeHTTP({"C1001": TL.ee_as("CAP0402X", "C1001"), "C1002": TL.ee_as("CAP0805X", "C1002"),
-                        "C1003": TL.ee_as("RES0603X", "C1003")})
+    http = TL.FakeHTTP({"C1001": TL.ee_land("CAP0402X", "C1001", "C_0402_1005Metric"),
+                        "C1002": TL.ee_land("CAP0805X", "C1002", "C_0805_2012Metric"),
+                        "C1003": TL.ee_land("RES0603X", "C1003", "R_0603_1608Metric")})
     items, _ = TL.run(d, http, bom=BOM, sources=["easyeda"])
     return items
 
