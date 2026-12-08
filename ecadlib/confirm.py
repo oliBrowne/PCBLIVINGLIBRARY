@@ -13,6 +13,10 @@ arguments: it could write its own approval. Now such a call only asks:
   a footprint edit (edit_footprint)      the same: a hole size, pad numbers or pads on one net for a held part's
                                          datasheet footprint are your check from the datasheet (`ecadlib fp-edit`);
                                          the page saves the edit as you.
+  a footprint or symbol saved into the   the same (approve_footprint, preview_symbol save; review 2026-12-06 M1): the
+  workspace library                      librarian takes a workspace footprint ahead of KiCad's library and the
+                                         standard table, so what an assistant generated is saved only on your yes;
+                                         the page shows the name, the pads and which BOM lines would take it.
   a paid run (ai_read, datasheet_batch,  runs at once only within a cap you set yourself on the setup page (settings.json
   house_style_guide, visual_check,       mcp_max_cost_usd; never a rules file, which may have come with someone else's
   apply_house_style ai)                  project); otherwise the page shows the quote and grants that amount once, for a
@@ -27,13 +31,24 @@ shell can run `ecadlib confirm` under `script` and type its own yes). `ecadlib c
 where to answer it.
 What this cannot stop: an assistant that runs as you with a shell can still start ecadlib itself with a $BROWSER of its
 own, or drive your browser. That is a deliberate attack on your own account, not a slip; the page only makes sure an assistant
-cannot answer by accident or with a typed "yes"."""
-import argparse, contextvars, datetime, hashlib, json, os, secrets, sys
+cannot answer by accident or with a typed "yes".
+Said plainly (review 2026-12-06, S3): the page confirm stops an assistant that has only MCP. It does not stop one that
+has a shell on your account: the command line (`ecadlib release-check --allow`, `ecadlib approve`, `ecadlib fp-edit`)
+does the same things with no page at all, and the page's older routes take the run's key that a program of yours can
+read. Do not give an assistant a shell on the account whose releases must be a person's.
+
+What a yes is tied to (review 2026-12-06, S1 / S2): the page gets, with each request, a hash of exactly what it shows
+(shown) and sends it back with the answer; a request file that was changed in between is refused. A release anyway, a
+sign-off and a held export also carry the content stamp of each part they name (approvals.content_hash): a part that
+was rebuilt after the question was asked must be asked about again."""
+import argparse, contextvars, datetime, hashlib, hmac, json, os, secrets, sys
 from pathlib import Path
 
 REQUESTS = "confirm"                           # <workspace>/confirm/<id>.json
 GRANTS = "confirmed"                           # <user settings folder>/confirmed/<id>.json
-KINDS = ("release_anyway", "approve_part", "spend", "export_held", "footprint_edit")
+KINDS = ("release_anyway", "approve_part", "spend", "export_held", "footprint_edit", "save_footprint", "save_symbol")
+PLAN_KINDS = ("release_anyway", "approve_part", "export_held", "footprint_edit")   # they name a plan of the workspace
+STAMPED = ("release_anyway", "approve_part", "export_held")   # bound to the content of the parts they name (stamps)
 VALID_S = 24 * 3600                            # a request, and a granted amount, lapse after a day
 _ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O, 1/I: read out and typed by a person
 _CALLER = contextvars.ContextVar("ecadlib_confirm_caller", default=None)   # {"tool": name} while an MCP tool call runs
@@ -117,8 +132,9 @@ def pending(ws_root):
         files = []
     for f in files:
         r = _read(f)
-        if r and r.get("kind") in KINDS and _valid_id(r.get("id")) == f.stem and _fresh(r.get("asked_at")):
-            out.append(r)
+        if r and r.get("kind") in KINDS and _valid_id(r.get("id")) == f.stem and _fresh(r.get("asked_at")) \
+                and isinstance(r.get("show"), dict) and isinstance(r.get("key"), dict):   # (a hand-made or foreign
+            out.append(r)                      # file of another shape is no request: review 2026-12-06, C7)
     return sorted(out, key=lambda r: str(r.get("asked_at")))
 
 
@@ -164,15 +180,65 @@ def request(ws_root, kind, key, show, tool=None):
     _refuse_odd(key)
     ws_root = Path(ws_root).resolve()
     dg = _digest(kind, key)
-    old = next((r for r in pending(ws_root) if r.get("digest") == dg), None)
+    waiting = pending(ws_root)
+    old = next((r for r in waiting if r.get("digest") == dg), None)
     if old and old.get("show") != json.loads(json.dumps(show, default=str)):
         _drop(ws_root, old["id"])
         old = None
+    if "stamps" in key:                        # the same question about a part that was rebuilt since: the earlier
+        bare = _plain_json({k: v for k, v in key.items() if k != "stamps"})   # request is about what the part was
+        for r in waiting:
+            if r.get("kind") == kind and r.get("digest") != dg and \
+                    {k: v for k, v in r["key"].items() if k != "stamps"} == bare:
+                _drop(ws_root, r["id"])
     rid = old["id"] if old else "".join(secrets.choice(_ALPHABET) for _ in range(6))
     r = {"id": rid, "kind": kind, "digest": dg, "key": key, "show": show, "workspace": str(ws_root),
          "tool": tool or (caller() or {}).get("tool") or "", "asked_at": _now().isoformat(timespec="seconds")}
     _write(ws_root / REQUESTS / f"{rid}.json", r)
     return r
+
+
+def _plain_json(v):
+    return json.loads(json.dumps(v, default=str))
+
+
+def stamps(plan, parts):
+    """{part: its content stamp now} for the named parts of a plan: approvals.content_hash, the hash a sign-off is
+    bound to (the model files' bytes and the part's key fields and parameters). "" for a part the plan does not have
+    or whose stamp cannot be made: such a stamp never counts as unchanged (changed)."""
+    from . import approvals as AP
+    try:
+        data = json.loads(Path(plan).read_text(encoding="utf-8"))
+        data = data.get("items") if isinstance(data, dict) else data
+        items = {str(i.get("name")): i for i in data if isinstance(i, dict)}
+    except (OSError, ValueError, TypeError, AttributeError):
+        items = {}
+    out = {}
+    for n in parts:
+        try:
+            out[str(n)] = AP.content_hash(items[str(n)], Path(plan).parent) if str(n) in items else ""
+        except Exception:
+            out[str(n)] = ""
+    return out
+
+
+def changed(r):
+    """The parts a request names that are not what they were when it was asked (review 2026-12-06, S2: the assistant
+    can replace its datasheet answers and rebuild a part while the request waits; the yes would then release, sign
+    off or write out something the person never looked at). A request of an older ecadlib, with no stamps, counts as
+    changed: it is asked again. -> names, [] when none (or the kind names no parts)."""
+    if r.get("kind") not in STAMPED:
+        return []
+    s, was = r.get("show") or {}, (r.get("key") or {}).get("stamps")
+    parts = [s.get("part")] if r["kind"] == "approve_part" else list(s.get("parts") or [])
+    parts = [str(p) for p in parts if isinstance(p, str)]
+    if not isinstance(was, dict):
+        return parts or ["the request"]
+    now = stamps(str(s.get("plan") or ""), parts)
+    return [p for p in parts if not now.get(p) or now.get(p) != was.get(p)]
+
+
+CHANGED = "changed since this was asked: answer No and have your assistant ask again"
 
 
 def how(ws_root, r):
@@ -274,8 +340,8 @@ def spend(ws_root, q, asked_usd, what):
 
 def ask_release(ws_root, plan, bom, parts):
     """release_check allow over MCP: the request for the person, raised as NeedsPerson."""
-    r = request(ws_root, "release_anyway", {"plan": str(plan), "parts": sorted(parts)},
-                {"bom": str(bom), "plan": str(plan), "parts": sorted(parts)})
+    key = {"plan": str(plan), "parts": sorted(parts), "stamps": stamps(plan, parts)}
+    r = request(ws_root, "release_anyway", key, dict(key, bom=str(bom)))
     raise NeedsPerson(f"Not released: {', '.join(sorted(parts))} {'is' if len(parts) == 1 else 'are'} held, and "
                       "releasing a held part anyway is the person's decision: an assistant cannot make it or name "
                       f"who made it. Ask them to answer request {r['id']} on the ecadlib page (Waiting for your answer; "
@@ -285,7 +351,8 @@ def ask_release(ws_root, plan, bom, parts):
 
 def ask_decision(ws_root, plan, bom, part, decision, role="", comment=""):
     """approve_part over MCP: the request for the person, raised as NeedsPerson."""
-    key = {"plan": str(plan), "part": part, "decision": decision, "role": role or "", "comment": comment or ""}
+    key = {"plan": str(plan), "part": part, "decision": decision, "role": role or "", "comment": comment or "",
+           "stamps": stamps(plan, [part])}
     r = request(ws_root, "approve_part", key, dict(key, bom=str(bom)))
     raise NeedsPerson(f"Not recorded: a sign-off ({decision} {part}) is the person's own decision under their own "
                       "name: an assistant cannot give it or name who gave it. Ask them to answer request "
@@ -300,14 +367,14 @@ def held_export(ws_root, plan, bom, tool, held):
     written down and NeedsPerson raised. -> None when it may run. Asked even when nothing is held in the plan now:
     the KiCad export also writes, marked held, a part that fails its own export check only with include_held."""
     held = sorted(held)
-    key = {"tool": str(tool), "plan": str(plan), "parts": held}
-    hit = _spend_grant(ws_root, _digest("export_held", key), "export_held")
+    key = {"tool": str(tool), "plan": str(plan), "parts": held, "stamps": stamps(plan, held)}   # (S2: an OK given
+    hit = _spend_grant(ws_root, _digest("export_held", key), "export_held")   # for what a part was is not one for what it is)
     if hit:
         f, g = hit
         g["used_at"] = _now().isoformat(timespec="seconds")       # one call per OK
         _write(f, g)
         return None
-    r = request(ws_root, "export_held", key, {"bom": str(bom), "plan": str(plan), "parts": held, "tool": str(tool)}, tool)
+    r = request(ws_root, "export_held", key, dict(key, bom=str(bom)), tool)
     now = f"{', '.join(held)} {'is' if len(held) == 1 else 'are'} held" if held else "include_held was asked for"
     raise NeedsPerson(f"Not written: {now}, and writing held parts "
                       "out of the library is the person's decision: an assistant cannot make it. Ask them to answer "
@@ -328,31 +395,205 @@ def ask_footprint_edit(ws_root, plan, bom, part, cmd, value):
                       f"librarian_run with refresh [{part!r}] to build the part; it stays held for a person's sign-off.", r)
 
 
+def ask_save_footprint(ws_root, name, spec, density, overwrite, facts):
+    """approve_footprint over MCP (review 2026-12-06, M1): the request for the person, raised as NeedsPerson. A
+    footprint in the workspace library is taken by the librarian ahead of KiCad's library and the standard table, for
+    every BOM of the workspace, and a part with it is released with no hold; so what an assistant generated is saved
+    only on the person's yes. facts: what they are shown (app.Workspace.footprint_facts)."""
+    key = {"name": str(name), "spec": spec, "density": str(density or ""), "overwrite": bool(overwrite)}
+    r = request(ws_root, "save_footprint", key, dict(key, facts=facts))
+    raise NeedsPerson(f"Not saved: a footprint in the workspace library ({name}) is used for BOM parts ahead of "
+                      "KiCad's library and the standard table, so saving one is the person's decision: an assistant "
+                      "cannot make it. Show them the preview (preview_footprint) and the datasheet drawing it came "
+                      f"from, and ask them to answer request {r['id']} on the ecadlib page (Waiting for your answer; "
+                      f"`{how(ws_root, r)}` shows it). Their yes saves it; nothing more to call.", r)
+
+
+def ask_save_symbol(ws_root, name, pins, split, stack, overwrite, facts):
+    """preview_symbol save over MCP: the same for a symbol written into <workspace>/altium_models/SchLib, which an
+    Altium 365 plan made from a triage takes as the part's symbol by its name."""
+    key = {"name": str(name), "pins": pins, "split": split, "stack": stack, "overwrite": bool(overwrite)}
+    r = request(ws_root, "save_symbol", key, dict(key, facts=facts))
+    raise NeedsPerson(f"Not saved: a symbol in the workspace library ({name}) is used for BOM parts by its name, so "
+                      "saving one is the person's decision: an assistant cannot make it. Show them the layout and "
+                      f"the datasheet pin table it came from, and ask them to answer request {r['id']} on the ecadlib "
+                      f"page (Waiting for your answer; `{how(ws_root, r)}` shows it). Their yes saves it; nothing "
+                      "more to call.", r)
+
+
+def _mm(v):
+    return f"{v:g}" if isinstance(v, (int, float)) and not isinstance(v, bool) else "?"
+
+
+_TAKERS = {}                                   # the last answer of _takers, by what it read
+
+
+def _takers(root, name):
+    """The parts of this workspace's librarian plans, as they are now, whose BOM line would take a workspace
+    footprint of this name: asked of the triage's own selection (bom_triage.local_footprint) with the footprint
+    added to the workspace's own, per part from what the plan folder keeps of its line (the footprint cell and
+    description in librarian_state.json, the designator and package in triage.csv). Worked out when the page shows
+    the request, not when it was asked (code review of the 2026-12-06 fixes: asked before any plan existed, the page
+    said no part would take it for good). The person's --lib libraries are not read here, so a line that takes one of
+    those by name is listed too. -> [{"plan", "part", "why", "status"}]; a plan that cannot be read lists nothing."""
+    import csv
+    from . import bom_triage as T
+    from .kicad_index import KiCadIndex, package_of
+    root, name = Path(root), str(name)
+    own = root / "footprints"
+    try:
+        plans = sorted((root / "librarian").glob("*/plan.json"))
+        files = [p.with_name(n) for p in plans for n in ("plan.json", "librarian_state.json", "triage.csv")]
+        files += sorted(own.rglob("*.kicad_mod"))
+    except OSError:
+        return []
+    sig = [str(root), name]
+    for f in files:
+        try:
+            st = f.stat()
+            sig.append((str(f), st.st_mtime_ns, st.st_size))
+        except OSError:
+            continue
+    if _TAKERS.get("sig") == sig:
+        return _TAKERS["out"]
+    try:
+        index = KiCadIndex([own], generated=[own])
+    except OSError:
+        return []
+    key = f"ecadlib:{name}"
+    index.footprints.setdefault(key, {"path": "", "has_3d": False})
+    index.generated.add(key)
+    out = []
+    for plan in plans:
+        try:
+            items = json.loads(plan.read_text(encoding="utf-8"))
+            state = json.loads(plan.with_name("librarian_state.json").read_text(encoding="utf-8"))
+            with open(plan.with_name("triage.csv"), encoding="utf-8-sig", newline="") as fh:
+                rows = [r for r in csv.DictReader(fh) if not str(r.get("status") or "").startswith("dnp")]
+            for it in items:
+                names = (state.get(it["name"]) or {}).get("names") or ["", "", ""]
+                par = {p.get("name"): str(p.get("value") or "") for p in it.get("parameters") or []}
+                mpn, val = par.get("Manufacturer Part Number", ""), par.get("Value", "")
+                row = next((r for r in rows if (r.get("mpn") == mpn if mpn else not r.get("mpn") and r.get("value") == val)), {})
+                ln = {"footprint": str(names[1] or ""), "description": str(names[2] or ""), "value": val,
+                      "designator": row.get("designator") or ""}
+                pkg = row.get("package") or package_of(ln["footprint"], ln["description"], val)
+                by_name, by_package = T.local_footprint(index, ln, pkg)
+                why = "its BOM line names this footprint" if by_name == key else \
+                    f"its BOM line names no library footprint and has the package {pkg}" if by_package == key else None
+                if why:
+                    out.append({"plan": plan.parent.name, "part": str(it["name"]), "why": why,
+                                "status": str(it.get("status") or "")})
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, IndexError):
+            continue
+    _TAKERS.update(sig=sig, out=out)
+    return out
+
+
+def _footprint_lines(s, root=None):
+    """What the person is shown of a footprint to save: the facts recorded when it was asked, and, as they are when
+    the page shows it, whether the workspace has one of that name and which parts of its plans would take it."""
+    f, name = s.get("facts") if isinstance(s.get("facts"), dict) else {}, str(s.get("name"))
+    span, body = (f.get(k) if isinstance(f.get(k), list) else [] for k in ("span", "body"))
+    out = [f"  {f.get('pads', '?')} pads" + (f", pitch {_mm(f.get('pitch'))} mm" if f.get("pitch") else "")
+           + (f", land span {' x '.join(_mm(x) for x in span)} mm (toe to toe)" if span else "")
+           + (f", body {' x '.join(_mm(x) for x in body)} mm" if body else "")
+           + (f", {f['type']} package" if f.get("type") else "")]
+    there = f.get("in_workspace")
+    if root is not None:
+        try:
+            there = (Path(root) / "footprints" / "ecadlib.pretty" / f"{name}.kicad_mod").is_file()
+        except OSError:
+            pass
+    out.append("  The workspace library has a footprint of that name: this one REPLACES it." if there else
+               "  The workspace library has no footprint of that name yet.")
+    for k, where in (("in_kicad", "KiCad's library"), ("in_standard", "ecadlib's standard package table")):
+        if f.get(k):
+            out.append(f"  {where} has a footprint of that name: parts would take this one instead of it.")
+    lines = _takers(root, name) if root is not None else []
+    if lines:
+        out.append("  Found in this workspace's plans as they are now, these parts would take it (in place of the "
+                   "footprint they have):")
+        out += [f"    - {x['part']} ({x['why']}; {x['status']}; plan {x['plan']})" for x in lines[:TAKERS_SHOWN]]
+        if len(lines) > TAKERS_SHOWN:
+            out.append(f"    - and {len(lines) - TAKERS_SHOWN} more")
+        out.append("  Other lines of the same package may take it too: every BOM line here that names this footprint, "
+                   "or has its package and names no footprint of KiCad's library or the standard table, takes it "
+                   "ahead of KiCad's library and the standard table. Check it against the datasheet's drawing.")
+    else:
+        out.append("  No part of this workspace's plans, as they are now, would take it. Every later BOM line here "
+                   "that names this footprint, or has its package and names no footprint of KiCad's library or the "
+                   "standard table, takes it ahead of KiCad's library and the standard table. Check it against the "
+                   "datasheet's drawing.")
+    for c in f.get("warnings") if isinstance(f.get("warnings"), list) else []:
+        out.append(f"  warning: {c}")
+    return out
+
+
+TAKERS_SHOWN = 30                              # parts listed on the page; the rest are counted
+PINS_SHOWN = 100                               # pins of a symbol listed on the page; the rest are counted
+
+
+def _names(v):
+    """A request's list of part names as text; ValueError when it is no list (a file made by hand)."""
+    if not isinstance(v, (list, tuple)):
+        raise ValueError("the request's parts are not a list")
+    return [str(n) for n in v]
+
+
+def _pin_lines(pins):
+    """A symbol's pins as the person reads them: number, name and electrical type, one a line."""
+    if not isinstance(pins, list) or not all(isinstance(p, dict) for p in pins):
+        return ["  Its pins cannot be read: a yes saves nothing."]
+    out = [f"    pin {p.get('num')}: {p.get('name')}" + (f" ({p['type']})" if p.get("type") else "") for p in pins[:PINS_SHOWN]]
+    return out + ([f"    and {len(pins) - PINS_SHOWN} more"] if len(pins) > PINS_SHOWN else [])
+
+
 def _edit_words(cmd, value):
     """A footprint edit in plain words, built from the request's own fields."""
     if cmd == "hole":
         return f"hole {value:g} mm" if isinstance(value, (int, float)) else "hole: the IPC-2222 suggestion"
     if cmd == "rename":                                  # one pair per item (fp_edit.rename_pairs): said one by one
         return "renumber " + " and ".join("pad {} as {}".format(*(plain(x) for x in str(v).partition("=")[::2]))
-                                          for v in value or [])
+                                          for v in (value if isinstance(value, (list, tuple)) else []))
     if cmd == "same-net":
         return "; ".join("put pads " + " and ".join(plain(x) for x in str(v).split(",")) + " on one net"
-                         for v in value or [])
+                         for v in (value if isinstance(value, (list, tuple)) else []))
     return "drop the footprint edits" if cmd == "undo" else f"the edit {plain(str(cmd))!r}"
 
 
 # ---------------------------------------------------------------- the person's answer
-def describe(r):
-    """Plain lines saying what a request asks, with what is true now (the hold reasons as the plan has them)."""
+def describe(r, root=None):
+    """Plain lines saying what a request asks, with what is true now (the hold reasons as the plan has them; a part
+    that changed since it was asked). root: the workspace the request waits in."""
     from . import messages as M
     s, lines = r.get("show") or {}, []
-    if r["kind"] == "release_anyway":
-        lines.append(f"Release anyway, asked by your assistant ({r.get('tool') or 'MCP'}): {', '.join(s.get('parts') or [])}")
+    stale = changed(r)
+    if r["kind"] == "save_footprint":
+        lines.append(f"Save a footprint into the workspace library, asked by your assistant ({r.get('tool') or 'MCP'}): "
+                     f"{s.get('name')}")
+        lines += _footprint_lines(s, root)
+    elif r["kind"] == "save_symbol":
+        f = s.get("facts") if isinstance(s.get("facts"), dict) else {}
+        lines.append(f"Save a symbol into the workspace library, asked by your assistant ({r.get('tool') or 'MCP'}): "
+                     f"{s.get('name')}")
+        pins = s.get("pins")                   # counted and listed from the pins a yes saves, not from a number
+        lines.append(f"  {len(pins) if isinstance(pins, list) else '?'} pins in {f.get('parts', '?')} part(s); "
+                     f"file {f.get('file')}")       # in the file (code review of the 2026-12-06 fixes)
+        lines += _pin_lines(pins)
+        lines.append("  It REPLACES the symbol of that name in the workspace." if s.get("overwrite") else
+                     "  Saved only if the workspace has no symbol of that name.")
+        lines += [f"  problem: {p}" for p in (f.get("problems") if isinstance(f.get("problems"), list) else [])]
+        lines.append("  An Altium 365 plan made from a triage takes it for the BOM lines whose Library Ref is this "
+                     "name. Check the pins against the datasheet's pin table.")
+    elif r["kind"] == "release_anyway":
+        parts = _names(s.get("parts") or [])
+        lines.append(f"Release anyway, asked by your assistant ({r.get('tool') or 'MCP'}): {', '.join(parts)}")
         try:
-            items = {i["name"]: i for i in json.loads(Path(s["plan"]).read_text(encoding="utf-8"))}
+            items = {str(i["name"]): i for i in json.loads(Path(str(s["plan"])).read_text(encoding="utf-8"))}
         except (OSError, ValueError, KeyError, TypeError):
             items = {}
-        for n in s.get("parts") or []:
+        for n in parts:
             it = items.get(n)
             if not it:
                 lines.append(f"  {n}: no longer in the plan")
@@ -364,19 +605,20 @@ def describe(r):
                     lines.append(f"    - {e['text']} {e.get('note') or ''}".rstrip())
         lines.append(f"  plan: {s.get('plan')}")
     elif r["kind"] == "export_held":
+        parts = _names(s.get("parts") or [])
         lines.append(f"Write out held parts, asked by your assistant ({r.get('tool') or 'MCP'}): "
-                     f"{', '.join(s.get('parts') or []) or 'none held now'}")
+                     f"{', '.join(parts) or 'none held now'}")
         try:
-            items = {i["name"]: i for i in json.loads(Path(s["plan"]).read_text(encoding="utf-8"))}
+            items = {str(i["name"]): i for i in json.loads(Path(str(s["plan"])).read_text(encoding="utf-8"))}
         except (OSError, ValueError, KeyError, TypeError):
             items = {}
-        for n in s.get("parts") or []:
+        for n in parts:
             it = items.get(n)
             if it and it.get("status") == "held":
                 lines.append(f"  {n} is held:")
                 for e in M.explain_all(it.get("hold_reasons") or []):
                     lines.append(f"    - {e['text']} {e.get('note') or ''}".rstrip())
-        if not s.get("parts"):
+        if not parts:
             lines.append("  No part is held in the plan now; a part that fails the export's own check would be "
                          "written too, marked held.")
         lines.append("  They would go into the files with the ready parts, still marked held.")
@@ -394,6 +636,8 @@ def describe(r):
     else:
         lines.append(f"A paid step, asked by your assistant ({r.get('tool') or 'MCP'}) for {s.get('what')}:")
         lines += [f"  {t}" for t in str(s.get("text") or "").splitlines() or [""]]
+    if stale:                                  # (S2) a yes would be refused: say so where the person reads
+        lines.append(f"  {', '.join(stale)} {CHANGED}")
     return [plain(x) for line in lines for x in str(line).split("\n")]
 
 
@@ -401,6 +645,12 @@ def asks(r, who):
     """What "yes" does, in the question itself and built from the request's own fields (never from free text), so
     the person answers what is recorded whatever the lines above it show."""
     s = r.get("show") or {}
+    if r["kind"] == "release_anyway":
+        return f"release {plain(', '.join(_names(s.get('parts') or [])))} anyway, as {plain(who)}"
+    if r["kind"] == "save_footprint":
+        return f"save the footprint {plain(s.get('name'))} into the workspace library as {plain(who)}"
+    if r["kind"] == "save_symbol":
+        return f"save the symbol {plain(s.get('name'))} into the workspace library as {plain(who)}"
     if r["kind"] == "approve_part":
         d = str(s.get("decision"))
         d = {"approve": "APPROVE", "reject": "REJECT"}.get(d) or f"the decision {plain(d)!r}"
@@ -408,7 +658,7 @@ def asks(r, who):
     if r["kind"] == "footprint_edit":
         return f"save the footprint edit ({_edit_words(s.get('edit'), s.get('value'))}) for {plain(s.get('part'))} as {plain(who)}"
     if r["kind"] == "export_held":
-        n = len(s.get("parts") or [])
+        n = len(_names(s.get("parts") or []))
         return f"allow {plain(r.get('tool') or 'the export')} to write held parts out ({n} held now), once"
     tool = plain(r.get("tool") or "the paid step")
     if s.get("price_known"):
@@ -416,21 +666,70 @@ def asks(r, who):
     return f"allow {tool} to run once without a cost estimate"
 
 
-def grant(ws_root, rid, user=None, reason="", log=print):
-    """Carry out one request as the person: the release anyway (their reason is required), the sign-off, or the grant
-    of the quoted amount. Called only where a person answered: the local page, from a browser session (ui.server
-    confirm_answer). -> {"id", "kind", "result"}; ValueError when it cannot be done."""
+def readable(ws_root, who=None):
+    """The waiting requests that can be shown, each with its lines and what "yes" does: [(request, lines, asks)].
+    A request file whose show holds values of another type than its kind has ("parts": 5, made by hand or by another
+    program) is left out, as one of another shape is (pending): it must not stop the page, or `ecadlib confirm`,
+    for every other request (review 2026-12-06, C7)."""
+    out = []
+    for r in pending(ws_root):
+        try:
+            out.append((r, describe(r, ws_root), asks(r, who if who is not None else "")))
+        except Exception:                      # whatever the file holds: not a request anyone can answer
+            continue
+    return out
+
+
+def shown(r, who, root=None):
+    """A hash of exactly what the page shows of a request: its kind, key and show, the plain lines (describe: with
+    the hold reasons as they are now) and what "yes" does (asks). The page gets it with the request and sends it
+    back with the answer; grant refuses when the request file, or what it says of the plan, is another by then
+    (review 2026-12-06, S1: the answer named only an id, so the file could be swapped under the button)."""
+    what = [r.get("id"), r.get("kind"), r.get("tool"), r.get("key"), r.get("show"), describe(r, root), asks(r, who)]
+    return hashlib.sha256(json.dumps(what, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+
+
+def _says_one_thing(r):
+    """A request's key (what a grant is bound to) and its show (what the person reads) name the same things: a file
+    made by hand could show one tool, plan or amount and bind the grant to another."""
+    s = r["show"]
+    return all(_plain_json(v) == _plain_json(s[k] if k in s else r.get(k)) for k, v in r["key"].items())
+
+
+def grant(ws_root, rid, user=None, reason="", log=print, seen=None, ws=None):
+    """Carry out one request as the person: the release anyway (their reason is required), the sign-off, the save,
+    or the grant of the quoted amount. Called only where a person answered: the local page, from a browser session
+    (ui.server confirm_answer). seen: the hash of what the page showed them (shown), checked against the request as
+    it is now; ws: the page's Workspace (for a save). -> {"id", "kind", "result"}; ValueError when it cannot be done."""
     from . import approvals as AP
     rid = _valid_id(rid)
     r = next((x for x in pending(ws_root) if x["id"] == rid), None) if rid else None
     if not r:
         raise ValueError(f"no request {rid or ''} is waiting in {ws_root} (it was answered, or is older than a day): "
                          "`ecadlib confirm` lists the ones that are")
+    root = Path(ws_root).resolve()
+    try:                                       # what cannot be shown was never read by anyone: not carried out
+        now = shown(r, user or AP.identity(None, cwd=ws_root), root)
+    except Exception:
+        raise ValueError(f"request {r['id']} cannot be read (its file is not one ecadlib wrote): not carried out") from None
+    if seen is not None and not hmac.compare_digest(str(seen), now):
+        raise ValueError(f"request {r['id']} is not what the page showed you any more (it, or the part it is about, "
+                         "changed): look at it again, then answer")
     s = r["show"]
-    if r["kind"] != "spend":                   # a request file is not trusted: its plan must be this workspace's
-        root, plan = Path(ws_root).resolve(), Path(str(s.get("plan") or "")).resolve()
+    # a request file is not trusted (anything that writes into the workspace can make one): the grant is bound to
+    # this workspace and to the digest of the request's own kind and key, never to what the file says they are
+    r = dict(r, digest=_digest(r["kind"], r["key"]), workspace=str(root))
+    if not _says_one_thing(r):
+        raise ValueError(f"request {r['id']} shows one thing and asks for another: not carried out")
+    if r["kind"] in PLAN_KINDS:                # and its plan must be this workspace's
+        plan = Path(str(s.get("plan") or "")).resolve()
         if root not in plan.parents or not plan.is_file():
             raise ValueError(f"request {r['id']} names a plan that is not in {ws_root}: not carried out")
+    stale = changed(r)
+    if stale:                                  # (S2) the part was rebuilt after the question: the yes is for the old one
+        _drop(ws_root, r["id"])
+        raise ValueError(f"not carried out: {', '.join(stale)} changed since this was asked (the part was built "
+                         "again, or is no longer in the plan). The request is dropped: have your assistant ask again")
     if r["kind"] == "release_anyway":
         from . import review_cli as RV
         reason = " ".join(str(reason or "").split())
@@ -438,7 +737,7 @@ def grant(ws_root, rid, user=None, reason="", log=print):
             raise ValueError("not released: a release anyway needs your reason")
         plan, result = Path(s["plan"]), {}
         names = {i["name"]: i.get("status") for i in json.loads(plan.read_text(encoding="utf-8"))}
-        for n in s["parts"]:
+        for n in _names(s["parts"]):
             if names.get(n) != "held":
                 result[n] = names.get(n) or "not in the plan"
                 continue
@@ -446,10 +745,20 @@ def grant(ws_root, rid, user=None, reason="", log=print):
             result[n] = it.get("status")
             log(f"  {n}: {'released anyway' if it.get('status') != 'held' else 'still held: ' + '; '.join(it.get('hold_reasons') or [])}")
     elif r["kind"] == "approve_part":
-        argv = [s["plan"], s["decision"], "--part", s["part"], "-m", s.get("comment") or ""]
-        argv += ["--user", user] if user else []
-        argv += ["--role", s["role"]] if s.get("role") else []
-        result = {"exit": AP.main(argv)}
+        if s.get("decision") not in ("approve", "reject"):
+            raise ValueError(f"request {r['id']}: the decision is approve or reject")
+        # each value in one word with its option (review 2026-12-06, S5): a comment, role or part that starts with
+        # "--" is then that option's value, never read as an option; argparse's own exit becomes an answer
+        argv = ["--part=" + str(s["part"]), "--comment=" + str(s.get("comment") or "")]
+        argv += ["--user=" + str(user)] if user else []
+        argv += ["--role=" + str(s["role"])] if s.get("role") else []
+        argv += ["--", str(s["plan"]), s["decision"]]
+        try:
+            result = {"exit": AP.main(argv)}
+        except SystemExit as e:
+            raise ValueError(f"not recorded: {e.code if isinstance(e.code, str) else 'the sign-off was refused'}") from None
+    elif r["kind"] in ("save_footprint", "save_symbol"):
+        result = _save(ws, root, r, AP.identity(user, cwd=ws_root), log)
     elif r["kind"] == "footprint_edit":
         from . import fp_edit as FE
         v = s.get("value")
@@ -472,6 +781,49 @@ def grant(ws_root, rid, user=None, reason="", log=print):
         log(f"  granted once, for a day: ask your assistant to call {r.get('tool') or 'the tool'} again")
     _drop(ws_root, r["id"])
     return {"id": r["id"], "kind": r["kind"], "result": result}
+
+
+def _save(ws, root, r, who, log):
+    """The person's yes to a footprint or symbol an assistant asked to save (M1): written by the workspace's own
+    save, from the request's key; what it would build must still be what the request showed."""
+    k = r["key"]
+    if ws is None:
+        from .app import Workspace
+        ws = Workspace(root)
+    try:
+        if r["kind"] == "save_footprint":
+            # the name and the trusted-name check again (code review of the 2026-12-06 fixes: only the MCP call made
+            # them, so a request file made by hand saved a footprint named as a KiCad or standard-table land)
+            name = ws.footprint_name(k["spec"])["name"]
+            if name != str(k.get("name")):
+                raise ValueError(f"request {r['id']} would save the footprint under another name ({plain(name)}) "
+                                 "than the one it shows: not saved")
+            trusted = ws.trusted_footprint(name)
+            if trusted:
+                raise ValueError(f"not saved: {trusted} already has a footprint named {plain(name)}, and a workspace "
+                                 "footprint of that name would be used in its place for every BOM. A footprint that "
+                                 "must replace a library one is saved by you, in the footprint generator of the "
+                                 "ecadlib page")
+            now, was = ws.footprint_facts(k["spec"], k.get("density") or None), r["show"].get("facts") or {}
+            if not isinstance(was, dict) or any(_plain_json(now.get(x)) != _plain_json(was.get(x)) for x in ("pads", "pitch", "span", "body", "type")):
+                raise ValueError(f"request {r['id']} would not build the footprint it shows: not saved")
+            res = ws.approve_footprint(k["spec"], k.get("density") or None, bool(k.get("overwrite")))
+            out = {"name": res["name"], "files": res["files"], "warnings": res["warnings"], "by": who}
+        else:
+            pins, was = k["pins"], r["show"].get("facts")
+            if not isinstance(pins, list) or not all(isinstance(p, dict) for p in pins):   # (a file's path is read
+                raise ValueError(f"request {r['id']} names no pins: not saved")             # when asked, never here)
+            now = ws.preview_symbol(pins, str(k["name"]), k.get("split"), k.get("stack"), False, False)
+            if not isinstance(was, dict) or any(_plain_json(now.get(x)) != _plain_json(was.get(x)) for x in ("pins", "parts")):
+                raise ValueError(f"request {r['id']} would not build the symbol it shows: not saved")
+            res = ws.preview_symbol(pins, str(k["name"]), k.get("split"), k.get("stack"), True, bool(k.get("overwrite")))
+            out = {"name": res["name"], "files": [res["file"]], "by": who}
+    except FileExistsError as e:
+        raise ValueError(f"not saved: {e}") from None
+    except (KeyError, TypeError) as e:
+        raise ValueError(f"request {r['id']} cannot be read ({type(e).__name__}): not saved") from None
+    log(f"  saved {out['files'][0]}")
+    return out
 
 
 def refuse(ws_root, rid):
@@ -521,26 +873,26 @@ def main(argv=None, opener=None):
     ap.add_argument("--user", help=argparse.SUPPRESS)     # (answered on the page now, which records who you are)
     a = ap.parse_args(argv)
     ws = Path(a.workspace)
-    waiting = pending(ws)
+    waiting = readable(ws)                     # (a request that cannot be shown is left out: C7)
     if not a.id:
         if not waiting:
             print(f"Nothing is waiting for your answer in {ws}.")
             return 0
-        for r in waiting:
+        for r, lines, _ in waiting:
             print(f"{r['id']}  (asked {r['asked_at']})")
-            for line in describe(r):
+            for line in lines:
                 print(f"  {line}")
             print(f"  to answer: on the ecadlib page (Waiting for your answer); `{how(ws, r)}` shows it")
         return 0
     rid = _valid_id(a.id)
-    r = next((x for x in waiting if x["id"] == rid), None)
+    r, lines = next(((x, ls) for x, ls, _ in waiting if x["id"] == rid), (None, None))
     if not r:
         print(f"ecadlib confirm: no request {a.id} is waiting in {ws} (it was answered, or is older than a day); "
               "`ecadlib confirm` lists the ones that are", file=sys.stderr)
         return 2
     # decision 2026-12-01 (review 2026-11-25 X1): no answer is taken here. A terminal is no proof of a person (an
     # assistant with a shell runs this under `script` and types yes), so the answer is given on the local page
-    for line in describe(r):
+    for line in lines:
         print(line)
     open_page(ws, a.port, opener=opener)
     return 0
