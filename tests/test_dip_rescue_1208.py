@@ -87,10 +87,11 @@ def test_a_rescued_dip_still_gets_its_second_read(tmp_path):
 
     class Rd(_Reader):
         out = tmp_path
-    assert CC.held_anyway(Rd(TI_TABLE), job, res) is None
-    assert CC.held_anyway(Rd("no body size printed\n"), job, res)              # nothing stands in: held, no 2nd read
-    assert CC.held_anyway(Rd(TI_TABLE), dict(job, package="SOIC-40"), res)
-    assert CC.held_anyway(Rd(TI_TABLE), dict(job, search_description="40-SMD gull wing"), res)
+    body = dict(res, spec=dict(NO_DRAWING, body_width={"nom": 13.97}))      # a body a second read can confirm
+    assert CC.held_anyway(Rd(TI_TABLE), job, body) is None
+    assert CC.held_anyway(Rd("no body size printed\n"), job, body)             # nothing stands in: held, no 2nd read
+    assert CC.held_anyway(Rd(TI_TABLE), dict(job, package="SOIC-40"), body)
+    assert CC.held_anyway(Rd(TI_TABLE), dict(job, search_description="40-SMD gull wing"), body)
 
 
 def test_a_read_that_says_more_than_dip_n_is_not_rescued():
@@ -145,3 +146,55 @@ def test_the_rescue_is_off_when_standard_lands_are():
     lib = _lib(TI_TABLE)
     lib.rules = {"datasheet": {"standard_land": "off"}}
     assert lib.dip_land(res, job) is None
+
+
+def test_more_words_and_counts_that_stop_the_rescue():
+    rescue = lambda read=NO_DRAWING, package="DIP-40", pins=PINS40, bodies=([13.97, 52.58],), said=(): \
+        SP.dip_rescue(read, package, pins, list(bodies), said)[0]
+    assert rescue() == "DIP-40_W15.24mm"
+    for said in ("IC OPAMP GP 2 CIRCUIT 8VSSOP", "IC UART 40-PLCC", "IC 44QFN", "8-MSOP", "IC 40SO"):
+        assert rescue(said=(said,)) is None, said
+    assert rescue(said=("IC UART FIFO 40DIP", "so it goes")) == "DIP-40_W15.24mm"   # "so" is no package
+    for words in ("400 mil row spacing", "rows 10.16 mm apart", "0.400\" wide", "bridge rectifier"):
+        assert rescue(read=dict(NO_DRAWING, description=words)) is None, words
+    assert rescue(read=dict(NO_DRAWING, source={"drawing": "SOIC-40 gull wing"})) is None
+    dip6 = dict(NO_DRAWING, name="DIP-6", pin_count=6)                         # under 8 pins: optocouplers, bridges
+    assert rescue(read=dip6, package="DIP-6", pins=PINS40[:6], bodies=([6.5, 8.9],)) is None
+    dip8 = dict(NO_DRAWING, name="DIP-8", pin_count=8)
+    assert rescue(read=dip8, package="DIP-8", pins=PINS40[:8], bodies=([6.35, 9.81],)) == "DIP-8_W7.62mm"
+
+
+def test_the_body_is_read_from_the_line_that_names_the_dip():
+    assert SP.dip_bodies(["PDIP (40) 52.58 mm x 13.97 mm\n"], "DIP-40") == [[13.97, 52.58]]
+    assert SP.dip_bodies(["PDIP (8)\nCFP 6.29 mm x 9.21 mm\n"], "DIP-8") == []      # a wrapped line is no DIP's
+    assert SP.dip_bodies(["PDIP (40)\nPLCC (44) 16.58 mm x 16.58 mm\n"], "DIP-40") == []
+    assert SP.dip_bodies(["SOIC (8) 4.90 mm x 3.91 mm\nPDIP (8) 9.81 mm x 6.35 mm\n"], "DIP-8") == [[6.35, 9.81]]
+    assert SP.dip_bodies(["PDIP (8) 9.81 mm x 6.35 mm\n"], "SOIC-8") == []
+
+
+def test_the_page_text_is_read_only_for_a_plain_dip():
+    asked = []
+    texts = lambda: asked.append(1) or [TI_TABLE]
+    job = {"part": "X", "package": "LQFP-100"}
+    assert SP.dip_job(NO_DRAWING, PINS40, job, texts)[0] is None and not asked
+    assert SP.dip_job(NO_DRAWING, PINS40, dict(job, package="DIP-40"), texts)[0] == "DIP-40_W15.24mm" and asked
+
+
+@lite
+def test_the_cross_check_knows_the_rescue_as_the_librarian_does(tmp_path):
+    pins = [{"num": n, "name": f"P{n}"} for n in PINS40]
+    res = {"spec": NO_DRAWING, "symbol": {"pins": pins}, "sidecar": {},
+           "needs_review": ["schema: (root): 'pad_table' is a required property"]}
+    job = {"data": b"%PDF", "src_hash": "x", "part": "16550", "name": "U1", "package": "DIP-40", "fp_needed": True}
+
+    class Rd(_Reader):
+        out, cfg = tmp_path, {}
+    assert CC.standard_possible(job, res, None, Rd(TI_TABLE))                    # the land does not stand on the read's
+    assert not CC.standard_possible(job, res, None, None)                       # numbers (no reader: no page text)
+    off = Rd(TI_TABLE)
+    off.cfg = {"standard_land": "off"}
+    assert not CC.standard_possible(job, res, None, off) and CC.held_anyway(off, job, res)
+    # nothing for a second read to compare (no pitch, no body): held for a person, so no second read is paid for
+    assert CC.held_anyway(Rd(TI_TABLE), job, res)
+    with_body = dict(res, spec=dict(NO_DRAWING, body_width={"nom": 13.97}, body_length={"nom": 52.58}))
+    assert CC.held_anyway(Rd(TI_TABLE), job, with_body) is None

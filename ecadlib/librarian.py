@@ -122,8 +122,9 @@ def drop_joined_tab(res, table_spec, st):
             lead = big
     if not lead or tab in pads or lead not in pads:
         return res
-    st["review"].append(f"tab: the datasheet numbers the tab {tab}, on pin {lead}'s net; the land numbers it {lead}, so "
-                        f"the symbol has no pin {tab} (check the pin table)")
+    land_tab = str(max(table, key=_pad_area).get("number"))   # (TO-263-2 numbers it 2 though the tab joins lead 1)
+    st["review"].append(f"tab: the datasheet numbers the tab {tab}, on pin {lead}'s net; the land numbers it {land_tab}, "
+                        f"so the symbol has no pin {tab} (check the pin table)")
     return dict(res, symbol=dict(res["symbol"], pins=[q for q in pins if str(q["num"]) != tab]))
 
 PACKAGE_REEL = re.compile(r"[A-Z]{0,2}T[13]G")   # onsemi: LT1G = SOT-23 on a 7" reel, lead-free; WT1G = SC-70: the
@@ -3106,12 +3107,13 @@ class Run:
         [datasheet] standard_land = off (no standard land stands in for the datasheet's)."""
         from . import stdparts as SP
         rd = getattr(self, "reader", None)
+        cfg = getattr(rd, "cfg", None) or D.settings(getattr(self, "rules", None))   # as crosscheck.dip_possible reads it
         if rd is None or not job.get("data") or not hasattr(rd, "_page_texts") or \
-                str(D.settings(getattr(self, "rules", None)).get("standard_land") or "auto") == "off":
+                str(cfg.get("standard_land") or "auto") == "off":
             return None
         try:
             name, how = SP.dip_job(res.get("spec") or {}, [q.get("num") for q in (res.get("symbol") or {}).get("pins") or []],
-                                   job, rd._page_texts(job["data"], job.get("src_hash")))
+                                   job, lambda: rd._page_texts(job["data"], job.get("src_hash")))
         except Exception:                             # noqa: BLE001 -- no page text or an odd read: no rescue
             return None
         return (name, how, "the datasheet draws no outline of this DIP, only its body size; a plain DIP's land is "
@@ -3373,6 +3375,12 @@ class Run:
                                    "the pin figure)")
         if std:                                       # the read named a checked package: its land, not the read's pads
             pkg, found, why = std
+            cut = SP.placed_without_pad(res["spec"], pkg)
+            if cut:                                   # a stub the drawing places, taken as cut on the BOM's count and
+                st["verify"].append(                  # the drawing's TO-263AB name alone: built, but a person looks
+                    f"footprint: the drawing places lead{'s' if len(cut) > 1 else ''} {', '.join(cut)}, which {pkg} has "
+                    f"no pad for: the BOM's {fp_name!r} and the drawing's JEDEC name say it is the middle lead cut short "
+                    "under the tab; check the part has no full middle lead (else its land has three leads)")
             ren = SP.tab_renumber(res["spec"], pkg, [(q["num"], q["name"]) for q in (res.get("symbol") or {}).get("pins") or []])
             sp = SP.spec_renumbered(pkg, ren)
             res = drop_joined_tab(res, sp, st)
@@ -3390,9 +3398,14 @@ class Run:
             need_pins()
             self.put_fp(st, text, fp_name, f"standard:{SP.kicad_ref(pkg)}", None, h, hs or "", sp)
             st["alt_own_land"] = bool(st.get("alternate"))   # from the alternate's own read, not the base part's name
-            got.append(f"footprint {SP.kicad_ref(pkg)} (identified from the read)")
-            st["review"].append(f"standard land: the datasheet read identified {pkg} ({found}); {why}, so the checked standard "
-                                f"land was used. Check the package code on the drawing is this one")
+            if SP.DIP_NAME.match(pkg):                 # the DIP rescue (dip_land): the BOM's DIP and the printed body
+                got.append(f"footprint {SP.kicad_ref(pkg)} (KiCad's plain DIP land)")
+                st["review"].append(f"standard land: KiCad's {pkg} ({found}); {why}. Check the part's rows (300 or "
+                                    "600 mil) and that it has no lead-form option")
+            else:
+                got.append(f"footprint {SP.kicad_ref(pkg)} (identified from the read)")
+                st["review"].append(f"standard land: the datasheet read identified {pkg} ({found}); {why}, so the checked "
+                                    f"standard land was used. Check the package code on the drawing is this one")
         elif not st["footprint"]:
             held = None if edited else D.read_hold(res)   # built from the read's own numbers: after every rescue (no
             if held:                                  # checked land, no settle), a read that still fails a check

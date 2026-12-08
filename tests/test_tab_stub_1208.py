@@ -113,3 +113,24 @@ def test_the_cross_check_settles_the_tab_count_with_the_boms_count_too():
     c = CC.against_read(CC.critical(first), CC.critical(second), reg, reg)
     c.update(source="second read", against="second read (m)")
     assert CC._settle_tab([c], first, reg, "TO-263-2") == "TO-263-3_TabPin2"
+
+
+def test_the_reads_own_words_for_three_leads_stop_the_boms_count():
+    # review 2026-12-08 (2): a read that says three leads but places only 1 and 3 (both reads missed the full middle
+    # lead) is not taken as a two-lead D2PAK on the BOM's word
+    reg = [("1", "IN"), ("2", "GND"), ("3", "OUT"), ("4", "GND")]
+    for said in ({"description": "D2PAK, JEDEC TO-263AA"}, {"name": "TO-263AA"}, {"description": "TO-263-3"},
+                 {"description": "D2PAK, 3 Leads + Tab"}, {"drawing": "DDPAK 3-lead and tab"}):
+        assert SP.identify_tab(dict(dict(NO_STUB, name="D2PAK"), **said), reg, "TO-263-2")[0] is None, said
+    assert SP.identify_tab(dict(NO_STUB, name="D2PAK", description="N-channel MOSFET, D2PAK (2 Leads + Tab)"), reg,
+                           "TO-263-2")[0] == "TO-263-2"
+    # an N.C. lead is on no net: the tab's N.C. does not make it the cut middle lead
+    nc = [("1", "G"), ("2", "NC"), ("3", "S"), ("4", "NC")]
+    assert SP.identify_tab(NO_STUB, nc, "TO-263-2")[0] is None
+
+
+def test_a_placed_lead_the_land_has_no_pad_for_is_named():
+    assert SP.placed_without_pad(D2PAK, "TO-263-2") == ["2"]                   # the drawn stub, kept by TO-263AB
+    assert SP.placed_without_pad(NO_STUB, "TO-263-2") == []
+    assert SP.placed_without_pad(D2PAK, "TO-263-3_TabPin2") == []
+    assert SP.placed_without_pad(D2PAK, "DIP-8_W7.62mm") == [] and SP.placed_without_pad(D2PAK, "nothing") == []
