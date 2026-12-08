@@ -4576,6 +4576,7 @@ class PdfStore:
         self.ways = [w.strip() for w in ways if w.strip() in PF.TIERS]   # never the hand-off: that is always last
         self.handoff, self.prefer, self._left = handoff, {}, threading.local()
         self.refusals = []                            # (link, where, page it was on) every way refused, in order
+        self.pages = {}                               # product page link -> its HTML, as followed to the PDF (page_html)
         self.fns = {"headers": lambda url, part: PF.headers_get(url, timeout=self._headers_s()),
                     "impersonate": lambda url, part: self._tool("impersonate").get(url),
                     "browser": lambda url, part: self._tool("browser").get(url),
@@ -4766,6 +4767,44 @@ class PdfStore:
                 raise DatasheetError(f"the PDF at {meta.get('url') or url} doesn't mention {mpn}")
         return data, meta
 
+    def _keep_page(self, url, data):
+        """A product page followed to its PDF: its HTML kept for this run and in the cache folder (<stem>.html)."""
+        text = data.decode("utf-8", "replace") if isinstance(data, bytes) else str(data)
+        self.pages[url] = text
+        try:
+            self.dir.mkdir(parents=True, exist_ok=True)
+            (self.dir / f"{hashlib.sha256(url.encode()).hexdigest()[:24]}.html").write_text(text, encoding="utf-8")
+        except OSError:                               # a cache folder it can't write: this run's copy is enough
+            pass
+
+    def page_html(self, url):
+        """The HTML of a product page a link was followed from (_keep_page): this run's copy, the cache folder's, or a
+        fresh download (ecadlib's own request and the [datasheet] download ways, never the hand-off) -> str or None
+        (offline and not kept, not public, refused, not HTML)."""
+        if url in self.pages:
+            return self.pages[url]
+        f = self.dir / f"{hashlib.sha256(url.encode()).hexdigest()[:24]}.html"
+        try:
+            if f.exists():
+                return self.pages.setdefault(url, f.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            pass
+        if self.offline or unsafe_download(url, True):
+            return None
+        was = public_only()
+        _PUBLIC.on = True
+        try:
+            status, data, _, final, err, *_ = self._download(url, None, False)
+        except Exception:                             # noqa: BLE001 -- a page it can't get: no drawing from it
+            return None
+        finally:
+            _PUBLIC.on = was
+        if err or not 200 <= (status or 0) < 300 or not data or not looks_html(data) or \
+                (final and final != url and unsafe_download(final, True)):
+            return None
+        self._keep_page(url, data)
+        return self.pages[url]
+
     def _fetch(self, url, where="", follow=True, part=None, handoff=True, _page=None, public=False):
         stem = hashlib.sha256(url.encode()).hexdigest()[:24]
         pdf_f, meta_f = self.dir / f"{stem}.pdf", self.dir / f"{stem}.json"
@@ -4805,6 +4844,7 @@ class PdfStore:
             html = looks_html(data)
             link = pdf_link(data, final or url, docs=True, part=part) if html and follow else None
             if link and link != url:
+                self._keep_page(url, data)            # its other documents: the drawing (Reader._page_drawing)
                 try:
                     pdf, meta = self._fetch(link, where, follow=False, part=part, handoff=handoff, _page=url,
                                             public=public)
@@ -4839,6 +4879,7 @@ class PdfStore:
         return data, dict(meta, from_cache=False)
 
 
+PAGE_DRAWING_PAGES = 8     # a product page's drawing PDF: a few sheets (Reader._page_drawing); more is a catalogue
 _PUBLIC = __import__("threading").local()             # .on: this thread downloads a web search's link (PdfStore._fetch)
 
 
@@ -5790,6 +5831,8 @@ class Reader:
             lv, why, more = [None], {}, []
             texts = self._page_texts(data, src_hash) if n else None
             got = self._outline_docs(data, texts, part, package, prov) if texts else None
+            if texts and not (got and got[1].get("outline")) and (got or (data, prov))[1].get("page_url"):
+                got = self._page_drawing(*(got or (data, prov)), texts, part, package) or got
             if got:                                   # the package drawing is a separate document: appended
                 data, prov = got
             if got and prov.get("outline"):
@@ -5886,6 +5929,51 @@ class Reader:
         if digest not in marks:                       # None: no bookmarks, pages are picked by their text alone
             marks[digest] = DR.page_marks(data)
         return marks[digest]
+
+    def _page_drawing(self, data, prov, texts, part, package):
+        """A datasheet with no drawing of the part's package (outline_docs.drawing_missing) that came from the maker's
+        product page (prov page_url, the BOM's link): the PDFs the page lists for the part beside it
+        (outline_docs.page_drawings: its drawing, never its 3D model, certificate or manual), the first that is a
+        short PDF about the part (outline_docs.names_it: an image-only drawing counts when its file is named for the
+        part) appended like an outline document -> (bytes, prov) or None. No search, nothing billed: the page the BOM
+        links is read again (Neutrik, benchmark 2026-12-08: a product sheet with photos only; the drawing is a PDF
+        of its own on the product page). What could not be got is said in prov["outline_missing"]."""
+        from . import ds_route as DR, outline_docs as OD
+        page = prov.get("page_url")
+        if not page or not OD.drawing_missing(texts, part, package):
+            return None
+        html = self.store.page_html(page)
+        links = OD.page_drawings(html, page, part, have=(prov.get("url"), prov.get("final_url"))) if html else []
+        own, tried = DR.page_scores(texts, part, package)[1], []
+        for link in links:
+            try:
+                b, meta = self.store.fetch(link, "product drawing", follow=False, part=part, handoff=False, public=True)
+            except DatasheetError as e:
+                tried.append(str(e)[:160])
+                continue
+            pages, n = DR.page_texts(b), pdf_pages(b) or 0
+            why = "the datasheet itself" if hashlib.sha256(b).hexdigest() == prov.get("sha256") else \
+                f"{n} pages, not a drawing" if n > PAGE_DRAWING_PAGES else a_notice(pages) or \
+                (None if OD.names_it(pages, part, (), own, meta.get("url") or link) else f"names neither {part} nor "
+                 "its package")
+            if why:
+                tried.append(f"{link}: {why}")
+                continue
+            merged = OD.append(data, [b])
+            if merged is None:
+                tried.append(f"{link}: could not be appended")
+                continue
+            from urllib.parse import unquote, urlparse
+            name = unquote(urlparse(link).path.rsplit("/", 1)[-1]) or "the product page's drawing"
+            return merged, dict(prov, sha256=hashlib.sha256(merged).hexdigest(), pages=pdf_pages(merged),
+                                outline=list(prov.get("outline") or []) + [
+                                    {"code": name, "from": meta.get("url") or link,
+                                     "first_page": (pdf_pages(data) or 0) + 1}])
+        if not tried:
+            return None
+        return data, dict(prov, outline_missing=list(prov.get("outline_missing") or []) + [
+            f"no package drawing: the datasheet has none of this package and the product page's drawing was not "
+            f"used ({'; '.join(tried)})"])
 
     def _outline_docs(self, data, texts, part, package, prov):
         """A datasheet with no drawing of this part's package that prints the drawing's document number

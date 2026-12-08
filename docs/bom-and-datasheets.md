@@ -225,6 +225,15 @@ archive = true             # false: never ask the Internet Archive
 
 `ECADLIB_NO_ARCHIVE=1` turns it off for one run (the test suite sets it; `tests/test_ds_archive_1113.py` tests it against a faked Archive).
 
+### When the drawing is a PDF of its own on the product page
+
+Some makers' datasheets have no package drawing: a connector's product sheet can be photos and ratings only, with the drawing a separate PDF that the product page lists beside it (Neutrik). When the BOM links that product page and the PDF it gave holds no drawing of the part's package, ecadlib reads the page again and appends the first PDF on it that is named for the part (its whole part number in the file name or the link's text), like a package document the datasheet names. It is free: no search, only the page the BOM already links.
+
+* Never a 3D model, certificate, declaration, manual, guide, catalogue section, notice, packing or ordering document, another site's copy, or a sibling part's drawing. A file whose name or link says drawing, dimensions, outline or PCB layout is tried first, at most two in all.
+* The PDF must be short (8 pages at most), not the datasheet itself, and about the part: a drawing with no text counts when its file is named for the part.
+* The part's review says the drawing came from the product page, with its link, and from which page it was appended. A part read from such a drawing is judged like any other read (a through-hole read built from its own pad table still waits for a person).
+* The page is kept in the cache folder, so a re-run does not download it again.
+
 ### Fewer pages, a model per part, and what it cost (`ds_route.py`)
 
 ```

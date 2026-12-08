@@ -61,6 +61,12 @@ a minor release may change command-line options and file formats.
   GitHub's own, over https). New commands: `ecadlib store
   status|get|share|report` (share writes record files and sends nothing; report builds a GitHub issue link) and
   `ecadlib store-repo` for the people who run a store. Guide: [docs/shared-store.md](docs/shared-store.md).
+- **A datasheet with no package drawing gets the drawing its product page lists** (Neutrik's connectors in the
+  110-part benchmark: the product sheet the BOM's page link gives has photos only, and the drawing is a PDF of its own
+  on the same page). When the BOM links a maker's product page and the PDF it gave holds no drawing of the part's
+  package, the page is read again and the first PDF on it named for the part (its whole part number in the file name
+  or the link's text; never a 3D model, certificate, manual, catalogue, notice or another site's copy) that is short
+  and about the part is appended like a package document. No search and nothing billed. The review names it.
 
 ### Security
 
@@ -142,11 +148,6 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
-- **A read that gives the maker's whole land no longer fails the schema for the foot length it does not need.** The
-  schema asks a gullwing, QFP, QFN, chip or molded read for its foot (terminal_length, or inner_span), but when the
-  maker's land sizes every pad the build takes none, and the read already said so; the schema line made such a read
-  "failed", so the route kept a worse answer (LTV-352T in a fresh stand-in run, 2026-12-08: the all-pages read with
-  Lite-On's land was dropped for the 6-page read with no land, which built nothing). Every other schema error stands.
 - A part held because the two datasheet reads give different pin names now says which names (`2 GND; 4 GND vs
   2 #2; 4 #4`) instead of "disagree on the numbers (? vs ?)".
 - **A librarian re-run no longer holds a released part for a change it did not make.** When the datasheet read
@@ -496,6 +497,11 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   drill with no note doubting it, and whose pins stand in one row or two rows on one grid at one pitch of 2.54 mm or
   less; any second unknown (an ambiguous hole, another variant's drawing, mounting pegs, row spacing), in that note or
   a note of its own, still holds as before, and so does a TO-92, an LED or a DIP read as a pad table.
+- **A read that gives the maker's whole land no longer fails the schema for the foot length it does not need.** The
+  schema asks a gullwing, QFP, QFN, chip or molded read for its foot (terminal_length, or inner_span), but when the
+  maker's land sizes every pad the build takes none, and the read already said so; the schema line made such a read
+  "failed", so the route kept a worse answer (LTV-352T in a fresh stand-in run, 2026-12-08: the all-pages read with
+  Lite-On's land was dropped for the 6-page read with no land, which built nothing). Every other schema error stands.
 
 ### Changed
 

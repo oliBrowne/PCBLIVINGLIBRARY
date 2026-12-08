@@ -428,3 +428,51 @@ def append(data, extra):
         return buf.getvalue()
     except Exception:
         return None
+
+
+# ---------------------------------------------------------------- the drawing a maker's product page lists (no search)
+# A connector maker's datasheet can be a product sheet with photos only, its drawing a PDF of its own that the product
+# page lists beside it (Neutrik, benchmark 2026-12-08: the page of NC3FBH2-DA links "st-nc3fbh2-da.PDF",
+# "NC3FBH2-DA-3.pdf" or "Drawing-NC3FBH2-DA.pdf" next to its 3D model, certificates, manuals and a catalogue section)
+PAGE_DRAWING = re.compile(r"(?i)drawing|dimension|outline|mechanical|pcb|layout|footprint|(?<![a-z0-9])st[-_ ]")
+PAGE_OTHER = re.compile(r"(?i)(?<![a-z0-9])3d|(?<![a-z])step(?![a-z])|\bstp\b|\biges?\b|certific|declaration|"
+                        r"conformit|rohs|(?<![a-z])reach(?![a-z])|manual|guide|catalog|brochure|flyer|"
+                        r"(?<!cross-)(?<!cross_)(?<!cross )(?<!cross)section|circuit|notice|\bpcn\b|warranty|"
+                        r"instruction|(?<![a-z])press(?![a-z])|news|price|packing|label|(?<![a-z])order")
+MAX_PAGE_DRAWINGS = 2
+
+
+def page_drawings(html, base, part, have=()):
+    """The PDFs a maker's product page (html, at base) links to that can be the part's own drawing, best first: on the
+    page's own site, the whole part number in the file name or the link's text (a sibling's drawing is not the part's),
+    never the datasheet itself (have: its links) and never a 3D model, certificate, manual, catalogue, notice or packing
+    document; those whose name or text says drawing (or Neutrik's "st-") first. At most MAX_PAGE_DRAWINGS."""
+    import html as H_
+    from urllib.parse import urljoin, urlparse
+    text = html.decode("utf-8", "replace") if isinstance(html, bytes) else str(html or "")
+    key = re.sub(r"[^A-Z0-9]", "", re.split(r"[#/]", str(part or "").strip().upper())[0])
+    flat = lambda t: re.sub(r"[^A-Z0-9]", "", str(t or "").upper())
+    site = lambda u: ".".join((urlparse(u).hostname or "").lower().split(".")[-2:])
+    if len(key) < 4 or not site(base):
+        return []
+    seen = {flat(h) for h in have if h}
+    found = []
+    for m in re.finditer(r"""<a\b([^>]*)>(.*?)</a\s*>""", text, re.I | re.S):
+        href = re.search(r"""\bhref\s*=\s*["']\s*([^"'#]+?)\s*(?:#[^"']*)?["']""", m.group(1), re.I)
+        if not href:
+            continue
+        url = urljoin(base, H_.unescape(href.group(1)).strip())
+        path = urlparse(url).path
+        if urlparse(url).scheme.lower() not in ("http", "https") or not re.search(r"\.pdf$", path, re.I) or \
+                site(url) != site(base) or flat(url) in seen:
+            continue
+        name = H_.unescape(path.rsplit("/", 1)[-1])
+        said = " ".join([H_.unescape(re.sub(r"<[^>]+>", " ", m.group(2)))] + re.findall(
+            r"""\b(?:title|aria-label|download)\s*=\s*["']([^"']*)["']""", m.group(1), re.I))
+        if key not in flat(name) and key not in flat(said) or PAGE_OTHER.search(name) or PAGE_OTHER.search(said):
+            continue
+        if url not in found:
+            found.append(url)
+            seen.add(flat(url))
+    best = lambda u: not PAGE_DRAWING.search(H_.unescape(urlparse(u).path.rsplit("/", 1)[-1]))
+    return sorted(found, key=best)[:MAX_PAGE_DRAWINGS]
