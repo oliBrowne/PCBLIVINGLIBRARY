@@ -79,6 +79,7 @@ SETTINGS = {"model": MODEL, "effort": "high", "api_key_env": "ANTHROPIC_API_KEY"
             "download": "auto",                             # a refused PDF link: other ways to download it (ecadlib.pdf_fetch)
             "web_search": True, "web_search_model": "", "web_search_max_uses": 3,   # no link worked: ecadlib.ds_search
             "web_search_package": False,                    # ... and for a package drawing the datasheet lacks
+            "web_search_pinout": True,                      # ... and for a ball-grid part's pin-out file (pinout_files)
             "handoff": "auto", "handoff_wait_s": 180, "downloads_folder": "",   # ... last, your own browser
             "reader": "api"}                                # "assistant": your own assistant reads it, nothing sent (ds_assistant)
 READERS = ("api", "assistant")
@@ -194,6 +195,12 @@ SEARCHED = ("datasheet found by a web search, billed to your API key (cost.jsonl
 
 
 NO_LINK = "the search found no PDF link"
+PINOUT_FILES = 4                                      # pin-out files a part's read downloads (Reader._pinout_candidates)
+
+
+def _shown(url):
+    """A link as a review line writes it: no space in it (the line's message pattern ends the link at one)."""
+    return re.sub(r"\s", lambda m: "%{:02X}".format(ord(m.group())), str(url or ""))
 
 
 def settings(rules=None):
@@ -204,7 +211,7 @@ def settings(rules=None):
     if env in READERS:                                # one run read by your own assistant (or by the API) whatever the rules say
         cfg["reader"] = env
     if os.environ.get("ECADLIB_NO_WEB_SEARCH"):       # one run with no billed search, whatever the rules say
-        cfg["web_search"] = cfg["web_search_package"] = False
+        cfg["web_search"] = cfg["web_search_package"] = cfg["web_search_pinout"] = False
     return cfg
 
 
@@ -3768,6 +3775,7 @@ PDF_KEYWORDS = [(re.compile(p, re.I), w) for p, w in (
     (r"pin (configuration|functions?|descriptions?|assignments?|out)|pinout|terminal functions?", 2),
     (r"dimensions? in (mm|millimet|inch)|\bmax\b.*\bmin\b|\bmin\b.*\bmax\b", 1))]
 MAX_DOWNLOAD = 64 * 2 ** 20
+FILE_MAX = 16 * 2 ** 20                               # a pin-out file (PdfStore.file_bytes): pinout_files.MAX_BYTES
 DOWNLOAD_S = 120                                      # wall-clock limit for one datasheet download
 
 
@@ -4187,35 +4195,99 @@ def mentions_part(texts, mpn, short=False, whole=False):
             w = re.match(r"\d+", w) if w[:1].isdigit() else None
             if w and m.group(1) + w.group() == key[:n]:
                 return True
-    for m in re.finditer(r"\b([A-Z]+)(\d+)[A-Z]*(?:\s*[-–—/]\s*|\s+(?:THRU|TO)\s+)([A-Z]+)?(\d+)(?=([A-Z.]?))", raw) if lead else ():
-        a, b = m.group(2), m.group(4)                 # MAX22201-MAX22207, AD5272/74
-        if m.group(3) is None and m.group(5):         # a size, a speed or a voltage, never a part number: "iCE40-1K"
-            continue                                  # (ICE40HX8K-BG121, 2026-12-08), "iCE40-12K", "LM2596-5.0"
+    for m in re.finditer(r"\b([A-Z]+)(\d+)([A-Z]*)(?:\s*[-–—/]\s*|\s+(?:THRU|TO)\s+)([A-Z]+)?(\d+)([A-Z]*)(?=(\.\d)?)",
+                         raw) if lead else ():
+        a, b = m.group(2), m.group(5)                 # MAX22201-MAX22207, AD5272/74, ADM2582E-2587E
+        if m.group(7) or m.group(6) != m.group(3):    # a voltage, a size or a speed, never a part number: "LM2596-5.0",
+            continue                                  # "iCE40-1K" (ICE40HX8K-BG121, 2026-12-08), "iCE40-12K"
         b = a[:len(a) - len(b)] + b if len(b) < len(a) else b
-        if m.group(1) == lead.group(1) and m.group(3) in (None, m.group(1)) and len(a) == len(b) == len(lead.group(2)) \
-                and min(a, b) <= lead.group(2) <= max(a, b):
+        if m.group(1) == lead.group(1) and m.group(4) in (None, m.group(1)) and len(a) == len(b) == len(lead.group(2)) \
+                and a < b and a <= lead.group(2) <= b:   # (LM2596-12 is the 12 V part, never LM2512 to LM2596)
             return True
     return False
 
 
+FURTHER_PAGES = 120                                   # pages a family sheet's ordering table is looked for on
+ORDERING = re.compile(r"\border(?:ing)?\s+(?:information|codes?|guide|numbers?|part\s+numbers?)\b|\bordering\b|"
+                      r"\borderable\b|\bpart\s+(?:numbers?|no\.?)\b", re.I)
+# the first page of a document that lists the part without being its datasheet: a board's guide (its bill of
+# materials), an errata sheet, a reference design (with OTHER_DOC: user's guides, application notes, notices)
+NOT_A_SHEET = re.compile(r"\berrata\b|\bsilicon\s+anomal|\b(?:breakout|starter|eval(?:uation)?|demo|development)\s+"
+                         r"(?:board|kit)s?\b|\breference\s+design\b", re.I)
+
+
 def named_further_in(texts, mpn):
     """A family datasheet whose first pages name the family only, and its ordering table further in the orderable part
-    (iCE40 LP/HX, ICE40HX8K-BG121 on page 46 of 55, 2026-12-08): True when a page names the whole MPN (mentions_part
-    whole, never a shorter prefix: the family's other densities and packages are on the same page) and the first pages
-    name the part's stem (its leading letters and first digits, ICE40) at the start of a word; False when either is
-    missing (a regulator's sheet that lists the inductor to use names its whole part number on a later page, but never
-    its series up front); None when it can't be told (no text layer, no part number)."""
+    (iCE40 LP/HX, ICE40HX8K-BG121 on page 46 of 55, 2026-12-08): True when its first pages call it the part's
+    family's sheet (_family_up_front) and a page with ordering words (Ordering Information, Part Number) names the
+    whole MPN as a word of its own (never a shorter prefix: the family's other densities and packages are on the same
+    page; never across table cells). False when any of this is missing: a regulator's sheet that lists the inductor
+    to use, a board's user guide whose bill of materials names the part, a sibling line's "pin-compatible devices".
+    None when it can't be told (no text layer, no part number). Up to FURTHER_PAGES pages are read."""
     if not texts:
         return None
+    texts = list(texts)[:FURTHER_PAGES]
+    up = _family_up_front(texts[:MENTION_PAGES], mpn)
+    if up is not True:
+        return up
     whole = mentions_part(texts, mpn, whole=True)
     if not whole:
         return whole
+    pats = _whole_words(mpn)
+    return any(ORDERING.search(t or "") and any(p.search(str(t or "").upper()) for p in pats) for t in texts)
+
+
+def _family_up_front(first, mpn):
+    """Do a PDF's first pages call it the sheet of the part's family: the part's stem (its leading letters and first
+    digits, ICE40 of ICE40HX8K-BG121, 4 characters or more) at the start of a word, with "family" or "series" a few
+    words on ("iCE40 LP/HX Family Data Sheet"), and the first page's title no board's guide, application note,
+    notice or errata -> True / False; None with no part number."""
     key = re.sub(r"[^A-Z0-9]", "", re.split(r"[#/]", str(mpn or "").strip().upper())[0])
+    if len(key) < 4:
+        return None
     stem = re.match(r"\d*[A-Z]+\d+", key)
     if not stem or len(stem.group()) < 4:
         return False
-    first = " ".join(t or "" for t in texts[:MENTION_PAGES]).upper()
-    return bool(re.search(r"(?<![A-Z0-9])" + re.escape(stem.group()), first))
+    head = str((first or [""])[0] or "")[:300]
+    if OTHER_DOC.search(head) or NOT_A_SHEET.search(head):
+        return False
+    text = " ".join(t or "" for t in first or []).upper()
+    return bool(re.search(r"(?<![A-Z0-9])" + re.escape(stem.group()) + r"[A-Z0-9 /,+&.-]{0,30}?\b(?:FAMILY|FAMILIES|"
+                          r"SERIES)\b", text))
+
+
+def _whole_words(mpn):
+    """The MPN as a word of the text: its letters and digits in order, a space, dash or underscore allowed only where
+    it has one (ICE40HX8K-BG121 as "iCE40HX8K-BG121"); also with its reel or plating tail left off (-TR, (LF))."""
+    main = re.split(r"[#/]", str(mpn or "").strip().upper())[0]
+    forms = [main, re.sub(r"-(?:G|T|TR|R|RL|LF|PBF|E\d|T\d|R\d)$", "", re.sub(r"(?:\([A-Z0-9]{1,4}\))+$", "", main))]
+    out = []
+    for f in dict.fromkeys(forms):
+        parts = re.findall(r"[A-Z0-9]+", f)
+        if parts:
+            out.append(re.compile(r"(?<![A-Z0-9])" + r"[\s_-]?".join(map(re.escape, parts)) + r"(?![A-Z0-9])"))
+    return out
+
+
+_FURTHER = {}                                         # (the PDF's sha256, MPN) -> named_further_in, this process
+
+
+def named_in_family_sheet(data, mpn, first=None):
+    """mentions_part found no part on a PDF's first pages: is it a family sheet that names the part further in
+    (named_further_in)? Its first pages are read first (first: their text, when read already); the rest, up to
+    FURTHER_PAGES, only when those call it the part's family's sheet, and once a PDF and part this process (a PDF that
+    is no such sheet is never read whole: a 500-page handbook)."""
+    from . import ds_route as DR
+    first = DR.page_texts(data, MENTION_PAGES) if first is None else first
+    up = _family_up_front(first, mpn) if first else None
+    if up is not True:
+        return up
+    key = (hashlib.sha256(bytes(data)).hexdigest(), str(mpn))
+    if key not in _FURTHER:
+        if len(_FURTHER) > 256:
+            _FURTHER.clear()
+        _FURTHER[key] = named_further_in(DR.page_texts(data, FURTHER_PAGES), mpn)
+    return _FURTHER[key]
 
 
 # a status banner on a datasheet ("END OF LIFE", "Last Time Buy: 2027-03-31") or a drawing's title-block field
@@ -4785,10 +4857,11 @@ class PdfStore:
                 other = not_a_datasheet(DR.page_texts(data, 1), NEVER_DATASHEET)   # page's link is (R-FX19-4)
                 if other:
                     raise DatasheetError(f"the PDF at {meta.get('url') or url}: {other}")
-            said = mentions_part(DR.page_texts(data, MENTION_PAGES), mpn)
+            first = DR.page_texts(data, MENTION_PAGES)
+            said = mentions_part(first, mpn)
             if said is False and (meta.get("pages") or pdf_pages(data) or 0) > MENTION_BIG:
                 said = mentions_part(DR.page_texts(data, MENTION_DEEP), mpn)
-            if said is False and named_further_in(DR.page_texts(data), mpn):
+            if said is False and named_in_family_sheet(data, mpn, first):
                 said = True                           # a family sheet: the part in its ordering table at the back
             if said is False:
                 raise DatasheetError(f"the PDF at {meta.get('url') or url} doesn't mention {mpn}")
@@ -4800,24 +4873,60 @@ class PdfStore:
         text = data.decode("utf-8", "replace") if isinstance(data, bytes) else str(data)
         self.pages[url] = (text, final or url)
 
-    def file_bytes(self, url):
+    def file_bytes(self, url, misses=None):
         """A file that need not be a PDF (a maker's pin-out spreadsheet or text table, or the document page that links
-        it): ecadlib's own request and the [datasheet] download ways, public links only, never the hand-off ->
-        (bytes, the address it was served from), or None (offline, not public, refused, too big, an error)."""
-        if self.offline or unsafe_download(url, True):
+        it), kept in the cache folder like a PDF (a later run, an offline one too, reads it from there): ecadlib's own
+        request and the [datasheet] download ways, public links only, never the hand-off -> (bytes, the address it was
+        served from), or None with why in misses: "gone" (404 / 410: the link is dead), "offline", "not public", "too
+        big" (over FILE_MAX: no pin-out is) or "failed" (refused, an error: it may work another time)."""
+        miss = misses.append if misses is not None else (lambda why: None)
+        stem = hashlib.sha256(url.encode()).hexdigest()[:24]
+        data_f, meta_f = self.dir / f"{stem}.file", self.dir / f"{stem}.file.json"
+        if data_f.exists() and meta_f.exists():
+            try:
+                data, meta = data_f.read_bytes(), json.loads(meta_f.read_text(encoding="utf-8"))
+                if isinstance(meta, dict) and meta.get("url") == url and \
+                        hashlib.sha256(data).hexdigest() == meta.get("sha256"):
+                    return data, str(meta.get("final") or url)
+            except (OSError, ValueError):             # a damaged record: downloaded again
+                pass
+        if self.offline:
+            miss("offline")
+            return None
+        if unsafe_download(url, True):
+            miss("not public")
             return None
         was = public_only()
         _PUBLIC.on = True
         try:
             status, data, _, final, err, *_ = self._download(url, None, False)
         except Exception:                             # noqa: BLE001 -- a file it can't get: no pins from it
+            miss("failed")
             return None
         finally:
             _PUBLIC.on = was
-        if err or not 200 <= (status or 0) < 300 or not data or len(data) > MAX_DOWNLOAD or \
-                (final and final != url and unsafe_download(final, True)):
+        if status in (404, 410):
+            miss("gone")
             return None
-        return bytes(data), final or url
+        if err or not 200 <= (status or 0) < 300 or not data:
+            miss("failed")
+            return None
+        if len(data) > FILE_MAX:
+            miss("too big")
+            return None
+        if final and final != url and unsafe_download(final, True):
+            miss("not public")
+            return None
+        data = bytes(data)
+        try:
+            from .fsutil import write_bytes_atomic
+            self.dir.mkdir(parents=True, exist_ok=True)
+            write_bytes_atomic(data_f, data)
+            write_text_atomic(meta_f, json.dumps({"url": url, "final": final or url, "bytes": len(data),
+                                                  "sha256": hashlib.sha256(data).hexdigest()}, indent=2))
+        except OSError:                               # a cache that can't be written: read now, downloaded next run
+            pass
+        return data, final or url
 
     def page_html(self, url):
         """A product page a link was followed from (_keep_page): this run's copy, else a fresh download (ecadlib's own
@@ -5931,10 +6040,11 @@ class Reader:
             other = not_a_datasheet(DR.page_texts(data, 1), NEVER_DATASHEET)
             if other:
                 return "other", other
-            said = mentions_part(DR.page_texts(data, MENTION_PAGES), mpn)
+            first = DR.page_texts(data, MENTION_PAGES)
+            said = mentions_part(first, mpn)
             if said is False and (pdf_pages(data) or 0) > MENTION_BIG:
                 said = mentions_part(DR.page_texts(data, MENTION_DEEP), mpn)
-            if said is False and named_further_in(DR.page_texts(data), mpn):
+            if said is False and named_in_family_sheet(data, mpn, first):
                 said = True
         except Exception:                             # a PDF whose text does not read: it cannot be told
             return "untold", None
@@ -5979,10 +6089,19 @@ class Reader:
         """A ball-grid read whose pin table names fewer than half the package's balls: an FPGA or CPLD family
         datasheet, whose ball map is a file of its own (110-part benchmark 2026-12-07: EPM240F100, EPM1270M256,
         ICE40HX8K-BG121, M2GL090T-FG484) -> (ext with the pins of the maker's pin-out file, [review lines]), or (ext, [])
-        unchanged. The file (_pinout_candidates: the part's product page, else one web search) must pass
-        pinout_files.read: the device named, one column of this package, every ball of the read's grid once (or the
-        package's ball count, when the read gave no grid). Such pins always wait for a person's look: the file was
-        taken on its name and its column (the review line's "check it is this part's pin-out")."""
+        unchanged. The files (_pinout_candidates: the part's product pages, else a search) must pass
+        pinout_files.read: tables headed with the device's name, one column of this package, every ball of the read's
+        grid once (or the package's ball count, when the read gave no grid). Two files that read must give the same
+        pins. Such pins always wait for a person's look: the file was taken on its headings and its column (the review
+        line's "check it is this part's pin-out"). Nothing here stops the read: a file that breaks the reader is a
+        file that gives no pins."""
+        try:
+            return self._pinout_file_pins(job, ext)
+        except Exception as e:                        # noqa: BLE001 -- (a batch's other parts go on)
+            return ext, [f"no pin-out file: the datasheet names few of the package's balls, and looking for the "
+                         f"maker's pin-out file failed ({type(e).__name__})"]
+
+    def _pinout_file_pins(self, job, ext):
         from . import footprint_adv as FA, outline_docs as OD, pinout_files as PF
         part = job.get("part")
         try:
@@ -6007,34 +6126,46 @@ class Reader:
         if not codes:
             return ext, []
         files, tried = self._pinout_candidates(job, codes)
-        why = list(tried)
-        for data, url, said in files:
+        why, read = list(tried), []
+        for data, url, how in files:
             try:
-                got = PF.read(data, part, codes, count, grid=grid, said=said)
+                got = PF.read(data, part, codes, count, grid=grid)
             except PF.NotThisFile as e:
-                why.append(f"{url}: {e}")
+                why.append(f"{_shown(url)}: {e}" + (f" (a search found it before: delete \"{part} pin-out file\" from "
+                                                    "web_search.json to search again)" if how == "saved" else ""))
                 continue
+            except Exception as e:                    # noqa: BLE001 -- a file that breaks the reader gives no pins
+                why.append(f"{_shown(url)}: not read ({type(e).__name__})")
+                continue
+            read.append((got, url, how))
+        search = (self.__dict__.get("_pinout_search") or {}).pop(part, None)
+        pins = {tuple(sorted((p["num"], p["name"]) for p in got["pins"])) for got, _, _ in read}
+        if len(pins) > 1:                             # two of the maker's files for the device that differ: neither
+            return ext, [f"no pin-out file: the datasheet names few of the package's balls, and its pin-out files "
+                         f"{', '.join(_shown(u) for _, u, _ in read[:2])} give it different pins"]
+        if read:
+            got, url, how = read[0]
             pins = [{"num": p["num"], "name": p["name"], "type": PF.pin_kind(p["name"])[0],
                      "side": PF.pin_kind(p["name"])[1], "page": None} for p in got["pins"]]
             ext = dict(ext, pins=pins, pin_table=dict(ext.get("pin_table") or {}, rows=len(pins), page=None,
                                                       figure=f"pin-out file {url}"))
-            searched = (self.__dict__.get("_pinout_search") or {}).pop(part, None)
-            if searched:                              # the file a search found reads: kept for the next run
-                searched[0].put(searched[1], url)
-            return ext, [f"the pins came from the maker's pin-out file {url} ({got['where']}, {got['column']}): "
-                         f"check it is this part's pin-out"]
-        searched = (self.__dict__.get("_pinout_search") or {}).pop(part, None)
-        if searched and files is not None:            # a search was made and no file it gave reads: not again soon
-            from . import ds_search as WS
-            searched[0].put(searched[1], WS.Found.none(searched[2]))
+            if search and how == "search":            # the file a search found reads: kept for the next run
+                search[0].put(search[1], url)
+            return ext, [f"the pins came from the maker's pin-out file {_shown(url)} ({got['where']}, "
+                         f"{got['column']}): check it is this part's pin-out"]
+        if search and not search[3]:                  # a search was made, whole, and no file it gave reads: not
+            from . import ds_search as WS            # paid for again for a while
+            search[0].put(search[1], WS.Found.none(search[2]))
         return ext, ([f"no pin-out file: the datasheet names few of the package's balls, and "
                       + "; ".join(w[:200] for w in why[:3])] if why else [])
 
     def _pinout_candidates(self, job, codes):
         """Files that can be the part's pin-out, once a part: the links its product pages give for it (the BOM's own
-        links and the page its datasheet came from: pinout_files.page_links), else, with [datasheet] web_search, the
-        links one search gives (ds_search kind "pinout"), a document page among them followed once to its file ->
-        ([(bytes, url, words that name it)], [what was tried and not got])."""
+        links and the page its datasheet came from, never a PDF link or the datasheet itself: pinout_files.page_links),
+        else, with [datasheet] web_search and web_search_pinout (a key's run, never an assistant's: a search is
+        billed), the file a search found before (kept while it can be downloaded: it read once) or the links one new
+        search gives (ds_search kind "pinout"), a document page among them followed once to its file. At most
+        PINOUT_FILES files -> ([(bytes, url, "page" | "saved" | "search")], [what was tried and not got])."""
         from . import pinout_files as PF
         part = job.get("part")
         memo = self.__dict__.setdefault("_pinouts", {})
@@ -6046,47 +6177,57 @@ class Reader:
         device = next((d for d in (PF.device_of(part, c) for c in codes) if d), None)
         if not device:
             return memo[key]
-        pages = [u for u in list(job.get("links") or []) + [(job.get("base_prov") or {}).get("page_url")] if u]
+        prov = job.get("base_prov") or {}
+        sheet = {u for u in (job.get("url"), prov.get("url"), prov.get("final_url")) if u}
+        pages = [u for u in list(job.get("links") or []) + [prov.get("page_url")]
+                 if u and u not in sheet and not re.search(r"(?i)\.pdf(?:$|[?#])", str(u))]
 
-        def take(url, said):
-            got = self.store.file_bytes(url)
+        def take(url, how):
+            """-> None (taken, or a page followed), or why the file could not be downloaded."""
+            misses = []
+            got = self.store.file_bytes(url, misses) if len(files) < PINOUT_FILES else None
             if got is None:
-                tried.append(f"{url}: could not be downloaded")
-                return
+                if misses:
+                    tried.append(f"{_shown(url)}: could not be downloaded ({misses[0]})")
+                return misses[0] if misses else "enough"
             data, final = got
-            if PF.kind(data) is None and len(files) < 3:      # a document page: its file, one step on
+            if PF.kind(data) is None:                 # a document page: its file, one step on
                 html = data.decode("utf-8", "replace")
-                for u, w in PF.page_links(html, final, device, codes, hosts=(url,), found_for=True)[:2]:
-                    more = self.store.file_bytes(u)
+                for u, _ in PF.page_links(html, final, device, codes, hosts=(url,), found_for=True)[:2]:
+                    more = self.store.file_bytes(u) if len(files) < PINOUT_FILES else None
                     if more and PF.kind(more[0]):
-                        files.append((more[0], u, [said, w]))
-                return
-            files.append((data, url, [said]))
+                        files.append((more[0], u, how))
+                return None
+            files.append((data, url, how))
+            return None
         for page in dict.fromkeys(pages):
             got = self.store.page_html(page)
-            for url, said in (PF.page_links(got[0], got[1], device, codes, hosts=(page,)) if got else [])[:3]:
-                take(url, said)
-        if not files and self.cfg.get("web_search") and not self.estimate_only:
-            from . import ds_search as WS
-            found, fkey, digest = WS.Found(self.dir), f"{part} pin-out file", (job.get("base_prov") or {}).get("sha256")
-            saved = found.get(fkey)
-            if isinstance(saved, str):                # a file a search found before, that read: no search again
-                take(saved, saved)
-                if files:
-                    return memo[key]
-                found.drop(fkey)
-            if WS.Found.none_for(saved, digest):      # searched for this datasheet before, nothing read: not again
-                tried.append(f"a web search on {saved['at']} found no pin-out file that reads (delete \"{fkey}\" "
-                             "from web_search.json to search again)")
+            for url, _ in (PF.page_links(got[0], got[1], device, codes, hosts=(page,)) if got else [])[:3]:
+                take(url, "page")
+        if files or not (self.cfg.get("web_search") and self.cfg.get("web_search_pinout")) or self.estimate_only \
+                or self.assistant is not None:
+            return memo[key]
+        from . import ds_search as WS
+        found, fkey = WS.Found(self.dir), f"{part} pin-out file"
+        digest = prov.get("sha256") or job.get("src_hash") or WS.NO_DATASHEET   # (a PDF sent as its link: its link's)
+        saved = found.get(fkey)
+        if isinstance(saved, str) and saved:          # a file a search found before, that read: no search again
+            if take(saved, "saved") != "gone":        # ... while it is there (a site down, offline: next run)
                 return memo[key]
-            attempts = []
-            urls = self._search_links(part, job.get("package"), attempts, job.get("maker"), kind="pinout",
-                                      refs=[device, codes[0]])
-            tried += [f"{a.get('url') or 'web search'}: {a.get('error')}" for a in attempts if a.get("error")]
-            for url in (urls or [])[:4]:
-                take(url, url)
-            if urls is not None:                      # the search was made: what it gave is judged by _pinout_pins
-                self.__dict__.setdefault("_pinout_search", {})[part] = (found, fkey, digest)
+            found.drop(fkey)
+        elif WS.Found.none_for(saved, digest):        # searched for this datasheet before, nothing read: not again
+            tried.append(f"a web search on {saved['at']} found no pin-out file that reads (delete \"{fkey}\" "
+                         "from web_search.json to search again)")
+            return memo[key]
+        attempts = []
+        urls = self._search_links(part, job.get("package"), attempts, job.get("maker"), kind="pinout",
+                                  refs=[device, codes[0]])
+        tried += [f"{a.get('url') or 'web search'}: {a.get('error')}" for a in attempts if a.get("error")]
+        for url in (urls or [])[:PINOUT_FILES]:
+            take(url, "search")
+        if urls is not None:                          # the search was made: what it gave is judged by _pinout_pins
+            self.__dict__.setdefault("_pinout_search", {})[part] = (found, fkey, digest,
+                                                                    bool(getattr(self, "_search_cut", False)))
         return memo[key]
 
     def _page_drawing(self, data, prov, texts, part, package):

@@ -69,6 +69,20 @@ a minor release may change command-line options and file formats.
   number, a revision or a drawing word; never a 3D model, certificate, manual, catalogue, notice or a file on another
   host) that is short and about the part is appended like a package document. No search and nothing billed. The review
   names it, and the part waits for a person's look.
+- **A ball-grid part whose datasheet has no ball map gets its pins from the maker's pin-out file** (FPGAs and CPLDs:
+  EPM240F100, EPM1270M256, ICE40HX8K-BG121 and M2GL090T-FG484 in the 110-part benchmark were held with no pins, because
+  their datasheets point to a file of its own). When a read of a BGA names fewer than half its balls, ecadlib looks
+  for that file on the part's product pages (the BOM's links and the page its datasheet came from), then, with
+  `[datasheet] web_search_pinout` (on by default, and only while `web_search` is on), with one web search billed like
+  the datasheet search and counted in `max_cost_usd`. A spreadsheet (XLSX, XLS), a text table (tab, comma or space
+  aligned) or a PDF table is read only when its own heading names the device (never its family alone, a letter-suffix
+  variant such as EPM240Z for EPM240, or another density beside it), exactly one column is this package's (its code, or
+  its pin count and kind: F100 is "100-Pin FBGA"), every ball of the read's grid is given once with a name on a line of
+  its own, and two files that read give the same pins. Anything else gives no pins: the part stays held, never with half
+  a symbol. A generic I/O name becomes KiCad's IO<bank>_<ball>[/function]. The pins always wait for a person's look.
+  A file a search found that read is kept in `web_search.json` as "<part> pin-out file" (and on disk with the PDFs), so
+  it is not searched for again; a search that found none is not made again for 30 days for that datasheet. An
+  assistant's read (`--read-with-assistant`) never searches. See docs/librarian.md.
 
 ### Security
 
@@ -515,6 +529,13 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   With no foot read, the land is still checked against the leads: each pad must reach 0.3 mm in from the shortest lead
   tip (a two-terminal part: under the body, 0.3 mm or a tenth of its length in from its end), or the read fails as
   before; a land centre read as the pad's outer end no longer passes.
+- **A family datasheet that names the part only in its ordering table is taken** (iCE40 LP/HX: ICE40HX8K-BG121 is on
+  page 46 of 55; the current revision was refused and a 2013 one without the BG121 package was taken instead). Only
+  when its first pages call it the family's sheet ("iCE40 LP/HX Family"), its first page is no board's guide,
+  application note or errata sheet, and a page with ordering words names the whole part number as a word of its own.
+  A PDF that is no such sheet is still read no further than its first pages. A size, voltage or speed after a dash is
+  no longer read as a range of part numbers ("iCE40-1K"; "LM2596-12" was LM2512 to LM2596): a range's two numbers must
+  end alike and go up (ADM2582E-2587E and AD5272/74 still count).
 
 ### Changed
 

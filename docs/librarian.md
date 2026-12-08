@@ -234,6 +234,7 @@ web_search = true          # on by default; false = never search (a part with no
 web_search_model = ""      # "" = claude-haiku-5-5 (see the 2026-10-22 test below)
 web_search_max_uses = 3    # searches per part
 web_search_package = false # the second search below, for a package drawing the datasheet lacks: off by default
+web_search_pinout = true   # the third, for a BGA part's pin-out file when its product page links none: on
 ```
 
 - One short request per part names the MPN, the BOM's maker and the package, and asks for direct PDF links: the
@@ -291,6 +292,34 @@ package drawing: a package-information document, a case outline, a product drawi
   search again. Delete the entry to search sooner.
 - If nothing is found, the first read stands and the review says no package drawing was found. The part is still
   held for the blank dimension.
+
+**The pin-out file, when the datasheet has no ball map.** FPGA and CPLD family datasheets (Intel MAX II, Lattice iCE40,
+Microchip IGLOO2) leave each device's ball map to a file of its own: a spreadsheet, a text table or a PDF. On the
+2026-12-07 benchmark, EPM240F100, EPM1270M256, ICE40HX8K-BG121 and M2GL090T-FG484 were held with no symbol pins for
+this. When a BGA read names fewer than half its balls, ecadlib looks for the file (`ecadlib/pinout_files.py`):
+
+- First on the part's product pages: the BOM's links and the page the datasheet came from (never the datasheet's own
+  link or another PDF link). A link must be on that page's own server and name the device, and say it is a pin-out or
+  name the package code. Nothing is billed.
+- Else, with `web_search_pinout = true` (the default) and `web_search` on, one web search for the device's pin-out file,
+  billed and capped like the datasheet search and written to `cost.jsonl` as "web search (pin-out file)". A file it
+  found that read is kept in `web_search.json` as "<part> pin-out file", and the file itself in the datasheet cache, so
+  a later run (an offline one too) reads it again with no search. It is dropped only when its link is gone (404 or
+  410); a site that is down or a run that is offline keeps it. A search that found no file that reads is kept for 30
+  days for that datasheet; delete the entry to search sooner. A read by your own assistant never searches.
+  `ECADLIB_NO_WEB_SEARCH=1` turns it off for one run.
+- A file gives pins only when all of this holds: the table's own heading (its title, its PDF page's first lines, its
+  sheet's name) names the device, never its family alone, a letter-suffix variant (EPM240Z is not EPM240) or another
+  density beside it; exactly one column is this package's, by its code (BG121) or its pin count and kind (EPM240F100's
+  F100 is "100-Pin FBGA", never "100-Pin MBGA"), or a "Pin" / "Ball" column under a heading that names the package
+  code and no other package of as many balls; every ball of the read's grid is given once, each with a name on a line
+  of its own (a PDF cell wrapped over two lines is refused, a raised footnote digit is left off); and two files that
+  read give the same pins. A file of up to 16 MB, 60 PDF pages, 20,000 rows and 256 columns is read.
+- A generic I/O name the file gives many balls becomes KiCad's form, IO<bank>_<ball>, with the pin's optional function
+  after a slash (IO1_E1/GCLK1); a ball whose bank the file does not give refuses the file.
+- The pins always wait for a person's look: the review names the file, its pages or sheet and its column ("check it is
+  this part's pin-out"). When no file gives pins, the review says what each file failed on, and the part is held with
+  no pins, as before.
 
 ## Updates never break a library: `migrate.py`, `library.lock.json` and `ecadlib rebuild`
 

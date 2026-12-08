@@ -7,13 +7,16 @@ Devices"). 110-part benchmark 2026-12-07: EPM240F100, EPM1270M256, ICE40HX8K-BG1
 with no symbol pins, because their datasheets point to such files.
 
 read() takes one file and gives the part's pins, or raises NotThisFile saying why. Nothing is guessed:
-- the file (its text, its name, or the words of the link to it) names the device, never only its family;
+- each table read is the device's own: its heading (its title, its PDF page's first lines, its sheet's name) names the
+  device, never only its family, a letter-suffix variant (EPM240Z is not EPM240) or another density beside it; what
+  the file's notes, its name or the link to it say is not enough;
 - exactly one column is this package's: its code (BG121, FG484) or its pin count and kind (EPM240F100's F100 is the
-  "100-Pin FBGA" column, never "100-Pin MBGA" or "100-Pin TQFP"); a file of one package may call it "Pin" or "Ball"
-  when the file names the package code itself;
+  "100-Pin FBGA" column, never "100-Pin MBGA" or "100-Pin TQFP"); a table of one package may call it "Pin" or "Ball"
+  when its heading names the package code itself, and no other package of as many balls;
 - every cell of that column is a ball name or a list of them (or empty: the pad is not bonded in this package), no ball
   is given twice, and the balls are the grid's own when the read gave a grid, else as many as the package has;
-- every ball has a name.
+- every ball has a name, on one line of its own (a PDF cell wrapped over two lines is refused), and a generic I/O
+  name its bank.
 A file that fails any of this gives no pins: the part stays held, never with half a symbol.
 
 Pin names are the file's. A generic I/O name the file gives many balls ("IO") becomes the KiCad library's form
@@ -25,8 +28,13 @@ import re
 from . import footprint_adv as FA
 
 MAX_ROWS = 20000                  # rows read from one sheet or table: a pin-out of 3000 balls has far fewer
+MAX_COLS = 256                    # columns read from one row (a pin-out has a few dozen; a cell at XFD is not padded to)
+MAX_CELL = 200                    # characters kept of one cell (a pin name is 40 at most: a longer one is refused)
+MAX_BYTES = 16 << 20              # a pin-out file larger than this is not one (and is not held in memory to be read)
 MAX_UNZIPPED = 64 << 20           # an XLSX that unzips to more than this is no pin-out (a zip bomb is refused unread)
 MAX_PDF_PAGES = 60                # a pin-out PDF is a few pages a device (MAX II EPM240: 8); a handbook is not read here
+MAX_PAGE_CHARS = 30000            # characters on one PDF page, and in one of its lines: a table page has a few thousand,
+MAX_LINE_CHARS = 2000             # a table row a few hundred (the run maker's cost grows with a line's length squared)
 BALL = re.compile(r"[A-Z]{1,2}\d{1,2}")
 EMPTY = re.compile(r"^(?:|[-–—]+|N/?A|N/?C|NONE|\*)$", re.I)   # in a package's column: not bonded in it
 NOTE_MARK = re.compile(r"\s*(?:\(\d{1,2}\)|\[\d{1,2}\]|\*+)\s*$")       # a footnote mark after a name: VCCIO1 (2)
@@ -34,7 +42,7 @@ NOTE_MARK = re.compile(r"\s*(?:\(\d{1,2}\)|\[\d{1,2}\]|\*+)\s*$")       # a foot
 # a column's header, by what it holds (checked in this order, so "Optional Function(s)" is never the pin's name)
 OPTIONAL_HDR = re.compile(r"\b(?:optional|dual|alternate|alt\.?|secondary|configuration|special)\b", re.I)
 NAME_HDR = re.compile(r"\b(?:pin|pad|ball|signal|i/o)\s*(?:/\s*(?:pad|ball|pin)\s*)?(?:name|function)s?\b|"
-                      r"^\s*(?:name|function|signal|pin\s*description)s?\s*$|^\s*dedicated\s+pins?\s*$", re.I)
+                      r"^\s*(?:name|function|signal|symbol)s?\s*$|^\s*dedicated\s+pins?\s*$", re.I)   # never a description
 BANK_HDR = re.compile(r"(?:^|\s)(?:i/?o\s*)?bank(?:\s*(?:number|no\.?|#))?\s*$", re.I)
 GENERIC_BALL_HDR = re.compile(r"^\s*(?:pin|ball|pin\s*number|ball\s*number|pin\s*#|ball\s*#|pin/ball|ball/pin|"
                               r"package\s*pin|pin\s*no\.?|ball\s*no\.?)\s*$", re.I)
@@ -68,16 +76,23 @@ def kind(data, name=""):
 
 
 def tables(data, name=""):
-    """The file's tables: [{"where": sheet or page, "title": text above the table, "rows": [[cell text]]}]."""
+    """The file's tables: [{"where": sheet or page, "title": text above the table, "heading": the page's own heading
+    (a PDF), "rows": [[cell text]]}]. [] for a file too big to be a pin-out, or one that can't be read (never an
+    error: a file found on the web is no reason to stop a library's run)."""
+    if not data or len(data) > MAX_BYTES:
+        return []
     k = kind(data, name)
-    if k == "xlsx":
-        return _xlsx(data)
-    if k == "xls":
-        return _xls(data)
-    if k == "pdf":
-        return _pdf(data)
-    if k == "text":
-        return _text(data)
+    try:
+        if k == "xlsx":
+            return _xlsx(data)
+        if k == "xls":
+            return _xls(data)
+        if k == "pdf":
+            return _pdf(data)
+        if k == "text":
+            return _text(data)
+    except Exception:                                 # noqa: BLE001 -- (a MemoryError too): no tables from it
+        return []
     return []
 
 
@@ -86,7 +101,7 @@ def _cell(v):
         return ""
     if isinstance(v, float) and v.is_integer():
         v = int(v)
-    return re.sub(r"\s+", " ", str(v)).strip()
+    return re.sub(r"\s+", " ", str(v)[:4 * MAX_CELL]).strip()[:MAX_CELL]
 
 
 def _xlsx(data):
@@ -103,8 +118,12 @@ def _xlsx(data):
     try:
         for ws in wb.worksheets:
             rows = []
-            for r in ws.iter_rows(values_only=True):
-                rows.append([_cell(v) for v in r])
+            try:
+                ws.reset_dimensions()                 # its stated size is not trusted: rows as long as their cells
+            except Exception:                         # noqa: BLE001 -- not a read-only sheet
+                pass
+            for r in ws.iter_rows(max_col=MAX_COLS, values_only=True):
+                rows.append([_cell(v) for v in r[:MAX_COLS]])
                 if len(rows) >= MAX_ROWS:
                     break
             out.append({"where": f"sheet {ws.title}", "title": _title(ws.title, rows), "rows": _trim(rows)})
@@ -118,14 +137,15 @@ def _xlsx(data):
 def _xls(data):
     try:
         import xlrd
-        wb = xlrd.open_workbook(file_contents=bytes(data), on_demand=True)
+        wb = xlrd.open_workbook(file_contents=bytes(data), on_demand=True, logfile=io.StringIO())   # (never stdout)
     except Exception:
         return []
     out = []
     try:
         for i in range(wb.nsheets):
             sh = wb.sheet_by_index(i)
-            rows = [[_cell(sh.cell_value(r, c)) for c in range(sh.ncols)] for r in range(min(sh.nrows, MAX_ROWS))]
+            rows = [[_cell(sh.cell_value(r, c)) for c in range(min(sh.ncols, MAX_COLS))]
+                    for r in range(min(sh.nrows, MAX_ROWS))]
             out.append({"where": f"sheet {sh.name}", "title": _title(sh.name, rows), "rows": _trim(rows)})
     except Exception:
         return []
@@ -140,8 +160,8 @@ def _title(name, rows):
 
 
 def _trim(rows):
-    width = max((max((i + 1 for i, c in enumerate(r) if c), default=0) for r in rows), default=0)
-    return [(r + [""] * width)[:width] for r in rows]
+    width = min(MAX_COLS, max((max((i + 1 for i, c in enumerate(r) if c), default=0) for r in rows), default=0))
+    return [(r[:width] + [""] * (width - len(r[:width]))) for r in rows]
 
 
 def _decode(data):
@@ -153,41 +173,120 @@ def _decode(data):
     return ""
 
 
+SPACED = re.compile(r"\S+(?: \S+)*")             # a cell of a space-aligned table: its words one space apart
+
+
 def _text(data):
     """A text table: tab separated (Altera's .txt pin-outs), comma separated (.csv), or columns lined up with spaces
-    (Xilinx's package files: split where two or more spaces are, a header word never holding two)."""
-    text = _decode(data)
-    lines = text.splitlines()[:MAX_ROWS]
+    (Xilinx's package files: split where two or more spaces are, a header word never holding two; where each cell
+    starts is kept, pins_of cuts the rows at the header's columns). Its title: the file's first lines."""
+    lines = [ln[:4 * MAX_LINE_CHARS] for ln in _decode(data).splitlines()[:MAX_ROWS]]
+    spans = None
     if sum("\t" in ln for ln in lines) >= max(3, len(lines) // 4):
-        rows = [[_cell(c.strip().strip('"')) for c in ln.split("\t")] for ln in lines]
+        rows = [[_cell(c.strip().strip('"')) for c in ln.split("\t", MAX_COLS)[:MAX_COLS]] for ln in lines]
     elif sum(ln.count(",") >= 2 for ln in lines) >= max(3, len(lines) // 4):
         import csv
-        rows = [[_cell(c) for c in r] for r in csv.reader(lines)]
+        rows = [[_cell(c) for c in r[:MAX_COLS]] for r in csv.reader(lines)]
     else:
-        rows = [[_cell(c) for c in re.split(r"\s{2,}", ln.strip())] if ln.strip() else [] for ln in lines]
-    return [{"where": "the file", "title": "\n".join(lines[:8]), "rows": _trim(rows), "text": text}]
+        spans = [[(m.start(), m.end(), _cell(m.group())) for m in SPACED.finditer(ln)][:MAX_COLS] for ln in lines]
+        rows = [[c for _, _, c in sp] for sp in spans]
+    t = {"where": "the file", "title": "\n".join(lines[:8]), "rows": _trim(rows)}
+    if spans is not None:
+        t["spans"] = spans
+    return [t]
 
 
 def _pdf(data):
-    """A PDF's tables, page by page: each line's runs of text (land_text.placed_runs: a run ends at a wide gap) put in
-    the columns its header above sets out. A header may take several lines ("100-Pin" over "FBGA"): every line above
-    the first data line that holds no number and no ball name, up to a gap; a run in an upper line over two columns is a
-    heading of both. A data line is one with a number or a ball name in it; a line with neither under a data line,
-    whose runs all sit in its columns, goes on its cells (a list of balls broken over two lines)."""
-    from . import land_text as LT
-    try:
-        from .datasheet import pdf_pages
-        if (pdf_pages(data) or 0) > MAX_PDF_PAGES:
-            return []
-        runs = LT.placed_runs(data, MAX_PDF_PAGES)
-    except Exception:
+    """A PDF's tables, page by page: each line's runs of text (a run ends at a wide gap) put in the columns its header
+    above sets out (_pdf_page_tables). Each table's heading is its page's first lines, or, when they name no device,
+    the last page's that did (a pin-out's later pages carry on the first page's device)."""
+    from .datasheet import pdf_pages
+    if (pdf_pages(data) or 0) > MAX_PDF_PAGES:
         return []
-    out = []
+    runs = _pdf_runs(data)
+    if runs is None:                              # pdfium can't read it: pypdf's runs, as the PDF writes them
+        from . import land_text as LT
+        runs = LT.placed_runs(data, MAX_PDF_PAGES)
+    out, heading = [], ""
     for page in sorted(runs):
         segs = [(x, x1, y, t, s) for x, y, t, s, v, places in runs[page] if not v and t.strip()
                 for x1 in [max((p[0] for p in places or ()), default=x) + 0.3 * s]]
         lines = _lines(segs)
-        out += [dict(t, where=f"page {page}") for t in _pdf_page_tables(lines)]
+        top = " ".join(_text_of(ln) for ln in lines[:3])
+        if re.search(r"[A-Za-z]{2,}\d", top) or not heading:
+            heading = top                         # (a device's name: letters and a number)
+        out += [dict(t, where=f"page {page}", heading=heading) for t in _pdf_page_tables(lines)]
+    return out
+
+
+NOTE_GLYPHS = set("0123456789*\u2020\u2021\u00a7")   # a footnote mark: a digit, *, dagger, double dagger, section
+
+
+def _pdf_runs(data):
+    """{page: [(x, y, text, size, vertical, places)]} as land_text.placed_runs gives them, read here with two changes:
+    a page or a line too long for a table is not read (the run maker's cost grows with a line's length squared), and a
+    footnote mark set small and raised at the end of a word ("VCCINT" and a superscript 1) is left out, as "(1)" is
+    (NOTE_MARK). None when pdfium can't read the file."""
+    from . import land_text as LT
+    try:
+        import pypdfium2 as pdfium
+        import pypdfium2.raw as raw
+        doc = pdfium.PdfDocument(data)
+    except Exception:                             # noqa: BLE001
+        return None
+    out = {}
+    try:
+        for i in range(min(len(doc), MAX_PDF_PAGES)):
+            try:
+                tp = doc[i].get_textpage()
+                n = tp.count_chars()
+                if n > MAX_PAGE_CHARS:
+                    continue                      # no table page
+                chars, line = [], 0
+                for k in range(n):
+                    c = tp.get_text_range(k, 1)
+                    line = 0 if c in "\r\n" else line + 1
+                    if line > MAX_LINE_CHARS:
+                        raise ValueError("a line longer than a table row")
+                    left, bottom, right, top = tp.get_charbox(k)
+                    chars.append((c, left, bottom, right, top, raw.FPDFText_GetCharAngle(tp.raw, k)))
+            except Exception:                     # noqa: BLE001 -- a page that can't be read: none of its tables
+                continue
+            out[i + 1] = LT._runs_of(_drop_raised(chars))
+    finally:
+        doc.close()
+    return out
+
+
+def _drop_raised(chars):
+    """Characters [(char, left, bottom, right, top, angle)] without the footnote marks set small and raised at the end
+    of a word: NOTE_GLYPHS right after a glyph of the word (a space between them allowed), each under 0.8 of its height
+    and lifted by more than a quarter of it, and nothing of the word after them (a space, a line's end or a wide gap
+    next). A raised glyph with more of the word after it is kept (not a mark)."""
+    out, ref, pend = [], None, []
+    for ch in chars:
+        c, left, bottom, right, top = ch[:5]
+        if c in "\r\n":
+            pend, ref = [], None
+            out.append(ch)
+            continue
+        if c.isspace():
+            if pend:
+                pend, ref = [], None              # the marks ended the word: left out
+            out.append(ch)
+            continue
+        h = ref[4] - ref[2] if ref is not None else 0
+        last = pend[-1] if pend else ref
+        if ref is not None and left - last[3] > 1.2 * max(h, 1.0):
+            pend, ref = [], None                  # a wide gap: the word ended (its marks left out)
+        elif ref is not None and c in NOTE_GLYPHS and h > 0 and top - bottom < 0.8 * h and \
+                bottom > ref[2] + 0.25 * h and left - last[3] < 0.5 * h:
+            pend.append(ch)
+            continue
+        out += pend                               # more of the word after them: no mark
+        pend = []
+        out.append(ch)
+        ref = ch
     return out
 
 
@@ -233,31 +332,43 @@ def _pdf_page_tables(lines):
         spans = _spans(cols, lines[i:end])
         gaps = sorted(a["y"] - b["y"] for a, b in zip(lines[i:end], lines[i + 1:end]) if _is_data(a) and _is_data(b))
         pitch = gaps[len(gaps) // 2] if len(gaps) >= 2 else None
-        rows, merged, k = [[c["label"] for c in cols]], {}, i
+        rows, merged, k, last = [[c["label"] for c in cols]], {}, i, None
         while k < end:
             ln = lines[k]
             cells = _place(ln["runs"], spans, 0.5 * ln["h"])
             if cells is None:
                 break                             # a run under two columns or under none: another table or the text
-            lead = lines[k - 1]["y"] - ln["y"]
-            tight = k > i and not _is_data(ln) and lead < (0.75 * pitch if pitch else 1.4 * ln["h"])
+            tight = k > i and lines[k - 1]["y"] - ln["y"] < (0.75 * pitch if pitch else 1.4 * ln["h"])
+            data = _is_data(ln)
             open_ = [c for c, a in enumerate(rows[-1]) if a.endswith(",")] if len(rows) > 1 else []
-            if len(rows) > 1 and (tight or open_ and all(c in open_ for c, b in enumerate(cells) if b)):
-                for c, b in enumerate(cells):     # a line closer than the rows are to each other, or the rest of a
-                    if b:                         # list of balls broken after a comma: more of the row above
-                        rows[-1][c] = (rows[-1][c] + " " + b).strip()
-                        merged.setdefault(len(rows) - 1, set()).add(c)
-            else:
+            if len(rows) > 1 and (tight and not data and last in ("data", "more") or
+                                  data and open_ and all(c in open_ for c, b in enumerate(cells) if b)):
+                _join(rows, merged, cells)        # closer than the rows are to each other: more of the row above (a
+                last = "more"                     # wrapped cell set at the top), or a ball list broken after a comma
+            elif data and tight and last == "own":
+                _join(rows, merged, cells, top=True)   # the line above, a row's pitch from the one before it and
+                last = "data"                     # close to this one: the top of this row's wrapped cell (set at the
+            else:                                 # bottom, Excel's way)
                 rows.append(cells)
+                last = "data" if data else "own"  # (a line of its own: a row with no ball, "Multiple | NC")
             k += 1
         above, a = [], j                          # the title: the lines just above the header, up to a wide gap
         while a >= 0 and len(above) < 3 and not (_is_data(lines[a]) and len(lines[a]["runs"]) > 2) and \
                 lines[a]["y"] - lines[a + 1]["y"] <= 3.0 * lines[a]["h"]:   # (never another table's row)
             above.insert(0, _text_of(lines[a]))
             a -= 1
-        out.append({"title": " ".join(above), "rows": rows, "merged": merged})
+        out.append({"title": " ".join(above), "rows": rows, "merged": merged, "wraps": True})
         i = max(k, i + 1)
     return out
+
+
+def _join(rows, merged, cells, top=False):
+    """A line read as part of the last row: after it, or (top) as its top, the row's text after it. The columns the
+    wrapped text is in are noted (merged): pins_of takes no name, optional function or bank from two lines."""
+    at = len(rows) - 1
+    row = rows[at]
+    rows[at] = [(a + " " + b).strip() if a and b else (a or b) for a, b in zip(row, cells)]   # the earlier line first
+    merged.setdefault(at, set()).update(c for c, v in enumerate(row if top else cells) if v)
 
 
 CAPTION = re.compile(r"(?i)^\s*(?:figure|fig\.|table|note|notes)\b|^\s*\d+(?:\.\d+)+\s")
@@ -329,22 +440,69 @@ def device_of(part, code):
     return key or None
 
 
-def names_device(texts, device):
-    """Does any of the texts name the device: one to three words in a row that read as it (iCE40 HX8K, EPM240G,
-    "EPM240 / EPM240G", M2GL090(T)), a document's own words between them skipped ("iCE40 Pinout HX8K"), a variant
-    letter after it allowed (EPM240G), never another number (EPM2400 is not EPM240)."""
+def names_device(texts, device, codes=()):
+    """Do the texts name the device: one to three words in a row that read as it (iCE40 HX8K, "EPM240 / EPM240G"), a
+    document's own words between them skipped ("iCE40 Pinout HX8K"). A letter after it only with the package code
+    (Xilinx's "xc7a35tcsg324"), or beside the device named bare: EPM240Z, EPM240G or M2GL090TS alone is another device's
+    file. Never another number (EPM2400 is not EPM240)."""
     if not device or len(device) < 4:
         return False
-    for t in texts:
-        words = [w for w in re.findall(r"[A-Z0-9]+", str(t or "").upper()) if w not in DOC_WORDS]
+    for words in _word_lists(texts):
         for i in range(len(words)):
             joined = ""
             for w in words[i:i + 3]:
                 joined += w
-                if joined.startswith(device) and not joined[len(device):][:1].isdigit():
+                if joined.startswith(device):
+                    rest = joined[len(device):]
+                    if not rest or any(rest.startswith(c) for c in codes or ()):
+                        return True
+                if not device.startswith(joined):
+                    break
+    return False
+
+
+def _word_lists(texts):
+    return [[w for w in re.findall(r"[A-Z0-9]+", str(t or "").upper()) if w not in DOC_WORDS] for t in texts]
+
+
+def _names_other(texts, device):
+    """Do the texts name another device of the device's family: one to three words in a row that begin as the device
+    does (three characters or more, a letter among them) and part from it at a digit, both there with a digit or the
+    device ended (EPM570 or EPM2400 of EPM240, ICE40HX4K of ICE40HX8K, M2GL150T of M2GL090T, XC7A100T of XC7A35T)."""
+    for words in _word_lists(texts):
+        for i in range(len(words)):
+            joined = ""
+            for w in words[i:i + 3]:
+                joined += w
+                n = next((k for k, (a, b) in enumerate(zip(joined, device)) if a != b), min(len(joined), len(device)))
+                if n >= 3 and re.search(r"[A-Z]", device[:n]) and n < len(joined) and joined[n].isdigit() and \
+                        (n == len(device) or device[n].isdigit()):
                     return True
                 if not device.startswith(joined):
                     break
+    return False
+
+
+def _tail_other(where, device):
+    """A sheet named for another density of the device's family: the shape of the device's own end (HX4K beside
+    ICE40HX8K: letters where its letters are, digits where its digits are), another name."""
+    name = _sheet_name(where)
+    if not 3 <= len(name) < len(device) or not re.search(r"\d", name) or not re.search(r"[A-Z]", name):
+        return False
+    tail = device[-len(name):]
+    return name != tail and re.sub(r"\d", "9", name) == re.sub(r"\d", "9", tail)
+
+
+def _other_package(texts, codes, count):
+    """Do the texts name another package of as many balls (FCV484 beside FG484): a word of letters and the count."""
+    if not count:
+        return False
+    mine = {re.sub(r"\d+$", "", c) for c in codes}
+    for words in _word_lists(texts):
+        for w in words:
+            m = re.fullmatch(r"([A-Z]{1,5})(\d{2,4})", w)
+            if m and int(m.group(2)) == int(count) and m.group(1) not in mine:
+                return True
     return False
 
 
@@ -363,9 +521,15 @@ def names_code(texts, device, codes):
 def _tail_named(where, device):
     """A sheet named for the device's density alone ("HX8K" of ICE40HX8K): the end of the device's name, letters and
     digits both, 4 characters or more."""
-    name = re.sub(r"[^A-Z0-9]", "", re.sub(r"^sheet\s+", "", str(where or ""), flags=re.I).upper())
+    name = _sheet_name(where)
     return len(name) >= 4 and name != device and device.endswith(name) and bool(re.search(r"\d", name)) and \
         bool(re.search(r"[A-Z]", name))
+
+
+def _sheet_name(where):
+    """A workbook sheet's name, its letters and digits alone ("" for a PDF's page or a text file)."""
+    m = re.match(r"sheet\s+(.*)$", str(where or ""), re.I | re.S)
+    return re.sub(r"[^A-Z0-9]", "", m.group(1).upper()) if m else ""
 
 
 def _kind_letters(text):
@@ -452,38 +616,108 @@ def _name(cell):
     return NOTE_MARK.sub("", re.sub(r"\s+", " ", cell or "")).strip()
 
 
+class _Refused(Exception):
+    """A table of the device's, with a pin-name column and this package's column, that can't be read whole: the file
+    gives no pins (another of its tables is never read in its place)."""
+
+
+LONE_NOTE = re.compile(r"^\s*(?:\(\d{1,2}\)|\[\d{1,2}\]|[*\u2020\u2021\u00a7]|notes?\b)", re.I)
+
+
 def pins_of(table, codes, count, file_named_code):
-    """One table -> ([(ball, name, optional, bank)], why) or (None, why)."""
+    """One table -> ([(ball, name, optional, bank)], why), or (None, why) when it has no header with a pin-name column
+    and this package's column, or no ball in that column. Raises _Refused when it has them but a row can't be read:
+    a cell that is not a list of balls, a ball with no name or given twice, a name, optional function or bank that a
+    PDF wraps over two lines (joined: merged; or left on a line of its own next to the row: no ball in it, nothing
+    but that column's text), a row's text across two of a space-aligned header's columns, two columns of this
+    package."""
     rows = table["rows"]
     h = _header_at(rows, codes, count, file_named_code)
-    if h is None or isinstance(h, str):
-        return None, h or "no header with a pin-name column and this package's column"
+    if h is None:
+        return None, "no header with a pin-name column and this package's column"
+    if isinstance(h, str):
+        raise _Refused(h)
     r, pkg, name, opt, bank, why = h
-    out, seen, merged = [], {}, table.get("merged") or {}
-    for at, row in enumerate(rows[r + 1:], r + 1):
-        if not any(row) or len(row) <= pkg:
-            continue
+    if table.get("spans") is not None:            # a space-aligned table: its rows cut at the header's columns
+        rows = _recut(table["spans"], rows, r)
+        if rows is None:
+            raise _Refused(f"{why}: a row's cell lies across two of the header's columns")
+    body = [(at, row) for at, row in enumerate(rows[r + 1:], r + 1) if any(row) and len(row) > pkg]
+    balls_at = {}
+    for at, row in body:
         balls = _balls(row[pkg])
-        if balls is None:
-            if any(BALL.fullmatch(x) for x in re.split(r"[\s,;]+", str(row[pkg]).upper()) if x):
-                return None, f"{why}: the cell {row[pkg]!r} is not a list of balls"
-            continue                              # another table's line on the page, a note, a repeated header
+        if balls is None and any(BALL.fullmatch(x) for x in re.split(r"[\s,;]+", str(row[pkg]).upper()) if x):
+            raise _Refused(f"{why}: the cell {row[pkg]!r} is not a list of balls")
+        balls_at[at] = balls or []
+    if table.get("wraps"):                        # a PDF: a cell's second line not joined to its row
+        texts = {name: "name", opt: "optional function"}
+        for k, (at, row) in enumerate(body):
+            filled = {c for c, v in enumerate(row) if v}
+            if balls_at[at] or not filled or not filled <= set(texts) - {None} or LONE_NOTE.match(" ".join(row)):
+                continue
+            near = [balls_at[b][0] for b, _ in body[max(0, k - 1):k + 2] if balls_at[b]]
+            if near:
+                c = min(filled)
+                raise _Refused(f"{why}: a line next to ball {near[0]}'s row has text in its {texts[c]} column alone "
+                               f"({row[c][:30]!r}): one cell over two lines")
+    out, seen, merged = [], {}, table.get("merged") or {}
+    for at, row in body:
+        balls = balls_at[at]
         if not balls:
-            continue
+            continue                              # another table's line on the page, a note, a pad not bonded here
         nm = _name(row[name] if name < len(row) else "")
         if not nm or len(nm) > 40 or not nm.isprintable() or not re.search(r"[A-Za-z]", nm):
-            return None, f"{why}: ball {balls[0]} has no usable name ({nm[:30]!r})"
-        if name in merged.get(at, ()):            # a PDF line read as more of this row: a name is never wrapped
-            return None, f"{why}: the name of ball {balls[0]} runs over two lines ({nm[:30]!r})"
+            raise _Refused(f"{why}: ball {balls[0]} has no usable name ({nm[:30]!r})")
+        wrapped = {name, opt, bank} & set(merged.get(at, ()))
+        if wrapped:                               # a PDF line read as part of this row: a name is never wrapped
+            what = "name" if name in wrapped else "optional function" if opt in wrapped else "bank"
+            raise _Refused(f"{why}: the {what} of ball {balls[0]} runs over two lines ({nm[:30]!r})")
         o = _name(row[opt]) if opt is not None and opt < len(row) else ""
         b = _name(row[bank]) if bank is not None and bank < len(row) else ""
         o, b = ("" if EMPTY.match(o) else o), ("" if EMPTY.match(b) else b)   # "—": none
         for ball in balls:
             if ball in seen:
-                return None, f"{why}: ball {ball} is given twice ({seen[ball]!r} and {nm!r})"
+                raise _Refused(f"{why}: ball {ball} is given twice ({seen[ball]!r} and {nm!r})")
             seen[ball] = nm
             out.append((ball, nm, o, b))
     return (out, why) if out else (None, f"{why}: no balls in it")
+
+
+def _recut(spans, rows, r):
+    """A space-aligned table's rows below its header (row r) cut at the header's columns (where its cells start): a
+    name as wide as its column leaves one space before the next ("IO_L24N_T3_RS0_FCS_B_14 0" is two cells) -> rows,
+    or None when a row with a ball in it has a cell across a column's start with no space there, or two cells in one
+    column. A row with no ball in it that can't be cut (a note under the table) is left empty."""
+    starts = [a for a, _, _ in spans[r]]
+    out = [list(x) for x in rows[:r + 1]]
+    for k in range(r + 1, len(spans)):
+        cut = _cut(spans[k], starts)
+        if cut is None:
+            if any(BALL.fullmatch(w) for w in re.split(r"[\s,;]+", " ".join(c for _, _, c in spans[k]).upper()) if w):
+                return None
+            cut = [""] * len(starts)
+        out.append(cut)
+    return out
+
+
+def _cut(cells, starts):
+    row, todo = [""] * len(starts), list(cells)
+    while todo:
+        a, b, t = todo.pop(0)
+        col = max((j for j, s0 in enumerate(starts) if s0 <= a + 1), default=None)
+        if col is None:
+            return None
+        nxt = starts[col + 1] if col + 1 < len(starts) else None
+        if nxt is not None and b > nxt:           # it runs into the next column: cut there, at a space
+            p = nxt - a
+            if not 0 < p < len(t) or t[p - 1] != " ":
+                return None
+            todo.insert(0, (nxt, b, t[p:]))
+            t = t[:p - 1]
+        if row[col]:
+            return None
+        row[col] = t
+    return row
 
 
 def named(pins):
@@ -494,16 +728,22 @@ def named(pins):
     for ball, n, opt, bank in pins:
         if n.upper() in many:
             digits = re.sub(r"^(?:B|BANK)\s*", "", bank.strip(), flags=re.I) if bank else ""
+            if not digits:                        # (a bank given on a group's first row only, or none at all)
+                raise NotThisFile(f"ball {ball} is a general I/O pin whose bank the file does not give")
             n = f"IO{digits}_{ball}" + (f"/{opt}" if opt and not EMPTY.match(opt) else "")
         out.append((ball, n))
     return out
 
 
-def read(data, part, codes, count=None, grid=None, said=()):
+def read(data, part, codes, count=None, grid=None):
     """A downloaded pin-out file -> {"pins": [{"num", "name"}], "where", "column", "device"} for the part, or raises
     NotThisFile. codes: the MPN's package code forms (outline_docs.mpn_package_codes), the first the device's split;
     count: the package's ball count; grid: the balls the read's footprint has ([name], FA.bga_balls), or None when
-    the read gave no grid; said: other words that name the file (its URL, its download name, the link's text)."""
+    the read gave no grid. Only the tables whose own heading names the device are read (_ours: their title, their
+    PDF page's heading, their sheet's name), and all of them together must give one pin a ball: what a file's notes,
+    its name or the link to it say is not enough (a migration note in another density's file, a workbook of several
+    densities whose sheet for this one doesn't read). A generic "Pin" or "Ball" column is this package's only when
+    the table's own heading names the package code and no other package of as many balls."""
     codes = [str(c).upper() for c in codes or () if c]
     if not codes:
         raise NotThisFile("the part number has no package code to find its column by")
@@ -513,43 +753,53 @@ def read(data, part, codes, count=None, grid=None, said=()):
     tabs = tables(data)
     if not tabs:
         raise NotThisFile("not a spreadsheet, text table or PDF table that could be read")
-    words = [t.get("title", "") for t in tabs] + [t.get("text", "")[:20000] for t in tabs] + \
-        [" ".join(" ".join(r) for r in t["rows"][:6]) for t in tabs] + list(said or ())
-    if kind(data) == "pdf":
-        from . import ds_route as DR
-        words += (DR.page_texts(data, 2) or [])
-    if not names_device(words, device):
-        raise NotThisFile(f"the file does not name {device}")
-    file_named_code = names_code(words, device, codes)
     found, why = [], []
     for t in tabs:
-        got, w = pins_of(t, codes, count, file_named_code)
+        where, texts = t.get("where", "table"), _heading_texts(t)
+        mine = _ours(t, device, codes)
+        if mine is not True:
+            why.append(f"{where}: {mine}")
+            continue
+        own_code = names_code(texts, device, codes) and not _other_package(texts, codes, count)
+        try:
+            got, w = pins_of(t, codes, count, own_code)
+        except _Refused as e:                     # one of the device's own tables can't be read: nothing is
+            raise NotThisFile(f"{where}: {e}") from None   # taken from the rest
         if got:
             found.append((t, got, w))
         else:
-            why.append(f"{t.get('where', 'table')}: {w}")
+            why.append(f"{where}: {w}")
     if not found:
-        raise NotThisFile("; ".join(why[:3]) or "no table")
-    own = [f for f in found if names_device([f[0].get("title", "")], device) or _tail_named(f[0].get("where", ""), device)]
-    fail = None                                   # a workbook of several devices: the sheets named for this one first;
-    for group in ([own] if own and len(own) < len(found) else []) + [found]:   # then every table (a PDF's tables
-        pins, clash = _union([got for _, got, _ in group])                      # name the device on its first page)
-        balls = [p[0] for p in pins]
-        if clash:
-            fail = fail or f"balls {clash[:6]} are in two tables under different names"
-            continue
-        if grid is not None:
-            miss, extra = sorted(set(grid) - set(balls)), sorted(set(balls) - set(grid))
-            if miss or extra:
-                fail = fail or f"its balls are not the footprint's: missing {miss[:6]}, not on it {extra[:6]}"
-                continue
-        elif count is not None and len(balls) != int(count):
-            fail = fail or f"{len(balls)} balls, the package has {count}"
-            continue
-        return {"pins": [{"num": b, "name": n} for b, n in named(pins)], "device": device,
-                "where": ", ".join(t.get("where", "") for t, _, _ in group),
-                "column": "; ".join(w for _, _, w in group)}
-    raise NotThisFile(fail)
+        raise NotThisFile("; ".join(dict.fromkeys(why[:6])) or "no table")
+    pins, clash = _union([got for _, got, _ in found])
+    if clash:
+        raise NotThisFile(f"balls {clash[:6]} are in two of its tables under different names")
+    balls = [p[0] for p in pins]
+    if grid is not None:
+        miss, extra = sorted(set(grid) - set(balls)), sorted(set(balls) - set(grid))
+        if miss or extra:
+            raise NotThisFile(f"its balls are not the footprint's: missing {miss[:6]}, not on it {extra[:6]}")
+    elif count is not None and len(balls) != int(count):
+        raise NotThisFile(f"{len(balls)} balls, the package has {count}")
+    return {"pins": [{"num": b, "name": n} for b, n in named(pins)], "device": device,
+            "where": ", ".join(dict.fromkeys(t.get("where", "") for t, _, _ in found)),
+            "column": "; ".join(dict.fromkeys(w for _, _, w in found))}
+
+
+def _heading_texts(table):
+    return [table.get("title", ""), table.get("heading", ""), table.get("where", "")]
+
+
+def _ours(table, device, codes):
+    """Is a table the device's own -> True, or why not. Its heading (title, page heading, sheet name) names the device
+    (names_device), or its sheet is named for the device's density alone (_tail_named), and names no other device of
+    the family (a file of two densities' pins is not read: which rows are whose is not said)."""
+    texts, where = _heading_texts(table), table.get("where", "")
+    if not (names_device(texts, device, codes) or _tail_named(where, device)):
+        return f"its heading does not name {device}"
+    if _names_other(texts, device) or _tail_other(where, device):
+        return f"its heading names another device of the family beside {device}"
+    return True
 
 
 def _union(groups):
@@ -613,30 +863,32 @@ FILE_TAIL = re.compile(r"(?i)\.(?:xlsx|xls|csv|txt|pdf)$")
 
 def page_links(html, base, device, codes=(), hosts=(), found_for=False):
     """The links of a web page (html, served from base) that can be the device's pin-out file -> [(url, words)], the
-    words being the link's text and its file name (they may name the device: read's `said`). On the page's own host
+    words being the link's text and its file name. On the page's own host
     (or one of hosts; a leading "www." aside) only. The link must name the device (names_device: "iCE40 Pinout HX8K")
     and say it is a pin-out (PINOUT_WORDS), or name the device and its package code in its file name. found_for: the
     page was itself found as the device's pin-out page (a document page a search gave): a link naming the device that
     is a file (.pdf, .xlsx, .xls, .csv, .txt, in its address or its text) is enough."""
-    from urllib.parse import unquote, urljoin, urlparse
-    from .outline_docs import _Links, PAGE_OTHER
+    from urllib.parse import unquote, urldefrag, urljoin, urlparse
+    from .outline_docs import _Links, MAX_PAGE_HTML, PAGE_OTHER
 
-    def host(u):
+    def host(u):                                  # (its port too: another port of the host is another server)
         try:
-            h = (urlparse(u).hostname or "").lower()
+            p = urlparse(u)
+            h, port = (p.hostname or "").lower(), p.port
         except ValueError:
             return None
-        return h[4:] if h.startswith("www.") else h
+        return (h[4:] if h.startswith("www.") else h) + (f":{port}" if port else "")
     own = {h for h in [host(base)] + [host(u) for u in hosts or ()] if h}
     text = html.decode("utf-8", "replace") if isinstance(html, bytes) else str(html or "")
     out, seen = [], set()
-    for href, said in _Links(text).links:
-        try:
-            url = urljoin(base, href.strip())
+    for href, said in _Links(text[:MAX_PAGE_HTML]).links:
+        try:                                      # (its #part dropped, a space in it written %20: one file once)
+            url = re.sub(r"\s", lambda m: "%{:02X}".format(ord(m.group())), urldefrag(urljoin(base, href.strip()))[0])
             u = urlparse(url)
         except ValueError:
             continue
-        if u.scheme not in ("http", "https") or host(url) not in own or url in seen or url == base:
+        if u.scheme not in ("http", "https") or host(url) not in own or url in seen or \
+                url == urldefrag(str(base or ""))[0]:
             continue
         name = unquote(u.path.rsplit("/", 1)[-1])
         words = f"{said} {name}".strip()

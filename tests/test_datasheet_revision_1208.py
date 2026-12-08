@@ -69,3 +69,52 @@ def test_only_the_whole_part_number_counts_further_in():
     assert D.named_further_in(texts, PART) is False
     assert D.named_further_in(None, PART) is None                             # no text layer: can't tell
     assert D.named_further_in([FAMILY] * 5, "") is None
+
+
+def test_a_board_guide_a_sibling_line_or_related_products_are_no_family_sheet():
+    # an evaluation board's user guide: the family on page 1, the part in its bill of materials at the back
+    guide = ["iCE40HX-8K Breakout Board User Guide. Evaluation board for the iCE40 FPGA family." + FILLER] + \
+            ["Board layout, jumpers and headers, programming the board." + FILLER] * 6 + \
+            ["Appendix B. Bill of Materials. Part Number ICE40HX8K-CT256 FPGA; FT2232H; N25Q032." + FILLER]
+    assert D.named_further_in(guide, "ICE40HX8K-CT256") is False
+    # a sibling line's "pin-compatible devices", another gate's "related products": no ordering table names them
+    sib = ["STM32F101x8 STM32F101xB Access line, ARM-based 32-bit MCU." + FILLER] * 5 + \
+          ["Pin-compatible devices: STM32F103C8T6 (performance line), STM32F102C8T6." + FILLER]
+    assert D.named_further_in(sib, "STM32F103C8T6") is False
+    logic = ["SN74LVC1G08 Single 2-Input Positive-AND Gate." + FILLER] * 5 + \
+            ["Ordering information: SN74LVC1G08DBVR. Related products: SN74LVC1G04DBVR inverter." + FILLER]
+    assert D.named_further_in(logic, "SN74LVC1G04DBVR") is False          # its first pages call it no family's sheet
+    # the part number made of two table cells ("iCE40HX8K | BG121") is not the part number
+    cells = [FAMILY] * 5 + ["Ordering Information. Device | Package: iCE40HX8K  BG121 CB132 CT256" + FILLER]
+    assert D.named_further_in(cells, PART) is False
+
+
+def test_a_range_is_two_part_numbers_alike_the_second_after_the_first():
+    for text, part in (("AD5272/74. 1024-/256-Position digital rheostats", "AD5274BRM"),
+                       ("ADM2582E-2587E isolated RS-485 transceivers", "ADM2587EBRWZ"),
+                       ("MAX3221E-3223E RS-232 transceivers", "MAX3222ECPN")):
+        assert D.mentions_part([text + FILLER], part) is True, text
+    for text, part in (("LM2596-3.3, LM2596-5.0, LM2596-12 and LM2596-ADJ versions", "LM2595S-5.0"),
+                       ("MAX1724-15 output", "MAX1720EUT")):
+        assert D.mentions_part([text + FILLER], part) is False, text
+
+
+def test_a_pdf_that_is_no_family_sheet_is_never_read_whole():
+    from ecadlib import ds_route as DR
+    other = ["TPS62130 3-V to 17-V 3-A Step-Down Converter" + FILLER] * 200
+    pdf = TB.pdf_with(other)
+    asked, was = [], DR.page_texts
+
+    def counted(data, limit=None):
+        asked.append(limit)
+        return was(data, limit)
+    DR.page_texts = counted
+    D._FURTHER.clear()                                                    # (another test read the same PDF)
+    try:
+        assert D.named_in_family_sheet(pdf, "SRP4020-2R2M") is False
+        assert asked == [D.MENTION_PAGES], asked                           # its first pages only
+        fam = TB.pdf_with(_family_sheet(6))
+        assert D.named_in_family_sheet(fam, PART) is True and D.named_in_family_sheet(fam, PART) is True
+        assert asked[1:] == [D.MENTION_PAGES, D.FURTHER_PAGES, D.MENTION_PAGES], asked   # read further once
+    finally:
+        DR.page_texts = was
