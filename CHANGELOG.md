@@ -402,6 +402,37 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
 - **Record files holding the wrong kind of JSON** (`null`, a list): `librarian_state.json`, `library.usage.json` and
   a DbLib folder's `ecadlib_sync.json` are named in a plain message, as a file that is not JSON at all already was.
 - **A designator or quantity with thousands of digits** no longer stops the run.
+- **Parts held although both datasheet reads said the same thing** (110-part benchmark, 2026-12-07) now build.
+  The cross-check took a pin named in words by one read and by its short form in the other ("collector TR2; base TR1
+  and TR2" and "C2/B1/B2") for a disagreement, when every function of the short name names a phrase of the words and
+  every phrase is named; and the same for a common anode listed as "a1, a2" against "A". A pin one read names only by
+  its own number ("PIN 1") is no disagreement, but then the pin names count as unchecked, never agreed (a pin whose id
+  is letters, such as a shield "S1" or a tab "TAB", named by its id is still a name, and a name the numbered read gives
+  another pin still differs). A two-row
+  no-lead package whose second read gives the body and exposed pad the other way round now agrees when that way round
+  is no part (AT24CS01-MAHM: the turned pad and both terminals are longer than the body across the rows, and the
+  builder refuses it). A swapped pin, a short name that fits two pins or only part of a pin, or a turn the numbers
+  allow both ways still holds the part.
+- **A ceramic DIP is no longer held for a body "through its pin holes".** Its body is as wide as its row spacing, so
+  the outline's edges lie on the rows; a plain DIP's body centred on its two columns (within a hole of them) and as
+  wide as the body the read gives is now left out of that check for the columns, not its ends (UCC1895J builds
+  KiCad's pads).
+- **TI's image-only land pattern page goes with the drawing even when the page budget is full** (two pages at most,
+  after a drawing continuation page that went): TLC5951DAP's thermal land page was left out because two pin pages and
+  the ordering page had filled the budget.
+- **Datasheets whose text comes out as glyph codes are read** ("/G73/G82/G70" for "IRF", "/c39/c36" for "DA"), in
+  the character order whose text reads as a datasheet's words: International Rectifier's IRFS4115 package outline
+  page was invisible to the page picker.
+- **A read's one feedback turn now goes wherever its route stops on the answer.** It went only where the route
+  would stop on a failed answer, so a read the route kept with its land written in the notes only (BCV61, at 6 of 13
+  pages) was never asked for it. An answer whose `other_json` came back empty, naming nothing unresolved, is now
+  asked once for its pin count, land, pin places, tab and pad table, or to name what the pages do not print. The
+  turn's answer is kept only when the route rates it at least as well, would stop on it too and ranks it no lower
+  than an earlier step's answer: a worse retry never replaces the answer the route kept.
+- **The kicad-v1 errata gain C3D08060G and BCV61**, two parts a fresh read can now build: C3D08060G is scored against
+  Wolfspeed's own recommended land (Rev. H p5: lead pads 1.540 x 3.556, tab 10.668 x 8.890, about a millimetre off
+  KiCad's TO-263-2_TabPin1), as C3D02065E is; BCV61's pin 1 named "C2/B1/B2" is the datasheet's "collector TR2; base
+  TR1 and TR2", where KiCad names only the collector. Both checked by hand against the PDFs the 2026-12-06 run read.
 
 ### Changed
 
