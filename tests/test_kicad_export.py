@@ -172,6 +172,9 @@ def test_include_held_reads_datasheet_schlib_back():
         assert items["DSPART1"]["status"] == "held" and items["DSPART1"]["source"]["symbol"].startswith("datasheet:")
         out = Path(d) / "kicad"
         rep = X.export(plan, out, "lib", include_held=True, http=http, log=lambda *a: None)
+        # EEPART1 (SOT-23) is read too since EasyEDA builds last, and the fake read answers every part with DSPART1's
+        # QFN: the release check held it for that (the reviewer's --allow released it anyway)
+        assert any("part search package names SOT-23" in f for f in items["EEPART1"]["allow"]["failures"])
         assert not rep["errors"] and not rep["skipped"], (rep["errors"], rep["skipped"])
         row = next(r for r in rep["parts"] if r["part"] == "DSPART1")
         assert "SchLib read back" in row["symbol"], row

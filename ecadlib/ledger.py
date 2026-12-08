@@ -687,7 +687,13 @@ def load_usage(folder):
     p = Path(folder) / USAGE
     if not p.is_file():
         return {"schema_version": SCHEMA_VERSION, "projects": {}}
-    data = json.loads(p.read_text(encoding="utf-8"))
+    from .fsutil import read_state                 # null / a list / projects that is not a table: said, exit 2
+    data = read_state(p, "the library's where-used record", keys={"projects": dict, "schema_version": int})
+    if not all(isinstance(r, dict) and isinstance(r.get("parts") or {}, dict)
+               and all(isinstance(x, dict) for x in (r.get("parts") or {}).values())
+               for r in (data.get("projects") or {}).values()):
+        from .fsutil import StateError
+        raise StateError(f"{p}: not the library's where-used record (a project's row is not a table of parts)")
     if int(data.get("schema_version") or 1) > SCHEMA_VERSION:
         from . import migrate as MG
         raise MG.SchemaTooNew(f"{p} was made by a newer ecadlib (usage schema {data.get('schema_version')}): upgrade ecadlib")
