@@ -359,6 +359,7 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
 - **Held parts written with `--include-held`** are marked in the footprint and the KiCad database row as well as
   the symbol. A footprint is marked only when every part using it in that export is held.
 - **`dedupe`, `step-gen` and `check`** say what is wrong with a wrong or cut-off file instead of "internal error".
+- **EasyEDA footprints are checked before they are used.** The live 110-part benchmark built 10 parts wrong, every one from an EasyEDA footprint (a 9-pad LFPAK33, a power package numbered another way, chip and QFP lands that are not the standard land). An EasyEDA footprint is now compared with the standard land of its package when there is one: pads numbered or placed otherwise and it is not used, nor EasyEDA's symbol, and the next source builds the part; the same pads sized otherwise and the standard land is built instead, keeping EasyEDA's symbol (a chip resistor or capacitor is then built by the standard source alone; a diode or LED keeps EasyEDA's own land). Pad numbers that do not fit the pin count any package name gives (the BOM's, the part search's, EasyEDA's own) are refused, as is a tab numbered past the leads in place of a cut lead. EasyEDA's symbol beside another source's land is used only when EasyEDA's own footprint is that land. EasyEDA parts are still held for a person's look; this stops a wrong one being built at all. Replaying the benchmark's 10 real EasyEDA answers: 6 now match KiCad, BTS6143D is refused (Infineon numbers its tab 3, EasyEDA 6), and the other 3 were checked against the makers' datasheets: none is a bad land. The benchmark now scores a part right by a land checked by hand in the errata whichever source built it (ISL8117FVEZ's 3 x 3 mm exposed pad), and LTV-352T's Lite-On land was added to the errata. The benchmark report now says how many built-wrong parts were held.
 - **`assistant_read` with a page range far past the datasheet** (`"1-99999999999"`) no longer uses all memory and
   takes the MCP server down: the range is cut to the read's pages first.
 - **A sign-off comment, role or part that starts with `--`** (asked over MCP) no longer ends your Yes with a network
@@ -455,6 +456,20 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
 
 - Expect more holds: these checks hold some correct parts too (for example an MLCC from a maker ecadlib has no
   part-number rule for, with no dielectric on the line).
+
+- **EasyEDA is asked last.** Every EasyEDA conversion is held until a person has compared it, so EasyEDA answering
+  first kept parts held that the standard table or the datasheet read could have built: in the live 110-part
+  benchmark of 2026-12-07 (`--sources easyeda,standard,datasheet`) 10 parts were held on EasyEDA answers while the
+  parts built from datasheet reads were 34 of 34 right. EasyEDA now builds only what the other sources could not,
+  whatever `[sources] order` or `--sources` says, and the default order is `kicad, standard, datasheet, easyeda`. Its
+  facts (LCSC's datasheet link, maker, package) are still taken at its place in the order, so the datasheet read finds
+  the same links as before. EasyEDA's symbol beside another source's land now also needs the same pitch and spread of
+  pads. Parts held on an EasyEDA answer by an earlier version are built again on the next run. Expect more datasheet
+  reads (and their cost) on BOMs with LCSC numbers: a part EasyEDA would have built and held is now read first. EasyEDA's
+  own package label (the part search's case when only EasyEDA gave one) no longer picks or confirms a standard land:
+  it is a CAD label, not a distributor's listing, and with EasyEDA last the standard table would otherwise have
+  released such parts with no second source. Changing the default order changes the rules' fingerprint, so
+  `ecadlib rebuild` reports that the library rules changed.
 
 ## [0.4.1] - 2026-11-22
 
