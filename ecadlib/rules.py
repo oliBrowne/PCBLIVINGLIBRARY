@@ -27,7 +27,9 @@ CAT_REF = {"Resistors": "R", "Capacitors": "C", "Inductors": "L", "Diodes": "D",
            "Connectors": "J", "ICs": "U", "Misc": "U", "Thermistors": "TH",
            "Varistors": "RV"}
 PASSIVES = ("Resistors", "Capacitors", "Inductors")          # the categories with a generic symbol and a synthetic name
-DEFAULT_SOURCES = ("kicad", "easyeda", "standard", "datasheet")   # standard: ecadlib.stdparts (offline, before Claude)
+DEFAULT_SOURCES = ("kicad", "standard", "datasheet", "easyeda")   # standard: ecadlib.stdparts (offline, before Claude)
+# easyeda last (Oliver 2026-12-07): every EasyEDA conversion is held for a person's look, so it builds only what no
+# other source could; the librarian asks it last whatever the order (librarian.build_order)
 # store: the shared store of checked parts (ecadlib.store_client). Never in the default order and never written by
 # `ecadlib init`: it runs first by itself whenever [store] url is set (accept = "off" turns it off); an explicit order
 # may name it (harmless)
@@ -242,9 +244,9 @@ def read_file(f):
     f = Path(f)
     data = f.read_bytes()
     try:
-        if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
-            return data.decode("utf-16")
-        return data.decode("utf-8-sig")
+        text = data.decode("utf-16") if data[:2] in (b"\xff\xfe", b"\xfe\xff") else data.decode("utf-8-sig")
+        return text.replace("\r\n", "\n").replace("\r", "\n")   # as read_text does: Windows writes CRLF, and a
+        #                                                          caller that compares or rewrites the text must not see it
     except UnicodeDecodeError as e:
         raise RulesError(f"{f}: not UTF-8 text (byte {e.start}: {data[e.start:e.start + 1]!r}); save it as UTF-8 "
                          "(Notepad: Save as, Encoding UTF-8)") from None

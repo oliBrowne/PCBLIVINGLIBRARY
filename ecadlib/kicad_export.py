@@ -83,16 +83,34 @@ def libname(s):
 
 class PlanError(ValueError):
     """plan.json is not a librarian plan, or an entry in it is malformed (exit 2, nothing written)."""
+    plain_error = True                         # cliutil.friendly: the message as it is, never "internal error"
+    hint = "is this the right file? plan.json is written by `ecadlib librarian`"
 
 
-def check_plan(items, plan):
+def load_plan(plan):
+    """A plan file's parts, for a command that reads or records into a plan (approve, parity, resolve, review, part,
+    where-used, the librarian's own re-run): a JSON list of parts, each with a name. Any other JSON (another of
+    ecadlib's files picked by mistake, null, {}) is PlanError, said in plain words (exit 2), before anything is
+    done. The publishers check every field as well (check_plan without names_only)."""
+    items = json.loads(Path(plan).read_text(encoding="utf-8"))
+    check_plan(items, plan, names_only=True)
+    return items
+
+
+def check_plan(items, plan, names_only=False):
     """A librarian plan: a list of part entries, each with a name and symbol / footprint / parameters of the right
-    shape. Raises PlanError naming the entry and field at fault (a hand edit gone wrong), before anything is written."""
+    shape. Raises PlanError naming the entry and field at fault (a hand edit gone wrong), before anything is written.
+    names_only: only that it is a list of parts, each with a "name" (load_plan). A blank name is taken there: the
+    librarian and `altium365 plan` have written held parts named "" (a BOM row that names nothing), and the commands
+    that read a plan back (the re-run, approve status, parity, resolve list) must read what was written."""
     if not isinstance(items, list):
         raise PlanError(f"{plan}: not a librarian plan (expected a list of parts, got a JSON {type(items).__name__})")
     for k, it in enumerate(items, 1):
-        if not isinstance(it, dict) or not isinstance(it.get("name"), (str, int, float)) or not str(it["name"]).strip():
+        named = isinstance(it, dict) and isinstance(it.get("name"), (str, int, float)) and not isinstance(it["name"], bool)
+        if not named or not names_only and not str(it["name"]).strip():
             raise PlanError(f"{plan}: entry #{k} is not a part (a part needs a \"name\")")
+        if names_only:
+            continue
         for f in ("symbol", "footprint", "source", "change"):
             if (f in ("symbol", "footprint") or it.get(f) is not None) and not isinstance(it.get(f), dict):
                 raise PlanError(f"{plan}: {it['name']}: \"{f}\" must be an object")
@@ -250,14 +268,36 @@ def plan_fields(item, lib, fp_name, props, rules=None):
 HELD_MARK = "HELD, NOT RELEASED"
 
 
+def held_text(desc, reasons):
+    """(description, status) for a held part written because --include-held asked: the description starts with HELD,
+    NOT RELEASED and the first reason; the status carries all of them. The same words in the symbol, the footprint
+    and the database row."""
+    why = "; ".join(str(r) for r in reasons or [] if r) or "it did not pass the release check"
+    desc = str(desc or "")
+    desc = desc if desc.startswith(HELD_MARK) else f"{HELD_MARK} ({why[:120]}). {desc}".strip()
+    return desc, f"{HELD_MARK}: {why}"[:400]
+
+
+def mark_held_footprint(text, reasons):
+    """A .kicad_mod's text with its description (descr, which the footprint chooser shows) marked as held."""
+    tree = sexpr.parse(text, keep_quotes=True)
+    node = next((x for x in tree if isinstance(x, list) and x and str(x[0]) == "descr"), None)
+    desc = held_text(str(node[1]) if node and len(node) > 1 else "", reasons)[0]
+    if node is not None:
+        node[1:] = [Q(desc)]
+    else:                                      # no description yet: after the header (version, generator, layer)
+        k = next((i for i, x in enumerate(tree) if isinstance(x, list) and x and str(x[0]) not in
+                  ("version", "generator", "generator_version", "layer")), len(tree))
+        tree.insert(max(k, 2), ["descr", Q(desc)])
+    return sexpr.dumps(tree) + "\n"
+
+
 def mark_held(sym, reasons):
     """A held part written by --include-held, marked in the symbol itself (full review 2026-11-10: it sat in the same
     library as the released parts with nothing in KiCad to tell them apart): the description, which the symbol chooser
     shows, starts with HELD, NOT RELEASED and the first reason, and an 'ecadlib Status' field carries all of them."""
-    why = "; ".join(str(r) for r in reasons or [] if r) or "it did not pass the release check"
-    desc = next((str(p[2]) for p in sexpr.find(sym, "property") if p[1] == "Description"), "")
-    desc = desc if desc.startswith(HELD_MARK) else f"{HELD_MARK} ({why[:120]}). {desc}".strip()
-    return set_fields(sym, [("Description", desc), ("ecadlib Status", f"{HELD_MARK}: {why}"[:400])])
+    desc, status = held_text(next((str(p[2]) for p in sexpr.find(sym, "property") if p[1] == "Description"), ""), reasons)
+    return set_fields(sym, [("Description", desc), ("ecadlib Status", status)])
 
 
 def set_fields(sym, fields):
@@ -1345,6 +1385,7 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
         held.append((it, why))
 
     fp_undo = {}                               # footprint name -> (file, bytes before | None, written-hash before | None)
+    held_why = {}                              # part written while held (--include-held) -> its reasons
 
     def undo_fp(fpn):
         """Take back the footprint file this run wrote for a part that is held after all."""
@@ -1554,12 +1595,21 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
                     notes.append(f"symbol pins without a pad in {row['footprint']}: {', '.join(missing)}")
                     row["held"] = True
             if row["held"]:                    # --include-held: the library says so where the part is picked
-                mark_held(sym, (it.get("hold_reasons") if status == "held" else None) or why or notes)
+                held_why[it["name"]] = (it.get("hold_reasons") if status == "held" else None) or why or notes
+                mark_held(sym, held_why[it["name"]])
             symbols[sname] = sym
             row["symbol"] = how
         except Exception as e:
             rep["errors"].append(f"symbol {it['name']}: {type(e).__name__}: {e}")
         rep["parts"].append(row)
+    for fpn in sorted(fp_undo):                # a footprint this run wrote that only held parts use says so as well
+        users = [r for r in rep["parts"] if r.get("footprint") == fpn and r.get("symbol")]
+        if users and all(r.get("held") for r in users):   # (one a released part uses too stays as released)
+            f = pretty / f"{fpn}.kicad_mod"
+            try:
+                put(f, mark_held_footprint(f.read_text(encoding="utf-8"), held_why.get(users[0]["part"])))
+            except (OSError, ValueError, IndexError) as e:
+                rep["warnings"].append(f"footprint {fpn}: used only by held parts, and could not be marked as held ({e})")
     taken = set()                              # held parts exported before and not kept: not "left the plan"
     for it, why in held:
         if not keep(it, why) and it["name"] in before:

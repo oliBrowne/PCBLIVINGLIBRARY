@@ -905,10 +905,15 @@ def pick_pages(texts, budget, part=None, package=None, marks=None, first=None):
             add(j, "drawing (continued)")
             # image-only pages right after it: TI's land pattern page for the same package has no text layer
             # (TLC5951DAP p51, "LAND PATTERN DATA - DAP", live benchmark 2026-10-21: never sent, so the thermal land
-            # was never read); up to two more
+            # was never read); up to two more, past the page budget as a continued pin table goes (12-07 run: two pin
+            # pages and the ordering page had filled the budget, and p51 was left out again)
             for k in (j + 1, j + 2):
                 if k < len(rows) and rows[k]["blank"] and not rows[k]["other"]:
-                    add(k, "drawing (continued, no text layer)")
+                    if len(keep) >= budget and k + 1 not in keep and j + 1 in keep:   # (only after a page that went)
+                        keep.append(k + 1)
+                        why.setdefault(k + 1, []).append("drawing (continued, no text layer, over the page budget)")
+                    else:
+                        add(k, "drawing (continued, no text layer)")
                 else:
                     break
     extra = 0
@@ -1209,7 +1214,10 @@ def unread_copper(spec):
     num = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool)
     out = []
     dip = None
-    for u in (spec or {}).get("unresolved") or []:
+    ruled = set(map(str, rule_sized_copper(spec or {})))   # a header's pad copper, sized by KiCad's rule: built, with
+    for u in (spec or {}).get("unresolved") or []:          # a note saying so (librarian)
+        if str(u) in ruled:
+            continue
         top = named_field(u)
         if top in ("drill", "hole", "holes", "land") and not DIP_PLACE.search(str(u)):   # a plain DIP's hole and
             # pad sizes: KiCad's standard ones fill them (never where the pins are: positions, rows, pitch)
@@ -1220,7 +1228,9 @@ def unread_copper(spec):
         if top in NOT_COPPER + ADVISORY or top not in SCHEMA["properties"]:
             continue
         v = spec.get(top)
-        if top in FEATURES:
+        if top == "pad_table" and "_pad_table_" not in "_" + re.sub(r"[^a-z0-9]+", "_", str(u).lower()) + "_":
+            why = "the pads would be built as the read guessed them"   # some pad's place, number or size (PAD_WORD)
+        elif top in FEATURES:
             why = "the part would be built without it" if v in (None, [], {}) else "it would be built as the read guessed it"
         elif num(v) or isinstance(v, dict) and (num(v.get("nom")) or num(v.get("min")) and num(v.get("max"))):
             if ONLY_LIMITS.search(str(u)):
@@ -1230,6 +1240,89 @@ def unread_copper(spec):
             continue
         out.append(f"unresolved: {u}: the read could not read it, and {why}")
     return out
+
+
+# an unresolved note that says only that a pad's copper size is not printed (its diameter, annular ring, land): every
+# word one of these, no number (review B 2026-12-06: notes with a second unknown, an ambiguous hole, another variant's
+# drawing, a tolerance, mounting pegs, "neither pad nor hole", still hold as the pads)
+PAD_COPPER_WORDS = frozenset("pad pads copper annular ring rings diameter diameters dia size sizes land lands not no "
+                             "given printed shown specified dimensioned stated indicated on the drawing pc pcb board "
+                             "layout pattern recommended footprint only hole holes gives prints are is".split())
+PAD_COPPER_CORE = frozenset("annular ring rings copper diameter diameters dia size sizes".split())
+HEADER_PITCH_MAX = 2.54 + 0.01   # a wire-to-board header's pitch: KiCad sizes its pads by the connector rule
+
+
+def pad_copper_only(u):
+    """An unresolved note that says only that a pad's copper size is not printed: every word in PAD_COPPER_WORDS, no
+    number, a copper word in it, and, clause by clause (split at ; , . and brackets), a hole named only as what alone
+    is given ("only the hole diameter", never "hole not given" or "only pad size given, hole not given") and every
+    clause that says something is not there naming the copper ("drawing is not the recommended footprint" is a second
+    unknown). Review 2026-12-08: "only" anywhere in the note let a doubted hole through."""
+    t = str(u)
+    words = re.findall(r"[^\W\d_]+", t.lower())
+    if not words or re.search(r"\d", t) or not set(words) <= PAD_COPPER_WORDS or not set(words) & PAD_COPPER_CORE \
+            or not set(words) & {"not", "no", "only"}:       # ("pad size is given" says nothing is missing)
+        return False
+    for clause in re.split(r"[;,.()\[\]]", t.lower()):
+        cw = set(re.findall(r"[^\W\d_]+", clause))
+        negated = bool(cw & {"not", "no"})
+        if cw & {"hole", "holes"} and ("only" not in cw or negated):
+            return False
+        if negated and not cw & PAD_COPPER_CORE:
+            return False
+    return True
+
+
+def rule_sized_pads(spec):
+    """Every through-hole pin pad of the read's pad table has a hole and no size of its own, the read gives the drill
+    (the hole is the drawing's) and no note doubts it, and the pins stand in straight rows at one pitch of 2.54 mm or
+    less (a wire-to-board header, S28B-PHDSS): footprint_adv.tht_pad_size sizes them by KiCad's connector rule, as
+    KiCad's own footprints of such headers are sized. Only a connector read (a TO-92 at 1.27 mm, an LED or a DIP
+    drawn as a pad table are not headers: KiCad's lands for them are not that rule's), in one row or two rows on one
+    grid (not staggered)."""
+    from . import footprint_adv as FA
+    if spec.get("package_type") != "connector" or not spec.get("pad_table") or not spec.get("drill") or any(
+            re.match(r"\s*(drill|holes?)\b", str(x), re.I) for x in spec.get("unresolved") or []):
+        return False
+    try:
+        pads = FA.table_layout(spec)[0]
+    except Exception:                                 # noqa: BLE001 -- a table that cannot be laid out: not this rule
+        return False
+    pins = [p for p in pads if p["role"] == "pin"]
+    if len(pins) < 2 or len(pins) != len(pads) or any(p["kind"] != "thru_hole" or not p.get("auto_size") for p in pins):
+        return False
+    r3 = lambda v: round(v, 3)
+    for row_of, along_of in (("y", "x"), ("x", "y")):  # rows along x (one or two y values), else along y
+        rows = {}
+        for p in pins:
+            rows.setdefault(r3(p[row_of]), set()).add(r3(p[along_of]))
+        if len(rows) <= 2:
+            short, long_ = sorted(rows.values(), key=len)[0], sorted(rows.values(), key=len)[-1]
+            if not short <= long_:                    # two rows off each other's grid: staggered
+                return False
+            break
+    else:
+        return False
+    steps = []
+    for p in pins:
+        along = [abs(q["x"] - p["x"]) for q in pins if q is not p and abs(q["y"] - p["y"]) < 1e-6] + \
+                [abs(q["y"] - p["y"]) for q in pins if q is not p and abs(q["x"] - p["x"]) < 1e-6]
+        if not along:
+            return False
+        steps.append(min(along))
+    return max(steps) <= HEADER_PITCH_MAX and max(steps) - min(steps) <= 0.05
+
+
+def rule_sized_copper(spec):
+    """The read's notes that only its pad copper is not printed (pad_copper_only), on a header whose pads KiCad's
+    connector rule sizes (rule_sized_pads): built, with a note, and released like any read (Oliver 2026-12-08, "Yes,
+    and release them"), not held unbuilt as a guess. [] otherwise."""
+    notes = [u for u in (spec or {}).get("unresolved") or [] if named_field(u) == "pad_table" and pad_copper_only(u)]
+    # a second unknown in a note of its own (an ambiguous hole, another variant's drawing, mounting pegs, row spacing):
+    # the read is not sure of more than the copper, so nothing stands in for it (review 2026-12-08)
+    if not notes or any(str(u) not in set(map(str, notes)) for u in open_unresolved(spec)):
+        return []
+    return notes if rule_sized_pads(spec) else []
 
 
 # check_pad_table's numbering errors (datasheet.py writes them "pad_table: ..."): no pin 1, a pad listed twice, a count
@@ -1256,7 +1349,7 @@ def named_field(u):
     ('lead span' is lead_span), the longest name at the earliest place, one that changes copper before an advisory
     one; an exposed pad by its usual words (EP, thermal pad). '' when it names none."""
     from .datasheet import SCHEMA
-    from .crosscheck import EP_WORDS
+    from .crosscheck import EP_TEXT
     known = (set(SCHEMA["properties"]) | set(ADVISORY)) - {"unresolved"}
     top = unresolved_field(u).split(".")[0].lower()
     if top in known:
@@ -1266,7 +1359,14 @@ def named_field(u):
     copper = [f for _, _, f in found if f not in NOT_COPPER + ADVISORY]
     if copper or found:
         return copper[0] if copper else found[0][2]
-    return "exposed_pad" if EP_WORDS.search(str(u)) or re.search(r"\bEP\b", str(u)) else ""
+    if EP_TEXT.search(str(u)) or re.search(r"\bEP\b", str(u)):
+        return "exposed_pad"
+    return "pad_table" if PAD_WORD.search(str(u)) else ""
+
+
+# an entry about some pad that names no field ("pad numbering", "pad 4 X position", "pad (annular ring) diameter"):
+# the pads (named_field: pad_table), never the exposed pad unless EP_TEXT says so
+PAD_WORD = re.compile(r"\bpads?\b", re.I)
 
 
 # an unresolved entry that says the thing does not apply to this part: nothing was guessed
@@ -1545,23 +1645,45 @@ def page_texts(data, limit=None):
 # less 29. Microchip's package drawing pages are written so (MCP1725, MCP test 2026-12-01): their "8-Lead Plastic
 # Small Outline (SN) [SOIC]" was not text to the page picker, so the SOIC drawing was never sent and the read failed
 _GLYPHS = re.compile(r"(?:/g\d{1,3})+")
+# the same fonts named another way (IRFS4115, International Rectifier, 12-07 benchmark run): "/c<n>" in the Mac order
+# as "/g<n>" ("/c39/c36/c55/c40" DATE), and "/G<n>" as the plain character code ("/G73/G82/G70/G83" IRFS): its D2Pak
+# outline page was not text to the page picker and was never sent on the first try. Which order such a font uses is
+# not known beforehand, so each order is tried and the one whose runs read as a datasheet's words is taken
+# (_GLYPH_WORDS), or none (review 12-07: letters alone are no evidence, any order gives letters)
+_GLYPH_RUNS = {"/c": re.compile(r"(?:/c\d{1,3})+"), "/G": re.compile(r"(?:/G\d{1,3})+")}
+_GLYPH_ORDERS = (29, 0)                     # the code's offset to its character: the Mac order, the plain code
+_GLYPH_WORDS = re.compile(r"(?<![A-Za-z])(?:package|outline|dimensions?|drawing|lead|pins?|pads?|land|pattern|notes?|"
+                          r"millimeters?|inch(?:es)?|view|table|code|date|part|number|marking|information|recommended|"
+                          r"footprint|plastic|body|tape|reel|device|circuit|current|voltage|test|typical|fig)"
+                          r"(?![A-Za-z])", re.I)
+
+
+def _glyph_word(m, tag, off):
+    """One run of glyph names as characters at that offset; a code outside printable ASCII is dropped."""
+    return "".join(chr(int(n) + off) for n in m.group(0).split(tag)[1:] if 32 <= int(n) + off <= 126)
 
 
 def _glyph_names(text):
     """The page's text with glyph-name runs written as characters, when the page's longer runs read as words in that
     order (so the font is one of these); otherwise the text as it was. A glyph outside the order (Microchip's "±"
-    and "°") is dropped."""
-    if "/g" not in text:
-        return text
+    and "°") is dropped. "/c" and "/G" runs: in the order whose longer runs give at least two of a datasheet's
+    common words, more than the other order gives (_GLYPH_WORDS)."""
+    if "/g" in text:
+        def word(m):
+            return "".join(chr(int(n) + 29) for n in m.group(0).split("/g")[1:] if 3 <= int(n) <= 97)
 
-    def word(m):
-        s = "".join(chr(int(n) + 29) for n in m.group(0).split("/g")[1:] if 3 <= int(n) <= 97)
-        return s
-
-    runs = [m for m in _GLYPHS.finditer(text) if m.group(0).count("/g") >= 4]
-    if not any(sum(c.isalpha() for c in word(m)) >= 3 for m in runs):
-        return text
-    return _GLYPHS.sub(word, text)
+        runs = [m for m in _GLYPHS.finditer(text) if m.group(0).count("/g") >= 4]
+        if any(sum(c.isalpha() for c in word(m)) >= 3 for m in runs):
+            text = _GLYPHS.sub(word, text)
+    for tag, rx in _GLYPH_RUNS.items():
+        if tag not in text:
+            continue
+        runs = [m for m in rx.finditer(text) if m.group(0).count(tag) >= 4]
+        hits = {off: len(_GLYPH_WORDS.findall(" ".join(_glyph_word(m, tag, off) for m in runs))) for off in _GLYPH_ORDERS}
+        best = max(_GLYPH_ORDERS, key=lambda o: hits[o])
+        if hits[best] >= 2 and all(hits[o] < hits[best] for o in _GLYPH_ORDERS if o != best):
+            text = rx.sub(lambda m, tag=tag, off=best: _glyph_word(m, tag, off), text)
+    return text
 
 
 def pages_main(argv=None):

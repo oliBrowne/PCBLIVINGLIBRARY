@@ -322,9 +322,12 @@ def test_b2_a_series_name_against_the_footprint_cell_holds(tmp_path):
         assert plan[0][0] == "held" and "series name" in plan[0][2], (mpn, cell, plan)
     for mpn, cell in [("SMBJ5.0A", "SMB"), ("SMAJ5.0A", "SMA"), ("SMCJ5.0A", "SMC"), ("SMBJ5.0A", "DO-214AA")]:
         plan = _plan(tmp_path, head + f"D1,1,{mpn},{cell},{mpn},Littelfuse,TVS diode\n")
-        assert plan[0][0] == "ready", (mpn, cell, plan)                  # the right land: released as before
+        assert "series name" not in str(plan[0][2]), (mpn, cell, plan)  # the right land: no series clash (a land only
+        assert plan[0][0] == "ready" or "only this BOM says" in str(plan[0][2]), (mpn, cell, plan)  # the BOM names is
+        # held on main since Oliver's 12-06 rule, package_unconfirmed; that hold is not this check's)
     plan = _plan(tmp_path, head + "D1,1,SS34,SMA,SS34,,Schottky diode\n")
-    assert plan[0][0] == "ready", plan                                   # a number that names no package: as before
+    assert "series name" not in str(plan[0][2]), plan                    # a number that names no package: as before
+    assert plan[0][0] == "ready" or "only this BOM says" in str(plan[0][2]), plan   # (the 12-06 BOM-only package hold)
 
 
 # ------------------------------------------------------------------ B3: Excel number formats and dates

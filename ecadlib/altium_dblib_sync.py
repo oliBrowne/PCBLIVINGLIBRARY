@@ -62,6 +62,20 @@ def load_plan(path):
     return items
 
 
+def _read_state(statef):
+    """ecadlib_sync.json: which rows and files in the DbLib folder are ecadlib's. Whole JSON of another shape (null,
+    a list, rows that is not a list) is fsutil.StateError in plain words: read as "nothing is ecadlib's" or half
+    read, a sync would treat ecadlib's own rows as someone else's."""
+    from .fsutil import StateError, read_state
+    what = "ecadlib's record of the rows and files it wrote here"
+    state = read_state(statef, what, keys={"rows": list, "files": list, "writers": dict})
+    w = state.get("writers") or {}
+    if not all(isinstance(x, str) for k in ("rows", "files") for x in state.get(k) or []) or \
+            not all(isinstance(w.get(k) or {}, dict) for k in ("plans", "rows", "files")):
+        raise StateError(f"{statef}: not {what} (a row, file or writer entry is of the wrong type)")
+    return state
+
+
 _CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")     # what openpyxl refuses in a cell (ILLEGAL_CHARACTERS_RE)
 CELL_MAX = 32767                                          # Excel's cell limit: openpyxl cuts longer text on save
 LINK_COLUMNS = ("Part Number", "Library Ref", "Library Path", "Footprint Ref", "Footprint Path")   # always ecadlib's
@@ -638,7 +652,7 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
         hold()                              # the state read to the write (or one drops the other's rows)
     fname = data_file_name(name)
     xlsx, csvf, lib, statef = to / f"{fname}.xlsx", to / f"{fname}.csv", to / f"{name}{EXT[mode]}", to / STATE
-    state = json.loads(statef.read_text()) if statef.exists() else {}
+    state = _read_state(statef) if statef.exists() else {}
     managed_rows, managed_files = set(state.get("rows", [])), set(state.get("files", []))
     # an older ecadlib named the workbook after the package ('Bibliothèque.xlsx'), which Altium can't open: move to
     # the ASCII name, keeping the rows (and columns added by hand) of the old one
