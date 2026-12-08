@@ -142,6 +142,10 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- A datasheet read of TI's TO-92 formed leads (2.6 mm) or a 6 x 6 mm tact switch's holes (6.5 x 4.5 mm) no longer
+  fails the pitch self-check. LM317LCLPR's whole-PDF read, which had the body outline, was set aside for it and an
+  earlier read with no body was kept, so the part was not built. A 6.5 mm pitch is still
+  flagged "implausible (unit mislabelled?)", as for every part over 5 mm.
 - A part held because the two datasheet reads give different pin names now says which names (`2 GND; 4 GND vs
   2 #2; 4 #4`) instead of "disagree on the numbers (? vs ?)".
 - **A librarian re-run no longer holds a released part for a change it did not make.** When the datasheet read
