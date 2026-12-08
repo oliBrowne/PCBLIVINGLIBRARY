@@ -248,7 +248,11 @@ _SOICW = '{n}-SOIC (0.295", 7.50mm Width)'
 _TSSOP = '{n}-TSSOP (0.173", 4.40mm Width)'
 _MSOP = '{n}-TSSOP, {n}-MSOP (0.118", 3.00mm Width)'
 _SSOP = '{n}-SSOP (0.209", 5.30mm Width)'
-_DIP = '{n}-DIP (0.300", 7.62mm)'
+# a DIP's row spacing goes with its lead count (JEDEC MS-001 / MS-011): up to 20 leads 0.300", 32 and more 0.600";
+# 22 to 28 leads are made both ways (a 28-lead 'skinny' DIP beside the 0.600" one), so the code names the lead count
+# only there (review 2026-12-06, F9: PIC16F877A-I/P, a 40-lead 0.600" DIP, read as 0.300" and held a right land)
+_DIP = {n: f'{n}-DIP (0.300", 7.62mm)' if n <= 20 else f'{n}-DIP (0.600", 15.24mm)' if n >= 32 else f"{n}-DIP"
+        for n in range(3, 65)}
 # (3 leads: DigiKey writes 'TO-236-3, SC-59, SOT-23-3', which names no one land -- KiCad's SOT-23-3 is another body --
 # so the code could never contradict a land; the maker's code is the TO-236 SOT-23: review 2026-12-06 R2)
 _SOT = {3: "SOT-23", 5: "SC-74A, SOT-753", 6: "SOT-23-6"}
