@@ -1091,9 +1091,14 @@ def bridge_rescue(read, pins, said=(), cells=()):
 def bridge_job(read, pins, job):
     """bridge_rescue for a datasheet job (librarian.bridge_land): what the BOM and the part search say of the part
     (descriptions: the BOM line's bom_text, the search's search_description; cells: the BOM's package, the search's
-    case text search_case and the land it names, search_package). pins: [(number, name)]."""
-    return bridge_rescue(read, pins, (job.get("bom_text"), job.get("search_description")),
-                         (job.get("package"), job.get("search_case"), job.get("search_package")))
+    case text search_case and the land it names, search_package). pins: [(number, name)]. A BOM line with no
+    footprint cell names its footprint after the part (KBU4A): that name is no package cell, only words that must
+    name no other package (review 2026-12-08)."""
+    flat = lambda t: re.sub(r"[^A-Z0-9]", "", str(t or "").upper())
+    pkg, said = job.get("package"), [job.get("bom_text"), job.get("search_description")]
+    if flat(pkg) and flat(pkg) in {flat(job.get("name")), flat(job.get("part"))}:
+        pkg, said = None, said + [pkg]
+    return bridge_rescue(read, pins, said, (pkg, job.get("search_case"), job.get("search_package")))
 
 
 @functools.lru_cache(maxsize=4096)

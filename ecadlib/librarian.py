@@ -1170,17 +1170,12 @@ def easyeda_case(row):
 def _search_confirms(row, built, diode, kind):
     """True when a part search's listing of this very part names the land built: the land its case and device
     package give (case_or_device_land, as the sources read them; a device package naming another land than the
-    case gives none), or, when the listing has no package field, a description that names it (_names_built); for
-    KiCad's land for an in-line bridge's case, each of them names that case and no other package. A listing several
-    makers share is not this part's."""
+    case gives none), or, when the listing has no package field, a description that names it (_names_built). A
+    listing several makers share is not this part's."""
     from . import stdparts as SP
     if not row or row.get("src_several") or easyeda_case(row):
         return False
     case, device = str(row.get("src_package") or "").strip(), str(row.get("src_package_device") or "").strip()
-    bridge = SP.bridge_case_of(built)                # KiCad's land for an in-line bridge's case, never in the table a
-    if bridge:                                       # listing is read with (stdparts.BRIDGE_CASES): it names the case
-        said = [t for t in (case, device) if t] or [str(row.get("src_description") or "")]
-        return all(SP._bridge_case(t) == {bridge[0]} and not SP.BRIDGE_OTHER.search(t.upper()) for t in said)
     if case or device:
         land = case_or_device_land(case, device, kind)
         if built in SP.TANT_LAND.values():         # a tantalum: its EIA case ('2917 (7343 Metric)'), whatever height

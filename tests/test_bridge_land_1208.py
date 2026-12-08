@@ -184,7 +184,7 @@ def test_a_header_is_built_with_kicads_pad_rule_and_a_note_not_a_hold_of_its_own
     assert "datasheet.rule_sized_pads" not in {M.explain(h)["code"] for h in holds}, holds
     assert any("KiCad's connector rule" in n for n in _notes(_run.item)), _notes(_run.item)
     # it waits only as every through-hole read's own pad table does: no second source compares holes yet
-    assert all(h.startswith("verify: datasheet reader output") for h in holds), holds
+    assert status == "held" and holds and all(h.startswith("verify: datasheet reader output") for h in holds), holds
     # a note with a second unknown: held unbuilt, as before
     status, fp, holds = _run(tmp_path, monkeypatch, header("pad diameter not printed; hole diameter ambiguous "
                                                            "(0.9 or 1.1)"), pins, "", "", "XS8B-PHDSS", row)
@@ -249,16 +249,16 @@ def test_review_1208_a_to92_with_unprinted_pads_stays_held_unbuilt(tmp_path, mon
 
 
 # ---------------------------------------------------------------- release: the BOM's case is not the BOM's word alone
-def test_a_listing_that_names_the_bridge_case_confirms_kicads_land_for_it():
+def test_a_kicad_bridge_land_the_read_did_not_choose_still_needs_more_than_the_bom():
+    # review 2026-12-08: a part search listing that names the case says nothing of the symbol's + and - against
+    # KiCad's numbering, so KiCad's bridge land named by the BOM alone stays held, as before
     from ecadlib import librarian as L
-    ok = lambda built="Diode_Bridge_Vishay_KBU", **row: L._search_confirms(row, built, True, "D")
-    assert ok(src_package="4-SIP, KBU") and ok(src_package_device="KBU")
-    assert ok(src_description="BRIDGE RECT 1PHASE 50V 4A KBU")              # no package field: the description
-    assert ok("Diode_Bridge_IXYS_GUFP", src_package="5-SIP, GUFP")
-    assert not ok(src_package="4-SIP, GBU") and not ok(src_package="4-SIP") and not ok(src_package="KBU / KBL")
-    assert not ok(src_package="4-SIP, KBU", src_package_device="GBU")         # every package field must name it
-    assert not ok(src_description="BRIDGE RECT 1PHASE 50V 4A KBPC") and not ok(src_description="KBU SMD")
-    assert not ok(src_package="4-SIP, KBU", src_several="yes")                # clones: the listing is not this part's
+    st = {"footprint": {"source": "kicad:Diode_THT:Diode_Bridge_Vishay_KBU"}, "symbol": {"source": "datasheet:x"},
+          "verify": [], "tried": []}
+    item = {"parameters": [{"name": "Manufacturer Part Number", "value": "KBU810"}], "folder": "", "description": ""}
+    ln = {"manufacturer": "Vishay", "mpn": "KBU810", "footprint": "Diode_THT:Diode_Bridge_Vishay_KBU"}
+    assert L.package_unconfirmed(st, item, ln, {"src_package": "4-SIP, KBU"}, "D")
+    assert not L._search_confirms({"src_package": "4-SIP, KBU"}, "Diode_Bridge_Vishay_KBU", True, "D")
 
 
 def test_a_bridge_case_the_datasheet_names_is_not_the_boms_word_alone():
@@ -276,3 +276,38 @@ def test_a_bridge_case_the_datasheet_names_is_not_the_boms_word_alone():
 def test_a_bridge_with_no_part_search_is_released_on_the_datasheets_own_case(tmp_path, monkeypatch):
     status, fp, holds = _run(tmp_path, monkeypatch, KBU, AS_DRAWN, "", "KBU", "XKBU4A", {"src_manufacturer": "Acme"})
     assert (status, fp) == ("ready", "standard:Diode_THT:Diode_Bridge_Vishay_KBU"), holds
+
+
+@lite
+def test_review_1208_a_saved_fp_edit_takes_the_bridge_rescue_and_its_waiver_away(tmp_path, monkeypatch):
+    # the librarian builds the edited read's own pads then, never KiCad's land: their unchecked pads still hold it
+    from ecadlib import fp_edit as FE
+    spec = dict(copy.deepcopy(GUFP), unresolved=["holes: not given (see source drawing)"])
+    row = {"src_description": "BRIDGE RECT 3PHASE 2.2KV 40A GUFP", "src_manufacturer": "Acme", "src_package": "5-SIP, GUFP"}
+    monkeypatch.setattr(FE, "load", lambda base: {"XDNA40U": {"hole": 1.4, "by": "someone", "at": "now"}})
+    status, fp, holds = _run(tmp_path, monkeypatch, spec, THREE_PHASE, "", "GUFP", "XDNA40U", row)
+    assert status != "ready", (status, fp, holds)
+    assert _run.item["cross_check"]["status"] != "agreed", _run.item["cross_check"]
+    reader = type("Rd", (), {"cfg": {}, "out": tmp_path})()
+    job = {"package": "GUFP", "name": "XDNA40U", "part": "XDNA40U", "search_package": "", "search_description": ""}
+    res = {"spec": spec, "symbol": {"pins": [{"num": n, "name": x} for n, x in THREE_PHASE]}}
+    assert not CC.bridge_possible(reader, job, res)
+    monkeypatch.setattr(FE, "load", lambda base: {})
+    assert CC.bridge_possible(reader, job, res)
+
+
+def test_review_1208_a_waived_pad_check_is_no_agreement_for_the_reads_own_pads():
+    rec = {"status": "agreed", "checks": [], "pads_waived": "bridge"}
+    assert CC.built_from_read(rec)["status"] == "self-checked"
+    assert CC.built_from_read({"status": "agreed", "checks": []})["status"] == "agreed"
+
+
+def test_review_1208_a_bom_line_with_no_footprint_cell_does_not_stop_the_bridge_land():
+    # the line's footprint is then named after the part (KBU4A): no package cell of the BOM's
+    job = {"package": "KBU4A", "name": "KBU4A", "part": "KBU4A", "bom_text": "Bridge rectifier 4A",
+           "search_case": "", "search_package": "", "search_description": ""}
+    assert SP.bridge_job(KBU, AS_DRAWN, job)[0] == "Diode_Bridge_Vishay_KBU"
+    assert SP.bridge_job(KBU, AS_DRAWN, dict(job, package="KBU4A-SMD"))[0] is None   # a cell that says more
+    # the part's name is still words of the line: one naming another bridge family stops the rescue
+    other = dict(job, package="KBPC5010", name="KBPC5010", part="KBPC5010", bom_text="Bridge rectifier")
+    assert SP.bridge_job(KBU, AS_DRAWN, other)[0] is None

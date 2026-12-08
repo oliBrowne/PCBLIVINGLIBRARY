@@ -473,9 +473,10 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   "+", one "-" and the AC leads with "+" and "-" at the ends of the row, and the body it reads, both sizes, and any
   pitch it reads are KiCad's for that case. KiCad's hole and pad are its contributors' choice, not the maker's: the
   part's review says so, and it is released like any other read (a second read is made, as for any read). The BOM's
-  case is then not the BOM's word alone (the datasheet names it), and a part search listing that names the case
-  confirms KiCad's land for it. These lands are never offered by the standard table's own search (a datasheet symbol
-  numbered its own way would put "+" on the "-" pad). Off with `[datasheet] standard_land = "off"`.
+  case is then not the BOM's word alone (the datasheet names it). A person's saved fp-edit for the part takes the
+  rescue away (the edited read's own pads are built and checked as before). These lands are never offered by the
+  standard table's own search (a datasheet symbol numbered its own way would put "+" on the "-" pad). Off with
+  `[datasheet] standard_land = "off"`.
 - **A header whose datasheet prints the holes but no pad size is built with KiCad's connector pad rule** (S28B-PHDSS:
   JST's PC board layout gives 0.7 mm holes at 2 mm and no pad), instead of being held with nothing built; the part's
   review says the pads were sized by the rule, with no hold of its own: it is judged like any other read (a
