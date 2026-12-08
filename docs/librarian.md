@@ -265,6 +265,10 @@ gives 0.75 mm). For a flat or square lead, use its diagonal. If the suggestion i
 `ecadlib fp-edit PLAN --part PART hole`, or gives another size with `hole 1.7`. Every through-hole pin then gets that
 hole and KiCad's pad around it, the edit is noted with who made it, and the part builds on the next librarian run.
 When other values are blank too (KTY83 has no bend spacing), the hold says the hole alone does not build it.
+The edits are kept in `footprint_edits.json` beside the plan. If that file cannot be read (cut off by a sync tool, or
+holding something else), ecadlib says so and names it, saves nothing over it, and holds the parts built from a
+datasheet until a good copy is back (or the file is moved away and the edits made again). Two edits made at the same
+moment, from two terminals or from the ecadlib page and the command line, are both kept.
 
 **The package drawing, when the datasheet has none.** Some datasheets have no drawing of the part's package at all. Neutrik's
 product sheets have only photos and spec tables. Altera, Lattice and Microchip family sheets keep their BGA drawings in
