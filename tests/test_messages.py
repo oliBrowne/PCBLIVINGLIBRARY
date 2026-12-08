@@ -129,6 +129,16 @@ EXAMPLES = {
     "datasheet.standard_land": "standard land: the datasheet read identified SOIC-8_3.9x4.9mm_P1.27mm (8 pins, pitch 1.27, body "
                                "3.9 x 4.9 -> SOIC-8_3.9x4.9mm_P1.27mm); the read left terminal_length blank, so the checked "
                                "standard land was used. Check the package code on the drawing is this one",
+    "datasheet.dip_rescue": "standard land: KiCad's DIP-40_W15.24mm_Socket (40 pins, body 13.97 x 52.58); the datasheet "
+                            "draws no outline of this DIP, only its body size; a plain DIP's land is fixed by its pin "
+                            "count and rows. Check the part's rows (300 or 600 mil) and that it has no lead-form option",
+    "datasheet.tab_stub_drawn": "verify: footprint: the drawing places lead 2, which TO-263-2 has no pad for: the BOM's "
+                                "'TO-263-2' and the datasheet's two-lead name say it is the middle lead cut short under "
+                                "the tab; check the part has no full middle lead (else its land needs a pad for lead 2)",
+    "datasheet.tab_stub_unnamed": "verify: footprint: lead 2, on the tab's net, was taken as the middle lead cut short "
+                                  "under the tab on the BOM's 'TO-252-2' and the drawing's 2 leads alone (the datasheet's "
+                                  "own words do not name that package, as TO-263AB or \"2 Leads + Tab\" would); check "
+                                  "the part has no full middle lead (else its land needs a pad for lead 2)",
     "datasheet.joined_land": "joined_pins: pins 5,6,7,8 and the exposed pad are one pad on the maker's land; that merged "
                              "pad is built, not the standard table's separate pads, so the footprint matches the symbol's "
                              "one pin for it",
@@ -400,7 +410,7 @@ def test_every_parity_field_has_a_specific_code():
 
 
 NOTE_SITES = {   # file -> number of places that append a review / verify note (each has an EXAMPLES entry above)
-    "librarian.py": 42, "datasheet.py": 10,
+    "librarian.py": 44, "datasheet.py": 10,
 }
 
 

@@ -92,19 +92,39 @@ def stacked_pins(sym):
 
 # ---------------------------------------------------------------- official KiCad library name index
 
+def _pad_area(q):
+    """A table pad's area: w x h, or its polygon's box (LFPAK's mounting base, SOT-89's tab: no w or h)."""
+    pts = [p for p in q.get("polygon") or [] if isinstance(p, dict)]
+    if pts:
+        xs, ys = [float(p.get("x") or 0) for p in pts], [float(p.get("y") or 0) for p in pts]
+        return (max(xs) - min(xs)) * (max(ys) - min(ys))
+    return float(q.get("w") or 0) * float(q.get("h") or 0)
+
+
 def drop_joined_tab(res, table_spec, st):
     """A read's tab numbered on its own but on one lead's net (stdparts.tab_joins), built from a table land that numbers
-    the tab with that lead (C3D08060G: tab 3 CATHODE, TO-263-2_TabPin1 numbers it 1): the symbol's pin for the tab's
-    own number has no pad left, so it goes, and the review says so. -> res (a copy when changed)."""
+    the tab with that lead (C3D08060G: tab 3 CATHODE, TO-263-2_TabPin1 numbers it 1), or with a pin on the tab's net
+    that has no lead of its own (IRFS4115: 2 DRAIN cut under the tab, TO-263-2 numbers the tab 2): the symbol's pin
+    for the tab's own number has no pad left, so it goes, and the review says so. -> res (a copy when changed)."""
     from . import stdparts as SP
+    from .eval.score import norm_name
     pins = (res.get("symbol") or {}).get("pins") or []
     lead = SP.tab_joins(res["spec"], [(q["num"], q["name"]) for q in pins])
     tab = str((res["spec"].get("tab") or {}).get("number"))
-    pads = {str(q.get("number")) for q in (table_spec.get("pad_table") or {}).get("pads") or []}
+    table = [q for q in (table_spec.get("pad_table") or {}).get("pads") or [] if q.get("number")]
+    pads = {str(q.get("number")) for q in table}
+    if not lead and isinstance(res["spec"].get("tab"), dict) and table and tab not in pads:
+        # the land's tab is a pin the read puts on the tab's net but places no lead for (IRFS4115: 2 DRAIN, the middle
+        # lead cut under the tab; tab 4 DRAIN; KiCad's TO-263-2 numbers the tab 2)
+        big = str(max(table, key=_pad_area).get("number"))
+        net = {str(q["num"]): norm_name(q["name"]) for q in pins}
+        if big != tab and net.get(big) and net.get(big) == net.get(tab):
+            lead = big
     if not lead or tab in pads or lead not in pads:
         return res
-    st["review"].append(f"tab: the datasheet numbers the tab {tab}, on pin {lead}'s net; the land numbers it {lead}, so "
-                        f"the symbol has no pin {tab} (check the pin table)")
+    land_tab = str(max(table, key=_pad_area).get("number"))   # (TO-263-2 numbers it 2 though the tab joins lead 1)
+    st["review"].append(f"tab: the datasheet numbers the tab {tab}, on pin {lead}'s net; the land numbers it {land_tab}, "
+                        f"so the symbol has no pin {tab} (check the pin table)")
     return dict(res, symbol=dict(res["symbol"], pins=[q for q in pins if str(q["num"]) != tab]))
 
 PACKAGE_REEL = re.compile(r"[A-Z]{0,2}T[13]G")   # onsemi: LT1G = SOT-23 on a 7" reel, lead-free; WT1G = SC-70: the
@@ -3081,6 +3101,24 @@ class Run:
             "the datasheet gives no land of its own" if not own else "[datasheet] standard_land = always"
         return name, how, why
 
+    def dip_land(self, res, job):
+        """A plain DIP the datasheet draws nowhere (stdparts.dip_rescue: the BOM's DIP-N, the read's pins 1..N and the
+        one body size the PDF prints for the package) -> (KiCad's DIP-N_W<row>mm, how, why) or None. Never with
+        [datasheet] standard_land = off (no standard land stands in for the datasheet's)."""
+        from . import stdparts as SP
+        rd = getattr(self, "reader", None)
+        cfg = getattr(rd, "cfg", None) or D.settings(getattr(self, "rules", None))   # as crosscheck.dip_possible reads it
+        if rd is None or not job.get("data") or not hasattr(rd, "_page_texts") or \
+                str(cfg.get("standard_land") or "auto") == "off":
+            return None
+        try:
+            name, how = SP.dip_job(res.get("spec") or {}, [q.get("num") for q in (res.get("symbol") or {}).get("pins") or []],
+                                   job, lambda: rd._page_texts(job["data"], job.get("src_hash")))
+        except Exception:                             # noqa: BLE001 -- no page text or an odd read: no rescue
+            return None
+        return (name, how, "the datasheet draws no outline of this DIP, only its body size; a plain DIP's land is "
+                "fixed by its pin count and rows") if name else None
+
     def maker_land(self, st, res, job, fp_name, url):
         """The maker's recommended land wins over a standard table's (Oliver 2026-11-25): a part whose footprint the
         standard source built (KiCad's checked land for the package the part search names) and whose datasheet is
@@ -3274,12 +3312,17 @@ class Run:
             raise D.DatasheetError(f"land: the drawing's terminals are pulled back from the package edge (page {pages}) "
                                    "and the datasheet prints no recommended land; pads from the body would reach past "
                                    "them, so the part is held (save the maker's land or pick a pull-back footprint)")
+        rescued = None                                # the DIP rescue's land (dip_land), said so in the review
         if not std and not st["footprint"] and not (res["spec"].get("land") or res["spec"].get("pad_table")):
             # DPAK / D2PAK / SOT-223: the IPC tab is the exposed tab only
-            tab, found = SP.identify_tab(res["spec"], [(q["num"], q["name"]) for q in (res.get("symbol") or {}).get("pins") or []])
+            tab, found = SP.identify_tab(res["spec"], [(q["num"], q["name"]) for q in (res.get("symbol") or {}).get("pins") or []],
+                                         job.get("package"))
+            rescued = None if tab else self.dip_land(res, job)
             if tab:
                 std = (tab, found, "a tab land runs under the body, where the IPC tab built from the read covers only "
                        "the exposed tab, and the datasheet gives no land of its own")
+            elif rescued:                             # a plain DIP the datasheet draws nowhere: KiCad's DIP land
+                std = rescued
             elif not st["footprint"]:
                 known = list(res["sidecar"].get("package_from_pdf") or [])
                 _, why_not = SP.identify(res["spec"], known[0] if len(known) == 1 else None)
@@ -3333,6 +3376,11 @@ class Run:
                                    "the pin figure)")
         if std:                                       # the read named a checked package: its land, not the read's pads
             pkg, found, why = std
+            stub = SP.stub_unconfirmed(res["spec"], pkg, [(q["num"], q["name"]) for q in (res.get("symbol") or {}).get(
+                "pins") or []], job.get("package"))
+            if stub:                                  # a middle lead taken as cut under the tab on the BOM's count: built,
+                st["verify"].append(stub)             # released only when the datasheet's own words name the two-lead
+                #                                       package and the drawing places no lead there
             ren = SP.tab_renumber(res["spec"], pkg, [(q["num"], q["name"]) for q in (res.get("symbol") or {}).get("pins") or []])
             sp = SP.spec_renumbered(pkg, ren)
             res = drop_joined_tab(res, sp, st)
@@ -3350,9 +3398,14 @@ class Run:
             need_pins()
             self.put_fp(st, text, fp_name, f"standard:{SP.kicad_ref(pkg)}", None, h, hs or "", sp)
             st["alt_own_land"] = bool(st.get("alternate"))   # from the alternate's own read, not the base part's name
-            got.append(f"footprint {SP.kicad_ref(pkg)} (identified from the read)")
-            st["review"].append(f"standard land: the datasheet read identified {pkg} ({found}); {why}, so the checked standard "
-                                f"land was used. Check the package code on the drawing is this one")
+            if rescued and pkg == rescued[0]:         # the DIP rescue (dip_land): the BOM's DIP and the printed body
+                got.append(f"footprint {SP.kicad_ref(pkg)} (KiCad's plain DIP land)")
+                st["review"].append(f"standard land: KiCad's {pkg} ({found}); {why}. Check the part's rows (300 or "
+                                    "600 mil) and that it has no lead-form option")
+            else:
+                got.append(f"footprint {SP.kicad_ref(pkg)} (identified from the read)")
+                st["review"].append(f"standard land: the datasheet read identified {pkg} ({found}); {why}, so the checked "
+                                    f"standard land was used. Check the package code on the drawing is this one")
         elif not st["footprint"]:
             held = None if edited else D.read_hold(res)   # built from the read's own numbers: after every rescue (no
             if held:                                  # checked land, no settle), a read that still fails a check
