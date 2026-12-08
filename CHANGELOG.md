@@ -595,6 +595,11 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   MAX1617A/MAX1619 is not MAX1618).
   A family sheet that names the part only in its ordering table further in is still refused, as a board guide's
   bill of materials or a cross-reference guide would be.
+- **Three kinds of wrong part are now held** (found by checking 521 ready parts of real open-source BOMs against
+  their makers' packages). The BOM line's own text contradicts the land its Footprint column names: a pitch
+  (`5.08mm Pitch` on a `P5.00mm` terminal block land) or a body size (`4.5x4.1mm` power inductor on `L_0402`).
+  Or an inductor's land is one maker's series and the part number is another's (a Coilcraft MSS7341 on Taiyo
+  Yuden's NR-60xx land). On 6,897 ready parts of 575 real BOMs this holds 9, none of them a part known to be right.
 - **A header's pad-copper note is read as a whole** (S13B-EH: "through-hole pad copper size and shape (pad_table
   w/h/d): not printed - page 2 gives only the hole phi0.9 +0.1/0; left null" held a read that is right). When the
   datasheet prints a header's holes but no pad copper, KiCad's connector-rule pads are built only when the whole note
