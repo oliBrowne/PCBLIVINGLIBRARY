@@ -3659,11 +3659,15 @@ class Run:
             st["verify"].append(f"datasheet reader output ({', '.join(got)}): compare with {url or where}; "
                                 "see datasheet/*.review.md"
                                 + (f" ({len(res['needs_review'])} items flagged)" if res["needs_review"] else ""))
+            filed = [str(r) for r in res.get("needs_review") or () if PINOUT_FILE.match(str(r))]
             unsure = [str(r) for r in res.get("needs_review") or ()
-                      if NOT_THIS_PART.search(str(r)) and not WORD_ONLY.search(str(r))]
+                      if NOT_THIS_PART.search(str(r)) and not WORD_ONLY.search(str(r)) and str(r) not in filed]
             if unsure:                                # review 2026-11-25 (r1 F2): a PDF that may be another part's is a
                 st["verify"].append(f"datasheet: a person confirms the PDF read is this part's ({unsure[0][:160]})")
                 # person's to confirm, never the opt-in AI hold reviewer's (its LOOKS reads the line above only)
+            if filed:                                 # the symbol's pins are the maker's pin-out file's: a person
+                st["verify"].append(f"datasheet: {filed[0]}")   # checks them against the file (the whole line: its
+                #                                                 message reads the link and the fix from it)
             if getattr(self.reader, "assistant", None) is not None or res["sidecar"].get("via") == "assistant" \
                     or v.get("via") == "assistant" or any(CC._assistant(c) for c in (cc or {}).get("checks") or ()):
                 # review 2026-12-06 (R4): the AI hold reviewer is your assistant too. A read it made, or checked with
@@ -4363,6 +4367,8 @@ UNSURE_READ = re.compile(r"does not seem to name|datasheet from your folder|not 
 # AI hold reviewer's (review 2026-11-25, r1 F2)
 NOT_THIS_PART = re.compile(r"does not seem to name|found by a web search|package drawing came from|"
                            r"no drawing of this package|instruction-like text|set aside|check it is this part", re.I)
+# ...and the pins that came from the maker's pin-out file (datasheet.Reader._pinout_pins): checked against the file
+PINOUT_FILE = re.compile(r"^the pins came from the maker's pin-out file ")
 # ...except the one difference set aside that leaves no doubt about the part: a two-terminal read built from the maker's
 # whole land, called chip on one side and molded on the other, with its pin count and body agreed (crosscheck._label_only)
 WORD_ONLY = re.compile(r"cross-check agreed once a difference was set aside: package type read (?:chip|molded), other "
