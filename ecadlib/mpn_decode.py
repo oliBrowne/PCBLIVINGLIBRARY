@@ -253,7 +253,9 @@ _SSOP = '{n}-SSOP (0.209", 5.30mm Width)'
 # only there (review 2026-12-06, F9: PIC16F877A-I/P, a 40-lead 0.600" DIP, read as 0.300" and held a right land)
 _DIP = {n: f'{n}-DIP (0.300", 7.62mm)' if n <= 20 else f'{n}-DIP (0.600", 15.24mm)' if n >= 32 else f"{n}-DIP"
         for n in range(3, 65)}
-_SOT = {3: "TO-236-3, SC-59, SOT-23-3", 5: "SC-74A, SOT-753", 6: "SOT-23-6"}
+# (3 leads: DigiKey writes 'TO-236-3, SC-59, SOT-23-3', which names no one land -- KiCad's SOT-23-3 is another body --
+# so the code could never contradict a land; the maker's code is the TO-236 SOT-23: review 2026-12-06 R2)
+_SOT = {3: "SOT-23", 5: "SC-74A, SOT-753", 6: "SOT-23-6"}
 _SOT_THIN = {5: "SOT-23-5 Thin, TSOT-23-5", 6: "SOT-23-6 Thin, TSOT-23-6"}
 _SC70 = {3: "SC-70, SOT-323", 5: "5-TSSOP, SC-70-5, SOT-353", 6: "6-TSSOP, SC-88, SOT-363"}
 # TI package designators (ti.com "Package designators"). Codes not mapped (None) are listed so the longest code is

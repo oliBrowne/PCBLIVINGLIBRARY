@@ -465,7 +465,8 @@ def unnumbered_pad(pins, mapping):
     no number on the centre pad: BQ25601, LAN8720A, CP2104) -> (num, name), or None. Only the one pin numbered n + 1
     of an even number of leads (six or more: a package with a centre pad has its leads in pairs), whose whole name is
     a ground or the pad itself ('GND', 'EP'; never 'EP (VIN)', 'GND_SENSE'), when every other pin number is the
-    drawing's. judge() then holds the part if the text layer prints a drawing with the number n + 1 (pad_printed)."""
+    drawing's. judge() then holds the part if the text layer prints a drawing with the number n + 1 (pad_printed), or
+    if the pin names a net and the page's text does not say the pad is that ground (pad_is_ground)."""
     n = len(mapping)
     nums = {str(k) for k, _ in pins}
     extra = [(k, s) for k, s in pins if str(k) not in mapping]
@@ -478,12 +479,195 @@ def unnumbered_pad(pins, mapping):
 
 def pad_printed(data, page_list, n, words_of=None):
     """The text layer of the drawing's pages prints a whole drawing numbered 1 .. n + 1: the 'pad' the drawing read
-    left out is a numbered terminal there (a lead the read missed, or a numbered pad it did not report)."""
+    left out is a numbered terminal there (a lead the read missed, or a numbered pad it did not report). That test is
+    on the words as printed: a footnote mark '(1)' or a list number '1.' beside the drawing is no pin number. Also
+    when the number n + 1 in brackets ('(25)') completes such a drawing, or n + 1, bare or in brackets, stands
+    anywhere inside a whole drawing of 1 .. n (the centre of a large QFN is too far from the leads to join their
+    cluster)."""
+    bare = lambda w: re.sub(r"^[(\[]|[)\].,:]+$", "", w)
     for page in page_list:
-        raw = (words_of or page_words)(data, page)
-        if drawings([w[:3] for w in raw if w[0].isdecimal() and 1 <= int(w[0]) <= n + 1], n + 1):
+        words = (words_of or page_words)(data, page)
+        raw = [w[:3] for w in words if w[0].isdecimal() and 1 <= int(w[0]) <= n + 1]
+        if drawings(raw, n + 1):
             return True
+        extra = [(str(n + 1),) + tuple(w[1:3]) for w in words if bare(w[0]) == str(n + 1)]
+        if not extra:
+            continue
+        nums = [w for w in raw if int(w[0]) <= n]          # the leads' numbers as printed; brackets only on n + 1
+        if drawings(nums + extra, n + 1):
+            return True
+        for g in drawings(nums, n):
+            xs, ys = [nums[i][1] for i in g], [nums[i][2] for i in g]
+            if any(min(xs) <= w[1] <= max(xs) and min(ys) <= w[2] <= max(ys) for w in extra):
+                return True
     return False
+
+
+PAD_ITSELF = re.compile(r"EP|EPAD|PAD|EXPOSEDPAD|THERMALPAD")
+PAD_WORD = re.compile(r"\b(?:exposed|thermal|power|cent(?:er|re|ral)|bottom|back ?side|die(?: attach)?|ground|gnd)[ -]?"
+                      r"(?:pad|paddle|slug)\b|\bpowerpad\b|\be-?pad\b|\bDAP\b", re.I)
+PAD_SHORT = re.compile(r"\bEP\b")
+GROUND_NET = re.compile(r"(?<![A-Za-z0-9_+./-])([PADS]?GND|[PADS]?VSS[AD]?)(?![A-Za-z0-9_+/-])")
+GROUND_WORD = re.compile(r"\bground(?:ed|ing)?\b", re.I)
+# words that make a sentence about the pad say something other than 'it is ground': a negation, a pad left open, a
+# choice, another net, the terminal of a device (drain, cathode) or a part in the way (through a capacitor)
+PAD_DOUBT = re.compile(r"\b(?:not|never|no|cannot|without|unless|except|float\w*|isolat\w*|unconnected|open|nc|"
+                       r"n/?c|negative|positive|lowest|highest|switch\w*|supply|rail|substrate|instead|other|either|or|"
+                       r"optional\w*|different|separate\w*|drains?|sources?|collectors?|emitters?|anodes?|cathodes?|"
+                       r"gates?|base|outputs?|inputs?|bias\w*|capacitors?|resistors?|via an?|"
+                       r"through(?!(?: \w+){0,3} vias?\b))\b|n't|\bV(?:IN|OUT|CC|DD|EE|BAT|NEG|POS|S|M)\b|\bSW\b|"
+                       r"\bV ?[-+–−]|[-–−] ?\d+(?:\.\d+)? ?V\b", re.I)
+PAD_GOES_ON = re.compile(r"(?:it|this|that|these|do|don't|never|leave|must|should|connect|tie|solder|internally|"
+                         r"electrically|also|the pad)\b", re.I)
+PAD_SPAN = 160
+PAD_MENTIONS = 50            # of one page; a page with more, or with more text than PAD_TEXT, is not read at all
+PAD_TEXT = 40000
+# what may stand between the pad's word and the ground said of it ('is internally connected to the'), and the smaller
+# set that only names the pad again ('EP - Exposed Pad.': a full stop after nothing else does not end what is said)
+_PAD_LABEL = set("exposed thermal pad paddle slug ep epad powerpad dap die attach center centre central bottom backside "
+                 "back side pin p g pwr power - – — − : ( ) , |".split())
+_PAD_LINK = _PAD_LABEL | set("is are be it this that the a an to and also must should shall has needs connect connects "
+                             "connected tie tied solder soldered attach attached bond bonded internally electrically "
+                             "directly at pcb board large solid system =".split())
+_PAD_COPULA = set("is are = : , to".split())
+_PAD_VERB = set("connect connects tie solder attach bond".split())   # 'Connect GND to ...': GND is what is connected,
+#                                                                       until a 'to' or 'at' says where the pad goes
+_LINE_GOES_ON = re.compile(r"(?:\b(?:to|the|a|an|is|are|be|and|of|with|at|by|for|from|in|on)|,)$", re.I)
+_TOKEN = re.compile(r"[A-Za-z0-9_]+|\S")
+_CAPS = re.compile(r"[A-Z][A-Z0-9_]+")
+_NOT_ZERO = re.compile(r"\bnegative\b|\blowest\b|\bsubstrate\b|[-\u2013\u2212] ?\d+(?:\.\d+)? ?V\b", re.I)
+_VOLTS = r"[-+–−]? ?(?:[1-9]\d*(?:\.\d+)?|0?\.\d*[1-9]\d*) ?m?V\b"
+
+
+def _pad_said(about, at, want):
+    """What follows the pad's word at `at` in the text said of it -> ('ground', None) when, after linking words only,
+    comes the ground the symbol names (the net's name, or the word ground for a GND); ('name', X) when what comes is
+    a name in capitals the page gives the pad ('Exposed pad = BOOT', 'EP LX'); else (None, None)."""
+    from .eval.score import norm_name
+    nets = {m.start(1): norm_name(m.group(1)) for m in GROUND_NET.finditer(about)}
+    grounds = {m.start() for m in GROUND_WORD.finditer(about)} if want.endswith("GND") else set()
+    mostly_caps = sum(c.isupper() for c in about) > sum(c.islower() for c in about)
+    label = True                    # nothing but the pad's own words so far
+    copula, first = False, True     # a linking word seen; nothing but numbers and marks seen
+    verb = False                    # an imperative with nothing yet saying where to
+    for m in _TOKEN.finditer(about, at):
+        tok, low = m.group(), m.group().lower()
+        if m.start() in nets:
+            return ("ground", None) if nets[m.start()] == want and not verb else (None, None)
+        if m.start() in grounds:
+            return (None, None) if verb else ("ground", None)
+        verb = low in _PAD_VERB or verb and low not in ("to", "at")
+        if tok in ".;":
+            if not label:
+                return None, None
+            continue
+        if low in _PAD_LINK or tok.isdecimal():
+            label = label and (low in _PAD_LABEL or tok.isdecimal())
+            copula = copula or low in _PAD_COPULA
+            first = first and (tok.isdecimal() or not tok[0].isalnum())
+            continue
+        if _CAPS.fullmatch(tok) and not GROUND_NET.fullmatch(tok) and not GROUND_WORD.fullmatch(tok) \
+                and (copula or first) and not mostly_caps:
+            return "name", tok
+        return None, None
+    return None, None
+
+
+PIN_TABLE = re.compile(r"(?i)\b(?:pin|terminal)s?\b[^\n]{0,40}\b(?:functions?|descriptions?|definitions?|assignments?)\b")
+PIN_TABLE_ON = re.compile(r"(?i)\b(?:pin|terminal)s?\b[^\n]{0,60}\(\s*cont(?:inued|'d|\.)?\s*\)")
+
+
+def pad_pages(texts, page_list, deep=4):
+    """The pages whose text may say what the exposed pad is: the drawing's pages, and after each the pages its pin
+    table goes on over ('Table 7-1. Pin Functions (continued)' in the page's first lines; the pad's row is the table's
+    last, so it is often there: BQ25601, replay 2026-12-07). Every doubt rule of pad_is_ground reads those pages too."""
+    out = []
+    for p in page_list:
+        if p not in out:
+            out.append(p)
+        if not isinstance(p, int) or not PIN_TABLE.search(str((texts or {}).get(p) or "")):
+            continue
+        for q in range(p + 1, p + 1 + deep):
+            head = "\n".join([x for x in str((texts or {}).get(q) or "").split("\n") if x.strip()][:3])
+            if not PIN_TABLE_ON.search(head):
+                break
+            if q not in out:
+                out.append(q)
+    return out
+
+
+def pad_is_ground(name, texts, page_list, pins=()):
+    """None when the text of the drawing's pages says the exposed / thermal pad is the ground the symbol names it
+    (review 2026-12-06 D1: setting the pad pin aside confirmed its net name with nothing), else why not. Evidence is
+    a ground that FOLLOWS the pad's word in its own sentence or table row with only linking words between ('Exposed
+    pad: connect to GND', 'EP - Exposed Pad. Internally connected to GND'): the symbol's own net name ('PGND'), or
+    the word ground for a GND. A ground before the pad's word ('GND pin: connect to the plane near the thermal pad'),
+    in another row, or inside the pad's own word ('the GND pad') is none. No sentence about the pad on these pages
+    (nor the ones that carry it on: 'It must ...', 'Do not ...') may hold a negation, 'float', 'do not connect', a
+    choice, a rail, a device terminal (drain, cathode), a part in the way (through a capacitor), another ground,
+    another pin's name or a name in capitals given to the pad; and no sentence may give the ground net a voltage
+    ('VSS = -15 V'): the text then says, or may say, that the pad is something else. A row ends at its line's end
+    unless the next line starts in lower case or this one ends in a word that cannot end a row ('connected to')."""
+    from .eval.score import norm_name
+    want = norm_name(name)
+    others = sorted({str(s).strip() for _, s in pins if len(str(s or "").strip()) >= 2
+                     and not GROUND_NET.fullmatch(str(s).strip().upper()) and not PAD_ITSELF.fullmatch(norm_name(s))})
+    others = [(x, re.compile(r"(?<![A-Za-z0-9_])" + re.escape(x) + r"(?![A-Za-z0-9_])")) for x in others]
+    net = r"(?<![A-Za-z0-9_+./-])" + re.escape(str(name).strip()) + r"(?![A-Za-z0-9_+/-])"
+    valued = re.compile(net + r" ?(?:=|is at|is|at) ?(?:the |a )?(?:(?:most[- ])?negative|positive|" + _VOLTS + ")"
+                        + ("" if want.endswith("GND") else
+                           r"|" + net + r"[^\n]*?(?:\bnegative\b|[-–−] ?\d+(?:\.\d+)? ?V\b)"), re.I)
+    found = None
+    for p in page_list:
+        page = str((texts or {}).get(p) or "")
+        if len(page) > PAD_TEXT:
+            return f"page {p} has too much text to check what it says of the exposed pad"
+        lines = [x for x in (re.sub(r"\s+", " ", x).strip() for x in page.split("\n")) if x]
+        text, cuts = "", []
+        for i, x in enumerate(lines):
+            if i and not (x[0].islower() or _LINE_GOES_ON.search(lines[i - 1])):
+                cuts.append(len(text))                   # a new row, cell or sentence starts with this line
+            text += x + " "
+        pads = sorted(list(PAD_WORD.finditer(text)) + list(PAD_SHORT.finditer(text)), key=lambda m: m.start())
+        if len(pads) > PAD_MENTIONS:
+            return f"page {p} names the exposed pad {len(pads)} times, too many to check"
+        if not pads:
+            continue
+        m = valued.search("\n".join(lines))
+        if m:
+            return f"page {p} gives {name} a voltage: '{m.group()[:80]}'"
+        ends = sorted(set([m.end() for m in re.finditer(r"[.;!?](?=\s)|[•●]", text)] + cuts + [0, len(text)]))
+        for pad in pads:
+            # what is said of the pad: its sentence or row, never more than a few lines either way, and the sentences
+            # that carry it on ('It must ...', 'Do not ...')
+            lo = max([pad.start() - 2 * PAD_SPAN] + [e for e in ends if e <= pad.start()])
+            hi = min([e for e in ends if e >= pad.end()] + [pad.end() + 2 * PAD_SPAN])
+            for _ in range(3):
+                nxt = text[hi:hi + 2 * PAD_SPAN]
+                more = min([e - hi for e in ends if e > hi] + [len(nxt)])
+                if hi not in ends or not PAD_GOES_ON.match(nxt.strip()) or PAD_WORD.search(nxt[:more]):
+                    break
+                hi += more
+            about = text[lo:hi]
+            if PAD_DOUBT.search(about):
+                return f"page {p} says of the pad: '{about.strip()[:120]}'"
+            named = [x for x, rx in others if rx.search(about)]
+            if named:
+                return f"page {p} names {named[0]} beside the pad: '{about.strip()[:120]}'"
+            nets = {norm_name(m.group(1)) for m in GROUND_NET.finditer(about)}
+            if nets - {want}:
+                return f"page {p} ties the pad to {', '.join(sorted(nets - {want}))}, the symbol names it {name}"
+            said, what = _pad_said(about, pad.end() - lo, want)
+            if said == "name":
+                return f"page {p} names {what} beside the pad: '{about.strip()[:120]}'"
+            if said and not want.endswith("GND") and hi in cuts:
+                # a net that is not always ground ('VSS'): the row's next line may be what the net is
+                after = text[hi:min([e for e in ends if e > hi] + [hi + 2 * PAD_SPAN])]
+                if _NOT_ZERO.search(after):
+                    return f"page {p} says of the pad's net: '{after.strip()[:120]}'"
+            if said:
+                found = found or p
+    return None if found else "no sentence on the drawing's pages says the exposed pad is ground"
 
 
 LOGIC_LABEL = re.compile(r"(\d?)(A|B|C|D|Y|OE)")
@@ -787,6 +971,15 @@ def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=
         if data is None or pad_printed(data, page_list, len(mapping)):   # is not a terminal of it
             return {"status": "unchecked", "why": f"the drawing read has {len(mapping)} terminals, the symbol "
                     f"{len(pins)} pins, and the page's text numbers a terminal {len(mapping) + 1}", "drawing": mapping}
+        from .eval.score import norm_name
+        if not PAD_ITSELF.fullmatch(norm_name(pad[1])):       # review 2026-12-06 (D1): a pad named for a net ('GND',
+            if texts is None:                                 # 'VSS') claims the pad is that net: the page must say so
+                from .pin_text import page_texts
+                texts = page_texts(data)
+            why = pad_is_ground(pad[1], texts, pad_pages(texts, page_list), pins)
+            if why:
+                return {"status": "unchecked", "why": f"the drawing leaves the exposed pad out and the symbol names it "
+                        f"{pad[1]} (pin {pad[0]}): {why}", "drawing": mapping}
         pins = [p for p in pins if p != pad]
     if len(mapping) != len(pins):
         return {"status": "disagreed", "why": f"the drawing has {len(mapping)} terminals, the symbol {len(pins)} pins",
