@@ -567,7 +567,8 @@ def cli_plan_lock(plan):
 def _run(a):
     plan = Path(a.plan)
     base = plan.parent
-    items = json.loads(plan.read_text(encoding="utf-8"))
+    from .kicad_export import load_plan            # some other JSON file: "not a librarian plan", exit 2
+    items = load_plan(plan)
     try:
         policy = load_policy(base)
     except (ValueError, OSError) as e:
