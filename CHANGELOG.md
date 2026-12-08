@@ -134,6 +134,8 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- A part held because the two datasheet reads give different pin names now says which names (`2 GND; 4 GND vs
+  2 #2; 4 #4`) instead of "disagree on the numbers (? vs ?)".
 - **A librarian re-run no longer holds a released part for a change it did not make.** When the datasheet read
   failed this time and the run built no symbol (or no footprint), the part was held as "symbol removed"; the run now
   keeps the released files and says so. A rebuild that wrote the released content in other bytes records the pair
