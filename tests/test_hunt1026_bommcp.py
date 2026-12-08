@@ -257,7 +257,8 @@ def test_a_json_rpc_batch_gets_one_answer_per_request_over_stdio_and_http(tmp_pa
     try:
         for body, status, answer in ((batch, 200, want), (batch[1:2], 202, None)):
             c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=30)
-            c.request("POST", "/mcp", body=json.dumps(body), headers={"Authorization": "Bearer t0k"})
+            c.request("POST", "/mcp", body=json.dumps(body), headers={"Authorization": "Bearer t0k",
+                                                                      "Content-Type": "application/json"})
             r = c.getresponse()
             data = r.read()
             assert r.status == status and (answer is None or json.loads(data) == answer), (r.status, data)
@@ -308,7 +309,7 @@ def test_http_chunked_body_is_read_not_taken_for_the_next_request(tmp_path):
         for chunks, status in ((b"zz\r\nabc\r\n0\r\n\r\n", "400"), (b"%x\r\n" % (H.MAX_BODY + 1), "413")):
             s = socket.create_connection(("127.0.0.1", srv.server_address[1]), timeout=30)
             s.sendall(b"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer t0k\r\n"
-                      b"Transfer-Encoding: chunked\r\n\r\n" + chunks)
+                      b"Content-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n" + chunks)
             got = s.recv(65536).decode("latin-1")
             s.close()
             assert got.startswith(f"HTTP/1.1 {status}"), got
