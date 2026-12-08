@@ -265,6 +265,19 @@ CODES = {
                                    "is a full lead, pick a land with a pad for it.",
                                    [r"^(?:verify: )?footprint: lead (?P<lead>\S+), on the tab's net, was taken as the "
                                     r"middle lead cut short under the tab on the BOM's '?(?P<bom>[^' ]+)'? and "]),
+    "datasheet.bridge_land": ("The datasheet prints no hole or pad size for this {case} case, so KiCad's land {package} "
+                              "was used ({drill} mm holes, {pad} mm pads), with the pins numbered as KiCad numbers "
+                              "that case: + first, - last.",
+                              "If the maker recommends other holes or pads for this case, change them with "
+                              "ecadlib fp-edit; check the + and - pins against the markings on the case.",
+                              [r"^(?:verify: )?footprint: the datasheet prints no hole or pad size for its "
+                               r"(?P<case>\S+) case, so KiCad's (?P<package>\S+) land was used \((?P<drill>[\d.]+) mm "
+                               r"holes, (?P<pad>[\d.]+) mm pads\)"]),
+    "datasheet.rule_sized_pads": ("The datasheet prints the holes but no pad size, so the pads were sized by KiCad's "
+                                  "connector rule (the hole plus 0.5 mm of copper around it).",
+                                  "If the maker recommends other pads, change them with ecadlib fp-edit.",
+                                  [r"^(?:verify: )?footprint: the datasheet prints the holes but no pad size, so the "
+                                   r"pads were sized by KiCad's connector rule"]),
     "librarian.value_prefix": ("The Value {value} is spelled like another kind of part, but the part is filed under {cat}.",
                                "Check which part the BOM line is, then fix its value or description.",
                                [r"^(?:verify: )?value: Value (?P<value>.+?) is spelled with a \w+ prefix but the part "
@@ -396,7 +409,7 @@ CODES = {
                              [r"datasheet from your folder: (?P<file>.+?(?i:\.pdf)) in the datasheet folder"]),
     "datasheet.outline_doc": ("The package drawing came from a separate document, {doc} ({src}), added to the datasheet.",
                               "Check the drawing in {doc} is this part's package.",
-                              [r"the package drawing came from (?P<doc>\S+) \((?P<src>.+)\), appended from page"]),
+                              [r"the package drawing came from (?P<doc>.+?) \((?P<src>.+)\), appended from page"]),
     "datasheet.outline_missing": ("The datasheet has no drawing of this package, only its document number: {doc}.",
                                   "Download that document, save it under its number (.pdf) in your datasheet folder and run again.",
                                   [r"the datasheet has no drawing of this package, only its document number: (?P<doc>\S+)"]),

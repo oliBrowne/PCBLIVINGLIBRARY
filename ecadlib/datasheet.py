@@ -2026,8 +2026,24 @@ def supported_nets(pins, groups):
     return kept, dropped
 
 
+FOOT_KEYS = ("terminal_length", "inner_span")
+
+
+def _foot_asked(e):
+    """A schema error that only asks for the foot (terminal_length, or for a chip / molded part inner_span)."""
+    if e.validator == "required":
+        return not e.absolute_path and any(e.message == f"'{k}' is a required property" for k in FOOT_KEYS)
+    return e.validator == "anyOf" and not e.absolute_path and bool(e.context) and \
+        all(c.validator == "required" and any(c.message == f"'{k}' is a required property" for k in FOOT_KEYS)
+            for c in e.context)
+
+
 def schema_check(spec, review):
-    """package_schema.json via footprint_gen.validate; every error listed when it fails."""
+    """package_schema.json via footprint_gen.validate; every error listed when it fails. The foot the schema asks of a
+    gullwing, QFP, QFN, chip or molded part is not missing when the maker's land sizes every pad
+    (footprint_gen.land_sizes_leads: the build takes none, and to_spec says so in the review). Else a read that gives
+    the land failed on it, and the route kept a worse answer (LTV-352T, stand-in run 2026-12-08: the all-pages read
+    with Lite-On's land 'failed', the 6-page read with no land was kept and built nothing)."""
     try:
         import jsonschema
     except ImportError:
@@ -2037,9 +2053,12 @@ def schema_check(spec, review):
         F.validate(spec)
         return True
     except jsonschema.ValidationError:
-        for e in sorted(jsonschema.Draft202012Validator(SCHEMA).iter_errors(spec), key=lambda e: list(e.absolute_path)):
+        errors = sorted(jsonschema.Draft202012Validator(SCHEMA).iter_errors(spec), key=lambda e: list(e.absolute_path))
+        if F.land_sizes_leads(spec):
+            errors = [e for e in errors if not _foot_asked(e)]
+        for e in errors:
             review.append(f"schema: {'/'.join(map(str, e.absolute_path)) or '(root)'}: {e.message[:160]}")
-        return False
+        return not errors
 
 
 def _dim(d):
@@ -2729,8 +2748,10 @@ def check_pins(spec, ext, review):
 
 
 # ---------------------------------------------------------------- self-check: the extraction against itself and family norms
+# 2.6: TI's TO-92 formed leads (LP0003A, 2.6 +-0.2); 4.5 and 6.5: a 6 x 6 mm tact switch's holes (Omron B3F). Each
+# real pitch failed the self-check, and a route then kept an earlier read that had no body (MCP test 2026-12-01)
 STD_PITCH = (0.3, 0.35, 0.4, 0.5, 0.635, 0.65, 0.75, 0.8, 0.95, 1.0, 1.1, 1.25, 1.27, 1.5, 1.7, 1.778, 1.9, 2.0, 2.29, 2.3, 2.5, 2.54,
-             3.0, 3.5, 3.81, 3.96, 5.0, 5.08)
+             2.6, 3.0, 3.5, 3.81, 3.96, 4.5, 5.0, 5.08, 6.5)
 FAMILY_CODES = re.compile(r"(T?SOT|SSOT|SuperSOT|SOD|TO|DO|SC|SMA|SMB|SMC|D?PAK|DO-?\d+)\d*", re.I)   # first number is the outline, not pins
 # package_type -> (pitch mm range or None, longest body side mm range, pin_count range). A family the schema gains
 # later (BGA, connectors, ...) has no entry: it gets the generic checks and an info line saying so.
@@ -4557,6 +4578,8 @@ class PdfStore:
         self.ways = [w.strip() for w in ways if w.strip() in PF.TIERS]   # never the hand-off: that is always last
         self.handoff, self.prefer, self._left = handoff, {}, threading.local()
         self.refusals = []                            # (link, where, page it was on) every way refused, in order
+        self.pages = {}                               # product page link -> (its HTML, where it was served from), as
+                                                      # followed to the PDF this run (page_html)
         self.fns = {"headers": lambda url, part: PF.headers_get(url, timeout=self._headers_s()),
                     "impersonate": lambda url, part: self._tool("impersonate").get(url),
                     "browser": lambda url, part: self._tool("browser").get(url),
@@ -4747,6 +4770,34 @@ class PdfStore:
                 raise DatasheetError(f"the PDF at {meta.get('url') or url} doesn't mention {mpn}")
         return data, meta
 
+    def _keep_page(self, url, data, final=None):
+        """A product page followed to its PDF: its HTML and the address it was served from (after any redirect: its
+        relative links point from there), kept for this run."""
+        text = data.decode("utf-8", "replace") if isinstance(data, bytes) else str(data)
+        self.pages[url] = (text, final or url)
+
+    def page_html(self, url):
+        """A product page a link was followed from (_keep_page): this run's copy, else a fresh download (ecadlib's own
+        request and the [datasheet] download ways, never the hand-off) -> (html, the address it was served from), or
+        None (offline, not public, refused, not HTML)."""
+        if url in self.pages:
+            return self.pages[url]
+        if self.offline or unsafe_download(url, True):
+            return None
+        was = public_only()
+        _PUBLIC.on = True
+        try:
+            status, data, _, final, err, *_ = self._download(url, None, False)
+        except Exception:                             # noqa: BLE001 -- a page it can't get: no drawing from it
+            return None
+        finally:
+            _PUBLIC.on = was
+        if err or not 200 <= (status or 0) < 300 or not data or not looks_html(data) or \
+                (final and final != url and unsafe_download(final, True)):
+            return None
+        self._keep_page(url, data, final)
+        return self.pages[url]
+
     def _fetch(self, url, where="", follow=True, part=None, handoff=True, _page=None, public=False):
         stem = hashlib.sha256(url.encode()).hexdigest()[:24]
         pdf_f, meta_f = self.dir / f"{stem}.pdf", self.dir / f"{stem}.json"
@@ -4786,6 +4837,7 @@ class PdfStore:
             html = looks_html(data)
             link = pdf_link(data, final or url, docs=True, part=part) if html and follow else None
             if link and link != url:
+                self._keep_page(url, data, final)     # its other documents: the drawing (Reader._page_drawing)
                 try:
                     pdf, meta = self._fetch(link, where, follow=False, part=part, handoff=handoff, _page=url,
                                             public=public)
@@ -4820,6 +4872,7 @@ class PdfStore:
         return data, dict(meta, from_cache=False)
 
 
+PAGE_DRAWING_PAGES = 8     # a product page's drawing PDF: a few sheets (Reader._page_drawing); more is a catalogue
 _PUBLIC = __import__("threading").local()             # .on: this thread downloads a web search's link (PdfStore._fetch)
 
 
@@ -5032,6 +5085,13 @@ class ResultCache:
     def key(src_hash, model, part, package, pages, effort):
         h = hashlib.sha256(json.dumps([part, package, pages, effort]).encode()).hexdigest()[:12]
         return f"{src_hash[:16]}-{re.sub(r'[^A-Za-z0-9.-]', '_', model)}-{schema_version()}-{h}"
+
+    def any(self):
+        """Whether any answer is saved at all (a no-key run looks in the cache only then)."""
+        try:
+            return any(f.suffix == ".json" for f in self.dir.iterdir())
+        except OSError:
+            return False
 
     @staticmethod
     def plain_key(key):
@@ -5536,7 +5596,7 @@ class Reader:
             if hashlib.sha256(b).hexdigest() == prov.get("sha256"):
                 attempts.append({"url": url, "where": where, "error": "the datasheet itself"})
                 return None
-            pages = DR.page_texts(b)
+            pages = DR.page_texts(b) or []            # None: a PDF pypdf can't read
             notice = a_notice(pages)
             if notice:                                # a change notice names the part and its package (M2GL090T)
                 attempts.append({"url": url, "where": where, "error": notice})
@@ -5771,6 +5831,8 @@ class Reader:
             lv, why, more = [None], {}, []
             texts = self._page_texts(data, src_hash) if n else None
             got = self._outline_docs(data, texts, part, package, prov) if texts else None
+            if texts and not (got and got[1].get("outline")) and (got or (data, prov))[1].get("page_url"):
+                got = self._page_drawing(*(got or (data, prov)), texts, part, package) or got
             if got:                                   # the package drawing is a separate document: appended
                 data, prov = got
             if got and prov.get("outline"):
@@ -5867,6 +5929,55 @@ class Reader:
         if digest not in marks:                       # None: no bookmarks, pages are picked by their text alone
             marks[digest] = DR.page_marks(data)
         return marks[digest]
+
+    def _page_drawing(self, data, prov, texts, part, package):
+        """A datasheet with no drawing of the part's package (outline_docs.drawing_missing) that came from the maker's
+        product page (prov page_url, the BOM's link): the PDFs the page lists for the part beside it
+        (outline_docs.page_drawings: its drawing, never its 3D model, certificate or manual), the first that is a
+        short PDF about the part (outline_docs.names_it: an image-only drawing counts when its file is named for the
+        part) appended like an outline document -> (bytes, prov) or None. No search, nothing billed: the page the BOM
+        links is read again (Neutrik, benchmark 2026-12-08: a product sheet with photos only; the drawing is a PDF
+        of its own on the product page). What could not be got is said in prov["outline_missing"]."""
+        from . import ds_route as DR, outline_docs as OD
+        page = prov.get("page_url")
+        if not page or not OD.drawing_missing(texts, part, package):
+            return None
+        got = self.store.page_html(page)              # (html, where it was served from): its links point from there
+        links = OD.page_drawings(got[0], got[1], part, have=(prov.get("url"), prov.get("final_url")),
+                                 hosts=(page,)) if got else []
+        own, tried = DR.page_scores(texts, part, package)[1], []
+        for link in links:
+            try:
+                b, meta = self.store.fetch(link, "product drawing", follow=False, part=part, handoff=False, public=True)
+            except DatasheetError as e:
+                tried.append(str(e)[:160])
+                continue
+            n = pdf_pages(b) or 0                     # counted first: a catalogue's text is not read for nothing
+            why = "the datasheet itself" if hashlib.sha256(b).hexdigest() == prov.get("sha256") else \
+                f"{n} pages, not a drawing" if n > PAGE_DRAWING_PAGES else None
+            if not why:
+                pages = DR.page_texts(b) or []        # None: a PDF pypdf can't read (an image-only drawing then counts
+                why = a_notice(pages) or (            # by its file's name, as names_it says)
+                    None if OD.names_it(pages, part, (), own, meta.get("url") or link) else
+                    f"names neither {part} nor its package")
+            if why:
+                tried.append(f"{link}: {why}")
+                continue
+            merged = OD.append(data, [b])
+            if merged is None:
+                tried.append(f"{link}: could not be appended")
+                continue
+            from urllib.parse import unquote, urlparse
+            name = unquote(urlparse(link).path.rsplit("/", 1)[-1]) or "the product page's drawing"
+            return merged, dict(prov, sha256=hashlib.sha256(merged).hexdigest(), pages=pdf_pages(merged),
+                                outline=list(prov.get("outline") or []) + [
+                                    {"code": name, "from": meta.get("url") or link,
+                                     "first_page": (pdf_pages(data) or 0) + 1}])
+        if not tried:
+            return None
+        return data, dict(prov, outline_missing=list(prov.get("outline_missing") or []) + [
+            f"no package drawing: the datasheet has none of this package and the product page's drawing was not "
+            f"used ({'; '.join(tried)})"])
 
     def _outline_docs(self, data, texts, part, package, prov):
         """A datasheet with no drawing of this part's package that prints the drawing's document number
@@ -7503,6 +7614,12 @@ def main(argv=None):
                 f.write_text(json.dumps({"page_offset": offset, "message": msg}, indent=2) + "\n", encoding="utf-8")
                 raise DatasheetError(f"{e} (the answer is saved in {f})")
         held = read_hold(res)                         # as the librarian: a read that can build wrong is not written
+        from . import ds_route as DR
+        if not held and DR.rule_sized_copper(res["spec"]):   # a header's pads sized by KiCad's connector rule
+            res["needs_review"].append("footprint: the datasheet prints the holes but no pad size, so the pads were "
+                                       "sized by KiCad's connector rule (the hole plus 0.5 mm of copper around it, "
+                                       "narrower where the pins are close); check them against the maker's recommended "
+                                       "land")
         if held:
             f = Path(a.from_response) if a.from_response else \
                 Path(a.out) / (_plain_stem(a.part) + ".response.json")
