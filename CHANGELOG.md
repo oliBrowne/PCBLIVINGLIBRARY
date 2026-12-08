@@ -433,6 +433,14 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   Wolfspeed's own recommended land (Rev. H p5: lead pads 1.540 x 3.556, tab 10.668 x 8.890, about a millimetre off
   KiCad's TO-263-2_TabPin1), as C3D02065E is; BCV61's pin 1 named "C2/B1/B2" is the datasheet's "collector TR2; base
   TR1 and TR2", where KiCad names only the collector. Both checked by hand against the PDFs the 2026-12-06 run read.
+- **A plain DIP that its datasheet never draws gets KiCad's DIP land** instead of being held for a blank pad table
+  (16550: TI's PC16550D sheet prints only "PDIP (40) 52.58 mm x 13.97 mm" in its device table and draws the PLCC).
+  Only when the BOM names a plain DIP-N, the read's pin table numbers exactly 1..N, the PDF prints one body for that
+  package whose width is a JEDEC 300 or 600 mil DIP's and whose length holds N/2 pins at 2.54 mm: the rows come from
+  that body, never from a bare "DIP-40". The pin names are still read twice.
+- **A D2PAK or DPAK whose drawing names only its family takes the lead count from the BOM** (TO-263-2, TO-252-2), and
+  then the middle lead cut under the tab, on the tab's net, takes the tab's number as KiCad's land does (IRFS4115:
+  IR's 1 Gate, 2 and 4 Drain, 3 Source now builds KiCad's TO-263-2, not a three-lead land; the symbol's pin 4 goes).
 
 ### Changed
 

@@ -768,16 +768,88 @@ def kicad_names():
         return {}
 
 
+def _entry(name):
+    """The table's entry `name`, or KiCad's plain DIP land for a DIP-<n>_W7.62mm / _W15.24mm name (dip_entry): built
+    only by the DIP rescue, never searched by identify. KeyError for any other name."""
+    e = packages().get(name) or dip_entry(name)
+    if e is None:
+        raise KeyError(name)
+    return e
+
+
 def spec(name):
     """Table entry -> footprint_gen spec (a fresh copy with its name)."""
-    e = packages()[name]
+    e = _entry(name)
     s = {k: v for k, v in json.loads(json.dumps(e)).items() if k != "lib"}
     s["name"] = name
     return s
 
 
 def kicad_ref(name):
-    return f"{packages()[name]['lib']}:{name}"
+    return f"{_entry(name)['lib']}:{name}"
+
+
+# ---------------------------------------------------------------- plain DIP (KiCad's Package_DIP lands)
+# KiCad draws every plain DIP the same way: round 1.6 mm pads on 0.8 mm holes (datasheet.standard_dip_holes uses the
+# same), 2.54 mm apart, pin 1 square, two rows. Its row spacing is the one fact a name like "DIP-40" leaves open
+# (KiCad has DIP-40_W15.24mm and DIP-40_W25.4mm), so these lands are not in the table identify searches: only the DIP
+# rescue builds one, with the rows taken from the body the datasheet prints (dip_rescue).
+DIP_ROWS = ((6.0, 7.4, 7.62), (12.3, 15.3, 15.24))     # JEDEC body width E1 (MS-001 300 mil, MS-011 600 mil) -> rows
+DIP_NAME = re.compile(r"^DIP-(\d{1,2})_W(7\.62|15\.24)mm$")
+PLAIN_DIP = re.compile(r"^(?:P|C|CER)?DIP[-_ ]?(\d{1,2})$", re.I)
+
+
+def dip_entry(name):
+    """KiCad's Package_DIP:DIP-<n>_W7.62mm / DIP-<n>_W15.24mm as a table entry (a pad table with KiCad's pads and the
+    body its fab layer draws), or None for any other name, an odd pin count or a name KiCad does not have."""
+    m = DIP_NAME.match(str(name or ""))
+    if not m or int(m.group(1)) < 4 or int(m.group(1)) % 2 or kicad_names().get(name) != "Package_DIP":
+        return None
+    n, row = int(m.group(1)), float(m.group(2))
+    half = n // 2
+    pad = lambda num, x, y: {"number": str(num), "x": x, "y": round(y, 4), "w": 1.6, "h": 1.6, "type": "tht",
+                             "drill": 0.8, "shape": "rect" if num == 1 else "circle"}
+    pads = [pad(i + 1, 0.0, i * 2.54) for i in range(half)] + \
+        [pad(half + i + 1, row, (half - 1 - i) * 2.54) for i in range(half)]
+    inset = 0.635 if row < 10 else 0.255            # KiCad's fab body: 6.35 mm wide on 7.62 rows, 14.73 on 15.24
+    return {"lib": "Package_DIP", "package_type": "custom", "pin_count": n, "courtyard_excess": 0.25,
+            "pad_table": {"unit": "mm", "y_axis": "down", "origin": "pin1", "footprint_origin": "pin1", "pads": pads,
+                          "body": {"x1": inset, "y1": -1.27, "x2": round(row - inset, 4),
+                                   "y2": round((half - 1) * 2.54 + 1.27, 4)}},
+            "source": {"drawing": f"KiCad's Package_DIP:{name} (plain DIP, 2.54 mm pitch, {row:g} mm rows)"}}
+
+
+def dip_rescue(read, package, pins, bodies):
+    """A plain DIP the datasheet draws nowhere (16550: TI's PC16550D sheet prints "PDIP (40) 52.58 mm x 13.97 mm" in
+    its device table and only the PLCC's outline) -> (KiCad's DIP-<n>_W<row>mm, how) or (None, why). Every one of:
+    the read found no drawing (no land, no pad table, no pin places), the BOM's package is a plain DIP of n pins (DIP-40,
+    PDIP40, CDIP-20), the read's pin table numbers exactly 1..n, the PDF prints exactly one body for this package
+    (bodies: outline_docs.printed_body), its width is a JEDEC DIP body's (6.0-7.4 mm: 7.62 rows; 12.3-15.3 mm: 15.24;
+    nothing is inferred for 10.16, 22.86 or 25.4 mm rows), its length holds n/2 pins at 2.54 mm (a shrink DIP's
+    1.778 mm pitch does not fit), and KiCad has the land. A lead-form option (an optocoupler's 10.16 mm rows) is
+    drawn in its datasheet, so the read's drawing decides there, never this rescue."""
+    if read.get("land") or read.get("pad_table") or read.get("pin_positions"):
+        return None, "the read found a drawing: its rows decide"
+    m = PLAIN_DIP.match(str(package or "").strip())
+    if not m:
+        return None, "the BOM's package is no plain DIP-N"
+    n = int(m.group(1))
+    if n % 2 or n < 4 or read.get("pin_count") not in (None, n):
+        return None, f"a DIP-{n} the read counts {read.get('pin_count')} pins"
+    if sorted(map(str, pins or []), key=lambda v: (len(v), v)) != [str(i) for i in range(1, n + 1)]:
+        return None, f"the read's pin table does not number exactly 1..{n}"
+    if len(bodies or []) != 1:
+        return None, "the PDF prints no single body size for this package"
+    w, ln = sorted(bodies[0])
+    row = next((r for lo, hi, r in DIP_ROWS if lo <= w <= hi), None)
+    if not row:
+        return None, f"a {w:g} mm wide body is no JEDEC 300 or 600 mil DIP"
+    if not (n / 2 - 1) * 2.54 + 0.5 <= ln <= n / 2 * 2.54 + 3:
+        return None, f"a {ln:g} mm long body does not hold {n // 2} pins at 2.54 mm"
+    name = f"DIP-{n}_W{row:g}mm"
+    if not dip_entry(name):
+        return None, f"KiCad has no {name}"
+    return name, f"plain DIP-{n}, pins 1..{n}, body {w:g} x {ln:g} mm printed for it -> {row:g} mm rows"
 
 
 @functools.lru_cache(maxsize=4096)
@@ -1510,7 +1582,7 @@ def build_renumbered(name, renumber, density=None):
     return F.build(spec_renumbered(name, renumber), density) if renumber else build(name, density)
 
 
-def identify_tab(read, pins=None):
+def identify_tab(read, pins=None, bom=None):
     """A datasheet read of a power package with a tab (DPAK / D2PAK / SOT-223 / LFPAK: gullwing with a tab and pin_positions)
     -> (table name, how) when exactly one of the table's hand-drawn tab lands fits it, else (None, why). It fits when
     the drawing's family name (TO-252, D2PAK, SOT-223 ...) names the entry's family, the tab carries the entry's tab
@@ -1521,7 +1593,11 @@ def identify_tab(read, pins=None):
     runs under the body, so the checked land of the package the read names is the footprint. pins (the read's pin
     table): a tab numbered on its own but on one lead's net may take that lead's number (tab_joins); a tab numbered
     past a cut N.C. lead fits the land that numbers the tab as that lead, built with the read's number (_cut_lead,
-    tab_renumber)."""
+    tab_renumber). bom: the BOM's package; when the drawing names the family without a lead count ("D2Pak
+    (TO-263AB)") and the BOM counts the same family's leads (TO-263-2), the BOM's count is the land's. Then the
+    land's tab number may be a lead of the read on the tab's net that the count leaves out: the middle lead cut short
+    under the tab (IRFS4115, benchmark 2026-12-08: IR's D2Pak lead assignments 1 G, 2 and 4 D, 3 S; KiCad's TO-263-2
+    numbers the tab 2), whether the read places that lead or not."""
     if read.get("package_type") != "gullwing" or not isinstance(read.get("tab"), dict):
         return None, "not a gullwing read with a tab"
     said = " ".join(str(read.get(k) or "") for k in ("name", "description", "drawing")).upper()
@@ -1529,6 +1605,11 @@ def identify_tab(read, pins=None):
     if not m:
         return None, "the read's package name is no DPAK / D2PAK / SOT-223 family"
     prefix, counted = TAB_PREFIX[_norm(m.group(1).replace("\u00b2", "2"))], int(m.group(2)) if m.group(2) else None
+    by_bom = None
+    if counted is None and bom:                       # the drawing names the family only: the BOM counts the leads
+        mb = TAB_FAMILY.search(str(bom).upper())
+        if mb and mb.group(2) and TAB_PREFIX[_norm(mb.group(1).replace("\u00b2", "2"))] == prefix:
+            counted = by_bom = int(mb.group(2))
     pos = read.get("pin_positions") or []
     try:
         tab_no = str(read["tab"]["number"])
@@ -1540,7 +1621,10 @@ def identify_tab(read, pins=None):
     if not leads or len(sides) != 1 or sides == {read["tab"].get("side", "R")}:
         return None, "the read's leads are not all on the side away from the tab"
     join = tab_joins(read, pins)
-    fits = []
+    from .eval.score import norm_name
+    net = {str(n): norm_name(v) for n, v in pins or []}
+    on_tab = lambda n: bool(net.get(n)) and str(n) != tab_no and net.get(n) == net.get(tab_no)
+    fits, stubs = [], {}
     for name in packages():
         if not name.startswith(prefix):
             continue
@@ -1550,17 +1634,24 @@ def identify_tab(read, pins=None):
         t, ys, length = e
         n_leads = counted if counted is not None else len(leads)
         cut = t not in (tab_no, join) and _cut_lead(read, pins, t, ys)
+        # the BOM's count leaves out the land's tab number, a lead on the tab's net: the middle lead cut under the tab
+        stub = by_bom is not None and t != tab_no and not cut and t not in ys and on_tab(t) and \
+            len(set(leads) - {t}) == by_bom
+        have = {n: y for n, y in leads.items() if not (stub and n == t)}
         counts = {n_leads, n_leads - 1} if cut and counted is not None else {n_leads}   # TO252-3: ROHM counts the cut lead
-        if counted is not None and tab_no not in leads and len(leads) == counted - 1:
-            counts.add(len(leads))                    # the lead the name counts and the read leaves out may be cut: the
+        if counted is not None and tab_no not in have and len(have) == counted - 1:
+            counts.add(len(have))                     # the lead the name counts and the read leaves out may be cut: the
         #                                               land without it fits too (TO-263-4, below)
-        if t not in (tab_no, join) and not cut or len(ys) not in counts or not set(leads) <= set(ys) or set(ys) - set(leads) - {t}:
+        if t not in (tab_no, join) and not cut and not stub or len(ys) not in counts or not set(have) <= set(ys) or \
+                set(ys) - set(have) - {t}:
             continue
-        if any(abs(leads[n] - ys[n]) > TAB_POS_TOL for n in leads):
+        if any(abs(have[n] - ys[n]) > TAB_POS_TOL for n in have):
             continue
         if not body[0] - TAB_BODY_TOL <= length <= body[2] + TAB_BODY_TOL:
             continue
         fits.append(name)
+        if stub:
+            stubs[name] = t
     label = f"{m.group(0)}: tab {tab_no}, leads {' '.join(sorted(leads, key=lambda n: (len(n), n)))}"
     exact = [f for f in fits if set(_tab_entry(f)[1]) == set(leads)]
     if len(fits) > 1 and len(exact) == 1:           # a land with exactly the leads drawn: no pad where no lead is
@@ -1571,7 +1662,10 @@ def identify_tab(read, pins=None):
         return None, f"{label}: {'no' if not fits else 'more than one'} checked tab land fits" + \
             (f" ({', '.join(sorted(fits))})" if fits else "")
     t = _tab_entry(fits[0])[0]
-    if t == join and t != tab_no:
+    if fits[0] in stubs:
+        label += (f" ({bom} counts {by_bom} leads: lead {t}, on the tab's net, is the middle lead cut under the tab, "
+                  f"which the land numbers {t})")
+    elif t == join and t != tab_no:
         label += f" (on lead {join}'s net, so numbered {join})"
     elif t != tab_no:
         label += f" (the land's tab {t} is the cut lead {t}, N.C. in the pin table: the tab is numbered {tab_no})"

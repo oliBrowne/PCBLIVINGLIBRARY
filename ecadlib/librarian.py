@@ -94,13 +94,23 @@ def stacked_pins(sym):
 
 def drop_joined_tab(res, table_spec, st):
     """A read's tab numbered on its own but on one lead's net (stdparts.tab_joins), built from a table land that numbers
-    the tab with that lead (C3D08060G: tab 3 CATHODE, TO-263-2_TabPin1 numbers it 1): the symbol's pin for the tab's
-    own number has no pad left, so it goes, and the review says so. -> res (a copy when changed)."""
+    the tab with that lead (C3D08060G: tab 3 CATHODE, TO-263-2_TabPin1 numbers it 1), or with a pin on the tab's net
+    that has no lead of its own (IRFS4115: 2 DRAIN cut under the tab, TO-263-2 numbers the tab 2): the symbol's pin
+    for the tab's own number has no pad left, so it goes, and the review says so. -> res (a copy when changed)."""
     from . import stdparts as SP
+    from .eval.score import norm_name
     pins = (res.get("symbol") or {}).get("pins") or []
     lead = SP.tab_joins(res["spec"], [(q["num"], q["name"]) for q in pins])
     tab = str((res["spec"].get("tab") or {}).get("number"))
-    pads = {str(q.get("number")) for q in (table_spec.get("pad_table") or {}).get("pads") or []}
+    table = [q for q in (table_spec.get("pad_table") or {}).get("pads") or [] if q.get("number")]
+    pads = {str(q.get("number")) for q in table}
+    if not lead and isinstance(res["spec"].get("tab"), dict) and table and tab not in pads:
+        # the land's tab is a pin the read puts on the tab's net but places no lead for (IRFS4115: 2 DRAIN, the middle
+        # lead cut under the tab; tab 4 DRAIN; KiCad's TO-263-2 numbers the tab 2)
+        big = str(max(table, key=lambda q: float(q.get("w") or 0) * float(q.get("h") or 0)).get("number"))
+        net = {str(q["num"]): norm_name(q["name"]) for q in pins}
+        if big != tab and net.get(big) and net.get(big) == net.get(tab):
+            lead = big
     if not lead or tab in pads or lead not in pads:
         return res
     st["review"].append(f"tab: the datasheet numbers the tab {tab}, on pin {lead}'s net; the land numbers it {lead}, so "
@@ -3081,6 +3091,23 @@ class Run:
             "the datasheet gives no land of its own" if not own else "[datasheet] standard_land = always"
         return name, how, why
 
+    def dip_land(self, res, job):
+        """A plain DIP the datasheet draws nowhere (stdparts.dip_rescue: the BOM's DIP-N, the read's pins 1..N and the
+        one body size the PDF prints for the package) -> (KiCad's DIP-N_W<row>mm, how, why) or None."""
+        from . import ds_route as DR, outline_docs as OD, stdparts as SP
+        rd = getattr(self, "reader", None)
+        if rd is None or not job.get("data") or not hasattr(rd, "_page_texts"):
+            return None
+        try:
+            texts = rd._page_texts(job["data"], job.get("src_hash"))
+            bodies = OD.printed_body(texts or [], job.get("part"), DR.package_tokens(str(job.get("package") or "")))
+        except Exception:                             # noqa: BLE001 -- no page text: no body printed, no rescue
+            return None
+        name, how = SP.dip_rescue(res.get("spec") or {}, job.get("package"),
+                                  [q["num"] for q in (res.get("symbol") or {}).get("pins") or []], bodies["bodies"])
+        return (name, how, "the datasheet draws no outline of this DIP, only its body size; a plain DIP's land is "
+                "fixed by its pin count and rows") if name else None
+
     def maker_land(self, st, res, job, fp_name, url):
         """The maker's recommended land wins over a standard table's (Oliver 2026-11-25): a part whose footprint the
         standard source built (KiCad's checked land for the package the part search names) and whose datasheet is
@@ -3276,10 +3303,14 @@ class Run:
                                    "them, so the part is held (save the maker's land or pick a pull-back footprint)")
         if not std and not st["footprint"] and not (res["spec"].get("land") or res["spec"].get("pad_table")):
             # DPAK / D2PAK / SOT-223: the IPC tab is the exposed tab only
-            tab, found = SP.identify_tab(res["spec"], [(q["num"], q["name"]) for q in (res.get("symbol") or {}).get("pins") or []])
+            tab, found = SP.identify_tab(res["spec"], [(q["num"], q["name"]) for q in (res.get("symbol") or {}).get("pins") or []],
+                                         job.get("package"))
+            dip = None if tab else self.dip_land(res, job)
             if tab:
                 std = (tab, found, "a tab land runs under the body, where the IPC tab built from the read covers only "
                        "the exposed tab, and the datasheet gives no land of its own")
+            elif dip:                                 # a plain DIP the datasheet draws nowhere: KiCad's DIP land
+                std = dip
             elif not st["footprint"]:
                 known = list(res["sidecar"].get("package_from_pdf") or [])
                 _, why_not = SP.identify(res["spec"], known[0] if len(known) == 1 else None)
