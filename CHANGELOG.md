@@ -79,14 +79,20 @@ a minor release may change command-line options and file formats.
   variant such as EPM240Z for EPM240, or another density beside it), exactly one column is this package's (its code, or
   its pin count and kind: F100 is "100-Pin FBGA"), every ball of the read's grid is given once with a name on a line of
   its own, and two files that read give the same pins. A table with a second header in it, a cell wrapped over two
-  lines (the first row's too) or a footnote mark left in a name (a raised digit in a PDF, a superscript in a workbook)
-  refuses the file, and a caption under one table is never the next table's heading. Anything else gives no pins: the
-  part stays held, never with half a symbol. A generic I/O name becomes KiCad's IO<bank>_<ball>[/function]. The pins always wait for a person's look.
-  The file that gave the pins is kept in `web_search.json` as "<part> pin-out file" (and on disk with the PDFs), and read
-  first on every later run, offline too; a search that gave no pins is not made again for 30 days for that datasheet,
-  and the links it found that may still give a file (a site that was down, two files that disagree) are tried again
-  for free. No search is made by an assistant's read (`--read-with-assistant`), an offline run, an estimate or an
-  `ecadlib eval` re-score or replay. See docs/librarian.md.
+  lines (the first row's too), a footnote mark left in a name (a raised digit in a PDF, a superscript in a workbook,
+  XLS or XLSX), two columns' headings run together in one header cell, a bus index or active-low star glued to a name
+  (DQ[0], WE*: never cut off as a mark), a heading naming another device beside this one (5M240Z beside EPM240) or a
+  ball the datasheet itself names otherwise refuses the file, and a caption under one table is never the next table's
+  heading. Anything else gives no pins: the part stays held, never with half a symbol. A generic I/O name becomes
+  KiCad's IO<bank>_<ball>[/function]. The pins always wait for a person's look, and a second read of the datasheet is
+  compared only with the balls the datasheet names. The file that gave the pins is kept in `web_search.json` as
+  "<part> pin-out file" (and on disk with the PDFs: only that file), and read first on every later run, offline too;
+  what a search found is saved before anything is downloaded, so a stopped run never pays for it again; a search that
+  gave no pins is not made again for 30 days for that datasheet, and the links it found that may still give a file (a
+  site that was down, a web page, two files that disagree) are tried again for free. A part makes 12 downloads at most
+  for it, 16 MB each. No search is made by an assistant's read (`--read-with-assistant`), an offline run or an
+  estimate, and an `ecadlib eval` re-score or replay downloads nothing (it reads the file a live run kept). See
+  docs/librarian.md.
 
 ### Security
 
@@ -535,7 +541,10 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   before; a land centre read as the pad's outer end no longer passes.
 - **A size, voltage or speed after a dash is no longer read as a range of part numbers** ("iCE40-1K" was the part
   numbers ICE40 to ICE41, so a 2013 iCE40 sheet without the BG121 package was taken for ICE40HX8K-BG121; "LM2596-12"
-  was LM2512 to LM2596). A range's two numbers must end alike and go up (ADM2582E-2587E and AD5272/74 still count).
+  was LM2512 to LM2596, "LM1117-33" LM1117 to LM1133). A dash between two numbers is a range when the second repeats
+  the first's letters (MAX22201-MAX22207, either way round, or MAX3221E-MAX3223) or has three digits or more and the
+  same ending (ADM2582E-2587E); a slash names the parts it lists and no others (AD5272/74 and ADM2587E/82E count,
+  MAX1617A/MAX1619 is not MAX1618).
   A family sheet that names the part only in its ordering table further in is still refused, as a board guide's
   bill of materials or a cross-reference guide would be.
 

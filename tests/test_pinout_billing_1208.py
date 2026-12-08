@@ -81,7 +81,8 @@ def test_a_file_the_reader_refuses_or_a_dead_link_is_not_tried_again():
     with tempfile.TemporaryDirectory() as d:
         gone = "https://www.maker.example/docs/old.txt"
         s = []
-        ext, lines = pinout_lines(search_reader(d, {T.TXT: b"no table here", gone: 404}, s, found=(T.TXT, gone)), PROV)
+        ext, lines = pinout_lines(search_reader(d, {T.TXT: T.altera_txt("EPM570"), gone: 404}, s, found=(T.TXT, gone)),
+                                  PROV)                         # (another density's file: the reader refuses it)
         assert ext["pins"] == [] and _ws(d)[KEY] == {"none": PROV["sha256"], "at": _ws(d)[KEY]["at"]}, _ws(d)
 
 
@@ -90,9 +91,12 @@ def test_a_web_page_is_never_kept_as_the_file():
     with tempfile.TemporaryDirectory() as d:
         st = D.PdfStore(Path(d), TB.PdfHTTP({T.TXT: NOT_FOUND}), sleep=lambda s: None)
         assert st.file_bytes(T.TXT)[0] == NOT_FOUND                  # read now ...
+        st.keep_file(T.TXT, NOT_FOUND)
         assert not list(st.dir.glob("*.file*"))                     # ... never kept
         st = D.PdfStore(Path(d), TB.PdfHTTP({T.TXT: T.altera_txt()}), sleep=lambda s: None)
-        assert st.file_bytes(T.TXT)[0] == T.altera_txt() and len(list(st.dir.glob("*.file*"))) == 2
+        assert st.file_bytes(T.TXT)[0] == T.altera_txt() and not list(st.dir.glob("*.file*"))   # only the file
+        st.keep_file(T.TXT, T.altera_txt())                         # that gave the pins is kept
+        assert len(list(st.dir.glob("*.file*"))) == 2
         f = next(st.dir.glob("*.file"))                          # a page kept by an older version, its record whole
         f.write_bytes(NOT_FOUND)
         meta = Path(str(f) + ".json")
@@ -101,7 +105,7 @@ def test_a_web_page_is_never_kept_as_the_file():
         assert st.file_bytes(T.TXT)[0] == T.altera_txt() and st.http.fetched == [T.TXT], st.http.fetched
 
 
-def test_a_saved_link_that_turns_into_a_web_page_is_looked_for_again_and_kept_to_try():
+def test_a_saved_link_that_turns_into_a_web_page_is_kept_to_try_with_no_search_for_now():
     with tempfile.TemporaryDirectory() as d:
         s = []
         ext, _ = pinout_lines(search_reader(d, {T.TXT: T.altera_txt()}, s), PROV)
@@ -110,12 +114,16 @@ def test_a_saved_link_that_turns_into_a_web_page_is_looked_for_again_and_kept_to
         ext, lines = pinout_lines(search_reader(d, {T.TXT: NOT_FOUND}, s), PROV)   # a soft 404, or a bot check
         assert ext["pins"] == [] and lines == ["no pin-out file: the datasheet names few of the package's balls, and "
                                                f"{T.TXT}: a web page now, not the file that read before"], lines
-        assert s == ["pinout", "pinout"] and _ws(d)[KEY]["links"] == [T.TXT], (s, _ws(d))
-        ws = _ws(d)                                              # 31 days on, the site serves the file again
-        ws[KEY]["at"] = (datetime.date.today() - datetime.timedelta(days=31)).isoformat()
+        assert s == ["pinout"] and _ws(d)[KEY]["links"] == [T.TXT], (s, _ws(d))   # no search paid for it
+        ext, lines = pinout_lines(search_reader(d, {T.TXT: T.altera_txt()}, s), PROV)   # the site serves it again
+        assert len(ext["pins"]) == 100 and s == ["pinout"] and _ws(d) == {KEY: T.TXT}, (lines, s)
+        shutil.rmtree(Path(d) / "cache")
+        pinout_lines(search_reader(d, {T.TXT: NOT_FOUND}, s), PROV)
+        ws = _ws(d)                                              # the file moved for good: searched for again
+        ws[KEY]["at"] = (datetime.date.today() - datetime.timedelta(days=31)).isoformat()   # after the days
         (Path(d) / "out" / "datasheet" / "web_search.json").write_text(json.dumps(ws))
-        ext, lines = pinout_lines(search_reader(d, {T.TXT: T.altera_txt()}, s), PROV)
-        assert len(ext["pins"]) == 100 and s == ["pinout", "pinout"] and _ws(d) == {KEY: T.TXT}, (lines, s)
+        pinout_lines(search_reader(d, {T.TXT: NOT_FOUND}, s), PROV)
+        assert s == ["pinout", "pinout"], s
 
 
 def test_a_file_a_product_page_gave_is_read_offline_and_with_the_page_down():

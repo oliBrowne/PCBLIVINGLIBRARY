@@ -410,10 +410,11 @@ CODES = {
     "datasheet.outline_doc": ("The package drawing came from a separate document, {doc} ({src}), added to the datasheet.",
                               "Check the drawing in {doc} is this part's package.",
                               [r"the package drawing came from (?P<doc>.+?) \((?P<src>.+)\), appended from page"]),
-    "datasheet.pinout_file": ("The symbol's pins came from the maker's pin-out file ({where}), because the datasheet has "
-                              "no ball map.",
-                              "Check the file is this exact device and package, and that its column is this package's.",
-                              [r"^(?:datasheet read: )?the pins came from the maker's pin-out file \S+ "
+    "datasheet.pinout_file": ("The symbol's pins came from the maker's pin-out file ({where}), because the datasheet "
+                              "has no ball map.",
+                              "Open {url}, check it is this exact device and package and that every pin of the symbol "
+                              "is the one its column gives, then release it anyway.",
+                              [r"^(?:verify: )?(?:datasheet(?: read)?: )?the pins came from the maker's pin-out file (?P<url>\S+) "
                                r"\((?P<where>.+)\): check it"]),
     "datasheet.pinout_missing": ("The datasheet names few of the package's balls, and no pin-out file of the maker's "
                                  "could be used ({why}).",

@@ -572,6 +572,13 @@ class EvalReader(D.Reader):
             return "--cached-only sends nothing"
         return super()._no_search()
 
+    def _no_downloads(self):                          # the pin-out lookup: the saved file from the cache only
+        if self.replay:
+            return "a replay downloads nothing"
+        if self.cached_only:
+            return "--cached-only reads saved files only"
+        return super()._no_downloads()
+
     def _guard_cost(self, jobs):
         if self.cached_only and jobs:
             raise D.DatasheetError("not sent (--cached-only: saved answers only); a live run reads it")

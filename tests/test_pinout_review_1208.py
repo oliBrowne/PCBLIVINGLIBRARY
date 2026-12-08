@@ -364,7 +364,9 @@ def test_a_downloaded_file_is_kept_on_disk_and_a_dead_link_said_so():
     with tempfile.TemporaryDirectory() as d:
         http = Scripted({T.TXT: [T.altera_txt()], "https://www.maker.example/gone.txt": [404]})
         st = D.PdfStore(d, http, sleep=lambda s: None)
-        assert st.file_bytes(T.TXT)[0] == T.altera_txt() and st.file_bytes(T.TXT)[0] == T.altera_txt()
+        assert st.file_bytes(T.TXT)[0] == T.altera_txt()
+        st.keep_file(T.TXT, T.altera_txt())                    # (the file that gave a part's pins)
+        assert st.file_bytes(T.TXT)[0] == T.altera_txt()
         assert http.fetched.count(T.TXT) == 1, http.fetched
         misses = []
         assert st.file_bytes("https://www.maker.example/gone.txt", misses) is None and misses == ["gone"]

@@ -37,15 +37,21 @@ MAX_CELLS = 500000                # cells and rows read from one file: a 3000-ba
 MAX_SHEETS = 200                  # sheets read from one workbook
 MAX_PDF_PAGES = 60                # a pin-out PDF is a few pages a device (MAX II EPM240: 8); a handbook is not read here
 MAX_PAGE_CHARS = 30000            # characters on one PDF page, and in one of its lines: a table page has a few thousand,
-MAX_LINE_CHARS = 2000             # a table row a few hundred (the run maker's cost grows with a line's length squared)
+MAX_LINE_CHARS = 2000             # a table row a few hundred
+MAX_RUN_CHARS = 400               # and one run of text in it (a cell): a page with a longer one is not read
+CELL_TAG = re.compile(rb"<(?:[A-Za-z_][\w.-]*:)?c[\s/>]")   # a cell in a workbook part's XML (<c r=..>, <x:c ..>)
 BALL = re.compile(r"[A-Z]{1,2}\d{1,2}")
 EMPTY = re.compile(r"^(?:|[-–—]+|N/?A|N/?C|NONE|\*)$", re.I)   # in a package's column: not bonded in it
 # footnote marks after a name, one or several: "VCCIO1 (2)", "VCCINT (1), (2)", "(1,2)", "(Note 1)", "[3]", "*",
-# a dagger, superscript digits
-_MARK = r"(?:\(\s*(?:notes?\s*)?\d{1,2}(?:\s*[,;]\s*\d{1,2})*\s*\)|\[\d{1,2}(?:\s*[,;]\s*\d{1,2})*\]|\*+|" \
-        r"[\u2020\u2021\u00a7]+|[\u00b9\u00b2\u00b3\u2070-\u2079]+(?:,[\u00b9\u00b2\u00b3\u2070-\u2079]+)*)"
-NOTE_MARK = re.compile(r"(?:\s*[,;]?\s*" + _MARK + r")+\s*$", re.I)
+# a dagger, superscript digits. A bracket, parenthesis or star is a mark only set apart from the name (a space or a
+# comma before it): DQ[0], BA(0), WE* and CK* are names (a mark left in a name refuses the file: MARK_LEFT)
+_SPACED_MARK = r"(?:\(\s*(?:notes?\s*)?\d{1,2}(?:\s*[,;]\s*\d{1,2})*\s*\)|\[\d{1,2}(?:\s*[,;]\s*\d{1,2})*\]|\*+)"
+_GLUED_MARK = r"(?:[\u2020\u2021\u00a7]+|[\u00b9\u00b2\u00b3\u2070-\u2079]+(?:,[\u00b9\u00b2\u00b3\u2070-\u2079]+)*)"
+_MARK = r"(?:" + _SPACED_MARK + "|" + _GLUED_MARK + ")"
+NOTE_MARK = re.compile(r"(?:(?:\s+|\s*[,;]\s*)" + _SPACED_MARK + r"|\s*[,;]?\s*" + _GLUED_MARK + r")"
+                       r"(?:\s*[,;]?\s*" + _MARK + r")*\s*$", re.I)     # (the first set apart, the rest after it)
 MARK_LEFT = re.compile(_MARK + r"|\(\s*\d|\bnotes?\s*\d", re.I)   # a mark (or half of one) still in a name: not a name
+LONE_NUMBER = re.compile(r"\s\d{1,4}$")         # a name's last word a number alone ("GCLK0 13"): the next column's
 
 # a column's header, by what it holds (checked in this order, so "Optional Function(s)" is never the pin's name)
 OPTIONAL_HDR = re.compile(r"\b(?:optional|dual|alternate|alt\.?|secondary|configuration|special)\b", re.I)
@@ -68,8 +74,13 @@ class NotThisFile(Exception):
 
 
 # ---------------------------------------------------------------- the file's tables
+UTF_BOMS = ((b"\xff\xfe\x00\x00", "utf-32"), (b"\x00\x00\xfe\xff", "utf-32"), (b"\xff\xfe", "utf-16"),
+            (b"\xfe\xff", "utf-16"))
+
+
 def kind(data, name=""):
-    """What the bytes are: "xlsx", "xls", "pdf", "text" or None (HTML, an image, an archive of another kind)."""
+    """What the bytes are: "xlsx", "xls", "pdf", "text" or None (HTML, an image, an archive of another kind, or a
+    message rather than a table: JSON, XML, a script, a line or two of plain text such as "Too many requests")."""
     b = bytes(data[:8]) if data else b""
     if b.startswith(b"%PDF-"):
         return "pdf"
@@ -77,11 +88,26 @@ def kind(data, name=""):
         return "xlsx"
     if b.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"):
         return "xls"
-    head = bytes(data[:4096]).lower() if data else b""
-    if not head or any(c < 9 or 13 < c < 32 or c == 127 for c in head[:1024]) or \
-            re.search(rb"<\s*(?:!doctype|html|head|body)\b", head):
+    bom = next((enc for m, enc in UTF_BOMS if b.startswith(m)), None)
+    if bom:                                           # a UTF-16 or UTF-32 text file (its NULs are no binary)
+        try:
+            head = bytes(data[:65536]).decode(bom, "replace").lstrip("\ufeff").encode("utf-8")
+        except (LookupError, ValueError):
+            return None
+    else:
+        head = bytes(data[:65536]) if data else b""
+    low = head[:4096].lower()
+    if not head or any(c < 9 or 13 < c < 32 or c == 127 for c in low[:1024]) or \
+            re.search(rb"<\s*(?:!doctype|html|head|body)\b", low):
         return None                               # binary (an image, an archive) or a web page
+    if low.lstrip(b"\xef\xbb\xbf \t\r\n")[:1] in (b"{", b"[", b"<") or max(head.count(b"\n"), head.count(b"\r")) < 3:
+        return None                               # JSON, XML or a script, or a message of a line or two: no table
     return "text"
+
+
+def is_html(data):
+    """Is it a web page (the reader's miss then says so)?"""
+    return bool(data) and bool(re.search(rb"<\s*(?:!doctype|html|head|body)\b", bytes(data[:4096]).lower()))
 
 
 def tables(data, name=""):
@@ -117,7 +143,8 @@ def _xlsx(data):
     import zipfile
     try:
         z = zipfile.ZipFile(io.BytesIO(data))
-        if sum(i.file_size for i in z.infolist()) > MAX_UNZIPPED or "xl/workbook.xml" not in z.namelist():
+        if sum(i.file_size for i in z.infolist()) > MAX_UNZIPPED or "xl/workbook.xml" not in z.namelist() or \
+                _xml_cells(z) > MAX_CELLS:        # (openpyxl builds a whole row before it is cut at MAX_COLS)
             return []
         marked = _superscripted(z)
         import openpyxl
@@ -151,14 +178,36 @@ class Marked(str):
     as "VCC1"): the mark can't be told from the name, so it is never a pin's name, optional function or bank."""
 
 
+def _xml_cells(z):
+    """The cells all of a workbook's XML parts hold, counted as they unzip (MAX_UNZIPPED at most)."""
+    n = 0
+    for info in z.infolist():
+        if not info.filename.lower().endswith(".xml"):
+            continue
+        tail = b""
+        with z.open(info) as f:
+            while True:
+                chunk = f.read(1 << 20)
+                if not chunk:
+                    break
+                buf, tail = tail + chunk, b""
+                k = buf.rfind(b"<")
+                if 0 <= k and len(buf) - k <= 64:     # a tag cut at the chunk's end: counted with the next
+                    buf, tail = buf[:k], buf[k:]
+                n += len(CELL_TAG.findall(buf))
+        n += len(CELL_TAG.findall(tail))
+    return n
+
+
 def _superscripted(z):
     """The texts (as _cell gives them) of a workbook's strings, shared or in a sheet's cell, that set part of
-    themselves as a superscript."""
+    themselves as a superscript: in any of its XML parts, whatever the part's name (a writer may name its shared
+    strings part otherwise; openpyxl finds it by the workbook's relations)."""
     import xml.etree.ElementTree as ET
     out = set()
     local = lambda el: el.tag.rsplit("}", 1)[-1]
     for n in z.namelist():
-        if not (n == "xl/sharedStrings.xml" or n.startswith("xl/worksheets/") and n.endswith(".xml")):
+        if not n.lower().endswith(".xml"):
             continue
         data = z.read(n)
         if b"superscript" not in data:
@@ -190,17 +239,37 @@ def _counted(rows, row, left):
 
 
 def _xls(data):
+    """An .xls workbook's sheets, row by row. Read with its formatting: a cell with a run of its text (or all of it)
+    in a font set as a superscript or subscript is Marked (a footnote mark, as in an .xlsx)."""
     try:
         import xlrd                                   # (each row as long as its own cells: ragged_rows; never stdout)
-        wb = xlrd.open_workbook(file_contents=bytes(data), on_demand=True, ragged_rows=True, logfile=io.StringIO())
-    except Exception:
+        wb = xlrd.open_workbook(file_contents=bytes(data), on_demand=True, ragged_rows=True, formatting_info=True,
+                                logfile=io.StringIO())
+    except Exception:                                 # (a workbook xlrd can't read with its formatting: none)
         return []
+    fonts = getattr(wb, "font_list", None) or []
+    xfs = getattr(wb, "xf_list", None) or []
+    raised = lambda f: 0 <= f < len(fonts) and bool(getattr(fonts[f], "escapement", 0))
+
+    def marked(sh, runs, r, c):
+        if any(raised(f) for _, f in runs.get((r, c), ())):
+            return True
+        try:
+            x = sh.cell_xf_index(r, c)
+            return 0 <= x < len(xfs) and raised(xfs[x].font_index)
+        except Exception:                             # noqa: BLE001 -- no formatting for it
+            return False
+
+    def cell(sh, runs, r, c):
+        t = _cell(sh.cell_value(r, c))
+        return Marked(t) if t and marked(sh, runs, r, c) else t
     out, left = [], [MAX_CELLS]
     try:
         for i in range(min(wb.nsheets, MAX_SHEETS)):
             sh, rows = wb.sheet_by_index(i), []
+            runs = getattr(sh, "rich_text_runlist_map", None) or {}
             for r in range(min(sh.nrows, MAX_ROWS)):
-                if not _counted(rows, [_cell(sh.cell_value(r, c)) for c in range(min(sh.row_len(r), MAX_COLS))], left):
+                if not _counted(rows, [cell(sh, runs, r, c) for c in range(min(sh.row_len(r), MAX_COLS))], left):
                     return []
             out.append({"where": f"sheet {sh.name}", "title": _title(sh.name, rows), "rows": _trim(rows)})
             wb.unload_sheet(i)
@@ -223,6 +292,13 @@ def _trim(rows):
 
 
 def _decode(data):
+    b = bytes(data[:4])
+    bom = next((enc for m, enc in UTF_BOMS if b.startswith(m)), None)
+    if bom:
+        try:
+            return bytes(data).decode(bom).lstrip("\ufeff")
+        except (UnicodeDecodeError, LookupError):
+            return ""
     for enc in ("utf-8-sig", "cp1252", "latin-1"):
         try:
             return bytes(data).decode(enc)
@@ -321,12 +397,50 @@ def _pdf_runs(data):
                     raw.FPDFText_GetCharOrigin(tp.raw, k, ctypes.byref(ox), ctypes.byref(oy))
                     chars.append((c, left, bottom, right, top, raw.FPDFText_GetCharAngle(tp.raw, k),
                                   raw.FPDFText_GetFontSize(tp.raw, k), oy.value))
+                out[i + 1] = _runs(_drop_raised(chars))
             except Exception:                     # noqa: BLE001 -- a page that can't be read: none of its tables
                 continue
-            out[i + 1] = LT._runs_of(_drop_raised(chars))
     finally:
         doc.close()
     return out
+
+
+def _runs(chars):
+    """land_text._runs_of, the same runs at a cost that grows with a run's length, not its square (the run's median
+    glyph height kept sorted as it grows); a run longer than MAX_RUN_CHARS refuses the page (no table cell is)."""
+    import bisect
+    runs, cur, tall, last = [], [], [], [None]
+
+    def flush():
+        txt = "".join(c[0] for c in cur).strip()
+        if txt:
+            boxes = [c for c in cur if not c[0].isspace()]
+            vert = sum(1 for c in boxes if 0.785 < (c[5] % 3.1416) < 2.356) > len(boxes) / 2
+            hgt = sorted((c[3] - c[1]) if vert else (c[4] - c[2]) for c in boxes)[len(boxes) // 2]
+            x0, y0 = min(c[1] for c in boxes), min(c[2] for c in boxes)
+            places = [((c[1] + c[3]) / 2, (c[2] + c[4]) / 2) for c in cur if not c[0].isspace()]
+            runs.append((x0, y0, txt, max(hgt / 0.7, 1.0), vert, places))
+        cur.clear()
+        tall.clear()
+        last[0] = None
+    for ch in chars:
+        c, l, b, r, t, a = ch
+        if c in "\r\n":
+            flush()
+            continue
+        p = last[0]
+        if cur and not c.isspace() and p is not None:
+            h = max(tall[len(tall) // 2], t - b, r - l, 1.0)
+            if max(l - p[3], p[1] - r, b - p[4], p[2] - t) > 1.2 * h:
+                flush()
+        cur.append(ch)
+        if len(cur) > MAX_RUN_CHARS:
+            raise ValueError("a run of text longer than a table cell")
+        if not c.isspace():
+            bisect.insort(tall, max(t - b, r - l))
+            last[0] = ch
+    flush()
+    return runs
 
 
 def _drop_raised(chars):
@@ -388,10 +502,14 @@ def _is_data(line):
 
 
 def _head_words(line):
-    """Does a PDF line hold a column's heading (a header's line, never a row's wrapped cell)?"""
-    return any(_head_cell(t) or re.search(r"(?i)\b(?:number|orientation|function\(?s?\)?|name|bank|type|optional|"
-                                          r"package|pins?|balls?|pads?|signals?|description|no\.)\b", t)
-               or re.fullmatch(r"[A-Z]{1,4}\d{1,4}", t.strip()) for _, _, t in line["runs"])
+    """Does a PDF line hold a column's heading (a header's line, never a row's wrapped cell)? A code-shaped word alone
+    (F100 over a column) counts only on a line of two runs or more, all of them headings or such words: a lone one
+    (GCLK2) can be the top line of the first row's wrapped cell."""
+    runs = [t for _, _, t in line["runs"]]
+    word = lambda t: _head_cell(t) or re.search(r"(?i)\b(?:number|orientation|function\(?s?\)?|name|bank|type|"
+                                                r"optional|package|pins?|balls?|pads?|signals?|description|no\.)\b", t)
+    code = lambda t: re.fullmatch(r"[A-Z]{1,4}\d{1,4}", t.strip())
+    return any(word(t) for t in runs) or len(runs) >= 2 and all(word(t) or code(t) for t in runs)
 
 
 def _pdf_page_tables(lines):
@@ -572,6 +690,8 @@ def _names_other(texts, device):
         for i in range(len(words)):
             joined = ""
             for w in words[i:i + 3]:
+                if len(joined) >= len(device) and w.isdigit():
+                    break                         # the device's name ended: a count after it ("EPM240 Device, 100-Pin")
                 joined += w
                 n = next((k for k, (a, b) in enumerate(zip(joined, device)) if a != b), min(len(joined), len(device)))
                 if n >= 3 and re.search(r"[A-Z]", device[:n]) and n < len(joined) and joined[n].isdigit() and \
@@ -580,6 +700,32 @@ def _names_other(texts, device):
                 if not device.startswith(joined):
                     break
     return False
+
+
+def _names_variant(texts, device, codes=()):
+    """Do the texts name another device beside this one: the device with letters after it (EPM240Z, M2GL090TS),
+    never its package code (EPM240F100, XC7A35TCSG324) nor in one slash list with the device named bare ("EPM240 /
+    EPM240G": one pin-out for both), or the device's number under another prefix (5M240Z of EPM240) -> that word, or
+    None."""
+    simple = re.fullmatch(r"([A-Z]+)(\d+)", device)
+    for t in texts:
+        u = str(t or "").upper()
+        for m in re.finditer(r"(?<![A-Z0-9])([0-9A-Z]+)", u):
+            w = m.group(1)
+            if w.startswith(device) and len(w) > len(device) and w[len(device)].isalpha():
+                if any(w[len(device):].startswith(c) for c in codes or ()):
+                    continue
+                listed = r"\s*/\s*"
+                if re.search(r"(?<![A-Z0-9])" + re.escape(device) + listed + re.escape(w) + r"(?![A-Z0-9])", u) or \
+                        re.search(r"(?<![A-Z0-9])" + re.escape(w) + listed + re.escape(device) + r"(?![A-Z0-9])", u):
+                    continue
+                return w
+            if simple and w != device:
+                o = re.fullmatch(r"(\d*[A-Z]+)(\d+)([A-Z]*)", w)
+                if o and o.group(2) == simple.group(2) and o.group(1) != simple.group(1) and \
+                        not re.fullmatch(r"[A-Z]{1,5}\d{2,4}", w) and w not in (codes or ()):
+                    return w
+    return None
 
 
 def _tail_other(where, device):
@@ -688,6 +834,37 @@ def _head_row(row, codes=(), count=None):
     return sum(_head_cell(c, codes, count) for c in row) >= 2
 
 
+OTHER_HEAD = re.compile(r"(?i)\b(?:type|direction|dir\.|description|bank|optional|function\(?s?\)?|name|"
+                        r"differential|polarity)\b")
+
+
+def _two_headings(header, pkg, name, opt, bank):
+    """A header cell of the columns read that holds a second column's heading -> its text, or None: a name's,
+    optional function's or bank's with a package's ("Optional Function(s) 100-Pin TQFP"), a code-shaped word
+    (GCLK2: a wrapped cell's top line) or another role's word ("PIN NAME TYPE"); the package's with another role's
+    words before it. Columns set closer than a run's gap are read as one."""
+    for c, role in ((name, "name"), (opt, "optional"), (bank, "bank"), (pkg, "package")):
+        h = header[c] if c is not None and c < len(header) else ""
+        if not h:
+            continue
+        if role == "package":
+            m = COUNT_KIND.search(h)
+            if m and OTHER_HEAD.search(h[:m.start()]):
+                return h
+            continue
+        if COUNT_KIND.search(h) or re.search(r"\b[A-Z]{1,5}\d{1,4}\b", h):
+            return h
+        words = {w.lower().rstrip(".") for w in re.findall(r"[A-Za-z]+\.?", h)}
+        other = {"name": {"type", "direction", "dir", "description", "bank", "optional", "differential",
+                          "polarity"},
+                 "optional": {"type", "direction", "dir", "description", "bank", "name", "differential", "polarity"},
+                 "bank": {"type", "direction", "dir", "description", "name", "function", "functions", "optional",
+                          "pin", "ball", "pad", "signal"}}[role]
+        if words & other:
+            return h
+    return None
+
+
 def _subseq(short, word):
     it = iter(word)
     return all(c in it for c in short)
@@ -706,13 +883,14 @@ def _roles(header, pkg, lower=None):
     return (name[0] if len(name) == 1 else None), (opt[0] if len(opt) == 1 else None), (bank[0] if len(bank) == 1 else None)
 
 
-def _header_at(rows, codes, count, file_named_code):
+def _header_at(rows, codes, count, file_named_code, spaced=False):
     """The header row of a table: the first of its first 40 rows with a name column and the package's column ->
     (row index, package column, name, optional, bank, why) or None. A header over two rows (a group heading above the
-    package names) is read as the two rows' cells joined."""
+    package names) is read as the two rows' cells joined, never in a space-aligned table (spaced: its cells are its
+    words in order, not under each other)."""
     clash = None
     for r in range(min(len(rows), 40)):
-        two = r and sum(bool(c) for c in rows[r - 1]) >= 2   # (a title above the header is one cell: never joined)
+        two = r and not spaced and sum(bool(c) for c in rows[r - 1]) >= 2   # (a title above the header is one cell)
         for header in ([rows[r]] + ([[f"{a} {b}".strip() for a, b in zip(rows[r - 1], rows[r])]] if two else [])):
             pkg, why = package_column(header, codes, count, file_named_code)
             if pkg is None:
@@ -730,7 +908,7 @@ def _balls(cell):
     cell = NOTE_MARK.sub("", cell or "").strip()
     if EMPTY.match(cell):
         return []
-    parts = [p for p in re.split(r"[\s,;]+", cell.upper()) if p]
+    parts = [_ball_key(p) for p in re.split(r"[\s,;]+", cell.upper()) if p]      # (A01 is ball A1)
     return parts if all(BALL.fullmatch(p) and FA.ball_index(p) is not None for p in parts) else None
 
 
@@ -754,12 +932,15 @@ def pins_of(table, codes, count, file_named_code):
     but that column's text), a row's text across two of a space-aligned header's columns, two columns of this
     package."""
     rows = table["rows"]
-    h = _header_at(rows, codes, count, file_named_code)
+    h = _header_at(rows, codes, count, file_named_code, spaced=table.get("spans") is not None)
     if h is None:
         return None, "no header with a pin-name column and this package's column"
     if isinstance(h, str):
         raise _Refused(h)
     r, pkg, name, opt, bank, why = h
+    both = _two_headings(rows[r], pkg, name, opt, bank)
+    if both:                                      # two columns set close run together (or a wrapped cell read in)
+        raise _Refused(f"{why}: its header cell {both!r} holds two columns' headings")
     if table.get("spans") is not None:            # a space-aligned table: its rows cut at the header's columns
         rows = _recut(table["spans"], rows, r)
         if rows is None:
@@ -791,7 +972,7 @@ def pins_of(table, codes, count, file_named_code):
             continue                              # another table's line on the page, a note, a pad not bonded here
         nm = _name(row[name] if name < len(row) else "")
         if not nm or len(nm) > 40 or not nm.isprintable() or not re.search(r"[A-Za-z]", nm) or MARK_LEFT.search(nm) \
-                or isinstance(row[name], Marked):
+                or isinstance(row[name], Marked) or LONE_NUMBER.search(nm):
             raise _Refused(f"{why}: ball {balls[0]} has no usable name ({nm[:30]!r})")
         wrapped = {name, opt, bank} & set(merged.get(at, ()))
         if wrapped:                               # a PDF line read as part of this row: a name is never wrapped
@@ -800,8 +981,8 @@ def pins_of(table, codes, count, file_named_code):
             raise _Refused(f"{why}: the {what} of ball {balls[0]} runs over two lines ({row[c][:30]!r})")
         o = _name(row[opt]) if opt is not None and opt < len(row) else ""
         b = _name(row[bank]) if bank is not None and bank < len(row) else ""
-        if MARK_LEFT.search(f"{o} {b}") or any(isinstance(row[c], Marked) for c in (opt, bank)
-                                                if c is not None and c < len(row)):
+        if MARK_LEFT.search(f"{o} {b}") or LONE_NUMBER.search(o) or any(
+                isinstance(row[c], Marked) for c in (opt, bank) if c is not None and c < len(row)):
             raise _Refused(f"{why}: ball {balls[0]}'s optional function or bank holds a note's mark ({o or b!r})")
         o, b = ("" if EMPTY.match(o) else o), ("" if EMPTY.match(b) else b)   # "—": none
         for ball in balls:
@@ -884,12 +1065,61 @@ def named(pins):
     out = []
     for ball, n, opt, bank in pins:
         if n.upper() in many:
-            digits = re.sub(r"^(?:B|BANK)\s*", "", bank.strip(), flags=re.I) if bank else ""
+            digits = re.sub(r"^(?:BANK\s*|B(?=\d))", "", bank.strip(), flags=re.I) if bank else ""   # (B1, Bank 1)
             if not digits:                        # (a bank given on a group's first row only, or none at all)
                 raise NotThisFile(f"ball {ball} is a general I/O pin whose bank the file does not give")
             n = f"IO{digits}_{ball}" + (f"/{opt}" if opt and not EMPTY.match(opt) else "")
         out.append((ball, n))
     return out
+
+
+SUPPLY_WORDS = ("VCC", "VDD", "VSS", "GND")           # a datasheet's VCC for a file's VCCINT, its GND for GNDIO
+
+
+def clashes(own, pins):
+    """The first ball the datasheet's own read names otherwise than the pin-out file -> (ball, the read's name, the
+    file's name), or None. own: the read's [(num, name)] (a number that is no ball is passed over); pins: read()'s.
+    A ball the file does not give is a clash. Names agree when every word of the read's is the file's: the file's
+    I/O name in KiCad's form (IO1_B3/GCLK0) stands for the read's plain one (IO/GCLK0, I/O, or GCLK0 alone), a word may
+    lack the file's trailing number (VCCIO for VCCIO1), and a supply word may be the start of the file's (GND for
+    GNDIO)."""
+    by = {_ball_key(p["num"]): str(p["name"]) for p in pins}
+    for num, name in own:
+        ball = _ball_key(num)
+        if not BALL.fullmatch(ball) or FA.ball_index(ball) is None or not str(name or "").strip():
+            continue
+        f = by.get(ball)
+        if f is None or not _agrees(_name_words(str(name), ball), _name_words(f, ball)):
+            return ball, str(name), f if f is not None else "not in it"
+    return None
+
+
+def _ball_key(b):
+    return re.sub(r"^([A-Z]{1,2})0+(?=\d)", r"\1", str(b or "").strip().upper())
+
+
+def _name_words(name, ball):
+    t = re.sub(r"~\{([^}]*)\}", r"N\1", name.upper())        # a bar over a name: its active-low n
+    t = re.sub(r"\bI/O\b", "IO", t)
+    words = set()
+    for w in re.split(r"[/,;\s]+", t):
+        w = re.sub(r"[^A-Z0-9_#]", "", w)
+        if not w:
+            continue
+        words.add("IO" if re.fullmatch(rf"IO\d*[A-Z]?(?:_{ball})?|IO\d*[A-Z]?_[A-Z]{{1,2}}\d{{1,2}}", w) else w)
+    return words
+
+
+def _agrees(read, file):
+    want, have = read - {"IO"}, file - {"IO"}
+    if not want:                                      # the read says only "IO": the file's must be an I/O pin too
+        return "IO" in file
+    for w in want:
+        if w in have or any(re.fullmatch(re.escape(w) + r"\d+", h) for h in have) or \
+                w in SUPPLY_WORDS and any(h.startswith(w) for h in have):
+            continue
+        return False
+    return True
 
 
 def read(data, part, codes, count=None, grid=None):
@@ -956,6 +1186,9 @@ def _ours(table, device, codes):
         return f"its heading does not name {device}"
     if _names_other(texts, device) or _tail_other(where, device):
         return f"its heading names another device of the family beside {device}"
+    other = _names_variant(texts, device, codes)
+    if other:
+        return f"its heading names {other} beside {device}"
     return True
 
 
