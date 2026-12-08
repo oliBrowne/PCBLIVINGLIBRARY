@@ -375,14 +375,17 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   The cross-check took a pin named in words by one read and by its short form in the other ("collector TR2; base TR1
   and TR2" and "C2/B1/B2") for a disagreement, when every function of the short name names a phrase of the words and
   every phrase is named; and the same for a common anode listed as "a1, a2" against "A". A pin one read names only by
-  its own number ("PIN 1") is no disagreement, but then the pin names count as unchecked, never agreed. A two-row
+  its own number ("PIN 1") is no disagreement, but then the pin names count as unchecked, never agreed (a pin whose id
+  is letters, such as a shield "S1" or a tab "TAB", named by its id is still a name, and a name the numbered read gives
+  another pin still differs). A two-row
   no-lead package whose second read gives the body and exposed pad the other way round now agrees when that way round
   is no part (AT24CS01-MAHM: the turned pad and both terminals are longer than the body across the rows, and the
   builder refuses it). A swapped pin, a short name that fits two pins or only part of a pin, or a turn the numbers
   allow both ways still holds the part.
 - **A ceramic DIP is no longer held for a body "through its pin holes".** Its body is as wide as its row spacing, so
-  the outline's edges lie on the rows; a plain DIP's body centred on its two columns (within a hole of them) is now
-  left out of that check for the columns, not its ends (UCC1895J builds KiCad's pads).
+  the outline's edges lie on the rows; a plain DIP's body centred on its two columns (within a hole of them) and as
+  wide as the body the read gives is now left out of that check for the columns, not its ends (UCC1895J builds
+  KiCad's pads).
 - **TI's image-only land pattern page goes with the drawing even when the page budget is full** (two pages at most,
   after a drawing continuation page that went): TLC5951DAP's thermal land page was left out because two pin pages and
   the ordering page had filled the budget.
@@ -393,8 +396,8 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   would stop on a failed answer, so a read the route kept with its land written in the notes only (BCV61, at 6 of 13
   pages) was never asked for it. An answer whose `other_json` came back empty, naming nothing unresolved, is now
   asked once for its pin count, land, pin places, tab and pad table, or to name what the pages do not print. The
-  turn's answer is kept only when the route rates it at least as well and would stop on it too: a worse retry never
-  replaces the answer the route kept.
+  turn's answer is kept only when the route rates it at least as well, would stop on it too and ranks it no lower
+  than an earlier step's answer: a worse retry never replaces the answer the route kept.
 
 ### Changed
 

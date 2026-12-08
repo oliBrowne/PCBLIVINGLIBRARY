@@ -1176,6 +1176,9 @@ OTHER_JSON_EMPTY = ("other_json: the answer's package.other_json is empty, so it
                     "and name in unresolved what they do not print")
 
 
+_FILLER = re.compile(r"\s*(?:none|n/?a|nil|null|nothing|x|-+|\{\}|\[\])?\s*\.?\s*$", re.I)   # says nothing
+
+
 def empty_other_json(msg):
     """True when an answer in the wire shape gave package.other_json and it holds nothing ("x", "none", "{}", ""), and
     it named nothing unresolved either: an answer that says what the pages do not print has answered for it (C3D08060G,
@@ -1187,8 +1190,8 @@ def empty_other_json(msg):
     pkg = ext.get("package") if isinstance(ext, dict) else None
     if not isinstance(pkg, dict) or "other_json" not in pkg:
         return False
-    if any(str(u or "").strip() for u in (pkg.get("unresolved") if isinstance(pkg.get("unresolved"), list) else
-                                           [pkg.get("unresolved")])):
+    if any(not _FILLER.match(str(u or "")) for u in (pkg.get("unresolved") if isinstance(pkg.get("unresolved"), list)
+                                                     else [pkg.get("unresolved")])):
         return False
     oj = pkg.get("other_json")
     if isinstance(oj, dict):
@@ -1956,9 +1959,10 @@ def body_on_holes(spec):
     within a hole's radius of a whole row of pins, so the housing behind the row was not read (benchmark 2026-10-23,
     zoom run: S13B-EH side entry read 0 to 6.7 mm from the hole row, the mating side only; KiCad's housing reaches
     1.5 mm behind the row, so the courtyard was 0.55 mm short). None otherwise. A plain DIP's (dip_table) two columns
-    are not tested when the body sits between or on them, centred: a ceramic DIP is as wide as its row spacing
-    (UCC1895J, TI's J package, C max 7.62 mm on 7.62 mm rows: held in the 12-07 benchmark run with KiCad's pads
-    exactly); its ends still are, and a body wider than the columns or off their centre still holds."""
+    are not tested when the body sits between or on them, centred, and is as wide as the body_width the read gives: a
+    ceramic DIP is as wide as its row spacing (UCC1895J, TI's J package, C max 7.62 mm on 7.62 mm rows: held in the
+    12-07 benchmark run with KiCad's pads exactly); its ends still are, and a body wider than the columns, off their
+    centre or narrower than the read's body_width still holds."""
     got = _tht_layout(spec) if spec.get("package_type") in DRAWN_TABLE and (spec.get("pad_table") or {}).get("body") \
         else None                                     # (a body from body_length x body_width is the moulding's: a
     if not got or not got[1]:                         # DIP's sits between its rows, CDIP up to the row spacing)
@@ -1972,8 +1976,11 @@ def body_on_holes(spec):
             rows.setdefault(round(coord(p), 2), []).append(p)
         if axis == dip:                               # the DIP's two columns, and the body across them: on a column
             (c0, c1), (lo, hi) = sorted(rows), sorted(edges)       # is within a hole of it, as the test below has it
-            if lo >= c0 - r and hi <= c1 + r and abs((lo + hi) - (c0 + c1)) / 2 <= 0.1:
-                continue
+            bw = [v for v in (_dim(spec.get("body_width")) or ()) if isinstance(v, (int, float))] \
+                if spec.get("body_width") else []     # and as wide as the body the read gives (a relay's housing read
+            if bw and min(bw) - 0.15 <= hi - lo <= max(bw) + 0.15 and \
+                    lo >= c0 - r and hi <= c1 + r and abs((lo + hi) - (c0 + c1)) / 2 <= 0.1:
+                continue                              # only between its pins is narrower: review 12-07, second round)
         for c, row in rows.items():
             if len(row) >= 2 and any(abs(e - c) < r for e in edges):
                 return ("no footprint: the body outline read runs through a row of pin holes, so the housing behind "
@@ -5996,9 +6003,7 @@ class Reader:
             if rec is None:
                 return job
             kind, why, res = self._judge(job, rec)
-            gaps = len(((res or {}).get("spec") or {}).get("unresolved") or []) + len(why)
-            eff = DR.effective_kind(kind, why, (res or {}).get("spec"))   # incomplete + a hard failure: as failed
-            rank = ({"ok": 2, "incomplete": 1}.get(eff, 0), -gaps) if "message" in rec else (-1, 0)
+            rank = self._answer_rank(kind, why, res) if "message" in rec else (-1, 0)
             done = job["route"]["attempts"] + [{"model": job["model"], "pages": len(job["offset"]) if isinstance(job["offset"], list)
                                                 else "all", "verdict": kind, "why": why[:4], "via": rec.get("via"),
                                                 "served": (rec.get("message") or {}).get("model"),
@@ -6511,13 +6516,24 @@ class Reader:
         self.results.put(job["key"], rec)
         return rec
 
+    @staticmethod
+    def _answer_rank(kind, why, res):
+        """The route's ranking of one answer (_walk): its kind (an incomplete one with a hard failure as failed:
+        ds_route.effective_kind), then the fewer gaps (unresolved entries and failed checks)."""
+        from . import ds_route as DR
+        gaps = len(((res or {}).get("spec") or {}).get("unresolved") or []) + len(why)
+        eff = DR.effective_kind(kind, why, (res or {}).get("spec"))
+        return ({"ok": 2, "incomplete": 1}.get(eff, 0), -gaps)
+
     def _prefer(self, job, n_cur):
         """-> prefer(first, retry, (kind, why), (kind2, why2)) for the feedback turn (llm.run.ask / feedback): keep the
         retry only when the route would stop on it as well and rates it at least as well as the first answer (its own
         verdict, _judge, ranked as ds_route.effective_kind: ok, incomplete, failed); the feedback turn's verdicts
         (_verdict) break a tie. A retry the route rates worse never replaces the answer the route would have kept, nor
         one it would go on from (review 12-07, I1: the land turn sent where the route stops on an ok answer swapped it
-        for a failed retry, and the route then bought more pages). n_cur: the route's answers counting the first."""
+        for a failed retry, and the route then bought more pages), nor one the route ranks below an earlier step's
+        answer (_answer_rank: a retry that lists more unresolved would send _walk back to that earlier answer where it
+        kept the first; review 12-07, second round). n_cur: the route's answers counting the first."""
         from . import ds_route as DR
         from .llm import rails as LRR, run as LR
 
@@ -6530,6 +6546,9 @@ class Reader:
             (k1, w1, r1), (k2, w2, r2) = route(first), route(retry)
             if "rung" in job and \
                     self.router.next_step(job["rung"], job["level"], len(job["levels"]), k2, n_cur) is not None:
+                return False
+            best = (job.get("route") or {}).get("best")
+            if best and tuple(best[0]) > self._answer_rank(k2, w2, r2):
                 return False
             e1 = DR.effective_kind(k1, w1, (r1 or {}).get("spec"))
             e2 = DR.effective_kind(k2, w2, (r2 or {}).get("spec"))

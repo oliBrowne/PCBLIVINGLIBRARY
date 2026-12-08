@@ -11,6 +11,7 @@ from tests.test_built_wrong_1023 import dip, eh
 def cdip(n=20, row=7.62, **kw):
     s = dip(n=n, row=row, **kw)
     s["pad_table"]["body"] = {"x1": 0.0, "y1": -0.95, "x2": row, "y2": (n // 2 - 1) * 2.54 + 0.95}    # UCC1895J
+    s.setdefault("body_width", {"min": 6.22, "nom": 6.92, "max": 7.62})   # TI's C, the 20-pin column
     return s
 
 
@@ -19,7 +20,7 @@ def test_a_ceramic_dip_body_on_its_rows_is_not_held():
     assert D.dip_table(s)
     assert D.body_on_holes(s) is None
     # the 18-pin column's 7.87 mm body, 0.125 mm outside each row
-    s = cdip(n=18)
+    s = cdip(n=18, body_width={"min": 6.22, "nom": 7.05, "max": 7.87})
     s["pad_table"]["body"].update(x1=-0.125, x2=7.745)
     assert D.body_on_holes(s) is None
 
@@ -34,6 +35,13 @@ def test_a_dip_body_off_its_columns_or_short_of_its_ends_still_holds():
     assert D.body_on_holes(s)
     s = cdip()
     s["pad_table"]["body"].update(y1=0.1)                               # an end through the first pair of holes
+    assert D.body_on_holes(s)
+    # review 12-07, second round: an outline on the columns narrower than the body the read gives (a relay's housing
+    # read only between its pins), the row spacing taken for a plastic DIP's body, or no body width read at all
+    assert D.body_on_holes(cdip(body_width={"min": 9.8, "nom": 10.0, "max": 10.2}))
+    assert D.body_on_holes(cdip(body_width={"min": 6.1, "nom": 6.35, "max": 6.6}))
+    s = cdip()
+    del s["body_width"]
     assert D.body_on_holes(s)
 
 

@@ -120,6 +120,33 @@ def test_one_placeholder_pin_leaves_the_names_unchecked_not_agreed():
     assert CC.names_compared(built, built)
 
 
+def test_a_pin_whose_id_is_letters_named_by_it_is_named_not_a_placeholder():
+    # review 12-07, second round: a shield pin "S1" named "S1", a tab "TAB", a ball "A1" are names as before
+    usb = [("A1", "GND"), ("A4", "VBUS"), ("A5", "CC1"), ("B5", "CC2"), ("S1", "S1")]
+    rec = CC.against_read({}, {}, usb, list(usb))
+    assert "pin_names" in rec["agreed"], rec
+    assert "pin_names" in fields(usb, usb[:-1] + [("S1", "SHIELD")])
+    sot = [("1", "GND"), ("2", "VOUT"), ("3", "VIN")]
+    assert "pin_names" in fields(sot + [("TAB", "TAB")], sot + [("TAB", "VIN")])
+    assert "pin_names" in fields([("A1", "A1"), ("A2", "GND"), ("B1", "IO0"), ("B2", "IO1")],
+                                 [("A1", "VDD"), ("A2", "GND"), ("B1", "IO0"), ("B2", "IO1")])
+
+
+def test_a_placeholder_whose_pin_name_moved_to_another_pin_still_disagrees():
+    # GND on pin 2 in one read and on pin 1 in the other, each hiding behind a number on the other pin
+    assert "pin_names" in fields([("1", "PIN 1"), ("2", "GND"), ("3", "VCC")],
+                                 [("1", "GND"), ("2", "PIN 2"), ("3", "VCC")])
+    assert "pin_names" in fields([("1", "OUT"), ("2", "V-"), ("3", "+IN"), ("4", "-IN"), ("5", "V+")],
+                                 [("1", "OUT"), ("2", "+IN"), ("3", "PIN 3"), ("4", "-IN"), ("5", "V+")])
+
+
+def test_an_exposed_pad_named_by_its_number_in_one_read_still_compares_the_names():
+    names = ["VIN", "EN", "GND", "FB", "SW", "BST", "PG", "VOUT"]
+    a = [(str(i + 1), n) for i, n in enumerate(names)] + [("9", "EP")]
+    b = [(str(i + 1), n) for i, n in enumerate(names)] + [("9", "9")]
+    assert CC.names_compared(a, b, {"9"}) and not CC.names_compared(a, b)
+
+
 # ---------------------------------------------------------------- (4) a turn the builder rules out
 AT24 = {"package_type": "qfn", "name": "DFN-8-1EP_2x3mm_P0.5mm_EP1.3x1.5mm", "pin_count": 8, "pitch": 0.5,
         "body_length": r(2.9, 3.0, 3.1), "body_width": r(1.9, 2.0, 2.1), "terminal_length": r(0.3, 0.35, 0.4),

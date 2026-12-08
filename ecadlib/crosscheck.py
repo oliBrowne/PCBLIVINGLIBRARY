@@ -751,12 +751,23 @@ def numbered(num, name):
 ANY_NUMBER = re.compile(r"\s*(?:PIN|P|#)?[\s_#.-]*\d+\s*", re.I)    # a name that is only a pin number, any pin's
 
 
-def placeholder(num, a, b):
+def placeholder(num, a, b, na=None, nb=None):
     """One read names the pin by its own number only ("PIN 1": C3D08060G, whose datasheet labels its terminals so)
     and the other gives a real name: the first gave no name, as an empty one gives none, so nothing is compared. A
-    name that is ANOTHER pin's number ("2" on pin 1) is a numbering difference and still differs."""
-    return (numbered(num, a) and not ANY_NUMBER.fullmatch(str(b or ""))) or \
-        (numbered(num, b) and not ANY_NUMBER.fullmatch(str(a or "")))
+    name that is ANOTHER pin's number ("2" on pin 1) is a numbering difference and still differs. Only a pin numbered
+    by a number is so: a pin whose id is letters ("S1", "TAB", "EP", ball "A1") named by its id is named (review 12-07,
+    second round). na, nb: {num: name} of the two reads; the real name another pin carries in the numbered read moved
+    there ([PIN 1, GND] against [GND, PIN 2]), which is a difference, not a placeholder."""
+    if not str(num).strip().isdecimal():
+        return False
+
+    def moved(real, own):                             # the same name, not an alias (EP for GND is names_agree's)
+        return own is not None and any(str(m) != str(num) and _names(real) & _names(x) for m, x in own.items())
+    if numbered(num, a) and not ANY_NUMBER.fullmatch(str(b or "")):
+        return not moved(b, na)
+    if numbered(num, b) and not ANY_NUMBER.fullmatch(str(a or "")):
+        return not moved(a, nb)
+    return False
 
 
 _ITEMS = r"[A-Za-z]{0,4}\d+(?:\s*(?:,|&|\band\b)\s*[A-Za-z]{0,4}\d+)+"     # "TR1 and TR2", "Q1, Q2 & Q3"
@@ -901,7 +912,7 @@ def compare_pins(a, b, ep=()):
     # (spelled_out), or one letter twice against the bare letter (stems), is the same pin (12-07 benchmark run)
     spelled = lambda n: not flipped(n) and (spelled_out(n, na, nb) or stems(n, na, nb))
     diff = [n for n in sorted(set(da) & set(db), key=key) if da[n] and db[n] and not same(n)
-            and not placeholder(n, na[n], nb[n])
+            and not placeholder(n, na[n], nb[n], na, nb)
             and (not (names_agree(na[n], nb[n]) or _one_of(na[n], nb[n], (list(na.values()), list(nb.values()))))
                  or flipped(n))
             and not (n in ep and (ep_named(na[n]) or ep_named(nb[n])))
@@ -912,16 +923,19 @@ def compare_pins(a, b, ep=()):
     return out
 
 
-def names_compared(a, b):
+def names_compared(a, b, ep=()):
     """True when both reads name most of the pins they share (a name that is only the pin's own number is no name):
     only then do their pin names say anything. A second read that leaves the names empty (AQY282GS, TC2030 in the
     2026-10-23 cache) compared none, so it never agrees on them (review R-RT-3). Nor when any shared pin is named by its
     own number in one read and by a real name in the other (placeholder): that pin's name was never compared, and a
-    pin-out the second read gave only as numbers says nothing about which pin is which (review 12-07, C2)."""
+    pin-out the second read gave only as numbers says nothing about which pin is which (review 12-07, C2). ep: the
+    exposed pad's number (ep_numbers), whose name compare_pins sets aside when either read names it as the pad."""
     b = [(n, s) for n, s in b if not NO_PIN.search(str(s or ""))]
     na, nb = {str(n): str(s or "").strip() for n, s in a}, {str(n): str(s or "").strip() for n, s in b}
     shared = set(na) & set(nb)
-    if any(na[n] and nb[n] and placeholder(n, na[n], nb[n]) for n in shared):
+    ep = {str(n) for n in ep}
+    if any(na[n] and nb[n] and placeholder(n, na[n], nb[n], na, nb) and
+           not (n in ep and (ep_named(na[n]) or ep_named(nb[n]))) for n in shared):
         return False
     named = [n for n in shared if na[n] and nb[n] and not (numbered(n, na[n]) and numbered(n, nb[n]))]
     return bool(shared) and 2 * len(named) > len(shared)
@@ -1165,9 +1179,10 @@ def against_read(first, second, first_pins, pins):
     """compare() with the second read's numbers, then its pin list -> the check record (no source fields)."""
     c = compare(first, second, "read")
     if first_pins and pins:
-        extra = compare_pins(first_pins, pins, ep_numbers(first, second, first_pins, pins))
+        ep = ep_numbers(first, second, first_pins, pins)
+        extra = compare_pins(first_pins, pins, ep)
         fields = ["pins", "pin_names"]
-        if "pin_names" not in {d["field"] for d in extra} and not names_compared(first_pins, pins):
+        if "pin_names" not in {d["field"] for d in extra} and not names_compared(first_pins, pins, ep):
             fields = ["pins"]                         # empty names on one side: not compared, never agreed (R-RT-3)
             c["not_compared"].append("pin_names")
         c["compared"] += fields

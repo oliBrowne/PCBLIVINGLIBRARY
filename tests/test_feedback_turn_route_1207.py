@@ -142,3 +142,31 @@ def test_the_retry_is_ranked_by_the_routes_verdict_then_the_feedback_turns():
         assert prefer(msg("A"), msg("D"), land, ("incomplete", ["pin_count missing"])) is False
         refused = {"id": "C", "stop_reason": "refusal"}
         assert prefer(msg("A"), refused, land, ("refused", ["model declined"])) is False
+
+
+def test_a_retry_the_route_ranks_below_an_earlier_answer_is_not_kept():
+    # review 12-07, second round: the route keeps its best answer by kind, then by fewer gaps (_walk). A retry that
+    # lists more unresolved than an earlier step's answer would send the route back to that answer, where it kept
+    # this step's first one
+    with tempfile.TemporaryDirectory() as d:
+        rd = TR.reader(d, {})
+        verdicts = {"A1": ("incomplete", ["pin_count missing"], {"spec": {"unresolved": []}}),
+                    "R": ("incomplete", ["pin_count missing"], {"spec": {"unresolved": ["land", "tab", "pin_sides"]}}),
+                    "R2": ("incomplete", ["pin_count missing"], {"spec": {"unresolved": ["land"]}})}
+        rd._judge = lambda job, rec: verdicts[rec["message"]["id"]]
+        msg = lambda k: {"id": k, "stop_reason": "end_turn"}
+        fb1, fb2 = ("failed", [D.OTHER_JSON_EMPTY, "pin_count missing"]), ("incomplete", ["pin_count missing"])
+        assert rd._answer_rank(*verdicts["R"]) == (1, -4)
+        job = {"model": "m", "route": {"best": [[1, -3], 0, 0, 1]}}     # an earlier step's answer ranks (1, -3)
+        prefer = rd._prefer(job, 2)
+        assert prefer(msg("A1"), msg("R"), fb1, fb2) is False
+        assert prefer(msg("A1"), msg("R2"), fb1, fb2) is True
+        assert rd._prefer({"model": "m", "route": {}}, 1)(msg("A1"), msg("R"), fb1, fb2) is True   # nothing earlier
+
+
+def test_filler_in_unresolved_still_counts_as_nothing_listed():
+    def m(pkg):
+        return {"content": [{"type": "text", "text": json.dumps({"package": pkg})}]}
+    for filler in (["none"], ["x"], [""], ["N/A"], "none", None, []):
+        assert D.empty_other_json(m({"other_json": "x", "unresolved": filler})), filler
+    assert not D.empty_other_json(m({"other_json": "x", "unresolved": ["terminal_length max (not printed)"]}))
