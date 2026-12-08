@@ -146,6 +146,10 @@ From the 2026-11-23 code review. None of these was seen being used.
   drawn, was handed to your assistant as "read the pictures below" with no pictures, and an answer written from
   nothing was accepted. It is now marked broken_pdf, the assistant is told to fetch it again, and no answer is taken.
   `assistant_read` also keeps its page pictures under about 4 MB: pages left out are named, to ask for next.
+- **A librarian run with no API key uses the datasheet answers already saved.** Parts read earlier, by a paid
+  read or by your assistant over MCP, said "needs datasheet reader (no API key)" on `librarian --refresh` without a
+  key and lost the symbol and footprint the saved answer had built. They are built from the saved answer again, and
+  nothing is sent anywhere. A run with no saved answer at all downloads nothing, as before.
 - A datasheet read of TI's TO-92 formed leads (2.6 mm) or a 6 x 6 mm tact switch's holes (6.5 x 4.5 mm) no longer
   fails the pitch self-check. LM317LCLPR's whole-PDF read, which had the body outline, was set aside for it and an
   earlier read with no body was kept, so the part was not built. A 6.5 mm pitch is still
