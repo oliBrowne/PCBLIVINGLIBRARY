@@ -2026,8 +2026,24 @@ def supported_nets(pins, groups):
     return kept, dropped
 
 
+FOOT_KEYS = ("terminal_length", "inner_span")
+
+
+def _foot_asked(e):
+    """A schema error that only asks for the foot (terminal_length, or for a chip / molded part inner_span)."""
+    if e.validator == "required":
+        return not e.absolute_path and any(e.message == f"'{k}' is a required property" for k in FOOT_KEYS)
+    return e.validator == "anyOf" and not e.absolute_path and bool(e.context) and \
+        all(c.validator == "required" and any(c.message == f"'{k}' is a required property" for k in FOOT_KEYS)
+            for c in e.context)
+
+
 def schema_check(spec, review):
-    """package_schema.json via footprint_gen.validate; every error listed when it fails."""
+    """package_schema.json via footprint_gen.validate; every error listed when it fails. The foot the schema asks of a
+    gullwing, QFP, QFN, chip or molded part is not missing when the maker's land sizes every pad
+    (footprint_gen.land_sizes_leads: the build takes none, and to_spec says so in the review). Else a read that gives
+    the land failed on it, and the route kept a worse answer (LTV-352T, stand-in run 2026-12-08: the all-pages read
+    with Lite-On's land 'failed', the 6-page read with no land was kept and built nothing)."""
     try:
         import jsonschema
     except ImportError:
@@ -2037,9 +2053,12 @@ def schema_check(spec, review):
         F.validate(spec)
         return True
     except jsonschema.ValidationError:
-        for e in sorted(jsonschema.Draft202012Validator(SCHEMA).iter_errors(spec), key=lambda e: list(e.absolute_path)):
+        errors = sorted(jsonschema.Draft202012Validator(SCHEMA).iter_errors(spec), key=lambda e: list(e.absolute_path))
+        if F.land_sizes_leads(spec):
+            errors = [e for e in errors if not _foot_asked(e)]
+        for e in errors:
             review.append(f"schema: {'/'.join(map(str, e.absolute_path)) or '(root)'}: {e.message[:160]}")
-        return False
+        return not errors
 
 
 def _dim(d):

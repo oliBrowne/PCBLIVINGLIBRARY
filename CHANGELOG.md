@@ -142,6 +142,11 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **A read that gives the maker's whole land no longer fails the schema for the foot length it does not need.** The
+  schema asks a gullwing, QFP, QFN, chip or molded read for its foot (terminal_length, or inner_span), but when the
+  maker's land sizes every pad the build takes none, and the read already said so; the schema line made such a read
+  "failed", so the route kept a worse answer (LTV-352T in a fresh stand-in run, 2026-12-08: the all-pages read with
+  Lite-On's land was dropped for the 6-page read with no land, which built nothing). Every other schema error stands.
 - A part held because the two datasheet reads give different pin names now says which names (`2 GND; 4 GND vs
   2 #2; 4 #4`) instead of "disagree on the numbers (? vs ?)".
 - **A librarian re-run no longer holds a released part for a change it did not make.** When the datasheet read
