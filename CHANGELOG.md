@@ -428,6 +428,10 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   asked once for its pin count, land, pin places, tab and pad table, or to name what the pages do not print. The
   turn's answer is kept only when the route rates it at least as well, would stop on it too and ranks it no lower
   than an earlier step's answer: a worse retry never replaces the answer the route kept.
+- **The kicad-v1 errata gain C3D08060G and BCV61**, two parts a fresh read can now build: C3D08060G is scored against
+  Wolfspeed's own recommended land (Rev. H p5: lead pads 1.540 x 3.556, tab 10.668 x 8.890, about a millimetre off
+  KiCad's TO-263-2_TabPin1), as C3D02065E is; BCV61's pin 1 named "C2/B1/B2" is the datasheet's "collector TR2; base
+  TR1 and TR2", where KiCad names only the collector. Both checked by hand against the PDFs the 2026-12-06 run read.
 
 ### Changed
 
