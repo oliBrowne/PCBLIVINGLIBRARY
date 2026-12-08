@@ -1248,7 +1248,8 @@ def check_plan(plan, kicad_dir=None, lib=None, altium_dir=None, rules=None, seco
     plan = Path(plan)
     base = plan.parent
     rules = resolve(rules, base)
-    items = json.loads(plan.read_text(encoding="utf-8"))
+    from .kicad_export import load_plan            # some other JSON file: "not a librarian plan" (PlanError)
+    items = load_plan(plan)
     kicad = KiCadLib(kicad_dir, lib) if kicad_dir else None
     notes = []
     a_rows = altium_db_rows(altium_dir, notes) if altium_dir else None

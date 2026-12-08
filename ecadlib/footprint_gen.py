@@ -912,11 +912,22 @@ def non_finite(v, path=""):
     return None
 
 
+COUNTS = ("pin_count", "pins_left_right", "pins_top_bottom", "rows", "cols")
+
+
+def whole_counts(spec):
+    """The spec with a count written as 8.0 or 0.0 (a whole number to the schema, a float to Python's range()) as the
+    integer it is; unchanged when every count is one already."""
+    fix = {k: int(spec[k]) for k in COUNTS if isinstance(spec.get(k), float) and spec[k].is_integer()}
+    return dict(spec, **fix) if fix else spec
+
+
 def build(spec, density=None):
     """Return (kicad_mod_text, report_dict)."""
     bad = non_finite(spec)
     if bad:
         raise ValueError(f"the package numbers don't add up: {bad[0]} is {bad[1]}, not a number (check the drawing)")
+    spec = whole_counts(spec)
     if spec["package_type"] in ADVANCED:
         from . import footprint_adv
         return footprint_adv.build(spec, density)
@@ -1224,15 +1235,27 @@ def descr(spec, r):
 _VALIDATOR = []
 
 
-def validate(spec):
-    """Raise jsonschema.ValidationError (the best match, as jsonschema.validate does) when the spec breaks the schema.
-    The validator is built once: jsonschema.validate re-checks the whole schema on every call (~80 ms)."""
+def _validator():
     import jsonschema                                   # a runtime dependency: never skip validation silently
     if not _VALIDATOR:
         schema = json.loads((Path(__file__).with_name("package_schema.json")).read_text(encoding="utf-8"))
         cls = jsonschema.validators.validator_for(schema)
         cls.check_schema(schema)
         _VALIDATOR.append(cls(schema))
+    return _VALIDATOR[0]
+
+
+def schema_keys():
+    """(every top-level key a package spec may have, those of them that are a toleranced dimension), from the schema."""
+    props = _validator().schema["properties"]
+    return set(props), {k for k, v in props.items() if v.get("$ref") == "#/$defs/dim"}
+
+
+def validate(spec):
+    """Raise jsonschema.ValidationError (the best match, as jsonschema.validate does) when the spec breaks the schema.
+    The validator is built once: jsonschema.validate re-checks the whole schema on every call (~80 ms)."""
+    import jsonschema
+    _validator()
     err = jsonschema.exceptions.best_match(_VALIDATOR[0].iter_errors(spec))
     if err is not None:
         raise err
