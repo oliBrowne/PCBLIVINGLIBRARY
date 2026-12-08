@@ -6753,11 +6753,14 @@
 "_hideable",
 "_key",
 "_kicad_name",
+"_low",
 "_natural",
 "_nlen",
 "_npins",
 "_pieces",
 "_ptype",
+"_rail",
+"_rest",
 "_rows",
 "_up",
 "arrange",
@@ -6788,6 +6791,7 @@
 "unique_pins",
 "unknown_types",
 "unknown_types_line",
+"usable_pins",
 "wants_layout"
 ],
 "ecadlib/term.py":[
