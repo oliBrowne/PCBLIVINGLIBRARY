@@ -1,9 +1,10 @@
 """End to end through librarian.run (sources: datasheet, offline), with the datasheet read, the second read and the PDF
 pin-text check faked: what the tab-stub and DIP rules release and what they hold (reviews 2026-12-08). A middle lead
-the drawing places is dropped only on the BOM's TO-263-2 and the drawing's JEDEC TO-263AB name, and then a person
-looks; a plain DIP whose read gives a body the second read confirms is released on KiCad's DIP land."""
+the BOM's TO-263-2 counts out is released only on the datasheet's own two-lead name with nothing drawn there, else
+built and held for a person; a plain DIP whose read gives a body the second read confirms is released on KiCad's DIP
+land."""
 import copy
-from ecadlib import crosscheck as CC, librarian as L, pin_text as PT
+from ecadlib import crosscheck as CC, librarian as L, messages as M, pin_text as PT
 from tests.fixtures_lite import lite
 
 LEADS3 = [{"number": "1", "side": "L", "offset": -2.54}, {"number": "2", "side": "L", "offset": 0.0},
@@ -61,6 +62,7 @@ def _run(tmp_path, monkeypatch, spec, pins, text, bom_fp, mpn, row=None):
                                       f"U1,1,{mpn},{bom_fp},{mpn},Acme,part\n", encoding="utf-8")
     it = L.run(tmp_path / "bom.csv", out=tmp_path / "out", sources=["datasheet"], offline=True, cache=tmp_path / "cache",
                rules={}, log=lambda *a, **k: None)[0]
+    _run.item = it
     return it.get("status"), (it.get("source") or {}).get("footprint"), [str(h) for h in it.get("hold_reasons") or ()]
 
 
@@ -72,14 +74,19 @@ def test_a_drawn_stub_dropped_on_the_jedec_name_is_built_but_held(tmp_path, monk
     status, fp, holds = _run(tmp_path, monkeypatch, D2PAK, IR, "", "TO-263-2", "XFET4115S", DK2)
     assert fp and fp.endswith(":TO-263-2") and status == "held", (status, fp, holds)
     assert any("middle lead cut short" in h for h in holds), holds
+    assert "datasheet.tab_stub_drawn" in {M.explain(h)["code"] for h in holds}, holds
 
 
 @lite
-def test_a_stub_the_drawing_leaves_out_is_released(tmp_path, monkeypatch):
+def test_a_stub_the_drawing_leaves_out_is_released_on_the_two_lead_name(tmp_path, monkeypatch):
     spec = dict(D2PAK, pin_positions=[p for p in LEADS3 if p["number"] != "2"])
     status, fp, holds = _run(tmp_path, monkeypatch, spec, IR, "", "TO-263-2", "XFET4115S", DK2)
     assert fp and fp.endswith(":TO-263-2") and not any("middle lead" in h for h in holds), (status, fp, holds)
     assert status == "ready", holds
+    # the same drawing under a bare "D2PAK" (no TO-263AB, no "2 Leads + Tab"): built on the BOM's count, held
+    status, fp, holds = _run(tmp_path, monkeypatch, dict(spec, name="D2PAK"), IR, "", "TO-263-2", "XFET4115S", DK2)
+    assert fp and fp.endswith(":TO-263-2") and status == "held", (status, fp, holds)
+    assert "datasheet.tab_stub_unnamed" in {M.explain(h)["code"] for h in holds}, holds
 
 
 @lite
@@ -101,6 +108,7 @@ def test_a_plain_dip_with_a_confirmed_body_is_released_on_kicads_land(tmp_path, 
     row = {"src_package": "8-DIP (0.300\", 7.62mm)", "src_description": "IC OPAMP GP 2 CIRCUIT 8DIP"}
     status, fp, holds = _run(tmp_path, monkeypatch, read, pins, text, "DIP-8", "LM358P", row)
     assert (status, fp) == ("ready", "standard:Package_DIP:DIP-8_W7.62mm"), holds
+    assert "datasheet.dip_rescue" in {M.explain(r)["code"] for r in _run.item["librarian"]["review"]}
     # the same part sold as VSSOP under a BOM that says DIP-8: no DIP land stands in
     row = {"src_package": "8-TSSOP, 8-MSOP (0.118\", 3.00mm Width)", "src_description": "IC OPAMP GP 2 CIRCUIT 8VSSOP"}
     status, fp, holds = _run(tmp_path, monkeypatch, read, pins, text, "DIP-8", "LM358DGKR", row)

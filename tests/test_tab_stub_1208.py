@@ -120,7 +120,11 @@ def test_the_reads_own_words_for_three_leads_stop_the_boms_count():
     # lead) is not taken as a two-lead D2PAK on the BOM's word
     reg = [("1", "IN"), ("2", "GND"), ("3", "OUT"), ("4", "GND")]
     for said in ({"description": "D2PAK, JEDEC TO-263AA"}, {"name": "TO-263AA"}, {"description": "TO-263-3"},
-                 {"description": "D2PAK, 3 Leads + Tab"}, {"drawing": "DDPAK 3-lead and tab"}):
+                 {"description": "D2PAK, 3 Leads + Tab"}, {"source": {"drawing": "TO-263AA (3 leads + tab)"}},
+                 {"source": {"drawing": "TO-263-3"}}, {"description": "Three-lead D2PAK"}, {"description": "TO-263 (3L)"},
+                 {"description": "TO-263, 3 leads"}, {"description": "D2PAK (3-Lead)"},
+                 {"name": "DDPAK/TO-263 (KTT)", "description": "KTT (R-PSFM-G3)"},
+                 {"description": "D2PAK, 3 terminals + tab"}):
         assert SP.identify_tab(dict(dict(NO_STUB, name="D2PAK"), **said), reg, "TO-263-2")[0] is None, said
     assert SP.identify_tab(dict(NO_STUB, name="D2PAK", description="N-channel MOSFET, D2PAK (2 Leads + Tab)"), reg,
                            "TO-263-2")[0] == "TO-263-2"
@@ -129,8 +133,23 @@ def test_the_reads_own_words_for_three_leads_stop_the_boms_count():
     assert SP.identify_tab(NO_STUB, nc, "TO-263-2")[0] is None
 
 
-def test_a_placed_lead_the_land_has_no_pad_for_is_named():
-    assert SP.placed_without_pad(D2PAK, "TO-263-2") == ["2"]                   # the drawn stub, kept by TO-263AB
-    assert SP.placed_without_pad(NO_STUB, "TO-263-2") == []
-    assert SP.placed_without_pad(D2PAK, "TO-263-3_TabPin2") == []
-    assert SP.placed_without_pad(D2PAK, "DIP-8_W7.62mm") == [] and SP.placed_without_pad(D2PAK, "nothing") == []
+def test_a_stub_is_released_only_on_the_datasheets_own_two_lead_name_and_an_empty_place():
+    # review 2026-12-08 (3): nothing in a read tells a cut stub from a full lead it missed, so a stub land taken on the
+    # BOM's count is built but held unless the read's own words name the two-lead package and it places no lead there
+    drawn = SP.stub_unconfirmed(D2PAK, "TO-263-2", IR, "TO-263-2")
+    assert drawn and "places lead 2" in drawn                                    # TO-263AB, the stub drawn
+    assert SP.stub_unconfirmed(NO_STUB, "TO-263-2", IR, "TO-263-2") is None      # TO-263AB, nothing drawn there
+    plain = dict(NO_STUB, name="D2PAK")                                         # no two-lead name: held
+    assert SP.identify_tab(plain, IR, "TO-263-2")[0] == "TO-263-2"
+    assert "BOM's 'TO-263-2' and the drawing's 2 leads alone" in SP.stub_unconfirmed(plain, "TO-263-2", IR, "TO-263-2")
+    said = dict(plain, description="N-channel MOSFET, D2PAK (2 Leads + Tab)")
+    assert SP.stub_unconfirmed(said, "TO-263-2", IR, "TO-263-2") is None
+    code = dict(plain, source={"drawing": "D2Pak (TO-263AB)", "page": 7})       # the drawing code, where to_spec puts it
+    assert SP.stub_unconfirmed(code, "TO-263-2", IR, "TO-263-2") is None
+    # no stub land: nothing to say
+    assert SP.stub_unconfirmed(D2PAK, "TO-263-3_TabPin2", IR) is None
+    c3d = {"name": "TO-263-2", "package_type": "gullwing", "tab": {"number": "3", "side": "R"},
+           "pin_positions": [{"number": "1", "side": "L", "offset": -2.54}, {"number": "2", "side": "L", "offset": 2.54}],
+           "body_length": {"min": 9.65, "max": 10.67}}
+    assert SP.stub_unconfirmed(c3d, "TO-263-2_TabPin1", [("1", "K"), ("2", "A"), ("3", "K")], "TO-263-2") is None
+    assert SP.stub_unconfirmed(D2PAK, "nothing", IR, "TO-263-2") is None

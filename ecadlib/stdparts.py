@@ -803,8 +803,8 @@ DIP_FORM = re.compile(r"(?i)gull[\s-]*wing|(?<![a-z])sm[dt](?![a-z])|surface[\s-
                       r"(?<![a-z])smdip|opto|photo|coupler|isolat|relay|bridge|rectifier|dip[\s-]*switch|socket|"
                       r"400[\s-]*mil|0?\.400\s*(?:\"|in)|10\.16\s*mm|wide[\s-]*(?:lead|row|body)")
 # another package in a part search's own words for this part (case as written: "so" is also an English word)
-LISTED_SO = re.compile(r"(?<![A-Z])(?:[HTVQM]?T?SSOP|MSOP|TSOP|QSOP|SOIC|SOP|SOJ|SO|DFN|SON|QFN|QFP|PLCC|LCC|BGA|SOT|"
-                       r"SMD|SMT)(?=[-\s]?\d|\b)")
+LISTED_SO = re.compile(r"(?<![A-Z])(?:[HTVQM]?T?SSOP|MSOP|TSOP|QSOP|SOIC|SOP|SOJ|SO|[UVWTX]?[DQ]FN|[UVWTX]?SON|"
+                       r"[LTVHMP]?QFP|C?QFP|LFCSP|WLCSP|CSP|PLCC|LCCC?|C?FP|BGA|SOT|SMD|SMT)(?=[-\s(]?\d|\b)")
 # what a read gives only from a drawing of the leads or lands: then what it read decides, not the rescue
 DIP_READ_GEOMETRY = ("lead_span", "lead_span_y", "inner_span", "pitch_y", "terminal_length", "terminal_width", "drill",
                      "land_diameter", "ball_diameter", "exposed_pad", "tab", "cols", "rows", "joined_pins")
@@ -855,6 +855,8 @@ def _dip_plain(read, package, pins, said=()):
         return None, "the read found a drawing: its rows decide"
     if read.get("package_type") not in (None, "", "custom"):
         return None, f"the read names a {read.get('package_type')} package"
+    if read.get("mount") not in (None, "", "tht"):
+        return None, f"the read says {read.get('mount')} mount"
     m = PLAIN_DIP.match(str(package or "").strip())
     if not m:
         return None, "the BOM's package is no plain DIP-N"
@@ -881,9 +883,12 @@ def _dip_plain(read, package, pins, said=()):
 
 def _dip_rows(read, n, bodies, listed=None):
     """dip_rescue's rows from the one printed body -> (name, how) or (None, why)."""
-    if len(bodies or []) != 1:
+    if len(bodies or []) != 1 or len(bodies[0] or []) != 2:
         return None, "the PDF prints no single body size for this package"
-    w, ln = sorted(bodies[0])
+    try:
+        w, ln = sorted(float(v) for v in bodies[0])
+    except (TypeError, ValueError):
+        return None, "the PDF's body size is no pair of numbers"
     row = next(((lo, hi, r) for lo, hi, r in DIP_ROWS if lo <= w <= hi), None)
     if not row:
         return None, f"a {w:g} mm wide body is no JEDEC 300 or 600 mil DIP"
@@ -920,9 +925,9 @@ def dip_bodies(texts, package):
     for t in texts or ():
         for ln in DR.norm_text(t or "").splitlines():
             toks = OD._pkg_toks(ln)
-            if toks and all(OD._same_package(own, {x}) for x in toks):
-                keep.append(ln)
-    return OD._facts_of(keep)["bodies"]
+            if toks and all(OD._same_package(own, {x}) for x in toks) and not LISTED_SO.search(ln.upper()):
+                keep.append(ln)                       # (a line that also names a package outline_docs has no token
+    return OD._facts_of(keep)["bodies"]           # for, CFP or PLCC, may print that package's body)
 
 
 def dip_job(read, pins, job, texts):
@@ -1568,6 +1573,11 @@ TAB_PREFIX = {"TO252": "TO-252", "DPAK": "TO-252", "SOT428": "TO-252", "TO263": 
 TO263_2L = re.compile(r"(?<![A-Z0-9])TO-?263[- ]?AB(?![A-Z0-9])")   # JEDEC's D2PAK of two leads and the tab, the
 TO263_3L = re.compile(r"(?<![A-Z0-9])TO-?263[- ]?AA(?![A-Z0-9])")   # middle lead cut short; AA: three full leads
 LEADS_TAB = re.compile(r"(?i)(?<!\d)(\d)\s*-?\s*LEADS?\s*(?:\+|AND|&|PLUS)\s*(?:THE\s+)?TAB")   # "2 Leads + Tab"
+# a lead count in a read's own words ("3-lead", "three leads", "(3L)", "5 pins", TI's R-PSFM-G3): with the tab or
+# without it, any count but the BOM's stops the BOM's count (review 2026-12-08: a regulator read missing its middle lead)
+TAB_LEAD_WORDS = re.compile(r"(?i)(?<![\w.])(\d|two|three|four|five|six|seven)[\s-]*(?:leads?|pins?|terminals?|l)(?![a-z])|"
+                            r"R-PSFM-G(\d)")
+_NUM_WORD = {"two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7}
 TAB_POS_TOL = 0.06          # a lead's place along the row: TO-252's 2.28 mm is printed 2.3 (e1) on many drawings
 TAB_BODY_TOL = 0.3          # the table's body length (KiCad's fab outline) against the read's min..max
 
@@ -1632,17 +1642,6 @@ def _cut_lead(read, pins, t, ys):
         and bool(CUT_NC.match(names.get(t, "-"))) and bool(names.get(no)) and not CUT_NC.match(names[no])
 
 
-def placed_without_pad(read, name):
-    """The leads a read places (pin_positions) that the checked tab land `name` has no lead pad for, sorted: only a
-    middle lead identify_tab takes as cut under the tab while the drawing places it (JEDEC's TO-263AB name and the BOM's
-    TO-263-2 say it is a stub; nothing in a read tells a stub from a full lead). [] for any other land."""
-    e = _tab_entry(name) if name in packages() else None
-    if not e:
-        return []
-    leads = {str(p.get("number")) for p in read.get("pin_positions") or [] if isinstance(p, dict)}
-    return sorted(leads - set(e[1]), key=lambda v: (len(v), v))
-
-
 def tab_renumber(read, name, pins=None):
     """{the land's tab number: the read's} when the checked tab land `name` numbers the tab as a lead the read's part
     has cut (_cut_lead), else {}."""
@@ -1682,6 +1681,48 @@ def build_renumbered(name, renumber, density=None):
 
 
 def identify_tab(read, pins=None, bom=None):
+    """_identify_tab -> (table name, how), see there."""
+    name, how, _ = _identify_tab(read, pins, bom)
+    return name, how
+
+
+def _tab_words(read):
+    """A read's own words for its package: name, description, drawing and the drawing code it read (source.drawing,
+    where datasheet.to_spec keeps it), upper case."""
+    src = read.get("source") if isinstance(read.get("source"), dict) else {}
+    return " ".join(str(x or "") for x in (read.get("name"), read.get("description"), read.get("drawing"),
+                                           src.get("drawing"))).upper()
+
+
+def _two_leads_said(words, prefix):
+    """The read's own words name the two-lead package: JEDEC's TO-263AB (D2PAK, the middle lead cut short) or "2 Leads
+    + Tab"."""
+    return bool(prefix == "TO-263" and TO263_2L.search(words) or any(x.group(1) == "2" for x in LEADS_TAB.finditer(words)))
+
+
+def stub_unconfirmed(read, name, pins=None, bom=None):
+    """Why a person must look at the tab land `name` before it is released, or None: identify_tab took it on the BOM's
+    lead count, its tab number a lead on the tab's net that the count leaves out (the middle lead cut short under the
+    tab), and either the drawing places that lead or the read's own words do not name the two-lead package (TO-263AB,
+    "2 Leads + Tab"). Nothing in a read tells a cut stub from a full lead it missed or drew short, so the land is built
+    (KiCad's, for the package the BOM names) but not released on the BOM's word (review 2026-12-08)."""
+    got, _, info = _identify_tab(read, pins, bom)
+    if got != name or not info.get("stub"):
+        return None
+    t = info["stub"]
+    if info["placed"]:
+        return (f"footprint: the drawing places lead {t}, which {name} has no pad for: the BOM's {bom!r} and the "
+                f"datasheet's two-lead name say it is the middle lead cut short under the tab; check the part has no "
+                f"full middle lead (else its land needs a pad for lead {t})")
+    if not info["said"]:
+        return (f"footprint: lead {t}, on the tab's net, was taken as the middle lead cut short under the tab on the "
+                f"BOM's {bom!r} and the drawing's {info['leads']} leads alone (the datasheet's own words do not name "
+                f"that package, as TO-263AB or \"2 Leads + Tab\" would); check the part has no full middle lead (else "
+                f"its land needs a pad for lead {t})")
+    return None
+
+
+def _identify_tab(read, pins=None, bom=None):
     """A datasheet read of a power package with a tab (DPAK / D2PAK / SOT-223 / LFPAK: gullwing with a tab and pin_positions)
     -> (table name, how) when exactly one of the table's hand-drawn tab lands fits it, else (None, why). It fits when
     the drawing's family name (TO-252, D2PAK, SOT-223 ...) names the entry's family, the tab carries the entry's tab
@@ -1700,11 +1741,11 @@ def identify_tab(read, pins=None, bom=None):
     cut short under the tab (IRFS4115, benchmark 2026-12-08: IR's "D2Pak (TO-263AB)" lead assignments 1 G, 2 and 4 D,
     3 S, the middle lead drawn cut short; KiCad's TO-263-2 numbers the tab 2)."""
     if read.get("package_type") != "gullwing" or not isinstance(read.get("tab"), dict):
-        return None, "not a gullwing read with a tab"
+        return None, "not a gullwing read with a tab", {}
     said = " ".join(str(read.get(k) or "") for k in ("name", "description", "drawing")).upper()
     m = TAB_FAMILY.search(said)
     if not m:
-        return None, "the read's package name is no DPAK / D2PAK / SOT-223 family"
+        return None, "the read's package name is no DPAK / D2PAK / SOT-223 family", {}
     prefix, counted = TAB_PREFIX[_norm(m.group(1).replace("\u00b2", "2"))], int(m.group(2)) if m.group(2) else None
     by_bom = None
     if counted is None and bom:                       # the drawing names the family only: the BOM counts the leads
@@ -1718,20 +1759,21 @@ def identify_tab(read, pins=None, bom=None):
         leads = {str(p["number"]): float(p["offset"]) for p in pos}
         body = F.dim(read["body_length"])
     except (KeyError, TypeError, ValueError):
-        return None, "the read gives no tab number, lead places or body length"
-    # the BOM's count stands where the drawing agrees: it places that many leads, or it is JEDEC's two-lead TO-263AB;
-    # never where the read's own words count otherwise (another family name with a count, "3 Leads + Tab", TO-263AA:
-    # review 2026-12-08, a regulator read missing its full middle lead)
-    others = {int(x.group(2)) for x in TAB_FAMILY.finditer(said) if x.group(2) and
+        return None, "the read gives no tab number, lead places or body length", {}
+    # the BOM's count is the stub lands' only (below), where the drawing agrees: it places that many leads, or the read's
+    # own words name the two-lead package; never where they count otherwise (another family name with a count, "3
+    # Leads + Tab", "three-lead", TO-263AA, R-PSFM-G3: review 2026-12-08, a regulator read missing its middle lead)
+    words = _tab_words(read)
+    others = {int(x.group(2)) for x in TAB_FAMILY.finditer(words) if x.group(2) and
               TAB_PREFIX[_norm(x.group(1).replace("\u00b2", "2"))] == prefix} | \
-        {int(x.group(1)) for x in LEADS_TAB.finditer(said)} | ({3} if prefix == "TO-263" and TO263_3L.search(said) else set())
-    jedec = prefix == "TO-263" and by_bom == 2 and bool(TO263_2L.search(said))
-    if by_bom is not None and not others - {by_bom} and (len(leads) == by_bom or jedec):
-        counted = by_bom
-    else:
+        {int(x.group(1)) for x in LEADS_TAB.finditer(words)} | \
+        {int(_NUM_WORD.get(x.group(1).lower(), x.group(1)) if x.group(1) else x.group(2))
+         for x in TAB_LEAD_WORDS.finditer(words)} | ({3} if prefix == "TO-263" and TO263_3L.search(words) else set())
+    two = by_bom == 2 and _two_leads_said(words, prefix)
+    if by_bom is None or others - {by_bom} or not (len(leads) == by_bom or two):
         by_bom = None
     if not leads or len(sides) != 1 or sides == {read["tab"].get("side", "R")}:
-        return None, "the read's leads are not all on the side away from the tab"
+        return None, "the read's leads are not all on the side away from the tab", {}
     join = tab_joins(read, pins)
     from .eval.score import norm_name
     net = {str(n): norm_name(v) for n, v in pins or [] if not CUT_NC.match(str(v or "").strip())}   # N.C. is no net
@@ -1744,11 +1786,11 @@ def identify_tab(read, pins=None, bom=None):
         if not e:
             continue
         t, ys, length = e
-        n_leads = counted if counted is not None else len(leads)
         cut = t not in (tab_no, join) and _cut_lead(read, pins, t, ys)
         # the BOM's count leaves out the land's tab number, a lead on the tab's net: the middle lead cut under the tab
         stub = by_bom is not None and t != tab_no and not cut and t not in ys and on_tab(t) and \
             len(set(leads) - {t}) == by_bom
+        n_leads = by_bom if stub else counted if counted is not None else len(leads)
         have = {n: y for n, y in leads.items() if not (stub and n == t)}
         counts = {n_leads, n_leads - 1} if cut and counted is not None else {n_leads}   # TO252-3: ROHM counts the cut lead
         if counted is not None and tab_no not in have and len(have) == counted - 1:
@@ -1765,6 +1807,8 @@ def identify_tab(read, pins=None, bom=None):
         if stub:
             stubs[name] = t
     label = f"{m.group(0)}: tab {tab_no}, leads {' '.join(sorted(leads, key=lambda n: (len(n), n)))}"
+    if stubs:                                         # the BOM's count, where it stands, is the land's
+        fits = [f for f in fits if f in stubs]
     exact = [f for f in fits if set(_tab_entry(f)[1]) == set(leads)]
     if len(fits) > 1 and len(exact) == 1:           # a land with exactly the leads drawn: no pad where no lead is
         fits = exact                                  # (AUIPS7081S, held-out test 2026-11-13: D2PAK-5L drawn with lead 3
@@ -1772,17 +1816,19 @@ def identify_tab(read, pins=None, bom=None):
         #                                               middle-lead pad. A family with no such land keeps the counted one)
     if len(fits) != 1:
         return None, f"{label}: {'no' if not fits else 'more than one'} checked tab land fits" + \
-            (f" ({', '.join(sorted(fits))})" if fits else "")
+            (f" ({', '.join(sorted(fits))})" if fits else ""), {}
     t = _tab_entry(fits[0])[0]
+    info = {}
     if fits[0] in stubs:
-        label += (f" ({bom} counts {by_bom} leads" + (", as JEDEC's TO-263AB does" if jedec and len(leads) != by_bom
-                                                     else f" and the drawing places {len(leads)}") +
+        info = {"stub": t, "placed": t in leads, "said": two, "leads": len(leads)}
+        label += (f" ({bom} counts {by_bom} leads" + (", as the datasheet's own two-lead name does" if two else
+                                                     f" and the drawing places {len(leads)}") +
                   f": lead {t}, on the tab's net, is the middle lead cut under the tab, which the land numbers {t})")
     elif t == join and t != tab_no:
         label += f" (on lead {join}'s net, so numbered {join})"
     elif t != tab_no:
         label += f" (the land's tab {t} is the cut lead {t}, N.C. in the pin table: the tab is numbered {tab_no})"
-    return fits[0], f"{label} -> {fits[0]}"
+    return fits[0], f"{label} -> {fits[0]}", info
 
 
 def _other_bend(text, name):

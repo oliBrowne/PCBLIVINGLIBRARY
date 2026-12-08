@@ -438,17 +438,21 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   Only when the BOM names a plain DIP-N, the read found no drawing at all (no lands, pads, lead or land sizes) and
   names nothing but that DIP, the read's pin table numbers exactly 1..N, the PDF prints one body for that package
   whose width is a JEDEC 300 or 600 mil DIP's and whose length holds N/2 pins at 2.54 mm, any pitch or body the read
-  gives is that DIP's too, neither the read nor the part search says gull-wing, SMD, shrink, 400 mil, optocoupler,
-  bridge, DIP switch or socket, and the part search names no other package: the rows come from that body, printed on
-  the line that names the DIP, never from a bare "DIP-40". Eight pins or more only (smaller DIPs are mostly
+  gives is that DIP's too, the read says through-hole or nothing about mounting, neither the read nor the part search
+  says gull-wing, SMD, shrink, 400 mil, optocoupler, bridge, DIP switch or socket, and the part search names no other
+  package (SOIC, SSOP, QFN, QFP, CFP, PLCC and the like): the rows come from that body, printed on a line that names
+  that DIP and no other package, never from a bare "DIP-40". Eight pins or more only (smaller DIPs are mostly
   optocouplers and bridges with lead-form options). A read with no pitch or body is built but held for a look, with
   no second read paid for (nothing for it to compare). Off with `[datasheet] standard_land = "off"`.
 - **A D2PAK or DPAK whose drawing names only its family takes the lead count from the BOM** (TO-263-2, TO-252-2) where
-  the drawing agrees: it places that many leads, or it is JEDEC's TO-263AB (two leads and the tab). Then the middle
+  the drawing agrees: it places that many leads, or the datasheet's own words name the two-lead package (JEDEC's
+  TO-263AB, "2 Leads + Tab", in the read's name, description, drawing or the drawing code it read). Then the middle
   lead cut under the tab, on the tab's net, takes the tab's number as KiCad's land does (IRFS4115: IR's "D2Pak
   (TO-263AB)", 1 Gate, 2 and 4 Drain, 3 Source, now builds KiCad's TO-263-2, not a three-lead land; the symbol's pin 4
-  goes). A middle lead the drawing places is never dropped on the BOM's word alone: with TO-263AB it is built but
-  held for a look, and the read's own words for three leads (TO-263AA, "3 Leads + Tab", TO-263-3) stop the BOM's count.
+  goes). Nothing in a read tells a stub from a full lead it missed, so such a land is released only when the
+  datasheet's own words name the two-lead package and the drawing places no lead there; otherwise it is built but
+  held for a look. The read's own words for three leads (TO-263AA, TO-263-3, "3 Leads + Tab", "three-lead", "(3L)",
+  "3 terminals", TI's R-PSFM-G3) stop the BOM's count.
 
 ### Changed
 

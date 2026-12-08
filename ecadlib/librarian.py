@@ -3312,16 +3312,17 @@ class Run:
             raise D.DatasheetError(f"land: the drawing's terminals are pulled back from the package edge (page {pages}) "
                                    "and the datasheet prints no recommended land; pads from the body would reach past "
                                    "them, so the part is held (save the maker's land or pick a pull-back footprint)")
+        rescued = None                                # the DIP rescue's land (dip_land), said so in the review
         if not std and not st["footprint"] and not (res["spec"].get("land") or res["spec"].get("pad_table")):
             # DPAK / D2PAK / SOT-223: the IPC tab is the exposed tab only
             tab, found = SP.identify_tab(res["spec"], [(q["num"], q["name"]) for q in (res.get("symbol") or {}).get("pins") or []],
                                          job.get("package"))
-            dip = None if tab else self.dip_land(res, job)
+            rescued = None if tab else self.dip_land(res, job)
             if tab:
                 std = (tab, found, "a tab land runs under the body, where the IPC tab built from the read covers only "
                        "the exposed tab, and the datasheet gives no land of its own")
-            elif dip:                                 # a plain DIP the datasheet draws nowhere: KiCad's DIP land
-                std = dip
+            elif rescued:                             # a plain DIP the datasheet draws nowhere: KiCad's DIP land
+                std = rescued
             elif not st["footprint"]:
                 known = list(res["sidecar"].get("package_from_pdf") or [])
                 _, why_not = SP.identify(res["spec"], known[0] if len(known) == 1 else None)
@@ -3375,12 +3376,11 @@ class Run:
                                    "the pin figure)")
         if std:                                       # the read named a checked package: its land, not the read's pads
             pkg, found, why = std
-            cut = SP.placed_without_pad(res["spec"], pkg)
-            if cut:                                   # a stub the drawing places, taken as cut on the BOM's count and
-                st["verify"].append(                  # the drawing's TO-263AB name alone: built, but a person looks
-                    f"footprint: the drawing places lead{'s' if len(cut) > 1 else ''} {', '.join(cut)}, which {pkg} has "
-                    f"no pad for: the BOM's {fp_name!r} and the drawing's JEDEC name say it is the middle lead cut short "
-                    "under the tab; check the part has no full middle lead (else its land has three leads)")
+            stub = SP.stub_unconfirmed(res["spec"], pkg, [(q["num"], q["name"]) for q in (res.get("symbol") or {}).get(
+                "pins") or []], job.get("package"))
+            if stub:                                  # a middle lead taken as cut under the tab on the BOM's count: built,
+                st["verify"].append(stub)             # released only when the datasheet's own words name the two-lead
+                #                                       package and the drawing places no lead there
             ren = SP.tab_renumber(res["spec"], pkg, [(q["num"], q["name"]) for q in (res.get("symbol") or {}).get("pins") or []])
             sp = SP.spec_renumbered(pkg, ren)
             res = drop_joined_tab(res, sp, st)
@@ -3398,7 +3398,7 @@ class Run:
             need_pins()
             self.put_fp(st, text, fp_name, f"standard:{SP.kicad_ref(pkg)}", None, h, hs or "", sp)
             st["alt_own_land"] = bool(st.get("alternate"))   # from the alternate's own read, not the base part's name
-            if SP.DIP_NAME.match(pkg):                 # the DIP rescue (dip_land): the BOM's DIP and the printed body
+            if rescued and pkg == rescued[0]:         # the DIP rescue (dip_land): the BOM's DIP and the printed body
                 got.append(f"footprint {SP.kicad_ref(pkg)} (KiCad's plain DIP land)")
                 st["review"].append(f"standard land: KiCad's {pkg} ({found}); {why}. Check the part's rows (300 or "
                                     "600 mil) and that it has no lead-form option")
