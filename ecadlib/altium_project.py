@@ -903,7 +903,8 @@ def load_library(plan=None, libs=(), a365=None, log=None):
     from . import dedupe as DD
     col = DD.Collector(DD.load_config(None, Path(plan).parent if plan else None), log or (lambda *a, **k: None))
     if plan:
-        col.add_plan(json.loads(Path(plan).read_text(encoding="utf-8")), Path(plan).parent)
+        from .kicad_export import load_plan       # some other JSON file: "not a librarian plan" (PlanError)
+        col.add_plan(load_plan(plan), Path(plan).parent)
         a365 = a365 or (Path(plan).parent / "a365_state.json" if (Path(plan).parent / "a365_state.json").exists() else None)
     for lib in libs:
         if not Path(lib).exists():             # else every project part would read "missing from library"

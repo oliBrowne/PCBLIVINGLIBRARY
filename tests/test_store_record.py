@@ -27,6 +27,18 @@ def _kicad():
     return copy.deepcopy(items), out
 
 
+def _easyeda():
+    """The same run with EasyEDA its only source: since 2026-12-07 EasyEDA builds last, so in the full run the standard
+    table builds EEPART1's land first (items by name, plan folder)."""
+    if "easyeda" not in _LIBS:
+        d = scratch("ecadlib-store-easyeda-", keep=True)
+        items, _ = TL.run(d, sources=["easyeda"])
+        package_confirmed(items, Path(d) / "out")
+        _LIBS["easyeda"] = items, Path(d) / "out"
+    items, out = _LIBS["easyeda"]
+    return copy.deepcopy(items), out
+
+
 def package_confirmed(items, out):
     """The run's parts as after a part search confirmed their packages: the fake library run has no part search, so
     since 2026-12-06 a part whose package only the BOM names is held (librarian.package_unconfirmed). That hold is
@@ -241,7 +253,7 @@ def test_easyeda_part_is_a_pointer_only(tmp_path, monkeypatch):
     """An EasyEDA conversion is shared as a pointer: the LCSC number, the pad and pin hashes, the evidence; never the
     drawing. It cannot be built from the record alone."""
     _offline(monkeypatch)
-    items, base = _kicad()
+    items, base = _easyeda()
     it = items["EEPART1"]                                 # as if a person had settled the conversion's check
     it["status"], it["verify"], it["hold_reasons"] = "ready", [], []
     state = json.loads((base / "librarian_state.json").read_text(encoding="utf-8"))
