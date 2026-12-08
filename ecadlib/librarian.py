@@ -3555,7 +3555,8 @@ class Run:
                 st["verify"].append(f"datasheet: a person confirms the PDF read is this part's ({unsure[0][:160]})")
                 # person's to confirm, never the opt-in AI hold reviewer's (its LOOKS reads the line above only)
             if filed:                                 # the symbol's pins are the maker's pin-out file's: a person
-                st["verify"].append(f"datasheet: {filed[0][:400]}")   # checks them against the file
+                st["verify"].append(f"datasheet: {filed[0]}")   # checks them against the file (the whole line: its
+                #                                                 message reads the link and the fix from it)
             if self.store is not None and getattr(self.store, "enabled", False) and res["needs_review"]:
                 st["read_review"] = [str(r) for r in res["needs_review"]]   # (a store agreement lifting the hold
                 #                                                           moves them to the review list)

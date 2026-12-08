@@ -197,6 +197,8 @@ SEARCHED = ("datasheet found by a web search, billed to your API key (cost.jsonl
 NO_LINK = "the search found no PDF link"
 PINOUT_FILES = 4                                      # pin-out files a part's read downloads (Reader._pinout_candidates)
 PINOUT_DOWNLOADS = 12                                 # and the downloads it makes for them at most: pages, files, links
+PINOUT_AFTER_PAGES = 6                                # of them left by the product pages for the links kept and a search
+PINOUT_AFTER_KEPT = 3                                 # and by the links kept for a search's
 
 
 def _flat(text, n=160):
@@ -3782,6 +3784,7 @@ PDF_KEYWORDS = [(re.compile(p, re.I), w) for p, w in (
     (r"dimensions? in (mm|millimet|inch)|\bmax\b.*\bmin\b|\bmin\b.*\bmax\b", 1))]
 MAX_DOWNLOAD = 64 * 2 ** 20
 FILE_MAX = 16 * 2 ** 20                               # a pin-out file (PdfStore.file_bytes): pinout_files.MAX_BYTES
+PAGE_MAX = 8 * 2 ** 20                                # a product page (PdfStore.page_html): its links are near its top
 DOWNLOAD_S = 120                                      # wall-clock limit for one datasheet download
 
 
@@ -4639,13 +4642,14 @@ class PdfStore:
                 time.sleep(wait)
             h._last[host] = time.time()
 
-    def _download(self, url, part=None, handoff=True):
+    def _download(self, url, part=None, handoff=True, accept=None):
         """ecadlib's own request, then each [datasheet] download way while the site refuses (pdf_fetch.refused): a
         403 / bot-check page / dropped connection moves on; a 404, a proxy refusal or a name that does not resolve
         never does, and a 404 from any way ends it (another way's own network error is a note). A way that worked for a site is tried first for its next link this run (ecadlib's
         own request then only if it fails). The hand-off (handoff=True, or "only": a link refused before) is always
-        last and never remembered. -> (status, bytes, content-type, final url, error, way, [what each other way
-        got][, response headers])"""
+        last and never remembered. accept: what a way's answer must be to be taken (a pin-out file's reader:
+        pinout_files.kind), in place of a whole PDF; such a download leaves the ways' order for the site as it was.
+        -> (status, bytes, content-type, final url, error, way, [what each other way got][, response headers])"""
         from urllib.parse import urlparse
         from . import pdf_fetch as PF
         host, notes = urlparse(url).hostname or "", []
@@ -4687,13 +4691,14 @@ class PdfStore:
             finally:
                 self._left.ways = None
             html = looks_html(data)
-            if not err and 200 <= (status or 0) < 300 and (pdf_complete(data) or (html and link(final or url)(data))):
-                if w != "handoff":
+            whole = accept(data) if accept is not None else pdf_complete(data)
+            if not err and 200 <= (status or 0) < 300 and (whole or (html and link(final or url)(data))):
+                if w != "handoff" and accept is None:
                     self.prefer[host] = w
                 return (status, data, ctype, final, None, w, notes, *more)
             if status in (404, 410):                  # the file is gone: no other way (or person) can get it
                 return (status, data, ctype, final, err, w, notes, *more)
-            if w == pref:
+            if w == pref and accept is None:
                 self.prefer.pop(host, None)           # it did not work this time: ecadlib's own request first again
             notes.append(f"{PF.WAYS.get(w, w)}: " + (err or (f"status {status}" if not 200 <= (status or 0) < 300 else
                                                               "a web page with no PDF link" if html else
@@ -4801,8 +4806,9 @@ class PdfStore:
     def _keep_page(self, url, data, final=None):
         """A product page followed to its PDF: its HTML and the address it was served from (after any redirect: its
         relative links point from there), kept for this run."""
+        from .outline_docs import MAX_PAGE_HTML
         text = data.decode("utf-8", "replace") if isinstance(data, bytes) else str(data)
-        self.pages[url] = (text, final or url)
+        self.pages[url] = (text[:MAX_PAGE_HTML], final or url)   # (as much as is read for its links)
 
     def file_bytes(self, url, misses=None, cached=False):
         """A file that need not be a PDF (a maker's pin-out spreadsheet or text table, or the document page that links
@@ -4833,10 +4839,10 @@ class PdfStore:
             return None
         was, cap = public_only(), getattr(_PUBLIC, "limit", None)
         _PUBLIC.on, _PUBLIC.limit = True, FILE_MAX
-        try:
-            status, data, _, final, err, *_ = self._download(url, None, False)
+        try:                                          # (a way's answer taken when it is a file the reader reads, or
+            status, data, _, final, err, *_ = self._download(url, None, False, accept=lambda d: bool(kind(d)))
         except Exception:                             # noqa: BLE001 -- a file it can't get: no pins from it
-            miss("failed")
+            miss("failed")                            # a page that links one: never only a PDF)
             return None
         finally:
             _PUBLIC.on, _PUBLIC.limit = was, cap
@@ -4879,14 +4885,14 @@ class PdfStore:
             return self.pages[url]
         if self.offline or unsafe_download(url, True):
             return None
-        was = public_only()
-        _PUBLIC.on = True
+        was, cap = public_only(), getattr(_PUBLIC, "limit", None)
+        _PUBLIC.on, _PUBLIC.limit = True, PAGE_MAX
         try:
             status, data, _, final, err, *_ = self._download(url, None, False)
         except Exception:                             # noqa: BLE001 -- a page it can't get: no drawing from it
             return None
         finally:
-            _PUBLIC.on = was
+            _PUBLIC.on, _PUBLIC.limit = was, cap
         if err or not 200 <= (status or 0) < 300 or not data or not looks_html(data) or \
                 (final and final != url and unsafe_download(final, True)):
             return None
@@ -5619,6 +5625,7 @@ class Reader:
         written to cost.jsonl -> the links ranked (the maker's copy, then a distributor's, then a mirror's), or None
         when no search was made or it failed with no links; the misses in attempts."""
         from . import ds_search as WS
+        self._search_crashed = False                  # (this search's answer could not be read: set below)
         model = self.cfg.get("web_search_model") or WS.DEFAULT_MODEL
         where0 = {"datasheet": "web search", "pinout": "web search (pin-out file)"}.get(kind, "web search (package drawing)")
         no = self._no_search()
@@ -5656,9 +5663,14 @@ class Reader:
         except DatasheetError as e:                   # (--offline, no key: nothing was sent)
             attempts.append({"url": "", "where": where, "error": f"search failed: {e}"})
             return None
-        urls, usage, turns, err = WS.search(client, part, model, maker=maker, package=package, max_uses=uses,
-                                            headers=headers, extra=extra, may_continue=may_continue, kind=kind,
-                                            refs=refs)
+        try:
+            urls, usage, turns, err = WS.search(client, part, model, maker=maker, package=package, max_uses=uses,
+                                                headers=headers, extra=extra, may_continue=may_continue, kind=kind,
+                                                refs=refs)
+        except Exception as e:                        # noqa: BLE001 -- an answer this code can't read: it may have
+            urls, usage, turns, err = [], {}, [], e   # been billed (its worst case is held and written down), and
+            e.maybe_billed = True                     # a pin-out search is not made again for it (_pinout_candidates)
+            self._search_crashed = True
         # a search stopped half way (the cost cap allowed no further turn, an error after some links) did not finish: _web_search does not
         # remember it as one that found nothing
         self._search_cut = bool(err) or bool(turns) and turns[-1].get("stop_reason") == "pause_turn"
@@ -6150,10 +6162,11 @@ class Reader:
         saved = st["saved"] = found.get(fkey)
         sheet = {u for u in (job.get("url"), prov.get("url"), prov.get("final_url")) if u}
 
-        def fetch(url):
-            """file_bytes within the part's download budget -> (bytes, final) or None, with the miss in misses."""
+        def fetch(url, floor=0):
+            """file_bytes within the part's download budget, floor of it left for what comes after -> (bytes, final)
+            or None, with the miss in misses."""
             misses = []
-            if budget[0] <= 0:
+            if budget[0] <= floor:
                 return None, ["enough"]
             budget[0] -= 1
             try:
@@ -6161,10 +6174,10 @@ class Reader:
             except Exception:                         # noqa: BLE001 -- a link that can't even be asked for (no UTF-8)
                 return None, ["bad link"]
 
-        def take(url, how):
+        def take(url, how, floor=0):
             """-> None (a file taken, or a page followed to one), or why none came: a download's miss ("gone",
             "failed", ...), "page" (a web page that gives no file), "enough" (PINOUT_FILES taken, or the downloads
-            spent), "datasheet" (the datasheet's own link)."""
+            spent down to floor), "datasheet" (the datasheet's own link)."""
             if url in took:                           # (the saved link, found again by the search: tried once)
                 return took[url]
             if len(files) >= PINOUT_FILES:
@@ -6173,7 +6186,7 @@ class Reader:
             if url in sheet:                          # the datasheet itself (a search can give its link)
                 took[url] = "datasheet"
                 return "datasheet"
-            got, misses = fetch(url)
+            got, misses = fetch(url, floor)
             if got is None:
                 if misses[0] != "enough":
                     tried.append(f"{_shown(url)}: could not be downloaded ({misses[0]})")
@@ -6186,7 +6199,7 @@ class Reader:
             elif how != "saved":                      # a document page: its file, one step on
                 html = data.decode("utf-8", "replace")
                 for u, _ in PF.page_links(html, final, device, codes, hosts=(url,), found_for=True)[:2]:
-                    more = fetch(u)[0] if len(files) < PINOUT_FILES and u not in sheet else None
+                    more = fetch(u, floor)[0] if len(files) < PINOUT_FILES and u not in sheet else None
                     if more and PF.kind(more[0]):
                         files.append((more[0], u, how, url, more[1]))
             if len(files) > n:
@@ -6220,18 +6233,18 @@ class Reader:
         pages = [u for u in list(job.get("links") or []) + [prov.get("page_url")]
                  if isinstance(u, str) and u and u not in sheet and not pdf(u)]
         for page in dict.fromkeys(pages):             # (never a PDF's link, a document server's or one that gave one)
-            if budget[0] <= 0:
+            if budget[0] <= PINOUT_AFTER_PAGES:       # (downloads left for the links kept and a search's)
                 break
             budget[0] -= 1
             got = self.store.page_html(page)
             for url, _ in (PF.page_links(got[0], got[1], device, codes, hosts=(page,)) if got else [])[:3]:
-                take(url, "page")
+                take(url, "page", PINOUT_AFTER_PAGES)
         kept = saved.get("links") if isinstance(saved, dict) and isinstance(saved.get("links"), list) else []
         kept = [u for u in kept if isinstance(u, str) and u][:PINOUT_FILES]
         if kept:
             st["links"] = kept
             for url in kept:
-                take(url, "kept")
+                take(url, "kept", PINOUT_AFTER_KEPT)
         if files or not (self.cfg.get("web_search") and self.cfg.get("web_search_pinout")) or self.estimate_only \
                 or self.assistant is not None:
             return st
@@ -6252,6 +6265,10 @@ class Reader:
                   and not (cut and a.get("error") == NO_LINK)]
         if cut and not urls:                          # the cost cap stopped it before it found a link
             tried.append("web search: cut short by [datasheet] max_cost_usd before it found a link")
+        if urls is None and getattr(self, "_search_crashed", False):   # a search paid for whose answer could not
+            found.put(fkey, WS.Found.none(st["digest"]))   # be read: not made (and paid for) again on every run
+            st["saved"] = found.get(fkey)
+            return st
         if urls is None:                              # no search was made (a cap, a failure): nothing remembered
             return st
         st.update(links=[u for u in dict.fromkeys(urls) if u not in sheet][:PINOUT_FILES], searched=True, cut=cut)

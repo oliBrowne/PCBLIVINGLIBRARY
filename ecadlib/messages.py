@@ -419,8 +419,8 @@ CODES = {
     "datasheet.pinout_missing": ("The datasheet names few of the package's balls, and no pin-out file of the maker's "
                                  "could be used ({why}).",
                                  "Download the device's pin-out file from the maker's site and check the pins by hand.",
-                                 [r"^(?:datasheet read: )?no pin-out file: the datasheet names few of the package's "
-                                  r"balls, and (?P<why>.+)"]),
+                                 [r"^(?:verify: )?(?:datasheet(?: read)?: )?no pin-out file: the datasheet names few of "
+                                  r"the package's balls, and (?P<why>.+)"]),
     "datasheet.outline_missing": ("The datasheet has no drawing of this package, only its document number: {doc}.",
                                   "Download that document, save it under its number (.pdf) in your datasheet folder and run again.",
                                   [r"the datasheet has no drawing of this package, only its document number: (?P<doc>\S+)"]),

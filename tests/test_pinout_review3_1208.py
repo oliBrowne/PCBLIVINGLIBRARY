@@ -39,11 +39,13 @@ def ball_table(type_x):
     return T.pdf_at([runs])
 
 
-def test_two_pdf_columns_set_closer_than_a_gap_give_no_pins():
-    # "PIN NAME" is 38.672 pt wide in 8 pt Helvetica: TYPE 4 pt after it runs into it, and so does each row's type
-    refused(ball_table(150 + 38.672 + 4), "XYZ123BG9", ["BG9"], 9, T.BALLS9, "holds two columns' headings")
+def test_two_pdf_columns_set_closer_than_a_gap_never_give_a_wrong_pin():
+    # "PIN NAME" is 38.672 pt wide in 8 pt Helvetica: TYPE 4 pt after it runs into it as one run, while the rows'
+    # names and types stay apart: the heading is cut between them (round 4), and the pins are the set-apart table's
+    close = T.by_ball(P.read(ball_table(150 + 38.672 + 4), "XYZ123BG9", ["BG9"], 9, grid=T.BALLS9))
     got = P.read(ball_table(230), "XYZ123BG9", ["BG9"], 9, grid=T.BALLS9)            # set apart: read
     assert T.by_ball(got)["A1"] == "GND" and T.by_ball(got)["C3"] == "RST#", T.by_ball(got)
+    assert close == T.by_ball(got), close
     for header, pkg, name, opt, bank in ((["Ball", "PIN NAME TYPE"], 0, 1, None, None),
                                          (["Bank Number", "Pin/Pad Function", "Optional Function(s) 100-Pin TQFP",
                                            "100-Pin FBGA"], 3, 1, 2, 0),
@@ -505,7 +507,8 @@ def test_a_long_run_of_pdf_text_refuses_its_page_at_a_cost_that_grows_with_its_l
         [(c, 10 + i * 2.0, 20.0, 11.5 + i * 2.0, 28.0, 0.0) for i, c in enumerate("100-Pin FBGA")]
     vertical = [(c, 300.0, 10 + i * 6.0, 306.0, 16 + i * 6.0, 1.5708) for i, c in enumerate("BANK")]
     for cs in (line, vertical, chars("A") + chars("B", x=12.5), chars(" lead space ")):
-        assert P._runs(cs) == LT._runs_of(cs), cs[:3]
+        assert [r[:6] for r in P._runs(cs)] == LT._runs_of(cs), cs[:3]   # (and each run's words' extents)
+    assert P._runs(chars("Bank Number"))[0][6] == [(10.0, 14.0, "Bank"), (15.0, 21.0, "Number")]
     assert len(P._runs(chars("A1" * (P.MAX_RUN_CHARS // 2)))) == 1
     try:
         P._runs(chars("A1" * (P.MAX_RUN_CHARS // 2) + "A"))

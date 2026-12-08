@@ -78,19 +78,28 @@ a minor release may change command-line options and file formats.
   aligned) or a PDF table is read only when its own heading names the device (never its family alone, a letter-suffix
   variant such as EPM240Z for EPM240, or another density beside it), exactly one column is this package's (its code, or
   its pin count and kind: F100 is "100-Pin FBGA"), every ball of the read's grid is given once with a name on a line of
-  its own, and two files that read give the same pins. A table with a second header in it, a cell wrapped over two
-  lines (the first row's too), a footnote mark left in a name (a raised digit in a PDF, a superscript in a workbook,
-  XLS or XLSX), two columns' headings run together in one header cell, a bus index or active-low star glued to a name
-  (DQ[0], WE*: never cut off as a mark), a heading naming another device beside this one (5M240Z beside EPM240) or a
-  ball the datasheet itself names otherwise refuses the file, and a caption under one table is never the next table's
-  heading. Anything else gives no pins: the part stays held, never with half a symbol. A generic I/O name becomes
+  its own, and two files that read give the same pins. Intel's own PDFs read (checked 12-08 against the real EPM240 and
+  EPM1270 files, and Lattice's iCE40 workbook, with no ball named otherwise than an independent reading of them): two
+  package headings set close enough to read as one ("100-Pin FBGA 100-Pin MBGA") are cut apart over their own balls,
+  and a long list of pin numbers run into the next column's balls is cut where that column starts. A table with a
+  second header in it, a cell wrapped over two lines (the first row's too), a footnote mark left in a name (a raised
+  digit in a PDF, a superscript in a workbook, XLS or XLSX, in UTF-16 too), two columns' headings run together in one
+  header cell, a name, optional function or bank of two words (a column set close runs into it: "CLK I", "12 IO"), two
+  balls in one cell with no comma between them, a bus index or active-low star glued to a name (DQ[0], WE*: never cut
+  off as a mark), a heading naming another device beside this one (5M240Z beside EPM240, EPM240Z beside EPM240G; a
+  list of the device's own variants or ordering codes reads), two columns that fit the package (never told apart by
+  the first row's cells) or a ball the datasheet itself names otherwise (a word or a digit more: "20 TMS", "CLK10" for
+  CLK1) refuses the file, and a caption under one table is never the next table's heading. Anything else gives no pins: the part stays held, never with half a symbol. A generic I/O name becomes
   KiCad's IO<bank>_<ball>[/function]. The pins always wait for a person's look, and a second read of the datasheet is
   compared only with the balls the datasheet names. The file that gave the pins is kept in `web_search.json` as
   "<part> pin-out file" (and on disk with the PDFs: only that file), and read first on every later run, offline too;
   what a search found is saved before anything is downloaded, so a stopped run never pays for it again; a search that
   gave no pins is not made again for 30 days for that datasheet, and the links it found that may still give a file (a
-  site that was down, a web page, two files that disagree) are tried again for free. A part makes 12 downloads at most
-  for it, 16 MB each. No search is made by an assistant's read (`--read-with-assistant`), an offline run or an
+  site that was down, a web page, two files that disagree) are tried again for free; a search whose answer can't be
+  read is billed once and remembered as finding nothing. A part makes 12 downloads at most for it, 16 MB each (a
+  product page 8 MB), and its product pages leave half of them for the links kept and the search's; a file a download
+  way gets (browser headers, curl_cffi, the browser) is the file, read to 16 MB at most whatever way gets it. A
+  workbook's cells are counted whatever its sheet parts are named and however they are written. No search is made by an assistant's read (`--read-with-assistant`), an offline run or an
   estimate, and an `ecadlib eval` re-score or replay downloads nothing (it reads the file a live run kept). See
   docs/librarian.md.
 
