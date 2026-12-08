@@ -34,10 +34,10 @@ NOTE_MARK = re.compile(r"\s*(?:\(\d{1,2}\)|\[\d{1,2}\]|\*+)\s*$")       # a foot
 # a column's header, by what it holds (checked in this order, so "Optional Function(s)" is never the pin's name)
 OPTIONAL_HDR = re.compile(r"\b(?:optional|dual|alternate|alt\.?|secondary|configuration|special)\b", re.I)
 NAME_HDR = re.compile(r"\b(?:pin|pad|ball|signal|i/o)\s*(?:/\s*(?:pad|ball|pin)\s*)?(?:name|function)s?\b|"
-                      r"^\s*(?:name|function|signal|pin\s*description)s?\s*$", re.I)
+                      r"^\s*(?:name|function|signal|pin\s*description)s?\s*$|^\s*dedicated\s+pins?\s*$", re.I)
 BANK_HDR = re.compile(r"(?:^|\s)(?:i/?o\s*)?bank(?:\s*(?:number|no\.?|#))?\s*$", re.I)
 GENERIC_BALL_HDR = re.compile(r"^\s*(?:pin|ball|pin\s*number|ball\s*number|pin\s*#|ball\s*#|pin/ball|ball/pin|"
-                              r"package\s*pin|pin\s*no\.?)\s*$", re.I)
+                              r"package\s*pin|pin\s*no\.?|ball\s*no\.?)\s*$", re.I)
 # a document's own words, which a link's text puts between a device's family and its density ("iCE40 Pinout HX8K")
 DOC_WORDS = {"PINOUT", "PINOUTS", "PIN", "PINS", "OUT", "FILE", "FILES", "PACKAGE", "PACKAGES", "INFORMATION", "INFO",
              "FOR", "THE", "OF", "DEVICE", "DEVICES", "TABLE", "TABLES", "ASSIGNMENT", "ASSIGNMENTS", "LIST", "XLSX",
@@ -195,8 +195,11 @@ def _lines(segs):
     """Runs -> lines, top first: runs whose baselines are within a third of the text height of each other."""
     lines = []
     for x0, x1, y, t, s in sorted(segs, key=lambda r: (-r[2], r[0])):
-        if lines and abs(lines[-1]["y"] - y) <= max(1.0, 0.35 * s):
-            lines[-1]["runs"].append((x0, x1, t))
+        if lines and abs(lines[-1]["y"] - y) <= max(1.0, 0.35 * max(s, lines[-1]["h"])):
+            ln = lines[-1]
+            ln["runs"].append((x0, x1, t))
+            if s > ln["h"]:                       # the line's height and place: its tallest run's (a lone dash is
+                ln["y"], ln["h"] = y, s           # short, and sits above the line's foot)
         else:
             lines.append({"y": y, "h": s, "runs": [(x0, x1, t)]})
     for ln in lines:
@@ -215,35 +218,53 @@ def _pdf_page_tables(lines):
         if not _is_data(lines[i]):
             i += 1
             continue
-        head, j = [], i - 1                       # the header: non-data lines just above, no wide gap between them
-        while j >= 0 and len(head) < 5 and not _is_data(lines[j]) and \
-                lines[j]["y"] - (head[-1] if head else lines[i])["y"] <= 2.6 * lines[j]["h"]:
-            head.append(lines[j])
-            j -= 1
+        head, j = [], i - 1                       # the header: the non-data line just above (no wide gap), and
+        while j >= 0 and len(head) < 3 and not _is_data(lines[j]) and not CAPTION.match(_text_of(lines[j])) and \
+                lines[j]["y"] - (head[-1] if head else lines[i])["y"] <= (1.6 if head else 3.2) * lines[j]["h"]:
+            head.append(lines[j])                 # the lines stacked tight above it ("100-Pin" over "FBGA"), never
+            j -= 1                                # a caption or a section heading
         cols = _columns(list(reversed(head)))
         if len(cols) < 2:
             i += 1
             continue
-        rows, k = [[c["label"] for c in cols]], i
-        while k < len(lines):
+        end = i + 1                               # the block: the lines down to a wide gap
+        while end < len(lines) and lines[end]["y"] >= lines[end - 1]["y"] - 3.0 * lines[end]["h"]:
+            end += 1
+        spans = _spans(cols, lines[i:end])
+        gaps = sorted(a["y"] - b["y"] for a, b in zip(lines[i:end], lines[i + 1:end]) if _is_data(a) and _is_data(b))
+        pitch = gaps[len(gaps) // 2] if len(gaps) >= 2 else None
+        rows, merged, k = [[c["label"] for c in cols]], {}, i
+        while k < end:
             ln = lines[k]
-            if k > i and ln["y"] < lines[k - 1]["y"] - 3.0 * ln["h"]:
-                break                             # a wide gap: the table ended
-            cells = _place(ln["runs"], cols)
+            cells = _place(ln["runs"], spans, 0.5 * ln["h"])
             if cells is None:
-                break                             # runs outside the header's columns: another table or the text
-            open_ = len(rows) > 1 and [i for i, a in enumerate(rows[-1]) if a.endswith(",")]
-            if open_ and all(i in open_ for i, b in enumerate(cells) if b) or len(rows) > 1 and not _is_data(ln):
-                rows[-1] = [(a + (" " if a and b else "") + b) if b else a for a, b in zip(rows[-1], cells)]
-            elif _is_data(ln):                    # (above: a list of balls or a name broken over two lines)
-                rows.append(cells)
+                break                             # a run under two columns or under none: another table or the text
+            lead = lines[k - 1]["y"] - ln["y"]
+            tight = k > i and not _is_data(ln) and lead < (0.75 * pitch if pitch else 1.4 * ln["h"])
+            open_ = [c for c, a in enumerate(rows[-1]) if a.endswith(",")] if len(rows) > 1 else []
+            if len(rows) > 1 and (tight or open_ and all(c in open_ for c, b in enumerate(cells) if b)):
+                for c, b in enumerate(cells):     # a line closer than the rows are to each other, or the rest of a
+                    if b:                         # list of balls broken after a comma: more of the row above
+                        rows[-1][c] = (rows[-1][c] + " " + b).strip()
+                        merged.setdefault(len(rows) - 1, set()).add(c)
             else:
-                break
+                rows.append(cells)
             k += 1
-        title = " ".join(t for ln in lines[max(0, j - 3):j + 1] for _, _, t in ln["runs"])
-        out.append({"title": title, "rows": rows})
+        above, a = [], j                          # the title: the lines just above the header, up to a wide gap
+        while a >= 0 and len(above) < 3 and not (_is_data(lines[a]) and len(lines[a]["runs"]) > 2) and \
+                lines[a]["y"] - lines[a + 1]["y"] <= 3.0 * lines[a]["h"]:   # (never another table's row)
+            above.insert(0, _text_of(lines[a]))
+            a -= 1
+        out.append({"title": " ".join(above), "rows": rows, "merged": merged})
         i = max(k, i + 1)
     return out
+
+
+CAPTION = re.compile(r"(?i)^\s*(?:figure|fig\.|table|note|notes)\b|^\s*\d+(?:\.\d+)+\s")
+
+
+def _text_of(line):
+    return " ".join(t for _, _, t in line["runs"])
 
 
 def _columns(head):
@@ -266,15 +287,28 @@ def _columns(head):
     return cols
 
 
-def _place(runs, cols):
-    """A line's runs in the header's columns -> cells, or None when a run lies under no column or under two."""
-    cells = [""] * len(cols)
-    bounds = [((cols[i - 1]["x1"] + c["x0"]) / 2 if i else float("-inf"),
-               (c["x1"] + cols[i + 1]["x0"]) / 2 if i + 1 < len(cols) else float("inf")) for i, c in enumerate(cols)]
+def _spans(cols, block):
+    """The columns' extents: each header's own, widened by the runs below that lie under it and under no other header
+    (a wide column's text set flush left under a centred heading), read down to the first line with a run under two."""
+    spans = [[c["x0"], c["x1"]] for c in cols]
+    for ln in block:
+        hits = [[n for n, c in enumerate(cols) if min(x1, c["x1"]) > max(x0, c["x0"])] for x0, x1, _ in ln["runs"]]
+        if any(len(h) > 1 for h in hits):
+            break
+        for (x0, x1, _), h in zip(ln["runs"], hits):
+            if h:
+                spans[h[0]] = [min(spans[h[0]][0], x0), max(spans[h[0]][1], x1)]
+    return spans
+
+
+def _place(runs, spans, tol):
+    """A line's runs in the columns -> cells, or None when a run lies under two columns, or under none and not within
+    tol of exactly one."""
+    cells = [""] * len(spans)
     for x0, x1, t in runs:
-        mid = (x0 + x1) / 2
-        at = [i for i, (a, b) in enumerate(bounds) if a <= mid < b]
-        if len(at) != 1 or x0 < bounds[at[0]][0] - 2 or x1 > bounds[at[0]][1] + 2:
+        at = [n for n, (a, b) in enumerate(spans) if min(x1, b) > max(x0, a)] or \
+            [n for n, (a, b) in enumerate(spans) if a - tol <= x1 and x0 <= b + tol]
+        if len(at) != 1:
             return None
         cells[at[0]] = (cells[at[0]] + " " + t).strip()
     return cells
@@ -380,6 +414,8 @@ def _subseq(short, word):
 def _roles(header, pkg):
     """The name, optional-function and bank columns of a header (pkg: the package column, never one of them)."""
     name = [i for i, h in enumerate(header) if i != pkg and h and NAME_HDR.search(h) and not OPTIONAL_HDR.search(h)]
+    if len(name) > 1:                             # "Pin Name" beside "Function" (a description): the one called a name
+        name = [i for i in name if re.search(r"name", header[i], re.I)] or name
     opt = [i for i, h in enumerate(header) if i != pkg and h and OPTIONAL_HDR.search(h) and re.search(r"function|name", h, re.I)]
     bank = [i for i, h in enumerate(header) if i != pkg and h and BANK_HDR.match(h)]
     return (name[0] if len(name) == 1 else None), (opt[0] if len(opt) == 1 else None), (bank[0] if len(bank) == 1 else None)
@@ -423,8 +459,8 @@ def pins_of(table, codes, count, file_named_code):
     if h is None or isinstance(h, str):
         return None, h or "no header with a pin-name column and this package's column"
     r, pkg, name, opt, bank, why = h
-    out, seen = [], {}
-    for row in rows[r + 1:]:
+    out, seen, merged = [], {}, table.get("merged") or {}
+    for at, row in enumerate(rows[r + 1:], r + 1):
         if not any(row) or len(row) <= pkg:
             continue
         balls = _balls(row[pkg])
@@ -435,10 +471,13 @@ def pins_of(table, codes, count, file_named_code):
         if not balls:
             continue
         nm = _name(row[name] if name < len(row) else "")
-        if not nm or len(nm) > 40 or not nm.isprintable():
+        if not nm or len(nm) > 40 or not nm.isprintable() or not re.search(r"[A-Za-z]", nm):
             return None, f"{why}: ball {balls[0]} has no usable name ({nm[:30]!r})"
+        if name in merged.get(at, ()):            # a PDF line read as more of this row: a name is never wrapped
+            return None, f"{why}: the name of ball {balls[0]} runs over two lines ({nm[:30]!r})"
         o = _name(row[opt]) if opt is not None and opt < len(row) else ""
         b = _name(row[bank]) if bank is not None and bank < len(row) else ""
+        o, b = ("" if EMPTY.match(o) else o), ("" if EMPTY.match(b) else b)   # "—": none
         for ball in balls:
             if ball in seen:
                 return None, f"{why}: ball {ball} is given twice ({seen[ball]!r} and {nm!r})"
@@ -492,21 +531,60 @@ def read(data, part, codes, count=None, grid=None, said=()):
     if not found:
         raise NotThisFile("; ".join(why[:3]) or "no table")
     own = [f for f in found if names_device([f[0].get("title", "")], device) or _tail_named(f[0].get("where", ""), device)]
-    found = own or found                          # a workbook of several devices: the sheet named for this one
-    pins = [p for _, got, _ in found for p in got]
-    balls = [p[0] for p in pins]
-    dup = sorted({b for b in balls if balls.count(b) > 1})
-    if dup:                                       # the package's balls spread over two tables (I/O and dedicated pins)
-        raise NotThisFile(f"balls {dup[:6]} are in two tables")
-    if grid is not None:
-        miss, extra = sorted(set(grid) - set(balls)), sorted(set(balls) - set(grid))
-        if miss or extra:
-            raise NotThisFile(f"its balls are not the footprint's: missing {miss[:6]}, not on it {extra[:6]}")
-    elif count is not None and len(balls) != int(count):
-        raise NotThisFile(f"{len(balls)} balls, the package has {count}")
-    return {"pins": [{"num": b, "name": n} for b, n in named(pins)], "device": device,
-            "where": ", ".join(t.get("where", "") for t, _, _ in found),
-            "column": "; ".join(w for _, _, w in found)}
+    fail = None                                   # a workbook of several devices: the sheets named for this one first;
+    for group in ([own] if own and len(own) < len(found) else []) + [found]:   # then every table (a PDF's tables
+        pins, clash = _union([got for _, got, _ in group])                      # name the device on its first page)
+        balls = [p[0] for p in pins]
+        if clash:
+            fail = fail or f"balls {clash[:6]} are in two tables under different names"
+            continue
+        if grid is not None:
+            miss, extra = sorted(set(grid) - set(balls)), sorted(set(balls) - set(grid))
+            if miss or extra:
+                fail = fail or f"its balls are not the footprint's: missing {miss[:6]}, not on it {extra[:6]}"
+                continue
+        elif count is not None and len(balls) != int(count):
+            fail = fail or f"{len(balls)} balls, the package has {count}"
+            continue
+        return {"pins": [{"num": b, "name": n} for b, n in named(pins)], "device": device,
+                "where": ", ".join(t.get("where", "") for t, _, _ in group),
+                "column": "; ".join(w for _, _, w in group)}
+    raise NotThisFile(fail)
+
+
+def _union(groups):
+    """Several tables' pins [(ball, name, optional, bank)] -> (one list, the balls two tables give different pins). A
+    ball in two tables (Altera's dedicated pins list the clock and JTAG pins again) is one pin when the names agree,
+    or one table's row is a general I/O whose optional function the other names ("IO" + "GCLK0" beside "IO/GCLK0" or
+    "GCLK0"): the I/O row, with its bank, is kept."""
+    out, at, clash = [], {}, []
+    for got in groups:
+        for p in got:
+            if p[0] not in at:
+                at[p[0]] = len(out)
+                out.append(p)
+                continue
+            q = out[at[p[0]]]
+            keep = _same_pin(q, p)
+            if keep is None:
+                clash.append(p[0])
+            else:
+                out[at[p[0]]] = keep
+    return out, sorted(set(clash))
+
+
+def _same_pin(a, b):
+    """Two rows for one ball -> the row to keep, or None when they are not the same pin."""
+    na, nb = a[1].upper(), b[1].upper()
+    if na == nb:
+        if a[3] and b[3] and a[3].upper() != b[3].upper() or a[2] and b[2] and a[2].upper() != b[2].upper():
+            return None                           # one name in two banks, or with two optional functions
+        return a if (bool(a[3]), bool(a[2])) >= (bool(b[3]), bool(b[2])) else b   # the one that says more
+    for x, y in ((a, b), (b, a)):
+        if GENERIC_IO.match(x[1]) and x[2] and not EMPTY.match(x[2]) and \
+                y[1].upper() in (x[2].upper(), f"{x[1]}/{x[2]}".upper()):
+            return x
+    return None
 
 
 # ---------------------------------------------------------------- the symbol's pin kinds, and where the file is linked

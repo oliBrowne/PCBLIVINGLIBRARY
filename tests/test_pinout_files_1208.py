@@ -181,52 +181,153 @@ def pdf_at(pages):
     return b.getvalue()
 
 
-XS = [40, 90, 150, 230, 320, 380, 440]                         # the seven columns' left edges
+XS = [40, 90, 150, 220, 300, 370, 440]                         # the seven columns' left edges
+DEDICATED = [("IO/GCLK0", 12), ("IO/GCLK1", 14), ("IO/GCLK2", 61), ("IO/GCLK3", 63), ("IO/DEV_OE", 42),
+             ("IO/DEV_CLRn", 43)]                               # (name, index into the I/O balls)
+JTAG = ["TMS", "TDI", "TCK", "TDO"]                             # balls 80..83
+SUPPLY = {"GNDINT": 2, "GNDIO": 6, "VCCINT (1)": 2, "VCCIO1 (2)": 3, "VCCIO2 (2)": 3}   # balls 84..99, in this order
 
 
 def altera_pdf_pages():
-    head = [(40, 740, "Pin Information for the MAX II EPM240 / EPM240G Devices"), (40, 728, "Version 1.4")]
-    top = ["Bank", "Pad Number", "Pin/Pad", "Optional", "100-Pin", "100-Pin", "100-Pin"]
-    bottom = ["Number", "Orientation", "Function", "Function(s)", "TQFP", "FBGA", "MBGA"]
-    pages, y, runs = [], 0, []
-    for k, r in enumerate(altera_rows()[:80]):
-        if k % 40 == 0:                            # a page: title, the two header lines, then 40 rows
+    """Altera's EPM240 pin-out PDF as it is laid out (read 12-08 from the real file; the balls here are made up):
+    page 1 the dedicated pins, header on one line ("Dedicated Pin | 100-Pin TQFP | 100-Pin FBGA | 100-Pin MBGA"),
+    the clock and JTAG pins named again ("IO/GCLK0", "TMS"), a supply's ball list broken after a comma, a "No Connect"
+    row of dashes and a total row; then the I/O pins, header over two lines with the package names on the lower one,
+    a VCCIO and an N.C. pad with no balls, the JTAG pins with theirs; then a pin definitions table."""
+    head = [(40, 760, "Pin Information for the MAX II EPM240 / EPM240G Devices"), (40, 748, "Version 1.4")]
+    opt = {i: n.split("/")[1] for n, i in DEDICATED}
+    ded = head + [(x, 700, t) for x, t in zip([40] + XS[4:], ["Dedicated Pin", "100-Pin TQFP", "100-Pin FBGA",
+                                                                "100-Pin MBGA"])]
+    y = 686
+    for n, i in DEDICATED:
+        ded += [(40, y, n), (300, y, str(i + 1)), (370, y, FBGA[i]), (440, y, MBGA[i])]
+        y -= 12
+    for k, n in enumerate(JTAG):
+        ded += [(40, y, n), (300, y, str(81 + k)), (370, y, FBGA[80 + k]), (440, y, MBGA[80 + k])]
+        y -= 12
+    b = 84
+    for n, many in SUPPLY.items():
+        idx = list(range(b, b + many))
+        b += many
+        cells = [", ".join(str(p + 1) for p in idx), ", ".join(FBGA[p] for p in idx), ", ".join(MBGA[p] for p in idx)]
+        if many > 3:                               # the list breaks after its third entry, a comma left at the end
+            ded += [(40, y, n)] + [(x, y, ", ".join(c.split(", ")[:3]) + ",") for x, c in zip(XS[4:], cells)]
+            y -= 12
+            ded += [(x, y, ", ".join(c.split(", ")[3:])) for x, c in zip(XS[4:], cells)]
+        else:
+            ded += [(40, y, n)] + [(x, y, c) for x, c in zip(XS[4:], cells)]
+        y -= 12
+    ded += [(40, y, "No Connect (N.C.)"), (300, y, "-"), (370, y, "-"), (440, y, "-"),
+            (40, y - 12, "Total User I/O Pins"), (300, y - 12, "80"), (370, y - 12, "80"), (440, y - 12, "80"),
+            (40, y - 40, "Notes:"), (40, y - 52, "(1) VCCINT is 3.3 V or 2.5 V for EPM240, 1.8 V for EPM240G.")]
+    # the I/O pins, by pad: 80 I/O pads, the JTAG pins, and supply pads whose balls page 1 gives
+    rows, io = [], 0
+    for pad in range(100):
+        if pad in (7, 44):
+            rows.append(["B1", str(pad), "VCCIO1", "", "", "", ""])
+        elif pad == 23:
+            rows.append(["B1", str(pad), "N.C. (1)", "", "", "", ""])
+        elif pad in (20, 21, 22, 24):
+            k = (20, 21, 22, 24).index(pad)
+            rows.append(["B1", str(pad), JTAG[k], "\u2014", str(81 + k), FBGA[80 + k], MBGA[80 + k]])
+        elif io < 80:
+            rows.append([f"B{1 if io < 40 else 2}", str(pad), "IO", opt.get(io, ""), str(io + 1), FBGA[io], MBGA[io]])
+            io += 1
+    while io < 80:
+        rows.append([f"B{1 if io < 40 else 2}", str(100 + io), "IO", opt.get(io, ""), str(io + 1), FBGA[io], MBGA[io]])
+        io += 1
+    top = ["Bank", "Pad Number", "Pin/Pad", "Optional"]
+    bottom = ["Number", "Orientation", "Function", "Function(s)", "100-Pin TQFP", "100-Pin FBGA", "100-Pin MBGA"]
+    pages, runs = [ded], []
+    for k, r in enumerate(rows):
+        if k % 45 == 0:
             if runs:
                 pages.append(runs)
             runs = head + [(x, 700, t) for x, t in zip(XS, top)] + [(x, 690, t) for x, t in zip(XS, bottom)]
             y = 676
-        runs += [(x, y, t) for x, t in zip(XS, r) if t]
+        runs += [(x, y, t.replace("\u2014", "-")) for x, t in zip(XS, r) if t]
         y -= 12
     pages.append(runs)
-    # the dedicated pins: name, then the pins of each package; GNDIO's lists run on to a second line
-    ded = head + [(40, 700, "Dedicated Pin"), (40, 690, "Name/Function"), (320, 700, "100-Pin"), (320, 690, "TQFP"),
-                  (380, 700, "100-Pin"), (380, 690, "FBGA"), (440, 700, "100-Pin"), (440, 690, "MBGA")]
-    groups = {}
-    for i, n in enumerate(POWER):
-        groups.setdefault(n, []).append(80 + i)
-    y = 676
-    for n, pads in groups.items():
-        cells = [", ".join(str(p + 1) for p in pads), ", ".join(FBGA[p] for p in pads), ", ".join(MBGA[p] for p in pads)]
-        if len(pads) > 3:                          # the list breaks after its third entry, a comma left at the end
-            first = [", ".join(c.split(", ")[:3]) + "," for c in cells]
-            rest = [", ".join(c.split(", ")[3:]) for c in cells]
-            ded += [(40, y, n + " (2)")] + [(x, y, t) for x, t in zip(XS[4:], first)]
-            y -= 12
-            ded += [(x, y, t) for x, t in zip(XS[4:], rest)]
-        else:
-            ded += [(40, y, n)] + [(x, y, t) for x, t in zip(XS[4:], cells)]
-        y -= 12
-    pages.append(ded)
+    pages.append(head + [(40, 700, "Pin Name"), (150, 700, "Pin Type"), (300, 700, "Pin Description"),
+                         (40, 686, "VCCIO[1..2]"), (150, 686, "Power"), (300, 686, "I/O supply voltage pins"),
+                         (40, 674, "GNDIO"), (150, 674, "Ground"), (300, 674, "I/O ground pins")])
     return pages
+
+
+def altera_pdf_names():
+    want = {}
+    opt = {i: n.split("/")[1] for n, i in DEDICATED}
+    for i in range(80):
+        want[FBGA[i]] = f"IO{1 if i < 40 else 2}_{FBGA[i]}" + (f"/{opt[i]}" if i in opt else "")
+    for k, n in enumerate(JTAG):
+        want[FBGA[80 + k]] = n
+    b = 84
+    for n, many in SUPPLY.items():
+        for p in range(b, b + many):
+            want[FBGA[p]] = n.split(" ")[0]
+        b += many
+    return want
 
 
 def test_a_pdf_pinout_is_read_from_its_columns():
     got = P.read(pdf_at(altera_pdf_pages()), "EPM240F100C5N", ["F100"], 100, grid=FBGA)
-    pins = by_ball(got)
-    assert len(pins) == 100, (len(pins), got["where"])
-    assert pins["A1"] == "IO1_A1" and pins[FBGA[14]] == f"IO1_{FBGA[14]}/GCLK1", pins["A1"]
-    gnd = [b for b, n in pins.items() if n == "GNDIO"]
-    assert sorted(gnd) == sorted(FBGA[86:92]) and pins[FBGA[99]] == "TDO", gnd
+    assert by_ball(got) == altera_pdf_names(), sorted(set(by_ball(got).items()) ^ set(altera_pdf_names().items()))[:8]
+    # a ball the dedicated pins give another name than the I/O pins: no pins
+    pages = altera_pdf_pages()
+    pages[0] = [(x, y, "GCLK7" if t == "IO/GCLK0" else t) for x, y, t in pages[0]]
+    try:
+        P.read(pdf_at(pages), "EPM240F100C5N", ["F100"], 100, grid=FBGA)
+        raise AssertionError("read")
+    except P.NotThisFile as e:
+        assert "under different names" in str(e), e
+
+
+# a ball table as a datasheet sets it out: a centred FUNCTION heading over a wide column whose text starts flush left,
+# well left of the heading; a description wrapped onto a second, tighter line; a "Multiple / NC" row at the row pitch
+BALLS9 = ["A1", "A2", "A3", "B1", "B2", "B3", "C1", "C2", "C3"]
+
+
+def ball_table_page(name_wraps=False):
+    rows = [("A1", "GND", "", "Ground"), ("A2", "VCC", "", "Power Supply"), ("A3", "CLK", "I", "Serial Clock Input"),
+            ("B1", "/CS", "I", "Chip Select Input"), ("B2", "DO (IO1)", "I/O", "Data Output"),
+            ("B3", "DI (IO0)", "I/O", "Data Input (Data Input Output 0)"),
+            ("C1", "/WP (IO2)", "I/O", "Write Protect Input (Data Input Output 2)"),
+            ("C2", "/HOLD (IO3)", "I/O", "Hold or Reset Input"), ("C3", "/RESET", "I", "Reset Input")]
+    runs = [(80, 660, "3.7 Ball Description XYZ123 BG9"), (88, 640, "BALL NO."), (161, 640, "PIN NAME"),
+            (244, 640, "I/O"), (376, 640, "FUNCTION")]
+    y = 622
+    for ball, name, io, fn in rows:
+        if name_wraps and ball == "C2":
+            name, more = "/HOLD", "(IO3)"
+        else:
+            more = None
+        runs += [(104, y, ball), (167, y, name), (278, y, fn)] + ([(249, y, io)] if io else [])
+        if ball == "B2":                           # the description runs on, 9 pt below: the rows are 16 pt apart
+            runs.append((278, y - 9, "(Data Input Output 1)"))
+        if more:
+            runs.append((167, y - 9, more))
+        y -= 16
+    runs += [(95, y, "Multiple"), (178, y, "NC"), (278, y, "No Connect"), (83, y - 30, "Notes:"),
+             (87, y - 42, "1. IO0 and IO1 are used for Standard and Dual SPI instructions")]
+    return [runs]
+
+
+def test_a_pdf_ball_table_with_a_centred_heading_and_wrapped_lines():
+    tabs = [t for t in P.tables(pdf_at(ball_table_page()), "x.pdf") if t["rows"][0][0] == "BALL NO."]
+    assert len(tabs) == 1 and tabs[0]["title"].startswith("3.7 Ball Description"), tabs
+    rows = tabs[0]["rows"]
+    assert rows[1] == ["A1", "GND", "", "Ground"] and rows[3] == ["A3", "CLK", "I", "Serial Clock Input"], rows[:4]
+    assert rows[5] == ["B2", "DO (IO1)", "I/O", "Data Output (Data Input Output 1)"], rows[5]
+    assert rows[10] == ["Multiple", "NC", "", "No Connect"], rows[10:]
+    got = P.read(pdf_at(ball_table_page()), "XYZ123BG9", ["BG9"], 9, grid=BALLS9)
+    assert by_ball(got) == {"A1": "GND", "A2": "VCC", "A3": "CLK", "B1": "/CS", "B2": "DO (IO1)", "B3": "DI (IO0)",
+                            "C1": "/WP (IO2)", "C2": "/HOLD (IO3)", "C3": "/RESET"}, by_ball(got)
+    # a name broken over two lines is never joined into a name: no pins
+    try:
+        P.read(pdf_at(ball_table_page(name_wraps=True)), "XYZ123BG9", ["BG9"], 9, grid=BALLS9)
+        raise AssertionError("read")
+    except P.NotThisFile as e:
+        assert "runs over two lines" in str(e), e
 
 
 def test_a_file_that_is_not_a_table_gives_no_pins():
