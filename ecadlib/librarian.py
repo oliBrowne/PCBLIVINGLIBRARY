@@ -92,6 +92,15 @@ def stacked_pins(sym):
 
 # ---------------------------------------------------------------- official KiCad library name index
 
+def _pad_area(q):
+    """A table pad's area: w x h, or its polygon's box (LFPAK's mounting base, SOT-89's tab: no w or h)."""
+    pts = [p for p in q.get("polygon") or [] if isinstance(p, dict)]
+    if pts:
+        xs, ys = [float(p.get("x") or 0) for p in pts], [float(p.get("y") or 0) for p in pts]
+        return (max(xs) - min(xs)) * (max(ys) - min(ys))
+    return float(q.get("w") or 0) * float(q.get("h") or 0)
+
+
 def drop_joined_tab(res, table_spec, st):
     """A read's tab numbered on its own but on one lead's net (stdparts.tab_joins), built from a table land that numbers
     the tab with that lead (C3D08060G: tab 3 CATHODE, TO-263-2_TabPin1 numbers it 1), or with a pin on the tab's net
@@ -107,7 +116,7 @@ def drop_joined_tab(res, table_spec, st):
     if not lead and isinstance(res["spec"].get("tab"), dict) and table and tab not in pads:
         # the land's tab is a pin the read puts on the tab's net but places no lead for (IRFS4115: 2 DRAIN, the middle
         # lead cut under the tab; tab 4 DRAIN; KiCad's TO-263-2 numbers the tab 2)
-        big = str(max(table, key=lambda q: float(q.get("w") or 0) * float(q.get("h") or 0)).get("number"))
+        big = str(max(table, key=_pad_area).get("number"))
         net = {str(q["num"]): norm_name(q["name"]) for q in pins}
         if big != tab and net.get(big) and net.get(big) == net.get(tab):
             lead = big
@@ -3093,18 +3102,18 @@ class Run:
 
     def dip_land(self, res, job):
         """A plain DIP the datasheet draws nowhere (stdparts.dip_rescue: the BOM's DIP-N, the read's pins 1..N and the
-        one body size the PDF prints for the package) -> (KiCad's DIP-N_W<row>mm, how, why) or None."""
-        from . import ds_route as DR, outline_docs as OD, stdparts as SP
+        one body size the PDF prints for the package) -> (KiCad's DIP-N_W<row>mm, how, why) or None. Never with
+        [datasheet] standard_land = off (no standard land stands in for the datasheet's)."""
+        from . import stdparts as SP
         rd = getattr(self, "reader", None)
-        if rd is None or not job.get("data") or not hasattr(rd, "_page_texts"):
+        if rd is None or not job.get("data") or not hasattr(rd, "_page_texts") or \
+                str(D.settings(getattr(self, "rules", None)).get("standard_land") or "auto") == "off":
             return None
         try:
-            texts = rd._page_texts(job["data"], job.get("src_hash"))
-            bodies = OD.printed_body(texts or [], job.get("part"), DR.package_tokens(str(job.get("package") or "")))
-        except Exception:                             # noqa: BLE001 -- no page text: no body printed, no rescue
+            name, how = SP.dip_job(res.get("spec") or {}, [q.get("num") for q in (res.get("symbol") or {}).get("pins") or []],
+                                   job, rd._page_texts(job["data"], job.get("src_hash")))
+        except Exception:                             # noqa: BLE001 -- no page text or an odd read: no rescue
             return None
-        name, how = SP.dip_rescue(res.get("spec") or {}, job.get("package"),
-                                  [q["num"] for q in (res.get("symbol") or {}).get("pins") or []], bodies["bodies"])
         return (name, how, "the datasheet draws no outline of this DIP, only its body size; a plain DIP's land is "
                 "fixed by its pin count and rows") if name else None
 

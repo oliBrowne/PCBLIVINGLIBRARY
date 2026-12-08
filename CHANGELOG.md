@@ -435,12 +435,17 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   TR1 and TR2", where KiCad names only the collector. Both checked by hand against the PDFs the 2026-12-06 run read.
 - **A plain DIP that its datasheet never draws gets KiCad's DIP land** instead of being held for a blank pad table
   (16550: TI's PC16550D sheet prints only "PDIP (40) 52.58 mm x 13.97 mm" in its device table and draws the PLCC).
-  Only when the BOM names a plain DIP-N, the read's pin table numbers exactly 1..N, the PDF prints one body for that
-  package whose width is a JEDEC 300 or 600 mil DIP's and whose length holds N/2 pins at 2.54 mm: the rows come from
-  that body, never from a bare "DIP-40". The pin names are still read twice.
-- **A D2PAK or DPAK whose drawing names only its family takes the lead count from the BOM** (TO-263-2, TO-252-2), and
-  then the middle lead cut under the tab, on the tab's net, takes the tab's number as KiCad's land does (IRFS4115:
-  IR's 1 Gate, 2 and 4 Drain, 3 Source now builds KiCad's TO-263-2, not a three-lead land; the symbol's pin 4 goes).
+  Only when the BOM names a plain DIP-N, the read found no drawing at all (no lands, pads, lead or land sizes) and
+  names nothing but that DIP, the read's pin table numbers exactly 1..N, the PDF prints one body for that package
+  whose width is a JEDEC 300 or 600 mil DIP's and whose length holds N/2 pins at 2.54 mm, any pitch or body the read
+  gives is that DIP's too, and neither the read nor the part search says gull-wing, SMD, shrink, optocoupler, DIP
+  switch or socket: the rows come from that body, never from a bare "DIP-40". The pin names are still read twice. Off
+  with `[datasheet] standard_land = "off"`.
+- **A D2PAK or DPAK whose drawing names only its family takes the lead count from the BOM** (TO-263-2, TO-252-2) where
+  the drawing agrees: it places that many leads, or it is JEDEC's TO-263AB (two leads and the tab). Then the middle
+  lead cut under the tab, on the tab's net, takes the tab's number as KiCad's land does (IRFS4115: IR's "D2Pak
+  (TO-263AB)", 1 Gate, 2 and 4 Drain, 3 Source, now builds KiCad's TO-263-2, not a three-lead land; the symbol's pin 4
+  goes). A middle lead the drawing places is never dropped on the BOM's word alone.
 
 ### Changed
 

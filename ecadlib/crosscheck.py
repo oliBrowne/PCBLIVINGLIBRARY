@@ -1352,11 +1352,10 @@ def held_anyway(reader, job, res):
         if SP.identify(spec, known[0] if len(known) == 1 else None)[0] or \
                 SP.identify_tab(spec, [(q.get("num"), q.get("name")) for q in pins], job.get("package"))[0]:
             return None
-        if job.get("data") and hasattr(reader, "_page_texts"):   # a plain DIP drawn nowhere: KiCad's DIP land
-            from . import outline_docs as OD                       # (librarian.dip_land), the names still checked
-            bodies = OD.printed_body(reader._page_texts(job["data"], job.get("src_hash")) or [], job.get("part"),
-                                     DR.package_tokens(str(job.get("package") or "")))["bodies"]
-            if SP.dip_rescue(spec, job.get("package"), [q.get("num") for q in pins], bodies)[0]:
+        if job.get("data") and hasattr(reader, "_page_texts") and \
+                str((getattr(reader, "cfg", None) or {}).get("standard_land") or "auto") != "off":
+            # a plain DIP drawn nowhere: KiCad's DIP land (librarian.dip_land), the names still checked
+            if SP.dip_job(spec, [q.get("num") for q in pins], job, reader._page_texts(job["data"], job.get("src_hash")))[0]:
                 return None
     except Exception:                                 # a read stdparts cannot judge: not sure, so it is checked
         return None

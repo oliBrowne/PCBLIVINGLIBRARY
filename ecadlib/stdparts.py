@@ -797,6 +797,14 @@ def kicad_ref(name):
 DIP_ROWS = ((6.0, 7.4, 7.62), (12.3, 15.3, 15.24))     # JEDEC body width E1 (MS-001 300 mil, MS-011 600 mil) -> rows
 DIP_NAME = re.compile(r"^DIP-(\d{1,2})_W(7\.62|15\.24)mm$")
 PLAIN_DIP = re.compile(r"^(?:P|C|CER)?DIP[-_ ]?(\d{1,2})$", re.I)
+# words that say the part is another lead form of a DIP body (gull-wing, shrink) or a kind of part sold in lead-form
+# options its own datasheet draws (optocouplers: 7.62, 10.16 mm or gull-wing leads on one body), DIP switches, sockets
+DIP_FORM = re.compile(r"(?i)gull[\s-]*wing|(?<![a-z])sm[dt](?![a-z])|surface[\s-]*mount|shrink|(?<![a-z])s{1,2}dip(?![a-z])|"
+                      r"(?<![a-z])smdip|opto|photo|coupler|isolat|relay|dip[\s-]*switch|socket")
+LISTED_SO = re.compile(r"(?<![A-Z])(?:T?SSOP|SOIC|SOP|SOJ|SO)(?=[-\s]?\d|\b)")   # a part search's own package words
+# what a read gives only from a drawing of the leads or lands: then what it read decides, not the rescue
+DIP_READ_GEOMETRY = ("lead_span", "lead_span_y", "inner_span", "pitch_y", "terminal_length", "terminal_width", "drill",
+                     "land_diameter", "ball_diameter", "exposed_pad", "tab", "cols", "rows", "joined_pins")
 
 
 def dip_entry(name):
@@ -819,21 +827,39 @@ def dip_entry(name):
             "source": {"drawing": f"KiCad's Package_DIP:{name} (plain DIP, 2.54 mm pitch, {row:g} mm rows)"}}
 
 
-def dip_rescue(read, package, pins, bodies):
+def dip_rescue(read, package, pins, bodies, said=(), listed=None):
     """A plain DIP the datasheet draws nowhere (16550: TI's PC16550D sheet prints "PDIP (40) 52.58 mm x 13.97 mm" in
     its device table and only the PLCC's outline) -> (KiCad's DIP-<n>_W<row>mm, how) or (None, why). Every one of:
-    the read found no drawing (no land, no pad table, no pin places), the BOM's package is a plain DIP of n pins (DIP-40,
-    PDIP40, CDIP-20), the read's pin table numbers exactly 1..n, the PDF prints exactly one body for this package
-    (bodies: outline_docs.printed_body), its width is a JEDEC DIP body's (6.0-7.4 mm: 7.62 rows; 12.3-15.3 mm: 15.24;
-    nothing is inferred for 10.16, 22.86 or 25.4 mm rows), its length holds n/2 pins at 2.54 mm (a shrink DIP's
-    1.778 mm pitch does not fit), and KiCad has the land. A lead-form option (an optocoupler's 10.16 mm rows) is
-    drawn in its datasheet, so the read's drawing decides there, never this rescue."""
+    the read found no drawing (no land, no pad table, no pin places, no lead or land sizes: DIP_READ_GEOMETRY) and
+    names no other package type, the BOM's package is a plain DIP of n pins (DIP-40, PDIP40, CDIP-20) and the read's
+    own name is that or nothing, no lead-form or part-kind word (DIP_FORM) in the read's description or drawing or in
+    what the part search says (said; listed: the land its case names, which must be this one), the read's pin table
+    numbers exactly 1..n, the PDF prints exactly one body for this package (bodies: outline_docs.printed_body), its
+    width is a JEDEC DIP body's (6.0-7.4 mm: 7.62 rows; 12.3-15.3 mm: 15.24; nothing is inferred for 10.16, 22.86 or
+    25.4 mm rows), its length holds n/2 pins at 2.54 mm (a shrink DIP's 1.778 mm pitch does not fit), any pitch or
+    body the read gives is that DIP's too, and KiCad has the land. A lead-form option (an optocoupler's 10.16 mm rows)
+    is drawn in its datasheet, so the read's drawing decides there, never this rescue (review 2026-12-08: a gull-wing
+    read, a 1.778 mm pitch and a 600 mil body read against a 300 mil printed one all came out ready before these)."""
     if read.get("land") or read.get("pad_table") or read.get("pin_positions"):
         return None, "the read found a drawing: its rows decide"
+    if read.get("package_type") not in (None, "", "custom"):
+        return None, f"the read names a {read.get('package_type')} package"
     m = PLAIN_DIP.match(str(package or "").strip())
     if not m:
         return None, "the BOM's package is no plain DIP-N"
     n = int(m.group(1))
+    own = str(read.get("name") or "").strip()
+    mo = PLAIN_DIP.match(own)
+    if own and not (mo and int(mo.group(1)) == n):
+        return None, f"the read names the package {own!r}, not a plain DIP-{n}"
+    for text, src in ((" ".join(str(read.get(k) or "") for k in ("description", "drawing")), "the read"),
+                      (" ".join(str(x or "") for x in said or ()), "the part search")):
+        hit = DIP_FORM.search(text) or (src == "the part search" and LISTED_SO.search(text))
+        if hit:
+            return None, f"{src} says {hit.group(0)!r}: a lead form or a kind of part a plain DIP land may not fit"
+    geo = [k for k in DIP_READ_GEOMETRY if read.get(k) not in (None, "", [], {})]
+    if geo:
+        return None, f"the read gives {', '.join(geo)}: what it read decides, not this rescue"
     if n % 2 or n < 4 or read.get("pin_count") not in (None, n):
         return None, f"a DIP-{n} the read counts {read.get('pin_count')} pins"
     if sorted(map(str, pins or []), key=lambda v: (len(v), v)) != [str(i) for i in range(1, n + 1)]:
@@ -841,15 +867,37 @@ def dip_rescue(read, package, pins, bodies):
     if len(bodies or []) != 1:
         return None, "the PDF prints no single body size for this package"
     w, ln = sorted(bodies[0])
-    row = next((r for lo, hi, r in DIP_ROWS if lo <= w <= hi), None)
+    row = next(((lo, hi, r) for lo, hi, r in DIP_ROWS if lo <= w <= hi), None)
     if not row:
         return None, f"a {w:g} mm wide body is no JEDEC 300 or 600 mil DIP"
-    if not (n / 2 - 1) * 2.54 + 0.5 <= ln <= n / 2 * 2.54 + 3:
+    holds = lambda v: (n / 2 - 1) * 2.54 + 0.5 <= v <= n / 2 * 2.54 + 3
+    if not holds(ln):
         return None, f"a {ln:g} mm long body does not hold {n // 2} pins at 2.54 mm"
-    name = f"DIP-{n}_W{row:g}mm"
+    try:                                              # the read's own pitch and body, when it gives them, agree
+        p, bw, bl = (F.dim(read[k]) if read.get(k) is not None else None for k in ("pitch", "body_width", "body_length"))
+        if p and abs(float(p[1]) - 2.54) > 0.05:
+            return None, f"the read's pitch {p[1]:g} mm is no plain DIP's 2.54 mm"
+        if bw and not all(row[0] <= float(v) <= row[1] for v in bw):
+            return None, f"the read's body width {bw[1]:g} mm is not the printed {w:g} mm body's rows"
+        if bl and not all(holds(float(v)) for v in bl):
+            return None, f"the read's body length {bl[1]:g} mm does not hold {n // 2} pins at 2.54 mm"
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None, "the read gives a pitch or body the rescue cannot read"
+    name = f"DIP-{n}_W{row[2]:g}mm"
     if not dip_entry(name):
         return None, f"KiCad has no {name}"
-    return name, f"plain DIP-{n}, pins 1..{n}, body {w:g} x {ln:g} mm printed for it -> {row:g} mm rows"
+    if listed and listed != name:
+        return None, f"the part search's case names {listed}, not {name}"
+    return name, f"plain DIP-{n}, pins 1..{n}, body {w:g} x {ln:g} mm printed for it -> {row[2]:g} mm rows"
+
+
+def dip_job(read, pins, job, texts):
+    """dip_rescue for a datasheet job (librarian.dip_land, crosscheck.held_anyway): the body the PDF's page texts print
+    for the BOM's package, and what the part search says of the part (job search_description, search_package)."""
+    from . import ds_route as DR, outline_docs as OD
+    bodies = OD.printed_body(texts or [], job.get("part"), DR.package_tokens(str(job.get("package") or "")))["bodies"]
+    return dip_rescue(read, job.get("package"), pins, bodies, (job.get("search_description"),),
+                      job.get("search_package") or None)
 
 
 @functools.lru_cache(maxsize=4096)
@@ -1480,6 +1528,8 @@ TAB_PREFIX = {"TO252": "TO-252", "DPAK": "TO-252", "SOT428": "TO-252", "TO263": 
               "DDPAK": "TO-263", "SOT404": "TO-263", "SOT223": "SOT-223",
               "TO261": "SOT-223", "LFPAK56": "LFPAK56", "SOT669": "LFPAK56", "LFPAK33": "LFPAK33", "SOT1210": "LFPAK33",
               "SOT89": "SOT-89", "TO243": "SOT-89", "TO243AA": "SOT-89", "SC62": "SOT-89"}
+TO263_2L = re.compile(r"(?<![A-Z0-9])TO-?263[- ]?AB(?![A-Z0-9])")   # JEDEC's D2PAK of two leads and the tab, the
+TO263_3L = re.compile(r"(?<![A-Z0-9])TO-?263[- ]?AA(?![A-Z0-9])")   # middle lead cut short; AA: three full leads
 TAB_POS_TOL = 0.06          # a lead's place along the row: TO-252's 2.28 mm is printed 2.3 (e1) on many drawings
 TAB_BODY_TOL = 0.3          # the table's body length (KiCad's fab outline) against the read's min..max
 
@@ -1594,10 +1644,12 @@ def identify_tab(read, pins=None, bom=None):
     table): a tab numbered on its own but on one lead's net may take that lead's number (tab_joins); a tab numbered
     past a cut N.C. lead fits the land that numbers the tab as that lead, built with the read's number (_cut_lead,
     tab_renumber). bom: the BOM's package; when the drawing names the family without a lead count ("D2Pak
-    (TO-263AB)") and the BOM counts the same family's leads (TO-263-2), the BOM's count is the land's. Then the
-    land's tab number may be a lead of the read on the tab's net that the count leaves out: the middle lead cut short
-    under the tab (IRFS4115, benchmark 2026-12-08: IR's D2Pak lead assignments 1 G, 2 and 4 D, 3 S; KiCad's TO-263-2
-    numbers the tab 2), whether the read places that lead or not."""
+    (TO-263AB)") and the BOM counts the same family's leads (TO-263-2), the BOM's count is the land's, but only where
+    the drawing agrees with it: it places exactly that many leads, or it is JEDEC's TO-263AB, two leads and the tab
+    (a BOM's word alone never drops a lead the drawing places: review 2026-12-08, a regulator's full middle lead).
+    Then the land's tab number may be a lead of the read on the tab's net that the count leaves out: the middle lead
+    cut short under the tab (IRFS4115, benchmark 2026-12-08: IR's "D2Pak (TO-263AB)" lead assignments 1 G, 2 and 4 D,
+    3 S, the middle lead drawn cut short; KiCad's TO-263-2 numbers the tab 2)."""
     if read.get("package_type") != "gullwing" or not isinstance(read.get("tab"), dict):
         return None, "not a gullwing read with a tab"
     said = " ".join(str(read.get(k) or "") for k in ("name", "description", "drawing")).upper()
@@ -1609,7 +1661,7 @@ def identify_tab(read, pins=None, bom=None):
     if counted is None and bom:                       # the drawing names the family only: the BOM counts the leads
         mb = TAB_FAMILY.search(str(bom).upper())
         if mb and mb.group(2) and TAB_PREFIX[_norm(mb.group(1).replace("\u00b2", "2"))] == prefix:
-            counted = by_bom = int(mb.group(2))
+            by_bom = int(mb.group(2))
     pos = read.get("pin_positions") or []
     try:
         tab_no = str(read["tab"]["number"])
@@ -1618,6 +1670,12 @@ def identify_tab(read, pins=None, bom=None):
         body = F.dim(read["body_length"])
     except (KeyError, TypeError, ValueError):
         return None, "the read gives no tab number, lead places or body length"
+    # the BOM's count stands where the drawing agrees: it places that many leads, or it is JEDEC's two-lead TO-263AB
+    jedec = prefix == "TO-263" and by_bom == 2 and TO263_2L.search(said) and not TO263_3L.search(said)
+    if by_bom is not None and (len(leads) == by_bom or jedec):
+        counted = by_bom
+    else:
+        by_bom = None
     if not leads or len(sides) != 1 or sides == {read["tab"].get("side", "R")}:
         return None, "the read's leads are not all on the side away from the tab"
     join = tab_joins(read, pins)
@@ -1663,8 +1721,9 @@ def identify_tab(read, pins=None, bom=None):
             (f" ({', '.join(sorted(fits))})" if fits else "")
     t = _tab_entry(fits[0])[0]
     if fits[0] in stubs:
-        label += (f" ({bom} counts {by_bom} leads: lead {t}, on the tab's net, is the middle lead cut under the tab, "
-                  f"which the land numbers {t})")
+        label += (f" ({bom} counts {by_bom} leads" + (", as JEDEC's TO-263AB does" if jedec and len(leads) != by_bom
+                                                     else f" and the drawing places {len(leads)}") +
+                  f": lead {t}, on the tab's net, is the middle lead cut under the tab, which the land numbers {t})")
     elif t == join and t != tab_no:
         label += f" (on lead {join}'s net, so numbered {join})"
     elif t != tab_no:

@@ -13,9 +13,32 @@ IR = [("1", "Gate"), ("2", "Drain"), ("3", "Source"), ("4", "Drain")]
 
 
 def test_the_boms_count_makes_the_middle_lead_on_the_tabs_net_the_cut_one():
-    assert SP.identify_tab(D2PAK, IR, "TO-263-2")[0] == "TO-263-2"            # the read places the stub
-    assert SP.identify_tab(NO_STUB, IR, "TO-263-2")[0] == "TO-263-2"          # or leaves it out
+    assert SP.identify_tab(D2PAK, IR, "TO-263-2")[0] == "TO-263-2"            # the read places the stub, the drawing
+    assert SP.identify_tab(NO_STUB, IR, "TO-263-2")[0] == "TO-263-2"          # is JEDEC's TO-263AB; or leaves it out
     assert "cut under the tab" in SP.identify_tab(D2PAK, IR, "TO-263-2")[1]
+
+
+def test_a_full_middle_lead_is_never_dropped_on_the_boms_word_alone():
+    # review 2026-12-08: a regulator's three full leads (1 IN, 2 GND, 3 OUT, tab GND) drawn under a family name only,
+    # a BOM that says TO-263-2: the drawing places lead 2 and nothing says it is cut, so the BOM does not decide
+    reg = [("1", "IN"), ("2", "GND"), ("3", "OUT"), ("4", "GND")]
+    for name in ("D2PAK", "TO-263", "D2Pak (TO-263AA)", "DDPAK"):
+        assert SP.identify_tab(dict(D2PAK, name=name), reg, "TO-263-2")[0] == "TO-263-3_TabPin2", name
+    assert SP.identify_tab(dict(D2PAK, name="D2PAK", description="TO-263AB"), reg, "TO-263-2")[0] == "TO-263-2"
+    assert SP.identify_tab(dict(D2PAK, drawing="TO-263AB 2L"), reg, "TO-263-2")[0] == "TO-263-2"
+    # TO-263AB is two leads and the tab: a BOM counting three is no stub
+    assert SP.identify_tab(D2PAK, IR, "TO-263-3")[0] == "TO-263-3_TabPin2"
+    # the drawing numbers the tab 2 and places three leads: as before the BOM's count was read
+    tab2 = dict(D2PAK, name="D2PAK", tab={"number": "2", "side": "R"})
+    assert SP.identify_tab(tab2, [("1", "IN"), ("2", "GND"), ("3", "OUT")], "TO-263-2")[0] == "TO-263-3_TabPin2"
+    # DPAK: no JEDEC name settles it, so a placed middle lead keeps its pad
+    dpak = {"name": "DPAK", "package_type": "gullwing", "tab": {"number": "4", "side": "R"},
+            "pin_positions": [{"number": "1", "side": "L", "offset": -2.28}, {"number": "2", "side": "L", "offset": 0.0},
+                              {"number": "3", "side": "L", "offset": 2.28}],
+            "body_length": {"min": 6.35, "max": 6.73}}
+    assert SP.identify_tab(dpak, reg, "TO-252-2")[0] == "TO-252-3_TabPin2"
+    nostub = dict(dpak, pin_positions=[p for p in dpak["pin_positions"] if p["number"] != "2"])
+    assert SP.identify_tab(nostub, reg, "TO-252-2")[0] == "TO-252-2"          # the drawing leaves it out: cut
 
 
 def test_without_a_count_from_the_bom_nothing_changes():
@@ -41,11 +64,10 @@ def test_the_stub_must_be_on_the_tabs_net():
 
 def test_dpak_too():
     dpak = {"name": "D-Pak (TO-252AA)", "package_type": "gullwing", "tab": {"number": "4", "side": "R"},
-            "pin_positions": [{"number": "1", "side": "L", "offset": -2.28}, {"number": "2", "side": "L", "offset": 0.0},
-                              {"number": "3", "side": "L", "offset": 2.28}],
+            "pin_positions": [{"number": "1", "side": "L", "offset": -2.28}, {"number": "3", "side": "L", "offset": 2.28}],
             "body_length": {"min": 6.35, "max": 6.73}}
     assert SP.identify_tab(dpak, IR, "TO-252-2")[0] == "TO-252-2"
-    assert SP.identify_tab(dpak, IR)[0] == "TO-252-3_TabPin2"
+    assert SP.identify_tab(dpak, IR)[0] is None
 
 
 def test_the_tabs_own_pin_leaves_the_symbol_when_the_land_numbers_the_tab_as_the_cut_lead():
@@ -55,8 +77,39 @@ def test_the_tabs_own_pin_leaves_the_symbol_when_the_land_numbers_the_tab_as_the
         res = L.drop_joined_tab({"spec": read, "symbol": {"pins": pins}}, SP.spec("TO-263-2"), st)
         assert [q["num"] for q in res["symbol"]["pins"]] == ["1", "2", "3"], read["pin_positions"]
         assert st["review"] and "no pin 4" in st["review"][0]
+    # a polygon tab is measured by its box, so the biggest pad is the tab even when it has no w and h
+    poly = {"pad_table": {"pads": [{"number": "1", "x": -4.0, "y": -2.54, "w": 2.0, "h": 1.0},
+                                   {"number": "3", "x": -4.0, "y": 2.54, "w": 2.0, "h": 1.0},
+                                   {"number": "2", "polygon": [{"x": 0, "y": -5}, {"x": 8, "y": -5}, {"x": 8, "y": 5},
+                                                               {"x": 0, "y": 5}]}]}}
+    st = {"review": []}
+    res = L.drop_joined_tab({"spec": NO_STUB, "symbol": {"pins": pins}}, poly, st)
+    assert [q["num"] for q in res["symbol"]["pins"]] == ["1", "2", "3"] and st["review"]
     # a tab on a net no other pin has keeps its pin (nothing to join it to)
     st = {"review": []}
     other = [{"num": n, "name": v} for n, v in (("1", "G"), ("2", "D"), ("3", "S"), ("4", "VBB"))]
     res = L.drop_joined_tab({"spec": NO_STUB, "symbol": {"pins": other}}, SP.spec("TO-263-2"), st)
     assert [q["num"] for q in res["symbol"]["pins"]] == ["1", "2", "3", "4"] and not st["review"]
+
+
+def test_the_cross_check_settles_the_tab_count_with_the_boms_count_too():
+    # a second read that counts the tab as an exposed pad, one pin less: the land the BOM's count settles is built
+    from ecadlib import crosscheck as CC
+    for first, plain in ((dict(D2PAK, pin_count=4), "TO-263-3_TabPin2"), (dict(NO_STUB, pin_count=4), None)):
+        second = {k: v for k, v in dict(first, pin_positions=None, tab=None, pin_count=3,
+                                        exposed_pad={"length": {"min": 7.5, "max": 8.0},
+                                                     "width": {"min": 6.0, "max": 6.5}}).items() if v is not None}
+        for bom, want in ((None, plain), ("TO-263-2", "TO-263-2")):
+            c = CC.against_read(CC.critical(first), CC.critical(second), IR, IR)
+            c.update(source="second read", against="second read (m)")
+            assert c["status"] == "disagreed"
+            assert CC._settle_tab([c], first, IR, bom) == want, (first["pin_positions"], bom)
+            assert c["status"] == ("agreed" if want else "disagreed")
+    reg = [("1", "IN"), ("2", "GND"), ("3", "OUT"), ("4", "GND")]               # a full middle lead: the BOM's word
+    first = dict(D2PAK, name="D2PAK", pin_count=4)                              # alone settles nothing new
+    second = {k: v for k, v in dict(first, pin_positions=None, tab=None, pin_count=3,
+                                    exposed_pad={"length": {"min": 7.5, "max": 8.0},
+                                                 "width": {"min": 6.0, "max": 6.5}}).items() if v is not None}
+    c = CC.against_read(CC.critical(first), CC.critical(second), reg, reg)
+    c.update(source="second read", against="second read (m)")
+    assert CC._settle_tab([c], first, reg, "TO-263-2") == "TO-263-3_TabPin2"
