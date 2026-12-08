@@ -413,11 +413,13 @@ CODES = {
     "datasheet.pinout_file": ("The symbol's pins came from the maker's pin-out file ({where}), because the datasheet has "
                               "no ball map.",
                               "Check the file is this exact device and package, and that its column is this package's.",
-                              [r"the pins came from the maker's pin-out file \S+ \((?P<where>.+)\): check it"]),
+                              [r"^(?:datasheet read: )?the pins came from the maker's pin-out file \S+ "
+                               r"\((?P<where>.+)\): check it"]),
     "datasheet.pinout_missing": ("The datasheet names few of the package's balls, and no pin-out file of the maker's "
                                  "could be used ({why}).",
                                  "Download the device's pin-out file from the maker's site and check the pins by hand.",
-                                 [r"no pin-out file: the datasheet names few of the package's balls, and (?P<why>.+)"]),
+                                 [r"^(?:datasheet read: )?no pin-out file: the datasheet names few of the package's "
+                                  r"balls, and (?P<why>.+)"]),
     "datasheet.outline_missing": ("The datasheet has no drawing of this package, only its document number: {doc}.",
                                   "Download that document, save it under its number (.pdf) in your datasheet folder and run again.",
                                   [r"the datasheet has no drawing of this package, only its document number: (?P<doc>\S+)"]),
@@ -605,7 +607,10 @@ CODES = {
 NOTES = {"cannot be overridden": "This one cannot be released anyway.",
          "not covered by --allow": "It is new since the part was released anyway."}
 OVERRIDE = re.compile(r"\s*\((cannot be overridden|not covered by --allow)\)\s*$")
-_COMPILED = [(code, re.compile(p)) for code, (_, _, ps) in CODES.items() for p in ps]
+# lines that quote a downloaded file's own words (a cell, a sheet's name): their own pattern first, so no other code's
+# pattern can match those words (second review of the pin-out finder, 2026-12-08)
+FIRST = ("datasheet.pinout_file", "datasheet.pinout_missing")
+_COMPILED = [(code, re.compile(p)) for code in sorted(CODES, key=lambda c: c not in FIRST) for p in CODES[code][2]]
 
 
 def _num(v):

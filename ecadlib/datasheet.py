@@ -198,6 +198,11 @@ NO_LINK = "the search found no PDF link"
 PINOUT_FILES = 4                                      # pin-out files a part's read downloads (Reader._pinout_candidates)
 
 
+def _flat(text, n=160):
+    """A downloaded file's own words in a review line (a sheet's name, a column's heading, a cell): one line, cut."""
+    return re.sub(r"\s+", " ", str(text)).strip()[:n]
+
+
 def _shown(url):
     """A link as a review line writes it: no space in it (the line's message pattern ends the link at one)."""
     return re.sub(r"\s", lambda m: "%{:02X}".format(ord(m.group())), str(url or ""))
@@ -6056,8 +6061,8 @@ class Reader:
             try:
                 got = PF.read(data, part, codes, count, grid=grid)
             except PF.NotThisFile as e:
-                why.append(f"{_shown(url)}: {e}" + (f" (it read before: delete \"{st['fkey']}\" from web_search.json "
-                                                    "to look for it again)" if how == "saved" else ""))
+                again = f" (it read before: delete \"{st['fkey']}\" from web_search.json to look for it again)"
+                why.append(f"{_shown(url)}: {_flat(e, 200)}" + (again if how == "saved" else ""))
                 refused.add(origin)
                 continue
             except Exception as e:                    # noqa: BLE001 -- a file that breaks the reader gives no pins
@@ -6073,8 +6078,8 @@ class Reader:
             ext = dict(ext, pins=pins, pin_table=dict(ext.get("pin_table") or {}, rows=len(pins), page=None,
                                                       figure=f"pin-out file {url}"))
             self._pinout_remember(st, url)
-            return ext, [f"the pins came from the maker's pin-out file {_shown(url)} ({got['where']}, "
-                         f"{got['column']}): check it is this part's pin-out"]
+            return ext, [f"the pins came from the maker's pin-out file {_shown(url)} ({_flat(got['where'])}, "
+                         f"{_flat(got['column'])}): check it is this part's pin-out"]
         self._pinout_remember(st, None, refused - {o for _, _, o in read})
         if pins:                                      # two of the maker's files for the device that differ: neither
             return ext, [f"no pin-out file: the datasheet names few of the package's balls, and its pin-out files "

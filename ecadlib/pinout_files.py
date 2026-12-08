@@ -32,6 +32,9 @@ MAX_COLS = 256                    # columns read from one row (a pin-out has a f
 MAX_CELL = 200                    # characters kept of one cell (a pin name is 40 at most: a longer one is refused)
 MAX_BYTES = 16 << 20              # a pin-out file larger than this is not one (and is not held in memory to be read)
 MAX_UNZIPPED = 64 << 20           # an XLSX that unzips to more than this is no pin-out (a zip bomb is refused unread)
+MAX_CELLS = 500000                # cells and rows read from one file: a 3000-ball pin-out has well under 100,000 (a
+                                  # file of a few KB can say a cell at row 20000, column IV on each of 64 sheets)
+MAX_SHEETS = 200                  # sheets read from one workbook
 MAX_PDF_PAGES = 60                # a pin-out PDF is a few pages a device (MAX II EPM240: 8); a handbook is not read here
 MAX_PAGE_CHARS = 30000            # characters on one PDF page, and in one of its lines: a table page has a few thousand,
 MAX_LINE_CHARS = 2000             # a table row a few hundred (the run maker's cost grows with a line's length squared)
@@ -114,16 +117,17 @@ def _xlsx(data):
         wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
     except Exception:
         return []
-    out = []
+    out, left = [], [MAX_CELLS]
     try:
-        for ws in wb.worksheets:
+        for ws in wb.worksheets[:MAX_SHEETS]:
             rows = []
             try:
                 ws.reset_dimensions()                 # its stated size is not trusted: rows as long as their cells
             except Exception:                         # noqa: BLE001 -- not a read-only sheet
                 pass
             for r in ws.iter_rows(max_col=MAX_COLS, values_only=True):
-                rows.append([_cell(v) for v in r[:MAX_COLS]])
+                if not _counted(rows, [] if r.count(None) == len(r) else [_cell(v) for v in r[:MAX_COLS]], left):
+                    return []                         # more than any pin-out: no tables from it
                 if len(rows) >= MAX_ROWS:
                     break
             out.append({"where": f"sheet {ws.title}", "title": _title(ws.title, rows), "rows": _trim(rows)})
@@ -134,19 +138,33 @@ def _xlsx(data):
     return out
 
 
+def _counted(rows, row, left):
+    """rows + row, its blank cells at the end dropped (a row is as long as its text, a blank one empty), counted
+    against what is left of the file's MAX_CELLS (left[0]: one for the row, one a cell) -> False once it is spent."""
+    while row and not row[-1]:
+        row.pop()
+    left[0] -= len(row) + 1
+    if left[0] < 0:
+        return False
+    rows.append(row)
+    return True
+
+
 def _xls(data):
     try:
-        import xlrd
-        wb = xlrd.open_workbook(file_contents=bytes(data), on_demand=True, logfile=io.StringIO())   # (never stdout)
+        import xlrd                                   # (each row as long as its own cells: ragged_rows; never stdout)
+        wb = xlrd.open_workbook(file_contents=bytes(data), on_demand=True, ragged_rows=True, logfile=io.StringIO())
     except Exception:
         return []
-    out = []
+    out, left = [], [MAX_CELLS]
     try:
-        for i in range(wb.nsheets):
-            sh = wb.sheet_by_index(i)
-            rows = [[_cell(sh.cell_value(r, c)) for c in range(min(sh.ncols, MAX_COLS))]
-                    for r in range(min(sh.nrows, MAX_ROWS))]
+        for i in range(min(wb.nsheets, MAX_SHEETS)):
+            sh, rows = wb.sheet_by_index(i), []
+            for r in range(min(sh.nrows, MAX_ROWS)):
+                if not _counted(rows, [_cell(sh.cell_value(r, c)) for c in range(min(sh.row_len(r), MAX_COLS))], left):
+                    return []
             out.append({"where": f"sheet {sh.name}", "title": _title(sh.name, rows), "rows": _trim(rows)})
+            wb.unload_sheet(i)
     except Exception:
         return []
     finally:
@@ -160,8 +178,9 @@ def _title(name, rows):
 
 
 def _trim(rows):
+    """Rows as wide as the table (its widest row's text); a blank row stays empty."""
     width = min(MAX_COLS, max((max((i + 1 for i, c in enumerate(r) if c), default=0) for r in rows), default=0))
-    return [(r[:width] + [""] * (width - len(r[:width]))) for r in rows]
+    return [(r[:width] + [""] * (width - len(r[:width]))) if any(r) else [] for r in rows]
 
 
 def _decode(data):
@@ -180,16 +199,23 @@ def _text(data):
     """A text table: tab separated (Altera's .txt pin-outs), comma separated (.csv), or columns lined up with spaces
     (Xilinx's package files: split where two or more spaces are, a header word never holding two; where each cell
     starts is kept, pins_of cuts the rows at the header's columns). Its title: the file's first lines."""
+    from itertools import islice
     lines = [ln[:4 * MAX_LINE_CHARS] for ln in _decode(data).splitlines()[:MAX_ROWS]]
-    spans = None
+    spans, rows, left = None, [], [MAX_CELLS]
     if sum("\t" in ln for ln in lines) >= max(3, len(lines) // 4):
-        rows = [[_cell(c.strip().strip('"')) for c in ln.split("\t", MAX_COLS)[:MAX_COLS]] for ln in lines]
+        cut = ([_cell(c.strip().strip('"')) for c in ln.split("\t", MAX_COLS)[:MAX_COLS]] for ln in lines)
     elif sum(ln.count(",") >= 2 for ln in lines) >= max(3, len(lines) // 4):
         import csv
-        rows = [[_cell(c) for c in r[:MAX_COLS]] for r in csv.reader(lines)]
+        cut = ([_cell(c) for c in r[:MAX_COLS]] for r in csv.reader(lines))
     else:
-        spans = [[(m.start(), m.end(), _cell(m.group())) for m in SPACED.finditer(ln)][:MAX_COLS] for ln in lines]
-        rows = [[c for _, _, c in sp] for sp in spans]
+        spans = []
+        cut = ([(m.start(), m.end(), _cell(m.group())) for m in islice(SPACED.finditer(ln), MAX_COLS)] for ln in lines)
+    for row in cut:
+        n = len(rows)
+        if not _counted(rows, [c for _, _, c in row] if spans is not None else row, left):
+            return []                                 # more than any pin-out: no table from it
+        if spans is not None:
+            spans.append(row[:len(rows[n])])
     t = {"where": "the file", "title": "\n".join(lines[:8]), "rows": _trim(rows)}
     if spans is not None:
         t["spans"] = spans
