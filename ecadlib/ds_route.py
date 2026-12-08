@@ -1214,7 +1214,10 @@ def unread_copper(spec):
     num = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool)
     out = []
     dip = None
-    for u in (spec or {}).get("unresolved") or []:
+    ruled = set(map(str, rule_sized_copper(spec or {})))   # a header's pad copper, sized by KiCad's rule: built, and
+    for u in (spec or {}).get("unresolved") or []:          # held for a person's look by the librarian instead
+        if str(u) in ruled:
+            continue
         top = named_field(u)
         if top in ("drill", "hole", "holes", "land") and not DIP_PLACE.search(str(u)):   # a plain DIP's hole and
             # pad sizes: KiCad's standard ones fill them (never where the pins are: positions, rows, pitch)
@@ -1237,6 +1240,60 @@ def unread_copper(spec):
             continue
         out.append(f"unresolved: {u}: the read could not read it, and {why}")
     return out
+
+
+# an unresolved note that says only that a pad's copper size is not printed (its diameter, annular ring, land): every
+# word one of these, no number (review B 2026-12-06: notes with a second unknown, an ambiguous hole, another variant's
+# drawing, a tolerance, mounting pegs, "neither pad nor hole", still hold as the pads)
+PAD_COPPER_WORDS = frozenset("pad pads copper annular ring rings diameter diameters dia size sizes land lands not no "
+                             "given printed shown specified dimensioned stated indicated on the drawing pc pcb board "
+                             "layout pattern recommended footprint only hole holes gives prints are is".split())
+PAD_COPPER_CORE = frozenset("annular ring rings copper diameter diameters dia size sizes".split())
+HEADER_PITCH_MAX = 2.54 + 0.01   # a wire-to-board header's pitch: KiCad sizes its pads by the connector rule
+
+
+def pad_copper_only(u):
+    """An unresolved note that says only that a pad's copper size is not printed: every word in PAD_COPPER_WORDS, no
+    number, a copper word in it, and a hole named only as what alone is given ("only the hole diameter")."""
+    t = str(u)
+    words = re.findall(r"[^\W\d_]+", t.lower())
+    if not words or re.search(r"\d", t) or not set(words) <= PAD_COPPER_WORDS or not set(words) & PAD_COPPER_CORE:
+        return False
+    return not set(words) & {"hole", "holes"} or "only" in words
+
+
+def rule_sized_pads(spec):
+    """Every through-hole pin pad of the read's pad table has a hole and no size of its own, the read gives the drill
+    (the hole is the drawing's) and no note doubts it, and the pins stand in straight rows at one pitch of 2.54 mm or
+    less (a wire-to-board header, S28B-PHDSS): footprint_adv.tht_pad_size sizes them by KiCad's connector rule, as
+    KiCad's own footprints of such headers are sized."""
+    from . import footprint_adv as FA
+    if not spec.get("pad_table") or not spec.get("drill") or any(
+            re.match(r"\s*(drill|holes?)\b", str(x), re.I) for x in spec.get("unresolved") or []):
+        return False
+    try:
+        pads = FA.table_layout(spec)[0]
+    except Exception:                                 # noqa: BLE001 -- a table that cannot be laid out: not this rule
+        return False
+    pins = [p for p in pads if p["role"] == "pin"]
+    if len(pins) < 2 or len(pins) != len(pads) or any(p["kind"] != "thru_hole" or not p.get("auto_size") for p in pins):
+        return False
+    steps = []
+    for p in pins:
+        along = [abs(q["x"] - p["x"]) for q in pins if q is not p and abs(q["y"] - p["y"]) < 1e-6] + \
+                [abs(q["y"] - p["y"]) for q in pins if q is not p and abs(q["x"] - p["x"]) < 1e-6]
+        if not along:
+            return False
+        steps.append(min(along))
+    return max(steps) <= HEADER_PITCH_MAX and max(steps) - min(steps) <= 0.05
+
+
+def rule_sized_copper(spec):
+    """The read's notes that only its pad copper is not printed (pad_copper_only), on a header whose pads KiCad's
+    connector rule sizes (rule_sized_pads): built, and held for a person's look (card to Oliver 2026-12-08), not held
+    unbuilt as a guess. [] otherwise."""
+    notes = [u for u in (spec or {}).get("unresolved") or [] if named_field(u) == "pad_table" and pad_copper_only(u)]
+    return notes if notes and rule_sized_pads(spec) else []
 
 
 # check_pad_table's numbering errors (datasheet.py writes them "pad_table: ..."): no pin 1, a pad listed twice, a count

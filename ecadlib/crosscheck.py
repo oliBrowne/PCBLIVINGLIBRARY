@@ -1345,10 +1345,13 @@ def held_anyway(reader, job, res):
     fp-edit), so it counts only when none of them can apply: no standard table names its package (the caller's
     check), stdparts identifies no package or tab from it, no plain DIP whose pitch or body the read gives (a DIP
     read with neither is held for a person whatever a second read says: nothing to compare), and no fp-edit is saved
-    for the part. Then a second read cannot change the outcome."""
+    for the part. Then a second read cannot change the outcome. An in-line bridge whose case gets KiCad's land
+    (bridge_possible) is held for a person's look whatever a second read says, so it is not paid for either: then
+    BRIDGE_HELD."""
     from . import ds_route as DR, stdparts as SP
     hold = DR.hold_reasons(res, job.get("fp_needed"))
-    if not hold:
+    bridge = bridge_possible(reader, job, res)        # KiCad's land for a bridge's case: held for a person's look
+    if not hold and not bridge:
         return None
     spec, pins = res.get("spec") or {}, (res.get("symbol") or {}).get("pins") or []
     known = list((res.get("sidecar") or {}).get("package_from_pdf") or [])
@@ -1369,7 +1372,26 @@ def held_anyway(reader, job, res):
             return None
     except Exception:
         return None
-    return "; ".join(hold[:3])
+    return BRIDGE_HELD if bridge else "; ".join(hold[:3])
+
+
+# held_anyway's answer for an in-line bridge whose datasheet prints no copper (librarian.bridge_land)
+BRIDGE_HELD = ("KiCad's land for the bridge's case stands in for the read's pads, and the part is held for a person's "
+               "look whatever a second read says")
+
+
+def bridge_possible(reader, job, res):
+    """Will librarian.bridge_land build KiCad's land for this read's in-line bridge case (stdparts.bridge_job, on the
+    same inputs: the job's BOM and part search words, the reader's [datasheet] standard_land)?"""
+    from . import stdparts as SP
+    if str((getattr(reader, "cfg", None) or {}).get("standard_land") or "auto") == "off" or \
+            job.get("fp_needed") is False:
+        return False
+    try:
+        return bool(SP.bridge_job(res.get("spec") or {}, [(q.get("num"), q.get("name")) for q in
+                                                          (res.get("symbol") or {}).get("pins") or []], job)[0])
+    except Exception:                                 # noqa: BLE001 -- an odd read: no rescue
+        return False
 
 
 def run(reader, job, res, model):
@@ -1392,8 +1414,8 @@ def run(reader, job, res, model):
     strong = [c for c in checks if len(c["compared"]) >= 2]
     held = None if checks else held_anyway(reader, job, res)
     if held:                                          # the librarian holds it whatever a second read says: not paid for
-        return {"mode": mode, "status": "skipped", "why": f"the read is held ({held[:200]}); nothing can stand in for "
-                "it, so no second read was made", "checks": []}
+        why = held if held == BRIDGE_HELD else f"the read is held ({held[:200]}); nothing can stand in for it"
+        return {"mode": mode, "status": "skipped", "why": f"{why}, so no second read was made", "checks": []}
     land = land_printed(job, res)                     # a maker's two-pad land against its drawing's printed numbers
     if land:
         checks.append(land)

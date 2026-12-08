@@ -463,6 +463,21 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   datasheet's own words name the two-lead package and the drawing places no lead there; otherwise it is built but
   held for a look. The read's own words for three leads (TO-263AA, TO-263-3, "3 Leads + Tab", "three-lead", "(3L)",
   "3 terminals", TI's R-PSFM-G3) stop the BOM's count.
+- **An in-line bridge rectifier whose datasheet prints no hole or pad size is built on KiCad's land for its case and
+  held for a look** (KBU4A, GBU4A, DNA40U2200GU in the 110-part benchmark: Vishay and IXYS draw the case, mark
+  "- ~ ~ +" on it and print neither holes nor pin numbers). KiCad's Diode_THT lands for the KBU, KBL, GBU, GBL and GUFP
+  cases are built exactly as KiCad draws them, with the pins numbered as KiCad numbers the case ("+" 1, the AC leads,
+  "-" last). Only when the datasheet's own words name one of those cases and nothing in the BOM or the part search
+  names another, the read says it found no hole or land and gives none of its own, its pins are one "+", one "-" and
+  the AC leads with "+" and "-" at the ends of the row, and the body it reads, both sizes, and any pitch it reads are
+  KiCad's for that case. KiCad's hole and pad are its contributors' choice, not the maker's, so the part waits for a
+  person, and no second read is paid for. These lands are never offered by the standard table's own search (a
+  datasheet symbol numbered its own way would put "+" on the "-" pad). Off with `[datasheet] standard_land = "off"`.
+- **A header whose datasheet prints the holes but no pad size is built with KiCad's connector pad rule and held for a
+  look** (S28B-PHDSS: JST's PC board layout gives 0.7 mm holes at 2 mm and no pad), instead of being held with nothing
+  built. Only when the read's note says nothing but that the pad copper is not printed, the read gives the drill and
+  no note doubts it, and the pins stand in straight rows at one pitch of 2.54 mm or less; a note with a second unknown
+  (an ambiguous hole, another variant's drawing, mounting pegs) still holds as before.
 
 ### Changed
 

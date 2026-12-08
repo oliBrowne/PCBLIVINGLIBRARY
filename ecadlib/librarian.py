@@ -3119,6 +3119,23 @@ class Run:
         return (name, how, "the datasheet draws no outline of this DIP, only its body size; a plain DIP's land is "
                 "fixed by its pin count and rows") if name else None
 
+    def bridge_land(self, res, job):
+        """An in-line bridge rectifier whose datasheet prints its case and no copper (stdparts.bridge_rescue) ->
+        (KiCad's land for the case, how, why, {the read's pin number: KiCad's}) or None. Never with [datasheet]
+        standard_land = off (no standard land stands in for the datasheet's)."""
+        from . import stdparts as SP
+        rd = getattr(self, "reader", None)
+        cfg = getattr(rd, "cfg", None) or D.settings(getattr(self, "rules", None))
+        if str(cfg.get("standard_land") or "auto") == "off":
+            return None
+        try:
+            name, ren, how = SP.bridge_job(res.get("spec") or {}, [(q.get("num"), q.get("name")) for q in
+                                                                   (res.get("symbol") or {}).get("pins") or []], job)
+        except Exception:                             # noqa: BLE001 -- an odd read: no rescue
+            return None
+        return (name, how, "the datasheet prints the case but no hole or land, so KiCad's land for the case stands in",
+                ren) if name else None
+
     def maker_land(self, st, res, job, fp_name, url):
         """The maker's recommended land wins over a standard table's (Oliver 2026-11-25): a part whose footprint the
         standard source built (KiCad's checked land for the package the part search names) and whose datasheet is
@@ -3313,6 +3330,15 @@ class Run:
                                    "and the datasheet prints no recommended land; pads from the body would reach past "
                                    "them, so the part is held (save the maker's land or pick a pull-back footprint)")
         rescued = None                                # the DIP rescue's land (dip_land), said so in the review
+        # an in-line bridge whose datasheet prints its case and no copper: KiCad's land for the case, the read's pins
+        # numbered as KiCad numbers it (never under another source's symbol, whose numbers this cannot change)
+        bridge = None if std or st["footprint"] or st["symbol"] or edited else self.bridge_land(res, job)
+        if bridge:
+            std, ren = bridge[:3], bridge[3]
+            res = dict(res, spec={k: v for k, v in res["spec"].items() if k != "pad_table"},   # (the read's guessed
+                       symbol=dict(res["symbol"], pins=sorted(                                  # pads go)
+                           (dict(q, num=ren.get(str(q["num"]), q["num"])) for q in res["symbol"]["pins"]),
+                           key=lambda q: int(q["num"]))))
         if not std and not st["footprint"] and not (res["spec"].get("land") or res["spec"].get("pad_table")):
             # DPAK / D2PAK / SOT-223: the IPC tab is the exposed tab only
             tab, found = SP.identify_tab(res["spec"], [(q["num"], q["name"]) for q in (res.get("symbol") or {}).get("pins") or []],
@@ -3402,6 +3428,13 @@ class Run:
                 got.append(f"footprint {SP.kicad_ref(pkg)} (KiCad's plain DIP land)")
                 st["review"].append(f"standard land: KiCad's {pkg} ({found}); {why}. Check the part's rows (300 or "
                                     "600 mil) and that it has no lead-form option")
+            elif bridge and pkg == bridge[0]:         # KiCad's hole and pad, not the maker's: a person looks first
+                case, n, _, size, drill = SP.bridge_case_of(pkg)
+                got.append(f"footprint {SP.kicad_ref(pkg)} (KiCad's land for the {case} case)")
+                st["verify"].append(f"footprint: the datasheet prints no hole or pad size for its {case} case, so KiCad's "
+                                    f"{pkg} land was used ({drill:g} mm holes, {size:g} mm pads) and the pins were "
+                                    f"numbered as KiCad numbers the case (+ 1, - {n}); check the holes and pads "
+                                    "against the maker's recommendation")
             else:
                 got.append(f"footprint {SP.kicad_ref(pkg)} (identified from the read)")
                 st["review"].append(f"standard land: the datasheet read identified {pkg} ({found}); {why}, so the checked "
@@ -3411,6 +3444,12 @@ class Run:
             if held:                                  # checked land, no settle), a read that still fails a check
                 raise D.DatasheetError(held)          # that can build it wrong is held, nothing written
             st["review"].extend(pad_table_problems(res["spec"]))
+            from . import ds_route as DR
+            if DR.rule_sized_copper(res["spec"]):     # a header's holes printed, its pad copper not: KiCad's rule sized
+                st["verify"].append("footprint: the datasheet prints the holes but no pad size, so the pads were "   # it
+                                    "sized by KiCad's connector rule (the hole plus 0.5 mm of copper around it, "
+                                    "narrower where the pins are close); check them against the maker's recommended "
+                                    "land")
             if res.get("cross_check"):                # built from the read's own numbers: an agreement that compared
                 res = dict(res, cross_check=CC.built_from_read(res["cross_check"]))   # not all of them is none (review 2026-11-23, 1.7)
             try:

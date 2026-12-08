@@ -769,9 +769,10 @@ def kicad_names():
 
 
 def _entry(name):
-    """The table's entry `name`, or KiCad's plain DIP land for a DIP-<n>_W7.62mm / _W15.24mm name (dip_entry): built
-    only by the DIP rescue, never searched by identify. KeyError for any other name."""
-    e = packages().get(name) or dip_entry(name)
+    """The table's entry `name`, KiCad's plain DIP land for a DIP-<n>_W7.62mm / _W15.24mm name (dip_entry) or one of
+    KiCad's in-line bridge lands (bridge_entry): those two are built only by their rescues, never searched by
+    identify. KeyError for any other name."""
+    e = packages().get(name) or dip_entry(name) or bridge_entry(name)
     if e is None:
         raise KeyError(name)
     return e
@@ -940,6 +941,130 @@ def dip_job(read, pins, job, texts):
         return None, why
     texts = texts() if callable(texts) else texts
     return _dip_rows(read, n, dip_bodies(texts, job.get("package")), job.get("search_package") or None)
+
+
+# ---------------------------------------------------------------- in-line bridge rectifiers (KiCad's Diode_THT lands)
+# KiCad draws the in-line single- and three-phase bridges by hand from the makers' case drawings: one row of round
+# pads, "+" first (pad 1, square, at the case's bevelled end), the AC leads, "-" last, and its Diode_Bridge symbols
+# number the leads so. Their datasheets print the case but rarely a hole or pad size and never pin numbers (Vishay
+# KBU / GBU, IXYS GUFP: "- ~ ~ +" marked on the case). Like the DIP lands these are not in the table identify
+# searches: the standard source would put one under a datasheet read's symbol numbered its own way ("+" on pad 4).
+# Only bridge_rescue builds one, and it numbers the read's pins by their roles as KiCad's land does.
+# case word: (KiCad name, leads, pitch, pad, drill, fab body x1 y1 x2 y2, leads along x or y); kicad-footprints
+# master 2026-12-08, every pad and courtyard compared (tests/test_bridge_land_1208.py)
+BRIDGE_CASES = {
+    "KBU": ("Diode_Bridge_Vishay_KBU", 4, 5.08, 2.8, 1.4, (-4.0, -2.0, 19.2, 5.2), "x"),
+    "KBL": ("Diode_Bridge_Vishay_KBL", 4, 5.08, 2.8, 1.4, (-2.1, -4.15, 17.4, 2.35), "x"),
+    "GBU": ("Diode_Bridge_Vishay_GBU", 4, 5.08, 3.2, 1.6, (-3.4, -1.1, 18.7, 2.3), "x"),
+    "GBL": ("Diode_Bridge_Vishay_GBL", 4, 5.08, 3.2, 1.6, (-2.85, -2.55, 18.1, 1.05), "x"),
+    "GUFP": ("Diode_Bridge_IXYS_GUFP", 5, 7.5, 3.0, 1.39, (-4.5, -2.5, 1.0, 32.5), "y"),
+}
+BRIDGE_CASE = re.compile(r"(?<![A-Z0-9])(KBU|KBL|GBU|GBL|GUFP)(?![A-Z0-9])")
+BRIDGE_PLUS = re.compile(r"^(?:\+|DC\+|\+DC|\+VDC)$", re.I)
+BRIDGE_MINUS = re.compile(r"^(?:-|\u2212|DC-|-DC|-VDC)$", re.I)
+BRIDGE_AC = re.compile(r"^(?:~|AC|~\d|AC\d|AC~|~AC|AC[ _]?IN\d?)$", re.I)
+# what a read says it could not find, when that is the copper: no hole, no land (a bridge datasheet draws the case only)
+BRIDGE_NO_COPPER = re.compile(r"\s*(drill|holes?|land(\s+pattern)?)\b", re.I)
+BRIDGE_BODY_TOL = 0.3       # KiCad's fab body against the read's min..max (KBU: 7.2 mm drawn, Vishay 6.6-7.1)
+
+
+def bridge_entry(name):
+    """One of KiCad's in-line bridge lands (BRIDGE_CASES) as a table entry, or None for any other name."""
+    case = next((c for c, v in BRIDGE_CASES.items() if v[0] == name), None)
+    if not case:
+        return None
+    _, n, pitch, size, drill, (x1, y1, x2, y2), along = BRIDGE_CASES[case]
+    pads = [{"number": str(i + 1), "x": round(i * pitch, 4) if along == "x" else 0.0,
+             "y": round(i * pitch, 4) if along == "y" else 0.0, "w": size, "h": size, "type": "tht", "drill": drill,
+             "shape": "rect" if i == 0 else "circle"} for i in range(n)]
+    return {"lib": "Diode_THT", "package_type": "custom", "pin_count": n, "courtyard_excess": 0.25,
+            "pad_table": {"unit": "mm", "y_axis": "down", "origin": "pin1", "footprint_origin": "pin1", "pads": pads,
+                          "body": {"x1": x1, "y1": y1, "x2": x2, "y2": y2}},
+            "source": {"drawing": f"KiCad's Diode_THT:{name} ({case} case, {n} leads at {pitch:g} mm, + first and - "
+                                  "last)"}}
+
+
+def bridge_case_of(name):
+    """KiCad's bridge land name -> (case, leads, pitch, pad, drill), or None."""
+    return next(((c, v[1], v[2], v[3], v[4]) for c, v in BRIDGE_CASES.items() if v[0] == name), None)
+
+
+def _bridge_case(*texts):
+    """The bridge cases (BRIDGE_CASE) named in texts, upper case, as a set."""
+    return {m.group(1) for t in texts for m in BRIDGE_CASE.finditer(str(t or "").upper())}
+
+
+def _covers(d, v, tol):
+    """A read's dimension d (a number or {min, nom, max}) holds v within tol -> True / False, or None when d gives no
+    number."""
+    try:
+        lo, nom, hi = F.dim(d)
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
+    if lo is not None and hi is not None:
+        return lo - tol <= v <= hi + tol
+    if nom is not None:
+        return abs(nom - v) <= tol
+    return None
+
+
+def bridge_rescue(read, pins, said=()):
+    """An in-line bridge rectifier whose datasheet prints its case but no copper -> (KiCad's land for that case, {the
+    read's pin number: KiCad's}, how) or (None, {}, why). Every one of: the read's own words (name, description,
+    drawing, the drawing code it read) name one case of BRIDGE_CASES and nothing in what the BOM and the part search
+    say (said) names another case or an SMD package; the read gives no land, no hole of its own (drill) and says it
+    could not find the hole or land (a pad table it gives is a guess, and goes); its pins are the case's leads, one
+    "+", one "-" and the rest AC, numbered 1..n with "+" and "-" at the two ends (the row as drawn); its body, both
+    sizes, is KiCad's for the case (BRIDGE_BODY_TOL) and so is any pitch it gives. The pins are then numbered as
+    KiCad numbers the land: "+" 1, the AC leads in the read's order, "-" last. KiCad's hole and pad are its
+    contributor's choice, not the maker's, so the librarian holds the part for a person's look (card to Oliver
+    2026-12-08: KBU4A, GBU4A, DNA40U2200GU)."""
+    if read.get("package_type") not in (None, "", "custom") or read.get("mount") not in (None, "", "tht"):
+        return None, {}, f"the read names a {read.get('package_type') or read.get('mount')} package"
+    src = read.get("source") if isinstance(read.get("source"), dict) else {}
+    cases = _bridge_case(read.get("name"), read.get("description"), read.get("drawing"), src.get("drawing"))
+    if len(cases) != 1:
+        return None, {}, "the read names no in-line bridge case" if not cases else \
+            f"the read names several bridge cases ({', '.join(sorted(cases))})"
+    case = next(iter(cases))
+    other = _bridge_case(*said) - {case}
+    if other or any(LISTED_SO.search(str(t or "")) or re.search(r"(?i)(?<![a-z])dip", str(t or "")) for t in said):
+        return None, {}, f"the BOM or the part search names another package ({', '.join(sorted(other)) or 'not ' + case})"
+    name, n, pitch, _, _, (x1, y1, x2, y2), along = BRIDGE_CASES[case]
+    if read.get("land") or read.get("drill"):
+        return None, {}, "the read gives a land or a hole of its own: its numbers decide"
+    if not any(BRIDGE_NO_COPPER.match(str(u)) for u in read.get("unresolved") or []):
+        return None, {}, "the read does not say the datasheet prints no hole or land"
+    if read.get("pin_count") not in (None, n):
+        return None, {}, f"the read counts {read.get('pin_count')} pins, the {case} case has {n} leads"
+    pins = [(str(num), str(nm or "").strip()) for num, nm in pins or []]
+    if sorted(p[0] for p in pins) != sorted(str(i) for i in range(1, n + 1)):
+        return None, {}, f"the read's pins are not numbered 1..{n}"
+    plus = [p for p in pins if BRIDGE_PLUS.match(p[1])]
+    minus = [p for p in pins if BRIDGE_MINUS.match(p[1])]
+    ac = [p for p in pins if BRIDGE_AC.match(p[1])]
+    if len(plus) != 1 or len(minus) != 1 or len(ac) != n - 2:
+        return None, {}, "the read's pins are not one +, one - and the AC leads"
+    if {plus[0][0], minus[0][0]} != {"1", str(n)}:
+        return None, {}, "the read's + and - are not the two ends of its row"
+    along_len, across = (x2 - x1, y2 - y1) if along == "x" else (y2 - y1, x2 - x1)
+    if _covers(read.get("body_length"), along_len, BRIDGE_BODY_TOL) is not True or \
+            _covers(read.get("body_width"), across, BRIDGE_BODY_TOL) is not True:
+        return None, {}, f"the read's body is not KiCad's {case} body ({along_len:g} x {across:g} mm)"
+    if _covers(read.get("pitch"), pitch, 0.1) is False:
+        return None, {}, f"the read's pitch is not the {case} case's {pitch:g} mm"
+    if kicad_names().get(name) != "Diode_THT":
+        return None, {}, f"KiCad has no {name}"
+    ren = {plus[0][0]: "1", minus[0][0]: str(n)}
+    ren.update({num: str(i + 2) for i, (num, _) in enumerate(sorted(ac, key=lambda p: int(p[0])))})
+    return name, ren, (f"{case} case, {n} leads, body {along_len:g} x {across:g} mm, no hole or land printed -> "
+                       f"{name}; + is pin 1 and - pin {n}, as KiCad numbers the case")
+
+
+def bridge_job(read, pins, job):
+    """bridge_rescue for a datasheet job (librarian.bridge_land): what the BOM and the part search say of the part
+    (job package, search_package, search_description). pins: [(number, name)]."""
+    return bridge_rescue(read, pins, (job.get("package"), job.get("search_package"), job.get("search_description")))
 
 
 @functools.lru_cache(maxsize=4096)

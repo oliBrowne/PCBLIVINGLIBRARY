@@ -265,6 +265,19 @@ CODES = {
                                    "is a full lead, pick a land with a pad for it.",
                                    [r"^(?:verify: )?footprint: lead (?P<lead>\S+), on the tab's net, was taken as the "
                                     r"middle lead cut short under the tab on the BOM's '?(?P<bom>[^' ]+)'? and "]),
+    "datasheet.bridge_land": ("The datasheet prints no hole or pad size for this {case} case, so KiCad's land {package} "
+                              "was used ({drill} mm holes, {pad} mm pads), with the pins numbered as KiCad numbers "
+                              "that case: + first, - last.",
+                              "Check the holes and pads against the maker's recommendation and the + and - pins "
+                              "against the markings on the case, then release it.",
+                              [r"^(?:verify: )?footprint: the datasheet prints no hole or pad size for its "
+                               r"(?P<case>\S+) case, so KiCad's (?P<package>\S+) land was used \((?P<drill>[\d.]+) mm "
+                               r"holes, (?P<pad>[\d.]+) mm pads\)"]),
+    "datasheet.rule_sized_pads": ("The datasheet prints the holes but no pad size, so the pads were sized by KiCad's "
+                                  "connector rule (the hole plus 0.5 mm of copper around it).",
+                                  "Check the pads against the maker's recommended land, then release it.",
+                                  [r"^(?:verify: )?footprint: the datasheet prints the holes but no pad size, so the "
+                                   r"pads were sized by KiCad's connector rule"]),
     "librarian.value_prefix": ("The Value {value} is spelled like another kind of part, but the part is filed under {cat}.",
                                "Check which part the BOM line is, then fix its value or description.",
                                [r"^(?:verify: )?value: Value (?P<value>.+?) is spelled with a \w+ prefix but the part "
