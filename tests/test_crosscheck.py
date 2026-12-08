@@ -293,7 +293,8 @@ def test_batch_answers_are_cross_checked_too():
     with tempfile.TemporaryDirectory() as d:
         items, rd, _ = TB.run2(d, api)
         assert len(api.of("/v1/messages/batches")) == 1                       # first reads in one batch
-        assert [k for k, _ in api.sent] == ["check", "check"]                  # the second reads, synchronously
+        # the second reads, synchronously (EEPART1's too: EasyEDA builds last since 2026-12-07, so it is read)
+        assert [k for k, _ in api.sent] == ["check", "check", "check"]
         assert all(items[p]["cross_check"]["status"] == "disagreed" and items[p]["status"] == "held" for p in ("DSPART1", "DSPART2"))
 
 

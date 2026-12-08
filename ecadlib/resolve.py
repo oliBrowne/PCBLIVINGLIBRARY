@@ -396,7 +396,8 @@ def _filter_hit(filters, fp_ref):
 
 # ---------------------------------------------------------------- plan access and choosing
 def _load_plan(plan):
-    return json.loads(Path(plan).read_text(encoding="utf-8"))
+    from .kicad_export import load_plan            # some other JSON file: "not a librarian plan" (PlanError)
+    return load_plan(plan)
 
 
 def _item(items, part):
