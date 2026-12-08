@@ -146,6 +146,10 @@ From the 2026-11-23 code review. None of these was seen being used.
   over MCP was written to `cost.jsonl` and the review's cost table under the configured model's name (for example
   `claude-opus-5-5`) with its price "n/a", so `--max-total-usd` refused the folder as unpriced. It now reads
   "your assistant (free)", $0, and the table's total says how many reads were free.
+- **A librarian run with no API key uses the datasheet answers already saved.** Parts read earlier, by a paid
+  read or by your assistant over MCP, said "needs datasheet reader (no API key)" on `librarian --refresh` without a
+  key and lost the symbol and footprint the saved answer had built. They are built from the saved answer again, and
+  nothing is sent anywhere. A run with no saved answer at all downloads nothing, as before.
 - A datasheet read of TI's TO-92 formed leads (2.6 mm) or a 6 x 6 mm tact switch's holes (6.5 x 4.5 mm) no longer
   fails the pitch self-check. LM317LCLPR's whole-PDF read, which had the body outline, was set aside for it and an
   earlier read with no body was kept, so the part was not built. A 6.5 mm pitch is still
