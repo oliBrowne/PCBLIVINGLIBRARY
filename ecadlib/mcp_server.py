@@ -58,9 +58,14 @@ TOOLS = [
                                                             "list_example_specs)"},
                                     "density": {"type": "string", "enum": ["A", "B", "C"]}}}},
     {"name": "approve_footprint",
-     "description": "Save a generated footprint into the workspace library as KiCad .kicad_mod and Altium .PcbLib. Only "
-                    "call after the user has reviewed the preview. Fails if a footprint with that name exists unless "
-                    "overwrite is true; ask the user before overwriting.",
+     "description": "Ask the person to save a generated footprint into the workspace library (KiCad .kicad_mod and "
+                    "Altium .PcbLib). Nothing is saved by this call: the librarian uses a workspace footprint ahead of "
+                    "KiCad's library and the standard table, so the call writes a request and the person answers it on "
+                    "the ecadlib page (Waiting for your answer), which shows the name, pads, pitch, span, body and the "
+                    "BOM parts that would take it; their yes saves it. Show them the preview and the datasheet "
+                    "drawing first. A name KiCad's library or the standard package table already has is refused: "
+                    "choose a name of its own. Fails if the workspace has a footprint of that name unless overwrite "
+                    "is true.",
      "inputSchema": {"type": "object", "required": ["spec"],
                      "properties": {"spec": {"type": "object", "additionalProperties": True,
                                              "description": "the same spec as preview_footprint"}, "density": {"type": "string", "enum": ["A", "B", "C"]},
@@ -69,7 +74,9 @@ TOOLS = [
      "description": "Lay out an IC symbol with pins grouped by function (power top, ground bottom, reset/clock/debug left, "
                     "ports and peripherals right; same-name power pins stacked; multi-part above the rules' split_pins). "
                     "Pins come from the datasheet pin table; never invent them. Returns the grouping, parts, problems "
-                    "and an SVG. save writes an Altium .SchLib into the workspace (ask before overwrite).",
+                    "and an SVG. save asks the person to save it as an Altium .SchLib in the workspace: nothing is "
+                    "written by the call, they answer on the ecadlib page (Waiting for your answer) and their yes "
+                    "saves it (refused if one of that name exists, unless overwrite).",
      "inputSchema": {"type": "object", "required": ["pins"],
                      "properties": {"pins": {"type": "array", "items": {"type": "object", "required": ["num", "name"],
                                              "properties": {"num": {"type": "string"}, "name": {"type": "string"},
@@ -504,6 +511,23 @@ TOOLS = [
                                     "command": {"type": "string", "description": "how to run ecadlib there (default: find it): "
                                                 "ecadlib, py -3 -m ecadlib or \"C:\\...\\python.exe\" -m ecadlib"},
                                     "port": {"type": "integer", "default": 8765}}}},
+    {"name": "altium_put_in",
+     "description": "Hand parts to the Altium Designer open on this Windows PC, through the ecadlib menu the user "
+                    "installed in Altium (Add to Altium on ecadlib's setup page): mpn builds one part as the menu's "
+                    "Add part from MPN does, bom fills the library from a BOM in this workspace as its Fill the "
+                    "library does. ecadlib runs the job (the menu's workspace and library folder; no paid model), "
+                    "then asks the running Altium to show it: Altium asks the user, and only after their yes in "
+                    "Altium's own dialog builds the library files and installs the library again. So tell the user "
+                    "to answer in Altium. status: put_in (Altium put it in), declined (they said No there), "
+                    "altium_closed (the next ecadlib menu entry offers it; ecadlib never starts Altium), "
+                    "altium_busy (a dialog is open in Altium: call again later with job), nothing_to_install (held "
+                    "or already there: see result), menu_not_installed / menu_outdated (tell the user how, from "
+                    "message), not_windows, altium365 (never released here: use altium365_push). Slow.",
+     "inputSchema": {"type": "object",
+                     "properties": {"mpn": {"type": "string", "description": "one manufacturer part number (or LCSC number)"},
+                                    "manufacturer": {"type": "string", "description": "optional, with mpn"},
+                                    "bom": {"type": "string", "description": "a BOM in this workspace: fill the library from it"},
+                                    "job": {"type": "string", "description": "a job this tool answered with: ask Altium again"}}}},
 ]
 
 
@@ -652,6 +676,48 @@ def _edit_footprint(ws, args):
     return t
 
 
+def _approve_footprint(ws, args):
+    """approve_footprint over MCP (review 2026-12-06, M1): never saved on the call's word. The librarian takes a
+    workspace footprint ahead of KiCad's library and the standard table and releases the part with it, so the save is
+    asked of the person (confirm.ask_save_footprint: the page shows the name, the pads and which BOM parts would
+    take it) and made on their yes. A name KiCad's library or the standard table has is refused outright: it would
+    replace a trusted land for every BOM. The same footprint already in the workspace needs nothing."""
+    density, overwrite = args.get("density"), bool(args.get("overwrite"))
+    spec = ws.footprint_name(args["spec"])
+    done = ws.footprint_saved(spec, density)              # (also checks the spec, before anyone is asked)
+    if done:
+        return done
+    name = spec["name"]
+    trusted = ws.trusted_footprint(name)
+    if trusted:
+        raise ValueError(f"not saved: {trusted} already has a footprint named {name}, and a workspace footprint of "
+                         "that name would be used in its place for every BOM. Save it under a name of its own (the "
+                         "part's or the maker's package name); a footprint that must replace a library one is saved "
+                         "by the person themselves, in the footprint generator of the ecadlib page")
+    if (ws.gen_dir / f"{name}.kicad_mod").exists() and not overwrite:
+        raise FileExistsError(f"{name} is already in the workspace library; approve again with overwrite to replace it")
+    CF.ask_save_footprint(ws.root, name, spec, density, overwrite, ws.footprint_facts(spec, density))
+
+
+def _preview_symbol(ws, args):
+    """preview_symbol: the layout; with save, the write into the workspace is asked of the person, as a footprint's
+    is (confirm.ask_save_symbol): an Altium 365 plan made from a triage takes a workspace symbol by its name."""
+    from . import altium_lib, symbol_layout as SL
+    pins, name = args["pins"], args.get("name") or "PART"
+    if isinstance(pins, str):                             # a pin file: its pins as they are now go into the request
+        name_, pins, _ = SL.load_pins(ws._bom_path(pins))
+        name = name if name != "PART" else name_
+    out = ws.preview_symbol(pins, name, args.get("split"), args.get("stack"), False, False)
+    if args.get("save") is not True:
+        return out
+    overwrite = args.get("overwrite") is True
+    f = ws.models / "SchLib" / (altium_lib.file_stem(ws.safe_name(name, strict=True, what="symbol")) + ".SchLib")
+    if f.exists() and not overwrite:
+        raise FileExistsError(f"{f.name} is already in the workspace; save again with overwrite to replace it")
+    CF.ask_save_symbol(ws.root, name, pins, args.get("split"), args.get("stack"), overwrite,
+                       {"pins": out["pins"], "parts": out["parts"], "problems": out["problems"], "file": ws.rel(f)})
+
+
 @_asked_over_mcp
 def call_tool(ws, name, args, progress=None):
     with contextlib.redirect_stdout(sys.stderr):          # library code prints progress; keep stdout for JSON-RPC
@@ -680,10 +746,9 @@ def call_tool(ws, name, args, progress=None):
             r = ws.preview_footprint(args["spec"], args.get("density"))
             return {"name": r["name"], "report": r["report"]}
         if name == "preview_symbol":
-            return ws.preview_symbol(args["pins"], args.get("name") or "PART", args.get("split"), args.get("stack"),
-                                     args.get("save") is True, args.get("overwrite") is True)
+            return _preview_symbol(ws, args)
         if name == "approve_footprint":
-            return ws.approve_footprint(args["spec"], args.get("density"), bool(args.get("overwrite")))
+            return _approve_footprint(ws, args)
         if name == "librarian_run":
             ref = args.get("refresh")
             ref = [] if args.get("refresh_all") is True or ref is True else (ref or None)   # [] = redo every part
@@ -845,6 +910,10 @@ def call_tool(ws, name, args, progress=None):
         if name == "altium_menu":
             return ws.altium_menu(_menu_win_dir(args.get("win_dir")), args.get("name") or "ecadlib",
                                   _menu_command(ws, args.get("command") or ""), args.get("port") or 8765)
+        if name == "altium_put_in":
+            from . import altium_menu as AM
+            return AM.put_in(ws, mpn=args.get("mpn") or "", bom=args.get("bom") or "",
+                             manufacturer=args.get("manufacturer") or "", job=args.get("job") or "")
         if name == "parity":
             return ws.parity(args["bom"], args.get("kicad") is True, args.get("name") or "ecadlib")
         if name == "tool_packages":
@@ -927,6 +996,8 @@ Rules:
   a request for the user to answer on the ecadlib page (it records their name and reason; `ecadlib confirm ID` shows
   it). You cannot answer it yourself; call again afterwards.
 - altium365_push defaults to a dry run; a real run only when the user asked for it.
+- Altium open on this PC with a file library: altium_put_in (mpn or bom) hands the parts to Altium through the ecadlib
+  menu; the user says yes in Altium's own dialog, so tell them to answer there. It never releases to Altium 365.
 - BOM and file paths are absolute, or relative to the workspace folder (workspace_info shows it).
 - Show held parts' `text` and `fix` sentences to the user as written."""
 
@@ -939,10 +1010,10 @@ READ_ONLY = {"workspace_info", "triage_history", "preview_footprint", "held_part
              "workspace_status", "doctor", "list_plugins", "parity", "ai_quote", "assistant_read"}
 DESTRUCTIVE = {"approve_footprint", "preview_symbol", "find_duplicates", "upkeep_run", "altium365_push",
                "save_rules", "apply_house_style", "house_style",
-               "file_formats"}
+               "file_formats", "altium_put_in"}
 OPEN_WORLD = {"triage_bom", "part_candidates", "librarian_run", "assistant_reads", "datasheet_batch", "datasheet_estimate", "ai_quote",
               "ai_read", "house_style_guide", "learn_house_style", "apply_house_style", "visual_check", "altium365_push",
-              "upkeep_run"}
+              "upkeep_run", "altium_put_in"}
 # --tools core: the BOM-to-library flow in 24 tools, for small models that lose their way among 50
 CORE = ["workspace_status", "workspace_info", "doctor", "upload_bom", "triage_bom", "librarian_run", "job_status", "held_parts",
         "library_parts", "part_candidates", "choose_part", "release_check", "approval_status", "approve_part",
