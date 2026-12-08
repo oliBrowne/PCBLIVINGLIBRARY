@@ -284,6 +284,33 @@ From the 2026-11-23 code review. None of these was seen being used.
     lift.
   - **The SOT-23 pad layout is given only to a read whose package name is a SOT-23 family name.** A read named
     SOT-89 whose description mentioned SOT-23 got the SOT-23 layout; any text naming another outline now stops it.
+- **A maker's part number in a column the reader does not read holds a line that has none.** A tantalum whose part
+  number sat under `Manufacturer Ref`, `Artikelnummer`, `Alternate`, `Remarks`, `Current Part Number` or a column
+  with no header, or beside a maker's name in the cell, was built as a plain ceramic chip from the line's value and
+  footprint; so was a resistor array (`4816P-1-103LF`) and a line whose MPN cell was empty, `N/A` or the designator.
+  Now every unread cell of such a line is looked at, whatever its header. A house part number (`100-00123`) under a
+  part-number header holds the line too. Not held: a distributor's order code (`311-10.0KHRCT-ND`,
+  `603-RC0603FR-0710KL` under a Mouser header, a Farnell number), which is still to be decided; an LCSC code
+  (`C25804`); quantity, price, placement, link, date, rating, footprint, board and stock columns; a house number that
+  only repeats the kind, size and value (`RES-0603-10K`); a note that names another line's part (`MCP73831 charge
+  current setting` on a resistor). To release a held line, put the maker's part number in the MPN column or empty the
+  cell. See [docs/bom-and-datasheets.md](docs/bom-and-datasheets.md).
+- **Excel cells that show a unit the file does not store.** A Value cell formatted `0.0"k"` shows 4.7k and stores
+  4.7; the line was built as a 4.7 ohm resistor. In `.xls` and `.xlsx` BOMs the Value, Footprint and MPN columns are
+  now read as shown (`4.7k`, `100 nF`, `0603` for a zero-padded 603, `C0603` for `"C"0000`). A format that cannot be
+  read exactly as Excel shows it (a percent, a unit typed without quotes such as `0.0µF`, rounding), and a date or
+  time in those columns, hold the line.
+- **A Value `4E7` is held, not turned into 40000000.** `4E7` is how many BOMs write 4.7 ohm, and Excel rewrites it as
+  `4.00E+07`: both spellings are held on resistor, capacitor and inductor lines. `1E-07` and `4.7E+03` are still
+  converted, and a result above 1 Gohm, 1 F or 1 H is held.
+- **One line for a resistor and a capacitor with a Value that has no unit** (`"R1, C1"`, `100`) is held: the first
+  designator decided which part was built. Designators of one kind of part (`COL1, ROW1, R6`) are not.
+- **A TVS or zener whose series name gives another package than the footprint cell is held.** `SMBJ5.0A` with
+  footprint `SMA` was built on the SMA land. SMAJ / SMBJ / SMCJ, P4SMA / P6SMB / 1.5SMC and 1SMA / 1SMB / 1SMC part
+  numbers are now compared with the land; the series name never picks the land.
+- **Microchip and TI DIP codes name the right row spacing** (40-pin `-I/P`: 0.600"; 22 to 28 pins: no width, both
+  are made).
+
 - **KiCad export: a part whose footprint step fails is left out and reported**, instead of being published with an
   empty footprint field. An earlier exported version of the part is kept.
 - **DbLib sync: a row you typed in by hand is never rewritten or pruned.** Its part is reported as an error;
