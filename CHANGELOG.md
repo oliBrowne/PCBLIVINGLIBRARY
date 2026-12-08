@@ -239,6 +239,14 @@ From the 2026-11-23 code review. None of these was seen being used.
   KiCad parts are always built on your computer and only compared with the store. A new store counts its
   maintainers' evidence only, and its workflows pin actions by commit.
 
+- **Symbol checks, from a property-based fuzz hunt (2026-12-06).** With `[symbols] stack_power` on, a supply's side
+  letter was dropped: an isolator's GND_B was hidden onto the net GND and VCC_B stacked on VCC. They are now kept
+  apart. A generated footprint with two pads swapped was released when the two pins were numbered signals (IN_1 /
+  IN_2, GPIO_1 / GPIO_2) or two rails (VDD_18 / VDD_33); only one supply's instances (VDD_1 / VDD_2) are
+  interchangeable now. One pin number with two signals (R-SY-3) is also caught for 'Drain 1' / 'Drain 2', 'OUT A' /
+  'OUT B' and Q / ~{Q}. A KiCad symbol whose hidden stacked pin is listed before the shown one is read back from
+  the .SchLib with the shown power pin still shown. `ecadlib symbol` says what is wrong with a bad JSON pin list
+  in one line, not "internal error". None of KiCad 9's 10,191 library symbols is newly flagged.
 - **A resistor Value written as a plain number is read as ohms when it can be nothing else.** `22`, `4.7`, `0`,
   `49.9 1%` on R1 with no part number were held with only "Description is empty" (136 of 575 real open-source
   BOMs). They are now described (`RES 22Ω 0402`) and released like `22R`: 359 parts on those BOMs, none lost. A
