@@ -192,7 +192,7 @@ def test_only_a_browser_session_answers_on_the_page(tmp_path=None):
             st, got = call("GET", "/api/confirm", key=srv.access.key)
             assert st == 200 and [w_["id"] for w_ in got["waiting"]] == [r["id"]], got
             assert "APPROVE of R1" in got["waiting"][0]["asks"] and "Ann Lee" in got["waiting"][0]["asks"]
-            yes = {"id": r["id"], "answer": "yes"}
+            yes = {"id": r["id"], "answer": "yes", "shown": got["waiting"][0]["shown"]}   # what the page showed
             assert call("POST", "/api/confirm/answer", yes)[0] == 401                  # no key
             assert call("POST", "/api/confirm/answer", yes, srv.access.key)[0] == 403  # the run's key: a program's
             assert call("POST", "/api/setup/mcp-cap", {"usd": 50}, srv.access.key)[0] == 403

@@ -514,7 +514,9 @@ def page_list(spec, n):
             if not m:
                 raise ValueError(f"pages: {part!r} is not a page number or range (e.g. 1-3,6)")
             a, b2 = int(m.group(1)), int(m.group(2) or m.group(1))
-            got.update(range(min(a, b2), max(a, b2) + 1))
+            # both ends cut to the read's pages first (review 2026-12-06, S4: "1-99999999999" built the whole
+            # range in memory before the cut below, and the OS killed the MCP server)
+            got.update(range(max(1, min(a, b2)), min(n, max(a, b2)) + 1))
     return sorted(p for p in got if 1 <= p <= n)
 
 
