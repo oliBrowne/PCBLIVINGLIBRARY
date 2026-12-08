@@ -60,10 +60,13 @@ def _better(k1, w1, k2, w2):
     return R.rank(k2) < R.rank(k1) or (R.rank(k2) == R.rank(k1) and len(w2) <= len(w1))
 
 
-def ask(job, inf, send, judge, client=None, allow_feedback=True, guard=None):
+def ask(job, inf, send, judge, client=None, allow_feedback=True, guard=None, prefer=None):
     """send(body) -> answer for this endpoint (Messages shape; a parse failure is still returned as the answer).
     judge(msg) -> (ok | incomplete | failed | refused | truncated, reasons). guard(body) raises DatasheetError when
-    the feedback turn would go over [datasheet] max_cost_usd: the first answer is then kept, nothing more is sent."""
+    the feedback turn would go over [datasheet] max_cost_usd: the first answer is then kept, nothing more is sent.
+    allow_feedback: True / False, or allow_feedback(msg) -> bool for a failing answer (the Reader's: whether its route
+    stops on that answer). prefer(first, retry, (kind, why), (kind2, why2)) -> bool: whether to keep the feedback
+    turn's answer (the Reader's: by its route's own verdict first); _better by judge's verdicts when not given."""
     p, prof = inf["plan"], inf["prof"]
     schema = job["body"]["output_config"]["format"]["schema"]
     notes, rec = [], record(inf)
@@ -77,7 +80,7 @@ def ask(job, inf, send, judge, client=None, allow_feedback=True, guard=None):
         served = next((s.get("model_served") for s in steps if s.get("model_served")), None)
         msg = _synth(ext, usage, job["body"]["model"], served)
         kind, why = judge(msg)
-        if kind == "failed" and fb:
+        if kind == "failed" and fb and (not callable(allow_feedback) or allow_feedback(msg)):
             from ..datasheet import DatasheetError
             try:
                 if guard:
@@ -85,8 +88,9 @@ def ask(job, inf, send, judge, client=None, allow_feedback=True, guard=None):
                 ext2, u2 = R.redo_step(client, job["body"], prof, p, ctx, steps, ext, why, notes)
                 msg2 = _synth(ext2, R.add_usage(usage, u2), job["body"]["model"], served)
                 kind2, why2 = judge(msg2)
-                rec["feedback"] = {"errors": why[:15], "before": kind, "after": kind2, "kept": "retry" if _better(kind, why, kind2, why2) else "first"}
-                msg = msg2 if _better(kind, why, kind2, why2) else dict(msg, usage=msg2["usage"])
+                keep = prefer(msg, msg2, (kind, why), (kind2, why2)) if prefer else _better(kind, why, kind2, why2)
+                rec["feedback"] = {"errors": why[:15], "before": kind, "after": kind2, "kept": "retry" if keep else "first"}
+                msg = msg2 if keep else dict(msg, usage=msg2["usage"])
             except DatasheetError as e:
                 rec["feedback"] = {"errors": why[:15], "before": kind, "after": f"error: {e}", "kept": "first"}
                 if getattr(e, "maybe_billed", False):  # a redo the API may still have run and billed (a timeout): the
@@ -99,8 +103,8 @@ def ask(job, inf, send, judge, client=None, allow_feedback=True, guard=None):
         msg = R.repair_message(send(body), schema, p)
         if fb:
             kind, why = judge(msg)
-            if kind == "failed":
-                msg = feedback(body, msg, kind, why, inf, send, judge, rec, guard, schema)[0]
+            if kind == "failed" and (not callable(allow_feedback) or allow_feedback(msg)):
+                msg = feedback(body, msg, kind, why, inf, send, judge, rec, guard, schema, prefer)[0]
     if notes:
         rec["notes"] = notes
     if msg.get("ecadlib", {}).get("repair"):
@@ -110,10 +114,10 @@ def ask(job, inf, send, judge, client=None, allow_feedback=True, guard=None):
     return msg
 
 
-def feedback(body, msg, kind, why, inf, send, judge, rec, guard=None, schema=None):
+def feedback(body, msg, kind, why, inf, send, judge, rec, guard=None, schema=None, prefer=None):
     """The feedback_retry turn after `msg`, the answer to `body` that failed the checks (`why`): the same request with
     the answer and the errors appended. -> (the answer to keep, usage of both; the retry's own answer or None).
-    rec["feedback"] says what happened; nothing is sent when guard(body) refuses it (the cost cap)."""
+    rec["feedback"] says what happened; nothing is sent when guard(body) refuses it (the cost cap). prefer: as ask's."""
     p = inf["plan"]
     fbody = R.feedback_body(body, msg, why)
     if guard:
@@ -130,7 +134,7 @@ def feedback(body, msg, kind, why, inf, send, judge, rec, guard=None, schema=Non
         raise
     msg2 = R.repair_message(sent, schema or body["output_config"]["format"]["schema"], p)
     kind2, why2 = judge(msg2)
-    keep = _better(kind, why, kind2, why2)
+    keep = prefer(msg, msg2, (kind, why), (kind2, why2)) if prefer else _better(kind, why, kind2, why2)
     rec["feedback"] = {"errors": why[:15], "before": kind, "after": kind2, "kept": "retry" if keep else "first"}
     return dict(msg2 if keep else msg, usage=R.add_usage(msg.get("usage"), msg2.get("usage"))), msg2
 
