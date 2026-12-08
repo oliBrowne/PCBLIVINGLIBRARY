@@ -14,6 +14,14 @@ a minor release may change command-line options and file formats.
   longer need a terminal and `ecadlib start`. It approves nothing: you answer on the page. Without `--workspace`, `ecadlib mcp`
   now uses the workspace picked on the setup page, the same one the page shows, and `workspace_info` says where its
   workspace came from. See [docs/mcp.md](docs/mcp.md#which-workspace-and-opening-the-page).
+- **MCP `altium_put_in`: an assistant hands parts to the Altium open on the same PC.** It goes through the ecadlib
+  menu your own setup installed (Add to Altium, or `altium-menu install-menu`, which now notes its folder): `mpn`
+  builds one part as *Add part from MPN* does, `bom` fills the library from a BOM in the workspace as *Fill the
+  library* does. The job runs like the menu's own, is left as *Keep working* leaves one, and the running Altium is
+  asked to finish it (`wake`); Altium asks you first (FinishBackgroundJob asks before it puts in a job an assistant
+  made), and only after your yes builds the library files and installs the library. Busy or closed Altium: the next
+  ecadlib menu entry offers it. Windows only; it never starts Altium and never releases to Altium 365. Rebuild the
+  menu (Add to Altium again) so its script asks; an older menu is refused.
 - **HTML BOM pages are read.** A BOM saved as a web page (KiCad's HTML BOM script, KiBoM's HTML output, Altium's
   HTML export, or a web tool's `.xls` that is really HTML) was refused with "open it in Excel". ecadlib now reads the
   page's BOM table itself, merged header cells included. A page with no BOM table (an interactive BOM), with two

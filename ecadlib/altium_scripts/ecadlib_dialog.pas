@@ -746,7 +746,10 @@ Begin
             Exit;
         End
         Else
+        Begin
+            MarkJob(J, 'skipped.txt');      { said No: nothing built or installed (altium_put_in reads it) }
             MarkJob(J, 'finished.txt');
+        End;
     Mode := AMode;
     Project := AProject;
     Job := '';

@@ -331,6 +331,31 @@ layers, footprint density and `[style] apply`. A release gate may be made strict
 and profiles, the datasheet checks and folder, sources, providers, the shared store, where requests and keys go,
 spending limits) is refused: edit `ecadlib.toml` yourself, or use the rules page.
 
+## Altium open on the same PC
+
+With Altium Designer open on the Windows PC where `ecadlib mcp` runs, the agent can hand parts straight to it with
+`altium_put_in`: `mpn` for one part (like the menu's *Add part from MPN*), or `bom` for a BOM in the workspace (like
+*Fill the library*).
+
+First install the ecadlib menu in Altium: press **Add to Altium** on ecadlib's setup page (`ecadlib start`), or run
+`ecadlib altium-menu build --out <folder>` and, with Altium closed, `ecadlib altium-menu install-menu --out <folder>`.
+The tool uses only the menu your setup installed. A menu built by an older ecadlib is refused until you build it again,
+because only a new one asks you before it puts in an agent's parts.
+
+What happens:
+
+1. ecadlib makes a job in the menu's `jobs` folder, as the menu does, and runs it here with the menu's settings: its
+   workspace, its library folder, and no paid model. A part that is held, waiting for sign-off or already in the
+   library is reported back and Altium is not asked.
+2. The job is then left as *Keep working* leaves one, and ecadlib asks the running Altium to finish it.
+3. Altium asks you whether to put it in. Yes opens the ecadlib dialog on the result, and Altium builds the library
+   files and installs the library again. No skips it; the agent is told.
+
+When Altium is busy (a dialog is open), ecadlib waits up to two minutes and then says so; the agent can call again
+with the `job` it was given. When Altium is closed, the next ecadlib menu entry offers the job. ecadlib never starts
+Altium, the tool does nothing on Linux or macOS but say so, and it never releases to Altium 365: a menu whose
+workspace names an Altium 365 workspace is refused (use `altium365_plan` and `altium365_push`).
+
 ## Other limits
 
 - Answers longer than `--max-chars` (default 80,000 characters, about 20,000 tokens) are cut, with a note telling the
