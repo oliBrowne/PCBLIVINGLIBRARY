@@ -266,6 +266,11 @@ CODES = {
     "librarian.check_failed": ("The {name} check could not read this BOM line, so the part is held.",
                                "Check the part by hand, then release it or fix the BOM line.",
                                [r"^(?:verify: )?check: the (?P<name>[a-z ]+) check could not read this line"]),
+    "librarian.edits_unreadable": ("The footprint edits made by hand for this library cannot be read, so the part is "
+                                   "held rather than built without them.",
+                                   "Put back a good copy of footprint_edits.json, or move it away and make the edits "
+                                   "again (ecadlib fp-edit), then run again.",
+                                   [r"^(?:verify: )?check: .*footprint_edits\.json cannot be read"]),
     "librarian.maker_clash": ("The BOM names the maker {bom}, but {said}.",
                               "Check whose part it is, then fix the BOM's maker or part number.",
                               [r"^(?:verify: )?maker: the BOM names (?P<bom>.+?) but (?P<said>the part (?:number|search) "
