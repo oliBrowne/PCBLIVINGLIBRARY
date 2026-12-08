@@ -128,14 +128,15 @@ def test_symbol_cli_refuses_a_bad_pin_list_in_plain_words(tmp_path):
         try:
             SL.main([str(tmp_path / fn), "-o", str(out)])
             raise AssertionError(f"{fn}: no error")
-        except SL.PinListError as e:
-            assert str(e) and not out.exists(), (fn, e)
+        except ValueError as e:                     # PinListError, or a plain error of its own (main's Unstorable)
+            assert (isinstance(e, SL.PinListError) or getattr(type(e), "plain_error", False)) and str(e) \
+                and not out.exists(), (fn, e)
     (tmp_path / "greek.csv").write_text("num,name\n\u03b1,VCC\n2,GND\n", encoding="utf-8")
     try:
         SL.main([str(tmp_path / "greek.csv"), "-o", str(tmp_path / "g.SchLib")])
         raise AssertionError("no error")
-    except SL.PinListError as e:
-        assert "pin number" in str(e), e
+    except ValueError as e:
+        assert (isinstance(e, SL.PinListError) or getattr(type(e), "plain_error", False)) and "pin number" in str(e), e
     # a null / missing name or type is an unnamed passive pin, a number given as a JSON number is that number
     (tmp_path / "ok.json").write_text(json.dumps([{"num": 1, "name": None, "type": None}, {"num": 2}, {"num": "3", "name": "A"}]))
     assert SL.main([str(tmp_path / "ok.json"), "-o", str(tmp_path / "ok.SchLib")]) == 0
