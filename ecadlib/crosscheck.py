@@ -1383,9 +1383,9 @@ def bridge_possible(reader, job, res):
     if str((getattr(reader, "cfg", None) or {}).get("standard_land") or "auto") == "off" or \
             job.get("fp_needed") is False:
         return False
-    try:
+    try:                                              # (an edit that changes nothing is none: librarian.put_datasheet)
         from . import fp_edit as FE
-        if FE.for_part(FE.load(reader.out), job.get("name"), job.get("part")):
+        if FE.apply(FE.for_part(FE.load(reader.out), job.get("name"), job.get("part")), res)[1]:
             return False
     except Exception:                                 # noqa: BLE001 -- no edits to read: none saved
         pass

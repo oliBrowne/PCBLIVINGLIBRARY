@@ -117,9 +117,12 @@ def _notes(item):
 @lite
 def test_a_bridge_is_built_on_kicads_land_and_released_with_a_note(tmp_path, monkeypatch):
     # Oliver 2026-12-08, "Yes, and release them": a second read that agrees releases it; KiCad's land is said in a note
+    records, run = [], CC.run                         # the cross-check's own records (below)
+    monkeypatch.setattr(CC, "run", lambda *a, **k: records.append(run(*a, **k)) or records[-1])
     status, fp, holds = _run(tmp_path, monkeypatch, KBU, AS_DRAWN, "", "KBU", "XKBU4A", DK)
     assert (status, fp) == ("ready", "standard:Diode_THT:Diode_Bridge_Vishay_KBU"), holds
     assert _run.item["cross_check"]["status"] == "agreed", _run.item["cross_check"]
+    assert [r.get("pads_waived") for r in records] == [None], records    # no pad table read: nothing waived
     assert any("KiCad's" in n and "check the holes and pads" in n for n in _notes(_run.item)), _notes(_run.item)
     assert "datasheet.bridge_land" not in {M.explain(h)["code"] for h in holds}, holds
     # a read that guessed a pad table: the table goes, so its unchecked pads hold nothing
@@ -127,6 +130,8 @@ def test_a_bridge_is_built_on_kicads_land_and_released_with_a_note(tmp_path, mon
                              {"src_description": "BRIDGE RECT 3PHASE 2.2KV 40A GUFP", "src_manufacturer": "Acme",
                               "src_package": "5-SIP, GUFP"})
     assert (status, fp) == ("ready", "standard:Diode_THT:Diode_Bridge_IXYS_GUFP"), holds
+    assert records[-1]["status"] == "agreed" and records[-1].get("pads_waived") == "bridge", records[-1]   # marked,
+    #                                                                     so built_from_read can tell (review 2026-12-08)
     # the BOM names another case: no KiCad land stands in, held unbuilt as before
     status, fp, holds = _run(tmp_path, monkeypatch, KBU, AS_DRAWN, "", "GBU", "XKBU4A", DK)
     assert status == "held" and not fp, (status, fp, holds)
@@ -294,6 +299,9 @@ def test_review_1208_a_saved_fp_edit_takes_the_bridge_rescue_and_its_waiver_away
     assert not CC.bridge_possible(reader, job, res)
     monkeypatch.setattr(FE, "load", lambda base: {})
     assert CC.bridge_possible(reader, job, res)
+    # an edit that changes nothing is none, as for the librarian (put_datasheet): the rescue stands
+    monkeypatch.setattr(FE, "load", lambda base: {"XDNA40U": {"same_net": [], "by": "someone", "at": "now"}})
+    assert CC.bridge_possible(reader, job, res)
 
 
 def test_review_1208_a_waived_pad_check_is_no_agreement_for_the_reads_own_pads():
@@ -308,6 +316,14 @@ def test_review_1208_a_bom_line_with_no_footprint_cell_does_not_stop_the_bridge_
            "search_case": "", "search_package": "", "search_description": ""}
     assert SP.bridge_job(KBU, AS_DRAWN, job)[0] == "Diode_Bridge_Vishay_KBU"
     assert SP.bridge_job(KBU, AS_DRAWN, dict(job, package="KBU4A-SMD"))[0] is None   # a cell that says more
-    # the part's name is still words of the line: one naming another bridge family stops the rescue
-    other = dict(job, package="KBPC5010", name="KBPC5010", part="KBPC5010", bom_text="Bridge rectifier")
-    assert SP.bridge_job(KBU, AS_DRAWN, other)[0] is None
+    # the part's number is words of the line too: one naming another bridge case or family stops the rescue, with a
+    # footprint cell or without one (review 2026-12-08: GBU4A, MB6S with a read naming KBU)
+    for mpn in ("KBPC5010", "GBU4A", "KBL406", "GBL04", "MB6S", "DB107", "DF06M", "RBV1506", "D25XB60", "GSIB2560",
+                "TB6S", "W04M", "GBJ2510"):
+        other = dict(job, package=mpn, name=mpn, part=mpn, bom_text="Bridge rectifier")
+        assert SP.bridge_job(KBU, AS_DRAWN, other)[0] is None, mpn
+        assert SP.bridge_job(KBU, AS_DRAWN, dict(other, package="KBU"))[0] is None, mpn
+    full = dict(job, package="KBU4A-E4/51", name="KBU4A-E4/51", part="KBU4A-E4/51")    # the maker's full number
+    assert SP.bridge_job(KBU, AS_DRAWN, full)[0] == "Diode_Bridge_Vishay_KBU"
+    # a read whose own words name another case as a part number does not get the land either
+    assert SP.bridge_rescue(dict(KBU, description="GBU4A bridge"), AS_DRAWN)[0] is None

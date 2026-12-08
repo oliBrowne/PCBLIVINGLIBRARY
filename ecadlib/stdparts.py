@@ -960,6 +960,9 @@ BRIDGE_CASES = {
     "GUFP": ("Diode_Bridge_IXYS_GUFP", 5, 7.5, 3.0, 1.39, (-4.5, -2.5, 1.0, 32.5), "y"),
 }
 BRIDGE_CASE = re.compile(r"(?<![A-Z0-9])(KBU|KBL|GBU|GBL|GUFP)(?![A-Z0-9])")
+# ... or as a part number's prefix (GBU4A, KBL406): only to find another case named, never the read's own case (a part
+# number is the BOM's word, which the read's name often repeats: review 2026-12-08)
+BRIDGE_CASE_PREFIX = re.compile(r"(?<![A-Z0-9])(KBU|KBL|GBU|GBL|GUFP)(?=\d|(?![A-Z0-9]))")
 BRIDGE_PLUS = re.compile(r"^(?:\+|DC\+|\+DC|\+VDC)$", re.I)
 BRIDGE_MINUS = re.compile(r"^(?:-|\u2212|DC-|-DC|-VDC)$", re.I)
 BRIDGE_AC = re.compile(r"^(?:~|AC|~\d|AC\d|AC~|~AC|AC[ _]?IN\d?)$", re.I)
@@ -972,7 +975,10 @@ BRIDGE_NO_HOLE = re.compile(r"\s*(drill|holes?)\b", re.I)
 # other bridge and rectifier cases than BRIDGE_CASES, and surface-mount words: named anywhere in what the BOM, the part
 # search or the read say of the part, the part is not one of KiCad's in-line cases (review 2026-12-08: GBJ, D3K)
 BRIDGE_OTHER = re.compile(r"(?<![A-Z0-9])(?:KBPC?\w*|KBJ\w*|GBJ\w*|GBPC?\w*|D[23]K\w*|DBS\w*|WO[BG]\w*|MB[SF]\w*|"
-                          r"TBS\w*|KMB\w*|ABS\d*|RS-?\d+\w*|MINIDIP|SMD|SMT|SURFACE[\s-]*MOUNT\w*|GULL[\s-]*WING)"
+                          r"TBS\w*|KMB\w*|ABS\d*|RS-?\d+\w*|MINIDIP|SMD|SMT|SURFACE[\s-]*MOUNT\w*|GULL[\s-]*WING|"
+                          # part numbers of other bridge families (review 2026-12-08): MB6S, DB107, DF06M, RBV1506,
+                          r"MB\d+[SFM]\w*|DB\d{3}\w*|DF\d{2}[MS]\w*|RBV\d+\w*|D\d+XB\d+\w*|GSIB\d+\w*|TB\d+S\w*|"
+                          r"W\d{2}[MG]\w*)"                 # D25XB60, GSIB2560, TB6S, W04M
                           r"(?![A-Z0-9])")
 # what a BOM package cell or a part search's case text may hold besides the case word: the lead count, single in-line
 # words. Anything else left in it names another package (TO-220-4, i4-Pac, a KiCad land's name)
@@ -1002,9 +1008,11 @@ def bridge_case_of(name):
     return next(((c, v[1], v[2], v[3], v[4]) for c, v in BRIDGE_CASES.items() if v[0] == name), None)
 
 
-def _bridge_case(*texts):
-    """The bridge cases (BRIDGE_CASE) named in texts, upper case, as a set."""
-    return {m.group(1) for t in texts for m in BRIDGE_CASE.finditer(str(t or "").upper())}
+def _bridge_case(*texts, prefix=False):
+    """The bridge cases (BRIDGE_CASE, or with prefix BRIDGE_CASE_PREFIX: also a part number's) named in texts, upper
+    case, as a set."""
+    rx = BRIDGE_CASE_PREFIX if prefix else BRIDGE_CASE
+    return {m.group(1) for t in texts for m in rx.finditer(str(t or "").upper())}
 
 
 def _covers(d, v, tol):
@@ -1045,10 +1053,11 @@ def bridge_rescue(read, pins, said=(), cells=()):
             f"the read names several bridge cases ({', '.join(sorted(cases))})"
     case = next(iter(cases))
     own = [read.get("name"), read.get("description"), read.get("drawing"), src.get("drawing")]
-    if any(BRIDGE_OTHER.search(str(t or "").upper()) or LISTED_SO.search(str(t or "")) for t in own):
+    if any(BRIDGE_OTHER.search(str(t or "").upper()) or LISTED_SO.search(str(t or "")) for t in own) or \
+            _bridge_case(*own, prefix=True) - {case}:
         return None, {}, "the read's own words name a surface-mount form or another case"
     said = [str(t or "") for t in list(said) + list(cells)]
-    other = _bridge_case(*said) - {case}
+    other = _bridge_case(*said, prefix=True) - {case}
     if other or any(BRIDGE_OTHER.search(t.upper()) or LISTED_SO.search(t) or re.search(r"(?i)(?<![a-z])dip", t) or
                     DR.package_tokens(DR.norm_text(t).upper()) - {f"SIP{k}" for k in range(2, 13)} for t in said):
         return None, {}, f"the BOM or the part search names another package ({', '.join(sorted(other)) or 'not ' + case})"
@@ -1091,14 +1100,17 @@ def bridge_rescue(read, pins, said=(), cells=()):
 def bridge_job(read, pins, job):
     """bridge_rescue for a datasheet job (librarian.bridge_land): what the BOM and the part search say of the part
     (descriptions: the BOM line's bom_text, the search's search_description; cells: the BOM's package, the search's
-    case text search_case and the land it names, search_package). pins: [(number, name)]. A BOM line with no
-    footprint cell names its footprint after the part (KBU4A): that name is no package cell, only words that must
-    name no other package (review 2026-12-08)."""
+    case text search_case and the land it names, search_package). pins: [(number, name)]. The part's number is
+    among the words that must name no other case (GBU4A, MB6S). A BOM line with no footprint cell names its footprint
+    after the part: that cell is the case its number begins with (KBU4A: KBU), else it stays the part number, which
+    is no case (review 2026-12-08)."""
     flat = lambda t: re.sub(r"[^A-Z0-9]", "", str(t or "").upper())
-    pkg, said = job.get("package"), [job.get("bom_text"), job.get("search_description")]
+    pkg = job.get("package")
     if flat(pkg) and flat(pkg) in {flat(job.get("name")), flat(job.get("part"))}:
-        pkg, said = None, said + [pkg]
-    return bridge_rescue(read, pins, said, (pkg, job.get("search_case"), job.get("search_package")))
+        m = re.match(r"(KBU|KBL|GBU|GBL|GUFP)(?=\d)", flat(pkg))
+        pkg = m.group(1) if m else pkg
+    return bridge_rescue(read, pins, (job.get("bom_text"), job.get("search_description"), job.get("name"),
+                                      job.get("part")), (pkg, job.get("search_case"), job.get("search_package")))
 
 
 @functools.lru_cache(maxsize=4096)
@@ -1845,12 +1857,15 @@ def identify_tab(read, pins=None, bom=None):
     return name, how
 
 
-def _tab_words(read):
+def _tab_words(read, hint=None):
     """A read's own words for its package: name, description, drawing and the drawing code it read (source.drawing,
-    where datasheet.to_spec keeps it), upper case."""
+    where datasheet.to_spec keeps it), upper case. hint: the BOM's package, which the reader is given as a hint: a word
+    of the read's that only repeats it (all of it found in the hint) is left out (review 2026-12-08: a read named
+    "TO-263-2 (TO-263AB)" after a BOM's hint names nothing the datasheet said)."""
     src = read.get("source") if isinstance(read.get("source"), dict) else {}
-    return " ".join(str(x or "") for x in (read.get("name"), read.get("description"), read.get("drawing"),
-                                           src.get("drawing"))).upper()
+    flat = lambda t: re.sub(r"[^A-Z0-9]", "", str(t or "").upper())
+    words = (read.get("name"), read.get("description"), read.get("drawing"), src.get("drawing"))
+    return " ".join(str(x or "") for x in words if not (hint and flat(x) and flat(x) in flat(hint))).upper()
 
 
 def _two_leads_said(words, prefix):
@@ -1875,9 +1890,9 @@ def stub_unconfirmed(read, name, pins=None, bom=None):
                 f"full middle lead (else its land needs a pad for lead {t})")
     if not info["said"]:
         return (f"footprint: lead {t}, on the tab's net, was taken as the middle lead cut short under the tab on the "
-                f"BOM's {bom!r} and the drawing's {info['leads']} leads alone (the datasheet's own words do not name "
-                f"that package, as TO-263AB or \"2 Leads + Tab\" would); check the part has no full middle lead (else "
-                f"its land needs a pad for lead {t})")
+                f"BOM's {bom!r} and the drawing's {info['leads']} leads alone (the datasheet's own words, apart from "
+                f"any that repeat the BOM's package, do not name that package, as TO-263AB or \"2 Leads + Tab\" would); "
+                f"check the part has no full middle lead (else its land needs a pad for lead {t})")
     return None
 
 
@@ -1930,9 +1945,9 @@ def _identify_tab(read, pins=None, bom=None):
         {int(x.group(1)) for x in LEADS_TAB.finditer(words)} | \
         {int(_NUM_WORD.get(x.group(1).lower(), x.group(1)) if x.group(1) else x.group(2))
          for x in TAB_LEAD_WORDS.finditer(words)} | ({3} if prefix == "TO-263" and TO263_3L.search(words) else set())
-    two = by_bom == 2 and _two_leads_said(words, prefix)
-    if by_bom is None or others - {by_bom} or not (len(leads) == by_bom or two):
-        by_bom = None
+    two = by_bom == 2 and _two_leads_said(_tab_words(read, bom), prefix)   # the datasheet's words, not the BOM's hint
+    if by_bom is None or others - {by_bom} or not (len(leads) == by_bom or two) or prefix not in ("TO-263", "TO-252"):
+        by_bom = None                                 # (a cut middle lead: D2PAK and DPAK only, never SOT-223's)
     if not leads or len(sides) != 1 or sides == {read["tab"].get("side", "R")}:
         return None, "the read's leads are not all on the side away from the tab", {}
     join = tab_joins(read, pins)

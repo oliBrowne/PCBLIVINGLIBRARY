@@ -464,14 +464,18 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   held for a look. The read's own words for three leads (TO-263AA, TO-263-3, "3 Leads + Tab", "three-lead", "(3L)",
   "3 terminals", TI's R-PSFM-G3) stop the BOM's count. A read whose name counts the leads as the BOM does (often the
   BOM's package hint, "TO-263-2") takes the same path; before, no land fitted it and the read's own pads were built
-  (IRFS4115 in a fresh read, 2026-12-08: leads 1 and 3 and tab 4 built for KiCad's 1, 2 (tab) and 3).
+  (IRFS4115 in a fresh read, 2026-12-08: leads 1 and 3 and tab 4 built for KiCad's 1, 2 (tab) and 3). A word of the
+  read that only repeats the BOM's package is not the datasheet's own word for the two-lead package, and a SOT-223's
+  middle lead is never taken as cut.
 - **An in-line bridge rectifier whose datasheet prints no hole or pad size is built on KiCad's land for its case**
   (KBU4A, GBU4A, DNA40U2200GU in the 110-part benchmark: Vishay and IXYS draw the case, mark "- ~ ~ +" on it and print
   neither holes nor pin numbers). KiCad's Diode_THT lands for the KBU, KBL, GBU, GBL and GUFP cases are built exactly
   as KiCad draws them, with the pins numbered as KiCad numbers the case ("+" 1, the AC leads, "-" last). Only when the
-  datasheet's own words name one of those cases and nothing in the BOM, the part search or the read names another
-  case, another package or a surface-mount form (a BOM package cell or the search's case text may hold only the case
-  and its lead count), the read says the hole is not printed and gives no hole or land of its own, its pins are one
+  datasheet's own words name one of those cases and nothing in the BOM, the part search, the part number or the read
+  names another case (GBU4A, MB6S, DB107 ...), another package or a surface-mount form (a BOM package cell or the
+  search's case text may hold only the case and its lead count; a line with no footprint cell, named after the part,
+  counts as the case its number begins with), the read says the hole is not printed and gives no hole or land of its
+  own, its pins are one
   "+", one "-" and the AC leads with "+" and "-" at the ends of the row, and the body it reads, both sizes, and any
   pitch it reads are KiCad's for that case. KiCad's hole and pad are its contributors' choice, not the maker's: the
   part's review says so, and it is released like any other read (a second read is made, as for any read). The BOM's
