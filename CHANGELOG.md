@@ -61,6 +61,14 @@ a minor release may change command-line options and file formats.
   GitHub's own, over https). New commands: `ecadlib store
   status|get|share|report` (share writes record files and sends nothing; report builds a GitHub issue link) and
   `ecadlib store-repo` for the people who run a store. Guide: [docs/shared-store.md](docs/shared-store.md).
+- **A datasheet with no package drawing gets the drawing its product page lists** (Neutrik's connectors in the
+  110-part benchmark: the product sheet the BOM's page link gives has photos only, and the drawing is a PDF of its own
+  on the same page). When the BOM links a maker's product page and the PDF it gave holds no drawing of the part's
+  package, the page already fetched is looked at again (its links read from where it was served) and the first PDF on
+  it named for the part (its whole part number in the file name or the link's text, with nothing after it but a sheet
+  number, a revision or a drawing word; never a 3D model, certificate, manual, catalogue, notice or a file on another
+  host) that is short and about the part is appended like a package document. No search and nothing billed. The review
+  names it, and the part waits for a person's look.
 
 ### Security
 
@@ -470,7 +478,43 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   goes). Nothing in a read tells a stub from a full lead it missed, so such a land is released only when the
   datasheet's own words name the two-lead package and the drawing places no lead there; otherwise it is built but
   held for a look. The read's own words for three leads (TO-263AA, TO-263-3, "3 Leads + Tab", "three-lead", "(3L)",
-  "3 terminals", TI's R-PSFM-G3) stop the BOM's count.
+  "3 terminals", TI's R-PSFM-G3) stop the BOM's count. A read whose name counts the leads as the BOM does (often the
+  BOM's package hint, "TO-263-2") takes the same path; before, no land fitted it and the read's own pads were built
+  (IRFS4115 in a fresh read, 2026-12-08: leads 1 and 3 and tab 4 built for KiCad's 1, 2 (tab) and 3). A word of the
+  read that only repeats the BOM's package is not the datasheet's own word for the two-lead package, and a SOT-223's
+  middle lead is never taken as cut.
+- **An in-line bridge rectifier whose datasheet prints no hole or pad size is built on KiCad's land for its case**
+  (KBU4A, GBU4A, DNA40U2200GU in the 110-part benchmark: Vishay and IXYS draw the case, mark "- ~ ~ +" on it and print
+  neither holes nor pin numbers). KiCad's Diode_THT lands for the KBU, KBL, GBU, GBL and GUFP cases are built exactly
+  as KiCad draws them, with the pins numbered as KiCad numbers the case ("+" 1, the AC leads, "-" last). Only when the
+  datasheet's own words name one of those cases and nothing in the BOM, the part search, the part number or the read
+  names another case (GBU4A, MB6S, DB107 ...), another package or a surface-mount form (a BOM package cell or the
+  search's case text may hold only the case and its lead count; a line with no footprint cell, named after the part,
+  counts as the case its number begins with), the read says the hole is not printed and gives no hole or land of its
+  own, its pins are one
+  "+", one "-" and the AC leads with "+" and "-" at the ends of the row, and the body it reads, both sizes, and any
+  pitch it reads are KiCad's for that case. KiCad's hole and pad are its contributors' choice, not the maker's: the
+  part's review says so, and it is released like any other read (a second read is made, as for any read). The BOM's
+  case is then not the BOM's word alone (the datasheet names it). A person's saved fp-edit for the part takes the
+  rescue away (the edited read's own pads are built and checked as before). These lands are never offered by the
+  standard table's own search (a datasheet symbol numbered its own way would put "+" on the "-" pad). Off with
+  `[datasheet] standard_land = "off"`.
+- **A header whose datasheet prints the holes but no pad size is built with KiCad's connector pad rule** (S28B-PHDSS:
+  JST's PC board layout gives 0.7 mm holes at 2 mm and no pad), instead of being held with nothing built; the part's
+  review says the pads were sized by the rule, with no hold of its own: it is judged like any other read (a
+  through-hole read built from its own pad table still waits for a person, as no second source compares holes yet).
+  Only for a connector read whose only open note says nothing but that the pad copper is not printed, that gives the
+  drill with no note doubting it, and whose pins stand in one row or two rows on one grid at one pitch of 2.54 mm or
+  less; any second unknown (an ambiguous hole, another variant's drawing, mounting pegs, row spacing), in that note or
+  a note of its own, still holds as before, and so does a TO-92, an LED or a DIP read as a pad table.
+- **A read that gives the maker's whole land no longer fails the schema for the foot length it does not need.** The
+  schema asks a gullwing, QFP, QFN, chip or molded read for its foot (terminal_length, or inner_span), but when the
+  maker's land sizes every pad the build takes none, and the read already said so; the schema line made such a read
+  "failed", so the route kept a worse answer (LTV-352T in a fresh stand-in run, 2026-12-08: the all-pages read with
+  Lite-On's land was dropped for the 6-page read with no land, which built nothing). Every other schema error stands.
+  With no foot read, the land is still checked against the leads: each pad must reach 0.3 mm in from the shortest lead
+  tip (a two-terminal part: under the body, 0.3 mm or a tenth of its length in from its end), or the read fails as
+  before; a land centre read as the pad's outer end no longer passes.
 
 ### Changed
 
