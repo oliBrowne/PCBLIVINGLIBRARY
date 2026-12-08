@@ -251,6 +251,20 @@ CODES = {
                                   "Check which part the BOM line is, then fix its value, description or footprint.",
                                   [r"^(?:verify: )?footprint: the part is filed under (?P<cat>\w+) but the land built "
                                    r"is (?P<land>\S+), another kind's land"]),
+    "datasheet.tab_stub_drawn": ("The datasheet's drawing places lead {lead}, but the BOM's package and the datasheet's "
+                                 "two-lead name say it is the middle lead cut short under the tab, so the land "
+                                 "{package} has no pad for it.",
+                                 "Check on the datasheet's drawing that lead {lead} is cut short under the tab. If it "
+                                 "is a full lead, pick a land with a pad for it.",
+                                 [r"^(?:verify: )?footprint: the drawing places lead (?P<lead>\S+), which "
+                                  r"(?P<package>\S+) has no pad for: "]),
+    "datasheet.tab_stub_unnamed": ("Lead {lead}, on the tab's net, was taken as the middle lead cut short under the tab "
+                                   "from the BOM's package {bom} alone; the datasheet's own words do not name that "
+                                   "package.",
+                                   "Check on the datasheet's drawing that lead {lead} is cut short under the tab. If it "
+                                   "is a full lead, pick a land with a pad for it.",
+                                   [r"^(?:verify: )?footprint: lead (?P<lead>\S+), on the tab's net, was taken as the "
+                                    r"middle lead cut short under the tab on the BOM's '?(?P<bom>[^' ]+)'? and "]),
     "librarian.value_prefix": ("The Value {value} is spelled like another kind of part, but the part is filed under {cat}.",
                                "Check which part the BOM line is, then fix its value or description.",
                                [r"^(?:verify: )?value: Value (?P<value>.+?) is spelled with a \w+ prefix but the part "
@@ -390,6 +404,11 @@ CODES = {
                                 "instead of the pads read from the drawing.",
                                 "Check the package code on the datasheet's drawing is {package}.",
                                 [r"standard land: the datasheet read identified (?P<package>\S+) \(.*\); (?P<why>.+?), so the checked standard land"]),
+    "datasheet.dip_rescue": ("The datasheet draws no outline of this DIP, only its body size, so KiCad's plain DIP land "
+                             "{package} was used for the BOM's DIP.",
+                             "Check the part's rows (300 or 600 mil) on the datasheet and that it has no lead-form "
+                             "option such as gull-wing leads.",
+                             [r"standard land: KiCad's (?P<package>\S+) \(.*\); .*\. Check the part's rows"]),
     "datasheet.maker_land_kept_standard": ("The datasheet prints the maker's own land, but {why}, so the checked standard land "
                                            "{package} was used.",
                                            "Nothing to do unless you want the maker's pads: compare the footprint with the "
