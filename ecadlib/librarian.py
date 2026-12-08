@@ -3011,7 +3011,30 @@ class Run:
             self.put_datasheet(st, res, job, fp_name, sym_name, "cached")
             return
         if not rd.key and not rd.estimate_only and getattr(rd, "assistant", None) is None:
-            st["tried"].append(f"needs datasheet reader (no API key): {first[0]} ({first[1]})")
+            # no key: an answer saved earlier (a paid read, or one your assistant gave over MCP) still builds the
+            # part, so a `--refresh` without the key keeps it (2026-12-01). Looked for only when some answer is saved,
+            # so a first run with no key downloads nothing it cannot read.
+            res = job = None
+            if rd.results.any():
+                try:
+                    job = rd.job(mpn or item["name"], urls, fp_name, name=item["name"], fp_needed=not st["footprint"],
+                                 mpn=mpn or None, maker=maker)
+                    job["search_package"] = case_land(search_case(row)) or ""
+                    job["search_description"] = str(row.get("src_description") or "")
+                    was, rd.cached_only = getattr(rd, "cached_only", False), True    # never a feedback turn: no key
+                    try:
+                        res = rd.cached(job)
+                    finally:
+                        rd.cached_only = was
+                except CC.Held as e:
+                    self.cross_check_held(st, e)
+                    return
+                except D.DatasheetError:
+                    res = None
+            if res is None:
+                st["tried"].append(f"needs datasheet reader (no API key): {first[0]} ({first[1]})")
+                return
+            self.put_datasheet(st, res, job, fp_name, sym_name, "cached")
             return
         if not getattr(rd, "_recollected", False):    # answers paid for in earlier batches, before a parser fix
             rd._recollected = True
