@@ -1594,6 +1594,7 @@ class Run:
         self.syms, self.hashes = {}, {}               # SchLib path -> symbol dict; kicad_mod -> geometry hash
         self._kicad, self._kicad_args = None, (kicad_cache, refresh_index)
         self.reader, self.waiting = reader, []          # datasheet reader; parts waiting for its batch
+        self._read_pins, self._easyeda_after = {}, {}   # this run's only (not saved): note_read_pins, easyeda_after
 
     def kicad(self):
         if self._kicad is None:
@@ -1755,6 +1756,7 @@ class Run:
         except Exception as e:
             st["tried"].append(f"local library: failed ({type(e).__name__}: {e})")
             checks_cut_short(st, had, "the local library", e)   # what an error cut short is never released unseen
+        self.note_read_pins(st, None)                    # (an earlier pass's read of this part is not this one's)
         plan = build_order(self.sources, facts=True)    # EasyEDA builds last (build_order); at its own place in the
         for i, s in enumerate(plan):                     # order it gives only its facts ("easyeda-facts")
             if st["symbol"] and st["footprint"]:
@@ -1763,6 +1765,20 @@ class Run:
                                        "EasyEDA, held for a person's look whenever it is used, is asked last)")
                 break
             if dnp and s == "datasheet":
+                continue
+            if s == "easyeda" and getattr(getattr(self, "reader", None), "defer_easyeda", False):
+                # `ecadlib datasheet estimate`: built now, the part was done, so the run that reads the datasheets
+                # skipped it and never read it (nor searched for a datasheet the estimate did not look for)
+                st["tried"].append("easyeda: not asked yet: `ecadlib datasheet estimate` prices the datasheet reads and "
+                                   "builds nothing from EasyEDA; the run that reads them asks it, for what the read "
+                                   "does not build")
+                continue
+            if s == "easyeda" and any(w[0] is st for w in getattr(self, "waiting", ())):
+                # the read waits for the datasheet batch: EasyEDA, asked last, is asked once its answer is in
+                # (flush_datasheets), so the read is not thrown away and its pins can check EasyEDA's land
+                self.easyeda_after(st, (item, ln, row, kind, mpn, fp_name, sym_name))
+                st["tried"].append("easyeda: waits for the datasheet batch's answer (EasyEDA is asked last, and only for "
+                                   "what the read does not build)")
                 continue
             if s == "easyeda-facts":
                 try:
@@ -1777,8 +1793,19 @@ class Run:
                 msg = cost_hint(str(e)) if s == "datasheet" else str(e)
                 st["tried"].append(f"{s}: failed ({type(e).__name__}: {msg}{_where(e)})")
                 checks_cut_short(st, had, s, e)
-        for k in ("easyeda_answer", "easyeda_mismatch", "easyeda_lcsc"):   # (the run's own notes: not kept in state)
-            st.pop(k, None)
+        if id(st) not in self.__dict__.get("_easyeda_after", {}):   # (a part EasyEDA is asked for after the batch
+            for k in ("easyeda_answer", "easyeda_mismatch", "easyeda_lcsc"):   # keeps them till then; the run's own
+                st.pop(k, None)                                                # notes: not kept in state)
+            self.note_read_pins(st, None)
+        if any(w[0] is st for w in getattr(self, "waiting", ())):   # the read waits for the datasheet batch: what is
+            self.__dict__.setdefault("_finish_after", {})[id(st)] = (item, ln, row, kind)   # checked once the sources
+            return st                                                     # are done waits for its answer (flush_datasheets)
+        return self.finish_part(st, item, ln, row, kind)
+
+    def finish_part(self, st, item, ln, row, kind):
+        """What is checked once the sources are done with a part: the BOM's land against the symbol's, the line's own
+        clashes, a package only the BOM names, the part's description. In resolve, or in flush_datasheets for a part
+        whose read waited for the batch (and EasyEDA after it), so these see the land as built. -> st"""
         bom_fp = str(ln.get("footprint") or "").strip()
         if st.get("hint_fp") and bom_fp and AX.lands_differ(st["hint_fp"], bom_fp):    # R-BF-5: the BOM's land is
             st["verify"].append(f"footprint: the BOM names {bom_fp} but the symbol's Footprint property is "   # built;
@@ -2267,6 +2294,10 @@ class Run:
             if verdict == "reject":                  # nor its symbol: EasyEDA numbered it for that footprint
                 st["tried"].append(f"easyeda {lcsc}: footprint {pkg.get('title', '')} not used, nor its symbol: {why}")
                 return
+            from . import easyeda_check as EK            # a lead the datasheet's read lists that the land built has no
+            lacks = EK.read_pins_problem(why[1] if verdict == "standard" else text, *self.read_pins_of(st))   # pad
+            if lacks:                                    # for: built only because the package the BOM or a part search
+                st["verify"].append(f"footprint: the land built has {lacks}: check the package against the datasheet")
             if verdict == "standard":                # EasyEDA's pads, numbered as the standard land, other sizes
                 ref, std, sp, h, how = why
                 self.put_fp(st, std, fp_name, f"standard:{ref}", None, h, "standard package table", sp)
@@ -2327,7 +2358,10 @@ class Run:
         ("reject", why): not used, nor EasyEDA's symbol. Its package (EasyEDA's own name for it: names) is another
             standard land than the line's; or its pads are not the standard land's pads numbered alike (a mirrored,
             renumbered or other-pin-count land); or its pad numbers do not fit the pin count a package
-            name gives (the BOM's, the part search's or EasyEDA's own: easyeda_check.count_problem).
+            name gives (the BOM's, the part search's or EasyEDA's own: easyeda_check.count_problem); or it has no pad
+            for a lead the part's datasheet read lists (a read that was not built: note_read_pins,
+            easyeda_check.read_pins_problem), unless a standard land the BOM or a part search names, not EasyEDA,
+            vouches for it (then the land is built and held, naming the lead: src_easyeda).
         ("standard", (kicad ref, text, spec, height, how)): the standard land's pads numbered alike, sized otherwise:
             the standard land is built instead (ecadlib's checked land) and EasyEDA's symbol is kept.
         ("easyeda", how or None): used as it is (the standard land within the benchmark's tolerances, or no standard
@@ -2354,6 +2388,12 @@ class Run:
             return "reject", (f"its package {said!r} is {own['footprint']}, this line's is {line['footprint']} "
                               f"({line['fp_how']})")
         use = line if line["footprint"] else own
+        why = EK.read_pins_problem(text, *self.read_pins_of(st))   # a lead the datasheet's read lists, no pad for it
+        if why and not (line["footprint"] and self.standard_line(st, item, ln, row, kind, mpn, fp_name)[0]["footprint"]):
+            return "reject", f"it has {why}"         # (FDMT800100DC: the drain pad the read numbers 9, EasyEDA's 8), and
+        #                                              only EasyEDA's land or its own package label vouches for it (a
+        #                                              standard land the BOM's or a part search's own text names does:
+        #                                              built, and held with the lead it lacks: src_easyeda)
         if not use:                                  # (the pin counts were checked above)
             return "easyeda", None
         land = use["footprint"]
@@ -3186,16 +3226,57 @@ class Run:
             Run.reading(st)
         Run.refused(st, job, error, folder)
 
-    @staticmethod
-    def cross_check_held(st, e):
+    def note_read_pins(self, st, pins, groups=()):
+        """The lead and ball numbers a datasheet read of this part lists (datasheet.read_pin_numbers) and the leads it
+        joins with the pad (read_pin_groups), kept for this run only, never in the saved state (a 484-ball list per
+        part): EasyEDA's land, asked after a read that is not built, needs a pad for each unless a standard land vouches
+        for it (easyeda_land). pins None forgets them."""
+        book = self.__dict__.setdefault("_read_pins", {})
+        if pins is None:
+            book.pop(st.get("name"), None)
+            return
+        pins = [str(x) for x in pins if str(x or "").strip()] if isinstance(pins, (list, tuple)) else []
+        groups = [list(map(str, g)) for g in groups or () if isinstance(g, (list, tuple))] \
+            if isinstance(groups, (list, tuple)) else []
+        book[st.get("name")] = (pins, groups)
+
+    def read_pins_of(self, st):
+        """(pins, groups) a read of this part noted this run (note_read_pins), or ([], [])."""
+        return self.__dict__.get("_read_pins", {}).get(st.get("name")) or ([], [])
+
+    def easyeda_after(self, st, args):
+        """A part whose datasheet read waits for the batch: EasyEDA is asked after its answer (flush_datasheets)."""
+        self.__dict__.setdefault("_easyeda_after", {})[id(st)] = args
+
+    def easyeda_now(self, st, args):
+        """EasyEDA asked for a part whose batch read's answer is in (built, held or failed), as the source loop asks it:
+        only for a half still missing; a failure is the part's own."""
+        if st["symbol"] and st["footprint"]:
+            lc = f" {st['easyeda_lcsc']}" if st.get("easyeda_lcsc") else ""
+            st["tried"].append(f"easyeda{lc}: not needed (the other sources built the part)")
+            return
+        item, ln, row, kind, mpn, fp_name, sym_name = args
+        had = (st["symbol"], st["footprint"])
+        try:
+            self.src_easyeda(st, item, ln, row, kind, mpn, fp_name, sym_name)
+        except Exception as e:                        # noqa: BLE001 -- one bad source or part must not stop the run
+            st["tried"].append(f"easyeda: failed ({type(e).__name__}: {e}{_where(e)})")
+            checks_cut_short(st, had, "easyeda", e)
+
+    def cross_check_held(self, st, e):
         """A datasheet read whose cross-check disagreed: nothing is written; both values go to the review."""
         Run.reading(st)                               # (an answer came back: no refused-download advice)
         st["cross_check"] = {"status": "disagreed", "summary": CC.summary_line(e.record)}
+        self.note_read_pins(st, getattr(e, "read_pins", None) or [], getattr(e, "read_groups", None) or [])   # (easyeda_land:
+        #                                                         the read's leads; the read itself is not built)
         st["tried"].append("datasheet reader: held, the cross-check disagrees (see datasheet/*.review.md)")
         st["review"].append(f"cross-check disagrees, nothing written: {CC.summary_line(e.record)}")
 
-    def flush_datasheets(self, log=print):
-        """Send the parts queued for the datasheet batch and build what came back."""
+    def flush_datasheets(self, log=print, record=None):
+        """Send the parts queued for the datasheet batch and build what came back; then EasyEDA, asked last, for a half
+        the read did not build (easyeda_after), and the checks once the sources are done (finish_part). record: the
+        run's rebuild.Recorder, so what is fetched now goes into the part's lock inputs as well."""
+        from contextlib import nullcontext
         if not self.waiting:
             return
         try:
@@ -3203,27 +3284,53 @@ class Run:
         except D.DatasheetError as e:
             done = {job["key"]: e for _, job, _, _ in self.waiting}
         for st, job, fp_name, sym_name in self.waiting:
-            r = done.get(job["key"])
-            if isinstance(r, CC.Held):
-                self.cross_check_held(st, r)
-            elif isinstance(r, dict):
-                had = (st["symbol"], st["footprint"])
-                try:
-                    self.put_datasheet(st, r, job, fp_name, sym_name, r["sidecar"].get("via") or "batch")
-                except Exception as e:
-                    st["tried"].append(f"datasheet: failed ({type(e).__name__}: {e})")
-                    checks_cut_short(st, had, "datasheet", e)     # review 2026-12-06 (R1): as Run.resolve does
-            elif isinstance(r, Exception):
-                st["tried"].append(f"datasheet reader: failed ({r})")
-                self.read_failed(st, job, r, (getattr(self.reader, "cfg", None) or D.settings(self.rules)).get("folder"),
-                                 self.reader.answered(job, r))
-            elif r == "estimate only":                    # priced, not sent: the person approves the cost first
-                st["tried"].append(f"datasheet: waiting for your OK to read it with AI ({job['url'] or job['where']})")
-            else:
-                st["tried"].append(f"datasheet: {r or 'not sent'}" + ("; run again to collect" if str(r).startswith("pending") else ""))
-                if self.reader.answered(job):          # (pending: next step: an answer came back, the route goes on)
-                    self.reading(st)
+            with record.part(st["name"]) if record is not None else nullcontext():
+                self._flush_one(st, job, fp_name, sym_name, done.get(job["key"]))
+            got = record.take(st["name"]) if record is not None else None
+            if got:                                   # (EasyEDA's component, a maker land fetched after the batch)
+                seen = {(e.get("method"), e.get("url")): e for e in list(st.get("inputs") or []) + got}
+                st["inputs"] = sorted(seen.values(), key=lambda e: (str(e.get("url")), str(e.get("method"))))
         self.waiting = []
+
+    def _flush_one(self, st, job, fp_name, sym_name, r):
+        """One queued part's batch answer r (a result, a hold, an error, "estimate only", "pending ..." or None)."""
+        if isinstance(r, CC.Held):
+            self.cross_check_held(st, r)
+        elif isinstance(r, dict):
+            had = (st["symbol"], st["footprint"])
+            try:
+                self.put_datasheet(st, r, job, fp_name, sym_name, r["sidecar"].get("via") or "batch")
+            except Exception as e:
+                st["tried"].append(f"datasheet: failed ({type(e).__name__}: {e})")
+                checks_cut_short(st, had, "datasheet", e)     # review 2026-12-06 (R1): as Run.resolve does
+        elif isinstance(r, Exception):
+            st["tried"].append(f"datasheet reader: failed ({r})")
+            self.read_failed(st, job, r, (getattr(self.reader, "cfg", None) or D.settings(self.rules)).get("folder"),
+                             self.reader.answered(job, r))
+        elif r == "estimate only":                    # priced, not sent: the person approves the cost first
+            st["tried"].append(f"datasheet: waiting for your OK to read it with AI ({job['url'] or job['where']})")
+        else:
+            st["tried"].append(f"datasheet: {r or 'not sent'}" + ("; run again to collect" if str(r).startswith("pending") else ""))
+            if self.reader.answered(job):          # (pending: next step: an answer came back, the route goes on)
+                self.reading(st)
+        later = self.__dict__.get("_easyeda_after", {}).pop(id(st), None)
+        if later and not str(r).startswith("pending"):   # (the batch's answer not in: the run that collects it asks
+            #                                              EasyEDA. The app's free pass, priced and not read, asks it
+            #                                              now, as it did; `ecadlib datasheet estimate` never queues it)
+            self.easyeda_now(st, later)
+        elif later:
+            st["tried"].append("easyeda: not asked yet: the datasheet batch's answer is not in; EasyEDA is asked after "
+                               "it, on the run that collects it")
+        for k in ("easyeda_answer", "easyeda_mismatch", "easyeda_lcsc"):   # (the run's own notes: not kept)
+            st.pop(k, None)
+        self.note_read_pins(st, None)
+        fin = self.__dict__.get("_finish_after", {}).pop(id(st), None)
+        if fin:
+            try:
+                self.finish_part(st, *fin)
+            except Exception as e:                    # noqa: BLE001 -- one part's checks must not stop the others
+                st["verify"].append(f"check: the line check could not read this line ({type(e).__name__}): check the "
+                                    "part by hand")
 
     def standard_land(self, spec, known=None, maker=None):
         """[datasheet] standard_land: a read whose pin count, pitch, body and exposed pad name exactly one checked standard
@@ -3431,6 +3538,8 @@ class Run:
         if edited:
             st["tried"].extend(edited)
             st["review"].extend(edited)
+        self.note_read_pins(st, D.read_pin_numbers(res), D.read_pin_groups(res))   # if this read is held, EasyEDA's
+        #                            land asked after it must have a pad for each (easyeda_land; FDMT800100DC, 2026-12-08)
         from . import stdparts as SP
         if st.get("alternate"):                       # a variant's alternate: the package its own datasheet names
             try:
@@ -4498,8 +4607,9 @@ def _fingerprint(item, ln, row):
                        ln.get("footprint"), ln.get("datasheet"), row.get("local_symbol"), row.get("local_footprint")])
 
 
-BUILD_REV = 4              # bump when a source's conversion changes what it writes (1: before the build_rev stamp; 3: descriptions;
-#                            4: EasyEDA asked last, so a part held on EasyEDA is built again from the other sources)
+BUILD_REV = 5              # bump when a source's conversion changes what it writes (1: before the build_rev stamp; 3: descriptions;
+#                            4: EasyEDA asked last, so a part held on EasyEDA is built again from the other sources;
+#                            5: EasyEDA's land refused for a lead a held read lists, and asked after a batch read)
 
 
 def _built_now(st, rules):
@@ -5191,7 +5301,7 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
         if todo:
             save_state()
         raise
-    r.flush_datasheets(log)                    # --datasheet-batch: one batch for every part that got this far
+    r.flush_datasheets(log, record=rec)        # --datasheet-batch: one batch for every part that got this far
     r.second_opinions()                        # shared-store records kept aside, against each part's own build
     for st in state.values():                  # (a read's flagged items kept for a store agreement: not kept after it)
         if isinstance(st, dict):
