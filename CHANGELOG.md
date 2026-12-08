@@ -212,6 +212,42 @@ From the 2026-11-23 code review. None of these was seen being used.
   designator that is not R<number> (F1, RN1, RV1), a `Unit` / `Resistance` column or a unit in the Value header, a
   part number that is not read or reads another value, a description naming another value (on any line built as
   the same part), and power-rating fractions (`0.25`). Capacitors and inductors are unchanged.
+- **Code review of 2026-12-06, release checks.** Each of these holds more parts than before and releases none that
+  was held:
+  - **An exposed pad named for a net is no longer confirmed by a drawing that leaves the pad out.** A QFN or DFN drawn
+    with its leads only, on a symbol whose extra pin is named `GND`, `VSS` or `PGND`, was released without anything
+    saying the pad is ground, even when the same page called it the switch node, a negative rail or floating. Now
+    the page's text must say the exposed or thermal pad is that ground (for example "Exposed pad: connect to GND"),
+    with no "not", "float", "or" or other net in the sentence; otherwise the part is held. The ground has to follow
+    the pad's words in the same sentence or table row ("GND pin: connect to the plane near the thermal pad" says
+    nothing of the pad), and a pad the page calls a drain, cathode, output or input, ties to ground through a
+    capacitor or resistor, or names in capitals (`Exposed pad = BOOT`) is held, as is a `VSS` the page gives a
+    voltage. A table row is no longer read into the next row, so "Thermal pad - Connect to GND" above an `NC` row
+    is confirmed. When the pin table goes on over the page ("Pin Functions (continued)"), that page is read
+    for the pad's row too, under the same rules (BQ25601's "Thermal Pad" row). A pin named for the pad
+    itself (`EP`, `PAD`, `Exposed Pad`) is set aside as before. The pad's number printed in brackets or in the
+    middle of a large QFN drawing is now seen too (footnote marks such as `(1)` beside the drawing are not read as
+    pin numbers).
+  - **A datasheet read whose checks stop on an internal error is held in every pass.** In the batch pass and in
+    `ecadlib datasheet batch PLAN` (the app's paid reads) such a part came out ready with no hold; the normal pass
+    already held it ("an error stopped its checks").
+  - **Pads a quarter turn against the body no longer agree when the second read leaves a body number out.** A turn
+    by a quarter is accepted only when both reads give both body sizes and the body is square, or turned with them.
+  - **A datasheet read that names another body holds the land.** A part search that lists the 3x3 mm member of a
+    family for a 2x2 mm DFN-8 (the same pin count and pitch) built that land and nothing was said. The read's body,
+    lead span and exposed pad are now compared with the land built, for no-lead and QFP packages, and for a
+    gull-wing read that left its lead span or foot length blank. TI's and Microchip's three-lead SOT-23 package code
+    (`DBZ`) now holds a part built on another three-lead land.
+  - **A re-run checks an edited description or manufacturer.** A ready part is still skipped and not built again,
+    but the checks that compare the BOM line with the land, value and maker are asked again, so a line edited to
+    name another size, value or maker holds the part as a new run would. The hold goes again when the line is put
+    right, and a line edited twice carries one hold, not two; a hold the part got when it was built is never lifted
+    this way.
+  - **Your assistant no longer reviews its own datasheet read.** With `reader = "assistant"` and the opt-in AI hold
+    reviewer on, the same assistant could mark its own read ready. Such a read now carries a hold only a person can
+    lift.
+  - **The SOT-23 pad layout is given only to a read whose package name is a SOT-23 family name.** A read named
+    SOT-89 whose description mentioned SOT-23 got the SOT-23 layout; any text naming another outline now stops it.
 - **KiCad export: a part whose footprint step fails is left out and reported**, instead of being published with an
   empty footprint field. An earlier exported version of the part is kept.
 - **DbLib sync: a row you typed in by hand is never rewritten or pruned.** Its part is reported as an error;
