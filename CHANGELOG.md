@@ -370,7 +370,37 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   traceback, for every waiting request. Such a file is now left out and cannot be answered.
 - **`ecadlib confirm` no longer stops on a request file of the wrong shape** in the workspace's `confirm` folder:
   that file is skipped and the others are listed.
-
+- **Footprint edits made by hand are no longer lost** (2026-12-06 review). A `footprint_edits.json` that was cut
+  off or held something else (a sync conflict, a full disk) was read as "no edits", and the next edit of any part
+  saved over it: every other part's renamed pads, same-net groups and confirmed holes were gone with no warning. Now
+  `ecadlib fp-edit`, the ecadlib page and the librarian say the file cannot be read and name it, nothing is saved
+  over it, and a part built from a datasheet is held until the file is put right. Two edits made at the same moment
+  (two terminals, or the page and the command line) now both stay. An edits file whose inside is the wrong shape
+  (a rename saved as text, a hole that is not a number) is refused the same way. When an edit has to wait for
+  another ecadlib command that is using the plan, it says so after two seconds instead of looking stuck.
+- **A JSON file that is not a plan, given as the plan,** is said in one line ("not a librarian plan") by `approve`,
+  `parity`, `resolve`, `review`, `part`, `where-used`, the librarian's re-run and `rebuild --check`, as
+  `kicad-export` and `release-check` already did. Before, they stopped with "internal error" and saved a bug report.
+- **A damaged `.xlsx` BOM** (a broken download or sync) gives the "not a readable Excel workbook" message in every
+  BOM command instead of an internal error.
+- **Very long BOM cells no longer take minutes.** A part number, value, footprint, maker or quantity cell over
+  1,000 characters (a description or a datasheet link: 4,000; any cell: 32,767, the most a spreadsheet cell holds)
+  is not read: its line is held and says which cell to shorten. A designator list is read up to 32,767 characters,
+  so a line of thousands of decoupling capacitors is fine. The same holds for the fields of a KiCad schematic or
+  netlist and the parameters of an Altium project. One cell of 80,000 characters used to take one to three minutes.
+- **A BOM row of empty cells whose Designator cell holds only commas** (the first row of some exports) is no
+  longer read as a part with no name, held for ever.
+- **`step-gen` checks a package spec file the way `footprint gen` does.** A dimension typed as text or a list, a
+  number that is not finite, a size over a metre or more than 4,096 pins or ball places gives one line saying
+  which field is wrong; before it was an internal error, or ran for minutes with nothing printed (the largest real
+  packages have under 3,000). A spec file that built before still builds: keys of your own (a note, the
+  datasheet's name) are ignored and a dimension written as a bare number is its nominal, as they always were.
+  `footprint gen` takes a count written as `0.0` or `8.0`.
+- **`symbol`: a name Altium cannot store** (an emoji, a line break) is said as a plain error with no bug report, and
+  a symbol too large for one Altium part says so and suggests `--split`.
+- **Record files holding the wrong kind of JSON** (`null`, a list): `librarian_state.json`, `library.usage.json` and
+  a DbLib folder's `ecadlib_sync.json` are named in a plain message, as a file that is not JSON at all already was.
+- **A designator or quantity with thousands of digits** no longer stops the run.
 - **Parts held although both datasheet reads said the same thing** (110-part benchmark, 2026-12-07) now build.
   The cross-check took a pin named in words by one read and by its short form in the other ("collector TR2; base TR1
   and TR2" and "C2/B1/B2") for a disagreement, when every function of the short name names a phrase of the words and
