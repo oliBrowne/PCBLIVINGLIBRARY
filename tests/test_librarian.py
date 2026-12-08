@@ -93,16 +93,31 @@ def ee_as(mpn, lcsc, footprint_of=None):
     e["result"]["lcsc"]["number"] = lcsc
     if footprint_of:
         e["result"]["packageDetail"] = json.loads(Path(footprint_of).read_text(encoding="utf-8"))["result"]["packageDetail"]
+        e["result"]["dataStr"]["head"]["c_para"]["package"] = e["result"]["packageDetail"]["title"]   # one package
     return e
 
 
 SOIC8 = Path(__file__).parent / "fixtures" / "easyeda_live" / "C5423.json"   # REAL: JLCPCB's SOIC-8 footprint
 
 
+def ee_land(mpn, lcsc, land):
+    """The synthetic EasyEDA payload with the standard land `land` (a stdparts table name) as its footprint, drawn in
+    EasyEDA's 10 mil units: EasyEDA's footprint checks (easyeda_check) find it to be that land, so it is used."""
+    from ecadlib import easyeda_check as EK, stdparts as SP
+    e = ee_as(mpn, lcsc)
+    pd = e["result"]["packageDetail"]
+    pads = [f"PAD~RECT~{4000 + x / 0.254:.4f}~{3000 + y / 0.254:.4f}~{w / 0.254:.4f}~{h / 0.254:.4f}~1~~{n}~0~~0~gge{n}~0~~Y~0"
+            for n, x, y, w, h in EK._pads(SP.build(land)[0])]
+    pd["dataStr"]["shape"] = pads + [s for s in pd["dataStr"]["shape"] if not s.startswith("PAD~")]
+    pd["title"] = pd["dataStr"]["head"]["c_para"]["package"] = e["result"]["dataStr"]["head"]["c_para"]["package"] = land
+    return e
+
+
 def run(d, http=None, bom=BOM, **kw):
     b = Path(d) / "bom.csv"
     b.write_text(bom)
-    http = http or FakeHTTP({"C2002": EE, "C3003": ee_as("TPS1234DSGR", "C3003", SOIC8)})
+    # EEPART1's footprint is the standard SOT-23 land, so EasyEDA's footprint checks pass it (easyeda_check)
+    http = http or FakeHTTP({"C2002": ee_land("EEPART1", "C2002", "SOT-23"), "C3003": ee_as("TPS1234DSGR", "C3003", SOIC8)})
     with mock.patch.dict(os.environ, {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}, clear=True):
         items = L.run(b, [], Path(d) / "out", cache=Path(d) / "cache", http=http, log=lambda *a: None, **kw)
     return {i["name"]: i for i in items}, http
@@ -202,6 +217,8 @@ def test_each_source_and_review():
         assert src["RES-0603-10k"] == ("kicad:Device:R", "kicad:Resistor_SMD:R_0603_1608Metric"), src
         assert src["LED-RED-0603"] == ("kicad:Device:LED", "kicad:LED_SMD:LED_0603_1608Metric"), src
         assert src["TPS1234DSGR"] == ("kicad:Regulator_Test:TPS1234DSG", "kicad:Package_SO:SOIC-8_3.9x4.9mm_P1.27mm"), src
+        # (EasyEDA builds last since 2026-12-07, but the SOT-23 is only EasyEDA's own label: the standard table does
+        # not build from it, so EasyEDA builds the part, held)
         assert src["EEPART1"] == ("easyeda:C2002", "easyeda:C2002"), src
         assert src["DSPART1"] == (None, None) and src["NOWHERE1"] == (None, None), src
         out = Path(d) / "out"
@@ -245,17 +262,25 @@ def test_each_source_and_review():
 def test_fallback_order():
     with tempfile.TemporaryDirectory() as d:
         items, _ = run(d, sources=["easyeda", "kicad", "datasheet"])
-        assert items["TPS1234DSGR"]["source"] == {"symbol": "easyeda:C3003", "footprint": "easyeda:C3003"}, items["TPS1234DSGR"]["source"]
-        assert items["RES-0603-10k"]["source"]["symbol"] == "kicad:Device:R"      # C1001 is blocked: falls through to kicad
+        # EasyEDA is asked last whatever the order (2026-12-07): KiCad builds what it has, EasyEDA is not needed
+        assert items["TPS1234DSGR"]["source"] == {"symbol": "kicad:Regulator_Test:TPS1234DSG",
+                                                  "footprint": "kicad:Package_SO:SOIC-8_3.9x4.9mm_P1.27mm"}, items["TPS1234DSGR"]["source"]
+        assert any("easyeda C3003: not needed" in t for t in items["TPS1234DSGR"]["librarian"]["tried"])
+        assert items["RES-0603-10k"]["source"]["symbol"] == "kicad:Device:R"
+    with tempfile.TemporaryDirectory() as d:
+        items, _ = run(d, sources=["easyeda"])
+        # (JLCPCB's real SOIC-8 is the standard SOIC-8's pads with smaller pads: the standard land is built)
+        assert items["TPS1234DSGR"]["source"] == {"symbol": "easyeda:C3003",
+                                                  "footprint": "standard:Package_SO:SOIC-8_3.9x4.9mm_P1.27mm"}, items["TPS1234DSGR"]["source"]
         assert "easyeda C1001: ProxyError" in items["RES-0603-10k"]["librarian"]["tried"][0]
     with tempfile.TemporaryDirectory() as d:
         items, _ = run(d, sources=["kicad"])
         assert items["EEPART1"]["source"] == {"symbol": None, "footprint": None} and items["EEPART1"]["status"] == "held"
     with tempfile.TemporaryDirectory() as d:                 # the KiCad index is down: next source, reported
-        http = FakeHTTP({"C2002": EE})
+        http = FakeHTTP({"C2002": EE})       # (the synthetic SOT-23: the standard land's pads, sized otherwise)
         del http.routes[L.TREE.format(repo="kicad-symbols", page=1)]
         items, _ = run(d, http=http)
-        assert items["EEPART1"]["source"]["footprint"] == "easyeda:C2002"
+        assert items["EEPART1"]["source"]["footprint"] == "standard:Package_TO_SOT_SMD:SOT-23"
         assert "kicad: library index unavailable" in items["RES-0603-10k"]["librarian"]["tried"][0]
 
 
@@ -277,14 +302,16 @@ def test_datasheet_source_held_until_allowed():
     with tempfile.TemporaryDirectory() as d, mock.patch.object(D, "call", fake_call):
         items, _ = run(d, api_key="sk-test")
         it = items["DSPART1"]
-        assert calls == [({"type": "url", "url": "https://example.com/ds.pdf"}, "sk-test")], calls
+        # EEPART1 is read too, from LCSC's link EasyEDA gave: EasyEDA builds last (2026-12-07), its facts come first
+        assert calls == [({"type": "url", "url": "https://example.com/ds.pdf"}, "sk-test"),
+                         ({"type": "url", "url": "https://www.lcsc.com/datasheet/C2002.pdf"}, "sk-test")], calls
         assert it["source"] == {"symbol": "datasheet:https://example.com/ds.pdf", "footprint": "datasheet:https://example.com/ds.pdf"}
         assert it["status"] == "held" and any(r.startswith("verify: datasheet reader output") for r in it["hold_reasons"]), it["hold_reasons"]
         assert abs(it["release_check"]["height"] - 1.0) < 1e-3 and not any(r.startswith(("pins", "footprint", "height")) for r in it["hold_reasons"]), it["hold_reasons"]
         assert list((Path(d) / "out" / "datasheet").glob("DSPART1.review.md"))
         items, _ = run(d, api_key="sk-test", allow=["DSPART1"])
         assert items["DSPART1"]["status"] == "ready" and items["DSPART1"]["release_check"]["result"] == "allowed"
-        assert items["DSPART1"]["allow"]["failures"] and len(calls) == 1          # resumed: no second API call
+        assert items["DSPART1"]["allow"]["failures"] and len(calls) == 2          # resumed: no API call again
         items, _ = run(d, api_key="sk-test")                                       # --allow is kept in the plan
         assert items["DSPART1"]["status"] == "ready"
 
