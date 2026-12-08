@@ -153,7 +153,8 @@ def _answer(root, rid, answer, user=ANN):
     old = os.environ.get("ECADLIB_USER")
     os.environ["ECADLIB_USER"] = user
     try:
-        res = S.confirm_answer(root, {"id": rid, "answer": "yes", "reason": answer})
+        seen = next(w["shown"] for w in S.confirm_list(root)["waiting"] if w["id"] == rid)   # as the page sends it
+        res = S.confirm_answer(root, {"id": rid, "answer": "yes", "reason": answer, "shown": seen})
     except ValueError:
         return 2
     finally:
