@@ -136,7 +136,7 @@ def test_a_package_type_word_still_holds_when_the_type_picks_the_builder_or_noth
 # ---------------------------------------------------------------- pin lists
 def test_a_place_one_read_marks_missing_is_no_pin():
     nums = [n for n in range(1, 17) if n not in (2, 13)]
-    first = [(str(n), f"P{n}") for n in nums]                                    # UCC256301's SOIC-14-16
+    first = [(str(n), f"IN{n}") for n in nums]           # UCC256301's SOIC-14-16 ("P16" on pin 16 is a placeholder)
     second = sorted(first + [("2", "Missing"), ("13", "Missing")], key=lambda p: int(p[0]))
     assert CC.compare_pins(first, second) == []
     assert CC.compare_pins(first, second[:-1] + [("16", "NC")]) != []                # a named pin still counts

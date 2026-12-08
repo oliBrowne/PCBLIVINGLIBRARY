@@ -226,8 +226,16 @@ def test_mcp():
         r = json.loads(quiet(call, 2, "triage_bom", {"bom": bom, "summary_only": True})["result"]["content"][0]["text"])
         assert "rows" not in r and len(r["needs_work"]) == sum(v for k, v in r["counts"].items() if not k.startswith(("in_library", "dnp"))), r
         assert call(3, "preview_footprint", {"spec": SPEC("R_0603_1608Metric")})["result"]["isError"] is False
-        assert call(4, "approve_footprint", {"spec": SPEC("R_0603_1608Metric")})["result"]["isError"] is False
-        r = call(5, "approve_footprint", {"spec": SPEC("R_0603_1608Metric")})["result"]
+        # review 2026-12-06 (M1): over MCP a footprint is saved only on the person's yes, and never under a name
+        # KiCad's library or the standard table has
+        r = call(4, "approve_footprint", {"spec": SPEC("R_0603_1608Metric")})["result"]
+        assert r["isError"] and "standard package table" in r["content"][0]["text"], r
+        own = dict(SPEC("R_0603_1608Metric"), name="R_0603_Own")
+        r = call(4, "approve_footprint", {"spec": own})["result"]
+        assert r["isError"] and "Not saved" in r["content"][0]["text"] and not list(ws.gen_dir.glob("*.kicad_mod")), r
+        ws.approve_footprint(own)                                    # the person saves it (the page, the command line)
+        assert call(5, "approve_footprint", {"spec": own})["result"]["isError"] is False       # the same: nothing to do
+        r = call(5, "approve_footprint", {"spec": dict(own, body_length={"nom": 1.7, "tol": 0.1})})["result"]
         assert r["isError"] and "already in the workspace" in r["content"][0]["text"], r
         r = call(6, "triage_bom", {})["result"]                     # missing argument: a tool error the model can fix
         assert r["isError"] and "missing argument(s): bom" in r["content"][0]["text"], r

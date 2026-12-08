@@ -324,9 +324,17 @@ def test_workspace_and_mcp_preview_symbol():
         (ws.root / "ecadlib_rules.json").write_text('{"symbols": {"split_pins": 64}}')      # JSON: Python 3.10 too
         r = ws.preview_symbol(STM, "STM32F103VET6")
         assert r["parts"] == 3 and r["problems"] == [] and r["svg"].startswith("<svg") and "A:top:power" in r["groups"], r["groups"]
-        r = M.call_tool(ws, "preview_symbol", {"pins": FTDI, "name": "FT232RL", "split": 0, "stack": "none", "save": True})
-        assert r["parts"] == 1 and r["file"].endswith("FT232RL.SchLib") and (ws.root / r["file"]).exists()
+        from ecadlib import confirm as CF
+        args = {"pins": FTDI, "name": "FT232RL", "split": 0, "stack": "none"}
+        r = M.call_tool(ws, "preview_symbol", args)
+        assert r["parts"] == 1 and "file" not in r
         assert len(r["groups"]["A:bottom:ground"]) == 4                     # stack none: every ground pin drawn
+        try:                                           # review 2026-12-06 (M1): over MCP, save asks the person
+            M.call_tool(ws, "preview_symbol", dict(args, save=True))
+            raise AssertionError("saved on the call's word")
+        except CF.NeedsPerson as e:
+            got = CF.grant(ws.root, e.request["id"], "Ann Lee <ann@example.com>", log=lambda *a: None, ws=ws)["result"]
+        assert got["files"][0].endswith("FT232RL.SchLib") and (ws.root / got["files"][0]).exists()
         try:
             ws.preview_symbol(FTDI, "FT232RL", save=True)
             raise AssertionError("overwrote")
