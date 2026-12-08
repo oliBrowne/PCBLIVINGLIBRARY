@@ -80,9 +80,11 @@ a minor release may change command-line options and file formats.
   its pin count and kind: F100 is "100-Pin FBGA"), every ball of the read's grid is given once with a name on a line of
   its own, and two files that read give the same pins. Anything else gives no pins: the part stays held, never with half
   a symbol. A generic I/O name becomes KiCad's IO<bank>_<ball>[/function]. The pins always wait for a person's look.
-  A file a search found that read is kept in `web_search.json` as "<part> pin-out file" (and on disk with the PDFs), so
-  it is not searched for again; a search that found none is not made again for 30 days for that datasheet. An
-  assistant's read (`--read-with-assistant`) never searches. See docs/librarian.md.
+  The file that gave the pins is kept in `web_search.json` as "<part> pin-out file" (and on disk with the PDFs), and read
+  first on every later run, offline too; a search that gave no pins is not made again for 30 days for that datasheet,
+  and the links it found that may still give a file (a site that was down, two files that disagree) are tried again
+  for free. No search is made by an assistant's read (`--read-with-assistant`), an offline run, an estimate or an
+  `ecadlib eval` re-score or replay. See docs/librarian.md.
 
 ### Security
 

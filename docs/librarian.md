@@ -298,16 +298,20 @@ Microchip IGLOO2) leave each device's ball map to a file of its own: a spreadshe
 2026-12-07 benchmark, EPM240F100, EPM1270M256, ICE40HX8K-BG121 and M2GL090T-FG484 were held with no symbol pins for
 this. When a BGA read names fewer than half its balls, ecadlib looks for the file (`ecadlib/pinout_files.py`):
 
-- First on the part's product pages: the BOM's links and the page the datasheet came from (never the datasheet's own
-  link or another PDF link). A link must be on that page's own server and name the device, and say it is a pin-out or
-  name the package code. Nothing is billed.
+- First the file that gave the part's pins before: it is kept in `web_search.json` as "<part> pin-out file", and the
+  file itself in the datasheet cache, so a later run (an offline one too) reads it again and looks nowhere else. It is
+  dropped when its link is gone (404 or 410) or answers with a web page; a site that is down or a run that is offline
+  keeps it. A web page is never kept in the cache as a file.
+- Then the part's product pages: the BOM's links and the page the datasheet came from (never the datasheet's own
+  link, another PDF link or a document server's link). A link must be on that page's own server and name the device,
+  and say it is a pin-out or name the package code. Nothing is billed.
 - Else, with `web_search_pinout = true` (the default) and `web_search` on, one web search for the device's pin-out file,
-  billed and capped like the datasheet search and written to `cost.jsonl` as "web search (pin-out file)". A file it
-  found that read is kept in `web_search.json` as "<part> pin-out file", and the file itself in the datasheet cache, so
-  a later run (an offline one too) reads it again with no search. It is dropped only when its link is gone (404 or
-  410); a site that is down or a run that is offline keeps it. A search that found no file that reads is kept for 30
-  days for that datasheet; delete the entry to search sooner. A read by your own assistant never searches.
-  `ECADLIB_NO_WEB_SEARCH=1` turns it off for one run.
+  billed and capped like the datasheet search and written to `cost.jsonl` as "web search (pin-out file)". When no file
+  it found gives pins, the search is not made again for 30 days for that datasheet (delete the entry to search
+  sooner), and the links that may still give a file (a site that was down, a web page that may be a bot check, two
+  files that disagree) are tried again on each run, for free. No search is made by a read of your own assistant, an
+  offline run, an estimate, or an `ecadlib eval` re-score (`--cached-only`) or replay. `ECADLIB_NO_WEB_SEARCH=1` turns
+  it off for one run.
 - A file gives pins only when all of this holds: the table's own heading (its title, its PDF page's first lines, its
   sheet's name) names the device, never its family alone, a letter-suffix variant (EPM240Z is not EPM240) or another
   density beside it; exactly one column is this package's, by its code (BG121) or its pin count and kind (EPM240F100's

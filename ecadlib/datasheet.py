@@ -4789,17 +4789,20 @@ class PdfStore:
 
     def file_bytes(self, url, misses=None):
         """A file that need not be a PDF (a maker's pin-out spreadsheet or text table, or the document page that links
-        it), kept in the cache folder like a PDF (a later run, an offline one too, reads it from there): ecadlib's own
-        request and the [datasheet] download ways, public links only, never the hand-off -> (bytes, the address it was
-        served from), or None with why in misses: "gone" (404 / 410: the link is dead), "offline", "not public", "too
-        big" (over FILE_MAX: no pin-out is) or "failed" (refused, an error: it may work another time)."""
+        it): ecadlib's own request and the [datasheet] download ways, public links only, never the hand-off ->
+        (bytes, the address it was served from), or None with why in misses: "gone" (404 / 410: the link is dead),
+        "offline", "not public", "too big" (over FILE_MAX: no pin-out is) or "failed" (refused, an error: it may work
+        another time). A file (pinout_files.kind: a spreadsheet, a PDF, a text table) is kept in the cache folder like
+        a PDF, so a later run, an offline one too, reads it from there; a web page never is (a page served once at a
+        file's link, a soft 404 or a bot check, would be that link's file for good)."""
+        from .pinout_files import kind
         miss = misses.append if misses is not None else (lambda why: None)
         stem = hashlib.sha256(url.encode()).hexdigest()[:24]
         data_f, meta_f = self.dir / f"{stem}.file", self.dir / f"{stem}.file.json"
         if data_f.exists() and meta_f.exists():
             try:
                 data, meta = data_f.read_bytes(), json.loads(meta_f.read_text(encoding="utf-8"))
-                if isinstance(meta, dict) and meta.get("url") == url and \
+                if isinstance(meta, dict) and meta.get("url") == url and kind(data) and \
                         hashlib.sha256(data).hexdigest() == meta.get("sha256"):
                     return data, str(meta.get("final") or url)
             except (OSError, ValueError):             # a damaged record: downloaded again
@@ -4832,6 +4835,8 @@ class PdfStore:
             miss("not public")
             return None
         data = bytes(data)
+        if not kind(data):                            # a web page: read now, never kept
+            return data, final or url
         try:
             from .fsutil import write_bytes_atomic
             self.dir.mkdir(parents=True, exist_ok=True)
@@ -5574,6 +5579,11 @@ class Reader:
         attempts.append({"url": "", "where": "web search", "error": WS.Found.nothing(part, entry["at"])})
         return None, None
 
+    def _no_search(self):
+        """Why no web search may be made in this run (it is billed), or None: an estimate sends nothing (an eval's
+        --cached-only re-score and --replay neither: eval.runner.EvalReader)."""
+        return "an estimate sends nothing" if self.estimate_only else None
+
     def _search_links(self, part, package, attempts, maker=None, kind="datasheet", refs=()):
         """One web search (ds_search.search, kind "datasheet" or "package"), held under [datasheet] max_cost_usd and
         written to cost.jsonl -> the links ranked (the maker's copy, then a distributor's, then a mirror's), or None
@@ -5581,6 +5591,10 @@ class Reader:
         from . import ds_search as WS
         model = self.cfg.get("web_search_model") or WS.DEFAULT_MODEL
         where0 = {"datasheet": "web search", "pinout": "web search (pin-out file)"}.get(kind, "web search (package drawing)")
+        no = self._no_search()
+        if no:                                        # a run that sends nothing: no search is billed
+            attempts.append({"url": "", "where": where0, "error": f"not searched: {no}"})
+            return None
         if self.ep.get("preset") == "bedrock":        # the web search tool is the Claude API's, not Bedrock's
             attempts.append({"url": "", "where": where0, "error": "not searched: Bedrock has no web search"})
             return None
@@ -6000,12 +6014,12 @@ class Reader:
         """A ball-grid read whose pin table names fewer than half the package's balls: an FPGA or CPLD family
         datasheet, whose ball map is a file of its own (110-part benchmark 2026-12-07: EPM240F100, EPM1270M256,
         ICE40HX8K-BG121, M2GL090T-FG484) -> (ext with the pins of the maker's pin-out file, [review lines]), or (ext, [])
-        unchanged. The files (_pinout_candidates: the part's product pages, else a search) must pass
-        pinout_files.read: tables headed with the device's name, one column of this package, every ball of the read's
-        grid once (or the package's ball count, when the read gave no grid). Two files that read must give the same
-        pins. Such pins always wait for a person's look: the file was taken on its headings and its column (the review
-        line's "check it is this part's pin-out"). Nothing here stops the read: a file that breaks the reader is a
-        file that gives no pins."""
+        unchanged. The files (_pinout_candidates: the one that read before, the part's product pages, else a search)
+        must pass pinout_files.read: tables headed with the device's name, one column of this package, every ball of
+        the read's grid once (or the package's ball count, when the read gave no grid). Two files that read must give
+        the same pins. Such pins always wait for a person's look: the file was taken on its headings and its column
+        (the review line's "check it is this part's pin-out"). Nothing here stops the read: a file that breaks the
+        reader is a file that gives no pins."""
         try:
             return self._pinout_file_pins(job, ext)
         except Exception as e:                        # noqa: BLE001 -- (a batch's other parts go on)
@@ -6036,110 +6050,165 @@ class Reader:
         codes = OD.mpn_package_codes(part, (f"BGA{count}",))
         if not codes:
             return ext, []
-        files, tried = self._pinout_candidates(job, codes)
-        why, read = list(tried), []
-        for data, url, how in files:
+        st = self._pinout_candidates(job, codes)
+        why, read, refused = list(st["tried"]), [], set()
+        for data, url, how, origin in st["files"]:
             try:
                 got = PF.read(data, part, codes, count, grid=grid)
             except PF.NotThisFile as e:
-                why.append(f"{_shown(url)}: {e}" + (f" (a search found it before: delete \"{part} pin-out file\" from "
-                                                    "web_search.json to search again)" if how == "saved" else ""))
+                why.append(f"{_shown(url)}: {e}" + (f" (it read before: delete \"{st['fkey']}\" from web_search.json "
+                                                    "to look for it again)" if how == "saved" else ""))
+                refused.add(origin)
                 continue
             except Exception as e:                    # noqa: BLE001 -- a file that breaks the reader gives no pins
                 why.append(f"{_shown(url)}: not read ({type(e).__name__})")
+                refused.add(origin)
                 continue
-            read.append((got, url, how))
-        search = (self.__dict__.get("_pinout_search") or {}).pop(part, None)
+            read.append((got, url, origin))
         pins = {tuple(sorted((p["num"], p["name"]) for p in got["pins"])) for got, _, _ in read}
-        if len(pins) > 1:                             # two of the maker's files for the device that differ: neither
-            return ext, [f"no pin-out file: the datasheet names few of the package's balls, and its pin-out files "
-                         f"{', '.join(_shown(u) for _, u, _ in read[:2])} give it different pins"]
-        if read:
-            got, url, how = read[0]
+        if len(pins) == 1:
+            got, url, _ = read[0]
             pins = [{"num": p["num"], "name": p["name"], "type": PF.pin_kind(p["name"])[0],
                      "side": PF.pin_kind(p["name"])[1], "page": None} for p in got["pins"]]
             ext = dict(ext, pins=pins, pin_table=dict(ext.get("pin_table") or {}, rows=len(pins), page=None,
                                                       figure=f"pin-out file {url}"))
-            if search and how == "search":            # the file a search found reads: kept for the next run
-                search[0].put(search[1], url)
+            self._pinout_remember(st, url)
             return ext, [f"the pins came from the maker's pin-out file {_shown(url)} ({got['where']}, "
                          f"{got['column']}): check it is this part's pin-out"]
-        if search and not search[3]:                  # a search was made, whole, and no file it gave reads: not
-            from . import ds_search as WS            # paid for again for a while
-            search[0].put(search[1], WS.Found.none(search[2]))
+        self._pinout_remember(st, None, refused - {o for _, _, o in read})
+        if pins:                                      # two of the maker's files for the device that differ: neither
+            return ext, [f"no pin-out file: the datasheet names few of the package's balls, and its pin-out files "
+                         f"{', '.join(_shown(u) for _, u, _ in read[:2])} give it different pins"]
         return ext, ([f"no pin-out file: the datasheet names few of the package's balls, and "
                       + "; ".join(w[:200] for w in why[:3])] if why else [])
 
     def _pinout_candidates(self, job, codes):
-        """Files that can be the part's pin-out, once a part: the links its product pages give for it (the BOM's own
-        links and the page its datasheet came from, never a PDF link or the datasheet itself: pinout_files.page_links),
-        else, with [datasheet] web_search and web_search_pinout (a key's run, never an assistant's: a search is
-        billed), the file a search found before (kept while it can be downloaded: it read once) or the links one new
-        search gives (ds_search kind "pinout"), a document page among them followed once to its file. At most
-        PINOUT_FILES files -> ([(bytes, url, "page" | "saved" | "search")], [what was tried and not got])."""
-        from . import pinout_files as PF
+        """Files that can be the part's pin-out, once a part -> {"files": [(bytes, url, how, the link it came from)],
+        "tried": [what was tried and gave none], ...: what _pinout_remember needs}. In this order: the link of the
+        file that read before (<out>/datasheet/web_search.json, "<part> pin-out file": kept while it gives a file, read
+        from the download cache offline too: nothing else is tried while it does); the links the part's product pages
+        give for it (the BOM's own links and the page its datasheet came from, never a PDF or the datasheet itself:
+        pinout_files.page_links); the links a search found before that may still give a file (a download that
+        failed, a web page, two files that disagree: downloads, nothing billed); else, with [datasheet] web_search and
+        web_search_pinout (a key's run, never an assistant's, an estimate's or an offline one: a search is billed),
+        one search (ds_search kind "pinout"), made again for the same datasheet only after Found.none's days. A
+        document page is followed once to its file. At most PINOUT_FILES files."""
+        from . import ds_search as WS, pinout_files as PF
         part = job.get("part")
         memo = self.__dict__.setdefault("_pinouts", {})
         key = (part, tuple(codes))
         if key in memo:
             return memo[key]
-        files, tried = [], []
-        memo[key] = (files, tried)
+        prov = job.get("base_prov") or {}
+        st = memo[key] = {"files": [], "tried": [], "found": WS.Found(self.dir), "fkey": f"{part} pin-out file",
+                          # (a PDF sent as its link: its link's)
+                          "digest": prov.get("sha256") or job.get("src_hash") or WS.NO_DATASHEET,
+                          "saved": None, "links": None, "searched": False, "cut": False, "took": {}}
+        files, tried, took = st["files"], st["tried"], st["took"]
         device = next((d for d in (PF.device_of(part, c) for c in codes) if d), None)
         if not device:
-            return memo[key]
-        prov = job.get("base_prov") or {}
-        sheet = {u for u in (job.get("url"), prov.get("url"), prov.get("final_url")) if u}
-        pages = [u for u in list(job.get("links") or []) + [prov.get("page_url")]
-                 if u and u not in sheet and not re.search(r"(?i)\.pdf(?:$|[?#])", str(u))]
+            return st
+        found, fkey = st["found"], st["fkey"]
+        saved = st["saved"] = found.get(fkey)
 
         def take(url, how):
-            """-> None (taken, or a page followed), or why the file could not be downloaded."""
+            """-> None (a file taken, or a page followed to one), or why none came: a download's miss ("gone",
+            "failed", ...), "page" (a web page that gives no file), "enough" (PINOUT_FILES taken)."""
+            if url in took:                           # (the saved link, found again by the search: tried once)
+                return took[url]
+            if len(files) >= PINOUT_FILES:
+                took.setdefault(url, "enough")
+                return "enough"
             misses = []
-            got = self.store.file_bytes(url, misses) if len(files) < PINOUT_FILES else None
+            got = self.store.file_bytes(url, misses)
             if got is None:
-                if misses:
-                    tried.append(f"{_shown(url)}: could not be downloaded ({misses[0]})")
-                return misses[0] if misses else "enough"
+                tried.append(f"{_shown(url)}: could not be downloaded ({(misses or ['failed'])[0]})")
+                took[url] = (misses or ["failed"])[0]
+                return took[url]
             data, final = got
-            if PF.kind(data) is None:                 # a document page: its file, one step on
+            n = len(files)
+            if PF.kind(data):
+                files.append((data, url, how, url))
+            elif how != "saved":                      # a document page: its file, one step on
                 html = data.decode("utf-8", "replace")
                 for u, _ in PF.page_links(html, final, device, codes, hosts=(url,), found_for=True)[:2]:
                     more = self.store.file_bytes(u) if len(files) < PINOUT_FILES else None
                     if more and PF.kind(more[0]):
-                        files.append((more[0], u, how))
+                        files.append((more[0], u, how, url))
+            if len(files) > n:
+                took[url] = None
                 return None
-            files.append((data, url, how))
-            return None
-        for page in dict.fromkeys(pages):
+            tried.append(f"{_shown(url)}: " + ("a web page now, not the file that read before" if how == "saved"
+                                               else "a web page that links no pin-out file"))
+            took[url] = "page"
+            return "page"
+
+        if isinstance(saved, str) and saved:          # the file that read before: nothing else while it is there
+            if take(saved, "saved") in (None, "failed", "offline"):   # (a site down, offline: tried again next run)
+                return st
+            found.drop(fkey)                          # gone, a web page now, too big: looked for again
+            saved = st["saved"] = None
+        sheet = {u for u in (job.get("url"), prov.get("url"), prov.get("final_url")) if u}
+        pdf = lambda u: re.search(r"(?i)\.pdf(?:$|[?#])", u) or DOC_LINK.search(u) or \
+            (Path(self.store.dir) / f"{hashlib.sha256(u.encode()).hexdigest()[:24]}.pdf").exists()
+        pages = [u for u in list(job.get("links") or []) + [prov.get("page_url")]
+                 if isinstance(u, str) and u and u not in sheet and not pdf(u)]
+        for page in dict.fromkeys(pages):             # (never a PDF's link, a document server's or one that gave one)
             got = self.store.page_html(page)
             for url, _ in (PF.page_links(got[0], got[1], device, codes, hosts=(page,)) if got else [])[:3]:
                 take(url, "page")
+        kept = saved.get("links") if isinstance(saved, dict) and isinstance(saved.get("links"), list) else []
+        kept = [u for u in kept if isinstance(u, str) and u][:PINOUT_FILES]
+        if kept:
+            st["links"] = kept
+            for url in kept:
+                take(url, "kept")
         if files or not (self.cfg.get("web_search") and self.cfg.get("web_search_pinout")) or self.estimate_only \
                 or self.assistant is not None:
-            return memo[key]
-        from . import ds_search as WS
-        found, fkey = WS.Found(self.dir), f"{part} pin-out file"
-        digest = prov.get("sha256") or job.get("src_hash") or WS.NO_DATASHEET   # (a PDF sent as its link: its link's)
-        saved = found.get(fkey)
-        if isinstance(saved, str) and saved:          # a file a search found before, that read: no search again
-            if take(saved, "saved") != "gone":        # ... while it is there (a site down, offline: next run)
-                return memo[key]
-            found.drop(fkey)
-        elif WS.Found.none_for(saved, digest):        # searched for this datasheet before, nothing read: not again
+            return st
+        if WS.Found.none_for(saved, st["digest"]):    # searched for this datasheet before: not paid for again
             tried.append(f"a web search on {saved['at']} found no pin-out file that reads (delete \"{fkey}\" "
                          "from web_search.json to search again)")
-            return memo[key]
+            return st
+        if self.offline:
+            tried.append("no web search for it: offline")
+            return st
         attempts = []
         urls = self._search_links(part, job.get("package"), attempts, job.get("maker"), kind="pinout",
                                   refs=[device, codes[0]])
         tried += [f"{a.get('url') or 'web search'}: {a.get('error')}" for a in attempts if a.get("error")]
-        for url in (urls or [])[:PINOUT_FILES]:
+        if urls is None:                              # no search was made (a cap, a failure): nothing remembered
+            return st
+        st.update(links=list(dict.fromkeys(urls))[:PINOUT_FILES], searched=True,
+                  cut=bool(getattr(self, "_search_cut", False)))
+        for url in st["links"]:
             take(url, "search")
-        if urls is not None:                          # the search was made: what it gave is judged by _pinout_pins
-            self.__dict__.setdefault("_pinout_search", {})[part] = (found, fkey, digest,
-                                                                    bool(getattr(self, "_search_cut", False)))
-        return memo[key]
+        return st
+
+    def _pinout_remember(self, st, url, refused=()):
+        """What the part's pin-out files leave in web_search.json ("<part> pin-out file"), once a run: the link of
+        the file that gave the pins (read first next run, offline too); else, after a whole search, Found.none for
+        this datasheet (no search again for its days) with the links that may still give a file, tried again on
+        each run (a download that failed, a web page, files that read but disagree; never one that is gone or whose
+        file the reader refused); else the links kept before, less those."""
+        if st.get("done"):
+            return
+        st["done"] = True
+        found, fkey, saved = st["found"], st["fkey"], st.get("saved")
+        if url:
+            if saved != url:
+                found.put(fkey, url)
+            return
+        links = st.get("links")
+        if links is None or st.get("cut"):           # nothing searched or kept; a search cut short: a later run's
+            return
+        keep = [u for u in links if u not in refused and st["took"].get(u) not in ("gone", "too big", "not public")]
+        if st.get("searched"):
+            from . import ds_search as WS
+            entry = WS.Found.none(st["digest"])
+            found.put(fkey, dict(entry, links=keep) if keep else entry)
+        elif isinstance(saved, dict) and keep != links:
+            found.put(fkey, dict(saved, links=keep) if keep else {k: v for k, v in saved.items() if k != "links"})
 
     def _page_drawing(self, data, prov, texts, part, package):
         """A datasheet with no drawing of the part's package (outline_docs.drawing_missing) that came from the maker's

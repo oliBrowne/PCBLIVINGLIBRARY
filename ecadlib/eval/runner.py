@@ -565,6 +565,13 @@ class EvalReader(D.Reader):
                 best = (rank, rec)
         return best and best[1]
 
+    def _no_search(self):
+        if self.replay:                               # a replay sends and downloads nothing
+            return "a replay sends nothing"
+        if self.cached_only:                          # a re-score of a live run's out folder: nothing sent
+            return "--cached-only sends nothing"
+        return super()._no_search()
+
     def _guard_cost(self, jobs):
         if self.cached_only and jobs:
             raise D.DatasheetError("not sent (--cached-only: saved answers only); a live run reads it")
