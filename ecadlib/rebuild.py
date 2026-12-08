@@ -333,7 +333,8 @@ def rebuild(lib_dir, out=None, log=print, clean=False):
             log(f"  rebuild: datasheet answers unavailable ({e})")
     if clean:
         state_f = out / "librarian_state.json"
-        state = json.loads(state_f.read_text(encoding="utf-8")) if state_f.is_file() else {}
+        from .fsutil import read_state
+        state = read_state(state_f, "the librarian's build record", each=True) if state_f.is_file() else {}
         for f in _model_files(out, state):
             f.unlink()
     L.run(str(bom), libs, str(out), sources=s["sources"], refresh=[], offline=True, cache=str(cache), http=http,
