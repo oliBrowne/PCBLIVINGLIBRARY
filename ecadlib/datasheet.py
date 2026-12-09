@@ -720,8 +720,12 @@ def _lean(s):
 def wire_schema():
     full, pk, other = _wire_parts()
     txt = lambda d: {"type": "string", "description": d}
-    names = "; ".join(f"{k}: {(pk[k]['anyOf'][0].get('description') or '').split('. ')[0]}" for k in DIMS + NUM_DIMS) \
-        + "; exposed_pad.length / exposed_pad.width: the exposed / thermal pad (leave both out if there is none)"
+    # each name's whole package_schema.json text: what a dimension means differs by package type (gullwing body_length
+    # is D along the pin rows, qfn's is X), and a first sentence only lost it (TO-252's length vs width, e2e 2026-12-07)
+    ep = SCHEMA["properties"]["exposed_pad"]["properties"]
+    names = "\n".join([f"- {k}: {SCHEMA['properties'][k]['description'].rstrip('. ')}" for k in DIMS + NUM_DIMS] + [
+        f"- exposed_pad.{d}: the exposed / thermal pad's {ep[d]['description']} (leave both out if there is none)"
+        for d in ("length", "width")])
     dim = _obj({"name": {"enum": WIRE_DIMS},
                 "label": txt("the drawing's symbol for it, e.g. D, E1, b, e, L, D2"),
                 "min": txt('min exactly as printed, digits only (e.g. "0.40"); "" where the drawing leaves it blank'),
@@ -737,7 +741,7 @@ def wire_schema():
                                           "out of dims); empty if none"}
     props["dims"] = {"type": "array", "items": dim,
                      "description": "every dimension below that the drawing gives, once each; leave out the ones it "
-                                    "does not give. " + names}
+                                    "does not give.\n" + names}
     props["other_json"] = txt("A JSON object (as text) with the fields of this schema that apply to this package, "
                               "each as described there; leave the others out: "
                               + json.dumps(_lean({"type": "object", "properties": {k: v["anyOf"][0] for k, v in other.items()}}),
