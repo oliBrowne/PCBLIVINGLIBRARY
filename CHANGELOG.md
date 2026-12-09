@@ -9,6 +9,11 @@ a minor release may change command-line options and file formats.
 
 ### Added
 
+- **Your assistant can open the ecadlib page for you.** When it asks for your yes (a sign-off, a release anyway, a
+  paid run), it now calls `open_ecadlib_page`, which opens ecadlib's page in your browser at that request, so you no
+  longer need a terminal and `ecadlib start`. It approves nothing: you answer on the page. Without `--workspace`, `ecadlib mcp`
+  now uses the workspace picked on the setup page, the same one the page shows, and `workspace_info` says where its
+  workspace came from. See [docs/mcp.md](docs/mcp.md#which-workspace-and-opening-the-page).
 - **`put_datasheet` over MCP.** When ecadlib could not download a datasheet, the read asked the assistant to save the
   PDF at a path, which Claude Desktop and claude.ai cannot do, so the part stayed stuck. The new tool takes a link
   (downloaded with ecadlib's usual checks) or the PDF itself, checks it is a whole PDF that opens and names the part,
