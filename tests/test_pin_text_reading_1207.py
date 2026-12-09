@@ -3,9 +3,10 @@ Run:  python3 -m tests.test_pin_text_reading_1207
 
 The check's rule is unchanged: every named pin on its own number, in one column of one table. These rules only read
 rows the text layer prints in a way the check did not follow: a name that looks like a ball ('1 A1 anode'), a cell
-that prints a run of pins ('5-12 N.C.'), a name cell wrapped onto a second line, a numbered legend ('1.Gate 2.Source
-3.Drain'), and a page whose text the PDF wrote cell by cell (read again as it is laid out). Each rule has the wrong
-reads that must stay held beside it."""
+that prints a run of no-connect pins ('5-12 N.C.'), a name cell wrapped onto a second line, and a page whose text the
+PDF wrote cell by cell (read again as it is laid out). Each rule has the wrong reads that must stay held beside it.
+The review of 2026-12-09 narrowed them (tests/test_pin_text_review_1209.py): a numbered legend ('1.Gate 2.Source
+3.Drain') is no longer read at all."""
 from ecadlib import pin_text as PT
 
 
@@ -219,112 +220,6 @@ def test_only_a_name_that_goes_on_takes_the_next_line():
     assert _status(page, [(1, "IN"), (2, "GND"), (3, "NC"), (4, "OUT")], pin_count=4, blank=True) == "agreed"
 
 
-# ---- a numbered legend -----------------------------------------------------------------------------------------------
-
-# Toshiba SSM3K15AMFV: the pins are named beside the package drawing; Vishay VEML7700: under it, with a colon
-TOSHIBA = """SSM3K15AMFV
-Absolute Maximum Ratings (Ta = 25 C)
-Drain-Source voltage VDSS 30 V
-Gate-Source voltage VGSS +- 20 V
-Drain current DC ID 100 mA
-1.Gate
-2.Source
-3.Drain
-VESM
-JEDEC -
-"""
-VISHAY = """VEML7700
-High Accuracy Ambient Light Sensor With I2C Interface
-1: SCL
-2: V DD
-3: GND
-4: SDA
-FEATURES
-"""
-ONE_LINE = "TO-92\n1. EMITTER 2. BASE 3. COLLECTOR\n"
-
-
-def test_a_numbered_legend_is_read_as_rows():
-    fet = [(1, "Gate"), (2, "Source"), (3, "Drain")]
-    assert _status(TOSHIBA, fet, pin_count=3, blank=True) == "agreed"
-    assert PT.pin_orders({1: TOSHIBA}, "GSD") == ["GSD"]
-    assert _status(VISHAY, [(1, "SCL"), (2, "VDD"), (3, "GND"), (4, "SDA")], pin_count=4, blank=True) == "agreed"
-    assert _status(ONE_LINE, [(1, "E"), (2, "B"), (3, "C")], pin_count=3, blank=True) == "agreed"
-    assert PT.pin_orders({1: ONE_LINE}, "BEC") == ["EBC"]
-
-
-def test_a_legend_still_has_to_give_each_name_its_own_number():
-    _all_held(TOSHIBA, [(1, "Gate"), (2, "Source"), (3, "Drain")], pin_count=3, blank=True)
-    _all_held(VISHAY, [(1, "SCL"), (2, "VDD"), (3, "GND"), (4, "SDA")], pin_count=4, blank=True)
-    _all_held(ONE_LINE, [(1, "E"), (2, "B"), (3, "C")], pin_count=3, blank=True)
-
-
-def test_a_legend_gives_a_pin_order_only_to_its_own_package():
-    # what a transistor's release rests on (librarian.pin_order): one order, and no doubt about whose order it is
-    def order(texts, land):
-        doubts = []
-        return PT.pin_orders(texts, "BEC", package=(land,), doubts=doubts), doubts
-    one = {1: "2N3904\nNPN General Purpose Amplifier\nTO-92\n1. EMITTER 2. BASE 3. COLLECTOR\n"}
-    assert order(one, "TO-92_Inline") == (["EBC"], [])
-    got, doubts = order(one, "SOT-23")                 # the family's SOT-23 part: the TO-92 legend is not its order
-    assert got == [] and doubts, (got, doubts)
-    family = {1: "2N3904 / MMBT3904\nNPN General Purpose Amplifier\nTO-92 SOT-23\n1. EMITTER 2. BASE 3. COLLECTOR\n"}
-    for land in ("SOT-23", "TO-92_Inline"):            # both packages named over the one legend
-        got, doubts = order(family, land)
-        assert got == [] and doubts, (land, got, doubts)
-    bare = {1: "NPN General Purpose Amplifier\n1. EMITTER 2. BASE 3. COLLECTOR\n"}
-    got, doubts = order(bare, "SOT-23")                # no package named anywhere
-    assert got == [] and doubts, (got, doubts)
-    apart = {1: "2N3904\nNPN General Purpose Amplifier\n1. EMITTER 2. BASE 3. COLLECTOR\n",
-             2: "Package outline TO-92\n", 3: "Package outline SOT-23\n"}
-    got, doubts = order(apart, "SOT-23")               # two packages in the PDF, none named at the legend
-    assert got == [] and doubts, (got, doubts)
-    two = {1: "MMBT3904\nSOT-23\n1. BASE 2. EMITTER 3. COLLECTOR\n", 2: "2N3904\nTO-92\n1. EMITTER 2. BASE 3. COLLECTOR\n"}
-    assert len(order(two, "SOT-23")[0]) != 1           # each page its own order: the caller takes neither
-
-
-def test_two_legends_that_differ_settle_nothing():
-    # two packages on one page, each with its own order: which is this part's is not in the text
-    page = "SOT-23\n1.Gate\n2.Source\n3.Drain\nSOT-323\n1.Source\n2.Gate\n3.Drain\n"
-    for order in ([(1, "Gate"), (2, "Source"), (3, "Drain")], [(1, "Source"), (2, "Gate"), (3, "Drain")]):
-        assert _status(page, order, pin_count=3, blank=True) != "agreed"
-    assert PT.pin_orders({1: page}, "GSD") == [] and not PT._rows(page)
-    # the same legend printed twice is one legend
-    twice = "1.Gate\n2.Source\n3.Drain\nMarking\n1.Gate\n2.Source\n3.Drain\n"
-    assert _status(twice, [(1, "Gate"), (2, "Source"), (3, "Drain")], pin_count=3, blank=True) == "agreed"
-
-
-def test_a_package_outlines_style_list_is_no_legend():
-    # onsemi's outline page lists a pinout for every style of the case: none of them is this part's by itself
-    styles = "STYLE 1:\n1. BASE\n2. EMITTER\n3. COLLECTOR\nSTYLE 2:\n1. ANODE\n2. NO CONNECTION\n3. CATHODE\n"
-    assert not PT._rows(styles)
-    one = "STYLE 6:\n1. BASE 2. EMITTER 3. COLLECTOR\n"
-    assert not PT._rows(one)
-    with_pin = "STYLE 6:\nPIN 1. BASE\n2. EMITTER\n3. COLLECTOR\n"
-    assert not PT._rows(with_pin)
-    assert _status(one, [(1, "B"), (2, "E"), (3, "C")], pin_count=3, blank=True) != "agreed"
-
-
-def test_notes_headings_and_values_are_no_legend():
-    for text in ("1. Pulse test: pulse width 300 us, duty cycle 2 %\n2. Guaranteed by design, not tested\n",
-                 "Note 1: Gate\nNote 2: Source\n",
-                 "1.5 V\n2.5 V\n3.3 V\n",
-                 "2.Source\n3.Drain\n",                        # no item 1: the list's start is not on the page
-                 "1.Gate\n3.Drain\n",                          # a number left out
-                 "1. Gate = G\n2. Source = S\n",
-                 "Figure 1. Gate charge\nFigure 2. Source current\n"):
-        assert not PT._legends(text.splitlines()), (text, PT._legends(text.splitlines()))
-        assert not any(c[0] in ("1", "2", "3") for c, _ in PT._rows(text)), (text, PT._rows(text))
-
-
-def test_a_legend_a_table_of_the_page_contradicts_is_not_used():
-    # the page's table gives the gate pin 2: the legend (another package's, a drawing's of another view) is not read
-    page = "1.Gate\n2.Source\n3.Drain\nPin Symbol Description\n1 S source\n2 G gate\n3 D drain\n"
-    assert all(c[1] in ("S", "G", "D") for c, _ in PT._rows(page)), PT._rows(page)
-    assert _status(page, [(1, "Gate"), (2, "Source"), (3, "Drain")], pin_count=3, blank=True) != "agreed"
-    assert _status(page, [(1, "S"), (2, "G"), (3, "D")], pin_count=3, blank=True) == "agreed"
-
-
 # ---- a page the PDF wrote cell by cell: read again as it is laid out ---------------------------------------------------
 
 def _pdf(items):
@@ -450,9 +345,9 @@ def test_the_second_reading_never_sets_a_doubt_or_a_disagreement_aside():
         PT.page_texts = lambda data, limit=80: {1: "IN\nGND\nEN\nNC\nOUT\n"}            # no table at all: read again
         v = PT.check_pdf(b"%PDF", pins, pin_count=5, blank=True)
         assert v["status"] == "agreed" and "laid out" in v["where"], v
-        PT.layout_texts = lambda data, limit=80: {1: "PIN NAME\n" + firsts["disagreed"]}   # only an agreement is taken
-        v = PT.check_pdf(b"%PDF", pins, pin_count=5, blank=True)
-        assert v["status"] == "unchecked" and "laid out" not in str(v), v
+        PT.layout_texts = lambda data, limit=80: {1: "PIN NAME\n" + firsts["disagreed"]}   # the second reading's own
+        v = PT.check_pdf(b"%PDF", pins, pin_count=5, blank=True)                            # disagreement: a doubt
+        assert v["status"] == "unchecked" and v.get("doubt") and "laid out" in v["why"], v
     finally:
         PT.page_texts, PT.layout_texts, PT.page_figures, PT.bar_rows = saved
 
@@ -503,22 +398,19 @@ SIBLING = ("Pin Functions - UCC27512\nPIN\nI/O DESCRIPTION\nNO. NAME\n1 IN+ I No
 UCC2 = [(1, "IN+"), (2, "GND"), (3, "VDD"), (4, "OUT"), (5, "GND"), (6, "IN-")]
 
 
-def test_a_siblings_table_on_the_laid_out_page_needs_the_tables_title_to_name_this_part():
+def test_a_siblings_table_on_the_laid_out_page_is_not_settled_by_its_title():
     # UCC27511's table and UCC27512's on one page: both lists are printed there, so the page alone does not say which
-    # is this part's. The second reading is taken only when the part number is known and the table's title names it
+    # is this part's. Review 2026-12-09 (1): the tables' titles do not settle it either (a title is one line among
+    # many on a page laid out; no part of the replay was released through it)
     laid = {1: DRAWN, 2: TABLE + SIBLING}
-    assert _two_readings(AS_WRITTEN, laid, UCC, pin_count=6, blank=True)["status"] == "unchecked"
-    assert _two_readings(AS_WRITTEN, laid, UCC2, pin_count=6, blank=True)["status"] == "unchecked"
-    v = _two_readings(AS_WRITTEN, laid, UCC, pin_count=6, part="UCC27511DBVR")
-    assert v["status"] == "agreed" and v["page"] == 2, v
-    assert _two_readings(AS_WRITTEN, laid, UCC2, pin_count=6, part="UCC27512DRSR")["status"] == "agreed"
-    # the sibling's pin list for this part, and this part's for the sibling: the agreeing table is titled for the other
-    assert _two_readings(AS_WRITTEN, laid, UCC2, pin_count=6, part="UCC27511DBVR")["status"] == "unchecked"
-    assert _two_readings(AS_WRITTEN, laid, UCC, pin_count=6, part="UCC27512DRSR")["status"] == "unchecked"
-    # two tables with no title that names a device: never settled, whatever the part
     bare = {1: DRAWN, 2: (TABLE + SIBLING).replace(" - UCC27511", "").replace(" - UCC27512", "")}
-    assert _two_readings(AS_WRITTEN, bare, UCC, pin_count=6, part="UCC27511DBVR")["status"] == "unchecked"
-    assert PT._rival_table(TABLE, UCC) is None and PT._rival_table(TABLE + SIBLING, UCC)
+    for pages in (laid, bare):
+        for pins in (UCC, UCC2):
+            for part in (None, "UCC27511DBVR", "UCC27512DRSR"):
+                v = _two_readings(AS_WRITTEN, pages, pins, pin_count=6, blank=True, part=part)
+                assert v["status"] == "unchecked", (pins, part, v)
+    rows = lambda text: (PT._rows(text), PT._breaks(text))
+    assert PT._rival_table(*rows(TABLE), UCC, 0, 6) is None and PT._rival_table(*rows(TABLE + SIBLING), UCC, 0, 6)
 
 
 def test_a_laid_out_table_over_two_pages_is_checked_for_a_sibling_on_both():
