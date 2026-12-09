@@ -56,3 +56,49 @@ def test_the_banners_and_pointers_stay_as_they_were():
     assert D.not_a_datasheet(["  AOS Green Policy  \nAs a responsible global citizen"], D.NEVER_DATASHEET)
     assert D.not_a_datasheet([]) is None and D.not_a_datasheet([""]) is None and D.not_a_datasheet([None]) is None
     assert D.not_a_datasheet(["\n\n\n"]) is None
+
+
+# second review (2026-12-09): the running-sentence rule let title-less letters through, whose notice words sit in a
+# wrapped sentence. A line that runs on is skipped only below a line that says "datasheet" / "data sheet" (the
+# ICM-42688-P page opens "ICM-42688-P Datasheet"); a letter, a notice or a certificate says no such thing above it
+LETTERS = (
+    "Example Semiconductor Inc.\n1200 Example Parkway\nSan Jose, CA 95134\n\n12 March 2026\n\nDear Valued Customer,\n\n"
+    "As part of our continuing product line review we hereby give\nnotification of the discontinuation of the devices "
+    "listed below.\n",
+    "Example Semiconductor Inc.\n\nDear Customer,\n\nThis letter is to inform you that Example will implement the "
+    "following\nproduct change on the devices listed in the attached table.\n",
+    "To our valued customers\n\nPlease be advised that this document serves as the formal\nprocess change notification "
+    "for the parts listed on page 2.\n",
+    "Dear Customer,\n\nExample Devices has decided to rationalise its portfolio which results in the\nproduct "
+    "discontinuation of the part numbers listed in Table 1.\n",
+    "Customer Information\nExample Semiconductors would like to inform its customers about an upcoming\nchange "
+    "notification concerning the mould compound of TESTPART.\n",
+    "Example Components GmbH\n\nWe, Example Components, hereby confirm with this document, which is our\ncertificate of "
+    "compliance, that TESTPART meets directive 2011/65/EU.\n",
+    "To whom it may concern\n\nWith reference to your enquiry we are pleased to enclose our current\nrohs declaration for "
+    "all parts of the TESTPART series.\n",
+    "Example Corp\nThis document has been prepared by the quality department as the full\nmaterial declaration of the "
+    "product family named below.\n",
+    "A wholly owned subsidiary of Example Holdings plc\nproduct change notification\nAffected parts: TESTPART\n",
+    "Quality and reliability you can always count on\nprocess change notice\nPCN 2026-01\n",
+    "visit us on the web at www.example.com/quality\nproduct discontinuation notice\nTESTPART\n",
+    "example semiconductor quality assurance department\nproduct change notification\naffected parts: testpart\n",
+    "this document is issued by the quality department of example\nproduct change notification pcn-2026-014\n")
+
+
+def test_a_letter_whose_notice_words_run_on_from_a_sentence_is_still_refused():
+    for first in LETTERS:
+        assert any(D.not_a_datasheet([first, "page 2"], rx) for rx in RULES), first[:60]
+    # the notices among them are notices for the package search too
+    for first in LETTERS[:5] + LETTERS[8:]:
+        assert D.a_notice([first]), first[:60]
+    # the datasheet's wrapped legal note still passes, also when its title says "Data Sheet" / "DATASHEET"
+    for title in (" TESTPART-42 Datasheet ", "TESTPART-42 Data Sheet", "TESTPART-42 DATASHEET", "Data-sheet TESTPART"):
+        first = WRAPPED.replace(" TESTPART-42 Datasheet ", title)
+        assert all(D.not_a_datasheet([first, "page 2"], rx) is None for rx in RULES), title
+    # the word must stand above the running line: below it, or nowhere, the line is judged as a heading
+    late = WRAPPED.replace(" TESTPART-42 Datasheet ", " TESTPART-42 ").replace("the datasheet has", "the document has") \
+        .replace("regulation. ", "regulation. Datasheet")
+    assert D.not_a_datasheet([late, "page 2"])
+    assert D.not_a_datasheet(["TESTPART\nThe maker keeps the right to change this document subject to the \n"
+                              "change notification \nFeatures"])

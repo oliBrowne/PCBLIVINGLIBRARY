@@ -4896,18 +4896,20 @@ def not_a_datasheet(texts, rx=OTHER_DOC):
     None. A heading is a line that starts with the phrase, or a short line (60 characters or less) that holds it; a
     datasheet's "Evaluation Kit Available" banner or "see application note" link does not count, nor does a line that
     goes on with a running sentence (running_on: a datasheet's legal note wrapped as "... subject to a" / "specified
-    Product / Process Change Notification Method").
+    Product / Process Change Notification Method") below a line that says "datasheet" ("ICM-42688-P Datasheet"): a
+    letter with no title words its notice in such a sentence too ("... we hereby give" / "notification of the
+    discontinuation ...", review 2026-12-09), and it does not call itself a datasheet first.
     Web searches found these for parts in the 2026-10-23 run: AUIPS6011R an Infineon product discontinuation, DNA40U2200GU
     a Littelfuse order-quantity notification, EPM1270M256 the MAX II development board sheet; none has a drawing."""
     first = (list(texts or []) or [""])[0] or ""
-    before = ""
+    before, said = "", False
     for line in first[:400].splitlines():
         line = line.strip()
         m = rx.search(line)
         if m and len(line) <= 90 and (m.start() == 0 or len(line) <= 60) and not POINTER.search(line) \
-                and not running_on(before, line):
+                and not (said and running_on(before, line)):
             return f"the PDF opens as \"{m.group()}\", not a datasheet"
-        before = line
+        before, said = line, said or bool(re.search(r"\bdata\s?-?\s?sheet\b", line, re.I))
     return None
 
 
