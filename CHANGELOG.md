@@ -9,6 +9,11 @@ a minor release may change command-line options and file formats.
 
 ### Added
 
+- **Your assistant can put the library into KiCad and your Altium DbLib folder.** Over MCP the library stopped in the
+  workspace: KiCad's tables and a DbLib folder needed `ecadlib kicad-install` or `ecadlib dblib-sync` at a terminal. The
+  new tools `kicad_install` and `altium_dblib_sync` first show what they would change (the KiCad versions found, the
+  library table rows and path variable, every file written, the parts left out and why), and change it only after
+  your yes on the ecadlib page, writing nothing but the files that list named. Both are in `--tools core`.
 - **MCP `altium_put_in`: an assistant hands parts to the Altium open on the same PC.** It goes through the ecadlib
   menu your own setup installed (Add to Altium, or `altium-menu install-menu`, which now notes its folder): `mpn`
   builds one part as *Add part from MPN* does, `bom` fills the library from a BOM in the workspace as *Fill the
@@ -192,6 +197,11 @@ From the 2026-11-23 code review. None of these was seen being used.
   now go with the request, and TI's "Generic package view" page of another package (RGE-24 for an RHB-32 part) is
   no longer sent as this one's. An answer already saved is kept (also one your assistant wrote), and the cross-check
   does not count the description as a check of its own.
+- **More symbols confirmed against the datasheet's own pin table.** Three things in TI's "Pin Functions" tables hid
+  pins from the free text-layer check, so a datasheet-read symbol waited for you: a description that wraps onto the
+  row and glues to the pin name ("ground terminal forGND 1"), a pin named like a BGA ball with two numbers ("L1 8,
+  9"), and the exposed pad printed by name only ("PGND PowerPAD"). TPS563201 and TPS63020 now confirm all their pins.
+- **Fuses built at the wrong size from the BOM's land.** Littelfuse 466, 468 and 469 chip fuses (1206) are now read from the part number like the 467 (0603), and Bourns MF-R / MF-RX / MF-RG / MF-RHT radial PolyFuses are held on a chip land. Found on real BOMs: 0468003.NR on an 0603 land and MF-R300 on an 1812 land were released.
 - **A librarian run with no API key uses the datasheet answers already saved.** Parts read earlier, by a paid
   read or by your assistant over MCP, said "needs datasheet reader (no API key)" on `librarian --refresh` without a
   key and lost the symbol and footprint the saved answer had built. They are built from the saved answer again, and
@@ -684,9 +694,30 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   the datasheets asks it, so the part is not left built from EasyEDA alone and skipped as done, never read (the app's
   free pass, priced but not read, still asks EasyEDA). What is fetched after the batch goes into `library.lock.json`
   too. Parts held on an earlier version are built again on the next run.
+- **A ball-grid read that names its balls only with their own numbers is not built with those names.** EPM240F100
+  in the 110-part paid run (2026-12-08): its datasheet is the MAX II family handbook, which prints no ball map, and the
+  read listed all 100 balls named "A1" to "K10", their own ball numbers. Every ball had a pin, so neither the pin-out
+  file finder (a read naming fewer than half the balls) nor the missing-balls check fired, and the symbol was built
+  with those names. A ball named only with its own number ("A1", "a-1", "A01", "(A1)", "Ball A1", "pin_a1"; not
+  "A1#", "IO_A1" or a port's bit such as "P1_0" on ball P10) now counts as unnamed, as a ball the read leaves out does:
+  the maker's pin-out file is looked for, the datasheet's real names are still checked against it, and with no file
+  the part is held, saying which ball is named with its own number. When a quarter of the package's balls or more are
+  named so, all of them count; fewer, and one keeps its name only when it can be a signal's: written bare ("A3"), no
+  other pin named the same, and a pin on another ball named with the same letters (an SRAM's address line A3 on ball
+  A3 among A0 to A17). The read's own words for the package never skip the check; only a package it calls a connector
+  or a pin header, whose contacts are named by their place, is left as it is, and another family only when its numbers
+  make a grid (a relay's coil A1/A2 among its contacts does not). With the file giving the pins, a second read is
+  compared with the first without the balls either names only with their own number.
+- The benchmark scorer reads a no-connect pin named "N/C" (Diodes' AL8860: "7 | N/C | No Connection") as KiCad's
+  "NC". It took the slash for a pin with two functions, N and C, and sorted them to "CN", so a symbol with the
+  datasheet's own name failed on that pin, and an "N/C" pin that KiCad's symbol leaves out counted as a wrong extra
+  pin. Only the score changes; no part is built differently.
 
 ### Changed
 
+- **Shorter MCP tool descriptions.** The tool list an assistant receives with every request is about 4,700
+  characters shorter (45,392 to under 40,700), with repeated and padded wording cut and each tool's title sent once. Every sentence about cost,
+  your yes, sign-off, what is held and what is refused over MCP is kept. This makes room for new tools.
 - **A package only the BOM names is held until something confirms it.** A line with a maker part number whose
   Footprint cell or description names the package was built on that package with nothing to say the BOM was right:
   on 589 real open-source BOMs, B130LAW-7-F (SOD-123) was built on the BOM's SOD-323, SS34FA on SMC, a 1206 fuse on

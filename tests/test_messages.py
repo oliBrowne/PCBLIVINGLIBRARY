@@ -164,6 +164,9 @@ EXAMPLES = {
                               "so it was numbered 4 (check the pin table)",
     "datasheet.tab_cut_pin": "symbol: pin 2 (N.C., the cut lead) left out: it has no lead and no pad",
     "symbol.unknown_pin_type": "symbol: pin type not known, drawn passive: pin 3 'analog'",
+    "symbol.ball_placeholders": "symbol: pins missing ['A1', 'A2', 'A3'] ... (balls of the 10 x 10 grid with no symbol "
+                                "pin; 100 of them named only with their own ball number, as ball A1 'A1': a placeholder, "
+                                "not a name)",
     "datasheet.failed": "datasheet reader: failed (HTTP 500)",
     "librarian.lcsc_mismatch": "LCSC C123 is BSS84, not BSS138: fix the BOM's LCSC number",
     "librarian.footprint_guess": "footprint SOT-23 chosen by name: compare with the datasheet land pattern",
