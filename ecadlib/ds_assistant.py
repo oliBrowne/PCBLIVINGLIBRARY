@@ -231,8 +231,12 @@ def request(base, job):
     md += [f"- link (not downloaded here): {u}" for u in links]
     md += ["", "## Task", "", *texts, "", "## Instructions (the model's system prompt)", "", system or "(none)", ""]
     _put(d / "request.md", "\n".join(md))
-    _put(d / "job.json", json.dumps(dict({k: job.get(k) for k in ("part", "name", "package", "url", "key", "n_pages")},
-                                         **({"refused_before": refused} if refused else {})), indent=1, default=str))
+    meta = {k: job.get(k) for k in ("part", "name", "package", "url", "key", "n_pages")}
+    if refused:
+        meta["refused_before"] = refused
+    if isinstance(job.get("level"), int) and job["level"] > 0:   # a later step of the part's route: more pages
+        meta["wider"] = True                                        # (listed as kind "wider", not "first")
+    _put(d / "job.json", json.dumps(meta, indent=1, default=str))
     try:                                                     # listed at once (the run's end lists exactly its own)
         had = json.loads((Path(base) / "waiting.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -542,6 +546,7 @@ def kind_of(name):
 
 
 KIND_SAYS = {"first": "the datasheet read: package dimensions and pin list",
+             "wider": "the datasheet read again with more pages, because the answer before fell short of the checks",
              "check": "the cross-check: a second, separate read of the same part, compared in code with the first read",
              "pins": "a pin drawing read: the pinout drawing's pin numbers and names"}
 
@@ -610,6 +615,8 @@ def describe(base, d):
     except (OSError, ValueError):
         job = {}
     k = kind_of(d.name)
+    if k == "first" and job.get("wider") is True:     # the same part read again with more pages (its folder is named
+        k = "wider"                                   # like a first read's; rejected() still counts it as one)
     pics = _pics(d)
     r = {"id": d.name, "part": job.get("name") or job.get("part"), "mpn": job.get("part"), "kind": k,
          "what": KIND_SAYS[k], "package_hint": job.get("package"), "link": job.get("url") or None,
