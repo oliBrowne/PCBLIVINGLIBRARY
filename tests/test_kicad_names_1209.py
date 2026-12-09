@@ -985,3 +985,86 @@ def test_text_gate_pins_refused_when_another_pages_drawing_prints_the_gates_othe
     got = _VarRun(pages).text_gate_pins(st, "74xx:74HC00", "SN74HC00DR", _HC00_ONCE, _gate_sym(), b"%PDF made-up",
                                         _NAMED_ONLY)
     assert "1Y=3" in got, st["tried"]
+
+
+# ---------------------------------------------------------------- the same-size column's excuse (rule 6)
+# KiCad's 74LVC1G125: pin 1 the enable, an inverted input; pin 2 the data input; pin 4 a tri-state output
+_125 = [("1", ""), ("2", ""), ("3", "GND"), ("4", ""), ("5", "VCC")]
+_125_LOGIC = {"1": (1, "input", True), "2": (1, "input", False), "3": (1, "power_in", False),
+              "4": (1, "tri_state", False), "5": (1, "power_in", False)}
+_126_LOGIC = {**_125_LOGIC, "1": (1, "input", False)}                 # the 126: the enable is active high
+
+
+def _125_table(mark="/OE", second=True, a2=1, oe2=2):
+    if not second:
+        return (f"Pin Functions\nPIN\nNAME DBV, DCK I/O DESCRIPTION\nA 2 I Input\nGND 3 — Ground\n{mark} 1 I Output "
+                f"enable\nVCC 5 — Supply\nY 4 O Output\n")
+    return (f"Pin Functions\nPIN\nNAME DBV, DCK DRL I/O DESCRIPTION\nA 2 {a2} I Input\nGND 3 3 — Ground\n{mark} 1 {oe2} I "
+            f"Output enable\nVCC 5 5 — Supply\nY 4 4 O Output\n")
+
+
+def test_gate_column_excuse_refuses_an_enable_exchanged_with_its_input():
+    """A 125-type buffer whose table writes the enable with a text mark ('/OE', 'OE#', '~OE'); a second column of the
+    same size exchanges the enable and A (review 2026-12-09, M12 / m12_case.py). The excuse (an input moved to the
+    other input of its own gate: an AND's A and B are the same either way) is for an A or a B on two plain inputs only,
+    so which column is this part's is not in the text: refused. One column alone: the enable and A are read."""
+    for mark in ("/OE", "OE#", "~OE"):
+        out, why = _gates(_125_table(mark, second=False), _125, _125_LOGIC)
+        assert out == {"1": mark, "2": "A", "3": "GND", "4": "Y", "5": "VCC"}, (mark, why)
+        out, why = _gates(_125_table(mark), _125, _125_LOGIC)
+        assert out is None and "which column is this part's package" in why, (mark, why)
+
+
+def test_gate_column_excuse_refuses_an_input_moved_onto_an_inverted_pin():
+    """The excuse also needs both pins plain (not inverted): column 2 prints A on the enable's own pin (the enable's
+    row alike in both columns) -> refused."""
+    out, why = _gates(_125_table("/OE", a2=1, oe2=1), _125, _125_LOGIC)
+    assert out is None and "column 2 prints A on pin 1" in why, why
+
+
+@lite
+def test_gate_column_excuse_needs_an_a_or_b_label_on_its_own(monkeypatch):
+    """The label guard of the excuse alone (the inverted-pin guard and pin_drawing.logic_names would refuse the same
+    table today): an enable whose KiCad pin is drawn plain, logic_names stubbed to take any label; the enable's row
+    moves to A's pin -> refused, because '/OE' is no A or B."""
+    from ecadlib import pin_drawing as PD
+    monkeypatch.setattr(PD, "logic_names", lambda pins, mapping, logic: [(n, mapping.get(n, nm)) for n, nm in pins])
+    plain = {**_125_LOGIC, "4": (1, "output", False), "1": (1, "input", False)}
+    assert _gates(_125_table("/OE", second=False), _125, plain)[0] is not None
+    out, why = _gates(_125_table("/OE"), _125, plain)
+    assert out is None and "column 2 prints /OE on pin 2" in why, why
+
+
+@lite
+def test_gate_column_excuse_at_the_release_gate(monkeypatch):
+    """The 125-type of the first test through Run.variant_agrees: held; one column: released."""
+    sym = _typed_sym("74LVC1G125", [("1", "", "input"), ("2", "", "input"), ("3", "GND", "power_in"),
+                                     ("4", "", "tri_state"), ("5", "VCC", "power_in")], fp="Package_TO_SOT_SMD:SOT-23-5")
+    sym[0][-1] = [x if not (isinstance(x, list) and x[:1] == ["pin"] and ["number", "1"] in x) else
+                  ["pin", "input", "inverted"] + x[3:] for x in sym[0][-1]]
+    assert L.logic_pins(sym)["1"] == (1, "input", True)
+    args = dict(sym_ref="74xGxx:74LVC1G125", mpn="SN74LVC1G125DBVR", case="SC-74A, SOT-753",
+                fp="Package_TO_SOT_SMD:SOT-23-5")
+    for table, want in ((_125_table("/OE", second=False), True), (_125_table("/OE"), False)):
+        _fake_pdf(monkeypatch, {3: table})
+        ok, tried = _variant(_VarRun({3: table}), sym, **args)
+        assert ok is want, tried
+
+
+# ---------------------------------------------------------------- an A / B pair on a tri-state unit (rule 6)
+def test_gate_pins_refuse_an_a_b_pair_on_a_tri_state_unit():
+    """A tri-state output's unit has an enable and one data input: a table that labels them A and B (an enable called
+    B, or A and B exchanged) does not say which pin enables the output (the 126-type, review 2026-12-09, g6_asym.py)."""
+    t = "Pin Functions\nPIN\nNAME DBV I/O DESCRIPTION\nB 1 I Input\nA 2 I Input\nGND 3 — Ground\nY 4 O Output\nVCC 5 — Supply"
+    out, why = _gates(t, _125, _126_LOGIC)
+    assert out is None and "tri-state" in why, why
+    t2 = t.replace("B 1 I", "A 1 I").replace("A 2 I", "B 2 I")
+    assert _gates(t2, _125, _126_LOGIC)[0] is None
+    g2 = [("1", ""), ("2", ""), ("3", ""), ("4", "GND"), ("5", ""), ("6", ""), ("7", ""), ("8", "VCC")]
+    g2l = {"1": (1, "input", False), "2": (1, "input", False), "6": (1, "tri_state", False), "3": (2, "tri_state", False),
+           "5": (2, "input", False), "7": (2, "input", False), "4": (3, "power_in", False), "8": (3, "power_in", False)}
+    t3 = ("Pin Functions\nPIN\nNAME DCU I/O DESCRIPTION\n1B 1 I Enable\n1A 2 I Input\n2Y 3 O Output\nGND 4 — Ground\n"
+          "2A 5 I Input\n1Y 6 O Output\n2B 7 I Enable\nVCC 8 — Supply")
+    assert _gates(t3, g2, g2l)[0] is None
+    # a plain AND (its output not tri-state) keeps its A / B pair
+    assert _gates(t, _125, {**_126_LOGIC, "4": (1, "output", False)})[0] is not None

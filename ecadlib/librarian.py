@@ -5161,9 +5161,11 @@ def table_gate_pins(text, pins, logic, col):
       - a row inside the table cannot be placed in its columns (another width), unless it is a no-connect row;
       - the column prints a number twice, or a number the symbol has no pin for, or leaves a gate pin out;
       - another column of the same size (no number above the symbol's highest pin, no ball names: not plainly
-        another package) gives any row another number, except an input moved to another input of its own gate
-        (an AND's two inputs are the same either way; pin_drawing.logic_names does not tell A from B either);
-      - the labels do not fit the gates (an output printed on an input pin, an enable with no bar, a mux's S).
+        another package) gives any row another number, except an A or a B moved to another input of its own gate,
+        neither pin inverted (an AND's two inputs are the same either way; pin_drawing.logic_names does not tell A
+        from B either; an enable '/OE' exchanged with the A is not that);
+      - the labels do not fit the gates (an output printed on an input pin, an enable with no bar, a mux's S), or a
+        tri-state output's unit has two inputs labelled A / B (an enable called B: which pin enables is not said).
     -> (pins with the gate pins named, '') or (None, why). Code only, from the PDF's text layer: no model, no cost."""
     from . import pin_text as PT, pin_drawing as PD
     pins = [(str(n).strip(), str(nm or "").strip()) for n, nm in pins or ()]
@@ -5195,14 +5197,23 @@ def table_gate_pins(text, pins, logic, col):
                 continue
             m = PD.LOGIC_LABEL.fullmatch(nm.upper())
             if m and m.group(2) in ("A", "B") and len(a) == len(b) == 1 and a[0] in logic and b[0] in logic \
-                    and logic[a[0]][:2] == logic[b[0]][:2] and logic[a[0]][1] == "input":
-                continue                      # an input moved to the other input of its own gate
+                    and logic[a[0]][:2] == logic[b[0]][:2] and logic[a[0]][1] == "input" \
+                    and not logic[a[0]][2] and not logic[b[0]][2]:
+                continue                      # an input moved to the other plain input of its own gate
             return None, (f"column {c + 1} prints {nm} on pin {', '.join(b) or 'none'}, column {col + 1} on "
                           f"{', '.join(a)}: which column is this part's package is not in the text")
     out = PD.logic_names(pins, mapping, logic)
     if any(not nm for n, nm in out if n in blank):
         return None, f"the table's labels ({', '.join(f'{mapping[n]}={n}' for n in blank)}) do not fit the " \
                      "symbol's gates (each output its gate's Y, each input an A / B)"
+    def letter(n):                            # a label's A / B / Y / OE, its marks left out (as logic_names reads it)
+        m = PD.LOGIC_LABEL.fullmatch(re.sub(r"[~/#{}\\\u0305]|_N$", "", str(mapping.get(n) or "").upper()))
+        return m.group(2) if m else ""
+    for u in {logic[n][0] for n in blank if logic[n][1] in ("tri_state", "tristate")}:
+        ab = [n for n in blank if logic[n][0] == u and logic[n][1] == "input" and letter(n) in ("A", "B")]
+        if len(ab) > 1:                       # a tri-state unit's inputs are an enable and one data input
+            return None, (f"the table labels a tri-state output's two inputs {' and '.join(mapping[n] for n in ab)}: "
+                          "which one enables the output is not in the text")
     return out, ""
 
 
