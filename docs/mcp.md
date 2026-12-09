@@ -185,6 +185,31 @@ tool_timeout_sec = 120
 Codex gives up on a tool after 60 seconds by default. ecadlib answers within 45 seconds anyway (see "Slow tools"
 below), so the default works, and `tool_timeout_sec = 120` leaves some headroom.
 
+## Which workspace, and opening the page
+
+Without `--workspace` (and without `ECADLIB_WORKSPACE` or a `[setup] workspace` in `ecadlib.toml`), `ecadlib mcp`
+uses the workspace you picked on the setup page, the one the desktop app (`ecadlib start`, the Start menu's ecadlib)
+and its page use. So what your assistant asks of you waits on that page. Only when the setup page was never saved
+does it use `./ecadlib_workspace` in the folder your assistant app started it in, as before. A `./ecadlib_workspace`
+there no longer wins over the setup page's folder for `ecadlib mcp` (the other commands keep it). `workspace_info`
+says which folder is in use and where it came from (its workspace_from), and names the setup page's folder
+(setup_page_workspace) when that is another one.
+
+When a call answers with a request for you (a sign-off, a release anyway, a paid run, a footprint edit), the
+assistant can call `open_ecadlib_page` with that request's `request_id`. It opens ecadlib's page in your browser at
+that request, under **Waiting for your answer**:
+
+- It reuses a page it started before, or an ecadlib already running for this workspace; else it starts the page
+  itself, on 127.0.0.1 only (from port 8765), where it runs as long as your assistant app keeps ecadlib running.
+- A page it starts takes your answer in the tab it opened. When ecadlib was already running (started with `ecadlib
+  start` or a menu), the tab shows what waits, and you answer in the tab ecadlib opened itself: press **Open
+  ecadlib** in the small ecadlib window.
+- It approves nothing, and the assistant cannot answer on the page: it gets back the plain address, never the
+  one-time key the browser gets, and the page takes an answer only from that browser tab.
+- Where no browser can be shown (SSH, a remote container, Linux with no desktop) it starts nothing and says to run
+  `ecadlib start --workspace ...` on the computer.
+- `part` opens the page at the request about that part; `bom` at that BOM's parts.
+
 ## xAI Grok
 
 The xAI API connects to remote MCP servers over HTTP only, so run ecadlib in HTTP mode and give it a public URL with
