@@ -428,3 +428,124 @@ def append(data, extra):
         return buf.getvalue()
     except Exception:
         return None
+
+
+# ---------------------------------------------------------------- the drawing a maker's product page lists (no search)
+# A connector maker's datasheet can be a product sheet with photos only, its drawing a PDF of its own that the product
+# page lists beside it (Neutrik, benchmark 2026-12-08: the page of NC3FBH2-DA links "st-nc3fbh2-da.PDF",
+# "NC3FBH2-DA-3.pdf" or "Drawing-NC3FBH2-DA.pdf" next to its 3D model, certificates, manuals and a catalogue section)
+PAGE_DRAWING = re.compile(r"(?i)drawing|dimension|outline|mechanical|pcb|layout|footprint|(?<![a-z0-9])st[-_ ]")
+PAGE_OTHER = re.compile(r"(?i)(?<![a-z0-9])3d|(?<![a-z])step(?![a-z])|\bstp\b|\biges?\b|certific|declaration|"
+                        r"conformit|rohs|(?<![a-z])reach(?![a-z])|manual|guide|catalog|brochure|flyer|"
+                        r"(?<!cross-)(?<!cross_)(?<!cross )(?<!cross)section|circuit|notice|\bpcn\b|warranty|"
+                        r"instruction|(?<![a-z])press(?![a-z])|news|price|packing|label|(?<![a-z])order")
+MAX_PAGE_DRAWINGS = 2
+MAX_PAGE_HTML = 4_000_000          # characters of a product page read for its links (a real page is well under 1 MB)
+# what may follow the part number in a drawing's file name: a number (a sheet or revision), a revision, or a drawing
+# word. Anything else names another part ("st-nc3fbh2-da.PDF" is NC3FBH2-DA's drawing, never NC3FBH2's)
+_NAME_TAIL = re.compile(r"\d+|REV[A-Z0-9]*|V\d+|PDF|DRAWINGS?|DWG|DIMS?|DIMENSION(?:S|AL)?|OUTLINES?|MECH(?:ANICAL)?|PCB|"
+                        r"LAYOUT|FOOTPRINT|LAND(?:PATTERN)?|PATTERN|PACKAGE|PKG")
+
+
+def names_part(text, key, name=False):
+    """Does text name the part (key: its letters and digits, upper case) as a whole? Its letters and digits make up a
+    run of whole tokens, and what follows the run is a number, a revision or a drawing word (_NAME_TAIL): in a file
+    name (name=True) everything after it, in a link's text only what is joined to it by - _ . or / ("NC3FBH2-DA
+    drawing" names NC3FBH2-DA, not NC3FBH2)."""
+    up = str(text or "").upper()
+    toks = [(m.group(), m.start(), m.end()) for m in re.finditer(r"[A-Z0-9]+", up)]
+    for i in range(len(toks)):
+        got, j = "", i
+        while j < len(toks) and len(got) < len(key):
+            got, j = got + toks[j][0], j + 1
+        if got != key:
+            continue
+        k = j
+        while k < len(toks) and (name or up[toks[k - 1][2]:toks[k][1]] in ("-", "_", ".", "/")):
+            if not _NAME_TAIL.fullmatch(toks[k][0]):
+                break
+            k += 1
+        else:
+            return True
+    return False
+
+
+class _Links:
+    """A page's links (<a href>) with their text and title / aria-label / download words, read once front to back
+    (html.parser: a page whose links are never closed is not scanned again from each one)."""
+
+    def __init__(self, text):
+        from html.parser import HTMLParser
+        self.links, self._open = [], None
+        outer = self
+
+        class P(HTMLParser):
+            def handle_starttag(self, tag, attrs):
+                if tag == "a":
+                    outer._close()
+                    outer._open = (dict((k.lower(), v or "") for k, v in attrs), [])
+
+            def handle_endtag(self, tag):
+                if tag == "a":
+                    outer._close()
+
+            def handle_data(self, data):
+                if outer._open is not None and sum(map(len, outer._open[1])) < 2000:
+                    outer._open[1].append(data)
+
+        p = P(convert_charrefs=True)
+        try:
+            p.feed(text)
+            p.close()
+        except Exception:                             # noqa: BLE001 -- what was read before a parse error is kept
+            pass
+        self._close()
+
+    def _close(self):
+        if self._open is not None:
+            a, words = self._open
+            self.links.append((a.get("href") or "", " ".join(words + [a.get(k) or "" for k in ("title", "aria-label",
+                                                                                                  "download")])))
+            self._open = None
+
+
+def page_drawings(html, base, part, have=(), hosts=()):
+    """The PDFs a maker's product page (html, served from base) links to that can be the part's own drawing, best
+    first: on the page's own host (base's, or one of hosts: where the BOM's link pointed; a leading "www." aside), the
+    whole part number in the file name or the link's text (names_part: a sibling's drawing is not the part's), never
+    the datasheet itself (have: its links) and never a 3D model, certificate, manual, catalogue, notice or packing
+    document; those whose name or text says drawing (or Neutrik's "st-") first, then those named for the part in the
+    file name. At most MAX_PAGE_DRAWINGS."""
+    from urllib.parse import unquote, urljoin, urlparse
+    text = html.decode("utf-8", "replace") if isinstance(html, bytes) else str(html or "")
+    key = re.sub(r"[^A-Z0-9]", "", re.split(r"[#/]", str(part or "").strip().upper())[0])
+    flat = lambda t: re.sub(r"[^A-Z0-9]", "", str(t or "").upper())
+
+    def host(u):
+        try:
+            h = (urlparse(u).hostname or "").lower().rstrip(".")
+        except ValueError:
+            return ""
+        return h[4:] if h.startswith("www.") else h
+    own = {h for h in map(host, (base, *hosts)) if h}
+    if len(key) < 4 or not own:
+        return []
+    seen = {flat(h) for h in have if h}
+    found = []
+    for href, said in _Links(text[:MAX_PAGE_HTML]).links:
+        try:                                          # a malformed link ("http://[::1/...") is skipped, not a crash
+            url = urljoin(base, href.split("#", 1)[0].strip())
+            path, scheme = urlparse(url).path, urlparse(url).scheme.lower()
+        except ValueError:
+            continue
+        if scheme not in ("http", "https") or not re.search(r"\.pdf$", path, re.I) or host(url) not in own or \
+                flat(url) in seen:
+            continue
+        name = unquote(path.rsplit("/", 1)[-1])
+        stem = re.sub(r"(?i)\.pdf$", "", name)
+        by_name = names_part(stem, key, name=True)
+        if not (by_name or names_part(said, key)) or PAGE_OTHER.search(name) or PAGE_OTHER.search(said):
+            continue
+        found.append((url, not (PAGE_DRAWING.search(name) or PAGE_DRAWING.search(said)), not by_name))
+        seen.add(flat(url))
+    return [u for u, *_ in sorted(found, key=lambda f: f[1:])][:MAX_PAGE_DRAWINGS]
