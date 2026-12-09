@@ -153,6 +153,11 @@ EXAMPLES = {
     "datasheet.rule_sized_pads": "footprint: the datasheet prints the holes but no pad size, so the pads were "
                                  "sized by KiCad's connector rule (the hole plus 0.5 mm of copper around it, narrower "
                                  "where the pins are close); check them against the maker's recommended land",
+    "datasheet.tht_copper_unread": "footprint: the datasheet prints the hole but no pad size for pin pads 1, 2, 3; "
+                                   "KiCad's connector rule (the hole plus 0.5 mm of copper) is KiCad's own land only for "
+                                   "the pins of a pin header in rows at 2.5 mm or less whose holes are the drill the read "
+                                   "gives, so these pads would be a guess at the maker's land: draw them from the maker's "
+                                   "recommended land, or pick a footprint",
     "datasheet.joined_land": "joined_pins: pins 5,6,7,8 and the exposed pad are one pad on the maker's land; that merged "
                              "pad is built, not the standard table's separate pads, so the footprint matches the symbol's "
                              "one pin for it",
