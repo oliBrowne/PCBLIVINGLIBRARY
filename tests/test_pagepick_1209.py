@@ -280,6 +280,11 @@ def test_a_part_with_no_own_package_token_continues_its_pin_page_only_where_the_
     texts[13] = texts[13].replace("Pin Configurations", "TABLE 3-1: TESTRS232E PIN LIST")
     pages, why = R.pick_pages(texts, 6, "TESTRS232ECPE+", "TESTRS232ECPE+")
     assert any("pin table (continued" in w for w in why.get(15, [])), (pages, why)
+    # a continued table that is no pin table (LAN8720A's buffer types, held on the pin page with its pins) is not
+    texts[13] += "\nTABLE 3-2: BUFFER TYPES\nBUFFER TYPE DESCRIPTION\nIS Schmitt-triggered input"
+    texts[14] = "Note 2-5 The digital signals are not 5V tolerant.\nP Power pin\nTABLE 3-2: BUFFER TYPES (CONTINUED)\n"
+    pages, why = R.pick_pages(texts, 6, "TESTRS232ECPE+", "TESTRS232ECPE+")
+    assert 14 in pages and not any("continued" in w for w in why.get(15, [])), (pages, why)
 
 
 def test_a_pin_page_listing_the_members_names_each_of_them():

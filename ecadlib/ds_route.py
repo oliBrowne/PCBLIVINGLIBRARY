@@ -1047,8 +1047,9 @@ def pick_pages(texts, budget, part=None, package=None, marks=None, first=None):
             # holds: ST's text layer puts the caption after the rows (STM32G071RBT6 p43-48, clear-rate run 2026-12-01:
             # the 64-pin table's first rows were sent, the read stopped at pin 17 and built nothing)
             cont = CONTINUED.search(t[:300]) or any(m.group(1) in tables for m in _CAPTION_CONT.finditer(t))
-            if rows[j]["other"] or not (TABLE["pinout"].search(t) or cont) or anyone and not cont:
-                break
+            if rows[j]["other"] or not (TABLE["pinout"].search(t) or cont) or anyone and not (cont and rows[j]["pinout"]):
+                break                                 # (no token: a continued table that is a pin table, never
+                                                      # LAN8720A's "TABLE 2-9: BUFFER TYPES (CONTINUED)" after its pins)
             tables |= set(_TABLE_NO.findall(t))
             if len(keep) >= budget and j + 1 not in keep and extra < PIN_TABLE_EXTRA and cont:
                 keep.append(j + 1)                    # a pin table marked "(continued)" goes in whole, past the
