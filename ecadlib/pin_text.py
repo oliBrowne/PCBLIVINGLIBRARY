@@ -728,10 +728,9 @@ def _bar_num(w):
     return w[1:] if re.fullmatch(r"#\d{1,3}", w) else w
 
 
-def _drawn_low(lines, name, num):
-    """Is `name` on the row of pin `num` printed with a bar over it, as the reader sees the page (bar_rows' lines)?
-    True / False when every line that has the name within three words of the number says the same, else None (the
-    row was not found, or two lines differ)."""
+def _bar_hits(lines, name, num):
+    """Every sight of `name` on a row of pin `num`, as the reader sees the page (bar_rows' lines): [barred?], one for
+    each line that has the name within three words of the number."""
     target, hits = norm_name(name), []
     for line in lines or ():
         at = [i for i, (_, w, _) in enumerate(line) if str(num) in _numbers(_bar_num(w))]
@@ -739,6 +738,14 @@ def _drawn_low(lines, name, num):
                 if at and i not in at and norm_name(w.strip(",;:()")) == target]
         if mine and min(mine)[0] <= 3:                 # the copy nearest the number (two as near, a drawing printed
             hits += [b for d, b in mine if d == min(mine)[0]]   # twice on one line: both count)
+    return hits
+
+
+def _drawn_low(lines, name, num):
+    """Is `name` on the row of pin `num` printed with a bar over it, as the reader sees the page (bar_rows' lines)?
+    True / False when every line that has the name within three words of the number says the same, else None (the
+    row was not found, or two lines differ)."""
+    hits = _bar_hits(lines, name, num)
     return None if not hits or len(set(hits)) > 1 else hits[0]
 
 
@@ -748,7 +755,11 @@ def _marks(pins, rows, col, pages, bars=None):
     has 'Q' twice. -> None when no mark is in doubt, else the verdict: 'disagreed' when the PDF marks a pin active
     low (in its text, or a bar drawn over that row's name: bars) and the symbol does not; 'unchecked' when the symbol
     marks a pin active low, or has the same name with and without the mark on two pins, and neither the text nor a
-    drawn bar shows which row is the barred one."""
+    drawn bar shows which row is the barred one.
+    And 'unchecked' when the symbol's pin has no mark and the PDF could not show that it has none (review 2026-12-09,
+    A1: a bar that was not seen counted as no bar): the page prints the pin both with a bar and without (two devices'
+    rows in one table); the name is printed with a bar on the page and its own row was not found (a number column
+    stored as one word); or the name is printed sideways (a landscape table: bar_rows sees no bar there)."""
     from .eval.score import active_low
     names = [nm for _, nm in pins]
     low = {n: active_low(nm, names) for n, nm in pins}
@@ -760,17 +771,28 @@ def _marks(pins, rows, col, pages, bars=None):
         seen = bars(pages) if bars else {}
     except Exception:
         seen = {}
-    lines = [ln for pg in pages for ln in (seen or {}).get(pg) or ()]
-    flipped, unsettled = [], []
+    seen = seen or {}
+    lines = [ln for pg in pages for ln in seen.get(pg) or ()]
+    barred = {norm_name(w.strip(",;:()")) for ln in lines for _, w, b in ln if b}       # names printed with a bar
+    turned = set().union(*[set((seen.get("turned") or {}).get(pg) or ()) for pg in pages])
+    sideways = any(pg in (seen.get("sideways") or ()) for pg in pages)
+    flipped, unsettled, both, apart, unseen = [], [], [], [], []
     for n, nm in pins:
         twins = [m for m in group[norm_name(nm)] if m != n]
         pair = any(low[m] != low[n] for m in twins)             # Q beside ~{Q}
-        bar = _drawn_low(lines, nm, n) if lines else None
+        hits = _bar_hits(lines, nm, n) if lines else []
+        bar = None if not hits or len(set(hits)) > 1 else hits[0]
         pdf = True if printed[n] or bar else False if bar is False or any(printed[m] for m in twins) else None
         if pdf and not low[n]:
             flipped.append(f"pin {n} {nm}")
         elif low[n] and not pdf or pair and pdf is None:
             unsettled.append(f"pin {n} {nm}")
+        elif not low[n] and not printed[n] and len(set(hits)) > 1:
+            both.append(f"pin {n} {nm}")
+        elif not low[n] and not printed[n] and not hits and norm_name(nm) in barred:
+            apart.append(f"pin {n} {nm}")
+        elif not low[n] and not printed[n] and not hits and (sideways or norm_name(nm) in turned):
+            unseen.append(f"pin {n} {nm}")
     page = pages[0]
     if flipped:
         return {"status": "disagreed", "page": page,
@@ -781,6 +803,20 @@ def _marks(pins, rows, col, pages, bars=None):
                 "why": f"the pin numbers agree with page {page}, but the text layer cannot show an active-low bar (a "
                        f"drawn line), and {'no bar is drawn over the name on the row of' if lines else 'there is no PDF to look for the bar of'} "
                        f"{', '.join(unsettled[:4])}"}
+    if both:
+        return {"status": "unchecked", "page": page,
+                "why": f"the pin numbers agree with page {page}, but it prints {', '.join(both[:4])} both with an "
+                       "active-low bar and without one (two rows of the table, or a row and a drawing): which is this "
+                       "part's is not settled"}
+    if apart:
+        return {"status": "unchecked", "page": page,
+                "why": f"the pin numbers agree with page {page}, but it prints {', '.join(apart[:4])} with an active-low "
+                       "bar somewhere, and the pin's own row was not found to see whether the bar is this pin's"}
+    if unseen:
+        return {"status": "unchecked", "page": page,
+                "why": f"the pin numbers agree with page {page}, but its table is printed sideways on the page, where an "
+                       f"active-low bar drawn over a name cannot be seen ({', '.join(unseen[:4])}"
+                       f"{' ...' if len(unseen) > 4 else ''})"}
     return None
 
 
@@ -1011,8 +1047,10 @@ def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), b
         return {"status": "unchecked", "why": "the PDF has no text layer (scanned?)"}
     if ep:                                             # the exposed pad, printed by name with no number: matched
         v = check(page_texts, every, figures, pin_count, part, package, bars, blank, _ep=False)
-        if v["status"] in ("agreed", "disagreed") or v.get("doubt"):
-            return v                                   # (only when the plain check finds no table at all)
+        if v["status"] in ("agreed", "disagreed") or v.get("doubt") or "page" in v:
+            return v                                   # (only when the plain check finds no table at all: one that
+            #                                            prints every pin with its number and leaves a no-connect pin
+            #                                            or a bar open says so, not 'the exposed pad is not printed')
         pins = [p for p in pins if p != ep]            # after the table that names the others agrees (_ep_printed)
     loose = loose_names(pins)
     mine = package_families(package)
@@ -1811,7 +1849,10 @@ def bar_rows(pdf_bytes, pages):
     """{page: lines} for the 1-based pages: each line the words on it as the reader sees them, left to right,
     [(x, word, barred)]. barred: the word is printed with a bar over it (active low), which the text layer does not
     carry: a thin line drawn over it, a font that draws the bar, or combining overlines (ecadlib.pdf_overline reads
-    them; here by position, row by row). {} when the PDF cannot be read."""
+    them; here by position, row by row). {} when the PDF cannot be read.
+    A word whose letters run up or down the page as the PDF stores it (a landscape page, a table printed sideways)
+    stands on no line and no bar over it is seen: such words are left out of the lines and given under "turned":
+    {page: the names printed that way}; "sideways": the pages most of whose words are (review 2026-12-09, A1)."""
     try:
         import ctypes
         import pypdfium2 as pdfium
@@ -1836,7 +1877,7 @@ def bar_rows(pdf_bytes, pages):
                 def font_bar(i):
                     R.FPDFText_GetFontInfo(tp.raw, i, buf, 256, ctypes.byref(flags))
                     return bool(OV.FONT_BAR.search(buf.value.decode("latin-1", "replace")))
-                words = []
+                words, sideways, upright = [], set(), 0
                 for m in re.finditer(r"\S+", text):
                     core = re.search(r"[A-Za-z0-9].*[A-Za-z0-9]|[A-Za-z0-9]", re.sub("[̅¯]", " ", m.group()))
                     if not core:
@@ -1854,8 +1895,17 @@ def bar_rows(pdf_bytes, pages):
                         or bool(drawn) and OV._under_bar(tp, drawn, a, b) \
                         or bool(drawn) and 0 < head < len(keep) and all(z < 0.9 * size[0] for z in size[head:]) \
                         and OV._under_bar(tp, drawn, keep[0], keep[head - 1] + 1)
+                    if len(box) > 1 and abs(box[-1][1] + box[-1][3] - box[0][1] - box[0][3]) \
+                            > abs(box[-1][0] + box[-1][2] - box[0][0] - box[0][2]):
+                        sideways.add(norm_name(m.group().strip(",;:()")))     # its letters run up or down the page as
+                        continue                                              # stored: on no line, under no bar seen here
+                    upright += len(box) > 1
                     words.append((box[0][0], (box[0][1] + box[0][3]) / 2, max(q[3] - q[1] for q in box), m.group(), barred,
                                   box[-1][2], len(keep)))
+                if sideways:
+                    out.setdefault("turned", {})[p] = sideways
+                    if len(sideways) >= max(upright, 3):
+                        out.setdefault("sideways", set()).add(p)
                 lines = []
                 for x, y, h, w, barred, right, k in sorted(words, key=lambda r: (-r[1], r[0])):
                     if lines and abs(lines[-1][0] - y) <= 0.5 * max(h, lines[-1][1]):

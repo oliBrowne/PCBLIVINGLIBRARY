@@ -18,6 +18,9 @@ finding has its pages here, and they must stay held:
      pins: 27 s -> 48 s). A page's rows are kept, and its names are looked up in an index made once.
   A2 (on main too) a table titled for another device of the family confirmed this part: UCC27512's list for
      UCC27511DBVR agreed with 'Pin Functions - UCC27512' although the page titles another table for UCC27511.
+  A1 (on main too) an active-low bar that could not be seen counted as no bar: on a table printed sideways (a landscape
+     page), on a name whose row was not found (the number column stored as one word), on a pin the page prints both
+     with a bar and without. A read that dropped the bar agreed.
   7  any 'a-b' first on a line became a run of pins ('1-4 Gbps', '10-20 mA'). A run is read only in a no-connect row.
   8  a no-connect row that orders its pins tied ('N.C. Must be connected to ground') read like an agreement.
 """
@@ -520,6 +523,139 @@ def test_a_table_titled_for_this_part_still_confirms_it():
     assert PT.check({6: UCC_PAGE}, R512, pin_count=6, part="XYZ512DRSR")["status"] == "agreed"
     for bad, wrong in _wrong_reads(R512):
         assert PT.check({6: UCC_PAGE}, wrong, pin_count=6, part="UCC27512DRSR")["status"] != "agreed", bad
+
+
+# ---- A1: a bar that could not be seen ----------------------------------------------------------------------------------
+
+SWITCH = "PIN NAME FUNCTION\n1 OUT Output\n2 GND Ground\n3 RESET Reset input\n4 EN Enable input\n5 IN Input\n"
+SWITCH_PINS = [(1, "OUT"), (2, "GND"), (3, "RESET"), (4, "EN"), (5, "IN")]
+
+
+def _seen(*rows, **more):
+    """bar_rows' answer for page 1: each row the words the reader sees on one line, a word with '!' before it barred."""
+    lines = [[(10.0 * i, w.lstrip("!"), w.startswith("!")) for i, w in enumerate(row.split())] for row in rows]
+    return lambda pages: {1: lines, **more}
+
+
+def test_a_bar_seen_on_the_pins_row_or_not_at_all_is_as_before():
+    plain = _seen("1 OUT Output", "2 GND Ground", "3 RESET Reset input", "4 EN Enable input", "5 IN Input")
+    assert PT.check({1: SWITCH}, SWITCH_PINS, bars=plain, pin_count=5)["status"] == "agreed"
+    barred = _seen("1 OUT Output", "2 GND Ground", "3 !RESET Reset input", "4 EN Enable input", "5 IN Input")
+    assert PT.check({1: SWITCH}, SWITCH_PINS, bars=barred, pin_count=5)["status"] == "disagreed"
+    low = [(n, "~{RESET}" if nm == "RESET" else nm) for n, nm in SWITCH_PINS]
+    assert PT.check({1: SWITCH}, low, bars=barred, pin_count=5)["status"] == "agreed"
+    # a row that is not found, and no bar on that name anywhere on the page: nothing to doubt (a name of two words,
+    # a number printed '03')
+    loose = _seen("1 OUT Output", "2 GND Ground", "03 RESET Reset input", "4 EN Enable input", "5 IN Input")
+    assert PT.check({1: SWITCH}, SWITCH_PINS, bars=loose, pin_count=5)["status"] == "agreed"
+    # no PDF at all (the text alone): as before
+    assert PT.check({1: SWITCH}, SWITCH_PINS, pin_count=5)["status"] == "agreed"
+
+
+def test_a_name_printed_with_a_bar_whose_row_is_not_found_is_not_settled():
+    """The PDF stores the number column as one word ('12345'), so no line has RESET beside its number: the bar over
+    RESET is seen, and it is this pin's as far as anyone can tell."""
+    column = _seen("12345", "OUT Output", "GND Ground", "!RESET Reset input", "EN Enable input", "IN Input")
+    v = PT.check({1: SWITCH}, SWITCH_PINS, bars=column, pin_count=5)
+    assert v["status"] == "unchecked" and "pin 3 RESET" in v["why"] and "bar" in v["why"], v
+    # ... and a symbol that has the bar is not confirmed by it either (as before: its row was not found)
+    low = [(n, "~{RESET}" if nm == "RESET" else nm) for n, nm in SWITCH_PINS]
+    assert PT.check({1: SWITCH}, low, bars=column, pin_count=5)["status"] == "unchecked"
+
+
+def test_a_pin_printed_with_a_bar_and_without_is_not_settled():
+    """TI TPS2041B / TPS2051B: one table, 'EN 4' twice, barred for the device that switches on at low and plain for the
+    other. A read 'EN' with no bar is right for one of them only, and the rows do not say which this part is."""
+    both = SWITCH.replace("4 EN Enable input\n", "4 EN Enable input, logic low turns on power switch\n"
+                                                  "4 EN Enable input, logic high turns on power switch\n")
+    seen = _seen("1 OUT Output", "2 GND Ground", "3 RESET Reset input", "4 !EN Enable input, logic low turns on",
+                 "4 EN Enable input, logic high turns on", "5 IN Input")
+    v = PT.check({1: both}, SWITCH_PINS, bars=seen, pin_count=5)
+    assert v["status"] == "unchecked" and "pin 4 EN" in v["why"], v
+    low = [(n, "~{EN}" if nm == "EN" else nm) for n, nm in SWITCH_PINS]
+    assert PT.check({1: both}, low, bars=seen, pin_count=5)["status"] == "unchecked"
+    # the package's pin count not known: the highest pin could be an exposed pad, but the table prints it with its
+    # number, so the reason given is the bar and not 'the exposed pad is not printed'
+    v = PT.check({1: both}, SWITCH_PINS, bars=seen, blank=True)
+    assert v["status"] == "unchecked" and "pin 4 EN" in v["why"] and "exposed pad" not in v["why"], v
+
+
+def test_a_table_printed_sideways_shows_no_bars():
+    """A landscape page: the PDF stores it on its side, a bar over a name is an upright stroke there and is not seen.
+    bar_rows says which pages (and which names) are printed sideways, and nothing printed there agrees."""
+    sideways = lambda pages: {1: [], "sideways": {1}, "turned": {1: {"OUT", "GND", "RESET", "EN", "IN"}}}
+    v = PT.check({1: SWITCH}, SWITCH_PINS, bars=sideways, pin_count=5)
+    assert v["status"] == "unchecked" and "sideways" in v["why"], v
+    # a sideways table on a page whose other text is upright: the names printed sideways
+    some = lambda pages: {1: [[(0.0, "Features", False)], [(0.0, "1", False), (9.0, "A", False)]], "turned": {1: {"RESET", "EN"}}}
+    v = PT.check({1: SWITCH}, SWITCH_PINS, bars=some, pin_count=5)
+    assert v["status"] == "unchecked" and "sideways" in v["why"], v
+    # (words printed sideways that are none of the pins' names: a margin note)
+    note = lambda pages: {1: _seen("1 OUT Output", "2 GND Ground", "3 RESET Reset input", "4 EN Enable input",
+                                   "5 IN Input")(pages)[1], "turned": {1: {"DRAFT", "CONFIDENTIAL"}}}
+    assert PT.check({1: SWITCH}, SWITCH_PINS, bars=note, pin_count=5)["status"] == "agreed"
+
+
+def _page(items, bars=(), turned=False):
+    """A one-page PDF: items (x, y, size, text) and bars (x0, x1, y: thin lines) as the reader sees them. turned: the
+    page is stored on its side (/Rotate 90), every run of text and every bar turned with it."""
+    import io
+    if turned:
+        content = b" ".join(b"BT /F1 %g Tf 0 1 -1 0 %g %g Tm (%s) Tj ET" % (sz, 612 - y, x, t.encode()) for x, y, sz, t in items)
+        lines = [b"%g %g m %g %g l" % (612 - y, a, 612 - y, b) for a, b, y in bars]
+    else:
+        content = b" ".join(b"BT /F1 %g Tf %g %g Td (%s) Tj ET" % (sz, x, y, t.encode()) for x, y, sz, t in items)
+        lines = [b"%g %g m %g %g l" % (a, y, b, y) for a, b, y in bars]
+    if lines:
+        content += b" 0.5 w " + b" ".join(lines) + b" S"
+    objs = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792]" + (b" /Rotate 90" if turned else b"")
+            + b" /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+            b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream",
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    out, offs = io.BytesIO(), []
+    out.write(b"%PDF-1.4\n")
+    for i, o in enumerate(objs, 1):
+        offs.append(out.tell())
+        out.write(b"%d 0 obj\n" % i + o + b"\nendobj\n")
+    x = out.tell()
+    out.write(b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1) + b"".join(b"%010d 00000 n \n" % o for o in offs))
+    out.write(b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, x))
+    return out.getvalue()
+
+
+def _pin_page(bar_on=None, turned=False, upright=()):
+    rows = [("1", "VDD", "Supply"), ("2", "RESET", "Reset input"), ("3", "GND", "Ground"), ("4", "OUT", "Output")]
+    items, bars, y = [(100, 520, 10, "Pin Name Function")], [], 500
+    for num, name, what in rows:
+        items += [(100, y, 10, num), (140, y, 10, name), (230, y, 10, what)]
+        if name == bar_on:
+            bars.append((140, 140 + 6.9 * len(name), y + 8.5))
+        y -= 20
+    return _page(items + list(upright), bars, turned)
+
+
+def test_a_landscape_pin_table_does_not_agree_with_a_read_that_may_have_dropped_a_bar():
+    try:
+        import pypdfium2  # noqa: F401
+    except ImportError:
+        return
+    pins = [("1", "VDD"), ("2", "RESET"), ("3", "GND"), ("4", "OUT")]
+    # upright: no bar agrees, a bar over RESET that the read dropped disagrees
+    assert PT.check_pdf(_pin_page(), pins, pin_count=4, blank=True)["status"] == "agreed"
+    assert PT.check_pdf(_pin_page("RESET"), pins, pin_count=4, blank=True)["status"] == "disagreed"
+    # the same two pages stored on their side: the bar cannot be seen, with it or without it nothing agrees
+    for bar in ("RESET", None):
+        data = _pin_page(bar, turned=True)
+        seen = PT.bar_rows(data, [1])
+        assert seen.get("sideways") == {1} and {"VDD", "RESET", "GND", "OUT"} <= seen["turned"][1], seen
+        assert not any(w in ("VDD", "RESET", "GND", "OUT") for line in seen[1] for _, w, _ in line), seen[1]
+        v = PT.check_pdf(data, pins, pin_count=4, blank=True)
+        assert v["status"] == "unchecked" and "sideways" in v["why"], (bar, v)
+        assert PT.row_bars(data, pins) == {}
+    # an upright page keeps its answer: no page is called sideways for a few words printed up its margin
+    seen = PT.bar_rows(_pin_page("RESET"), [1])
+    assert "sideways" not in seen and "turned" not in seen and any(w == "RESET" and b for line in seen[1] for _, w, b in line)
 
 
 if __name__ == "__main__":
