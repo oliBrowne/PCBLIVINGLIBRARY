@@ -69,16 +69,34 @@ Answer with one line of JSON and nothing after it:
 {{"urls": ["<best direct PDF link>", "<second choice>", ...]}}"""
 
 
+# the part is an FPGA or CPLD whose datasheet has no ball map: the maker publishes each device's pin-out as a file of
+# its own (110-part benchmark 2026-12-07: Altera's MAX II pin information PDFs, Lattice's iCE40 pinout spreadsheets,
+# Microchip's IGLOO2 pin assignment tables). Any file type is a candidate; pinout_files.read takes only a table that
+# names the device and has this package's column
+PINOUT_PROMPT = """Find the pin-out file for the electronic part {mpn}{maker}{package}.
+
+Its datasheet has no ball map{refs}. Makers of FPGAs and CPLDs publish each device's pin-out (which signal is on
+which pin or ball of each package) as a file of its own: a spreadsheet (XLSX, XLS, CSV), a text table (TXT) or a PDF
+table, often called the device's pin-out, pin information, pin assignment table or package pin list. I need direct
+links to that file for this exact device (not another density of the family) that has a column for this package.
+Prefer the manufacturer's own site. Never give a datasheet aggregator or mirror site, and never a change notice.
+
+Answer with one line of JSON and nothing after it:
+{{"urls": ["<best direct link>", "<second choice>", ...]}}"""
+
+
 def tool_type(model):
     from . import datasheet as D
     return TOOL if D.base_model(model) in NEW_TOOL_MODELS else TOOL_BASIC
 
 
 def request_body(mpn, model, maker=None, package=None, max_uses=MAX_USES, kind="datasheet", refs=()):
-    """kind: "datasheet" (the part's datasheet) or "package" (its package drawing, PACKAGE_PROMPT; refs: the
-    document numbers the datasheet gives for it)."""
-    said = f"; it names the document {', '.join(refs)} for it" if refs else ""
-    text = (PACKAGE_PROMPT if kind == "package" else PROMPT).format(
+    """kind: "datasheet" (the part's datasheet), "package" (its package drawing, PACKAGE_PROMPT; refs: the
+    document numbers the datasheet gives for it) or "pinout" (an FPGA's pin-out file, PINOUT_PROMPT; refs: the
+    device and the package code)."""
+    said = (f" (the device is {refs[0]}, the package {refs[1]})" if len(refs or ()) > 1 else "") if kind == "pinout" \
+        else f"; it names the document {', '.join(refs)} for it" if refs else ""
+    text = {"package": PACKAGE_PROMPT, "pinout": PINOUT_PROMPT}.get(kind, PROMPT).format(
         mpn=mpn, maker=f" made by {maker}" if maker else "", package=f" (package {package})" if package else "",
         refs=said)
     from . import datasheet as D
@@ -144,18 +162,25 @@ def rank(urls, maker=None):
 
 def links_in(content):
     """The answer's links, in its order, then the PDF-looking links of the search results (.pdf, or "datasheet" in the
-    path: never the host's name); never an aggregator's (AGGREGATORS). -> [url]"""
+    path: never the host's name); never an aggregator's (AGGREGATORS). -> [url]. An answer of any other shape (a
+    "urls" that is no list, a block that is no object) gives the links it has, never an error: the search was paid
+    for."""
     said, found = [], []
-    for b in content or []:
-        if b.get("type") == "text":
-            m = re.findall(r"\{[^{}]*\"urls\"[^{}]*\}", b.get("text") or "")
+    for b in content if isinstance(content, list) else []:
+        if not isinstance(b, dict):
+            continue
+        if b.get("type") == "text" and isinstance(b.get("text"), str):
+            m = re.findall(r"\{[^{}]*\"urls\"[^{}]*\}", b["text"])
             for blob in m[-1:]:
                 try:
-                    said += [u for u in json.loads(blob).get("urls") or [] if isinstance(u, str)]
+                    got = json.loads(blob)
                 except ValueError:
                     said += URL_RE.findall(blob)
+                    continue
+                urls = got.get("urls") if isinstance(got, dict) else None
+                said += [u for u in (urls if isinstance(urls, list) else [urls]) if isinstance(u, str)]
         elif b.get("type") == "web_search_tool_result" and isinstance(b.get("content"), list):
-            found += [r.get("url") for r in b["content"] if isinstance(r, dict) and r.get("url")
+            found += [r["url"] for r in b["content"] if isinstance(r, dict) and isinstance(r.get("url"), str)
                       and re.search(r"\.pdf$|datasheet", _split(r["url"])[1], re.I)]
     return [u for u in dict.fromkeys(u.strip().rstrip(".,;") for u in said + found)
             if u.startswith("http") and not aggregator(u)]

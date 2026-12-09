@@ -77,6 +77,7 @@ M.error("no_api_key")                                   # (what went wrong, how 
 |---|---|
 | `files.no_symbol`, `files.no_footprint` | No source had the symbol / footprint. |
 | `files.missing`, `files.unreadable` | A library file is gone or damaged (cannot be released anyway). |
+| `files.missing_package` | A library file could not be checked: a Python package it needs (olefile) is not installed. |
 | `pins.pin_without_pad`, `pins.pad_without_pin`, `pins.no_pins`, `pins.no_pads` | Symbol pins and footprint pads do not match. |
 | `footprint.*` | The footprint check: overlapping pads, pads too close, no pin 1, clockwise numbering, ball rows, silkscreen, courtyard. |
 | `height.missing`, `height.out_of_range` | No 3D height, or one outside the usual range for the package. |

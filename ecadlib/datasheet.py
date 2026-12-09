@@ -79,6 +79,7 @@ SETTINGS = {"model": MODEL, "effort": "high", "api_key_env": "ANTHROPIC_API_KEY"
             "download": "auto",                             # a refused PDF link: other ways to download it (ecadlib.pdf_fetch)
             "web_search": True, "web_search_model": "", "web_search_max_uses": 3,   # no link worked: ecadlib.ds_search
             "web_search_package": False,                    # ... and for a package drawing the datasheet lacks
+            "web_search_pinout": True,                      # ... and for a ball-grid part's pin-out file (pinout_files)
             "handoff": "auto", "handoff_wait_s": 180, "downloads_folder": "",   # ... last, your own browser
             "reader": "api"}                                # "assistant": your own assistant reads it, nothing sent (ds_assistant)
 READERS = ("api", "assistant")
@@ -194,6 +195,20 @@ SEARCHED = ("datasheet found by a web search, billed to your API key (cost.jsonl
 
 
 NO_LINK = "the search found no PDF link"
+PINOUT_FILES = 4                                      # pin-out files a part's read downloads (Reader._pinout_candidates)
+PINOUT_DOWNLOADS = 12                                 # and the downloads it makes for them at most: pages, files, links
+PINOUT_AFTER_PAGES = 6                                # of them left by the product pages for the links kept and a search
+PINOUT_AFTER_KEPT = 3                                 # and by the links kept for a search's
+
+
+def _flat(text, n=160):
+    """A downloaded file's own words in a review line (a sheet's name, a column's heading, a cell): one line, cut."""
+    return re.sub(r"\s+", " ", str(text)).strip()[:n]
+
+
+def _shown(url):
+    """A link as a review line writes it: no space in it (the line's message pattern ends the link at one)."""
+    return re.sub(r"\s", lambda m: "%{:02X}".format(ord(m.group())), str(url or ""))
 
 
 def settings(rules=None):
@@ -204,7 +219,7 @@ def settings(rules=None):
     if env in READERS:                                # one run read by your own assistant (or by the API) whatever the rules say
         cfg["reader"] = env
     if os.environ.get("ECADLIB_NO_WEB_SEARCH"):       # one run with no billed search, whatever the rules say
-        cfg["web_search"] = cfg["web_search_package"] = False
+        cfg["web_search"] = cfg["web_search_package"] = cfg["web_search_pinout"] = False
     return cfg
 
 
@@ -224,7 +239,13 @@ class DatasheetError(Exception):
 
 
 class AssistantPending(DatasheetError):
-    """[datasheet] reader = "assistant": the read's pages are in their folder and no answer.json is there yet."""
+    """[datasheet] reader = "assistant": the read's pages are in their folder and no answer.json is there yet. Its
+    text is the plain sentence a person and the assistant see (ds_assistant.pending_line); rid: the read's id (its
+    folder's name)."""
+
+    def __init__(self, msg, rid=None):
+        super().__init__(msg)
+        self.rid = rid
 
 
 class APIError(DatasheetError):
@@ -1170,6 +1191,19 @@ def message_text(msg):
                    if isinstance(b, dict) and b.get("type") == "text")
 
 
+def _schema_error(e):
+    """A jsonschema error -> "$.a.b: message", from the deepest error under it (e.context, skipping the bare type
+    errors of the other branches). A pad_table body given as x/y/w/h was refused as "{...the whole table...} is not
+    valid under any of the given schemas", cut at 200 characters before the field was named (MCP test 2026-12-04)."""
+    while e.context:
+        subs = [c for c in e.context if c.validator != "type"] or list(e.context)
+        e = max(subs, key=lambda c: len(c.absolute_path))
+    msg = e.message
+    if len(msg) > 160 and e.validator in ("anyOf", "oneOf", "additionalProperties", "type"):
+        r = repr(e.instance)                          # the message starts with the whole value: keep what it says of it
+        msg = (r[:60] + "..." + msg[len(r):]) if msg.startswith(r) else msg[:157] + "..."
+    return "$" + "".join(f"[{p}]" if isinstance(p, int) else f".{p}" for p in e.absolute_path) + ": " + msg
+
 # the feedback turn's line for an answer whose package.other_json came back empty ("x", "{}"): pin_count, the land, the
 # pins' places and a tab go there, so nothing of them was given (BCV61, C3D08060G, KBU4A, GBU4A, SM13B-GHS-TB: 12-07
 # benchmark run, each with the facts in its notes or on its pages). It asks for what is printed and lets the answer
@@ -1231,11 +1265,11 @@ def parse_message(msg):
         raise DatasheetError(f"response {bad} is not a finite number; rejected")
     try:
         import jsonschema
-        errs = [e.message for e in jsonschema.Draft202012Validator(output_schema()).iter_errors(ext)]
+        errs = [_schema_error(e) for e in jsonschema.Draft202012Validator(output_schema()).iter_errors(ext)]
     except ImportError:                               # same contract by hand: a missing field is an error, not a KeyError
         errs = [e for e in [check_shape(ext, output_schema())] if e]
     if errs:
-        raise DatasheetError(f"response does not match the output schema; rejected: {errs[0][:200]}")
+        raise DatasheetError(f"response does not match the output schema; rejected: {errs[0][:300]}")
     pkg = ext.get("package") if isinstance(ext.get("package"), dict) else {}
     for k in COUNT_FIELDS:                            # the schema has no maximum (a change to it re-keys the cache):
         v = pkg.get(k)                                # pin_count 100000000 ran for a minute and ran out of memory
@@ -1328,7 +1362,21 @@ def _pg(page, offset):
     original page numbers that were sent (auto page selection)."""
     if isinstance(offset, list):                      # a page that was not sent maps to no original page
         return offset[page - 1] if isinstance(page, int) and 1 <= page <= len(offset) else None
-    return page + (offset or 0)
+    return page + (offset or 0) if isinstance(page, int) else None   # (pins from a pin-out file: no page)
+
+
+def _as_sent(pages, offset):
+    """Datasheet pages -> "page 6 of the attached PDF (datasheet page 93)", the words for a model that was sent only
+    some pages (its PDF counts from 1); "page 3" when the numbers are the same. The feedback turn said "page 93" to a
+    model sent 6 pages (e2e 2026-12-07)."""
+    pages = list(pages)
+    if isinstance(offset, list):
+        idx = [offset.index(p) + 1 if p in offset else None for p in pages]
+    else:
+        idx = [p - offset if isinstance(p, int) and isinstance(offset, int) else p for p in pages]
+    if not pages or any(not isinstance(i, int) or i < 1 for i in idx) or idx == pages:
+        return f"page {', '.join(map(str, pages))}"
+    return f"page {', '.join(map(str, idx))} of the attached PDF (datasheet page {', '.join(map(str, pages))})"
 
 
 def _cited_pages(ext):
@@ -1402,6 +1450,9 @@ def to_spec(pkg, part, datasheet, model, offset, review):
     review += [r for r in hrev if not r.endswith(": no value printed")]
     if h and "max" in h:
         spec["height_max"] = h["max"]
+    elif h and "nom" in h:                            # SK6812-EC20 0.65 mm got a 1.10 mm body (2026-12-05)
+        spec["height_max"] = h["nom"]
+        review.append(f"height_max: only a nominal height ({h['nom']:g} mm) is printed; the 3D body uses it")
     elif h:
         unres.append("height_max")
     if "height_max" not in spec:                      # TLP2361 (2026-10-19) was held "left height_max unresolved"
@@ -1481,16 +1532,29 @@ SOT_NAMES = re.compile(r"(?i)\b(?:T?SOT-?23|SC-?70|SC-?59|SC-?74A|SOT-?(?:323|34
 SOT_COUNT = re.compile(r"(?i)\b(?:T?SOT-?23|SC-?70|SC-?59|SC-?88A?)[- ]?(\d{1,2})(?:L|-?LEAD|-?PIN)?\b|\b(SC-?74|SOT-?457|SOT-?363|SC-?88)(?![0-9A])")
 
 
+# another outline family named anywhere in the read's texts (TO-236 is the SOT-23's own JEDEC name). The families
+# that are also words ('a voltage dip', 'sop') count as a package name only: in capitals, or with a pin count
+SOT_OTHER = re.compile(r"(?i)\bSOT-?\d{2,3}|\bTO-?\d{2,3}|\bD2?-?PAK\b|\bSOD-?\d{2,3}|"
+                       r"\b[A-Z]{0,3}(?:SOIC|QFN|DFN|QFP)(?![A-Z])|"
+                       r"\b(?:H?TSSOP|SSOP|MSOP|HSOP|PSOP|QSOP|T?VSOP|VSSOP|[WVUX]SON|[PCS]DIP)(?![A-Z])|"
+                       r"(?-i:\b[A-Z]{0,3}(?:SOP|SON|DIP)(?![A-Za-z]))|\b(?:SOP|SON|DIP)-?\d")
+
+
 def sot_layout(spec, pkg):
     """The pads of a SOT-23-3 / SOT-23-5 style package (SC-70, SOT-323, SOT-353, TSOT-23) whose read gave its odd pin
     count and pitch but listed no pads -> pin_positions, or None. Every such package (JEDEC TO-236 / MO-178 / MO-203)
     has pin 1 at the top of the left row, numbered counter-clockwise: 3 leads 1, 2 left and 3 opposite; 5 leads 1-3
-    left and 4, 5 at the right row's ends. Only when the read names such a package, and only when the leads fit the
-    body (a pitch read as e1, 1.9 for 0.95, would put them past its ends: held as before)."""
+    left and 4, 5 at the right row's ends. Only when the read's package name names such a package and none of its
+    texts names another outline family, and only when the leads fit the body (a pitch read as e1, 1.9 for 0.95, would
+    put them past its ends: held as before)."""
     n, e, d = spec.get("pin_count"), spec.get("pitch"), spec.get("body_length")
-    words = " ".join(str(x or "") for x in (spec.get("name"), pkg.get("name"), pkg.get("drawing"), spec.get("description")))
-    if n not in (3, 5) or not isinstance(e, (int, float)) or e <= 0 or not SOT_NAMES.search(words):
-        return None
+    name = " ".join(str(x or "") for x in (spec.get("name"), pkg.get("name")))
+    words = " ".join(str(x or "") for x in (name, pkg.get("drawing"), spec.get("description"), pkg.get("description")))
+    if n not in (3, 5) or not isinstance(e, (int, float)) or e <= 0 or not SOT_NAMES.search(name):
+        return None                                   # review 2026-12-06 (D3): the read's package NAME names the family
+    for m in SOT_OTHER.finditer(words):              # ... and no text names another outline ('SOT-89 (also in SOT-23)',
+        if not (SOT_NAMES.fullmatch(m.group(0)) or re.fullmatch(r"(?i)TO-?236", m.group(0))):   # 'pin compatible with')
+            return None
     for m in SOT_COUNT.finditer(words):              # SOT-23-6 read with 5 pins, SC-74 (6 leads): held as before
         if m.group(2) or int(m.group(1)) != n:
             return None
@@ -1661,6 +1725,207 @@ def thermal_land_body_sized(spec):
 
 IPC_LAND = ("chip", "molded", "gullwing", "qfp", "qfn")      # builders that size the pads by IPC-7351B when no land is read
 LAND_KEYS = ("pad_length", "pad_width", "pad_center", "ep_across", "ep_along")
+
+
+READ_PIN = re.compile(r"^(?:[0-9]{1,4}|[A-Z]{1,2}[0-9]{1,3})$", re.I)   # a lead's or a ball's number: 9, A1, AB12
+NOT_A_LEAD = re.compile(r"^(?:EP|NC|TP|GND|PAD|TAB)[0-9]*$", re.I)   # an exposed, test or mounting pad named so
+NO_LEAD = re.compile(r"\b(?:removed|depopulated|unpopulated|not\s+populated|omitted|missing|absent|no\s+(?:pin|lead|ball))\b|"
+                     r"^\W*(?:n/?a|d?np)\W*$|^\W+$", re.I)   # a removed lead's place ("Pin removed", "(no pin)", "NP", "-")
+MOUNT_NAME = re.compile(r"^\W*(?:shield|shell|mount(?:ing)?|mech(?:anical)?|mh|mp|npth|hole|peg|boss|lug|anchor|"
+                        r"hold[- ]?down|case)\b", re.I)   # a mounting or shield pad, numbered or not: no lead
+
+
+def _as_read(res):
+    """The read's own pins (the sidecar's, before pins on one pad are joined; else the symbol's) -> [dict]."""
+    res = res if isinstance(res, dict) else {}
+    side = res.get("sidecar")
+    pins = side.get("pins") if isinstance(side, dict) else None
+    if not isinstance(pins, list):
+        sym = res.get("symbol")
+        pins = sym.get("pins") if isinstance(sym, dict) else None
+    return [p for p in pins if isinstance(p, dict)] if isinstance(pins, list) else []
+
+
+TAB_NAME = re.compile(r"\b(?:tab|heat[\s-]*sink|mounting\s+flange)\b", re.I)   # "4 = TAB (Drain)", "Heatsink"
+# an exposed pad's name: "EP", "EP1", "GND/EP", "E.P.", "ePad", "Exposed (thermal) pad", "Thermal pad", "PowerPAD", "DAP",
+# "(heat) slug", "(die attach) paddle", "PAD" -- not a signal pin that only says thermal ("Thermal Flag", "TS (thermal
+# sense)", "THERMAL SHUTDOWN") or holds the letters ("SLEEP", "VEP", "SPAD", "EPWM")
+EP_NAME = re.compile(r"(?<![a-z0-9])(?:e\.?-?\s?p\.?(?![a-z])|e-?pad|exposed(?:\s*(?:thermal|die|metal))?\s*(?:pad|paddle|slug)|"
+                     r"thermal[\s-]*(?:pad|slug)|power[\s-]*pad|(?:die\s*attach\s*)?paddle|dap|(?:heat\s*)?slug|"
+                     r"pad)(?![a-z])", re.I)
+EP_STRONG = re.compile(r"(?<![a-z0-9])(?:e\.?-?\s?p\.?(?![a-z])|e-?pad|exposed|thermal[\s-]*(?:pad|slug)|power[\s-]*pad|"
+                       r"paddle|dap|slug)(?![a-z])", re.I)   # EP_NAME but a bare "pad"
+MOUNT_WORD = re.compile(r"\b(?:shield|shell|mount(?:ing)?|mech(?:anical)?|fix(?:ing|ed)?|reinforc\w*|support|retention|"
+                        r"anchor|hold[- ]?down|peg|boss|lug|npth|solder\s*(?:tab|peg))\b", re.I)
+#                                                   with a bare "pad": a connector's "Fixing pad", "Ground pad
+#                                                   (shell)", "Solder pad (mechanical)" is a mounting pad, not an
+#                                                   exposed pad (an XLR's "1 (GND/SHIELD)" names no pad: a lead)
+LEADLESS = ("qfn", "qfp", "bga", "chip", "molded")   # no tab, no mounting pad: a number past pin_count is the pad
+
+
+def _ep_pin(spec):
+    """The number the read's exposed pad is built with (footprint_gen: exposed_pad.number, else pin_count + 1) -> str,
+    or None: no exposed pad, a tab, or pin_count + 1 is a lead's number (the builder cannot number it either)."""
+    ep = spec.get("exposed_pad") if isinstance(spec, dict) else None
+    if not isinstance(ep, dict) or not ep or spec.get("tab"):
+        return None
+    if ep.get("number") not in (None, ""):
+        return str(ep["number"]).strip() or None
+    n = spec.get("pin_count")
+    if not isinstance(n, int) or isinstance(n, bool) or n < 1:
+        return None
+    try:
+        return None if str(n + 1) in _lead_numbers(spec) else str(n + 1)
+    except Exception:                                 # noqa: BLE001 -- leads too odd to place: the number is not known
+        return None
+
+
+def read_pin_numbers(res):
+    """The lead and ball numbers a datasheet read lists, as it read them -> [str], each once: its pin table (the
+    sidecar's pins, before pins on one pad are joined into one symbol pin: FDMT800100DC's 5-9 into 5), the pin and
+    thermal pads its own pad table draws, and the exposed pad's number as the read builds it (exposed_pad.number, else
+    pin_count + 1), listed in the pin table or not. A pin named EP, thermal pad, heat slug... always counts. Left out: a
+    removed lead's place (named Missing, "Pin removed", "-": crosscheck.NO_PIN, NO_LEAD), a mounting or shield pad
+    (named so, or numbered MP1, SH: footprint_check's; a "Fixing pad"), a number EP / TP, a row among the leads the
+    read's own land places that it has no pad for, when the read lays its pads out itself (its pad table, or its
+    pin_positions with its tab and exposed pad: BD33FC0FP's cut middle lead 2, listed N.C.), the tab's number when the
+    read numbers it after the leads (spec.tab, or on a leaded package a pin named TAB or heatsink: KiCad numbers a
+    TO-252 or SOT-223 tab with a lead's number, and a TO-220's tab is no pad), and on a leaded package the numbers
+    listed past its pin_count (the schema counts the signal pins only: a tab or mounting pads numbered after the
+    leads), but never a row named as the exposed pad, the exposed pad's number, or a pad of the read's own pad table. Kept for the run when the read is not built (its cross-check disagreed, or a check
+    held it): EasyEDA's land, asked after it, needs a pad for each (librarian.easyeda_land,
+    easyeda_check.read_pins_problem). A read too odd to tell -> []."""
+    try:
+        return _read_pin_numbers(res)
+    except Exception:                                 # noqa: BLE001 -- nothing known: EasyEDA's land checked as before
+        return []
+
+
+def _key(n):
+    """A pin number as compared across the read's own tables: upper case, a number's leading zeros dropped ("01" is 1)."""
+    return re.sub(r"^([A-Z]*)0+(?=[0-9])", r"\1", str(n).strip().upper())
+
+
+def _own_land(spec, table, tab):
+    """The read's own land, when the read lays its pads out itself -> (its pad numbers as _key, its top lead), or None
+    (a standard layout, every number to pin_count): its pad table's pin and thermal pads, else its pin_positions' leads
+    with its tab and exposed pad. A row it has no pad for is a cut lead only below its top lead (a TO-252 read placing
+    leads 1 and 3 and the tab 4 builds no pad 2); a row past them is not (FDMT800100DC's drain pad 9, a pad table may
+    number EP or leave out). The top lead: its highest lead number within pin_count, never a thermal pad's."""
+    k = spec.get("pin_count")
+    k = k if isinstance(k, int) and not isinstance(k, bool) and k > 0 else None
+
+    def top(nums):
+        ints = [int(x) for x in nums if x.isdecimal() and len(x) < 7]
+        return max([i for i in ints if k is None or i <= k], default=0)
+    if table:
+        return {_key(n) for n, _ in table}, top([n for n, role in table if role == "pin" and n != tab])
+    if table is not None or spec.get("package_type") in LEADLESS:
+        return None
+    leads = [str(p.get("number")).strip() for p in _listed(spec) if str(p.get("number") if p.get("number") is not None else "").strip()]
+    if not leads:
+        return None
+    return {_key(x) for x in leads + [tab, _ep_pin(spec)] if x}, top(leads)
+
+
+def _read_pin_numbers(res):
+    from . import crosscheck as CC, footprint_check as FC
+    spec = res.get("spec") if isinstance(res, dict) else None
+    spec = spec if isinstance(spec, dict) else {}
+    tab = spec.get("tab")
+    tab = str(tab.get("number")).strip() if isinstance(tab, dict) and tab.get("number") not in (None, "") else None
+    leaded = spec.get("package_type") not in LEADLESS
+    table = _pad_table_pins(spec)
+    own = _own_land(spec, table, tab)
+    nums, tabs, keep = [], set(), set()
+    for p in _as_read(res):
+        n, name = str(p.get("num") if p.get("num") is not None else "").strip(), str(p.get("name") or "")
+        if not n or CC.NO_PIN.match(name) or NO_LEAD.search(name) or MOUNT_NAME.match(name):
+            continue
+        ep_row = bool(EP_NAME.search(name))           # the exposed pad, however it is listed: always a pad
+        if ep_row and not EP_STRONG.search(name) and MOUNT_WORD.search(name):
+            continue                                  # but a "pad" that says what holds it is a mounting pad
+        if own and _key(n) not in own[0] and not ep_row and n.isdecimal() and len(n) < 7 and int(n) < own[1]:
+            continue                                  # no pad of the read's own land, among its leads: a cut lead
+        nums.append(n)
+        if ep_row:
+            keep.add(n)
+        elif leaded and TAB_NAME.search(name):
+            tabs.add(n)
+    for n, _ in table or ():                          # the read's own land: every pin and thermal pad it draws
+        keep.add(n)
+        if n not in nums:
+            nums.append(n)
+    ep = _ep_pin(spec)
+    if ep:
+        keep.add(ep)
+        if ep not in nums:
+            nums.append(ep)
+    tabs = (tabs | ({tab} if tab else set())) - keep  # (a tab row named as a pad, or drawn by the read's own pad
+    #                                                   table, stays a pad the land must number: the benchmark numbers
+    #                                                   BAT160A's SOT-223 tab 4, an LFPAK's 5)
+    leads = [int(n) for n in nums if n.isdecimal() and len(n) < 7 and n not in tabs]
+    tabs = {t for t in tabs if t.isdecimal() and len(t) < 7 and leads and int(t) > max(leads)}
+    #                                                 (a tab the read numbers as a lead stays: that lead is a pin)
+    k = spec.get("pin_count")                         # the schema's pin_count counts the signal pins only, not the
+    if leaded and isinstance(k, int) and not isinstance(k, bool) and k > 0:   # exposed pad, a mounting pad or a
+        dec = sorted({n for n in nums if n.isdecimal() and len(n) < 7 and n not in keep and n not in tabs}, key=int)
+        tabs |= set(dec[k:])                          # shield tab: numbers past them are no lead (a SOT-223 read's
+    #                                                   tab listed as 4, a connector's mounting pads 5 and 6). Kept pads
+    #                                                   count apart: an exposed pad numbered 0 pushes no lead out, and a
+    #                                                   pad table drawing the leads leaves its exposed pad's row (pin_count
+    #                                                   + 1, named by its net) a pad, drawn as EP or left out (review 6)
+    mount = FC.mount_rx(nums)
+    return [n for n in dict.fromkeys(nums) if READ_PIN.match(n) and not NOT_A_LEAD.match(n) and not mount.match(n)
+            and n not in tabs]
+
+
+def _pad_table_pins(spec):
+    """The pin and thermal pads a read's own pad table draws (footprint_adv.PIN_ROLES: not a mounting, shield or
+    unnumbered pad) -> [(number, role)], each number once, or None: no pad table, or one too odd to expand (its pin
+    rows stand)."""
+    t = spec.get("pad_table")
+    if not isinstance(t, dict):
+        return None
+    try:
+        from . import footprint_adv as FA
+        out = {}
+        for q in FA._expand_table(t):
+            role = FA._role(q) if isinstance(q, dict) else None
+            if role in FA.PIN_ROLES and str(q.get("number") or "").strip():
+                out.setdefault(str(q.get("number")).strip(), role)
+    except Exception:                                 # noqa: BLE001 -- a table too odd to expand: its pin rows stand
+        return None
+    return list(out.items()) or None
+
+
+def read_pin_groups(res):
+    """The leads a read joins with the exposed pad into one pad (joined_pins: a MOSFET's drain leads and its drain pad,
+    as footprint_gen.joined lays them out) -> [[the lowest lead's number, the others..., the pad's]], or []. A land may
+    number such a group as one pad with the lowest number (KiCad's TDSON-8-1: 5 for leads 5-8 and the pad) or every pad
+    on its own. Taken from the read's spec, so a pin table that leaves the pad's row out still groups them; but the
+    rows it lists must be one net, as merge_pins asks (a gate read as a drain lead: no group, every pad counts); a row
+    that names no net ("9 EP") does not split them."""
+    try:
+        from . import crosscheck as CC
+        spec = res.get("spec") if isinstance(res, dict) else None
+        jn = F.joined(spec) if isinstance(spec, dict) else None
+        if not jn or F.joined_problems(spec):
+            return []
+        n, ep = spec.get("pin_count"), spec.get("exposed_pad") or {}
+        epn = str(ep["number"]).strip() if isinstance(ep, dict) and ep.get("number") not in (None, "") else \
+            str(n + 1) if isinstance(n, int) and not isinstance(n, bool) else None
+        if epn in _lead_numbers(spec):                # (merge_pins: the pad's number is not known)
+            epn = None
+        group = list(dict.fromkeys([str(x).strip() for x in jn[1]] + ([epn] if epn else [])))
+        net = lambda p: CC._names(str(p.get("name") or "")) - CC.EP_NAMES - {"NC", "DNC"}
+        rows = [p for p in _as_read(res) if str(p.get("num") if p.get("num") is not None else "").strip() in group]
+        first = next((p for p in rows if str(p.get("num")).strip() == group[0]), None)
+        if first is None or any(net(p) and not net(p) & net(first) for p in rows):
+            return []                                 # (a row named only EP or PAD names no net: it does not split them)
+        return [group] if len(group) > 1 else []
+    except Exception:                                 # noqa: BLE001 -- a read too odd to tell: no group (all count)
+        return []
 
 
 def land_unread(spec, pages):
@@ -2030,8 +2295,24 @@ def supported_nets(pins, groups):
     return kept, dropped
 
 
+FOOT_KEYS = ("terminal_length", "inner_span")
+
+
+def _foot_asked(e):
+    """A schema error that only asks for the foot (terminal_length, or for a chip / molded part inner_span)."""
+    if e.validator == "required":
+        return not e.absolute_path and any(e.message == f"'{k}' is a required property" for k in FOOT_KEYS)
+    return e.validator == "anyOf" and not e.absolute_path and bool(e.context) and \
+        all(c.validator == "required" and any(c.message == f"'{k}' is a required property" for k in FOOT_KEYS)
+            for c in e.context)
+
+
 def schema_check(spec, review):
-    """package_schema.json via footprint_gen.validate; every error listed when it fails."""
+    """package_schema.json via footprint_gen.validate; every error listed when it fails. The foot the schema asks of a
+    gullwing, QFP, QFN, chip or molded part is not missing when the maker's land sizes every pad
+    (footprint_gen.land_sizes_leads: the build takes none, and to_spec says so in the review). Else a read that gives
+    the land failed on it, and the route kept a worse answer (LTV-352T, stand-in run 2026-12-08: the all-pages read
+    with Lite-On's land 'failed', the 6-page read with no land was kept and built nothing)."""
     try:
         import jsonschema
     except ImportError:
@@ -2041,9 +2322,12 @@ def schema_check(spec, review):
         F.validate(spec)
         return True
     except jsonschema.ValidationError:
-        for e in sorted(jsonschema.Draft202012Validator(SCHEMA).iter_errors(spec), key=lambda e: list(e.absolute_path)):
+        errors = sorted(jsonschema.Draft202012Validator(SCHEMA).iter_errors(spec), key=lambda e: list(e.absolute_path))
+        if F.land_sizes_leads(spec):
+            errors = [e for e in errors if not _foot_asked(e)]
+        for e in errors:
             review.append(f"schema: {'/'.join(map(str, e.absolute_path)) or '(root)'}: {e.message[:160]}")
-        return False
+        return not errors
 
 
 def _dim(d):
@@ -2674,6 +2958,73 @@ def merge_pins(spec, pins, review):
     return out
 
 
+PLACEHOLDER_SHARE = 4   # 1 in 4 of the package's balls or more named only with their own number: a read with no ball map
+_BALL_KEY = re.compile(r"([A-Z]{1,2})0*([1-9][0-9]{0,2})")
+_PLACEHOLDER = re.compile(r"(?:(?:BALL|PIN|PAD|BGA|BUMP)[\s_:#-]*)?([A-Z]{1,2})[\s_-]?0*([1-9][0-9]{0,2})", re.I)
+_BARE_BALL = re.compile(r"[A-Z]{1,2}[0-9]{1,3}")        # "A3", "D15", "P13" as written: a name a signal can have
+
+
+def _ball_key(s):
+    """A ball's number as one spelling ("a01" -> "A1"), or None when s is not one."""
+    m = _BALL_KEY.fullmatch(str(s if s is not None else "").strip().upper())
+    return m.group(1) + m.group(2) if m else None
+
+
+def _named_as_ball(num, name):
+    """A pin name that is only the ball's own number: "A1", "a-1", "A 01", "Ball A1", "pin_a1", "(A1)" for ball A1.
+    A separator only between the letters and the digits, a word (Ball, Pin, Pad, BGA, Bump) only before them: not
+    "A1#", "~{A1}", "/A1", "IO_A1", nor "P1.0" or "P1_0" on ball P10 (a port's bit)."""
+    k = _ball_key(num)
+    if k is None or not isinstance(name, str):
+        return False
+    s = name.strip()[:40]
+    if len(s) > 2 and (s[0], s[-1]) in (("(", ")"), ("[", "]")):
+        s = s[1:-1].strip()
+    m = _PLACEHOLDER.fullmatch(s)
+    return bool(m) and m.group(1).upper() + m.group(2) == k
+
+
+def placeholder_balls(pins, count):
+    """The numbers of a ball-grid read's pins named only with their own ball number (_named_as_ball) -> a set. Such
+    balls are unnamed, as balls a read leaves out are. All of them when they are a quarter or more of the package's
+    `count` balls (PLACEHOLDER_SHARE); else each one unless it can be a signal's name: written bare ("A3"), no other
+    pin named the same, and another pin's bare name of the same letters on another ball (an SRAM's address line A3 on
+    ball A3 among A0 .. A17; K9 and K10 named "K9" and "K10" among other names are placeholders).
+    110-part paid run 2026-12-08: EPM240F100's datasheet is the MAX II family handbook, which prints no ball map, and
+    its read named all 100 balls "A1" .. "K10"; every ball had a pin, so neither the pin-out file finder
+    (Reader._pinout_pins) nor the missing-balls check fired, and the symbol was built with those names."""
+    rows = [p for p in pins or () if isinstance(p, dict)]
+    ph = {str(p.get("num")).strip() for p in rows if _named_as_ball(p.get("num"), p.get("name"))}
+    if not ph or PLACEHOLDER_SHARE * len(ph) >= (count or 0):
+        return ph
+    from collections import Counter
+    name = lambda p: p.get("name").strip() if isinstance(p.get("name"), str) else ""
+    seen = Counter(name(p).upper() for p in rows)
+    bare = {name(p).rstrip("0123456789") for p in rows
+            if str(p.get("num")).strip() not in ph and _BARE_BALL.fullmatch(name(p))}
+    return {n for p in rows for n in [str(p.get("num")).strip()] if n in ph and not (
+        _BARE_BALL.fullmatch(name(p)) and seen[name(p).upper()] == 1 and name(p).rstrip("0123456789") in bare)}
+
+
+def _placeholder_note(ph, pins):
+    """The words a "pins missing" line adds for the balls placeholder_balls() found (messages: symbol.ball_placeholders)."""
+    x = min(ph, key=lambda b: (len(b), b))
+    said = next((p["name"].strip() for p in pins or () if isinstance(p, dict) and str(p.get("num")).strip() == x
+                 and _named_as_ball(p.get("num"), p.get("name"))), x)
+    return f"; {len(ph)} of them named only with their own ball number, as ball {x} '{said}': a placeholder, not a name"
+
+
+def _ball_grid(nums):
+    """Pin numbers that make a ball grid: 4 balls or more (A1, B2 ...) over 2 rows and 2 columns or more, and plain
+    numbers for a quarter of the pins at most. A relay's coil A1/A2 (a latching one's B1/B2 too) among its contacts
+    11, 12, 14, or a SIM holder's C1 .. C8 in one row, are no grid: names like their numbers are theirs."""
+    balls = [(re.match(r"[A-Z]+", x).group(), x.lstrip("ABCDEFGHJKLMNPRSTUVWXYZ")) for x in map(str, nums)
+             if GRID_PIN.fullmatch(x)]
+    plain = sum(str(x).isdigit() for x in nums)
+    return len(balls) >= 4 and len({r for r, _ in balls}) >= 2 and len({c for _, c in balls}) >= 2 and \
+        4 * plain <= len(nums)
+
+
 def check_pins(spec, ext, review):
     n, pins, rows = spec.get("pin_count"), ext["pins"], ext["pin_table"]["rows"]
     nums = [p["num"] for p in pins]
@@ -2693,16 +3044,28 @@ def check_pins(spec, ext, review):
         if balls:
             order = {b: i for i, b in enumerate(balls)}
             key = lambda s: (s not in order, order.get(s, 0), s)
-            miss, extra = sorted(set(balls) - set(nums), key=key), sorted(set(nums) - set(balls), key=key)
+            ph = placeholder_balls(pins, len(balls))   # balls named only with their own number: not named
+            named = {x for x in nums if str(x).strip() not in ph}
+            miss, extra = sorted(set(balls) - named, key=key), sorted(set(nums) - set(balls), key=key)
             if miss:
                 review.append(f"symbol: pins missing {miss[:20]}{' ...' if len(miss) > 20 else ''} (balls of the "
-                              f"{spec['rows']} x {spec['cols']} grid with no symbol pin)")
+                              f"{spec['rows']} x {spec['cols']} grid with no symbol pin"
+                              f"{_placeholder_note(ph, pins) if ph else ''})")
             if extra:
                 review.append(f"symbol: pins not on the footprint {extra[:20]}{' ...' if len(extra) > 20 else ''} "
                               f"(the footprint's balls are {balls[0]}..{balls[-1]})")
             return
+    kind = spec.get("package_type")
     grid = all(x.isdigit() or GRID_PIN.fullmatch(x) for x in nums) and any(GRID_PIN.fullmatch(x) for x in nums) \
-        and spec.get("package_type") not in LINEAR_TYPES
+        and kind not in LINEAR_TYPES
+    # balls named only with their own number are no names: a ball-grid read with no rows/cols (even with a pad numbered
+    # otherwise, "EP"), or another family's whose numbers make a grid (not a connector's, a relay's coil A1/A2)
+    if kind == "bga" or grid and kind not in ("connector", "pin_header") and _ball_grid(nums):
+        ph = placeholder_balls(pins, n if isinstance(n, int) else len(nums))
+        if ph:                                         # named only with their own number: no names for the symbol
+            shown = sorted(ph, key=lambda b: (len(b), b))
+            review.append(f"symbol: pins missing {shown[:20]}{' ...' if len(shown) > 20 else ''} (balls of the "
+                          f"package with no name{_placeholder_note(ph, pins)})")
     if grid:                                           # ball grid (A1, B2, ...) of a family added to the schema later
         if n is not None and len(set(nums)) != n:
             review.append(f"symbol: {len(set(nums))} ball names, pin_count {n}")
@@ -3753,13 +4116,40 @@ PDF_KEYWORDS = [(re.compile(p, re.I), w) for p, w in (
     (r"pin (configuration|functions?|descriptions?|assignments?|out)|pinout|terminal functions?", 2),
     (r"dimensions? in (mm|millimet|inch)|\bmax\b.*\bmin\b|\bmin\b.*\bmax\b", 1))]
 MAX_DOWNLOAD = 64 * 2 ** 20
+FILE_MAX = 16 * 2 ** 20                               # a pin-out file (PdfStore.file_bytes): pinout_files.MAX_BYTES
+PAGE_MAX = 8 * 2 ** 20                                # a product page (PdfStore.page_html): its links are near its top
+
+
+def _link_digest(url):
+    """A datasheet's digest when it is sent as its link ("url" + the link's sha256, as Reader.read keys it), or None."""
+    return "url" + hashlib.sha256(url.encode()).hexdigest() if isinstance(url, str) and url else None
+
+
+def _pinout_none(st):
+    """The "searched, nothing found" entry of a part's pin-out file for its datasheet: its digest, and its link's
+    when that is another (a datasheet downloaded is known by its sha256, one sent as its link by the link's)."""
+    from . import ds_search as WS
+    entry = WS.Found.none(st["digest"])
+    return dict(entry, link=st["link"]) if st.get("link") and st["link"] != st["digest"] else entry
+
+
+def _pinout_searched(st, saved):
+    """Was the part's pin-out file searched for this datasheet, under NONE_DAYS ago: by its digest, or by its link's
+    (the same datasheet downloaded on one run, sent as its link on another)."""
+    from . import ds_search as WS
+    if WS.Found.none_for(saved, st["digest"]):
+        return True
+    link = st.get("link")
+    return bool(link) and isinstance(saved, dict) and (
+        WS.Found.none_for(saved, link) or saved.get("link") == link and WS.Found.none_for(dict(saved, none=link), link))
 DOWNLOAD_S = 120                                      # wall-clock limit for one datasheet download
 
 
 def read_capped(r, limit=None, deadline=None):
     """Body of a streamed requests response: at most limit + 1 bytes (the caller reports "larger than"), within
     deadline seconds overall (requests' timeout is per socket read, so a host sending a byte a minute never times out)."""
-    raw, limit = getattr(r, "raw", None), MAX_DOWNLOAD if limit is None else limit
+    raw = getattr(r, "raw", None)
+    limit = (getattr(_PUBLIC, "limit", None) or MAX_DOWNLOAD) if limit is None else limit   # (a pin-out file's: FILE_MAX)
     if raw is None:
         return r.content
     read1 = getattr(raw, "read1", None)
@@ -4172,11 +4562,24 @@ def mentions_part(texts, mpn, short=False, whole=False):
             w = re.match(r"\d+", w) if w[:1].isdigit() else None
             if w and m.group(1) + w.group() == key[:n]:
                 return True
-    for m in re.finditer(r"\b([A-Z]+)(\d+)[A-Z]*(?:\s*[-–—/]\s*|\s+(?:THRU|TO)\s+)([A-Z]+)?(\d+)", raw) if lead else ():
-        a, b = m.group(2), m.group(4)                 # MAX22201-MAX22207, AD5272/74
+    for m in re.finditer(r"\b([A-Z]+)(\d+)([A-Z]*)(?:\s*[-–—/]\s*|\s+(?:THRU|TO)\s+)([A-Z]+)?(\d+)([A-Z]*)(?=(\.\d)?)",
+                         raw) if lead else ():
+        a, b = m.group(2), m.group(5)                 # MAX22201-MAX22207, AD5272/74, ADM2582E-2587E
+        again = m.group(4) == m.group(1)              # the prefix written again: both ends are part numbers
+        listed = "/" in raw[m.end(3):m.start(4) if m.group(4) else m.start(5)]   # AD5272/74: two parts, no range
+        s1, s2 = m.group(3), m.group(6)
+        if len(s2) > len(s1) + 2 and s2.startswith(s1):
+            s2 = s1                                   # a word run on after it: "MAX22201-MAX22207Motor driver"
+        if m.group(7) or not again and (s2 != s1 or not listed and len(b) < 3):
+            continue                                  # a voltage, a size or a speed, never a part number: "LM2596-5.0",
+            #                                           "iCE40-1K" (ICE40HX8K-BG121, 2026-12-08), "LM1117-33", "LT1084-5"
         b = a[:len(a) - len(b)] + b if len(b) < len(a) else b
-        if m.group(1) == lead.group(1) and m.group(3) in (None, m.group(1)) and len(a) == len(b) == len(lead.group(2)) \
-                and min(a, b) <= lead.group(2) <= max(a, b):
+        if m.group(1) != lead.group(1) or m.group(4) not in (None, m.group(1)) or \
+                not len(a) == len(b) == len(lead.group(2)):
+            continue
+        x = lead.group(2)
+        lo, hi = sorted((a, b)) if again else (a, b)  # (MAX22207-MAX22201 written down; LM2596-12 never 2512 to 2596)
+        if (x in (a, b)) if listed else (lo < hi and lo <= x <= hi):
             return True
     return False
 
@@ -4563,6 +4966,8 @@ class PdfStore:
         self.ways = [w.strip() for w in ways if w.strip() in PF.TIERS]   # never the hand-off: that is always last
         self.handoff, self.prefer, self._left = handoff, {}, threading.local()
         self.refusals = []                            # (link, where, page it was on) every way refused, in order
+        self.pages = {}                               # product page link -> (its HTML, where it was served from), as
+                                                      # followed to the PDF this run (page_html)
         self.fns = {"headers": lambda url, part: PF.headers_get(url, timeout=self._headers_s()),
                     "impersonate": lambda url, part: self._tool("impersonate").get(url),
                     "browser": lambda url, part: self._tool("browser").get(url),
@@ -4594,13 +4999,14 @@ class PdfStore:
                 time.sleep(wait)
             h._last[host] = time.time()
 
-    def _download(self, url, part=None, handoff=True):
+    def _download(self, url, part=None, handoff=True, accept=None):
         """ecadlib's own request, then each [datasheet] download way while the site refuses (pdf_fetch.refused): a
         403 / bot-check page / dropped connection moves on; a 404, a proxy refusal or a name that does not resolve
         never does, and a 404 from any way ends it (another way's own network error is a note). A way that worked for a site is tried first for its next link this run (ecadlib's
         own request then only if it fails). The hand-off (handoff=True, or "only": a link refused before) is always
-        last and never remembered. -> (status, bytes, content-type, final url, error, way, [what each other way
-        got][, response headers])"""
+        last and never remembered. accept: what a way's answer must be to be taken (a pin-out file's reader:
+        pinout_files.kind), in place of a whole PDF; such a download leaves the ways' order for the site as it was.
+        -> (status, bytes, content-type, final url, error, way, [what each other way got][, response headers])"""
         from urllib.parse import urlparse
         from . import pdf_fetch as PF
         host, notes = urlparse(url).hostname or "", []
@@ -4642,13 +5048,14 @@ class PdfStore:
             finally:
                 self._left.ways = None
             html = looks_html(data)
-            if not err and 200 <= (status or 0) < 300 and (pdf_complete(data) or (html and link(final or url)(data))):
-                if w != "handoff":
+            whole = accept(data) if accept is not None else pdf_complete(data)
+            if not err and 200 <= (status or 0) < 300 and (whole or (html and link(final or url)(data))):
+                if w != "handoff" and accept is None:
                     self.prefer[host] = w
                 return (status, data, ctype, final, None, w, notes, *more)
             if status in (404, 410):                  # the file is gone: no other way (or person) can get it
                 return (status, data, ctype, final, err, w, notes, *more)
-            if w == pref:
+            if w == pref and accept is None:
                 self.prefer.pop(host, None)           # it did not work this time: ecadlib's own request first again
             notes.append(f"{PF.WAYS.get(w, w)}: " + (err or (f"status {status}" if not 200 <= (status or 0) < 300 else
                                                               "a web page with no PDF link" if html else
@@ -4676,7 +5083,7 @@ class PdfStore:
         tries = 1 if host in self.gave_up or host in PdfStore.ONE_PLAIN_TRY else H.RETRIES + 1
         for n in range(1, tries + 1):
             status, data, ctype, final, err, *more = self._get(url, PF.HEADERS_S if move_on else 60)
-            if not err and data is not None and len(data) > MAX_DOWNLOAD:
+            if not err and data is not None and len(data) > (getattr(_PUBLIC, "limit", None) or MAX_DOWNLOAD):
                 again = False                         # stopped at the size cap: the caller says "larger than", no retry
                 break
             if not err and 200 <= (status or 0) < 300 and is_pdf(data) and not pdf_complete(data):
@@ -4753,6 +5160,102 @@ class PdfStore:
                 raise DatasheetError(f"the PDF at {meta.get('url') or url} doesn't mention {mpn}")
         return data, meta
 
+    def _keep_page(self, url, data, final=None):
+        """A product page followed to its PDF: its HTML and the address it was served from (after any redirect: its
+        relative links point from there), kept for this run."""
+        from .outline_docs import MAX_PAGE_HTML
+        text = data.decode("utf-8", "replace") if isinstance(data, bytes) else str(data)
+        self.pages[url] = (text[:MAX_PAGE_HTML], final or url)   # (as much as is read for its links)
+
+    def file_bytes(self, url, misses=None, cached=False):
+        """A file that need not be a PDF (a maker's pin-out spreadsheet or text table, or the document page that links
+        it): ecadlib's own request and the [datasheet] download ways, public links only, never the hand-off, at most
+        FILE_MAX + 1 bytes read -> (bytes, the address it was served from), or None with why in misses: "gone" (404 /
+        410: the link is dead), "offline", "not public", "too big" (over FILE_MAX: no pin-out is) or "failed" (refused,
+        an error: it may work another time). Read from the cache folder when keep_file put it there (the file that gave
+        a part's pins: a later run, an offline one too, reads it from there); nothing else is kept (a page served once
+        at a file's link, a soft 404, a bot check or an error message in plain text, would be that link's file for
+        good). cached: the cache folder's copy only ("offline" when it has none)."""
+        from .pinout_files import kind
+        miss = misses.append if misses is not None else (lambda why: None)
+        stem = hashlib.sha256(url.encode()).hexdigest()[:24]
+        data_f, meta_f = self.dir / f"{stem}.file", self.dir / f"{stem}.file.json"
+        if data_f.exists() and meta_f.exists():
+            try:
+                data, meta = data_f.read_bytes(), json.loads(meta_f.read_text(encoding="utf-8"))
+                if isinstance(meta, dict) and meta.get("url") == url and kind(data) and \
+                        hashlib.sha256(data).hexdigest() == meta.get("sha256"):
+                    return data, str(meta.get("final") or url)
+            except (OSError, ValueError):             # a damaged record: downloaded again
+                pass
+        if self.offline or cached:
+            miss("offline")
+            return None
+        if unsafe_download(url, True):
+            miss("not public")
+            return None
+        was, cap = public_only(), getattr(_PUBLIC, "limit", None)
+        _PUBLIC.on, _PUBLIC.limit = True, FILE_MAX
+        try:                                          # (a way's answer taken when it is a file the reader reads, or
+            status, data, _, final, err, *_ = self._download(url, None, False, accept=lambda d: bool(kind(d)))
+        except Exception:                             # noqa: BLE001 -- a file it can't get: no pins from it
+            miss("failed")                            # a page that links one: never only a PDF)
+            return None
+        finally:
+            _PUBLIC.on, _PUBLIC.limit = was, cap
+        if status in (404, 410):
+            miss("gone")
+            return None
+        if err or not 200 <= (status or 0) < 300 or not data:
+            miss("failed")
+            return None
+        if len(data) > FILE_MAX:
+            miss("too big")
+            return None
+        if final and final != url and unsafe_download(final, True):
+            miss("not public")
+            return None
+        return bytes(data), final or url
+
+    def keep_file(self, url, data, final=None):
+        """Keep the file at url in the cache folder, where file_bytes reads it on later runs (the pin-out file that
+        gave a part's pins: Reader._pinout_remember)."""
+        from .pinout_files import kind
+        if not kind(data):
+            return
+        stem = hashlib.sha256(url.encode()).hexdigest()[:24]
+        try:
+            from .fsutil import write_bytes_atomic
+            self.dir.mkdir(parents=True, exist_ok=True)
+            write_bytes_atomic(self.dir / f"{stem}.file", data)
+            write_text_atomic(self.dir / f"{stem}.file.json", json.dumps(
+                {"url": url, "final": final or url, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()},
+                indent=2))
+        except OSError:                               # a cache that can't be written: downloaded next run
+            pass
+
+    def page_html(self, url):
+        """A product page a link was followed from (_keep_page): this run's copy, else a fresh download (ecadlib's own
+        request and the [datasheet] download ways, never the hand-off) -> (html, the address it was served from), or
+        None (offline, not public, refused, not HTML)."""
+        if url in self.pages:
+            return self.pages[url]
+        if self.offline or unsafe_download(url, True):
+            return None
+        was, cap = public_only(), getattr(_PUBLIC, "limit", None)
+        _PUBLIC.on, _PUBLIC.limit = True, PAGE_MAX
+        try:
+            status, data, _, final, err, *_ = self._download(url, None, False)
+        except Exception:                             # noqa: BLE001 -- a page it can't get: no drawing from it
+            return None
+        finally:
+            _PUBLIC.on, _PUBLIC.limit = was, cap
+        if err or not 200 <= (status or 0) < 300 or not data or not looks_html(data) or \
+                (final and final != url and unsafe_download(final, True)):
+            return None
+        self._keep_page(url, data, final)
+        return self.pages[url]
+
     def _fetch(self, url, where="", follow=True, part=None, handoff=True, _page=None, public=False):
         stem = hashlib.sha256(url.encode()).hexdigest()[:24]
         pdf_f, meta_f = self.dir / f"{stem}.pdf", self.dir / f"{stem}.json"
@@ -4792,6 +5295,7 @@ class PdfStore:
             html = looks_html(data)
             link = pdf_link(data, final or url, docs=True, part=part) if html and follow else None
             if link and link != url:
+                self._keep_page(url, data, final)     # its other documents: the drawing (Reader._page_drawing)
                 try:
                     pdf, meta = self._fetch(link, where, follow=False, part=part, handoff=handoff, _page=url,
                                             public=public)
@@ -4826,7 +5330,9 @@ class PdfStore:
         return data, dict(meta, from_cache=False)
 
 
-_PUBLIC = __import__("threading").local()             # .on: this thread downloads a web search's link (PdfStore._fetch)
+PAGE_DRAWING_PAGES = 8     # a product page's drawing PDF: a few sheets (Reader._page_drawing); more is a catalogue
+_PUBLIC = __import__("threading").local()             # .on: this thread downloads a web search's link (PdfStore._fetch);
+#                                                       .limit: the bytes it reads at most (a pin-out file's FILE_MAX)
 
 
 def public_only():
@@ -5188,7 +5694,16 @@ def read_hold(res, fp_from_read=True):
     own numbers, so only the symbol's checks count."""
     from . import ds_route as DR
     hold = DR.hold_reasons(res, fp_from_read)
-    return f"{HELD_FAILED}: {'; '.join(hold[:3])[:400]}" if hold else None
+    if not hold:
+        return None
+    said = "; ".join(hold[:3])
+    stop = (((res.get("sidecar") or {}).get("route") or {}).get("stopped")) if isinstance(res, dict) else None
+    if isinstance(stop, dict) and stop.get("why") and (not stop.get("land") or
+                                                       any(str(h).startswith("land pattern:") for h in hold)):
+        # the route ended here because more pages could not help (Reader._wider_futile): say so, and where to look
+        said = said if len(said) <= 300 else said[:300].rsplit(" ", 1)[0] + " ..."
+        return f"{HELD_FAILED}: {said}. {stop['why']}"
+    return f"{HELD_FAILED}: {said[:400]}"
 
 
 def cross_check_review(cc):
@@ -5330,6 +5845,9 @@ class Reader:
         self._info = {}
         self.http, self.batch, self.wait, self.poll, self.max_wait_s = http, batch, wait, poll, max_wait_s
         self.estimate_only, self.yes = estimate, yes
+        self.defer_easyeda = False                    # True (`ecadlib datasheet estimate`): EasyEDA, the last
+        #                                               source, is left to the run that reads the datasheets
+        #                                               (librarian.Run.resolve); the app's free pass asks it now
         self.count_tokens = True                      # False: an estimate that promised to send nothing (rough)
         self.auto_pages = self.cfg["auto_pages"] if auto_pages is None else auto_pages
         from . import pdf_fetch as PF                 # a site that refuses ecadlib's own request ([datasheet] download)
@@ -5443,6 +5961,9 @@ class Reader:
                 return got
             found.drop(part)                          # it gave its PDF once and no longer does: search again
         urls = self._search_links(part, package, attempts, maker)
+        if urls is None and getattr(self, "_search_crashed", False):   # paid for, its answer unreadable: not made
+            found.put(part, WS.Found.none(WS.NO_DATASHEET))           # (and paid for) again on every run
+            return None, None
         if urls is None:                              # no search was made, or it failed: nothing is remembered
             return None, None
         for url in urls:
@@ -5461,19 +5982,34 @@ class Reader:
         attempts.append({"url": "", "where": "web search", "error": WS.Found.nothing(part, entry["at"])})
         return None, None
 
+    def _no_search(self):
+        """Why no web search may be made in this run (it is billed), or None: an estimate sends nothing (an eval's
+        --cached-only re-score and --replay neither: eval.runner.EvalReader)."""
+        return "an estimate sends nothing" if self.estimate_only else None
+
+    def _no_downloads(self):
+        """Why the pin-out lookup may download nothing in this run (only a file the cache holds is read), or None: an
+        eval's --replay or --cached-only re-score (eval.runner.EvalReader)."""
+        return None
+
     def _search_links(self, part, package, attempts, maker=None, kind="datasheet", refs=()):
         """One web search (ds_search.search, kind "datasheet" or "package"), held under [datasheet] max_cost_usd and
         written to cost.jsonl -> the links ranked (the maker's copy, then a distributor's, then a mirror's), or None
         when no search was made or it failed with no links; the misses in attempts."""
         from . import ds_search as WS
+        self._search_crashed = False                  # (this search's answer could not be read: set below)
         model = self.cfg.get("web_search_model") or WS.DEFAULT_MODEL
-        where0 = "web search" if kind == "datasheet" else "web search (package drawing)"
+        where0 = {"datasheet": "web search", "pinout": "web search (pin-out file)"}.get(kind, "web search (package drawing)")
+        no = self._no_search()
+        if no:                                        # a run that sends nothing: no search is billed
+            attempts.append({"url": "", "where": where0, "error": f"not searched: {no}"})
+            return None
         if self.ep.get("preset") == "bedrock":        # the web search tool is the Claude API's, not Bedrock's
             attempts.append({"url": "", "where": where0, "error": "not searched: Bedrock has no web search"})
             return None
         uses = self.cfg.get("web_search_max_uses")
         uses = WS.MAX_USES if uses is None or str(uses).strip() == "" else int(uses)
-        where = "web search" if kind == "datasheet" else "web search (package drawing)"
+        where = where0
         if uses < 1:                                  # 0: no search may be made
             attempts.append({"url": "", "where": where, "error": f"not searched: [datasheet] web_search_max_uses "
                              f"= {uses}"})
@@ -5499,23 +6035,34 @@ class Reader:
         except DatasheetError as e:                   # (--offline, no key: nothing was sent)
             attempts.append({"url": "", "where": where, "error": f"search failed: {e}"})
             return None
-        urls, usage, turns, err = WS.search(client, part, model, maker=maker, package=package, max_uses=uses,
-                                            headers=headers, extra=extra, may_continue=may_continue, kind=kind,
-                                            refs=refs)
+        try:
+            urls, usage, turns, err = WS.search(client, part, model, maker=maker, package=package, max_uses=uses,
+                                                headers=headers, extra=extra, may_continue=may_continue, kind=kind,
+                                                refs=refs)
+        except Exception as e:                        # noqa: BLE001 -- an answer this code can't read: it may have
+            urls, usage, turns, err = [], {}, [], e   # been billed (its worst case is held and written down), and
+            e.maybe_billed = True                     # a pin-out search is not made again for it (_pinout_candidates)
+            self._search_crashed = True
         # a search stopped half way (the cost cap allowed no further turn, an error after some links) did not finish: _web_search does not
         # remember it as one that found nothing
-        self._search_cut = bool(err) or bool(turns) and turns[-1].get("stop_reason") == "pause_turn"
-        how = "usage" if WS.usd(model, turns) is not None and not err else "estimate"
-        usd = WS.usd(model, turns, unknown=est or 0.0)   # each turn with no usage (or no price) holds its worst case
-        # the failed request may still have been billed (a timeout, a body cut off): hold its worst case. An HTTP error
-        # response (4xx / 5xx, Client.request: no maybe_billed) or a request never sent is not billed, as _release
-        # reads it (review R-CE-4)
-        billed = getattr(err, "maybe_billed", None) if err else False
-        if err and (billed if billed is not None else getattr(err, "status", None) is None):
-            usd += est or 0.0
+        try:
+            self._search_cut = bool(err) or bool(turns) and turns[-1].get("stop_reason") == "pause_turn"
+            how = "usage" if WS.usd(model, turns) is not None and not err else "estimate"
+            usd = WS.usd(model, turns, unknown=est or 0.0)   # each turn with no usage (or no price) holds its worst case
+            # the failed request may still have been billed (a timeout, a body cut off): hold its worst case. An HTTP
+            # error response (4xx / 5xx, Client.request: no maybe_billed) or a request never sent is not billed, as
+            # _release reads it (review R-CE-4)
+            billed = getattr(err, "maybe_billed", None) if err else False
+            if err and (billed if billed is not None else getattr(err, "status", None) is None):
+                usd += est or 0.0
+            served = (turns[-1] if turns and isinstance(turns[-1], dict) else {}).get("model")
+        except Exception as e:                        # noqa: BLE001 -- an answer this code can't price, after it was
+            urls, usage, err, how, served = [], {}, e, "estimate", None   # sent: the worst case of each turn held,
+            usd = (est or 0.0) * max(1, len(turns or ()))   # and (as a crash) not made again (_search_crashed)
+            self._search_cut, self._search_crashed = False, True
         self.committed_usd += usd
         self.ledger.add({"part": part, "name": part, "model": model,
-                         "model_served": (turns[-1] if turns else {}).get("model"), "via": where,
+                         "model_served": served if isinstance(served, str) else None, "via": where,
                          "input_tokens": usage.get("input_tokens", 0), "output_tokens": usage.get("output_tokens", 0),
                          "web_searches": usage.get("web_search_requests", 0), "usd": round(usd, 6), "how": how,
                          "verdict": f"search failed: {err}" if err else f"{len(urls)} links"})
@@ -5549,7 +6096,7 @@ class Reader:
             if hashlib.sha256(b).hexdigest() == prov.get("sha256"):
                 attempts.append({"url": url, "where": where, "error": "the datasheet itself"})
                 return None
-            pages = DR.page_texts(b)
+            pages = DR.page_texts(b) or []            # None: a PDF pypdf can't read
             notice = a_notice(pages)
             if notice:                                # a change notice names the part and its package (M2GL090T)
                 attempts.append({"url": url, "where": where, "error": notice})
@@ -5598,6 +6145,9 @@ class Reader:
                 found.drop(key)
         if not got:
             urls = self._search_links(part, package, attempts, maker, kind="package", refs=list(codes))
+            if urls is None and getattr(self, "_search_crashed", False):   # paid for, its answer unreadable: not
+                found.put(key, WS.Found.none(prov.get("sha256")))         # made (and paid for) again on every run
+                return missing("a web search's answer could not be read")
             if urls is None:                          # no search was made, or it failed: nothing is remembered
                 return None
             for url in urls:
@@ -5784,6 +6334,8 @@ class Reader:
             lv, why, more = [None], {}, []
             texts = self._page_texts(data, src_hash) if n else None
             got = self._outline_docs(data, texts, part, package, prov) if texts else None
+            if texts and not (got and got[1].get("outline")) and (got or (data, prov))[1].get("page_url"):
+                got = self._page_drawing(*(got or (data, prov)), texts, part, package) or got
             if got:                                   # the package drawing is a separate document: appended
                 data, prov = got
             if got and prov.get("outline"):
@@ -5802,7 +6354,7 @@ class Reader:
         rung, reason = self.router.start(package, n, sent0)
         base = {"name": name or part, "part": part, "package": package, "url": url, "where": where, "pages": pages,
                 "data": data, "src_hash": src_hash, "levels": lv, "n_pages": n, "base_prov": prov, "fp_needed": fp_needed,
-                "facts": facts, "tables": tables, "more_urls": more, "maker": maker,
+                "facts": facts, "tables": tables, "more_urls": more, "maker": maker, "links": [u for u, _ in urls],
                 "route": {"route": self.router.route, "ladder": self.router.ladder, "start": reason, "picked": why,
                           "attempts": []}}
         first = self._at(base, rung, 0)
@@ -5880,6 +6432,320 @@ class Reader:
         if digest not in marks:                       # None: no bookmarks, pages are picked by their text alone
             marks[digest] = DR.page_marks(data)
         return marks[digest]
+
+    def _pinout_pins(self, job, ext):
+        """A ball-grid read whose pin table names fewer than half the package's balls: an FPGA or CPLD family
+        datasheet, whose ball map is a file of its own (110-part benchmark 2026-12-07: EPM240F100, EPM1270M256,
+        ICE40HX8K-BG121, M2GL090T-FG484) -> (ext with the pins of the maker's pin-out file, [review lines]), or (ext, [])
+        unchanged. The files (_pinout_candidates: the one that read before, the part's product pages, else a search)
+        must pass pinout_files.read: tables headed with the device's name, one column of this package, every ball of
+        the read's grid once (or the package's ball count, when the read gave no grid). Two files that read must give
+        the same pins. Such pins always wait for a person's look: the file was taken on its headings and its column
+        (the review line's "check it is this part's pin-out"). Nothing here stops the read: a file that breaks the
+        reader is a file that gives no pins."""
+        try:
+            return self._pinout_file_pins(job, ext)
+        except Exception as e:                        # noqa: BLE001 -- (a batch's other parts go on)
+            return ext, [f"no pin-out file: the datasheet names few of the package's balls, and looking for the "
+                         f"maker's pin-out file failed ({type(e).__name__})"]
+
+    def _pinout_file_pins(self, job, ext):
+        from . import footprint_adv as FA, outline_docs as OD, pinout_files as PF
+        part = job.get("part")
+        try:
+            spec, _ = to_spec(copy.deepcopy(ext["package"]), part, job.get("url"), self.model, 0, [])
+        except Exception:                             # noqa: BLE001 -- an answer process() will judge itself
+            return ext, []
+        if spec.get("package_type") != "bga" or not part:
+            return ext, []
+        grid = None
+        if spec.get("rows") and spec.get("cols"):
+            try:
+                grid = [b[0] for b in FA.bga_balls(spec)]
+            except Exception:                         # noqa: BLE001 -- a grid that doesn't add up: no file is matched to it
+                return ext, []
+        count = len(grid) if grid else spec.get("pin_count")
+        if not isinstance(count, int) or count < 4:
+            return ext, []
+        ph = placeholder_balls(ext.get("pins"), count)    # balls named only with their own number: not named
+        mine = [p for p in ext.get("pins") or [] if str(p.get("num")).strip() not in ph]
+        named = {str(p.get("num") or "").strip().upper() for p in mine}
+        if sum(FA.ball_index(b) is not None for b in named) >= count / 2:
+            return ext, []                            # the datasheet's own ball table: read, never replaced
+        codes = OD.mpn_package_codes(part, (f"BGA{count}",))
+        if not codes:
+            return ext, []
+        st = self._pinout_candidates(job, codes)
+        why, read, refused = list(st["tried"]), [], set()
+        own = [(str(p.get("num") or "").strip().upper(), p.get("name")) for p in mine]
+        for data, url, how, origin, _ in st["files"]:
+            try:
+                got = PF.read(data, part, codes, count, grid=grid)
+                clash = PF.clashes(own, got["pins"])
+                if clash:                             # the datasheet names a ball otherwise: not this part's file
+                    raise PF.NotThisFile(f"ball {clash[0]} is {clash[1]!r} in the datasheet, {clash[2]!r} in the file")
+            except PF.NotThisFile as e:
+                again = f" (it read before: delete \"{st['fkey']}\" from web_search.json to look for it again)"
+                why.append(f"{_shown(url)}: {_flat(e, 200)}" + (again if how == "saved" else ""))
+                refused.add(origin)
+                continue
+            except Exception as e:                    # noqa: BLE001 -- a file that breaks the reader gives no pins
+                why.append(f"{_shown(url)}: not read ({type(e).__name__})")
+                refused.add(origin)
+                continue
+            read.append((got, url, origin))
+        pins = {tuple(sorted((p["num"], p["name"]) for p in got["pins"])) for got, _, _ in read}
+        if len(pins) == 1:
+            got, url, _ = read[0]
+            pins = [{"num": p["num"], "name": p["name"], "type": PF.pin_kind(p["name"])[0],
+                     "side": PF.pin_kind(p["name"])[1], "page": None} for p in got["pins"]]
+            ext = dict(ext, pins=pins, pin_table=dict(ext.get("pin_table") or {}, rows=len(pins), page=None,
+                                                      figure=f"pin-out file {url}"))
+            self._pinout_remember(st, url)
+            return ext, [f"the pins came from the maker's pin-out file {_shown(url)} ({_flat(got['where'])}, "
+                         f"{_flat(got['column'])}): check it is this part's pin-out"]
+        self._pinout_remember(st, None, refused - {o for _, _, o in read})
+        if pins:                                      # two of the maker's files for the device that differ: neither
+            return ext, [f"no pin-out file: the datasheet names few of the package's balls, and its pin-out files "
+                         f"{', '.join(_shown(u) for _, u, _ in read[:2])} give it different pins"]
+        return ext, ([f"no pin-out file: the datasheet names few of the package's balls, and "
+                      + "; ".join(w[:200] for w in why[:3])] if why else [])
+
+    def _pinout_candidates(self, job, codes):
+        """Files that can be the part's pin-out, once a part -> {"files": [(bytes, url, how, the link it came from,
+        the address it was served from)],
+        "tried": [what was tried and gave none], ...: what _pinout_remember needs}. In this order: the link of the
+        file that read before (<out>/datasheet/web_search.json, "<part> pin-out file": kept while it gives a file, read
+        from the download cache offline too: nothing else is tried while it does); the links the part's product pages
+        give for it (the BOM's own links and the page its datasheet came from, never a PDF or the datasheet itself:
+        pinout_files.page_links); the links a search found before that may still give a file (a download that
+        failed, a web page, two files that disagree: downloads, nothing billed); else, with [datasheet] web_search and
+        web_search_pinout (a key's run, never an assistant's, an estimate's or an offline one: a search is billed),
+        one search (ds_search kind "pinout"), made again for the same datasheet only after Found.none's days: what it
+        found is put in web_search.json before any of it is downloaded (a run stopped half way never pays for it again).
+        A document page is followed once to its file. At most PINOUT_FILES files and PINOUT_DOWNLOADS downloads; none
+        at all when _no_downloads (an eval's replay or re-score: the saved link's file from the cache only)."""
+        from . import ds_search as WS, pinout_files as PF
+        part = job.get("part")
+        memo = self.__dict__.setdefault("_pinouts", {})
+        key = (part, tuple(codes))
+        if key in memo:
+            return memo[key]
+        prov = job.get("base_prov") or {}
+        st = memo[key] = {"files": [], "tried": [], "found": WS.Found(self.dir), "fkey": f"{part} pin-out file",
+                          # (a PDF sent as its link: its link's)
+                          "digest": prov.get("sha256") or job.get("src_hash") or WS.NO_DATASHEET,
+                          # (and its link's, as a datasheet sent as its link is known: one downloaded on one run and
+                          # sent as its link on the next is the same datasheet, never searched for twice)
+                          "link": _link_digest(job.get("url") or prov.get("url")),
+                          "saved": None, "links": None, "searched": False, "cut": False, "took": {},
+                          "budget": [PINOUT_DOWNLOADS], "quiet": bool(self._no_downloads())}
+        files, tried, took, budget = st["files"], st["tried"], st["took"], st["budget"]
+        device = next((d for d in (PF.device_of(part, c) for c in codes) if d), None)
+        if not device:
+            return st
+        found, fkey = st["found"], st["fkey"]
+        saved = st["saved"] = found.get(fkey)
+        sheet = {u for u in (job.get("url"), prov.get("url"), prov.get("final_url")) if u}
+
+        def fetch(url, floor=0):
+            """file_bytes within the part's download budget, floor of it left for what comes after -> (bytes, final)
+            or None, with the miss in misses."""
+            misses = []
+            if budget[0] <= floor:
+                return None, ["enough"]
+            budget[0] -= 1
+            try:
+                return self.store.file_bytes(url, misses, cached=st["quiet"]), misses or ["failed"]
+            except Exception:                         # noqa: BLE001 -- a link that can't even be asked for (no UTF-8)
+                return None, ["bad link"]
+
+        def take(url, how, floor=0):
+            """-> None (a file taken, or a page followed to one), or why none came: a download's miss ("gone",
+            "failed", ...), "page" (a web page that gives no file), "enough" (PINOUT_FILES taken, or the downloads
+            spent down to floor), "datasheet" (the datasheet's own link)."""
+            if url in took:                           # (the saved link, found again by the search: tried once)
+                return took[url]
+            if len(files) >= PINOUT_FILES:
+                took.setdefault(url, "enough")
+                return "enough"
+            if url in sheet:                          # the datasheet itself (a search can give its link)
+                took[url] = "datasheet"
+                return "datasheet"
+            got, misses = fetch(url, floor)
+            if got is None:
+                if misses[0] != "enough":
+                    tried.append(f"{_shown(url)}: could not be downloaded ({misses[0]})")
+                took[url] = misses[0]
+                return took[url]
+            data, final = got
+            n = len(files)
+            if PF.kind(data):
+                files.append((data, url, how, url, final))
+            elif how != "saved":                      # a document page: its file, one step on
+                html = data.decode("utf-8", "replace")
+                for u, _ in PF.page_links(html, final, device, codes, hosts=(url,), found_for=True)[:2]:
+                    more = fetch(u, floor)[0] if len(files) < PINOUT_FILES and u not in sheet else None
+                    if more and PF.kind(more[0]):
+                        files.append((more[0], u, how, url, more[1]))
+            if len(files) > n:
+                took[url] = None
+                return None
+            page = PF.is_html(data)
+            tried.append(f"{_shown(url)}: " + (("a web page now" if page else "no longer a file this reader can read")
+                                               + ", not the file that read before" if how == "saved" else
+                                               "a web page that links no pin-out file" if page else
+                                               "not a file this reader can read"))
+            took[url] = "page"
+            return "page"
+
+        if isinstance(saved, str) and saved:          # the file that read before: nothing else while it is there
+            got = take(saved, "saved")
+            if got in (None, "failed", "offline") or st["quiet"]:   # (a site down, offline: tried again next run)
+                return st
+            if got == "page":                         # a bot check, or the file moved: no search now; the link is
+                entry = dict(_pinout_none(st), links=[saved])   # tried again for free, and searched
+                found.put(fkey, entry)                # for after Found.none's days
+                saved = st["saved"] = entry
+                st["hold"] = True
+            else:
+                found.drop(fkey)                      # gone, too big, no longer public: looked for again
+                saved = st["saved"] = None
+        if st["quiet"]:                               # an eval's replay or re-score: nothing downloaded or searched
+            tried.append(f"no download for it: {self._no_downloads()}")
+            return st
+        pdf = lambda u: re.search(r"(?i)\.pdf(?:$|[?#])", u) or DOC_LINK.search(u) or \
+            (Path(self.store.dir) / f"{hashlib.sha256(u.encode()).hexdigest()[:24]}.pdf").exists()
+        pages = [u for u in list(job.get("links") or []) + [prov.get("page_url")]
+                 if isinstance(u, str) and u and u not in sheet and not pdf(u)]
+        for page in dict.fromkeys(pages):             # (never a PDF's link, a document server's or one that gave one)
+            if budget[0] <= PINOUT_AFTER_PAGES:       # (downloads left for the links kept and a search's)
+                break
+            budget[0] -= 1
+            got = self.store.page_html(page)
+            for url, _ in (PF.page_links(got[0], got[1], device, codes, hosts=(page,)) if got else [])[:3]:
+                take(url, "page", PINOUT_AFTER_PAGES)
+        kept = saved.get("links") if isinstance(saved, dict) and isinstance(saved.get("links"), list) else []
+        kept = [u for u in kept if isinstance(u, str) and u][:PINOUT_FILES]
+        if kept:
+            st["links"] = kept
+            for url in kept:
+                take(url, "kept", PINOUT_AFTER_KEPT)
+        if files or not (self.cfg.get("web_search") and self.cfg.get("web_search_pinout")) or self.estimate_only \
+                or self.assistant is not None:
+            return st
+        if st.get("hold"):                            # the saved link gave a web page this run: no search for it now
+            return st
+        if _pinout_searched(st, saved):               # searched for this datasheet before: not paid for again
+            tried.append(f"a web search on {saved['at']} found no pin-out file that reads (delete \"{fkey}\" "
+                         "from web_search.json to search again)")
+            return st
+        if self.offline:
+            tried.append("no web search for it: offline")
+            return st
+        attempts = []
+        urls = self._search_links(part, job.get("package"), attempts, job.get("maker"), kind="pinout",
+                                  refs=[device, codes[0]])
+        cut = urls is not None and bool(getattr(self, "_search_cut", False))
+        tried += [f"{a.get('url') or 'web search'}: {a.get('error')}" for a in attempts if a.get("error")
+                  and not (cut and a.get("error") == NO_LINK)]
+        if cut and not urls:                          # the cost cap stopped it before it found a link
+            tried.append("web search: cut short by [datasheet] max_cost_usd before it found a link")
+        if urls is None and getattr(self, "_search_crashed", False):   # a search paid for whose answer could not
+            found.put(fkey, _pinout_none(st))         # be read: not made (and paid for) again on every run
+            st["saved"] = found.get(fkey)
+            return st
+        if urls is None:                              # no search was made (a cap, a failure): nothing remembered
+            return st
+        st.update(links=[u for u in dict.fromkeys(urls) if u not in sheet][:PINOUT_FILES], searched=True, cut=cut)
+        if not cut:                                   # what was paid for is kept before anything is downloaded: a
+            entry = _pinout_none(st)                  # run stopped from here on (an error, Ctrl-C) never searches
+            found.put(fkey, dict(entry, links=st["links"]) if st["links"] else entry)   # again: its links are tried
+            st["saved"] = found.get(fkey)             # for free next run (_pinout_remember settles it)
+        for url in st["links"]:
+            take(url, "search")
+        return st
+
+    def _pinout_remember(self, st, url, refused=()):
+        """What the part's pin-out files leave in web_search.json ("<part> pin-out file"), once a run: the link of
+        the file that gave the pins (read first next run, offline too); else, after a whole search, Found.none for
+        this datasheet (no search again for its days) with the links that may still give a file, tried again on
+        each run (a download that failed, a web page, files that read but disagree; never one that is gone or whose
+        file the reader refused); else the links kept before, less those."""
+        if st.get("done"):
+            return
+        st["done"] = True
+        if st.get("quiet"):                           # an eval's replay or re-score: the run's own files unchanged
+            return
+        found, fkey, saved = st["found"], st["fkey"], st.get("saved")
+        if url:
+            for data, u, _, _, final in st["files"]:
+                if u == url:                          # (read from the cache next run, offline too)
+                    self.store.keep_file(url, data, final)
+                    break
+            if saved != url:
+                found.put(fkey, url)
+            return
+        links = st.get("links")
+        if links is None or st.get("cut"):           # nothing searched or kept; a search cut short: a later run's
+            return
+        keep = [u for u in links if u not in refused and st["took"].get(u) not in ("gone", "too big", "not public",
+                                                                                    "bad link", "datasheet")]
+        if st.get("searched"):
+            from . import ds_search as WS
+            entry = _pinout_none(st)
+            found.put(fkey, dict(entry, links=keep) if keep else entry)
+        elif isinstance(saved, dict) and keep != links:
+            found.put(fkey, dict(saved, links=keep) if keep else {k: v for k, v in saved.items() if k != "links"})
+
+    def _page_drawing(self, data, prov, texts, part, package):
+        """A datasheet with no drawing of the part's package (outline_docs.drawing_missing) that came from the maker's
+        product page (prov page_url, the BOM's link): the PDFs the page lists for the part beside it
+        (outline_docs.page_drawings: its drawing, never its 3D model, certificate or manual), the first that is a
+        short PDF about the part (outline_docs.names_it: an image-only drawing counts when its file is named for the
+        part) appended like an outline document -> (bytes, prov) or None. No search, nothing billed: the page the BOM
+        links is read again (Neutrik, benchmark 2026-12-08: a product sheet with photos only; the drawing is a PDF
+        of its own on the product page). What could not be got is said in prov["outline_missing"]."""
+        from . import ds_route as DR, outline_docs as OD
+        page = prov.get("page_url")
+        if not page or not OD.drawing_missing(texts, part, package):
+            return None
+        got = self.store.page_html(page)              # (html, where it was served from): its links point from there
+        links = OD.page_drawings(got[0], got[1], part, have=(prov.get("url"), prov.get("final_url")),
+                                 hosts=(page,)) if got else []
+        own, tried = DR.page_scores(texts, part, package)[1], []
+        for link in links:
+            try:
+                b, meta = self.store.fetch(link, "product drawing", follow=False, part=part, handoff=False, public=True)
+            except DatasheetError as e:
+                tried.append(str(e)[:160])
+                continue
+            n = pdf_pages(b) or 0                     # counted first: a catalogue's text is not read for nothing
+            why = "the datasheet itself" if hashlib.sha256(b).hexdigest() == prov.get("sha256") else \
+                f"{n} pages, not a drawing" if n > PAGE_DRAWING_PAGES else None
+            if not why:
+                pages = DR.page_texts(b) or []        # None: a PDF pypdf can't read (an image-only drawing then counts
+                why = a_notice(pages) or (            # by its file's name, as names_it says)
+                    None if OD.names_it(pages, part, (), own, meta.get("url") or link) else
+                    f"names neither {part} nor its package")
+            if why:
+                tried.append(f"{link}: {why}")
+                continue
+            merged = OD.append(data, [b])
+            if merged is None:
+                tried.append(f"{link}: could not be appended")
+                continue
+            from urllib.parse import unquote, urlparse
+            name = unquote(urlparse(link).path.rsplit("/", 1)[-1]) or "the product page's drawing"
+            return merged, dict(prov, sha256=hashlib.sha256(merged).hexdigest(), pages=pdf_pages(merged),
+                                outline=list(prov.get("outline") or []) + [
+                                    {"code": name, "from": meta.get("url") or link,
+                                     "first_page": (pdf_pages(data) or 0) + 1}])
+        if not tried:
+            return None
+        return data, dict(prov, outline_missing=list(prov.get("outline_missing") or []) + [
+            f"no package drawing: the datasheet has none of this package and the product page's drawing was not "
+            f"used ({'; '.join(tried)})"])
 
     def _outline_docs(self, data, texts, part, package, prov):
         """A datasheet with no drawing of this part's package that prints the drawing's document number
@@ -6001,7 +6867,9 @@ class Reader:
         try:
             ext = parse_message(rec["message"])
             res = process(ext, job["part"], job["url"], rec.get("model") or job["model"], job["offset"], rec["message"],
-                          facts=job.get("facts"), tables=job.get("tables"), package=job.get("package"))
+                          facts=job.get("facts"), tables=job.get("tables"),
+                          package=job.get("bom_package", job.get("package")))
+            # the BOM's footprint only: a BOM description's package words pick the pages, never evidence a check trusts
         except DatasheetError as e:
             return "failed", [str(e)], None
         kind, why = DR.assess(res)
@@ -6022,6 +6890,9 @@ class Reader:
                                                 "served": (rec.get("message") or {}).get("model"),
                                                 "usage": (rec.get("message") or {}).get("usage") or rec.get("usage")}]
             nxt = self.router.next_step(job["rung"], job["level"], len(job["levels"]), kind, len(done))
+            stop = self._wider_futile(job, nxt, kind, why, res, done) if "message" in rec else None
+            if stop:                                  # more pages could not fix it: held on this answer, saying why
+                nxt = None
             best = job["route"].get("best")           # [rank, rung, level, answer no.] of the best answer so far
             more = self._package_retry(job, res, done) if nxt is None and "message" in rec else None
             if more is not None:                      # the read left the footprint's dimensions blank and the
@@ -6030,16 +6901,49 @@ class Reader:
             if nxt is None:
                 if best and tuple(best[0]) > rank:    # CY14U256LA-BA: the whole-PDF read came back with no pins and no
                     job = self._at(job, best[1], best[2])  # grid ("x"), after a 5-page read that had them: keep that one
-                    job["route"] = dict(job["route"], attempts=done, kept=f"answer {best[3]} (a later one was worse)")
+                    job["route"] = dict(job["route"], attempts=done, kept=f"answer {best[3]} (a later one was worse)",
+                                        **({"stopped": stop} if stop else {}))
                     job["final"] = True
                     return job
                 job["route"]["attempts"] = done
+                if stop:
+                    job["route"]["stopped"] = stop
                 job["final"] = "message" in rec
                 return job
             if best is None or rank > tuple(best[0]):
                 best = [list(rank), job["rung"], job["level"], len(done)]
             job = self._at(dict(job, route=dict(job["route"], attempts=done, best=best),
                                 earlier_keys=job.get("earlier_keys", []) + [job["key"]]), *nxt)   # (Reader.answered)
+
+    def _wider_futile(self, job, nxt, kind, why, res, done):
+        """Free reads ([datasheet] reader = "assistant"): when the route's next step, the same reader with more pages,
+        could not help -> {"why": what to tell, "land": whether it is about the maker's land}; else None. More pages
+        help an answer that left something out, not one whose values fail a check on a page it already read
+        (DRV8316CRRGFR, MCP end-to-end test 2026-12-07: TI's land read as outer ends when the drawing dimensions pad
+        centres was asked again with 6, 12 and then 26 pages, the same failure each time). So no wider read when:
+          - the answer before this one, with fewer pages, fell short with the same verdict and reasons: the wider read
+            changed nothing, so the next one would not either;
+          - every check that holds this answer is on the maker's land and its page was among the pages read: the
+            land's values are on that page and nowhere else.
+        The part is then held on this answer, and read_hold says why and where to look. Another model (a rung up)
+        is never stopped here, nor a paid route: its last answer gets the feedback turn with the checks' errors."""
+        if self.assistant is None or not nxt or nxt[0] != job.get("rung") or nxt[1] <= job.get("level", 0) or not why:
+            return None
+        prev = done[-2] if len(done) >= 2 else None
+        if isinstance(prev, dict) and prev.get("verdict") == kind and list(prev.get("why") or []) == list(why[:4]):
+            return {"why": f"no read with more pages was asked for: the read before this one ({prev.get('pages')} pages) "
+                           "fell short the same way, so more pages would not change it", "land": False}
+        from . import ds_route as DR
+        hard = DR.hard_failures(why, (res or {}).get("spec"))
+        if kind != "failed" or not hard or not all(str(w).startswith("land pattern:") for w in hard):
+            return None
+        lp = self._land_pages(job)
+        if not lp:                                    # the land's page was not sent (or can't be told): more may help
+            return None
+        return {"why": f"no read with more pages was asked for: the maker's land is on page{'s' if len(lp) > 1 else ''} "
+                       f"{', '.join(map(str, lp[:4]))} of the datasheet, which this read already had, so more pages "
+                       "would not change it. Look at that land again (are its spans measured between pad centres or "
+                       "across the pads' outer ends?) and fix the read", "land": True}
 
     def _package_retry(self, job, res, done):
         """The route ended on an answer that leaves a dimension the footprint needs blank (build_blockers, or a
@@ -6093,11 +6997,20 @@ class Reader:
 
     def _result(self, job, rec):
         ext = parse_message(rec["message"])
+        own = [[p.get("num"), p.get("name")] for p in ext.get("pins") or []   # (the balls the datasheet names: the
+               if isinstance(p, dict) and not _named_as_ball(p.get("num"), p.get("name"))]   # cross-check compares those)
+        ext, pin_lines = self._pinout_pins(job, ext)
         # the job's pages, as _judge reads them: its cache key holds them, while a record's page_offset can be 0 (a batch
         # answer collected by a run without this part, from a state file with no 'sent', or adopted after a lost create)
         res = process(ext, job["part"], job["url"], rec.get("model") or self.model, job["offset"], rec["message"],
-                      facts=job.get("facts"), tables=job.get("tables"), package=job.get("package"))
+                      facts=job.get("facts"), tables=job.get("tables"),
+                      package=job.get("bom_package", job.get("package")))   # (the BOM's footprint only, as above)
         active_low_from_pdf(res, job)
+        res["needs_review"] += pin_lines
+        fig = str((ext.get("pin_table") or {}).get("figure") or "")
+        if fig.startswith("pin-out file "):           # the cross-check compares a second read with the datasheet's
+            res["sidecar"]["pinout_file"] = fig[len("pin-out file "):]   # own pins only (crosscheck.read_pins)
+            res["sidecar"]["pins_own"] = own
         res["sidecar"]["pdf"], res["sidecar"]["via"] = job["prov"], rec.get("via")
         if job.get("route"):
             res["sidecar"]["route"] = {k: v for k, v in job["route"].items() if k not in ("picked", "best")}
@@ -6147,7 +7060,10 @@ class Reader:
                                     for q in c.get("embedded_instructions") or []]
         write(res, self.dir)
         if cc and cc["status"] == "disagreed":
-            raise CC.held(cc)
+            e = CC.held(cc)
+            e.read_pins = read_pin_numbers(res)       # the leads the read lists: a later source's land is checked against
+            e.read_groups = read_pin_groups(res)      # them (librarian.easyeda_land), the read itself is not built
+            raise e
         return res
 
     def check_message(self, job, model, headers, body, key, pages_sent=None):
@@ -6172,7 +7088,7 @@ class Reader:
             self.assistant_asked.add(here.name)
             if msg is None:
                 d = DA.request(self.assistant, ajob)
-                raise CC.Unavailable(f"waiting for your assistant's second read: {d.name} (see READ_ME.md there)")
+                raise CC.Unavailable(f"waiting for your assistant's second read: {d.name} (in datasheet/assistant/)")
             _own_second_read(msg, body, self.assistant, here, job)
             CC.parse(msg)                             # (kept only once it reads: a fixed answer.json is read again)
             self.results.put(key, {"key": key, "part": job["part"], "url": job.get("url", ""), "model": "assistant",
@@ -6357,9 +7273,13 @@ class Reader:
             raise
         rec = dict(base, message=msg)
         self.results.put(job["key"], rec)
-        kind = self._judge(job, rec)[0] if "rung" in job else "ok"
+        kind, why, res = self._judge(job, rec) if "rung" in job else ("ok", [], None)
+        nx = step(kind)
+        if nx and self._wider_futile(job, nx, kind, why, res, list((job.get("route") or {}).get("attempts") or [])
+                                     + [{"verdict": kind, "why": why[:4], "pages": self._pages_sent(job)}]):
+            nx = None                                 # (as _walk: the route ends here)
         self.ledger.add(DR.attempt_record(job["part"], job.get("name"), model, msg, via, self._pages_sent(job),
-                                          job.get("n_pages"), kind, label(step(kind))))
+                                          job.get("n_pages"), kind, label(nx)))
         return rec
 
     def read_now(self, job, _guarded=False):
@@ -6454,7 +7374,7 @@ class Reader:
             self.assistant_asked.add(DA.folder(self.assistant, job).name)
             if msg is None:
                 d = DA.request(self.assistant, job)
-                raise AssistantPending(f"waiting for your assistant to read it: {d} (see {DA.README} there)")
+                raise AssistantPending(DA.pending_line(self.assistant, job, d), rid=d.name)
             return msg
         from .llm import run as LR
         inf = self.info(job.get("model") or self.model)
@@ -6599,7 +7519,7 @@ class Reader:
         thermal = thermal_land_missing(spec, job.get("maker"), job.get("url"))
         if not (unread or thermal):
             return []
-        where = f"page {', '.join(map(str, pages[:4]))}" if pages else "the land pattern page"
+        where = _as_sent(pages[:4], job.get("offset")) if pages else "the land pattern page"   # (sent to the model)
         out = []
         if unread:
             out.append(f"land pattern: {where} prints the maker's recommended land for this package, but the answer did "
@@ -7265,11 +8185,15 @@ def fill_plan(plan, reader, rules=None, log=print, parts=None):
             if not st.get(k) and it.get(k, {}).get("file") and RC._path(out, it[k]["file"]).exists():
                 st[k] = {"source": (it.get("source") or {}).get(k) or "plan", "file": it[k]["file"], "notes": [], "by": it["name"]}
         ln, mpn = _plan_line(it)
+        had = (st.get("symbol"), st.get("footprint"))
         try:
             r.src_datasheet(st, it, ln, {}, L.passive_kind(it), mpn, it["footprint"].get("ref") or AL.lib_name(it["name"]),
                             it["symbol"].get("ref") or it["name"])
+        except AssistantPending as e:                 # waiting, not failed: said plainly (as the librarian says it)
+            st["tried"].append(f"datasheet: {e}")
         except Exception as e:
             st["tried"].append(f"datasheet: failed ({type(e).__name__}: {e})")
+            L.checks_cut_short(st, had, "datasheet", e)       # review 2026-12-06 (R1): as Run.resolve does
         todo.append((it, st, ln))
     r.flush_datasheets(log)
     for it, st, ln in todo:
@@ -7325,6 +8249,9 @@ def batch_main(argv, estimate=False):
     if a.max_cost_usd is not None:
         rd.set_cap(a.max_cost_usd)
     rd.count_tokens = not rd.estimate_only            # `datasheet estimate` sends nothing: a rough count
+    rd.defer_easyeda = rd.estimate_only               # ... and builds nothing from EasyEDA: the run after it reads
+    #                                                   the part (built now, it was skipped as done, never read, nor
+    #                                                   searched for), whatever the provider or --no-batch
     if not rd.key and not rd.estimate_only and not rd.offline:
         from . import llm as LL
         why = f"{settings(rules)['api_key_env']} is not set" if rd.ep['provider'] == 'anthropic' else LL.needs_key_message(rd.ep)
@@ -7516,6 +8443,12 @@ def main(argv=None):
                 f.write_text(json.dumps({"page_offset": offset, "message": msg}, indent=2) + "\n", encoding="utf-8")
                 raise DatasheetError(f"{e} (the answer is saved in {f})")
         held = read_hold(res)                         # as the librarian: a read that can build wrong is not written
+        from . import ds_route as DR
+        if not held and DR.rule_sized_copper(res["spec"]):   # a header's pads sized by KiCad's connector rule
+            res["needs_review"].append("footprint: the datasheet prints the holes but no pad size, so the pads were "
+                                       "sized by KiCad's connector rule (the hole plus 0.5 mm of copper around it, "
+                                       "narrower where the pins are close); check them against the maker's recommended "
+                                       "land")
         if held:
             f = Path(a.from_response) if a.from_response else \
                 Path(a.out) / (_plain_stem(a.part) + ".response.json")
