@@ -211,6 +211,10 @@ From the 2026-11-23 code review. None of these was seen being used.
   misread came back. STM32G071RBT6 was read twice with the land's 10.30 mm taken as centre to centre, then asked for
   40 pages, and the assistant gave up. The next read's request now lists the checks' reasons, as a paid read's
   feedback turn does, and `assistant_reads` shows them as `earlier_answer_refused`.
+- **A coaxial connector on KiCad's own land gets a symbol.** A U.FL, SMA or MMCX receptacle (designator J, P, X, CN or
+  CON) whose footprint came from KiCad's Connector_Coaxial library now gets KiCad's own Conn_Coaxial symbol, when that
+  symbol's footprint filter names the land and its pins 1 and 2 are exactly the land's pads, as a USB connector already
+  gets KiCad's USB symbol. Before, U.FL-R-SMT-1(01) built its footprint and was held with "no symbol model".
 - **A librarian run with no API key uses the datasheet answers already saved.** Parts read earlier, by a paid
   read or by your assistant over MCP, said "needs datasheet reader (no API key)" on `librarian --refresh` without a
   key and lost the symbol and footprint the saved answer had built. They are built from the saved answer again, and
