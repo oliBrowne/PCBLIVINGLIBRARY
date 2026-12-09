@@ -6554,10 +6554,13 @@ class Reader:
         answer that left something out. Before, the cut was the route's only step: USB2514B's pin pages (9-11 of 57),
         ESP32-C3-MINI-1's drawing (35-37 of 48) and L7805's order codes were never sent, whatever the answer missed
         (1000-part review 2026-12-06). Unchanged: a PDF sent whole, one over the page budget (its pages are picked,
-        ds_route.levels), pages a person chose, and a PDF too big to send whole."""
+        ds_route.levels), pages a person chose, and a PDF too big to send whole.
+        Only where the step is free ([datasheet] reader = "assistant"): a paid read keeps the cut as its only step.
+        Paid, the whole PDF and then the feedback turn on it took a part's worst case from $4.10 to $7.35, and the
+        cost cap refusing that step threw the cut's paid-for answer away (review 2026-12-09)."""
         n = first.get("n_pages")
-        if first["levels"] != [None] or first.get("pages") or not isinstance(first["offset"], list) or not n \
-                or n > (self.page_budget or 0):
+        if self.assistant is None or first["levels"] != [None] or first.get("pages") or \
+                not isinstance(first["offset"], list) or not n or n > (self.page_budget or 0):
             return first
         wide = dict(first, levels=[None, None])
         try:

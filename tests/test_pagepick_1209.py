@@ -6,7 +6,7 @@ import copy, json, tempfile
 from pathlib import Path
 
 from ecadlib import datasheet as D, ds_assistant as DA
-from tests import test_datasheet as TD, test_ds_route as TR
+from tests import test_datasheet as TD, test_datasheet_batch as TB, test_ds_route as TR
 from tests.fixtures_lite import lite
 
 URL, PART, HINT = "https://a/ldo.pdf", "TESTLDO-H33TRG1", "SOT-223-3_TabPin2"
@@ -174,6 +174,39 @@ def test_the_more_pages_section_is_written_only_for_a_read_of_other_pages():
         md = (DA.request(base, five) / "request.md").read_text(encoding="utf-8")
         assert "## A read of more pages" not in md, md
 
+
+
+# ---------------------------------------------------------------- the whole PDF after its cut: only where it is free
+def test_a_paid_read_of_a_41_to_60_page_pdf_is_not_sent_whole_after_its_cut():
+    """[datasheet] page_budget 60 over auto_pages 40, paid API: round 1 sent a 41-60 page PDF whole after a cut that
+    left something out (or failed a check), and then the feedback turn on the whole PDF: a part's worst case went
+    from $4.10 to $7.35 (review 2026-12-09), and when the cost cap refused that step the cut's paid-for answer was
+    lost. A paid read keeps the cut as its only step, as before round 1: the estimate, the cap and the requests."""
+    data = TR.pdf_lines(TR.ldo_pages(50))
+    cut = D.prepare(data, None, 40, D.MAX_PAGES)[1]
+    for answer in (TR.INCOMPLETE, TR.BAD):
+        api = TR.ModelAPI(lambda m, n, a=answer: a)
+        with tempfile.TemporaryDirectory() as d, TB.patched(api):
+            rd = TR.reader(d, {URL: data}, rules={"datasheet": {"page_budget": 60}})
+            rd.count_tokens = False
+            j = rd.job(PART, [(URL, "BOM")], HINT)
+            assert j["levels"] == [None] and j["offset"] == cut, (j["levels"], j["offset"])
+            est = rd.estimate([j])["rows"][0]
+            assert est["usd_max_route"] == est["usd_max"], est            # one request is all it can cost
+            res = rd.read_now(j)
+            assert api.sent and all(n == len(cut) for _, n in api.sent), api.sent   # never the 50 pages
+            assert [a["pages"] for a in res["sidecar"]["route"]["attempts"]] == [len(cut)], res["sidecar"]["route"]
+
+
+def test_a_free_read_of_a_41_to_60_page_pdf_is_still_read_whole_after_its_cut():
+    data = TR.pdf_lines(TR.ldo_pages(50))
+    with tempfile.TemporaryDirectory() as d:
+        rules = {"datasheet": {"reader": "assistant", "page_budget": 60}}
+        _, f0 = _run(d, data, rules)
+        assert json.loads((f0 / "job.json").read_text(encoding="utf-8"))["n_pages"] == 50
+        _answer(f0, TR.INCOMPLETE)
+        _, f1 = _run(d, data, rules)
+        assert f1 is not None and f1 != f0 and D.pdf_pages((f1 / "sent.pdf").read_bytes()) == 50, f1
 
 
 if __name__ == "__main__":
