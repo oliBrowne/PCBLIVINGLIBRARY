@@ -255,7 +255,7 @@ ecadlib has about 50 tools. Frontier models handle that well. A small or local m
 | `--tools` | What the agent gets |
 |-----------|---------------------|
 | `all` (default) | every tool |
-| `core` | the BOM-to-library flow: status, upload, triage, librarian, held parts, candidates, sign-off, AI quote and read, footprint preview, job status, the three free-read tools, and the library into your tool: Altium 365 plan and push, `kicad_install`, `altium_dblib_sync` (26 tools) |
+| `core` | the BOM-to-library flow: status, upload, triage, librarian, held parts, candidates, sign-off, AI quote and read, footprint preview, job status, the three free-read tools, `put_datasheet`, and the library into your tool: Altium 365 plan and push, `kicad_install`, `altium_dblib_sync` (27 tools) |
 | `read-only` | only tools that change nothing |
 | `triage_bom,held_parts,...` | exactly these (you can mix them with the sets) |
 
