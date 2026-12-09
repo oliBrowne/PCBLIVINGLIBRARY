@@ -603,6 +603,65 @@ def _titled_for(text):
     return out
 
 
+def _title_devices(line):
+    """The devices one line names as a pin table's title ('Pin Functions - UCC27511' -> {'UCC27511'}), else empty."""
+    return _titled_for(str(line or "").strip().split("\n")[0])
+
+
+def _own_title(text, pins, col, loose=()):
+    """The devices named by the title of the pin table these pins agree in, and those the page's other pin table
+    titles name: (own, others). A page's tables are the rows under each title line that names a device ('Table 5-2.
+    Pin Functions: LMV321'). The pins' own table is one in which EVERY pin agrees in column `col`: a drawing's labels
+    stand over their table's title, under the table before, and some agree there too. own is empty when there is no
+    such table: no title names a device, the pins agree only in rows above the first title, or only when the rows
+    of two tables are put together."""
+    at = []
+    rows, lines = _rows(text, at), _joined_lines(text)
+    titles = [(i, d) for i, d in ((i, _title_devices(ln)) for i, ln in enumerate(lines) if _TITLE.search(ln.strip())) if d]
+    if not titles:
+        return set(), set()
+    index, full = _index(rows), None
+    for n, nm in pins:
+        mine = {sum(1 for i, _ in titles if i < at[k]) - 1                 # the title each agreeing row stands under
+                for k in _naming(rows, nm, norm_name(nm) in loose, index=index)
+                if col < len(rows[k][1]) and str(n) in _numbers(rows[k][1][col][1])}
+        full = mine if full is None else full & mine
+    full = {t for t in full or () if t >= 0}
+    own = set().union(*[titles[t][1] for t in full]) if full else set()
+    return own, set().union(*[d for t, (_, d) in enumerate(titles) if t not in full])
+
+
+def _other_device(page_texts, pages, pins, col, loose=(), part=None):
+    """Why the pin table these pins agree with (on `pages`, in column `col`) may be another device's, or None. Its own
+    title names devices (_own_title), and
+    - the part number is known, and another pin table of the page or of the document is titled for this part while
+      this one is not ('Pin Functions - UCC27512' for UCC27511DBVR, beside 'Pin Functions - UCC27511'), or names
+      it more exactly (TLV9001S's table for TLV9001SIDBVR, when the list agrees with TLV9001's);
+    - or no part number was given, and the page has another table titled for another device: which of the two this
+      part is, the check was not told.
+    Review 2026-12-09 (A2): the table agreed whatever its title said."""
+    text = "\n".join(str((page_texts or {}).get(pg) or "") for pg in pages)
+    own, others = _own_title(text, pins, col, loose)
+    if not own:
+        return None
+    said = lambda devices: ", ".join(sorted(devices)[:3])
+    if not part:
+        if others - own:
+            return (f"page {pages[0]}'s table agrees, and its title names {said(own)}; the page has another pin table "
+                    f"titled for {said(others - own)}, and which device this part is was not given to the check")
+        return None
+    p = re.sub(r"[^A-Z0-9]", "", str(part).upper())
+    exact = lambda devices: max([len(d) for d in devices if p.startswith(d)], default=0)   # how exactly a title names it
+    for pg, t in (page_texts or {}).items():
+        if pg not in pages:
+            others = others | _titled_for(t)
+    if exact(others) > exact(own):
+        mine = max((d for d in others if p.startswith(d)), key=len)
+        return (f"page {pages[0]}'s table agrees, but its title names {said(own)}, and another pin table is titled "
+                f"for {mine}: this one is not {part}'s")
+    return None
+
+
 def _is_part(devices, part):
     """Does one of a title's device names begin this part number ('TL072' and TL072CDR; not 'TL072M', not 'TL071')?"""
     p = re.sub(r"[^A-Z0-9]", "", str(part or "").upper())
@@ -1021,6 +1080,10 @@ def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), b
                 at = (rows, min(common), [pa, pb])
                 cut = _breaks(ta) | {k + len(_rows(ta)) for k in _breaks(tb)}     # the page break itself is none
                 break
+    if agreed is not None and agreed["where"] != "pin drawing":
+        why = _other_device(page_texts, at[2], pins, at[1], loose, part)      # a table titled for a sibling device
+        if why:
+            return {"status": "unchecked", "page": agreed["page"], "doubt": True, "why": why}
     if agreed is not None and conflicts and part and _is_part(_titled_for((page_texts or {}).get(agreed["page"])), part):
         conflicts = [(pg, miss) for pg, miss in conflicts           # 'Pin Functions: TL071x' beside the agreeing
                      if not _titled_for((page_texts or {}).get(pg))  # 'Pin Functions: TL072x': another device's table

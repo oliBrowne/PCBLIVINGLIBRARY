@@ -16,6 +16,8 @@ finding has its pages here, and they must stay held:
   5  a doubt or a disagreement of the laid-out reading was thrown away; it is a doubt now.
   6  the second reading read every page's rows again, and every row's name again for every pin (STM32G071RBT6's 64
      pins: 27 s -> 48 s). A page's rows are kept, and its names are looked up in an index made once.
+  A2 (on main too) a table titled for another device of the family confirmed this part: UCC27512's list for
+     UCC27511DBVR agreed with 'Pin Functions - UCC27512' although the page titles another table for UCC27511.
   7  any 'a-b' first on a line became a run of pins ('1-4 Gbps', '10-20 mA'). A run is read only in a no-connect row.
   8  a no-connect row that orders its pins tied ('N.C. Must be connected to ground') read like an agreement.
 """
@@ -390,6 +392,134 @@ def test_a_name_looked_up_in_the_pages_index_is_found_as_before():
                     assert a == b, (text, name, num, loose)
                     seen += bool(a)
     assert seen > 40, seen
+
+
+# ---- A2: a table titled for another device ---------------------------------------------------------------------------
+
+# TI UCC27511 / UCC27512, PDF page 6 as pypdf hands it over: UCC27511's rows are garbled (a row's number in the middle
+# of its description), UCC27512's are clean
+UCC_PAGE = """UCC27511, UCC27512
+SLUSAW9F – FEBRUARY 2012 – REVISED NOVEMBER 2014 www.ti.com
+Pin Functions - UCC27511
+PIN
+I/O DESCRIPTION
+NO. NAME
+1 VDD I Bias supply input.
+Sourcing current output of driver. Connect resistor between OUTH and Gate of2 OUTH O power-switching device to adjust turnon speed.
+Sinking current output of driver. Connect resistor between OUTL and Gate of3 OUTL O power-switching device to adjust turnoff speed.
+4 GND - Ground: All signals referenced to this pin.
+Inverting input: When the driver is used in noninverting configuration, connect IN- to5 IN- I GND in order to enable output, OUT held LOW if IN- is unbiased or floating
+Noninverting input: When the driver is used in inverting configuration, connect IN+6 IN+ I to VDD in order to enable output, OUT held LOW if IN+ is unbiased or floating
+Pin Functions - UCC27512
+PIN
+I/O DESCRIPTION
+NO. NAME
+1 IN+ I Noninverting input: When the driver is used in inverting configuration, connect IN+
+to VDD in order to enable output, OUT held LOW if IN+ is unbiased or floating.
+2, 5 GND - Ground: All signals referenced to this pin. TI recommends to connect pin 2 and pin 5
+on PCB as close to the device as possible.
+3 VDD I Bias supply input.
+4 OUT O Sourcing/sinking current output of driver.
+6 IN- I Inverting input: When the driver is used in noninverting configuration, connect IN- to
+GND in order to enable output, OUT held LOW if IN- is unbiased or floating.
+6 Submit Documentation Feedback Copyright © 2012–2014, Texas Instruments Incorporated
+Product Folder Links: UCC27511 UCC27512
+"""
+# TI LMV358 / LMV321, PDF page 3: each device's drawing stands over its table's title
+LMV_PAGE = """5 Pin Configuration and Functions
+1OUT 8  VCC+
+21IN– 7  2OUT
+31IN+ 6  2IN –
+4GND 5  2IN+
+Not to scale
+Figure 5-1. D, DDU, DGK, and PW Packages, 8-Pin SOIC, VSSOP, and TSSOP (Top View)
+Table 5-1. Pin Functions: LMV358
+PIN
+TYPE(1) DESCRIPTION
+NAME NO.
+1IN+ 3 I Noninverting input
+1IN– 2 I Inverting input
+2IN+ 5 I Noninverting input
+2IN– 6 I Inverting input
+2OUT 7 O Output
+GND 4 — Negative supply
+OUT 1 O Output
+VCC+ 8 — Positive supply
+(1) I = input, O = output
+11IN+
+2GND
+31IN– 4 OUT
+5 VCC+
+Not to scale
+Figure 5-2. DBV and DCK Packages, 5-Pin SOT-23 and SC-70 (Top View)
+Table 5-2. Pin Functions: LMV321
+PIN
+TYPE(1) DESCRIPTION
+NAME NO.
+1IN+ 1 I Noninverting input
+1IN– 3 I Inverting input
+GND 2 — Negative supply
+OUT 4 O Output
+VCC+ 5 — Positive supply
+(1) I = input, O = output
+Product Folder Links: LMV358 LMV321 LMV324 LMV324S
+"""
+LMV321 = [("2", "V-"), ("5", "V+"), ("1", "+"), ("3", "-"), ("4", "")]              # KiCad's symbol: the output has no name
+LMV321_READ = [(1, "IN+"), (2, "GND"), (3, "IN-"), (4, "OUT"), (5, "VCC+")]         # a datasheet read's
+LMV358_READ = [(1, "OUT"), (2, "1IN-"), (3, "1IN+"), (4, "GND"), (5, "2IN+"), (6, "2IN-"), (7, "2OUT"), (8, "VCC+")]
+
+
+def test_a_table_titled_for_a_sibling_does_not_confirm_this_part():
+    """UCC27512's pin list for UCC27511DBVR: the table it agrees with is titled 'Pin Functions - UCC27512', and the
+    page titles another table for UCC27511."""
+    v = PT.check({6: UCC_PAGE}, R512, pin_count=6, part="UCC27511DBVR")
+    assert v["status"] == "unchecked" and v.get("doubt") and "UCC27512" in v["why"] and "UCC27511" in v["why"], v
+    # the table titled for this part on ANOTHER page of the document counts the same
+    two = {6: UCC_PAGE[UCC_PAGE.index("Pin Functions - UCC27512"):], 5: "Pin Functions - UCC27511\nsee the drawing\n"}
+    v = PT.check(two, R512, pin_count=6, part="UCC27511DBVR")
+    assert v["status"] == "unchecked" and v.get("doubt"), v
+    # a title elsewhere that names this part more exactly than the agreeing table's own: the S version has its table
+    family = {3: "Pin Functions: TLV9001\nNAME NO.\nIN+ 1 I\nV- 2 -\nIN- 3 I\nOUT 4 O\nV+ 5 -\n",
+              4: "Pin Functions: TLV9001S\nNAME NO.\nIN+ 1 I\nV- 2 -\nIN- 3 I\nOUT 4 O\nSHDN 5 I\nV+ 6 -\n"}
+    five = [(1, "IN+"), (2, "V-"), (3, "IN-"), (4, "OUT"), (5, "V+")]
+    assert PT.check(family, five, part="TLV9001IDBVR")["status"] == "agreed"
+    v = PT.check(family, five, part="TLV9001SIDBVR")
+    assert v["status"] == "unchecked" and v.get("doubt"), v
+
+
+def test_two_devices_tables_on_one_page_need_the_part_number():
+    """read_confirmed's call gives no part number: the list agrees with the table titled for UCC27512, the page has
+    another one titled for UCC27511, and which device the part is was not said."""
+    v = PT.check({6: UCC_PAGE}, R512, pin_count=6, blank=True)
+    assert v["status"] == "unchecked" and v.get("doubt") and "UCC27512" in v["why"], v
+    for pins in (LMV321_READ, LMV358_READ):
+        v = PT.check({3: LMV_PAGE}, pins, blank=True)
+        assert v["status"] == "unchecked" and v.get("doubt"), (pins, v)
+
+
+def test_a_table_titled_for_this_part_still_confirms_it():
+    # the table's own title names the part, whatever else the page titles
+    v = PT.check({6: UCC_PAGE}, R512, pin_count=6, part="UCC27512DRSR")
+    assert v["status"] == "agreed" and v["page"] == 6, v
+    # the own table is the titled one in which EVERY pin agrees: LMV321's drawing stands over its table's title, under
+    # LMV358's table, and its labels agree there too
+    v = PT.check({3: LMV_PAGE}, LMV321, part="LMV321IDBVR", package=("SOT-23-5",))
+    assert v["status"] == "agreed", v
+    assert PT.check({3: LMV_PAGE}, LMV321_READ, part="LMV321IDBVR")["status"] == "agreed"
+    assert PT.check({3: LMV_PAGE}, LMV358_READ, part="LMV358IDR")["status"] == "agreed"
+    # ... and each device's list for the other is held
+    assert PT.check({3: LMV_PAGE}, LMV321_READ, part="LMV358IDR")["status"] != "agreed"
+    assert PT.check({3: LMV_PAGE}, LMV358_READ, part="LMV321IDBVR")["status"] != "agreed"
+    # one table on the page, titled or not, with or without the part number: as before
+    one = UCC_PAGE[UCC_PAGE.index("Pin Functions - UCC27512"):]
+    for text in (one, one.replace(" - UCC27512", "")):
+        for part in (None, "UCC27512DRSR"):
+            assert PT.check({6: text}, R512, pin_count=6, part=part, blank=True)["status"] == "agreed", (text[:30], part)
+    # a title that does not name the part, and no other title that does: the part's name is not what the titles go by
+    assert PT.check({6: one}, R512, pin_count=6, part="XYZ512DRSR")["status"] == "agreed"
+    assert PT.check({6: UCC_PAGE}, R512, pin_count=6, part="XYZ512DRSR")["status"] == "agreed"
+    for bad, wrong in _wrong_reads(R512):
+        assert PT.check({6: UCC_PAGE}, wrong, pin_count=6, part="UCC27512DRSR")["status"] != "agreed", bad
 
 
 if __name__ == "__main__":
