@@ -1038,9 +1038,9 @@ def quad_row(packages):
 
 def _spans(words, most=4):
     """The words with their extent, and runs of up to `most` words that follow one another on one line (as phrases()
-    joins them), each from its first word's left end to its last word's right end: (text, x, y, left, right, height).
-    Words given as (text, x, y) only are taken as they are."""
-    out = [tuple(w) for w in words]
+    joins them), each from its first word's left end to its last word's right end: (text, x, y, left, right, height,
+    index of its first word in `words`). A word given as (text, x, y) only is a point."""
+    out = [(*w[:3], w[1], w[1], 0.0, i) if len(w) < 6 else (*w[:6], i) for i, w in enumerate(words)]
     for i, w in enumerate(words):
         if len(w) < 6 or w[0].isdecimal():
             continue
@@ -1049,7 +1049,7 @@ def _spans(words, most=4):
             if len(v) < 6 or v[0].isdecimal() or abs(v[2] - w[2]) > 0.5 * w[5] or not -0.5 * w[5] < v[3] - right < 1.2 * w[5]:
                 break
             text, right = text + v[0], v[4]
-            out.append((text, w[1], w[2], w[3], right, w[5]))
+            out.append((text, w[1], w[2], w[3], right, w[5], i))
     return out
 
 
@@ -1083,6 +1083,69 @@ def _pitch(group, nums):
     d = sorted(min(((nums[i][1] - nums[j][1]) ** 2 + (nums[i][2] - nums[j][2]) ** 2) ** 0.5 for j in group if j != i)
                for i in group)
     return d[len(d) // 2]
+
+
+ORDINARY = re.compile(r"[A-Za-z][a-z]+[.,;:]?")
+
+
+def _running_text(words, labels=()):
+    """The indexes of the words that stand in running text: a sentence, a heading, a table row with its description.
+    Words that follow one another on one line at a word space are one run; a word is in running text when its run
+    holds an ordinary word besides it (letters only, in lower case after the first: 'Ground', 'input', 'the'; never a
+    word spelled as one of the labels, plain(): 'Vcc' on a part with a VCC pin), or when the next run on its line, no
+    further right than REACH_LEVEL, holds one (a table's 'VB | High side floating supply': the name's own cell, then
+    what it is). A drawing's label has numbers, other labels and function names on its line, never a sentence.
+    Words set vertically, and words given as (text, x, y) only, are never running text."""
+    plain = lambda t: re.sub(r"[^A-Z0-9]", "", str(t).upper())
+    flat = [i for i, w in enumerate(words) if len(w) >= 6 and not (len(w[0]) > 1 and w[5] > 1.3 * (w[4] - w[3]))]
+    if not flat:
+        return set()
+    step = 2.0
+    rows = {}
+    for i in flat:
+        rows.setdefault(int(words[i][2] // step), []).append(i)
+    for v in rows.values():
+        v.sort(key=lambda i: words[i][3])
+    nxt = {}                                           # word -> (the next word to its right on its line, the gap)
+    for i in flat:
+        w, best = words[i], None
+        reach = int(0.5 * max(w[5], 1.0) // step) + 2
+        for k in range(int(w[2] // step) - reach, int(w[2] // step) + reach + 1):
+            for j in rows.get(k, ()):
+                v = words[j]
+                if j == i or abs(v[2] - w[2]) > 0.5 * max(w[5], v[5], 1.0) or v[3] < w[4] - 0.5 * max(w[5], 1.0) \
+                        or (v[3], j) <= (w[3], i):
+                    continue
+                if best is None or v[3] < words[best][3]:
+                    best = j
+                break                                  # (each row is sorted: its first word past w is its nearest)
+        if best is not None:
+            nxt[i] = (best, words[best][3] - w[4])
+    run = {i: i for i in flat}                         # union-find: the run each word belongs to
+
+    def top(i):
+        while run[i] != i:
+            run[i] = run[run[i]]
+            i = run[i]
+        return i
+    for i, (j, gap) in nxt.items():
+        if gap < 1.2 * max(words[i][5], 1.0):
+            run[top(i)] = top(j)
+    ordinary = {i for i in flat if ORDINARY.fullmatch(words[i][0]) and plain(words[i][0]) not in labels}
+    count = {}
+    for i in ordinary:
+        count[top(i)] = count.get(top(i), 0) + 1
+    out = set()
+    for i in flat:
+        if count.get(top(i), 0) - (i in ordinary) > 0:
+            out.add(i)
+            continue
+        j = i
+        while j in nxt and top(nxt[j][0]) == top(i):   # the last word of this run, then the run after it
+            j = nxt[j][0]
+        if j in nxt and words[nxt[j][0]][3] - words[i][4] <= REACH_LEVEL and count.get(top(nxt[j][0]), 0) > 0:
+            out.add(i)
+    return out
 
 
 def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False, trace=None):
@@ -1132,11 +1195,13 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
                 where.setdefault(i, []).append(k)
         pitch = [_pitch(g, nums) for g in whole]
         seen = [dict() for _ in whole]                 # per drawing: pin -> numbers its name's copies sit by
+        against = [dict() for _ in whole]              # per drawing: pin -> other pins' numbers its spelled-out name sits by
+        prose = None                                   # the words in running text (worked out when first asked)
         for w in _spans(raw):
             if w[0].isdecimal():
                 continue
             word, funcs = norm_name(w[0]), None
-            pins = []
+            pins, only = [], set()
             for num, nm in named.items():
                 if word not in nm:
                     if num not in owns:
@@ -1146,7 +1211,7 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
                     if not owns[num] & funcs:
                         continue
                 elif plain(w[0]) in WORDS and plain(w[0]) not in spelt[num]:
-                    continue                           # 'Ground' spelled out: a table's or a sentence's word
+                    only.add(num)                      # 'Ground' spelled out confirms no GND pin: it can only object
                 pins.append(num)
             if not pins:
                 continue
@@ -1162,9 +1227,20 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
                 if not near:
                     continue
                 for num in pins:
-                    seen[k].setdefault(num, set()).add(nums[i][0])
+                    if num not in only:
+                        seen[k].setdefault(num, set()).add(nums[i][0])
+                    elif nums[i][0] not in same[num]:
+                        # a drawing that spells its labels out (a regulator's INPUT / GROUND / OUTPUT) still says
+                        # which pin is which (review 2026-12-09): the word beside ANOTHER pin's number objects, unless
+                        # it stands in a sentence or a table's description ('... soldered to ground.' under an outline)
+                        if prose is None:
+                            prose = _running_text(raw, set().union(*spelt.values()))
+                        if w[-1] not in prose:
+                            against[k].setdefault(num, set()).add(nums[i][0])
         for k, got in enumerate(seen):
             off = [f"{mapping[num]} by {'/'.join(sorted(v, key=int))}" for num, v in got.items() if v != same[num]]
+            off += [f"{mapping[num]} by {'/'.join(sorted(v, key=int))}" for num, v in against[k].items()
+                    if got.get(num, same[num]) == same[num]]
             if off:
                 conflict = conflict or f"page {page}: {'; '.join(off[:4])}" + (", not by its pin" if len(off) else "")
             elif len(got) == len(named):

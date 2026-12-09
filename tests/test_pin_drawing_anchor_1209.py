@@ -377,3 +377,72 @@ def test_a_symbol_without_the_bar_the_drawing_shows_disagrees():
     assert v["status"] == "disagreed" and "pin 2" in v["why"], v
     v = verdict(printed, with_bar, printed)                              # the bar the symbol has is not drawn
     assert v["status"] == "disagreed" and "pin 2" in v["why"], v
+
+
+# ---------------------------------------------------------------- review 2026-12-09: what a page may still object to
+def row3(labels, x, y, pitch=20.0):
+    """A three-lead outline seen from the front (TO-220, SOT-89): 1, 2, 3 along a row, a label under each number."""
+    out = []
+    for k, s in enumerate(labels):
+        out += [W(str(k + 1), x + k * pitch, y), W(s, x + k * pitch, y - 12)]
+    return out
+
+
+def front(labels, title=""):
+    """A drawing read of a single row seen from the front, as pin_drawing.parse gives it."""
+    return {"found": True, "title": title, "view": "front", "printed": True, "connections": {}, "notes": "",
+            "instructions": [], "terminals": [{"number": str(k + 1), "label": s, "side": "bottom", "position": k + 1}
+                                              for k, s in enumerate(labels)]}
+
+
+def gate(rd, symbol, words, packages, **kw):
+    """judge() on a page whose text layer holds `words`: the release gate of the drawing route."""
+    return PD.judge(rd, symbol, "other", list(packages), data=b"%PDF", page_list=[1],
+                    texts={1: "\n".join(w[0] for w in words)},
+                    placed=lambda m: PD.placed_names(b"", [1], m, words_of=page(words), **kw))
+
+
+def test_a_spelled_out_label_by_another_pins_number_is_a_conflict():
+    """Review 2026-12-09, HIGH 1. Two three-lead outlines on one page: the part's own prints INPUT / GROUND / OUTPUT,
+    another package's prints GND / OUT / IN in another order. Spelled-out words were skipped as evidence entirely, so
+    the part's own outline could not object and the other package's outline confirmed a symbol built in its order."""
+    theirs, mine = row3(["GND", "OUT", "IN"], 100.0, 500.0), row3(["INPUT", "GROUND", "OUTPUT"], 300.0, 500.0)
+    wrong = {"1": "GND", "2": "OUT", "3": "IN"}
+    why = PD.placed_names(b"", [1], wrong, page(theirs + mine))
+    assert why and "IN by 1" in why and "GND by 2" in why and "OUT by 3" in why, why
+    v = gate(front(["GND", "OUT", "IN"]), [("1", "GND"), ("2", "OUT"), ("3", "IN")], theirs + mine,
+             ["SOT-89-3", "TO-243AA"])
+    assert v["status"] == "unchecked" and " by " in v["why"], v
+    # the part's own order is not confirmed either: the page does not say which outline is this part's
+    assert PD.placed_names(b"", [1], {"1": "IN", "2": "GND", "3": "OUT"}, page(theirs + mine))
+    # without the spelled-out outline the other one confirms its own order, as before
+    assert PD.placed_names(b"", [1], wrong, page(theirs)) is None
+    # a spelled-out word by its OWN pin's number objects to nothing, and still confirms nothing
+    words = row3(["GND", "OUT", "IN"], 100.0, 500.0) + row3(["GROUND", "OUTPUT", "INPUT"], 300.0, 500.0)
+    assert PD.placed_names(b"", [1], wrong, page(words)) is None
+    why = PD.placed_names(b"", [1], wrong, page(row3(["GROUND", "OUTPUT", "INPUT"], 300.0, 500.0)))
+    assert why and "0 of 3 names placed" in why, why
+
+
+def test_a_spelled_out_word_in_a_sentence_objects_to_nothing():
+    """ATmega328P's 'NOTE: Bottom pad should be soldered to ground.' stands under the outline, within reach of a pin
+    that is not GND. A word of a sentence is no label: the page is still placed. The same word standing alone there,
+    as a label would, objects."""
+    words = outline(TINY)                              # pin 5 (PB0) at x 303, y 601; GND is pin 4
+    note = right_of(["NOTE:", "pad", "soldered", "to", "ground"], 200.0, 583.0)
+    assert any(w[0] == "ground" and abs(w[1] - 303.0) < 30 for w in note), note
+    assert PD.placed_names(b"", [2], TINY_READ, page(words + note), dual=True) is None
+    alone = [W("GROUND", 303.0, 583.0)]
+    why = PD.placed_names(b"", [2], TINY_READ, page(words + alone), dual=True)
+    assert why and "GND by 5" in why, why
+    # a table's description beside its name is running text too: 'Enable input' in the row of another pin
+    assert PD._running_text(right_of(["EN", "Enable", "input"], 100.0, 300.0)) == {0, 1, 2}
+    assert PD._running_text([W("INPUT", 100, 300), W("GROUND", 140, 300), W("OUTPUT", 180, 300)]) == set()
+    # a table's name cell, then its description a column gap away: the row is running text; too far away it is not
+    row = [W("VB", 68.0, 300.0)] + right_of(["High", "side", "floating", "supply"], 111.0, 300.0)
+    assert 0 in PD._running_text(row)
+    assert 0 not in PD._running_text([W("VB", 68.0, 300.0)] + right_of(["High", "side"], 68.0 + PD.REACH_LEVEL + 10, 300.0))
+    assert 0 not in PD._running_text([W("VB", 68.0, 300.0)] + right_of(["High", "side"], 111.0, 310.0))    # another line
+    # a word spelled as one of the labels is no ordinary word: 'Vcc Gnd' side by side is no sentence
+    assert PD._running_text(right_of(["Vcc", "Gnd"], 100.0, 300.0), {"VCC", "GND"}) == set()
+    assert PD._running_text(right_of(["Vcc", "Gnd"], 100.0, 300.0)) == {0, 1}
