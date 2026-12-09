@@ -49,7 +49,11 @@ def test_a_pin_named_by_its_own_number_agrees_with_any_name():
     a = [(str(i), f"Pin_{i}") for i in range(1, 14)]
     b = [(str(i), str(i)) for i in range(1, 14)]
     assert CC.compare_pins(a, b) == []                                  # SM13B-GHS-TB
-    assert CC.compare_pins([("1", "Pin_1"), ("2", "Pin_2")], [("1", "GND"), ("2", "VCC")])   # a real name differs
+    # against a real name a placeholder gives no name: not compared, and never agreed (12-07: C3D08060G "PIN 1")
+    assert CC.compare_pins([("1", "Pin_1"), ("2", "Pin_2")], [("1", "GND"), ("2", "VCC")]) == []
+    assert not CC.names_compared([("1", "Pin_1"), ("2", "Pin_2")], [("1", "GND"), ("2", "VCC")])
+    assert CC.compare_pins([("1", "Pin_2"), ("2", "Pin_1")], [("1", "GND"), ("2", "VCC")])   # another pin's number
+    assert CC.compare_pins([("1", "2"), ("2", "1")], [("1", "1"), ("2", "2")])    # another pin's number differs
     # a real disagreement still holds
     assert CC.compare_pins([("1", "GND"), ("2", "VCC")], [("1", "VCC"), ("2", "GND")])
 

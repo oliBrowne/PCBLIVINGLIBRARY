@@ -8,7 +8,10 @@ version found on this computer (or the one --kicad names) this edits KiCad's own
 Preferences > Manage Symbol / Footprint Libraries and Configure Paths edit:
 
     sym-lib-table, fp-lib-table   one row LIB each (uri ${VAR}/LIB.kicad_sym, ${VAR}/LIB.pretty); every other row,
-                                  their order and layout are kept; a copy of the old file is kept as *.ecadlib-bak
+                                  their order and layout are kept. A row LIB of your own that points somewhere
+                                  else is never replaced (the install stops for that KiCad and says so). The
+                                  file as it was before ecadlib first changed it is kept as *.ecadlib-bak and
+                                  never written over; later copies are *.ecadlib-bak-2, -3, ...
     kicad_common.json             the path variable VAR = DIR (environment > vars), other settings kept
 
 The footprints' 3D models resolve through the same variable when they were exported with `--models-var VAR`
@@ -145,20 +148,40 @@ def _descr(text, s, e):
     return str(d[1]) if len(d) > 1 else ""
 
 
-def ours(text, s, e, uri, our_uri):
+def ours(text, s, e, uri, our_uri, same_place=None):
     """A library-table row of this library: ecadlib wrote it (its description, or the very path it would write), or it
-    names this library's own file somewhere else (added by hand, or the folder moved: /old/place/mylib.kicad_sym).
-    Only such a row may be replaced or removed, never a person's own library that has the name ('Device')."""
-    base = lambda u: re.split(r"[/\\]", str(u).rstrip("/\\"))[-1].casefold()
-    kicads = str(uri).startswith("${KICAD")            # KiCad's own library (${KICAD9_SYMBOL_DIR}/Device.kicad_sym)
-    return uri == our_uri or base(uri) == base(our_uri) and not kicads or _descr(text, s, e).startswith("ecadlib library")
+    was added by hand and points at this library's very file or folder (same_place(uri) -> bool).
+    Only such a row may be replaced or removed, never a person's own library that has the name: a row that points
+    somewhere else is theirs, also when the file there has the same name (/home/me/own/mylib.kicad_sym)."""
+    return (uri == our_uri or _descr(text, s, e).startswith("ecadlib library")
+            or bool(same_place and same_place(uri)))
 
 
-def remove_row(text, nick, our_uri=None):
+def _same_place(target, variables):
+    """-> f(uri): does a row's uri (its ${VARIABLES} filled in from KiCad's path variables) name `target` itself?"""
+    def norm(path):
+        return os.path.normcase(os.path.normpath(str(path).replace("\\", "/")))
+
+    def same(uri):
+        missing = []
+        text = re.sub(r"\$\{([^}]*)\}", lambda m: str(variables[m.group(1)]) if m.group(1) in variables
+                      else missing.append(m.group(1)) or "", str(uri))
+        if missing or not text:
+            return False
+        try:
+            if Path(text).exists() and Path(target).exists():
+                return os.path.samefile(text, target)
+        except OSError:
+            pass
+        return norm(text) == norm(target)
+    return same
+
+
+def remove_row(text, nick, our_uri=None, same_place=None):
     """The table text without the row(s) named `nick` (each removed with its own line); with our_uri only the rows
     ecadlib wrote (ours), so an uninstall never takes a person's own library of that name."""
     for s, e, name, _, uri in reversed(_rows(text)):
-        if name == nick and (our_uri is None or ours(text, s, e, uri, our_uri)):
+        if name == nick and (our_uri is None or ours(text, s, e, uri, our_uri, same_place)):
             while s > 0 and text[s - 1] in " \t":
                 s -= 1
             if text[e:e + 1] == "\n":
@@ -180,15 +203,78 @@ def _common(folder):
     return p, data
 
 
-def _write(p, text, dry_run, backups):
+BACKUPS_KEPT = 5              # numbered copies kept besides the first (*.ecadlib-bak, never replaced)
+
+
+def _backup(p):
+    """A copy of `p` as it is now, before ecadlib changes it -> the copy's path. The first one (<name>.ecadlib-bak:
+    the file as it was before ecadlib ever touched it) is never written over; later ones are numbered
+    (<name>.ecadlib-bak-2, -3, ...), the newest BACKUPS_KEPT of them kept. No new copy when one already holds
+    these very bytes."""
+    p = Path(p)
+    bak, numbered, same = _backup_target(p)
+    if same:
+        return bak
+    first = p.with_name(p.name + ".ecadlib-bak")
+    shutil.copy2(p, bak)
+    if bak != first:
+        numbered[max(numbered, default=1) + 1] = bak
+        for n in sorted(numbered)[:-BACKUPS_KEPT]:
+            numbered[n].unlink(missing_ok=True)
+    return bak
+
+
+def _backup_target(p):
+    """(the copy _backup keeps of `p`, {n: numbered copies}, True when that copy already holds p's bytes): the path a
+    dry run names as the backup it would make."""
+    p = Path(p)
+    first = p.with_name(p.name + ".ecadlib-bak")
+    numbered = {}
+    for f in p.parent.glob(p.name + ".ecadlib-bak-*"):
+        n = f.name[len(p.name + ".ecadlib-bak-"):]
+        if n.isdigit():
+            numbered[int(n)] = f
+    data = p.read_bytes()
+    for f in [first] + [numbered[n] for n in sorted(numbered)]:
+        if f.is_file() and f.read_bytes() == data:
+            return f, numbered, True
+    return (first if not first.exists() else p.with_name(f"{p.name}.ecadlib-bak-{max(numbered, default=1) + 1}"),
+            numbered, False)
+
+
+def var_values(var, kicad=None, environ=None, home=None, platform=None):
+    """{series: folder} the path variable `var` has in each KiCad version's settings (kicad_common.json) now; a
+    version without it, or with settings that cannot be read, is left out."""
+    out = {}
+    for series, d in config_dirs(kicad, environ, home, platform):
+        try:
+            env = _common(d)[1].get("environment")
+        except (ValueError, OSError):
+            continue
+        vs = env.get("vars") if isinstance(env, dict) else None
+        if isinstance(vs, dict) and isinstance(vs.get(var), str) and vs[var]:
+            out[series] = vs[var]
+    return out
+
+
+def _write(p, text, dry_run, backups, rep=None):
+    """Write KiCad's file `p` (a copy of the old one kept first) unless it already says `text` -> changed. rep: the
+    install's report, which records each file's planned content (rep["planned"]: {path: {sha256, new, backup}}, what
+    the MCP tool shows the person); with rep["expect"] ({path: sha256}, what they said yes to) any other file or
+    content is refused before it is written."""
     p = Path(p)
     if p.is_file() and p.read_text(encoding="utf-8") == text:
         return False
+    if rep is not None:
+        import hashlib
+        sha = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        rep.setdefault("planned", {})[str(p)] = {"sha256": sha, "new": not p.is_file(),
+                                                 "backup": str(_backup_target(p)[0]) if p.is_file() else None}
+        if not dry_run and rep.get("expect") is not None and rep["expect"].get(str(p)) != sha:
+            raise ValueError(f"{p} would get other content than the dry run showed: not written")
     if not dry_run:
         if p.is_file():
-            bak = p.with_name(p.name + ".ecadlib-bak")
-            shutil.copy2(p, bak)
-            backups.append(str(bak))
+            backups.append(str(_backup(p)))
         p.parent.mkdir(parents=True, exist_ok=True)
         fsutil.write_text_atomic(p, text)
     return True
@@ -220,11 +306,20 @@ def model_paths(folder, lib):
 
 
 def install(lib_dir, name=None, kicad=None, var=None, dry_run=False, uninstall=False, environ=None, home=None,
-            platform=None, templates=None, log=print, nick=None):
+            platform=None, templates=None, log=print, nick=None, expect=None):
     """Add (or with uninstall=True remove) the library's rows and path variable in each KiCad version's user files.
     nick: the name the rows give the library in KiCad (default LIB, the file name): the KiCad window's library is
     ecadlib.kicad_sym in every project, so each project's goes in as its own nickname (ecadlib_myboard).
-    Returns {library, nick, folder, var, versions: {series: {status, changed, notes}}, warnings, backups}."""
+    expect: {path: sha256} of KiCad's files, the writes a dry run planned (its "planned") and the person said yes to
+    (the MCP tool kicad_install): unless a dry run now plans exactly those, nothing is written (ValueError).
+    Returns {library, nick, folder, var, versions: {series: {status, changed, notes, entries, variable}}, warnings,
+    backups, planned}."""
+    if expect is not None and not dry_run:
+        pre = install(lib_dir, name, kicad, var, True, uninstall, environ, home, platform, templates,
+                      lambda *a, **k: None, nick)
+        if {p: v["sha256"] for p, v in pre["planned"].items()} != dict(expect):
+            raise ValueError("KiCad's settings are not what the dry run showed (KiCad or someone changed them since): "
+                             "nothing written; run the dry run again")
     folder, lib = library(lib_dir, name) if not uninstall or Path(lib_dir).is_dir() else (Path(lib_dir), name)
     if not lib:
         raise ValueError("--uninstall of a folder that is gone needs --name LIB")
@@ -232,14 +327,15 @@ def install(lib_dir, name=None, kicad=None, var=None, dry_run=False, uninstall=F
     if not re.fullmatch(r"[^\s:\"()]+", nick):
         raise ValueError(f"{nick!r} cannot name a KiCad library (no spaces, ':', quotes or brackets)")
     var = check_var(var or var_name(nick))
-    rep = {"library": lib, "nick": nick, "folder": str(folder), "var": var, "versions": {}, "warnings": [], "backups": []}
+    rep = {"library": lib, "nick": nick, "folder": str(folder), "var": var, "versions": {}, "warnings": [], "backups": [],
+           "planned": {}, "expect": dict(expect) if expect is not None else None}
     dirs = config_dirs(kicad, environ, home, platform)
     if not dirs:
         rep["warnings"].append("no KiCad settings folder found (KiCad 7 or newer, started at least once); "
                                "start KiCad once, or pass --kicad 9.0")
     root = folder.as_posix()
     for series, d in dirs:
-        v = rep["versions"][series] = {"folder": str(d), "status": "", "changed": [], "notes": []}
+        v = rep["versions"][series] = {"folder": str(d), "status": "", "changed": [], "notes": [], "entries": []}
         if _major(series) < MIN_MAJOR:
             v["status"] = f"skipped: KiCad {series} is older than KiCad {MIN_MAJOR}"
             continue
@@ -253,6 +349,7 @@ def install(lib_dir, name=None, kicad=None, var=None, dry_run=False, uninstall=F
             rep["warnings"].append(f"the footprints' 3D models point at ${{KIPRJMOD}}/..., which only resolves inside the "
                                    f"export folder's own project: re-export with `ecadlib kicad-export ... --install` "
                                    f"(or --models-var {var}) so they use ${{{var}}}")
+    rep.pop("expect", None)
     for line in format_result(rep, dry_run):
         log(line)
     return rep
@@ -272,9 +369,37 @@ def _one(series, d, lib, folder, root, var, v, rep, dry_run, uninstall, environ,
             v["changed"].append(str(k7))
         v["notes"].append(f"KiCad {series} reads the KiCad 7 copy {k7.name} (KiCad 7 cannot read the KiCad 8 format)")
         sym_file = k7.name
-    uris = {"sym": f"${{{var}}}/{sym_file}", "fp": f"${{{var}}}/{lib}.pretty"}
-    have = {"sym": (folder / sym_file).is_file() or uninstall, "fp": (folder / f"{lib}.pretty").is_dir() or uninstall}
+    fp_dir = f"{lib}.pretty"
+    if not uninstall and major < 8 and (folder / fp_dir).is_dir():
+        # KiCad 7 refuses a footprint newer than its own format, as it does the symbol library: a KiCad 7 copy of the
+        # footprints too (kicad_pcm's converter, the one `kicad-pcm --kicad 7` packages), kept in step with the library
+        from .kicad_pcm import footprint_kicad7
+        k7 = folder / f"{lib}.kicad7.pretty"
+        want = {f.name: footprint_kicad7(f.read_text(encoding="utf-8")) for f in sorted((folder / fp_dir).glob("*.kicad_mod"))}
+        stale = [f for f in (sorted(k7.glob("*.kicad_mod")) if k7.is_dir() else []) if f.name not in want]
+        diff = [n for n, text in want.items() if not ((k7 / n).is_file() and (k7 / n).read_text(encoding="utf-8") == text)]
+        if diff or stale or not k7.is_dir():
+            if not dry_run:
+                k7.mkdir(exist_ok=True)
+                for n in diff:
+                    fsutil.write_text_atomic(k7 / n, want[n])
+                for f in stale:
+                    f.unlink()
+            v["changed"].append(str(k7))
+        v["notes"].append(f"KiCad {series} reads the KiCad 7 copy of the footprints, {k7.name} (KiCad 7 cannot read the "
+                          "KiCad 8 format); run the install again after each export to bring the copy up to date")
+        fp_dir = k7.name
+    uris = {"sym": f"${{{var}}}/{sym_file}", "fp": f"${{{var}}}/{fp_dir}"}
+    files = {"sym": folder / sym_file, "fp": folder / fp_dir}
+    if uninstall:                  # either copy's row is this library's (the KiCad 7 copies stay in the folder)
+        files = {"sym": folder / f"{lib}.kicad_sym", "fp": folder / f"{lib}.pretty"}
+    have = {"sym": (folder / sym_file).is_file() or uninstall, "fp": (folder / fp_dir).is_dir() or uninstall}
     common_p, common = _common(d)
+    if not isinstance(common.get("environment", {}), dict):      # before any table is written: nothing half done
+        raise ValueError(f"{common_p}: unexpected 'environment' setting; set {var} in Configure Paths by hand")
+    env_vars = (common.get("environment") or {}).get("vars") if isinstance(common.get("environment"), dict) else None
+    variables = {**{k: v_ for k, v_ in (os.environ if environ is None else environ).items()},
+                 **(env_vars if isinstance(env_vars, dict) else {})}
     texts = {}
     for kind, fname, table in TABLES:
         p = d / fname
@@ -292,24 +417,32 @@ def _one(series, d, lib, folder, root, var, v, rep, dry_run, uninstall, environ,
                                  f"default library table), then run this again")
             v["notes"].append(f"{fname} set up from KiCad {series}'s template (KiCad's own libraries)")
         texts[kind] = (p, text, table)
-    for kind, (p, text, table) in texts.items():
+    todo, moved = [], []
+    for kind, (p, text, table) in texts.items():     # every table checked before any is written: a row of the
+        same = _same_place(files[kind], variables)   # person's own in one table leaves the other as it was too
         if uninstall:
-            new = remove_row(text, nick, uris[kind])
+            new = remove_row(text, nick, uris[kind], same)
         elif not have[kind]:
             continue
         else:
             for s0, e0, name, typ, uri in _rows(text):
                 if name == nick and typ.casefold() != "kicad":
                     raise ValueError(f"{p.name} already has a library {nick!r} of type {typ} ({uri}); pass another --name")
-                if name == nick and not ours(text, s0, e0, uri, uris[kind]):
-                    raise ValueError(f"{p.name} already has your own library {nick!r} ({uri}); ecadlib does not replace "
-                                     "it: pass another --name")
+                if name == nick and not ours(text, s0, e0, uri, uris[kind], same):
+                    raise ValueError(f"{p.name} already has your own library {nick!r}, which points somewhere else "
+                                     f"({uri}); ecadlib does not replace it. Install this library under another name "
+                                     f"(--nick), or rename or remove that row in KiCad first")
                 if name == nick and uri != uris[kind]:
-                    rep["warnings"].append(f"KiCad {series} {p.name}: the {nick!r} row pointed at {uri}; it now points "
-                                           f"at {uris[kind]}")
+                    moved.append(f"KiCad {series} {p.name}: the {nick!r} row pointed at {uri}; it now points "
+                                 f"at {uris[kind]}")
             new = _set_row(text, table, nick, uris[kind], f"ecadlib library ({root})")
-        if _write(p, new, dry_run, rep["backups"]):
+        todo.append((p, new, kind, any(r[2] == nick for r in _rows(text))))
+    rep["warnings"] += moved
+    for p, new, kind, had in todo:
+        if _write(p, new, dry_run, rep["backups"], rep):
             v["changed"].append(str(p))
+            v["entries"].append({"table": str(p), "name": nick, "uri": uris[kind],
+                                 "change": "remove" if uninstall else "update" if had else "add"})
     vars_ = common.setdefault("environment", {})
     if not isinstance(vars_, dict):
         raise ValueError(f"{common_p}: unexpected 'environment' setting; set {var} in Configure Paths by hand")
@@ -318,11 +451,15 @@ def _one(series, d, lib, folder, root, var, v, rep, dry_run, uninstall, environ,
         changed = vs.pop(var, None) is not None
     else:
         changed = vs.get(var) != root
+        if changed and vs.get(var):            # said, never silent: what used the library there now gets this one
+            rep["warnings"].append(f"KiCad {series}: {var} pointed at {vs[var]}; it now points at {root}. A project "
+                                   f"that used the {nick} library from the old folder now gets this one")
         vs[var] = root
     vars_["vars"] = vs
     if changed and (common_p.is_file() or not uninstall):
-        _write(common_p, json.dumps(common, indent=2) + "\n", dry_run, rep["backups"])
+        _write(common_p, json.dumps(common, indent=2) + "\n", dry_run, rep["backups"], rep)
         v["changed"].append(str(common_p))
+        v["variable"] = {"file": str(common_p), "name": var, "value": None if uninstall else root}
     v["status"] = ("removed" if uninstall else "installed") if v["changed"] else ("not there" if uninstall else "already installed")
 
 

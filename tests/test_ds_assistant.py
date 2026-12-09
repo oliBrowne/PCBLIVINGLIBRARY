@@ -37,7 +37,8 @@ def test_no_answer_yet_writes_the_request_and_sends_nothing():
             msg = str(e)
         base = DA.root(Path(d) / "out")
         (f,) = [p for p in base.iterdir() if p.is_dir()]
-        assert str(f) in msg and f.name.startswith("TESTPART-"), msg
+        assert f.name in msg and f.name.startswith("TESTPART-"), msg
+        assert msg.startswith("waiting for your assistant to read the datasheet") and "AssistantPending" not in msg, msg
         names = {p.name for p in f.iterdir()}
         assert {"request.md", "sent.pdf", "schema.json", "job.json"} <= names, names
         assert (f / "sent.pdf").read_bytes().startswith(b"%PDF"), "the pages a model would be sent"

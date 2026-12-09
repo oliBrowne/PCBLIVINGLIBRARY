@@ -15,6 +15,32 @@ Give an absolute `--workspace` either way, because desktop clients start servers
 If an agent says it cannot find `ecadlib`, use the full path to the program (on Windows, `ecadlib.exe` in the folder
 the installer chose).
 
+## Installing it in one click
+
+- **From the setup page** (`ecadlib setup`, or Setup in the desktop app): under "Add ecadlib to Altium, KiCad and your
+  AI assistant", press **Add to Claude Desktop**, **Add to Claude Code** or **Add to Codex**. The page first shows
+  what it would add and to which file; nothing is written until you press **Write it** and say yes. The file as it
+  was is kept next to it (`<name>.ecadlib-bak`), and your other servers, settings and comments stay as they are. The
+  entry runs this ecadlib's own Python (or `ecadlib.exe` in the Windows app) on the setup page's workspace and
+  library folders, so nothing needs to be on PATH.
+  - Claude Desktop: adds `mcpServers.ecadlib` to `claude_desktop_config.json`. Quit Claude Desktop fully and start
+    it again.
+  - Claude Code: runs `claude mcp add --scope user ecadlib -- ...` when the `claude` command is on PATH; otherwise
+    the page shows the command to paste into a terminal.
+  - Codex: adds `[mcp_servers.ecadlib]` to `~/.codex/config.toml` (or `$CODEX_HOME/config.toml`), with
+    `startup_timeout_sec = 30` and `tool_timeout_sec = 120` unless you set your own. A config that already names
+    ecadlib as an inline table is left for you to change by hand.
+
+  Write it works only in the tab ecadlib opened itself, like the page's other answers (see "What only you can
+  grant"), so an agent cannot press it for you.
+- **As a Claude Desktop extension** (`.mcpb`): `python3 scripts/build_mcpb.py` writes `dist/ecadlib-<version>.mcpb`.
+  Double-click it, or drag it onto Claude Desktop's Settings > Extensions, and pick the workspace folder when asked.
+  The extension carries the ecadlib it was built from (free reads included), but ecadlib's Python packages come from
+  the Python on your PATH: run `pip install ecadlib` once. `python3 scripts/build_mcpb.py --deps` bundles the
+  packages as well, for the system it is built on only.
+
+The sections below give the same settings by hand.
+
 ## Free datasheet reads: your assistant reads them
 
 Some parts can only be finished by reading their datasheet: the package drawing and the pin table. Through MCP the
@@ -28,8 +54,8 @@ read the datasheets yourself through ecadlib." The assistant then works through 
 
 - `assistant_reads` runs the librarian on the BOM (it never pays) and lists the datasheet reads still waiting, each
   with an id. Answers already given are used here: those parts are built and the release check runs again.
-- `assistant_read` hands over one read: what to read, the pages ecadlib picked as pictures (up to six at a time; `pages`
-  asks for others), their text layer, and the answer's JSON schema. After the first read it can pass
+- `assistant_read` hands over one read: what to read, the pages ecadlib picked as pictures (up to six at a time and
+  about 4 MB of pictures; `pages` asks for others), their text layer, and the answer's JSON schema. After the first read it can pass
   `schema: false`, since every read of the same kind shares one schema (the same schema_id).
 - `assistant_answer` checks the answer against the schema and saves it. A wrong answer is refused with every error
   listed and nothing saved, so the assistant can fix it and send it again.
@@ -38,11 +64,23 @@ It repeats until `assistant_reads` says nothing is waiting. Some parts ask for a
 must be read afresh rather than copied from the first answer (a copied answer agrees with any mistake). Claude Code
 and Codex can hand that read to a sub-agent; in Claude Desktop, answering it in a new chat is the honest equivalent.
 A third kind of read, `pins`, asks what the pinout drawing shows, to confirm the symbol.
+A read of kind `wider` is a part asked again with more pages, because its answer left something out or failed a
+check. It is not asked when more pages cannot help: a maker's land that fails the land check on a page already read,
+or a read with more pages that fell short the same way. The part is then held with the reason and the page to look
+at: fix the answer (`assistant_answer`, `replace: true`) where the page shows the mistake, or leave it for the user.
 
 When ecadlib could not download a datasheet (some makers' sites refuse scripts, or the server runs `--offline`), the
 read says needs_pdf, with the file to save. Claude Code and Codex can usually download it themselves; otherwise save
-the PDF there and ask again. A datasheet you already have can go in your `[datasheet] folder` (see
+the PDF there and ask again. An assistant that cannot save files (Claude Desktop, claude.ai) hands it over with
+`put_datasheet` instead: a link ecadlib downloads with its usual checks, or the PDF itself as base64 (up to 24 MB).
+The same works for a part with no datasheet link at all (`assistant_reads` lists those under no_datasheet). It is
+saved only if it is a whole PDF that opens and names the part; the next `assistant_reads` then asks for the read with
+its pages. A scan with no text to check is saved too, but said unconfirmed, and the part stays held until you check
+the PDF is the part's. A datasheet you already have can go in your `[datasheet] folder` (see
 `ecadlib.toml`), named `<part number>.pdf`.
+
+A PDF that ecadlib got but that is broken (it does not open, or none of its pages can be drawn) is said as
+broken_pdf: the read takes no answer until the PDF is fetched again.
 
 An answer is checked twice. `assistant_answer` refuses one that does not match the schema or that the parser cannot
 use (a dimension that is not a number, say), so the assistant fixes it while the pages are still open. The build then
@@ -52,13 +90,16 @@ replace) or tell you why the part stays held.
 
 ### Setting it up
 
-The free reads need a newer ecadlib than the last release on PyPI. Until the next release, install it from GitHub:
+The free reads need a newer ecadlib than the last release: 0.4.1 (PyPI, and the Windows installer on the GitHub
+release, both 22 November 2026) does not have these three tools. Until the next release, install it from GitHub:
 
 ```
 pip install "ecadlib @ git+https://github.com/oliBrowne/PCBLIVINGLIBRARY"
 ```
 
-Then add the server to your assistant as in the sections below. No API key goes anywhere in the setup: leave
+or use a `.mcpb` extension built from this repository, which carries the newer ecadlib. Then add the server to your
+assistant with the setup page's Add to Claude Desktop / Claude Code / Codex (see "Installing it in one click"), or
+by hand as in the sections below. No API key goes anywhere in the setup: leave
 `ANTHROPIC_API_KEY` unset, and even when it is set, these three tools never use it.
 
 - **Claude Code:** `claude mcp add ecadlib -- ecadlib mcp --workspace /path/to/workspace`. It reads the page pictures
@@ -87,7 +128,26 @@ What this costs: nothing from ecadlib. The reading uses your assistant's own all
 one answer per read, so a BOM with many datasheet-only parts takes a while. Parts found in the KiCad libraries,
 EasyEDA or the standard package tables need no read at all.
 
+## Ready-made prompts (slash commands)
+
+The server also offers three prompts: step-by-step instructions your assistant follows with ecadlib's own tools.
+Claude Code shows them as slash commands (`/mcp__ecadlib__bom_to_library`); other clients that support MCP prompts
+list them in their own menu. Each takes the BOM's path.
+
+| Prompt | What the assistant does |
+|--------|-------------------------|
+| `bom_to_library` | `upload_bom` when the BOM is not on ecadlib's computer, `triage_bom`, `librarian_run`, the free reads (`assistant_reads`, `assistant_read`, `assistant_answer`) until none is waiting, then `release_check` and `held_parts`. It ends by telling you which parts are ready and that the sign-off is yours on ecadlib's page. |
+| `read_waiting_datasheets` | only the free-read loop, for a BOM the librarian already ran on |
+| `why_held` | `release_check` (no `allow`) and `held_parts`, then each held part's reasons and fixes as written, and whether a fix is one it can do with you or one only you can do on the page. Takes an optional `part`. |
+
+Every prompt tells the assistant never to approve, sign off or release a part for you, to spend nothing, and to stop
+and ask you wherever ecadlib asks you (a request on the page, a price, a choice between parts). The server holds
+those lines anyway (see "What only you can grant"); the prompts keep the assistant from trying. A server started
+with `--tools read-only` lists none of them, since they need tools it does not offer.
+
 ## Claude Code
+
+One click: **Add to Claude Code** on the setup page. By hand:
 
 ```
 claude mcp add ecadlib -- ecadlib mcp --lib /path/to/kicad/libs --workspace /path/to/workspace
@@ -97,7 +157,7 @@ Check it with `claude mcp list`, which should show `ecadlib ... Connected`.
 
 ## Claude Desktop
 
-Add this to `claude_desktop_config.json` (Settings, Developer, Edit Config), then restart Claude Desktop:
+One click: **Add to Claude Desktop** on the setup page, or the `.mcpb` extension. By hand, add this to `claude_desktop_config.json` (Settings, Developer, Edit Config), then restart Claude Desktop:
 
 ```json
 {"mcpServers": {"ecadlib": {"command": "ecadlib",
@@ -105,6 +165,8 @@ Add this to `claude_desktop_config.json` (Settings, Developer, Edit Config), the
 ```
 
 ## OpenAI Codex
+
+One click: **Add to Codex** on the setup page. By hand:
 
 ```
 codex mcp add ecadlib -- ecadlib mcp --lib /path/to/libs --workspace /path/to/workspace
@@ -122,6 +184,31 @@ tool_timeout_sec = 120
 
 Codex gives up on a tool after 60 seconds by default. ecadlib answers within 45 seconds anyway (see "Slow tools"
 below), so the default works, and `tool_timeout_sec = 120` leaves some headroom.
+
+## Which workspace, and opening the page
+
+Without `--workspace` (and without `ECADLIB_WORKSPACE` or a `[setup] workspace` in `ecadlib.toml`), `ecadlib mcp`
+uses the workspace you picked on the setup page, the one the desktop app (`ecadlib start`, the Start menu's ecadlib)
+and its page use. So what your assistant asks of you waits on that page. Only when the setup page was never saved
+does it use `./ecadlib_workspace` in the folder your assistant app started it in, as before. A `./ecadlib_workspace`
+there no longer wins over the setup page's folder for `ecadlib mcp` (the other commands keep it). `workspace_info`
+says which folder is in use and where it came from (its workspace_from), and names the setup page's folder
+(setup_page_workspace) when that is another one.
+
+When a call answers with a request for you (a sign-off, a release anyway, a paid run, a footprint edit), the
+assistant can call `open_ecadlib_page` with that request's `request_id`. It opens ecadlib's page in your browser at
+that request, under **Waiting for your answer**:
+
+- It reuses a page it started before, or an ecadlib already running for this workspace; else it starts the page
+  itself, on 127.0.0.1 only (from port 8765), where it runs as long as your assistant app keeps ecadlib running.
+- A page it starts takes your answer in the tab it opened. When ecadlib was already running (started with `ecadlib
+  start` or a menu), the tab shows what waits, and you answer in the tab ecadlib opened itself: press **Open
+  ecadlib** in the small ecadlib window.
+- It approves nothing, and the assistant cannot answer on the page: it gets back the plain address, never the
+  one-time key the browser gets, and the page takes an answer only from that browser tab.
+- Where no browser can be shown (SSH, a remote container, Linux with no desktop) it starts nothing and says to run
+  `ecadlib start --workspace ...` on the computer.
+- `part` opens the page at the request about that part; `bom` at that BOM's parts.
 
 ## xAI Grok
 
@@ -169,11 +256,17 @@ A tunnel puts the server on the internet even though it listens on 127.0.0.1, so
   either, ecadlib makes a new one at each start and prints it. Keep it secret: anyone with the URL and the token can
   use every tool you offer.
 - `--no-auth` is only allowed on 127.0.0.1 or localhost, and then only requests addressed to a local name are answered.
+  With `--no-auth`, a request from any web page (also one served from another port of this computer) is refused
+  unless its origin was given with `--allow-origin`: an MCP client sends no `Origin` header.
+- A `POST` must carry `Content-Type: application/json`, as every MCP client sends it. A web page's form or plain-text
+  post, which a browser sends without asking the server first, is refused.
 - A request from a web page (it carries an `Origin` header) is refused unless the page is on this computer or you
   allow it with `--allow-origin`. Only an origin given with `--allow-origin` gets the CORS answers a browser needs
   (the `OPTIONS` preflight and `Access-Control-Allow-Origin`), so only a page there can read the replies, and its
   requests need the token like any other (none with `--no-auth`).
 - File arguments must be inside the workspace or a `--lib` folder. `--any-path` lifts that.
+- Each request gets one JSON reply; nothing is streamed (no server-sent events), so there are no progress
+  notifications over HTTP. A slow tool answers with a job, as over stdio (see "Slow tools").
 - Offer fewer tools to a remote agent: `--tools read-only` changes nothing but its own reports in the workspace
   (parity, project BOM, where-used, the Altium 365 plan file when there is no librarian plan), and `--tools core`
   keeps only the BOM-to-library flow and leaves out the export tools.
@@ -187,7 +280,7 @@ ecadlib has about 50 tools. Frontier models handle that well. A small or local m
 | `--tools` | What the agent gets |
 |-----------|---------------------|
 | `all` (default) | every tool |
-| `core` | the BOM-to-library flow: status, upload, triage, librarian, held parts, candidates, sign-off, AI quote and read, footprint preview, Altium 365 plan and push, job status, and the three free-read tools (24 tools) |
+| `core` | the BOM-to-library flow: status, upload, triage, librarian, held parts, candidates, sign-off, AI quote and read, footprint preview, job status, the three free-read tools, `put_datasheet`, and the library into your tool: Altium 365 plan and push, `kicad_install`, `altium_dblib_sync` (27 tools) |
 | `read-only` | only tools that change nothing |
 | `triage_bom,held_parts,...` | exactly these (you can mix them with the sets) |
 
@@ -209,8 +302,20 @@ A full librarian run on a big BOM takes minutes, longer than some clients wait. 
 
 The agent calls `job_status` with that id until it gets the result. `job_status` with `cancel: true` stops the job at
 its next part, and finished parts are kept. While a job changes a BOM's library, other changes to that BOM are refused
-until it is done. Reading is still allowed. Clients that ask for progress get progress notifications while they wait.
-Jobs live in the server's memory, so restarting the server forgets them, but the work they finished is saved.
+until it is done. Reading is still allowed. Jobs live in the server's memory, so restarting the server forgets them,
+but the work they finished is saved.
+
+Progress notifications work over stdio only. A client that asks for progress (a `progressToken`) gets them while it
+waits. Over HTTP (`--http`) there are none: the server answers each
+request with one JSON reply and does not stream, so an HTTP client sees the job's progress in the job answer and in
+`job_status` instead.
+
+When the client gives up on a call (its own timeout, or you stop it) and sends `notifications/cancelled`, over stdio or
+HTTP, the call answers nothing and its job is asked to stop, as with `job_status` `cancel: true`. The tools that
+report progress (`librarian_run`, `assistant_reads`, `ai_read`, `learn_house_style`, `house_style_guide`) stop at
+their next part and keep the finished ones; any other tool cannot be stopped halfway, so it finishes in the background
+and `job_status` lists it. Cancelling a `job_status` call only stops that wait, not the job it watches. Over HTTP a
+cancel reaches only calls sent with the same `Mcp-Session-Id`.
 
 ## Money
 
@@ -228,7 +333,7 @@ set. The quotes come from `datasheet_estimate` (its `ai`, for `datasheet_batch`;
 
 ## What only you can grant
 
-An agent cannot write its own approval. Four things are yours alone, and the server does not take them from the
+An agent cannot write its own approval. These things are yours alone, and the server does not take them from the
 arguments of a tool call:
 
 - **A paid run.** The amount the agent passes as `approved_usd` is not your yes. A paid tool starts at once only
@@ -248,27 +353,111 @@ arguments of a tool call:
 - **Sign-off.** `approve_part` records nothing by itself either: your yes on the page records the approve or reject
   under your name. `choose_part` on a part that is already released leaves the change held for `ecadlib part
   approve`.
+- **Changes outside the workspace.** `kicad_install` and `altium_dblib_sync` (see
+  [Putting the library into KiCad or an Altium DbLib folder](#putting-the-library-into-kicad-or-an-altium-dblib-folder))
+  only show what they would change until you say yes on the page, and then write only the files they showed.
 - **Footprint edits.** A held part whose datasheet prints no hole (or names its pads T, R, S) is fixed with
   `edit_footprint`, the MCP form of `ecadlib fp-edit`. `show` lists the pad table and what the check says. A hole size,
   renumbered pads or pads on one net are your check against the datasheet, so the call only asks: your yes on the
   page saves the edit under your name. The agent then runs `librarian_run` on that part to build it, and the part
   still waits for your sign-off.
+- **Saving a footprint or a symbol into the workspace library.** The librarian takes a footprint of the workspace
+  library ahead of KiCad's library and the standard package table, for every BOM line that names it, and for every
+  line that has its package and names no footprint of KiCad's library or the standard table (an empty cell, `0603`,
+  a name no library has), and releases the part with it. A line that names a KiCad or standard-table footprint
+  exactly (`R_0603_1608Metric`) keeps that one, whatever the workspace holds under another name. So
+  `approve_footprint` saves nothing by itself: the call writes a request, and the page shows the name, the pad count,
+  pitch, land span and body, whether the workspace, KiCad's library or the standard table already has a footprint of
+  that name, and which parts of the workspace's plans would take it. That list is worked out each time the page shows
+  the request, from the plans as they are then (for each part: the footprint cell and package of its BOM line, asked
+  of the same selection the librarian uses). It does not read the libraries you gave with `--lib`, and a BOM the
+  librarian has not run for has no plan, so other lines of the same package may take the footprint too; the page
+  says so. Your yes saves it; the agent has nothing more to call. A name that KiCad's library or the standard table
+  already has (`R_0603_1608Metric`) is refused outright over MCP, and again when you answer: it would replace a
+  trusted land for every BOM. Save such a footprint yourself, in the page's footprint generator or on the command
+  line, which work as before. `preview_symbol` with `save` asks the same way before it writes a `.SchLib`; the page
+  lists the pins it would save (number, name, type; the first 100, then a count), and the save is refused when the
+  pins are not the ones the request counted.
+
+Your yes is for what you were shown. The page sends back, with the answer, a fingerprint of the request exactly as
+it showed it (its text, the hold reasons, what Yes does); if the request file or the part's hold reasons are
+different by the time you click, the answer is refused and the page shows the request as it is now. A release
+anyway, a sign-off and an OK to write held parts are also tied to the content of each part they name: if the agent
+rebuilt a part after asking (for example by replacing a datasheet answer), the old request is refused and dropped,
+an OK already given no longer counts, and the agent has to ask again.
 
 `ecadlib confirm` without an ID lists what is waiting; with an ID it shows that request and says where to answer
 it. It no longer takes an answer at the terminal: an agent with a shell could run it under a pseudo-terminal and type
 `yes` itself. The page takes the answer only in a tab ecadlib opened itself (ecadlib's window: Open ecadlib, or
 `ecadlib start`), never from the key your own programs use or a page opened with it (`ecadlib ui --no-browser`'s
-link, a menu's link). Requests lapse after a day.
+link, a menu's link). A page that cannot take the answer (one a second `ecadlib start` or the Altium / KiCad menu
+opened) shows the request without a Yes button and says where to answer: press Open ecadlib in the small ecadlib
+window, or, when ecadlib was started by a menu and has no window, stop it and run `ecadlib start`. Requests lapse
+after a day.
 
-What this does not do: an agent that runs as you, with a shell, can still start ecadlib itself with a browser
-setting of its own, or drive your browser. Nothing on one account can stop that. The page makes sure an agent cannot answer by
-accident or by typing `yes`; it is not a wall against an agent set on getting around it.
+What this does not do, said plainly: the page confirm stops an agent that has only MCP (Claude Desktop, a remote
+agent over HTTP). It does not stop an agent that has a shell on your account (Claude Code, Codex in a terminal). With
+a shell the command line does the same things with no page at all (`ecadlib release-check --allow`,
+`ecadlib approve`, `ecadlib fp-edit`, saving a footprint), the page's older routes (release anyway, sign-off and a
+paid read from the parts list) accept the key that any program of yours can read, and such an agent can also start
+ecadlib with a browser setting of its own or drive your browser. Nothing on one account can stop that. The page makes
+sure an agent cannot answer by accident or by typing `yes`; it is not a wall against an agent set on getting around
+it. If releases must be a person's, do not give the agent a shell on the account that makes them.
 
 `save_rules` takes only harmless settings from an agent: naming, folders, BOM columns, symbol style, parameter
 names and defaults (not of a required parameter), supplier slots, the assembly / 3D body / silkscreen / designator
 layers, footprint density and `[style] apply`. A release gate may be made stricter. Everything else (model prices
 and profiles, the datasheet checks and folder, sources, providers, the shared store, where requests and keys go,
 spending limits) is refused: edit `ecadlib.toml` yourself, or use the rules page.
+
+## Putting the library into KiCad or an Altium DbLib folder
+
+Without these two tools the library stayed in the workspace, and you ran `ecadlib kicad-install` or
+`ecadlib dblib-sync` yourself. Both tools write outside the workspace, so both work in two steps:
+
+1. **The dry run** (the default) writes nothing outside the workspace. It lists exactly what would change.
+2. **The real run** (`dry_run: false`) writes nothing on the agent's word. It answers with a request that you answer on
+   the ecadlib page, under **Waiting for your answer**. The page lists every file the change writes or deletes. After
+   your yes the agent calls again with the same arguments, and that change runs once, within a day. ecadlib makes a
+   fresh dry run first: if it would now write other files or other content (KiCad's tables changed, a part was
+   rebuilt), nothing is written and you are asked again.
+
+`kicad_install` (`bom`, optional `kicad` such as `9.0`, `uninstall`) is `ecadlib kicad-export --install` for an agent.
+The dry run exports the BOM's released parts into the workspace's `kicad/<BOM>/` folder. It then lists each KiCad
+version and settings folder it found, the `sym-lib-table` and `fp-lib-table` rows it would add, update or remove,
+the path variable in `kicad_common.json`, and each file with the backup copy kept first (`*.ecadlib-bak`). A row of
+your own with the same name is never replaced. Close KiCad before the real run and restart it afterwards.
+
+`altium_dblib_sync` (`bom`, `to`: the DbLib folder as an absolute path; optional `name`, `svn`, `prune`, `win_dir`)
+is `ecadlib dblib-sync` for an agent. The dry run lists the files it would write or delete in that folder and the
+parts it leaves out, each with why: held, no model, or a file open in Altium or Excel. With each model file come its
+build recipe and 3D files, and the folder gets `ecadlib_sync.json`, `NOTICE.txt` and a lock file. It never runs svn
+commit. `export_altium_dblib` still writes a DbLib into the workspace with no question asked.
+
+## Altium open on the same PC
+
+With Altium Designer open on the Windows PC where `ecadlib mcp` runs, the agent can hand parts straight to it with
+`altium_put_in`: `mpn` for one part (like the menu's *Add part from MPN*), or `bom` for a BOM in the workspace (like
+*Fill the library*).
+
+First install the ecadlib menu in Altium: press **Add to Altium** on ecadlib's setup page (`ecadlib start`), or run
+`ecadlib altium-menu build --out <folder>` and, with Altium closed, `ecadlib altium-menu install-menu --out <folder>`.
+The tool uses only the menu your setup installed. A menu built by an older ecadlib is refused until you build it again,
+because only a new one asks you before it puts in an agent's parts.
+
+What happens:
+
+1. ecadlib makes a job in the menu's `jobs` folder, as the menu does, and runs it here with the menu's settings: its
+   workspace, its library folder, and no paid model. A part that is held, waiting for sign-off or already in the
+   library is reported back and Altium is not asked.
+2. The job is then left as *Keep working* leaves one, and ecadlib asks the running Altium to finish it.
+3. Altium asks you whether to put it in. Yes opens the ecadlib dialog on the result, and Altium builds the library
+   files and installs the library again. No skips it; the agent is told.
+
+When Altium is busy (a dialog is open), ecadlib waits up to two minutes and then says so; the agent can call again
+with the `job` it was given. When Altium is closed, the next ecadlib menu entry offers the job. ecadlib never starts
+Altium, the tool does nothing on Linux or macOS but say so, and it never releases to Altium 365: a menu whose
+workspace names an Altium 365 workspace is refused (use `altium365_plan` and `altium365_push`).
 
 ## Other limits
 
@@ -277,8 +466,8 @@ spending limits) is refused: edit `ecadlib.toml` yourself, or use the rules page
   and `limit`; `library_parts` also takes `part` and `status`), or that it cannot. Claude Code stops reading at about
   25,000 tokens.
 - Nothing but protocol messages goes to stdout, even when a tool starts kicad-cli or pdftoppm. Logs go to stderr.
-- Protocol versions 2024-11-05, 2025-03-26, 2025-06-18 and 2025-11-25. The server offers tools only; it answers
-  resource and prompt list requests with empty lists.
+- Protocol versions 2024-11-05, 2025-03-26, 2025-06-18 and 2025-11-25. The server offers tools and prompts; it
+  answers resource list requests with empty lists.
 
 ## Tests
 
@@ -286,6 +475,9 @@ spending limits) is refused: edit `ecadlib.toml` yourself, or use the rules page
 the argument fixes, slow-tool jobs, the money rule, stdout, and the HTTP transport. When the official `mcp` Python SDK
 is installed, its stdio and HTTP clients drive the server end to end. The schema check runs on every tool, so a new
 tool with an untyped argument fails the tests.
+
+`tests/test_mcp_prompts.py` checks the prompts: listed, filled with the BOM, naming only real tools, and refused
+cleanly when unknown or missing their BOM.
 
 `tests/test_mcp_assistant_reads.py` runs the free reads over MCP from start to finish with a paid key set and any
 send to a model API made to fail: list the reads, take one (page pictures, no `structuredContent`), refuse a wrong

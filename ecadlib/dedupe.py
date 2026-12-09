@@ -712,8 +712,9 @@ def remap_bom(bom, mapping, out, columns=None):
             columns = RU.bom_columns(RU.load(None, start=p.parent))
         except Exception as e:                    # a broken ecadlib.toml: the fuzzy header guess alone
             print(f"  warning: rules for {p.name} not loaded ({e}); BOM columns guessed", file=sys.stderr)
-    raw = (T._read_excel(p, columns, keep_hidden=True) if p.suffix.lower() in (".xlsx", ".xlsm", ".xls")   # the BOM sheet,
-           else T._read_csv(p)).fillna("")         # as read_bom picks it (not a cover sheet), hidden columns kept in the copy
+    widths = []                                    # a CSV's cells per row, before the reader pads them
+    raw = (T._read_excel(p, columns, widths, keep_hidden=True) if p.suffix.lower() in (".xlsx", ".xlsm", ".xls")   # the BOM sheet,
+           else T._read_csv(p, widths)).fillna("")  # as read_bom picks it (not a cover sheet), hidden columns kept in the copy
     view = raw.copy()
     for j in raw.attrs.get("hidden_cols") or ():   # ... but not read as LibRef / Footprint, as read_bom does not read them
         view.iloc[:, j] = ""
@@ -736,6 +737,13 @@ def remap_bom(bom, mapping, out, columns=None):
     for j in raw.attrs.get("hidden_cols") or ():   # a CSV cannot hide a column: '<hidden> MPN', never read as the MPN
         raw.iat[hdr, j] = f"{T.HIDDEN_HEADER} {str(raw.iat[hdr, j]).strip()}".rstrip()
     out = Path(out)
+    if raw.attrs.get("text") and len(widths) == len(raw):   # a CSV: each row as wide as it was. Padded to the widest
+        import csv                                 # row, the header gains an empty cell and read_bom no longer sees a
+        with open(out, "w", newline="", encoding="utf-8-sig") as f:   # row shifted by an unquoted comma as too wide:
+            w = SS.writer(f, delimiter=raw.attrs.get("delimiter") or ",", lineterminator="\n")   # the copy lost its hold
+            for cells, k in zip(raw.values.tolist(), widths):
+                w.writerow(cells[:k])
+        return out, n
     SS.frame(raw).to_csv(out, header=False, index=False, sep=raw.attrs.get("delimiter") or ",", encoding="utf-8-sig")
     return out, n
 
@@ -811,6 +819,9 @@ def run(plan, libs=(), a365=None, config=None, keep=(), do_merge=False, kinds=("
     from . import rules as RU                 # house rules may draw the courtyard on another mechanical layer
     cfg["courtyard"] = RU.layer_id(RU.load(None, start=base)["layers"]["courtyard"])
     items = json.loads(plan.read_text(encoding="utf-8"))
+    if not isinstance(items, list) or not all(isinstance(it, dict) for it in items):   # some other JSON file
+        raise ValueError(f"{plan}: not a librarian plan (expected a list of parts; plan.json is written by "
+                         "`ecadlib librarian`)")
     col = Collector(cfg, log)
     col.add_plan(items, base)
     for lib in libs:

@@ -383,6 +383,34 @@
     "why": "TI lp38693.pdf p33 (image page), NDC0005A / MP05A LAND PATTERN RECOMMENDATION: leads (1.5) x (1 TYP) at 1.5 pitch, tab (3.3) x (1.5), (6.3) between the lead row and the tab",
     "checked": "2026-11-12"
    }
+  },
+  "LTV-352T": {
+   "land": {
+    "pad_length": 1.0,
+    "pad_width": 0.8,
+    "pad_center": 3.25,
+    "why": "Lite-On LTV-352T series datasheet (BNC-OD-FC002/A4, LCSC copy C10800) p10 section 7 RECOMMENDED FOOT PRINT PATTERNS: pads 0.8 along the row x 1 across, 2.54 pitch, 6.5 between the rows' centres. KiCad's SO-4_4.4x3.6mm_P2.54mm has 2.0 x 0.64 at +-3.15.",
+    "checked": "2026-12-07"
+   }
+  },
+  "C3D08060G": {
+   "reference": {
+    "footprint": "Maker:Wolfspeed_TO-263-2_Recommended_Solder_Pad_Layout",
+    "why": "Cree/Wolfspeed C3D08060G datasheet Rev. H, 01-2018 (the copy read by the 2026-12-06 run, sha256 863d3192...) p5 Recommended Solder Pad Layout: tab 10.668 x 8.890, lead pads 2X 1.540 x 3.556, each 2.540 from the centre line, 15.990 from the tab's far edge to the lead pads' far edge; p5 terminals: PIN 1 and CASE tied (cathode), PIN 2 the anode, pin 1 the left lead seen from the top (no pin table). KiCad's TO-263-2_TabPin1 works its pads out from the package (4.6 x 1.1 leads, 9.4 x 10.8 tab); the maker's land is the truth (Oliver 2026-10-21). The tab is numbered 1, the pin whose net it is on, as KiCad numbers it; the datasheet draws no courtyard.",
+    "checked": "2026-12-08"
+   }
+  },
+  "BCV61": {
+   "symbol_names": {
+    "ours": [
+     [
+      "1",
+      "C2/B1/B2"
+     ]
+    ],
+    "why": "Nexperia BCV61 datasheet p1 Table 2 Pinning: pin 1 'collector TR2; base TR1 and TR2' (one lead: both bases are tied to TR2's collector), 2 collector TR1, 3 emitter TR1, 4 emitter TR2. KiCad's Transistor_BJT:BCV61 names pin 1 by its collector only (C2); C2/B1/B2 is the datasheet's pin 1 with all three functions.",
+    "checked": "2026-12-08"
+   }
   }
  }
 }

@@ -94,7 +94,8 @@ class Workspace:
         return Path(bom) if Path(bom).is_absolute() else self.inside(bom)
 
     def _index(self):
-        return KiCadIndex(self.libs + [str(self.root / "footprints")])
+        own = str(self.root / "footprints")          # generated here: never ahead of a trusted land a line names
+        return KiCadIndex(self.libs + [own], generated=[own])
 
     def _read_bom(self, bom_path):
         try:
@@ -400,6 +401,80 @@ class Workspace:
             warnings.append(f"Altium .PcbLib not written: {type(e).__name__}: {e}")
         return {"name": name, "path": files[0], "files": files, "warnings": warnings, "report": res["report"]}
 
+    # ---- a footprint or symbol an assistant asks to save over MCP (review 2026-12-06, M1): what the person is shown
+    def footprint_name(self, spec):
+        """(the spec as a dict, named as its files will be) for approve_footprint, or ValueError."""
+        spec_obj = json.loads(spec) if isinstance(spec, str) else spec
+        if not isinstance(spec_obj, dict) or not spec_obj.get("name"):
+            raise ValueError("the package spec needs at least a \"name\"")
+        name = portable_stem(self.safe_name(spec_obj["name"], strict=True))
+        return dict(spec_obj, name=name)
+
+    def footprint_saved(self, spec, density=None):
+        """approve_footprint's result when the workspace library already holds exactly this footprint (the same
+        .kicad_mod text from the same dimensions), else None: saving it again changes nothing."""
+        spec = self.footprint_name(spec)
+        p = self.gen_dir / f"{spec['name']}.kicad_mod"
+        res = self.preview_footprint(spec, density)
+        try:
+            same = p.read_text(encoding="utf-8") == res["kicad_mod"] and \
+                json.loads((self.gen_dir / f"{spec['name']}.json").read_text(encoding="utf-8")) == spec
+        except (OSError, ValueError):
+            same = False
+        if not same:
+            return None
+        files = [self.rel(p)] + [self.rel(f) for f in [self.models / "PcbLib" / f"{spec['name']}.PcbLib"] if f.exists()]
+        return {"name": spec["name"], "path": files[0], "files": files, "warnings": [], "report": res["report"],
+                "saved": "already in the workspace library, unchanged"}
+
+    def trusted_footprint(self, name):
+        """Where a footprint of this name already comes from that parts are released on without a person: "ecadlib's
+        standard package table", "KiCad's library" (every name of kicad-footprints, as shipped with ecadlib) or a
+        KiCad library folder this workspace was given; None when no such library has the name. Names are compared
+        without case, as file names are on Windows and macOS."""
+        homes = self._footprint_homes(name)
+        return homes[0] if homes else None
+
+    def _footprint_homes(self, name):
+        from . import stdparts as SP
+        low, out = str(name).lower(), []
+        if any(n.lower() == low for n in SP.packages()):
+            out.append("ecadlib's standard package table")
+        if any(n.lower() == low for n in SP.kicad_names()):
+            out.append("KiCad's library")
+        elif self.libs:
+            hit = next((k for k in KiCadIndex(self.libs).footprints if k.split(":")[-1].lower() == low), None)
+            if hit:
+                out.append(f"your KiCad library {hit.split(':')[0]}")
+        return out
+
+    def footprint_facts(self, spec, density=None):
+        """What a person is shown before a footprint an assistant generated is saved into the workspace library: the
+        pad count, pitch, land span (toe to toe) and body from the spec as the generator builds it, and whether the
+        workspace, KiCad's library or the standard table has a footprint of that name. The parts of the workspace's
+        plans that would take it are not recorded here: the page works them out when it shows the request
+        (confirm._takers), from the plans as they are then."""
+        spec = self.footprint_name(spec)
+        name, rep = spec["name"], self.preview_footprint(spec, density)["report"]
+
+        def nom(v):
+            if isinstance(v, dict):
+                v = v.get("nom", (v["min"] + v["max"]) / 2 if isinstance(v.get("min"), (int, float))
+                          and isinstance(v.get("max"), (int, float)) else v.get("max"))
+            return round(float(v), 3) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+        homes = self._footprint_homes(name)
+        std = "ecadlib's standard package table" in homes
+        ep = rep.get("EP")                       # (L, W, paste note): the exposed pad, not listed in rep["pads"]
+        ep = [nom(ep[0]), nom(ep[1])] if isinstance(ep, (tuple, list)) and len(ep) >= 2 else []
+        two_sided = spec.get("pins_top_bottom") == 0     # a DFN's rows left and right: no toe-to-toe span top to bottom
+        return {"pads": len(rep.get("pads") or []) + bool(ep), "exposed_pad": ep,
+                "pitch": nom(spec.get("pitch")), "type": str(rep.get("type") or ""),
+                "span": [x for x in (nom(rep.get("Z")), None if two_sided else nom(rep.get("Zy"))) if x is not None],
+                "body": [x for x in (nom(spec.get("body_length")), nom(spec.get("body_width"))) if x is not None],
+                "in_workspace": (self.gen_dir / f"{name}.kicad_mod").exists(), "in_standard": std,
+                "in_kicad": any(h != "ecadlib's standard package table" for h in homes),
+                "warnings": [f"{c['rule']}: {c['message']}" for c in rep.get("checks", []) if c.get("level") == "error"]}
+
     def build_altium_models(self, bom):
         """Write the Altium files an Altium 365 release needs, for every BOM line that has a footprint:
         footprints already in the KiCad libraries are converted to .PcbLib (kicad_import's converter and 3D body, as
@@ -473,12 +548,13 @@ class Workspace:
                 "written": len(parts),
                 **({"warning": rep["warning"]} if rep.get("warning") else {})}
 
-    def export_kicad(self, bom, install=False):
+    def export_kicad(self, bom, install=False, for_install=False):
         """Write the KiCad library for a BOM from the librarian's plan (ready parts; held ones stay out), into
         kicad/<BOM>/ as ecadlib_<bom>.kicad_sym, .pretty, .3dshapes, as `ecadlib kicad-export` does. install: also
         put it into KiCad itself (kicad-install: KiCad's own symbol / footprint tables and a path variable for the
         folder, which its 3D model paths then use), so every project sees it. A library put in once keeps its model
-        paths on the variable when it is exported again."""
+        paths on the variable when it is exported again. for_install: the model paths use that variable, and KiCad is
+        not touched (the MCP tool kicad_install installs it after the person's yes)."""
         from . import kicad_export as KX, kicad_install as KI
         bom_path = self._bom_path(bom)
         self._read_bom(bom_path)
@@ -489,7 +565,7 @@ class Workspace:
         key = self._key(bom_path)
         name = KX.libname("ecadlib_" + (re.sub(r"[^a-z0-9]+", "_", key.lower()).strip("_") or "bom"))
         to = self.root / "kicad" / key
-        var = KI.var_name(name[len("ecadlib_"):]) if install else None
+        var = KI.var_name(name[len("ecadlib_"):]) if install or for_install else None
         rep = KX.export(plan, to, name, http=CachedHTTP(self.root / "http_cache", offline=self.offline, timeout=60),
                         rules=self.rules_in_use(), log=lambda *a, **k: None, models_var=var)
         out = {"folder": self.rel(to), "library": name, "written": len(rep["parts"]),
@@ -559,7 +635,8 @@ class Workspace:
         reader = None if ai else self._datasheet_reader(out, batch=False, estimate=True, offline=offline)
         items = L.run(str(bom_path), self.libs + [str(self.root / "footprints")], out,
                       list(sources) if sources else None, refresh, False, list(allow), offline,
-                      self.root / "http_cache", 0.5, provs, log=note, rules=self.rules(), reader=reader)
+                      self.root / "http_cache", 0.5, provs, log=note, rules=self.rules(), reader=reader,
+                      generated=[str(self.root / "footprints")])
         r = self._librarian_summary(bom_path, items, log)
         if not ai:
             from . import ai_cost as AC
@@ -592,7 +669,7 @@ class Workspace:
         rd = D.Reader(out, self.root / "http_cache", None, rules,
                       CachedHTTP(self.root / "http_cache", offline=self.offline, timeout=60), batch=False,
                       log=lambda *a: None, handoff=False)
-        rd.cfg.update(reader="assistant", web_search=False, web_search_package=False)
+        rd.cfg.update(reader="assistant", web_search=False, web_search_package=False, web_search_pinout=False)
         rd.assistant, rd.key, rd.batch = DA.root(out), None, False
         return rd
 
@@ -618,7 +695,7 @@ class Workspace:
         rd.say = note
         items = L.run(str(bom_path), self.libs + [str(self.root / "footprints")], out, None, None, False, [],
                       self.offline, self.root / "http_cache", 0.5, self._librarian_providers(), log=note, rules=rules,
-                      reader=rd)
+                      reader=rd, generated=[str(self.root / "footprints")])
         r = self._librarian_summary(bom_path, items, log)
         base = DA.root(out)
         wait = [DA.describe(base, base / w) for w in DA.waiting(base)]
@@ -633,18 +710,30 @@ class Workspace:
             state = {}
         bad = DA.rejected(base, state)
         r["not_built"] = bad
+        # a part with no datasheet link has no read to wait on (librarian: "no datasheet URL known"), so needs_pdf never
+        # names it: say put_datasheet takes its PDF too (MCP test 2026-12-07)
+        nolink = sorted(i["name"] for i in items if i.get("status") == "held" and any(
+            str(t).startswith("datasheet: no datasheet URL known") for t in (i.get("librarian") or {}).get("tried") or ()))
+        if nolink:
+            r["no_datasheet"] = nolink
         r["next"] = ("Nothing waits for a datasheet read. Show the user what is ready and what is held (held_parts)."
                      if not wait else
                      f"{len(wait)} datasheet read(s) wait for you. For each: assistant_read with its id, read the pages, "
                      "assistant_answer with the JSON; then call assistant_reads again to build them."
-                     + (" Some have no PDF yet (needs_pdf): save the datasheet there (a download from its link) and "
-                        "call assistant_reads again, or tell the user which PDFs to save." if any(
+                     + (" Some have no PDF yet (needs_pdf): save the datasheet there (a download from its link), or "
+                        "pass it to put_datasheet (url or content_base64) if you cannot save files, and call "
+                        "assistant_reads again; or tell the user which PDFs to save." if any(
                             "needs_pdf" in w for w in wait) else ""))
         if bad:
             r["next"] += (f" {len(bad)} answered read(s) built no part (not_built says why, with the read's id): look at "
                           "the pages again with assistant_read; where the datasheet shows what is missing or wrong, fix "
                           "the answer and save it with assistant_answer and replace true, then call assistant_reads "
                           "again. Where the datasheet really does not show it, leave the part held and tell the user why.")
+        if nolink:
+            r["next"] += (f" {len(nolink)} held part(s) have no datasheet link (no_datasheet: {', '.join(nolink[:8])}"
+                          f"{', ...' if len(nolink) > 8 else ''}): if you find a part's datasheet, save it as "
+                          "datasheet/assistant/pdfs/<part number>.pdf or pass it to put_datasheet (part, and url or "
+                          "content_base64), then call assistant_reads again; otherwise tell the user which PDFs to find.")
         return r
 
     def _assistant_base(self, bom, rid=None):
@@ -693,6 +782,112 @@ class Workspace:
         r["waiting"] = len(left)
         r["next"] = (f"{len(left)} more read(s) wait; answer them too, then call assistant_reads to build the parts"
                      if left else "every read is answered: call assistant_reads to build the parts and see what is next")
+        return r
+
+    PUT_MAX = 24 * 2 ** 20                            # put_datasheet content: datasheet.MAX_PDF, the most a read sends
+
+    def put_datasheet(self, bom, part=None, rid=None, url=None, content=None):
+        """Save a part's datasheet where its read expects it (datasheet/assistant/pdfs/<MPN>.pdf) for an assistant that
+        cannot write files (Claude Desktop, claude.ai): from url (ecadlib's own downloader, with its checks) or from
+        content (the PDF's bytes). Refused, with nothing saved, unless it is a whole PDF that opens, has pages and does
+        not name another part only; one with no text to tell by is saved with confirmed false and a note (its read's
+        review keeps the part with a person). -> {"saved", "file", "part", "pages", "confirmed", "reads", "next"}."""
+        from . import datasheet as D, ds_assistant as DA, ds_route as DR
+        if not part and not rid:
+            raise ValueError("put_datasheet needs part (the part number) or id (a read's id from assistant_reads)")
+        if (url is None) == (content is None):
+            raise ValueError("put_datasheet needs url (a link to the PDF) or content_base64 (the PDF itself), one of them")
+        base = self._assistant_base(bom, rid)
+        mpn = None
+        if rid:
+            try:
+                job = json.loads((DA.find(base, rid, exact=True) / "job.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                job = {}
+            mpn = job.get("part") if isinstance(job, dict) else None
+            if not mpn:
+                raise ValueError(f"the read {rid!r} names no part number: pass part instead")
+            if part and D._mpn_key(part) not in (D._mpn_key(mpn), D._mpn_key(job.get("name"))):
+                raise ValueError(f"the read {rid!r} is for {mpn}, not {part}: nothing saved")
+        else:
+            try:
+                items = json.loads((base.parent.parent / "plan.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                raise ValueError("no librarian plan for this BOM yet: call assistant_reads first")
+            items = items if isinstance(items, list) else items.get("items") or []
+            have = {}
+            for it in items:
+                if isinstance(it, dict) and it.get("name"):
+                    own = D._plan_line(it)[1] or it["name"]
+                    for k in (it["name"], own):
+                        have.setdefault(D._mpn_key(k), own)
+            mpn = have.get(D._mpn_key(part))
+            if not mpn:
+                raise ValueError(f"{str(part)[:80]!r} is not a part of this BOM's plan (nothing saved): pass its part "
+                                 "number as assistant_reads or held_parts names it")
+        if url is not None:
+            rd = self._assistant_reader(base.parent.parent, self._assistant_rules())   # (base: <out>/datasheet/assistant)
+            try:
+                data, _ = rd.store.fetch(str(url).strip(), "put_datasheet", handoff=False, mpn=mpn, public=True)
+            except D.DatasheetError as e:
+                raise ValueError(f"the PDF was not downloaded, nothing saved: {e}. Download it yourself and pass "
+                                 "content_base64, or tell the user which PDF to save")
+        else:
+            data = content
+        if len(data) > self.PUT_MAX:
+            raise ValueError(f"the PDF is {len(data) >> 20} MB, more than the {self.PUT_MAX >> 20} MB a read can use: "
+                             "nothing saved")
+        if not D.is_pdf(data):
+            raise ValueError("that is not a PDF (it does not start with %PDF-: a web page or another file?): nothing saved")
+        if not D.pdf_complete(data):
+            raise ValueError(f"nothing saved: {D.cut_off(data)}")
+        try:
+            import io, pypdf
+            D._quiet_pypdf()
+            n = len(pypdf.PdfReader(io.BytesIO(data)).pages)
+        except ImportError:
+            n = D.pdf_pages(data)
+        except Exception as e:
+            raise ValueError(f"the PDF does not open ({type(e).__name__}: {str(e)[:120]}): nothing saved")
+        if not n:
+            raise ValueError("the PDF opens but has no pages: nothing saved")
+        from . import pdf_render as PR
+        if PR.renderer():
+            try:
+                PR.render_png(data, 1, 30)
+            except Exception:
+                raise ValueError("the PDF's first page cannot be drawn (a damaged PDF): nothing saved")
+        texts = DR.page_texts(data, D.MENTION_PAGES)
+        other = D.not_a_datasheet((texts or [])[:1], D.NEVER_DATASHEET)
+        said = D.mentions_part(texts, mpn)
+        if said is False and n > D.MENTION_BIG:
+            said = D.mentions_part(DR.page_texts(data, D.MENTION_DEEP), mpn)
+        if other or said is False:
+            raise ValueError(f"this PDF is not {mpn}'s datasheet ({other or f'its first pages do not mention {mpn}'}): "
+                             "nothing saved")
+        # said None: no text to tell by (a scanned datasheet, a text layer that does not read). Refusing would leave a
+        # part whose only datasheet is a scan with no way in over MCP, so it is saved, said so here, and the read of it
+        # carries a review line (Reader.job: "has no text to tell by ... (a scan?)") that keeps the part with a person
+        # whatever the reads agree on (MCP test 2026-12-07: any image-only PDF was taken for any part, unsaid)
+        unsure = None if said else (f"could not confirm this PDF is {mpn}'s datasheet: it has no text to read (a scan?). "
+                                    f"It is saved and read, and {mpn}'s review says so: the part stays held until a "
+                                    f"person checks the PDF is {mpn}'s. Look at its first page yourself; if it is "
+                                    "another part's, put_datasheet the right PDF (it replaces this one)")
+        f = DA.pdf_folder(base) / DA.pdf_name(mpn)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        had = f.is_file()
+        from .fsutil import write_bytes_atomic
+        write_bytes_atomic(f, data)
+        reads = [r["id"] for r in (DA.describe(base, base / w) for w in DA.waiting(base))
+                 if "needs_pdf" in r and D._mpn_key(r.get("mpn")) == D._mpn_key(mpn)]
+        r = {"saved": f"pdfs/{f.name}", "file": str(f.resolve()), "part": mpn, "pages": n, "replaced": had,
+             "confirmed": not unsure, "reads": reads,
+             "next": (f"call assistant_reads with this bom: {', '.join(reads)} (no pages) is then asked for again "
+                      f"with this PDF's {n} page(s) under a new id; answer that one" if reads else
+                      f"call assistant_reads with this bom: it reads {mpn} from this PDF and lists the read it needs")}
+        if unsure:
+            r["note"] = unsure
+            r["next"] = f"{unsure}. Then {r['next']}"
         return r
 
     def _offline_note(self, q):
@@ -1372,7 +1567,7 @@ class Workspace:
 
     def rules_info(self):
         f = self.rules_in_use()
-        return {"file": self._label(f or self.rules_file()), "exists": bool(f), "text": f.read_text(encoding="utf-8-sig") if f else "",
+        return {"file": self._label(f or self.rules_file()), "exists": bool(f), "text": RU.read_file(f) if f else "",
                 "rules": RU.effective(self.rules()), "defaults": RU.DEFAULTS}
 
     def _given_path(self, p):

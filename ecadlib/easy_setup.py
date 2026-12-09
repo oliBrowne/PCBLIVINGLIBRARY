@@ -12,7 +12,9 @@ What the page does (each step also works on its own, later):
   4. Add to Altium: writes the "ecadlib" menu script project (ecadlib.altium_menu) into <workspace>/altium-menu, set to
      run this ecadlib, and shows the one step left inside Altium (Install from file...). Add to KiCad: copies the
      "ecadlib: add part" PCB editor plugin into KiCad's plugin folder for each KiCad found, with this ecadlib's command
-     next to it, so it works without PATH changes.
+     next to it, so it works without PATH changes. Add to Claude Desktop / Claude Code / Codex: the same for an AI
+     assistant over MCP (ecadlib.assistant_setup): a preview first, and the assistant's settings are written only when
+     the person presses Write it, the old file kept as .ecadlib-bak.
   +. Part lookups (optional): DigiKey, Mouser and Nexar keys, each with its sign-up steps and a Check button that runs
      one test search (ecadlib.lookup_keys).
   5. Altium 365 (optional): the workspace address (saved as [altium365] workspace) and "Sign in to Altium 365", the
@@ -81,7 +83,7 @@ def _ws_rules_raw(ws_root):
     from . import rules as RU
     f = Path(ws_root) / "ecadlib.toml"
     try:
-        return RU.parse_text(f.read_text(encoding="utf-8"), f.name) if f.is_file() else {}
+        return RU.parse_text(RU.read_file(f), f.name) if f.is_file() else {}
     except (OSError, RU.RulesError):
         return {}
 
@@ -459,6 +461,21 @@ def _record_install(kind, value):
         UC.save_settings({"installed": inst})
 
 
+def altium_command(cmd):
+    """The words that run this ecadlib -> the menu's command= value, as cmd.exe takes it: the program's path always in
+    quotes (a space, as in C:\\Program Files or a user name, and & ( ) ^ all end an unquoted word), the other words
+    quoted when they need it. A path Altium's .ini cannot carry as it is (not plain ASCII) goes in its 8.3 short form."""
+    from . import altium_menu as AM
+    words = [str(c) for c in cmd]
+    if words and not words[0].isascii() and os.name == "nt":
+        words[0] = AM._short_path(words[0])
+    if any('"' in w for w in words):
+        raise ValueError("the path of this ecadlib has a quotation mark in it, which Altium's menu cannot run: "
+                         "install ecadlib in a folder without one")
+    return " ".join(f'"{w}"' if i == 0 or not re.fullmatch(r"[A-Za-z0-9_.:/\\=+-]+", w) else w
+                    for i, w in enumerate(words))
+
+
 def install_altium_menu(ws_root):
     """Write the Altium menu script project into <workspace>/altium-menu, run by this ecadlib. -> {folder, project,
     steps}. Altium keeps its list of installed script projects to itself, so the last step is one click inside Altium."""
@@ -466,7 +483,7 @@ def install_altium_menu(ws_root):
     ws = Path(ws_root).resolve()
     out = ws / "altium-menu"
     cmd = UC.self_command()
-    command = " ".join(f'"{c}"' if " " in c else c for c in cmd)
+    command = altium_command(cmd)
     # build() names this folder in the menu file on Windows, or leaves that file out when the folder can't go in one
     # (an accented user name): the menu bar below needs no menu file
     rep = AM.build(out, workspace=str(ws), library=str(ws / "altium-library"), command=command)
@@ -505,7 +522,8 @@ def _set_ini_command(ini, command):
     out, done = [], False
     for ln in lines:
         if ln.strip().lower().startswith("command") and "=" in ln and not done:
-            out.append(f"command={command}")
+            from .altium_menu import ini_value     # all in quotes: one more pair, which Altium's reader takes off
+            out.append(f"command={ini_value(command)}")
             done = True
         else:
             out.append(ln)
@@ -564,6 +582,25 @@ def install_kicad_plugin(series=None):
     return {"installed": done, "schematic": sch, "api_plugin": api, "steps": steps}
 
 
+# ------------------------------------------------------------------ add to Claude Desktop / Claude Code / Codex
+def assistant_preview(ws_root, b):
+    """What Add to Claude Desktop / Claude Code / Codex would change (ecadlib.assistant_setup). Writes nothing."""
+    from . import assistant_setup as AS
+    return AS.preview(b.get("client"), ws_root)
+
+
+def assistant_apply(ws_root, b):
+    """The person pressed Write it under that preview: b = {client, digest (the preview's), confirm: true}. Served
+    only to a browser session ecadlib opened itself (ui/server.py PERSON_ROUTES), as the page's other answers are."""
+    from . import assistant_setup as AS
+    if b.get("confirm") is not True:
+        raise ValueError("nothing written: press Write it under the preview to change your assistant's settings")
+    res = AS.apply(b.get("client"), ws_root, b.get("digest"))
+    if res.get("written"):
+        _record_install(res["client"], res["path"])
+    return res
+
+
 # ------------------------------------------------------------------ web routes
 # Keys and installs are per person, on their own computer. The web UI checks Host, Origin and the run's key (only the
 # page ecadlib opened has it) before any of them runs.
@@ -576,7 +613,9 @@ POST_ROUTES = {"/api/setup": save, "/api/setup/key": lambda ws, b: store_key(b),
                "/api/setup/nexar/signin": lambda ws, b: start_nexar_signin(b),
                "/api/setup/nexar/signout": lambda ws, b: nexar_signout(b),
                "/api/setup/crash-reports": lambda ws, b: set_crash_reports(b),
-               "/api/setup/lookup/check": lambda ws, b: lookup_check(b)}
+               "/api/setup/lookup/check": lambda ws, b: lookup_check(b),
+               "/api/setup/assistant": assistant_preview}
+PERSON_ROUTES = {"/api/setup/assistant/apply": assistant_apply}   # writes outside the workspace: a page session only
 WRITES = {"/api/setup", "/api/setup/altium"}             # these write into the workspace: under the server's write lock
 
 
