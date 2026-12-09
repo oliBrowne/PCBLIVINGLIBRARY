@@ -2102,6 +2102,16 @@ _PKG_TOKEN = re.compile(r"(?<![A-Z0-9])(SOT|TSOT|SOD|SC|DO|TO|SM[ABCF]|D2PAK|DPA
                         r"(?:[-_ ]?(\d)L?)?(?![A-Z0-9]|[-_ ]?\d)")
 
 
+def _outline_of(name, outline):
+    """Is `outline` (a family and its number: 'SOT23', 'SC70', 'TO236') an outline of the table land `name`: a name
+    the tables give that land, or a package word of its own name (SOT-363_SC-70-6: SOT363, SC70)? A lead count
+    written after an outline number is no part of it: 'SOT-32-3' (NXP's SOT32, the TO-126, with three leads) read
+    as one word is SOT323, which is not that outline (review 2026-12-09: BD139's DigiKey device package)."""
+    o = _norm(outline)
+    return ALIASES.get(o) == name or DIODE_ALIASES.get(o) == name or \
+        any(_norm(t.group(1) + t.group(2)) == o for t in _PKG_TOKEN.finditer(str(name).upper()))
+
+
 def _beside_package(text, name, span):
     """The first word beside a package name (text[span]) that is not known to leave it the plain land `name`: another
     name of the same land ('DO-214AC, SMA'), a lead count (checked by the caller), 'SMD', 'package', a number, and
@@ -2201,6 +2211,9 @@ def named_package(text, diode=False, weak=False, kind=None, strict=False):
         name = ALIASES.get(key, "") if key in ALIASES else DIODE_ALIASES.get(key) if diode else None
         if key in ALIASES and name is None:
             return None, f"{m.group(0).strip()}: ambiguous"
+        if name and m.group(3) and not _outline_of(name, m.group(1) + m.group(2)):
+            return None, (f"{m.group(0).strip()}: the {m.group(1)}-{m.group(2)} outline with {m.group(3)} leads, not "
+                          f"{name}")
         if key in DIODE_ALIASES and not diode and key not in ALIASES:
             return None, f"{m.group(0).strip()}: a diode package name on a part that is not a diode"
         if key in DIODE_ALIASES and key not in ALIASES and not DIODE_ALIASES[key].endswith("_Horizontal") and \
@@ -2874,10 +2887,14 @@ def names_only(text, land, group=False):
     """Does the text name a package, and is every package it names the land 'land' (a table name such as 'SOT-23')?
     -> (names one, all are it). group: a distributor's case group ('TO-236-3, SC-59, SOT-23-3', DigiKey's one value for
     the SOT-23 family): it must name the land, and no name it lists may be another land or an ambiguous one of the
-    tables; a name the tables do not know (SC-59) is part of the group."""
+    tables; a name the tables do not know (SC-59) is part of the group. An outline with its lead count after it is
+    the land only when the outline is the land's ('SOT-32-3' is not SOT-323: _outline_of)."""
     ok = {k for k, v in ALIASES.items() if v == land} | {_norm(land)}
     ok |= {k + "3" for k in ok if land in ("SOT-23",)}                  # 'SOT-23-3' / 'TO-236-3': the 3 leads of SOT-23
-    words = [_norm(m.group(0)) for m in PKG_WORD.finditer(str(text or ""))]
+    words = []
+    for m in PKG_WORD.finditer(str(text or "")):
+        w, cut = _norm(m.group(0)), re.sub(r"(?<=\d)([A-Za-z]{0,2})-\d+$", r"\1", m.group(0))
+        words.append("#" + w if w in ok and cut != m.group(0) and not _outline_of(land, cut) else w)
     if not group:
         return bool(words), bool(words) and all(w in ok for w in words)
     known = set(ALIASES) | set(DIODE_ALIASES) | set(AMBIGUOUS)

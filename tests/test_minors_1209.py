@@ -37,3 +37,86 @@ def test_a_through_hole_pad_grown_away_from_its_neighbour_is_held_unless_a_dip_p
     # toward the neighbour, or shrunk, a DIP pad is held as before
     for kw in (dict(h=2.4), dict(w=0.8), dict(w=2.5, h=2.4)):
         assert D.std_pads({"name": "DIP-8_W7.62mm"}, _read_of("DIP-8_W7.62mm", **kw)), kw
+
+
+# stdtable review 2 item 2: a part search's case and device package that name two packages gave one of their lands:
+# the case's when the device package names no table land ('8-TSSOP (0.173", 4.40mm Width)' + '8-HTSSOP': no exposed
+# pad), the device package's when the case names none ('TO-263-4, D2PAK (3 Leads + Tab)' + 'SOT-89-3'). They now
+# name no land (held), and every pair of the replay's DigiKey data that names a land still names it
+REAL_PAIRS = (    # (case, device package, kind, land): DigiKey's own texts of the 998-part replay
+    ('8-TSSOP (0.173", 4.40mm Width)', '8-TSSOP', 'U', 'TSSOP-8_4.4x3mm_P0.65mm'),
+    ('8-SOIC (0.154", 3.90mm Width)', '8-SOP', 'U', 'SOIC-8_3.9x4.9mm_P1.27mm'),
+    ('14-SOIC (0.154", 3.90mm Width)', '14-SOP', 'U', 'SOIC-14_3.9x8.7mm_P1.27mm'),
+    ('100-LQFP', '100-TQFP (14x14)', 'U', 'TQFP-100_14x14mm_P0.5mm'),
+    ('44-LQFP', '44-TQFP (10x10)', 'U', 'TQFP-44_10x10mm_P0.8mm'),
+    ('8-TSSOP, 8-MSOP (0.118", 3.00mm Width)', '8-MSOP', 'U', 'MSOP-8_3x3mm_P0.65mm'),
+    ('3-SMD, SOT-23-3 Variant', 'SOT-23-3', 'Q', 'SOT-23'),
+    ('SC-70, SOT-323', 'SC-70-3 (SOT323)', 'Q', 'SOT-323_SC-70'),
+    ('TO-263-3, D2PAK (2 Leads + Tab), TO-263AB', 'D2PAK', 'Q', 'TO-263-2'),
+    ('TO-236-3, SC-59, SOT-23-3', 'TO-236AB', 'Q', 'SOT-23'),
+    ('TO-236-3, SC-59, SOT-23-3', 'SOT-23-3 (TO-236)', 'Q', 'SOT-23'),
+    ('TO-236-3, SC-59, SOT-23-3', 'Micro3™/SOT-23', 'Q', 'SOT-23'),
+    ('DO-214AA, SMB', 'DO-214AA (SMBJ)', 'D', 'D_SMB'),
+    ('SOT-553', 'SOT-5', 'U', 'SOT-553'),
+    ('SC-74A, SOT-753', 'SOT-25', 'U', 'SOT-23-5'),
+    ('6-TSSOP, SC-88, SOT-363', 'SC-88/SC70-6/SOT-363', 'U', 'SOT-363_SC-70-6'),
+    ('6-TSSOP, SC-88, SOT-363', '6-TSSOP', 'U', 'SOT-363_SC-70-6'),
+    ('5-TSSOP, SC-70-5, SOT-353', '5-TSSOP', 'U', 'SOT-353_SC-70-5'),
+    ('SC-79, SOD-523', 'PG-SC79-2-1', 'D', 'D_SOD-523'),
+    ('SC-100, SOT-669', 'LFPAK56, Power-SO8', 'Q', 'LFPAK56'),
+    ('16-DIP (0.300", 7.62mm)', '16-PDIP', 'U', 'DIP-16_W7.62mm'),
+    ('28-DIP (0.300", 7.62mm)', '28-SPDIP', 'U', 'DIP-28_W7.62mm'),
+    ('SOT-23-5 Thin, TSOT-23-5', 'TSOT-23-5', 'U', 'TSOT-23-5'),
+    ('SOT-23-5 Thin, TSOT-23-5', '5-TSOP', 'U', 'SOT-23-5'),
+    ('SOT-23-5 Thin, TSOT-23-5', 'SOT-23-THIN', 'U', 'SOT-23-5'),
+    ('DO-204AL, DO-41, Axial', 'DO-204AL (DO-41)', 'D', 'D_DO-41_SOD81_P10.16mm_Horizontal'),
+    ('TO-220-3', 'TO-220AB', 'Q', 'TO-220-3_Vertical'),
+    ('TO-226-3, TO-92-3 (TO-226AA)', 'TO-92-3', 'Q', 'TO-92_Inline'),
+    ('SOD-882', 'DFN1006-2', 'D', 'D_SOD-882'),
+    ('44-TSOP (0.400", 10.16mm Width)', '44-TSOP II', 'U', 'TSOP-II-44_10.16x18.41mm_P0.8mm'),
+    ('0402 (1006 Metric)', '1006 (0402)', 'D', 'D_0402_1005Metric'),
+    ('32-TQFP', '32-TQFP (7x7)', 'U', 'TQFP-32_7x7mm_P0.8mm'),
+    ('POWERDI®123', 'PowerDI™ 123', 'D', 'D_PowerDI-123'),
+    ('SOT-23-8 Thin, TSOT-23-8', 'TSOT-23-8', 'U', 'TSOT-23-8'))
+
+
+def test_a_case_and_device_package_naming_two_packages_name_no_land():
+    from ecadlib import librarian as L
+    tssop = '8-TSSOP (0.173", 4.40mm Width)'
+    for dev in ('8-HTSSOP', '8-TSSOP-EP', 'PowerPAD-8', '8-HVSSOP', '8-TSSOP PowerPAD', '8-TSSOP Exposed Pad',
+                '14-HTSSOP', '14-TSSOP', '8-SOIC', '8-SO', '8-QFN (3x3)', '8-PowerTSSOP'):
+        assert L.case_or_device_land(tssop, dev, "U") is None, dev
+    for case, dev in (('8-SOIC (0.154", 3.90mm Width)', '8-SOIC-EP'), ('8-SOIC (0.154", 3.90mm Width)', '8-HSOIC'),
+                      ('8-SOIC (0.154", 3.90mm Width)', '8-SO PowerPAD'), ('8-SOIC (0.154", 3.90mm Width)', '8-TSSOP'),
+                      ('8-SOIC (0.154", 3.90mm Width)', '14-SOIC'), ('14-TSSOP (0.173", 4.40mm Width)', '14-HTSSOP'),
+                      ('SOT-89-3', 'SOT-223'), ('SOT-89-3', 'D2PAK'), ('SOT-89-3', 'TO-263-3'), ('SOT-89-3', 'DPAK'),
+                      # the case names none, the device package one: the case's own package words say another
+                      ("TO-263-4, D2PAK (3 Leads + Tab)", "SOT-89-3"), ("TO-263-4, D²Pak (3 Leads + Tab), TO-263AA", "SOT-89"),
+                      ("TO-252-4, DPak (3 Leads + Tab)", "SOT-89-3"), ("TO-252-5, DPak (4 Leads + Tab)", "TO-263-4"),
+                      ("TO-261-4, TO-261AA", "SOT-89-3"), ("SOT-223-4 (3 Leads + Tab)", "SOT-89-3"),
+                      ("D2PAK (3 Leads + Tab)", "SOT-89-3")):
+        for kind in ("U", "Q", None):
+            assert L.case_or_device_land(case, dev, kind) is None, (case, dev, kind)
+    for case, dev, kind, land in REAL_PAIRS:
+        assert L.case_or_device_land(case, dev, kind) == land, (case, dev, kind)
+    # a device package that says nothing more, or no device package: the case's land as before
+    assert L.case_or_device_land(tssop, "", "U") == "TSSOP-8_4.4x3mm_P0.65mm"
+    assert L.case_or_device_land(tssop, "8-TSSOP (4.4x3)", "U") == "TSSOP-8_4.4x3mm_P0.65mm"
+
+
+# found while closing item 2 (2026-12-09, the replay's own DigiKey data): BD139's device package 'SOT-32-3' (NXP's
+# SOT32 outline, TO-126, with 3 leads) was read as SOT-323, so its case 'TO-225AA, TO-126-3' and that device package
+# named the SC-70 land. A lead count written after an outline number is never glued onto it to make another outline
+def test_an_outline_number_and_its_lead_count_are_never_read_as_another_outline():
+    from ecadlib import librarian as L
+    for t in ("SOT-32-3", "SOT-2-3", "SOT-8-9", "SOT-36-3", "SOT-35-3", "SOT 32 3"):
+        assert SP.named_package(t, strict=True)[0] is None, t
+        assert SP.footprint_for([t], "Q")[0] is None, t
+        assert L.case_land(t, "Q") is None, t
+    assert L.case_or_device_land("TO-225AA, TO-126-3", "SOT-32-3", "Q") is None
+    # the outline with its own lead count is read as before
+    for t, land in (("SOT-23-5", "SOT-23-5"), ("SOT23-5", "SOT-23-5"), ("SC-70-6", "SOT-363_SC-70-6"),
+                    ("SC-70-3", "SOT-323_SC-70"), ("SC-70-5", "SOT-353_SC-70-5"), ("TO-92-3", "TO-92_Inline"),
+                    ("SOT-89-3", "SOT-89-3"), ("SOT-23-6", "SOT-23-6"), ("SOT-323", "SOT-323_SC-70"),
+                    ("TO-220-3", "TO-220-3_Vertical"), ("SOT-363", "SOT-363_SC-70-6"), ("SOT-23", "SOT-23")):
+        assert SP.named_package(t, strict=True)[0] == land, t
