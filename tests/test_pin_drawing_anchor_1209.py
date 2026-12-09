@@ -265,9 +265,12 @@ def test_a_pin_tables_number_column_still_places_the_names_beside_it():
     read = dict(rows)
     assert PD.placed_names(b"", [2], read, page(words)) is None
     assert PD.placed_names(b"", [2], dict(read, **{"3": "SHDN", "4": "FB"}), page(words))
-    # the same names in a table with no numbers, above an outline: no copy is beside a number
+    # the same names in a table with no numbers, above an outline ('Symbol | Description', IRS2186's lead
+    # definitions): no copy is beside a number, and each stands in its row's running text
     names = ["HIN", "LIN", "COM", "LO", "VCC", "VS", "HO", "VB"]
-    table = [W(s, 70.0, 655.0 - 14.0 * k) for k, s in enumerate(["LIN", "HIN", "VB", "HO", "VS", "VCC", "LO", "COM"])]
+    table = []
+    for k, s in enumerate(["LIN", "HIN", "VB", "HO", "VS", "VCC", "LO", "COM"]):
+        table += [W(s, 70.0, 655.0 - 14.0 * k)] + right_of(["High", "side", "floating", "supply"], 111.0, 655.0 - 14.0 * k)
     drawn = outline(names, x=225.0, y=448.0, pitch=27.2, wide=167.0, gap=26.0)
     assert PD.placed_names(b"", [7], {str(k + 1): s for k, s in enumerate(names)}, page(table + drawn), dual=True) is None
 
@@ -549,3 +552,57 @@ def test_a_bigger_packages_drawing_found_whole_still_objects_to_nothing():
     bent = [(w[0], w[1], w[2] - 9.0, *w[3:]) if w[0].isdecimal() and int(w[0]) > 8 else w for w in wide]
     why = PD.placed_names(b"", [1], read, page(own + bent), dual=True)
     assert why and " by " in why, why
+
+
+MAX_DIP = ["RO", "RE", "DE", "DI", "GND", "A", "B", "VCC"]
+MAX_UMAX = ["B", "VCC", "RO", "RE", "DE", "DI", "GND", "A"]
+
+
+def test_labels_with_no_printed_number_near_them_void_the_page():
+    """Review 2026-12-09, HIGH 2. One page: a DIP/SO outline all in the text layer, and 250 pt along the part's own
+    uMAX outline with its labels in the text but its pin numbers drawn as curves. Copies beyond reach of every
+    number counted for nothing, so the DIP/SO outline confirmed a symbol built in its order. Label copies that stand
+    by no printed number and in no running text are a drawing the text layer cannot number: with such copies of half
+    the names or more, the page confirms nothing."""
+    read = {str(k + 1): s for k, s in enumerate(MAX_DIP)}
+    left = outline(MAX_DIP, x=122.0, y=245.0, pitch=13.7, wide=69.0)
+    for x, y in ((372.0, 245.0), (372.0, 145.0), (122.0, 500.0)):
+        far = [w for w in outline(MAX_UMAX, x=x, y=y, pitch=13.5, wide=69.0) if not w[0].isdecimal()]
+        why = PD.placed_names(b"", [7], read, page(left + far), dual=True)
+        assert why and "no pin number is printed" in why, (x, y, why)
+    v = gate(reading(MAX_DIP, title="8-pin"), [(str(k + 1), s) for k, s in enumerate(MAX_DIP)], left + far,
+             ["uMAX-8", "8-MSOP"], dual=True)
+    assert v["status"] == "unchecked" and "no pin number is printed" in v["why"], v
+    # the same labels in the same order far away object just the same: which order they stand in is not readable
+    same = [w for w in outline(MAX_DIP, x=372.0, y=245.0, pitch=13.5, wide=69.0) if not w[0].isdecimal()]
+    assert PD.placed_names(b"", [7], read, page(left + same), dual=True)
+    # exactly half the names is enough; fewer (a legend, a block diagram's three rails) is not
+    half = [w for w in far if w[0] in ("B", "VCC", "RO", "RE")]
+    assert len(half) == 4 and PD.placed_names(b"", [7], read, page(left + half), dual=True)
+    assert PD.placed_names(b"", [7], read, page(left + half[:3]), dual=True) is None
+    # another page with the outline alone still confirms: the page with the unnumbered labels just confirms nothing
+    two = lambda data, p: left + far if p == 7 else left
+    assert PD.placed_names(b"", [7, 8], read, two, dual=True) is None
+    assert PD.placed_names(b"", [7], read, page(left), dual=True) is None
+
+
+def test_names_in_sentences_and_described_table_rows_void_nothing():
+    """What 'in no running text' keeps: the names in a table of descriptions with no numbers, in headings and in
+    notes are no drawing. The same column of bare names, with nothing said beside them, is not told from one."""
+    read = {str(k + 1): s for k, s in enumerate(MAX_DIP)}
+    left = outline(MAX_DIP, x=122.0, y=245.0, pitch=13.7, wide=69.0)
+    rows, bare, heads = [], [], []
+    for k, s in enumerate(MAX_UMAX):
+        y = 600.0 - 14.0 * k
+        rows += [W(s, 70.0, y)] + right_of(["Receiver", "output", "enable"], 111.0, y)
+        bare += [W(s, 70.0, y)]
+        heads += right_of(["Driver", "input", s], 300.0, y)
+    assert PD.placed_names(b"", [7], read, page(left + rows), dual=True) is None
+    assert PD.placed_names(b"", [7], read, page(left + heads), dual=True) is None
+    why = PD.placed_names(b"", [7], read, page(left + bare), dual=True)
+    assert why and "no pin number is printed" in why, why
+    # a name with a printed number on its own line (a table's row, any number) is within that number's reach
+    numbered = []
+    for k, s in enumerate(MAX_UMAX):
+        numbered += [W(s, 70.0, 600.0 - 14.0 * k), W(str(20 + k), 170.0, 600.0 - 14.0 * k)]
+    assert PD.placed_names(b"", [7], read, page(left + numbered), dual=True) is None

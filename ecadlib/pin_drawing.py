@@ -1235,7 +1235,7 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
     spelt = {num: {plain(x) for x in re.split(r"[\s/()\[\],;]+", str(mapping[num]))} for num in named}
     # a name several pins carry (GND on 3, 5 and 21): its copies sit by every one of those pins, and by no other
     same = {num: {m for m in named if named[m] == named[num]} for num in named}
-    confirmed, conflict, partial, doubt = None, None, None, None
+    confirmed, conflict, partial, doubt, stray = None, None, None, None, None
     for page in page_list:
         raw = (words_of or page_words)(data, page)
         numw = [w for w in raw if w[0].isdecimal() and int(w[0]) >= 1]
@@ -1252,6 +1252,8 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
         seen = [dict() for _ in every]                 # per drawing: pin -> numbers its name's copies sit by
         against = [dict() for _ in every]              # per drawing: pin -> other pins' numbers its spelled-out name sits by
         prose = None                                   # the words in running text (worked out when first asked)
+        reach = [max([pitch[k] for k in where.get(q, ())] or [0.0]) for q in range(len(nums))]
+        lone = set()                                   # pins with a copy of their name that no printed number is near
         for w in _spans(raw):
             if w[0].isdecimal():
                 continue
@@ -1274,6 +1276,18 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
             i = min(range(len(nums)), key=lambda q: (at[q][0] ** 2 + (OFF_LINE * at[q][1]) ** 2,
                                                      (nums[q][1] - w[1]) ** 2 + (nums[q][2] - w[2]) ** 2))
             along, off = at[i]
+            if not any((a * a + o * o) ** 0.5 <= max(REACH * r, REACH_MIN) or o <= max(2.0, 0.3 * r) and a <= REACH_LEVEL
+                       for (a, o), r in zip(at, reach)):
+                # beyond reach of every printed number: a sentence's or a described table row's word, or the label
+                # of a drawing whose pin numbers are not in the text layer (drawn as curves)
+                if prose is None:
+                    prose = _running_text(raw, set().union(*spelt.values()))
+                if w[-1] not in prose:
+                    lone.update(pins)
+                if trace is not None:
+                    trace.append((page, None, w[0], nums[i][0], round(along, 1), round(off, 1),
+                                  "running text" if w[-1] in prose else "by no number", pins))
+                continue
             for k in where.get(i, ()):
                 near = (along * along + off * off) ** 0.5 <= max(REACH * pitch[k], REACH_MIN) or \
                     off <= max(2.0, 0.3 * pitch[k]) and along <= REACH_LEVEL
@@ -1302,14 +1316,19 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
                 doubt = doubt or (f"page {page}: the number {n + 1} stands beside a drawing's numbers 1 to {n} (a bigger "
                                   "package's drawing, or this one with a stray number: the text layer does not say)")
             elif len(got) == len(named):
-                confirmed = confirmed or page
+                if 2 * len(lone) >= len(named):
+                    # review 2026-12-09 (HIGH 2): the part's own outline may be the one with no numbers in the text
+                    stray = stray or (f"page {page}: {len(lone)} of {len(named)} names also stand where no pin number is "
+                                      "printed (a drawing the text layer does not number)")
+                else:
+                    confirmed = confirmed or page
             else:
                 partial = partial or f"page {page}: {len(got)} of {len(named)} names placed"
     if conflict:
         return conflict
     if confirmed:
         return None
-    return partial or doubt or "no page's text layer prints a whole pinout drawing of this package"
+    return stray or partial or doubt or "no page's text layer prints a whole pinout drawing of this package"
 
 
 DOUBT = re.compile(r"\b(can ?not|unsure|unclear|not sure|uncertain|ambiguous|disagree|differ|conflict|mismatch|"
