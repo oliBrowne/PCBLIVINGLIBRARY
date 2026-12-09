@@ -1144,3 +1144,17 @@ def test_cell_reader_takes_a_lands_own_names_in_any_spelling():
                              ("PowerPAK SO-8", "SOIC-8_3.9x4.9mm_P1.27mm", "POWERPAK"),
                              ("SOT-223-4", "Package_TO_SOT_SMD:SOT-223-3_TabPin2", "SOT223-4")):
         assert L.cell_names_other_package(cell, land) == word, (cell, land)
+
+
+# ---------------------------------------------------------------- a listed entry that names two makers
+def test_a_listed_entry_naming_another_maker_beside_kicads_is_not_kicads():
+    """Review 2026-12-09 (nomaker.py): one entry of the listed makers that names KiCad's maker beside another
+    ('onsemi / Vishay', 'onsemi (Vishay second source)') is not KiCad's maker's listing: held, as for a list without
+    KiCad's maker. One company's own spellings, divisions and brands still count (providers.other_makers)."""
+    for cell in ("onsemi / Vishay; Taiwan Semiconductor", "onsemi (Vishay second source); Taiwan Semiconductor",
+                 "Vishay & onsemi"):
+        why, _ = _other("", ours="", several="yes", makers=cell)
+        assert why.startswith("footprint Diode_SMD:D_SMA: KiCad's symbol is Vishay's part; the part search lists"), cell
+    for cell in ("onsemi; Vishay General Semiconductor - Diodes Division", "onsemi;VISHAY", "onsemi; Vishay Semiconductors",
+                 "Vishay Siliconix; onsemi", "onsemi / Vishay; Vishay"):
+        assert _other("", ours="", several="yes", makers=cell)[0] == "", cell

@@ -2736,7 +2736,9 @@ class Run:
         for a look -> why, or ''. A line that names no maker (a BOM with no Manufacturer column, which is common) is
         taken as KiCad's maker's part when no listing names a maker at all, or when the part search lists the number
         under several makers and KiCad's maker is one of them (its Manufacturer is then filled from the symbol's
-        datasheet link, src_kicad). When the part search lists it under several makers and KiCad's maker is not one of
+        datasheet link, src_kicad): one listed entry is that maker's and names no other maker beside it
+        (providers.other_makers: 'onsemi / Vishay' or 'onsemi (Vishay second source)' is no Vishay listing). When the
+        part search lists it under several makers and KiCad's maker is not one of
         them (SS34 with no maker, listed under Slkor, onsemi and Taiwan Semiconductor, a clone's SMA case first; KiCad's
         is Vishay's), whoever makes it is not KiCad's maker: held. One listing by one maker fills that maker (resolve),
         and its case must name the land as for a named maker."""
@@ -2747,8 +2749,10 @@ class Run:
             return ""      # KiCad's maker unknown (no maker claim to test), or this part is that maker's
         if not ours:       # no maker on the line, and no one-maker listing filled one
             listed = [m.strip() for m in str(row.get("src_makers") or "").split(";") if m.strip()]
-            if not row.get("src_several") or any(P.same_maker(theirs, m) for m in listed):
-                return ""  # no listing names a maker, or KiCad's maker is one of those listed: taken as KiCad's
+            if not row.get("src_several") or any(P.same_maker(theirs, m) and not P.other_makers(theirs, m)
+                                                 for m in listed):
+                return ""  # no listing names a maker, or KiCad's maker is one of those listed (an entry that names
+                           # another maker beside it, 'onsemi / Vishay', is not KiCad's maker's): taken as KiCad's
             return (f"footprint {land_ref}: KiCad's symbol is {theirs}'s part; the part search lists {mpn} under " +
                     (f"{_par_safe(listed)}, not {theirs}," if listed else "several makers, none said to be it,") +
                     " and the BOM names no maker, so it may be another maker's part in another package: compare with "
