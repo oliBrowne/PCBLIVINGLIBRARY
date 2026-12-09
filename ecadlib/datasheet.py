@@ -4498,7 +4498,8 @@ def _numeric_core(main, key):
     segs = [s for s in re.split(r"[^A-Z0-9]+", main) if s]
     if len(segs) > 1 and re.fullmatch(r"\d+[A-Z][A-Z0-9]*", segs[-1]) or \
             len(segs) > 2 and re.search(r"[A-Z]", segs[-1]) and re.search(r"\d", segs[-1]):
-        segs = segs[:-1]                              # (ESP32-S3-WROOM-1-N8R8: flash/PSRAM code, not the name)
+        if any(re.search(r"\d", s) for s in segs[:-1]):   # (ESP32-S3-WROOM-1-N8R8: flash/PSRAM code, not the name)
+            segs = segs[:-1]                          # never the only digits (SS-13D07VG4, MSK-12C02: that is the name)
     at, runs = 0, []
     for s in segs:
         runs += [(len(m.group()), at + m.end()) for m in re.finditer(r"\d+", s)]

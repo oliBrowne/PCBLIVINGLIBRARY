@@ -200,6 +200,11 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **No pointless second read of the maker's land.** With your assistant reading datasheets, a part whose datasheet
+  prints its own land no longer waits for the assistant to read that land a second time: the same reader on the same
+  PDF is no independent check, so the standard land is kept and the review says why. Part numbers whose only digits
+  come after a dash (SS-13D07VG4, MSK-12C02) are now found in their own datasheet, which was held as "a scan?" before.
+
 - **Datasheet reads see what each dimension means for each package type.** The read's schema kept only the first
   sentence of each dimension's description, so a gull-wing part (DPAK, SOIC) was told only the chip meaning of
   body length; it now carries the whole description (gull-wing body length runs along the pin rows).
