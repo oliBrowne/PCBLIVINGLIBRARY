@@ -116,6 +116,23 @@ What this costs: nothing from ecadlib. The reading uses your assistant's own all
 one answer per read, so a BOM with many datasheet-only parts takes a while. Parts found in the KiCad libraries,
 EasyEDA or the standard package tables need no read at all.
 
+## Ready-made prompts (slash commands)
+
+The server also offers three prompts: step-by-step instructions your assistant follows with ecadlib's own tools.
+Claude Code shows them as slash commands (`/mcp__ecadlib__bom_to_library`); other clients that support MCP prompts
+list them in their own menu. Each takes the BOM's path.
+
+| Prompt | What the assistant does |
+|--------|-------------------------|
+| `bom_to_library` | `upload_bom` when the BOM is not on ecadlib's computer, `triage_bom`, `librarian_run`, the free reads (`assistant_reads`, `assistant_read`, `assistant_answer`) until none is waiting, then `release_check` and `held_parts`. It ends by telling you which parts are ready and that the sign-off is yours on ecadlib's page. |
+| `read_waiting_datasheets` | only the free-read loop, for a BOM the librarian already ran on |
+| `why_held` | `release_check` (no `allow`) and `held_parts`, then each held part's reasons and fixes as written, and whether a fix is one it can do with you or one only you can do on the page. Takes an optional `part`. |
+
+Every prompt tells the assistant never to approve, sign off or release a part for you, to spend nothing, and to stop
+and ask you wherever ecadlib asks you (a request on the page, a price, a choice between parts). The server holds
+those lines anyway (see "What only you can grant"); the prompts keep the assistant from trying. A server started
+with `--tools read-only` lists none of them, since they need tools it does not offer.
+
 ## Claude Code
 
 One click: **Add to Claude Code** on the setup page. By hand:
@@ -398,8 +415,8 @@ workspace names an Altium 365 workspace is refused (use `altium365_plan` and `al
   and `limit`; `library_parts` also takes `part` and `status`), or that it cannot. Claude Code stops reading at about
   25,000 tokens.
 - Nothing but protocol messages goes to stdout, even when a tool starts kicad-cli or pdftoppm. Logs go to stderr.
-- Protocol versions 2024-11-05, 2025-03-26, 2025-06-18 and 2025-11-25. The server offers tools only; it answers
-  resource and prompt list requests with empty lists.
+- Protocol versions 2024-11-05, 2025-03-26, 2025-06-18 and 2025-11-25. The server offers tools and prompts; it
+  answers resource list requests with empty lists.
 
 ## Tests
 
@@ -407,6 +424,9 @@ workspace names an Altium 365 workspace is refused (use `altium365_plan` and `al
 the argument fixes, slow-tool jobs, the money rule, stdout, and the HTTP transport. When the official `mcp` Python SDK
 is installed, its stdio and HTTP clients drive the server end to end. The schema check runs on every tool, so a new
 tool with an untyped argument fails the tests.
+
+`tests/test_mcp_prompts.py` checks the prompts: listed, filled with the BOM, naming only real tools, and refused
+cleanly when unknown or missing their BOM.
 
 `tests/test_mcp_assistant_reads.py` runs the free reads over MCP from start to finish with a paid key set and any
 send to a model API made to fail: list the reads, take one (page pictures, no `structuredContent`), refuse a wrong
