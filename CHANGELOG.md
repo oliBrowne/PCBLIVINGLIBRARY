@@ -255,6 +255,9 @@ From the 2026-11-23 code review. None of these was seen being used.
   on a page the read already had was asked again with more and more pages (6, then 12, then 26 for one part), the same
   failure each time. The part is now held at once, saying which page holds the land and what to check there, and a
   read with more pages is never asked again for the same reasons. Such a read is listed as kind `wider`, not `first`.
+- **Page numbers in a free read match what your assistant was shown.** A held part said "page 93" for a read of 6
+  pages: messages name the datasheet's own pages while the read's pictures counted from 1. Each picture is now
+  labelled with its datasheet page, and the feedback to a paid read names the page as that model was sent it.
 - **A librarian run with no API key uses the datasheet answers already saved.** Parts read earlier, by a paid
   read or by your assistant over MCP, said "needs datasheet reader (no API key)" on `librarian --refresh` without a
   key and lost the symbol and footprint the saved answer had built. They are built from the saved answer again, and
