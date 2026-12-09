@@ -2142,22 +2142,32 @@ def _beside_package(text, name, span):
     return None
 
 
-def _count_first(text, start, have, slack=0):
+def _count_first(text, start, ok):
     """The lead count a distributor writes before a package name (text[start:]), '8-SOT-23' like '8-SOIC', when it
-    is not the land's `have`: eight leads are not the three-lead SOT-23. slack (_count_slack): one either way says
-    nothing on a land with a tab or an exposed pad (counted as a lead, or not). -> the count, or None."""
+    is none the land may be written with (ok: _counts_ok): eight leads are not the three-lead SOT-23. -> the count,
+    or None (none written, or a land that cannot be judged: ok empty)."""
     first = re.search(r"(?<![\w.])(\d{1,2})-\s*$", text[:start])
-    return int(first.group(1)) if first and have and abs(int(first.group(1)) - have) > slack else None
+    return int(first.group(1)) if first and ok and int(first.group(1)) not in ok else None
 
 
-def _count_slack(name):
-    """How far a lead count written before the package name may be from the land's pin count: one for a land with a
-    tab or an exposed pad ('4-SOT-89': the three leads and the tab), none for any other ('6-SOT-553' is not the
-    five-lead SOT-553, review 2026-12-09; '4-SOT-23' not the three-lead SOT-23). A land that cannot be judged: none."""
+def _counts_ok(name):
+    """The lead counts a distributor may write before the name of the table land `name` -> a set: its pin count
+    ('6-SOT-553' is not the five-lead SOT-553, review 2026-12-09; '4-SOT-23' not the three-lead SOT-23); on a land with
+    an exposed pad that count or one more (the pad counted as a pin); on a land with a tab its leads or one more (the
+    tab counted: '4-SOT-89' is SOT-89-3's three leads and tab, '3-DPAK' TO-252-2's two). Never one fewer (stdtable
+    review 2026-12-09: '4-DPAK', three leads and a tab, took the two-lead TO-252-2, and '2-SOT-89' SOT-89-3). A land
+    with no pin count: none (nothing to judge by); one whose tab cannot be judged: its pin count alone."""
+    e = packages().get(name) or {}
+    have = e.get("pin_count")
+    if not have:
+        return set()
     try:
-        return 1 if (packages().get(name) or {}).get("exposed_pad") or _tab_entry(name) else 0
+        tab = _tab_entry(name)
     except Exception:                                 # no pad table to judge a tab by: the exact count
-        return 0
+        return {have}
+    if tab:
+        return {len(tab[1]), len(tab[1]) + 1}
+    return {have, have + 1} if e.get("exposed_pad") else {have}
 
 
 # a part search's case counting its leads beside the tab, in DigiKey's brackets: 'D2PAK (5 Leads + Tab)'. Not
@@ -2180,9 +2190,9 @@ def leads_tab_clash(text, name):
 def count_first_clash(text, name):
     """_count_first for any package word of a part search's case text against the table land `name` the text is taken
     to name -> the count that is not the land's, or None."""
-    have, slack = (packages().get(name) or {}).get("pin_count"), _count_slack(name)
+    ok = _counts_ok(name)
     for m in PKG_WORD.finditer(str(text or "")):
-        n = _count_first(str(text), m.start(), have, slack)
+        n = _count_first(str(text), m.start(), ok)
         if n:
             return n
     return None
@@ -2233,7 +2243,7 @@ def named_package(text, diode=False, weak=False, kind=None, strict=False):
             return None, f"{m.group(0).strip()} {other.group(0).strip()}: not the plain {name} land (another lead form or size)"
         said = [int(x) for c in LEAD_COUNT.finditer(rest) for x in c.groups() if x]
         have = (packages().get(name) or {}).get("pin_count") if name else None
-        first = _count_first(str(text), m.start(), have, _count_slack(name)) if name else None
+        first = _count_first(str(text), m.start(), _counts_ok(name)) if name else None
         said = said or ([first] if first else [])
         if name and have and said and have not in said:
             return None, (f"{m.group(0).strip()} with {said[0]} leads: {name} has {have}; name the package with its "

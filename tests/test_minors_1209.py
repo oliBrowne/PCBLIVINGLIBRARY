@@ -120,3 +120,26 @@ def test_an_outline_number_and_its_lead_count_are_never_read_as_another_outline(
                     ("SOT-89-3", "SOT-89-3"), ("SOT-23-6", "SOT-23-6"), ("SOT-323", "SOT-323_SC-70"),
                     ("TO-220-3", "TO-220-3_Vertical"), ("SOT-363", "SOT-363_SC-70-6"), ("SOT-23", "SOT-23")):
         assert SP.named_package(t, strict=True)[0] == land, t
+
+
+# stdtable review 2026-12-09 (F5): a lead count written before the package name could be one fewer than the land's on a
+# land with a tab or an exposed pad, so the two-lead TO-252-2 took '4-DPAK' (three leads and a tab: no pad for the
+# middle lead) and SOT-89-3 '2-SOT-89'. The count may be the leads, or one more where a tab or pad is counted
+def test_a_lead_count_before_the_name_is_the_land_s_leads_or_one_more_for_its_tab_never_fewer():
+    from ecadlib import librarian as L
+    for t in ("4-DPAK", "4-TO-252", "4-D2PAK", "2-SOT-89", "6-SOT-669", "4-SOT-883"):
+        for kind in ("U", "Q", None):
+            assert L.case_land(t, kind) is None, (t, kind)
+    for t, land in (("2-DPAK", "TO-252-2"), ("3-DPAK", "TO-252-2"), ("3-D2PAK", "TO-263-2"), ("3-SOT-89", "SOT-89-3"),
+                    ("4-SOT-89", "SOT-89-3"), ("4-SOT-669", "LFPAK56"), ("5-SOT-669", "LFPAK56"), ("3-SOT-883", "SOT-883"),
+                    ("3-SOT-23", "SOT-23")):
+        assert L.case_land(t, "Q") == land, t
+    assert SP.count_first_clash("4-DPAK", "TO-252-2") == 4 and SP.count_first_clash("3-DPAK", "TO-252-2") is None
+    assert SP.count_first_clash("2-SOT-89", "SOT-89-3") == 2 and SP.count_first_clash("4-SOT-89", "SOT-89-3") is None
+    dfn = "DFN-8-1EP_3x3mm_P0.5mm_EP1.65x2.38mm"
+    assert SP._counts_ok(dfn) == {8, 9} and SP.count_first_clash("7-DFN", dfn) == 7
+    assert SP.count_first_clash("9-DFN Exposed Pad", dfn) is None and SP.count_first_clash("8-DFN", dfn) is None
+    assert SP._counts_ok("TO-252-2") == {2, 3} and SP._counts_ok("SOT-223") == {3, 4} and SP._counts_ok("SOT-23") == {3}
+    assert SP._counts_ok("no such land") == set()
+    # the device package beside a case (names_other_package): the same counts
+    assert L.names_other_package("4-DPAK", "TO-252-2") == "4-DPAK" and L.names_other_package("3-DPAK", "TO-252-2") is None

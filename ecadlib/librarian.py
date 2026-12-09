@@ -5155,7 +5155,8 @@ def names_other_package(text, land):
     else None (stdtable review 2026-12-09: '8-TSSOP (0.173", 4.40mm Width)' + '8-HTSSOP' gave the TSSOP land, no
     pad under the body; 'TO-263-4, D2PAK (3 Leads + Tab)' + 'SOT-89-3' the SOT-89 land):
     - a pad under the body (stdparts.EP_WORD, an H- or Power form: 8-HTSSOP, PowerPAD-8) on a land with none;
-    - a lead count written first ('14-TSSOP') that is not the land's (one either way on a land with a tab or pad);
+    - a lead count written first ('14-TSSOP') that is not the land's (stdparts._counts_ok: one more on a land with a
+      tab or pad);
     - the family of a leaded or leadless land written first, another ('8-SOIC' beside a TSSOP land; SO, SOP and SOIC
       are one family, MSOP, VSSOP and TSSOP one, and LQFP and TQFP one here: the same land at another height);
     - a package name the tables know as another land ('D2PAK', 'TO-263-3', 'SOT-223' beside a SOT-89 land); one of
@@ -5169,7 +5170,7 @@ def names_other_package(text, land):
     if ep:
         return ep.group(0).strip()
     first = re.match(r"\s*(\d{1,3})\s*-\s*([A-Za-z]+)", t)
-    if first and e.get("pin_count") and abs(int(first.group(1)) - e["pin_count"]) > SP._count_slack(land):
+    if first and SP._counts_ok(land) and int(first.group(1)) not in SP._counts_ok(land):
         return first.group(0).strip()
     shape = LAND_SHAPE.fullmatch(land)
     family = lambda w: {"LQFP": "TQFP"}.get(package_family(w), package_family(w))   # noqa: E731
