@@ -128,8 +128,9 @@ SELF = {"mode": "auto", "status": "self-checked",
                     "agreed": ["pin_count"], "same_pages": "your assistant"}]}
 
 
-def _run(tmp_path, monkeypatch, built, kicad, mpn="SG-210STF 25.0000ML3", maker="Epson", desc=OSC, pdf=None,
-         review=(), spec=None):
+def _case(tmp_path, monkeypatch, built, kicad, mpn="SG-210STF 25.0000ML3", maker="Epson", desc=OSC, pdf=None,
+          review=(), spec=None, pins=(), folder=None):
+    """A Run with KiCad's lands {ref: .kicad_mod text} as its whole index, and the part as put_datasheet has it."""
     (tmp_path / "x.kicad_mod").write_text(built, encoding="utf-8")
     monkeypatch.setattr(K, "load_footprint", lambda ref, http: (kicad[ref], ref))
     r = L.Run.__new__(L.Run)
@@ -137,10 +138,24 @@ def _run(tmp_path, monkeypatch, built, kicad, mpn="SG-210STF 25.0000ML3", maker=
     r._kicad.footprints = {ref.split(":")[1]: [ref.split(":")[0]] for ref in kicad}
     r._kicad.symbols = {}
     st = {"footprint": {"source": "datasheet:x.pdf", "kicad_mod": "x.kicad_mod"}, "tried": [], "maker": maker,
-          "found": {"description": (desc, "")}}
-    res = r.series_land_agrees(st, {"cross_check": dict(SELF), "needs_review": list(review), "spec": spec or {}},
-                               {"part": mpn, "data": pdf, "search_description": desc})
-    return res, st
+          "found": {"description": (desc, "")}, "folder": folder}
+    res = {"cross_check": dict(SELF), "needs_review": list(review), "spec": spec or {},
+           "symbol": {"pins": [{"num": n, "name": nm} for n, nm in pins]}}
+    return r, st, res, {"part": mpn, "data": pdf, "search_description": desc}
+
+
+def _run(tmp_path, monkeypatch, built, kicad, **kw):
+    r, st, res, job = _case(tmp_path, monkeypatch, built, kicad, **kw)
+    return r.series_land_agrees(st, res, job), st
+
+
+def _gate(tmp_path, monkeypatch, built, kicad, got=("footprint",), **kw):
+    """The release gate as Run.put_datasheet runs it: the series land check, then read_confirmed with plain_symbol ->
+    (why released or None, the cross-check's status, tried)."""
+    r, st, res, job = _case(tmp_path, monkeypatch, built, kicad, **kw)
+    res = r.series_land_agrees(st, res, job)
+    checked = L.read_confirmed(res, job, list(got), plain=r.plain_symbol(st, res, job, list(got)))
+    return checked, res["cross_check"]["status"], st["tried"]
 
 
 OSC_LAND = "Oscillator:Oscillator_SMD_SeikoEpson_SG210-4Pin_2.5x2.0mm"
@@ -376,6 +391,97 @@ def test_a_tact_switch_read_is_confirmed_by_kicads_series_land_with_its_joined_p
                          ([JOINED.format("1,2; 3,4")], [("1", -4.3, -2.25, 1.6, 1.4)] + B3FS_READ[1:])):
         res, st = _run(tmp_path, monkeypatch, _pads(*read), {B3FS: _pads(*B3FS_KICAD)}, review=review, **kw)
         assert res["cross_check"]["status"] == "self-checked", (review, read, st["tried"])
+
+
+def _mod(pads=(), tht=(), holes=()):
+    """A .kicad_mod: SMD pads (num, x, y, w, h), through-hole pads (num, x, y, w, h, drill) where drill is a number
+    (round hole) or (w, h) (a slot), and unnumbered NPTH holes (x, y, d)."""
+    def drill(d):
+        return f"(drill oval {d[0]} {d[1]})" if isinstance(d, tuple) else f"(drill {d})"
+    return ('(footprint "X" (layer "F.Cu")\n' + "".join(
+        f'  (pad "{n}" smd rect (at {x} {y}) (size {w} {h}) (layers "F.Cu" "F.Paste" "F.Mask"))\n'
+        for n, x, y, w, h in pads) + "".join(
+        f'  (pad "{n}" thru_hole {"oval" if isinstance(d, tuple) else "circle"} (at {x} {y}) (size {w} {h}) '
+        f'{drill(d)} (layers "*.Cu" "*.Mask"))\n' for n, x, y, w, h, d in tht) + _holes(*holes) + ")\n")
+
+
+# A KiCad land that numbers its contacts once each and its shell / mounting pads alike (MP, MP; SH x4): the read's
+# contacts keep their numbers (only the pads KiCad numbers alike are compared as the read's joined group), so a read
+# counted from the wrong end, mirrored, or with one pair swapped is never KiCad's land (review C, finding 1).
+FFC = "Connector_FFC-FPC:Amphenol_F32Q-1A7x1-11010_1x10-1MP_P0.5mm_Horizontal"
+FFC_KICAD = [(str(i), round(-2.25 + 0.5 * (i - 1), 2), -2.9, 0.3, 1.1) for i in range(1, 11)] + \
+    [("MP", -4.5, -1.775, 2.1, 1.95), ("MP", 4.5, -1.775, 2.1, 1.95)]
+FFC_TABS = [("11",) + FFC_KICAD[10][1:], ("12",) + FFC_KICAD[11][1:]]
+FFC_KW = dict(mpn="F32Q-1A7H1-11010", maker="Amphenol", desc="CONN FFC BOTTOM 10POS 0.5MM R/A", folder=CONN,
+              review=[JOINED.format("11,12")], pins=[(str(i), str(i)) for i in range(1, 13)])
+USBC = "Connector_USB:USB_C_Receptacle_G-Switch_GT-USB-7051x"
+USBC_TOP = ["A1", "A4", "A5", "A6", "A7", "A8", "A9", "A12"]
+USBC_SMD = [(n, round(-2.78 + 0.79 * i, 2), -0.76, 0.3, 1.0) for i, n in enumerate(USBC_TOP)] + \
+    [(n, round(2.75 - 0.79 * i, 2), 0.76, 0.3, 1.0) for i, n in enumerate(["B1", "B4", "B5", "B6", "B7", "B8", "B9",
+                                                                          "B12"])]
+USBC_SH = [(x, y) for x in (-2.4, 2.4) for y in (-2.15, 2.15)]
+USBC_HOLES = [(-3.75, 0, 0.66), (3.75, 0, 0.66)]
+USBC_KW = dict(mpn="GT-USB-7051A", maker="G-Switch", desc="CONN RCPT USB2.0 TYPEC 16POS SMD R/A",
+               spec={"same_net": [["S1", "S2", "S3", "S4"]]})
+JSTSH = "Connector_JST:JST_SH_SM04B-SRSS-TB_1x04-1MP_P1.00mm_Horizontal"
+JSTSH_KICAD = [(str(i), -2.5 + i, -2.0, 0.6, 1.55) for i in range(1, 5)] + \
+    [("MP", -2.8, 1.875, 1.2, 1.8), ("MP", 2.8, 1.875, 1.2, 1.8)]
+JSTSH_KW = dict(mpn="SM04B-SRSS-TB(LF)(SN)", maker="JST", desc="CONN HEADER SMD R/A 4POS 1MM", folder=CONN,
+                review=[JOINED.format("5,6")], pins=[(str(i), str(i)) for i in range(1, 7)])
+
+
+def _usbc(numbers=None, sh=("SH",) * 4, drill=0.7):
+    rename = numbers or {}
+    return _mod([(rename.get(n, n),) + tuple(p) for n, *p in USBC_SMD],
+                [(s, x, y, 1.1, 1.1, drill) for s, (x, y) in zip(sh, USBC_SH)], USBC_HOLES)
+
+
+def test_kicads_once_numbered_pads_keep_their_numbers_beside_a_repeated_one():
+    kicad = _pads(*FFC_KICAD)
+    right = _pads(*FFC_KICAD[:10], *FFC_TABS)
+    ok, how = L.grouped_lands_agree(right, kicad, [["11", "12"]])
+    assert ok and "join the read's joined pads 11,12" in how, how
+    wrong_end = _pads(*[(str(11 - int(n)),) + tuple(p) for n, *p in FFC_KICAD[:10]], *FFC_TABS)
+    one_pair = _pads(*[({"4": "5", "5": "4"}.get(n, n),) + tuple(p) for n, *p in FFC_KICAD[:10]], *FFC_TABS)
+    for read in (wrong_end, one_pair):
+        ok, why = L.grouped_lands_agree(read, kicad, [["11", "12"]])
+        assert not ok and "numbers" in why, why
+    # a read numbering a contact with KiCad's repeated number: not a contact KiCad numbers once
+    tab_as_one = _pads(("MP",) + FFC_KICAD[0][1:], *FFC_KICAD[1:10], ("1",) + FFC_KICAD[10][1:], FFC_TABS[1])
+    assert not L.grouped_lands_agree(tab_as_one, kicad, [["1", "12"]])[0]
+    # the shell numbered S1..S4 and joined: the USB-C contacts keep KiCad's names
+    assert L.grouped_lands_agree(_usbc(sh=("S1", "S2", "S3", "S4")), _usbc(), [["S1", "S2", "S3", "S4"]])[0]
+
+
+@lite
+def test_a_contact_numbering_kicad_disagrees_with_is_never_released_on_a_shell_group(tmp_path, monkeypatch):
+    """At the release gate (series land check, then read_confirmed with the plain connector's symbol)."""
+    right = _pads(*FFC_KICAD[:10], *FFC_TABS)
+    checked, status, tried = _gate(tmp_path, monkeypatch, right, {FFC: _pads(*FFC_KICAD)}, got=("footprint", "symbol"),
+                                   **FFC_KW)
+    assert checked and status == "agreed", tried                            # the control: KiCad's own numbers
+    # an FFC read counted from the wrong end (contact 1 at the other side), tabs 11, 12 joined
+    wrong_end = _pads(*[(str(11 - int(n)),) + tuple(p) for n, *p in FFC_KICAD[:10]], *FFC_TABS)
+    checked, status, tried = _gate(tmp_path, monkeypatch, wrong_end, {FFC: _pads(*FFC_KICAD)},
+                                   got=("footprint", "symbol"), **FFC_KW)
+    assert not checked and status == "self-checked", tried
+    # a USB-C land mirrored (CC1 <-> SBU1, D+ <-> D- ...), the shell S1..S4 one net
+    mirror = {"A1": "A12", "A4": "A9", "A5": "A8", "A6": "A7", "A7": "A6", "A8": "A5", "A9": "A4", "A12": "A1",
+              "B1": "B12", "B4": "B9", "B5": "B8", "B6": "B7", "B7": "B6", "B8": "B5", "B9": "B4", "B12": "B1"}
+    sh = ("S1", "S2", "S3", "S4")
+    checked, status, tried = _gate(tmp_path, monkeypatch, _usbc(sh=sh), {USBC: _usbc()}, **USBC_KW)
+    assert checked and status == "agreed", tried                            # the control
+    checked, status, tried = _gate(tmp_path, monkeypatch, _usbc(mirror, sh=sh), {USBC: _usbc()}, **USBC_KW)
+    assert not checked and status == "self-checked", tried
+    # a JST SH header with contacts 2 and 3 swapped, its two mounting pads 5, 6 joined
+    jst = lambda swap: _pads(*[(swap.get(n, n),) + tuple(p) for n, *p in JSTSH_KICAD[:4]],
+                             ("5",) + JSTSH_KICAD[4][1:], ("6",) + JSTSH_KICAD[5][1:])
+    checked, status, tried = _gate(tmp_path, monkeypatch, jst({}), {JSTSH: _pads(*JSTSH_KICAD)},
+                                   got=("footprint", "symbol"), **JSTSH_KW)
+    assert checked and status == "agreed", tried                            # the control
+    checked, status, tried = _gate(tmp_path, monkeypatch, jst({"2": "3", "3": "2"}), {JSTSH: _pads(*JSTSH_KICAD)},
+                                   got=("footprint", "symbol"), **JSTSH_KW)
+    assert not checked and status == "self-checked", tried
 
 
 # 5. A series land drawn with no centre pad (K4 R5): DigiKey's case says 'Exposed Pad', KiCad drew the land for the

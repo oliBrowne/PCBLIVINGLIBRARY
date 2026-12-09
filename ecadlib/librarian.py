@@ -4335,11 +4335,13 @@ def searched_land(case, device):
 def grouped_lands_agree(read, kicad, groups):
     """A KiCad land that numbers several pads alike (a tact switch's 1, 1, 2, 2: the pads one contact joins) against a
     read's land numbered pad by pad (1 to 4) -> (True, how) or (False, why). The same land when the copper is the same
-    with the numbers left aside: every pad (holes too) at the other's place and of its size within LAND_POS_TOL /
-    LAND_SIZE_TOL, centred, turned 0 / 90 / 180 / 270 degrees, one pad for one; and under EVERY turn that fits the read
-    pads that fall on one KiCad number are exactly one of the read's own groups (groups: its same_net, the pads it says
-    are joined), each read pad in no group standing alone. A KiCad land with no number twice, an ambiguous fit (two
-    pads in one place) or a turn that pairs other pads: no agreement."""
+    with the repeated numbers left aside: every pad (holes too) at the other's place and of its size within
+    LAND_POS_TOL / LAND_SIZE_TOL, centred, turned 0 / 90 / 180 / 270 degrees, one pad for one; a pad KiCad numbers
+    once keeps its number (a connector's contacts beside its MP, MP or SH x4: a read counted from the other end or
+    mirrored is another land, review 2026-12-09); and under EVERY turn that fits so the read pads that fall on one
+    KiCad number are exactly one of the read's own groups (groups: its same_net, the pads it says are joined), each
+    read pad in no group standing alone. A KiCad land with no number twice, an ambiguous fit (two pads in one place)
+    or a turn that pairs other pads: no agreement."""
     from . import footprint_bench as B
     try:
         pa, pb = B.numbers(read)["pads"], B.numbers(kicad)["pads"]
@@ -4360,15 +4362,16 @@ def grouped_lands_agree(read, kicad, groups):
         cx = (min(p[1] for p in ps) + max(p[1] for p in ps)) / 2
         cy = (min(p[2] for p in ps) + max(p[2] for p in ps)) / 2
         return [(str(p[0]), p[1] - cx, p[2] - cy, p[3], p[4]) for p in ps]
+    once = {n for n in nums_b if nums_b.count(n) == 1}
     A, Bc = centred(pa), centred(pb)
-    fits, worst = [], 0.0
+    fits, renumbered, worst = [], [], 0.0
     for turn in range(4):
         rot = []
         for n, x, y, w, h in A:
             for _ in range(turn):
                 x, y, w, h = -y, x, h, w
             rot.append((n, x, y, w, h))
-        pairs, used, worst_t = {}, set(), 0.0
+        pairs, used, worst_t, other = {}, set(), 0.0, False
         for n, x, y, w, h in rot:
             near = [i for i, q in enumerate(Bc) if max(abs(q[1] - x), abs(q[2] - y)) <= LAND_POS_TOL
                     and max(abs(q[3] - w), abs(q[4] - h)) <= LAND_SIZE_TOL and bool(q[0]) == bool(n)]
@@ -4377,11 +4380,18 @@ def grouped_lands_agree(read, kicad, groups):
             used.add(near[0])
             q = Bc[near[0]]
             worst_t = max(worst_t, abs(q[1] - x), abs(q[2] - y), abs(q[3] - w), abs(q[4] - h))
+            other = other or (q[0] in once and q[0] != n)          # a contact KiCad numbers once, numbered otherwise
             if n:
                 pairs.setdefault(q[0], set()).add(n)
         else:
+            if other:
+                renumbered.append(turn)
+                continue
             fits.append((turn, {frozenset(g) for g in pairs.values()}))
             worst = max(worst, worst_t)
+    if not fits and renumbered:
+        return False, (f"other pad numbers: a pad KiCad numbers once has another number in the read (turned "
+                       f"{renumbered[0] * 90} degrees)")
     if not fits:
         return False, "pads differ by more than 0.15 mm"
     bad = [t for t, got in fits if got != want]
@@ -4390,8 +4400,8 @@ def grouped_lands_agree(read, kicad, groups):
                        "degrees)")
     joined = "; ".join(",".join(sorted(g, key=lambda n: (len(n), n))) for g in sorted(want, key=lambda g: sorted(g))
                        if len(g) > 1)
-    return True, (f"{len(A)} pads within {worst:.2f} mm, numbers aside; KiCad's pad numbers join the read's joined "
-                  f"pads {joined}")
+    return True, (f"{len(A)} pads within {worst:.2f} mm, " + (f"{len(once)} of them by their own numbers, the others' "
+                  if once else "") + f"numbers aside; KiCad's pad numbers join the read's joined pads {joined}")
 
 
 def read_joins(res):
