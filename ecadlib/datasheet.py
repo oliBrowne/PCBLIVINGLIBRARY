@@ -3279,12 +3279,15 @@ def std_pads(spec, rep):
     or a side over 0.75 mm and a quarter off. Makers' lands differ from the table's by less: the real reads of
     2026-10-25 that name a table package sit within 0.15 mm in place and 0.6 mm in size, and a true SOD-323 read
     builds a pad 0.63 mm longer than the table's. A through-hole land KiCad draws from pad 1 (DIP, TO-220, TO-92, an
-    axial diode: the entry's footprint_origin) is compared in its own frame (stdparts.as_drawn), and there a pad may
-    be longer AWAY from its nearest neighbour than the land's: a maker's oblong DIP pad, 2.4-2.6 mm across the rows
-    on the 1.6 mm along them (review 2026-12-09). Toward the neighbour (across the pitch, where a pad half as big
-    again leaves no copper gap) it is compared as on any land. Not compared: a land with a tab (_tab_land) and a read
-    whose pad numbers are not the table's."""
+    axial diode: the entry's footprint_origin) is compared in its own frame (stdparts.as_drawn), and there a pad of a
+    land of two rows (a DIP) may be longer across the rows, AWAY from its nearest neighbour, up to twice the land's:
+    a maker's oblong DIP pad, 2.4-2.6 mm across the rows on the 1.6 mm along them (review 2026-12-09). Toward the
+    neighbour (across the pitch, where a pad half as big again leaves no copper gap), and on a land of one row (TO-220,
+    TO-92, an axial diode: no maker's pad there is twice KiCad's), it is compared as on any land (second review
+    2026-12-09: a TO-220 pad 6 mm long, or a DIP pad 7 mm across the rows, passed). Not compared: a land with a tab
+    (_tab_land) and a read whose pad numbers are not the table's."""
     try:
+        from collections import Counter
         from . import stdparts as SP
         name = str(spec.get("name") or "")
         if spec.get("tab") or name not in SP.packages():
@@ -3296,6 +3299,8 @@ def std_pads(spec, rep):
             return None
         mine = SP.as_drawn(name, mine)                # a through-hole land is KiCad's from pad 1: the read's from there too
         pin1 = (SP.packages()[name].get("pad_table") or {}).get("footprint_origin") == "pin1" and len(ref) > 1
+        rows = [Counter(round(p[c], 3) for p in std) for c in ("x", "y")]
+        rows = pin1 and any(len(r) == 2 and min(r.values()) >= 2 for r in rows)   # two rows of two pads or more: a DIP
 
         def toward(k):                                # the axis from the land's pad k to its nearest other pad
             a = ref[k]
@@ -3306,9 +3311,10 @@ def std_pads(spec, rep):
             off = max(abs(a["x"] - b["x"]), abs(a["y"] - b["y"]))
             if off > 0.5:
                 return k, f"its centre is {off:.2f} mm from the package's"
-            near = toward(k) if pin1 else None
+            near = toward(k) if rows else None
             for u, v, axis in ((a["w"], b["w"], "x"), (a["h"], b["h"], "y")):
-                if (u - v if near and axis != near else abs(u - v)) > max(0.75, 0.25 * u):
+                away = near and axis != near and 0 <= v - u <= max(0.75, u) + 1e-6   # longer across the rows, < 2x
+                if (0 if away else abs(u - v)) > max(0.75, 0.25 * u):
                     return k, f"it is {b['w']:.2f} x {b['h']:.2f} mm, the package's is {a['w']:.2f} x {a['h']:.2f} mm"
     except Exception:                                 # no table, or its entry does not build: nothing to compare with
         return None
