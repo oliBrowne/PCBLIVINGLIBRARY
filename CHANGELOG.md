@@ -787,6 +787,11 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   KiCad's TSSOP-28 4.4 mm land because TI's and NXP's code "PW" is that 4.4 mm TSSOP. Only a code in ecadlib's
   maker tables that names that very land counts (PCA9685BS, a "PWP" HTSSOP or an unknown code still hold the part),
   and a listing's case that names another package still holds it.
+- A two-pin diode whose KiCad symbol carries another maker's land is built on the land the BOM maker's own listing
+  names: onsemi's SS34 is listed "DO-214AB, SMC" while KiCad's SS34 carries D_SMA, so it was held as built on the
+  wrong land; it is now built on D_SMC with KiCad's cathode-first symbol. Only when the BOM names the maker, the
+  listing is that maker's for the exact part number, the case names a standard diode land, the symbol is a two-pin
+  diode with pin 1 the cathode, and nothing on the BOM line names another land.
 
 ### Changed
 

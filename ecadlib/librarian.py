@@ -2220,6 +2220,8 @@ class Run:
         bom_fp = ln.get("footprint", "")
         from . import stdparts as SP
         for cand, why in ((fp_ref, fp_how), (lib.footprint(bom_fp), "BOM footprint name"),     # the BOM's land first (R-BF-5)
+                          (lambda: self.listed_diode_land(st, item, ln, row, mpn, sym_ref, chain),
+                           "the land the part search's case names for this exact part"),
                           (lib.footprint(st["hint_fp"]), "symbol's Footprint property"),
                           (None if kind else lib.footprint_by_mpn(mpn), "footprint named after the MPN"),
                           (None if kind not in (None, "L") else lib.footprint_by_series(mpn, stem_ok=kind == "L"),
@@ -2618,15 +2620,51 @@ class Run:
         # PCA9685BS, a PWP HTSSOP code or a code the table lacks name nothing)
         from . import mpn_decode as MD
         pins = _built_pins(land)
-        for m in dict.fromkeys(x for x in (str(ln.get("manufacturer") or "").strip(),
-                                           str(row.get("src_manufacturer") or "").strip()) if x):
-            code = MD.ic_package(mpn, m, pins) if pins else None
-            if code and _names_built(code[0], land, land.startswith("D_"), kind):
-                st["tried"].append(f"kicad: {land} (KiCad's {theirs} part) is the package {m}'s ordering code "
-                                   f"'{code[1]}' in {mpn} names ({code[0]})")
-                return ""
+        code = MD.ic_package(mpn, ours, pins) if pins else None        # (ours: this line's maker, named above)
+        if code and _names_built(code[0], land, land.startswith("D_"), kind):
+            st["tried"].append(f"kicad: {land} (KiCad's {theirs} part) is the package {ours}'s ordering code "
+                               f"'{code[1]}' in {mpn} names ({code[0]})")
+            return ""
         return (f"footprint {land_ref}: KiCad's symbol is {theirs}'s part; {ours}'s {mpn} may be in another package "
                 f"(no case text confirms it): compare with the datasheet")
+
+    def listed_diode_land(self, st, item, ln, row, mpn, sym_ref, chain):
+        """KiCad's two-pin diode symbol for this part number carries one maker's land in its Footprint property (SS34:
+        D_SMA) while the BOM maker's own listing of this exact part number names another standard land (onsemi's SS34:
+        'DO-214AB, SMC' -> D_SMC). Then the listed land is built, with KiCad's symbol, rather than KiCad's land held
+        as another maker's: the land the standard table names for that case (stdparts.footprint_for, as the standard
+        source and other_makers_land read a case), and a two-pin diode has its cathode on pad 1 of every diode land
+        (diode_land_numbering). Only when the BOM names the maker and the listing is that maker's (one maker, the exact
+        MPN), and nothing on the BOM line names another land -> KiCad footprint ref, or None."""
+        from . import stdparts as SP
+        hint = str(st.get("hint_fp") or "").split(":")[-1]
+        bom_maker = str(ln.get("manufacturer") or "").strip()
+        listed_by = str(row.get("src_manufacturer") or "").strip()
+        if not chain or not sym_ref or not str(sym_ref).startswith("Diode:") or not hint.startswith("D_") \
+                or not bom_maker or (listed_by and not P.same_maker(bom_maker, listed_by)) \
+                or not str((st.get("symbol") or {}).get("source") or "").startswith("kicad:") \
+                or norm_mpn(row.get("src_mpn") or "") != norm_mpn(mpn or ""):
+            return None
+        case = search_case(row)                    # '' when several makers list it or no listing gave a case
+        land = SP.footprint_for(["", case], "D", mpn)[0] if case else None
+        if not land or land == hint or not land.startswith("D_") or SP._same_land([land, hint]):
+            return None
+        for said in (ln.get("footprint"), item["footprint"].get("kicad"), ln.get("description"), ln.get("value")):
+            named = _lands_named(str(said or ""), True, kind="D") if str(said or "").strip() else set()
+            if named and land not in named:
+                return None                        # the BOM line names another land: a person says which
+        try:
+            sym = K.convert_symbol(chain, sym_ref.split(":")[-1], None, (), None, [])
+            pins = [(pr[1].get("num"), pr[1].get("name")) for pr in sym["prims"] if pr[0] == "pin"]
+        except Exception:
+            return None
+        ref = self.kicad().footprint(land)
+        if not ref or not diode_land_numbering("Diode", pins, land):
+            return None
+        st["tried"].append(f"kicad: {sym_ref}'s own land is {hint}, but {row.get('src_package_from') or 'the part search'}'s "
+                           f"listing of {bom_maker}'s {mpn} gives the case {case!r}, the land {land}: that land is built "
+                           f"(a two-pin diode has its cathode on pad 1 of every diode land)")
+        return ref
 
     def package_tag_agrees(self, st, item, ln, row, kind, mpn, sym_ref):
         """KiCad names some symbols after the part number and the package it is drawn for: Regulator_Linear:

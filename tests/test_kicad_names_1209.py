@@ -160,3 +160,50 @@ def test_ordering_code_refused():
     assert "no case text" in _code(land="Package_SO:SSOP-28_5.3x10.2mm_P0.65mm")[0]   # the code names another body
     assert "no case text" in _code(ours="Diodes Incorporated")[0]     # a maker whose code table ecadlib lacks
     assert "28-SSOP" in _code(case="28-SSOP (0.209\", 5.30mm Width)")[0]   # a case naming another package wins
+
+
+# ---------------------------------------------------------------- 5. the listed land instead of KiCad's
+def _sym(name, pins, footprint):
+    from ecadlib import sexpr
+    txt = "\n".join(f'(pin passive line (at -7.62 {2.54 * i:g} 0) (length 2.54) (name "{nm}") (number "{n}"))'
+                    for i, (n, nm) in enumerate(pins))
+    text = f"""(kicad_symbol_lib (version 20241209)
+  (symbol "{name}" (in_bom yes) (on_board yes)
+    (property "Reference" "D" (at 0 0 0))
+    (property "Value" "{name}" (at 0 0 0))
+    (property "Footprint" "{footprint}" (at 0 0 0))
+    (symbol "{name}_1_1" {txt})))"""
+    return [s for s in sexpr.find(sexpr.parse(text), "symbol") if s[1] == name]
+
+
+def _listed(case="DO-214AB, SMC", maker="onsemi", listed_by="", several="", src_mpn="SS34", pins=(("1", "K"), ("2", "A")),
+            sym="Diode:SS34", hint="Diode_SMD:D_SMA", desc="DIODE SCHOTTKY 40V 3A DO214AB", bom_fp=""):
+    run = _TagRun(_klib([], ["Diode_SMD:D_SMA", "Diode_SMD:D_SMC", "Diode_SMD:D_SMB"]))
+    st = {"hint_fp": hint, "tried": [], "symbol": {"source": f"kicad:{sym}"}}
+    row = {"src_package": case, "src_package_from": "digikey", "src_several": several, "src_mpn": src_mpn,
+           "src_manufacturer": listed_by}
+    ln = {"manufacturer": maker, "description": desc, "footprint": bom_fp, "value": ""}
+    chain = _sym(sym.split(":")[1], list(pins), hint)
+    return run.listed_diode_land(st, {"footprint": {"kicad": ""}}, ln, row, "SS34", sym, chain), st["tried"]
+
+
+def test_listed_land_built_for_a_two_pin_diode():
+    """onsemi's SS34 is listed 'DO-214AB, SMC'; KiCad's SS34 carries D_SMA: D_SMC is built, with KiCad's K/A symbol."""
+    ref, tried = _listed()
+    assert ref == "Diode_SMD:D_SMC" and "D_SMC" in tried[-1]
+    assert _listed(listed_by="onsemi")[0] == "Diode_SMD:D_SMC"
+
+
+def test_listed_land_refused():
+    assert _listed(maker="")[0] is None                                    # no maker named: whose listing is it?
+    assert _listed(listed_by="Taiwan Semiconductor")[0] is None            # the listing is another maker's
+    assert _listed(several="yes")[0] is None                               # several makers list the number
+    assert _listed(src_mpn="SS34-E3/57T")[0] is None                       # not this exact part number
+    assert _listed(case="DO-214AC, SMA")[0] is None                        # the listing names KiCad's own land
+    assert _listed(case="Axial")[0] is None                                # a case naming no standard land
+    assert _listed(desc="DIODE SCHOTTKY 40V 3A SMA")[0] is None            # the BOM line names another land
+    assert _listed(bom_fp="D_SMA")[0] is None
+    assert _listed(pins=(("1", "A"), ("2", "K")))[0] is None               # pin 1 is not the cathode
+    assert _listed(pins=(("1", "A"), ("2", "K"), ("3", "K")), sym="Diode:BAT54C")[0] is None   # not a two-pin diode
+    assert _listed(sym="Device:D", hint="Diode_SMD:D_SMA")[0] is None      # not a Diode-library part symbol
+    assert _listed(hint="Package_TO_SOT_SMD:SOT-23")[0] is None            # KiCad's own land is no diode land
