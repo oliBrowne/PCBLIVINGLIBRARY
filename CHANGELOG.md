@@ -216,6 +216,11 @@ From the 2026-11-23 code review. None of these was seen being used.
   where every DFN or QFN was shown one pad short before. A DFN with leads on two sides shows one land span, not two.
   Datasheet pages headed "Appearance drawing" (or 外觀尺寸) are now read as the outline drawing.
 
+- **BOM reading, from a property-based fuzz hunt (2026-12-06).** The copy `ecadlib dedupe --bom` writes keeps each
+  row's own width: padded to the widest row, a row shifted by an unquoted comma lost its hold in the copy and read
+  with the wrong MPN and footprint. An `.xlsx` cell with a carriage return or tab (Excel stores `_x000D_`,
+  `_x0009_`) is read as Excel shows it, not with `_x000D_` on the end of the part number. A Qty or designator cell
+  of thousands of pasted digits is read as text; it ended triage with an internal error.
 - **Datasheet reads see what each dimension means for each package type.** The read's schema kept only the first
   sentence of each dimension's description, so a gull-wing part (DPAK, SOIC) was told only the chip meaning of
   body length; it now carries the whole description (gull-wing body length runs along the pin rows).
