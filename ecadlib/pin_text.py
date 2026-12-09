@@ -94,12 +94,13 @@ def loose_names(pins):
 
 
 _TAB = re.compile(r"(?<=\d)\s*,\s*(?i:tab)\b")
+_DASH_IN = re.compile(r"(?<=\d)[\u2010\u2011\u2012\u2013\u2212](?=\d)")      # '5\u201312': a range's dash, however it is printed
 
 
 def _cells(line):
     """A text line -> its tokens, with "2, 3" kept as one cell and ranges written out."""
     line = _TAB.sub("", line)                           # 'OUT 2, Tab': pin 2 (the tab is that pin too)
-    line = _LIST.sub(",", line.replace("–", "-").replace("–", "-"))
+    line = _LIST.sub(",", _DASH_IN.sub("-", line.replace("–", "-")))
     return line.split()
 
 
@@ -112,6 +113,34 @@ def _numbers(cell):
         else:
             out.append(part)
     return out
+
+
+# A cell that prints a run of pins ('5-12', '1,3-5'). It is a number cell only where a table puts its pin numbers:
+# first on the line ('5-12 N.C. No connection') or right after a no-connect name ('N.C. 5-12'), never further in
+# ('VCC supply current 25-100 uA' names no pin), and only when it runs upwards from a pin number (1 or more).
+_CELL_RUN = re.compile(r"^\d{1,3}(?:-\d{1,3})?(?:,\d{1,3}(?:-\d{1,3})?)*$")
+RUN_MOST = 64             # the longest run of pins one cell may print
+
+
+def _run_cell(cell):
+    if "-" not in cell or not _CELL_RUN.match(cell):
+        return False
+    for part in cell.split(","):
+        a, _, b = part.partition("-")
+        if b and not 1 <= int(a) < int(b) <= min(300, int(a) + RUN_MOST):
+            return False
+    return True
+
+
+def _number_cell(cells, i, started):
+    """Is cells[i] a pin-number cell? One number, a ball, a list of them; or a run of pins (_run_cell) where a
+    table's numbers stand."""
+    c = cells[i]
+    if _CELL_NUM.match(c):
+        return True
+    name = " ".join(cells[:i])                         # (a dash is no name here: '- 1-32 MHz oscillator' is a list's item)
+    return _run_cell(c) and (i == 0 or not started and i <= 3 and bool(_NC_ROW.match(name.strip(" .,;:()")))
+                             and not _DASHES.match(name))
 
 
 _LONE_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9+\-−–_/#~]{0,11}$")
@@ -159,17 +188,127 @@ def _joined_lines(text):
 _GLUED = re.compile(r"^([a-z]{3,})([A-Z][A-Z0-9_+\-/#]{1,11})$")
 
 
+# A numbered legend beside a drawing or under a table: '1.Gate', '2: V DD', '1. BASE 2. EMITTER 3. COLLECTOR'. An item
+# is a pin number, a dot or a colon, and a name of one to three short words; a decimal ('1.5 V') is none.
+_LEGEND = re.compile(r"(?:^|(?<=\s))(\d{1,2})\s*[.:]\s*(?=[A-Za-z~/+(])")
+_LEGEND_WORD = re.compile(r"^[A-Za-z0-9+\-−_/#~.()]{1,14}$")
+_STYLE = re.compile(r"(?i)\bstyle\s*\d")
+
+
+def _legend_items(line):
+    """'1.Gate 2.Source 3.Drain' -> [('1', 'Gate'), ('2', 'Source'), ('3', 'Drain')]; [] for any other line: the line
+    must be legend items from its first character to its last, each name one to three short words (no sentence, no
+    value)."""
+    s = str(line or "").strip()
+    marks = list(_LEGEND.finditer(s))
+    if not marks or marks[0].start() != 0:
+        return []
+    out = []
+    for m, nxt in zip(marks, marks[1:] + [None]):
+        name = s[m.end():nxt.start() if nxt else len(s)].strip().rstrip(".,;")
+        words = name.split()
+        if not 1 <= len(words) <= 3 or len(name) > 24 or not all(_LEGEND_WORD.match(w) for w in words) \
+                or not re.search(r"[A-Za-z]", name):
+            return []
+        out.append((m.group(1), name))
+    return out
+
+
+def _legends(lines):
+    """{line number: [(pin number, name)]} for the lines of a page that are a numbered legend: items numbered 1, 2,
+    ... K in order (two or more), on one line or on lines one under the other. Left out: a list under a 'STYLE n'
+    heading (a package outline's list of pinouts: diode_orders reads those), and every list of a page on which two
+    lists give one name different numbers (two packages or two parts: which is this part's is not in the text)."""
+    blocks, cur, last = [], [], 0                      # cur: [(line, number, name)] of the list being read
+    for li, raw in enumerate(lines):
+        items = _legend_items(raw)
+        for n, name in items:
+            if int(n) == last + 1:
+                cur.append((li, n, name))
+                last += 1
+                continue
+            if len(cur) >= 2:
+                blocks.append(cur)
+            cur, last = ([(li, n, name)], 1) if n == "1" else ([], 0)
+        if not items and raw.strip():
+            if len(cur) >= 2:
+                blocks.append(cur)
+            cur, last = [], 0
+    if len(cur) >= 2:
+        blocks.append(cur)
+    keep = []
+    for blk in blocks:
+        above = next((lines[k] for k in range(blk[0][0] - 1, -1, -1) if lines[k].strip()), "")
+        if _STYLE.search(above) or _STYLE.search(lines[blk[0][0]]):
+            continue
+        keep.append(blk)
+    said = [{norm_name(name): n for _, n, name in blk} for blk in keep]
+    if any(a is not b and any(k in b and b[k] != v for k, v in a.items()) for a in said for b in said):
+        return {}
+    out = {}
+    for blk in keep:
+        for li, n, name in blk:
+            out.setdefault(li, []).append((n, name))
+    return out
+
+
+_CONT_OPEN = re.compile(r"^\((?=[^)]*[A-Z])[A-Za-z0-9+\-/#~_]{2,10}\)$")      # '(IO3)'; not a footnote's '(1)', '(a)'
+_JOINER = {"or", "and", "/", "&"}
+
+
+def _wrapped(cells, nums, lines, li):
+    """The second line of a name cell the table wrapped, as cells, or None: a row that prints its number first and
+    then only its name ('7 /HOLD or /RESET': one to three words, no type or description after them), and a next line
+    that goes on with the name: it starts with a bracketed other name ('(IO3) I/O Hold or Reset Input') or the row's
+    last word hands over to it ('7 /HOLD or' over '/RESET I/O ...'). A next line that is a row of its own (it starts
+    with a pin number), a heading or blank is none, and a no-connect row is never added to."""
+    if nums[0][0] != 0 or li + 1 >= len(lines) or not all(c[:1].isdigit() for _, c in nums if c):
+        return None                                    # (a ball table's rows are left as they were read)
+    words = cells[nums[-1][0] + 1:]
+    if not 1 <= len(words) <= 3 or _TABLE_HEAD.search(lines[li + 1]) or _NC_ROW.match(" ".join(words).strip(" .,;:()")):
+        return None
+    more = _cells(lines[li + 1])
+    if not more or _number_cell(more, 0, False) or more[0] in EMPTY:
+        return None
+    hands_over = len(words) >= 2 and (words[-1].lower() in _JOINER or len(words[-1]) > 1 and words[-1][-1] in "/&")
+    return more if _CONT_OPEN.match(more[0]) or hands_over else None
+
+
+_BALL_ROWS = "ABCDEFGHJKLMNPRTUVWY"                  # the letters JEDEC gives a ball grid's rows (no I, O, Q, S, X, Z)
+
+
+def _ball_grid(tokens):
+    """Are these cells ('A1', 'B2', 'C1') the balls of a grid, as a table's BGA column prints them: two or more row
+    letters, running on from A with none left out? A1 / K1 (anodes and cathodes), E1 / B1 / C1, I1 / O1 or a lone A1
+    are pin NAMES that only look like balls."""
+    letters = {re.sub(r"\d+$", "", t) for t in tokens}
+    if any(len(x) != 1 for x in letters):
+        return True                                    # 'AA12': a big grid's row
+    if any(x not in _BALL_ROWS for x in letters):
+        return False
+    at = sorted(_BALL_ROWS.index(x) for x in letters)
+    return len(at) >= 2 and at == list(range(len(at)))
+
+
 def _rows(text, at=None):
     """Lines of a page -> [(joined name candidates, [cells that are pin-number cells])]. at: a list that is given
     each row's line number (in _joined_lines)."""
-    rows = []
-    for li, raw in enumerate(_joined_lines(text)):
+    rows, where = [], []
+    lines = _joined_lines(text)
+    legend = _legends(lines)
+    named = []                                         # (row, how many of its number cells are plain numbers)
+    for li, raw in enumerate(lines):
+        if li in legend:                               # '1.Gate 2.Source 3.Drain': a row for each item
+            for n, name in legend[li]:
+                rows.append(([n] + name.split(), [(0, n)]))
+                where.append(li)
+            continue
         cells = _cells(raw)
         if len(cells) < 2:
             continue
         nums, started = [], False                      # the table's number cells: one run of them ("1 1", "6,7,8 1",
         for i, c in enumerate(cells):                  # "— 4"), not the numbers in the description after it
-            if _CELL_NUM.match(c):
+            if _number_cell(cells, i, started):
                 nums.append((i, c))
                 started = True
             elif started and c in EMPTY:
@@ -189,9 +328,36 @@ def _rows(text, at=None):
         if m:                                          # "...terminal forGND 1 —": a wrapped description glued to the
             cells = cells[:k] + [m.group(1), m.group(2)] + cells[k + 1:]   # row's name; the name is its own cell
             nums = [(i + 1, c) for i, c in nums]
+        more = _wrapped(cells, nums, lines, li)
+        words = cells[nums[-1][0] + 1:]
+        if more:                                       # the name cell's second line belongs to this row
+            cells = cells + more
         rows.append((cells, nums))
-        if at is not None:
-            at.append(li)
+        where.append(li)
+        k = next((j for j, (_, c) in enumerate(nums) if not c or not c[0].isdigit()), len(nums))
+        if nums[0][0] == 0 and 0 < k < len(nums) and all(c and not c[0].isdigit() and "," not in c for _, c in nums[k:]):
+            named.append((len(rows) - 1, k))           # "1 A1 anode": pin 1, and a name that looks like a ball?
+        if more and len(words) == 3:                   # a name of four words or more ('/HOLD or /RESET (IO3)'): the
+            rows.append((cells[:nums[-1][0] + 1] + ["".join(words)] + more, nums))   # first line's words as one
+            where.append(li)
+    if named and not _ball_grid({c for r, k in named for _, c in rows[r][1][k:]}):
+        for r, k in reversed(named):                   # names, not a second column of balls: the row read that way too
+            rows.insert(r + 1, (rows[r][0], rows[r][1][:k]))
+            where.insert(r + 1, where[r])
+    if legend:                                         # a legend whose name a table row of the page gives another
+        mine = {k for k, li in enumerate(where) if li in legend}        # number: not used (which is right is not
+        said = {}                                                       # in the text)
+        for k in sorted(set(range(len(rows))) - mine):
+            for nm in _row_names(*rows[k]):
+                said.setdefault(nm, set()).update(x for _, c in rows[k][1] for x in _numbers(c) if x)
+        clash = any(key in said and rows[k][1][0][1] not in said[key]
+                    for k in mine for nm in [norm_name("".join(rows[k][0][1:]))]
+                    for key in {nm} | TERMINAL_ALT.get(nm, set()))
+        if clash:
+            rows = [r for k, r in enumerate(rows) if k not in mine]
+            where = [li for k, li in enumerate(where) if k not in mine]
+    if at is not None:
+        at.extend(where)
     if any(len(n) >= 2 and n[0][0] == 0 and n[1][0] == 1 and n[0][1].isdigit() and n[1][1].isdigit() for _, n in rows):
         for k, (cells, nums) in enumerate(rows):       # a table with two number columns: the dash that leads a row is
             if cells[0] in EMPTY and nums[0][0] == 1:  # the first column's empty cell ("- 3 CE": no such pin in that
@@ -1385,13 +1551,98 @@ def pin_orders_pdf(pdf_bytes, names, part=None, package=None, doubts=None):
     return pin_orders(page_texts(pdf_bytes), names, page_figures(pdf_bytes), part, package, doubts) if pdf_bytes else []
 
 
+# A line that heads a pin table: its title ('Pin Functions', 'TABLE 3-1: PIN FUNCTION TABLE', 'Pin description') or
+# its row of column names ('PIN NAME', 'NO. NAME', 'Pin Symbol Description'). A drawing's caption ('Pin
+# configuration', 'Figure 2') is none.
+_PIN_TABLE = re.compile(r"(?i)\bpin\s+(?:functions?|descriptions?|assignments?|names?|definitions?|"
+                        r"configurations?\s+and\s+functions?)\b|"
+                        r"^\s*(?:(?:PINS?|NAMES?|NO\.?|NUMBER|SYMBOL|FUNCTIONS?|DESCRIPTION|TYPE|I/O)\s*){2,}$")
+
+
+def _table_pages(texts, pins):
+    """The pages of `texts` that hold a pin table of these pins: a line that heads one (_PIN_TABLE) and at least
+    half of the pins' names printed somewhere on the page."""
+    names = {norm_name(nm) for _, nm in pins}
+    out = set()
+    for page, text in (texts or {}).items():
+        if any(_PIN_TABLE.search(ln) for ln in str(text or "").splitlines()):
+            flat = norm_name(text)
+            if 2 * sum(1 for n in names if n in flat) >= len(names):
+                out.add(page)
+    return out
+
+
+def _rival_table(text, pins, part=None):
+    """Why a page may hold another part's pin table beside the one these pins agree with, or None. The page's rows
+    fall into tables (_breaks: a heading or a blank line starts another). The table that prints most of the pins with
+    their own numbers is this read's. Another table of the page that names two or more of the pins and prints them
+    with other numbers only (UCC27512's table under UCC27511's: VDD 3, GND 2 and 5, IN+ 1) is a sibling's or another
+    package's, and which of the two is this part's is not in the text. The tables' own titles may say it: this
+    part's number begins with a device the agreeing table's title names and the other tables' titles name devices,
+    none of them this part ('Pin Functions - UCC27511' over 'Pin Functions - UCC27512', part UCC27511DBVR)."""
+    at = []
+    rows = _rows(text, at)
+    cut = _breaks(text, rows)
+    table = lambda k: sum(1 for b in cut if b <= k)
+    own, other = {}, {}                                # table -> the pins it prints with their number / with others
+    for k, (cells, nums) in enumerate(rows):
+        names = _row_names(cells, nums)
+        printed = {x for _, c in nums for x in _numbers(c) if x}
+        for i, (n, nm) in enumerate(pins):
+            key = norm_name(nm)
+            if key in names or TERMINAL_ALT.get(key, set()) & names:
+                (own if str(n).strip() in printed else other).setdefault(table(k), set()).add(i)
+    if not own:
+        return None
+    mine = max(own, key=lambda t: (len(own[t]), -t))
+    rivals = sorted(t for t in other if t != mine and len(other[t] - own.get(t, set())) >= 2)
+    if not rivals:
+        return None
+    lines = _joined_lines(text)
+
+    def titled(t):
+        first = min(k for k in range(len(rows)) if table(k) == t)
+        return _titled_for("\n".join(lines[at[first - 1] + 1 if first else 0:at[first]]))
+    if part and _is_part(titled(mine), part) and all(titled(t) and not _is_part(titled(t), part) for t in rivals):
+        return None
+    k = next(k for k in range(len(rows)) if table(k) == rivals[0] and any(
+        norm_name(nm) in _row_names(*rows[k]) for i, (_, nm) in enumerate(pins) if i in other[rivals[0]]))
+    return f"another pin table on the page prints these names with other numbers ('{' '.join(rows[k][0][:4])}')"
+
+
 def check_pdf(pdf_bytes, pins, pin_count=None, part=None, package=(), blank=False):
     """check() on a PDF: its text layer's tables and its pinout drawings (page_figures). No PDF: unchecked.
-    package: this part's land name and case texts (a table with one column per package then checks its column)."""
+    package: this part's land name and case texts (a table with one column per package then checks its column).
+    The text is read as the PDF hands it over (page_texts). When that reading finds no table that names every pin
+    (pypdf gives a table's cells in the order the file wrote them: 'VCC 2 8' as '82', a row's number on one line
+    and its name on another), the pages that hold a pin table (_table_pages) are read once more as they are laid
+    out (layout_texts), every other page as before, with the same rules. Only an agreement is taken from the second
+    reading: a doubt, a disagreement or an unconfirmed no-connect pin of the first is never set aside by it. And the
+    agreeing table must be the only one on its page (on both its pages, when it runs over two) that gives these pins
+    numbers, or the one titled for this part (_rival_table): a page laid out shows a sibling's table beside it that
+    the first reading may not have followed."""
     if not pdf_bytes:
         return {"status": "unchecked", "why": "none of the part's datasheet links gave a PDF to check it against"}
-    return check(page_texts(pdf_bytes), pins, figures=page_figures(pdf_bytes), pin_count=pin_count, part=part,
-                 package=package, bars=lambda pages: bar_rows(pdf_bytes, pages), blank=blank)
+    figures = page_figures(pdf_bytes)
+    bars = lambda pages: bar_rows(pdf_bytes, pages)
+    texts = page_texts(pdf_bytes)
+    first = check(texts, pins, figures=figures, pin_count=pin_count, part=part, package=package, bars=bars, blank=blank)
+    named = [(n, str(nm).strip()) for n, nm in pins or [] if str(n).strip() and str(nm or "").strip()
+             and not NC.match(str(nm).strip())]
+    if first.get("status") != "unchecked" or first.get("doubt") or "page" in first or len(named) < 2:
+        return first                                   # a verdict, or a table found and a doubt about it
+    laid = layout_texts(pdf_bytes)
+    tables = _table_pages(laid, named)
+    if not tables:
+        return first
+    again = check({**texts, **{pg: laid[pg] for pg in tables}}, pins, figures=figures, pin_count=pin_count, part=part,
+                  package=package, bars=bars, blank=blank)
+    over = re.search(r"\(pages (\d+) and (\d+)\)", str(again.get("where") or ""))       # check's two-page table
+    pages = [int(x) for x in over.groups()] if over else [again.get("page")]
+    if again.get("status") != "agreed" or any(_rival_table(laid.get(pg), named, part) for pg in pages):
+        return first
+    again["where"] = f"{again.get('where') or 'pin table'}, read as the page is laid out"
+    return again
 
 
 def bar_rows(pdf_bytes, pages):
@@ -1634,3 +1885,111 @@ def page_texts(pdf_bytes, limit=80):
         return out
     except Exception:
         return {}
+
+
+LAYOUT_PAGES = 80         # as page_texts reads
+
+
+def _glyph_words(textpage, raw):
+    """One page's words where the reader sees them: [[x0, baseline, text, height, x1, end]], from each character's
+    own box and origin (pypdfium2). Characters on one baseline with no space between them are one word; rotated text
+    is left out (as glyph_runs does). x0, x1 and height are the ink's; end is where the last character's own width
+    ends (a narrow '1' has room after its ink: what follows 'T1' starts at its end, not at its ink)."""
+    import ctypes
+    left, right, low, top, ox, oy = (ctypes.c_double() for _ in range(6))
+    loose = raw.FS_RECTF()
+    ref = ctypes.byref
+    words, cur = [], None
+    for k in range(textpage.count_chars()):
+        u = raw.FPDFText_GetUnicode(textpage.raw, k)
+        if u in (0x02, 0xAD, 0xFFFE) and not raw.FPDFText_IsGenerated(textpage.raw, k):
+            u = 0x2D                                   # a '-' that ends its line ('IN-' in a table cell): pdfium takes it
+        #                                                for a word broken over two lines and hides the character
+        c = chr(u) if 32 < u < 0x110000 and u != 0xFFFF and not 0xD800 <= u <= 0xDFFF else ""
+        if not c or c.isspace() or not raw.FPDFText_GetCharBox(textpage.raw, k, ref(left), ref(right), ref(low), ref(top)) \
+                or top.value - low.value <= 0 or abs(raw.FPDFText_GetCharAngle(textpage.raw, k)) > 0.02:
+            if cur:
+                words.append(cur)
+            cur = None
+            continue
+        base = oy.value if raw.FPDFText_GetCharOrigin(textpage.raw, k, ref(ox), ref(oy)) else low.value
+        h = top.value - low.value
+        end = right.value
+        if raw.FPDFText_GetLooseCharBox(textpage.raw, k, ref(loose)) and right.value <= loose.right <= right.value + h:
+            end = loose.right
+        if cur and abs(base - cur[1]) <= 0.12 * max(cur[3], 1) \
+                and -0.5 * max(cur[3], 1) <= left.value - cur[4] <= 0.6 * max(cur[3], h, 1):
+            cur[2] += c
+            cur[3] = max(cur[3], h)
+            cur[4] = max(cur[4], right.value)
+            cur[5] = max(cur[5], end)
+        else:
+            if cur:
+                words.append(cur)
+            cur = [left.value, base, c, h, right.value, end]
+    if cur:
+        words.append(cur)
+    return words
+
+
+def _scripts_joined(words):
+    """_glyph_words with a subscript or superscript joined to the word it hangs on ('V' and a lowered 'DD' are VDD;
+    pypdf prints 'V DD'): a word that starts where another ends, on its line or a little under or over it and then
+    smaller. Two numbers are never joined (a footnote's raised 1 after a pin number is not a digit of it)."""
+    out, ends = [], {}
+    for w in sorted(words, key=lambda w: (w[0], -w[1])):
+        for key in range(int(w[0]) - 4, int(w[0]) + 5):
+            for p in ends.get(key, ()):
+                off = abs(w[1] - p[1])
+                if -0.3 * p[3] <= w[0] - p[5] <= 0.25 * p[3] and off <= 0.75 * p[3] \
+                        and (off <= 0.12 * max(p[3], 1) or w[3] <= 0.9 * p[3]) \
+                        and not (_INT.match(w[2]) and p[2][-1:].isdigit()):
+                    p[2] += w[2]
+                    p[4], p[5] = max(p[4], w[4]), max(p[5], w[5])
+                    ends.setdefault(int(p[5]), []).append(p)
+                    break
+            else:
+                continue
+            break
+        else:
+            w = list(w)
+            out.append(w)
+            ends.setdefault(int(w[5]), []).append(w)
+    return out
+
+
+def _layout_lines(words):
+    """Words -> the page's lines from its top down, each line's words from left to right with one space between
+    them. Words stand on one line when their baselines are within a third of a letter's height."""
+    lines = []
+    for w in sorted(words, key=lambda w: -w[1]):
+        for ln in reversed(lines[-4:]):
+            if abs(w[1] - ln[0]) <= 0.3 * max(w[3], ln[1]):
+                ln[2].append(w)
+                break
+        else:
+            lines.append([w[1], w[3], [w]])
+    return [" ".join(w[2] for w in sorted(ln[2], key=lambda w: w[0])) for ln in lines]
+
+
+def layout_texts(pdf_bytes, limit=LAYOUT_PAGES):
+    """{page: text} with each page's lines as the reader sees them (pypdfium2: every character's own place), or {}
+    when the PDF cannot be read. pypdf (page_texts) hands a page over in the order the file wrote it, which for many
+    tables is cell by cell: a row's number and its name on different lines, two cells run together ('82' for pins 8
+    and 2). Here a line is what stands on one baseline, left to right, so a table row is one line."""
+    try:
+        import pypdfium2 as pdfium
+        import pypdfium2.raw as raw
+        pdf = pdfium.PdfDocument(bytes(pdf_bytes))
+    except Exception:
+        return {}
+    out = {}
+    try:
+        for i in range(min(len(pdf), limit)):
+            try:
+                out[i + 1] = "\n".join(_layout_lines(_scripts_joined(_glyph_words(pdf[i].get_textpage(), raw))))
+            except Exception:
+                out[i + 1] = ""
+    finally:
+        pdf.close()
+    return out
