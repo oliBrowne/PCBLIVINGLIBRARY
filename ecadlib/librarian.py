@@ -3384,6 +3384,7 @@ class Run:
                 job["search_description"] = str(row.get("src_description") or "")   # the part's kind (pin_drawing)
                 job["search_case"], job["bom_text"] = search_case(row), str(item.get("description") or "")   # (bridge_land)
                 job["mpn"], job["designator"] = mpn or "", str(ln.get("designator") or "")   # (kicad_land_adopted)
+                job["two_pad"] = two_pad_said(item, ln, row, mpn)   # a fuse: no pin list by nature (two_pad_symbol)
                 if self.reading(st) and not rd.answered(job):
                     self.refused(st, job, None, cfg.get("folder"))
                 self.folder_file_failed(st, job)
@@ -3433,6 +3434,7 @@ class Run:
         job["search_description"] = str(row.get("src_description") or "")   # the part's kind (pin_drawing)
         job["search_case"], job["bom_text"] = search_case(row), str(item.get("description") or "")   # (bridge_land)
         job["mpn"], job["designator"] = mpn or "", str(ln.get("designator") or "")   # (kicad_land_adopted)
+        job["two_pad"] = two_pad_said(item, ln, row, mpn)   # a fuse: no pin list by nature (two_pad_symbol)
         if refused_before and not rd.answered(job):   # (an earlier answer: the API fetched the link)
             self.refused(st, job, None, cfg.get("folder"))
         self.folder_file_failed(st, job)
@@ -3830,10 +3832,17 @@ class Run:
                 st["verify"].append(clash)
                 st["review"].append(clash)
 
-        def need_pins():                              # EPM240F100: the handbook has no pinout; checked before anything
-            if not st["symbol"] and not (res.get("symbol") or {}).get("pins"):   # is written, after the footprint's holds
-                raise D.DatasheetError("no symbol: the datasheet read gives no pin list for this part (the PDF may leave "
-                                       "the pinout to a separate document), so it is held rather than built without its pins")
+        generic = {}                                  # a fuse's two-pin symbol, in place of a pin list it never has
+
+        def need_pins(land=None):                     # EPM240F100: the handbook has no pinout; checked before anything
+            if st["symbol"] or (res.get("symbol") or {}).get("pins") or generic:   # is written, after the footprint's holds
+                return
+            sym = two_pad_symbol(job, res, land) if land is not None else None   # land: the read's own, about to be written
+            if sym:                                   # 0451002.MRL: a fuse's datasheet numbers no pins; the generic Fuse
+                generic.update(key=sym[0], why=sym[1])   # symbol on its two separate pads, 1 and 2
+                return
+            raise D.DatasheetError("no symbol: the datasheet read gives no pin list for this part (the PDF may leave "
+                                   "the pinout to a separate document), so it is held rather than built without its pins")
         maker = st.get("maker") or (st.get("found", {}).get("manufacturer") or ("",))[0]
         # a through-hole part's own KiCad land, found without the read and confirmed by the read's holes: used as it
         # is, before anything is built from the read's numbers (a person's fp-edit of the pad table is built instead)
@@ -3943,7 +3952,7 @@ class Run:
                     st["review"].append(f"symbol: pin {old} (N.C., the cut lead) left out: it has no lead and no pad")
             hs = res["spec"].get("height_max") and "datasheet height_max" or sp.get("height_max") and "standard package table"
             h = F.dim((res["spec"] if hs == "datasheet height_max" else sp)["height_max"])[2] if hs else None   # this part's own height first
-            need_pins()
+            need_pins()                               # (a standard table's land takes no generic symbol here)
             self.put_fp(st, text, fp_name, f"standard:{SP.kicad_ref(pkg)}", None, h, hs or "", sp)
             st["alt_own_land"] = bool(st.get("alternate"))   # from the alternate's own read, not the base part's name
             if rescued and pkg == rescued[0]:         # the DIP rescue (dip_land): the BOM's DIP and the printed body
@@ -3986,12 +3995,21 @@ class Run:
                     raise
                 raise D.DatasheetError(f"no footprint: the datasheet read left {', '.join(unres)} unresolved ({e})") from e
             h = F.dim(res["spec"]["height_max"])[2] if res["spec"].get("height_max") else None
-            need_pins()
+            need_pins(text)
             self.put_fp(st, text, fp_name, f"datasheet:{url}", None, h, "datasheet height_max", res["spec"])
             st["alt_own_land"] = bool(st.get("alternate"))
             got.append("footprint")
         need_pins()
-        if not st["symbol"]:
+        if not st["symbol"] and generic:              # the symbol KiCad's own fuse lands take (src_standard): pins 1, 2
+            text, name = SP.symbol_text(generic["key"], job["part"])
+            self.put_kicad_sym(st, [K._find_symbol(sexpr.parse(text), name)], sym_name, fp_name, f"standard:{name}",
+                               [("MPN", job["part"])])
+            # (not in `got`: the read built the footprint only, and the symbol has no pins of the read's to confirm)
+            generic["tried"] = f"datasheet: the generic {name} symbol: {generic['why']}"
+            st["review"].append(f"symbol: the generic {name} symbol ({generic['why']})")
+            # the read's own lines about the pin list a fuse does not have are answered by the line above
+            res = dict(res, needs_review=[r for r in res["needs_review"] if not NO_PIN_LIST.search(str(r))])
+        elif not st["symbol"]:
             from . import house_style as HS              # active-low pins in your library's notation ([style])
             sym, renamed = HS.adapt_symbol(res["symbol"], HS.active(self.rules, self.out))
             notes = [f"{len(sym['pins'])} pins grouped by function (ecadlib.symbol_layout)"] \
@@ -4012,6 +4030,8 @@ class Run:
                            f"{len(res['needs_review'])} review items"
                            + (f"; read by {who}" + (f" after {n_ans - 1} earlier answers (see review.md)" if n_ans > 1 else "")
                               if who else ""))
+        if generic.get("tried"):
+            st["tried"].append(generic["tried"])
         cc = res.get("cross_check")
         if cc and (got or not adopted):               # (KiCad's land and its generic symbol: the cross-check is of a
             st["cross_check"] = cross_check_state(cc)                    # read that nothing was written from)
@@ -4077,6 +4097,74 @@ class Run:
             return {"status": "waiting", "why": str(e)}
         except Exception as e:                         # a check that breaks never releases a part: it stays held
             return {"status": "unchecked", "why": f"the pinout drawing check failed ({type(e).__name__}: {str(e)[:120]})"}
+
+
+def two_pad_said(item, ln, row, mpn=""):
+    """'Fuse' / 'Polyfuse' when the BOM line's designators AND the part search's own description both call the part a
+    plain two-terminal fuse (stdparts.fuse_part: never a holder, clip, block, cover or kit, never the read's word),
+    else None. A fuse has no pin list by nature; this is what lets its datasheet read take the generic symbol
+    (two_pad_symbol) and have its two unnumbered pads numbered (datasheet.number_two_pads)."""
+    from . import stdparts as SP
+    item, ln, row = item or {}, ln or {}, row or {}
+    if not str(mpn or "").strip() or "MPN mismatch" in str(row.get("notes") or ""):
+        return None                                   # no part number, or the part search answered for another one
+    return SP.fuse_part(ln.get("designator"), row.get("src_description"), row.get("src_package"),
+                        (item.get("description"), ln.get("description"), ln.get("value")), mpn)[0]
+
+
+TWO_PAD_SYMBOLS = ("Fuse", "Polyfuse")           # stdparts.SYMBOLS: two passive pins, 1 and 2, either way round
+# the read's own lines about a pin list a fuse does not have: said once, as what was done, when the generic symbol is used
+NO_PIN_LIST = re.compile(r"pin count: drawing says 2, pin table has 0$|symbol: pins missing \['1', '2'\] \(expected 1\.\.2\)$|"
+                         r"pin_count missing: pin numbers not checked$|"
+                         r"symbol: footprint pads with no pin \['1', '2'\] \(check the pad numbers against the pin table\)$")
+
+
+def two_pad_symbol(job, res, text):
+    """(symbol key, why) when the footprint `text` (.kicad_mod) built from a datasheet read may take the generic
+    two-pin symbol of a part with no polarity, or None (the part is then held for its pin list, as before).
+    Every one of these, or nothing:
+      the BOM's designator and the part search both call the part a fuse (job["two_pad"]: two_pad_said), never the read;
+      the read lists no pins, counts no more than two, joins no pads (same_net) and marks no polarity or pin 1 anywhere
+      (datasheet.polarity_marks);
+      the land's copper is exactly two SMD pads, numbered 1 and 2, apart from each other (a third pad, a mounting pad,
+      two pads of one number, a clip's or a holder's through-hole legs, copper that touches: none).
+    The symbol decides nothing about release: the land still needs its independent confirmation (read_confirmed)."""
+    key = (job or {}).get("two_pad")
+    if key not in TWO_PAD_SYMBOLS or not isinstance(key, str) or not isinstance(text, str):
+        return None
+    spec, side = res.get("spec") or {}, res.get("sidecar") or {}
+    ext = side.get("extraction")                      # the read as given: what process() set aside still counts here
+    if not isinstance(ext, dict) or (res.get("symbol") or {}).get("pins") or side.get("pins") \
+            or spec.get("package_type") not in ("chip", "molded", "custom"):
+        return None
+    if D.not_two_terminals(spec, ext) or D.polarity_marks(spec, ext):
+        return None
+    try:
+        every = []
+        for p in sexpr.find(sexpr.parse(text), "pad"):
+            at, size, layers = sexpr.first(p, "at"), sexpr.first(p, "size"), (sexpr.first(p, "layers") or ["layers"])[1:]
+            turn = float(at[3]) % 180 if len(at) > 3 else 0.0
+            if turn not in (0.0, 90.0):               # a pad turned by another angle: its copper is not its size's box
+                return None
+            w, h = (float(size[2]), float(size[1])) if turn else (float(size[1]), float(size[2]))
+            every.append({"number": str(p[1]).strip('"'), "type": str(p[2]), "shape": str(p[3]), "x": float(at[1]),
+                          "y": float(at[2]), "w": w, "h": h,
+                          "copper": any(str(l).strip('"').endswith(".Cu") for l in layers)})
+    except Exception:                                 # noqa: BLE001 -- a land that does not parse takes no symbol
+        return None
+    every = [q for q in every if q["type"] != "np_thru_hole"]   # (a bare hole, a locating peg's: no copper)
+    pads = [q for q in every if q["copper"]]
+    if any(q["number"] for q in every if not q["copper"]):   # (a wide pad's paste windows: no copper and no number)
+        return None
+    if len(pads) != 2 or sorted(q["number"] for q in pads) != ["1", "2"] or \
+            any(q["type"] != "smd" or q["shape"] not in ("rect", "roundrect", "oval", "circle") for q in pads):
+        return None
+    a, b = pads
+    if not (abs(a["x"] - b["x"]) - (a["w"] + b["w"]) / 2 > 1e-6 or abs(a["y"] - b["y"]) - (a["h"] + b["h"]) / 2 > 1e-6):
+        return None                                   # copper that touches or overlaps: one terminal, not two
+    what = "resettable fuse" if key == "Polyfuse" else "fuse"
+    return key, (f"the datasheet numbers no pins, as a {what} has none to name: the BOM's designator and the part search "
+                 f"both call the part a {what}, and the land is two separate pads, 1 and 2, right either way round")
 
 
 LAND_POS_TOL, LAND_SIZE_TOL = 0.15, 0.15        # mm: a maker's land drawn by KiCad and read from the datasheet

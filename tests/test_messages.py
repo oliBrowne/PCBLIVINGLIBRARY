@@ -164,6 +164,12 @@ EXAMPLES = {
     "datasheet.tab_cut_lead": "tab: the datasheet numbers the tab 4, and lead 2 is cut (N.C.); the land numbers the tab 2, "
                               "so it was numbered 4 (check the pin table)",
     "datasheet.tab_cut_pin": "symbol: pin 2 (N.C., the cut lead) left out: it has no lead and no pad",
+    "datasheet.fuse_symbol": "symbol: the generic Polyfuse symbol (the datasheet numbers no pins, as a resettable fuse has "
+                             "none to name: the BOM's designator and the part search both call the part a resettable "
+                             "fuse, and the land is two separate pads, 1 and 2, right either way round)",
+    "datasheet.fuse_pads_numbered": "pad numbers: the drawing numbers neither pad of this two-pad part, and a fuse has no "
+                                    "polarity (the BOM's designator and the part search both call it a fuse): numbered 1 "
+                                    "and 2 from the left; either way round is the same part",
     "symbol.unknown_pin_type": "symbol: pin type not known, drawn passive: pin 3 'analog'",
     "symbol.ball_placeholders": "symbol: pins missing ['A1', 'A2', 'A3'] ... (balls of the 10 x 10 grid with no symbol "
                                 "pin; 100 of them named only with their own ball number, as ball A1 'A1': a placeholder, "
@@ -429,7 +435,7 @@ def test_every_parity_field_has_a_specific_code():
 
 
 NOTE_SITES = {   # file -> number of places that append a review / verify note (each has an EXAMPLES entry above)
-    "librarian.py": 47, "datasheet.py": 11,
+    "librarian.py": 48, "datasheet.py": 11,
 }
 
 
