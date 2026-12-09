@@ -677,13 +677,7 @@ def read(paths, numbers, keep=None, mine=None, title=None):
     if not cands:
         return {"why": "the land drawing's lines show no two equal rectangular pads side by side (an image, or pads "
                        "of another shape)"}
-    lines = axis_lines(paths)
-    dims = measured(arrow_tips(paths), lines)
-    on = {}
-    for n in numbers:
-        k = label_of(n, dims)
-        if k is not None:
-            on.setdefault(k, []).append(n)
+    lines, dims, on = _labelled(paths, numbers)
     full, some = [], []
     for pair in cands:
         sizes, seen, why, tied = {}, set(), None, set()
@@ -740,6 +734,46 @@ def read(paths, numbers, keep=None, mine=None, title=None):
     if why:
         return {"why": why}
     return {"axis": pair[0], "pads": pair[1], "across": pair[2], "sizes": sizes}
+
+
+def _labelled(paths, numbers):
+    """(lines, dims, on): the straight lines the paths draw (axis_lines), the dimensions their arrowheads make
+    (measured), and {index in dims: [the numbers printed on that dimension's line]} (label_of)."""
+    lines = axis_lines(paths)
+    dims = measured(arrow_tips(paths), lines)
+    on = {}
+    for n in numbers:
+        k = label_of(n, dims)
+        if k is not None:
+            on.setdefault(k, []).append(n)
+    return lines, dims, on
+
+
+def dimensioned(paths, numbers, keep=None, most=3 * MOST):
+    """The pairs of equal rectangles or outlines side by side (pairs()) that a printed dimension measures: one that
+    carries a number (label_of), stands on the pair's edges or centre lines (role_of) and reaches it. keep(pair):
+    which pairs to look at. None when the paths are more than are looked through: more points than `most`, or more
+    rectangles and outlines than MOST_RECTS.
+    For land_text (2026-12-09, second review): read() looks only around the land title, so a second dimensioned
+    pair farther off on the same page (a second size's land under the same title) was never seen."""
+    if sum(len(p[0]) for p in paths) > most:
+        return None
+    rects = rectangles(paths)
+    if len(rects) > MOST_RECTS:
+        return None
+    shapes = outlines(paths, rects)
+    if len(rects) + len(shapes) > MOST_RECTS:
+        return None
+    cands = [c for c in pairs(rects + shapes) if keep is None or keep(c)]
+    if not cands or not numbers:
+        return []
+    lines, dims, on = _labelled(paths, numbers)
+    out = []
+    for pair in cands:
+        if any(role_of(dims[k], pair) and reaches(dims[k], pair, lines) for k in on) and \
+                not any(_same_pair(pair, f) for f in out):
+            out.append(pair)
+    return out
 
 
 def _stray(pair, dims, on, tied, lines):

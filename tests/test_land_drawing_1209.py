@@ -648,3 +648,80 @@ def test_a_land_in_thick_strokes_beside_the_bottom_view_is_seen():
     for x0, x1 in ((a1, b1), (a2, b2)):
         thick(alone, x0, c, x1, d)
     assert held(LT.check_pdf(alone.pdf(), TRUE, "X"), "not plain rectangles")
+
+
+# ================================================================== 10: one land title over the drawings of two sizes
+SIZE_A, SIZE_B = spec(1.4, 2.2, 4.4, BODY), spec(1.8, 2.6, 5.2, BODY)
+
+
+def two_sizes(dx, down=0.0):
+    """One land title over size A's land (1.4 x 2.2, 3.0 apart) and, dx pt right of its end and `down` pt lower,
+    size B's (1.8 x 2.6, 3.4 apart): each dimensioned, each over a caption that is no title."""
+    s = Sheet()
+    land_sheet(1.4, 2.2, 3.0, at=(120.0, 500.0), title=False, sheet=s)
+    land_sheet(1.8, 2.6, 3.4, at=(180.0 + dx, 500.0 - down), title=False, sheet=s)
+    s.title(150, 590)
+    return s.text(150, 470, "Type A", 7.0).text(210 + dx, 470 - down, "Type B", 7.0)
+
+
+def test_one_land_title_over_two_sizes_gives_no_verdict():
+    # size A alone agrees (so the cases below are live)
+    s, _, _ = land_sheet(1.4, 2.2, 3.0, at=(120.0, 500.0), title=False)
+    assert s.title(150, 590).check(SIZE_A)["status"] == "agreed"
+    # size B's drawing however far to the right, or in a second row: a read of A may be a part of size B
+    for dx, down in ((100.0, 0.0), (150.0, 0.0), (175.0, 0.0), (200.0, 0.0), (320.0, 0.0), (-60.0, 300.0), (200.0, 300.0)):
+        s = two_sizes(dx, down)
+        for read in (SIZE_A, SIZE_B):
+            assert held(s.check(read), "second pair of dimensioned pads"), (dx, down, read, s.check(read))
+            assert held(LT.check_pdf(s.pdf(), read, "X"), "second pair of dimensioned pads"), (dx, down, read)
+    # ... and no other land title's agreement counts beside it (which size is the part's is not told)
+    s = two_sizes(200.0)
+    t, _, _ = land_sheet(1.4, 2.2, 3.0)
+    v = LT.check({1: list(s.runs), 2: list(t.runs)}, SIZE_A, "X", {1: list(s.paths), 2: list(t.paths)})
+    assert held(v, "second pair of dimensioned pads"), v
+    # a far pair under a view's caption only: a view's caption is no title (as for a pair within the title's reach)
+    s = two_sizes(200.0)
+    s.text(415, 560, "Bottom view", 8.0)
+    assert held(s.check(SIZE_A), "second pair of dimensioned pads")
+
+
+def test_a_far_drawing_under_its_own_title_or_without_dimensions_is_no_second_land():
+    # the part's own drawing with its two terminals, dimensioned, under its own title (as within the title's reach)
+    s = two_sizes(200.0)
+    s.text(415, 560, "Dimensions", 8.0)
+    assert s.check(SIZE_A)["status"] == "agreed", s.check(SIZE_A)
+    assert LT.check_pdf(s.pdf(), SIZE_A, "X")["status"] == "agreed"
+    # a table's equal cells, two equal boxes, a second pair of pads with no dimension on it: nothing is measured there
+    s, _, _ = land_sheet(L, W, G)
+    s.rect(60, 100, 100, 120).rect(110, 100, 150, 120).rect(160, 100, 200, 120)
+    s.rect(60, 300, 74, 322).rect(104, 300, 118, 322)
+    assert s.check(TRUE)["status"] == "agreed", s.check(TRUE)
+    assert LT.check_pdf(s.pdf(), TRUE, "X")["status"] == "agreed"
+    # a dimension far off that measures no pair of equal shapes
+    s.dim(0, 250.0, 60.0, 200.0, "14.0").dim(1, 40.0, 100.0, 120.0, "2.0")
+    assert s.check(TRUE)["status"] == "agreed", s.check(TRUE)
+
+
+def test_a_page_too_busy_to_look_for_a_second_land_drawing_gives_no_verdict():
+    s, _, _ = land_sheet(L, W, G)
+    assert s.check(TRUE)["status"] == "agreed"
+    # the land drawing itself reads, but the rest of the page (far from the title) has more lines than are looked
+    # through for a second dimensioned pair
+    far = [(100.0 + (i % 400), 40.0 + (i % 7)) for i in range(3 * LD.MOST + 1)]
+    s.paths.append((far, False, False, True))
+    v = s.check(TRUE)
+    assert held(v, "more lines") and "second" in v["why"], v
+    # ... nor is another land drawing's agreement taken beside it
+    t, _, _ = land_sheet(L, W, G)
+    v = LT.check({1: list(s.runs), 2: list(t.runs)}, TRUE, "X", {1: list(s.paths), 2: list(t.paths)})
+    assert held(v, "more lines"), v
+    assert LD.dimensioned(s.paths, []) is None and LD.dimensioned(t.paths, []) == []
+
+
+def test_dimensioned_lists_the_pairs_a_printed_dimension_measures():
+    s = two_sizes(200.0)
+    nums = LT.drawn_numbers(s.runs, whole=True)
+    got = LD.dimensioned(s.paths, nums)
+    assert sorted(round(p[1][0]) for p in got) == [120, 380], got
+    assert [round(p[1][0]) for p in LD.dimensioned(s.paths, nums, lambda pair: pair[1][0] > 300)] == [380]
+    assert LD.dimensioned(s.paths, []) == []             # no number on any dimension: nothing is measured

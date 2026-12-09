@@ -838,7 +838,18 @@ def _drawing(runs, paths, title, pictures=None):
         when the two dimensioned pads stand nearer to a view's caption ('Bottom view', 'Terminal layout') or to a
         caption that says only 'Reflow soldering' than to the land title (land_drawing.read's mine).
     Pads under such a 'Reflow ...' caption still count as a second pair of pads beside the land title's own (they
-    used to be left out, and the flow drawing beside them was then the one land)."""
+    used to be left out, and the flow drawing beside them was then the one land).
+    2026-12-09 (second review): a drawing that reads as a plain two-pad land is still not this title's one land
+    ("unread": no other drawing's agreement counts either)
+        when two or more sizes that are none of the pads' own are dimensioned nearer to the title than the pads
+        (land_drawing.read's title: the land itself may be drawn in lines this does not join);
+        when anywhere else on the page a second pair of equal shapes is dimensioned (land_drawing.dimensioned) and
+        stands nearer to this title than to any other title, however far off: one land title over the drawings of
+        two sizes, the second one beyond REACH, let a read of the first agree for a part of the second. A pair that
+        shares a pad with the land's own two is no second drawing; a view under its own title ('Dimensions',
+        'Outline') is that title's. A view's caption alone ('Bottom view') is no title here, as it is none for a
+        pair within REACH;
+        when the page has more lines than are looked through for that second pair."""
     tx, ty = title
     at = lambda r: (r[0] + 0.25 * (r[3] or 1) * len(r[2]), r[1])              # a run's place, as titles() gives it
     every = [(x, y) for x, y, _ in titles(runs) if (x, y) != (tx, ty)]
@@ -862,14 +873,35 @@ def _drawing(runs, paths, title, pictures=None):
     views = every + [at(r) for r in runs if len(r[2]) <= 40 and len(r[2].split()) <= 5 and _VIEW.search(r[2])
                      and not LAND_TITLE.search(r[2])]
 
-    def under(pair, than):
+    def under(pair, than, reach=REACH):
         mx, my = LD.middle(pair)
         d = math.hypot(mx - tx, my - ty)
-        return d <= REACH and all(d <= math.hypot(mx - ox, my - oy) for ox, oy in than)
+        return d <= reach and all(d <= math.hypot(mx - ox, my - oy) for ox, oy in than)
     reach = REACH + 45.0
-    nums = [n for n in drawn_numbers(runs, whole=True) if abs(n[2] - tx) <= reach and abs(n[3] - ty) <= reach]
-    return LD.read(_no_bullets(runs, LD.in_box(paths, (tx, ty, tx, ty), reach)), nums,
-                   lambda pair: under(pair, others), lambda pair: under(pair, views), title=(tx, ty))
+    every_number = drawn_numbers(runs, whole=True)
+    nums = [n for n in every_number if abs(n[2] - tx) <= reach and abs(n[3] - ty) <= reach]
+    drawing = LD.read(_no_bullets(runs, LD.in_box(paths, (tx, ty, tx, ty), reach)), nums,
+                      lambda pair: under(pair, others), lambda pair: under(pair, views), title=(tx, ty))
+    if not drawing.get("sizes"):
+        return drawing
+    # the drawing reads as a plain two-pad land: is it the only one under this title on the whole page?
+    far = LD.dimensioned(_no_bullets(runs, paths), every_number, lambda pair: under(pair, others, math.inf))
+    if far is None:
+        return {"why": "the page draws more lines than are looked through for a second land drawing under the same "
+                       "land title", "unread": True}
+    mine = _pads(drawing)
+    same = lambda r, s: all(abs(r[k] - s[k]) <= LD.EDGE for k in range(4))
+    if any(not any(same(r, m) for r in pair[3] for m in mine) for pair in far):
+        return {"why": "a second pair of dimensioned pads stands on the page under no title of its own (a second "
+                       "size's land under the same land title, or a view with no caption): which pads are this "
+                       "part's land is not told", "unread": True}
+    return drawing
+
+
+def _pads(drawing):
+    """The two pads of a drawing as read (land_drawing.read), each as its box (x0, y0, x1, y1)."""
+    (a1, b1, a2, b2), (c, d) = drawing["pads"], drawing["across"]
+    return [(a1, c, b1, d), (a2, c, b2, d)] if drawing["axis"] == 0 else [(c, a1, d, b1), (c, a2, d, b2)]
 
 
 def in_mm(pages, pg, title, drawing):

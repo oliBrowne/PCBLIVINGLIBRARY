@@ -314,10 +314,15 @@ def test_the_bodys_own_drawing_is_not_the_land_drawing():
             v = s.check(spec(*land, body))
             assert v["status"] == "unchecked" and "more than one pair" in v["why"], (full_one, land, v)
     # the body's view with no title of its own, farther from the land title than a drawing's numbers stand from
-    # theirs: it is not read at all
+    # theirs. Until 2026-12-09 it was not looked at, and the land agreed. The second review drew the same page with a
+    # second SIZE's land in the view's place (one land title over two sizes): a read of the first size agreed for a
+    # part of the second. A second dimensioned pair under the one land title, however far off, is no verdict now, as
+    # it is for the pair within the title's reach above; under its own title ('Dimensions': the first case here) it
+    # is that title's drawing
     s = with_body_view(own_title=False)
-    assert s.check(spec(1.4, 2.2, 4.4, body))["status"] == "agreed"
-    assert s.check(spec(1.0, 1.8, 4.6, body))["status"] == "unchecked"
+    for land in ((1.4, 2.2, 4.4), (1.0, 1.8, 4.6)):
+        v = s.check(spec(*land, body))
+        assert v["status"] == "unchecked" and "second pair of dimensioned pads" in v["why"], (land, v)
 
 
 def test_a_dimension_of_another_view_that_only_lines_up_with_the_pads_gives_no_size():
