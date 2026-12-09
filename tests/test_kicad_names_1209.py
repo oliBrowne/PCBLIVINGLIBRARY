@@ -79,3 +79,59 @@ def test_whole_option_keeps_the_token_rule():
     assert D.mentions_part([jst], "S13B-EH(LF)(SN)", whole=True) is True
     assert D.mentions_part(["XS13B-EH side entry type" + FILL], "S13B-EH(LF)(SN)", whole=True) is False
     assert D.mentions_part(["XS13B-EH(LF)(SN) side entry type" + FILL], "S13B-EH(LF)(SN)", whole=True) is False
+
+
+# ---------------------------------------------------------------- 3. KiCad name = MPN + "_" + package
+def _klib(names, footprints=()):
+    from ecadlib.kicad_index import norm_mpn
+    k = L.KiCadLibrary.__new__(L.KiCadLibrary)
+    k.symbols = {n: [lib] for lib, n in (x.split(":") for x in names)}
+    k._norm, k._wild, k._maker_named = {}, [], {}
+    for n, libs in k.symbols.items():
+        k._norm.setdefault(norm_mpn(n), []).extend(f"{l}:{n}" for l in libs)
+    k.footprints = {f.split(":")[1]: [f.split(":")[0]] for f in footprints}
+    return k
+
+
+def test_mpn_plus_package_tag_is_found():
+    k = _klib(["Regulator_Linear:LD1117S33TR_SOT223", "Regulator_Linear:LD1117S50TR_SOT223",
+               "Connector:USB_C_Receptacle_Shielded", "Device:R_US"])
+    ref, how = k.find_symbol("LD1117S33TR")
+    assert ref == "Regulator_Linear:LD1117S33TR_SOT223" and "(check the package)" in how and "'_SOT223'" in how
+    assert k.find_symbol("LD1117S33")[0] is None                       # a part number inside the name: no
+    assert k.find_symbol("USB_C_Receptacle")[0] is None                # a tag that names no package: no such name
+
+
+class _TagRun(L.Run):
+    def __init__(self, lib):
+        self._lib = lib
+
+    def kicad(self):
+        return self._lib
+
+
+def _tag(case="TO-261-4, TO-261AA", hint="Package_TO_SOT_SMD:SOT-223-3_TabPin2", several="", src_mpn="LD1117S33TR",
+         names=("Regulator_Linear:LD1117S33TR_SOT223",), bom_fp="", device=""):
+    run = _TagRun(_klib(list(names)))
+    st = {"hint_fp": hint, "tried": []}
+    item = {"footprint": {"kicad": ""}}
+    row = {"src_package": case, "src_package_from": "digikey", "src_several": several, "src_mpn": src_mpn,
+           "src_package_device": device}
+    ok = run.package_tag_agrees(st, item, {"footprint": bom_fp}, row, None, "LD1117S33TR", names[0])
+    return ok, st["tried"]
+
+
+def test_package_tag_confirmed_by_its_land_and_the_case():
+    ok, tried = _tag()
+    assert ok and "the exact name" in tried[-1] and "SOT-223-3_TabPin2" in tried[-1]
+
+
+def test_package_tag_refused():
+    assert not _tag(case="TO-252-3, DPak (2 Leads + Tab), SC-63")[0]         # the case names another package
+    assert not _tag(case="")[0]                                             # no case
+    assert not _tag(hint="Package_TO_SOT_SMD:TO-252-2")[0]                  # the tag is not its own land
+    assert not _tag(hint="")[0]
+    assert not _tag(several="yes")[0]                                       # several makers: no listing is this part's
+    assert not _tag(src_mpn="LD1117S33")[0]                                 # the listing is another part number
+    assert not _tag(names=("Regulator_Linear:LD1117S33TR_SOT223", "Regulator_Linear:LD1117S33TR_TO252"))[0]
+    assert not _tag(bom_fp="Package_TO_SOT_SMD:TO-252-2")[0]                # the BOM names another package

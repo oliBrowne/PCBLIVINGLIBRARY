@@ -339,6 +339,11 @@ class KiCadLibrary:
         if nm in self._norm:
             ref, more = self._pick(self._norm[nm])
             return ref, "exact name" + more
+        tagged = self.tagged_names().get(nm)
+        if tagged:                                   # Regulator_Linear:LD1117S33TR_SOT223 for LD1117S33TR: the name and
+            ref, more = self._pick([r for r, _ in tagged])   # the package KiCad drew it for (src_kicad checks the
+            tag = next(t for r, t in tagged if r == ref)     # tag's land against the case: package_tag_agrees)
+            return ref, f"exact name + its package tag '_{tag}' (check the package)" + more
         tr = re.fullmatch(r"(.{4,}\d[A-Z]?)TR[LR]?PBF", nm)   # IR / Infineon: IRF7341 + TR (tape and reel, L / R: its
         if tr and tr.group(1) + "PBF" in self._norm:          # side) + PBF; KiCad names the lead-free part IRF7341PBF
             ref, more = self._pick(self._norm[tr.group(1) + "PBF"])
@@ -411,6 +416,24 @@ class KiCadLibrary:
                 return ref, (how if "check" in how else how + " (check the variant)") + \
                     f", the logic maker's prefix '{logic.group(1).upper()}' left off"
         return None, None
+
+    def tagged_names(self):
+        """{normalised MPN: [('Lib:Name', tag)]} for the KiCad symbols named after a part number and the package
+        they are drawn for, '<MPN>_<package>' (LD1117S33TR_SOT223, ...): the tag names a package as a word
+        (pin_text.package_words: SOT223, TO220, SOT23-5), and the part number holds a digit and 5+ characters. A tag
+        that names no package (_Shielded, _US, _Tx) is no such name. Built once from the index."""
+        got = getattr(self, "_tagged", None)
+        if got is None:
+            from . import pin_text as PT
+            got = {}
+            for name, libs in (getattr(self, "symbols", None) or {}).items():
+                base, _, tag = str(name).rpartition("_")
+                key = norm_mpn(base)
+                if base and len(key) >= 5 and re.search(r"\d", key) and PT.package_words(tag) \
+                        and re.fullmatch(r"[A-Za-z0-9-]+", tag):
+                    got.setdefault(key, []).extend((f"{l}:{name}", tag) for l in libs)
+            self._tagged = got
+        return got
 
     @staticmethod
     def _marked(mpn, nm):
@@ -2176,7 +2199,9 @@ class Run:
                 # connector ..., script generated" describes the symbol, not this part
             self.put_kicad_sym(st, chain, sym_name, None if shared else fp_name, f"kicad:{sym_ref}", kicad_params(mpn, shared))
             st["tried"].append(f"kicad: symbol {sym_ref} ({how})")
-            if "(check the case)" in how and self.case_agrees(st, item, ln, row, kind, mpn, sym_ref):
+            if "(check the package)" in how and self.package_tag_agrees(st, item, ln, row, kind, mpn, sym_ref):
+                pass                               # MPN + the package tag of its own land, which the case names
+            elif "(check the case)" in how and self.case_agrees(st, item, ln, row, kind, mpn, sym_ref):
                 pass                               # the part search's case for this exact MPN is the symbol's land
             elif "check" in how and "(check the maker)" not in how and \
                     self.variant_agrees(st, item, ln, row, kind, mpn, sym_ref, chain):   # (another maker: a person looks)
@@ -2590,6 +2615,42 @@ class Run:
                     f"so it may be another maker's part in another package: compare with the datasheet")
         return (f"footprint {land_ref}: KiCad's symbol is {theirs}'s part; {ours}'s {mpn} may be in another package "
                 f"(no case text confirms it): compare with the datasheet")
+
+    def package_tag_agrees(self, st, item, ln, row, kind, mpn, sym_ref):
+        """KiCad names some symbols after the part number and the package it is drawn for: Regulator_Linear:
+        LD1117S33TR_SOT223 (KiCadLibrary.tagged_names). It counts as this MPN's exact name (no hold) only when the tag
+        names the symbol's own land (its Footprint property: SOT223 -> SOT-223-3_TabPin2), the part search found this
+        exact MPN (one maker) and its case text names that land, the BOM names no other package, and the MPN has no
+        other tagged KiCad name (another package's). Anything else -> False (held for a look)."""
+        from . import pin_text as PT
+        name, land = sym_ref.split(":")[-1], str(st.get("hint_fp") or "").split(":")[-1]
+        tagged = self.kicad().tagged_names().get(norm_mpn(mpn), [])
+        tag = name.rpartition("_")[2]
+        if len({t for _, t in tagged}) != 1 or not land or row.get("src_several") \
+                or norm_mpn(row.get("src_mpn") or "") != norm_mpn(mpn or ""):
+            return False
+        mine, count = PT.own_packages([land])
+        said = PT.package_words(tag)
+        if not said or not all(w in mine and (n is None or n == count) for w, n in said):
+            st["tried"].append(f"kicad: {sym_ref}: its package tag '{tag}' does not name its own land {land}")
+            return False
+        k = kind or ("D" if sym_ref.startswith(("Diode:", "LED:")) else None)
+        case = search_case(row)
+        device = str(row.get("src_package_device") or "") if case else ""
+        named = case_or_device_land(case, device, k) if case else None
+        if not case or not (named == land or case_fits_land(case, device, land, self.kicad().footprints)
+                            or jedec_case_fits(case, device, land)):
+            st["tried"].append(f"kicad: {sym_ref} for {mpn}: the part search's case {case!r} does not name its land "
+                               f"{land} (still held for a look)")
+            return False
+        for said_bom in (ln.get("footprint"), item["footprint"].get("kicad")):
+            other = case_land(said_bom, k) if str(said_bom or "").strip() else None
+            if other and other != land:
+                return False                              # the BOM names another package
+        st["tried"].append(f"kicad: {sym_ref} is named {mpn} + its package '{tag}', which is its own land {land}, and "
+                           f"{row.get('src_package_from') or 'the part search'}'s case {case!r} for {mpn} is that land: "
+                           "the exact name")
+        return True
 
     def case_agrees(self, st, item, ln, row, kind, mpn, sym_ref):
         """MPN = a KiCad symbol's name + an onsemi case and reel code (MMBT3904 + LT1G). The part is released on that
