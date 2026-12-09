@@ -207,3 +207,92 @@ def test_listed_land_refused():
     assert _listed(pins=(("1", "A"), ("2", "K"), ("3", "K")), sym="Diode:BAT54C")[0] is None   # not a two-pin diode
     assert _listed(sym="Device:D", hint="Diode_SMD:D_SMA")[0] is None      # not a Diode-library part symbol
     assert _listed(hint="Package_TO_SOT_SMD:SOT-23")[0] is None            # KiCad's own land is no diode land
+
+
+# --- rule 6 (K1 LOGIC-TEXT): a logic symbol's unnamed gate pins from the text table VCC / GND agreed in ---
+
+_G1 = [("1", ""), ("2", ""), ("3", "GND"), ("4", ""), ("5", "VCC")]
+_G1_LOGIC = {"1": (1, "input", False), "2": (1, "input", False), "3": (1, "power_in", False),
+             "4": (1, "output", False), "5": (1, "power_in", False)}
+_G1_TABLE = """Pin Functions
+PIN
+NAME DBV, DCK DRY, DSF DPW I/O DESCRIPTION
+A 1 1 2 Input
+B 2 2 1 Input
+GND 3 3 3 Ground
+NC 5 Not connected
+VCC 5 6 5 Power pin
+Y 4 4 4 Output
+Copyright 2026 Texas Instruments Incorporated"""
+
+_HC14 = [(str(n), "") for n in (1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13)] + [("7", "GND"), ("14", "VCC")]
+_HC14_LOGIC = {str(n): ((n + 1) // 2 if n < 7 else (n - 6) // 2 + 4 if n > 7 else 7,
+                        "input" if n in (1, 3, 5, 9, 11, 13) else "output" if n not in (7, 14) else "power_in",
+                        n not in (1, 3, 5, 9, 11, 13, 7, 14)) for n in range(1, 15)}
+_HC14_TABLE = """Pin Functions
+PIN
+NAME D, DB, N, NS, PW, J or W FK I/O DESCRIPTION
+1A 1 2 Input Channel 1, Input A
+1Y 2 3 Output Channel 1, Output Y
+2A 3 4 Input Channel 2, Input A
+2Y 4 6 Output Channel 2, Output Y
+3A 5 8 Input Channel 3, Input A
+3Y 6 9 Output Channel 3, Output Y
+GND 7 10 — Ground
+4Y 8 12 Output Channel 4, Output Y
+4A 9 13 Input Channel 4, Input A
+5Y 10 14 Output Channel 5, Output Y
+5A 11 16 Input Channel 5, Input A
+6Y 12 18 Output Channel 6, Output Y
+6A 13 19 Input Channel 6, Input A
+VCC 14 20 — Positive Supply"""
+
+
+def _gates(text, pins=_G1, logic=_G1_LOGIC, col=0):
+    out, why = L.table_gate_pins(text, pins, logic, col)
+    return (dict(out) if out else None), why
+
+
+def test_logic_text_fills_the_gate_pins():
+    """SN74LVC1G08: VCC / GND agree in the first column; A, B, Y come from the same rows of that column. The DPW
+    column swaps the two inputs (an AND's inputs are the same either way); the DRY column is a bigger package."""
+    out, why = _gates(_G1_TABLE)
+    assert out == {"1": "A", "2": "B", "3": "GND", "4": "Y", "5": "VCC"}, why
+    out, why = _gates(_HC14_TABLE, _HC14, _HC14_LOGIC)     # 74HC14: the FK column (20 pins) is another package
+    assert out and out["2"] == "1Y" and out["13"] == "6A" and out["8"] == "4Y", why
+
+
+def test_logic_text_refused():
+    # the output printed on a pin KiCad draws as an input
+    out_on_b = _G1_TABLE.replace("B 2 2 1", "B 4 2 4").replace("Y 4 4 4", "Y 2 4 2")
+    assert _gates(out_on_b)[0] is None and "do not fit" in _gates(out_on_b)[1]
+    hc = _HC14_TABLE.replace("2A 3 4", "2A 4 4").replace("2Y 4 6", "2Y 3 6")
+    assert _gates(hc, _HC14, _HC14_LOGIC)[0] is None
+    # a same-size column that moves the output (which column is this part's is not in the text)
+    assert _gates(_G1_TABLE.replace("A 1 1 2", "A 1 1 4").replace("Y 4 4 4", "Y 4 4 1"))[0] is None
+    # a same-size column that moves an input to another gate's pin (two gates: 74LVC2G04's 1A and 2A)
+    g2 = [("1", ""), ("2", "GND"), ("3", ""), ("4", ""), ("5", "VCC"), ("6", "")]
+    g2l = {"1": (1, "input", False), "6": (1, "output", True), "3": (2, "input", False), "4": (2, "output", True),
+           "2": (3, "power_in", False), "5": (3, "power_in", False)}
+    t2 = "Pin Functions\nNAME DBV DCK I/O\n1A 1 3 Input\n1Y 6 6 Output\n2A 3 1 Input\n2Y 4 4 Output\n" \
+         "GND 2 2 Ground\nVCC 5 5 Power"
+    assert _gates(t2.replace("1A 1 3", "1A 1 1").replace("2A 3 1", "2A 3 3"), g2, g2l)[0]   # (the same table, agreeing)
+    assert _gates(t2, g2, g2l)[0] is None
+    # a number printed twice in the column, a gate's row missing, the wrong column
+    assert _gates(_G1_TABLE.replace("B 2 2 1", "B 1 2 1"))[0] is None
+    assert _gates(_G1_TABLE.replace("B 2 2 1 Input\n", ""))[0] is None
+    assert _gates(_G1_TABLE, col=1)[0] is None
+    # a row the table's columns cannot place (not a no-connect row) inside the table
+    assert _gates(_G1_TABLE.replace("NC 5 Not", "EN 2 Not"))[0] is None
+    # labels that do not fit the gate (an enable with no bar, three inputs)
+    oe = _G1_TABLE.replace("B 2 2 1", "OE 2 2 2").replace("A 1 1 2", "A 1 1 1")
+    assert _gates(oe)[0] is None and "do not fit" in _gates(oe)[1]
+    # a symbol that names its gate pins already, or no logic symbol
+    assert _gates(_G1_TABLE, pins=[("1", "A"), ("2", "B"), ("3", "GND"), ("4", "Y"), ("5", "VCC")])[0] is None
+    assert _gates(_G1_TABLE, logic={})[0] is None
+
+
+def test_few_named_keeps_the_agreeing_table():
+    v = L.few_named({"status": "agreed", "page": 3, "column": 0, "pins": 2, "where": "pin table"}, _G1)
+    assert v["status"] == "unchecked" and v["named_only"] == {"page": 3, "column": 0, "pins": 2, "where": "pin table"}
+    assert "named_only" not in L.few_named({"status": "agreed", "page": 3, "column": 0, "pins": 4}, _G1)

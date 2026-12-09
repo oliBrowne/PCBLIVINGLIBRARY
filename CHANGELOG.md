@@ -792,6 +792,12 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   wrong land; it is now built on D_SMC with KiCad's cathode-first symbol. Only when the BOM names the maker, the
   listing is that maker's for the exact part number, the case names a standard diode land, the symbol is a two-pin
   diode with pin 1 the cathode, and nothing on the BOM line names another land.
+- KiCad logic symbols (74xx, 74xGxx, 4xxx) draw their gate pins without names, so a datasheet's pin table agreed on
+  VCC and GND only and the part was held (SN74HC14DR, SN74LVC1G08DBVR). The unnamed pins are now read from the same
+  table's own rows and number column and fitted gate by gate (each output its gate's Y, each input an A / B of that
+  gate). It is refused when the table's rows are not one table, a number is printed twice or left out, a row cannot
+  be placed in the columns, the labels do not fit the gates, or another column of the same size moves anything but an
+  input to the other input of its own gate.
 
 ### Changed
 
