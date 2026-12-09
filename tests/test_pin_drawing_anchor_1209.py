@@ -276,10 +276,10 @@ def test_a_pin_tables_number_column_still_places_the_names_beside_it():
 
 
 # ---------------------------------------------------------------- a minus sign that ends its line
-def _pdf(lines):
-    """A one-page PDF with each (x, y, text) set on its own, in a standard font."""
+def _pdf(lines, extra=b""):
+    """A one-page PDF with each (x, y, text) set on its own, in a standard font; extra: more of the page's drawing."""
     import io
-    content = b" ".join(b"BT /F1 9 Tf %d %d Td (%s) Tj ET" % (x, y, t.encode()) for x, y, t in lines)
+    content = b" ".join(b"BT /F1 9 Tf %d %d Td (%s) Tj ET" % (x, y, t.encode()) for x, y, t in lines) + b" " + extra
     objs = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
             b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
             b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream",
@@ -339,12 +339,16 @@ def reading(labels, title="", notes=""):
             "notes": notes, "instructions": []}
 
 
-def verdict(read_labels, symbol, printed, packages=("SOIC-8_3.9x4.9mm_P1.27mm", "8-SOIC"), words=None, **kw):
-    """judge() of a symbol [(num, name)] against a read, on a page whose text layer prints the outline `printed`."""
+def verdict(read_labels, symbol, printed, packages=("SOIC-8_3.9x4.9mm_P1.27mm", "8-SOIC"), words=None, barred=(), **kw):
+    """judge() of a symbol [(num, name)] against a read, on a page whose text layer prints the outline `printed`,
+    with a bar drawn over each word of `barred`."""
     words = outline(printed) if words is None else words
     text = "\n".join(w[0] for w in words)
+    bars = [(w[3], w[2] + w[5] / 2 + 1.0, w[4], w[2] + w[5] / 2 + 1.0) for w in words if w[0] in barred]
     return PD.judge(reading(read_labels, **kw), symbol, "other", list(packages), data=b"%PDF", page_list=[1],
-                    texts={1: text}, placed=lambda m: PD.placed_names(b"", [1], m, words_of=page(words), dual=True))
+                    texts={1: text}, placed=lambda m: PD.placed_names(
+                        b"", [1], m, words_of=page(words), dual=True, pins=symbol,
+                        bars_of=lambda data, p: {"h": bars, "v": [], "font": []}))
 
 
 TINY16 = ["VDD", "PA4", "PA5", "PA6", "PA1", "PA2", "PA3", "GND"]
@@ -374,12 +378,18 @@ def test_a_symbol_without_the_bar_the_drawing_shows_disagrees():
     drawn = ["RO", "/RE", "DE", "DI", "GND", "A", "B", "VCC"]            # the read writes a drawn bar as '/'
     printed = ["RO", "RE", "DE", "DI", "GND", "A", "B", "VCC"]           # the text layer has the letters only
     with_bar = [(str(k + 1), s) for k, s in enumerate(["RO", "~{RE}", "DE", "DI", "GND", "A", "B", "VCC"])]
-    assert verdict(drawn, with_bar, printed)["status"] == "agreed"
+    assert verdict(drawn, with_bar, printed, barred=["RE"])["status"] == "agreed"      # the page draws the bar over RE
     without = [(n, s.replace("~{RE}", "RE")) for n, s in with_bar]
-    v = verdict(drawn, without, printed)
+    v = verdict(drawn, without, printed, barred=["RE"])
     assert v["status"] == "disagreed" and "pin 2" in v["why"], v
-    v = verdict(printed, with_bar, printed)                              # the bar the symbol has is not drawn
+    v = verdict(printed, with_bar, printed, barred=["RE"])               # the bar the symbol has is not read
     assert v["status"] == "disagreed" and "pin 2" in v["why"], v
+    # review 2026-12-09 (HIGH 4): read and symbol agree with each other, the PAGE's own bar is what decides
+    v = verdict(printed, without, printed, barred=["RE"])                # both lack the bar the page draws
+    assert v["status"] == "unchecked" and "RE by pin 2 is printed active low" in v["why"], v
+    v = verdict(drawn, with_bar, printed)                                # both have a bar the page does not draw
+    assert v["status"] == "unchecked" and "RE by pin 2 is printed with no active-low mark" in v["why"], v
+    assert verdict(printed, without, printed)["status"] == "agreed"
 
 
 # ---------------------------------------------------------------- review 2026-12-09: what a page may still object to
@@ -601,8 +611,358 @@ def test_names_in_sentences_and_described_table_rows_void_nothing():
     assert PD.placed_names(b"", [7], read, page(left + heads), dual=True) is None
     why = PD.placed_names(b"", [7], read, page(left + bare), dual=True)
     assert why and "no pin number is printed" in why, why
+    # a wide table's far column (Microchip's allocation tables: 'RA3 | 4 | ... | MCLR', 380 pt along the row): the name
+    # on the line of its OWN pin's number in the table's number column is that row's cell; on another row it is not
+    wide, crossed = [], []
+    for k, s in enumerate(MAX_DIP):
+        y = 600.0 - 14.0 * k
+        wide += [W(str(k + 1), 70.0, y), W(s, 450.0, y)]
+        crossed += [W(str(k + 1), 70.0, y), W(MAX_DIP[(k + 1) % 8], 450.0, y)]
+    assert PD.placed_names(b"", [7], read, page(left + wide), dual=True) is None
+    why = PD.placed_names(b"", [7], read, page(left + crossed), dual=True)
+    assert why and "no pin number is printed" in why, why
     # a name with a printed number on its own line (a table's row, any number) is within that number's reach
     numbered = []
     for k, s in enumerate(MAX_UMAX):
         numbered += [W(s, 70.0, 600.0 - 14.0 * k), W(str(20 + k), 170.0, 600.0 - 14.0 * k)]
     assert PD.placed_names(b"", [7], read, page(left + numbered), dual=True) is None
+
+
+# ---------------------------------------------------------------- review 2026-12-09, HIGH 4: the page's own bars
+def G(text, left, y, size=8.0):
+    """A word with the box of each of its letters, as page_words gives a real page's: (text, centre x, centre y,
+    left, right, height, letter boxes)."""
+    cw, h = 0.55 * size, 0.75 * size
+    boxes = tuple((left + k * cw, y - h / 2, left + (k + 1) * cw, y + h / 2) for k in range(len(text)))
+    return (text, left + cw * len(text) / 2, y, left, left + cw * len(text), h, boxes)
+
+
+def bar_over(word, part=None):
+    """The line a drawing draws over a word, or over one function of it: (left, bottom, right, top)."""
+    if part is None:
+        return (word[3], word[2] + word[5] / 2 + 1.0, word[4], word[2] + word[5] / 2 + 1.0)
+    k = word[0].index(part)
+    return (word[6][k][0], word[6][k][3] + 1.0, word[6][k + len(part) - 1][2], word[6][k][3] + 1.0)
+
+
+def drawn(*bars, v=()):
+    """What pdf_overline.page_bars gives for a page with these bars drawn over its words."""
+    return lambda data, p: {"h": list(bars), "v": list(v), "font": []}
+
+
+def pins_of(labels):
+    return [(str(k + 1), s) for k, s in enumerate(labels)]
+
+
+def test_a_bar_the_page_draws_is_compared_with_the_symbol():
+    """Review 2026-12-09, HIGH 4. The drawing route never compared the page's own active-low marks with the symbol:
+    a symbol and a read that both lack the bar the page draws over RE were confirmed by that very page."""
+    words = outline(MAX_DIP, x=122.0, y=245.0, pitch=13.7, wide=69.0)
+    re_word = next(w for w in words if w[0] == "RE")
+    bars = drawn(bar_over(re_word))
+    with_bar, without = ["RO", "/RE", "DE", "DI", "GND", "A", "B", "VCC"], MAX_DIP
+    read = lambda labels: {str(k + 1): s for k, s in enumerate(labels)}
+    kicad_bar = pins_of(["RO", "~{RE}", "DE", "DI", "GND", "A", "B", "VCC"])
+    place = lambda labels, pins, b: PD.placed_names(b"", [7], read(labels), page(words), dual=True, pins=pins, bars_of=b)
+    # KiCad's symbol (pins given) and a datasheet read's own symbol (pins not given: the read's labels are the symbol)
+    for pins_bar, pins_plain in ((kicad_bar, pins_of(without)), (None, None)):
+        assert place(with_bar, pins_bar, bars) is None                       # bar on the page, bar on the symbol
+        assert place(without, pins_plain, drawn()) is None                   # none on either
+        why = place(without, pins_plain, bars)                               # bar on the page, none on the symbol
+        assert why and "RE" in why and "active low" in why and "pin 2" in why, why
+        why = place(with_bar, pins_bar, drawn())                             # none on the page, bar on the symbol
+        assert why and "RE" in why and "no active-low mark" in why, why
+    # a bar over another word, a table's rule running far past the word, a line under it: no bar over RE
+    de = next(w for w in words if w[0] == "DE")
+    long_rule = (re_word[3] - 40.0, bar_over(re_word)[1], re_word[4] + 60.0, bar_over(re_word)[1])
+    under = (re_word[3], re_word[2] - re_word[5] / 2 - 1.0, re_word[4], re_word[2] - re_word[5] / 2 - 1.0)
+    for b in (bar_over(de), long_rule, under):
+        assert place(with_bar, kicad_bar, drawn(b)), b
+    assert place(without, pins_of(without), drawn(long_rule, under)) is None
+
+
+def test_a_mark_printed_in_the_text_is_compared_with_the_symbol():
+    """Winbond prints '/CS', '/WP', '/HOLD' as text. A symbol and a read without those marks were confirmed by the
+    page that prints them (the reviewer's W25Q32JV attack)."""
+    printed = ["/CS", "DO", "/WP", "GND", "DI", "CLK", "/HOLD", "VCC"]
+    words = outline(printed)
+    plain = ["CS", "DO", "WP", "GND", "DI", "CLK", "HOLD", "VCC"]
+    read = lambda labels: {str(k + 1): s for k, s in enumerate(labels)}
+    kicad = pins_of(["C\\S\\", "DO", "~{WP}", "GND", "DI", "CLK", "H\\O\\L\\D\\", "VCC"])     # KiCad writes C\\S\\ too
+    assert PD.placed_names(b"", [6], read(printed), page(words), dual=True, pins=kicad) is None
+    assert PD.placed_names(b"", [6], read(printed), page(words), dual=True) is None
+    for pins in (pins_of(plain), None):
+        why = PD.placed_names(b"", [6], read(plain), page(words), dual=True, pins=pins)
+        assert why and "active low" in why and "CS" in why, why
+    # '#' after the name and a small n before it are the same mark; a page that prints none objects to a marked symbol
+    for style in (["CS#", "DO", "WP#", "GND", "DI", "CLK", "HOLD#", "VCC"], ["nCS", "DO", "nWP", "GND", "DI", "CLK", "nHOLD", "VCC"]):
+        assert PD.placed_names(b"", [6], read(printed), page(outline(style)), dual=True, pins=kicad) is None
+        assert PD.placed_names(b"", [6], read(plain), page(outline(style)), dual=True, pins=pins_of(plain))
+    why = PD.placed_names(b"", [6], read(printed), page(outline(plain)), dual=True, pins=kicad)
+    assert why and "no active-low mark" in why, why
+    # a mark this code does not know ('CS*') is not read as 'no mark': the page confirms nothing
+    star = ["CS*", "DO", "WP*", "GND", "DI", "CLK", "HOLD*", "VCC"]
+    for labels, pins in ((plain, pins_of(plain)), (printed, kicad)):
+        why = PD.placed_names(b"", [6], read(labels), page(outline(star)), dual=True, pins=pins)
+        assert why and "cannot be told" in why, why
+
+
+def test_a_bar_over_one_function_of_a_printed_word_is_compared_function_by_function():
+    """Atmel prints '(PCINT5/RESET/ADC0/dW) PB5' with the bar over RESET only. KiCad names the pin ~{RESET}/PB5: the
+    RESET part is compared with RESET's bar, the PB5 part with the plain PB5."""
+    words = [w for w in outline(TINY) if w[0] != "(PCINT5/RESET/ADC0/dW)"]
+    old = next(w for w in outline(TINY) if w[0] == "(PCINT5/RESET/ADC0/dW)")
+    multi = G(old[0], old[3], old[2])
+    pb5 = next(w for w in words if w[0] == "PB5")
+    words.append(multi)
+    kicad = pins_of(["~{RESET}/PB5", "XTAL1/PB3", "XTAL2/PB4", "GND", "AREF/PB0", "PB1", "PB2", "VCC"])
+    no_bar = pins_of(["RESET/PB5"] + [s for _, s in kicad[1:]])
+    place = lambda pins, b, labels=TINY: PD.placed_names(b"", [2], {str(k + 1): s for k, s in enumerate(labels)},
+                                                         page(words), dual=True, pins=pins, bars_of=b)
+    reset = drawn(bar_over(multi, "RESET"))
+    assert place(kicad, reset) is None
+    why = place(no_bar, reset)
+    assert why and "RESET" in why and "active low" in why and "pin 1" in why, why
+    why = place(kicad, drawn())
+    assert why and "RESET" in why and "no active-low mark" in why, why
+    # a bar over PB5 as well is one the symbol's PB5 does not have
+    why = place(kicad, drawn(bar_over(multi, "RESET"), bar_over(pb5)))
+    assert why and "PB5" in why and "active low" in why, why
+    # one bar over the whole word bars every function in it: RESET's agrees with the symbol's, and with a symbol
+    # that has no bar it does not; a read that lists the other functions plain disagrees with it too
+    assert place(kicad, drawn(bar_over(multi))) is None
+    why = place(no_bar, drawn(bar_over(multi)))
+    assert why and "RESET" in why and "active low" in why, why
+    # a bar over a function the symbol does not name (ADC0) says nothing of the symbol ...
+    assert place(kicad, drawn(bar_over(multi, "RESET"), bar_over(multi, "ADC0"))) is None
+    # ... but a read-built symbol names every function it read: its ADC0 has no bar, the page's has one
+    marked = ["(PCINT5//RESET/ADC0/dW) PB5"] + TINY[1:]
+    assert place(None, reset, marked) is None
+    why = place(None, drawn(bar_over(multi, "RESET"), bar_over(multi, "ADC0")), marked)
+    assert why and "ADC0" in why and "active low" in why, why
+    why = place(None, drawn(bar_over(multi)), marked)
+    assert why and "PCINT5" in why and "active low" in why, why
+    # the same word with no boxes for its letters: a bar over part of it cannot be placed, so nothing is confirmed
+    words[-1] = old
+    why = place(kicad, drawn(bar_over(multi, "RESET")))
+    assert why and "cannot be told" in why, why
+    assert place(no_bar, drawn()) is None               # with no bar near it there is nothing to place
+
+
+def test_the_bar_of_a_name_set_vertically_stands_at_its_left():
+    """ATmega328P's TQFP: '(RESET/PCINT14)' runs up the page over pin 29, its bar a vertical line at the letters' left."""
+    names = [f"S{k + 30}" for k in range(1, 9)]
+    words = [w for w in outline(names) if w[0] != "S31"]
+    one = next(w for w in outline(names) if w[0] == "1")
+    cw, h = 5.0, 6.4                                   # a letter is cw long up the page and h wide across it
+    text, left, bottom = "(RESET/S31)", one[1] - 20.0, one[2] - 4.0
+    boxes = tuple((left, bottom + k * cw, left + h, bottom + (k + 1) * cw) for k in range(len(text)))
+    words.append((text, left + h / 2, bottom + cw * len(text) / 2, left, left + h, cw * len(text), boxes))
+    read = {str(k + 1): s for k, s in enumerate(["(/RESET/S31)"] + names[1:])}
+    kicad = pins_of(["~{RESET}/S31"] + names[1:])
+    k = text.index("RESET")
+    bar = (left - 1.5, boxes[k][1], left - 1.5, boxes[k + 4][3])
+    place = lambda pins, v, rd=read: PD.placed_names(b"", [3], rd, page(words), pins=pins, bars_of=drawn(v=v))
+    assert place(kicad, [bar]) is None
+    why = place(kicad, [])
+    assert why and "RESET" in why and "no active-low mark" in why, why
+    plain = pins_of(["RESET/S31"] + names[1:])
+    why = place(plain, [bar], {**read, "1": "(RESET/S31)"})
+    assert why and "RESET" in why and "active low" in why, why
+    right = (left + h + 1.5, boxes[k][1], left + h + 1.5, boxes[k + 4][3])       # at the letters' feet: no bar
+    assert place(kicad, [right])
+    why = place(kicad, [(left - 1.5, boxes[0][1], left - 1.5, boxes[-1][3])])    # over the whole word: S31's too
+    assert why and "S31" in why and "active low" in why, why
+
+
+def test_a_slash_that_begins_a_printed_word_is_its_mark_only_after_a_space():
+    """Winbond prints pin 7 as '/HOLD or /RESET (IO3)': each '/' begins a word after a space and is that word's
+    mark. ATtiny1616's text layer cuts 'TOSC2/PB2' into 'TOSC2' and '/PB2' with no space between: that '/' is the
+    name's separator, and PB2 carries no mark."""
+    read = lambda labels: {str(k + 1): s for k, s in enumerate(labels)}
+    printed = ["/CS", "DO (IO1)", "/WP (IO2)", "GND", "DI (IO0)", "CLK", "/HOLD or /RESET (IO3)", "VCC"]
+    kicad = ["~{CS}", "DO/IO1", "~{WP}/IO2", "GND", "DI/IO0", "CLK", "~{HOLD}/~{RESET}/IO3", "VCC"]
+    place = lambda pins, labels=printed: PD.placed_names(b"", [6], read(labels), page(outline(printed)), dual=True,
+                                                         pins=pins and pins_of(pins))
+    assert place(kicad) is None and place(None) is None
+    for seven, low in (("~{HOLD}/RESET/IO3", "RESET"), ("HOLD/~{RESET}/IO3", "HOLD")):
+        why = place(kicad[:6] + [seven, "VCC"])
+        assert why and f"{low} by pin 7 is printed active low" in why, why
+    why = place(None, printed[:6] + ["/HOLD or RESET (IO3)", "VCC"])           # a read that dropped RESET's mark
+    assert why and "RESET by pin 7 is printed active low" in why, why
+    # 'TOSC2' and '/PB2' set tight: one name, cut in two by the text layer
+    names = ["VDD", "PA4", "PA5", "PB3", "TOSC2/PB2", "PB1", "PB0", "GND"]
+    words = [w for w in outline(names) if w[0] != "TOSC2/PB2"]
+    whole = next(w for w in outline(names) if w[0] == "TOSC2/PB2")
+    cut = whole[3] + 5 * (whole[4] - whole[3]) / 9
+    first = ("TOSC2", (whole[3] + cut) / 2, whole[2], whole[3], cut, whole[5])
+    second = lambda gap: ("/PB2", (cut + whole[4]) / 2 + gap, whole[2], cut + gap, whole[4] + gap, whole[5])
+    symbol = pins_of(["VDD", "PA4", "PA5", "PB3", "PB2", "PB1", "PB0", "GND"])
+    tight = lambda ws, pins=symbol: PD.placed_names(b"", [6], read(names), page(words + ws), dual=True, pins=pins)
+    assert tight([first, second(0.0)]) is None and tight([first, second(0.0)], None) is None
+    # after a word space, or with no word before it, the '/' is PB2's own mark: the symbol's PB2 has none
+    for ws in ([first, second(4.0)], [second(0.0)]):
+        why = tight(ws)
+        assert why and "PB2 by pin 5 is printed active low" in why, why
+    # a number is no word a name was cut from: '5' then '/PB2' tight is pin 5's /PB2
+    five = ("5", cut - 2.2, whole[2], cut - 4.4, cut, whole[5])
+    assert 0 in PD._tight([second(0.0), first]) and not PD._tight([second(0.0), five])
+
+
+def test_a_bar_drawn_off_its_name_is_that_names_bar_or_cannot_be_told():
+    """ATmega32U4's drawing sets the bar of '(HWB)' a third of the name to its left. A bar of the name's length
+    lying over most of it is that name's bar (a symbol without it disagrees); a bar over less of it is nobody's for
+    certain, and then the page confirms nothing: it is never read as 'no bar'."""
+    names = ["PE6", "UVCC", "D-", "D+", "UGND", "UCAP", "VBUS", "PE2 (HWB)"]
+    words = [w for w in outline(names) if w[0] != "(HWB)"]
+    old = next(w for w in outline(names) if w[0] == "(HWB)")
+    hwb = G(old[0], old[3], old[2])
+    read = {str(k + 1): s for k, s in enumerate(names[:7] + ["PE2 (/HWB)"])}
+    with_bar, plain = pins_of(names[:7] + ["PE2/~{HWB}"]), pins_of(names[:7] + ["PE2/HWB"])
+    left, right, top = hwb[6][1][0], hwb[6][3][2], hwb[2] + hwb[5] / 2 + 1.0
+    off = lambda part: (left - part * (right - left), top, right - (part + 0.06) * (right - left), top)
+    place = lambda pins, bar: PD.placed_names(b"", [3], read, page(words + [hwb]), dual=True, pins=pins,
+                                              bars_of=drawn(bar))
+    for part in (0.0, 0.3):
+        assert place(with_bar, off(part)) is None, part
+        why = place(plain, off(part))
+        assert why and "HWB by pin 8 is printed active low" in why, why
+    for part in (0.45, 0.7):
+        for pins in (with_bar, plain):
+            why = place(pins, off(part))
+            assert why and "whether HWB by pin 8 is printed with a bar" in why and "cannot be told" in why, why
+    # the reader itself, for a word of two functions: a bar over the end of one and the start of the next
+    a, b = [(0.0, 0.0, 5.0, 7.0), (5.0, 0.0, 10.0, 7.0)], [(13.0, 0.0, 18.0, 7.0), (18.0, 0.0, 23.0, 7.0)]
+    bars = lambda *h: {"h": list(h), "v": [], "font": []}
+    assert PO.marks(bars((0.0, 8.0, 10.0, 8.0)), [a, b]) == [True, False]
+    assert PO.marks(bars((0.0, 8.0, 23.0, 8.0)), [a, b]) == [True, True]
+    assert PO.marks(bars((6.0, 8.0, 17.0, 8.0)), [a, b]) == [None, None]
+    assert PO.marks(bars((4.0, 8.0, 17.0, 8.0)), [a, b]) == [None, None]          # most of one, much of the other
+    assert PO.marks(bars((0.0, 8.0, 17.0, 8.0)), [a, b]) == [None, None]          # all of one and on over the next
+    assert PO.marks(bars((4.0, 8.0, 14.0, 8.0)), [a, b]) == [True, False]         # set off its name, clear of the next
+    assert PO.marks(bars((-40.0, 8.0, 80.0, 8.0)), [a, b]) == [False, False]      # a table's rule
+    assert PO.marks(bars((0.0, -1.0, 10.0, -1.0)), [a, b]) == [False, False]      # a line under the letters
+    # letters set in a font that draws the bar itself
+    assert PO.marks({"h": [], "v": [], "font": [tuple(b)[0], tuple(b)[1]]}, [a, b]) == [False, True]
+
+
+def test_a_mark_that_cannot_be_read_is_not_agreement():
+    """The page's drawing cannot be read (no bars known), or the reader breaks: no label without a printed mark is
+    taken for 'no bar'. The page confirms nothing; a mark printed in the text itself is still read."""
+    words = outline(MAX_DIP, x=122.0, y=245.0, pitch=13.7, wide=69.0)
+    read = {str(k + 1): s for k, s in enumerate(MAX_DIP)}
+
+    def broken(data, p):
+        raise RuntimeError("no such page")
+    for b in ((lambda data, p: None), broken, (lambda data, p: {"h": "?"}), (lambda data, p: 7)):
+        why = PD.placed_names(b"", [7], read, page(words), dual=True, bars_of=b)
+        assert why and "cannot be told" in why, why
+    # the real reader on bytes that are no PDF: the same answer, never an exception and never 'placed'
+    assert PO.page_bars(b"not a pdf", 1) is None
+    why = PD.placed_names(b"not a pdf", [7], read, page(words), dual=True, bars_of=PO.page_bars)
+    assert why and "cannot be told" in why, why
+    # a word whose letter boxes are not boxes (two numbers each): the mark reader breaks on it, and that is 'cannot
+    # be told' too. Boxes for fewer letters than the word has are left aside: the word's own extent is used
+    re_word = next(w for w in words if w[0] == "RE")
+    rest = [w for w in words if w is not re_word]
+    why = PD.placed_names(b"", [7], read, page(rest + [re_word + (((0.0, 0.0), (1.0, 1.0)),)]), dual=True, bars_of=drawn())
+    assert why and "whether RE by pin 2" in why and "cannot be told" in why, why
+    short = re_word + (((0.0, 0.0, 1.0, 1.0),),)
+    assert PD.placed_names(b"", [7], read, page(rest + [short]), dual=True, bars_of=drawn()) is None
+    why = PD.placed_names(b"", [7], read, page(rest + [short]), dual=True, bars_of=drawn(bar_over(re_word)))
+    assert why and "RE by pin 2 is printed active low" in why, why
+    # words from a test's own page with no bars given: there are none (every older test of this file relies on it)
+    assert PD.placed_names(b"", [7], read, page(words), dual=True) is None
+
+
+def test_a_real_pages_bars_are_read_and_compared_with_the_symbol():
+    """The PDF readers themselves (page_words, pdf_overline.page_bars) on a page that draws a line over RE: the
+    bar is found over its word and compared; a name set bottom to top has its bar at the letters' left."""
+    try:
+        import pypdfium2  # noqa: F401
+    except ImportError:
+        return
+    lines = []
+    for k in range(4):
+        y = 700 - 20 * k
+        lines += [(100, y, MAX_DIP[k]), (130, y, str(k + 1)), (170, y, str(8 - k)), (185, y, MAX_DIP[7 - k])]
+    plain = _pdf(lines)
+    re_word = next(w for w in PD.page_words(plain, 1) if w[0] == "RE")
+    assert len(re_word[6]) == 2                                    # a box for each letter
+    top = re_word[2] + re_word[5] / 2 + 1.2
+    barred = _pdf(lines, b"0.5 w %.1f %.1f m %.1f %.1f l S" % (re_word[3], top, re_word[4], top))
+    assert PO.page_bars(plain, 1) == {"h": [], "v": [], "font": []}
+    assert len(PO.page_bars(barred, 1)["h"]) == 1 and not PO.page_bars(barred, 1)["v"]
+    read = {str(k + 1): s for k, s in enumerate(MAX_DIP)}
+    with_bar = pins_of(["RO", "~{RE}", "DE", "DI", "GND", "A", "B", "VCC"])
+    place = lambda data, pins: PD.placed_names(data, [1], read, dual=True, pins=pins)
+    assert place(plain, pins_of(MAX_DIP)) is None and place(barred, with_bar) is None
+    why = place(barred, pins_of(MAX_DIP))
+    assert why and "RE by pin 2 is printed active low" in why, why
+    why = place(barred, None)                                      # the read's own labels as the symbol
+    assert why and "RE by pin 2 is printed active low" in why, why
+    why = place(plain, with_bar)
+    assert why and "RE by pin 2 is printed with no active-low mark" in why, why
+    # '(RESET/S31)' set bottom to top, a line at the left of RESET's letters
+    upright = b"BT /F1 9 Tf 0 1 -1 0 300 500 Tm (\\(RESET/S31\\)) Tj ET"
+    word = next(w for w in PD.page_words(_pdf(lines, upright), 1) if w[0] == "(RESET/S31)")
+    low, high = word[6][1][1], word[6][5][3]
+    data = _pdf(lines, upright + b" 0.5 w %.1f %.1f m %.1f %.1f l S" % (word[3] - 1.2, low, word[3] - 1.2, high))
+    bars = PO.page_bars(data, 1)
+    assert len(bars["v"]) == 1 and not bars["h"], bars
+    span = next(w for w in PD._spans(PD.page_words(data, 1)) if w[0] == "(RESET/S31)")
+    assert PD._printed_marks(span, bars) == [("RESET", True), ("S31", False)]
+    assert PD._printed_marks(span, PO.page_bars(_pdf(lines, upright), 1)) == [("RESET", False), ("S31", False)]
+
+
+from tests.fixtures_lite import lite
+
+
+@lite
+def test_the_release_gate_compares_the_pages_bars_with_the_symbol(monkeypatch):
+    """judge() itself, with the page's words and bars as the PDF readers give them: KiCad's symbol and the picture
+    read both without the bar the page draws (and both with a bar the page does not draw) stay unchecked."""
+    words = outline(MAX_DIP, x=122.0, y=245.0, pitch=13.7, wide=69.0)
+    re_word = next(w for w in words if w[0] == "RE")
+    monkeypatch.setattr(PD, "page_words", lambda data, p: list(words))
+    text = {7: "\n".join(w[0] for w in words)}
+    with_bar = ["RO", "/RE", "DE", "DI", "GND", "A", "B", "VCC"]
+    kicad_bar = pins_of(["RO", "~{RE}", "DE", "DI", "GND", "A", "B", "VCC"])
+    packages = ["SOIC-8_3.9x4.9mm_P1.27mm", "8-SOIC"]
+    judge = lambda labels, pins: PD.judge(reading(labels), pins, "other", packages, data=b"%PDF", page_list=[7], texts=text)
+    monkeypatch.setattr(PO, "page_bars", drawn(bar_over(re_word)))
+    assert judge(with_bar, kicad_bar)["status"] == "agreed"
+    for pins in (pins_of(MAX_DIP), pins_of(MAX_DIP)[::-1]):                   # KiCad's symbol; a read-built one
+        v = judge(MAX_DIP, pins)
+        assert v["status"] == "unchecked" and "active low" in v["why"] and "RE" in v["why"], v
+    monkeypatch.setattr(PO, "page_bars", drawn())
+    assert judge(MAX_DIP, pins_of(MAX_DIP))["status"] == "agreed"
+    v = judge(with_bar, kicad_bar)
+    assert v["status"] == "unchecked" and "no active-low mark" in v["why"], v
+    monkeypatch.setattr(PO, "page_bars", lambda data, p: None)                # the page's drawing cannot be read
+    v = judge(MAX_DIP, pins_of(MAX_DIP))
+    assert v["status"] == "unchecked" and "cannot be told" in v["why"], v
+
+
+@lite
+def test_the_release_gate_holds_the_symbol_to_the_marks_of_its_own_functions(monkeypatch):
+    """KiCad names ATtiny85's pin 2 XTAL1/PB3; the page prints '(PCINT3/XTAL1/CLKI/OC1B/ADC3) PB3' with a bar over
+    OC1B. A read that missed that bar says nothing wrong of KiCad's symbol, which has no OC1B; a symbol built from
+    that read has an OC1B without the bar and is held. A function of the symbol that the read does not list never
+    reaches the page: the read itself disagrees first."""
+    words = [G(w[0], w[3], w[2]) for w in outline(TINY)]                       # every word with its letters' boxes
+    one, two = (next(w for w in words if w[0] == t) for t in ("(PCINT5/RESET/ADC0/dW)", "(PCINT3/XTAL1/CLKI/OC1B/ADC3)"))
+    monkeypatch.setattr(PD, "page_words", lambda data, p: list(words))
+    monkeypatch.setattr(PO, "page_bars", drawn(bar_over(one, "RESET"), bar_over(two, "OC1B")))
+    text = {2: "\n".join(w[0] for w in words)}
+    packages = ["SOIC-8_3.9x4.9mm_P1.27mm", "8-SOIC"]
+    judge = lambda labels, pins: PD.judge(reading(labels), pins, "other", packages, data=b"%PDF", page_list=[2], texts=text)
+    read = ["(PCINT5//RESET/ADC0/dW) PB5"] + TINY[1:]                          # RESET's bar read, OC1B's missed
+    kicad = ["~{RESET}/PB5", "XTAL1/PB3", "XTAL2/PB4", "GND", "AREF/PB0", "PB1", "PB2", "VCC"]
+    assert judge(read, pins_of(kicad))["status"] == "agreed"
+    v = judge(read, pins_of(read))
+    assert v["status"] == "unchecked" and "OC1B by pin 2 is printed active low" in v["why"], v
+    v = judge(read, pins_of(["RESET/PB5"] + kicad[1:]))                        # the read's bar against the symbol's none
+    assert v["status"] == "disagreed", v
+    v = judge(["(PCINT5/ADC0/dW) PB5"] + TINY[1:], pins_of(["RESET/PB5"] + kicad[1:]))
+    assert v["status"] == "disagreed" and "pin 1" in v["why"], v
