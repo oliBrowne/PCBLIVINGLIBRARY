@@ -161,20 +161,35 @@ def number_box(n, size=7.0):
     return _glyph_box(mine, size, n[4])
 
 
+def legend(runs):
+    """The runs of a page that are the 'solder lands' entry of a drawing's legend: a run that says only that ('solder
+    lands', 'Solder pads') with another of the legend's entries ('solder paste', 'solder resist', 'solder mask',
+    'occupied area') in line with it as a legend prints them: starting at the same left edge (within 1 pt) or on the
+    same line (within 2 pt), and no farther off than 110 pt (NXP and Nexperia print theirs in one column, the
+    farthest 73 pt down it, or on one line 104 pt apart).
+    2026-12-09 (second review): any 'Solder paste' run anywhere on the page used to make 'Solder pads' a legend's
+    entry. A copper land captioned 'Solder pads' so lost its title, and the paste drawing beside it, under the
+    page's other land title, agreed as the land. A PDF with such a legend gives no verdict at all (check)."""
+    mates = [r for r in runs if _KEY_MATE.fullmatch(r[2])]
+    return [r for r in runs if mates and _KEY.fullmatch(r[2]) and any(
+        (abs(m[0] - r[0]) <= 1.0 or abs(m[1] - r[1]) <= 2.0) and math.hypot(m[0] - r[0], m[1] - r[1]) <= 110.0
+        for m in mates)]
+
+
 def titles(runs, other=None):
     """[(x, y, is_land)]: the drawing titles on a page, short runs only (a sentence that mentions a land pattern is
-    no title). other: what titles another drawing (OTHER_TITLE). A legend's entry 'solder lands' is no title when
-    the page prints the legend's other entries too ('solder paste', 'solder resist', 'occupied area')."""
+    no title). other: what titles another drawing (OTHER_TITLE). A legend's entry 'solder lands' is no title: one
+    that stands in line with the legend's other entries ('solder paste', 'solder resist', 'occupied area': legend)."""
     out = []
     other = other or OTHER_TITLE
-    key = any(_KEY_MATE.fullmatch(r[2]) for r in runs)
+    key = {(r[0], r[1], r[2]) for r in legend(runs)}
     for x, y, t, size, vertical, *_ in runs:
         if len(t) > 60 or len(t.split()) > 8:
             continue
         cx = x + 0.25 * (size or 1) * len(t)
         if _LEGEND.search(t) and not LAND_TITLE.search(t):
             continue
-        if key and _KEY.fullmatch(t):
+        if (x, y, t) in key:
             continue
         if LAND_TITLE.search(t):
             out.append((cx, y, not _NOT_LAND.search(t)))   # 'Land pattern to avoid': a drawing, but not the land
@@ -993,7 +1008,16 @@ def check(pages, spec, part=None, shapes=None, values=(), pictures=None):
     found = [(pg, title, region) for pg in sorted(pages) for title, region in regions(pages[pg])]
     if not found:
         return {"status": "unchecked", "why": "no land drawing title in the PDF's text"}
-    two = "the PDF prints {} land drawings with different numbers, so the text cannot show which one is this part's"
+    # 2026-12-09 (second review): a legend of 'solder lands' beside 'solder paste' or 'solder resist' says its drawing
+    # shows the land together with its paste and resist openings. Which outline a dimension measures there is not
+    # read, and the entry that was dropped as a title (titles) may have been the copper land's own caption: no
+    # drawing of such a PDF agrees (none of the real sheets with such a legend, NXP's and Nexperia's, ever did)
+    for pg in sorted(pages):
+        if legend(pages[pg]):
+            return {"status": "unchecked",
+                    "why": f"page {pg} prints a legend of solder lands beside solder paste or solder resist: its "
+                           "drawing shows more than the land, and which outline the dimensions measure is not read"}
+    two ="the PDF prints {} land drawings with different numbers, so the text cannot show which one is this part's"
     drawn = {tuple(sorted(n[1] for n in r)) for _, _, r in found if len(r) >= 3}
     one = by_value(pages, found, values) if len(found) > 1 else None
     if not isinstance(one, tuple) and len(drawn) > 1:

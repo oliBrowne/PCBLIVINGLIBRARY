@@ -12,6 +12,16 @@ found ways a WRONG land agreed with the PDF's own text, one of them on real shee
     6  a land drawing that was not read, beside two drawings told apart by their inductance captions
     7  the legend's entry 'solder lands' taken for a land title
 
+A second review (of that fix) found five more, all on made-up pages built from real ones (sections 8 to 12):
+
+    8   a 'Solder pads' caption dropped as a legend's entry because the page also captions a 'Solder paste' drawing:
+        the paste drawing under the land title agreed
+    9   the land drawn in dashes, hatching or thick strokes, the part's bottom view in rectangles beside it
+    10  one land title over the drawings of two sizes, the second one farther off than a drawing's numbers stand
+    11  'mm' in a note about the tape or the reel taken for the unit of the land drawing
+    12  a third pad drawn as one thick stroke
+    13  a solder paste or stencil drawing, captioned so, alone under the land title
+
 Every wrong or unsure case here must stay "unchecked": only "agreed" lets a part release with no person's look. The
 drawings are made by tests.land_draw. Plain functions: python3 -m tests.run_all test_land_drawing_1209"""
 from ecadlib import land_drawing as LD, land_text as LT
@@ -433,3 +443,76 @@ def test_a_sub_path_the_page_clips_away_is_not_read_and_its_neighbour_is():
     s._ops.append("q 0 0 5 5 re W n 400 400 m 440 400 l 440 440 l 400 440 l h S Q")
     paths = LD.page_paths(s.pdf(), [1])[1]
     assert LD.rectangles(paths) == [(110.0, 110.0, 140.0, 140.0)], paths
+
+
+# ================================================================== 8: a legend's entry stands in line with its mates
+PASTE_READ, COPPER_READ = spec(1.4, 2.2, 4.4, BODY), spec(1.6, 2.4, 4.2, BODY)
+
+
+def footprint(cap_a="Solder pads", cap_b="Solder paste", copper_x=60.0, title=(329, 582), copper=True):
+    """One 'Recommended footprint' title over the solder PASTE, drawn as two rectangles 1.4 x 2.2, 3.0 apart and
+    captioned cap_b; beside it (its left edge at copper_x) the copper land 1.6 x 2.4, 2.6 apart, captioned cap_a."""
+    s = Sheet()
+    if copper:
+        land_sheet(1.6, 2.4, 2.6, at=(copper_x, 500.0), title=False, sheet=s)
+    land_sheet(1.4, 2.2, 3.0, at=(300.0, 500.0), title=False, sheet=s)
+    if cap_a:
+        s.text(copper_x + 29, 470, cap_a, 7.0)
+    if cap_b:
+        s.text(329, 470, cap_b, 7.0)
+    return s.title(*title, "Recommended footprint")
+
+
+def test_solder_pads_is_a_legends_entry_only_in_line_with_its_mates():
+    run = lambda x, y, t: (x, y, t, 5.5, False)
+    caption = run(89.7, 524.3, "Reflow soldering footprint for DFN1006-2 (SOD882)")
+    lands = lambda *runs: sum(1 for t in LT.titles(list(runs) + [caption]) if t[2])
+    # a legend prints its entries in one column (NXP, Nexperia: the farthest mate 73 pt down it) or on one line
+    assert lands(run(417.7, 671.3, "solder lands"), run(417.7, 598.0, "occupied area")) == 1
+    assert lands(run(300.0, 671.3, "solder lands"), run(404.1, 670.0, "solder paste")) == 1
+    assert LT.legend([run(300.0, 671.3, "solder lands"), run(404.1, 670.0, "solder paste")]) == [run(300.0, 671.3, "solder lands")]
+    # a caption that only shares the page with a 'Solder paste' caption is a land title like any other: on one line
+    # but far off, in one column but far down, or in line with nothing
+    for mate in (run(289.0, 671.3, "Solder paste"), run(417.7, 540.0, "solder resist"), run(430.0, 660.0, "Solder mask")):
+        assert lands(run(417.7, 671.3, "Solder pads"), mate) == 2, mate
+        assert LT.legend([run(417.7, 671.3, "Solder pads"), mate]) == []
+    assert LT.legend([run(417.7, 671.3, "solder paste"), run(417.7, 660.0, "solder resist")]) == []    # no 'solder lands'
+
+
+def test_a_paste_drawing_beside_a_captioned_copper_land_is_not_the_land():
+    # the paste drawing alone under the land title is a plain two-pad drawing (so the cases below are live)
+    assert footprint(None, None, copper=False).check(PASTE_READ)["status"] == "agreed"
+    # the review's page: the copper land captioned 'Solder pads' 240 pt left of the paste drawing's 'Solder paste'.
+    # 'Solder pads' is that drawing's land title, so the page prints two land drawings
+    for cap_a, cap_b in (("Solder pads", "Solder paste"), ("Solder land", "Solder mask"), ("Soldering lands", "Solder resist"),
+                         ("solder lands", "occupied area"), ("Solder pads", None)):
+        s = footprint(cap_a, cap_b)
+        for read in (PASTE_READ, COPPER_READ):
+            assert held(s.check(read), "2 land drawings"), (cap_a, cap_b, read, s.check(read))
+            assert held(LT.check_pdf(s.pdf(), read, "X")), (cap_a, cap_b, read)
+
+
+def test_a_page_with_a_legend_of_solder_lands_and_paste_gives_no_verdict():
+    # the two captions as a legend prints its entries: on one line no farther apart than a legend's are (the land
+    # title off to the right, the copper land out of its reach)
+    for dx in (100.0, 105.0, 108.0):
+        s = footprint(copper_x=300.0 - dx, title=(420, 582))
+        for read in (PASTE_READ, COPPER_READ):
+            assert held(s.check(read), "legend of solder lands"), (dx, read, s.check(read))
+            assert held(LT.check_pdf(s.pdf(), read, "X"), "legend of solder lands"), (dx, read)
+    # ... in one column beside the paste drawing, the copper land far off or not drawn in lines at all
+    for copper in (True, False):
+        s = footprint(None, None, copper=copper)
+        s.text(420, 520, "Solder pads", 7.0).text(421.75, 508, "Solder paste", 7.0)
+        assert held(s.check(PASTE_READ), "legend of solder lands"), s.check(PASTE_READ)
+        assert held(LT.check_pdf(s.pdf(), PASTE_READ, "X"), "legend of solder lands")
+    # ... or with the copper land a picture out of the title's reach
+    s = footprint(copper_x=190.0, title=(420, 582), copper=False).picture(170, 495, 250, 560)
+    assert held(s.check(PASTE_READ), "legend of solder lands")
+    assert held(LT.check_pdf(s.pdf(), PASTE_READ, "X"), "legend of solder lands")
+    # a legend on another page of the PDF: that page draws a footprint this did not read
+    s, _, _ = land_sheet(L, W, G)
+    assert s.check(TRUE)["status"] == "agreed"
+    other = [(417.7, 671.3, "solder lands", 5.5, False), (417.7, 660.0, "solder paste", 5.5, False)]
+    v = LT.check({1: list(s.runs), 2: other}, TRUE, "X", {1: list(s.paths)})
+    assert held(v, "legend of solder lands", "page 2"), v
