@@ -354,6 +354,26 @@ def test_a_relay_gets_kicads_land_and_keeps_its_own_symbol_check(tmp_path, monke
     assert ok and st["footprint"]["source"] == "kicad:Relay_THT:Relay_SPDT_Omron_G5V-1", st["tried"]
     assert not any("no source" in t or "not sure" in t for t in st["tried"]), st["tried"]
     assert not run.sym and st["symbol"] is None            # no generic symbol for a relay: the read's pins, checked as ever
+    # the notes the relay's real read carries in the replay: its cross-check's summary names the pitch among what the
+    # second read agreed with, which is no doubt of the read's own pitch (review 2 N2, replay fx2_thtland_1)
+    real = ["body_length: printed only as 12.5 mm MAX; used as the nominal, check the land against the drawing",
+            "same_net from the pin table (pads whose pins share a name may overlap): 2,9; 5,6",
+            "symbol: pins not on the footprint ['9', '10']", "pad_table (warning): pin numbers skip 3, 4, 7, 8",
+            "cross-check: self-checked only: second read (your assistant) agrees (package type, pin count, pitch, body "
+            "length, body width, pin numbers), but it is the same assistant reading the same PDF again; no independent "
+            "second source; pin names not compared with any second source (only the package was checked)"]
+    ok, st, run, _ = _adopt(tmp_path, monkeypatch, relay, part="G5V-1-DC5", maker="Omron", designator="K1", lines=(),
+                            review=real)
+    assert ok and st["footprint"]["source"] == "kicad:Relay_THT:Relay_SPDT_Omron_G5V-1", st["tried"]
+    # ... but a difference a cross-check set aside still stops it (UNSURE_READ), as does a summary line's word read
+    # anywhere else: a pitch note of the read's own
+    ok, st, run, _ = _adopt(tmp_path, monkeypatch, relay, part="G5V-1-DC5", maker="Omron", designator="K1", lines=(),
+                            review=["cross-check agreed once a difference was set aside: pitch read 2.54, second read "
+                                    "2.5; check it on the drawing"])
+    assert not ok and not run.fp, st["tried"]
+    ok, st, run, _ = _adopt(tmp_path, monkeypatch, relay, part="G5V-1-DC5", maker="Omron", designator="K1", lines=(),
+                            review=["pitch: the drawing gives 2.54 mm, cross-check: the second read 2.5 mm"])
+    assert not ok and not run.fp and "so its holes do not confirm the land" in st["tried"][-1], st["tried"]
     # a note that the drawing's own count of pins is not the pin table's: its holes confirm no land
     ok, st, run, _ = _adopt(tmp_path, monkeypatch, relay, part="G5V-1-DC5", maker="Omron", designator="K1", lines=(),
                             review=["pin count: drawing says 8, pin table has 6"])

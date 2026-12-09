@@ -3158,7 +3158,8 @@ class Run:
         land is never looked up by the name the read gave its package. Nothing is put when the read may not be this
         part's (UNSURE_READ), when the read is not sure of its own holes, pitch or housing (_read_doubt: a value with
         no source, pages cited that were not sent, the pitch in doubt, a value its datasheet prints otherwise, the
-        hole, pitch or housing not found: its holes are then no evidence; a note of its symbol's is none of them),
+        hole, pitch or housing not found: its holes are then no evidence; a note of its symbol's, or its
+        cross-check's summary of what another source agreed with, is none of them),
         when no land or more than one fits, when the land's name gives another pitch than the read (PITCH_TOL; its
         holes are compared by holes_agree), when the land of a longer type than the one printed fits as well and the
         type's cell may wrap before its last part (KiCadLibrary.longer_types; type_lands' cut), or when no symbol would
@@ -4823,7 +4824,10 @@ PITCH_TOL = 0.015
 # review 2026-12-09 F2, review 2 N3): a value with no source (ds_route.INCOMPLETE), pages cited in any wording ('cited
 # pages [9]'), the pitch or a spacing in doubt, a value its own datasheet prints otherwise ('pitch (e) differs from the
 # dimension table', 'pin_count 2 differs from the ordering table'). Not the notes of its symbol (review 2 N2: 'symbol:
-# pins missing' of a relay numbered 1, 2, 5, 6, 9, 10 says nothing of its holes), nor those that find a pitch unusual
+# pins missing' of a relay numbered 1, 2, 5, 6, 9, 10 says nothing of its holes), nor its cross-check's summary, which
+# says what another source agreed with ('cross-check: self-checked only: second read (your assistant) agrees (package
+# type, pin count, pitch, ...)' on the same relay; the land is that other source here, and the unresolved entries the
+# summary repeats are read from the spec), nor those that find a pitch unusual
 # for a package family, which every 5.08 and 7.62 mm read carries ('pitch: 5.08 mm is implausible (unit mislabelled?)',
 # 'not a standard pitch': its holes are compared with the land's all the same)
 READ_DOUBT = re.compile(r"\bcit\w* pages?\b|\bpitch(?:es)?\b|\bspacing\b|\bdiffers? from\b", re.I)
@@ -4838,7 +4842,7 @@ def _read_doubt(res):
     note ('not found: ...' for what it lists as not found), or None."""
     from . import ds_route as DR
     for r in map(str, res.get("needs_review") or ()):
-        if re.match(r"\s*symbol:", r, re.I):
+        if re.match(r"\s*(?:symbol|cross-check):", r, re.I):
             continue
         if DR.INCOMPLETE.search(r) or READ_DOUBT.search(r) and not PITCH_UNUSUAL.search(r):
             return r
