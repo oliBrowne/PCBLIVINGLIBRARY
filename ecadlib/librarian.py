@@ -1070,7 +1070,7 @@ def sensor_hold(st, item, ln, row, kind):
         st["verify"].append(f"part kind: filed as {SP.SENSOR_SYMBOL[kind]} but the part search says {said}: check which part it is")
 
 
-def chip_size_clash(st, item, ln):
+def chip_size_clash(st, item, ln, row=None):
     """'footprint: ...' when the land built is a chip size and the BOM's description or value cell names another one
     (footprint C_0402_1005Metric, description 'CAP CER 0.1UF 50V X7R 0603'): a copy-paste slip in one of the two, so
     a person says which. Only lands whose source names the land (kicad:Lib:R_0603_1608Metric, standard:...) are read:
@@ -1078,8 +1078,9 @@ def chip_size_clash(st, item, ln):
     sizes holds only when neither is the land's ('0805/1206' on an 0402). A Value that is only a number ('1210', a
     1210 ohm resistor) is a value, not a size.
     A fuse's land read from its datasheet with the generic two-pin symbol in place of a pin list (two_pad_symbol) has
-    no size to compare: a size the BOM's description or value, or the part search's package, names holds it (review
-    2026-12-07: nothing but the read and the PDF's own printed land numbers stands behind such a land)."""
+    no size to compare: a size the BOM's description or value, or the part search's package or description (row: its
+    listing; a Mouser row has no package), names holds it (review 2026-12-07: nothing but the read and the PDF's own
+    printed land numbers stands behind such a land; second review 2026-12-09: the description was never read)."""
     from . import stdparts as SP
     fp = st.get("footprint") or {}
     src = str(fp.get("origin") or fp.get("source") or "")   # origin: what a shared-store record was made from
@@ -1092,7 +1093,9 @@ def chip_size_clash(st, item, ln):
     if (not have or str(have).startswith("conflict")) and not generic:
         return None
     for label, text in (("description", ln.get("description")), ("description", item.get("description")),
-                        ("value", ln.get("value"))) + ((("search", st.get("search_case")),) if generic else ()):
+                        ("value", ln.get("value"))) + ((("search", st.get("search_case")),
+                                                        ("search description", (row or {}).get("src_description")))
+                                                       if generic else ()):
         text = str(text or "").strip()
         if not text or label == "value" and re.fullmatch(r"\d+", text):
             continue
@@ -1101,9 +1104,10 @@ def chip_size_clash(st, item, ln):
             named = set(re.findall(r"(?<![\d.])(0201|0402|0603|0805|1008|1206|1210|1812|2010|2512)(?![\d.])", text))
             said = None if have in named or not named else "/".join(sorted(named))
         if said and generic:
+            who = {"search": "the part search package", "search description": "the part search description"}.get(
+                label, "the BOM " + label)
             return (f"footprint: the land was built from the datasheet read (with the generic {generic} symbol), which "
-                    f"names no size, but {'the part search package' if label == 'search' else 'the BOM ' + label} says "
-                    f"{said} ({text!r}): check that the land is a {said}'s")
+                    f"names no size, but {who} says {said} ({text!r}): check that the land is a {said}'s")
         if said and said != have:
             return (f"footprint: the land built is {have} ({built}) but the BOM {label} says {said} "
                     f"({text!r}): check which size the part is")
@@ -1781,7 +1785,7 @@ def line_clashes(st, item, ln, row, kind, rerun=False):
     # maker land was confirmed to be that package's): a clash the standard land had still holds the part
     cst = dict(st, footprint=st["maker_land_from"]) if st.get("maker_land_from") else st
     try:
-        size = chip_size_clash(cst, item, ln)
+        size = chip_size_clash(cst, item, ln, row)
     except Exception as e:                           # noqa: BLE001 -- on a re-run too: a check's own failure holds
         size = f"check: the chip size check could not read this line ({type(e).__name__}): check the part by hand"
     now = list(dict.fromkeys(c for c in [size] + _clashes(cst, item, ln, row, kind) if c))

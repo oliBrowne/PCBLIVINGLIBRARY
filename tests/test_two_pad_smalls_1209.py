@@ -182,6 +182,24 @@ def test_a_fuse_land_read_with_the_generic_symbol_is_held_on_a_size_the_bom_name
     assert "0603" in L.chip_size_clash(std, {}, {"description": "Fuse 0603"})
 
 
+
+def test_a_fuse_land_read_with_the_generic_symbol_is_held_on_a_size_the_part_search_describes():
+    """Second review 2026-12-09: the size check read the part search's package but never its description, and a
+    Mouser row has no package: '1206' in the description left a fuse read from its datasheet ready on a land of
+    another size."""
+    from ecadlib import librarian as L
+    st = {"footprint": {"source": DS}, "symbol": {"source": "standard:Fuse"}, "verify": []}
+    row = {"src_description": "FUSE BRD MNT 2A 125VAC 63VDC 1206"}
+    msg = L.chip_size_clash(st, {}, {}, row)
+    assert msg and "the part search description says 1206" in msg and "datasheet read" in msg, msg
+    assert msg in L.line_clashes(dict(st), {}, {}, row, "F")         # the hold the run writes
+    for desc in ("FUSE BRD MNT 2A 125VAC/VDC 2SMD", "Surface Mount Fuses OMF 125V 1.25A", ""):   # the won fuses' own
+        assert L.chip_size_clash(st, {}, {}, {"src_description": desc}) is None, desc
+    assert L.chip_size_clash(st, {}, {}) is None and L.chip_size_clash(st, {}, {}, None) is None
+    # a land with a size of its own is compared with the BOM's words only, as before
+    std = {"footprint": {"source": "standard:Fuse:Fuse_0603_1608Metric"}, "symbol": {"source": "standard:Fuse"}}
+    assert L.chip_size_clash(std, {}, {}, row) is None
+
 @lite
 def test_the_harness_parts_the_review_released_on_a_read_s_land_are_held(tmp_path, monkeypatch):
     """review t4_349 / t4_case: the read faked as 0451002.MRL's 6.1 x 2.69 mm land, its land-text check 'agreed'."""
