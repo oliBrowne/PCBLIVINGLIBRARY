@@ -292,7 +292,7 @@ def kind_of(text, designator="", pins=()):
     d = d.group(0) if d else ""
     if re.search(r"\b(DUAL|ARRAY|PAIR|COMPLEMENTARY|BRIDGE|DOUBLE|QUAD|TRIPLE)\b|\b2[NP]-?CH|2\s*X\s*[NP]|\b2\s*-?(NPN|PNP)\b|\bNPN\s*[/+]\s*PNP|\bPNP\s*[/+]\s*NPN", t):
         return "dual"
-    if re.search(r"\b(OSCILLATOR|XO|TCXO|VCXO|OCXO)\b", t):
+    if re.search(r"\b(OSCILLATORS?|OSC|XO|TCXO|VCXO|OCXO|VCTCXO)\b", t):   # ('CRYSTAL OSCILLATORS', 'XTAL OSC ...': no crystal)
         return "other"
     if re.search(r"\bCRYSTAL|\bXTAL|RESONATOR|\bCERAMIC RES\b", t) or d in ("Y", "X", "XTAL") and not t:   # (DigiKey: 'CERAMIC RES 8.0000MHZ')
         return "crystal"
