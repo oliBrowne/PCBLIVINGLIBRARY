@@ -233,12 +233,16 @@ def request(base, job):
                "earlier answer. If you answered this part's first read in this conversation, have a fresh session "
                "or sub-agent answer this one. A disagreement holds the part for a person, which is safe; a copied "
                "answer agrees with any mistake.", ""]
-    elif job.get("earlier_keys") and not str(job.get("key") or "").startswith(KINDS):   # a wider step of the part's
-        #                                                      route (more pages), never a pin drawing read
+    elif job.get("earlier_keys") and not str(job.get("key") or "").startswith(KINDS) and isinstance(
+            prev := ((job.get("route") or {}).get("attempts") or [None])[-1], dict) and prev.get("pages") != (
+            len(job["offset"]) if isinstance(job.get("offset"), list) else "all"):   # a wider step of the part's
+        #   route (more pages), never a pin drawing read, nor the next model of a ladder on the same pages (2026-12-09)
         md += ["## A read of more pages", "",
-               "This part was read before from fewer pages, and that read left something out, so more pages are sent "
-               "here. Read these pages afresh: the earlier answer written here again is not taken (it is set aside as "
-               f"{COPIED} and this read is asked for again).", ""]
+               "This part was read before from fewer pages, and that answer fell short of ecadlib's checks, so more "
+               "pages are sent here. Read these pages afresh and cite every value by its page number in this sent.pdf. "
+               "The earlier answer written here again, citing a page number that is another page here, is not taken "
+               f"(it is set aside as {COPIED} and this read is asked for again). A value these pages do not print "
+               "either still stays out: that answer is taken.", ""]
     refused = refused_before(job)
     if refused:                                              # the checks' reasons, as a paid read's feedback turn gets them
         md += ["## Your earlier answer was refused", "",

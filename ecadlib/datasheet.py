@@ -7571,25 +7571,29 @@ class Reader:
         return (lambda body: cl.messages(body, {})), cl
 
     def _copied_answer(self, job, msg):
-        """reader = "assistant": is this step's answer the answer an earlier step of the part's route got, sent again
-        (the same JSON, however it is laid out)? -> that step's key, or None. A wider step is asked only because the
-        narrower read left something out, so its answer given again reads none of the pages added for it: W25Q64JVSSIQ
-        (1000-part review 2026-12-06), whose 28-page read's answer.json was its 6-page answer word for word, drawing
-        page and all unread, and the part was held on the first read's gaps. Five wider reads of that run were such
-        copies. Nothing is changed here (_ask sets the file aside and asks again)."""
+        """reader = "assistant": is this step's answer an earlier step's answer sent again, one that cannot answer this
+        step's pages? -> that step's key, or None. That is the same JSON (however it is laid out) citing a page by its
+        number in the earlier read's sent.pdf where this read's sent.pdf has another datasheet page (or none) under
+        that number: W25Q64JVSSIQ and LCMXO2-1200HC (1000-part review 2026-12-06), whose wider reads' answer.json was
+        the narrower answer word for word (LCMXO2's pages 19/20/21 were datasheet 92/97/98 in its 37-page read, 50/90/91
+        in the 40-page one), the pages added unread. The same answer citing the same datasheet pages, or none, can be
+        an honest one (the pages added do not print what was missing): it is taken, and the route holds the part on it
+        (_wider_futile: it fell short the same way). Round 1 set every same answer aside, so such a part waited for
+        ever (review 2026-12-09). Nothing is changed here (_ask sets a copy aside and asks again)."""
         try:
             got = json.loads(msg["content"][0]["text"])
-        except (KeyError, IndexError, TypeError, ValueError):
+            cited = {p for p in _cited_pages(parse_message(msg)) if isinstance(p, int) and not isinstance(p, bool)}
+        except (KeyError, IndexError, TypeError, ValueError, DatasheetError):
             return None
         for k in job.get("earlier_keys") or ():
             rec = self.results.get(k)
-            if not rec or (rec.get("page_offset") == job.get("offset") and str(k)[:16] == str(job["key"])[:16]):
-                continue                              # the same pages of the same PDF asked again (a ladder's next
-            try:                                      # model): not a read of more pages
-                if json.loads(rec["message"]["content"][0]["text"]) == got:
-                    return k
+            try:
+                same = bool(rec) and json.loads(rec["message"]["content"][0]["text"]) == got
             except (KeyError, IndexError, TypeError, ValueError):
                 continue
+            was = lambda p: _pg(p, rec.get("page_offset"))
+            if same and any(was(p) is not None and was(p) != _pg(p, job.get("offset")) for p in cited):
+                return k
         return None
 
     def _ask(self, job):
@@ -7602,18 +7606,29 @@ class Reader:
             here = DA.folder(self.assistant, job)
             self.assistant_asked.add(here.name)
             copied = msg is not None and self._copied_answer(job, msg)
+            aside = None
             if copied:                                # an earlier step's answer sent again for this step's pages: not
-                try:                                  # an answer to it. Set aside, so the folder waits again
-                    (here / "answer.json").replace(here / DA.COPIED)
-                except OSError:
-                    pass
+                src, err = here / "answer.json", None   # an answer to it. Set aside, so the folder waits again; under
+                for n in range(1, 10):                # another name when that one cannot be replaced (open in a
+                    name = DA.COPIED if n == 1 else DA.COPIED.replace(".json", f".{n}.json")   # program that locks
+                    try:                              # it, or not a file). Never left in place: the read would be
+                        src.replace(here / name)      # listed nowhere while the part said it waited (2026-12-09)
+                        aside = name
+                        break
+                    except OSError as e:
+                        err = e
+                if aside is None:                     # (no "; " in it: a review line splits there)
+                    raise DatasheetError(f"the answer.json in datasheet/assistant/{here.name} is this part's earlier "
+                                         "answer sent again for more pages, and it could not be set aside ("
+                                         f"{getattr(err, 'strerror', None) or type(err).__name__}): delete it, or "
+                                         "write this read's own answer there, and run again")
                 msg = None
             if msg is None:
                 d = DA.request(self.assistant, job)
                 line = DA.pending_line(self.assistant, job, d)
                 if copied:                            # (no "; " in it: a review line splits there)
-                    line += (" (the answer.json it had was this part's earlier read of fewer pages sent again, set "
-                             f"aside as {DA.COPIED}: read these pages afresh)")
+                    line += (" (the answer.json it had was this part's earlier answer sent again, citing that read's "
+                             f"page numbers, set aside as {aside}: read these pages afresh)")
                 raise AssistantPending(line, rid=d.name)
             return msg
         from .llm import run as LR

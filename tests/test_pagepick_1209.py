@@ -2,10 +2,15 @@
 shown on the kind of datasheet or answer that exposed it, with the cases that must not change next to it. The page
 texts are SYNTHETIC, laid out like the makers' pages, not copies.
     python3 -m tests.run_all test_pagepick_1209"""
-import copy
+import copy, json, tempfile
+from pathlib import Path
 
-from ecadlib import datasheet as D
-from tests import test_datasheet as TD
+from ecadlib import datasheet as D, ds_assistant as DA
+from tests import test_datasheet as TD, test_ds_route as TR
+from tests.fixtures_lite import lite
+
+URL, PART, HINT = "https://a/ldo.pdf", "TESTLDO-H33TRG1", "SOT-223-3_TabPin2"
+ASSIST = {"datasheet": {"reader": "assistant"}}          # free reads, the default page budget (6)
 
 
 # ---------------------------------------------------------------- a package name's pin count after its outline number
@@ -28,6 +33,147 @@ def test_a_product_or_series_number_after_words_that_are_no_package_is_still_no_
                  "NX3225GA-16.000M-STD-CRG-2", "XPEBWT-L1-0000-00E51", "IND-2.2UH-VLS3015CX-2R2M-1", "LB Q39G-L2N2-35-1",
                  "MLX90614ESF-BAA-000-TU", "ECS-2520MV-250-BN-TR"):
         assert D.name_facts(name)["count"] is None, (name, D.name_facts(name)["count"])
+
+
+
+# ---------------------------------------------------------------- a wider read's answer that is the narrower one again
+def _run(d, data, rules=ASSIST):
+    """One run in reader = "assistant" mode -> (result, None), or (None, the request folder the part waits on)."""
+    rd = TR.reader(d, {URL: data}, rules=rules)
+    try:
+        return rd.read_now(rd.job(PART, [(URL, "BOM")], HINT)), None
+    except D.AssistantPending as e:
+        return None, DA.root(Path(d) / "out") / e.rid
+
+
+def _answer(f, ext, indent=None):
+    (f / "answer.json").write_text(json.dumps(ext, indent=indent), encoding="utf-8")
+
+
+def test_the_same_answer_to_a_wider_read_citing_the_same_datasheet_pages_is_taken():
+    """A 30-page PDF read from 5 pages (1, 2, 11, 13, 19), then whole. The first answer leaves the body length out and
+    cites page 1, which is datasheet page 1 in both reads: the whole PDF's honest answer can be the same JSON (the
+    length is printed nowhere). Round 1 set it aside and asked again on every run, so the part never settled; it is
+    taken now and the part is held on it, as before round 1."""
+    data = TR.pdf_lines(TR.ldo_pages(30))
+    with tempfile.TemporaryDirectory() as d:
+        _, f0 = _run(d, data)
+        _answer(f0, TR.INCOMPLETE)
+        _, f1 = _run(d, data)
+        assert f1 is not None and f1 != f0, (f0, f1)
+        _answer(f1, TR.INCOMPLETE, indent=2)
+        res, again = _run(d, data)
+        assert again is None and (f1 / "answer.json").is_file() and not list(f1.glob("answer.copied*")), again
+        route = res["sidecar"]["route"]
+        assert [a["verdict"] for a in route["attempts"]] == ["incomplete", "incomplete"], route
+        assert [a["pages"] for a in route["attempts"]] == [5, "all"], route
+        assert any("body_length" in r for r in res["needs_review"]), res["needs_review"]   # held on its gap
+
+
+def test_the_earlier_answer_citing_the_earlier_reads_page_numbers_is_asked_again():
+    """W25Q64JVSSIQ and LCMXO2-1200HC (2026-12-06): the wider read's answer.json was the narrower read's word for word,
+    its citations the narrower sent.pdf's numbers (LCMXO2: 19/20/21 = datasheet 92/97/98 there, 50/90/91 in the wider
+    read). Page 4 of the 5 pages sent is datasheet page 13 (the drawing); page 4 of the whole PDF is not."""
+    data = TR.pdf_lines(TR.ldo_pages(30))
+    lazy = TR.on_page(TR.INCOMPLETE, 4)
+    with tempfile.TemporaryDirectory() as d:
+        _, f0 = _run(d, data)
+        _answer(f0, lazy)
+        _, f1 = _run(d, data)
+        _answer(f1, lazy, indent=3)
+        res, again = _run(d, data)
+        assert res is None and again == f1, (res, again)
+        assert not (f1 / "answer.json").exists() and (f1 / DA.COPIED).is_file()
+        assert f1.name in DA.waiting(DA.root(Path(d) / "out"))
+        _answer(f1, TR.on_page(TR.GOOD, 13))                     # read afresh: the drawing is page 13 of the whole PDF
+        res, again = _run(d, data)
+        assert again is None and [a["verdict"] for a in res["sidecar"]["route"]["attempts"]] == ["incomplete", "ok"]
+
+
+def test_a_wider_read_that_changed_nothing_is_not_widened_again():
+    """The same answer taken again meets the rule of #372: the read before fell short the same way, so the route stops
+    and holds the part on it, saying why (round 1's set-aside hid it from that rule). Page budget 3: pages 1, 13 and
+    19, then 1, 2, 11, 13 and 19, then the whole PDF; the pin assignment on page 1, which both reads number 1."""
+    pages = TR.ldo_pages(30)
+    pages[0] = ["TESTLDO 1A low dropout regulator", "Pin Assignment", "(Top View)", "SOT223: 1 ADJ/GND 2 VOUT 3 VIN"]
+    data = TR.pdf_lines(pages)
+    rules = {"datasheet": {"reader": "assistant", "page_budget": 3}}
+    with tempfile.TemporaryDirectory() as d:
+        _, f0 = _run(d, data, rules)
+        _answer(f0, TR.INCOMPLETE)
+        _, f1 = _run(d, data, rules)
+        _answer(f1, TR.INCOMPLETE)
+        res, again = _run(d, data, rules)
+        assert again is None, again
+        route = res["sidecar"]["route"]
+        assert [a["pages"] for a in route["attempts"]] == [3, 5], route
+        assert "fell short the same way" in route["stopped"]["why"], route
+
+
+@lite
+def test_a_copy_that_cannot_take_the_usual_name_is_set_aside_under_another(tmp_path, monkeypatch):
+    """answer.copied.json open in a program that locks it (Windows) or not a file: answer.json was left in place, the
+    read listed nowhere as waiting, and the part said it waited (review 2026-12-09)."""
+    data = TR.pdf_lines(TR.ldo_pages(30))
+    lazy = TR.on_page(TR.INCOMPLETE, 4)
+    d = str(tmp_path)
+    _, f0 = _run(d, data)
+    _answer(f0, lazy)
+    _, f1 = _run(d, data)
+    _answer(f1, lazy)
+    (f1 / DA.COPIED).mkdir()                                     # cannot be replaced
+    res, again = _run(d, data)
+    assert res is None and again == f1 and not (f1 / "answer.json").exists(), (res, again)
+    assert (f1 / "answer.copied.2.json").is_file() and f1.name in DA.waiting(DA.root(tmp_path / "out"))
+
+
+@lite
+def test_a_copy_that_cannot_be_moved_at_all_stops_the_read_naming_the_file(tmp_path, monkeypatch):
+    data = TR.pdf_lines(TR.ldo_pages(30))
+    lazy = TR.on_page(TR.INCOMPLETE, 4)
+    d = str(tmp_path)
+    _, f0 = _run(d, data)
+    _answer(f0, lazy)
+    _, f1 = _run(d, data)
+    _answer(f1, lazy)
+    real = Path.replace
+
+    def locked(self, target):                                    # a read-only folder: nothing in it can be renamed
+        if Path(target).name.startswith("answer.copied"):
+            raise PermissionError(13, "Permission denied", str(target))
+        return real(self, target)
+    monkeypatch.setattr(Path, "replace", locked)
+    rd = TR.reader(d, {URL: data}, rules=ASSIST)
+    try:
+        rd.read_now(rd.job(PART, [(URL, "BOM")], HINT))
+    except D.AssistantPending as e:
+        raise AssertionError(f"said to wait on a read that is listed nowhere: {e}")
+    except D.DatasheetError as e:
+        msg = str(e)
+        assert f1.name in msg and "answer.json" in msg and "delete it" in msg and "; " not in msg, msg
+    else:
+        raise AssertionError("the copied answer was taken")
+    assert (f1 / "answer.json").is_file()                        # nothing lost: the person deletes it
+
+
+def test_the_more_pages_section_is_written_only_for_a_read_of_other_pages():
+    """request.md's "A read of more pages" was written for a ladder step on the same pages too (another model, the
+    same 5 pages), and said the earlier read "left something out" after a misread value as well."""
+    data = TR.pdf_lines(TR.ldo_pages(30))
+    with tempfile.TemporaryDirectory() as d:
+        _, f0 = _run(d, data)
+        _answer(f0, TR.on_page(TR.INCOMPLETE, 4))
+        _, f1 = _run(d, data)
+        md = (f1 / "request.md").read_text(encoding="utf-8")
+        assert "## A read of more pages" in md and "page number in this sent.pdf" in md, md
+        assert "fell short of ecadlib's checks" in md and "left something out" not in md, md
+        base = DA.root(Path(d) / "out")
+        job = json.loads((f1 / "job.json").read_text(encoding="utf-8"))
+        five = {"part": PART, "key": "k-ladder-same-pages", "earlier_keys": [job["key"]], "offset": [1, 2, 11, 13, 19],
+                "level": 0, "data": data, "route": {"attempts": [{"pages": 5, "verdict": "failed", "why": ["x"]}]}}
+        md = (DA.request(base, five) / "request.md").read_text(encoding="utf-8")
+        assert "## A read of more pages" not in md, md
+
 
 
 if __name__ == "__main__":
