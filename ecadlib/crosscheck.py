@@ -722,14 +722,16 @@ def compare(first, second, kind="read"):
     if kind == "read" and first.get("pad_layout"):     # pads the read placed one by one, against the second read's
         if second.get("pad_layout"):
             # the pads turn with the body: a second read that gives the same body and the pads a quarter turn against
-            # it agrees on neither land (one read has its copper across the body). A square body, or one either read
-            # leaves out, does not say which way round
+            # it agrees on neither land (one read has its copper across the body). Only a square body does not say
+            # which way round. Review 2026-12-06 (D2): a body number either read leaves out says nothing either, and
+            # a second read that gave one number and the pads across the first read's body agreed; a quarter turn now
+            # needs both reads to give both body numbers (square, or swapped with the pads)
             nom = lambda v: v[0] if isinstance(v, (tuple, list)) and v and _num(v[0]) else \
                 (_val(v) or (None,))[0]
-            bl, bw = nom(first.get("body_length")), nom(first.get("body_width"))
-            square = bl is None or bw is None or abs(bl - bw) <= 0.1 or \
-                nom(second.get("body_length")) is None or nom(second.get("body_width")) is None
-            turns = (0, 1, 2, 3) if square else (1, 3) if "body" in turned else (0, 2)
+            body = [nom(r.get(k)) for r in (first, second) for k in ("body_length", "body_width")]
+            whole = None not in body
+            square = whole and abs(body[0] - body[1]) <= 0.1 and abs(body[2] - body[3]) <= 0.1
+            turns = (0, 1, 2, 3) if square else (1, 3) if whole and "body" in turned else (0, 2)
             put("pads", *pads_alike(first["pad_layout"], second["pad_layout"], turns))
         else:
             rec["not_compared"].append("pads")
@@ -1298,8 +1300,7 @@ def land_second(reader, job, res, text, model):
         return {"source": "second read", "status": "unchecked", "why": "the built land is not numbered SMD pads only",
                 "compared": [], "agreed": [], "disagreed": [], "not_compared": ["pads"]}
     first = dict(critical(res["spec"]), pads_read=True, pad_layout=layout)
-    read = (res.get("sidecar") or {}).get("pins") if (res.get("sidecar") or {}).get("merged_pins") else None
-    pins = pdf_bars(job, [(p["num"], p["name"]) for p in (read or (res.get("symbol") or {}).get("pins") or [])])
+    pins = read_pins(job, res)
     return second_read(reader, job, first, pins, model)
 
 
@@ -1346,7 +1347,9 @@ def held_anyway(reader, job, res):
     fp-edit), so it counts only when none of them can apply: no standard table names its package (the caller's
     check), stdparts identifies no package or tab from it, no plain DIP whose pitch or body the read gives (a DIP
     read with neither is held for a person whatever a second read says: nothing to compare), and no fp-edit is saved
-    for the part. Then a second read cannot change the outcome."""
+    for the part. Then a second read cannot change the outcome. An in-line bridge whose case gets KiCad's land
+    (bridge_possible) is a rescue too: it is built and released like any read (Oliver 2026-12-08), so the second read
+    that can release it is paid for."""
     from . import ds_route as DR, stdparts as SP
     hold = DR.hold_reasons(res, job.get("fp_needed"))
     if not hold:
@@ -1355,7 +1358,8 @@ def held_anyway(reader, job, res):
     known = list((res.get("sidecar") or {}).get("package_from_pdf") or [])
     try:
         if SP.identify(spec, known[0] if len(known) == 1 else None)[0] or \
-                SP.identify_tab(spec, [(q.get("num"), q.get("name")) for q in pins], job.get("package"))[0]:
+                SP.identify_tab(spec, [(q.get("num"), q.get("name")) for q in pins], job.get("package"))[0] or \
+                bridge_possible(reader, job, res):    # KiCad's land for a bridge's case (librarian.bridge_land)
             return None
         if dip_possible(reader, job, spec, pins) and any(spec.get(k) is not None for k in DIP_CONFIRMS):
             return None                               # a plain DIP drawn nowhere: KiCad's DIP land (librarian.dip_land);
@@ -1373,15 +1377,35 @@ def held_anyway(reader, job, res):
     return "; ".join(hold[:3])
 
 
+def bridge_possible(reader, job, res):
+    """Will librarian.bridge_land build KiCad's land for this read's in-line bridge case (stdparts.bridge_job, on the
+    same inputs: the job's BOM and part search words, the reader's [datasheet] standard_land)? Never with a person's
+    fp-edit saved for the part: the librarian then builds the edited read's own pads (review 2026-12-08)."""
+    from . import stdparts as SP
+    if str((getattr(reader, "cfg", None) or {}).get("standard_land") or "auto") == "off" or \
+            job.get("fp_needed") is False:
+        return False
+    try:                                              # (an edit that changes nothing is none: librarian.put_datasheet)
+        from . import fp_edit as FE
+        if FE.apply(FE.for_part(FE.load(reader.out), job.get("name"), job.get("part")), res)[1]:
+            return False
+    except Exception:                                 # noqa: BLE001 -- no edits to read: none saved
+        pass
+    try:
+        return bool(SP.bridge_job(res.get("spec") or {}, [(q.get("num"), q.get("name")) for q in
+                                                          (res.get("symbol") or {}).get("pins") or []], job)[0])
+    except Exception:                                 # noqa: BLE001 -- an odd read: no rescue
+        return False
+
+
 def run(reader, job, res, model):
     """Cross-check the read `res` (datasheet.process()) of `job` -> record or None (off). The caller holds the part
     when record["status"] == "disagreed"."""
     mode = mode_of(reader.cfg)
     if mode == "off":
         return None
-    # the pin table as read (a merged pad's symbol has one pin for the leads joined to the pad: datasheet.merge_pins)
-    read = (res.get("sidecar") or {}).get("pins") if (res.get("sidecar") or {}).get("merged_pins") else None
-    first_pins = pdf_bars(job, [(p["num"], p["name"]) for p in (read or (res.get("symbol") or {}).get("pins") or [])])
+    first_pins = read_pins(job, res)
+    filed = (res.get("sidecar") or {}).get("pinout_file")   # the symbol's pins are the maker's pin-out file's
     if mode == "auto" and job.get("fp_needed") is False:
         out = {"mode": mode, "status": "skipped", "why": "the footprint comes from another source", "checks": []}
         if first_pins:                                # the symbol is still the read's own: its names are unchecked
@@ -1427,13 +1451,21 @@ def run(reader, job, res, model):
     # (unresolved) is still held: librarian.standard_land builds the table's land only when a standard package fits
     # the read, and otherwise the read's own pads (VEML7700-TR on Haiku 5.5, 2026-11-20: height and lead span left
     # blank, no standard package, its pad table built as read)
-    pads_unchecked = first.get("pads_read") and not standard and "agreed" in ok and not any(c["status"] == "agreed" for c in pad_checks(checks, first))
+    # A bridge whose case gets KiCad's land (bridge_possible) builds none of the read's pads either: its guessed table
+    # goes (librarian.bridge_land). The waiver is marked: were the read's own pads built after all, the record is no
+    # agreement for them (built_from_read)
+    pads_unchecked = first.get("pads_read") and not standard and "agreed" in ok and \
+        not any(c["status"] == "agreed" for c in pad_checks(checks, first))
+    waived = bool(pads_unchecked) and bridge_possible(reader, job, res)
+    pads_unchecked = pads_unchecked and not waived
     if pads_unchecked:
         ok = [s for s in ok if s != "agreed"]
     status = "disagreed" if "disagreed" in st else "agreed" if "agreed" in ok \
         else "self-checked" if not first.get("sides") and any(c["status"] == "agreed" for c in strong) or \
         any(c["status"] == "agreed" and c.get("same_pages") for c in checks) else "unchecked"
     out = {"mode": mode, "status": status, "checks": checks}
+    if waived:
+        out["pads_waived"] = "bridge"
     # a footprint built from the read's own numbers is confirmed only when every number that places or sizes a pad
     # was compared (review 2026-11-23, 1.7 / 1.8). What no agreeing source gave is listed; the status stays "agreed"
     # only while a checked standard land may be built in place of the read's pads (the librarian then decides:
@@ -1453,9 +1485,24 @@ def run(reader, job, res, model):
         out["pads"] = PADS_UNCHECKED
     if first_pins:
         out["pins"] = pins_status(checks)
+    if filed:                                         # a second read compares only the balls the datasheet names: the
+        out["pins"] = "file"                          # file's names wait for a person (datasheet.pinout_file)
+        out["pins_file"] = filed
     if standard:
         out["standard"] = standard
     return out
+
+
+def read_pins(job, res):
+    """The read's pin table as [(num, name)], to compare with a second read: the pins the datasheet itself names. A
+    merged pad's symbol has one pin for the leads joined to the pad (datasheet.merge_pins): the table as read; a
+    symbol whose pins came from the maker's pin-out file (datasheet.Reader._pinout_pins): the few the datasheet
+    named, never the file's (a second read of the same datasheet names only those)."""
+    side = res.get("sidecar") or {}
+    if side.get("pinout_file"):
+        return pdf_bars(job, [(str(n), str(s or "")) for n, s in side.get("pins_own") or []])
+    read = side.get("pins") if side.get("merged_pins") else None
+    return pdf_bars(job, [(p["num"], p["name"]) for p in (read or (res.get("symbol") or {}).get("pins") or [])])
 
 
 def uncompared(first, checks):
@@ -1470,15 +1517,16 @@ def uncompared(first, checks):
 
 def standard_possible(job, res, pins=None, reader=None):
     """Can the librarian build a checked standard land in place of this read's own pads (librarian.put_datasheet:
-    stdparts.identify, identify_tab, the DIP rescue)? False when stdparts names none or cannot judge the read: then the
-    read's own numbers are all the footprint can come from."""
+    stdparts.identify, identify_tab, the DIP rescue, KiCad's land for a bridge's case)? False when stdparts names none
+    or cannot judge the read: then the read's own numbers are all the footprint can come from."""
     from . import stdparts as SP
     spec = res.get("spec") or {}
     known = list((res.get("sidecar") or {}).get("package_from_pdf") or [])
     try:
         return bool(SP.identify(spec, known[0] if len(known) == 1 else None, job.get("maker"))[0]
                     or SP.identify_tab(spec, pins, job.get("package"))[0]
-                    or dip_possible(reader, job, spec, (res.get("symbol") or {}).get("pins") or []))
+                    or dip_possible(reader, job, spec, (res.get("symbol") or {}).get("pins") or [])
+                    or reader is not None and bridge_possible(reader, job, res))
     except Exception:
         return False
 
@@ -1498,8 +1546,11 @@ def dip_possible(reader, job, spec, pins):
 def built_from_read(rec):
     """The cross-check record of a footprint the librarian builds from the read's own numbers (no checked standard
     land, no settle): an agreement that left a number the pads stand on uncompared (rec["uncompared"]) is no
-    agreement for that footprint, so it is "self-checked" and waits for a person (review 2026-11-23, 1.7)."""
-    if rec and rec.get("status") == "agreed" and (rec.get("uncompared") or rec.get("unresolved")):
+    agreement for that footprint, so it is "self-checked" and waits for a person (review 2026-11-23, 1.7). So is one
+    whose unchecked pads were waived for KiCad's bridge land (pads_waived), when the read's own pads are built
+    instead."""
+    if rec and rec.get("status") == "agreed" and (rec.get("uncompared") or rec.get("unresolved") or
+                                                  rec.get("pads_waived")):
         return dict(rec, status="self-checked", built="read")
     return rec
 
@@ -1528,6 +1579,7 @@ def pins_status(checks):
 
 
 PINS_UNCHECKED = "pin names not compared with any second source (only the package was checked)"
+PINS_FILE = "pin names from the maker's pin-out file (a second read compares only the balls the datasheet names)"
 
 
 SWAPPED = "the same with length and width swapped"
@@ -1656,7 +1708,8 @@ def summary_line(rec):
     """One line for review lists: what was compared with what, and every value on both sides."""
     if not rec:
         return "not cross-checked"
-    tail = (f"; {PINS_UNCHECKED}" if rec.get("pins") == "unchecked" else "") + \
+    tail = (f"; {PINS_UNCHECKED}" if rec.get("pins") == "unchecked" else f"; {PINS_FILE}" if rec.get("pins") == "file"
+            else "") + \
         (f"; held: {rec['pads']}" if rec.get("pads") else "") + \
         (f"; {uncompared_line(rec)}" if rec.get("uncompared") or rec.get("unresolved") else "")
     if rec["status"] == "skipped":
@@ -1694,7 +1747,8 @@ def report_md(rec):
             "self-checked": "self-checked only (no independent second source)", "skipped": "not needed"}.get(rec["status"], rec["status"])
     out = ["", f"## Cross-check: {word}", "", f"Setting: [datasheet] cross_check = {rec['mode']}", ""]
     pins = ["", f"Symbol pin names: {PINS_UNCHECKED}. **Check them against the datasheet's pin table.**"] \
-        if rec.get("pins") == "unchecked" else []
+        if rec.get("pins") == "unchecked" else ["", f"Symbol pin names: {PINS_FILE}. **Check them against the file.**"] \
+        if rec.get("pins") == "file" else []
     if rec["status"] == "skipped":
         return out + [rec.get("why") or ""] + pins
     for c in rec.get("checks") or []:

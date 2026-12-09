@@ -107,6 +107,9 @@ DEFAULTS = {
                   # the second search, for a package drawing the datasheet does not have (after a read that left a
                   # dimension blank): billed like the first; off by default
                   "web_search_package": False,
+                  # ... and, with web_search on, for the pin-out file of a ball-grid part (an FPGA, a CPLD) whose
+                  # datasheet has no ball map: one search when its product page links none; billed like the first
+                  "web_search_pinout": True,
                   # last: open the link in your own browser and take the PDF from Downloads ("auto": when a person is
                   # watching the run in a terminal; "off"), waiting this long; "" = the system Downloads folder
                   "handoff": "auto", "handoff_wait_s": 180, "downloads_folder": "",
@@ -1045,6 +1048,10 @@ HELP = {
                             "$0.03 a part), counted in max_cost_usd (on by default; false = never search)",
     "datasheet.web_search_package": "also search for a package drawing the datasheet does not have, after a read that left "
                                     "a dimension blank; billed like the datasheet search (off by default)",
+    "datasheet.web_search_pinout": "with web_search on, also search for the maker's pin-out file of a ball-grid part "
+                                   "(an FPGA or CPLD) whose datasheet has no ball map, when its product page links "
+                                   "none; billed like the datasheet search; a file that reads is kept, a search that "
+                                   "found none is not made again for 30 days (on by default)",
     "datasheet.web_search_model": "model for the web search (\"\" = claude-haiku-5-5)",
     "datasheet.web_search_max_uses": "most searches per part (default 3; 0 = none)",
     "datasheet.cross_check_model": "model for the second read (\"\" = the model whose answer is checked; endpoint:model works)",

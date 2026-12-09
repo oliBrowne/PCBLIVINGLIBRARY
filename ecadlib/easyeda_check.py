@@ -69,6 +69,37 @@ def _pads(text):
     return [(str(p[0]), p[1], p[2], p[3], p[4]) for p in B.numbers(text)["pads"] if str(p[0] or "").strip()]
 
 
+def _pin_key(n):
+    """A read's pin number as compared with a land's: upper case, a number's leading zeros dropped (a datasheet that
+    prints "01" means pad 1, "A01" ball A1)."""
+    n = str(n).strip().upper()
+    return re.sub(r"^([A-Z]*)0+(?=[0-9])", r"\1", n)
+
+
+def read_pins_problem(text, pins, groups=()):
+    """The lead and ball numbers a datasheet read lists (pins: datasheet.read_pin_numbers, the read not built) against
+    the footprint's pad numbers -> a message, or None (no such pins, or a pad for each). A land with no pad for one of
+    them numbers the part otherwise than its datasheet read and the benchmark's maker lands (FDMT800100DC, 110-part
+    stand-in 2026-12-08: the read lists the bottom drain pad as 9, after the leads, as every exposed pad is numbered;
+    EasyEDA's land numbers it 8 and has no pad 9: built wrong). groups (datasheet.read_pin_groups): leads the read
+    joins with the exposed pad; a land that numbers such a group as one pad, with its lowest number and none of the
+    others, has them all (KiCad's TDSON-8-1). The read's tab, removed leads and mounting pads are left out of pins."""
+    want = [n for n in dict.fromkeys(str(x).strip() for x in pins or () if x is not None) if n]
+    if not want:
+        return None
+    nums = {p[0].strip() for p in _pads(text)}           # the land's numbers as written: "01" or "a1" is not pad 1
+    for g in groups or ():                                 # or A1 to the benchmark's scorer; the read's is (its print)
+        g = [_pin_key(x) for x in g if str(x or "").strip()] if isinstance(g, (list, tuple)) else []
+        if len(g) > 1 and g[0] in nums and not any(x in nums for x in g[1:]):
+            want = [n for n in want if _pin_key(n) not in g[1:]]
+    miss = [n for n in want if _pin_key(n) not in nums]
+    if not miss:
+        return None
+    more = f" and {len(miss) - 6} more" if len(miss) > 6 else ""
+    return (f"no pad {miss[0]}, a lead the datasheet's read lists" if len(miss) == 1 else
+            f"no pads {', '.join(miss[:6])}{more}, leads the datasheet's read lists")
+
+
 def count_problem(text, names):
     """The pin count the package names give against the footprint's pad numbers -> a message, or None (no count known,
     or the pads fit it). An exposed pad or tab numbered count + 1 (or a repeat of a lead's number) fits."""
