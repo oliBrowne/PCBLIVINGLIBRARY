@@ -1009,16 +1009,23 @@ def chip_size_clash(st, item, ln):
     a person says which. Only lands whose source names the land (kicad:Lib:R_0603_1608Metric, standard:...) are read:
     an EasyEDA source is its LCSC number (easyeda:C1206 is no size) and a datasheet read its file. A text naming two
     sizes holds only when neither is the land's ('0805/1206' on an 0402). A Value that is only a number ('1210', a
-    1210 ohm resistor) is a value, not a size."""
+    1210 ohm resistor) is a value, not a size.
+    A fuse's land read from its datasheet with the generic two-pin symbol in place of a pin list (two_pad_symbol) has
+    no size to compare: a size the BOM's description or value, or the part search's package, names holds it (review
+    2026-12-07: nothing but the read and the PDF's own printed land numbers stands behind such a land)."""
     from . import stdparts as SP
     fp = st.get("footprint") or {}
     src = str(fp.get("origin") or fp.get("source") or "")   # origin: what a shared-store record was made from
     built = src.split(":")[-1] if src.startswith(("kicad:", "standard:")) else ""
     have = SP.chip_size(built, strict=True) if built else None
-    if not have or str(have).startswith("conflict"):
+    sym = st.get("symbol") or {}
+    generic = str(sym.get("origin") or sym.get("source") or "")
+    generic = generic.split(":", 1)[-1] if src.startswith("datasheet:") and generic in \
+        {f"standard:{k}" for k in TWO_PAD_SYMBOLS} else ""
+    if (not have or str(have).startswith("conflict")) and not generic:
         return None
     for label, text in (("description", ln.get("description")), ("description", item.get("description")),
-                        ("value", ln.get("value"))):
+                        ("value", ln.get("value"))) + ((("search", st.get("search_case")),) if generic else ()):
         text = str(text or "").strip()
         if not text or label == "value" and re.fullmatch(r"\d+", text):
             continue
@@ -1026,9 +1033,15 @@ def chip_size_clash(st, item, ln):
         if said and str(said).startswith("conflict"):
             named = set(re.findall(r"(?<![\d.])(0201|0402|0603|0805|1008|1206|1210|1812|2010|2512)(?![\d.])", text))
             said = None if have in named or not named else "/".join(sorted(named))
+        if said and generic:
+            return (f"footprint: the land was built from the datasheet read (with the generic {generic} symbol), which "
+                    f"names no size, but {'the part search package' if label == 'search' else 'the BOM ' + label} says "
+                    f"{said} ({text!r}): check that the land is a {said}'s")
         if said and said != have:
             return (f"footprint: the land built is {have} ({built}) but the BOM {label} says {said} "
                     f"({text!r}): check which size the part is")
+    if generic:
+        return None
     if st.get("kind") in SENSOR_KINDS:          # a thermistor / varistor series' own size code (NCP15 is an 0402)
         mpn = _par(item).get("Manufacturer Part Number", "")
         size = SP.sensor_size(mpn)
@@ -3410,6 +3423,8 @@ class Run:
                                  mpn=mpn or None, maker=maker)
                     job["search_package"] = case_land(search_case(row)) or ""
                     job["search_description"] = str(row.get("src_description") or "")
+                    job["search_case"], job["bom_text"] = search_case(row), str(item.get("description") or "")   # (bridge_land)
+                    job["two_pad"] = two_pad_said(item, ln, row, mpn)   # a fuse, as a keyed run reads it (two_pad_symbol)
                     was, rd.cached_only = getattr(rd, "cached_only", False), True    # never a feedback turn: no key
                     try:
                         res = rd.cached(job)

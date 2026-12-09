@@ -3867,31 +3867,65 @@ def basic_span(spec, review):
 
 # ---------------------------------------------------------------- a two-terminal part with no polarity (a fuse)
 # What a read says when its two terminals are NOT interchangeable: a polarity, an anode or cathode, a + or - terminal,
-# a pin 1 or its mark. "non-polarized", "no polarity", a tolerance's +/- and a PTC's "positive temperature
-# coefficient" say none. Wide on purpose: a word too many only keeps the part held as it was
+# a pin 1 or its mark, a terminal named by a letter (pad K, terminal A, K / A), an input and an output side, a current
+# direction. "non-polarized", "no polarity", a tolerance's +/- and a PTC's "positive temperature coefficient" say
+# none. Wide on purpose: a word too many only keeps the part held as it was (review 2026-12-07 found "pin-1", "first
+# pin", "Pad K", "terminal A", "+ve side", "IN / OUT", "line side and load side", "marked end" taken for no polarity)
 POLARITY_SAID = re.compile(
     r"(?i)(?<!non-)(?<!non )(?<!non)(?<!un)(?<!not )(?<!bi)polari[sz]ed|(?<!no )(?<!non-)(?<!non )(?<!without )polarity|"
     r"cathode|anode|\bpositive\b(?!\s+temp)|\bnegative\b(?!\s+temp)|\bplus\b|\bminus\b|"
     r"\(\s*[+\u2212-]\s*\)|(?<![\w.+/\u00b1\u2212-])\+\s*(?:terminal|side|marks?|pads?|pins?|leads?|poles?|end|sign)\b|"
     r"\b(?:terminal|side|mark(?:ed)?|pad|pin|lead|pole|end|sign)\s*(?:is\s*)?\+(?![\w.+/\u00b1\u2212-])|"
-    r"\b(?:pin|pad|terminal|lead)\s*#?\s*(?:1|one)\b(?![.,]\d)|\bindex\b|\bdot\b|\bband\b|\bstripe\b|\bnotch|\bchamfer|"
-    r"\bbevel|\borientation\b|asymmetr|\bkeyed\b")
-# a pad's label that is a polarity by itself: "A" / "K", "+" / "-"
-POLARITY_LABEL = re.compile(r"(?i)^\s*(?:pad|pin|terminal)?\s*\(?\s*(?:[AKC]|[+\u2212-]|an|ca|cat|pos|neg)\s*\)?\s*$")
+    r"(?<![\w.])[+\u2212-]\s?ve\b|"
+    r"\b(?:pin|pad|terminal|lead|side|end)\s*[-_#]?\s*(?:1|one)\b(?![.,]\d)|\bfirst\s+(?:pin|pad|terminal|lead)\b|"
+    r"\b(?:pin|pad|terminal|lead|side|end|pole)s?\s*[-_#]?\s*\(?(?-i:[AKC])\d?\)?(?!\w|[.,]\d)|"
+    r"(?<![\w/])(?-i:[AK])\s*/\s*(?-i:[AK])(?![\w/])|\bin\s*/\s*out\b|\bout\s*/\s*in\b|=\s*(?:input|output|in|out)\b|"
+    r"\b(?:input|output|line|load|supply|source)[\s-]*(?:side|end|terminal|pad|pin|lead)s?\b|"
+    r"\bmark(?:ed|ing)?[\s-]*(?:side|end|terminal|pad|pin|lead)s?\b|\bmarks?\s+the\s+(?:input|output)\b|"
+    r"\b(?:current|flow)\s+direction\b|\bdirection\s+of\s+(?:the\s+)?(?:current|flow)\b|"
+    r"\bindex\b|\bdot\b|\bband\b|\bstripe\b|\bnotch|\bchamfer|\bbevel|\borientation\b|asymmetr|\bkeyed\b")
+# a pad's label that is a polarity or a terminal's name by itself: "A" / "K", "A1" / "K1", "+" / "-", "+V", "IN" /
+# "OUT", "VIN", "GND", "LINE" / "LOAD", "P1"
+POLARITY_LABEL = re.compile(r"(?i)^\s*(?:pad|pin|terminal)?\s*[-_#]?\s*\(?\s*(?:[AKC]\d?|[+\u2212-]\s*v?|v\s*[+\u2212-]|an|ca|"
+                            r"cat|pos|neg|in|out|v_?(?:in|out)|gnd|line|load|vcc|vdd|vss|vee|p\s*1)\s*\)?\s*$")
 # an unresolved entry that only says the pads (or terminals) carry no numbers: every word of it is one of these, and
 # it holds no digit ("pad 1 location", "pad numbering and pad width", "pad 2 position guessed" say more)
 NUMBERING_NOTE = frozenset("pad pads pin pins terminal terminals land lands numbering numbers number numbered unnumbered "
                            "not no none neither nor on in of by to for the a an this that these are is were was be shown "
                            "given printed marked labelled labeled indicated assigned defined stated identified drawn "
                            "drawing datasheet document figure layout pattern anywhere".split())
+# ... and each of its clauses speaks of the numbering, but for a remark in brackets that says only how or where it is
+# missing, after the numbering it qualifies: "pin numbering (not printed)", "pad numbering (not shown on the drawing)"
+NUMBERING_HOW = frozenset("not no none neither is are were was be shown given printed marked labelled labeled indicated "
+                          "assigned defined stated identified drawn anywhere".split())
+NUMBERING_WHERE = re.compile(r"\b(?:on|in|of|by)\s+(?:(?:the|this|that|a|an)\s+)?(?:drawing|datasheet|document|figure)\b")
 
 
 def numbering_note(u):
     """Does an unresolved entry only say that the drawing numbers no pad? ("pad numbering (pads not numbered on the
-    drawing)", "pin numbers not shown".) A word it does not know, or a digit, may be a second unknown: then no."""
-    words = re.findall(r"[^\W\d_]+", str(u).lower())
-    return bool(words) and not re.search(r"\d", str(u)) and all(w in NUMBERING_NOTE for w in words) \
-        and any(w.startswith("number") or w == "unnumbered" for w in words)
+    drawing)", "pin numbers not shown".) A word it does not know, or a digit, may be a second unknown: then no. So may
+    a clause of its own (review 2026-12-07: "land pattern not drawn, pads not numbered", "terminal not drawn; pad
+    numbering not shown" were taken whole): split at every mark between words (, ; : / & + . - brackets) and at "nor",
+    each clause must name the numbering, or be a bracketed remark of how or where only (NUMBERING_HOW) right after
+    the numbering it qualifies."""
+    text = str(u if u is not None else "").lower()
+    words = re.findall(r"[^\W\d_]+", text)
+    if not words or re.search(r"\d", text) or not all(w in NUMBERING_NOTE for w in words):
+        return False
+    numbered = lambda ws: any(w.startswith("number") or w == "unnumbered" for w in ws)
+    before = None                                     # the words of the last clause that named the numbering
+    for m in re.finditer(r"\(([^()]*)\)|[^()]+", text):   # (a bracket left open: its words are a clause of their own)
+        remark = m.group(1) is not None
+        for clause in re.split(r"[^\w\s'-]|_|\s-+\s|-{2,}|\bnor\b", m.group(1) if remark else m.group(0)):
+            ws = re.findall(r"[^\W\d_]+", clause)
+            if not ws:
+                continue
+            if numbered(ws):
+                before = ws
+            elif not (remark and before and numbered(before[-1:])
+                      and all(w in NUMBERING_HOW for w in re.findall(r"[^\W\d_]+", NUMBERING_WHERE.sub(" ", clause)))):
+                return False
+    return before is not None
 
 
 def polarity_marks(spec, ext):
@@ -4745,7 +4779,11 @@ def numbering_key(texts, mpn):
       series: a key of another series, 0452 or 0154, says nothing), and every other field but one is the part's, in place;
     - the part's code in that one field has the sample's form (digit for digit, letter for letter, the same
       punctuation), is 3 characters or more and no plain number or word (002., 2R5, 4K7: "100" or "TR" is in any
-      text), and the document prints it as a word of its own on another line;
+      text), and the document prints it as an entry of its list of codes: a word of its own on another line, where a
+      third line of the same shape (as far as the code) holds another code of that form, in the same place ("2.00
+      002. 125" with "3.00 003. 125 ..."; "2TE3 : ..." with "2WE3 : ..."). A code printed only in a sentence ("Rated up
+      to 125."), as a dimension ("+/- 0.4") or in a run of sizes on one line ("2.0X1.2 3.2X1.6") is no entry (review
+      2026-12-07: a later field that decides the land, named so, would let a sibling's sheet be read);
     - a sample of another length (0154 001. D R T L for 0154002.DRT) says nothing."""
     main = str(mpn or "").strip().upper()
     if not main or re.search(r"\s", main):
@@ -4769,8 +4807,12 @@ def numbering_key(texts, mpn):
         if form(code) != form(sample) or len(code) < 3 or \
                 not (re.search(r"[^A-Z0-9]", code) or (re.search(r"\d", code) and re.search(r"[A-Z]", code))):
             continue
-        if any(code in words for j, words in enumerate(lines) if j != i):
-            return " ".join(toks), code
+        shape = lambda words, n: [form(w) for w in words[:n]]
+        for j, words in enumerate(lines):
+            for p in (p for p, w in enumerate(words) if w == code and j != i):
+                if any(k not in (i, j) and len(row) > p and row[p] != code and shape(row, p + 1) == shape(words, p + 1)
+                       for k, row in enumerate(lines)):
+                    return " ".join(toks), code
     return None
 
 
@@ -4834,19 +4876,35 @@ def a_notice(texts):
     return why and why.replace("not a datasheet", "a notice, not a package drawing")
 
 
+def running_on(before, line):
+    """Does `line` go on with a sentence the line before it began? It starts with a lower-case letter, and `before` is
+    running text cut off mid-sentence: four words or more, 30 characters or more, ending on a lower-case letter (no
+    full stop, colon or comma). ICM-42688-P (2026-12-09): "designated by InvenSense in writing as subject to a" /
+    "specified Product / Process Change Notification Method". A title never starts so; nor does a line after a blank
+    line, a name ("Example Corp"), a salutation ("Dear valued customer") or a sentence that ended."""
+    before, line = str(before or "").strip(), str(line or "").strip()
+    return line[:1].isalpha() and line[:1].islower() and len(before.split()) >= 4 and len(before) >= 30 \
+        and before[-1:].isalpha() and before[-1:].islower()
+
+
 def not_a_datasheet(texts, rx=OTHER_DOC):
     """The reason when a PDF's first page opens as another kind of document (a heading in its first 400 characters: a
     change or discontinuation notice, a letter, a development board's sheet, a user guide or application note), else
     None. A heading is a line that starts with the phrase, or a short line (60 characters or less) that holds it; a
-    datasheet's "Evaluation Kit Available" banner or "see application note" link does not count.
+    datasheet's "Evaluation Kit Available" banner or "see application note" link does not count, nor does a line that
+    goes on with a running sentence (running_on: a datasheet's legal note wrapped as "... subject to a" / "specified
+    Product / Process Change Notification Method").
     Web searches found these for parts in the 2026-10-23 run: AUIPS6011R an Infineon product discontinuation, DNA40U2200GU
     a Littelfuse order-quantity notification, EPM1270M256 the MAX II development board sheet; none has a drawing."""
     first = (list(texts or []) or [""])[0] or ""
+    before = ""
     for line in first[:400].splitlines():
         line = line.strip()
         m = rx.search(line)
-        if m and len(line) <= 90 and (m.start() == 0 or len(line) <= 60) and not POINTER.search(line):
+        if m and len(line) <= 90 and (m.start() == 0 or len(line) <= 60) and not POINTER.search(line) \
+                and not running_on(before, line):
             return f"the PDF opens as \"{m.group()}\", not a datasheet"
+        before = line
     return None
 
 

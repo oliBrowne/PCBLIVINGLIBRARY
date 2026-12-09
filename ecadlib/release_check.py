@@ -60,7 +60,11 @@ UNFIXABLE = ("files",)                         # rules --allow cannot override
 def chip_size_problem(item):
     """R-BF-1: the built chip land's size vs the size the MPN encodes (stdparts.mpn_size) -> a message, or None.
     The land is the one the footprint source names (standard / kicad / local: ...R_0402_1005Metric); a land read from
-    the part's own datasheet or EasyEDA page has no size in its name and is not compared."""
+    the part's own datasheet or EasyEDA page has no size in its name and is not compared, but for a fuse's land read
+    from its datasheet with the generic two-pin symbol in place of a pin list (librarian.two_pad_symbol): nothing but
+    the read and the PDF's own printed land numbers stands behind it, so a size or a leaded mount its part number
+    encodes holds it, as it cannot be compared (review 2026-12-07: 0468003.NR, a 1206, and MF-R300, a radial PTC,
+    were released on a read's land of another size or mount)."""
     from . import stdparts as SP
     par = {p.get("name"): p.get("value", "") for p in item.get("parameters") or [] if isinstance(p, dict)}
     mpn = str(par.get("Manufacturer Part Number") or "")
@@ -70,6 +74,15 @@ def chip_size_problem(item):
         return None
     from .store_client import item_origin               # a shared-store record: the land it was made from
     src = item_origin(item, "footprint")
+    sym = item_origin(item, "symbol")
+    if src.split(":")[0] == "datasheet" and sym in ("standard:Fuse", "standard:Polyfuse"):
+        if tht:
+            return (f"mount: MPN {mpn} is a through-hole (leaded) part but its footprint was built from the datasheet read "
+                    f"as two SMD pads (with the generic {sym.split(':')[-1]} symbol): the read and the part number "
+                    "disagree; check the datasheet and the BOM line")
+        return (f"chip size: MPN {mpn} is a {size} {kind or 'part'} but its footprint was built from the datasheet read "
+                f"(with the generic {sym.split(':')[-1]} symbol), which names no size to compare it with: check the land "
+                f"against a {size} before releasing the part")
     if src.split(":")[0] in ("datasheet", "easyeda", "store"):   # the part's own land: a URL / an LCSC number, no size
         return None
     fp = item.get("footprint") or {}
