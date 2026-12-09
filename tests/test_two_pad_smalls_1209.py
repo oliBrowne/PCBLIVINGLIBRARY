@@ -49,6 +49,35 @@ def test_an_entry_only_about_the_numbering_is_still_settled():
         assert not D.numbering_note(u), u
 
 
+# review 2026-12-09 (review2_smalls item 3): the same with no mark between the two, joined by a line break, said in one
+# clause, or a count of the pads rather than their numbering
+JOINED_UNMARKED = ("land pattern not drawn pads not numbered", "pad layout not given pads not numbered",
+                   "terminal not drawn pad numbering not shown", "no land pattern in the datasheet pads not numbered",
+                   "land not printed numbering not printed", "land pattern not drawn\npads not numbered",
+                   "land pattern not drawn\tpads not numbered", "pads not numbered\nnot drawn",
+                   "pad numbering not shown land pattern not drawn", "land pattern not drawn-pads not numbered",
+                   "pad layout not given' pads not numbered", "the unnumbered pads are not drawn in the datasheet",
+                   "land pattern not given for the unnumbered pads", "land pattern of the unnumbered pads not shown",
+                   "no land pattern drawn for these unnumbered pads", "pads not drawn not numbered",
+                   "pad layout not defined in the datasheet for the numbered pads", "terminal not drawn pad numbering",
+                   "drawing of the land not given numbering not shown", "pads not drawn pad numbering",
+                   "pad numbering not shown\xa0land pattern not drawn", "number of pads not given",
+                   "number of terminals not stated in the datasheet", "number of lands not defined",
+                   "the number of pins is not given")
+
+
+def test_an_entry_that_joins_a_second_unknown_with_no_mark_between_them_is_kept_and_holds():
+    for u in JOINED_UNMARKED:
+        assert not D.numbering_note(u), u
+        res = D.process(_table(unresolved=[u]), "0154002.DRT", URL, two_pad="Fuse")
+        assert u in (res["spec"].get("unresolved") or []), (u, res["spec"].get("unresolved"))
+        # (the release check holds on both: an entry that names no pad is held as an open one, librarian)
+        assert DR.hold_reasons(res) or DR.open_unresolved(res["spec"]), u
+    for u in ("pad numbers (none given, not drawn)", "pads are not numbered in the datasheet", "lands not numbered",
+              "no pad numbering given", "pins not numbered on the drawing"):
+        assert D.numbering_note(u), u
+
+
 # ================================================================= POLARITY_SAID / POLARITY_LABEL: other words for a polarity
 
 POLAR_NOTES = ("pin-1 is the left pad", "the first pin is on the left", "Pad K on the left", "Pad A on the right",

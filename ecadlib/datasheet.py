@@ -3908,15 +3908,39 @@ NUMBERING_NOTE = frozenset("pad pads pin pins terminal terminals land lands numb
 NUMBERING_HOW = frozenset("not no none neither is are were was be shown given printed marked labelled labeled indicated "
                           "assigned defined stated identified drawn anywhere".split())
 NUMBERING_WHERE = re.compile(r"\b(?:on|in|of|by)\s+(?:(?:the|this|that|a|an)\s+)?(?:drawing|datasheet|document|figure)\b")
+# ... and a clause that names the numbering names nothing else (review 2026-12-09, joined with no mark between them:
+# "land pattern not drawn pads not numbered", "terminal not drawn pad numbering not shown", "pads not drawn not
+# numbered", "the unnumbered pads are not drawn in the datasheet"): one kind of pad; no land pattern, layout or
+# drawing but where the numbering is missing (NUMBERING_WHERE); one "not" (none beside "unnumbered"); one verb, after
+# the numbering when a noun names it ("pad numbering not shown"); and "number of" counts the pads
+NUMBERING_OWNER = (frozenset({"pad", "pads"}), frozenset({"pin", "pins"}), frozenset({"terminal", "terminals"}),
+                   frozenset({"land", "lands"}))
+NUMBERING_THING = frozenset("drawing datasheet document figure layout pattern".split())
+NUMBERING_NOT = frozenset("not no none neither".split())
+NUMBERING_DONE = frozenset("shown given printed marked labelled labeled indicated assigned defined stated identified drawn "
+                           "numbered unnumbered".split())
+
+
+def _numbering_only(clause):
+    """A clause of an unresolved entry that names the numbering: does it say nothing else? (numbering_note)"""
+    if re.search(r"\bnumber\s+of\b", clause):          # "number of pads not given": a count, not a numbering
+        return False
+    ws = re.findall(r"[^\W\d_]+", NUMBERING_WHERE.sub(" ", clause))
+    first = next((p for p, w in enumerate(ws) if w.startswith("number") or w == "unnumbered"), None)
+    done = [p for p, w in enumerate(ws) if w in NUMBERING_DONE]
+    return first is not None and not any(w in NUMBERING_THING for w in ws) \
+        and sum(1 for owner in NUMBERING_OWNER if owner.intersection(ws)) <= 1 \
+        and sum(w in NUMBERING_NOT for w in ws) <= ("unnumbered" not in ws) \
+        and len(done) <= 1 and all(p >= first for p in done)
 
 
 def numbering_note(u):
     """Does an unresolved entry only say that the drawing numbers no pad? ("pad numbering (pads not numbered on the
     drawing)", "pin numbers not shown".) A word it does not know, or a digit, may be a second unknown: then no. So may
     a clause of its own (review 2026-12-07: "land pattern not drawn, pads not numbered", "terminal not drawn; pad
-    numbering not shown" were taken whole): split at every mark between words (, ; : / & + . - brackets) and at "nor",
-    each clause must name the numbering, or be a bracketed remark of how or where only (NUMBERING_HOW) right after
-    the numbering it qualifies."""
+    numbering not shown" were taken whole): split at every mark between words (, ; : / & + . - brackets), at a line
+    break or tab and at "nor", each clause must name the numbering and nothing else (_numbering_only), or be a
+    bracketed remark of how or where only (NUMBERING_HOW) right after the numbering it qualifies."""
     text = str(u if u is not None else "").lower()
     words = re.findall(r"[^\W\d_]+", text)
     if not words or re.search(r"\d", text) or not all(w in NUMBERING_NOTE for w in words):
@@ -3925,11 +3949,13 @@ def numbering_note(u):
     before = None                                     # the words of the last clause that named the numbering
     for m in re.finditer(r"\(([^()]*)\)|[^()]+", text):   # (a bracket left open: its words are a clause of their own)
         remark = m.group(1) is not None
-        for clause in re.split(r"[^\w\s'-]|_|\s-+\s|-{2,}|\bnor\b", m.group(1) if remark else m.group(0)):
+        for clause in re.split(r"[^\w\s'-]|_|\s-+\s|-{2,}|\bnor\b|[^\S \xa0]", m.group(1) if remark else m.group(0)):
             ws = re.findall(r"[^\W\d_]+", clause)
             if not ws:
                 continue
             if numbered(ws):
+                if not _numbering_only(clause):
+                    return False
                 before = ws
             elif not (remark and before and numbered(before[-1:])
                       and all(w in NUMBERING_HOW for w in re.findall(r"[^\W\d_]+", NUMBERING_WHERE.sub(" ", clause)))):
