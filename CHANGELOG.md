@@ -9,6 +9,10 @@ a minor release may change command-line options and file formats.
 
 ### Added
 
+- **Ready-made prompts over MCP.** Claude Code now shows ecadlib's `bom_to_library`, `read_waiting_datasheets` and
+  `why_held` as slash commands: the assistant walks a BOM through triage, the librarian, the free datasheet reads
+  and the release check, or explains why parts are held. Each tells the assistant never to approve or release a part
+  for you and to stop and ask wherever ecadlib asks you; it ends by sending you to ecadlib's page for the sign-off.
 - **Add ecadlib to Claude Desktop, Claude Code or Codex in one click.** The setup page has three new buttons next to Add to Altium and Add to KiCad: each shows what it would add to that assistant's settings and writes only when you press Write it (the old file kept as `.ecadlib-bak`, your other servers and comments untouched). There is also a Claude Desktop extension: `python3 scripts/build_mcpb.py` builds `ecadlib-<version>.mcpb`. See [docs/mcp.md](docs/mcp.md#installing-it-in-one-click).
 - **Your assistant can put the library into KiCad and your Altium DbLib folder.** Over MCP the library stopped in the
   workspace: KiCad's tables and a DbLib folder needed `ecadlib kicad-install` or `ecadlib dblib-sync` at a terminal. The

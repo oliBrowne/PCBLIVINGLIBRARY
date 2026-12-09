@@ -1897,16 +1897,24 @@ def handle(ws, msg, notify=None):
     if method == "initialize":
         asked = params.get("protocolVersion")
         result = {"protocolVersion": asked if asked in SUPPORTED else PROTOCOL,
-                  "capabilities": {"tools": {"listChanged": False}},
+                  "capabilities": {"tools": {"listChanged": False}, "prompts": {"listChanged": False}},
                   "serverInfo": {"name": "ecadlib", "title": "ecadlib component librarian", "version": __version__},
                   "instructions": INSTRUCTIONS}
     elif method == "ping" or method == "logging/setLevel":
         result = {}
     elif method == "tools/list":
         result = {"tools": _offered(ws)}
-    elif method in ("resources/list", "resources/templates/list", "prompts/list"):
-        result = {"resources/list": {"resources": []}, "resources/templates/list": {"resourceTemplates": []},
-                  "prompts/list": {"prompts": []}}[method]           # some clients ask whatever the capabilities say
+    elif method in ("resources/list", "resources/templates/list"):
+        result = {"resources/list": {"resources": []}, "resources/templates/list": {"resourceTemplates": []}
+                  }[method]                                         # some clients ask whatever the capabilities say
+    elif method in ("prompts/list", "prompts/get"):                 # slash commands: ecadlib/mcp_prompts.py
+        from . import mcp_prompts
+        try:
+            names = [t["name"] for t in _offered(ws)]
+            result = {"prompts": mcp_prompts.offered(names)} if method == "prompts/list" \
+                else mcp_prompts.get(params.get("name"), params.get("arguments"), names)
+        except ValueError as e:
+            return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": str(e)}}
     elif method == "tools/call":
         name, args = params.get("name"), params.get("arguments")
         if isinstance(args, str):                         # a client that sent the arguments as a JSON string
