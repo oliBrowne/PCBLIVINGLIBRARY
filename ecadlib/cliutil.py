@@ -14,9 +14,10 @@ import json, os
 ENV_FLAGS = {
     "ECADLIB_LIB": ("--lib", {"triage": None, "librarian": None, "resolve": None, "kicad-export": None, "mcp": None,
                               "ui": None, "doctor": None}),
-    "ECADLIB_WORKSPACE": ("--workspace", {"mcp": None, "ui": None, "visual-check": None, "doctor": None, "status": None,
+    "ECADLIB_WORKSPACE": ("--workspace", {"ui": None, "visual-check": None, "doctor": None, "status": None,
                                           "review": None}),
 }
+# (`ecadlib mcp` reads ECADLIB_WORKSPACE itself, to say where its workspace came from: firstrun.mcp_workspace)
 DEBUG_ENV = "ECADLIB_DEBUG"
 
 
