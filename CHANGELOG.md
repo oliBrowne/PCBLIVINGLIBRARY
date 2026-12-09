@@ -768,7 +768,6 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   "NC". It took the slash for a pin with two functions, N and C, and sorted them to "CN", so a symbol with the
   datasheet's own name failed on that pin, and an "N/C" pin that KiCad's symbol leaves out counted as a wrong extra
   pin. Only the score changes; no part is built differently.
-
 - **Datasheet pages: more of a part's own pages reach the reader.** Microchip's "Pin Diagrams", "Pin Allocation
   Tables", "Pin List" and "Pin Layout" pages now count as pin pages. A body width in mil or mm ("8-Pin SOIC 208-mil")
   is no longer read as a pin count, so a flash memory's own drawing page is sent and the same family at another width
@@ -820,6 +819,7 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   about release: the footprint still needs its independent check. A fuse series' datasheet that spells the part
   number only in its part-numbering key ("0451 001. M R L" with a table of ampere codes) now counts as naming the
   part.
+
 ### Changed
 
 - **Shorter MCP tool descriptions.** The tool list an assistant receives with every request is about 4,700
