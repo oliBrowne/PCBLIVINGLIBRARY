@@ -773,6 +773,11 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   with no maker, whose part search listed several makers with a clone's SMA listing first, or found no listing at all,
   was released on the SMA land. Such a line's KiCad land is now held for a look unless one listing of the exact part
   number names that land.
+- A datasheet names a part only where its part number stands as a token of its own. "74HC595D" was found inside TI's
+  "SN74HC595D", so Nexperia's 74HC595D,118, 74LVC1G04GW,125 and 74HC4051D,653 were checked against TI's datasheets
+  (the KiCad symbol's link); 74HC4051D,653 was released on TI's pin drawing. Another maker's longer part number no
+  longer counts, nor does a number that goes on in digits (BAS16 inside BAS160); a part number of digits only may still
+  stand glued to a drawing's title-block label ("SIZE1050281001").
 
 ### Changed
 

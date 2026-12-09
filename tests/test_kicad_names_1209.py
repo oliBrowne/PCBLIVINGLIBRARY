@@ -43,3 +43,39 @@ def test_named_makers_unchanged():
     assert _other("", ours="Vishay")[0] == ""                            # the BOM names KiCad's maker
     assert _other("", ours="", theirs="")[0] == ""                       # KiCad's maker not known: no claim made
     assert "compare" in _other("DO-214AC, SMA", several="yes")[0]
+
+
+# ---------------------------------------------------------------- 2. a part number found inside a longer one
+FILL = " Features: high-speed CMOS, wide supply range, low power dissipation, balanced propagation delays." * 2
+
+
+def test_part_number_inside_a_longer_one_is_not_named():
+    """NXP's 74HC595D,118 was checked against TI's sn74hc595.pdf (the KiCad symbol's link): '74HC595D' is inside
+    'SN74HC595D'. A part number is named only as a token of its own: no letter or digit right before it, and no digit
+    right after the digits it keeps (LTC4060 is not inside LTC40601)."""
+    from ecadlib import datasheet as D
+    ti = "SN74HC595 8-Bit Shift Registers With 3-State Output Registers SN74HC595D SN74HC595DW SN74HC595N" + FILL
+    nxp = "74HC595; 74HCT595 8-bit serial-in, serial or parallel-out shift register 74HC595D SO16 SOT109-1" + FILL
+    assert D.mentions_part([ti], "74HC595D,118") is False
+    assert D.mentions_part([ti], "74HC595D") is False
+    assert D.mentions_part([nxp], "74HC595D,118") is True
+    assert D.mentions_part([ti], "SN74HC595DR") is True                  # TI's own part: named
+    assert D.mentions_part(["Type number 74HC595D" + FILL], "74HC595D") is True
+    assert D.mentions_part(["(74HC595D)" + FILL], "74HC595D,118") is True    # brackets and punctuation are no letters
+    assert D.mentions_part(["BAS160 switching diode" + FILL], "BAS16") is False              # the number goes on
+    assert D.mentions_part(["BAS16 switching diode" + FILL], "BAS16") is True
+    assert D.mentions_part(["PIC12F1571/2 microcontrollers" + FILL], "PIC12F1572-I/SN") is True   # a prefix may
+    assert D.mentions_part(["LTC4060 battery charger" + FILL], "LTC4060EDHC") is True
+    assert D.mentions_part(["LTC4060EDHC#PBF battery charger" + FILL], "LTC4060EDHC") is True
+    assert D.mentions_part(["ESP32-S3-WROOM-1 module" + FILL], "ESP32-S3-WROOM-1-N8R8") is True   # separators inside
+    # a number of digits only glued to a drawing's title-block label (Molex 1050281001's drawing): still named
+    assert D.mentions_part(["SHEET NO. SIZE1050281001 24 1 OF 1 A4" + FILL], "1050281001") is True
+    assert D.mentions_part(["SHEET NO. 21050281001 24 1 OF 1 A4" + FILL], "1050281001") is False
+
+
+def test_whole_option_keeps_the_token_rule():
+    from ecadlib import datasheet as D
+    jst = "EH CONNECTOR S13B-EH side entry type 2.5 mm pitch" + FILL
+    assert D.mentions_part([jst], "S13B-EH(LF)(SN)", whole=True) is True
+    assert D.mentions_part(["XS13B-EH side entry type" + FILL], "S13B-EH(LF)(SN)", whole=True) is False
+    assert D.mentions_part(["XS13B-EH(LF)(SN) side entry type" + FILL], "S13B-EH(LF)(SN)", whole=True) is False
