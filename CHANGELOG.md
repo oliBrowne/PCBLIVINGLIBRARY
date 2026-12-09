@@ -800,7 +800,8 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
 - KiCad logic symbols (74xx, 74xGxx, 4xxx) draw their gate pins without names, so a datasheet's pin table agreed on
   VCC and GND only and the part was held (SN74HC14DR, SN74LVC1G08DBVR). The unnamed pins are now read from the same
   table's own rows and number column and fitted gate by gate (each output its gate's Y, each input an A / B of that
-  gate). It is refused when the table's rows are not one table, a number is printed twice or left out, a row cannot
+  gate; a NAND / NOR symbol's De Morgan body style, which repeats every pin, is read once, and an error inside this
+  check leaves the part to the checks that follow). It is refused when the table's rows are not one table, a number is printed twice or left out, a row cannot
   be placed in the columns, the labels do not fit the gates, or another column of the same size moves anything but an
   input to the other input of its own gate.
 - A pin table that names every pin of a KiCad symbol but one supply pin, printed with a dash where its number goes
