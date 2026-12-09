@@ -15,6 +15,32 @@ Give an absolute `--workspace` either way, because desktop clients start servers
 If an agent says it cannot find `ecadlib`, use the full path to the program (on Windows, `ecadlib.exe` in the folder
 the installer chose).
 
+## Installing it in one click
+
+- **From the setup page** (`ecadlib setup`, or Setup in the desktop app): under "Add ecadlib to Altium, KiCad and your
+  AI assistant", press **Add to Claude Desktop**, **Add to Claude Code** or **Add to Codex**. The page first shows
+  what it would add and to which file; nothing is written until you press **Write it** and say yes. The file as it
+  was is kept next to it (`<name>.ecadlib-bak`), and your other servers, settings and comments stay as they are. The
+  entry runs this ecadlib's own Python (or `ecadlib.exe` in the Windows app) on the setup page's workspace and
+  library folders, so nothing needs to be on PATH.
+  - Claude Desktop: adds `mcpServers.ecadlib` to `claude_desktop_config.json`. Quit Claude Desktop fully and start
+    it again.
+  - Claude Code: runs `claude mcp add --scope user ecadlib -- ...` when the `claude` command is on PATH; otherwise
+    the page shows the command to paste into a terminal.
+  - Codex: adds `[mcp_servers.ecadlib]` to `~/.codex/config.toml` (or `$CODEX_HOME/config.toml`), with
+    `startup_timeout_sec = 30` and `tool_timeout_sec = 120` unless you set your own. A config that already names
+    ecadlib as an inline table is left for you to change by hand.
+
+  Write it works only in the tab ecadlib opened itself, like the page's other answers (see "What only you can
+  grant"), so an agent cannot press it for you.
+- **As a Claude Desktop extension** (`.mcpb`): `python3 scripts/build_mcpb.py` writes `dist/ecadlib-<version>.mcpb`.
+  Double-click it, or drag it onto Claude Desktop's Settings > Extensions, and pick the workspace folder when asked.
+  The extension carries the ecadlib it was built from (free reads included), but ecadlib's Python packages come from
+  the Python on your PATH: run `pip install ecadlib` once. `python3 scripts/build_mcpb.py --deps` bundles the
+  packages as well, for the system it is built on only.
+
+The sections below give the same settings by hand.
+
 ## Free datasheet reads: your assistant reads them
 
 Some parts can only be finished by reading their datasheet: the package drawing and the pin table. Through MCP the
@@ -52,13 +78,16 @@ replace) or tell you why the part stays held.
 
 ### Setting it up
 
-The free reads need a newer ecadlib than the last release on PyPI. Until the next release, install it from GitHub:
+The free reads need a newer ecadlib than the last release: 0.4.1 (PyPI, and the Windows installer on the GitHub
+release, both 22 November 2026) does not have these three tools. Until the next release, install it from GitHub:
 
 ```
 pip install "ecadlib @ git+https://github.com/oliBrowne/PCBLIVINGLIBRARY"
 ```
 
-Then add the server to your assistant as in the sections below. No API key goes anywhere in the setup: leave
+or use a `.mcpb` extension built from this repository, which carries the newer ecadlib. Then add the server to your
+assistant with the setup page's Add to Claude Desktop / Claude Code / Codex (see "Installing it in one click"), or
+by hand as in the sections below. No API key goes anywhere in the setup: leave
 `ANTHROPIC_API_KEY` unset, and even when it is set, these three tools never use it.
 
 - **Claude Code:** `claude mcp add ecadlib -- ecadlib mcp --workspace /path/to/workspace`. It reads the page pictures
@@ -89,6 +118,8 @@ EasyEDA or the standard package tables need no read at all.
 
 ## Claude Code
 
+One click: **Add to Claude Code** on the setup page. By hand:
+
 ```
 claude mcp add ecadlib -- ecadlib mcp --lib /path/to/kicad/libs --workspace /path/to/workspace
 ```
@@ -97,7 +128,7 @@ Check it with `claude mcp list`, which should show `ecadlib ... Connected`.
 
 ## Claude Desktop
 
-Add this to `claude_desktop_config.json` (Settings, Developer, Edit Config), then restart Claude Desktop:
+One click: **Add to Claude Desktop** on the setup page, or the `.mcpb` extension. By hand, add this to `claude_desktop_config.json` (Settings, Developer, Edit Config), then restart Claude Desktop:
 
 ```json
 {"mcpServers": {"ecadlib": {"command": "ecadlib",
@@ -105,6 +136,8 @@ Add this to `claude_desktop_config.json` (Settings, Developer, Edit Config), the
 ```
 
 ## OpenAI Codex
+
+One click: **Add to Codex** on the setup page. By hand:
 
 ```
 codex mcp add ecadlib -- ecadlib mcp --lib /path/to/libs --workspace /path/to/workspace
