@@ -3856,17 +3856,27 @@ def basic_span(spec, review):
 
 # ---------------------------------------------------------------- a two-terminal part with no polarity (a fuse)
 # What a read says when its two terminals are NOT interchangeable: a polarity, an anode or cathode, a + or - terminal,
-# a pin 1 or its mark. "non-polarized", "no polarity", a tolerance's +/- and a PTC's "positive temperature
-# coefficient" say none. Wide on purpose: a word too many only keeps the part held as it was
+# a pin 1 or its mark, a terminal named by a letter (pad K, terminal A, K / A), an input and an output side, a current
+# direction. "non-polarized", "no polarity", a tolerance's +/- and a PTC's "positive temperature coefficient" say
+# none. Wide on purpose: a word too many only keeps the part held as it was (review 2026-12-07 found "pin-1", "first
+# pin", "Pad K", "terminal A", "+ve side", "IN / OUT", "line side and load side", "marked end" taken for no polarity)
 POLARITY_SAID = re.compile(
     r"(?i)(?<!non-)(?<!non )(?<!non)(?<!un)(?<!not )(?<!bi)polari[sz]ed|(?<!no )(?<!non-)(?<!non )(?<!without )polarity|"
     r"cathode|anode|\bpositive\b(?!\s+temp)|\bnegative\b(?!\s+temp)|\bplus\b|\bminus\b|"
     r"\(\s*[+\u2212-]\s*\)|(?<![\w.+/\u00b1\u2212-])\+\s*(?:terminal|side|marks?|pads?|pins?|leads?|poles?|end|sign)\b|"
     r"\b(?:terminal|side|mark(?:ed)?|pad|pin|lead|pole|end|sign)\s*(?:is\s*)?\+(?![\w.+/\u00b1\u2212-])|"
-    r"\b(?:pin|pad|terminal|lead)\s*#?\s*(?:1|one)\b(?![.,]\d)|\bindex\b|\bdot\b|\bband\b|\bstripe\b|\bnotch|\bchamfer|"
-    r"\bbevel|\borientation\b|asymmetr|\bkeyed\b")
-# a pad's label that is a polarity by itself: "A" / "K", "+" / "-"
-POLARITY_LABEL = re.compile(r"(?i)^\s*(?:pad|pin|terminal)?\s*\(?\s*(?:[AKC]|[+\u2212-]|an|ca|cat|pos|neg)\s*\)?\s*$")
+    r"(?<![\w.])[+\u2212-]\s?ve\b|"
+    r"\b(?:pin|pad|terminal|lead|side|end)\s*[-_#]?\s*(?:1|one)\b(?![.,]\d)|\bfirst\s+(?:pin|pad|terminal|lead)\b|"
+    r"\b(?:pin|pad|terminal|lead|side|end|pole)s?\s*[-_#]?\s*\(?(?-i:[AKC])\d?\)?(?!\w|[.,]\d)|"
+    r"(?<![\w/])(?-i:[AK])\s*/\s*(?-i:[AK])(?![\w/])|\bin\s*/\s*out\b|\bout\s*/\s*in\b|=\s*(?:input|output|in|out)\b|"
+    r"\b(?:input|output|line|load|supply|source)[\s-]*(?:side|end|terminal|pad|pin|lead)s?\b|"
+    r"\bmark(?:ed|ing)?[\s-]*(?:side|end|terminal|pad|pin|lead)s?\b|\bmarks?\s+the\s+(?:input|output)\b|"
+    r"\b(?:current|flow)\s+direction\b|\bdirection\s+of\s+(?:the\s+)?(?:current|flow)\b|"
+    r"\bindex\b|\bdot\b|\bband\b|\bstripe\b|\bnotch|\bchamfer|\bbevel|\borientation\b|asymmetr|\bkeyed\b")
+# a pad's label that is a polarity or a terminal's name by itself: "A" / "K", "A1" / "K1", "+" / "-", "+V", "IN" /
+# "OUT", "VIN", "GND", "LINE" / "LOAD", "P1"
+POLARITY_LABEL = re.compile(r"(?i)^\s*(?:pad|pin|terminal)?\s*[-_#]?\s*\(?\s*(?:[AKC]\d?|[+\u2212-]\s*v?|v\s*[+\u2212-]|an|ca|"
+                            r"cat|pos|neg|in|out|v_?(?:in|out)|gnd|line|load|vcc|vdd|vss|vee|p\s*1)\s*\)?\s*$")
 # an unresolved entry that only says the pads (or terminals) carry no numbers: every word of it is one of these, and
 # it holds no digit ("pad 1 location", "pad numbering and pad width", "pad 2 position guessed" say more)
 NUMBERING_NOTE = frozenset("pad pads pin pins terminal terminals land lands numbering numbers number numbered unnumbered "
