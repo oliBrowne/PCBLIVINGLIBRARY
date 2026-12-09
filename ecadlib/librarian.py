@@ -2721,14 +2721,13 @@ class Run:
             st["tried"].append(f"kicad: {sym_ref} for {mpn}: the part search's case {case!r} does not name its land "
                                f"{land} (still held for a look)")
             return False
-        for said_bom in (ln.get("footprint"), item["footprint"].get("kicad")):
-            other = case_land(said_bom, k) if str(said_bom or "").strip() else None
-            if other and other != land:
-                return False                              # the BOM names another package
         for said_bom in (ln.get("footprint"), item["footprint"].get("kicad"), ln.get("description"), ln.get("value")):
-            named = _lands_named(str(said_bom or ""), k == "D", kind=k) if str(said_bom or "").strip() else set()
-            if named and land not in named:
-                return False                              # (as listed_diode_land reads the line: 'TO-252' in its value)
+            if not str(said_bom or "").strip():
+                continue                                  # the cells listed_diode_land reads: 'TO-252' in the value,
+            other = case_land(said_bom, k)                # a case's wording ('8-SOIC (0.154", ...)') in the footprint
+            named = _lands_named(str(said_bom), k == "D", kind=k)
+            if (other and other != land) or (named and land not in named):
+                return False                              # the BOM names another package
         st["tried"].append(f"kicad: {sym_ref} is named {mpn} + its package '{tag}', which is its own land {land}, and "
                            f"{row.get('src_package_from') or 'the part search'}'s case {case!r} for {mpn} is that land: "
                            "the exact name")

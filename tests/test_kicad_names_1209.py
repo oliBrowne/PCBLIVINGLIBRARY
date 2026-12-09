@@ -196,9 +196,9 @@ def _sym(name, pins, footprint):
 
 
 def _listed(case="DO-214AB, SMC", maker="onsemi", listed_by="", several="", src_mpn="SS34", pins=(("1", "K"), ("2", "A")),
-            sym="Diode:SS34", hint="Diode_SMD:D_SMA", desc="DIODE SCHOTTKY 40V 3A DO214AB", bom_fp=""):
-    run = _TagRun(_klib([], ["Diode_SMD:D_SMA", "Diode_SMD:D_SMC", "Diode_SMD:D_SMB"]))
-    st = {"hint_fp": hint, "tried": [], "symbol": {"source": f"kicad:{sym}"}}
+            sym="Diode:SS34", hint="Diode_SMD:D_SMA", desc="DIODE SCHOTTKY 40V 3A DO214AB", bom_fp="", source=None):
+    run = _TagRun(_klib([], ["Diode_SMD:D_SMA", "Diode_SMD:D_SMC", "Diode_SMD:D_SMB", "Package_TO_SOT_SMD:SOT-23"]))
+    st = {"hint_fp": hint, "tried": [], "symbol": {"source": source or f"kicad:{sym}"}}
     row = {"src_package": case, "src_package_from": "digikey", "src_several": several, "src_mpn": src_mpn,
            "src_manufacturer": listed_by}
     ln = {"manufacturer": maker, "description": desc, "footprint": bom_fp, "value": ""}
@@ -586,3 +586,222 @@ def test_package_tag_refused_when_the_description_or_value_names_another_package
     assert _tag(item_fp="Package_TO_SOT_SMD:TO-252-2")[0] is False
     assert _tag(desc="IC REG LINEAR 3.3V 800MA SOT-223")[0] is True        # its own package: still the exact name
     assert _tag(desc="IC REG LINEAR 3.3V 800MA", value="LD1117S33TR")[0] is True
+
+
+# ---------------------------------------------------------------- guards the review found no test for (MEDIUM 3)
+def test_tagged_names_only_a_package_tag_on_a_part_number():
+    """'<MPN>_<tag>' is a tagged name only when the tag names a package and the part number has 5+ characters and a
+    digit; an exact name always wins over a tagged one."""
+    k = _klib(["Regulator_Linear:LD1117S33TR_SOT223", "Interface:ABC12345_Shielded", "Device:ABCDE_SOT223",
+               "Device:AB1_SOT223"])
+    assert k.find_symbol("ABC12345")[0] is None                      # '_Shielded' names no package
+    assert k.find_symbol("ABCDE")[0] is None                         # no digit in the part number
+    assert k.find_symbol("AB1")[0] is None                           # fewer than 5 characters
+    k = _klib(["Regulator_Linear:LD1117S33TR", "Regulator_Linear:LD1117S33TR_SOT223"])
+    ref, how = k.find_symbol("LD1117S33TR")
+    assert ref == "Regulator_Linear:LD1117S33TR" and how.startswith("exact name") and "package tag" not in how
+
+
+def test_package_tag_must_name_the_symbols_own_land():
+    """KiCad's '_SOT223' symbol whose Footprint is a TO-252 land, with a case that names that TO-252 land: the tag
+    does not name the symbol's own land, so it is no exact name (the case alone does not make it one)."""
+    ok, tried = _tag(hint="Package_TO_SOT_SMD:TO-252-2", case="TO-252-3, DPak (2 Leads + Tab), SC-63")
+    assert ok is False and "does not name its own land" in tried[-1], tried
+
+
+def test_package_tag_case_wording_in_the_footprint_cell():
+    """A BOM footprint cell in a part search's case wording ('8-SOIC (0.154\", 3.90mm Width)') names another package
+    too (read by case_land; the land-name reader does not read that wording)."""
+    assert _tag(bom_fp='8-SOIC (0.154", 3.90mm Width)')[0] is False
+    assert _tag(desc='8-SOIC (0.154", 3.90mm Width)')[0] is False
+
+
+def test_listed_land_only_for_kicads_symbol_and_a_diode_land():
+    assert _listed(source="easyeda:C123")[0] is None                       # the symbol built is not KiCad's
+    assert _listed(case="TO-236AB")[0] is None                             # the case names a land that is no D_ land
+
+
+def test_logic_text_refused_more():
+    """Each of table_gate_pins' table guards on its own: the column prints a number twice, a number the symbol has no
+    pin for, two pins in a gate's cell; the named pins agree in two tables of the page (a blank line between), or in
+    rows of two widths; a gate row of another table further down the page (after a blank line) is not this table's."""
+    g = _G1_TABLE
+    assert _gates(g.replace("Y 4 4 4 Output", "EN 4 4 4 Enable\nY 4 4 4 Output"))[0] is None
+    assert _gates(g.replace("Y 4 4 4 Output", "EN 6 6 6 Enable\nY 4 4 4 Output"))[0] is None
+    assert _gates(g.replace("A 1 1 2 Input\nB 2 2 1 Input", "A 1,2 1,2 1,2 Input"))[0] is None
+    two = g.replace("Y 4 4 4 Output\n", "").replace("GND 3 3 3 Ground", "GND 3 3 3 Ground\nY 4 4 4 Output") \
+        .replace("NC 5 Not connected\n", "\n")
+    assert _gates(two)[0] is None and "two tables" in _gates(two)[1]
+    widths = g + "\nGND 3\nVCC 5\nA 2\nB 1\nY 4"
+    assert _gates(widths)[0] is None and "two widths" in _gates(widths)[1]
+    later = g.replace("Y 4 4 4 Output\n", "") + "\n\nY 4 4 4 Output"
+    assert _gates(later)[0] is None and "leaves pin 4 out" in _gates(later)[1]
+
+
+def test_elimination_refused_more():
+    """one_left_by_elimination's guards on their own: another pin of the symbol called NC; two rows for the left
+    pin next to the table; the left pin's row away from the table (another row between)."""
+    nc = [p if p[0] != "14" else ("14", "NC") for p in _595]
+    assert _left(_595_TABLE.replace("SER 14 18 I SER Input", "NC 14 18 — Not connected"), pins=nc)[0] is None
+    twice = _595_TABLE.replace("GND 8 10 — Ground Pin", "VCC — 18 — Second supply\nGND 8 10 — Ground Pin")
+    assert _left(twice)[0] is None and "no one row" in _left(twice)[1]
+    away = _595_TABLE.replace("VCC — 20 — Power Pin", "TEMP 25 85 125 Temperature\nVCC — 20 — Power Pin")
+    assert _left(away)[0] is None and "no one row" in _left(away)[1]
+    wide = _595_TABLE.replace("VCC — 20 — Power Pin", "VCC — 20 — Power Pin\nEN2 21 22 16 Second enable")
+    assert _left(wide)[0] is None and "prints 16 too" in _left(wide)[1]
+
+
+def _typed_sym(name, pins, fp=""):
+    """A one-unit KiCad symbol with these (number, name, electrical type) pins."""
+    from ecadlib import sexpr
+    body = " ".join(f'(pin {t} line (at -7.62 {2.54 * i:g} 0) (length 2.54) (name "{nm or "~"}") (number "{n}"))'
+                    for i, (n, nm, t) in enumerate(pins))
+    text = f"""(kicad_symbol_lib (version 20241209)
+  (symbol "{name}" (in_bom yes) (on_board yes)
+    (property "Reference" "U" (at 0 0 0))
+    (property "Value" "{name}" (at 0 0 0))
+    (property "Footprint" "{fp}" (at 0 0 0))
+    (symbol "{name}_1_1" {body})))"""
+    return [s for s in sexpr.find(sexpr.parse(text), "symbol") if s[1] == name]
+
+
+_595_CHAIN = lambda: _typed_sym("74HC595", [(n, nm, _595_TYPES[n]) for n, nm in _595],
+                                fp="Package_SO:SOIC-16_3.9x9.9mm_P1.27mm")
+_595_ARGS = dict(sym_ref="74xx:74HC595", mpn="SN74HC595DR", case='16-SOIC (0.154", 3.90mm Width)',
+                 fp="Package_SO:SOIC-16_3.9x9.9mm_P1.27mm")
+
+
+@lite
+def test_variant_agrees_confirms_one_supply_pin_by_elimination(monkeypatch):
+    """Through variant_agrees and Run.eliminated_pin: TI's SN74HC595 table with VCC's SOIC cell a dash."""
+    _fake_pdf(monkeypatch, {3: _595_TABLE}, barred={"OE", "SRCLR"})
+    run = _VarRun({3: _595_TABLE})
+    ok, tried = _variant(run, _595_CHAIN(), **_595_ARGS)
+    assert ok, tried
+    assert "VCC=16 by elimination" in tried[-1] and "its other 15 pins agree" in tried[-1], tried[-1]
+
+
+@lite
+def test_variant_agrees_no_elimination_after_a_doubt(monkeypatch):
+    """A pin check that doubts the table (another column gives these pins other numbers) is never followed by the
+    elimination, even when it says the table names all but one pin."""
+    from ecadlib import pin_text as PT
+    _fake_pdf(monkeypatch, {3: _595_TABLE}, barred={"OE", "SRCLR"})
+    real = PT.check_pdf
+
+    def doubting(data, pins, *a, **k):
+        if len(pins) == 16:
+            return {"status": "unchecked", "doubt": True, "page": 3,
+                    "why": "page 3's table names 15 of 16 pins, and another column gives them other numbers"}
+        return real(data, pins, *a, **k)
+    monkeypatch.setattr(PT, "check_pdf", doubting)
+    run = _VarRun({3: _595_TABLE})
+    ok, tried = _variant(run, _595_CHAIN(), **_595_ARGS)
+    assert ok is False and not any("by elimination" in t for t in tried), tried
+
+
+def _eliminate(monkeypatch, why="page 3's table names 15 of 16 pins", pins=_595, verdict=None, left=None):
+    from ecadlib import pin_text as PT
+    _fake_pdf(monkeypatch, {3: _595_TABLE}, barred={"OE", "SRCLR"})
+    if verdict is not None:
+        monkeypatch.setattr(PT, "check_pdf", lambda data, ps, *a, **k: dict(verdict))
+    if left is not None:
+        monkeypatch.setattr(L, "one_left_by_elimination", left)
+    st = {"tried": []}
+    got = _VarRun({3: _595_TABLE}).eliminated_pin(st, "74xx:74HC595", "SN74HC595DR", list(pins), _595_CHAIN(),
+                                                  b"%PDF made-up", ("SOIC-16_3.9x9.9mm_P1.27mm", "", ""),
+                                                  {"status": "unchecked", "why": why})
+    return got, st["tried"]
+
+
+@lite
+def test_eliminated_pin_only_after_all_but_one_named(monkeypatch):
+    assert "VCC=16 by elimination" in _eliminate(monkeypatch)[0]
+    assert _eliminate(monkeypatch, why="page 3's table names 14 of 16 pins")[0] == ""      # two pins left
+    assert _eliminate(monkeypatch, why="page 3's table names 16 of 17 pins")[0] == ""      # not the symbol's count
+    assert _eliminate(monkeypatch, why="no pin table found in the text layer")[0] == ""
+
+
+@lite
+def test_eliminated_pin_needs_a_plain_one_page_table_agreeing_on_every_other_pin(monkeypatch):
+    base = {"status": "agreed", "page": 3, "column": 0, "pins": 15, "where": "pin table"}
+    assert "by elimination" in _eliminate(monkeypatch, verdict=base)[0]
+    assert _eliminate(monkeypatch, verdict={**base, "where": "pin drawing"})[0] == ""
+    assert _eliminate(monkeypatch, verdict={**base, "pins": 14})[0] == ""
+    assert _eliminate(monkeypatch, verdict={**base, "page": [3, 4]})[0] == ""
+    assert _eliminate(monkeypatch, verdict={**base, "status": "unchecked"})[0] == ""
+
+
+@lite
+def test_eliminated_pin_refuses_two_supply_pins_and_broken_checks(monkeypatch):
+    """Exactly one supply pin may come out by elimination; an error inside the elimination check is no confirmation
+    and raises nothing."""
+    base = {"status": "agreed", "page": 3, "column": 0, "pins": 15, "where": "pin table"}
+    got, tried = _eliminate(monkeypatch, verdict=base, left=lambda text, pins, left, col, types: (left[0], "made up"))
+    assert got == "" and any("2 supply pins would be" in t for t in tried), tried
+
+    def broken(*a, **k):
+        raise TypeError("a broken input")
+    got, tried = _eliminate(monkeypatch, verdict=base, left=broken)
+    assert got == "" and any("TypeError" in t for t in tried), tried
+
+
+@lite
+def test_text_gate_pins_only_from_a_plain_one_page_pin_table(monkeypatch):
+    """Run.text_gate_pins reads the gate pins only after check's 'pin table' verdict on one page (not a drawing, not a
+    table over two pages), and an error inside table_gate_pins is no confirmation and raises nothing."""
+    _fake_pdf(monkeypatch, {3: _HC00_TABLE})
+    chain = _gate_sym()
+    once = [(n, "") for n in ("1", "2", "3", "4", "5", "6", "8", "9", "10", "11", "12", "13")] + [("7", "GND"),
+                                                                                                    ("14", "VCC")]
+    v = {"status": "unchecked", "named_only": {"page": 3, "column": 0, "pins": 2, "where": "pin table"}}
+    run, st = _VarRun({3: _HC00_TABLE}), {"tried": []}
+    assert "1Y=3" in run.text_gate_pins(st, "74xx:74HC00", "SN74HC00DR", once, chain, b"%PDF made-up", v)
+    for where in ("pin drawing", "pin table (pages 3 and 4)", None):
+        w = {**v, "named_only": {**v["named_only"], "where": where}}
+        assert run.text_gate_pins(st, "74xx:74HC00", "SN74HC00DR", once, chain, b"%PDF made-up", w) == ""
+    w = {**v, "named_only": {**v["named_only"], "page": [3, 4]}}
+    assert run.text_gate_pins(st, "74xx:74HC00", "SN74HC00DR", once, chain, b"%PDF made-up", w) == ""
+
+    def broken(*a, **k):
+        raise KeyError("a broken input")
+    monkeypatch.setattr(L, "table_gate_pins", broken)
+    st = {"tried": []}
+    assert run.text_gate_pins(st, "74xx:74HC00", "SN74HC00DR", once, chain, b"%PDF made-up", v) == ""
+    assert any("KeyError" in t for t in st["tried"]), st
+
+
+def test_package_tag_cell_naming_two_other_packages():
+    """A BOM value that names two other packages ('TO-252 / SOT-89'): no one case land, but the land names read
+    from it are not the symbol's land."""
+    assert _tag(value="TO-252 / SOT-89")[0] is False
+
+
+# guards that another guard shadows today, each tested alone with the other one stubbed (the other is in another
+# function or module that can change on its own: search_case, diode_land_numbering, pin_drawing.logic_names)
+@lite
+def test_package_tag_several_makers_refused_on_its_own(monkeypatch):
+    """search_case blanks the case when several makers list the number; package_tag_agrees refuses such a line
+    itself too."""
+    monkeypatch.setattr(L, "search_case", lambda row: "TO-261-4, TO-261AA")
+    assert _tag()[0] is True
+    assert _tag(several="yes")[0] is False
+
+
+@lite
+def test_listed_land_no_diode_land_refused_on_its_own(monkeypatch):
+    """diode_land_numbering refuses a land that is no D_ land; listed_diode_land refuses it itself first."""
+    monkeypatch.setattr(L, "diode_land_numbering", lambda sym_lib, pins, land: True)
+    assert _listed()[0] == "Diode_SMD:D_SMC"
+    assert _listed(case="TO-236AB", desc="DIODE SCHOTTKY 40V 3A")[0] is None   # SOT-23: no diode land
+
+
+@lite
+def test_gate_row_with_two_pins_refused_on_its_own(monkeypatch):
+    """pin_drawing.logic_names gives no name to two pins of one label; table_gate_pins refuses a gate's row that
+    prints two pins itself, whatever the fit does."""
+    from ecadlib import pin_drawing as PD
+    monkeypatch.setattr(PD, "logic_names", lambda pins, mapping, logic: [(n, mapping.get(n, nm)) for n, nm in pins])
+    assert _gates(_G1_TABLE)[0] is not None
+    out, why = _gates(_G1_TABLE.replace("A 1 1 2 Input\nB 2 2 1 Input", "A 1,2 1,2 1,2 Input"))
+    assert out is None and "more than one pin" in why
