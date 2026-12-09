@@ -5,7 +5,7 @@ texts are SYNTHETIC, laid out like the makers' pages, not copies.
 import copy, json, tempfile
 from pathlib import Path
 
-from ecadlib import datasheet as D, ds_assistant as DA
+from ecadlib import datasheet as D, ds_assistant as DA, ds_route as R
 from tests import test_datasheet as TD, test_datasheet_batch as TB, test_ds_route as TR
 from tests.fixtures_lite import lite
 
@@ -33,7 +33,6 @@ def test_a_product_or_series_number_after_words_that_are_no_package_is_still_no_
                  "NX3225GA-16.000M-STD-CRG-2", "XPEBWT-L1-0000-00E51", "IND-2.2UH-VLS3015CX-2R2M-1", "LB Q39G-L2N2-35-1",
                  "MLX90614ESF-BAA-000-TU", "ECS-2520MV-250-BN-TR"):
         assert D.name_facts(name)["count"] is None, (name, D.name_facts(name)["count"])
-
 
 
 # ---------------------------------------------------------------- a wider read's answer that is the narrower one again
@@ -175,7 +174,6 @@ def test_the_more_pages_section_is_written_only_for_a_read_of_other_pages():
         assert "## A read of more pages" not in md, md
 
 
-
 # ---------------------------------------------------------------- the whole PDF after its cut: only where it is free
 def test_a_paid_read_of_a_41_to_60_page_pdf_is_not_sent_whole_after_its_cut():
     """[datasheet] page_budget 60 over auto_pages 40, paid API: round 1 sent a 41-60 page PDF whole after a cut that
@@ -207,6 +205,114 @@ def test_a_free_read_of_a_41_to_60_page_pdf_is_still_read_whole_after_its_cut():
         _answer(f0, TR.INCOMPLETE)
         _, f1 = _run(d, data, rules)
         assert f1 is not None and f1 != f0 and D.pdf_pages((f1 / "sent.pdf").read_bytes()) == 50, f1
+
+
+# ---------------------------------------------------------------- a family datasheet's pin diagrams, one per member
+FILL = "Electrical characteristics VDD supply current typical conditions"
+
+
+def _hub(order=("12", "13", "14")):
+    """SYNTHETIC hub family datasheet (laid out like Microchip's USB251xB/xBi): one pin diagram per member (p7-9),
+    the pin list for all three (p10-11, the second page captioned "(CONTINUED)" after its rows), the pin descriptions
+    (p12), the ordering key (p46) and the package drawing (p48-49). No page names the part's package as a family word
+    with a pin count the picker reads (SQFN), so the part has no own package token."""
+    t = [FILL] * 57
+    t[0] = "General Description\nThe USB251xB/xBi hub is a family of low-power hub controllers\nsmall footprint"
+    for k, m in enumerate(order):
+        t[6 + k] = (f"FIGURE 3-{k + 1}: USB25{m}B PIN DIAGRAM\nGround Pad\nUSB25{m}B/{m}Bi\n(Top View)\n"
+                    "18 NC\n17 OCS_N2\n10 VDDA33\n36 VDDA33\n35 RBIAS\n" + ("Pin Configurations\n" if k == 0 else ""))
+    t[9] = ("3.2 Pin List (Alphabetical)\nTABLE 3-1: USB251XB/XBI PIN LIST (ALPHABETICAL)\nSymbol Name\nPin Numbers\n"
+            "USB2512B USB2513B USB2514B\nBC_EN1 Battery Charging 12\nBC_EN3 - 18 18\nNC No Connect 6 - -\n"
+            "OCS_N1 Over-Current Sense 13\nPRT_DIS_M3 - - 6\nPRT_DIS_P3 - - 7")
+    t[10] = ("PRTPWR1 USB Port Power 12\nPRTPWR3 - 18 18\nRBIAS USB Transceiver Bias 35\nUSBDM_DN3 - - 6\n"
+             "USBDP_DN3 - - 7\nVDD33 3.3 V Digital Power 15\nVDDA33 3.3 V Analog Power 5\nXTALOUT Crystal Output 32\n"
+             "TABLE 3-1: USB251XB/XBI PIN LIST (ALPHABETICAL) (CONTINUED)\nSymbol Name\nPin Numbers")
+    t[11] = ("3.3 Pin Descriptions (Grouped by Function)\nTABLE 3-2: USB251XB/XBI PIN DESCRIPTIONS\nSymbol Buffer Type "
+             "Description\nUSBDM_UP USBDP_UP IO-U USB Data\nVBUS_DET I Detect Upstream VBUS Power")
+    t[45] = ("8.1 36-Pin SQFN (Preferred)\nOrdering information\nUSB251xB/xBi - XXX / XX\nM2 = 36-pin SQFN\n"
+             "Example: USB2512B/M2 2-Port hub, 36-pin SQFN")
+    t[47] = ("9.0 PACKAGE OUTLINES\nFIGURE 9-1: 36-PIN SQFN PACKAGE DRAWING\nPackage outline dimensions\n"
+             "Units MILLIMETERS Dimension Limits MIN NOM MAX\nA1 0.00 0.02 0.05\nD 6.00 BSC\nE2 3.60 3.70 3.80")
+    t[48] = "FIGURE 9-1: 36-PIN SQFN PACKAGE DRAWING (CONTINUED)\nRecommended land pattern\nC1 5.90\nX1 0.30"
+    return t
+
+
+def test_a_pin_diagram_naming_the_parts_own_member_beats_its_siblings_diagrams():
+    """USB2514B-I/M2 at the default budget: round 1's pin words made the three members' diagrams (p7-9) tie, and the
+    lowest page won: p7, the 2-port USB2512B's diagram, where the 4-port part's pins 6, 7, 18, 19 are NC. The page
+    naming the part's own member wins a tie; a page naming only another member comes last in it."""
+    texts = _hub()
+    pages, why = R.pick_pages(texts, 6, "USB2514B-I/M2", "USB2514B-I/M2")
+    assert 9 in pages and not {7, 8} & set(pages), (pages, why)
+    # whatever the members' order in the PDF
+    pages, why = R.pick_pages(_hub(("14", "13", "12")), 6, "USB2514B-I/M2", "USB2514B-I/M2")
+    assert 7 in pages and not {8, 9} & set(pages), (pages, why)
+    # the 2-port part gets its own diagram the same way
+    pages, why = R.pick_pages(texts, 6, "USB2512B/M2", "USB2512B/M2")
+    assert 7 in pages and not {8, 9} & set(pages), (pages, why)
+    # a wider step still sends every member's diagram, this one's first
+    pages, why = R.pick_pages(texts, 9, "USB2514B-I/M2", "USB2514B-I/M2")
+    assert {7, 8, 9} <= set(pages), (pages, why)
+
+
+def test_a_pin_table_continued_on_the_next_page_goes_whole_when_the_part_has_no_own_package_token():
+    """USB2514B's pin list runs over p10-11, every USBDx_DNx and PRTPWRx pin and the power pins on p11; the "(continued)"
+    rule needed a page naming the part's package, and SQFN is no family word the picker reads, so only p10 went."""
+    texts = _hub()
+    rows, own, codes, _ = R.page_scores(texts, "USB2514B-I/M2", "USB2514B-I/M2")
+    assert not own and not codes, (own, codes)
+    pages, why = R.pick_pages(texts, 6, "USB2514B-I/M2", "USB2514B-I/M2")
+    assert {10, 11} <= set(pages) and not {7, 8} & set(pages), (pages, why)
+    assert any("pin table (continued" in w for w in why[11]), why
+
+
+def test_a_part_with_no_own_package_token_continues_its_pin_page_only_where_the_page_says_continued():
+    """With no package token of its own nothing tells the next page apart as another member's or model's: an oscillator
+    family's outline-and-pins page is followed by the next model's (Epson's SG-210STF p24, SG3225CAN p25), a pin
+    diagram by another member's. Without a "(continued)" mark the next page is not sent as the pin table's rest; the
+    colon caption form ("TABLE 3-1: ... (CONTINUED)", Microchip) is a mark like "Table 3-1. ... (continued)"."""
+    texts = [FILL] * 20
+    texts[13] = "Pin Configurations\nTOP VIEW\nTESTRS232E\nPIN NO. PIN NAME FUNCTION\n1 C1+\n2 V+\n3 C1-\n16 VCC"
+    texts[14] = "TESTRS203E\nTOP VIEW\nPIN NO. PIN NAME FUNCTION\n1 T2IN\n2 T1IN\n20 V-"
+    pages, why = R.pick_pages(texts, 6, "TESTRS232ECPE+", "TESTRS232ECPE+")
+    assert 14 in pages and not any("continued" in w for w in why.get(15, [])), (pages, why)
+    texts[14] = texts[14].replace("TESTRS203E", "TABLE 3-1: TESTRS232E PIN LIST (CONTINUED)")
+    texts[13] = texts[13].replace("Pin Configurations", "TABLE 3-1: TESTRS232E PIN LIST")
+    pages, why = R.pick_pages(texts, 6, "TESTRS232ECPE+", "TESTRS232ECPE+")
+    assert any("pin table (continued" in w for w in why.get(15, [])), (pages, why)
+
+
+def test_a_pin_page_listing_the_members_names_each_of_them():
+    """ "ATtiny25/45/85" names the ATtiny85 as much as the ATtiny25: such a page is the part's own member's, never one
+    naming only another member that a member tie-break sends last."""
+    texts = [FILL] * 12
+    pin = "Pin Configurations\nTop View\nPIN NO. PIN NAME\n1 PB5\n4 GND\n8 VCC\n"
+    texts[4] = pin + "TESTAV25 SOIC"
+    texts[5] = pin + "TESTAV25/45/85 SOIC"
+    for part, p in (("TESTAV85-20SU", 6), ("TESTAV45-20SU", 6), ("TESTAV25-20SU", 5)):
+        pages, why = R.pick_pages(texts, 1, part, part)
+        assert pages == [p], (part, pages, why)
+
+
+def test_the_member_tie_break_needs_a_member_name_and_never_outranks_a_better_page():
+    texts = _hub()
+    # a part named as no member of this family (another family's MPN): the pages tie as before, lowest first
+    pages, why = R.pick_pages(texts, 6, "XYZ123-I/M2", "XYZ123-I/M2")
+    assert 7 in pages and not {8, 9} & set(pages), (pages, why)
+    # an MPN with no suffix names no member apart from itself: as before
+    pages, why = R.pick_pages(texts, 6, "USB2514BIM2", "USB2514BIM2")
+    assert 7 in pages and not {8, 9} & set(pages), (pages, why)
+    # the family name with its placeholder ("USB251xB") is not another member: the descriptions page stays in its tie
+    # with the pages naming no member, before the other members' diagrams
+    pages, why = R.pick_pages(texts, 7, "USB2514B-I/M2", "USB2514B-I/M2")
+    assert {9, 12} <= set(pages) and not {7, 8} & set(pages), (pages, why)
+    # a sibling's pin page that scores higher still wins on its score (a tie-break only)
+    texts2 = list(texts)
+    texts2[6] += "\nPin Configurations\nPIN NO. PIN NAME\nTop View"
+    rows2 = R.page_scores(texts2, "USB2514B-I/M2", "USB2514B-I/M2")[0]
+    assert rows2[6]["pinout"] > rows2[8]["pinout"], (rows2[6], rows2[8])
+    pages, why = R.pick_pages(texts2, 6, "USB2514B-I/M2", "USB2514B-I/M2")
+    assert 7 in pages, (pages, why)
 
 
 if __name__ == "__main__":
