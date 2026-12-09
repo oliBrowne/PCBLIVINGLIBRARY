@@ -17,6 +17,8 @@ pin list that may not be the part's. Each finding has its pages here, and they m
   F2  a pin table titled for another device of the family ('Pin Functions: TL072x' for TL071CDR) is refused only when
       the check is told the part number; its laid-out reading now looks for the part's own title on every page, not
       only on the pages it read again.
+  -   a title that names a package ('Pin Functions: SC70 package') was taken for another device's title and its page
+      left out of the comparison, in both readings.
 What must still agree stands beside each: one table alone, a drawing's labels, a second table that only shortens the
 names, a page footer, a heading."""
 from ecadlib import pin_text as PT
@@ -265,6 +267,29 @@ def test_a_siblings_table_on_another_page_is_seen():
     for pins, part in ((L511, None), (L511, "UCC27512DRSR"), (R512, None), (R512, "UCC27511DBVR")):
         v = _two_readings(GARBLED, titled, pins, pin_count=6, blank=True, part=part)
         assert v["status"] != "agreed" and v.get("doubt"), (pins, part, v)
+
+
+def test_a_title_that_names_a_package_is_not_another_devices_title():
+    """'Pin Functions: SC70 package' on the next page may head this part's own other package: what the title names
+    looks like a device's name ('SC70', 'SOT23', 'SOIC14'), so with the part number given the page was left out as
+    another device's table, in both readings (on main too: the plain reading's conflicts). A package's name is no
+    device's; a sibling device's title still settles it."""
+    other = [(n, nm) for (n, _), (_, nm) in zip(L511, reversed(L511))]            # the same names, the other way round
+    table = lambda title, pins: f"Pin Functions: {title}\nNO. NAME I/O DESCRIPTION\n" + "".join(f"{n} {nm} {IO[nm]} x\n" for n, nm in pins)
+    first = {1: "title", 2: "Pin Functions\nVDD OUTH\n", 3: "Pin Functions\nGND IN-\n"}
+    for title in ("SC70 package", "SC70", "SOT23-6", "TO220", "SOIC14", "TSSOP14 package", "SOT25", "QFN16", "DCK package"):
+        pages = {1: "title", 2: table("UCC27511", L511), 3: table(title, other)}
+        for v in (PT.check(pages, L511, pin_count=6, part="UCC27511DCKR", blank=True),
+                  _two_readings(first, pages, L511, pin_count=6, part="UCC27511DCKR", blank=True)):
+            assert v["status"] == "unchecked" and v.get("doubt"), (title, v)
+    pages = {1: "title", 2: table("UCC27511", L511), 3: table("UCC27512", other)}
+    for v in (PT.check(pages, L511, pin_count=6, part="UCC27511DCKR", blank=True),
+              _two_readings(first, pages, L511, pin_count=6, part="UCC27511DCKR", blank=True)):
+        assert v["status"] == "agreed", v
+    for word in ("SC70", "SOT23", "SOT25", "TO220", "TO220AB", "SOIC14", "TSSOP14", "QFN16", "DFN10", "SOT223"):
+        assert PT._package_name(word), word
+    for word in ("UCC27511", "TL071", "TLV9002", "LMV321", "SC16IS750", "SN74AHCT125", "MCP3008", "AP2125K"):
+        assert not PT._package_name(word), word
 
 
 def test_a_version_with_another_name_on_another_page_is_seen():

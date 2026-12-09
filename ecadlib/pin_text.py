@@ -673,6 +673,21 @@ def _is_part(devices, part):
     return bool(p) and any(p.startswith(d) for d in devices)
 
 
+def _package_name(word):
+    """Is what a pin table's title names a package and not a device? A title's device is a run of capitals and digits
+    (_DEVICE), and so is a package's name written without its hyphen: 'SC70', 'SOT23', 'TO220AB', 'SOIC14', 'QFN16'."""
+    w = str(word or "").upper()
+    return bool(package_words(w) or _family(w) or _PACKAGE_COUNT.match(w))
+
+
+def _others_only(text, part):
+    """Do a page's pin table titles name other devices only ('Pin Functions: TL071x' for TL072CDR)? Not when they
+    name no device, this part, or a package: 'Pin Functions: SC70 package' may head this part's own other package
+    (review 2026-12-09, round 2, own finding: such a page was left out as another device's table)."""
+    titled = _titled_for(text)
+    return bool(titled) and not _is_part(titled, part) and not any(_package_name(d) for d in titled)
+
+
 def _named_column(text, lines, per, mine):
     """A table whose number columns are packages, its header naming each ('NAME SOT-23 SC70'): (the column of this
     part's family, a 'where' text) when exactly one header column is one of `mine` and every pin is printed with its
@@ -1132,8 +1147,7 @@ def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), b
             return {"status": "unchecked", "page": agreed["page"], "doubt": True, "why": why}
     if agreed is not None and conflicts and part and _is_part(_titled_for((page_texts or {}).get(agreed["page"])), part):
         conflicts = [(pg, miss) for pg, miss in conflicts           # 'Pin Functions: TL071x' beside the agreeing
-                     if not _titled_for((page_texts or {}).get(pg))  # 'Pin Functions: TL072x': another device's table
-                     or _is_part(_titled_for((page_texts or {}).get(pg)), part)]
+                     if not _others_only((page_texts or {}).get(pg), part)]    # 'Pin Functions: TL072x': another device's table
     if agreed is not None and ep and not _ep_printed(ep, [(page_texts or {}).get(pg) for pg in at[2]]):
         return {"status": "unchecked", "page": agreed["page"],
                 "why": f"page {agreed['page']}'s table names {len(pins)} of {len(pins) + 1} pins: the exposed pad "
@@ -1425,6 +1439,7 @@ _PKG_NUM = re.compile(r"(?<![A-Za-z0-9])(?:(\d{1,3})-)?(?:(?i:(SOT|SOD|SC|TO|DO)
                       r"(SOT|SOD|SC|TO|DO)-(\d)|(SOT|SOD|SC|TO|DO)\s+(\d{2,3}))"
                       r"(?!\d)([A-Za-z]*)(?![A-Za-z0-9])(?:-(\d{1,3})(?![A-Za-z0-9]))?")
 _PKG_WORD = re.compile(r"(?i)(?<![A-Za-z0-9])(?:(\d{1,3})-)?(" + _PKG_LETTERS + r")(?:-(\d{1,3}))?(?![A-Za-z0-9])")
+_PACKAGE_COUNT = re.compile(r"^(?:" + _PKG_LETTERS + r")\d{1,3}[A-Z]{0,2}$")     # 'SOIC14', 'TSSOP14', 'QFN16' (_package_name)
 # Makers' own names for a package, which carry no JEDEC family: Zetex's E-Line and ROHM's SPT are TO-92-like leaded
 # bodies; ROHM's SST3 / SMT3 / UMT3 / EMT3 / VMT3 / MPT3 / CPT3 are its names for SOT-23, SC-59, SOT-323, SOT-416,
 # SOT-723, SOT-89 and DPAK (_SAME_PACKAGE)
@@ -2033,10 +2048,10 @@ def _rival_pages(texts, tables, pages, col, pins, most=0, count=0, quiet=(), par
     why = _rival_table(rows, cut, pins, col, most, loose, count, quiet)
     own = _own_title("\n".join(str(texts.get(pg) or "") for pg in pages), pins, col, loose)[0] if part else set()
     for pg in sorted(set(tables) - set(pages)):
-        rows, titled = _rows(texts.get(pg)), _titled_for(texts.get(pg))
+        rows = _rows(texts.get(pg))
         if why:
             break
-        if titled and not _is_part(titled, part) and _is_part(own, part):
+        if _others_only(texts.get(pg), part) and _is_part(own, part):
             continue
         why = _rival_table(rows, _breaks(texts.get(pg), rows), pins, _own_column(rows, pins, loose), most, loose, count, quiet)
         why = why and f"page {pg} holds a pin table too, and {why}"
