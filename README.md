@@ -42,11 +42,11 @@ schematics, or a hand-made CSV, XLSX or old XLS, with whatever column names it h
 library, available from a source, needs a footprint, or DNP. `ecadlib where-used` shows which projects use which part.
 
 **2. Fill the library.** Your own libraries first, then the official KiCad libraries, then EasyEDA/LCSC (an unofficial
-source; `[providers] unofficial = false` turns it off), then ecadlib's checked table of standard packages. The order
+source, checked against the datasheet and used last; `[providers] unofficial = false` turns it off), then ecadlib's checked table of standard packages. The order
 is `[sources] order` in `ecadlib.toml`. Nexar, DigiKey and Mouser identify the part. When nobody has it, a datasheet
 reader (Claude by default, or any model you choose, local ones included) reads the package drawing and a
 deterministic IPC-7351B generator draws the land: chips, gull-wing and no-lead ICs, QFPs, BGAs, connectors and pad
-tables. Symbols follow one pin rule (inputs left,
+tables. A ball-grid part whose datasheet has no ball map gets its pins from the maker's pin-out file (held as a draft for a person). Symbols follow one pin rule (inputs left,
 outputs right, power top, ground bottom), and parts get a 3D model (KiCad's, EasyEDA's, or a package-shaped STEP that
 ecadlib makes).
 
@@ -315,7 +315,7 @@ What has been measured so far:
 
 | What | Result | What it tells you |
 |---|---|---|
-| **Reading real datasheets** (the number that matters) | 86 of 110 real parts built fully right (78 %), measured 2026-10-29 | Claude Opus 5.5's live datasheet reads of 2026-10-25 plus two targeted re-reads, re-scored free on the code of that week. The live run itself scored 77. The code was tuned on these same parts, so this flatters it. On 40 parts it had not seen, a first pass in November built some parts wrong; those causes are fixed, but they were fixed while looking at those 40 too. A fresh set is the real test and is still to come. Check every part before you build a board with it. Method, every miss and earlier runs: [docs/benchmark.md](docs/benchmark.md). |
+| **Reading real datasheets** (the number that matters) | Internal test, 2026-12-09: 95 of 110 real parts fully right with 0 built wrong. **Not a live paid run.** The last paid live run (2026-12-08, older code, 11 parts never read after it hit its cost cap) re-scores at 72 on today's code. | The internal test uses Claude Opus sub-agents as free stand-ins for the API reads, with the same prompts, checks and scorer. The code was tuned on these same 110 parts, so this flatters it, and "0 built wrong" is a test result, not a guarantee. A fresh set and a new paid run are the real tests. Check every part before you build a board with it. Method, every miss and earlier runs: [docs/benchmark.md](docs/benchmark.md), [CHANGELOG](CHANGELOG.md). |
 | **A 1000-part BOM** (998 lines of real parts, many makers) | 709 of 998 ready with no person's look, measured 2026-11-20 on the code of that day | An offline replay of the whole pipeline with saved datasheets, the datasheet reads made by Claude Haiku 5.5 (on Amazon Bedrock, about half a cent a part). The rest were held, mostly for a missing symbol, footprint or datasheet, not for a bad read. The first run released one part built wrong (an oscillator's pad misread); the check that missed it was fixed (PR #279) before the 709. None of the 709 was found built wrong. |
 | **Real open-source BOMs**, no keys and no AI | 95 of 323 lines ready across 9 BOMs from open-source boards, measured 2026-11-22 on main with PR #284 | A fresh install as a new user, with no API key, no DigiKey / Mouser / Nexar keys and no EasyEDA (the test machine could not reach it). The rest wait for a key, a datasheet read or a person. Version 0.4.0 from PyPI got 0 of 16 ready on the first of those BOMs, where main of the same day got 6. What the test found was fixed in PR #284. |
 | **Public BOMs in bulk**, no keys and no AI | 1,552 BOM files from 1,301 open-source hardware projects on GitHub, 2026-11-22: no crashes (one run stopped on a footprint name, now fixed) | A stress test of BOM reading, not an accuracy number. With fake BOMs in the same formats, it found three ways a part could be built wrong (a resistor value that disagreed with its part number, a chip size read as a value, a part number's size under a footprint name of another size); all three are held now (PR #285). With the KiCad source on 150 of the BOMs, the 68 ready ICs, connectors and switches were checked by hand and none was wrong. |
