@@ -108,7 +108,10 @@ PINOUT_RX = [(re.compile(p, re.I), w) for p, w in (
     (r"\b(top|bottom)\s*view\b", 3),
     (r"pin\s*(configuration|connection|assignment|out|diagram|description)s?|pinout|terminal\s*connections?", 3),
     (r"\bpin\s*(no\.?|#|1)\b|\b#1\b", 1),
-    (r"package\s*(outline|drawing|dimensions?)|outline\s*drawing", 1))]
+    (r"package\s*(outline|drawing|dimensions?)|outline\s*drawing", 1),
+    # International Rectifier's heading over its pinout drawings (IR2104: the page was never sent, the read saw the
+    # package outline with no names). It counts little: a contents list also prints it, and must not push out page 1
+    (r"\blead\s*assignments?\b", 1))]
 
 
 FAMILY = re.compile(r"[A-Z]?(?:SOT|SOIC|SOP|SSOP|TSSOP|HTSSOP|MSOP|VSSOP|QFP|QFN|DFN|SON|WSON|BGA|LGA|CSP|DIP|SIP|SOD|"

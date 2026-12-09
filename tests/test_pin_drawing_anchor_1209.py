@@ -306,3 +306,21 @@ def test_a_minus_sign_that_ends_its_line_is_read_as_printed():
     read = {str(k + 1): s for k, s in enumerate(names)}
     assert PD.placed_names(data, [1], read) is None
     assert PD.placed_names(data, [1], dict(read, **{"3": "D+", "4": "D-"}))        # the pair swapped is not placed
+
+
+# ---------------------------------------------------------------- which pages are read
+def test_a_lead_assignments_page_is_sent_to_the_drawing_read():
+    """International Rectifier titles its pinout drawings 'Lead Assignments' (IR2104 page 4): no pinout word of the
+    list matched, the page was never sent, and the read reported the package outline with no names."""
+    from tests.test_ds_route import pdf_lines
+    front = ["IR2104(S)", "HALF-BRIDGE DRIVER", "Features", "Typical Connection"]
+    filler = ["Absolute Maximum Ratings", "Symbol Definition Min. Max. Units"]
+    leads = ["Lead Definitions", "Symbol Description", "Lead Assignments", "8 Lead PDIP 8 Lead SOIC", "IR2104 IR2104S"]
+    outline_page = ["Case outlines", "8 Lead SOIC", "package outline dimensions are shown in millimeters"]
+    data = pdf_lines([front, filler, filler, leads, filler, outline_page])
+    assert 4 in PD.pages(data, "IR2104STRPBF", packages=["SOIC-8_3.9x4.9mm_P1.27mm"])
+    # it counts little: a page with a real pinout heading still comes before a page that only lists the words
+    contents = ["Table of contents", "Lead Assignments 7", "Application information 9"]
+    pinout = ["Pin configuration (top view)", "1 VCC 8 VB"]
+    data = pdf_lines([front, contents, filler, pinout, pinout, pinout])
+    assert PD.pages(data, "IRS2186SPBF", packages=["SOIC-8_3.9x4.9mm_P1.27mm"]) == [4, 5, 6]
