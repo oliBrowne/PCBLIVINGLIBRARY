@@ -208,6 +208,12 @@ CODES = {
     "footprint.not_a_number": ("The footprint has a position or size that is not a number (nan / inf).",
                                "Read the land pattern again from the datasheet, or pick another footprint.",
                                [r"is not a number \(nan / inf\)"]),
+    "librarian.read_lead_no_pad": ("The footprint built has no pad for {lead}, which the datasheet's read lists; it "
+                                   "was built from the package the BOM or the part search names.",
+                                   "Check the package against the datasheet, then fix the BOM's footprint or release "
+                                   "the part anyway if it is right.",
+                                   [r"^(?:verify: )?footprint: the land built has no pads? (?P<lead>.+?), (?:a lead|leads) "
+                                    r"the datasheet's read lists"]),
     "librarian.bom_vs_symbol_footprint": ("The BOM names the footprint {bom}, but the symbol's Footprint property says {sym}.",
                                           "Check which package the part comes in, and fix the BOM or pick the right footprint.",
                                           [r"^(?:verify: )?footprint: the BOM names (?P<bom>\S+) but the symbol's Footprint "

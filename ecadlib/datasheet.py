@@ -1687,6 +1687,207 @@ IPC_LAND = ("chip", "molded", "gullwing", "qfp", "qfn")      # builders that siz
 LAND_KEYS = ("pad_length", "pad_width", "pad_center", "ep_across", "ep_along")
 
 
+READ_PIN = re.compile(r"^(?:[0-9]{1,4}|[A-Z]{1,2}[0-9]{1,3})$", re.I)   # a lead's or a ball's number: 9, A1, AB12
+NOT_A_LEAD = re.compile(r"^(?:EP|NC|TP|GND|PAD|TAB)[0-9]*$", re.I)   # an exposed, test or mounting pad named so
+NO_LEAD = re.compile(r"\b(?:removed|depopulated|unpopulated|not\s+populated|omitted|missing|absent|no\s+(?:pin|lead|ball))\b|"
+                     r"^\W*(?:n/?a|d?np)\W*$|^\W+$", re.I)   # a removed lead's place ("Pin removed", "(no pin)", "NP", "-")
+MOUNT_NAME = re.compile(r"^\W*(?:shield|shell|mount(?:ing)?|mech(?:anical)?|mh|mp|npth|hole|peg|boss|lug|anchor|"
+                        r"hold[- ]?down|case)\b", re.I)   # a mounting or shield pad, numbered or not: no lead
+
+
+def _as_read(res):
+    """The read's own pins (the sidecar's, before pins on one pad are joined; else the symbol's) -> [dict]."""
+    res = res if isinstance(res, dict) else {}
+    side = res.get("sidecar")
+    pins = side.get("pins") if isinstance(side, dict) else None
+    if not isinstance(pins, list):
+        sym = res.get("symbol")
+        pins = sym.get("pins") if isinstance(sym, dict) else None
+    return [p for p in pins if isinstance(p, dict)] if isinstance(pins, list) else []
+
+
+TAB_NAME = re.compile(r"\b(?:tab|heat[\s-]*sink|mounting\s+flange)\b", re.I)   # "4 = TAB (Drain)", "Heatsink"
+# an exposed pad's name: "EP", "EP1", "GND/EP", "E.P.", "ePad", "Exposed (thermal) pad", "Thermal pad", "PowerPAD", "DAP",
+# "(heat) slug", "(die attach) paddle", "PAD" -- not a signal pin that only says thermal ("Thermal Flag", "TS (thermal
+# sense)", "THERMAL SHUTDOWN") or holds the letters ("SLEEP", "VEP", "SPAD", "EPWM")
+EP_NAME = re.compile(r"(?<![a-z0-9])(?:e\.?-?\s?p\.?(?![a-z])|e-?pad|exposed(?:\s*(?:thermal|die|metal))?\s*(?:pad|paddle|slug)|"
+                     r"thermal[\s-]*(?:pad|slug)|power[\s-]*pad|(?:die\s*attach\s*)?paddle|dap|(?:heat\s*)?slug|"
+                     r"pad)(?![a-z])", re.I)
+EP_STRONG = re.compile(r"(?<![a-z0-9])(?:e\.?-?\s?p\.?(?![a-z])|e-?pad|exposed|thermal[\s-]*(?:pad|slug)|power[\s-]*pad|"
+                       r"paddle|dap|slug)(?![a-z])", re.I)   # EP_NAME but a bare "pad"
+MOUNT_WORD = re.compile(r"\b(?:shield|shell|mount(?:ing)?|mech(?:anical)?|fix(?:ing|ed)?|reinforc\w*|support|retention|"
+                        r"anchor|hold[- ]?down|peg|boss|lug|npth|solder\s*(?:tab|peg))\b", re.I)
+#                                                   with a bare "pad": a connector's "Fixing pad", "Ground pad
+#                                                   (shell)", "Solder pad (mechanical)" is a mounting pad, not an
+#                                                   exposed pad (an XLR's "1 (GND/SHIELD)" names no pad: a lead)
+LEADLESS = ("qfn", "qfp", "bga", "chip", "molded")   # no tab, no mounting pad: a number past pin_count is the pad
+
+
+def _ep_pin(spec):
+    """The number the read's exposed pad is built with (footprint_gen: exposed_pad.number, else pin_count + 1) -> str,
+    or None: no exposed pad, a tab, or pin_count + 1 is a lead's number (the builder cannot number it either)."""
+    ep = spec.get("exposed_pad") if isinstance(spec, dict) else None
+    if not isinstance(ep, dict) or not ep or spec.get("tab"):
+        return None
+    if ep.get("number") not in (None, ""):
+        return str(ep["number"]).strip() or None
+    n = spec.get("pin_count")
+    if not isinstance(n, int) or isinstance(n, bool) or n < 1:
+        return None
+    try:
+        return None if str(n + 1) in _lead_numbers(spec) else str(n + 1)
+    except Exception:                                 # noqa: BLE001 -- leads too odd to place: the number is not known
+        return None
+
+
+def read_pin_numbers(res):
+    """The lead and ball numbers a datasheet read lists, as it read them -> [str], each once: its pin table (the
+    sidecar's pins, before pins on one pad are joined into one symbol pin: FDMT800100DC's 5-9 into 5), the pin and
+    thermal pads its own pad table draws, and the exposed pad's number as the read builds it (exposed_pad.number, else
+    pin_count + 1), listed in the pin table or not. A pin named EP, thermal pad, heat slug... always counts. Left out: a
+    removed lead's place (named Missing, "Pin removed", "-": crosscheck.NO_PIN, NO_LEAD), a mounting or shield pad
+    (named so, or numbered MP1, SH: footprint_check's; a "Fixing pad"), a number EP / TP, a row among the leads the
+    read's own land places that it has no pad for, when the read lays its pads out itself (its pad table, or its
+    pin_positions with its tab and exposed pad: BD33FC0FP's cut middle lead 2, listed N.C.), the tab's number when the
+    read numbers it after the leads (spec.tab, or on a leaded package a pin named TAB or heatsink: KiCad numbers a
+    TO-252 or SOT-223 tab with a lead's number, and a TO-220's tab is no pad), and on a leaded package the numbers
+    listed past its pin_count (the schema counts the signal pins only: a tab or mounting pads numbered after the
+    leads), but never a row named as the exposed pad, the exposed pad's number, or a pad of the read's own pad table. Kept for the run when the read is not built (its cross-check disagreed, or a check
+    held it): EasyEDA's land, asked after it, needs a pad for each (librarian.easyeda_land,
+    easyeda_check.read_pins_problem). A read too odd to tell -> []."""
+    try:
+        return _read_pin_numbers(res)
+    except Exception:                                 # noqa: BLE001 -- nothing known: EasyEDA's land checked as before
+        return []
+
+
+def _key(n):
+    """A pin number as compared across the read's own tables: upper case, a number's leading zeros dropped ("01" is 1)."""
+    return re.sub(r"^([A-Z]*)0+(?=[0-9])", r"\1", str(n).strip().upper())
+
+
+def _own_land(spec, table, tab):
+    """The read's own land, when the read lays its pads out itself -> (its pad numbers as _key, its top lead), or None
+    (a standard layout, every number to pin_count): its pad table's pin and thermal pads, else its pin_positions' leads
+    with its tab and exposed pad. A row it has no pad for is a cut lead only below its top lead (a TO-252 read placing
+    leads 1 and 3 and the tab 4 builds no pad 2); a row past them is not (FDMT800100DC's drain pad 9, a pad table may
+    number EP or leave out). The top lead: its highest lead number within pin_count, never a thermal pad's."""
+    k = spec.get("pin_count")
+    k = k if isinstance(k, int) and not isinstance(k, bool) and k > 0 else None
+
+    def top(nums):
+        ints = [int(x) for x in nums if x.isdecimal() and len(x) < 7]
+        return max([i for i in ints if k is None or i <= k], default=0)
+    if table:
+        return {_key(n) for n, _ in table}, top([n for n, role in table if role == "pin" and n != tab])
+    if table is not None or spec.get("package_type") in LEADLESS:
+        return None
+    leads = [str(p.get("number")).strip() for p in _listed(spec) if str(p.get("number") if p.get("number") is not None else "").strip()]
+    if not leads:
+        return None
+    return {_key(x) for x in leads + [tab, _ep_pin(spec)] if x}, top(leads)
+
+
+def _read_pin_numbers(res):
+    from . import crosscheck as CC, footprint_check as FC
+    spec = res.get("spec") if isinstance(res, dict) else None
+    spec = spec if isinstance(spec, dict) else {}
+    tab = spec.get("tab")
+    tab = str(tab.get("number")).strip() if isinstance(tab, dict) and tab.get("number") not in (None, "") else None
+    leaded = spec.get("package_type") not in LEADLESS
+    table = _pad_table_pins(spec)
+    own = _own_land(spec, table, tab)
+    nums, tabs, keep = [], set(), set()
+    for p in _as_read(res):
+        n, name = str(p.get("num") if p.get("num") is not None else "").strip(), str(p.get("name") or "")
+        if not n or CC.NO_PIN.match(name) or NO_LEAD.search(name) or MOUNT_NAME.match(name):
+            continue
+        ep_row = bool(EP_NAME.search(name))           # the exposed pad, however it is listed: always a pad
+        if ep_row and not EP_STRONG.search(name) and MOUNT_WORD.search(name):
+            continue                                  # but a "pad" that says what holds it is a mounting pad
+        if own and _key(n) not in own[0] and not ep_row and n.isdecimal() and len(n) < 7 and int(n) < own[1]:
+            continue                                  # no pad of the read's own land, among its leads: a cut lead
+        nums.append(n)
+        if ep_row:
+            keep.add(n)
+        elif leaded and TAB_NAME.search(name):
+            tabs.add(n)
+    for n, _ in table or ():                          # the read's own land: every pin and thermal pad it draws
+        keep.add(n)
+        if n not in nums:
+            nums.append(n)
+    ep = _ep_pin(spec)
+    if ep:
+        keep.add(ep)
+        if ep not in nums:
+            nums.append(ep)
+    tabs = (tabs | ({tab} if tab else set())) - keep  # (a tab row named as a pad, or drawn by the read's own pad
+    #                                                   table, stays a pad the land must number: the benchmark numbers
+    #                                                   BAT160A's SOT-223 tab 4, an LFPAK's 5)
+    leads = [int(n) for n in nums if n.isdecimal() and len(n) < 7 and n not in tabs]
+    tabs = {t for t in tabs if t.isdecimal() and len(t) < 7 and leads and int(t) > max(leads)}
+    #                                                 (a tab the read numbers as a lead stays: that lead is a pin)
+    k = spec.get("pin_count")                         # the schema's pin_count counts the signal pins only, not the
+    if leaded and isinstance(k, int) and not isinstance(k, bool) and k > 0:   # exposed pad, a mounting pad or a
+        dec = sorted({n for n in nums if n.isdecimal() and len(n) < 7 and n not in keep and n not in tabs}, key=int)
+        tabs |= set(dec[k:])                          # shield tab: numbers past them are no lead (a SOT-223 read's
+    #                                                   tab listed as 4, a connector's mounting pads 5 and 6). Kept pads
+    #                                                   count apart: an exposed pad numbered 0 pushes no lead out, and a
+    #                                                   pad table drawing the leads leaves its exposed pad's row (pin_count
+    #                                                   + 1, named by its net) a pad, drawn as EP or left out (review 6)
+    mount = FC.mount_rx(nums)
+    return [n for n in dict.fromkeys(nums) if READ_PIN.match(n) and not NOT_A_LEAD.match(n) and not mount.match(n)
+            and n not in tabs]
+
+
+def _pad_table_pins(spec):
+    """The pin and thermal pads a read's own pad table draws (footprint_adv.PIN_ROLES: not a mounting, shield or
+    unnumbered pad) -> [(number, role)], each number once, or None: no pad table, or one too odd to expand (its pin
+    rows stand)."""
+    t = spec.get("pad_table")
+    if not isinstance(t, dict):
+        return None
+    try:
+        from . import footprint_adv as FA
+        out = {}
+        for q in FA._expand_table(t):
+            role = FA._role(q) if isinstance(q, dict) else None
+            if role in FA.PIN_ROLES and str(q.get("number") or "").strip():
+                out.setdefault(str(q.get("number")).strip(), role)
+    except Exception:                                 # noqa: BLE001 -- a table too odd to expand: its pin rows stand
+        return None
+    return list(out.items()) or None
+
+
+def read_pin_groups(res):
+    """The leads a read joins with the exposed pad into one pad (joined_pins: a MOSFET's drain leads and its drain pad,
+    as footprint_gen.joined lays them out) -> [[the lowest lead's number, the others..., the pad's]], or []. A land may
+    number such a group as one pad with the lowest number (KiCad's TDSON-8-1: 5 for leads 5-8 and the pad) or every pad
+    on its own. Taken from the read's spec, so a pin table that leaves the pad's row out still groups them; but the
+    rows it lists must be one net, as merge_pins asks (a gate read as a drain lead: no group, every pad counts); a row
+    that names no net ("9 EP") does not split them."""
+    try:
+        from . import crosscheck as CC
+        spec = res.get("spec") if isinstance(res, dict) else None
+        jn = F.joined(spec) if isinstance(spec, dict) else None
+        if not jn or F.joined_problems(spec):
+            return []
+        n, ep = spec.get("pin_count"), spec.get("exposed_pad") or {}
+        epn = str(ep["number"]).strip() if isinstance(ep, dict) and ep.get("number") not in (None, "") else \
+            str(n + 1) if isinstance(n, int) and not isinstance(n, bool) else None
+        if epn in _lead_numbers(spec):                # (merge_pins: the pad's number is not known)
+            epn = None
+        group = list(dict.fromkeys([str(x).strip() for x in jn[1]] + ([epn] if epn else [])))
+        net = lambda p: CC._names(str(p.get("name") or "")) - CC.EP_NAMES - {"NC", "DNC"}
+        rows = [p for p in _as_read(res) if str(p.get("num") if p.get("num") is not None else "").strip() in group]
+        first = next((p for p in rows if str(p.get("num")).strip() == group[0]), None)
+        if first is None or any(net(p) and not net(p) & net(first) for p in rows):
+            return []                                 # (a row named only EP or PAD names no net: it does not split them)
+        return [group] if len(group) > 1 else []
+    except Exception:                                 # noqa: BLE001 -- a read too odd to tell: no group (all count)
+        return []
+
+
 def land_unread(spec, pages):
     """The hold line when the pages the read was sent print the maker's recommended land for this package
     (ds_route.land_pages) but the read gave no land: the IPC-7351B pads it would build differ from the maker's
@@ -5516,6 +5717,9 @@ class Reader:
         self._info = {}
         self.http, self.batch, self.wait, self.poll, self.max_wait_s = http, batch, wait, poll, max_wait_s
         self.estimate_only, self.yes = estimate, yes
+        self.defer_easyeda = False                    # True (`ecadlib datasheet estimate`): EasyEDA, the last
+        #                                               source, is left to the run that reads the datasheets
+        #                                               (librarian.Run.resolve); the app's free pass asks it now
         self.count_tokens = True                      # False: an estimate that promised to send nothing (rough)
         self.auto_pages = self.cfg["auto_pages"] if auto_pages is None else auto_pages
         from . import pdf_fetch as PF                 # a site that refuses ecadlib's own request ([datasheet] download)
@@ -6686,7 +6890,10 @@ class Reader:
                                     for q in c.get("embedded_instructions") or []]
         write(res, self.dir)
         if cc and cc["status"] == "disagreed":
-            raise CC.held(cc)
+            e = CC.held(cc)
+            e.read_pins = read_pin_numbers(res)       # the leads the read lists: a later source's land is checked against
+            e.read_groups = read_pin_groups(res)      # them (librarian.easyeda_land), the read itself is not built
+            raise e
         return res
 
     def check_message(self, job, model, headers, body, key, pages_sent=None):
@@ -7866,6 +8073,9 @@ def batch_main(argv, estimate=False):
     if a.max_cost_usd is not None:
         rd.set_cap(a.max_cost_usd)
     rd.count_tokens = not rd.estimate_only            # `datasheet estimate` sends nothing: a rough count
+    rd.defer_easyeda = rd.estimate_only               # ... and builds nothing from EasyEDA: the run after it reads
+    #                                                   the part (built now, it was skipped as done, never read, nor
+    #                                                   searched for), whatever the provider or --no-batch
     if not rd.key and not rd.estimate_only and not rd.offline:
         from . import llm as LL
         why = f"{settings(rules)['api_key_env']} is not set" if rd.ep['provider'] == 'anthropic' else LL.needs_key_message(rd.ep)

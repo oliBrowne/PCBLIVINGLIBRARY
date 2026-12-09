@@ -648,6 +648,36 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   Every note the 998-part replay and the 110-part stand-in reads give builds as before, plus S13B-EH's. And when the
   pages read print a recommended land (a "land pattern" heading in the PDF's text), KiCad's rule never stands in for
   it, whatever the note says: the read is held and asked to read the pad size from that page.
+- **EasyEDA's land is not used when it has no pad for a lead the datasheet's read lists.** A read that is not built
+  (its cross-check disagreed, or a check held it) still lists the part's pins. FDMT800100DC in a 110-part stand-in run
+  (2026-12-08): the read listed pins 1 to 9, the bottom drain pad being 9 after the leads, as every exposed pad is
+  numbered; its cross-check disagreed, so EasyEDA, asked last, built its land, which numbers the drain pad 8 and has no
+  pad 9, and the part was built wrong. Now neither EasyEDA's footprint nor its symbol is used and the part is held,
+  saying which lead has no pad. The pins are the read's own (its pin table before pins on one pad are joined into one
+  symbol pin, the pin and thermal pads its own pad table draws), and the exposed pad's number as the read would build
+  it, whether or not its pin table lists the pad; a pad named EP, exposed or thermal pad, or heat slug always counts.
+  Left out: a lead among the leads the read's own land places that it has no pad for, when the read lays its pads out
+  itself (its pad table, or the leads it places with its tab: the cut middle lead of BD33FC0FP's TO-252, listed N.C.;
+  a no-connect lead that has a pad, as on BAT160A's SOT-223, is a lead; a row past its leads, as an exposed pad's, is
+  asked), a tab the read numbers after the leads (its tab, unless the pin table names it as a pad or the read's own
+  pad table draws it, or, on a leaded package, a pin named TAB or heatsink: KiCad numbers a SOT-223 or TO-252 tab
+  with a lead's number, and a TO-220's tab is no pad), on a leaded package numbers listed past its signal pin count (a
+  tab or mounting pads), a removed lead's place ("Missing", "Pin removed", "NP", "-"), mounting and shield pads (a
+  connector's "Fixing pad" too), and pads named EP or TP. A datasheet's "01" is pad 1 (a land's "01" is not). Leads
+  the read joins with the pad (a MOSFET's drain leads), when its pin table names them one net, may be one pad
+  numbered with the lowest of them, as KiCad's TDSON-8-1 numbers them. When a standard land that the BOM or a part
+  search names (not EasyEDA's own package label) vouches for the land, it is built as before, but held, saying which
+  lead it has no pad for.
+- **With `--datasheet-batch`, EasyEDA and the checks after the sources wait for the batch's answer.** EasyEDA, asked
+  last, was asked while the read still waited for its batch, so it built both halves and the read that came back had
+  nothing left to build; and the checks run once the sources are done (the BOM's land against the symbol's, the
+  line's own clashes, a package only the BOM names, the description) ran before the batch's answer, so they never saw
+  a land built after it. Now EasyEDA is asked once the answer is in, only for a half the read did not build, and the
+  checks run after it, as they do without a batch. While a batch's answer is not back, and in `ecadlib datasheet
+  estimate` (with a batch or without one, a datasheet link found or not), EasyEDA is not asked: the run that reads
+  the datasheets asks it, so the part is not left built from EasyEDA alone and skipped as done, never read (the app's
+  free pass, priced but not read, still asks EasyEDA). What is fetched after the batch goes into `library.lock.json`
+  too. Parts held on an earlier version are built again on the next run.
 
 ### Changed
 
