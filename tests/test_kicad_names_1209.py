@@ -1158,3 +1158,22 @@ def test_a_listed_entry_naming_another_maker_beside_kicads_is_not_kicads():
     for cell in ("onsemi; Vishay General Semiconductor - Diodes Division", "onsemi;VISHAY", "onsemi; Vishay Semiconductors",
                  "Vishay Siliconix; onsemi", "onsemi / Vishay; Vishay"):
         assert _other("", ours="", several="yes", makers=cell)[0] == "", cell
+
+
+# ---------------------------------------------------------------- another maker's datasheet link
+def test_kicad_symbols_datasheet_link_is_not_another_makers_parts_datasheet():
+    """Review 2026-12-09: KiCad's Diode:SS34 links Vishay's sheet; onsemi's SS34 (the BOM's maker) was given Vishay's
+    link as its datasheet. The symbol's link is the part's datasheet only when the symbol's maker is the part's (the
+    BOM's maker, else the one listing's) or the part's maker is not known (a line with no maker: as before, NE555DR)."""
+    import tempfile
+    bom = ("Designator,Qty,Value,Footprint,Manufacturer,Mfr. Part #,LCSC Part Number,Description,Datasheet\n"
+           "D1,1,,,onsemi,SS34,,,\nD2,1,,,Vishay General Semiconductor,SS35,,,\nD3,1,,,,SS36,,,\nD4,1,,,N/A,SS33,,,\n")
+    syms = {f"Diode:{n}": _diode_sym(n) for n in ("SS33", "SS34", "SS35", "SS36")}
+    with tempfile.TemporaryDirectory() as d:
+        items = _diode_run(d, bom, syms)
+    link = lambda n: {p["name"]: p["value"] for p in items[n]["parameters"]}.get("ComponentLink2URL")
+    assert not link("SS34"), items["SS34"]["parameters"]
+    assert any("Diode:SS34's datasheet link is Vishay's and this part is onsemi's: not taken as its datasheet" in t
+               for t in items["SS34"]["librarian"]["tried"]), items["SS34"]["librarian"]["tried"]
+    for n in ("SS35", "SS36", "SS33"):                    # Vishay's own part; no maker; a stand-in for no maker
+        assert link(n) == "https://www.vishay.com/docs/88751/ss32.pdf", (n, items[n]["parameters"])

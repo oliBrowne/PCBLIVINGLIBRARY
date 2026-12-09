@@ -2322,9 +2322,16 @@ class Run:
             props = K._props(chain)
             st["hint_fp"] = st["hint_fp"] or props.get("Footprint", "")
             if str(props.get("Datasheet", "")).startswith("http"):
-                st["found"].setdefault("datasheet", (props["Datasheet"], f"KiCad symbol {sym_ref}"))
                 maker = P.maker_from_url(props["Datasheet"])
                 st["sym_maker"] = maker or ""                  # whose part KiCad drew (its Footprint is that maker's)
+                from .release_check import _filled             # the part's maker: the BOM's, else the one listing's
+                ours = str(ln.get("manufacturer") or "").strip()
+                ours = (ours if _filled(ours) else "") or str(row.get("src_manufacturer") or "").strip()
+                if maker and ours and not P.same_maker(maker, ours):   # another maker's sheet is not this part's
+                    st["tried"].append(f"kicad: {sym_ref}'s datasheet link is {maker}'s and this part is {ours}'s: not "
+                                       "taken as its datasheet")
+                else:
+                    st["found"].setdefault("datasheet", (props["Datasheet"], f"KiCad symbol {sym_ref}"))
                 # the symbol named after this very part (its MPN, or that plus a packing code) links its maker's
                 # datasheet: www.ti.com for NE555D. A wildcard or near name can be another maker's part: not used.
                 # The part search speaks first: its one maker fills it (below), and when it lists this MPN under
