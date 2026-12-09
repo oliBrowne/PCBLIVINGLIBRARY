@@ -117,7 +117,7 @@
     <div class="head reveal">
       <p class="eyebrow"><span class="num">02</span>Footprints</p>
       <h2>Drawn from the datasheet,<br>to IPC-7351B.</h2>
-      <p class="sub">These land patterns are not illustrations. They are what <code>ecadlib footprint</code> makes from the package numbers on the left, drawn here the way Altium's PCB editor shows them.</p>
+      <p class="sub">Land patterns from EasyEDA are checked against the datasheet before they are used, and built last. A ball-grid part with no ball map gets its pins from the maker's pin-out file. These land patterns are not illustrations. They are what <code>ecadlib footprint</code> makes from the package numbers on the left, drawn here the way Altium's PCB editor shows them.</p>
     </div>
     <div class="fpwrap reveal">
       <div class="spec">
@@ -133,9 +133,9 @@
     </div>
     <div class="pkgs mono reveal" id="fppkgs" role="tablist" aria-label="Packages"></div>
     <div class="grid3" id="benchmark">
-      <article class="card reveal"><p class="mono n">benchmark · 12 Nov 2026</p><h3>79 of 110 real parts right</h3><p>The datasheet reads of a live run on 25 Oct (which scored 77), scored again for free on the code of 12 Nov against KiCad's library and the maker's datasheet. The code was tuned on these parts, so this flatters it; a fresh set it has not seen is still to come. Check every part.</p></article>
+      <article class="card reveal"><p class="mono n">benchmark · 9 Dec 2026</p><h3>95 of 110 real parts right, in our own test</h3><p>An internal test with free stand-in reads, not a live paid run. The last paid live run, on older code, scored 72; a new one will say what the live number is. The code was tuned on these 110 parts, so this flatters it. In that test no part was built wrong, but that is a test result, not a promise: check every part.</p></article>
       <article class="card reveal"><p class="mono n">replay · 6 Dec 2026</p><h3>705 of 998 parts ready</h3><p>A free offline replay of a 998-line BOM of real parts, with saved datasheets and saved reads. The other 293 wait for a person, each with its reason: a read that failed its own checks, two reads that disagree, or no datasheet found.</p></article>
-      <article class="card reveal"><p class="mono n">cost</p><h3>$25.80 in reads</h3><p>One live read of all 110 parts, plus two re-reads. The method and every miss are in <a href="https://github.com/oliBrowne/PCBLIVINGLIBRARY/blob/main/docs/benchmark.md">docs/benchmark.md</a>.</p></article>
+      <article class="card reveal"><p class="mono n">cost</p><h3>$25.80 in reads</h3><p>The 25 Oct live read of all 110 parts, plus two re-reads. The method and every miss are in <a href="https://github.com/oliBrowne/PCBLIVINGLIBRARY/blob/main/docs/benchmark.md">docs/benchmark.md</a>.</p></article>
     </div>
   </section>
 
