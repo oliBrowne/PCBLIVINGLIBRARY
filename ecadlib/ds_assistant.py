@@ -9,6 +9,7 @@ anywhere. Each read the run needs is written to a folder instead, exactly as the
         request.md      the instructions (the model's system prompt) and the task for this part
         sent.pdf        the PDF pages a model would be sent; page-01.png ... the same pages as pictures
         image-01.png    close-ups of the drawing, where the run makes them
+        zoom-03-1.png   a drawing page (no text layer, or bigger than A4) again in parts, sharp enough to read
         schema.json     the shape the answer must have
         answer.json     <- written by your assistant (Claude Code, Claude Desktop, any chat that reads PDFs/images)
 
@@ -144,6 +145,27 @@ def _put(path, data):
     return True
 
 
+def datasheet_pages(job, pdf):
+    """The datasheet's own page number of each page of sent.pdf, in order, or None when they are 1, 2, 3 ... or not
+    known. A read sends a few picked pages (job offset: their original numbers; a cross-check's second read: sent_pages,
+    the same pages reversed); ecadlib's messages (not_built, the land page a read left out) cite the datasheet's own
+    numbers, while page-NN.png and sent.pdf count from 1 (e2e 2026-12-07: "page 93" cited for a 6-page read)."""
+    sent, off = job.get("sent_pages"), job.get("offset")
+    if not isinstance(sent, list):
+        if str(job.get("key") or "").startswith(KINDS):   # another read's offset is not this one's pages
+            return None
+        sent = off if isinstance(off, list) else None
+        if sent is None and isinstance(off, int) and not isinstance(off, bool) and off > 0:
+            from .datasheet import pdf_pages
+            sent = list(range(off + 1, off + 1 + (pdf_pages(pdf) or 0)))
+    if not sent or not all(isinstance(p, int) and not isinstance(p, bool) for p in sent):
+        return None
+    from .datasheet import pdf_pages
+    if pdf_pages(pdf) != len(sent) or sent == list(range(1, len(sent) + 1)):
+        return None
+    return list(sent)
+
+
 def request(base, job):
     """Write this request's folder (the pages, the instructions, the schema) and the READ_ME index -> the folder."""
     d = folder(base, job)
@@ -151,7 +173,7 @@ def request(base, job):
     if (d / "answer.json").is_file() and not same_request(d, job):   # an answer to no request this folder knows (its
         (d / "answer.json").replace(d / "answer.other-request.json")   # job.json gone or another's): set aside, never
     content, system = _blocks(job)                                    # taken for this one once job.json is written
-    files, texts, links, n_img = [], [], [], 0
+    files, texts, links, n_img, dpages = [], [], [], 0, None
     for b in content:
         if not isinstance(b, dict):
             continue
@@ -161,6 +183,7 @@ def request(base, job):
             new = _put(d / "sent.pdf", pdf)
             files.append("sent.pdf")
             files += _pages(pdf, d, again=new)
+            dpages = datasheet_pages(job, pdf)
         elif b.get("type") == "document" and src.get("type") == "url":
             links.append(str(src.get("url") or ""))
         elif b.get("type") == "image" and src.get("type") == "base64":
@@ -173,6 +196,7 @@ def request(base, job):
     if not files and not links and job.get("data"):          # a job without a built body: its whole PDF
         new = _put(d / "sent.pdf", job["data"])
         files += ["sent.pdf"] + _pages(job["data"], d, again=new)
+        dpages = datasheet_pages(job, job["data"])
     if not texts:
         from .datasheet import task_text
         texts.append(task_text(job.get("part"), job.get("package")))
@@ -207,16 +231,43 @@ def request(base, job):
                "earlier answer. If you answered this part's first read in this conversation, have a fresh session "
                "or sub-agent answer this one. A disagreement holds the part for a person, which is safe; a copied "
                "answer agrees with any mistake.", ""]
+    refused = refused_before(job)
+    if refused:                                              # the checks' reasons, as a paid read's feedback turn gets them
+        md += ["## Your earlier answer was refused", "",
+               "ecadlib checked your answer to this part's earlier read and could not build the part from it. This "
+               "read sends more pages, but more pages alone do not fix a misread value: read the drawing again and fix "
+               "these in this answer (a value the pages really do not print still stays out). The reasons are "
+               "ecadlib's own checks of the values you gave:", ""]
+        for r in refused:
+            md += [f"- earlier read ({r['pages']} pages, {r['verdict']}): {w}" for w in r["why"]]
+        md += [""]
     md += ["Read the pages below as the instructions say, then write **answer.json** in this folder: one JSON object "
            "matching schema.json (no comments, no text around it). Leave a value out, or empty, when the pages do not "
            "print it: a guessed number is worse than none, because ecadlib holds a part with a missing value but may "
            "build a wrong one.", "", "## Files", ""]
-    md += [f"- {f}" for f in files] or ["- (no pages: open the link below)"]
+    if dpages:                                               # which datasheet page each picture is
+        md += [f"These are pages {', '.join(map(str, dpages))} of the datasheet, in that order (sent.pdf has them as its "
+               f"pages 1-{len(dpages)}). In answer.json cite a page by its number in sent.pdf, as schema.json says; "
+               "ecadlib's own messages about this read name the datasheet's page numbers.", ""]
+    md += [f"- {f}" + (f" (datasheet page {dpages[int(f[5:7]) - 1]})" if dpages and re.fullmatch(r"page-\d\d\.png", f)
+                       and int(f[5:7]) <= len(dpages) else "") for f in files if not f.startswith("zoom-")] \
+        or ["- (no pages: open the link below)"]
+    big = sorted({_zoom_page(f) for f in files if _zoom_page(f)})
+    if big:                                                  # a drawing's small print, sharp enough to read
+        md += [f"- zoom-NN-K.png: {'page' if len(big) == 1 else 'pages'} {', '.join(map(str, big))} again in "
+               "overlapping parts (left to right, then top to bottom), drawn sharper: read the dimensions from these "
+               "parts and how they fit together from the whole page"]
     md += [f"- link (not downloaded here): {u}" for u in links]
     md += ["", "## Task", "", *texts, "", "## Instructions (the model's system prompt)", "", system or "(none)", ""]
     _put(d / "request.md", "\n".join(md))
-    _put(d / "job.json", json.dumps({k: job.get(k) for k in ("part", "name", "package", "url", "key", "n_pages")},
-                                    indent=1, default=str))
+    meta = {k: job.get(k) for k in ("part", "name", "package", "url", "key", "n_pages")}
+    if dpages:
+        meta["datasheet_pages"] = dpages
+    if refused:
+        meta["refused_before"] = refused
+    if isinstance(job.get("level"), int) and job["level"] > 0:   # a later step of the part's route: more pages
+        meta["wider"] = True                                        # (listed as kind "wider", not "first")
+    _put(d / "job.json", json.dumps(meta, indent=1, default=str))
     try:                                                     # listed at once (the run's end lists exactly its own)
         had = json.loads((Path(base) / "waiting.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -236,7 +287,7 @@ def _pages(pdf, d, again=True):
         return []
     have = [f"page-{p:02d}.png" for p in range(1, (n or 0) + 1)]
     if not again and n and all((d / f).is_file() for f in have):
-        return have
+        return have + sorted(f.name for f in d.glob("zoom-*.png"))
     for old in d.glob("page-*.png"):              # a longer PDF's pages from before: not this one's
         m = re.fullmatch(r"page-(\d+)\.png", old.name)
         if m and int(m.group(1)) > (n or 0):
@@ -244,23 +295,114 @@ def _pages(pdf, d, again=True):
                 old.unlink()
             except OSError:
                 pass
-    out = []
+    for old in d.glob("zoom-*.png"):              # drawn again below, for this PDF's own large pages
+        try:
+            old.unlink()
+        except OSError:
+            pass
+    try:
+        from .ds_route import page_texts
+        texts = [x or "" for x in page_texts(pdf) or []]
+    except Exception:
+        texts = None                                # (no text layer read: only a large page is cut up)
+    out, zooms, seen = [], [], set()
     for p in range(1, (n or 0) + 1):
         try:
-            _put(d / f"page-{p:02d}.png", PR.render_png(pdf, p, 150))
+            png = PR.render_png(pdf, p, 150)
+            _put(d / f"page-{p:02d}.png", png)
             out.append(f"page-{p:02d}.png")
         except Exception:
             break                                   # (no renderer here: sent.pdf alone)
+        same = png in seen                          # a page printed twice (Molex 47553): its parts once
+        seen.add(png)
+        if len(zooms) < ZOOM_MAX and not same:
+            sparse = texts is not None and len((texts[p - 1] if p <= len(texts) else "") or "") < ZOOM_TEXT
+            zooms += _zooms(PR, pdf, p, d, ZOOM_MAX - len(zooms), sparse)
+    return out + zooms
+
+
+ZOOM_PAGE_PT, ZOOM_MAX, ZOOM_SEND, ZOOM_TEXT = 1050, 24, 8, 200
+# A page longer than legal (1008 pt), or one with next to no text layer (a drawing scanned or drawn as strokes, whose
+# numbers are only in the picture), is also drawn in overlapping parts, each about 1,500 px. A picture is shrunk to
+# about 1,568 px before a model sees it: a whole drawing page is then 100-140 dpi and its small print can't be read
+# (Molex 47553's A3 sales drawing on a letter page, 2026-12-07). 24 parts at most; assistant_read sends 8 at a time.
+
+
+def _tiles(w, h, sparse=False):
+    """A w x h pt page -> [((left, right), (top, bottom)) as fractions, ...], a tenth of overlap between parts:
+    letter-size parts for a large page, quarters for a drawing with no text layer, none for any other page."""
+    import math
+    if max(w, h) > ZOOM_PAGE_PT:
+        nx, ny = (math.ceil(w / 612 - 0.05), math.ceil(h / 792 - 0.05)) if h >= w else \
+            (math.ceil(w / 792 - 0.05), math.ceil(h / 612 - 0.05))
+    elif sparse:
+        nx = ny = 2
+    else:
+        return []
+    nx, ny = max(nx, 1), max(ny, 1)
+    if nx * ny < 2:
+        return []
+
+    def cuts(k):
+        return [(max(0.0, i / k - 0.05), min(1.0, (i + 1) / k + 0.05)) for i in range(k)]
+    return [(c, r) for r in cuts(ny) for c in cuts(nx)]
+
+
+def _zooms(PR, pdf, p, d, room, sparse):
+    try:
+        w, h = PR.page_size(pdf, p)
+        tiles = _tiles(w, h, sparse)[:room]
+    except Exception:
+        return []
+    out = []
+    for k, (cols, band) in enumerate(tiles, 1):
+        long_in = max(w * (cols[1] - cols[0]), h * (band[1] - band[0])) / 72
+        dpi = int(min(300, max(150, 1500 / long_in)))
+        try:
+            _put(d / f"zoom-{p:02d}-{k}.png", PR.render_png(pdf, p, dpi, band=band, cols=cols))
+        except Exception:
+            break
+        out.append(f"zoom-{p:02d}-{k}.png")
     return out
 
 
+def _zoom_page(name):
+    m = re.fullmatch(r"zoom-(\d+)-\d+\.png", name)
+    return int(m.group(1)) if m else None
+
+
 def _has_pages(d):
-    """Whether a request folder holds the pages to read: sent.pdf, or the pictures a pinout read sends instead."""
+    """Whether a request folder holds the pages to read: sent.pdf (one that is not broken), or the pictures a pinout
+    read sends instead."""
     try:
-        return any(p.is_file() and (p.name == "sent.pdf" or re.match(r"(page|image)-\d+\.(png|jpg)$", p.name))
+        return any(p.is_file() and (p.name == "sent.pdf" and not broken(d) or re.match(r"(page|image)-\d+\.(png|jpg)$", p.name))
                    for p in d.iterdir())
     except OSError:
         return False
+
+
+def broken(d):
+    """Why a read's sent.pdf gives nothing to read (it does not open, has no pages, or none of its pages could be
+    drawn), or None. It counted as the read's pages all the same: the read was handed out as "read the pictures
+    below" with no picture and no text, and an answer written from nothing was taken (audit 2026-12-07). With no
+    renderer on this computer an unopened-but-whole PDF is not called broken (sent.pdf alone is the read then)."""
+    f = Path(d) / "sent.pdf"
+    if not f.is_file() or _pics(Path(d)):
+        return None
+    try:
+        data = f.read_bytes()
+        import io, pypdf
+        from .datasheet import _quiet_pypdf
+        _quiet_pypdf()
+        n = len(pypdf.PdfReader(io.BytesIO(data)).pages)
+    except ImportError:
+        n = None
+    except Exception as e:
+        return f"the PDF ecadlib got for it does not open ({type(e).__name__})"
+    if n == 0:
+        return "the PDF ecadlib got for it has no pages"
+    from . import pdf_render as PR
+    return "the PDF ecadlib got for it is damaged: none of its pages could be drawn" if PR.renderer() else None
 
 
 def waiting(base):
@@ -384,13 +526,49 @@ def rejected(base, state):
     for name, st in sorted((state or {}).items()):
         if name not in by_part or not isinstance(st, dict) or st.get("footprint"):
             continue
-        why = [t for t in st.get("tried") or [] if isinstance(t, str) and t.startswith("datasheet: failed (")]
+        why = [t for t in st.get("tried") or [] if isinstance(t, str) and t.startswith(("datasheet: failed (", WAITING))]
         if why:
-            w = why[-1][len("datasheet: failed ("):]
-            w = w[:-1] if w.endswith(")") else w
-            w = re.sub(r"^\w*Error: ", "", w)
+            w = why[-1]
+            if w.startswith(WAITING):                 # the read was asked again: why, and what it waits for
+                w = w[len("datasheet: "):]
+            else:
+                w = w[len("datasheet: failed ("):]
+                w = w[:-1] if w.endswith(")") else w
+            w = re.sub(r"^(?:\w*Error|AssistantPending): ", "", w)   # (a state from before 2026-12-07 said the class)
             out.append({"part": name, "id": by_part[name][1], "why": w})
     return out
+
+
+WAITING = "datasheet: waiting for your assistant"
+
+
+def pending_line(base, job, d):
+    """The plain sentence for a part whose datasheet read waits for your assistant (the librarian's "tried", review.md,
+    MCP assistant_reads' not_built): which read it waits for, by its id, and where its folder is; when the read is asked
+    again, why: the earlier answer's checks in their own words. It was the exception's raw text, "AssistantPending:
+    waiting for your assistant to read it: <path> (see READ_ME.md there)", with READ_ME.md one folder up and the reason
+    the read was asked again left out (e2e 2026-12-07). Keeps "waiting for your assistant" and the folder's name, which
+    still_waiting / answered look for. No "; " (a review line splits there)."""
+    d = Path(d)
+    off = job.get("offset")
+    n = f"{len(off)} pages, " if isinstance(off, list) and off else "" if off else "every page, "   # offset 0: all
+    prev = ((job.get("route") or {}).get("attempts") or [None])[-1]
+    why = [re.sub(r"\s*;\s*", ", ", str(w)).strip() for w in (prev or {}).get("why") or () if str(w).strip()] \
+        if isinstance(prev, dict) and prev.get("verdict") in ("incomplete", "failed") else []
+    if not why:
+        return f"waiting for your assistant to read the datasheet ({n}read {d.name}, in datasheet/assistant/)"
+    was = ""
+    for k in reversed(job.get("earlier_keys") or []):  # the earlier answer's own read, when its folder is here
+        e = folder(base, dict(job, key=k))
+        if (e / "answer.json").is_file():
+            was = f", read {e.name}"
+            break
+    p = prev.get("pages")
+    p = f"{p} pages" if isinstance(p, int) else "every page" if p == "all" else ""
+    said = (p + was).lstrip(", ")
+    more = f" (and {len(why) - 1} more)" if len(why) > 1 else ""
+    return (f"waiting for your assistant to read the datasheet again ({n}read {d.name}, in datasheet/assistant/): the "
+            f"earlier answer{f' ({said})' if said else ''} fell short of ecadlib's checks: {why[0][:240]}{more}")
 
 
 def kind_of(name):
@@ -399,6 +577,7 @@ def kind_of(name):
 
 
 KIND_SAYS = {"first": "the datasheet read: package dimensions and pin list",
+             "wider": "the datasheet read again with more pages, because the answer before fell short of the checks",
              "check": "the cross-check: a second, separate read of the same part, compared in code with the first read",
              "pins": "a pin drawing read: the pinout drawing's pin numbers and names"}
 
@@ -436,7 +615,7 @@ def _files(d):
 
 
 def _pics(d):
-    return [f for f in _files(d) if re.match(r"(page|image)-\d+\.(png|jpg)$", f)]
+    return [f for f in _files(d) if re.match(r"(?:(page|image)-\d+|zoom-\d+-\d+)\.(png|jpg)$", f)]
 
 
 def schema_id(d):
@@ -444,6 +623,19 @@ def schema_id(d):
         return hashlib.sha256((Path(d) / "schema.json").read_bytes()).hexdigest()[:10]
     except OSError:
         return ""
+
+
+def refused_before(job):
+    """Why the earlier answers of this part's route were not built from: each answer the checks failed or found
+    incomplete before the route went on to more pages -> [{"pages", "verdict", "why"}], [] for a first read. A paid
+    read gets these reasons in its feedback turn; your assistant was never told them and was only sent more pages, so
+    it gave the same misread value again (MCP test 2026-12-01: STM32G071RBT6 read twice with the land's 10.30 mm taken
+    as centre to centre, both refused, then asked for 40 pages "without saying why")."""
+    out = []
+    for a in ((job.get("route") or {}).get("attempts") or ()):
+        if isinstance(a, dict) and a.get("verdict") in ("failed", "incomplete") and a.get("why"):
+            out.append({"pages": a.get("pages"), "verdict": a["verdict"], "why": [str(w)[:400] for w in a["why"]][:4]})
+    return out
 
 
 def describe(base, d):
@@ -454,13 +646,24 @@ def describe(base, d):
     except (OSError, ValueError):
         job = {}
     k = kind_of(d.name)
+    if k == "first" and job.get("wider") is True:     # the same part read again with more pages (its folder is named
+        k = "wider"                                   # like a first read's; rejected() still counts it as one)
     pics = _pics(d)
     r = {"id": d.name, "part": job.get("name") or job.get("part"), "mpn": job.get("part"), "kind": k,
          "what": KIND_SAYS[k], "package_hint": job.get("package"), "link": job.get("url") or None,
          "pages": sum(f.startswith("page-") for f in pics), "close_ups": sum(f.startswith("image-") for f in pics),
+         "zooms": sum(f.startswith("zoom-") for f in pics),
          "has_pdf": (d / "sent.pdf").is_file(), "schema_id": schema_id(d), "answered": (d / "answer.json").is_file()}
+    if job.get("refused_before"):                            # your earlier answer to this part and why it was refused
+        r["earlier_answer_refused"] = [w for x in job["refused_before"] for w in x.get("why") or ()]
     if not _has_pages(d):
         r["needs_pdf"] = str(pdf_folder(base) / pdf_name(job.get("part")))
+    why = broken(d)
+    if why:                                         # (no pages to read: an answer is refused, as with no PDF)
+        r["broken_pdf"] = why + ": get the PDF again and save it where needs_pdf says"
+    dp = job.get("datasheet_pages")
+    if isinstance(dp, list) and dp and all(isinstance(p, int) for p in dp):   # page N here is datasheet page dp[N-1]
+        r["datasheet_pages"] = dp
     return r
 
 
@@ -485,6 +688,7 @@ def page_list(spec, n):
 
 
 PAGE_TEXT_EACH, PAGE_TEXT_ALL = 4000, 16000    # a read's text layer per page and in all: the pictures are the read
+PICTURE_BYTES = 3 * 2 ** 20                    # the pictures one handout sends: ~4 MB as base64, under clients' limits
 
 
 def handout(base, rid, pages=None, max_pages=6, text=True, schema=True, pictures=True):
@@ -504,6 +708,7 @@ def handout(base, rid, pages=None, max_pages=6, text=True, schema=True, pictures
     rest = [p for p in want if p not in send]
     chosen = [f"page-{p:02d}.png" for p in send if f"page-{p:02d}.png" in page_pics]
     chosen += [f for f in pics if f.startswith("image-")]     # close-ups of the drawing: always, they are the point
+    chosen += [f for f in pics if _zoom_page(f) in send][:ZOOM_SEND]   # a sent drawing page's parts
     out = {"read": info, "text": (d / "request.md").read_text(encoding="utf-8"),
            "files": {f: str((d / f).resolve()) for f in _files(d) if f != "answer.json"},
            "sent_pages": send, "more_pages": rest}
@@ -519,6 +724,7 @@ def handout(base, rid, pages=None, max_pages=6, text=True, schema=True, pictures
                 out["pictures"].append((f, "image/jpeg" if f.endswith(".jpg") else "image/png", (d / f).read_bytes()))
             except OSError:
                 pass
+        send = _fit(d, out, send)
     if text and (d / "sent.pdf").is_file():
         from .ds_route import page_texts
         try:
@@ -535,6 +741,42 @@ def handout(base, rid, pages=None, max_pages=6, text=True, schema=True, pictures
     return out
 
 
+def _fit(d, out, send):
+    """Keep a handout's pictures within PICTURE_BYTES: six dense 150 dpi pages can pass what a client takes in one
+    answer (audit 2026-12-07). Page pictures after the first are left out from the end (out["left_out"], added to
+    more_pages: asked for with pages); a first page too big alone is drawn again at a lower dpi (out["low_dpi"]).
+    Close-ups of the drawing always go. -> the pages sent."""
+    pics, room = out["pictures"], PICTURE_BYTES - sum(len(b) for f, _, b in out["pictures"] if not f.startswith("page-"))
+    keep, cut, total = [], [], 0
+    for f, media, data in pics:
+        if not f.startswith("page-"):
+            continue
+        p = int(re.match(r"page-(\d+)", f).group(1))
+        if not keep and len(data) > room and (d / "sent.pdf").is_file():
+            try:
+                from . import pdf_render as PR
+                pdf = (d / "sent.pdf").read_bytes()
+                for dpi in (100, 72):
+                    data = PR.render_png(pdf, p, dpi)
+                    out["low_dpi"] = {"page": p, "dpi": dpi}
+                    if len(data) <= room:
+                        break
+            except Exception:
+                pass
+        if cut or keep and total + len(data) > room:     # (from the end: the pages left out are one range)
+            cut.append(p)
+            continue
+        keep.append((f, media, data))
+        total += len(data)
+    if not cut and "low_dpi" not in out:
+        return send
+    out["pictures"] = keep + [x for x in pics if not x[0].startswith("page-")]
+    out["left_out"] = cut
+    out["sent_pages"] = [p for p in send if p not in cut]
+    out["more_pages"] = sorted(set(out["more_pages"]) | set(cut))
+    return out["sent_pages"]
+
+
 def save_answer(base, rid, answer, replace=False):
     """Check an answer against the read's schema.json and write it as answer.json (atomically). -> {"saved": path,
     "warnings": [...]}; ValueError with every schema error (the model fixes them and sends it again) and nothing
@@ -543,7 +785,9 @@ def save_answer(base, rid, answer, replace=False):
     memory is not a datasheet read."""
     d = find(base, rid, exact=True)
     if not _has_pages(d):
-        raise ValueError(f"{d.name} has no datasheet pages yet, so it takes no answer (nothing saved): save the PDF where "
+        why = broken(d)
+        raise ValueError(f"{d.name} has no datasheet pages yet{f' ({why})' if why else ''}, so it takes no answer "
+                         "(nothing saved): save the PDF where "
                          "assistant_read says (needs_pdf) and call assistant_reads again, or leave it and tell the user "
                          "which PDF is missing")
     if isinstance(answer, str):
@@ -576,15 +820,21 @@ def save_answer(base, rid, answer, replace=False):
     if isinstance(pkg, dict) and ("dims" in pkg or "other_json" in pkg):   # the parser a run uses, now: an answer it
         from . import datasheet as D                                      # would refuse is refused here, while the
         try:                                                              # assistant still has the pages open
-            bad = D._non_finite(D.from_wire(answer))
+            if kind_of(d.name) == "first":            # all of it, output schema too: a pad_table body as x/y/w/h was
+                D.parse_message({"stop_reason": "end_turn", "content": [{"type": "text", "text": json.dumps(answer)}]})
+                bad = None                            # saved, then refused at build (MCP test 2026-12-04)
+            else:
+                bad = D._non_finite(D.from_wire(answer))
         except D.DatasheetError as e:
             bad = str(e)
         except Exception:                             # (anything else is for the run to say, as for a paid read)
             bad = None
         if bad:
             bad = bad if " " in bad else f"response {bad} is not a finite number"
-            raise ValueError(f"ecadlib's datasheet parser refuses this answer, nothing saved: {bad}. Fix it (a "
-                             "dimension is one number, like 0.95, with BSC/TYP left out) and send the whole answer again.")
+            fix = ("Give that field the shape the output schema gives it" if "output schema" in bad else
+                   "Fix it (a dimension is one number, like 0.95, with BSC/TYP left out)")
+            raise ValueError(f"ecadlib's datasheet parser refuses this answer, nothing saved: {bad}. {fix} and send "
+                             "the whole answer again.")
     f = d / "answer.json"
     had = f.is_file()
     if had and not replace:

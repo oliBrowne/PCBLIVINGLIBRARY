@@ -769,9 +769,10 @@ def kicad_names():
 
 
 def _entry(name):
-    """The table's entry `name`, or KiCad's plain DIP land for a DIP-<n>_W7.62mm / _W15.24mm name (dip_entry): built
-    only by the DIP rescue, never searched by identify. KeyError for any other name."""
-    e = packages().get(name) or dip_entry(name)
+    """The table's entry `name`, KiCad's plain DIP land for a DIP-<n>_W7.62mm / _W15.24mm name (dip_entry) or one of
+    KiCad's in-line bridge lands (bridge_entry): those two are built only by their rescues, never searched by
+    identify. KeyError for any other name."""
+    e = packages().get(name) or dip_entry(name) or bridge_entry(name)
     if e is None:
         raise KeyError(name)
     return e
@@ -940,6 +941,176 @@ def dip_job(read, pins, job, texts):
         return None, why
     texts = texts() if callable(texts) else texts
     return _dip_rows(read, n, dip_bodies(texts, job.get("package")), job.get("search_package") or None)
+
+
+# ---------------------------------------------------------------- in-line bridge rectifiers (KiCad's Diode_THT lands)
+# KiCad draws the in-line single- and three-phase bridges by hand from the makers' case drawings: one row of round
+# pads, "+" first (pad 1, square, at the case's bevelled end), the AC leads, "-" last, and its Diode_Bridge symbols
+# number the leads so. Their datasheets print the case but rarely a hole or pad size and never pin numbers (Vishay
+# KBU / GBU, IXYS GUFP: "- ~ ~ +" marked on the case). Like the DIP lands these are not in the table identify
+# searches: the standard source would put one under a datasheet read's symbol numbered its own way ("+" on pad 4).
+# Only bridge_rescue builds one, and it numbers the read's pins by their roles as KiCad's land does.
+# case word: (KiCad name, leads, pitch, pad, drill, fab body x1 y1 x2 y2, leads along x or y); kicad-footprints
+# master 2026-12-08, every pad and courtyard compared (tests/test_bridge_land_1208.py)
+BRIDGE_CASES = {
+    "KBU": ("Diode_Bridge_Vishay_KBU", 4, 5.08, 2.8, 1.4, (-4.0, -2.0, 19.2, 5.2), "x"),
+    "KBL": ("Diode_Bridge_Vishay_KBL", 4, 5.08, 2.8, 1.4, (-2.1, -4.15, 17.4, 2.35), "x"),
+    "GBU": ("Diode_Bridge_Vishay_GBU", 4, 5.08, 3.2, 1.6, (-3.4, -1.1, 18.7, 2.3), "x"),
+    "GBL": ("Diode_Bridge_Vishay_GBL", 4, 5.08, 3.2, 1.6, (-2.85, -2.55, 18.1, 1.05), "x"),
+    "GUFP": ("Diode_Bridge_IXYS_GUFP", 5, 7.5, 3.0, 1.39, (-4.5, -2.5, 1.0, 32.5), "y"),
+}
+BRIDGE_CASE = re.compile(r"(?<![A-Z0-9])(KBU|KBL|GBU|GBL|GUFP)(?![A-Z0-9])")
+# ... or as a part number's prefix (GBU4A, KBL406): only to find another case named, never the read's own case (a part
+# number is the BOM's word, which the read's name often repeats: review 2026-12-08)
+BRIDGE_CASE_PREFIX = re.compile(r"(?<![A-Z0-9])(KBU|KBL|GBU|GBL|GUFP)(?=\d|(?![A-Z0-9]))")
+BRIDGE_PLUS = re.compile(r"^(?:\+|DC\+|\+DC|\+VDC)$", re.I)
+BRIDGE_MINUS = re.compile(r"^(?:-|\u2212|DC-|-DC|-VDC)$", re.I)
+BRIDGE_AC = re.compile(r"^(?:~|AC|~\d|AC\d|AC~|~AC|AC[ _]?IN\d?)$", re.I)
+# what a read says it could not find, when that is the copper: no hole, no land (a bridge datasheet draws the case only)
+BRIDGE_NO_COPPER = re.compile(r"\s*(drill|holes?|land(\s+pattern)?)\b", re.I)
+# ... and the hole among them: a printed land prints its holes, so a read that says the hole is not printed has no
+# copper of its own, and any hole or pad size in its pad table is its guess (a note on the land alone is not enough:
+# the hole may be printed, and KiCad's would replace it; review 2026-12-08)
+BRIDGE_NO_HOLE = re.compile(r"\s*(drill|holes?)\b", re.I)
+# other bridge and rectifier cases than BRIDGE_CASES, and surface-mount words: named anywhere in what the BOM, the part
+# search or the read say of the part, the part is not one of KiCad's in-line cases (review 2026-12-08: GBJ, D3K)
+BRIDGE_OTHER = re.compile(r"(?<![A-Z0-9])(?:KBPC?\w*|KBJ\w*|GBJ\w*|GBPC?\w*|D[23]K\w*|DBS\w*|WO[BG]\w*|MB[SF]\w*|"
+                          r"TBS\w*|KMB\w*|ABS\d*|RS-?\d+\w*|MINIDIP|SMD|SMT|SURFACE[\s-]*MOUNT\w*|GULL[\s-]*WING|"
+                          # part numbers of other bridge families (review 2026-12-08): MB6S, DB107, DF06M, RBV1506,
+                          r"MB\d+[SFM]\w*|DB\d{3}\w*|DF\d{2}[MS]\w*|RBV\d+\w*|D\d+XB\d+\w*|GSIB\d+\w*|TB\d+S\w*|"
+                          r"W\d{2}[MG]\w*)"                 # D25XB60, GSIB2560, TB6S, W04M
+                          r"(?![A-Z0-9])")
+# what a BOM package cell or a part search's case text may hold besides the case word: the lead count, single in-line
+# words. Anything else left in it names another package (TO-220-4, i4-Pac, a KiCad land's name)
+BRIDGE_CELL_WORDS = re.compile(r"(?<![A-Z0-9])(?:\d+-?SIP|SIP-?\d*|\d+|THROUGH|HOLE|THT|TH|LEADS?|PINS?|SINGLE|IN-?LINE|"
+                               r"PACKAGE|CASE)(?![A-Z0-9])")
+BRIDGE_BODY_TOL = 0.3       # KiCad's fab body against the read's min..max (KBU: 7.2 mm drawn, Vishay 6.6-7.1)
+
+
+def bridge_entry(name):
+    """One of KiCad's in-line bridge lands (BRIDGE_CASES) as a table entry, or None for any other name."""
+    case = next((c for c, v in BRIDGE_CASES.items() if v[0] == name), None)
+    if not case:
+        return None
+    _, n, pitch, size, drill, (x1, y1, x2, y2), along = BRIDGE_CASES[case]
+    pads = [{"number": str(i + 1), "x": round(i * pitch, 4) if along == "x" else 0.0,
+             "y": round(i * pitch, 4) if along == "y" else 0.0, "w": size, "h": size, "type": "tht", "drill": drill,
+             "shape": "rect" if i == 0 else "circle"} for i in range(n)]
+    return {"lib": "Diode_THT", "package_type": "custom", "pin_count": n, "courtyard_excess": 0.25,
+            "pad_table": {"unit": "mm", "y_axis": "down", "origin": "pin1", "footprint_origin": "pin1", "pads": pads,
+                          "body": {"x1": x1, "y1": y1, "x2": x2, "y2": y2}},
+            "source": {"drawing": f"KiCad's Diode_THT:{name} ({case} case, {n} leads at {pitch:g} mm, + first and - "
+                                  "last)"}}
+
+
+def bridge_case_of(name):
+    """KiCad's bridge land name -> (case, leads, pitch, pad, drill), or None."""
+    return next(((c, v[1], v[2], v[3], v[4]) for c, v in BRIDGE_CASES.items() if v[0] == name), None)
+
+
+def _bridge_case(*texts, prefix=False):
+    """The bridge cases (BRIDGE_CASE, or with prefix BRIDGE_CASE_PREFIX: also a part number's) named in texts, upper
+    case, as a set."""
+    rx = BRIDGE_CASE_PREFIX if prefix else BRIDGE_CASE
+    return {m.group(1) for t in texts for m in rx.finditer(str(t or "").upper())}
+
+
+def _covers(d, v, tol):
+    """A read's dimension d (a number or {min, nom, max}) holds v within tol -> True / False, or None when d gives no
+    number."""
+    try:
+        lo, nom, hi = F.dim(d)
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
+    if lo is not None and hi is not None:
+        return lo - tol <= v <= hi + tol
+    if nom is not None:
+        return abs(nom - v) <= tol
+    return None
+
+
+def bridge_rescue(read, pins, said=(), cells=()):
+    """An in-line bridge rectifier whose datasheet prints its case but no copper -> (KiCad's land for that case, {the
+    read's pin number: KiCad's}, how) or (None, {}, why). Every one of: the read's own words (name, description,
+    drawing, the drawing code it read) name one case of BRIDGE_CASES and nothing in them or in what the BOM and the
+    part search say (said: their descriptions and cells) names another case (BRIDGE_OTHER), an SMD or a DIP package,
+    or another package a package table knows; a BOM package cell or a part search case text (cells) holds nothing but
+    the case, its lead count and single in-line words (BRIDGE_CELL_WORDS); the read gives no land, no hole of its own
+    (drill) and says it could not find the hole (BRIDGE_NO_HOLE: a pad table it gives is then a guess, and goes); its
+    pins are the case's leads, one
+    "+", one "-" and the rest AC, numbered 1..n with "+" and "-" at the two ends (the row as drawn); its body, both
+    sizes, is KiCad's for the case (BRIDGE_BODY_TOL) and so is any pitch it gives. The pins are then numbered as
+    KiCad numbers the land: "+" 1, the AC leads in the read's order, "-" last. KiCad's hole and pad are its
+    contributor's choice, not the maker's: the librarian says so in a note, and releases the part like any read
+    (Oliver 2026-12-08, "Yes, and release them": KBU4A, GBU4A, DNA40U2200GU)."""
+    from . import ds_route as DR
+    if read.get("package_type") not in (None, "", "custom") or read.get("mount") not in (None, "", "tht"):
+        return None, {}, f"the read names a {read.get('package_type') or read.get('mount')} package"
+    src = read.get("source") if isinstance(read.get("source"), dict) else {}
+    cases = _bridge_case(read.get("name"), read.get("description"), read.get("drawing"), src.get("drawing"))
+    if len(cases) != 1:
+        return None, {}, "the read names no in-line bridge case" if not cases else \
+            f"the read names several bridge cases ({', '.join(sorted(cases))})"
+    case = next(iter(cases))
+    own = [read.get("name"), read.get("description"), read.get("drawing"), src.get("drawing")]
+    if any(BRIDGE_OTHER.search(str(t or "").upper()) or LISTED_SO.search(str(t or "")) for t in own) or \
+            _bridge_case(*own, prefix=True) - {case}:
+        return None, {}, "the read's own words name a surface-mount form or another case"
+    said = [str(t or "") for t in list(said) + list(cells)]
+    other = _bridge_case(*said, prefix=True) - {case}
+    if other or any(BRIDGE_OTHER.search(t.upper()) or LISTED_SO.search(t) or re.search(r"(?i)(?<![a-z])dip", t) or
+                    DR.package_tokens(DR.norm_text(t).upper()) - {f"SIP{k}" for k in range(2, 13)} for t in said):
+        return None, {}, f"the BOM or the part search names another package ({', '.join(sorted(other)) or 'not ' + case})"
+    for t in cells:                                   # a package cell holds the case and its lead count, nothing more
+        left = BRIDGE_CELL_WORDS.sub(" ", re.sub(rf"(?<![A-Z0-9]){case}(?![A-Z0-9])", " ", str(t or "").upper()))
+        if re.search(r"[A-Z]{2}", re.sub(r"[^A-Z0-9]+", " ", left)):
+            return None, {}, f"the BOM or the part search's package '{t}' is more than the {case} case"
+    name, n, pitch, _, _, (x1, y1, x2, y2), along = BRIDGE_CASES[case]
+    if read.get("land") or read.get("drill"):
+        return None, {}, "the read gives a land or a hole of its own: its numbers decide"
+    if not any(BRIDGE_NO_HOLE.match(str(u)) and not re.search(r"(?i)\b(min|max|tol\w*|limits?)\b", str(u))
+               for u in read.get("unresolved") or []):
+        return None, {}, "the read does not say the datasheet prints no hole"
+    if read.get("pin_count") not in (None, n):
+        return None, {}, f"the read counts {read.get('pin_count')} pins, the {case} case has {n} leads"
+    pins = [(str(num), str(nm or "").strip()) for num, nm in pins or []]
+    if sorted(p[0] for p in pins) != sorted(str(i) for i in range(1, n + 1)):
+        return None, {}, f"the read's pins are not numbered 1..{n}"
+    plus = [p for p in pins if BRIDGE_PLUS.match(p[1])]
+    minus = [p for p in pins if BRIDGE_MINUS.match(p[1])]
+    ac = [p for p in pins if BRIDGE_AC.match(p[1])]
+    if len(plus) != 1 or len(minus) != 1 or len(ac) != n - 2:
+        return None, {}, "the read's pins are not one +, one - and the AC leads"
+    if {plus[0][0], minus[0][0]} != {"1", str(n)}:
+        return None, {}, "the read's + and - are not the two ends of its row"
+    along_len, across = (x2 - x1, y2 - y1) if along == "x" else (y2 - y1, x2 - x1)
+    if _covers(read.get("body_length"), along_len, BRIDGE_BODY_TOL) is not True or \
+            _covers(read.get("body_width"), across, BRIDGE_BODY_TOL) is not True:
+        return None, {}, f"the read's body is not KiCad's {case} body ({along_len:g} x {across:g} mm)"
+    if _covers(read.get("pitch"), pitch, 0.1) is False:
+        return None, {}, f"the read's pitch is not the {case} case's {pitch:g} mm"
+    if kicad_names().get(name) != "Diode_THT":
+        return None, {}, f"KiCad has no {name}"
+    ren = {plus[0][0]: "1", minus[0][0]: str(n)}
+    ren.update({num: str(i + 2) for i, (num, _) in enumerate(sorted(ac, key=lambda p: int(p[0])))})
+    return name, ren, (f"{case} case, {n} leads, body {along_len:g} x {across:g} mm, no hole or land printed -> "
+                       f"{name}; + is pin 1 and - pin {n}, as KiCad numbers the case")
+
+
+def bridge_job(read, pins, job):
+    """bridge_rescue for a datasheet job (librarian.bridge_land): what the BOM and the part search say of the part
+    (descriptions: the BOM line's bom_text, the search's search_description; cells: the BOM's package, the search's
+    case text search_case and the land it names, search_package). pins: [(number, name)]. The part's number is
+    among the words that must name no other case (GBU4A, MB6S). A BOM line with no footprint cell names its footprint
+    after the part: that cell is the case its number begins with (KBU4A: KBU), else it stays the part number, which
+    is no case (review 2026-12-08)."""
+    flat = lambda t: re.sub(r"[^A-Z0-9]", "", str(t or "").upper())
+    pkg = job.get("package")
+    if flat(pkg) and flat(pkg) in {flat(job.get("name")), flat(job.get("part"))}:
+        m = re.match(r"(KBU|KBL|GBU|GBL|GUFP)(?=\d)", flat(pkg))
+        pkg = m.group(1) if m else pkg
+    return bridge_rescue(read, pins, (job.get("bom_text"), job.get("search_description"), job.get("name"),
+                                      job.get("part")), (pkg, job.get("search_case"), job.get("search_package")))
 
 
 @functools.lru_cache(maxsize=4096)
@@ -1195,7 +1366,10 @@ def _mpn_rules():
         ("lite-on", c(r"LTST-C(19|17|15)[0-4][A-Z0-9-]{2,10}"), "LED", {"19": "0603", "17": "0805", "15": "1206"}),
         ("wurth", c(r"150(040|060|080|120)[A-Z]{2}\d{5}"), "LED", {"040": "0402", "060": "0603", "080": "0805",
                                                                     "120": "1206"}),
-        ("littelfuse", c(r"(0467)(?:\.\d{3}|\d{3}\.|\.\d{2}\d?)[A-Z]{2}"), "F", {"0467": "0603"}),
+        # Littelfuse thin-film chip fuses (real BOM sweep 2026-12-06: 0468003.NR, a 1206, released on a BOM's 0603
+        # land): 466 very fast 1206, 467 very fast 0603, 468 SlimLine Slo-Blo 1206, 469 Slo-Blo 1206
+        ("littelfuse", c(r"(046[6-9])(?:\.\d{3}|\d{3}\.|\.\d{2}\d?)[A-Z]{2}[A-Z0-9]{0,3}"), "F",
+         {"0466": "1206", "0467": "0603", "0468": "1206", "0469": "1206"}),
     ]
 
 
@@ -1248,6 +1422,24 @@ def mpn_size(mpn, maker=""):
                 return kind, size
             return None, None
     return None, None
+
+
+# series whose part number says the part is leaded (through-hole): its land is never a chip / SMD land. Real BOM sweep
+# 2026-12-06: Bourns MF-R300 (radial PTC) released on a BOM's 1812 land. Bourns MF-R / MF-RX / MF-RG / MF-RHT are the
+# radial-leaded PolyFuse series (the SMD ones are MF-SM, MF-MSMF, MF-NSMF, MF-PSMF, MF-USMF, MF-LSMF ...)
+THT_RULES = [
+    ("bourns", re.compile(r"MF-R(?:X|G|HT)?\d{3}(?:[-/][0-9A-Z-]{1,8})?")),
+]
+
+
+def mpn_mount(mpn, maker=""):
+    """'THT' when the part number is one of a leaded-only series (THT_RULES) of the line's maker (or no maker named),
+    else None."""
+    s = re.sub(r"\s+", "", str(mpn or "").upper())
+    for who, rx in THT_RULES:
+        if rx.fullmatch(s) and maker_is(who, maker):
+            return "THT"
+    return None
 
 
 def mpn_maker_doubt(mpn, maker=""):
@@ -1686,12 +1878,15 @@ def identify_tab(read, pins=None, bom=None):
     return name, how
 
 
-def _tab_words(read):
+def _tab_words(read, hint=None):
     """A read's own words for its package: name, description, drawing and the drawing code it read (source.drawing,
-    where datasheet.to_spec keeps it), upper case."""
+    where datasheet.to_spec keeps it), upper case. hint: the BOM's package, which the reader is given as a hint: a word
+    of the read's that only repeats it (all of it found in the hint) is left out (review 2026-12-08: a read named
+    "TO-263-2 (TO-263AB)" after a BOM's hint names nothing the datasheet said)."""
     src = read.get("source") if isinstance(read.get("source"), dict) else {}
-    return " ".join(str(x or "") for x in (read.get("name"), read.get("description"), read.get("drawing"),
-                                           src.get("drawing"))).upper()
+    flat = lambda t: re.sub(r"[^A-Z0-9]", "", str(t or "").upper())
+    words = (read.get("name"), read.get("description"), read.get("drawing"), src.get("drawing"))
+    return " ".join(str(x or "") for x in words if not (hint and flat(x) and flat(x) in flat(hint))).upper()
 
 
 def _two_leads_said(words, prefix):
@@ -1716,9 +1911,9 @@ def stub_unconfirmed(read, name, pins=None, bom=None):
                 f"full middle lead (else its land needs a pad for lead {t})")
     if not info["said"]:
         return (f"footprint: lead {t}, on the tab's net, was taken as the middle lead cut short under the tab on the "
-                f"BOM's {bom!r} and the drawing's {info['leads']} leads alone (the datasheet's own words do not name "
-                f"that package, as TO-263AB or \"2 Leads + Tab\" would); check the part has no full middle lead (else "
-                f"its land needs a pad for lead {t})")
+                f"BOM's {bom!r} and the drawing's {info['leads']} leads alone (the datasheet's own words, apart from "
+                f"any that repeat the BOM's package, do not name that package, as TO-263AB or \"2 Leads + Tab\" would); "
+                f"check the part has no full middle lead (else its land needs a pad for lead {t})")
     return None
 
 
@@ -1734,7 +1929,8 @@ def _identify_tab(read, pins=None, bom=None):
     table): a tab numbered on its own but on one lead's net may take that lead's number (tab_joins); a tab numbered
     past a cut N.C. lead fits the land that numbers the tab as that lead, built with the read's number (_cut_lead,
     tab_renumber). bom: the BOM's package; when the drawing names the family without a lead count ("D2Pak
-    (TO-263AB)") and the BOM counts the same family's leads (TO-263-2), the BOM's count is the land's, but only where
+    (TO-263AB)"), or the read's name counts as the BOM does (a name taken from the BOM's package hint), and the BOM
+    counts the same family's leads (TO-263-2), the BOM's count is the land's, but only where
     the drawing agrees with it: it places exactly that many leads, or it is JEDEC's TO-263AB, two leads and the tab
     (a BOM's word alone never drops a lead the drawing places: review 2026-12-08, a regulator's full middle lead).
     Then the land's tab number may be a lead of the read on the tab's net that the count leaves out: the middle lead
@@ -1748,10 +1944,11 @@ def _identify_tab(read, pins=None, bom=None):
         return None, "the read's package name is no DPAK / D2PAK / SOT-223 family", {}
     prefix, counted = TAB_PREFIX[_norm(m.group(1).replace("\u00b2", "2"))], int(m.group(2)) if m.group(2) else None
     by_bom = None
-    if counted is None and bom:                       # the drawing names the family only: the BOM counts the leads
-        mb = TAB_FAMILY.search(str(bom).upper())
-        if mb and mb.group(2) and TAB_PREFIX[_norm(mb.group(1).replace("\u00b2", "2"))] == prefix:
-            by_bom = int(mb.group(2))
+    if bom:                                           # the BOM counts the leads: the drawing names the family only, or
+        mb = TAB_FAMILY.search(str(bom).upper())      # the read's name counts as the BOM does (it can be the BOM's
+        if mb and mb.group(2) and TAB_PREFIX[_norm(mb.group(1).replace("\u00b2", "2"))] == prefix and \
+                counted in (None, int(mb.group(2))):  # package hint: IRFS4115 "TO-263-2", 2026-12-08), never where it
+            by_bom = int(mb.group(2))                 # counts otherwise
     pos = read.get("pin_positions") or []
     try:
         tab_no = str(read["tab"]["number"])
@@ -1769,9 +1966,9 @@ def _identify_tab(read, pins=None, bom=None):
         {int(x.group(1)) for x in LEADS_TAB.finditer(words)} | \
         {int(_NUM_WORD.get(x.group(1).lower(), x.group(1)) if x.group(1) else x.group(2))
          for x in TAB_LEAD_WORDS.finditer(words)} | ({3} if prefix == "TO-263" and TO263_3L.search(words) else set())
-    two = by_bom == 2 and _two_leads_said(words, prefix)
-    if by_bom is None or others - {by_bom} or not (len(leads) == by_bom or two):
-        by_bom = None
+    two = by_bom == 2 and _two_leads_said(_tab_words(read, bom), prefix)   # the datasheet's words, not the BOM's hint
+    if by_bom is None or others - {by_bom} or not (len(leads) == by_bom or two) or prefix not in ("TO-263", "TO-252"):
+        by_bom = None                                 # (a cut middle lead: D2PAK and DPAK only, never SOT-223's)
     if not leads or len(sides) != 1 or sides == {read["tab"].get("side", "R")}:
         return None, "the read's leads are not all on the side away from the tab", {}
     join = tab_joins(read, pins)
@@ -2341,6 +2538,23 @@ PNP_RE = re.compile(r"^(2N3906|2N2907|2N4403|2N5401|BC3[2]7|BC55[6-9]|BC560)")
 # onsemi, ST all number SMAJ/SMBJ/SMCJ/P6KE/1.5KE this way): SMBJ5.0A is unidirectional, SMBJ5.0CA bidirectional
 TVS_SERIES = re.compile(r"^(?:SMAJ|SMBJ|SMCJ|SMDJ|SMLJ|P4SMA|P6SMB|1SMB|SMF|P4KE|P6KE|1\.5KE|1\.5SMC|5KP|3KP|15KP)"
                         r"(\d{1,3}(?:\.\d)?)(C?)A(?:[-_].*|\b.*)?$", re.I)
+
+
+# The package these series' own names carry (Littelfuse / Vishay / Bourns / onsemi / ST datasheets: SMAJ = DO-214AC
+# (SMA), SMBJ and P6SMB = DO-214AA (SMB), SMCJ and 1.5SMC = DO-214AB (SMC), P4SMA = SMA; onsemi 1SMA / 1SMB / 1SMC
+# zeners and TVS). Review 2026-12-06 (B2): 'SMBJ5.0A' on a footprint cell 'SMA' was released on the SMA land.
+SERIES_PACKAGE = re.compile(r"^(?:(?:SM|P4SM|1SM)(A)J?|(?:SM|P6SM|1SM)(B)J?|(?:SM|1\.5SM|1SM)(C)J?)(?=\d)", re.I)
+
+
+def series_package(mpn):
+    """'SMA' / 'SMB' / 'SMC' when a diode's part number starts with a series name that carries its package (SMAJ5.0A,
+    SMBJ24CA, SMCJ33A, P4SMA6.8A, P6SMB15CA, 1.5SMC33A, 1SMA5918BT3G, 1SMB5.0AT3G), else None. Used only to hold a
+    land another source names (librarian.package_clash): never to pick one."""
+    s = re.sub(r"\s+", "", str(mpn or "")).upper()
+    m = SERIES_PACKAGE.match(s)
+    if not m or re.match(r"^SM[ABC]\d", s):              # 'SMA6J5.0A' / 'SMB10...' are other makers' forms: not read
+        return None
+    return "SM" + next(g for g in m.groups() if g).upper()
 
 
 def tvs_bidirectional(mpn, description=""):
