@@ -2136,14 +2136,16 @@ def _count_first(text, start, have):
     return int(first.group(1)) if first and have and abs(int(first.group(1)) - have) >= 2 else None
 
 
-LEADS_TAB = re.compile(r"\((\d{1,2})\s*Leads?\s*\+\s*Tab\)", re.I)
+# a part search's case counting its leads beside the tab, in DigiKey's brackets: 'D2PAK (5 Leads + Tab)'. Not
+# LEADS_TAB (a read's own words, any wording, one digit: _two_leads_said, _identify_tab)
+CASE_LEADS_TAB = re.compile(r"\((\d{1,2})\s*Leads?\s*\+\s*Tab\)", re.I)
 
 
 def leads_tab_clash(text, name):
     """The lead count a part search's case states beside its tab ('TO-263-6, D2PAK (5 Leads + Tab), TO-263BA': 5) when
     the tab land 'name' has another number of leads (TO-263-2: two) -> that count, else None. The family word alone
     (D2PAK, DPAK) names the two-lead land; the case's own count says which member of the family the part is."""
-    m = LEADS_TAB.search(str(text or ""))
+    m = CASE_LEADS_TAB.search(str(text or ""))
     try:
         e = _tab_entry(name) if m else None
     except Exception:                                 # no pad table to count: nothing to compare
