@@ -1735,24 +1735,32 @@ def _beside(cells, nums, numbers, most):
     return out
 
 
-def _rival_table(rows, cut, pins, col, most=0, loose=()):
+def _rival_table(rows, cut, pins, col, most=0, loose=(), count=0):
     """Why a page's rows may hold another table for these pins beside the one they agree with in column `col`, or
     None. rows: the page's (_rows; of both pages when the table runs over two), cut: the rows before which another
-    table starts (_breaks), pins: the named ones, most: the part's highest pin number.
+    table starts (_breaks), pins: the named ones, most: the part's highest pin number, count: its pin count when
+    the caller knows it.
     A name is matched here exactly as it is matched to agree (_named_rows: any one to three words before the
     numbers or of the three after them, a loose name by its class), so whatever lets a row agree lets a row be seen
     as a rival: a type column before the name ('1 P VDD'), a footnote's mark ('IN+ (1) 1'), a dash column, the
     rows of two devices under one heading. The pins' own table is the rows from the first to the last that agree
-    (and the rows next to them that have no number in this column: another package's pins). The page is doubted when
-    - a row outside it names one of the pins and prints none of the numbers the read gives that name (a sibling's
-      or another package's table above or below: UCC27512's under UCC27511's), unless that row or its table prints
-      only numbers above this part's highest (a bigger package);
-    - a row inside it does so in this very column (a mix of two tables that stand one over the other);
+    (and the lines next to them with no number in this column and none of the pins' names: '9 - EP' under a
+    'DFN SOT-23-5' heading). Only a row of it that has a cell in this column is read in this column alone, a dash
+    there as no pin of this package ('2 - VDD' between '1 4 VDD' and '3 3 VBAT'); every other line is read by all
+    its numbers, wherever it stands. The page is doubted when
+    - a line names one of the pins and prints none of the numbers the read gives that name (a sibling's or another
+      package's table above or below: UCC27512's under UCC27511's; a bigger package's too: with no pin count
+      given, a read of the small table would pass for the big device; a sibling's rows with one number column
+      right under or among a table with two);
+    - a row of the pins' own table does so in this very column (a mix of two tables that stand one over the other);
     - a row prints a named pin's number and calls it not connected (the fixed version's '4 NC' beside the
       adjustable one's '4 FB');
     - a line holds a second row beside its own that gives one of the names another number (_beside: two tables
       side by side).
-    Which of the two tables is this part's is not in the rows."""
+    Which of the two tables is this part's is not in the rows. One kind of line is no row of a rival: a sentence
+    that only mentions the name (it starts with other words, neither a pin number nor the name, and other words
+    stand between the name and the number) and prints only numbers above the part's pin count, when the caller
+    knows it (count): 'resistor to VCC (typical 10 k' beside a 5-pin part's table."""
     pins = [(str(n).strip(), str(nm or "").strip()) for n, nm in pins]
     numbers = {n for n, _ in pins}
     side = [r for cells, nums in rows for r in _beside(cells, nums, numbers, most)]
@@ -1769,23 +1777,38 @@ def _rival_table(rows, cut, pins, col, most=0, loose=()):
     agree = {k for k, (_, nums) in enumerate(rows) if any(hits[key][k] and given[key] & printed(nums, col) for key in given)}
     if not agree:
         return None
+
+    def cell(k):                                       # what row k prints in this column: its numbers, none for a
+        cells, nums = rows[k]                          # dash (no such pin in this package); None: it has no such
+        if col < len(nums):                            # column (a line with fewer number cells and no dash there)
+            return {x for x in _numbers(nums[col][1]) if x}
+        after = cells[nums[-1][0] + 1:][:col - len(nums) + 1]       # (_rows drops the dashes after the last number)
+        return set() if len(after) > col - len(nums) and all(c in EMPTY for c in after) else None
+
+    def sentence(k, key):
+        # Does line k only mention `key`? The name stands in the middle of the words before the line's number. A
+        # table row starts with its pin number ('8 P VCC') or with its name ('VCC (1) 8'), or its name stands right
+        # before the number ('... the supply terminal VCC 8': a description that wraps into the row).
+        before = rows[k][0][:rows[k][1][0][0]]
+        ends = {norm_name("".join(w)) for j in (1, 2, 3) for w in (before[:j], before[-j:])}
+        return len(before) >= 3 and key not in ends and not TERMINAL_ALT.get(key, set()) & ends \
+            and not (key in loose and _loose_of(key) and any(_loose_of(c) == _loose_of(key) for c in ends))
     lo, hi = min(agree), max(agree)
-    while lo > 0 and lo not in cut and not printed(rows[lo - 1][1], col):
-        lo -= 1
-    while hi + 1 < len(rows) and hi + 1 not in cut and not printed(rows[hi + 1][1], col):
+    edge = lambda k: not cell(k) and not any(hits[key][k] for key in given)
+    while lo > 0 and lo not in cut and edge(lo - 1):   # the table's rows next to them for pins this package does
+        lo -= 1                                        # not have ('9 - EP' under a DFN column): no number in this
+    while hi + 1 < len(rows) and hi + 1 not in cut and edge(hi + 1):   # column, and none of the pins' names
         hi += 1
-    table = lambda k: sum(1 for b in cut if b <= k)
-    own = {table(k) for k in range(lo, hi + 1)}
-    bigger = {t for t in {table(k) for k in range(len(rows))} - own
-              if most and _top([r for k, r in enumerate(rows) if table(k) == t], pins, loose) > most}
     said = lambda cells: " ".join(cells[:5])
     for k, (cells, nums) in enumerate(rows):
-        inside = lo <= k <= hi
-        mine = printed(nums, col if inside else None)
-        if not inside and table(k) in bigger or not any(not x.isdigit() or not most or int(x) <= most for x in mine):
+        here = cell(k) if lo <= k <= hi else None
+        inside = here is not None
+        mine = here if inside else printed(nums)
+        if not mine:
             continue
+        beyond = bool(count) and all(x.isdigit() and int(x) > max(most, count) for x in mine)
         for key in given:
-            if hits[key][k] and not given[key] & mine:
+            if hits[key][k] and not given[key] & mine and not (beyond and sentence(k, key)):
                 return (f"a row of the table prints {key} with another number ('{said(cells)}')" if inside else
                         f"another pin table on the page prints these names with other numbers ('{said(cells)}')")
         before, after = cells[:nums[0][0]], cells[nums[-1][0] + 1:]
@@ -1839,7 +1862,8 @@ def check_pdf(pdf_bytes, pins, pin_count=None, part=None, package=(), blank=Fals
         cut |= {k + len(rows) for k in _breaks(both.get(pg), mine)}                   # (the page break itself is none)
         rows += mine
     most = max([int(n) for n, _ in every if n.isdigit()] + [pin_count if isinstance(pin_count, int) else 0])
-    if _rival_table(rows, cut, named, again.get("column") or 0, most, loose_names(named)):
+    if _rival_table(rows, cut, named, again.get("column") or 0, most, loose_names(named),
+                    pin_count if isinstance(pin_count, int) else 0):
         return first
     again["where"] = f"{again.get('where') or 'pin table'}, read as the page is laid out"
     return again

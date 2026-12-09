@@ -305,30 +305,84 @@ def test_a_second_table_that_writes_the_terminals_as_letters_does_not_crash():
 
 
 def test_the_laid_out_table_may_stand_beside_what_is_plainly_not_a_rival():
-    """What the guard must not take for a second table: a bigger package's table, the other package's column of the
-    part's own table, the same table printed twice."""
+    """What the guard must not take for a second table: the other package's column of the part's own table, the same
+    table printed twice. A second table with other numbers is one, whatever its size."""
     eight = [(1, "OUT"), (2, "IN-"), (3, "IN+"), (4, "GND"), (5, "REF"), (6, "SET"), (7, "EN"), (8, "VCC")]
     small = "Pin Functions (8 pins)\nNO. NAME\n" + "".join(f"{n} {nm}\n" for n, nm in eight)
-    big = "Pin Functions (14 pins)\nNO. NAME\n" + "".join(f"{n + 6} {nm}\n" for n, nm in eight)
     first = {1: "x\n", 2: "Pin Functions\nOUT\nIN-\nIN+\nGND\nREF\nSET\nEN\nVCC\n"}
-    v = _two_readings(first, {1: "x", 2: small + big}, eight, pin_count=8, blank=True)
+    v = _two_readings(first, {1: "x", 2: small}, eight, pin_count=8, blank=True)
     assert v["status"] == "agreed" and "laid out" in v["where"], v
     v = _two_readings(first, {1: "x", 2: small + small.replace("(8 pins)", "(again)")}, eight, pin_count=8, blank=True)
     assert v["status"] == "agreed", v
-    # the same names with other numbers of this very package under it: not settled
+    # the same names with other numbers under it: this package's other order, or a bigger package's table (with no pin
+    # count given, the small table's list would pass for the big device)
     turned = "Pin Functions (8 pins, other package)\nNO. NAME\n" + "".join(f"{9 - n} {nm}\n" for n, nm in eight)
-    assert _two_readings(first, {1: "x", 2: small + turned}, eight, pin_count=8, blank=True)["status"] != "agreed"
+    big = "Pin Functions (14 pins)\nNO. NAME\n" + "".join(f"{n + 6} {nm}\n" for n, nm in eight)
+    for other in (turned, big):
+        for count in (8, None):
+            v = _two_readings(first, {1: "x", 2: small + other}, eight, pin_count=count, blank=True)
+            assert v["status"] != "agreed", (other[:40], count, v)
     # Microchip's MCP73831: one table, a DFN column and a SOT-23-5 column; the DFN's own pins have a dash in the other
-    charger = ("TABLE 3-1: PIN FUNCTION TABLE\nDFN SOT-23-5 Symbol Function\n1 4 VDD Battery Management Input Supply\n"
-               "2 — VDD Battery Management Input Supply\n3 3 VBAT Battery Charge Control Output\n"
-               "4 — VBAT Battery Charge Control Output\n5 1 STAT Charge Status Output\n6 2 VSS Battery Management 0V Reference\n"
-               "7 — NC No Connection\n8 5 PROG Current Regulation Set and Charge Control Enable\n9 — EP Exposed Thermal Pad\n")
-    sot = [(1, "STAT"), (2, "VSS"), (3, "VBAT"), (4, "VDD"), (5, "PROG")]
-    first = {1: "x\n", 2: "PIN FUNCTION TABLE\nVDD\nVBAT\nSTAT\nVSS\nPROG\n"}
-    v = _two_readings(first, {1: "x", 2: charger}, sot, pin_count=5, blank=True)
+    v = _two_readings(CHARGER_FIRST, {1: "x", 2: CHARGER}, SOT, pin_count=5, blank=True)
     assert v["status"] == "agreed" and v["column"] == 1, v
-    for bad, wrong in _wrong_reads(sot):
-        assert _two_readings(first, {1: "x", 2: charger}, wrong, pin_count=5, blank=True)["status"] != "agreed", bad
+    for bad, wrong in _wrong_reads(SOT):
+        assert _two_readings(CHARGER_FIRST, {1: "x", 2: CHARGER}, wrong, pin_count=5, blank=True)["status"] != "agreed", bad
+    # and the other package's own no-connect pin as the table's last row is no word about this package's pin 2
+    v = _two_readings(CHARGER_FIRST, {1: "x", 2: CHARGER + "2 — NC No Connection\n"}, SOT, pin_count=5, blank=True)
+    assert v["status"] == "agreed", v
+
+
+CHARGER = ("TABLE 3-1: PIN FUNCTION TABLE\nDFN SOT-23-5 Symbol Function\n1 4 VDD Battery Management Input Supply\n"
+           "2 — VDD Battery Management Input Supply\n3 3 VBAT Battery Charge Control Output\n"
+           "4 — VBAT Battery Charge Control Output\n5 1 STAT Charge Status Output\n6 2 VSS Battery Management 0V Reference\n"
+           "7 — NC No Connection\n8 5 PROG Current Regulation Set and Charge Control Enable\n9 — EP Exposed Thermal Pad\n")
+SOT = [(1, "STAT"), (2, "VSS"), (3, "VBAT"), (4, "VDD"), (5, "PROG")]
+CHARGER_FIRST = {1: "x\n", 2: "PIN FUNCTION TABLE\nVDD\nVBAT\nSTAT\nVSS\nPROG\n"}
+
+
+def test_a_siblings_rows_with_fewer_number_columns_are_not_the_tables_own():
+    """The part's column is the second of its table's two ('DFN SOT-23-5'). A sibling's rows right under that table, or
+    among its rows, with one number column and no heading between, have no number in that column. They were taken
+    for the table's own rows for pins this package does not have ('9 - EP') and never compared."""
+    sibling = [(1, "VSS", "Battery Management 0V Reference"), (2, "STAT", "Charge Status Output"), (3, "VBAT", "Output")]
+    forms = ("{n} {nm} {what}", "{n} P {nm} {what}", "{nm} {n} {what}", "{nm} (1) {n} {what}", "{n} - {nm} {what}")
+    lines = CHARGER.splitlines(True)
+    for form in forms:
+        rows = "".join(form.format(n=n, nm=nm, what=what) + "\n" for n, nm, what in sibling)
+        pages = [("under", CHARGER + "MCP73832\n" + rows)]
+        if " - " not in form:                              # (a dash in this column among the table's rows is the
+            pages.append(("among", "".join(lines[:5]) + rows + "".join(lines[5:])))    # table's own '2 - VDD')
+        for where, text in pages:
+            for count in (5, None):
+                v = _two_readings(CHARGER_FIRST, {1: "x", 2: text}, SOT, pin_count=count, blank=True)
+                assert v["status"] != "agreed", (form, where, count, v)
+
+
+def test_a_sentence_beside_the_table_is_a_rivals_row_unless_its_numbers_are_above_the_pin_count():
+    """Microchip's 24AA02E48: under the pin table the page goes on in sentences, 'resistor to VCC (typical 10 k for
+    100 kHz' among them. A line that names a pin with another number is a rival's row, as far as the rows say. This
+    one is none: the name stands in the middle of its words, and its only number is above the 5 pins the part has.
+    With no pin count given, with a number a pin of the part could have, or written as a table row is, the page is
+    not settled."""
+    table = ("TABLE 2-1: PIN FUNCTION TABLE\nName SOIC 5-Pin SOT-23 6-Pin SOT-23 Description\nA0 1 — 5 Chip Address Input\n"
+             "A1 2 — 4 Chip Address Input\nA2 3 — — Chip Address Input\nVSS 4 2 2 Ground\nSDA 5 3 3 Serial Address/Data I/O\n"
+             "SCL 6 1 1 Serial Clock\nNC 7 5 — Not Connected\nVCC 8 4 6 +1.7V to 5.5V Power Supply\n")
+    pins = [(1, "SCL"), (2, "VSS"), (3, "SDA"), (4, "VCC"), (5, "NC")]
+    first = {1: "x\n", 2: "PIN FUNCTION TABLE\nVSS\nSDA\nSCL\nVCC\n"}
+    read = lambda text, **k: _two_readings(first, {1: "x", 2: text}, pins, blank=True, **k)
+    sentence = "The SDA bus requires a pull-up\nresistor to VCC (typical 10 k for 100 kHz, 2 k for\n400 kHz).\n"
+    for count in (5, None):
+        v = read(table, pin_count=count)
+        assert v["status"] == "agreed" and v["column"] == 1 and "laid out" in v["where"], (count, v)
+    v = read(table + sentence, pin_count=5)
+    assert v["status"] == "agreed" and "laid out" in v["where"], v
+    assert read(table + sentence)["status"] != "agreed"                    # how many pins the part has is not known
+    assert read(table + sentence.replace("10 k", "2 k"), pin_count=5)["status"] != "agreed"     # pin 2 could be VCC
+    # a row of a bigger package's table, in whatever form: it starts with its number or its name, or the name stands
+    # right before the number (a description that wraps into the row before it)
+    for row in ("VCC 10 Supply", "10 VCC Supply", "VCC 8 Supply", "10 P VCC Supply", "VCC (1) 10 P Supply", "10 - VCC Supply",
+                "the supply terminal VCC 10 P"):
+        assert read(table + row + "\n", pin_count=5)["status"] != "agreed", row
 
 
 def test_a_doubt_of_the_laid_out_reading_is_a_doubt():
