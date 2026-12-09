@@ -156,9 +156,13 @@ def test_a_tab_under_a_number_of_its_own_in_the_second_read_is_built_from_the_ta
 
 
 def test_one_pin_more_with_the_tab_counted_is_built_from_the_tab_land():
-    second = _second(IRFS4115, pin_count=2)
+    second = _second(IRFS4115, pin_count=4)
     name, c = _settle(IRFS4115, second, IRFS_PINS, IRFS_PINS)
     assert name == "TO-263-2", c
+    # one pin fewer, the tab left out of the second read's count, with the same pins listed: the reads agree already
+    # (crosscheck._tab_left_out, 2026-12-07), so nothing is left to settle
+    name, c = _settle(IRFS4115, _second(IRFS4115, pin_count=2), IRFS_PINS, IRFS_PINS)
+    assert name is None and c["status"] == "agreed" and "left the tab (pin 2) out" in c["tie_breaks"][-1], c
 
 
 def test_any_other_difference_still_holds():
@@ -174,7 +178,7 @@ def test_any_other_difference_still_holds():
 def test_a_read_that_names_no_tab_land_still_holds():
     s = copy.deepcopy(IRFS4115)
     s["name"] = "Power package"
-    name, c = _settle(s, _second(s, pin_count=2), IRFS_PINS, IRFS_PINS)
+    name, c = _settle(s, _second(s, pin_count=4), IRFS_PINS, IRFS_PINS)
     assert name is None and c["status"] == "disagreed"
 
 

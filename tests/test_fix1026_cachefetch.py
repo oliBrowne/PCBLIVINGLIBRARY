@@ -145,7 +145,7 @@ def _browser_get(responses, fetched=None):
     b = PF.Browser.__new__(PF.Browser)
     b.timeout, b.settle, b.challenge_s = 1, 0, 0
     b._start = lambda s: None
-    b._fetch_in_page = lambda page, url: (fetched.append(url), (0, None, "", url, "capped"))[1]
+    b._fetch_in_page = lambda page, url, cap=None: (fetched.append(url), (0, None, "", url, "capped"))[1]
     s = PF._State()
     s.ctx, s.warm = Ctx(), {"www.example-maker.com"}
     return b._get("https://www.example-maker.com/product/LM358DR", s)
