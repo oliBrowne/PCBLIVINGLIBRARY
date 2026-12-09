@@ -1249,13 +1249,48 @@ def _parts(text, pieces=()):
     return [(a, b) for a, b in out if b > a]
 
 
-def _printed_marks(w, bars, names=()):
+ODD_MARK = re.compile(r"[*~\\\u0305\u0304]|(?<=.)#")     # a mark on a name that active_low() did not read as its mark
+LOST_PREFIX = re.compile(r"N(?=[A-Z]{2,})|#")            # what eval.score.norm_name() takes off the front of a name
+
+
+def _lost_prefix(part):
+    """The prefix eval.score.norm_name() drops from the front of a function's name as an active-low mark, though
+    active_low() reads no mark in it: 'N' for a capital N before two letters or more (STM32's NRST, ST's NOE: the
+    name normalises to RST, OE), '#' for a leading '#' ('#RST'); '' when the name has neither."""
+    from .eval.score import OVERLINE
+    s = str(part or "").translate(OVERLINE).upper()
+    for x in ("~{", "_{", "^{", "}", "\\", " ", "~"):   # (what norm_name() takes out before it looks at the front)
+        s = s.replace(x, "")
+    m = LOST_PREFIX.match(s)
+    return m.group() if m else ""
+
+
+def _wider(spans):
+    """{index of a word: the runs of two words or more, as _spans() joins them, that it is one word of}."""
+    out = {}
+    for r in spans:
+        if len(r[7]) > 1:
+            for j in range(r[-1], r[-1] + len(r[7])):
+                out.setdefault(j, []).append(r)
+    return out
+
+
+def _printed_marks(w, bars, names=(), kept=None, wider=()):
     """The active-low mark the PAGE prints on each function of one label copy w (a word as _spans() gives it) ->
     [(function, True | False | None)]. True: a mark in the text itself, as eval.score.active_low reads a name ('/CS',
     'CS#', 'nCS', a combining overline), or a bar drawn over that function's letters (pdf_overline.marks; bars: what
     pdf_overline.page_bars gives). None: it cannot be told: the page's drawing could not be read; a mark this code
-    does not know stands on the name ('CS*'); a bar stands partly over the letters; or a bar is drawn at a word
-    whose letters have no boxes of their own, so which function it covers is not known. Never 'no bar' by default."""
+    does not know stands on the name ('CS*', an overline character after some of its letters only, a '~', '#' or
+    backslash that active_low did not read); a bar stands partly over the letters; a bar is drawn at a word whose
+    letters have no boxes of their own, so which function it covers is not known; or the name is printed with a
+    prefix that norm_name() drops as a mark and active_low() does not read ('NRST', '#RST': _lost_prefix()) and the
+    symbol's own name for that function does not carry the same prefix, or the symbol's name carries one the page
+    does not print (second review 2026-12-09, LOW 1). kept: {function: the prefix the symbol's own name carries}
+    for the pin this copy is placed by (_wanted()); None when no symbol is at hand: a printed prefix is then never
+    'no mark'. wider: the longer runs of words this copy is part of (_wider()): one bar over such a whole run
+    ('RE DE' under one line) is the bar of every name under it or of none, and a function of this copy that has no
+    bar of its own is then not told either (a line that runs on past a word is otherwise a table's rule: no bar).
+    Never 'no bar' by default."""
     from . import pdf_overline as PO
     from .eval.score import norm_name, active_low
     text, letters = w[0], w[6]
@@ -1273,10 +1308,18 @@ def _printed_marks(w, bars, names=()):
         near = any(q[0] <= box[2] + pad and q[2] >= box[0] - pad and q[1] <= box[3] + pad and q[3] >= box[1] - pad
                    for kind in ("h", "v", "font") for q in bars.get(kind) or ())
         drawn = [None if near else False] * len(parts)
+    if isinstance(bars, dict) and not upright and False in drawn and any(
+            PO._over(bars.get("h") or (), r[3], r[2] - r[5] / 2, r[4], r[2] + r[5] / 2) for r in wider):
+        drawn = [None if d is False else d for d in drawn]
     out = []
     for (a, b), low in zip(parts, drawn):
         part = text[a:b]
-        out.append((norm_name(part), True if active_low(part, names) else None if "*" in part else low))
+        f, pre = norm_name(part), _lost_prefix(part)
+        if active_low(part, names):
+            low = True
+        elif ODD_MARK.search(part) or (pre if kept is None else pre != kept.get(f, "")):
+            low = None
+        out.append((f, low))
     return out
 
 
@@ -1286,23 +1329,29 @@ def _wanted(mapping, pins, named):
     symbol's [(num, name)]; None when the drawing's labels are the symbol's own (a caller that has only the read).
     A function only the drawing lists is not the symbol's: nothing is compared for it. A symbol's single name the
     drawing spells another way (VCC for the drawing's VDD) carries its mark to that spelling. None: the symbol
-    itself gives the function with and without a mark."""
+    itself gives the function with and without a mark.
+    -> (those marks, the symbol's names, {pin number: {function: the prefix the symbol's own name carries that
+    norm_name() drops and active_low() does not read, _lost_prefix(): 'N' for NRST, '' for most names; None when
+    the symbol spells the function both ways}})."""
     from .eval.score import norm_name, active_low
     sym = {str(n): str(s or "") for n, s in pins or ()}
     names = list(sym.values()) if sym else [str(s or "") for s in mapping.values()]
-    out = {}
+    out, kept = {}, {}
     for num in named:
         label = _alternates(mapping[num])
         own = _alternates(sym.get(num, "")) or label
-        marks = {}
+        marks, pres = {}, {}
         for t in own:
             f, low = norm_name(t), active_low(t, names)
             if f:
                 marks[f] = low if marks.get(f, low) == low else None
+                pre = "" if low else _lost_prefix(t)
+                pres[f] = pre if pres.get(f, pre) == pre else None
         if len(own) == 1 and len(label) == 1 and norm_name(label[0]) not in marks:
             marks[norm_name(label[0])] = marks.get(norm_name(own[0]))
-        out[num] = marks
-    return out, names
+            pres[norm_name(label[0])] = pres.get(norm_name(own[0]))
+        out[num], kept[num] = marks, pres
+    return out, names, kept
 
 
 def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False, trace=None, pins=None,
@@ -1319,12 +1368,20 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
     copy of the label GND: eval.score.WORDS only says the two name one pin), beside a number of the drawing: within
     REACH pin pitches of it, or on its own line within REACH_LEVEL (a pin table's name column). A legend's 'VDD power
     domain' 70 pt under the outline, or a table of names with no numbers above it, labels no pin.
+    A word that spells a pin out confirms nothing but may object: beside another pin's number it is a conflict, and
+    far from every printed number it is a label of a drawing the text does not number (half of the names or more
+    standing so void the page), unless it is a word of running text. Written with a capital ('Input', 'GROUND';
+    also through punctuation glued to it: 'Input,', '(Ground)') it is never running text: a note's 'Pin 1. Input
+    2. Ground 3. Output' is the part's own pin assignment (second review 2026-12-09). A far name is excused only as
+    a wide table's cell: on the line of its own pin's number in a number COLUMN (one number to a line).
 
     The page's own active-low marks count too (review 2026-12-09): each copy placed by its own pin's number is
     printed with or without a mark (a '/', '#' or small n in the text, a bar drawn over it: bars_of(data, page),
     pdf_overline.page_bars), function by function; that is held against the SYMBOL's mark for the same function
     (pins [(num, name)]; the drawing's own labels when not given). A difference is a conflict; a mark that cannot
-    be told leaves that drawing confirming nothing. words_of given with no bars_of: a test's page, with no bars."""
+    be told, on any copy placed by its own pin in any drawing of these pages (whole or not, with every name or not),
+    leaves the part unchecked whatever else confirms: a plain-looking table or a second drawing never outvotes it
+    (second review 2026-12-09). words_of given with no bars_of: a test's page, with no bars."""
     from .eval.score import norm_name, WORDS
     n = len(mapping)
     first = lambda s: re.split(r"[\s\[(]", str(s).strip())[0]
@@ -1345,7 +1402,7 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
     spelt = {num: {plain(x) for x in re.split(r"[\s/()\[\],;]+", str(mapping[num]))} for num in named}
     # a name several pins carry (GND on 3, 5 and 21): its copies sit by every one of those pins, and by no other
     same = {num: {m for m in named if named[m] == named[num]} for num in named}
-    want, sym_names = _wanted(mapping, pins, named)
+    want, sym_names, kept = _wanted(mapping, pins, named)
     if bars_of is None:
         from . import pdf_overline as PO
         bars_of = PO.page_bars if words_of is None else (lambda data, page: {})
@@ -1372,10 +1429,19 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
         wrong = [dict() for _ in every]                # per drawing: (pin, function) -> the mark the page prints on it
         unsure = [set() for _ in every]                # per drawing: (pin, function) whose printed mark cannot be told
         bars = False                                   # the page's drawn bars (read when first asked; None: unreadable)
-        for w in _spans(raw):
+        spans, runs = _spans(raw), None                # runs: word -> the runs of words it is one of (when first asked)
+        for w in spans:
             if w[0].isdecimal():
                 continue
             word, funcs = norm_name(w[0]), None
+            # a word that spells a pin out ('Ground' for GND). Written with a capital it is that pin's word through
+            # the punctuation glued to it too ('Input,', '(Ground)', 'Output:': the name reader keeps the comma, so
+            # the word was no pin word at all); read that way it may only object (second review 2026-12-09)
+            spelled = WORDS.get(plain(w[0]))
+            capital = spelled is not None and next((c.isupper() for c in w[0] if c.isalpha()), False)
+            through = capital and word != spelled
+            if through:
+                word = spelled
             owners, only = [], set()
             for num, nm in named.items():
                 if word not in nm:
@@ -1385,7 +1451,7 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
                         funcs = {norm_name(a) for a in _alternates(w[0])}
                     if not owns[num] & funcs:
                         continue
-                elif plain(w[0]) in WORDS and plain(w[0]) not in spelt[num]:
+                elif spelled is not None and (through or plain(w[0]) not in spelt[num]):
                     only.add(num)                      # 'Ground' spelled out confirms no GND pin: it can only object
                 owners.append(num)
             if not owners:
@@ -1400,15 +1466,25 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
                 # of a drawing whose pin numbers are not in the text layer (drawn as curves)
                 if prose is None:
                     prose = _running_text(raw, set().union(*spelt.values()))
-                if w[-1] not in prose:
+                # (a capitalised word that spells a pin out, 'Input', 'Ground', is a label wherever it stands, also
+                # among ordinary words: ON Semi's note 'Pin 1. Input 2. Ground 3. Output' is the part's own pin
+                # assignment and read as a sentence: second review 2026-12-09, HIGH C)
+                label = w[-1] not in prose or capital
+                if label:
                     # (a wide table's far column is still its row's cell: the name on the line of its OWN pin's
-                    # number in a pin table's number column, however far along: 'RA3 | 4 | ... | MCLR')
+                    # number in a pin table's number column, however far along: 'RA3 | 4 | ... | MCLR'.
+                    # Only in a COLUMN, one number to a line: no other such number stands level with that one,
+                    # across the way the label reads. A single row of numbers, a TO-220's '1 2 3' seen from the
+                    # front, has every number on the line of every label and excuses none: second review
+                    # 2026-12-09, HIGH B)
+                    up = 1 if len(w[0]) > 1 and w[5] > 1.3 * (w[4] - w[3]) else 0      # the label reads up the page
                     lone.update(num for num in owners if not any(
                         q in rows and nums[q][0] in same[num] and at[q][1] <= max(2.0, 0.3 * reach[q])
+                        and sum(abs(nums[z][2 - up] - nums[q][2 - up]) <= 3.0 for z in rows) == 1
                         for q in range(len(nums))))
                 if trace is not None:
                     trace.append((page, None, w[0], nums[i][0], round(along, 1), round(off, 1),
-                                  "running text" if w[-1] in prose else "by no number", owners))
+                                  "by no number" if label else "running text", owners))
                 continue
             for k in where.get(i, ()):
                 near = (along * along + off * off) ** 0.5 <= max(REACH * pitch[k], REACH_MIN) or \
@@ -1417,25 +1493,27 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
                     trace.append((page, k, w[0], nums[i][0], round(along, 1), round(off, 1), near, owners))
                 if not near:
                     continue
-                marks = None
                 for num in owners:
                     if num not in only:
                         seen[k].setdefault(num, set()).add(nums[i][0])
                         if nums[i][0] not in same[num]:
                             continue
                         # placed by its own pin: the mark the page prints on it against the symbol's
-                        if marks is None:
-                            if bars is False:
-                                try:
-                                    bars = bars_of(data, page)
-                                    bars = bars if isinstance(bars, dict) and all(
-                                        isinstance(bars.get(x) or [], (list, tuple)) for x in ("h", "v", "font")) else None
-                                except Exception:      # a reader that breaks is no evidence of 'no bar'
-                                    bars = None
+                        if bars is False:
                             try:
-                                marks = _printed_marks(w, bars, sym_names)
-                            except Exception:
-                                marks = [(f, None) for f in want[num]]
+                                bars = bars_of(data, page)
+                                bars = bars if isinstance(bars, dict) and all(
+                                    isinstance(bars.get(x) or [], (list, tuple)) for x in ("h", "v", "font")) else None
+                            except Exception:          # a reader that breaks is no evidence of 'no bar'
+                                bars = None
+                        try:
+                            if runs is None:
+                                runs = _wider(spans)
+                            marks = _printed_marks(w, bars, sym_names, kept[num], [
+                                r for r in runs.get(w[-1], ()) if len(r[7]) > len(w[7]) and r[-1] <= w[-1]
+                                and r[-1] + len(r[7]) >= w[-1] + len(w[7])])
+                        except Exception:
+                            marks = [(f, None) for f in want[num]]
                         for f, low in marks:
                             if f not in want[num]:
                                 continue
@@ -1447,9 +1525,11 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
                         # a drawing that spells its labels out (a regulator's INPUT / GROUND / OUTPUT) still says
                         # which pin is which (review 2026-12-09): the word beside ANOTHER pin's number objects, unless
                         # it stands in a sentence or a table's description ('... soldered to ground.' under an outline)
+                        # in lower case. Written with a capital ('Input  Ground  Output' under an outline, a note's
+                        # 'Pin 1. Input 2. Ground 3. Output') it is a label, not prose (second review, HIGH C)
                         if prose is None:
                             prose = _running_text(raw, set().union(*spelt.values()))
-                        if w[-1] not in prose:
+                        if w[-1] not in prose or capital:
                             against[k].setdefault(num, set()).add(nums[i][0])
         for k, got in enumerate(seen):
             off = [f"{mapping[num]} by {'/'.join(sorted(v, key=int))}" for num, v in got.items() if v != same[num]]
@@ -1462,7 +1542,8 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
                 conflict = conflict or f"page {page}: {'; '.join(off[:4])}" + (", not by its pin" if len(off) else "")
             elif bad:
                 conflict = conflict or f"page {page}: {'; '.join(bad[:4])}"
-            elif unsure[k] and k < len(whole) and len(got) == len(named):
+            elif unsure[k]:
+                # (second review 2026-12-09, HIGH A: of ANY drawing, whole or not, with every name or not)
                 num, f = sorted(unsure[k], key=lambda x: (_key(x[0]), x[1]))[0]
                 unread = unread or (f"page {page}: whether {f} by pin {num} is printed with a bar (active low) cannot "
                                     f"be told" + (f", nor for {len(unsure[k]) - 1} more" if len(unsure[k]) > 1 else ""))
@@ -1480,9 +1561,13 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
                 partial = partial or f"page {page}: {len(got)} of {len(named)} names placed"
     if conflict:
         return conflict
+    if unread:
+        # a mark that cannot be told is never outvoted: a plain-looking table or a second drawing on the pages
+        # read confirmed a symbol WITHOUT the bar that the part's own drawing may draw
+        return unread
     if confirmed:
         return None
-    return unread or stray or partial or doubt or "no page's text layer prints a whole pinout drawing of this package"
+    return stray or partial or doubt or "no page's text layer prints a whole pinout drawing of this package"
 
 
 DOUBT = re.compile(r"\b(can ?not|unsure|unclear|not sure|uncertain|ambiguous|disagree|differ|conflict|mismatch|"

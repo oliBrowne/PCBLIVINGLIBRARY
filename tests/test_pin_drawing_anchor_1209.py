@@ -1076,3 +1076,458 @@ def test_a_page_check_that_breaks_leaves_the_part_unchecked(monkeypatch):
         monkeypatch.setattr(PD, "page_words", lambda data, p, b=broken: b if b is None else list(b))
         v = judge()
         assert v["status"] == "unchecked" and "could not be checked" in v["why"], v
+
+
+# ---------------------------------------------------------------- second review 2026-12-09: guards only
+def name_table(labels, x=70.0, y=480.0, step=14.0, name_x=100.0):
+    """'PIN | NAME' rows as a text layer prints them: each number, then its name on the same line, printed plain."""
+    out = []
+    for k, s in enumerate(labels):
+        out += [W(str(k + 1), x, y - step * k), W(s, name_x, y - step * k)]
+    return out
+
+
+def bar_off(word, part=0.5):
+    """A line drawn at a word's top, set `part` of the word's length off to its left: whose bar it is is not told."""
+    shift, top = part * (word[4] - word[3]), word[2] + word[5] / 2 + 1.0
+    return (word[3] - shift, top, word[4] - shift, top)
+
+
+def test_a_mark_that_cannot_be_told_is_never_outvoted():
+    """Second review, HIGH A. The part's own outline draws RE's bar set half off the name (whose bar it is cannot be
+    told), and a pin table on the pages read prints the names plain, as many tables do. The doubt was kept only for
+    a whole drawing with every name placed, and looked at only after 'confirmed': the plain table confirmed a symbol
+    WITHOUT the bar. A mark that cannot be told on any copy placed by its own pin now ends unchecked, whatever
+    else on the pages confirms."""
+    draw = outline(MAX_DIP, x=262.0, y=640.0, pitch=13.7, wide=69.0)
+    table = name_table(MAX_DIP)
+    re_word = next(w for w in draw if w[0] == "RE")
+    read = {str(k + 1): s for k, s in enumerate(MAX_DIP)}
+    none = {"h": [], "v": [], "font": []}
+    place = lambda pages, words, bars: PD.placed_names(b"", pages, read, words, dual=True, pins=pins_of(MAX_DIP),
+                                                       bars_of=bars)
+    told = lambda why: bool(why) and "whether RE by pin 2 is printed with a bar" in why and "cannot be told" in why
+    two = lambda data, p: draw if p == 7 else table
+    off = drawn(bar_off(re_word))
+    assert told(place([7], page(draw), off))                                   # the drawing alone: as before
+    assert told(place([7], page(draw + table), off)), place([7], page(draw + table), off)    # + the table on its page
+    for order in ([7, 8], [8, 7]):                                             # ... or on another page, read before or after
+        assert told(place(order, two, off)), (order, place(order, two, off))
+    # a mark this code does not know on the drawing's label ('RE*'), the table printing RE plain
+    star = [("RE*", w[1] - 2.2, w[2], w[3] - 4.4, w[4], w[5]) if w is re_word else w for w in draw]
+    assert told(place([7], page(star + table), drawn())), place([7], page(star + table), drawn())
+    # the drawing's page cannot be read for bars at all; the table's page reads fine
+    why = place([7, 8], two, lambda data, p: None if p == 7 else none)
+    assert why and "cannot be told" in why, why
+    # the drawing lacks one label (DI drawn as curves): its doubt about RE's bar counts all the same
+    partial = [w for w in draw if w[0] != "DI"]
+    assert told(place([7], page(partial + table), off)), place([7], page(partial + table), off)
+    assert told(place([7], page(partial), off)), place([7], page(partial), off)
+    # ... and so does the doubt of a drawing with a stray number beside it (it confirms nothing, but it is heard)
+    stray = draw + [W("9", 262.0, 640.0 - 4 * 13.7)]
+    assert told(place([7], page(stray + table), off)), place([7], page(stray + table), off)
+    # a conflict is still a conflict first: the table gives RE and DE the other way round
+    crossed = name_table(["RO", "DE", "RE"] + MAX_DIP[3:])
+    why = place([7], page(draw + crossed), off)
+    assert why and " by " in why and "cannot be told" not in why, why
+    # with no bar drawn anywhere the outline and the table confirm, on one page or two, as before
+    assert place([7], page(draw + table), drawn()) is None and place([7, 8], two, drawn()) is None
+    assert place([7], page(partial + table), drawn()) is None
+
+
+@lite
+def test_the_release_gate_holds_a_part_whose_bar_cannot_be_told(monkeypatch):
+    """HIGH A at judge(): symbol and picture read both WITHOUT RE's bar; the outline's bar stands half off the name
+    and a plain pin table is on the page. 'agreed, 8 pins' before; unchecked now."""
+    draw = outline(MAX_DIP, x=262.0, y=640.0, pitch=13.7, wide=69.0)
+    table = name_table(MAX_DIP)
+    re_word = next(w for w in draw if w[0] == "RE")
+    packages = ["SOIC-8_3.9x4.9mm_P1.27mm", "8-SOIC"]
+    monkeypatch.setattr(PD, "page_words", lambda data, p: list(draw + table))
+    text = {7: "\n".join(w[0] for w in draw + table)}
+    judge = lambda: PD.judge(reading(MAX_DIP), pins_of(MAX_DIP), "other", packages, data=b"%PDF", page_list=[7], texts=text)
+    monkeypatch.setattr(PO, "page_bars", drawn(bar_off(re_word)))
+    v = judge()
+    assert v["status"] == "unchecked" and "whether RE by pin 2" in v["why"] and "cannot be told" in v["why"], v
+    monkeypatch.setattr(PO, "page_bars", drawn())                              # no bar on the page: confirmed
+    assert judge()["status"] == "agreed"
+
+
+def upright(text, x, y, size=8.0):
+    """A word set bottom to top, centred at (x, y): one letter above the other."""
+    long = 0.55 * size * len(text)
+    return (text, x, y, x - 0.375 * size, x + 0.375 * size, long)
+
+
+def test_only_a_columns_row_excuses_a_far_name():
+    """Second review, HIGH B. The excuse for a wide pin table ('RA3 | 4 | ... | MCLR': a name on the line of its own
+    pin's number, however far along) held for ANY whole group of numbers on one line, also the single row of a
+    TO-220 / TO-92 / SOT-89 seen from the front, where every number stands on the line of every label. Two front
+    views on one baseline: another package's with its numbers in the text; the part's own 300 pt along with its
+    labels in the text and its numbers drawn as curves. The far labels were excused and the other package's outline
+    confirmed a symbol built in ITS order. A row is excused only in a column: one number to a line."""
+    theirs = row3(["GND", "IN", "OUT"], 100.0, 500.0, pitch=40.0)
+    wrong = {"1": "GND", "2": "IN", "3": "OUT"}
+    for drop in (12.0, 6.0, 0.0):                      # the labels under the number row's line, or on it
+        mine = [W(s, 400.0 + 40.0 * k, 500.0 - drop) for k, s in enumerate(["IN", "GND", "OUT"])]
+        why = PD.placed_names(b"", [1], wrong, page(theirs + mine))
+        assert why and "no pin number is printed" in why, (drop, why)
+    assert PD.placed_names(b"", [1], wrong, page(theirs)) is None                # the outline alone: placed, as before
+    # in the same order far along the row they are no more readable (which number each stands by is not printed)
+    same = [W(s, 400.0 + 40.0 * k, 488.0) for k, s in enumerate(["GND", "IN", "OUT"])]
+    assert PD.placed_names(b"", [1], wrong, page(theirs + same))
+    # the same page turned a quarter: the numbers one above the other, every label set bottom to top on their line
+    turned = []
+    for k, s in enumerate(["GND", "IN", "OUT"]):
+        turned += [W(str(k + 1), 300.0, 100.0 + 40.0 * k), upright(s, 312.0, 100.0 + 40.0 * k)]
+    far = [upright(s, 312.0, 400.0 + 40.0 * k) for k, s in enumerate(["IN", "GND", "OUT"])]
+    assert PD.placed_names(b"", [1], wrong, page(turned)) is None
+    why = PD.placed_names(b"", [1], wrong, page(turned + far))
+    assert why and "no pin number is printed" in why, why
+    # what the excuse was written for stays: a table's number column, the names 380 pt along each row ...
+    read = {str(k + 1): s for k, s in enumerate(MAX_DIP)}
+    left = outline(MAX_DIP, x=122.0, y=245.0, pitch=13.7, wide=69.0)
+    wide = [w for k, s in enumerate(MAX_DIP) for w in (W(str(k + 1), 70.0, 600.0 - 14.0 * k), W(s, 450.0, 600.0 - 14.0 * k))]
+    assert PD.placed_names(b"", [7], read, page(left + wide), dual=True) is None
+    # ... also on a turned page (the column lies along the page, each name set bottom to top far up its row)
+    lying = [w for k, s in enumerate(MAX_DIP) for w in (W(str(k + 1), 100.0 + 14.0 * k, 70.0), upright(s, 100.0 + 14.0 * k, 450.0))]
+    assert PD.placed_names(b"", [7], read, page(left + lying), dual=True) is None
+    # two number columns side by side (two packages' pin numbers, the second in another order), the far name on
+    # the line of a number of each: which of the two is its pin's is not told
+    second = [W(str(8 - k), 200.0, 600.0 - 14.0 * k) for k in range(8)]
+    why = PD.placed_names(b"", [7], read, page(left + wide + second), dual=True)
+    assert why and "no pin number is printed" in why, why
+
+
+@lite
+def test_the_release_gate_holds_a_single_row_part_with_far_labels(monkeypatch):
+    """HIGH B at judge(): a front-view read of the other package's outline, symbol and read in its order; the part's
+    own labels stand 300 pt along the number row with no numbers in the text. 'agreed, 3 pins' before."""
+    theirs = row3(["GND", "IN", "OUT"], 100.0, 500.0, pitch=40.0)
+    mine = [W(s, 400.0 + 40.0 * k, 488.0) for k, s in enumerate(["IN", "GND", "OUT"])]
+    symbol, packages = [("1", "GND"), ("2", "IN"), ("3", "OUT")], ["TO-220-3_Vertical", "TO-220-3"]
+    monkeypatch.setattr(PO, "page_bars", drawn())
+    judge = lambda words: PD.judge(front(["GND", "IN", "OUT"]), symbol, "other", packages, data=b"%PDF", page_list=[1],
+                                   texts={1: "\n".join(w[0] for w in words)})
+    monkeypatch.setattr(PD, "page_words", lambda data, p: list(theirs + mine))
+    v = judge(theirs + mine)
+    assert v["status"] == "unchecked" and "no pin number is printed" in v["why"], v
+    monkeypatch.setattr(PD, "page_words", lambda data, p: list(theirs))        # the outline alone: confirmed
+    assert judge(theirs)["status"] == "agreed"
+
+
+def test_a_capitalised_pin_word_is_a_label_and_no_running_text():
+    """Second review, HIGH C. The part's own pin assignment spelled out with capitals: 'Input  Ground  Output' under
+    its own numbered outline, or ON Semi's note 'Pin 1. Input 2. Ground 3. Output' under a package drawing. Words in
+    Title case read as running text and objected to nothing, so another package's outline on the page confirmed a
+    symbol built in ITS order. A capitalised word that spells a pin out is a label wherever it stands: beside
+    another pin's number it objects; where no number is printed it is a copy of a drawing the text does not number."""
+    theirs = row3(["GND", "IN", "OUT"], 100.0, 500.0, pitch=40.0)
+    wrong = {"1": "GND", "2": "IN", "3": "OUT"}
+    place = lambda words: PD.placed_names(b"", [1], wrong, page(theirs + words))
+    assert place([]) is None
+    # its own outline, the labels in Title case (and in capitals, which objected before too)
+    for labels in (["Input", "Ground", "Output"], ["INPUT", "GROUND", "OUTPUT"]):
+        why = place(row3(labels, 400.0, 500.0, pitch=40.0))
+        assert why and "IN by 1" in why and "GND by 2" in why, (labels, why)
+    # the note under the other package's outline: 'Ground' stands by its 3, not by GND's own 1
+    note = right_of(["Pin", "1.", "Input", "2.", "Ground", "3.", "Output"], 80.0, 458.0)
+    why = place(note)
+    assert why and "GND by 3" in why, why
+    # the note, or the same as a list, far from every printed number: three names where no number is printed
+    for far in (right_of(["Pin", "1.", "Input", "2.", "Ground", "3.", "Output"], 400.0, 500.0),
+                right_of(["Pin", "1.", "Input"], 400.0, 500.0) + right_of(["2.", "Ground"], 420.0, 488.0)
+                + right_of(["3.", "Output"], 420.0, 476.0),
+                right_of(["Input", "voltage"], 300.0, 300.0) + right_of(["Ground", "pin"], 300.0, 280.0)
+                + right_of(["Output", "voltage"], 300.0, 260.0)):
+        why = place(far)
+        assert why and "no pin number is printed" in why, why
+    # the same words in lower case are a sentence's, near a number or far from all: they object to nothing, as before
+    for words in (right_of(["the", "input", "and", "the", "ground", "of", "the", "output"], 80.0, 458.0),
+                  right_of(["an", "input", "to", "ground", "or", "output"], 300.0, 300.0)):
+        assert place(words) is None, words
+    # a capitalised pin word beside its OWN pin's number objects to nothing (a table's 'GND | Ground' row) ...
+    described = [w for k, s in enumerate(["Ground", "Input", "Output"])
+                 for w in right_of([s, "pin"], 100.0 + 40.0 * k - 2.2 * len(s), 476.0 - 9.0 * k)]
+    assert [w[0] for w in described[::2]] == ["Ground", "Input", "Output"] and place(described) is None
+    crossed = [w for k, s in enumerate(["Input", "Ground", "Output"])
+               for w in right_of([s, "pin"], 100.0 + 40.0 * k - 2.2 * len(s), 476.0 - 9.0 * k)]
+    why = place(crossed)
+    assert why and "IN by 1" in why and "GND by 2" in why, why
+    # ... and one such word far from every number is no drawing: fewer than half of the names
+    assert place(right_of(["Ground", "plane"], 300.0, 300.0)) is None
+    assert place(right_of(["Ground", "plane"], 300.0, 300.0) + right_of(["Output", "stage"], 300.0, 280.0))
+
+
+@lite
+def test_the_release_gate_holds_a_part_whose_own_pins_are_spelled_out_in_title_case(monkeypatch):
+    """HIGH C at judge(): symbol and read in the other package's order; the part's own outline (or the note under
+    the other one) spells the pins out in Title case. 'agreed, 3 pins' before."""
+    theirs = row3(["GND", "IN", "OUT"], 100.0, 500.0, pitch=40.0)
+    symbol, packages = [("1", "GND"), ("2", "IN"), ("3", "OUT")], ["TO-220-3_Vertical", "TO-220-3"]
+    monkeypatch.setattr(PO, "page_bars", drawn())
+    for mine in (row3(["Input", "Ground", "Output"], 400.0, 500.0, pitch=40.0),
+                 right_of(["Pin", "1.", "Input", "2.", "Ground", "3.", "Output"], 80.0, 458.0),
+                 right_of(["Pin", "1.", "Input", "2.", "Ground", "3.", "Output"], 400.0, 500.0)):
+        words = theirs + mine
+        monkeypatch.setattr(PD, "page_words", lambda data, p, words=words: list(words))
+        v = PD.judge(front(["GND", "IN", "OUT"]), symbol, "other", packages, data=b"%PDF", page_list=[1],
+                     texts={1: "\n".join(w[0] for w in words)})
+        assert v["status"] == "unchecked" and (" by " in v["why"] or "no pin number is printed" in v["why"]), v
+    monkeypatch.setattr(PD, "page_words", lambda data, p: list(theirs))
+    v = PD.judge(front(["GND", "IN", "OUT"]), symbol, "other", packages, data=b"%PDF", page_list=[1],
+                 texts={1: "\n".join(w[0] for w in theirs)})
+    assert v["status"] == "agreed", v
+
+
+STM = ["VDD", "RST", "PA1", "GND", "PB1", "PB2", "PB3", "VSS2"]
+
+
+def test_a_prefix_the_name_reader_drops_is_a_mark_that_cannot_be_told():
+    """Second review, LOW 1. STM32's NRST, ST's NOE / NWE, a '#RST': eval.score.norm_name takes a capital N before
+    two letters, or a '#', off the front of a name as its active-low mark (NRST is the pin RST), and active_low
+    reads no mark in either. The page's NRST beside a symbol's plain RST was 'no mark on either side': agreed.
+    A prefix the page prints and the symbol's own name does not keep is a mark that cannot be told."""
+    read = lambda two: {str(k + 1): s for k, s in enumerate([STM[0], two] + STM[2:])}
+    for printed, base in (("NRST", "RST"), ("#RST", "RST"), ("NOE", "OE"), ("Nrst", "RST")):
+        words = outline([STM[0], printed] + STM[2:])
+        plain, marked = pins_of([STM[0], base] + STM[2:]), pins_of([STM[0], "~{" + base + "}"] + STM[2:])
+        for pins in (plain, marked):                   # a symbol with no mark, and one with the bar: neither is told
+            for two in (printed, base):                # the picture read as printed, or as the symbol has it
+                why = PD.placed_names(b"", [1], read(two if pins is plain else "/" + base), page(words), dual=True, pins=pins)
+                assert why and f"whether {base} by pin 2" in why and "cannot be told" in why, (printed, two, why)
+        why = PD.placed_names(b"", [1], read(base), page(words), dual=True)        # the read's own labels as the symbol
+        assert why and "cannot be told" in why, (printed, why)
+        # the symbol's own name keeps the prefix: it is spelled as the page spells it, and placed as before
+        same = pins_of([STM[0], printed] + STM[2:])
+        assert PD.placed_names(b"", [1], read(printed), page(words), dual=True, pins=same) is None, printed
+        assert PD.placed_names(b"", [1], read(printed), page(words), dual=True) is None, printed
+        # ... and the other way round: the symbol's NRST by a page that prints a plain RST
+        bare = outline([STM[0], base] + STM[2:])
+        why = PD.placed_names(b"", [1], read(printed), page(bare), dual=True, pins=same)
+        assert why and "cannot be told" in why, (printed, why)
+    # a symbol that spells the prefix another way than the page ('#RST' for the page's NRST) is not told either
+    why = PD.placed_names(b"", [1], read("#RST"), page(outline([STM[0], "NRST"] + STM[2:])), dual=True,
+                          pins=pins_of([STM[0], "#RST"] + STM[2:]))
+    assert why and "cannot be told" in why, why
+    # the marks active_low does read are compared as before: a symbol without one disagrees with the page
+    for printed in ("nRST", "RST#", "/RST", "~RST"):
+        why = PD.placed_names(b"", [1], read("RST"), page(outline([STM[0], printed] + STM[2:])), dual=True, pins=pins_of(STM))
+        assert why and "RST by pin 2 is printed active low" in why, (printed, why)
+    # an overline given as a character after some letters only, a '~' or '#' inside the name: marks nobody reads
+    for printed in ("RST̅", "R̅ST", "RS~T", "RS#T", "R\\ST"):
+        why = PD.placed_names(b"", [1], read("RST"), page(outline([STM[0], printed] + STM[2:])), dual=True, pins=pins_of(STM))
+        assert why and "whether RST by pin 2" in why and "cannot be told" in why, (printed, why)
+    # names that only begin with N are untouched: NC (one letter follows), a pin both sides call NTC
+    ntc = ["VDD", "NTC", "NC", "GND", "PB1", "PB2", "PB3", "VSS2"]
+    assert PD.placed_names(b"", [1], {str(k + 1): s for k, s in enumerate(ntc)}, page(outline(ntc)), dual=True,
+                           pins=pins_of(ntc)) is None
+    # the reader itself: what it gives with no symbol name to keep a prefix, and with one
+    span = lambda t: next(w for w in PD._spans([W(t, 100.0, 300.0)]) if w[0] == t)
+    none = {"h": [], "v": [], "font": []}
+    assert PD._printed_marks(span("NRST"), none) == [("RST", None)]
+    assert PD._printed_marks(span("NRST"), none, (), {"RST": "N"}) == [("RST", False)]
+    assert PD._printed_marks(span("NRST"), none, (), {"RST": "#"}) == [("RST", None)]
+    assert PD._printed_marks(span("RST"), none, (), {"RST": "N"}) == [("RST", None)]
+    assert PD._printed_marks(span("RST"), none, (), {"RST": ""}) == [("RST", False)]
+    assert PD._printed_marks(span("RST"), none) == [("RST", False)]
+    assert PD._printed_marks(span("nRST"), none, (), {"RST": ""}) == [("RST", True)]
+
+
+@lite
+def test_the_release_gate_holds_a_symbol_without_the_prefix_the_page_prints(monkeypatch):
+    """LOW 1 at judge(): the page prints NRST, KiCad's symbol (or the read's) names the pin RST with no mark."""
+    packages = ["SOIC-8_3.9x4.9mm_P1.27mm", "8-SOIC"]
+    words = outline([STM[0], "NRST"] + STM[2:])
+    monkeypatch.setattr(PD, "page_words", lambda data, p: list(words))
+    monkeypatch.setattr(PO, "page_bars", drawn())
+    text = {1: "\n".join(w[0] for w in words)}
+    judge = lambda labels, pins: PD.judge(reading(labels), pins, "other", packages, data=b"%PDF", page_list=[1], texts=text)
+    for labels in ([STM[0], "NRST"] + STM[2:], STM):
+        v = judge(labels, pins_of(STM))
+        assert v["status"] == "unchecked" and "whether RST by pin 2" in v["why"] and "cannot be told" in v["why"], v
+    assert judge([STM[0], "NRST"] + STM[2:], pins_of([STM[0], "NRST"] + STM[2:]))["status"] == "agreed"
+
+
+def test_a_function_the_symbol_gives_with_and_without_a_bar_is_never_confirmed():
+    """_wanted(): a symbol whose pin name lists one function twice, once with the bar and once without ('INT/~{INT}',
+    a pin of settable sense written both ways), says nothing of that function's mark. Whatever the page prints, the
+    mark cannot be told (the spelling written last used to be taken as the symbol's)."""
+    names = ["VDD", "INT", "PA1", "GND", "PB1", "PB2", "PB3", "VSS2"]
+    words = outline(names)
+    int_word = next(w for w in words if w[0] == "INT")
+    for two in ("INT/~{INT}", "~{INT}/INT", "/INT INT"):
+        pins = pins_of([names[0], two] + names[2:])
+        read = {str(k + 1): s for k, s in enumerate(names)}
+        want, _, kept = PD._wanted(read, pins, read)
+        assert want["2"] == {"INT": None} and want["1"] == {"VDD": False} and kept["2"] == {"INT": ""}, (two, want)
+        for bars in (drawn(bar_over(int_word)), drawn()):          # the page prints INT with a bar, or without
+            why = PD.placed_names(b"", [1], read, page(words), dual=True, pins=pins, bars_of=bars)
+            assert why and "whether INT by pin 2 is printed with a bar" in why and "cannot be told" in why, (two, why)
+    # a symbol that gives it one way only is compared as ever
+    assert PD._wanted({"2": "INT"}, [("2", "~{INT}/IRQ")], ["2"])[0] == {"2": {"INT": True, "IRQ": False}}
+    assert PD.placed_names(b"", [1], dict(read, **{"2": "/INT"}), page(words), dual=True,
+                           pins=pins_of([names[0], "~{INT}"] + names[2:]), bars_of=drawn(bar_over(int_word))) is None
+    # the same for a prefix the symbol writes both ways ('NRST/RST'): which spelling is its own is not told
+    assert PD._wanted({"2": "RST"}, [("2", "NRST/RST")], ["2"])[2] == {"2": {"RST": None}}
+
+
+@lite
+def test_the_release_gate_holds_a_symbol_that_gives_a_function_both_ways(monkeypatch):
+    """G13 at judge(): the read writes '/INT' (it saw the bar), the symbol names the pin 'INT/~{INT}': read and
+    symbol agree with each other (the last spelling decides there), and the page draws the bar. 'agreed' if the
+    last spelling were taken as the symbol's mark; unchecked, since the symbol says both."""
+    names = ["VDD", "INT", "PA1", "GND", "PB1", "PB2", "PB3", "VSS2"]
+    words = outline(names)
+    int_word = next(w for w in words if w[0] == "INT")
+    packages = ["SOIC-8_3.9x4.9mm_P1.27mm", "8-SOIC"]
+    monkeypatch.setattr(PD, "page_words", lambda data, p: list(words))
+    monkeypatch.setattr(PO, "page_bars", drawn(bar_over(int_word)))
+    text = {1: "\n".join(w[0] for w in words)}
+    judge = lambda two: PD.judge(reading([names[0], "/INT"] + names[2:]), pins_of([names[0], two] + names[2:]), "other",
+                                 packages, data=b"%PDF", page_list=[1], texts=text)
+    v = judge("INT/~{INT}")
+    assert v["status"] == "unchecked" and "whether INT by pin 2" in v["why"] and "cannot be told" in v["why"], v
+    assert judge("~{INT}")["status"] == "agreed"
+
+
+def test_the_pieces_of_a_bar_beside_a_name_set_vertically_are_one_bar():
+    """pdf_overline.page_bars: a name set bottom to top has its bar at the letters' left, and a PDF may draw that
+    bar in pieces that continue each other up the page (as TI draws AD-EN's bar in three). They are joined as a
+    horizontal bar's pieces are, on the page turned a quarter; left apart, no piece covers the name and its bar
+    could not be told. Pieces with a gap between them stay apart."""
+    try:
+        import pypdfium2  # noqa: F401
+    except ImportError:
+        return
+    lines = []
+    for k in range(4):
+        y = 700 - 20 * k
+        lines += [(100, y, MAX_DIP[k]), (130, y, str(k + 1)), (170, y, str(8 - k)), (185, y, MAX_DIP[7 - k])]
+    text = b"BT /F1 9 Tf 0 1 -1 0 300 500 Tm (\\(RESET/S31\\)) Tj ET"
+    word = next(w for w in PD.page_words(_pdf(lines, text), 1) if w[0] == "(RESET/S31)")
+    low, high, x = word[6][1][1], word[6][5][3], word[3] - 1.2
+    stroke = lambda a, b, at=x: b" 0.5 w %.2f %.2f m %.2f %.2f l S" % (at, a, at, b)
+    one, two = low + 0.4 * (high - low), low + 0.7 * (high - low)
+    span = lambda data: next(w for w in PD._spans(PD.page_words(data, 1)) if w[0] == "(RESET/S31)")
+    for pieces in (stroke(low, one) + stroke(one, two) + stroke(two, high),
+                   stroke(two, high) + stroke(low, one) + stroke(one, two)):          # in whatever order they are drawn
+        data = _pdf(lines, text + pieces)
+        bars = PO.page_bars(data, 1)
+        assert len(bars["v"]) == 1 and not bars["h"], bars
+        assert abs(bars["v"][0][1] - low) < 0.05 and abs(bars["v"][0][3] - high) < 0.05 and abs(bars["v"][0][0] - x) < 0.05, bars
+        assert PD._printed_marks(span(data), bars) == [("RESET", True), ("S31", False)]
+    # a gap of two points between the pieces, or a piece on another line (a point to the left): not one bar
+    half = (low + high) / 2
+    for pieces in (stroke(low, one) + stroke(one + 2.0, high), stroke(low, half) + stroke(half, high, x - 1.0)):
+        data = _pdf(lines, text + pieces)
+        bars = PO.page_bars(data, 1)
+        assert len(bars["v"]) == 2, bars
+        assert PD._printed_marks(span(data), bars) == [("RESET", None), ("S31", False)]
+
+
+def test_one_bar_over_a_label_of_two_words_is_not_read_as_no_bar():
+    """Second review (atk2_twonames). Pin 2's label printed as two words, 'RE DE', under ONE drawn line. Each word
+    was looked at alone: a line that runs on past the word is a table's rule, so both read 'no bar' and a symbol
+    without any bar agreed. One line over a whole run of words that the copy is one of is the bar of every name
+    under it or of none: from this word alone it cannot be told."""
+    labels = ["RO", "RE DE", "A1", "DI", "GND", "A", "B", "VCC"]
+    words = outline(labels, x=262.0, y=640.0, pitch=13.7, wide=69.0)
+    re_w, de_w = (next(w for w in words if w[0] == t) for t in ("RE", "DE"))
+    top = re_w[2] + re_w[5] / 2 + 1.0
+    both, first = (re_w[3], top, de_w[4], top), (re_w[3], top, re_w[4], top)
+    rule = (re_w[3] - 60.0, top, de_w[4] + 200.0, top)
+    for two in ("RE DE", "RE/DE"):
+        sym = pins_of([labels[0], two] + labels[2:])
+        read = {n: s for n, s in sym}
+        place = lambda *bars: PD.placed_names(b"", [7], read, page(words), dual=True, pins=sym, bars_of=drawn(*bars))
+        why = place(both)
+        assert why and "by pin 2 is printed with a bar" in why and "cannot be told" in why, (two, why)
+        why = place(first)                                 # a bar over RE alone is RE's: compared as before
+        assert why and "RE by pin 2 is printed active low" in why, (two, why)
+        assert place() is None and place(rule) is None     # no bar; a table's rule far past both words
+        barred = pins_of([labels[0], "~{RE}/~{DE}"] + labels[2:])      # nor is a symbol with both bars confirmed by it
+        why = PD.placed_names(b"", [7], {n: s for n, s in barred}, page(words), dual=True, pins=barred, bars_of=drawn(both))
+        assert why and "cannot be told" in why, why
+    # a bar over one function inside a run of words says nothing of the run's other words (ATtiny85's
+    # '(PCINT5/RESET/ADC0/dW) PB5': the bar over RESET, PB5 plain), as before
+    tiny = [w for w in outline(TINY) if w[0] != "(PCINT5/RESET/ADC0/dW)"]
+    old = next(w for w in outline(TINY) if w[0] == "(PCINT5/RESET/ADC0/dW)")
+    multi = G(old[0], old[3], old[2])
+    kicad = pins_of(["~{RESET}/PB5", "XTAL1/PB3", "XTAL2/PB4", "GND", "AREF/PB0", "PB1", "PB2", "VCC"])
+    assert PD.placed_names(b"", [2], TINY_READ, page(tiny + [multi]), dual=True, pins=kicad,
+                           bars_of=drawn(bar_over(multi, "RESET"))) is None
+    # the reader itself: the runs a copy is one word of are handed to it
+    spans = PD._spans(words)
+    one = next(w for w in spans if w[0] == "RE")
+    run = [w for w in spans if w[0] == "REDE"]
+    bars = lambda *h: {"h": list(h), "v": [], "font": []}
+    assert len(run) == 1 and PD._wider(spans)[one[-1]] == run
+    assert PD._printed_marks(one, bars(both), (), None, run) == [("RE", None)]
+    assert PD._printed_marks(one, bars(both)) == [("RE", False)]                 # (with no run given: the word alone)
+    assert PD._printed_marks(one, bars(first), (), None, run) == [("RE", True)]
+    assert PD._printed_marks(one, bars(rule), (), None, run) == [("RE", False)]
+    assert PD._printed_marks(one, bars(), (), None, run) == [("RE", False)]
+
+
+@lite
+def test_the_release_gate_holds_a_part_with_one_bar_over_two_names(monkeypatch):
+    """The same at judge(): symbol and read both with a plain 'RE/DE' on pin 2, the page draws one line over both
+    words. 'agreed, 8 pins' before."""
+    labels = ["RO", "RE DE", "A1", "DI", "GND", "A", "B", "VCC"]
+    words = outline(labels, x=262.0, y=640.0, pitch=13.7, wide=69.0)
+    re_w, de_w = (next(w for w in words if w[0] == t) for t in ("RE", "DE"))
+    top = re_w[2] + re_w[5] / 2 + 1.0
+    sym = pins_of([labels[0], "RE/DE"] + labels[2:])
+    packages = ["SOIC-8_3.9x4.9mm_P1.27mm", "8-SOIC"]
+    monkeypatch.setattr(PD, "page_words", lambda data, p: list(words))
+    text = {7: "\n".join(w[0] for w in words)}
+    judge = lambda: PD.judge(reading([s for _, s in sym]), sym, "other", packages, data=b"%PDF", page_list=[7], texts=text)
+    monkeypatch.setattr(PO, "page_bars", drawn((re_w[3], top, de_w[4], top)))
+    v = judge()
+    assert v["status"] == "unchecked" and "cannot be told" in v["why"], v
+    monkeypatch.setattr(PO, "page_bars", drawn())
+    assert judge()["status"] == "agreed"
+
+
+def test_a_capitalised_pin_word_is_seen_through_its_punctuation():
+    """Found while closing HIGH C: the same note printed 'Pin 1. Input, 2. Ground, 3. Output.', a list '(Input)',
+    labels 'Input:' under the part's own outline. The comma, colon or bracket stays in the word's name, so it was
+    no pin word at all: it neither objected nor counted as a label with no number. A capitalised word that spells
+    a pin out is that pin's word through the punctuation glued to it; it still confirms nothing."""
+    theirs = row3(["GND", "IN", "OUT"], 100.0, 500.0, pitch=40.0)
+    wrong = {"1": "GND", "2": "IN", "3": "OUT"}
+    place = lambda words, read=wrong: PD.placed_names(b"", [1], read, page(theirs + words))
+    for labels in (["Input:", "Ground:", "Output:"], ["INPUT,", "GROUND,", "OUTPUT"], ["(Input)", "(Ground)", "(Output)"]):
+        why = place(row3(labels, 400.0, 500.0, pitch=40.0))
+        assert why and "IN by 1" in why and "GND by 2" in why, (labels, why)
+    why = place(right_of(["Pin", "1.", "Input,", "2.", "Ground,", "3.", "Output."], 80.0, 458.0))
+    assert why and "GND by 3" in why, why
+    for far in (right_of(["Pin", "1.", "Input,", "2.", "Ground,", "3.", "Output."], 400.0, 500.0),
+                right_of(["(Input)"], 400.0, 440.0) + right_of(["(Ground)"], 400.0, 428.0) + right_of(["(Output)"], 400.0, 416.0)):
+        why = place(far)
+        assert why and "no pin number is printed" in why, why
+    # in lower case the words are a sentence's, with their commas or without: nothing objects, as before
+    assert place(right_of(["connect", "the", "input,", "the", "ground,", "and", "the", "output."], 80.0, 458.0)) is None
+    assert place([W("ground.", 180.0, 470.0)]) is None
+    # by its OWN pin's number the word objects to nothing ('1 GND Ground.' in a table) ...
+    assert place([W("Ground.", 100.0, 476.0)]) is None
+    # ... and it confirms nothing: an outline that prints 'INPUT,' is not a copy of the label INPUT (it was none
+    # before, and a word read through its punctuation may only object)
+    reg = {"1": "INPUT", "2": "GROUND", "3": "OUTPUT"}
+    assert PD.placed_names(b"", [1], reg, page(row3(["INPUT", "GROUND", "OUTPUT"], 100.0, 500.0, pitch=40.0))) is None
+    why = PD.placed_names(b"", [1], reg, page(row3(["INPUT,", "GROUND,", "OUTPUT."], 100.0, 500.0, pitch=40.0)))
+    assert why and "0 of 3 names placed" in why, why
+
+
+@lite
+def test_the_release_gate_sees_a_pin_word_through_its_punctuation(monkeypatch):
+    """The same at judge(): the note 'Pin 1. Input, 2. Ground, 3. Output.' under the other package's outline."""
+    theirs = row3(["GND", "IN", "OUT"], 100.0, 500.0, pitch=40.0)
+    words = theirs + right_of(["Pin", "1.", "Input,", "2.", "Ground,", "3.", "Output."], 80.0, 458.0)
+    symbol, packages = [("1", "GND"), ("2", "IN"), ("3", "OUT")], ["TO-220-3_Vertical", "TO-220-3"]
+    monkeypatch.setattr(PO, "page_bars", drawn())
+    monkeypatch.setattr(PD, "page_words", lambda data, p: list(words))
+    v = PD.judge(front(["GND", "IN", "OUT"]), symbol, "other", packages, data=b"%PDF", page_list=[1],
+                 texts={1: "\n".join(w[0] for w in words)})
+    assert v["status"] == "unchecked" and "GND by 3" in v["why"], v
