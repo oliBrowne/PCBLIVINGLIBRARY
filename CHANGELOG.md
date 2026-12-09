@@ -191,6 +191,10 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **A coaxial connector on KiCad's own land gets a symbol.** A U.FL, SMA or MMCX receptacle (designator J, P, X, CN or
+  CON) whose footprint came from KiCad's Connector_Coaxial library now gets KiCad's own Conn_Coaxial symbol, when that
+  symbol's footprint filter names the land and its pins 1 and 2 are exactly the land's pads, as a USB connector already
+  gets KiCad's USB symbol. Before, U.FL-R-SMT-1(01) built its footprint and was held with "no symbol model".
 - **A free datasheet read is told why its earlier answer was refused.** When your assistant's answer failed the checks
   (a land that would not solder the lead it read, say), ecadlib asked for more pages and never said why, so the same
   misread came back. STM32G071RBT6 was read twice with the land's 10.30 mm taken as centre to centre, then asked for
