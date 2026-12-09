@@ -209,6 +209,23 @@ def test_every_land_the_series_name_finds_must_be_the_reads(tmp_path, monkeypatc
     assert res["cross_check"]["status"] == "agreed", st["tried"]
 
 
+@lite
+def test_only_a_land_built_from_the_read_and_a_record_with_no_disagreement_are_checked(tmp_path, monkeypatch):
+    """KiCad's own land chosen for the part is not the read's land; a cross-check that found a disagreement stays so."""
+    r, st, res, job = _case(tmp_path, monkeypatch, _pads(*SG210), {OSC_LAND: _pads(*SG210)})
+    assert r.series_land_agrees(st, res, job)["cross_check"]["status"] == "agreed"       # the control
+    for fp in ({"source": f"kicad:{OSC_LAND}", "kicad_mod": "x.kicad_mod"}, {"source": "datasheet:x.pdf"}):
+        r, st, res, job = _case(tmp_path, monkeypatch, _pads(*SG210), {OSC_LAND: _pads(*SG210)})
+        st["footprint"] = fp
+        assert r.series_land_agrees(st, res, job) is res and res["cross_check"]["status"] == "self-checked", fp
+    for status in ("disagreed", "agreed", "pending"):
+        r, st, res, job = _case(tmp_path, monkeypatch, _pads(*SG210), {OSC_LAND: _pads(*SG210)})
+        res["cross_check"] = dict(SELF, status=status)
+        assert r.series_land_agrees(st, res, job)["cross_check"]["status"] == status
+        assert L.series_land_check(res["cross_check"], _pads(*SG210), [(OSC_LAND, _pads(*SG210))]) is None, status
+    assert L.series_land_check(dict(SELF), _pads(*SG210), [(OSC_LAND, _pads(*SG210))])[1] == OSC_LAND
+
+
 NR40 = '(footprint "L_Taiyo-Yuden_NR-40xx" (descr "Inductor, Taiyo Yuden, NR series, Taiyo-Yuden_NR-40xx, ' \
        '4.0mmx4.0mm") (layer "F.Cu")\n' \
        '  (pad "1" smd rect (at -1.4 0) (size 1.2 3.7) (layers "F.Cu" "F.Paste" "F.Mask"))\n' \
@@ -421,6 +438,15 @@ def test_a_pdf_that_names_the_contacts_is_not_one_a_numbers_only_symbol_can_stan
     # no text layer (a scan): whether it names the contacts is not known
     assert _plain("CONN HEADER VERT 4POS 2.54MM", texts={1: "  "}) is None
     assert _plain("CONN HEADER VERT 4POS 2.54MM", texts=None) is None
+    # a 20-contact header's parts list (1 HOUSING, 2 CONTACT, 3 PLATING) names no contacts; half of them named does
+    parts = {1: "ITEM DESCRIPTION MATERIAL\n1 HOUSING PA46\n2 CONTACT BRASS\n3 PLATING TIN"}
+    assert _plain("CONN HEADER VERT 20POS 2.54MM", n=20, texts=parts)
+    assert _plain("CONN HEADER VERT 4POS 2.54MM", texts=parts) is None
+    names = ["VCC", "GND", "SDA", "SCL", "TX", "RX", "CS", "MOSI", "MISO", "SCK"]
+    half = {1: "\n".join(f"{i} {nm}" for i, nm in enumerate(names, 1))}
+    assert _plain("CONN HEADER VERT 20POS 2.54MM", n=20, texts=half) is None
+    nine = {1: "\n".join(f"{i} {nm}" for i, nm in enumerate(names[:9], 1))}
+    assert _plain("CONN HEADER VERT 20POS 2.54MM", n=20, texts=nine)
 
 
 @lite
@@ -488,8 +514,10 @@ def test_kicads_repeated_numbers_must_join_the_reads_joined_pads():
         assert not L.grouped_lands_agree(_pads(*read), kicad, [["1", "2"], ["3", "4"]])[0], read
     near = [("1", -4.05, -2.25, 1.65, 1.4)] + B3FS_READ[1:]
     assert L.grouped_lands_agree(_pads(*near), kicad, [["1", "2"], ["3", "4"]])[0]
-    # a KiCad land with no repeated number is lands_agree's alone
+    # a KiCad land with no repeated number is lands_agree's alone (even the read's own land, nothing joined)
     assert not L.grouped_lands_agree(built, _pads(*B3FS_READ), [["1", "2"], ["3", "4"]])[0]
+    ok, why = L.grouped_lands_agree(built, built, [])
+    assert not ok and "repeated pad numbers" in why, why
     # the read numbering two pads alike is not a read numbered pad by pad
     assert not L.grouped_lands_agree(_pads(*B3FS_KICAD), kicad, [["1", "2"]])[0]
 
@@ -669,6 +697,9 @@ def test_the_series_check_compares_each_pads_hole():
     assert not ok and "hole" in why, why
     assert not L.lands_agree(kicad, smd, holes=True)[0]
     assert L.lands_agree(smd, _mod([(n, x, y, 2.0, 2.0) for n, x, y in G5V1_AT]), holes=True)[0]   # SMD on both
+    # a hole within the drill tolerance of none (0.15 mm) is still a hole the other land lacks
+    assert not L.lands_agree(_g5v1(0.15), smd, holes=True)[0] and not L.lands_agree(smd, _g5v1(0.15), holes=True)[0]
+    assert not L.same_hole((0.15, 0.15), (0.0, 0.0)) and L.same_hole((0.15, 0.15), (0.3, 0.3))
     # one hole of six wrong; the land turned 90 degrees keeps its holes
     one = _mod(tht=[(n, x, y, 2.0, 2.0, 0.6 if n == "9" else 1.0) for n, x, y in G5V1_AT])
     assert not L.lands_agree(one, kicad, holes=True)[0]
@@ -687,6 +718,13 @@ def test_a_slot_is_compared_by_both_its_sizes_and_turns_with_the_land():
         assert not L.lands_agree(read, kicad, holes=True)[0], read
     turned = _mod(tht=[("1", 0, 0, 2.4, 1.6, (1.6, 0.8)), ("2", 0, 5.0, 2.4, 1.6, (1.6, 0.8))])  # the land turned 90
     assert L.lands_agree(turned, kicad, holes=True)[0]
+    # a pad drawn upright and turned 90 degrees by its own (at x y 90): its slot lies across on the board, as KiCad's
+    upright = _mod(tht=[("1", 0, 0, 1.6, 2.4, (0.8, 1.6)), ("2", 5.0, 0, 1.6, 2.4, (0.8, 1.6))])
+    by_angle = upright.replace("(at 0 0)", "(at 0 0 90)").replace("(at 5.0 0)", "(at 5.0 0 90)")
+    across = _mod(tht=[("1", 0, 0, 2.4, 1.6, (1.6, 0.8)), ("2", 5.0, 0, 2.4, 1.6, (1.6, 0.8))])
+    assert by_angle != upright and L.land_holes(by_angle)[0][6:] == [1.6, 0.8]
+    assert L.lands_agree(by_angle, across, holes=True)[0]
+    assert not L.lands_agree(upright, across, holes=True)[0]
 
 
 def test_unnumbered_holes_are_compared_by_their_drill():
