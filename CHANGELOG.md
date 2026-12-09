@@ -9,6 +9,10 @@ a minor release may change command-line options and file formats.
 
 ### Added
 
+- **Every MCP tool in the guide.** [docs/mcp.md](docs/mcp.md#every-tool) now has a table of all 58 tools: what each
+  does, whether it changes nothing, writes in the workspace or may overwrite something, and whether `--tools core`
+  keeps it. 21 tools (`doctor`, `part_candidates`, `preview_footprint` and others) were named nowhere in the docs, and
+  the guide said "about 50 tools". A test now fails when a new tool has no row.
 - **Your assistant can open the ecadlib page for you.** When it asks for your yes (a sign-off, a release anyway, a
   paid run), it now calls `open_ecadlib_page`, which opens ecadlib's page in your browser at that request, so you no
   longer need a terminal and `ecadlib start`. It approves nothing: you answer on the page. Without `--workspace`, `ecadlib mcp`
