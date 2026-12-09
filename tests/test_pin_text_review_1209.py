@@ -596,20 +596,23 @@ def test_a_table_printed_sideways_shows_no_bars():
     assert PT.check({1: SWITCH}, SWITCH_PINS, bars=note, pin_count=5)["status"] == "agreed"
 
 
-def _page(items, bars=(), turned=False):
+def _page(items, bars=(), turned=0):
     """A one-page PDF: items (x, y, size, text) and bars (x0, x1, y: thin lines) as the reader sees them. turned: the
-    page is stored on its side (/Rotate 90), every run of text and every bar turned with it."""
+    page is stored on its side (90: /Rotate 90) or upside down (180), every run of text and every bar turned with it."""
     import io
-    if turned:
+    if turned == 90:
         content = b" ".join(b"BT /F1 %g Tf 0 1 -1 0 %g %g Tm (%s) Tj ET" % (sz, 612 - y, x, t.encode()) for x, y, sz, t in items)
         lines = [b"%g %g m %g %g l" % (612 - y, a, 612 - y, b) for a, b, y in bars]
+    elif turned == 180:
+        content = b" ".join(b"BT /F1 %g Tf -1 0 0 -1 %g %g Tm (%s) Tj ET" % (sz, 612 - x, 792 - y, t.encode()) for x, y, sz, t in items)
+        lines = [b"%g %g m %g %g l" % (612 - a, 792 - y, 612 - b, 792 - y) for a, b, y in bars]
     else:
         content = b" ".join(b"BT /F1 %g Tf %g %g Td (%s) Tj ET" % (sz, x, y, t.encode()) for x, y, sz, t in items)
         lines = [b"%g %g m %g %g l" % (a, y, b, y) for a, b, y in bars]
     if lines:
         content += b" 0.5 w " + b" ".join(lines) + b" S"
     objs = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792]" + (b" /Rotate 90" if turned else b"")
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792]" + (b" /Rotate %d" % turned if turned else b"")
             + b" /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
             b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream",
             b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
@@ -624,7 +627,7 @@ def _page(items, bars=(), turned=False):
     return out.getvalue()
 
 
-def _pin_page(bar_on=None, turned=False, upright=()):
+def _pin_page(bar_on=None, turned=0, upright=()):
     rows = [("1", "VDD", "Supply"), ("2", "RESET", "Reset input"), ("3", "GND", "Ground"), ("4", "OUT", "Output")]
     items, bars, y = [(100, 520, 10, "Pin Name Function")], [], 500
     for num, name, what in rows:
@@ -644,14 +647,18 @@ def test_a_landscape_pin_table_does_not_agree_with_a_read_that_may_have_dropped_
     # upright: no bar agrees, a bar over RESET that the read dropped disagrees
     assert PT.check_pdf(_pin_page(), pins, pin_count=4, blank=True)["status"] == "agreed"
     assert PT.check_pdf(_pin_page("RESET"), pins, pin_count=4, blank=True)["status"] == "disagreed"
-    # the same two pages stored on their side: the bar cannot be seen, with it or without it nothing agrees
-    for bar in ("RESET", None):
-        data = _pin_page(bar, turned=True)
+    # the same two pages stored on their side or upside down: the bar cannot be seen, with it or without it nothing
+    # agrees
+    for bar, turn in (("RESET", 90), (None, 90), ("RESET", 180), (None, 180)):
+        data = _pin_page(bar, turned=turn)
         seen = PT.bar_rows(data, [1])
         assert seen.get("sideways") == {1} and {"VDD", "RESET", "GND", "OUT"} <= seen["turned"][1], seen
         assert not any(w in ("VDD", "RESET", "GND", "OUT") for line in seen[1] for _, w, _ in line), seen[1]
-        v = PT.check_pdf(data, pins, pin_count=4, blank=True)
-        assert v["status"] == "unchecked" and "sideways" in v["why"], (bar, v)
+        text = "Pin Name Function\n1 VDD Supply\n2 RESET Reset input\n3 GND Ground\n4 OUT Output\n"
+        v = PT.check({1: text}, pins, pin_count=4, blank=True, bars=lambda pages: PT.bar_rows(data, pages))
+        assert v["status"] == "unchecked" and "sideways" in v["why"], (bar, turn, v)
+        v = PT.check_pdf(data, pins, pin_count=4, blank=True)      # (pypdf glues the cells of the upside-down page)
+        assert v["status"] == "unchecked" and ("sideways" in v["why"] or turn == 180), (bar, turn, v)
         assert PT.row_bars(data, pins) == {}
     # an upright page keeps its answer: no page is called sideways for a few words printed up its margin
     seen = PT.bar_rows(_pin_page("RESET"), [1])

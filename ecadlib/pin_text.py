@@ -1850,9 +1850,10 @@ def bar_rows(pdf_bytes, pages):
     [(x, word, barred)]. barred: the word is printed with a bar over it (active low), which the text layer does not
     carry: a thin line drawn over it, a font that draws the bar, or combining overlines (ecadlib.pdf_overline reads
     them; here by position, row by row). {} when the PDF cannot be read.
-    A word whose letters run up or down the page as the PDF stores it (a landscape page, a table printed sideways)
-    stands on no line and no bar over it is seen: such words are left out of the lines and given under "turned":
-    {page: the names printed that way}; "sideways": the pages most of whose words are (review 2026-12-09, A1)."""
+    A word whose letters do not run left to right as the PDF stores the page (a landscape page, a table printed
+    sideways, a page stored upside down) stands on no line and no bar over it is seen: such words are left out of
+    the lines and given under "turned": {page: the names printed that way}; "sideways": the pages most of whose
+    words are (review 2026-12-09, A1)."""
     try:
         import ctypes
         import pypdfium2 as pdfium
@@ -1877,7 +1878,7 @@ def bar_rows(pdf_bytes, pages):
                 def font_bar(i):
                     R.FPDFText_GetFontInfo(tp.raw, i, buf, 256, ctypes.byref(flags))
                     return bool(OV.FONT_BAR.search(buf.value.decode("latin-1", "replace")))
-                words, sideways, upright = [], set(), 0
+                words, sideways, upright, turned = [], set(), 0, 0
                 for m in re.finditer(r"\S+", text):
                     core = re.search(r"[A-Za-z0-9].*[A-Za-z0-9]|[A-Za-z0-9]", re.sub("[̅¯]", " ", m.group()))
                     if not core:
@@ -1895,16 +1896,17 @@ def bar_rows(pdf_bytes, pages):
                         or bool(drawn) and OV._under_bar(tp, drawn, a, b) \
                         or bool(drawn) and 0 < head < len(keep) and all(z < 0.9 * size[0] for z in size[head:]) \
                         and OV._under_bar(tp, drawn, keep[0], keep[head - 1] + 1)
-                    if len(box) > 1 and abs(box[-1][1] + box[-1][3] - box[0][1] - box[0][3]) \
-                            > abs(box[-1][0] + box[-1][2] - box[0][0] - box[0][2]):
-                        sideways.add(norm_name(m.group().strip(",;:()")))     # its letters run up or down the page as
-                        continue                                              # stored: on no line, under no bar seen here
+                    dx, dy = box[-1][0] + box[-1][2] - box[0][0] - box[0][2], box[-1][1] + box[-1][3] - box[0][1] - box[0][3]
+                    if len(box) > 1 and (abs(dy) > abs(dx) or dx < 0):        # its letters do not run left to right as
+                        sideways.add(norm_name(m.group().strip(",;:()")))     # the PDF stores the page (up, down, or
+                        turned += 1                                           # upside down): on no line, and under no
+                        continue                                              # bar that is seen here
                     upright += len(box) > 1
                     words.append((box[0][0], (box[0][1] + box[0][3]) / 2, max(q[3] - q[1] for q in box), m.group(), barred,
                                   box[-1][2], len(keep)))
                 if sideways:
                     out.setdefault("turned", {})[p] = sideways
-                    if len(sideways) >= max(upright, 3):
+                    if turned >= max(upright, 3):
                         out.setdefault("sideways", set()).add(p)
                 lines = []
                 for x, y, h, w, barred, right, k in sorted(words, key=lambda r: (-r[1], r[0])):
