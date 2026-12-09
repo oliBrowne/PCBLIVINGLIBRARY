@@ -234,6 +234,10 @@ From the 2026-11-23 code review. None of these was seen being used.
   drawn, was handed to your assistant as "read the pictures below" with no pictures, and an answer written from
   nothing was accepted. It is now marked broken_pdf, the assistant is told to fetch it again, and no answer is taken.
   `assistant_read` also keeps its page pictures under about 4 MB: pages left out are named, to ask for next.
+- **A free datasheet read is no longer billed to the paid model in the cost table.** A read your own assistant made
+  over MCP was written to `cost.jsonl` and the review's cost table under the configured model's name (for example
+  `claude-opus-5-5`) with its price "n/a", so `--max-total-usd` refused the folder as unpriced. It now reads
+  "your assistant (free)", $0, and the table's total says how many reads were free.
 - **A librarian run with no API key uses the datasheet answers already saved.** Parts read earlier, by a paid
   read or by your assistant over MCP, said "needs datasheet reader (no API key)" on `librarian --refresh` without a
   key and lost the symbol and footprint the saved answer had built. They are built from the saved answer again, and

@@ -1654,10 +1654,18 @@ def billed_model(model, msg=None):
     return served if isinstance(served, str) and served and served != model and D.price_of(served) else model
 
 
+# The model column of a read your own assistant made ([datasheet] reader = "assistant", over MCP): nothing was sent to a
+# paid model, so neither the configured model's name nor a price belongs on its line (2026-12-07).
+ASSISTANT_LABEL = "your assistant (free)"
+
+
 def attempt_record(part, name, model, msg, via, pages_sent, pages_total, verdict, nxt=None, error=None):
     batch = str(via or "").startswith("batch")
     u = (msg or {}).get("usage") or {}
-    if u:
+    free = ((msg or {}).get("ecadlib") or {}).get("reader") == "assistant"
+    if free:                                          # your assistant read it: $0, not the paid model's usage or price
+        tin, tout, usd, how, model = 0, 0, 0.0, "free", ASSISTANT_LABEL
+    elif u:
         usd, how = usage_usd(billed_model(model, msg), u, batch), "usage"
         t = usage_tokens(u) or {}                      # a garbled count: 0 here, the line's usd is None (unknown)
         tin = sum(t.get(k) or 0 for k in USAGE_KEYS[:3])
@@ -1668,7 +1676,7 @@ def attempt_record(part, name, model, msg, via, pages_sent, pages_total, verdict
         tin, usd = estimate_usd(model, pages_sent or pages_total, batch)
         from . import datasheet as D
         tout, how = D.OUT_TOKENS, "estimate"
-    rec = {"part": part, "name": name or part, "model": model, "model_served": (msg or {}).get("model"), "via": via,
+    rec = {"part": part, "name": name or part, "model": model, "model_served": None if free else (msg or {}).get("model"), "via": via,
            "pages_sent": pages_sent, "pages_total": pages_total, "input_tokens": tin, "output_tokens": tout,
            "usd": usd, "how": how, "verdict": verdict}
     if nxt:
@@ -1729,10 +1737,12 @@ def review_lines(out):
     if not recs:
         return []
     s = summarize(recs)
+    free = sum(1 for r in recs if r.get("how") == "free")
     md = ["", "## Datasheet reads: tokens and cost", "",
           f"{s['answers']} answers for {s['parts']} parts, {s['input_tokens']:,} tokens in / {s['output_tokens']:,} out, "
           f"${s['usd']:.4f} from the API usage" + (f" + ${s['usd_estimated']:.4f} estimated" if s["usd_estimated"] else "")
-          + (f"; {s['escalations']} answers led to a wider or stronger retry" if s["escalations"] else "") + ".", "",
+          + (f"; {s['escalations']} answers led to a wider or stronger retry" if s["escalations"] else "")
+          + (f"; {free} read by your assistant, free" if free else "") + ".", "",
           "| Part | Model | Pages sent | Tokens in / out | USD | How | Verdict |", "|---|---|---|---|---|---|---|"]
     for r in recs:
         usd = f"{r['usd']:.4f}" if isinstance(r.get("usd"), (int, float)) else "n/a"
