@@ -259,7 +259,7 @@ def _run(d, data, rules=ASSIST):
     try:
         return rd.read_now(rd.job(PART, [(URL, "BOM")], HINT)), None
     except D.AssistantPending as e:
-        (f,) = [p for p in DA.root(Path(d) / "out").iterdir() if p.is_dir() and str(p) in str(e)]
+        (f,) = [p for p in DA.root(Path(d) / "out").iterdir() if p.is_dir() and p.name == e.rid]   # the read's id
         return None, f
 
 
