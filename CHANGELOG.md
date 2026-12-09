@@ -768,6 +768,14 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   "NC". It took the slash for a pin with two functions, N and C, and sorted them to "CN", so a symbol with the
   datasheet's own name failed on that pin, and an "N/C" pin that KiCad's symbol leaves out counted as a wrong extra
   pin. Only the score changes; no part is built differently.
+- A symbol built from a datasheet read is released when its pins agree with the datasheet's pin table as the page
+  prints it, line by line. The free text check read a PDF's text in the order the file stores it, where a table's
+  cells can run together ("422" for three number cells, "1V DD", "A L E R T"), or a table written column by column
+  has no line with a pin's number and its name; such a part was held for a person although its pin table is in the
+  text. Where that plain text shows no pin table, the same check, with every one of its rules, now runs on lines
+  rebuilt from where the characters stand on the page (a table set landscape is read in its own direction), and the
+  bars over active-low names are looked for on those lines too. Only an agreement counts: a doubt or a difference
+  that only shows there leaves the part held as before.
 
 ### Changed
 

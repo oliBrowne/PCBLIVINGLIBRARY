@@ -4572,7 +4572,8 @@ def read_confirmed(res, job, got, drawn=None):
       footprint  the cross-check AGREED with an independent source (crosscheck.run: the standard table entry the BOM's
                  or the part search's package names, or a second read; never the table entry the read's own package
                  name picked, which only shows the read fits its own name)
-      symbol     every named pin agrees, in one column of one table, with the PDF's own text layer (ecadlib.pin_text)
+      symbol     every named pin agrees, in one column of one table, with the PDF's own text layer (ecadlib.pin_text,
+                 and ecadlib.pin_sources' further ways of reading that text)
     and no review item says the PDF or its drawing may not be this part's (UNSURE_READ)."""
     if not got or any(UNSURE_READ.search(str(r)) and not WORD_ONLY.fullmatch(str(r)) for r in res.get("needs_review") or ()):
         return None
@@ -4587,14 +4588,16 @@ def read_confirmed(res, job, got, drawn=None):
         why.append("footprint agrees with " + ((f"{src[0].get('against')}" + (f" ({how})" if how and how not in
                                                 str(src[0].get("against")) else "")) if src else "the cross-check"))
     if "symbol" in got:
-        from . import pin_text as PT
+        from . import pin_sources as PS
         pins = [(q.get("num"), q.get("name")) for q in (res.get("symbol") or {}).get("pins") or ()]
         data = job.get("data")
         # few_named, as variant_agrees and pinout_agrees apply it: a read that names two pins of eight and calls the
-        # rest NC compared too little to release on (review 2026-11-23, 1.10)
-        v = few_named(PT.check_pdf(data, pins, pin_count=(res.get("spec") or {}).get("pin_count"), blank=True), pins)
+        # rest NC compared too little to release on (review 2026-11-23, 1.10). pin_sources: pin_text's check, then the
+        # same text read in further ways where pypdf's plain text shows no pin table (2026-12-09)
+        v = few_named(PS.check_pdf(data, pins, pin_count=(res.get("spec") or {}).get("pin_count"), blank=True), pins)
         if v["status"] == "agreed":
-            why.append(f"{v['pins']} pins agree with the {v.get('where', 'pin table')} on PDF page {v['page']} (text layer)")
+            why.append(f"{v['pins']} pins agree with the {v.get('where', 'pin table')} on PDF page {v['page']} (text layer"
+                       + (f", read from {v['via']}" if v.get("via") else "") + ")")
         elif v["status"] == "unchecked" and not v.get("doubt") and drawn is not None:   # no pin table in the text: the pinout DRAWING, read
             d = drawn() or {}                                   # again from pictures and checked in code (pin_drawing)
             # the read's own symbol confirmed by your assistant's look at the drawing is the same assistant twice:
