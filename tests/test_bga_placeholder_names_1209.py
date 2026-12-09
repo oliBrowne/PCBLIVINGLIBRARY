@@ -24,7 +24,7 @@ def test_balls_named_only_with_their_own_number_are_unnamed_and_held():
     assert miss and "(balls of the 10 x 10 grid" in miss[0] and "as ball A1 'A1'" in miss[0], res["needs_review"]
     assert any(DR.BALLS_UNNAMED.match(r) for r in DR.hold_reasons(res)), DR.hold_reasons(res)
     e = M.explain(miss[0])
-    assert e["code"] == "symbol.ball_placeholders" and "100 balls" in e["text"] and "'A1'" in e["text"], e
+    assert e["code"] == "symbol.ball_placeholders" and "100 of the balls" in e["text"] and "'A1'" in e["text"], e
     # "Ball A1", "pin_a1": the same placeholder, written another way
     res = processed(T.bga_ext([{"num": b, "name": ("Ball " if i % 2 else "pin_") + b.lower()}
                                for i, b in enumerate(T.FBGA)]))
@@ -144,6 +144,41 @@ def test_a_pad_table_grid_read_is_held_for_placeholder_names_but_a_connectors_is
         review = []
         D.check_pins({"package_type": kind, "pin_count": 12}, ext, review)
         assert any(DR.BALLS_UNNAMED.match(r) for r in review) == held, (kind, review)
+
+
+def test_a_relays_coil_or_a_sim_holders_contacts_named_like_their_numbers_are_no_grid():
+    # IEC relay terminals (coil A1/A2, contacts 11, 12, 14), a latching relay's second coil B1/B2, a SIM holder's
+    # C1 .. C8 in one row: the read rightly names them with their marks; typed custom, they are held for nothing
+    cases = (["A1", "A2", "11", "12", "14"], ["A1", "A2", "B1", "B2", "11", "12", "14", "21", "22", "24"],
+             [f"C{i}" for i in range(1, 9)])
+    for nums in cases:
+        review = []
+        ext = {"pins": [{"num": x, "name": x} for x in nums], "pin_table": {"rows": len(nums)}, "package": {}}
+        D.check_pins({"package_type": "custom", "pin_count": len(nums)}, ext, review)
+        assert not any("own ball number" in r for r in review), (nums, review)
+    assert D._ball_grid(T.FBGA[:12]) and not D._ball_grid(["A1", "A2", "B1", "B2", "11", "12"])
+
+
+def test_a_ball_grid_read_with_a_pad_numbered_otherwise_is_still_held():
+    # no rows/cols and an exposed pad numbered "EP": the numbers are no pure grid, but the balls are still unnamed
+    ext = T.bga_ext(placeholders(T.FBGA) + [{"num": "EP", "name": "GND"}])
+    ext["package"].update(rows=None, cols=None)
+    res = processed(ext)
+    assert any(DR.BALLS_UNNAMED.match(r) for r in DR.hold_reasons(res)), res["needs_review"]
+
+
+def test_the_message_quotes_the_placeholder_and_reads_for_one_ball():
+    # one ball listed twice, first with a real name: the note quotes the name that is the ball's own number
+    real = {b: f"IO_{b}" for b in T.FBGA}
+    real["K9"] = "K9"
+    pins = placeholders(T.FBGA, real) + [{"num": "K9", "name": "VCCIO2"}]
+    pins.insert(0, pins.pop())                        # the real name first
+    review = []
+    D.check_pins({"package_type": "bga", "pin_count": 100}, {"pins": pins, "pin_table": {"rows": 101}}, review)
+    line = next(r for r in review if "own ball number" in r)
+    assert "as ball K9 'K9'" in line, line
+    e = M.explain(line)
+    assert e["code"] == "symbol.ball_placeholders" and "gives 1 of the balls only their own" in e["text"], e
 
 
 def test_placeholder_names_take_the_makers_pinout_file():

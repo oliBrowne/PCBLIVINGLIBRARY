@@ -487,8 +487,8 @@ CODES = {
                                 "passive, which KiCad's ERC and Altium's checks treat as anything goes.",
                                 "Set each listed pin's electrical type in the symbol (input, output, power ...) from the datasheet.",
                                 [r"symbol: pin type not known, drawn passive: (?P<pins>.+)"]),
-    "symbol.ball_placeholders": ("The datasheet read names {n} balls only with their own ball number (ball {ball} is called "
-                                 "'{name}'), which is no pin name, so the symbol has no real names for them.",
+    "symbol.ball_placeholders": ("The datasheet read gives {n} of the balls only their own ball number as a name (ball {ball} "
+                                 "is called '{name}'), which is no pin name, so the symbol has no real names for them.",
                                  "Name those pins from the maker's ball map or pin-out file for this exact package.",
                                  [r"symbol: pins missing .*; (?P<n>\d+) of them named only with their own ball number, as "
                                   r"ball (?P<ball>\S+) '(?P<name>[^']*)'"]),

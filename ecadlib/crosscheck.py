@@ -1216,8 +1216,8 @@ def pdf_bars(job, pins):
 
 def second_read(reader, job, first, first_pins, model, own_only=False):
     """own_only: the symbol's pins are the maker's pin-out file's, and first_pins the balls the datasheet itself names
-    (read_pins): the reads are compared only on the balls both give a name that is not the ball's own number
-    (datasheet._named_as_ball), ball by ball, as a second read may name a ball so that the first did not."""
+    (read_pins): each read's pins named only with the ball's own number (datasheet._named_as_ball) are left out of both
+    lists before they are compared. A ball the one read names and the other does not is still a disagreement."""
     from . import datasheet as D
     cm = (reader.cfg.get("cross_check_model") or "").strip() or model
     rec = {"source": "second read", "against": f"second read ({cm})", "model": cm}

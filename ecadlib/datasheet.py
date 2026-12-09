@@ -2969,9 +2969,20 @@ def placeholder_balls(pins, count):
 def _placeholder_note(ph, pins):
     """The words a "pins missing" line adds for the balls placeholder_balls() found (messages: symbol.ball_placeholders)."""
     x = min(ph, key=lambda b: (len(b), b))
-    said = next((str(p.get("name")).strip() for p in pins or () if isinstance(p, dict)
-                 and str(p.get("num")).strip() == x), x)
+    said = next((p["name"].strip() for p in pins or () if isinstance(p, dict) and str(p.get("num")).strip() == x
+                 and _named_as_ball(p.get("num"), p.get("name"))), x)
     return f"; {len(ph)} of them named only with their own ball number, as ball {x} '{said}': a placeholder, not a name"
+
+
+def _ball_grid(nums):
+    """Pin numbers that make a ball grid: 4 balls or more (A1, B2 ...) over 2 rows and 2 columns or more, and plain
+    numbers for a quarter of the pins at most. A relay's coil A1/A2 (a latching one's B1/B2 too) among its contacts
+    11, 12, 14, or a SIM holder's C1 .. C8 in one row, are no grid: names like their numbers are theirs."""
+    balls = [(re.match(r"[A-Z]+", x).group(), x.lstrip("ABCDEFGHJKLMNPRSTUVWXYZ")) for x in map(str, nums)
+             if GRID_PIN.fullmatch(x)]
+    plain = sum(str(x).isdigit() for x in nums)
+    return len(balls) >= 4 and len({r for r, _ in balls}) >= 2 and len({c for _, c in balls}) >= 2 and \
+        4 * plain <= len(nums)
 
 
 def check_pins(spec, ext, review):
@@ -3004,15 +3015,18 @@ def check_pins(spec, ext, review):
                 review.append(f"symbol: pins not on the footprint {extra[:20]}{' ...' if len(extra) > 20 else ''} "
                               f"(the footprint's balls are {balls[0]}..{balls[-1]})")
             return
+    kind = spec.get("package_type")
     grid = all(x.isdigit() or GRID_PIN.fullmatch(x) for x in nums) and any(GRID_PIN.fullmatch(x) for x in nums) \
-        and spec.get("package_type") not in LINEAR_TYPES
-    if grid:                                           # ball grid (A1, B2, ...) of a family added to the schema later
-        ph = placeholder_balls(pins, n if isinstance(n, int) else len(nums)) \
-            if spec.get("package_type") not in ("connector", "pin_header") else set()   # (contacts named by place)
+        and kind not in LINEAR_TYPES
+    # balls named only with their own number are no names: a ball-grid read with no rows/cols (even with a pad numbered
+    # otherwise, "EP"), or another family's whose numbers make a grid (not a connector's, a relay's coil A1/A2)
+    if kind == "bga" or grid and kind not in ("connector", "pin_header") and _ball_grid(nums):
+        ph = placeholder_balls(pins, n if isinstance(n, int) else len(nums))
         if ph:                                         # named only with their own number: no names for the symbol
             shown = sorted(ph, key=lambda b: (len(b), b))
             review.append(f"symbol: pins missing {shown[:20]}{' ...' if len(shown) > 20 else ''} (balls of the "
                           f"package with no name{_placeholder_note(ph, pins)})")
+    if grid:                                           # ball grid (A1, B2, ...) of a family added to the schema later
         if n is not None and len(set(nums)) != n:
             review.append(f"symbol: {len(set(nums))} ball names, pin_count {n}")
         return
@@ -6896,9 +6910,8 @@ class Reader:
 
     def _result(self, job, rec):
         ext = parse_message(rec["message"])
-        ph = placeholder_balls(ext.get("pins"), len(ext.get("pins") or ()))   # (the balls the datasheet
-        own = [[p.get("num"), p.get("name")] for p in ext.get("pins") or []   # names: the cross-check compares
-               if isinstance(p, dict) and str(p.get("num")).strip() not in ph]    # only those)
+        own = [[p.get("num"), p.get("name")] for p in ext.get("pins") or []   # (the balls the datasheet names: the
+               if isinstance(p, dict) and not _named_as_ball(p.get("num"), p.get("name"))]   # cross-check compares those)
         ext, pin_lines = self._pinout_pins(job, ext)
         # the job's pages, as _judge reads them: its cache key holds them, while a record's page_offset can be 0 (a batch
         # answer collected by a run without this part, from a state file with no 'sent', or adopted after a lost create)

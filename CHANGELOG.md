@@ -689,8 +689,9 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   named so, all of them count; fewer, and one keeps its name only when it can be a signal's: written bare ("A3"), no
   other pin named the same, and a pin on another ball named with the same letters (an SRAM's address line A3 on ball
   A3 among A0 to A17). The read's own words for the package never skip the check; only a package it calls a connector
-  or a pin header, whose contacts are named by their place, is left as it is. With the file giving the pins, a second
-  read is compared with the first only on the balls both name with something other than the ball's own number.
+  or a pin header, whose contacts are named by their place, is left as it is, and another family only when its numbers
+  make a grid (a relay's coil A1/A2 among its contacts does not). With the file giving the pins, a second read is
+  compared with the first without the balls either names only with their own number.
 
 ### Changed
 
