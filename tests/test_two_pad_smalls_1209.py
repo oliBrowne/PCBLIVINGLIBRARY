@@ -260,3 +260,56 @@ def test_a_plain_chip_or_square_end_fuse_is_still_one():
     assert SP.fuse_part("F1", "FUSE BOARD MOUNT 500MA 63VAC/VDC", "1206 (3216 Metric)", (long, "", "500mA"),
                         "0466.500NR")[0] == "Fuse"
     assert SP.fuse_part("F1", long, "", (), "0466.500NR")[0] == "Fuse"
+
+
+# ================================================================= src_datasheet: a saved read, no API key
+
+class _NoKeyReader:
+    """A reader made with no API key (`ecadlib librarian --refresh` run without one, online) that holds a saved answer
+    for the part: cached() answers as Reader._result does, processing the saved read with the job's fuse word."""
+    cfg, estimate_only, model, assistant, deferred = {}, False, "m", None, False
+    offline = property(lambda self: False, lambda self, v: None)    # (run() sets these for --offline: not this run)
+    key = property(lambda self: None, lambda self, v: None)
+
+    def __init__(self, ext):
+        import types
+        self.ext, self.jobs = ext, []
+        self.results = types.SimpleNamespace(any=lambda: True)
+
+    def job(self, part, urls, hint, name=None, fp_needed=True, mpn=None, maker=None, **k):
+        return {"url": urls[0][0], "where": urls[0][1], "part": part, "name": name, "data": b"%PDF-1.4", "key": part}
+
+    def cached(self, job):
+        import copy
+        from tests.test_two_pad_fuse_1207 import LAND_TEXT
+        self.jobs.append(dict(job))
+        res = D.process(copy.deepcopy(self.ext), job["part"], job["url"], two_pad=job.get("two_pad"))
+        res["sidecar"]["pdf"] = {"url": job["url"], "where": job["where"]}
+        res["cross_check"] = copy.deepcopy(LAND_TEXT)
+        return res
+
+
+@lite
+def test_a_no_key_run_builds_a_fuse_from_its_saved_read_as_a_keyed_run_does(tmp_path, monkeypatch):
+    from ecadlib import bom_triage as T, librarian as L
+    from tests.test_two_pad_fuse_1207 import QUIET, _tried
+    real = T.triage
+
+    def fake(lines, *a, **k):
+        rows = real(lines, *a, **k)
+        for r in rows:
+            r.update(src_package="2-SMD, Square End Block", src_package_from="digikey", src_datasheet=URL,
+                     src_description="FUSE BRD MNT 2A 125VAC/VDC 2SMD", src_description_from="digikey")
+        return rows
+    monkeypatch.setattr(T, "triage", fake)
+    rd = _NoKeyReader(_chip())
+    (tmp_path / "bom.csv").write_text("Designator,Qty,Value,Footprint,MPN,Manufacturer,Description\n"
+                                      "F4,1,,,0451002.MRL,Littelfuse,\n", encoding="utf-8")
+    it, = L.run(tmp_path / "bom.csv", out=tmp_path / "out", sources=["datasheet"], offline=True,
+                cache=tmp_path / "cache", rules={}, log=QUIET, reader=rd)
+    assert [j.get("two_pad") for j in rd.jobs] == ["Fuse"], rd.jobs
+    assert [j["key"] for j in rd.jobs] == ["0451002.MRL"], rd.jobs         # the saved answer looked up as before
+    # and the BOM's and the part search's words a bridge rescue checks against, as a keyed run gives them (bridge_land)
+    assert rd.jobs[0].get("search_case") == "2-SMD, Square End Block" and "bom_text" in rd.jobs[0], rd.jobs
+    assert (it.get("source") or {}).get("symbol") == "standard:Fuse", (it.get("source"), _tried(it))
+    assert it["status"] == "ready", (it.get("hold_reasons"), _tried(it))

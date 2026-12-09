@@ -3423,6 +3423,8 @@ class Run:
                                  mpn=mpn or None, maker=maker)
                     job["search_package"] = case_land(search_case(row)) or ""
                     job["search_description"] = str(row.get("src_description") or "")
+                    job["search_case"], job["bom_text"] = search_case(row), str(item.get("description") or "")   # (bridge_land)
+                    job["two_pad"] = two_pad_said(item, ln, row, mpn)   # a fuse, as a keyed run reads it (two_pad_symbol)
                     was, rd.cached_only = getattr(rd, "cached_only", False), True    # never a feedback turn: no key
                     try:
                         res = rd.cached(job)
