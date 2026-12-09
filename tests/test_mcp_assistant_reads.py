@@ -5,6 +5,7 @@ an AI service, and the answers go through the same parser, cross-check and holds
 import base64
 import io
 import json
+import re
 import os
 from pathlib import Path
 from unittest import mock
@@ -77,7 +78,9 @@ def test_free_reads_over_mcp_end_to_end(tmp_path, monkeypatch):
         full, small, bad_id, bad_answer = res[1], res[2], res[3], res[4]
         assert not full["isError"] and "structuredContent" not in full, full.keys()
         kinds = [b["type"] for b in full["content"]]
-        assert kinds.count("image") == w["pages"], kinds
+        labels = [b["text"] for b in full["content"] if b["type"] == "text" and re.fullmatch(r"(page|zoom)-[\d-]+\.png:", b["text"])]
+        assert kinds.count("image") == len(labels) and sum(l.startswith("page-") for l in labels) == w["pages"], labels
+        assert sum(l.startswith("zoom-") for l in labels) <= DA.ZOOM_SEND, labels    # a page with no text layer comes in parts too
         img = next(b for b in full["content"] if b["type"] == "image")
         assert img["mimeType"] == "image/png" and base64.b64decode(img["data"])[:4] == b"\x89PNG"
         text = "\n".join(b["text"] for b in full["content"] if b["type"] == "text")
@@ -285,7 +288,8 @@ def test_review_1201_pages_bounded_and_a_rerun_rewrites_nothing(tmp_path, monkey
         except ValueError as e:
             assert f"1-{n}" in str(e), e
         h = DA.handout(base, rid, f"1-{n}", max_pages=1)
-        assert h["sent_pages"] == [1] and h["more_pages"] == list(range(2, n + 1)) and len(h["pictures"]) == 1, h["sent_pages"]
+        assert h["sent_pages"] == [1] and h["more_pages"] == list(range(2, n + 1)) and [f for f, _, _ in h["pictures"] if f.startswith("page-")] == ["page-01.png"] \
+            and all(DA._zoom_page(f) == 1 for f, _, _ in h["pictures"] if not f.startswith("page-")), h["sent_pages"]
         assert sum(map(len, (h.get("page_text") or {}).values())) <= DA.PAGE_TEXT_ALL
         before = {p.name: p.stat().st_mtime_ns for p in (base / rid).iterdir()}
         _waiting(ws, bom)                                   # the same request again: no file written again
