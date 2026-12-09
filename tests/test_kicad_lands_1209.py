@@ -427,6 +427,13 @@ def test_a_pdf_that_names_the_contacts_is_not_one_a_numbers_only_symbol_can_stan
     assert _plain("CONN HEADER VERT 4POS 2.54MM", texts=usb) is None
     # name first, then the number; the table over two pages
     assert _plain("CONN HEADER VERT 4POS 2.54MM", texts={1: "VBUS 1\nD- 2", 2: "D+ 3\nGND 4"}) is None
+    # names with digits in them (a USB-C receptacle's CC1, SBU1; a card's DAT0), number first or name first, and a
+    # number per package before the name
+    cc = {1: "Pin Name\n1 VBUS\n2 GND\n3 SDA\n4 SCL\n5 CC1\n6 CC2"}
+    assert _plain("CONN HEADER VERT 10POS 2.54MM", n=10, texts=cc) is None
+    assert _plain("CONN HEADER VERT 4POS 2.54MM", texts={1: "1 CC1\n2 SBU1\n3 DAT0\n4 DAT1"}) is None
+    assert _plain("CONN HEADER VERT 4POS 2.54MM", texts={1: "CC1 1\nSBU1 2\nDAT0 3\nDAT1 4"}) is None
+    assert _plain("CONN HEADER VERT 4POS 2.54MM", texts={1: "1 4 VBUS\n2 3 D-\n3 2 D+\n4 1 GND"}) is None
     # a sheet with only an ordering table, dimensions or a single named row: nothing named
     assert _plain("CONN HEADER VERT 4POS 2.54MM", texts=SHEET)
     assert _plain("CONN HEADER VERT 4POS 2.54MM", texts={1: "Dimensions\nA 10.16 B 7.62\n1 Housing PA66"})

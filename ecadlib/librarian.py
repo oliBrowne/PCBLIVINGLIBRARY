@@ -4841,7 +4841,8 @@ CONTACT_NAME = re.compile(r"(?=.*[A-Za-z])[A-Z0-9+\-_/#~()]+|[A-Za-z]+\d+[A-Za-z
 def table_names_contacts(texts, nums):
     """The PDF's text layer prints a table that names this connector's contacts (texts: {page: text}; nums: the
     contact numbers) -> the first page of it, or None. A table's rows: one after another, each a contact number and a
-    name for it, number first ('1 VBUS Power') or the name alone before it ('VBUS 1'), the numbers going up one by one
+    name for it (digits in it too: '5 CC1', 'DAT0 7'), number first ('1 VBUS Power', or one number per package before
+    it: '1 3 VBUS') or the name alone before it ('VBUS 1'), the numbers going up one by one
     with two names at least ('1 VBUS', '2 D-'; not a drawing's '4 PLACES', '3 PLACES' or 'FIG 1' ... 'FIG 2'); such
     rows over the whole PDF must name two contacts at least and at least half of them. A numbers-only symbol is then
     poorer than the datasheet (numbered_only refuses)."""
@@ -4849,12 +4850,14 @@ def table_names_contacts(texts, nums):
     want, named, first = {str(n) for n in nums}, set(), None
     for page, text in sorted((texts or {}).items()):
         run = []                                                  # [(number, name)] of the rows one after another
-        for cells, cols in PT._rows(str(text or "")) + [(None, None)]:
-            row = None
-            if cells is not None and cols[0][0] == 0 and cols[-1][0] + 1 < len(cells):
-                row = (cols[0][1], cells[cols[-1][0] + 1])        # '1 VBUS Power'
-            elif cells is not None and cols[0][0] == 1:
-                row = (cols[0][1], cells[0])                      # 'VBUS 1'
+        for cells, _ in PT._rows(str(text or "")) + [(None, None)]:
+            row, lead = None, 0
+            while cells is not None and lead < len(cells) and cells[lead].isdigit():
+                lead += 1                                         # the leading number cells ('1', or '1 3' per package)
+            if cells is not None and 0 < lead < len(cells):
+                row = (cells[0], cells[lead])                     # '1 VBUS Power', '1 3 VBUS', '5 CC1'
+            elif cells is not None and lead == 0 and len(cells) > 1 and cells[1].isdigit():
+                row = (cells[1], cells[0])                        # 'VBUS 1', 'CC1 5'
             if row and not (row[0] in want and PT._NAME.match(row[1]) and CONTACT_NAME.fullmatch(row[1])
                             and row[1].upper() not in _UNIT_WORDS):
                 row = None
