@@ -684,6 +684,20 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   the datasheets asks it, so the part is not left built from EasyEDA alone and skipped as done, never read (the app's
   free pass, priced but not read, still asks EasyEDA). What is fetched after the batch goes into `library.lock.json`
   too. Parts held on an earlier version are built again on the next run.
+- **A ball-grid read that names its balls only with their own numbers is not built with those names.** EPM240F100
+  in the 110-part paid run (2026-12-08): its datasheet is the MAX II family handbook, which prints no ball map, and the
+  read listed all 100 balls named "A1" to "K10", their own ball numbers. Every ball had a pin, so neither the pin-out
+  file finder (a read naming fewer than half the balls) nor the missing-balls check fired, and the symbol was built
+  with those names. A ball named only with its own number ("A1", "a-1", "A01", "(A1)", "Ball A1", "pin_a1"; not
+  "A1#", "IO_A1" or a port's bit such as "P1_0" on ball P10) now counts as unnamed, as a ball the read leaves out does:
+  the maker's pin-out file is looked for, the datasheet's real names are still checked against it, and with no file
+  the part is held, saying which ball is named with its own number. When a quarter of the package's balls or more are
+  named so, all of them count; fewer, and one keeps its name only when it can be a signal's: written bare ("A3"), no
+  other pin named the same, and a pin on another ball named with the same letters (an SRAM's address line A3 on ball
+  A3 among A0 to A17). The read's own words for the package never skip the check; only a package it calls a connector
+  or a pin header, whose contacts are named by their place, is left as it is, and another family only when its numbers
+  make a grid (a relay's coil A1/A2 among its contacts does not). With the file giving the pins, a second read is
+  compared with the first without the balls either names only with their own number.
 
 ### Changed
 
