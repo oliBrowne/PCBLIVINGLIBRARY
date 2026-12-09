@@ -570,14 +570,82 @@ class KiCadLibrary:
                 elif ordered:                                     # the longest series name that starts the MPN:
                     by_order.setdefault(len(series if series != t else t), set()).add(f"{libs[0]}:{name}")   # B10B-ZR-SM4-TF, not B10B-ZR
 
-    def series_lands(self, mpn, maker):
+    def series_lands(self, mpn, maker, kind="", series_word=None):
         """KiCad's maker-named two-pad inductor lands (Inductor_SMD, L_<Maker>_<series>) that are this part's series'
         land, found from the MPN, the maker and the part search's device package code only, never from a datasheet
         read -> ['Lib:Name'] (at most 3). They only CHECK a read's land (Run.series_land_agrees); choosing a land stays
         with footprint_by_series. A land matches when the MPN starts with its series token, KiCad's lower-case 'x'
         standing for any one character ('NR-30xx': NR3015T2R2M; 'XxL4020': XFL4020-102MEB), no digit follows it in the
         MPN (NR30151... is another number), and the land's maker is the part's (the BOM's or the part search's).
-        2026-12-01."""
+        2026-12-01. Since 2026-12-09 also the lands of every other library named after the series
+        (named_series_lands: switches, relays, trimmers, oscillators ...; kind: the part's description, series_word:
+        see there), after these."""
+        hits = self._inductor_series(mpn, maker)
+        return hits + [r for r in self.named_series_lands(mpn, maker, kind, series_word) if r not in hits]
+
+    def named_series_lands(self, mpn, maker, kind="", series_word=None):
+        """The KiCad lands of any library named after this part's series, found from the MPN, the maker and the
+        part's description only, never from a datasheet read -> ['Lib:Name'] (at most 3, the longest series name
+        only). Like series_lands they only CHECK a read's land pad for pad, never choose one; and since a series name
+        says nothing about the variant, the caller confirms only when EVERY land returned is the read's land. Name
+        forms (series_name_form), a lower-case 'x' in a part-number token standing for one character:
+          maker      a token naming the part's maker, then the series: SW_SPST_Omron_B3FS-100xP for B3FS-1000P,
+                     Potentiometer_Bourns_TC33X_Vertical for TC33X-2-103E, Relay_SPDT_Omron_G5V-1 for G5V-1-DC5,
+                     Oscillator_SMD_SeikoEpson_SG210-4Pin_2.5x2.0mm for SG-210STF (KiCad's '-4Pin' is the pad count,
+                     which the pad comparison checks); no digit may follow the series in the MPN. Or a series of six
+                     or more capital letters, the MPN going on with a digit (Panasonic_EVQPUL_EVQPUC: EVQ-PUL02K)
+          whole      no maker named: the token is the MPN's whole first word (SW_SPST_PTS645Sx43SMTR92 for
+                     PTS645SM43SMTR92 LFS)
+          stem       no maker named: a stem of six or more characters with no 'x', the MPN going on with a letter
+                     (SW_SPST_TL3342 for TL3342F160QG/TR), only on a land of the part's own kind (KIND_LIBS: a
+                     switch's on Button_Switch_*, by the part's description)
+          type       series_word given (a function of the series letters and the land: True when the part's own PDF
+                     and KiCad's land both print '<letters> series'): KiCad's 'NR-40xx' for NRS4018T100MDGJ, one type
+                     letter between the series letters and KiCad's size digits
+        Common-mode chokes, coupled and array lands and KiCad's variants of a land (HandSoldering ...) are left out.
+        2026-12-09."""
+        raw = re.sub(r"[\s(].*$", "", str(mpn or "").upper().strip())
+        flat, at = "", []
+        for i, c in enumerate(raw):
+            if c.isalnum():
+                flat += c
+                at.append(i)
+        if len(flat) < 5:
+            return []
+        mk = _maker_key(maker)
+        what = kind_libs(kind)
+        found = {}
+        for ref, lib, toks, keys, firsts in self._series_names():
+            mi = next((i for i, k in enumerate(keys) if k and _maker_keys_match(mk, k)), None)
+            for i, t in enumerate(toks):
+                if i == mi or firsts[i] not in (flat[0], "X"):
+                    continue                            # (every form matches from the MPN's first character)
+                n = series_name_form(t, raw, flat, at, mi is not None and i > mi, any(lib.startswith(k) for k in what),
+                                     series_word and (lambda w, ref=ref: series_word(w, ref)))
+                if n:
+                    found[ref] = max(found.get(ref, 0), n)
+        top = max(found.values(), default=0)
+        hits = sorted(r for r, n in found.items() if n == top)
+        return hits if len(hits) <= 3 else []
+
+    def _series_names(self):
+        """named_series_lands' view of the footprint index, made once: [(ref, library, name tokens, each token's maker
+        key or '', each token's first letter or digit upper case)], KiCad's land variants, chokes and arrays left out."""
+        got = getattr(self, "_series_idx", None)
+        if got is None or got[0] is not self.footprints:
+            rows = []
+            for name, libs in self.footprints.items():
+                if LAND_VARIANT_NAME.search(name) or re.search(r"(?i)CommonMode|Choke|Coupled|Array", name):
+                    continue
+                toks = name.split("_")
+                rows.append((f"{libs[0]}:{name}", libs[0], toks,
+                             [_maker_key(t) if re.fullmatch(r"[A-Za-z][A-Za-z-]*[A-Za-z]", t) else "" for t in toks],
+                             [re.sub(r"[^A-Za-z0-9]", "", t)[:1].upper() for t in toks]))
+            self._series_idx = (self.footprints, rows)
+        return self._series_idx[1]
+
+    def _inductor_series(self, mpn, maker):
+        """series_lands' Inductor_SMD 'L_<Maker>_<series>' lands (as before 2026-12-09)."""
         mk = _maker_key(maker)
         if len(mk) < 3:
             return []
@@ -641,6 +709,62 @@ def _maker_key(maker):
 def _same_maker(a, b):
     """One maker key starts the other ('wurth' / 'wurthelektronik', 'bourns' / 'bournsinc'), 3 letters at least."""
     return min(len(a), len(b)) >= 3 and (a.startswith(b) or b.startswith(a))
+
+
+def _maker_keys_match(mk, tk):
+    """A KiCad land name's maker token (key tk, _maker_key) names the maker whose key is mk: _same_maker, or one ends
+    the other with five letters at least (KiCad's 'SeikoEpson' for Epson)."""
+    return _same_maker(mk, tk) or (min(len(mk), len(tk)) >= 5 and (tk.endswith(mk) or mk.endswith(tk)))
+
+
+# The kinds of part whose KiCad library a bare series stem (named_series_lands, 'stem') may be looked for in: a word of
+# the part's description -> the library names' starts. Exactly one kind must be named.
+KIND_LIBS = ((r"\bSWITCH|\bTACT", ("Button_Switch",)), (r"\bRELAY", ("Relay",)),
+             (r"POTENTIOMETER|TRIMMER|\bTRIM\b", ("Potentiometer",)),
+             (r"CRYSTAL|\bXTAL|OSCILLATOR|\bOSC\b|RESONATOR", ("Crystal", "Oscillator")),
+             (r"INDUCTOR|\bIND\b", ("Inductor",)), (r"\bCONN\b|CONNECTOR|\bHEADER", ("Connector",)))
+
+
+def kind_libs(kind):
+    """The KiCad library starts (KIND_LIBS) of the one kind of part the description names, else ()."""
+    t = str(kind or "").upper()
+    got = [libs for rx, libs in KIND_LIBS if re.search(rx, t)]
+    return got[0] if len(got) == 1 else ()
+
+
+def series_name_form(token, raw, flat, at, after_maker, kind_ok, said=None):
+    """How a KiCad land name's token names the part's series (KiCadLibrary.named_series_lands) -> the number of fixed
+    characters it matches (the longer, the surer), or 0. raw: the MPN's first word, upper case; flat: its letters and
+    digits; at: their places in raw; after_maker: the token comes after a token naming the part's maker; kind_ok: the
+    land's library is the part's kind; said: the 'type' form's series-word test (None: not asked)."""
+    tok = re.sub(r"(?i)-\d+Pin$", "", str(token or ""))   # KiCad's '-4Pin' is the pad count, compared pad for pad
+    word = after_maker and re.fullmatch(r"[A-Z]{6,}", tok)
+    if not (_pn_token(tok) or word) or re.search(r"[a-wyz]", tok):
+        return 0                                          # a size or pitch ('1x02', '2.5x2.0mm'), a word; a token with
+    pat = re.sub(r"[^A-Za-z0-9]", "", tok)                # lower-case letters ('iCE40', 'h0.85mm') is no part number
+    fixed = pat.replace("x", "").upper()
+    letter, digit = re.search(r"[A-Z]", fixed), re.search(r"\d", fixed)
+
+    def after(end):                                       # the MPN's character after the first end letters/digits
+        return raw[at[end - 1] + 1:at[end - 1] + 2] if 0 < end < len(flat) else ""
+    g = re.match("".join("[A-Z0-9]" if c == "x" else re.escape(c.upper()) for c in pat), flat)
+    if g:
+        nxt = after(g.end())
+        if after_maker and len(fixed) >= 4 and letter and digit and not nxt.isdigit():
+            return len(fixed)                             # maker: SW_SPST_Omron_B3FS-100xP
+        if word and nxt.isdigit():
+            return len(fixed)                             # maker, a letters-only series: Panasonic_EVQPUL_EVQPUC
+        if g.end() == len(flat) and len(fixed) >= 6 and letter and digit:
+            return len(fixed)                             # whole: SW_SPST_PTS645Sx43SMTR92
+        if kind_ok and "x" not in pat and len(fixed) >= 6 and letter and digit and nxt.isalpha():
+            return len(fixed)                             # stem: SW_SPST_TL3342 for a switch
+    m = re.fullmatch(r"([A-Z]{2,})-(\d{2,})(x+)", tok)
+    if after_maker and said and m:                        # type: NR-40xx for NRS4018 when both print 'NR series'
+        s, d, x = m.groups()
+        g = re.match(re.escape(s) + "[A-Z]" + re.escape(d) + "[A-Z0-9]" * len(x), flat)
+        if g and not after(g.end()).isdigit() and said(s):
+            return len(s) + len(d)
+    return 0
 
 
 LAND_VARIANT_NAME = re.compile(r"HandSolder|ThermalVias|_Pad\d|Mask", re.I)    # a variant of the plain land
@@ -2759,7 +2883,8 @@ class Run:
                 [case_land(t, k) for t in (ln.get("footprint"),) if str(t or "").strip()]
         fits = named[0] != land and not any(n != land for n in named[1:]) and (
             case_fits_land(case, device, land, self.kicad().footprints) or jedec_case_fits(case, device, land)
-            or self.same_copper(named[0], land))
+            or self.same_copper(named[0], land)
+            or no_centre_pad_land(mpn, case, device, land, chain_pins(chain, sym_ref), self.kicad().footprints))
         if not fits and any(n != land for n in named):
             st["tried"].append(f"kicad: {sym_ref} for {mpn}: the part search's case {case!r} does not name its land "
                                f"{land} alone (still held for a look)")
@@ -2960,17 +3085,29 @@ class Run:
         (KiCadLibrary.series_lands: the series the MPN and maker name; searched_land: the land
         the part search's device package names) that is the same land as the one built, every pad's number, place and
         size (lands_agree), is that independent source -> res with the agreement in its cross-check
-        (series_land_check), else res unchanged. The footprint stays the one built from the read."""
+        (series_land_check), else res unchanged. The footprint stays the one built from the read. Since 2026-12-09 the
+        series' lands of every library count (KiCadLibrary.named_series_lands), and only when EVERY land the series
+        name finds is the read's land: a series name does not say which variant KiCad drew."""
         fp = st.get("footprint") or {}
         cc = res.get("cross_check")
         if not str(fp.get("source") or "").startswith("datasheet:") or not fp.get("kicad_mod") or \
                 not cc or cc.get("status") not in ("self-checked", "unchecked"):
             return res
         maker = st.get("maker") or (st.get("found", {}).get("manufacturer") or ("",))[0]
+        kind = " ".join(str(x or "") for x in (job.get("search_description"),
+                                               (st.get("found", {}).get("description") or ("",))[0]))
+        texts = {}
+
+        def series_word(word, ref):                   # the part's own PDF and KiCad's land both print '<word> series'
+            from . import pin_text as PT
+            if "pdf" not in texts:
+                texts["pdf"] = "\n".join(PT.page_texts(job.get("data")).values()) if job.get("data") else ""
+            descr = re.search(r'\(descr "([^"]*)"', K.load_footprint(ref, self.http)[0])
+            return bool(descr) and all(printed_series(t, word) for t in (texts["pdf"], descr.group(1)))
         try:
-            refs = self.kicad().series_lands(job.get("part"), maker)
+            series = self.kicad().series_lands(job.get("part"), maker, kind, series_word)
             named = searched_land(st.get("search_case"), st.get("search_device"))
-            refs += [named] if named and named not in refs else []
+            refs = series + ([named] if named and named not in series else [])
             if not refs:
                 return res
             built = (self.out / fp["kicad_mod"]).read_text(encoding="utf-8")
@@ -2979,7 +3116,16 @@ class Run:
         except Exception as e:
             st["tried"].append(f"kicad: the series land check could not be made ({type(e).__name__})")
             return res
-        got = series_land_check(cc, built, lands)
+        groups = read_joins(res)
+        odd = [r for r, text, _ in lands if r in series and not read_land_agrees(built, text, groups)[0]]
+        if odd and len(series) > 1:                   # the series' lands are not all the read's: none of them checks it
+            st["tried"].append(f"kicad: the series' lands {', '.join(series)} are not all the read's land "
+                               f"({', '.join(odd)} differs): no check by the series name")
+            lands = [x for x in lands if x[0] not in series]
+            refs = [r for r in refs if r not in series]
+            if not lands:
+                return res
+        got = series_land_check(cc, built, lands, groups)
         if not got:
             st["tried"].append(f"kicad: {', '.join(refs)} is not the read's land: no independent check of it")
             return res
@@ -3041,13 +3187,29 @@ class Run:
                            f"{v.get('where', 'pin table')} on page {v['page']} of {link}")
         return True
 
+    def plain_symbol(self, st, res, job, got):
+        """numbered_only for the symbol this read built, on the land the part was given -> the reason, or None (no
+        symbol built, no land file, or not a plain connector's numbers-only symbol)."""
+        if "symbol" not in (got or ()) or not st.get("footprint"):
+            return None
+        pads = self.pad_numbers(st)
+        if pads is None:
+            return None
+        pins = [(q.get("num"), q.get("name")) for q in (res.get("symbol") or {}).get("pins") or ()]
+        desc = " ".join(str(x or "") for x in (job.get("search_description"),
+                                               (st.get("found", {}).get("description") or ("",))[0]))
+        return numbered_only(pins, pads, desc, st.get("folder"), (st.get("footprint") or {}).get("source"))
+
     def land_symbol(self, st, fp_src, pads, designator, desc):
-        """KiCad's own generic symbol for one of KiCad's own lands -> ('Lib:Name', chain, why) or None. Three cases, all
+        """KiCad's own generic symbol for one of KiCad's own lands -> ('Lib:Name', chain, why) or None. Four cases, all
         with nothing left to choose: a USB / HDMI connector, whose land's pads carry the standard's contact names (A1 ..
         B12, S1): the one symbol named like the land whose footprint filter names it and whose pins are exactly those
-        pads; a coaxial connector (U.FL, SMA, MMCX) on a land with pads 1 and 2: KiCad's Conn_Coaxial when its filter
-        names the land (KiCad numbers the centre conductor 1 and the shield 2 on both); and a one-contact (SPST) switch
-        on a land with pads 1 and 2: KiCad's SW_Push, either way round."""
+        pads; a memory card socket on a Connector_Card land (microSD_HC_Molex_47219-2001): the one card symbol of
+        KiCad's Connector library (CARD_SYMBOL) whose footprint filter names the land and whose pins are exactly its
+        pads (Micro_SD_Card, not the detect-switch variants with pads 9 and 10); a coaxial connector (U.FL, SMA, MMCX)
+        on a land with pads 1 and 2: KiCad's Conn_Coaxial when its filter names the land (KiCad numbers the centre
+        conductor 1 and the shield 2 on both); and a one-contact (SPST) switch on a land with pads 1 and 2: KiCad's
+        SW_Push, either way round."""
         parts = str(fp_src or "").split(":")
         if len(parts) != 3 or parts[0] != "kicad" or not pads:
             return None
@@ -3060,6 +3222,11 @@ class Run:
         elif parts[1] == "Connector_Coaxial" and set(pads) == {"1", "2"} and refs and refs <= {"J", "P", "X", "CN", "CON"}:
             cands, why = ["Connector:Conn_Coaxial"], \
                 "KiCad's coaxial connector symbol: its footprint filter names this land and its pins (1 centre conductor, 2 shield) are exactly the land's pads"
+        elif parts[1] == "Connector_Card" and refs and refs <= {"J", "P", "X", "CN", "CON"}:
+            cands = [f"Connector:{n}" for n, libs in sorted(self.kicad().symbols.items())
+                     if "Connector" in libs and CARD_SYMBOL.search(n)]
+            why = "KiCad's card socket symbol for this land: its footprint filter names it and its pins are exactly " \
+                  "the land's pads, the only card symbol that is so"
         elif parts[1].startswith("Button_Switch") and set(pads) == {"1", "2"} and refs and refs <= {"SW", "S", "BTN", "K"} \
                 and one_contact(desc, parts[2]):
             cands, why = ["Switch:SW_Push"], "one contact between pads 1 and 2, either way round"
@@ -3986,7 +4153,8 @@ class Run:
         res = self.series_land_agrees(st, res, job)   # the read's land, checked against KiCad's land for its series
         self.kicad_land_confirmed(st, res)            # a KiCad land picked by name, checked against the read's land
         drawn = {}
-        checked = read_confirmed(res, job, got, drawn=lambda: drawn.setdefault("v", self.drawn_pins(st, res, job)))
+        checked = read_confirmed(res, job, got, drawn=lambda: drawn.setdefault("v", self.drawn_pins(st, res, job)),
+                                 plain=self.plain_symbol(st, res, job, got))
         unmarked = checked and polarity_unmarked(st.get("symbol"), res, got)
         if unmarked:
             st["tried"].append(f"datasheet reader output ({', '.join(got)}) not released: {unmarked}")
@@ -4295,6 +4463,47 @@ def covers_foot(mine, entry, theirs=None):
     return True, f"{n} pads cover their leads' feet by the package table's numbers"
 
 
+NO_CENTRE_PAD = re.compile(r"(.+)_([A-Z][A-Za-z0-9-]*x[A-Za-z0-9-]*)_NoCentralPad")
+PAD_PIN = re.compile(r"(?i)(?:^|[^A-Z0-9])(?:E?PAD|EP|DAP|TAB|THERMAL|SLUG|PADDLE)(?:[^A-Z0-9]|$)|EXPOSED|DIE[ _-]?PAD")
+
+
+def no_centre_pad_land(mpn, case, device, land, pins, names):
+    """A part search's case that says 'Exposed Pad' where KiCad's land for the part's own series is drawn with no
+    centre pad (Sensirion_DFN-4_1.5x1.5mm_P0.8mm_SHT4x_NoCentralPad: the maker says to put no copper under the die
+    pad). The same package only when all of these hold: the land's name ends '_<series>_NoCentralPad', <series> being
+    the MPN's own (KiCad's x one character, the rest at least 4 characters, the MPN going on with no further letter or
+    digit: SHT4x for SHT40-AD1B-R2, never for SHT401); without those words the land's name and the case without
+    'Exposed Pad' are one package (case_fits_land: family, pad count, body, no other pitch); and the symbol (pins:
+    [(number, name)]) has exactly the land's numbered pins 1..N, none of them a pad (EP, PAD, an exposed / thermal pad).
+    Whether the datasheet's pin table lists a pad pin is the caller's pin-table check. -> True / False."""
+    m = NO_CENTRE_PAD.fullmatch(str(land or "").split(":")[-1])
+    if not m or not re.search(r"(?i)\bExposed Pad\s*$", str(case or "")):
+        return False
+    series = m.group(2).upper()
+    fixed = [c for c in series if c != "X"]
+    raw = str(mpn or "").upper()
+    if series.count("X") != 1 or len(fixed) < 4 or len(raw) < len(series) or \
+            any(a != "X" and a != b for a, b in zip(series, raw)) or raw[len(series):len(series) + 1].isalnum():
+        return False
+    plain = re.sub(r"(?i),?\s*Exposed Pad\s*$", "", str(case)).strip()
+    if not case_fits_land(plain, device, m.group(1), names):
+        return False
+    n = int(CASE_SHAPE.fullmatch(plain).group(1))
+    nums = [str(p[0]) for p in pins or ()]
+    if sorted(nums, key=lambda s: (len(s), s)) != [str(i) for i in range(1, n + 1)]:
+        return False
+    return not any(PAD_PIN.search(str(p[1] or "")) for p in pins)
+
+
+def chain_pins(chain, sym_ref):
+    """A KiCad symbol's [(number, name)] from its extends chain, [] when it cannot be read."""
+    try:
+        sym = K.convert_symbol(chain, str(sym_ref).split(":")[-1], None, (), None, [])
+        return [(pr[1].get("num"), pr[1].get("name")) for pr in sym["prims"] if pr[0] == "pin"]
+    except Exception:
+        return []
+
+
 def searched_land(case, device):
     """KiCad's land that the part search's device package names exactly ('SOT-563', 'TSOT-23-8': DigiKey's 'Supplier
     Device Package'), when its case text lists that name too (or gives none) and the name is not one stdparts calls
@@ -4312,17 +4521,109 @@ def searched_land(case, device):
     return f"{lib}:{dev}"
 
 
-def series_land_check(cc, built, lands):
+def grouped_lands_agree(read, kicad, groups):
+    """A KiCad land that numbers several pads alike (a tact switch's 1, 1, 2, 2: the pads one contact joins) against a
+    read's land numbered pad by pad (1 to 4) -> (True, how) or (False, why). The same land when the copper is the same
+    with the numbers left aside: every pad (holes too) at the other's place and of its size within LAND_POS_TOL /
+    LAND_SIZE_TOL, centred, turned 0 / 90 / 180 / 270 degrees, one pad for one; and under EVERY turn that fits the read
+    pads that fall on one KiCad number are exactly one of the read's own groups (groups: its same_net, the pads it says
+    are joined), each read pad in no group standing alone. A KiCad land with no number twice, an ambiguous fit (two
+    pads in one place) or a turn that pairs other pads: no agreement."""
+    from . import footprint_bench as B
+    try:
+        pa, pb = B.numbers(read)["pads"], B.numbers(kicad)["pads"]
+    except Exception as e:
+        return False, f"not readable ({type(e).__name__})"
+    nums_b = [str(p[0]) for p in pb if p[0]]
+    if not pa or len(pa) != len(pb) or len(set(nums_b)) == len(nums_b):
+        return False, "not a land with repeated pad numbers of the same pad count"
+    nums_a = [str(p[0]) for p in pa if p[0]]
+    if len(set(nums_a)) != len(nums_a):
+        return False, "the read's land numbers two pads alike"
+    want = {frozenset(map(str, g)) for g in groups or () if len(g) > 1}
+    if any(not g <= set(nums_a) for g in want) or sum(len(g) for g in want) != len(set().union(*want) if want else ()):
+        return False, "the read's joined pads are not its land's pads, or overlap"
+    want |= {frozenset([n]) for n in nums_a if not any(n in g for g in want)}
+
+    def centred(ps):
+        cx = (min(p[1] for p in ps) + max(p[1] for p in ps)) / 2
+        cy = (min(p[2] for p in ps) + max(p[2] for p in ps)) / 2
+        return [(str(p[0]), p[1] - cx, p[2] - cy, p[3], p[4]) for p in ps]
+    A, Bc = centred(pa), centred(pb)
+    fits, worst = [], 0.0
+    for turn in range(4):
+        rot = []
+        for n, x, y, w, h in A:
+            for _ in range(turn):
+                x, y, w, h = -y, x, h, w
+            rot.append((n, x, y, w, h))
+        pairs, used, worst_t = {}, set(), 0.0
+        for n, x, y, w, h in rot:
+            near = [i for i, q in enumerate(Bc) if max(abs(q[1] - x), abs(q[2] - y)) <= LAND_POS_TOL
+                    and max(abs(q[3] - w), abs(q[4] - h)) <= LAND_SIZE_TOL and bool(q[0]) == bool(n)]
+            if len(near) != 1 or near[0] in used:
+                break
+            used.add(near[0])
+            q = Bc[near[0]]
+            worst_t = max(worst_t, abs(q[1] - x), abs(q[2] - y), abs(q[3] - w), abs(q[4] - h))
+            if n:
+                pairs.setdefault(q[0], set()).add(n)
+        else:
+            fits.append((turn, {frozenset(g) for g in pairs.values()}))
+            worst = max(worst, worst_t)
+    if not fits:
+        return False, "pads differ by more than 0.15 mm"
+    bad = [t for t, got in fits if got != want]
+    if bad:
+        return False, (f"KiCad's pad numbers join other pads than the read's joined pads (turned {bad[0] * 90} "
+                       "degrees)")
+    joined = "; ".join(",".join(sorted(g, key=lambda n: (len(n), n))) for g in sorted(want, key=lambda g: sorted(g))
+                       if len(g) > 1)
+    return True, (f"{len(A)} pads within {worst:.2f} mm, numbers aside; KiCad's pad numbers join the read's joined "
+                  f"pads {joined}")
+
+
+def read_joins(res):
+    """The pads a datasheet read says are joined inside the part: its same_net groups, those the pin table kept and
+    those datasheet.py set aside because the pins carry no shared name (its review line 'same_net: the read lists
+    pads 1,2; 3,4 as one net, but the pin table does not give them one name: ...') -> [[pad, ...]]."""
+    out = [[str(n) for n in g] for g in ((res.get("spec") or {}).get("same_net") or []) if len(g) > 1]
+    for r in res.get("needs_review") or ():
+        m = re.match(r"same_net: the read lists pads (.+?) as one net, but the pin table does not give them one name",
+                     str(r))
+        if m:
+            out += [[n.strip() for n in g.split(",")] for g in m.group(1).split("; ")]
+    return out
+
+
+def printed_series(text, word):
+    """The text prints '<word> series' (Taiyo Yuden's 'NR series', in KiCad's land description and the maker's PDF):
+    the series word as a whole word, in the case given."""
+    return bool(word) and bool(re.search(r"(?<![A-Za-z0-9])" + re.escape(word) + r"\s+[Ss]eries\b", str(text or "")))
+
+
+def read_land_agrees(built, text, groups=None):
+    """lands_agree, and for a KiCad land that numbers the pads one contact joins alike (1, 1, 2, 2) grouped_lands_agree
+    with the read's joined pads (groups: read_joins) -> (True, how) or (False, why)."""
+    same, how = lands_agree(built, text)
+    if not same and how == "other pad numbers" and groups:
+        got = grouped_lands_agree(built, text, groups)
+        if got[0]:
+            return got
+    return same, how
+
+
+def series_land_check(cc, built, lands, groups=None):
     """cc: a read's cross-check record (self-checked or unchecked); built: the .kicad_mod text built from the read's
     land; lands: [(ref, .kicad_mod text)] of KiCad's lands for the part's series -> (record, ref, how) with the first
-    land that is the same land (lands_agree: every pad's place and size) added as an agreeing independent source, or
-    None. Every pad the read placed is compared, so nothing the land stands on is left uncompared (as with the land
-    drawing's printed numbers); a disagreement elsewhere in the record is never overruled (only those two statuses
-    are taken)."""
+    land that is the same land (lands_agree: every pad's place and size; read_land_agrees with groups, the read's
+    joined pads) added as an agreeing independent source, or None. Every pad the read placed is compared, so nothing
+    the land stands on is left uncompared (as with the land drawing's printed numbers); a disagreement elsewhere in
+    the record is never overruled (only those two statuses are taken)."""
     if not cc or cc.get("status") not in ("self-checked", "unchecked"):
         return None
     for ref, text, *why in lands:
-        same, how = lands_agree(built, text)
+        same, how = read_land_agrees(built, text, groups)
         if same:
             rec = {"source": "kicad land", "against": f"KiCad's {ref} ({why[0] if why else 'named after the MPN series'})",
                    "status": "agreed", "compared": ["land"], "agreed": ["pads"], "disagreed": [], "not_compared": [],
@@ -4455,7 +4756,7 @@ def land_named_after(land_ref, mpn, kind, case=""):
                  (USB_Micro-B_Molex-105017-0001 for 1050170001): KiCad drew it from that part's own drawing;
       series     an inductor line (kind L) on an Inductor_* land, or a crystal on a Crystal land, whose MPN is the
                  series the land is named after + '-' + only a value code (SRR1260-100M, LPS4018-103MRB,
-                 ABM3-16.000MHZ-B2-T): one body for the whole series. A crystal's pad count must also be the one the
+                 ABM3-16.000MHZ-B2-T, ABS25-32.768KHZ-T): one body for the whole series. A crystal's pad count must also be the one the
                  part search's case gives ('2-SMD' for ABM3-2Pin).
       wildcard   a connector land KiCad names with an 'xx' wildcard (USB4105-xx-A): the MPN is that name with letters
                  in the wildcard's places (USB4105-GF-A, a plating code), nothing else.
@@ -4488,7 +4789,7 @@ def land_named_after(land_ref, mpn, kind, case=""):
         said = re.match(r"\s*(\d+)-", str(case or ""))
         if not (pads and said and pads.group(1) == said.group(1)):
             return False
-        value = r"\d+(?:\.\d+)?MHZ(?:-[A-Z0-9]{1,4}){0,3}"
+        value = r"\d+(?:\.\d+)?[MK]HZ(?:-[A-Z0-9]{1,4}){0,3}"       # 16.000MHZ, or a watch crystal's 32.768KHZ
     else:
         return False
     for series in {re.sub(r"(?i)-\d+Pin$", "", tok), tok.split("-")[-1]} | ({coil_series(tok)} if kind == "L" else set()):
@@ -4677,6 +4978,7 @@ def search_case(row):
 
 
 STANDARD_CONTACTS = ("Connector_USB", "Connector_HDMI")   # lands whose pads carry the interface standard's contact names
+CARD_SYMBOL = re.compile(r"(?i)card|\bSIM\b|_SIM")              # KiCad's memory card / SIM socket symbols (Micro_SD_Card)
 
 
 def one_contact(desc, land):
@@ -4718,6 +5020,52 @@ def land_symbol_fits(filters, pins, pads, land_ref):
     exactly the land's pads."""
     from .resolve import _filter_hit
     return bool(pins) and set(pins) == set(pads) and _filter_hit(filters, land_ref)
+
+
+# A part the part search calls a plain connector: a header, socket, receptacle or plug of contacts that are only
+# positions (wire-to-board, board-to-board, FPC, terminal block) ...
+PLAIN_CONNECTOR = re.compile(r"(?i)\bCONN\b|\bCONNECTORS?\b|\bHEADERS?\b|\bRCPT\b|\bRECEPTACLE|\bSOCKET|WIRE HOUSING|"
+                             r"\bPLUG\b|TERMINAL BLOCK")
+# ... and not a part whose contacts have roles the symbol would have to name: a polarised or powered part, a switch,
+# relay or other component, or an interface connector whose contacts the standard names (USB, card, jack, RJ45 ...)
+NAMED_CONTACTS = re.compile(r"(?i)BATTER|\bCELL\b|SWITCH|RELAY|\bLEDS?\b|DIODE|FUSE|BUZZER|TRANSDUCER|SPEAKER|MOTOR|"
+                            r"CRYSTAL|OSCILLATOR|TRANSISTOR|MOSFET|SENSOR|\bIC\b|REGULATOR|INDUCTOR|CAPACITOR|RESISTOR|"
+                            r"POTENTIOMETER|TRIMMER|POLARI[SZ]ED|\bPOWER\b|\bPWR\b|\bJACK\b|BARREL|\bUSB\b|HDMI|\bCARD\b|"
+                            r"\bSIM\b|MEMORY|\bSD\b|MICROSD|\bRJ\d*|MODULAR|ETHERNET|AUDIO|COAX|\bRF\b|\bSMA\b|U\.FL|"
+                            r"\bD-?SUB\b|\bDVI\b|DISPLAYPORT|\bSATA\b|\bPCIE?\b|\bM\.2\b|\bDIMM\b|\bLAMP\b")
+
+
+def numbered_only(pins, pads, desc, folder, land_src=""):
+    """A datasheet read's symbol that names every pin only by its own number, for a plain connector, says nothing a
+    datasheet could contradict: when its pin numbers are exactly the numbered pads of the part's land, its symbol half
+    is confirmed once the footprint half is (S5 NUMONLY, 2026-12-09). It lets through a symbol poorer than the
+    datasheet (no contact functions), never a wrong one -> the reason, or None. pins: [(number, name)]; pads: the
+    land's pad numbers (pad_numbers); desc: the part search's description; folder: the plan folder; land_src: the
+    footprint's source ('kicad:Lib:Name', 'datasheet:...'). Refused unless every one holds:
+      - every pin's name is its own number (or blank), no number twice;
+      - the land's numbered pads are exactly those numbers, and its other pads are mounting pads ('MP') only;
+      - the part is a connector: the plan's Connectors folder (the BOM line's designator / category), the part
+        search's description names a header, socket, receptacle, plug or terminal block (PLAIN_CONNECTOR) and nothing
+        with named or polarised contacts (NAMED_CONTACTS: a battery holder, a switch, a relay, a power or audio jack,
+        a USB or card socket ...), and a KiCad land is in a Connector / TerminalBlock library."""
+    nums = [str(n or "").strip() for n, _ in pins or ()]
+    if not nums or len(set(nums)) != len(nums) or not all(nums):
+        return None
+    if any(str(nm or "").strip() not in ("", "~", n) for n, (_, nm) in zip(nums, pins)):
+        return None                                   # a pin named by function: for the pin table to check
+    pads = {str(p) for p in pads or ()}
+    if {p for p in pads if p != "MP"} != set(nums):
+        return None
+    if not str(folder or "").rstrip("/").endswith("Connectors") or not PLAIN_CONNECTOR.search(str(desc or "")) or \
+            NAMED_CONTACTS.search(str(desc or "")):
+        return None
+    src = str(land_src or "").split(":")
+    if src[0] == "kicad" and not (len(src) == 3 and src[1].startswith(("Connector", "TerminalBlock"))):
+        return None
+    if src[0] not in ("kicad", "datasheet"):
+        return None
+    return (f"the symbol names each of its {len(nums)} pins only by its own number, and those are exactly the land's "
+            "numbered pads: a plain connector's symbol, which claims nothing the datasheet could contradict")
 
 
 def resolve_standard(texts, case, device, kind, mpn, desc, **line):
@@ -4914,7 +5262,7 @@ def polarity_unmarked(symbol, res, got):
             "(the read did not say the part is polarized)")
 
 
-def read_confirmed(res, job, got, drawn=None):
+def read_confirmed(res, job, got, drawn=None, plain=None):
     """Why a datasheet read may be released with no person's look, or None (it waits for one). Every half the read
     built must be confirmed by a source independent of the read itself (never a confidence score):
       footprint  the cross-check AGREED with an independent source (crosscheck.run: the standard table entry the BOM's
@@ -4952,6 +5300,8 @@ def read_confirmed(res, job, got, drawn=None):
         if v["status"] == "agreed":
             why.append(f"{v['pins']} pins agree with the {v.get('where', 'pin table')} on PDF page {v['page']} (text layer"
                        + (f", read from {v['via']}" if v.get("via") else "") + ")")
+        elif plain and v["status"] != "disagreed":         # a plain connector's numbers-only symbol (numbered_only)
+            why.append(plain)
         elif v["status"] == "unchecked" and not v.get("doubt") and drawn is not None:   # no pin table in the text: the pinout DRAWING, read
             d = drawn() or {}                                   # again from pictures and checked in code (pin_drawing)
             # the read's own symbol confirmed by your assistant's look at the drawing is the same assistant twice:
