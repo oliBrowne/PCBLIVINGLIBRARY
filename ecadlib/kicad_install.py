@@ -212,6 +212,22 @@ def _backup(p):
     (<name>.ecadlib-bak-2, -3, ...), the newest BACKUPS_KEPT of them kept. No new copy when one already holds
     these very bytes."""
     p = Path(p)
+    bak, numbered, same = _backup_target(p)
+    if same:
+        return bak
+    first = p.with_name(p.name + ".ecadlib-bak")
+    shutil.copy2(p, bak)
+    if bak != first:
+        numbered[max(numbered, default=1) + 1] = bak
+        for n in sorted(numbered)[:-BACKUPS_KEPT]:
+            numbered[n].unlink(missing_ok=True)
+    return bak
+
+
+def _backup_target(p):
+    """(the copy _backup keeps of `p`, {n: numbered copies}, True when that copy already holds p's bytes): the path a
+    dry run names as the backup it would make."""
+    p = Path(p)
     first = p.with_name(p.name + ".ecadlib-bak")
     numbered = {}
     for f in p.parent.glob(p.name + ".ecadlib-bak-*"):
@@ -221,14 +237,9 @@ def _backup(p):
     data = p.read_bytes()
     for f in [first] + [numbered[n] for n in sorted(numbered)]:
         if f.is_file() and f.read_bytes() == data:
-            return f
-    bak = first if not first.exists() else p.with_name(f"{p.name}.ecadlib-bak-{max(numbered, default=1) + 1}")
-    shutil.copy2(p, bak)
-    if bak != first:
-        numbered[max(numbered, default=1) + 1] = bak
-        for n in sorted(numbered)[:-BACKUPS_KEPT]:
-            numbered[n].unlink(missing_ok=True)
-    return bak
+            return f, numbered, True
+    return (first if not first.exists() else p.with_name(f"{p.name}.ecadlib-bak-{max(numbered, default=1) + 1}"),
+            numbered, False)
 
 
 def var_values(var, kicad=None, environ=None, home=None, platform=None):
@@ -246,10 +257,21 @@ def var_values(var, kicad=None, environ=None, home=None, platform=None):
     return out
 
 
-def _write(p, text, dry_run, backups):
+def _write(p, text, dry_run, backups, rep=None):
+    """Write KiCad's file `p` (a copy of the old one kept first) unless it already says `text` -> changed. rep: the
+    install's report, which records each file's planned content (rep["planned"]: {path: {sha256, new, backup}}, what
+    the MCP tool shows the person); with rep["expect"] ({path: sha256}, what they said yes to) any other file or
+    content is refused before it is written."""
     p = Path(p)
     if p.is_file() and p.read_text(encoding="utf-8") == text:
         return False
+    if rep is not None:
+        import hashlib
+        sha = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        rep.setdefault("planned", {})[str(p)] = {"sha256": sha, "new": not p.is_file(),
+                                                 "backup": str(_backup_target(p)[0]) if p.is_file() else None}
+        if not dry_run and rep.get("expect") is not None and rep["expect"].get(str(p)) != sha:
+            raise ValueError(f"{p} would get other content than the dry run showed: not written")
     if not dry_run:
         if p.is_file():
             backups.append(str(_backup(p)))
@@ -284,11 +306,20 @@ def model_paths(folder, lib):
 
 
 def install(lib_dir, name=None, kicad=None, var=None, dry_run=False, uninstall=False, environ=None, home=None,
-            platform=None, templates=None, log=print, nick=None):
+            platform=None, templates=None, log=print, nick=None, expect=None):
     """Add (or with uninstall=True remove) the library's rows and path variable in each KiCad version's user files.
     nick: the name the rows give the library in KiCad (default LIB, the file name): the KiCad window's library is
     ecadlib.kicad_sym in every project, so each project's goes in as its own nickname (ecadlib_myboard).
-    Returns {library, nick, folder, var, versions: {series: {status, changed, notes}}, warnings, backups}."""
+    expect: {path: sha256} of KiCad's files, the writes a dry run planned (its "planned") and the person said yes to
+    (the MCP tool kicad_install): unless a dry run now plans exactly those, nothing is written (ValueError).
+    Returns {library, nick, folder, var, versions: {series: {status, changed, notes, entries, variable}}, warnings,
+    backups, planned}."""
+    if expect is not None and not dry_run:
+        pre = install(lib_dir, name, kicad, var, True, uninstall, environ, home, platform, templates,
+                      lambda *a, **k: None, nick)
+        if {p: v["sha256"] for p, v in pre["planned"].items()} != dict(expect):
+            raise ValueError("KiCad's settings are not what the dry run showed (KiCad or someone changed them since): "
+                             "nothing written; run the dry run again")
     folder, lib = library(lib_dir, name) if not uninstall or Path(lib_dir).is_dir() else (Path(lib_dir), name)
     if not lib:
         raise ValueError("--uninstall of a folder that is gone needs --name LIB")
@@ -296,14 +327,15 @@ def install(lib_dir, name=None, kicad=None, var=None, dry_run=False, uninstall=F
     if not re.fullmatch(r"[^\s:\"()]+", nick):
         raise ValueError(f"{nick!r} cannot name a KiCad library (no spaces, ':', quotes or brackets)")
     var = check_var(var or var_name(nick))
-    rep = {"library": lib, "nick": nick, "folder": str(folder), "var": var, "versions": {}, "warnings": [], "backups": []}
+    rep = {"library": lib, "nick": nick, "folder": str(folder), "var": var, "versions": {}, "warnings": [], "backups": [],
+           "planned": {}, "expect": dict(expect) if expect is not None else None}
     dirs = config_dirs(kicad, environ, home, platform)
     if not dirs:
         rep["warnings"].append("no KiCad settings folder found (KiCad 7 or newer, started at least once); "
                                "start KiCad once, or pass --kicad 9.0")
     root = folder.as_posix()
     for series, d in dirs:
-        v = rep["versions"][series] = {"folder": str(d), "status": "", "changed": [], "notes": []}
+        v = rep["versions"][series] = {"folder": str(d), "status": "", "changed": [], "notes": [], "entries": []}
         if _major(series) < MIN_MAJOR:
             v["status"] = f"skipped: KiCad {series} is older than KiCad {MIN_MAJOR}"
             continue
@@ -317,6 +349,7 @@ def install(lib_dir, name=None, kicad=None, var=None, dry_run=False, uninstall=F
             rep["warnings"].append(f"the footprints' 3D models point at ${{KIPRJMOD}}/..., which only resolves inside the "
                                    f"export folder's own project: re-export with `ecadlib kicad-export ... --install` "
                                    f"(or --models-var {var}) so they use ${{{var}}}")
+    rep.pop("expect", None)
     for line in format_result(rep, dry_run):
         log(line)
     return rep
@@ -403,11 +436,13 @@ def _one(series, d, lib, folder, root, var, v, rep, dry_run, uninstall, environ,
                     moved.append(f"KiCad {series} {p.name}: the {nick!r} row pointed at {uri}; it now points "
                                  f"at {uris[kind]}")
             new = _set_row(text, table, nick, uris[kind], f"ecadlib library ({root})")
-        todo.append((p, new))
+        todo.append((p, new, kind, any(r[2] == nick for r in _rows(text))))
     rep["warnings"] += moved
-    for p, new in todo:
-        if _write(p, new, dry_run, rep["backups"]):
+    for p, new, kind, had in todo:
+        if _write(p, new, dry_run, rep["backups"], rep):
             v["changed"].append(str(p))
+            v["entries"].append({"table": str(p), "name": nick, "uri": uris[kind],
+                                 "change": "remove" if uninstall else "update" if had else "add"})
     vars_ = common.setdefault("environment", {})
     if not isinstance(vars_, dict):
         raise ValueError(f"{common_p}: unexpected 'environment' setting; set {var} in Configure Paths by hand")
@@ -422,8 +457,9 @@ def _one(series, d, lib, folder, root, var, v, rep, dry_run, uninstall, environ,
         vs[var] = root
     vars_["vars"] = vs
     if changed and (common_p.is_file() or not uninstall):
-        _write(common_p, json.dumps(common, indent=2) + "\n", dry_run, rep["backups"])
+        _write(common_p, json.dumps(common, indent=2) + "\n", dry_run, rep["backups"], rep)
         v["changed"].append(str(common_p))
+        v["variable"] = {"file": str(common_p), "name": var, "value": None if uninstall else root}
     v["status"] = ("removed" if uninstall else "installed") if v["changed"] else ("not there" if uninstall else "already installed")
 
 

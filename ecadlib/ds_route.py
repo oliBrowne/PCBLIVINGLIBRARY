@@ -50,14 +50,22 @@ _COUNT_FAM_RX = re.compile(r"(?<![A-Z0-9.])(\d{1,3})[ \t]?-?[ \t]?(?:PIN|LEAD|BA
 _COUNT_RX = re.compile(r"(?<![\d.])(\d{1,3})\s?-?\s?(?:pin|lead|ball|terminal)s?\b", re.I)
 _DWG_ID = re.compile(r"(?<![A-Z0-9-])([A-Z]{1,4})(0\d{3})[A-Z](?![A-Za-z0-9])")   # TI drawing numbers: D0014A, RGE0024B
                                                                                 # (pins padded to 4 digits: never UCC1895J)
+# TI's "GENERIC PACKAGE VIEW" page names its package by designator and pin count only ("RGE 24 VQFN - 1 mm max height"),
+# with no drawing number: MSP430FR2633IRHBR (clear-rate run 2026-12-01) was sent the RGE-24 view, not its RHB-32 outline
+_GENERIC_VIEW = re.compile(r"(?:^|height)([A-Z]{1,4}) (\d{1,3})(?![\d.])", re.M)   # (on such a page only)
 _SEC_NO = re.compile(r"^\s*(?:\d+(?:\.\d+)*\.?|[A-Z]\.\d+(?:\.\d+)*)\s+")   # "6 ", "6.2 ", "62.1. ", "A.3 "
 CONTINUED = re.compile(r"\bcontinued\b|\(cont(?:\.|inued)?\)", re.I)
 THREE_PIN = {"SOT23", "SOT323", "SOT523", "SOT416", "SOT346", "SC59", "SC70", "SC75", "SC89", "TO92", "SOT89"}
 OUTLINE_FAMS = {"SOT", "SOD", "SC", "TO", "DO", "TO252", "TO263"}             # first number names the outline, not pins
+# the remark under a drawing: on an image-only drawing (XINGLIGHT XL-2835WWC-02 p7) it is the page's only text
+DIM_REMARK = re.compile(r"all (?:linear )?dimensions are in (?:mm|millimet)|"
+                        r"tolerance is\s*[±+]\s*\d*\.?\d+\s*mm unless otherwise (?:noted|specified)", re.I)
+NOT_DRAWING = re.compile(r"\btape\b|\breels?\b|carrier|emboss|packing|packaging|reliability", re.I)   # same remark
 CATS = {
     "drawing": re.compile(r"package (outline|drawing|dimensions?|information|details)|outline dimensions?|dimensions shown in|mechanical (data|drawing|"
                           r"dimensions?)|physical dimensions?|shape (&|and) dimensions|case outline|packaging information|"
-                          r"dimensions\s*(-|in)\s*(mm|millimet)|chip resistor outlines|package profile|外形尺寸|封装尺寸", re.I),
+                          r"dimensions\s*(-|in)\s*(mm|millimet)|chip resistor outlines|package profile|外形尺寸|封装尺寸|"
+                          + DIM_REMARK.pattern, re.I),
     "land": re.compile(r"land pattern|board layout|etch and via\s+pattern|"
                        r"thermal (?:pad areas?|lands?)\b(?=[\s\S]{0,80}?\d\s*(?:mm|mils?)?\s*[x×]\s*\d)|"   # PowerPAD lands in
                        # prose, with a size ("Thermal Land 299 mils x 510 mils", OPA569DWP p19), not layout advice
@@ -85,10 +93,18 @@ STOP = {"ACTIVE", "NRND", "OBSOLETE", "ROHS", "GREEN", "LEVEL", "TAPE", "REEL", 
         "PCS", "QTY", "PART", "NUMBER", "DEVICE", "PACKAGE", "PINS", "PIN", "TYPE", "TEMP", "RANGE"}
 
 
+# a drawing page that also holds the reel box: ROHM's "Physical Dimension Tape and Reel Information" (BDxxKA5 p13,
+# daily test 2026-12-03, its only drawing page, was never sent)
+_DWG_AND_REEL = re.compile(r"(?:physical dimensions?|package (?:outline|drawing|dimensions?)|outline dimensions?)"
+                           r"[ \t,/&]*(?:and[ \t]+)?tape and reel", re.I)
+
+
 def _noise(t, vs=()):
     """A tape-and-reel / revision / notice page. "Tape and Reel" on a line that names this part is an ordering-guide
     row ("ADAU1702JSTZ-RL ... 48-Lead LQFP in 13" Tape and Reel"), not the subject of the page: ADAU1702 p52 holds
     the drawing above it."""
+    if _DWG_AND_REEL.search(t):
+        return False
     rows = None
     for m_ in NOISE.finditer(t):
         if m_.group(0).lower() != "tape and reel":
@@ -727,6 +743,9 @@ def page_scores(texts, part=None, package=None, marks=None):
         t = norm_text(raw)
         one = _SPACES.sub(" ", t)                     # "OUTLINE  DIMENSIONS": a heading set in spaced type (LTV-352T)
         s = {c: min(2, len(rx.findall(one))) * (3 if c != "ordering" else 2) for c, rx in CATS.items()}
+        if s["drawing"] and all(DIM_REMARK.fullmatch(m_.group(0)) for m_ in CATS["drawing"].finditer(one)):
+            # the dimension remark alone counts once, and not on a tape, reel or reliability page, which prints it too
+            s["drawing"] = 0 if NOT_DRAWING.search(t) else 3
         for c, rx in TABLE.items():
             if rx.search(t) and (c != "drawing" or (DIM_SYMS.search(t) and re.search(r"\bmm\b|millimet|\binch", t, re.I))):
                 s[c] += 2                             # a dimension table: min/max with A1/D1/E1/b/e and a length unit
@@ -742,7 +761,9 @@ def page_scores(texts, part=None, package=None, marks=None):
         s["other"] = bool(ptoks) and not s["own"] and bool(own or codes)
         s["solo"] = s["own"] and len(ptoks) <= 1      # names this package and no other
         dwg = {m_.group(1): int(m_.group(2)) for m_ in _DWG_ID.finditer(t)}   # (as printed: "heightD0014A")
-        mech = s["drawing"] or s["land"] or TABLE["drawing"].search(t)
+        if "GENERIC PACKAGE VIEW" in t:                 # "RGE 24 VQFN", "VQFN - 1 mm max heightRHB 32"
+            dwg.update((m_.group(1), int(m_.group(2))) for m_ in _GENERIC_VIEW.finditer(t))
+        mech = s["drawing"] or s["land"] or TABLE["drawing"].search(t) or "GENERIC PACKAGE VIEW" in t
         if dwg and desig:                             # TI drawing numbers (D0014A, NS0014A): SOIC-14 and SOP-14 are
             if set(dwg) & desig:                      # both "SO14", the designator tells them apart
                 s["own"], s["other"], s["solo"] = True, False, len(dwg) == 1
@@ -855,6 +876,8 @@ def _rank(s, cat):
 
 TIED_IMAGES = 3             # more image-only drawing pages sent when they tie with the best one
 PIN_TABLE_EXTRA = 6         # pages a "(continued)" pin table may run past the page budget
+_TABLE_NO = re.compile(r"\bTable\s+(\d+(?:[-.]\d+)?)\.?\s", re.I)
+_CAPTION_CONT = re.compile(r"\bTable\s+(\d+(?:[-.]\d+)?)\.?\s[^\n]{0,120}?(?:\bcontinued\b|\(cont(?:\.|inued)?\))", re.I)
 
 
 def pick_pages(texts, budget, part=None, package=None, marks=None, first=None):
@@ -924,14 +947,20 @@ def pick_pages(texts, budget, part=None, package=None, marks=None, first=None):
         # p29 figure, live benchmark 2026-10-21: only the figure was sent, the read had no pins); another package's
         # page between (the BGA outline) is stepped over once
         skipped = False
+        tables = set(_TABLE_NO.findall(norm_text(texts[p])))     # the tables this pin page starts or holds
         for j in range(p + 1, min(len(rows), p + 9)):
             t = norm_text(texts[j])
             if rows[j]["other"] and not skipped:
                 skipped = True
                 continue
-            if rows[j]["other"] or not (TABLE["pinout"].search(t) or CONTINUED.search(t[:300])):
+            # "Table 12. Pin assignment and description (continued)" anywhere on the page, for a table the run already
+            # holds: ST's text layer puts the caption after the rows (STM32G071RBT6 p43-48, clear-rate run 2026-12-01:
+            # the 64-pin table's first rows were sent, the read stopped at pin 17 and built nothing)
+            cont = CONTINUED.search(t[:300]) or any(m.group(1) in tables for m in _CAPTION_CONT.finditer(t))
+            if rows[j]["other"] or not (TABLE["pinout"].search(t) or cont):
                 break
-            if len(keep) >= budget and j + 1 not in keep and extra < PIN_TABLE_EXTRA and CONTINUED.search(t[:300]):
+            tables |= set(_TABLE_NO.findall(t))
+            if len(keep) >= budget and j + 1 not in keep and extra < PIN_TABLE_EXTRA and cont:
                 keep.append(j + 1)                    # a pin table marked "(continued)" goes in whole, past the
                 why.setdefault(j + 1, []).append("pin table (continued, over the page budget)")   # budget (MSP430
                 extra += 1                            # F5333IZQW: a 7-page ball table, 3 pages sent, 66 balls unnamed)
@@ -1190,7 +1219,16 @@ def hold_reasons(res, fp_needed=True):
         hard = [w for w in hard if not PAD_TABLE_NUMBERING.match(w)]   # refuses it): the librarian holds it, with fp-edit's fix
     if fp_needed is False:
         return [w for w in hard if SYMBOL_FAILED.match(w)]
-    return hard + unread_copper(res.get("spec"))
+    # a header's pads sized by KiCad's connector rule (rule_sized_copper) stand in only for a land the datasheet does
+    # not print: never for one the pages read print (land_pages, in the reader's sidecar). A pad table is spared
+    # datasheet.land_unread as the read's own land, but these pads have no copper of the read's own, and the note that
+    # lets them build ("pad (annular ring) diameter not printed") is the read's word alone (review 4 2026-12-08)
+    lp = [p for p in (res.get("sidecar") or {}).get("land_pages") or ()
+          if isinstance(p, int) and not isinstance(p, bool)]
+    land = [f"footprint: the pages read print a recommended land (page {', '.join(map(str, lp[:4]))}) but the read "
+            "gives the header's pads no copper size, so KiCad's connector rule would stand in for the maker's land; "
+            "read the pad size from that page"] if lp and rule_sized_copper(res.get("spec") or {}) else []
+    return hard + unread_copper(res.get("spec")) + land
 
 
 BALLS_UNNAMED = re.compile(r"^symbol: pins missing .*\(balls of the ")
@@ -1214,7 +1252,10 @@ def unread_copper(spec):
     num = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool)
     out = []
     dip = None
-    for u in (spec or {}).get("unresolved") or []:
+    ruled = set(map(str, rule_sized_copper(spec or {})))   # a header's pad copper, sized by KiCad's rule: built, with
+    for u in (spec or {}).get("unresolved") or []:          # a note saying so (librarian)
+        if str(u) in ruled:
+            continue
         top = named_field(u)
         if top in ("drill", "hole", "holes", "land") and not DIP_PLACE.search(str(u)):   # a plain DIP's hole and
             # pad sizes: KiCad's standard ones fill them (never where the pins are: positions, rows, pitch)
@@ -1237,6 +1278,174 @@ def unread_copper(spec):
             continue
         out.append(f"unresolved: {u}: the read could not read it, and {why}")
     return out
+
+
+HEADER_PITCH_MAX = 2.54 + 0.01   # a wire-to-board header's pitch: KiCad sizes its pads by the connector rule
+
+# A header's pad-copper note is read as a whole, against the shapes below; any other wording holds the read as a
+# second unknown. Three reviews (2026-12-08) of a word-by-word reading each found a note that said the copper is
+# printed somewhere ("pad copper size given on the recommended footprint - not on the drawing") or doubted something
+# else, and was built all the same, so a note now builds only when every clause of it is one of these:
+#   the copper said missing     "pad (annular ring) diameter not printed", "pad size: not given on the drawing",
+#                               "through-hole pad copper size and shape (pad_table w/h/d): not printed",
+#                               "pad copper size (not printed)", "no pad size given"
+#   only the hole given         "only hole sizes are given", "the PC board layout prints only the hole diameter",
+#                               "page 2 gives only the hole phi0.9 +0.1/0" (with the copper named before it or not)
+#   the field left null         "left null", "left blank"
+# joined by ; , : or a dash, and the copper named in one of them. These are the shapes the reads give (998-part replay
+# and the 110-part stand-in: 4 notes, S13B-EH's the last). A number is a page ("not printed on page 2", "page 2 gives
+# only the hole") or the hole's own value, after a diameter sign or with a decimal point ("hole 1" is pin 1's hole),
+# with its tolerance, which must be the read's drill (_holes_are_drill).
+_NOTE_SIZE = r"(?:sizes?|diameters?|dia)"
+_NOTE_COPPER = (r"(?:through[- ]hole )?(?:(?:copper )?pads? (?:\((?:annular rings?|copper)\) )?(?:copper )?" +
+                _NOTE_SIZE + r"(?: and shapes?)?|pads? copper|(?:copper )?(?:pads? )?annular rings?(?: " + _NOTE_SIZE +
+                r")?|(?:copper )?lands? " + _NOTE_SIZE + r"(?: and shapes?)?|copper " + _NOTE_SIZE + r")")
+_NOTE_FIELD = r" ?\(pad[_ ]?table(?:[._ ]?(?:w|h|d|sizes?|shape))?(?: ?[/,] ?(?:w|h|d|sizes?|shape))*\)"
+_NOTE_PLACE = (r"(?:the )?(?:drawing|(?:recommended )?(?:pc board |pcb |board )?(?:layout|land pattern|footprint)|"
+               r"page [0-9]+)")
+_NOTE_VERB = r"(?:printed|given|shown|specified|dimensioned|stated|indicated)"
+_NOTE_NUM = r"[0-9]+(?:[.,][0-9]+)?"
+_NOTE_HOLE = (r"(?:(?:\u03c6|\u03d5|\u00f8|\u2300|\u2205|phi|dia\.?|diameter) ?(?P<v>" + _NOTE_NUM +
+              r")|(?P<d>[0-9]*[.,][0-9]+))(?: ?mm)?(?: ?(?:\+ ?(?P<up>" + _NOTE_NUM + r") ?/ ?(?:[-\u2212] ?(?P<lo>" +
+              _NOTE_NUM + r")|0+(?:[.,]0+)?)|\u00b1 ?(?P<pm>" + _NOTE_NUM + r"))(?: ?mm)?)?")
+_NOTE_JOIN = r"(?::|,| -| \u2013| \u2014)?"   # between the copper and what is said of it
+_NOTE_MISS = (r"(?:(?:(?:is|are) )?not|(?:is|are)n['\u2019]t) (?:" + _NOTE_VERB + r"(?: (?:on|in) " + _NOTE_PLACE +
+              r")?|(?:on|in) " + _NOTE_PLACE + r")")    # "not printed", "isn't given on the drawing", "not on page 2"
+_NOTE_ONLY = (r"(?:" + _NOTE_PLACE + r" (?:gives|prints|shows) )?only (?:the )?holes?(?: " + _NOTE_SIZE + r")?(?: " +
+              re.sub(r"\(\?P<\w+>", "(?:", _NOTE_HOLE) + r")?(?: (?:(?:is|are) )?" + _NOTE_VERB + r")?")
+_NOTE_NAMED = _NOTE_COPPER + r"(?:" + _NOTE_FIELD + r")?"
+_NOTE_CLAUSE = (r"(?:" + _NOTE_NAMED + r"(?:" + _NOTE_JOIN + r" " + _NOTE_MISS + r"(?:" + _NOTE_FIELD + r")?| \((?:" +
+                _NOTE_MISS + r"|" + _NOTE_ONLY + r")\)(?:" + _NOTE_FIELD + r")?)"   # "pad size (not printed)"
+                r"|no " + _NOTE_COPPER + r" (?:(?:is|are) )?" + _NOTE_VERB + r"(?: (?:on|in) " + _NOTE_PLACE + r")?"
+                r"|(?:" + _NOTE_NAMED + _NOTE_JOIN + r" )?" + _NOTE_ONLY + r"|left (?:null|blank|empty))")
+PAD_COPPER_NOTE = re.compile(r"(?:" + _NOTE_CLAUSE + r")(?:(?: ?[;,:] ?| [-\u2013\u2014] )" + _NOTE_CLAUSE +
+                             r"){0,4}\.?", re.I)
+NOTE_COPPER = re.compile(_NOTE_COPPER, re.I)
+NOTE_HOLE = re.compile(_NOTE_HOLE, re.I)
+NOTE_MAX = 300   # characters: the reads' notes are under 200; a longer one is not judged at all
+
+
+def note_holes(t):
+    """The hole values a pad-copper note gives -> [(value, [its tolerance's upper and lower ends] or [])]: 0.9 +0.1/0
+    is 1.0 and 0.9, 0.9 \u00b10.05 is 0.95 and 0.85."""
+    num = lambda g: float(g.replace(",", "."))
+    out = []
+    for m in NOTE_HOLE.finditer(t):
+        v = num(m.group("v") or m.group("d"))
+        if m.group("up"):
+            ends = [v + num(m.group("up")), v - num(m.group("lo") or "0")]
+        elif m.group("pm"):
+            ends = [v + num(m.group("pm")), v - num(m.group("pm"))]
+        else:
+            ends = []
+        out.append((v, ends))
+    return out
+
+
+def _drill_range(drill):
+    """The read's drill as {min, nom, max} (those it gives, finite numbers in mm), or {nom} for a plain number."""
+    num = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+    if num(drill):
+        return {"nom": float(drill)}
+    return {k: float(drill[k]) for k in ("min", "nom", "max") if num(drill.get(k))} if isinstance(drill, dict) else {}
+
+
+def _printed_hole(drill):
+    """The hole the drawing prints, as numbers: the read's drill nominal and its min (a hole printed 0.9 +0.1/0 is
+    read min 0.9, max 1.0, its nominal 0.9 or 0.95), never its max alone."""
+    r = _drill_range(drill)
+    if "nom" in r and "min" in r and not -1e-9 <= r["nom"] - r["min"] <= 0.1 + 1e-9:
+        return [r["nom"]]                             # (min 0.9, nom 1.3: two holes, not one printed with its tolerance)
+    return [r[k] for k in ("nom", "min") if k in r]
+
+
+def _holes_are_drill(holes, drill):
+    """Each hole a note gives (note_holes) is the read's drill: its value the nominal or the min, a tolerance's
+    upper end the max and its lower end the min (the nominal where the read gives no such limit)."""
+    r, near = _drill_range(drill), lambda a, b: b is not None and abs(a - b) <= 0.005
+    printed = _printed_hole(drill)
+    if any(not near(v, holes[0][0]) for v, _ in holes):   # two different holes in one note: which one is drilled?
+        return False
+    for v, ends in holes:
+        if not any(near(v, p) for p in printed):
+            return False
+        if ends and not (near(ends[0], r.get("max", r.get("nom"))) and near(ends[1], r.get("min", r.get("nom")))):
+            return False
+    return True
+
+
+def pad_copper_only(u, drill=None):
+    """An unresolved note that says only that a pad's copper size is not printed (the hole is): the whole note one of
+    PAD_COPPER_NOTE's shapes, the copper named in it, and every hole value it gives the read's drill (_holes_are_drill:
+    one value, its nominal or min, a tolerance's ends its max and min); with no drill to check a value against, the
+    note is not the copper alone. Anything else (a second unknown, the copper printed somewhere, a doubt, a mark, a
+    second number) holds the read, as a word the shapes do not know."""
+    t = re.sub(r"\s+", " ", str(u)).strip()
+    if len(t) > NOTE_MAX or not PAD_COPPER_NOTE.fullmatch(t) or not NOTE_COPPER.search(t):
+        return False
+    holes = note_holes(t)
+    return not holes or _holes_are_drill(holes, drill)
+
+
+def rule_sized_pads(spec):
+    """Every through-hole pin pad of the read's pad table has a hole and no size of its own, the read gives the drill
+    (the hole is the drawing's) and no note doubts it, and the pins stand in straight rows at one pitch of 2.54 mm or
+    less (a wire-to-board header, S28B-PHDSS): footprint_adv.tht_pad_size sizes them by KiCad's connector rule, as
+    KiCad's own footprints of such headers are sized. Only a connector read (a TO-92 at 1.27 mm, an LED or a DIP
+    drawn as a pad table are not headers: KiCad's lands for them are not that rule's), in one row or two rows on one
+    grid (not staggered)."""
+    from . import footprint_adv as FA
+    if spec.get("package_type") != "connector" or not spec.get("pad_table") or not spec.get("drill") or any(
+            re.match(r"\s*(drill|holes?)\b", str(x), re.I) for x in spec.get("unresolved") or []):
+        return False
+    try:
+        pads = FA.table_layout(spec)[0]
+    except Exception:                                 # noqa: BLE001 -- a table that cannot be laid out: not this rule
+        return False
+    pins = [p for p in pads if p["role"] == "pin"]
+    if len(pins) < 2 or len(pins) != len(pads) or any(p["kind"] != "thru_hole" or not p.get("auto_size") for p in pins):
+        return False
+    # every pin's hole is the drill the read gives (its nominal or min): the pads are sized from the table's own
+    # holes, and a table whose holes are not the read's drill is not that drawing's (review 2026-12-08)
+    printed, lim = _printed_hole(spec.get("drill")), _drill_range(spec.get("drill"))
+    inside = lambda d: "min" in lim and "max" in lim and lim["min"] - 0.005 <= d <= lim["max"] + 0.005 and \
+        lim["max"] - lim["min"] <= 0.2 + 1e-9                 # (drilled 1.0 for a hole printed 0.9 +0.1/0)
+    if not printed or any(not any(abs(d - h) <= 0.005 for h in printed) and not inside(d) for p in pins
+                          for d in p.get("drill") or (None,) if d is not None) or any(not p.get("drill") for p in pins):
+        return False
+    r3 = lambda v: round(v, 3)
+    for row_of, along_of in (("y", "x"), ("x", "y")):  # rows along x (one or two y values), else along y
+        rows = {}
+        for p in pins:
+            rows.setdefault(r3(p[row_of]), set()).add(r3(p[along_of]))
+        if len(rows) <= 2:
+            short, long_ = sorted(rows.values(), key=len)[0], sorted(rows.values(), key=len)[-1]
+            if not short <= long_:                    # two rows off each other's grid: staggered
+                return False
+            break
+    else:
+        return False
+    steps = []
+    for p in pins:
+        along = [abs(q["x"] - p["x"]) for q in pins if q is not p and abs(q["y"] - p["y"]) < 1e-6] + \
+                [abs(q["y"] - p["y"]) for q in pins if q is not p and abs(q["x"] - p["x"]) < 1e-6]
+        if not along:
+            return False
+        steps.append(min(along))
+    return max(steps) <= HEADER_PITCH_MAX and max(steps) - min(steps) <= 0.05
+
+
+def rule_sized_copper(spec):
+    """The read's notes that only its pad copper is not printed (pad_copper_only), on a header whose pads KiCad's
+    connector rule sizes (rule_sized_pads): built, with a note, and released like any read (Oliver 2026-12-08, "Yes,
+    and release them"), not held unbuilt as a guess. [] otherwise."""
+    notes = [u for u in (spec or {}).get("unresolved") or [] if named_field(u) == "pad_table" and
+             pad_copper_only(u, (spec or {}).get("drill"))]
+    # a second unknown in a note of its own (an ambiguous hole, another variant's drawing, mounting pegs, row spacing):
+    # the read is not sure of more than the copper, so nothing stands in for it (review 2026-12-08)
+    if not notes or any(str(u) not in set(map(str, notes)) for u in open_unresolved(spec)):
+        return []
+    return notes if rule_sized_pads(spec) else []
 
 
 # check_pad_table's numbering errors (datasheet.py writes them "pad_table: ..."): no pin 1, a pad listed twice, a count
@@ -1441,14 +1650,22 @@ def billed_model(model, msg=None):
     """The model to price a response at: the one it says served it (a server-side fallback re-runs a declined request
     on another model, billed at that model's rates) when that model has a known price, else the one requested."""
     from . import datasheet as D
-    served = (msg or {}).get("model")
-    return served if served and served != model and D.price_of(served) else model
+    served = msg.get("model") if isinstance(msg, dict) else None
+    return served if isinstance(served, str) and served and served != model and D.price_of(served) else model
+
+
+# The model column of a read your own assistant made ([datasheet] reader = "assistant", over MCP): nothing was sent to a
+# paid model, so neither the configured model's name nor a price belongs on its line (2026-12-07).
+ASSISTANT_LABEL = "your assistant (free)"
 
 
 def attempt_record(part, name, model, msg, via, pages_sent, pages_total, verdict, nxt=None, error=None):
     batch = str(via or "").startswith("batch")
     u = (msg or {}).get("usage") or {}
-    if u:
+    free = ((msg or {}).get("ecadlib") or {}).get("reader") == "assistant"
+    if free:                                          # your assistant read it: $0, not the paid model's usage or price
+        tin, tout, usd, how, model = 0, 0, 0.0, "free", ASSISTANT_LABEL
+    elif u:
         usd, how = usage_usd(billed_model(model, msg), u, batch), "usage"
         t = usage_tokens(u) or {}                      # a garbled count: 0 here, the line's usd is None (unknown)
         tin = sum(t.get(k) or 0 for k in USAGE_KEYS[:3])
@@ -1459,7 +1676,7 @@ def attempt_record(part, name, model, msg, via, pages_sent, pages_total, verdict
         tin, usd = estimate_usd(model, pages_sent or pages_total, batch)
         from . import datasheet as D
         tout, how = D.OUT_TOKENS, "estimate"
-    rec = {"part": part, "name": name or part, "model": model, "model_served": (msg or {}).get("model"), "via": via,
+    rec = {"part": part, "name": name or part, "model": model, "model_served": None if free else (msg or {}).get("model"), "via": via,
            "pages_sent": pages_sent, "pages_total": pages_total, "input_tokens": tin, "output_tokens": tout,
            "usd": usd, "how": how, "verdict": verdict}
     if nxt:
@@ -1520,10 +1737,12 @@ def review_lines(out):
     if not recs:
         return []
     s = summarize(recs)
+    free = sum(1 for r in recs if r.get("how") == "free")
     md = ["", "## Datasheet reads: tokens and cost", "",
           f"{s['answers']} answers for {s['parts']} parts, {s['input_tokens']:,} tokens in / {s['output_tokens']:,} out, "
           f"${s['usd']:.4f} from the API usage" + (f" + ${s['usd_estimated']:.4f} estimated" if s["usd_estimated"] else "")
-          + (f"; {s['escalations']} answers led to a wider or stronger retry" if s["escalations"] else "") + ".", "",
+          + (f"; {s['escalations']} answers led to a wider or stronger retry" if s["escalations"] else "")
+          + (f"; {free} read by your assistant, free" if free else "") + ".", "",
           "| Part | Model | Pages sent | Tokens in / out | USD | How | Verdict |", "|---|---|---|---|---|---|---|"]
     for r in recs:
         usd = f"{r['usd']:.4f}" if isinstance(r.get("usd"), (int, float)) else "n/a"

@@ -85,3 +85,30 @@ book("stray_cell.xls", [
 
 # odd_page_breaks.xls is workbook_title_rows.xls with a few bytes changed (found by fuzzing): a page-break record xlrd's
 # formatting reader refuses (AssertionError) while the cells read fine. Not written here; kept as found.
+
+# review 2026-12-06 (B3): numbers whose cell format shows a unit, a multiplier, a percent sign or zero padding, and
+# date / time cells, in the Value / Footprint / MPN columns (tests/test_review1206_bom.py)
+import datetime
+
+wb = xlwt.Workbook()
+ws = wb.add_sheet("BOM")
+F = lambda s: xlwt.easyxf(num_format_str=s)
+ROWS = [["Designator", "Qty", "Value", "Footprint", "MPN", "Price", "Description"],
+        ["R1", 1, (4.7, '0.0"k"'), "0603", None, (0.01, '"$"#,##0.00'), "RES"],
+        ["R2", (1, '0" pcs"'), (10, '0"k"'), (603, "0000"), None, None, "RES"],
+        ["C1", 1, (100, '0" nF"'), "0603", None, None, "CAP"],
+        ["R3", 1, (0.01, "0%"), "0603", None, None, "RES"],
+        ["R4", 1, (4.75, '0.0"k"'), "0603", None, None, "RES"],
+        ["R5", 1, (datetime.datetime(2025, 1, 2), "YYYY-MM-DD"), "0603", None, None, "RES"],
+        ["R6", 1, "10k", (datetime.date(2025, 6, 3), "DD/MM/YYYY"), None, None, "RES"],
+        ["R7", 1, (4.7, "0.00"), "0603", None, None, "RES"],
+        ["R8", 1, (3300, '0.0,"k"'), "0603", None, None, "RES"],
+        ["C2", 1, 1e-07, "0603", None, None, "CAP"],
+        ["R9", 1, "1k", "0603", (datetime.time(10, 0), "hh:mm"), None, "RES"]]
+for r, row in enumerate(ROWS):
+    for c, v in enumerate(row):
+        if isinstance(v, tuple):
+            ws.write(r, c, v[0], F(v[1]))
+        elif v is not None:
+            ws.write(r, c, v)
+wb.save(str(HERE / "number_formats.xls"))
