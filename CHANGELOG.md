@@ -191,6 +191,7 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **A drawing page whose only text is its dimension remark is sent** ("All dimensions are in mm, tolerance is ±0.1mm unless otherwise noted": XINGLIGHT XL-2835WWC-02 p7); a tape, reel or reliability page with the same remark is not.
 - **A ROHM drawing page headed "Physical Dimension Tape and Reel Information" is sent to the datasheet read**; it
   was taken for a tape-and-reel page, so parts like BD33KA5WF were read without their package drawing.
 - **A height printed only as a nominal sets the 3D body's height**, with a note, instead of the family's default.

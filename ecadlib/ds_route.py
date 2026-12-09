@@ -57,10 +57,15 @@ _SEC_NO = re.compile(r"^\s*(?:\d+(?:\.\d+)*\.?|[A-Z]\.\d+(?:\.\d+)*)\s+")   # "6
 CONTINUED = re.compile(r"\bcontinued\b|\(cont(?:\.|inued)?\)", re.I)
 THREE_PIN = {"SOT23", "SOT323", "SOT523", "SOT416", "SOT346", "SC59", "SC70", "SC75", "SC89", "TO92", "SOT89"}
 OUTLINE_FAMS = {"SOT", "SOD", "SC", "TO", "DO", "TO252", "TO263"}             # first number names the outline, not pins
+# the remark under a drawing: on an image-only drawing (XINGLIGHT XL-2835WWC-02 p7) it is the page's only text
+DIM_REMARK = re.compile(r"all (?:linear )?dimensions are in (?:mm|millimet)|"
+                        r"tolerance is\s*[±+]\s*\d*\.?\d+\s*mm unless otherwise (?:noted|specified)", re.I)
+NOT_DRAWING = re.compile(r"\btape\b|\breels?\b|carrier|emboss|packing|packaging|reliability", re.I)   # same remark
 CATS = {
     "drawing": re.compile(r"package (outline|drawing|dimensions?|information|details)|outline dimensions?|dimensions shown in|mechanical (data|drawing|"
                           r"dimensions?)|physical dimensions?|shape (&|and) dimensions|case outline|packaging information|"
-                          r"dimensions\s*(-|in)\s*(mm|millimet)|chip resistor outlines|package profile|外形尺寸|封装尺寸", re.I),
+                          r"dimensions\s*(-|in)\s*(mm|millimet)|chip resistor outlines|package profile|外形尺寸|封装尺寸|"
+                          + DIM_REMARK.pattern, re.I),
     "land": re.compile(r"land pattern|board layout|etch and via\s+pattern|"
                        r"thermal (?:pad areas?|lands?)\b(?=[\s\S]{0,80}?\d\s*(?:mm|mils?)?\s*[x×]\s*\d)|"   # PowerPAD lands in
                        # prose, with a size ("Thermal Land 299 mils x 510 mils", OPA569DWP p19), not layout advice
@@ -738,6 +743,9 @@ def page_scores(texts, part=None, package=None, marks=None):
         t = norm_text(raw)
         one = _SPACES.sub(" ", t)                     # "OUTLINE  DIMENSIONS": a heading set in spaced type (LTV-352T)
         s = {c: min(2, len(rx.findall(one))) * (3 if c != "ordering" else 2) for c, rx in CATS.items()}
+        if s["drawing"] and all(DIM_REMARK.fullmatch(m_.group(0)) for m_ in CATS["drawing"].finditer(one)):
+            # the dimension remark alone counts once, and not on a tape, reel or reliability page, which prints it too
+            s["drawing"] = 0 if NOT_DRAWING.search(t) else 3
         for c, rx in TABLE.items():
             if rx.search(t) and (c != "drawing" or (DIM_SYMS.search(t) and re.search(r"\bmm\b|millimet|\binch", t, re.I))):
                 s[c] += 2                             # a dimension table: min/max with A1/D1/E1/b/e and a length unit
