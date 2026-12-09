@@ -792,8 +792,11 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   connected to the GND (Floating)", "#1, #3 : X'tal"), in a terminal list ("(1) Input (2) GND (3) Output") or in the
   drawing's labels (GND / HOT beside #1 to #4). Only numbers marked as pads count, a part is a crystal by the part
   search's description (never an oscillator), and the text must settle every pad: one statement of a supply, enable,
-  output or thermistor pad, two statements that differ, or pads nobody names confirm nothing. A sheet whose pad
-  drawing is only a picture stays held as before. A DigiKey "CERAMIC RES" is now known as a resonator.
+  output or thermistor pad, two statements that differ, or pads nobody names confirm nothing. Only the standard
+  pattern is released this way (the crystal on pads 1 and 3), and for a four-pad part only when the sheet's own
+  drawing numbers the pads as the land does (#4 #3 over #1 #2 seen from the top; a bottom view's mirror image beside
+  it is fine, any other numbering is not). A sheet whose pad drawing is only a picture stays held as before. A
+  DigiKey "CERAMIC RES" is now known as a resonator.
 - A single diode in a three-lead package whose datasheet draws ANODE and CATHODE beside their pin numbers gets its
   pin order from those words again when the package outline beside them has its caption underneath ("SOT-23",
   "CASE 318", "STYLE 8"). The caption stood close to the outline's third pin and was taken for that lead's label,

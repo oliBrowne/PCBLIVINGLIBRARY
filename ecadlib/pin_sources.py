@@ -610,7 +610,37 @@ def _pad_labels(runs, n):
     if sorted(p[0] for p in pairs) != list(range(1, n + 1)) \
             or max(far(a[1], b[1]) for a in pairs for b in pairs) > LABEL_SPAN:
         return []
+    if n == 4:        # four pads: the drawing must number them as KiCad's four-pad crystal lands do, seen from the
+        at = {num: label for num, label in pairs}      # top: #4 #3 over #1 #2. A bottom view's mirror image, or
+        if not (at[1][0] < at[2][0] and at[4][0] < at[3][0] and max(at[1][1], at[2][1]) < min(at[3][1], at[4][1])):
+            return []                                  # another way round, says its roles in other pad numbers
     return [((num,), label[2]) for num, label in pairs]
+
+
+_LAND_VIEWS = {(4, 3, 1, 2), (3, 4, 2, 1), (1, 2, 4, 3), (2, 1, 3, 4)}     # the top view, its two mirror images (a
+#                                                 bottom view, drawn either way) and the top view turned half round
+
+
+def _numbered_as_the_land(runs):
+    """Do a page's '#1' .. '#4' labels number a four-pad part the way KiCad's four-pad crystal lands do: seen from
+    the top, #4 #3 over #1 #2? Every set of four such labels that stands as a rectangle (two on one line, two on
+    another, in two columns) is read as (upper left, upper right, lower left, lower right): one of them must be that
+    top view, and none may be anything but it or its mirror images. A sheet that numbers its pads another way round
+    says its roles in pad numbers that are not the land's; one whose numbers are not text shows nothing."""
+    marks = [(x, y, int(t[1:]), size) for x, y, t, size in runs if re.fullmatch(r"#[1-4]", t)]
+    seen = set()
+    for a in marks:
+        for b in marks:
+            if not (b[0] > a[0] + a[3] and abs(a[1] - b[1]) <= a[3]):
+                continue
+            for c in marks:
+                if not (abs(c[0] - a[0]) <= 2 * a[3] and c[1] < a[1] - a[3]):
+                    continue
+                for d in marks:
+                    if abs(d[0] - b[0]) <= 2 * a[3] and abs(d[1] - c[1]) <= a[3] \
+                            and {a[2], b[2], c[2], d[2]} == {1, 2, 3, 4}:
+                        seen.add((a[2], b[2], c[2], d[2]))
+    return (4, 3, 1, 2) in seen and seen <= _LAND_VIEWS
 
 
 def crystal_pads(pdf_bytes, n):
@@ -621,8 +651,11 @@ def crystal_pads(pdf_bytes, n):
       - pads no statement names are the crystal's only when there are exactly two of them and every other pad is
         named ground / case / not connected (never from '#1, #3 : X'tal' alone: a thermistor's pads nobody read
         would become the crystal's)
-      - in the end exactly two crystal terminals."""
+      - in the end exactly two crystal terminals
+      - four pads: the page of a note must show its '#1' .. '#4' numbered as the land numbers them
+        (_numbered_as_the_land), and so must the labelled drawing (_pad_labels)."""
     said, first = {}, None
+    drawn = dict(PT.glyph_runs(pdf_bytes))             # {page: its text where it is printed}
 
     def take(page, found, where):
         nonlocal first
@@ -636,9 +669,11 @@ def crystal_pads(pdf_bytes, n):
         notes, legend = _pad_notes(flat), _pad_legend(flat, n)
         if notes is None or legend is None:
             return None
+        if n == 4 and (notes or legend) and not _numbered_as_the_land(drawn.get(page) or ()):
+            return None                                # four pads: the sheet's numbers must be the land's (see there)
         take(page, notes, "note on the crystal's pads")
         take(page, legend, "terminal list")
-    for page, runs in PT.glyph_runs(pdf_bytes):
+    for page, runs in sorted(drawn.items()):
         take(page, _pad_labels(runs, n), "labels of the connection drawing")
     if not said or any(k < 1 or k > n for k in said) or any(len(r) != 1 for r in said.values()):
         return None
@@ -656,7 +691,8 @@ def crystal_pads(pdf_bytes, n):
 def _crystal(pdf_bytes, pins, description):
     """The symbol of a crystal or resonator (the part search's description says so: pin_drawing.kind_of; never an
     oscillator) against crystal_pads: every pad's ROLE must be the text's (crystal terminal, ground / case, not
-    connected). A read that names any pin something else (VCC, OE, a name that says nothing) is not compared."""
+    connected). A read that names any pin something else (VCC, OE, a name that says nothing) is not compared, nor
+    one whose crystal is not on the standard pads."""
     from . import pin_drawing as PD
     n = len(pins or ())
     if PD.kind_of(description) != "crystal" or n not in (3, 4) \
@@ -668,6 +704,11 @@ def _crystal(pdf_bytes, pins, description):
         if role is None or "~{" in str(name or ""):            # (a barred name: no crystal's pad)
             return None
         mine[int(num)] = "x" if role == "x" else "nc" if _NC_NAME.search(str(name or "")) else "gnd"
+    # only the standard pattern (pin_drawing.XTAL_PADS: the crystal on pads 1 and 3), the one KiCad's generic crystal
+    # lands and symbols are numbered for. A sheet that puts the crystal on other pads (1 and 4, two pads of one side)
+    # may well be right, but then how the land numbers its pads decides the board, and nothing here compares that
+    if sorted(k for k, r in mine.items() if r == "x") != sorted(int(k) for k in PD.XTAL_PADS.get(n) or ()):
+        return None
     got = crystal_pads(pdf_bytes, n)
     if not got or got[0] != mine:
         return None

@@ -543,10 +543,16 @@ XTAL12 = [("1", "XTAL1"), ("2", "XTAL2"), ("3", "GND"), ("4", "GND")]
 COVER = "Internal connection\n(TOP VIEW)\n#4 #3\n#1 #2\n#2 and #4 \n are connected to the cover. \n(Please connect to ground)"
 
 
-def _crystal_on(monkeypatch, texts, runs=()):
+# the sheet's own drawings: a top view numbered #4 #3 over #1 #2 (as the land is) and the bottom view, its mirror image
+TOP_VIEW = [(80, 218, "#4", 6.0), (169, 221, "#3", 6.0), (81, 175, "#1", 6.0), (168, 173, "#2", 6.0)]
+BOTTOM_VIEW = [(81, 111, "#1", 6.0), (166, 113, "#2", 6.0), (81, 53, "#4", 6.0), (164, 56, "#3", 6.0)]
+
+
+def _crystal_on(monkeypatch, texts, runs=None):
+    runs = TOP_VIEW + BOTTOM_VIEW if runs is None else runs
     monkeypatch.setattr(PT, "check_pdf", lambda *a, **k: {"status": "unchecked", "why": "page 1 names 0 of 4 pins"})
     monkeypatch.setattr(PT, "page_texts", lambda data, limit=80: dict(texts))
-    monkeypatch.setattr(PT, "glyph_runs", lambda data, *a: [(1, list(runs))] if runs else [])
+    monkeypatch.setattr(PT, "glyph_runs", lambda data, *a: [(page, list(runs)) for page in texts] if runs else [])
     monkeypatch.setattr(PS, "visual_texts", lambda data, limit=PS.PAGES: {})
     monkeypatch.setattr(PS, "visual_bars", lambda data, pages: {})
     monkeypatch.setattr(PS, "visual_lines", lambda data, pages: {})
@@ -575,9 +581,32 @@ def test_a_crystals_note_on_its_cover_pads_confirms_the_read(monkeypatch):
 
 
 @lite
+def test_a_four_pad_crystals_note_counts_only_on_a_sheet_numbered_as_the_land(monkeypatch):
+    """'#2 and #4 are connected to the cover' is said in the SHEET's pad numbers. The land's are #4 #3 over #1 #2 seen
+    from the top (KiCad's four-pad crystal lands): a sheet that shows another numbering, or none as text, confirms
+    nothing."""
+    turn = lambda order: [(x, y, f"#{k}", 6.0) for (x, y, _, _), k in zip(TOP_VIEW, order)]   # (UL, UR, LL, LR)
+    assert _crystal_on(monkeypatch, {1: COVER}, TOP_VIEW)(XTAL13)["status"] == "agreed"
+    assert _crystal_on(monkeypatch, {1: COVER}, TOP_VIEW + BOTTOM_VIEW)(XTAL13)["status"] == "agreed"
+    for name, runs in (("no pad numbers in the text", []),
+                       ("only a mirror image (a bottom view)", BOTTOM_VIEW),
+                       ("row by row: #3 #4 over #1 #2", turn((3, 4, 1, 2))),
+                       ("from the top left, anticlockwise", turn((1, 4, 2, 3))),
+                       ("clockwise from the bottom left", turn((2, 3, 1, 4))),
+                       ("a top view and another numbering beside it", TOP_VIEW + [(x + 300, y, t, s) for x, y, t, s in turn((3, 4, 1, 2))]),
+                       ("three numbers only", TOP_VIEW[:3])):
+        assert _crystal_on(monkeypatch, {1: COVER}, runs)(XTAL13)["status"] == "unchecked", name
+    assert PS._numbered_as_the_land(TOP_VIEW) and not PS._numbered_as_the_land(BOTTOM_VIEW)
+    # three pads in a row (a resonator: 1 and 3 its ends) need no such drawing: see the terminal list's test
+
+
+@lite
 def test_a_crystals_floating_pads_and_named_crystal_pads(monkeypatch):
     check = _crystal_on(monkeypatch, {2: "Electrode Arrangement\nPin 2 and 3 are not connected \nto the GND (Floating)"})
-    assert check([("1", "1"), ("2", "NC"), ("3", "NC"), ("4", "4")])["status"] == "agreed"          # crystal on 1 and 4
+    assert PS.crystal_pads(b"%PDF", 4)[0] == {1: "x", 2: "nc", 3: "nc", 4: "x"}                    # what the text says
+    # ... but a crystal on pads 1 and 4 is not the standard pattern (1 and 3) the generic lands are numbered for:
+    # which pads those are on the board depends on the land's numbering, which nothing here compares
+    assert check([("1", "1"), ("2", "NC"), ("3", "NC"), ("4", "4")])["status"] == "unchecked"
     assert check(XTAL13)["status"] == "unchecked"
     assert check([("1", "1"), ("2", "GND"), ("3", "GND"), ("4", "4")])["status"] == "unchecked"      # floating is not ground
     check = _crystal_on(monkeypatch, {1: "*#1, #3 : X'tal\n #2 and #4 are connected with a cover.\n (Please connect with a GND.)"})
@@ -652,6 +681,11 @@ def test_a_connection_drawings_labels_confirm_the_read(monkeypatch):
     # labels far apart are not one drawing's
     apart = [(x + (400 if y < 90 else 0), y, t, s) for x, y, t, s in CONNECTION[:8]]
     assert _crystal_on(monkeypatch, {1: ""}, apart)(HOT13)["status"] == "unchecked"
+    # a drawing numbered another way round than the land (a bottom view: #1 #2 over #4 #3) says nothing usable
+    flipped = [(x, 178 - y, t, s) for x, y, t, s in CONNECTION[:8]]
+    assert _crystal_on(monkeypatch, {1: ""}, flipped)(HOT13)["status"] == "unchecked"
+    mirrored = [(455 - x, y, t, s) for x, y, t, s in CONNECTION[:8]]
+    assert _crystal_on(monkeypatch, {1: ""}, mirrored)(HOT13)["status"] == "unchecked"
     # the drawing's labels and a note that say different things: nothing is confirmed
     assert _crystal_on(monkeypatch, {1: "#3 and #4 are connected to the cover."}, CONNECTION)(HOT13)["status"] == "unchecked"
 
