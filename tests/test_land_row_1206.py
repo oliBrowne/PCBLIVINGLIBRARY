@@ -1,8 +1,9 @@
 """A family datasheet's land TABLE (one row per size code), checked against the read's two-pad land (ecadlib.land_text,
 2026-12-06): the row is the one whose code the part's own ordering line prints, and which printed number is the gap,
 the pad length and the pad width comes from the table's column letters and the land drawing's letters, never from the
-read. A lone land drawing printed enlarged (2:1) and two drawings captioned by inductance are NOT confirmed (the
-review of 2026-12-06 found wrong lands agreeing on both real sheets): they must stay unchecked.
+read. A lone land drawing printed enlarged (2:1) and two drawings captioned by inductance are NOT confirmed by their
+numbers (the review of 2026-12-06 found wrong lands agreeing on both real sheets): the numbers alone must stay
+unchecked. Since 2026-12-07 both sheets are read by their drawings' lines (tests/test_land_drawing_1207.py).
 Every wrong or unsure case below must stay "unchecked" (or "disagreed"): only "agreed" releases a part.
 Plain functions: python3 -m tests.run_all test_land_row_1206"""
 from ecadlib import crosscheck as CC, land_text as LT
@@ -157,7 +158,7 @@ def test_a_read_off_the_row_by_more_than_the_tolerance_disagrees():
     assert LT.check(pages(), can(1.6, 4.0, 2.2), "EEE-FK1E101P")["status"] != "agreed"
     # the cross-check's record of it holds the part
     was = LT.check_pdf
-    LT.check_pdf = lambda data, spec, part=None: LT.check(pages(), spec, part)
+    LT.check_pdf = lambda data, spec, part=None, values=(): LT.check(pages(), spec, part)
     try:
         rec = CC.land_printed({"data": b"x", "part": "EEE-FK1E101P"}, {"spec": can(4.1, 1.6, 2.2)})
     finally:
@@ -283,9 +284,9 @@ def ind(l, w, c, body=(7.3, 6.6)):
             "land": {"pad_length": l, "pad_width": w, "pad_center": c / 2}}
 
 
-def test_a_lone_drawing_printed_large_is_not_confirmed():
-    # the right land (74437346100's real numbers) stays unchecked: its numbers sit farther apart than one drawing's
-    # spread, and a wider spread let wrong lands agree on the real PDF (gap and span by value alone)
+def test_a_lone_drawing_printed_large_is_not_confirmed_by_its_numbers():
+    # the right land (74437346100's real numbers) stays unchecked on the numbers alone: they sit farther apart than
+    # one drawing's spread, and a wider spread let wrong lands agree on the real PDF (gap and span by value alone)
     assert LT.check(we_page(), ind(2.95, 3.5, 5.45), "74437346100")["status"] == "unchecked"
     for l, w, g in [(2.95, 3.5, 2.5), (2.45, 2.5, 3.5), (2.725, 3.5, 2.95), (2.95, 8.4, 3.5), (3.5, 8.4, 2.5)]:
         assert LT.check(we_page(), ind(l, w, g + l), "74437346100")["status"] == "unchecked", (l, w, g)
@@ -303,12 +304,14 @@ def ihlp():
                 r(366, 156, "1.0 μH and above.", size=4.4), r(478, 156, "0.56 μH and below.", size=5.7)]}
 
 
-def test_two_drawings_captioned_by_inductance_stay_unchecked():
-    # IHLP4040DZER100M01's real land (3.124 x 3.251, gap 5.817) and the swapped-role lands the review found agreeing
+def test_two_drawings_captioned_by_inductance_stay_unchecked_by_their_numbers():
+    # IHLP4040DZER100M01's real land (3.124 x 3.251, gap 5.817) and the swapped-role lands the review found agreeing.
+    # 2026-12-07: the part's inductance may choose between the two drawings again (land_text.by_value), but the
+    # numbers of the chosen one, with no lines to give them their roles, still agree with nothing
     for l, w, g in [(3.124, 3.251, 5.817), (4.407, 5.817, 3.251), (3.251, 12.065, 5.817)]:
-        v = LT.check(ihlp(), ind(l, w, g + l, body=(10.795, 10.16)), "IHLP4040DZER100M01")
-        assert v["status"] == "unchecked", ((l, w, g), v)
-    assert "values" not in LT.check.__code__.co_varnames and not hasattr(LT, "by_value")
+        for values in ((), ("FIXED IND 10UH 6.8A 36.5 MOHM",)):
+            v = LT.check(ihlp(), ind(l, w, g + l, body=(10.795, 10.16)), "IHLP4040DZER100M01", None, values)
+            assert v["status"] == "unchecked", ((l, w, g), values, v)
 
 
 # ------------------------------------------------------------------ another part's second read
