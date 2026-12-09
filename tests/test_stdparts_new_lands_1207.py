@@ -107,8 +107,9 @@ def test_review_1209_a_count_one_off_names_only_a_land_with_a_tab_or_exposed_pad
                     ("3-TO-220", "TO-220-3_Vertical"), ("6-SOT-363", "SOT-363_SC-70-6"), ("6-SC-74", "SC-74-6_1.55x2.9mm_P0.95mm")):
         assert SP.footprint_for([t], "U", "X")[0] == name, t
         assert L.case_land(t, "U") == name, t
-    for t, name in (("4-SOT-89", "SOT-89-3"), ("3-SOT-89", "SOT-89-3"), ("2-SOT-89", "SOT-89-3")):   # its tab, or not
+    for t, name in (("4-SOT-89", "SOT-89-3"), ("3-SOT-89", "SOT-89-3")):   # its tab, or not
         assert SP.footprint_for([t], "U", "X")[0] == name, t
+    assert SP.footprint_for(["2-SOT-89"], "U", "X")[0] is None   # never fewer leads (review 2026-12-09, test_minors_1209)
     assert L.case_land("2-SOD-123", "D") == "D_SOD-123"
     assert SP.count_first_clash("6-SOT-553", "SOT-553") == 6 and SP.count_first_clash("4-SOT-89", "SOT-89-3") is None
     assert SP.count_first_clash("SOT-553", "SOT-553") is None and SP.count_first_clash("", "SOT-553") is None

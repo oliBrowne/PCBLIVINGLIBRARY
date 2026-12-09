@@ -1163,7 +1163,7 @@ def sensor_hold(st, item, ln, row, kind):
         st["verify"].append(f"part kind: filed as {SP.SENSOR_SYMBOL[kind]} but the part search says {said}: check which part it is")
 
 
-def chip_size_clash(st, item, ln):
+def chip_size_clash(st, item, ln, row=None):
     """'footprint: ...' when the land built is a chip size and the BOM's description or value cell names another one
     (footprint C_0402_1005Metric, description 'CAP CER 0.1UF 50V X7R 0603'): a copy-paste slip in one of the two, so
     a person says which. Only lands whose source names the land (kicad:Lib:R_0603_1608Metric, standard:...) are read:
@@ -1171,8 +1171,9 @@ def chip_size_clash(st, item, ln):
     sizes holds only when neither is the land's ('0805/1206' on an 0402). A Value that is only a number ('1210', a
     1210 ohm resistor) is a value, not a size.
     A fuse's land read from its datasheet with the generic two-pin symbol in place of a pin list (two_pad_symbol) has
-    no size to compare: a size the BOM's description or value, or the part search's package, names holds it (review
-    2026-12-07: nothing but the read and the PDF's own printed land numbers stands behind such a land)."""
+    no size to compare: a size the BOM's description or value, or the part search's package or description (row: its
+    listing; a Mouser row has no package), names holds it (review 2026-12-07: nothing but the read and the PDF's own
+    printed land numbers stands behind such a land; second review 2026-12-09: the description was never read)."""
     from . import stdparts as SP
     fp = st.get("footprint") or {}
     src = str(fp.get("origin") or fp.get("source") or "")   # origin: what a shared-store record was made from
@@ -1185,7 +1186,9 @@ def chip_size_clash(st, item, ln):
     if (not have or str(have).startswith("conflict")) and not generic:
         return None
     for label, text in (("description", ln.get("description")), ("description", item.get("description")),
-                        ("value", ln.get("value"))) + ((("search", st.get("search_case")),) if generic else ()):
+                        ("value", ln.get("value"))) + ((("search", st.get("search_case")),
+                                                        ("search description", (row or {}).get("src_description")))
+                                                       if generic else ()):
         text = str(text or "").strip()
         if not text or label == "value" and re.fullmatch(r"\d+", text):
             continue
@@ -1194,9 +1197,10 @@ def chip_size_clash(st, item, ln):
             named = set(re.findall(r"(?<![\d.])(0201|0402|0603|0805|1008|1206|1210|1812|2010|2512)(?![\d.])", text))
             said = None if have in named or not named else "/".join(sorted(named))
         if said and generic:
+            who = {"search": "the part search package", "search description": "the part search description"}.get(
+                label, "the BOM " + label)
             return (f"footprint: the land was built from the datasheet read (with the generic {generic} symbol), which "
-                    f"names no size, but {'the part search package' if label == 'search' else 'the BOM ' + label} says "
-                    f"{said} ({text!r}): check that the land is a {said}'s")
+                    f"names no size, but {who} says {said} ({text!r}): check that the land is a {said}'s")
         if said and said != have:
             return (f"footprint: the land built is {have} ({built}) but the BOM {label} says {said} "
                     f"({text!r}): check which size the part is")
@@ -1874,7 +1878,7 @@ def line_clashes(st, item, ln, row, kind, rerun=False):
     # maker land was confirmed to be that package's): a clash the standard land had still holds the part
     cst = dict(st, footprint=st["maker_land_from"]) if st.get("maker_land_from") else st
     try:
-        size = chip_size_clash(cst, item, ln)
+        size = chip_size_clash(cst, item, ln, row)
     except Exception as e:                           # noqa: BLE001 -- on a re-run too: a check's own failure holds
         size = f"check: the chip size check could not read this line ({type(e).__name__}): check the part by hand"
     now = list(dict.fromkeys(c for c in [size] + _clashes(cst, item, ln, row, kind) if c))
@@ -5282,11 +5286,64 @@ def jedec_case_fits(case, device, land):
     return bool(re.fullmatch(re.escape(name) + (r"(?:-3_TabPin\d)?" if name == "SOT-223" else ""), str(land or "")))
 
 
+# a leaded package with a pad under its body, by the name alone (8-HTSSOP, 8-HVSSOP, 8-HSOIC, 8-PowerTSSOP): never a
+# table land that has no exposed pad (stdparts.EP_WORD has the other wordings: '-EP', 'PowerPAD', 'Exposed Pad')
+H_FORM = re.compile(r"(?i)(?<![A-Z])(?:H[TV]?SSOP|HSOIC|HSOP|HMSOP|HTQFP|HLQFP|POWER\s*-?\s*T?SSOP)(?![A-Z])")
+
+
+def names_other_package(text, land):
+    """The words of a part search's package text (its device package beside a case that names the table land `land`,
+    or its case beside a device package that does) that make the part another package than `land` -> those words,
+    else None (stdtable review 2026-12-09: '8-TSSOP (0.173", 4.40mm Width)' + '8-HTSSOP' gave the TSSOP land, no
+    pad under the body; 'TO-263-4, D2PAK (3 Leads + Tab)' + 'SOT-89-3' the SOT-89 land):
+    - a pad under the body (stdparts.EP_WORD, an H- or Power form: 8-HTSSOP, PowerPAD-8) on a land with none;
+    - a lead count written first ('14-TSSOP') that is not the land's (stdparts._counts_ok: one more on a land with a
+      tab or pad);
+    - the family of a leaded or leadless land written first, another ('8-SOIC' beside a TSSOP land; SO, SOP and SOIC
+      are one family, MSOP, VSSOP and TSSOP one, and LQFP and TQFP one here: the same land at another height);
+    - a package name the tables know as another land ('D2PAK', 'TO-263-3', 'SOT-223' beside a SOT-89 land); one of
+      the same outline ('SOT-23-3' and SOT-23, 'D2PAK' and TO-263-4) or one they do not know ('SOT-5') says nothing.
+    A text that lists the land by name ('LFPAK56, Power-SO8') names it."""
+    from . import stdparts as SP
+    t, e = str(text or ""), SP.packages().get(land) or {}
+    if not t.strip() or not land or any(SP._norm(w) == SP._norm(land) for w in re.split(r"\s*,\s*", t)):
+        return None
+    ep = (SP.EP_WORD.search(t) or H_FORM.search(t)) if not e.get("exposed_pad") else None
+    if ep:
+        return ep.group(0).strip()
+    first = re.match(r"\s*(\d{1,3})\s*-\s*([A-Za-z]+)", t)
+    if first and SP._counts_ok(land) and int(first.group(1)) not in SP._counts_ok(land):
+        return first.group(0).strip()
+    shape = LAND_SHAPE.fullmatch(land)
+    family = lambda w: {"LQFP": "TQFP"}.get(package_family(w), package_family(w))   # noqa: E731
+    if first and shape and family(first.group(2)) in LEADED + LEADLESS + ("TQFP",) \
+            and family(first.group(2)) != family(shape.group(1)):
+        return first.group(0).strip()
+
+    def outlines(name):                               # a land's own outline names: SOT-23-5 -> SOT23, SOT235
+        out = {k for k, v in list(SP.ALIASES.items()) + list(SP.DIODE_ALIASES.items()) if v == name}
+        for m in SP.PKG_WORD.finditer(name):
+            out |= {SP._norm(m.group(0)), SP._norm(re.sub(r"(?<=\d)-\d+$", "", m.group(0)))}
+        return out
+    mine = outlines(land)
+    for m in SP.PKG_WORD.finditer(t):
+        for key in dict.fromkeys((SP._norm(m.group(0)), SP._norm(re.sub(r"(?<=\d)-\d+$", "", m.group(0))))):
+            if key not in SP.ALIASES and key not in SP.DIODE_ALIASES and key not in SP.AMBIGUOUS:
+                continue                              # a name the tables do not know: says nothing
+            other = SP.ALIASES.get(key) or SP.DIODE_ALIASES.get(key)
+            if key not in mine and not (other and (other == land or outlines(other) & mine)):
+                return m.group(0)
+            break
+    return None
+
+
 def case_or_device_land(case, device, kind=None):
     """The land a part search's case names, settled by its device package where the case alone names none: DigiKey's
     'Package / Case' '32-TQFP' fits several bodies, its 'Supplier Device Package' '32-TQFP (7x7)' one. The device
     package is used only when the case names no land, or when the case is a group that lists the device package's land
-    by name ('SOT-23-6 Thin, TSOT-23-6' + 'TSOT-23-6'); a device package naming another land than the case: None."""
+    by name ('SOT-23-6 Thin, TSOT-23-6' + 'TSOT-23-6'); a device package naming another land than the case: None. A
+    case and a device package that name two packages (names_other_package: '8-TSSOP (0.173", 4.40mm Width)' +
+    '8-HTSSOP', 'TO-263-4, D2PAK (3 Leads + Tab)' + 'SOT-89-3') name none either."""
     from . import stdparts as SP
     if SP.tsop2_land(case, device):                   # '44-TSOP (0.400", 10.16mm Width)' + '44-TSOP II': the case gives
         return SP.tsop2_land(case, device)            # the count and width, the device package the type (both needed)
@@ -5305,10 +5362,13 @@ def case_or_device_land(case, device, kind=None):
     #                                                   ('LFPAK56, Power-SO8'; not 'LFPAK', 'LFPAK56E', '8-SO')
     if n == "SOT-23" and not d and SP.names_only(device, "SOT-23") == (True, False):
         return None                                   # the group 'TO-236-3, SC-59, SOT-23-3' and a device package
-    if not d or d == n:                               # 'SC-59': this part is the SC-59 body, not SOT-23's
+    #                                                   'SC-59': this part is the SC-59 body, not SOT-23's
+    if n and not d and names_other_package(device, n):
+        return None                                   # the device package names another package ('8-HTSSOP')
+    if not d or d == n:
         return n
-    if n is None:
-        return d
+    if n is None:                                     # the case's own words name another package than the device's
+        return None if names_other_package(case, d) else d    # land ('TO-263-4, D2PAK (3 Leads + Tab)' + 'SOT-89-3')
     return d if SP._norm(d) in {SP._norm(w) for w in re.split(r"\s*,\s*", str(case))} else None
 
 

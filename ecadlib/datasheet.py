@@ -3279,12 +3279,15 @@ def std_pads(spec, rep):
     or a side over 0.75 mm and a quarter off. Makers' lands differ from the table's by less: the real reads of
     2026-10-25 that name a table package sit within 0.15 mm in place and 0.6 mm in size, and a true SOD-323 read
     builds a pad 0.63 mm longer than the table's. A through-hole land KiCad draws from pad 1 (DIP, TO-220, TO-92, an
-    axial diode: the entry's footprint_origin) is compared in its own frame (stdparts.as_drawn), and there a pad may
-    be longer AWAY from its nearest neighbour than the land's: a maker's oblong DIP pad, 2.4-2.6 mm across the rows
-    on the 1.6 mm along them (review 2026-12-09). Toward the neighbour (across the pitch, where a pad half as big
-    again leaves no copper gap) it is compared as on any land. Not compared: a land with a tab (_tab_land) and a read
-    whose pad numbers are not the table's."""
+    axial diode: the entry's footprint_origin) is compared in its own frame (stdparts.as_drawn), and there a pad of a
+    land of two rows (a DIP) may be longer across the rows, AWAY from its nearest neighbour, up to twice the land's:
+    a maker's oblong DIP pad, 2.4-2.6 mm across the rows on the 1.6 mm along them (review 2026-12-09). Toward the
+    neighbour (across the pitch, where a pad half as big again leaves no copper gap), and on a land of one row (TO-220,
+    TO-92, an axial diode: no maker's pad there is twice KiCad's), it is compared as on any land (second review
+    2026-12-09: a TO-220 pad 6 mm long, or a DIP pad 7 mm across the rows, passed). Not compared: a land with a tab
+    (_tab_land) and a read whose pad numbers are not the table's."""
     try:
+        from collections import Counter
         from . import stdparts as SP
         name = str(spec.get("name") or "")
         if spec.get("tab") or name not in SP.packages():
@@ -3296,6 +3299,8 @@ def std_pads(spec, rep):
             return None
         mine = SP.as_drawn(name, mine)                # a through-hole land is KiCad's from pad 1: the read's from there too
         pin1 = (SP.packages()[name].get("pad_table") or {}).get("footprint_origin") == "pin1" and len(ref) > 1
+        rows = [Counter(round(p[c], 3) for p in std) for c in ("x", "y")]
+        rows = pin1 and any(len(r) == 2 and min(r.values()) >= 2 for r in rows)   # two rows of two pads or more: a DIP
 
         def toward(k):                                # the axis from the land's pad k to its nearest other pad
             a = ref[k]
@@ -3306,9 +3311,10 @@ def std_pads(spec, rep):
             off = max(abs(a["x"] - b["x"]), abs(a["y"] - b["y"]))
             if off > 0.5:
                 return k, f"its centre is {off:.2f} mm from the package's"
-            near = toward(k) if pin1 else None
+            near = toward(k) if rows else None
             for u, v, axis in ((a["w"], b["w"], "x"), (a["h"], b["h"], "y")):
-                if (u - v if near and axis != near else abs(u - v)) > max(0.75, 0.25 * u):
+                away = near and axis != near and 0 <= v - u <= max(0.75, u) + 1e-6   # longer across the rows, < 2x
+                if (0 if away else abs(u - v)) > max(0.75, 0.25 * u):
                     return k, f"it is {b['w']:.2f} x {b['h']:.2f} mm, the package's is {a['w']:.2f} x {a['h']:.2f} mm"
     except Exception:                                 # no table, or its entry does not build: nothing to compare with
         return None
@@ -3902,15 +3908,39 @@ NUMBERING_NOTE = frozenset("pad pads pin pins terminal terminals land lands numb
 NUMBERING_HOW = frozenset("not no none neither is are were was be shown given printed marked labelled labeled indicated "
                           "assigned defined stated identified drawn anywhere".split())
 NUMBERING_WHERE = re.compile(r"\b(?:on|in|of|by)\s+(?:(?:the|this|that|a|an)\s+)?(?:drawing|datasheet|document|figure)\b")
+# ... and a clause that names the numbering names nothing else (review 2026-12-09, joined with no mark between them:
+# "land pattern not drawn pads not numbered", "terminal not drawn pad numbering not shown", "pads not drawn not
+# numbered", "the unnumbered pads are not drawn in the datasheet"): one kind of pad; no land pattern, layout or
+# drawing but where the numbering is missing (NUMBERING_WHERE); one "not" (none beside "unnumbered"); one verb, after
+# the numbering when a noun names it ("pad numbering not shown"); and "number of" counts the pads
+NUMBERING_OWNER = (frozenset({"pad", "pads"}), frozenset({"pin", "pins"}), frozenset({"terminal", "terminals"}),
+                   frozenset({"land", "lands"}))
+NUMBERING_THING = frozenset("drawing datasheet document figure layout pattern".split())
+NUMBERING_NOT = frozenset("not no none neither".split())
+NUMBERING_DONE = frozenset("shown given printed marked labelled labeled indicated assigned defined stated identified drawn "
+                           "numbered unnumbered".split())
+
+
+def _numbering_only(clause):
+    """A clause of an unresolved entry that names the numbering: does it say nothing else? (numbering_note)"""
+    if re.search(r"\bnumber\s+of\b", clause):          # "number of pads not given": a count, not a numbering
+        return False
+    ws = re.findall(r"[^\W\d_]+", NUMBERING_WHERE.sub(" ", clause))
+    first = next((p for p, w in enumerate(ws) if w.startswith("number") or w == "unnumbered"), None)
+    done = [p for p, w in enumerate(ws) if w in NUMBERING_DONE]
+    return first is not None and not any(w in NUMBERING_THING for w in ws) \
+        and sum(1 for owner in NUMBERING_OWNER if owner.intersection(ws)) <= 1 \
+        and sum(w in NUMBERING_NOT for w in ws) <= ("unnumbered" not in ws) \
+        and len(done) <= 1 and all(p >= first for p in done)
 
 
 def numbering_note(u):
     """Does an unresolved entry only say that the drawing numbers no pad? ("pad numbering (pads not numbered on the
     drawing)", "pin numbers not shown".) A word it does not know, or a digit, may be a second unknown: then no. So may
     a clause of its own (review 2026-12-07: "land pattern not drawn, pads not numbered", "terminal not drawn; pad
-    numbering not shown" were taken whole): split at every mark between words (, ; : / & + . - brackets) and at "nor",
-    each clause must name the numbering, or be a bracketed remark of how or where only (NUMBERING_HOW) right after
-    the numbering it qualifies."""
+    numbering not shown" were taken whole): split at every mark between words (, ; : / & + . - brackets), at a line
+    break or tab and at "nor", each clause must name the numbering and nothing else (_numbering_only), or be a
+    bracketed remark of how or where only (NUMBERING_HOW) right after the numbering it qualifies."""
     text = str(u if u is not None else "").lower()
     words = re.findall(r"[^\W\d_]+", text)
     if not words or re.search(r"\d", text) or not all(w in NUMBERING_NOTE for w in words):
@@ -3919,11 +3949,13 @@ def numbering_note(u):
     before = None                                     # the words of the last clause that named the numbering
     for m in re.finditer(r"\(([^()]*)\)|[^()]+", text):   # (a bracket left open: its words are a clause of their own)
         remark = m.group(1) is not None
-        for clause in re.split(r"[^\w\s'-]|_|\s-+\s|-{2,}|\bnor\b", m.group(1) if remark else m.group(0)):
+        for clause in re.split(r"[^\w\s'-]|_|\s-+\s|-{2,}|\bnor\b|[^\S \xa0]", m.group(1) if remark else m.group(0)):
             ws = re.findall(r"[^\W\d_]+", clause)
             if not ws:
                 continue
             if numbered(ws):
+                if not _numbering_only(clause):
+                    return False
                 before = ws
             elif not (remark and before and numbered(before[-1:])
                       and all(w in NUMBERING_HOW for w in re.findall(r"[^\W\d_]+", NUMBERING_WHERE.sub(" ", clause)))):
@@ -4772,6 +4804,10 @@ def mentions_part(texts, mpn, short=False, whole=False):
     return not short and numbering_key(texts, main) is not None
 
 
+# a number as one writes it (numbering_key): a sign, no zero padding it, a decimal point ("0.4", "125.", ".5", "-40")
+PLAIN_NUMBER = re.compile(r"[-+\u2212\u00b1]?(?:(?:0|[1-9]\d*)(?:\.\d*)?|\.\d+)")
+
+
 def numbering_key(texts, mpn):
     """A datasheet that never prints the part number whole can still spell it: its part-numbering key is one line
     with a sample number set out field by field ("0451 001. M R L": series, ampere code, quantity, packaging,
@@ -4782,17 +4818,21 @@ def numbering_key(texts, mpn):
       series: a key of another series, 0452 or 0154, says nothing), and every other field but one is the part's, in place;
     - the part's code in that one field has the sample's form (digit for digit, letter for letter, the same
       punctuation), is 3 characters or more and no plain number or word (002., 2R5, 4K7: "100" or "TR" is in any
-      text), and the document prints it as an entry of its list of codes: a word of its own on another line, where a
-      third line of the same shape (as far as the code) holds another code of that form, in the same place ("2.00
-      002. 125" with "3.00 003. 125 ..."; "2TE3 : ..." with "2WE3 : ..."). A code printed only in a sentence ("Rated up
-      to 125."), as a dimension ("+/- 0.4") or in a run of sizes on one line ("2.0X1.2 3.2X1.6") is no entry (review
-      2026-12-07: a later field that decides the land, named so, would let a sibling's sheet be read);
+      text; so is a number as one writes it, with no zero to pad it, "0.4" or "125.": review 2026-12-09, the rows
+      "Pad width 0.4" / "Pad pitch 0.5" of a dimension table made a column of them, and named a 0.4 mm pitch part
+      on its 0.5 mm sibling's sheet), and the document prints it as an entry of its list of codes: a word of its own
+      on another line, where a third line of the same shape (as far as the code) holds another code of that form, in
+      the same place ("2.00 002. 125" with "3.00 003. 125 ..."; "2TE3 : ..." with "2WE3 : ..."). A code printed only
+      in a sentence ("Rated up to 125."), as a dimension ("+/- 0.4") or in a run of sizes on one line ("2.0X1.2
+      3.2X1.6") is no entry (review 2026-12-07: a later field that decides the land, named so, would let a sibling's
+      sheet be read);
     - a sample of another length (0154 001. D R T L for 0154002.DRT) says nothing."""
     main = str(mpn or "").strip().upper()
     if not main or re.search(r"\s", main):
         return None
     lines = [ln.split() for t in texts or [] for ln in (t or "").upper().splitlines()]
     form = lambda s: re.sub(r"[A-Z]", "A", re.sub(r"\d", "9", s))
+    index, live = None, {}
     for i, toks in enumerate(lines):
         if not 3 <= len(toks) <= 10 or sum(map(len, toks)) != len(main) or "".join(toks) == main:
             continue
@@ -4807,16 +4847,37 @@ def numbering_key(texts, mpn):
         if len(other) != 1:
             continue
         code, sample = other[0]
-        if form(code) != form(sample) or len(code) < 3 or \
+        if form(code) != form(sample) or len(code) < 3 or PLAIN_NUMBER.fullmatch(code) or \
                 not (re.search(r"[^A-Z0-9]", code) or (re.search(r"\d", code) and re.search(r"[A-Z]", code))):
             continue
-        shape = lambda words, n: [form(w) for w in words[:n]]
-        for j, words in enumerate(lines):
-            for p in (p for p, w in enumerate(words) if w == code and j != i):
-                if any(k not in (i, j) and len(row) > p and row[p] != code and shape(row, p + 1) == shape(words, p + 1)
-                       for k, row in enumerate(lines)):
-                    return " ".join(toks), code
+        if index is None:                              # (built once, and only for a text with a key-like line)
+            index = _code_places(lines, form)
+        ids, places, where = index
+        if code not in live:                           # the places where the code stands beside another word
+            live[code] = [(j, ids[j][p]) for j, p in where.get(code, ()) if any(w != code for w in places[ids[j][p]])]
+        for j, place in live[code]:                    # ... on a third line: neither the key's nor the code's own
+            if j != i and any(w != code and (len(on) > 1 or i not in on) for w, on in places[place].items()):
+                return " ".join(toks), code
     return None
+
+
+def _code_places(lines, form):
+    """numbering_key's index of a text's words, so that its search for a column of codes takes one pass however many
+    lines hold the code (review 2026-12-09: a code on 6000 lines with no other code beside it took 5 s, each line
+    compared with every other): a place for each word of each line, shared by the words of lines of one shape as far
+    as that word (form: digit for digit, letter for letter) -> (each line's places, each place's words with the lines
+    they stand on, each word's (line, position) list)."""
+    tree, ids, places, where, forms = {}, [], {}, {}, {}
+    for j, words in enumerate(lines):
+        place, row = 0, []
+        for p, w in enumerate(words):
+            f = forms[w] if w in forms else forms.setdefault(w, form(w))
+            place = tree.setdefault((place, f), len(tree) + 1)
+            row.append(place)
+            places.setdefault(place, {}).setdefault(w, set()).add(j)
+            where.setdefault(w, []).append((j, p))
+        ids.append(row)
+    return ids, places, where
 
 
 # a status banner on a datasheet ("END OF LIFE", "Last Time Buy: 2027-03-31") or a drawing's title-block field
@@ -4896,18 +4957,20 @@ def not_a_datasheet(texts, rx=OTHER_DOC):
     None. A heading is a line that starts with the phrase, or a short line (60 characters or less) that holds it; a
     datasheet's "Evaluation Kit Available" banner or "see application note" link does not count, nor does a line that
     goes on with a running sentence (running_on: a datasheet's legal note wrapped as "... subject to a" / "specified
-    Product / Process Change Notification Method").
+    Product / Process Change Notification Method") below a line that says "datasheet" ("ICM-42688-P Datasheet"): a
+    letter with no title words its notice in such a sentence too ("... we hereby give" / "notification of the
+    discontinuation ...", review 2026-12-09), and it does not call itself a datasheet first.
     Web searches found these for parts in the 2026-10-23 run: AUIPS6011R an Infineon product discontinuation, DNA40U2200GU
     a Littelfuse order-quantity notification, EPM1270M256 the MAX II development board sheet; none has a drawing."""
     first = (list(texts or []) or [""])[0] or ""
-    before = ""
+    before, said = "", False
     for line in first[:400].splitlines():
         line = line.strip()
         m = rx.search(line)
         if m and len(line) <= 90 and (m.start() == 0 or len(line) <= 60) and not POINTER.search(line) \
-                and not running_on(before, line):
+                and not (said and running_on(before, line)):
             return f"the PDF opens as \"{m.group()}\", not a datasheet"
-        before = line
+        before, said = line, said or bool(re.search(r"\bdata\s?-?\s?sheet\b", line, re.I))
     return None
 
 

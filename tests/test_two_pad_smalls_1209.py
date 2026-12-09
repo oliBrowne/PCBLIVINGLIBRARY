@@ -49,6 +49,35 @@ def test_an_entry_only_about_the_numbering_is_still_settled():
         assert not D.numbering_note(u), u
 
 
+# review 2026-12-09 (review2_smalls item 3): the same with no mark between the two, joined by a line break, said in one
+# clause, or a count of the pads rather than their numbering
+JOINED_UNMARKED = ("land pattern not drawn pads not numbered", "pad layout not given pads not numbered",
+                   "terminal not drawn pad numbering not shown", "no land pattern in the datasheet pads not numbered",
+                   "land not printed numbering not printed", "land pattern not drawn\npads not numbered",
+                   "land pattern not drawn\tpads not numbered", "pads not numbered\nnot drawn",
+                   "pad numbering not shown land pattern not drawn", "land pattern not drawn-pads not numbered",
+                   "pad layout not given' pads not numbered", "the unnumbered pads are not drawn in the datasheet",
+                   "land pattern not given for the unnumbered pads", "land pattern of the unnumbered pads not shown",
+                   "no land pattern drawn for these unnumbered pads", "pads not drawn not numbered",
+                   "pad layout not defined in the datasheet for the numbered pads", "terminal not drawn pad numbering",
+                   "drawing of the land not given numbering not shown", "pads not drawn pad numbering",
+                   "pad numbering not shown\xa0land pattern not drawn", "number of pads not given",
+                   "number of terminals not stated in the datasheet", "number of lands not defined",
+                   "the number of pins is not given")
+
+
+def test_an_entry_that_joins_a_second_unknown_with_no_mark_between_them_is_kept_and_holds():
+    for u in JOINED_UNMARKED:
+        assert not D.numbering_note(u), u
+        res = D.process(_table(unresolved=[u]), "0154002.DRT", URL, two_pad="Fuse")
+        assert u in (res["spec"].get("unresolved") or []), (u, res["spec"].get("unresolved"))
+        # (the release check holds on both: an entry that names no pad is held as an open one, librarian)
+        assert DR.hold_reasons(res) or DR.open_unresolved(res["spec"]), u
+    for u in ("pad numbers (none given, not drawn)", "pads are not numbered in the datasheet", "lands not numbered",
+              "no pad numbering given", "pins not numbered on the drawing"):
+        assert D.numbering_note(u), u
+
+
 # ================================================================= POLARITY_SAID / POLARITY_LABEL: other words for a polarity
 
 POLAR_NOTES = ("pin-1 is the left pad", "the first pin is on the left", "Pad K on the left", "Pad A on the right",
@@ -136,6 +165,38 @@ def test_a_code_printed_only_as_a_word_elsewhere_never_names_the_part():
     assert D.numbering_key([], "0451002.MRL") is None and D.numbering_key([None, ""], "0451002.MRL") is None
 
 
+def test_a_plain_number_in_a_column_of_a_dimension_table_never_names_the_part():
+    # review 2026-12-09 (review2_smalls item 4): a dimension table's rows are of one shape, so the 0.4 mm pitch part
+    # was named on its 0.5 mm sibling's sheet; a sentence's end is no code either
+    key = "ABC1 C - 30 DS - 0.5 V"
+    for lines in (("Symbol Min Nom Max", "A 0.4 0.5 0.6", "B 0.2 0.3 0.4", "Pitch 0.5 mm"),
+                  ("Recommended land pattern", "Pad width 0.4", "Pad pitch 0.5", "Pad length 1.2"),
+                  ("b 0.4", "e 0.5"), ("0.4", "1.2", "30")):
+        assert D.numbering_key(_key_pages(*lines, key=key), "ABC1C-30DS-0.4V") is None, lines
+    for lines in (("Rated up to 125.", "Rated up to 250."), ("125. The fuse is tested", "260. Peak reflow")):
+        assert D.numbering_key(_key_pages(*lines), "0451125.MRL") is None, lines
+    assert D.numbering_key(_key_pages("0.20 0.40 15 100", "0.50 1.00 15 100", key="PTC12 L 0.20 YR"), "PTC12L0.50YR") is None
+    # a code padded with zeros, or in brackets, is still a code of the list
+    assert D.numbering_key(_key_pages("1.00 001. 125", "2.00 002. 125"), "0451002.MRL") == ("0451 001. M R L", "002.")
+    assert D.numbering_key(_key_pages("004. 4.00 125", "010. 10.0 125"), "0451010.MRL") == ("0451 001. M R L", "010.")
+    assert D.numbering_key(_key_pages("(3.0) 3.0 mm", "(4.0) 4.0 mm", key="DF12 (3.0) - 30 DP - 0.5 V (86)"),
+                           "DF12(4.0)-30DP-0.5V(86)") == ("DF12 (3.0) - 30 DP - 0.5 V (86)", "(4.0)")
+
+
+def test_a_code_on_thousands_of_lines_is_searched_in_one_pass():
+    # review 2026-12-09 (review2_smalls item 5): each line holding the code was compared with every other line, so a
+    # code on 6000 lines with no other code beside it took seconds, and a minute with the key on every 10th line
+    import time
+    key = "0451 001. M R L"
+    for text, want in (("\n".join([key] + ["X 002."] * 6000), None),
+                       ("\n".join(([key] + ["X 002."] * 9) * 600), None),
+                       ("\n".join([key] * 3000 + ["X 002."] * 3000), None),
+                       ("\n".join([key] + ["X 002."] * 6000 + ["X 003."]), (key, "002."))):
+        t = time.time()
+        assert D.numbering_key([text], "0451002.MRL") == want
+        assert time.time() - t < 3, time.time() - t
+
+
 # ================================================================= a fuse land read from its datasheet and #349's codes
 
 DS = "datasheet:https://www.example.com/fuse-datasheet.pdf"
@@ -181,6 +242,24 @@ def test_a_fuse_land_read_with_the_generic_symbol_is_held_on_a_size_the_bom_name
     assert L.chip_size_clash(std, {}, {"description": "Fuse 1206"}) is None
     assert "0603" in L.chip_size_clash(std, {}, {"description": "Fuse 0603"})
 
+
+
+def test_a_fuse_land_read_with_the_generic_symbol_is_held_on_a_size_the_part_search_describes():
+    """Second review 2026-12-09: the size check read the part search's package but never its description, and a
+    Mouser row has no package: '1206' in the description left a fuse read from its datasheet ready on a land of
+    another size."""
+    from ecadlib import librarian as L
+    st = {"footprint": {"source": DS}, "symbol": {"source": "standard:Fuse"}, "verify": []}
+    row = {"src_description": "FUSE BRD MNT 2A 125VAC 63VDC 1206"}
+    msg = L.chip_size_clash(st, {}, {}, row)
+    assert msg and "the part search description says 1206" in msg and "datasheet read" in msg, msg
+    assert msg in L.line_clashes(dict(st), {}, {}, row, "F")         # the hold the run writes
+    for desc in ("FUSE BRD MNT 2A 125VAC/VDC 2SMD", "Surface Mount Fuses OMF 125V 1.25A", ""):   # the won fuses' own
+        assert L.chip_size_clash(st, {}, {}, {"src_description": desc}) is None, desc
+    assert L.chip_size_clash(st, {}, {}) is None and L.chip_size_clash(st, {}, {}, None) is None
+    # a land with a size of its own is compared with the BOM's words only, as before
+    std = {"footprint": {"source": "standard:Fuse:Fuse_0603_1608Metric"}, "symbol": {"source": "standard:Fuse"}}
+    assert L.chip_size_clash(std, {}, {}, row) is None
 
 @lite
 def test_the_harness_parts_the_review_released_on_a_read_s_land_are_held(tmp_path, monkeypatch):
@@ -260,6 +339,23 @@ def test_a_plain_chip_or_square_end_fuse_is_still_one():
     assert SP.fuse_part("F1", "FUSE BOARD MOUNT 500MA 63VAC/VDC", "1206 (3216 Metric)", (long, "", "500mA"),
                         "0466.500NR")[0] == "Fuse"
     assert SP.fuse_part("F1", long, "", (), "0466.500NR")[0] == "Fuse"
+
+
+def test_a_long_run_of_spaces_in_a_fuse_s_description_takes_no_time():
+    # review 2026-12-09 (review2_smalls item 5): a terminal count, a cartridge size and DigiKey's "(Cartridge Style
+    # Excluded)" were each sought with two runs of spaces side by side, so 20 000 spaces after a "5" took 40 s
+    import time
+    from ecadlib import stdparts as SP
+    for said, line in (("FUSE BRD MNT 2A 5" + " " * 20000 + "y", ()), ("FUSE BRD MNT 2A 1/4" + " " * 20000 + "y", ()),
+                       ("FUSE BRD MNT 2A", ("5" + "\t" * 20000 + "y", ""))):
+        t = time.time()
+        assert SP.fuse_part("F1", said, "", line, "X")[0] == "Fuse"
+        assert time.time() - t < 3, time.time() - t
+    # ... and they still read what they did
+    assert SP.FUSE_TERMINALS.findall("2 - SMD, 3 terminal, 4pin, 0603 SMD") == ["2", "3", "4"]
+    assert SP.fuse_part("F1", "FUSE CRTRDGE 2A 5 mm x 20 mm", "", (), "X")[0] is None
+    assert SP.fuse_part("F1", "FUSE GLASS 1/4\" x 1-1/4\"", "", (), "X")[0] is None
+    assert SP.CARTRIDGE_EXCLUDED.sub("|", "Fuse Board Mount  (Cartridge Style Excluded) 1206") == "Fuse Board Mount  | 1206"
 
 
 # ================================================================= src_datasheet: a saved read, no API key

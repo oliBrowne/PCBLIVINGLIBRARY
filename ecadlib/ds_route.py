@@ -212,8 +212,9 @@ def package_tokens(text):
 
 
 _FAM_MIL = re.compile(r"(?<![A-Z0-9])(" + "|".join(sorted(FAMILY, key=len, reverse=True)) +
-                      r")(?:\s?-\s?|\s)?(\d{3})\s?-?\s?MILS?\b(?!\s?-?\s?STD)")
-_ANY_MIL = re.compile(r"(?<![\d./])((?:\d{3}\s?/\s?)*\d{3})\s?-?\s?MILS?\b(?!\s?-?\s?STD)")   # "208MIL", "150/208-mil"
+                      r")(?:\s?-\s?|\s)?(\d{3})\s?-?\s?MILS?\b(?!\s?-?\s?STD)(?!\s?-?\s?PITCH)")
+_ANY_MIL = re.compile(r"(?<![\d./])((?:\d{3}\s?/\s?)*\d{3})\s?-?\s?MILS?\b(?!\s?-?\s?STD)(?!\s?-?\s?PITCH)")   # "208MIL",
+#                                                       "150/208-mil"; not a pitch ("8-Lead PDIP (100 mil pitch)")
 MIL_TOL = 10                                          # "150-mil" and "154 mil", "200mil" and "208-mil": one body (the
                                                       # 5.3 mm EIAJ SOIC is printed both ways); 150, 173, 208 and 300
                                                       # stay apart

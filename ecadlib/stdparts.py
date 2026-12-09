@@ -2102,6 +2102,16 @@ _PKG_TOKEN = re.compile(r"(?<![A-Z0-9])(SOT|TSOT|SOD|SC|DO|TO|SM[ABCF]|D2PAK|DPA
                         r"(?:[-_ ]?(\d)L?)?(?![A-Z0-9]|[-_ ]?\d)")
 
 
+def _outline_of(name, outline):
+    """Is `outline` (a family and its number: 'SOT23', 'SC70', 'TO236') an outline of the table land `name`: a name
+    the tables give that land, or a package word of its own name (SOT-363_SC-70-6: SOT363, SC70)? A lead count
+    written after an outline number is no part of it: 'SOT-32-3' (NXP's SOT32, the TO-126, with three leads) read
+    as one word is SOT323, which is not that outline (review 2026-12-09: BD139's DigiKey device package)."""
+    o = _norm(outline)
+    return ALIASES.get(o) == name or DIODE_ALIASES.get(o) == name or \
+        any(_norm(t.group(1) + t.group(2)) == o for t in _PKG_TOKEN.finditer(str(name).upper()))
+
+
 def _beside_package(text, name, span):
     """The first word beside a package name (text[span]) that is not known to leave it the plain land `name`: another
     name of the same land ('DO-214AC, SMA'), a lead count (checked by the caller), 'SMD', 'package', a number, and
@@ -2132,22 +2142,32 @@ def _beside_package(text, name, span):
     return None
 
 
-def _count_first(text, start, have, slack=0):
+def _count_first(text, start, ok):
     """The lead count a distributor writes before a package name (text[start:]), '8-SOT-23' like '8-SOIC', when it
-    is not the land's `have`: eight leads are not the three-lead SOT-23. slack (_count_slack): one either way says
-    nothing on a land with a tab or an exposed pad (counted as a lead, or not). -> the count, or None."""
+    is none the land may be written with (ok: _counts_ok): eight leads are not the three-lead SOT-23. -> the count,
+    or None (none written, or a land that cannot be judged: ok empty)."""
     first = re.search(r"(?<![\w.])(\d{1,2})-\s*$", text[:start])
-    return int(first.group(1)) if first and have and abs(int(first.group(1)) - have) > slack else None
+    return int(first.group(1)) if first and ok and int(first.group(1)) not in ok else None
 
 
-def _count_slack(name):
-    """How far a lead count written before the package name may be from the land's pin count: one for a land with a
-    tab or an exposed pad ('4-SOT-89': the three leads and the tab), none for any other ('6-SOT-553' is not the
-    five-lead SOT-553, review 2026-12-09; '4-SOT-23' not the three-lead SOT-23). A land that cannot be judged: none."""
+def _counts_ok(name):
+    """The lead counts a distributor may write before the name of the table land `name` -> a set: its pin count
+    ('6-SOT-553' is not the five-lead SOT-553, review 2026-12-09; '4-SOT-23' not the three-lead SOT-23); on a land with
+    an exposed pad that count or one more (the pad counted as a pin); on a land with a tab its leads or one more (the
+    tab counted: '4-SOT-89' is SOT-89-3's three leads and tab, '3-DPAK' TO-252-2's two). Never one fewer (stdtable
+    review 2026-12-09: '4-DPAK', three leads and a tab, took the two-lead TO-252-2, and '2-SOT-89' SOT-89-3). A land
+    with no pin count: none (nothing to judge by); one whose tab cannot be judged: its pin count alone."""
+    e = packages().get(name) or {}
+    have = e.get("pin_count")
+    if not have:
+        return set()
     try:
-        return 1 if (packages().get(name) or {}).get("exposed_pad") or _tab_entry(name) else 0
+        tab = _tab_entry(name)
     except Exception:                                 # no pad table to judge a tab by: the exact count
-        return 0
+        return {have}
+    if tab:
+        return {len(tab[1]), len(tab[1]) + 1}
+    return {have, have + 1} if e.get("exposed_pad") else {have}
 
 
 # a part search's case counting its leads beside the tab, in DigiKey's brackets: 'D2PAK (5 Leads + Tab)'. Not
@@ -2170,9 +2190,9 @@ def leads_tab_clash(text, name):
 def count_first_clash(text, name):
     """_count_first for any package word of a part search's case text against the table land `name` the text is taken
     to name -> the count that is not the land's, or None."""
-    have, slack = (packages().get(name) or {}).get("pin_count"), _count_slack(name)
+    ok = _counts_ok(name)
     for m in PKG_WORD.finditer(str(text or "")):
-        n = _count_first(str(text), m.start(), have, slack)
+        n = _count_first(str(text), m.start(), ok)
         if n:
             return n
     return None
@@ -2201,6 +2221,9 @@ def named_package(text, diode=False, weak=False, kind=None, strict=False):
         name = ALIASES.get(key, "") if key in ALIASES else DIODE_ALIASES.get(key) if diode else None
         if key in ALIASES and name is None:
             return None, f"{m.group(0).strip()}: ambiguous"
+        if name and m.group(3) and not _outline_of(name, m.group(1) + m.group(2)):
+            return None, (f"{m.group(0).strip()}: the {m.group(1)}-{m.group(2)} outline with {m.group(3)} leads, not "
+                          f"{name}")
         if key in DIODE_ALIASES and not diode and key not in ALIASES:
             return None, f"{m.group(0).strip()}: a diode package name on a part that is not a diode"
         if key in DIODE_ALIASES and key not in ALIASES and not DIODE_ALIASES[key].endswith("_Horizontal") and \
@@ -2220,7 +2243,7 @@ def named_package(text, diode=False, weak=False, kind=None, strict=False):
             return None, f"{m.group(0).strip()} {other.group(0).strip()}: not the plain {name} land (another lead form or size)"
         said = [int(x) for c in LEAD_COUNT.finditer(rest) for x in c.groups() if x]
         have = (packages().get(name) or {}).get("pin_count") if name else None
-        first = _count_first(str(text), m.start(), have, _count_slack(name)) if name else None
+        first = _count_first(str(text), m.start(), _counts_ok(name)) if name else None
         said = said or ([first] if first else [])
         if name and have and said and have not in said:
             return None, (f"{m.group(0).strip()} with {said[0]} leads: {name} has {have}; name the package with its "
@@ -2555,7 +2578,7 @@ FUSE_PACKAGE_NOT = re.compile(r"(?i)hold(?:er|ers|r|rs)\b|\bhldrs?\b|\bclips?\b|
 WITH_HOLDER = re.compile(r"(?i)\bwith\s+holder\b")
 # how many terminals the text gives the part: '2SMD', '2-SMD', '3 terminal', '4 pin' (never a size: '0603 SMD'), and a
 # package named with its lead count ('8-SOIC', 'SOT-23-3')
-FUSE_TERMINALS = re.compile(r"(?i)(?<![\w.])(\d{1,2})\s*-?\s*(?:SMD|SMT|pins?|pos(?:itions?)?|leads?|term(?:inal)?s?|pads?|"
+FUSE_TERMINALS = re.compile(r"(?i)(?<![\w.])(\d{1,2})\s*(?:-\s*)?(?:SMD|SMT|pins?|pos(?:itions?)?|leads?|term(?:inal)?s?|pads?|"
                             r"poles?|contacts?)\b")
 FUSE_PACKAGE_LEADS = (re.compile(r"(?<![\w.])(\d{1,3})\s*-\s*[A-Za-z]"), re.compile(r"(?i)\b(?:T?SOT|TO|SC)-?\d+[A-Z]*-(\d+)\b"))
 # ... a transistor's or IC's package named with no lead count ('SOT-23', 'TO-220') has more than two
@@ -2567,10 +2590,10 @@ MANY_LEAD_PACKAGE = re.compile(r"(?i)\b(?:T?SOT|TO)-?\d+[A-Z]*\b(?!\s*-\s*\d)")
 # 'Fuse Board Mount (Cartridge Style Excluded) Surface Mount 1206'
 NOT_A_TWO_PAD_FUSE = re.compile(
     r"(?i)\bthermal|\bcut-?\s?offs?\b|\bTCOs?\b|\baxial|\bradial|\bthr(?:ough|u)[\s-]*holes?\b|\bTHT\b|\bPTH\b|\bleaded\b|"
-    r"\bT[RE]\s?5\b|\bcart(?:ridge)?s?\b|\bcrtrdge\b|\b[1-8]A[BG]\b|1/4\s*(?:\"|in\b|inch)?\s*[x×]\s*1-?1/4|"
-    r"(?<![\w.])(?:5|6\.3|6\.35|10|14|22)\s*(?:mm)?\s*[x×]\s*(?:15|20|25|30|31\.75|31\.8|32|38|51|58)\s*(?:mm)?(?![\w.])|"
+    r"\bT[RE]\s?5\b|\bcart(?:ridge)?s?\b|\bcrtrdge\b|\b[1-8]A[BG]\b|1/4\s*(?:(?:\"|in\b|inch)\s*)?[x×]\s*1-?1/4|"
+    r"(?<![\w.])(?:5|6\.3|6\.35|10|14|22)\s*(?:mm\s*)?[x×]\s*(?:15|20|25|30|31\.75|31\.8|32|38|51|58)\s*(?:mm)?(?![\w.])|"
     r"\bblades?\b|\bbolt|\blinks?\b")
-CARTRIDGE_EXCLUDED = re.compile(r"(?i)\(?\s*cartridge\s+style\s+excluded\s*\)?")
+CARTRIDGE_EXCLUDED = re.compile(r"(?i)(?:\(|(?<!\s))\s*cartridge\s+style\s+excluded\s*\)?")
 
 
 def fuse_part(designator, said, package="", line=(), mpn=""):
@@ -2874,10 +2897,14 @@ def names_only(text, land, group=False):
     """Does the text name a package, and is every package it names the land 'land' (a table name such as 'SOT-23')?
     -> (names one, all are it). group: a distributor's case group ('TO-236-3, SC-59, SOT-23-3', DigiKey's one value for
     the SOT-23 family): it must name the land, and no name it lists may be another land or an ambiguous one of the
-    tables; a name the tables do not know (SC-59) is part of the group."""
+    tables; a name the tables do not know (SC-59) is part of the group. An outline with its lead count after it is
+    the land only when the outline is the land's ('SOT-32-3' is not SOT-323: _outline_of)."""
     ok = {k for k, v in ALIASES.items() if v == land} | {_norm(land)}
     ok |= {k + "3" for k in ok if land in ("SOT-23",)}                  # 'SOT-23-3' / 'TO-236-3': the 3 leads of SOT-23
-    words = [_norm(m.group(0)) for m in PKG_WORD.finditer(str(text or ""))]
+    words = []
+    for m in PKG_WORD.finditer(str(text or "")):
+        w, cut = _norm(m.group(0)), re.sub(r"(?<=\d)([A-Za-z]{0,2})-\d+$", r"\1", m.group(0))
+        words.append("#" + w if w in ok and cut != m.group(0) and not _outline_of(land, cut) else w)
     if not group:
         return bool(words), bool(words) and all(w in ok for w in words)
     known = set(ALIASES) | set(DIODE_ALIASES) | set(AMBIGUOUS)

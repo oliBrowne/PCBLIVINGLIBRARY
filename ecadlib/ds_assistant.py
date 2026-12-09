@@ -516,7 +516,9 @@ def rejected(base, state):
     parser and checks as a paid read and was refused or held (a dimension that is not a number, a missing body outline,
     a pin count the package cannot have). -> [{"part", "id", "why"}], the newest answered read of each such part. The
     assistant was never told before: it saw the part held as "no symbol or footprint yet" and could not say why
-    (MCP test 2026-12-01: LMV321ILT and TP4057, both answered, both left unbuilt)."""
+    (MCP test 2026-12-01: LMV321ILT and TP4057, both answered, both left unbuilt). A part whose footprint another
+    source built is listed when its read failed (no symbol from it, or a copied answer that could not be set aside:
+    second review 2026-12-09, listed nowhere else); one that only waits for a read is waiting()'s."""
     b = Path(base)
     try:
         dirs = [p for p in b.iterdir() if p.is_dir() and (p / "answer.json").is_file() and kind_of(p.name) == "first"]
@@ -536,10 +538,10 @@ def rejected(base, state):
                 by_part[part] = (t, d.name)                            # differ from its MPN (review 2026-12-01)
     out = []
     for name, st in sorted((state or {}).items()):
-        if name not in by_part or not isinstance(st, dict) or st.get("footprint"):
+        if name not in by_part or not isinstance(st, dict):
             continue
         why = [t for t in st.get("tried") or [] if isinstance(t, str) and t.startswith(("datasheet: failed (", WAITING))]
-        if why:
+        if why and (not st.get("footprint") or why[-1].startswith("datasheet: failed (")):
             w = why[-1]
             if w.startswith(WAITING):                 # the read was asked again: why, and what it waits for
                 w = w[len("datasheet: "):]
