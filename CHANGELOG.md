@@ -692,6 +692,10 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   or a pin header, whose contacts are named by their place, is left as it is, and another family only when its numbers
   make a grid (a relay's coil A1/A2 among its contacts does not). With the file giving the pins, a second read is
   compared with the first without the balls either names only with their own number.
+- The benchmark scorer reads a no-connect pin named "N/C" (Diodes' AL8860: "7 | N/C | No Connection") as KiCad's
+  "NC". It took the slash for a pin with two functions, N and C, and sorted them to "CN", so a symbol with the
+  datasheet's own name failed on that pin, and an "N/C" pin that KiCad's symbol leaves out counted as a wrong extra
+  pin. Only the score changes; no part is built differently.
 
 ### Changed
 
