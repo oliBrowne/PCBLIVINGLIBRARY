@@ -1,0 +1,287 @@
+"""pin_text after the second review of the page read as it is laid out (2026-12-09, round 2).
+Run:  python3 -m tests.test_pin_text_review2_1209
+
+The second review made up more pages on which the laid-out reading (tests/test_pin_text_reading_1207.py) confirmed a
+pin list that may not be the part's. Each finding has its pages here, and they must stay held:
+  F1  two devices whose tables differ only by a NAME on one number (the fixed regulator's '4 BYP' and the adjustable
+      one's '4 ADJ', '4 PG' and '4 FB'): the guard looked only for a name printed with another number, so either
+      list agreed, whatever the part. A row that gives one of the read's numbers another name is a rival's row now:
+      under a version heading, under a device line, in a table titled 'X Pin Functions', beside the table, or in
+      the same table's other number column when that column prints the same pin numbers.
+  C   a footnote's mark glued to every name of the sibling's table ('IN+(1)') hid its rows from the guard.
+  -   a page set aside for a rival said 'no pin table found' and the drawing check went on as if no table had been
+      read. It is a doubt now, and it says which row.
+What must still agree stands beside each: one table alone, a drawing's labels, a second table that only shortens the
+names, a page footer, a heading."""
+from ecadlib import pin_text as PT
+from tests.test_pin_text_reading_1207 import _by_column, _has_pdfium, _pdf, _two_readings, _wrong_reads
+from tests.test_pin_text_review_1209 import CHARGER, CHARGER_FIRST, L511, R512, SOT
+
+FIRST = {1: "x\n", 2: "Pin Functions\nIN\nGND\nEN\nOUT\nBYP\nADJ\nFB\nPG\n"}         # as pypdf hands the table over
+
+
+def _laid(text, pins, first=FIRST, **k):
+    """check_pdf's verdict when the first reading finds no table and the pages laid out read `text` (page 2, or
+    {page: text})."""
+    return _two_readings(first, {1: "x", 2: text} if isinstance(text, str) else text, pins, **k)
+
+
+# ---- F1: a sibling's table that gives one of the numbers another name --------------------------------------------------
+
+WHAT = {"IN": "Supply input", "GND": "Ground", "EN": "Enable input", "OUT": "Output"}
+IO = {"VDD": "P", "OUTH": "O", "OUTL": "O", "GND": "G", "IN-": "I", "IN+": "I", "OUT": "O"}        # (UCC27511's and UCC27512's pins)
+
+
+def _ldo(four):
+    return [(1, "IN"), (2, "GND"), (3, "EN"), (4, four), (5, "OUT")]
+
+
+def _rows(four, row="{n} {nm} {what}"):
+    return "".join(row.format(n=n, nm=nm, what=WHAT.get(nm, "see text")) + "\n" for n, nm in _ldo(four))
+
+
+def _siblings(a, b):
+    """The pages a datasheet may print two versions' tables on, the first with `a` on pin 4 and the second with `b`."""
+    head = "NO. NAME DESCRIPTION\n"
+    both = lambda row: _rows(a, row) + "Adjustable version\n" + _rows(b, row)
+    return [
+        ("a heading for each version", "Pin Functions\nFixed version\n" + head + _rows(a) + "Adjustable version\n" + head + _rows(b)),
+        ("a device line over each", "Pin Functions\n" + head + "LDOX5205-3.3\n" + _rows(a) + "LDOX5205-ADJ\n" + _rows(b)),
+        ("nothing between them", "Pin Functions\n" + head + _rows(a) + _rows(b)),
+        ("titled 'X Pin Functions'", "LDOX5205 Pin Functions\n" + head + _rows(a) + "LDOX5206 Pin Functions\n" + head + _rows(b)),
+        ("titled 'Pin Functions - X'", "Pin Functions - LDOX5205\n" + head + _rows(a) + "Pin Functions - LDOX5206\n" + head + _rows(b)),
+        ("a type column before the names", "Pin Functions\nNO. I/O NAME DESCRIPTION\n" + both("{n} I {nm} {what}")),
+        ("name first", "Pin Functions\nNAME NO. DESCRIPTION\n" + both("{nm} {n} {what}")),
+        ("name first, a footnote's mark", "Pin Functions\nNAME NO. DESCRIPTION\n" + both("{nm} (1) {n} {what}")),
+        ("a footnote's mark after the names", "Pin Functions\n" + head + both("{n} {nm} (1) {what}")),
+        ("a dash column before the names", "Pin Functions\n" + head + both("{n} - {nm} {what}")),
+        ("the second table name first", "Pin Functions\n" + head + _rows(a) + "Adjustable version\nNAME NO.\n" + _rows(b, "{nm} {n} {what}")),
+        ("side by side", "Pin Functions\nNO. NAME I/O NO. NAME I/O\n"
+         + "".join(f"{n} {x} I {n} {y} I\n" for (n, x), (_, y) in zip(_ldo(a), _ldo(b)))),
+    ]
+
+
+PAIRS = (("BYP", "ADJ"), ("PG", "FB"), ("BYP", "FB"), ("NR/SS", "FB"), ("NC", "ADJ"))
+
+
+def test_a_sibling_that_gives_a_number_another_name_is_seen():
+    """The fixed version's table and the adjustable one's on one page, every row the same but pin 4's name. Either
+    list agreed with its table and the other table was not seen (review 2, F1). Which table is this part's is not in
+    the rows: neither list agrees, whatever the part number, whichever table comes first."""
+    for a, b in PAIRS + tuple((y, x) for x, y in PAIRS):
+        for what, text in _siblings(a, b):
+            for four in (a, b):
+                for part in (None, "LDOX5205-3.3DBVR", "LDOX5206DBVR"):
+                    v = _laid(text, _ldo(four), pin_count=5, blank=True, part=part)
+                    assert v["status"] != "agreed", (a, b, what, four, part, v)
+
+
+def test_each_of_those_tables_alone_is_still_read():
+    """The pages above are held for their second table, not for their form: one table alone agrees with its own list
+    and with no wrong one."""
+    forms = (("NO. NAME DESCRIPTION", "{n} {nm} {what}"), ("NO. I/O NAME DESCRIPTION", "{n} I {nm} {what}"),
+             ("NAME NO. DESCRIPTION", "{nm} {n} {what}"), ("NAME NO. DESCRIPTION", "{nm} (1) {n} {what}"),
+             ("NO. NAME DESCRIPTION", "{n} {nm} (1) {what}"), ("NO. NAME DESCRIPTION", "{n} - {nm} {what}"))
+    for four in ("BYP", "ADJ", "PG", "FB", "NR/SS"):
+        for head, row in forms:
+            text = "Pin Functions\nFixed version\n" + head + "\n" + _rows(four, row)
+            v = _laid(text, _ldo(four), pin_count=5, blank=True)
+            assert v["status"] == "agreed" and "laid out" in v["where"], (four, row, v)
+            for bad, wrong in _wrong_reads(_ldo(four)):
+                assert _laid(text, wrong, pin_count=5, blank=True)["status"] != "agreed", (four, row, bad)
+
+
+def test_the_rival_is_said_and_it_is_a_doubt():
+    """A page set aside for a rival came back as 'no pin table found in the text layer', with no doubt: the person
+    read that there was no table, and the pinout drawing was checked next as if none had been read. It is a doubt
+    that says what the page prints."""
+    text = "Pin Functions\nFixed version\nNO. NAME DESCRIPTION\n" + _rows("BYP") + "Adjustable version\nNO. NAME DESCRIPTION\n" + _rows("ADJ")
+    v = _laid(text, _ldo("BYP"), pin_count=5, blank=True)
+    assert v["status"] == "unchecked" and v.get("doubt") and v.get("page") == 2, v
+    assert "laid out" in v["why"] and "gives pin 4 another name" in v["why"] and "4 ADJ" in v["why"], v
+    assert "which table is this part's is not in the text" in v["why"], v
+    # a name with another number, as before, and now said
+    v = _two_readings({1: "x\n", 2: "Pin Functions\nVDD\nIN+\nIN-\nGND\nOUT\n"},
+                      {1: "x", 2: "Pin Functions - A\nNO. NAME\n" + "".join(f"{n} {nm}\n" for n, nm in L511)
+                       + "Pin Functions - B\nNO. NAME\n" + "".join(f"{n} {nm}\n" for n, nm in R512)}, L511, pin_count=6, blank=True)
+    assert v["status"] == "unchecked" and v.get("doubt") and "other numbers" in v["why"] and v.get("page") == 2, v
+
+
+# One table, a number column for each version of the device (Micrel's MIC5205 prints it so), a dash where a version
+# has no such pin. The two columns print the same pin numbers: the same package.
+VERSIONS = ("Pin Description\nPin No. Pin No. Pin Name Pin Function\nFixed Adjustable\n1 1 IN Supply Input\n2 2 GND Ground\n"
+            "3 3 EN Enable/Shutdown\n4 — BYP Reference Bypass\n— 4 ADJ Adjust Input\n5 5 OUT Regulator Output\n")
+
+
+def test_a_number_column_for_each_version_is_not_settled():
+    """'4 - BYP' and '- 4 ADJ' in one table whose two number columns print the very same pin numbers: the fixed and
+    the adjustable version of one package. The column with a dash was taken for a package without that pin, and
+    either list agreed (review 2, B2). A column that prints OTHER pin numbers is another package's, as before."""
+    for four in ("BYP", "ADJ"):
+        assert PT.check({2: VERSIONS}, _ldo(four), pin_count=5, blank=True)["status"] == "agreed"      # (the plain reading: as on main)
+        for part in (None, "MICX5205-3.3YM5", "MICX5205YM5"):
+            v = _laid(VERSIONS, _ldo(four), pin_count=5, blank=True, part=part)
+            assert v["status"] != "agreed" and v.get("doubt") and "another column" in v["why"], (four, part, v)
+    # with one version's rows only, the table is one device's
+    one = VERSIONS.replace("— 4 ADJ Adjust Input\n", "")
+    assert _laid(one, _ldo("BYP"), pin_count=5, blank=True)["status"] == "agreed"
+    # Microchip's MCP73831: a DFN column (8 pins and the pad) and a SOT-23-5 column: two packages, other numbers
+    v = _two_readings(CHARGER_FIRST, {1: "x", 2: CHARGER}, SOT, pin_count=5, blank=True)
+    assert v["status"] == "agreed" and v["column"] == 1, v
+    # two packages with as many pins each, numbered otherwise, one of them without the pin: not the same numbers on
+    # the same rows, but the same set of numbers. Which column is this part's is not in the rows either
+    two = ("Pin Functions\nNAME SOT-23 SC70\nIN 1 5\nGND 2 2\nEN 3 4\nNC 4 —\nFB — 3\nOUT 5 1\n")
+    v = _laid(two, [(1, "IN"), (2, "GND"), (3, "EN"), (4, "NC"), (5, "OUT")], pin_count=5, blank=True)
+    assert v["status"] != "agreed", v
+
+
+# ---- what is no rival ----------------------------------------------------------------------------------------------------
+
+AMP_FIRST = {1: "x\n", 2: "Pin Functions\nGND\nIN-\nIN+\nOUT\nREF\nVS\n"}
+AMP = ("Pin Configuration and Functions\nOUT 1 6 VS\nGND 2 5 REF\nIN+ 3 4 IN-\nNot to scale\nFigure 1. DBV Package 6-Pin SOT-23 Top View\n"
+       "Table 1. Pin Functions\nPIN\nTYPE DESCRIPTION\nNAME SOT-23 SC70\nGND 2 2 Analog Ground\nIN- 4 5 Analog input Inverting input\n"
+       "IN+ 3 4 Analog input Noninverting input\nOUT 1 6 Analog output Output voltage\nREF 5 1 Analog input Reference input\n"
+       "VS 6 3 Analog Power supply\n4 Submit Document Feedback Copyright 2023\n")
+
+
+def test_a_drawings_labels_name_the_number_they_stand_next_to():
+    """A drawing's line 'OUT 1 6 VS' names pin 1 OUT and pin 6 VS (TI's INA181 page, laid out). Read by a symbol that
+    leaves the output without a name (KiCad's), the line names no pin of the read: it is not a row that calls pin 6
+    'OUT'. A line that calls pin 1 by the name the read gives pin 5 is one."""
+    kicad = [(1, ""), (2, "GND"), (3, "+"), (4, "-"), (5, "REF"), (6, "V+")]
+    v = _two_readings(AMP_FIRST, {1: "x", 2: AMP}, kicad, part="AMPX181A1IDBVR", package=("SOT-23-6",))
+    assert v["status"] == "agreed" and "laid out" in v["where"], v
+    v = _two_readings(AMP_FIRST, {1: "x", 2: AMP.replace("OUT 1 6 VS\n", "REF 1 6 VS\n")}, kicad, part="AMPX181A1IDBVR",
+                      package=("SOT-23-6",))
+    assert v["status"] != "agreed" and v.get("doubt"), v
+
+
+PORTS = [(1, "VDD"), (2, "RA5"), (3, "RA4"), (4, "RA3/~{MCLR}/VPP"), (5, "RA2"), (6, "RA1/ICSPCLK"), (7, "RA0/ICSPDAT"), (8, "VSS")]
+PORT_TABLE = ("Pin Description\nNO. NAME FUNCTION\n1 VDD Positive supply\n2 RA5 Port A bit 5\n3 RA4 Port A bit 4\n"
+              "4 RA3/MCLR/VPP Master clear\n5 RA2 Port A bit 2\n6 RA1/ICSPCLK Programming clock\n7 RA0/ICSPDAT Programming data\n"
+              "8 VSS Ground\n")
+ALLOCATION = ("TABLE 1: 8-PIN ALLOCATION TABLE\nI/O 8-Pin Timers PWM\nRA0 7 — PWM2\nRA1 6 — PWM1\nRA2 5 T0CKI PWM3\nRA3 4 T1G —\n"
+              "RA4 3 T1G PWM2\nRA5 2 T1CKI PWM1\nVDD 1 — —\nVSS 8 — —\n")
+PORT_FIRST = {1: "x\n", 2: "Pin Description\nVDD\nRA5\nRA4\nRA2\nVSS\n"}
+
+
+def test_a_second_table_that_shortens_the_names_is_no_rival():
+    """Microchip's PIC12F1572 prints an allocation table under the pinout: 'RA0 7', where the read calls pin 7
+    'RA0/ICSPDAT'. A name that is one of the names the read gives that number is the same pin. Another name is not."""
+    v = _two_readings(PORT_FIRST, {1: "x", 2: PORT_TABLE + ALLOCATION}, PORTS, pin_count=8, blank=True)
+    assert v["status"] == "agreed" and "laid out" in v["where"], v
+    for other in ("RB0 7 — PWM2", "ICSPCLK 7 — PWM2", "RA 7 — PWM2"):
+        v = _two_readings(PORT_FIRST, {1: "x", 2: PORT_TABLE + ALLOCATION.replace("RA0 7 — PWM2", other)}, PORTS, pin_count=8, blank=True)
+        assert v["status"] != "agreed", (other, v)
+    assert PT._name_parts("RA0/ICSPDAT") == {"RA0ICSPDAT", "RA0", "ICSPDAT"}
+    assert PT._name_parts("SDA (MOSI)") == {"SDA(MOSI)", "SDA", "MOSI"} and PT._name_parts("OUT A") == {"OUTA"}
+
+
+LINES = [(1, "C1+"), (2, "V+"), (3, "C1-"), (4, "GND"), (5, "T1OUT"), (6, "R1IN"), (7, "VCC"), (8, "V-")]
+LINE_FIRST = {1: "x\n", 2: "Pin description\nC1+\nV+\nC1-\nGND\nT1OUT\nR1IN\nVCC\nV-\n"}
+
+
+def _line_table(row="{n} {nm} see text"):
+    return "".join(row.format(n=n, nm=nm) + "\n" for n, nm in LINES)
+
+
+def test_a_heading_a_footer_and_a_wrapped_row_are_no_rows_of_a_rival():
+    """What stands round a real pin table laid out: the section's numbered heading ('1 Pin configuration', ST's
+    ST3232), the page's footer ('DocID8784 Rev 7 3/14'; Diodes' 'AP2125 2 of 25 May 2016'), a caption, a description
+    that starts with a number and a unit, a row whose name the layout put on another line. None gives a pin
+    another name."""
+    for head, row, around in (
+            ("Pin n° Symbol Name and function", "{n} {nm} see text",
+             ("1 Pin configuration\nFigure 1. Pin connection\n", "DocID1234 Rev 7 3/14\n")),
+            ("Pin n° Symbol Name and function", "{n} {nm} see text", ("LINEX232 Pin configuration\n", "LINEX232 2 of 25 May 2016\n")),
+            ("Symbol Pin Name and function", "{nm} {n} see text", ("TABLE 2 PIN ASSIGNMENT\n", "LINEX232 2 of 25 May 2016\n")),
+            ("Symbol Pin Name and function", "{nm} {n} see text", ("FIGURE 2 TOP VIEW\n", "Document Number: 12345 Rev. 4\n")),
+            ("Symbol Pin Name and function", "{nm} {n} see text", ("", "3 I/O Channel 4 in/out\nCH A4\n")),
+            ("Pin n° Symbol Name and function", "{n} {nm} see text", ("", "5 V CMOS logic levels\n2 MHz PWM operation\n")),
+    ):
+        text = around[0] + "Table 2. Pin description\n" + head + "\n" + _line_table(row) + around[1]
+        v = _two_readings(LINE_FIRST, {1: "x", 2: text}, LINES, pin_count=8, blank=True)
+        assert v["status"] == "agreed" and "laid out" in v["where"], (text, v)
+    # a row of the same form that calls a pin otherwise is one
+    for head, row, extra in (("Pin n° Symbol Name and function", "{n} {nm} see text", "4 SHDN see text\n"),
+                             ("Symbol Pin Name and function", "{nm} {n} see text", "SHDN 4 see text\n"),
+                             ("Pin n° Type Symbol Name and function", "{n} I {nm} see text", "4 I SHDN see text\n")):
+        text = "Table 2. Pin description\n" + head + "\n" + _line_table(row) + extra
+        v = _two_readings(LINE_FIRST, {1: "x", 2: text}, LINES, pin_count=8, blank=True)
+        assert v["status"] != "agreed", (text, v)
+
+
+def test_what_looks_like_a_pins_name():
+    for word in ("ADJ", "BYP", "FB", "PG", "NC", "1OUT", "IN+", "IN-", "/CS", "CS#", "nRESET", "xSHDN", "VCC", "A0", "NR/SS",
+                 "~{MCLR}", "V+", "RA0", "OUT(1)", "P1.0", "1A", "2Y"):
+        assert PT._pin_like(word), word
+    for word in ("Pin", "pin", "October", "page", "DocID8784", "2022", "3/14", "V", "A", "5", "to", "of", "Output", "kV", "MHz",
+                 "mA", "", "-", "—", "(1)", "see", "Rev", "3.3V", "2.5"):
+        assert not PT._pin_like(word), word
+
+
+# ---- C: a footnote's mark glued to the sibling's names ---------------------------------------------------------------------
+
+def test_a_footnotes_mark_glued_to_the_siblings_names_does_not_hide_them():
+    """The page laid out glues a raised '(1)' to the name before it: 'IN+(1)'. With the mark on every name of the
+    sibling's table, none of its rows named a pin of the read, and the part's list agreed (review 2, C1 and C2)."""
+    head = "Pin Configuration and Functions\nPin Functions\n"
+    first = {1: "x\n", 2: "Pin Functions\nVDD\nIN+\nIN-\nGND\nOUTH\nOUTL\n"}
+    stacked = (head + "UCCX7511\nNO. NAME I/O\n" + "".join(f"{n} {nm} {IO[nm]}\n" for n, nm in L511)
+               + "UCCX7512\nNO. NAME I/O\n" + "".join(f"{n} {nm}(1) {IO[nm]}\n" for n, nm in R512))
+    beside = head + "NO. NAME I/O NAME NO. I/O\n" + "".join(f"{a[0]} {a[1]} {IO[a[1]]} {b[1]}(1) {b[0]} {IO[b[1]]}\n"
+                                                           for a, b in zip(L511, R512))
+    for what, text in (("one under the other", stacked), ("side by side", beside)):
+        for part in (None, "UCCX7511DBVR", "UCCX7512DRSR"):
+            v = _two_readings(first, {1: "x", 2: text}, L511, pin_count=6, blank=True, part=part)
+            assert v["status"] != "agreed", (what, part, v)
+    assert PT._unmarked("IN+(1)") == "IN+" and PT._unmarked("GND(12)") == "GND" and PT._unmarked("(1)") == "(1)"
+    assert PT._unmarked("IO(3") == "IO(3" and PT._unmarked("VDD") == "VDD"
+    # a read whose own names end in a bracketed number is compared as it is written, too
+    io = [(1, "IO(1)"), (2, "IO(2)"), (3, "GND"), (4, "VCC")]
+    table = "Pin Functions\nNO. NAME\n1 IO(1)\n2 IO(2)\n3 GND\n4 VCC\n"
+    first = {1: "x\n", 2: "Pin Functions\nGND\nVCC\n"}
+    assert _two_readings(first, {1: "x", 2: table}, io, pin_count=4, blank=True)["status"] == "agreed"
+    swapped = table + "Pin Functions - other\nNO. NAME\n1 IO(2)\n2 IO(1)\n3 GND\n4 VCC\n"
+    assert _two_readings(first, {1: "x", 2: swapped}, io, pin_count=4, blank=True)["status"] != "agreed"
+
+
+# ---- the same on PDF bytes -------------------------------------------------------------------------------------------------
+
+def _cell_by_cell(tables, top=700):
+    """A page of pin tables (heading, [(name, number, I/O, description)]), each written column by column (_by_column),
+    so that pypdf hands over every name, then every number: no line has a pin's name and its number."""
+    items = [(72, top + 60, 12, "Pin Functions")]
+    for heading, rows in tables:
+        items += [(72, top + 40, 10, heading)] + _by_column(rows, top=top)
+        top -= 20 * len(rows) + 70
+    return _pdf(items)
+
+
+def test_two_versions_tables_in_a_pdf_written_cell_by_cell_are_not_settled():
+    """The same on PDF bytes: pypdf gives the cells column by column, the page laid out gives the rows."""
+    if not _has_pdfium():
+        return
+    rows = lambda four: [(nm, str(n), "I", WHAT.get(nm, "see text")) for n, nm in _ldo(four)]
+    one = _cell_by_cell([("Fixed version", rows("BYP"))])
+    v = PT.check_pdf(one, _ldo("BYP"), pin_count=5, blank=True)
+    assert v["status"] == "agreed" and "laid out" in v["where"], v
+    two = _cell_by_cell([("Fixed version", rows("BYP")), ("Adjustable version", rows("ADJ"))])
+    for four in ("BYP", "ADJ"):
+        for part in (None, "LDOX5205-3.3DBVR", "LDOX5206DBVR"):
+            v = PT.check_pdf(two, _ldo(four), pin_count=5, blank=True, part=part)
+            assert v["status"] == "unchecked" and v.get("doubt") and "another name" in v["why"], (four, part, v)
+
+
+if __name__ == "__main__":
+    import sys
+    failed = 0
+    for name, fn in list(globals().items()):
+        if name.startswith("test_") and callable(fn):
+            try:
+                fn()
+                print("ok   ", name)
+            except Exception as e:                      # noqa: BLE001
+                failed += 1
+                print("FAIL ", name, repr(e)[:300])
+    sys.exit(1 if failed else 0)
