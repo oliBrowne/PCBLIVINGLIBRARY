@@ -4768,7 +4768,11 @@ def numbering_key(texts, mpn):
       series: a key of another series, 0452 or 0154, says nothing), and every other field but one is the part's, in place;
     - the part's code in that one field has the sample's form (digit for digit, letter for letter, the same
       punctuation), is 3 characters or more and no plain number or word (002., 2R5, 4K7: "100" or "TR" is in any
-      text), and the document prints it as a word of its own on another line;
+      text), and the document prints it as an entry of its list of codes: a word of its own on another line, where a
+      third line of the same shape (as far as the code) holds another code of that form, in the same place ("2.00
+      002. 125" with "3.00 003. 125 ..."; "2TE3 : ..." with "2WE3 : ..."). A code printed only in a sentence ("Rated up
+      to 125."), as a dimension ("+/- 0.4") or in a run of sizes on one line ("2.0X1.2 3.2X1.6") is no entry (review
+      2026-12-07: a later field that decides the land, named so, would let a sibling's sheet be read);
     - a sample of another length (0154 001. D R T L for 0154002.DRT) says nothing."""
     main = str(mpn or "").strip().upper()
     if not main or re.search(r"\s", main):
@@ -4792,8 +4796,12 @@ def numbering_key(texts, mpn):
         if form(code) != form(sample) or len(code) < 3 or \
                 not (re.search(r"[^A-Z0-9]", code) or (re.search(r"\d", code) and re.search(r"[A-Z]", code))):
             continue
-        if any(code in words for j, words in enumerate(lines) if j != i):
-            return " ".join(toks), code
+        shape = lambda words, n: [form(w) for w in words[:n]]
+        for j, words in enumerate(lines):
+            for p in (p for p, w in enumerate(words) if w == code and j != i):
+                if any(k not in (i, j) and len(row) > p and row[p] != code and shape(row, p + 1) == shape(words, p + 1)
+                       for k, row in enumerate(lines)):
+                    return " ".join(toks), code
     return None
 
 

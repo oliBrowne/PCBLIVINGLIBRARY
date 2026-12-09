@@ -88,3 +88,48 @@ def test_words_that_name_no_terminal_still_mark_no_polarity():
     for lab in ("4.24 x 3.81 pad (left)", "left pad", "right", "terminal", "pad", "", None, "B2", "2A"):
         res = D.process(_table(pads=[_pad(-3.19, label=lab), _pad(3.19)]), "X", URL, two_pad="Fuse")
         assert _numbers(res["spec"]) == ["1", "2"], lab
+
+
+# ================================================================= numbering_key: the code as an entry of the list of codes
+
+def _key_pages(*lines, key="0451 001. M R L"):
+    from tests.test_numbering_key_1207 import HEAD
+    return [HEAD + "\n".join(lines) + "\n", "Part Numbering System\n" + key + "\nSeries Amp Code Quantity Packaging\n"]
+
+
+def test_a_numbering_key_names_the_part_by_a_code_in_the_column_of_codes():
+    # the real 451 sheet's text layer (Littelfuse, 2025): the 1 A row comes out broken ("1. 0 0 0 01. 125 ..."), so the
+    # sample's own code 001. is printed nowhere but in the key; the 2 A code stands where the other rows' codes stand
+    real = ("1. 0 0 0 01. 125 0.0780 0.6029 - x x x x x x", "1 .50 01. 5 125 0.0630 0.853 - x x x - x x", "2.00 002. 125",
+            "50A @125VAC/VDC", "2.50 02.5 125 0.0286 1 .029 - x x x x x x", "3.00 003. 125 0.0227 1 .650 - x x x - x x",
+            "4.00 004. 125 0.0160 3.152 - x x x x x x", "10.0 010. 125")
+    pages = _key_pages(*real)
+    assert D.numbering_key(pages, "0451002.MRL") == ("0451 001. M R L", "002.")
+    assert D.mentions_part(pages, "0451002.MRL") is True
+    assert D.numbering_key(pages, "0451004.MRL") == ("0451 001. M R L", "004.")
+    assert D.numbering_key(_key_pages("1.00 001. 125", "2.00 002. 125"), "0451002.MRL") == ("0451 001. M R L", "002.")
+    # codes in the first column, the reel codes of a tantalum's key
+    assert D.numbering_key(_key_pages("002. 2.00 125", "003. 3.00 125"), "0451002.MRL") is not None
+    assert D.numbering_key(["ORDERING INFORMATION\n293D 107 X9 010 D 2WE3\n2TE3 : 7 in reel\n2WE3 : 13 in reel\n"],
+                           "293D107X9010D2TE3") == ("293D 107 X9 010 D 2WE3", "2TE3")
+
+
+def test_a_code_printed_only_as_a_word_elsewhere_never_names_the_part():
+    cases = [
+        (_key_pages("1.00 001. 125", "Rated up to 125."), "0451125.MRL"),                   # a sentence's end
+        (_key_pages("2.00 002. 125"), "0451002.MRL"),                                       # one row: no column
+        (_key_pages("1.00 001. 125", "Amp code 002. on request"), "0451002.MRL"),          # another line's shape
+        (_key_pages("1.00 001. 125", "2.00 x 002. 125"), "0451002.MRL"),                    # another place in the row
+        (_key_pages("1.00 001. 125", "0453 002. M R L"), "0451002.MRL"),                    # another series' key
+        (_key_pages("2.00 002. 125", "2.00 002. 125"), "0451002.MRL"),                      # the same row twice
+        (_key_pages("Tolerance +/- 0.4", "0.5 pitch", key="ABC1 C - 30 DS - 0.5 V"), "ABC1C-30DS-0.4V"),   # a dimension
+        (_key_pages("2.0X1.2 3.2X1.6", key="ABCD12 3.2X1.6 - 100 T"), "ABCD122.0X1.2-100T"),  # sizes on one line
+        (_key_pages("S12 S16 S20", key="ABCD12 S16 - 100 T"), "ABCD12S12-100T"),
+        (_key_pages("S2R G2H", key="ABCD1 S2R - TB"), "ABCD1G2H-TB"),
+        (_key_pages("stack heights (3.0) (3.5) (4.0)", key="DF40 HC (3.0) - 30 DS - 0.4 V (51)"), "DF40HC(4.0)-30DS-0.4V(51)"),
+        (_key_pages("12.000MHZ 16.000MHZ", key="ABM8 - 12.000MHZ - B2 - T"), "ABM8-16.000MHZ-B2-T"),
+        (_key_pages("1R0 2R5 6R3", key="1206 X 103 K 2R5"), "1206X103K6R3"),
+    ]
+    for pages, mpn in cases:
+        assert D.numbering_key(pages, mpn) is None, (mpn, pages[0][-80:])
+    assert D.numbering_key([], "0451002.MRL") is None and D.numbering_key([None, ""], "0451002.MRL") is None
