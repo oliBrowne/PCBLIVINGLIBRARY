@@ -1081,7 +1081,7 @@ def check(pages, spec, part=None, shapes=None, values=(), pictures=None):
                     "why": f"page {pg} prints solder lands beside solder paste or solder resist, as a legend's entries "
                            "or as the captions of two drawings: which outline or drawing the dimensions measure is "
                            "not read"}
-    two ="the PDF prints {} land drawings with different numbers, so the text cannot show which one is this part's"
+    two = "the PDF prints {} land drawings with different numbers, so the text cannot show which one is this part's"
     drawn = {tuple(sorted(n[1] for n in r)) for _, _, r in found if len(r) >= 3}
     one = by_value(pages, found, values) if len(found) > 1 else None
     if not isinstance(one, tuple) and len(drawn) > 1:
