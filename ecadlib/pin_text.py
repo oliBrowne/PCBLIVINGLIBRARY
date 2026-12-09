@@ -1782,6 +1782,22 @@ def _pin_like(word):
     return bool(_PIN_LIKE.match(w)) and any(c.isalpha() and c.isupper() for c in w) and not re.fullmatch(r"\d+\.\d+[A-Z]*", w)
 
 
+_NAME_WORD = re.compile(r"^[A-Z][A-Za-z0-9+\-]{1,11}$")
+# what a number counts or measures ('8 Pin', '2 Wire', '3 MHz'), what a line refers to ('Table 2', 'Note 1')
+_NO_NAME = re.compile(r"(?i)^(?:pins?|leads?|balls?|pads?|tables?|figures?|fig|notes?|pages?|rev|sheets?|sections?|steps?|"
+                      r"[kmg]?hz|[km]?ohms?|volts?|amps?|watts?|bits?|bytes?|wires?|channels?|phases?|ports?|layers?|"
+                      r"years?|days?|hours?|minutes?|seconds?|times?|degrees?|percent)$")
+
+
+def _name_word(word):
+    """May a word be a pin's name in a table that does not print its names in capitals ('Adj', 'Vout', 'Rext',
+    'Bypass')? A capital, then letters and digits, twelve characters at most. So is the first word of many lines
+    ('6 Specifications', 'Feedback 3'): such a word counts only in a row that is one of a table's by its place
+    (_rival_table). What a number counts or measures and what a line refers to (_NO_NAME) are none."""
+    w = _OVER.sub("", _unmarked(str(word or "").replace("−", "-").replace("–", "-").strip(" ,;:.")))
+    return bool(_NAME_WORD.match(w)) and not _NO_NAME.match(w)
+
+
 def _name_parts(name):
     """A name for comparing, and each of the names it lists: 'RA0/ICSPDAT' -> {'RA0ICSPDAT', 'RA0', 'ICSPDAT'}; 'SDA
     (MOSI)' the same way. Words with a space between them are one name ('OUT A')."""
@@ -1867,7 +1883,10 @@ def _rival_table(rows, cut, pins, col, most=0, loose=(), count=0, quiet=()):
       and is none of the names the read gives that number ('RA0' is one of 'RA0/ICSPDAT': _name_parts). The
       number it names is the one its name stands next to (a drawing's 'OUT 1 6 VS' names pin 1 OUT and pin 6 VS).
       For a pin the read calls not connected, any name but a no-connect one. A heading ('TABLE 2 ...') and a page
-      count ('AP2125 2 of 25') are no rows. The same for a row beside (two tables side by side);
+      count ('AP2125 2 of 25') are no rows. The same for a row beside (two tables side by side). A name that is
+      not written in capitals ('4 Adj', '4 Bypass': _name_word) looks like the first word of any line, so it
+      counts only where the line is a row of the table by its place: the table prints that number with no name
+      of the read's, the line stands next in number to a row that agrees, or (name first) between two such rows;
     - a row of the pins' own table with a dash in this column does so in another column that prints the very same
       pin numbers (one table with a number column for each version of the device: '4 - BYP' and '- 4 ADJ'). A
       column with other numbers is another package's;
@@ -1930,20 +1949,24 @@ def _rival_rows(rows, cut, pins, col, most=0, loose=(), count=0, quiet=()):
         return len(before) >= 3 and key not in ends and not TERMINAL_ALT.get(key, set()) & ends \
             and not (key in loose and _loose_of(key) and any(_loose_of(c) == _loose_of(key) for c in ends))
 
-    def renamed(cells, nums, slots, got):
+    def renamed(cells, nums, slots, got, soft=()):
         # The number of `got` this line gives another name than the read does, or None: where the table's rows that
         # agree print their names (slots) it prints a word that looks like a pin's name (_pin_like) and is none of
-        # the names the read gives that number. A heading ('TABLE 2 ...') and a page count ('AP2125 2 of 25') are
-        # no rows.
+        # the names the read gives that number. For the numbers of `soft` (the line is a row of the table by its
+        # place) a name that is not in capitals counts too (_name_word). A heading ('TABLE 2 ...') and a page count
+        # ('AP2125 2 of 25') are no rows.
         after = cells[nums[-1][0] + 1:]
         if not got or _TABLE_HEAD.search(" ".join(cells)) \
                 or len(after) >= 2 and after[0].lower() == "of" and after[1].strip(".,;").isdigit():
             return None
         for words in _slot_names(cells, nums, slots):
-            if not _pin_like("".join(words)):
-                continue
-            for x in sorted(got):                      # (a pin the read calls not connected: any name but a no-connect one)
-                if not _nc_name(words) if x in quiet else not _name_parts(" ".join(words)) & called.get(x, set()):
+            caps = _pin_like("".join(words))
+            some = got if caps else set(soft) & got if all(_name_word(w) for w in words) else ()
+            for x in sorted(some):                     # (a pin the read calls not connected: any name but a no-connect
+                if x not in quiet:                     # one; '5 - No internal connection', '5 Leave open' are none)
+                    if not _name_parts(" ".join(words)) & called.get(x, set()):
+                        return x
+                elif not _nc_name(words) and (caps or not _NC_SAID.search(" ".join(cells))):
                     return x
         return None
     lo, hi = (min(agree), max(agree)) if agree and col is not None else (0, -1)
@@ -1955,12 +1978,25 @@ def _rival_rows(rows, cut, pins, col, most=0, loose=(), count=0, quiet=()):
     here = [cell(k) if lo <= k <= hi else None for k in range(len(rows))]
     read = [printed(nums) if here[k] is None else here[k] for k, (_, nums) in enumerate(rows)]   # each row's numbers, as read
     table = lambda k: sum(1 for b in cut if b <= k)    # which table of the page (the rows between two headings)
-    paired, slots = {}, {}                             # table -> the read's numbers it prints with the read's name,
-    for k, (cells, nums) in enumerate(rows):           # and where those rows print the name (_name_slots)
-        keys = [key for key in given if hits[key][k] and given[key] & read[k]]
+    paired, slots, pair = {}, {}, {}                   # table -> the read's numbers it prints with the read's name,
+    for k, (cells, nums) in enumerate(rows):           # and where those rows print the name (_name_slots); row ->
+        keys = [key for key in given if hits[key][k] and given[key] & read[k]]     # the numbers it so prints
         if keys:
-            paired.setdefault(table(k), set()).update(*[given[key] & read[k] for key in keys])
+            pair[k] = set().union(*[given[key] & read[k] for key in keys])
+            paired.setdefault(table(k), set()).update(pair[k])
             slots.setdefault(table(k), set()).update(_name_slots(cells, nums, keys, loose))
+
+    def place(k, got):
+        # The numbers of `got` for which line k is a row of its table by its place, so that a name not written in
+        # capitals counts there: the table prints the number with no name of the read's (a sibling's table under
+        # its own heading); or the line stands next in number to a row that agrees ('3 En' / '4 Adj' / '5 Vout': a
+        # heading '6 Specifications' under the last row, a wrapped '2 Wire interface' between two rows do not);
+        # or, name first, between two rows that agree (such tables are often sorted by name).
+        nxt = lambda j, x, d: x.isdigit() and str(int(x) + d) in pair.get(j, ())
+        lone = lambda x: x not in quiet and x not in paired.get(table(k), ())     # (a pin the read calls not connected
+        if rows[k][0][:rows[k][1][0][0]]:                                         # is never paired: by its place only)
+            return {x for x in got if lone(x) or k - 1 in pair and k + 1 in pair}
+        return {x for x in got if lone(x) or nxt(k - 1, x, -1) or nxt(k + 1, x, 1)}
     twin = set()                                       # the other number columns of the pins' own table that print the
     if lo <= hi:                                       # very same pin numbers as this one: the same package, another
         wide = max(len(rows[k][1]) for k in range(lo, hi + 1))      # version of the device
@@ -1973,7 +2009,8 @@ def _rival_rows(rows, cut, pins, col, most=0, loose=(), count=0, quiet=()):
         named = any(hits[key][k] for key in given)
         mate = slots.get(table(k), ()) if len(paired.get(table(k), ())) >= 2 and not named else ()
         if inside and not mine:                        # a dash in this column: no pin of this package, but a pin of
-            x = renamed(cells, nums, mate, {x for j in twin for x in printed(nums, j)} & (numbers | quiet))  # the other version?
+            got = {x for j in twin for x in printed(nums, j)} & (numbers | quiet)      # the other version?
+            x = renamed(cells, nums, mate, got, got)
             if x:
                 return (f"the table gives {other(x)} in another column that prints the same pin numbers "
                         f"('{said(cells)}')")
@@ -1990,7 +2027,8 @@ def _rival_rows(rows, cut, pins, col, most=0, loose=(), count=0, quiet=()):
                 and (_nc_name(before) if before else any(_nc_name(after[:j]) for j in (1, 2, 3))):
             return f"a table on the page calls pin {sorted(mine & numbers)[0]} not connected ('{said(cells)}')"
         # the number a line's name stands next to is the one it names: a drawing's 'OUT 1 6 VS' names 1 OUT and 6 VS
-        x = renamed(cells, nums, mate, (mine if inside else printed(nums, 0 if before else len(nums) - 1)) & (numbers | quiet))
+        got = (mine if inside else printed(nums, 0 if before else len(nums) - 1)) & (numbers | quiet)
+        x = renamed(cells, nums, mate, got, place(k, got) if mate else ())
         if x:
             return f"a table on the page gives {other(x)} ('{said(cells)}')"
         for j, (_, c) in enumerate(nums):              # '2, 5 GND': one cell, one name, and the read gives pin 5 another
@@ -2010,7 +2048,8 @@ def _rival_rows(rows, cut, pins, col, most=0, loose=(), count=0, quiet=()):
             where |= _name_slots(cells, nums, keys, loose)
             known.add(group[v])
     for v, (cells, nums) in enumerate(side):           # (a number one of its readings gives the read's name is settled)
-        x = renamed(cells, nums, where, printed(nums) & (numbers | quiet)) if len(beside) >= 2 and group[v] not in known else None
+        got = printed(nums) & (numbers | quiet)        # (a name not in capitals: for a number the table beside does not pair)
+        x = renamed(cells, nums, where, got, got - beside) if len(beside) >= 2 and group[v] not in known else None
         if x:
             return f"a second table stands beside the pin table and gives {other(x)} ('{said(cells)}')"
     return None

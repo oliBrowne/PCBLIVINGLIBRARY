@@ -7,7 +7,8 @@ pin list that may not be the part's. Each finding has its pages here, and they m
       one's '4 ADJ', '4 PG' and '4 FB'): the guard looked only for a name printed with another number, so either
       list agreed, whatever the part. A row that gives one of the read's numbers another name is a rival's row now:
       under a version heading, under a device line, in a table titled 'X Pin Functions', beside the table, on another
-      page, or in the same table's other number column when that column prints the same pin numbers.
+      page, or in the same table's other number column when that column prints the same pin numbers. A name that is
+      not written in capitals ('4 Adj', '4 Bypass') is seen too, where its row is one of the table's by its place.
   D2  the sibling's table on the page before the part's own: only the agreeing page was looked at. Every page that
       holds a pin table is read with the same rules now.
   C   a footnote's mark glued to every name of the sibling's table ('IN+(1)') hid its rows from the guard.
@@ -141,6 +142,105 @@ def test_a_number_column_for_each_version_is_not_settled():
     two = ("Pin Functions\nNAME SOT-23 SC70\nIN 1 5\nGND 2 2\nEN 3 4\nNC 4 —\nFB — 3\nOUT 5 1\n")
     v = _laid(two, [(1, "IN"), (2, "GND"), (3, "EN"), (4, "NC"), (5, "OUT")], pin_count=5, blank=True)
     assert v["status"] != "agreed", v
+
+
+# ---- F1 again: names that are not written in capitals ------------------------------------------------------------------
+
+def _mixed(names, four):
+    return [(1, names[0]), (2, names[1]), (3, names[2]), (4, four), (5, names[3])]
+
+
+def _mixed_rows(names, four, row="{n} {nm} see text"):
+    return "".join(row.format(n=n, nm=nm) + "\n" for n, nm in _mixed(names, four))
+
+
+def _mixed_pages(names, a, b):
+    """The two versions' tables of _siblings, with names as some makers print them: 'Vin', 'Adj', 'Bypass'."""
+    head = "NO. NAME DESCRIPTION\n"
+    rows = lambda four, row="{n} {nm} see text": _mixed_rows(names, four, row)
+    return [
+        ("a heading for each version", "Pin Functions\nFixed version\n" + head + rows(a) + "Adjustable version\n" + head + rows(b)),
+        ("a device line over each", "Pin Functions\n" + head + "LDOX5205-3.3\n" + rows(a) + "LDOX5205-ADJ\n" + rows(b)),
+        ("nothing between them", "Pin Functions\n" + head + rows(a) + rows(b)),
+        ("a type column before the names", "Pin Functions\nNO. I/O NAME DESCRIPTION\n" + rows(a, "{n} I {nm} see text")
+         + "Adjustable version\n" + rows(b, "{n} I {nm} see text")),
+        ("name first", "Pin Functions\nNAME NO. DESCRIPTION\n" + rows(a, "{nm} {n} see text") + "Adjustable version\n"
+         + rows(b, "{nm} {n} see text")),
+        ("name first, nothing between them", "Pin Functions\nNAME NO. DESCRIPTION\n" + rows(a, "{nm} {n} see text")
+         + rows(b, "{nm} {n} see text")),
+        ("side by side", "Pin Functions\nNO. NAME I/O NO. NAME I/O\n"
+         + "".join(f"{n} {x} I {n} {y} I\n" for (n, x), (_, y) in zip(_mixed(names, a), _mixed(names, b)))),
+        ("a number column for each version", "Pin Description\nPin No. Pin No. Pin Name Pin Function\nFixed Adjustable\n"
+         + "".join(f"{n} {n} {nm} see text\n" if n != 4 else f"4 — {a} see text\n— 4 {b} see text\n" for n, nm in _mixed(names, a))),
+    ]
+
+
+STYLES = (("IN", "GND", "EN", "OUT"), ("Vin", "Gnd", "En", "Vout"), ("Input", "Ground", "Enable", "Output"))
+SMALL = (("Byp", "Adj"), ("Bypass", "Adjust"), ("Cbyp", "Vadj"), ("Rext", "Cext"), ("BYP", "Adj"), ("Adj", "BYP"), ("NC", "Adj"), ("Adj", "NC"))
+
+
+def test_a_siblings_name_that_is_not_in_capitals_is_seen():
+    """'4 Byp' and '4 Adj', '4 Bypass' and '4 Adjust', '4 Cbyp' and '4 Vadj': a name that is not written in capitals
+    looked like a word of a sentence, and either list agreed (own finding while closing F1). Such a word is a pin's
+    name where its row is one of the table's by its place: the table prints that number with no name of the read's,
+    or the row stands next in number to a row that agrees."""
+    for names in STYLES:
+        for a, b in SMALL:
+            first = {1: "x\n", 2: "Pin Functions\n" + "\n".join(names + (a, b)) + "\n", 3: "Pin Functions\n" + "\n".join(names + (a, b)) + "\n"}
+            for what, text in _mixed_pages(names, a, b):
+                for four in (a, b):
+                    v = _two_readings(first, {1: "x", 2: text}, _mixed(names, four), pin_count=5, blank=True)
+                    assert v["status"] != "agreed", (names, a, b, what, four, v)
+            head = "Pin Functions\nNO. NAME DESCRIPTION\n"
+            for four in (a, b):                          # on the next page
+                v = _two_readings(first, {1: "x", 2: head + _mixed_rows(names, a), 3: head + _mixed_rows(names, b)},
+                                  _mixed(names, four), pin_count=5, blank=True)
+                assert v["status"] != "agreed" and v.get("doubt"), (names, a, b, four, v)
+    # the pin that differs is the first or the last of the table
+    for at in (0, 4):
+        for a, b in (("Byp", "Adj"), ("Bypass", "Adjust")):
+            pins = lambda x: [(n, x if n == at + 1 else nm) for n, nm in enumerate(("Vin", "Gnd", "En", "Sense", "Vout"), 1)]
+            rows = lambda x, row: "".join(row.format(n=n, nm=nm) + "\n" for n, nm in pins(x))
+            first = {1: "x\n", 2: "Pin Functions\nVin\nGnd\nEn\nSense\nVout\n" + a + "\n" + b + "\n"}
+            for row in ("{n} {nm} see text", "{nm} {n} see text"):
+                for between in ("Adjustable version\n", "") if row.startswith("{n}") else ("Adjustable version\n",):
+                    for one, two in ((a, b), (b, a)):
+                        text = "Pin Functions\nFixed version\n" + rows(one, row) + between + rows(two, row)
+                        for x in (a, b):
+                            v = _two_readings(first, {1: "x", 2: text}, pins(x), pin_count=5, blank=True)
+                            assert v["status"] != "agreed", (at, row, between, one, two, x, v)
+
+
+def test_a_table_with_names_in_small_letters_is_still_read():
+    """What stands round such a table is no rival's row: a numbered heading, a list that says what each pin is for, a
+    description that wraps onto a line starting with a number, a footer."""
+    for names in STYLES[1:]:
+        for four in ("Byp", "Bypass", "Adj"):
+            pins = _mixed(names, four)
+            first = {1: "x\n", 2: "Pin Functions\n" + "\n".join(names + (four,)) + "\n"}
+            for head, row in (("NO. NAME DESCRIPTION", "{n} {nm} see text"), ("NAME NO. DESCRIPTION", "{nm} {n} see text"),
+                              ("NO. I/O NAME DESCRIPTION", "{n} I {nm} see text")):
+                table = "Pin Functions\n" + head + "\n" + _mixed_rows(names, four, row)
+                for more in ("", "4 Detailed Description\nThe device regulates its output.\n", "2 Typical Application\n",
+                             "Copyright 2016 Submit Documentation Feedback 3\n", "Rev 4 Page 3\n", "Note 1 Tie to ground.\n",
+                             "1 Supply\n2 Return\n3 Control\n4 Reference\n5 Regulated\n", "8 Lead SOIC\n", "2 Wire bus\n",
+                             "Pin 1 Index Area\n"):
+                    v = _two_readings(first, {1: "x", 2: table + more}, pins, pin_count=5, blank=True)
+                    assert v["status"] == "agreed" and "laid out" in v["where"], (names, four, row, more, v)
+                # a description that wraps onto a line of its own, between two rows
+                wrapped = table.replace(row.format(n=3, nm=names[2]) + "\n", row.format(n=3, nm=names[2]) + "\n2 Wire interface when high\n")
+                v = _two_readings(first, {1: "x", 2: wrapped}, pins, pin_count=5, blank=True)
+                assert v["status"] == "agreed", (names, four, row, v)
+                for bad, wrong in _wrong_reads(pins):
+                    assert _two_readings(first, {1: "x", 2: table}, wrong, pin_count=5, blank=True)["status"] != "agreed", (names, four, row, bad)
+
+
+def test_what_may_be_a_name_in_small_letters():
+    for word in ("Adj", "Byp", "Vout", "Vin", "Gnd", "Rext", "Cbyp", "Bypass", "Adjust", "Feedback", "Enable", "Vcc", "Sense+", "Out1"):
+        assert PT._name_word(word), word
+    for word in ("Pin", "Pins", "Table", "Figure", "Note", "Page", "Rev", "MHz", "Hz", "Ohms", "Volts", "Wire", "Lead", "Bit", "the", "see",
+                 "output", "V", "A", "5", "3.3", "", "-", "Specifications12345", "(1)"):
+        assert not PT._name_word(word), word
 
 
 # ---- what is no rival ----------------------------------------------------------------------------------------------------
