@@ -2792,9 +2792,19 @@ class Run:
             return True
         data, link = self.datasheet_pdf(item, ln, row, st, mpn)
         v = few_named(PT.check_pdf(data, pins, part=mpn, package=(land, case, device)), pins)
-        gates = self.text_gate_pins(st, sym_ref, mpn, pins, chain, data, v) if sym_lib in LOGIC_LIBS else ""
-        if not gates and v["status"] == "unchecked" and not v.get("doubt") and data:
-            gates = self.eliminated_pin(st, sym_ref, mpn, pins, chain, data, (land, case, device), v)
+        # rules 6 and 7 read each pin once: a De Morgan body style gives every pin of a NAND / NOR symbol twice
+        # (convert_symbol). The checks of main above and below keep the symbol's own list. A check that breaks is
+        # unchecked: the drawing route below still runs
+        once = list(dict.fromkeys((str(n).strip(), str(nm or "").strip()) for n, nm in pins))
+        gates = ""
+        try:
+            gates = self.text_gate_pins(st, sym_ref, mpn, once, chain, data, v) if sym_lib in LOGIC_LIBS else ""
+            if not gates and v["status"] == "unchecked" and not v.get("doubt") and data:
+                gates = self.eliminated_pin(st, sym_ref, mpn, once, chain, data, (land, case, device), v)
+        except Exception as e:
+            gates = ""
+            st["tried"].append(f"kicad: {sym_ref} for {mpn}: the text table's gate pin / elimination check failed "
+                               f"({type(e).__name__}): unchecked")
         if gates:
             st["tried"].append(f"kicad: {sym_ref} for {mpn} confirmed: {said} is its land {land}" +
                                (" (a package its footprint filters leave out)" if unfiltered else "") +
@@ -2841,13 +2851,17 @@ class Run:
             text = PT.page_texts(data).get(got["page"])
         except Exception:
             return ""
-        out, why = table_gate_pins(text, pins, logic_pins(chain), int(got.get("column") or 0))
+        try:
+            out, why = table_gate_pins(text, pins, logic_pins(chain), int(got.get("column") or 0))
+        except Exception as e:                     # a check that breaks confirms nothing
+            out, why = None, f"the check failed: {type(e).__name__}"
         if not out:
             st["tried"].append(f"kicad: {sym_ref} for {mpn}: its gate pins are not read from page {got['page']}'s pin "
                                f"table ({why})")
             return ""
         filled = [f"{nm}={n}" for (n, nm), (_, old) in zip(out, pins) if not str(old or "").strip() and nm]
-        return (f"its {got.get('pins')} named pins agree with the pin table on page {got['page']}, and its "
+        named = sum(1 for _, nm in pins if str(nm or "").strip() and not PT.NC.match(str(nm).strip()))
+        return (f"its {named} named pins agree with the pin table on page {got['page']}, and its "
                 f"{len(filled)} unnamed gate pins take that table's own rows in the same column ({', '.join(filled)}): "
                 f"each output its gate's Y, each input an A / B of the same gate, page {got['page']}")
 
@@ -2875,7 +2889,10 @@ class Run:
                 texts = texts if texts is not None else PT.page_texts(data)
             except Exception:
                 continue
-            got, how = one_left_by_elimination(texts.get(w["page"]), pins, (n, nm), int(w.get("column") or 0), types)
+            try:
+                got, how = one_left_by_elimination(texts.get(w["page"]), pins, (n, nm), int(w.get("column") or 0), types)
+            except Exception as e:                 # a check that breaks confirms nothing
+                got, how = None, f"the check failed: {type(e).__name__}"
             (found if got else why).append((w, how))
         if len(found) != 1:
             if why or found:
@@ -4640,6 +4657,8 @@ def table_gate_pins(text, pins, logic, col):
     named = [(n, nm) for n, nm in pins if nm and not PT.NC.match(nm)]
     if not text or not blank or len(named) < 2:
         return None, "no unnamed gate pins, or no table"
+    if len(set(blank)) != len(blank):
+        return None, "the symbol gives a gate pin twice (a body style's copy): its pins are to be read once"
     got, why = _agreeing_table(text, pins, named, col)
     if not got:
         return None, why
@@ -4649,7 +4668,7 @@ def table_gate_pins(text, pins, logic, col):
         return None, f"a gate's row prints more than one pin in column {col + 1}"
     mapping = {n: seen[n] for n in blank if n in seen}
     if len(mapping) != len(blank):
-        return None, f"column {col + 1} leaves pin {next(n for n in blank if n not in seen)} out"
+        return None, f"column {col + 1} leaves pin {next((n for n in blank if n not in seen), '?')} out"
     most = max(int(n) for n in have if n.isdigit()) if any(n.isdigit() for n in have) else 0
     for c in range(wide):
         vals = [x for _, k in span for x in cell(k, c)]

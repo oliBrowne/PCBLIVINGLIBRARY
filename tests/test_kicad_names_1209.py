@@ -372,3 +372,157 @@ def test_elimination_refused():
     other16 = _595_TABLE.replace("SRCLR 10 13 I", "TEST 16 15 I Test\nSRCLR 10 13 I")
     assert _left(other16)[0] is None and "leave 16 out" in _left(other16)[1]   # its number on another row
     assert _left(pins=[p if p[0] != "14" else ("14", "") for p in _595])[0] is None   # another pin has no name
+
+
+# ---------------------------------------------------------------- the checks of rules 6 and 7 inside variant_agrees
+# (review 2026-12-09: KiCad's NAND / NOR / AND / OR symbols have a De Morgan body style, so convert_symbol gives every
+# pin twice; rule 6 then raised StopIteration out of variant_agrees, and the drawing route and the footprint half that
+# follow on main never ran)
+from tests.fixtures_lite import lite
+
+_GATES = {1: (("1", "input"), ("2", "input"), ("3", "output")), 2: (("4", "input"), ("5", "input"), ("6", "output")),
+          3: (("8", "output"), ("9", "input"), ("10", "input")), 4: (("11", "output"), ("12", "input"), ("13", "input"))}
+
+
+def _gate_sym(name="74HC00", fp="Package_SO:SOIC-14_3.9x8.7mm_P1.27mm", styles=(1, 2)):
+    """KiCad's 74HC00 as its library draws it: four 2-input gates with unnamed pins, each in a plain body style (1)
+    and a De Morgan one (2), and a power unit (style 0, VCC / GND)."""
+    from ecadlib import sexpr
+    pin = lambda t, shape, n, nm, y: f'(pin {t} {shape} (at -7.62 {y:g} 0) (length 2.54) (name "{nm}") (number "{n}"))'
+    subs = []
+    for u, ps in _GATES.items():
+        for s in styles:
+            body = " ".join(pin(t, "inverted" if (t == "output") == (s == 1) else "line", n, "~", 2.54 * i)
+                            for i, (n, t) in enumerate(ps))
+            subs.append(f'(symbol "{name}_{u}_{s}" {body})')
+    subs.append(f'(symbol "{name}_5_0" {pin("power_in", "line", "7", "GND", 0)} {pin("power_in", "line", "14", "VCC", 2.54)})')
+    text = f"""(kicad_symbol_lib (version 20241209)
+  (symbol "{name}" (in_bom yes) (on_board yes)
+    (property "Reference" "U" (at 0 0 0))
+    (property "Value" "{name}" (at 0 0 0))
+    (property "Footprint" "{fp}" (at 0 0 0))
+    {" ".join(subs)}))"""
+    return [s for s in sexpr.find(sexpr.parse(text), "symbol") if s[1] == name]
+
+
+# TI's SN74HC00 pin table as its text layer gives it (the layout of sn74hc14.pdf page 3)
+_HC00_TABLE = """4 Pin Configuration and Functions
+Pin Functions
+PIN
+I/O DESCRIPTION
+NAME
+D, DB, N,
+NS, PW, J,
+or W
+FK
+1A 1 2 Input Channel 1, Input A
+1B 2 3 Input Channel 1, Input B
+1Y 3 4 Output Channel 1, Output Y
+2A 4 6 Input Channel 2, Input A
+2B 5 8 Input Channel 2, Input B
+2Y 6 9 Output Channel 2, Output Y
+GND 7 10 — Ground
+3Y 8 12 Output Channel 3, Output Y
+3A 9 13 Input Channel 3, Input A
+3B 10 14 Input Channel 3, Input B
+4Y 11 16 Output Channel 4, Output Y
+4A 12 18 Input Channel 4, Input A
+4B 13 19 Input Channel 4, Input B
+VCC 14 20 — Positive Supply
+www.ti.com
+SN54HC00, SN74HC00"""
+
+
+class _VarRun(L.Run):
+    """variant_agrees with a made-up PDF (its text layer: pages) and no pinout drawing reader; drawn records the
+    calls of the drawing route that follows the text checks."""
+
+    def __init__(self, pages=None, lib=None):
+        self._lib, self._pages, self.drawn = lib or _klib([]), pages, []
+        self.sources, self.reader, self.http = (), None, None
+
+    def kicad(self):
+        return self._lib
+
+    def datasheet_pdf(self, item, ln, row, st, mpn):
+        return (b"%PDF made-up", "(the datasheet)") if self._pages else (None, None)
+
+    def drawn_kicad_pins(self, st, item, row, mpn, pins, data, packages, logic=None):
+        self.drawn.append(len(pins))
+        return None
+
+
+def _fake_pdf(monkeypatch, pages, barred=()):
+    from ecadlib import pin_text as PT
+    monkeypatch.setattr(PT, "page_texts", lambda data, *a, **k: dict(pages))
+    monkeypatch.setattr(PT, "page_figures", lambda data, *a, **k: [])
+    monkeypatch.setattr(PT, "bar_rows", lambda data, wanted=(), *a, **k: {
+        p: [[(10.0 * i, w, w in barred) for i, w in enumerate(line.split())] for line in str(pages[p]).splitlines()]
+        for p in wanted if p in pages})
+
+
+def _variant(run, chain, sym_ref="74xx:74HC00", mpn="SN74HC00DR", case='14-SOIC (0.154", 3.90mm Width)',
+             fp="Package_SO:SOIC-14_3.9x8.7mm_P1.27mm"):
+    st = {"hint_fp": fp, "tried": [], "found": {}, "verify": []}
+    row = {"src_mpn": mpn, "src_package": case, "src_package_from": "digikey", "src_package_device": "",
+           "src_manufacturer": "Texas Instruments", "src_makers": "", "src_several": "", "src_description": ""}
+    ok = run.variant_agrees(st, {"footprint": {"kicad": ""}, "name": mpn}, {"footprint": "", "manufacturer":
+                            "Texas Instruments"}, row, None, mpn, sym_ref, chain)
+    return ok, st["tried"]
+
+
+@lite
+def test_gate_pins_of_a_symbol_whose_pins_come_twice(monkeypatch):
+    """A NAND symbol with a De Morgan body style: its gate pins are read from the table once each, and it is
+    confirmed when the table is the symbol's."""
+    _fake_pdf(monkeypatch, {3: _HC00_TABLE})
+    run = _VarRun({3: _HC00_TABLE})
+    ok, tried = _variant(run, _gate_sym())
+    assert ok, tried
+    assert "1A=1, 1B=2, 1Y=3" in tried[-1] and "4Y=11" in tried[-1] and "its 2 named pins" in tried[-1], tried[-1]
+    assert run.drawn == []
+
+
+@lite
+def test_gate_pins_twice_held_when_a_gate_swaps_an_input_and_its_output(monkeypatch):
+    """The same symbol against a table that prints gate 1's output on pin 2 and its input B on pin 3: held, with no
+    exception, and the drawing route that follows on main still runs."""
+    table = _HC00_TABLE.replace("1B 2 3 Input", "1B 3 3 Input").replace("1Y 3 4 Output", "1Y 2 4 Output")
+    _fake_pdf(monkeypatch, {3: table})
+    run = _VarRun({3: table})
+    ok, tried = _variant(run, _gate_sym())
+    assert ok is False and run.drawn, tried
+    assert any("gate pins are not read" in t and "do not fit" in t for t in tried), tried
+
+
+@lite
+def test_a_check_that_breaks_is_unchecked_and_the_drawing_route_still_runs(monkeypatch):
+    """An exception inside rule 6 or rule 7 (a broken input) ends that check 'unchecked': the part is not confirmed
+    by it, and the drawing route that follows on main is still asked."""
+    _fake_pdf(monkeypatch, {3: _HC00_TABLE})
+
+    def broken(*a, **k):
+        raise ValueError("a broken input")
+    monkeypatch.setattr(L, "table_gate_pins", broken)
+    run = _VarRun({3: _HC00_TABLE})
+    ok, tried = _variant(run, _gate_sym())
+    assert ok is False and run.drawn, tried
+    assert any("ValueError" in t for t in tried), tried
+    monkeypatch.setattr(L.Run, "text_gate_pins", broken)          # the Run step itself breaking: the same
+    run = _VarRun({3: _HC00_TABLE})
+    ok, tried = _variant(run, _gate_sym())
+    assert ok is False and run.drawn, tried
+    _fake_pdf(monkeypatch, {3: 12345})                             # a page text that is no text
+    run = _VarRun({3: 12345})
+    ok, tried = _variant(run, _gate_sym())
+    assert ok is False, tried
+
+
+def test_table_gate_pins_refuses_a_pin_list_with_copies():
+    """table_gate_pins itself, given a body style's copies (each pin twice), refuses rather than fail."""
+    hc00 = [(n, "") for n in ("1", "2", "3", "4", "5", "6", "8", "9", "10", "11", "12", "13")] + [("7", "GND"), ("14", "VCC")]
+    logic = L.logic_pins(_gate_sym())
+    out, why = L.table_gate_pins(_HC00_TABLE, hc00, logic, 0)
+    assert out and dict(out)["3"] == "1Y", why
+    out, why = L.table_gate_pins(_HC00_TABLE, hc00 + hc00, logic, 0)
+    assert out is None and "twice" in why
