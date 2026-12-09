@@ -785,3 +785,16 @@ def test_the_unit_legends_of_real_land_pages_still_say_mm():
         s, _, _ = land_sheet(L, W, G, unit=legend)
         assert s.check(TRUE)["status"] == "agreed", legend
         assert LT.check_pdf(s.pdf(), TRUE, "X")["status"] == "agreed", legend
+
+
+# ================================================================== 12: a third pad drawn as one thick stroke
+def test_a_third_pad_drawn_as_one_thick_stroke_is_seen():
+    for name, add in (("over the gap", lambda s, a1, b1, a2, b2, c, d: thick(s, (a1 + b2) / 2 - 7, d + 10, (a1 + b2) / 2 + 7, d + 30)),
+                      ("in the gap", lambda s, a1, b1, a2, b2, c, d: thick(s, b1 + 8, c + 2, a2 - 8, d - 2)),
+                      ("in line, a round dot", lambda s, a1, b1, a2, b2, c, d: s._ops.append(
+                          f"q 12 w 1 J {b2 + 20:.2f} {(c + d) / 2:.2f} m {b2 + 20:.2f} {(c + d) / 2:.2f} l S Q"))):
+        v = LT.check_pdf(extra(add).pdf(), TRUE, "X")
+        assert held(v, "another rectangle or outline"), (name, v)
+    # the same strokes thin are lines like any other: a leader, an underline
+    s = extra(lambda s, a1, b1, a2, b2, c, d: s.line((a1 + b2) / 2, d + 10, (a1 + b2) / 2, d + 30))
+    assert LT.check_pdf(s.pdf(), TRUE, "X")["status"] == "agreed"
