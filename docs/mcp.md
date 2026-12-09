@@ -15,6 +15,32 @@ Give an absolute `--workspace` either way, because desktop clients start servers
 If an agent says it cannot find `ecadlib`, use the full path to the program (on Windows, `ecadlib.exe` in the folder
 the installer chose).
 
+## Installing it in one click
+
+- **From the setup page** (`ecadlib setup`, or Setup in the desktop app): under "Add ecadlib to Altium, KiCad and your
+  AI assistant", press **Add to Claude Desktop**, **Add to Claude Code** or **Add to Codex**. The page first shows
+  what it would add and to which file; nothing is written until you press **Write it** and say yes. The file as it
+  was is kept next to it (`<name>.ecadlib-bak`), and your other servers, settings and comments stay as they are. The
+  entry runs this ecadlib's own Python (or `ecadlib.exe` in the Windows app) on the setup page's workspace and
+  library folders, so nothing needs to be on PATH.
+  - Claude Desktop: adds `mcpServers.ecadlib` to `claude_desktop_config.json`. Quit Claude Desktop fully and start
+    it again.
+  - Claude Code: runs `claude mcp add --scope user ecadlib -- ...` when the `claude` command is on PATH; otherwise
+    the page shows the command to paste into a terminal.
+  - Codex: adds `[mcp_servers.ecadlib]` to `~/.codex/config.toml` (or `$CODEX_HOME/config.toml`), with
+    `startup_timeout_sec = 30` and `tool_timeout_sec = 120` unless you set your own. A config that already names
+    ecadlib as an inline table is left for you to change by hand.
+
+  Write it works only in the tab ecadlib opened itself, like the page's other answers (see "What only you can
+  grant"), so an agent cannot press it for you.
+- **As a Claude Desktop extension** (`.mcpb`): `python3 scripts/build_mcpb.py` writes `dist/ecadlib-<version>.mcpb`.
+  Double-click it, or drag it onto Claude Desktop's Settings > Extensions, and pick the workspace folder when asked.
+  The extension carries the ecadlib it was built from (free reads included), but ecadlib's Python packages come from
+  the Python on your PATH: run `pip install ecadlib` once. `python3 scripts/build_mcpb.py --deps` bundles the
+  packages as well, for the system it is built on only.
+
+The sections below give the same settings by hand.
+
 ## Free datasheet reads: your assistant reads them
 
 Some parts can only be finished by reading their datasheet: the package drawing and the pin table. Through MCP the
@@ -52,13 +78,16 @@ replace) or tell you why the part stays held.
 
 ### Setting it up
 
-The free reads need a newer ecadlib than the last release on PyPI. Until the next release, install it from GitHub:
+The free reads need a newer ecadlib than the last release: 0.4.1 (PyPI, and the Windows installer on the GitHub
+release, both 22 November 2026) does not have these three tools. Until the next release, install it from GitHub:
 
 ```
 pip install "ecadlib @ git+https://github.com/oliBrowne/PCBLIVINGLIBRARY"
 ```
 
-Then add the server to your assistant as in the sections below. No API key goes anywhere in the setup: leave
+or use a `.mcpb` extension built from this repository, which carries the newer ecadlib. Then add the server to your
+assistant with the setup page's Add to Claude Desktop / Claude Code / Codex (see "Installing it in one click"), or
+by hand as in the sections below. No API key goes anywhere in the setup: leave
 `ANTHROPIC_API_KEY` unset, and even when it is set, these three tools never use it.
 
 - **Claude Code:** `claude mcp add ecadlib -- ecadlib mcp --workspace /path/to/workspace`. It reads the page pictures
@@ -106,6 +135,8 @@ with `--tools read-only` lists none of them, since they need tools it does not o
 
 ## Claude Code
 
+One click: **Add to Claude Code** on the setup page. By hand:
+
 ```
 claude mcp add ecadlib -- ecadlib mcp --lib /path/to/kicad/libs --workspace /path/to/workspace
 ```
@@ -114,7 +145,7 @@ Check it with `claude mcp list`, which should show `ecadlib ... Connected`.
 
 ## Claude Desktop
 
-Add this to `claude_desktop_config.json` (Settings, Developer, Edit Config), then restart Claude Desktop:
+One click: **Add to Claude Desktop** on the setup page, or the `.mcpb` extension. By hand, add this to `claude_desktop_config.json` (Settings, Developer, Edit Config), then restart Claude Desktop:
 
 ```json
 {"mcpServers": {"ecadlib": {"command": "ecadlib",
@@ -122,6 +153,8 @@ Add this to `claude_desktop_config.json` (Settings, Developer, Edit Config), the
 ```
 
 ## OpenAI Codex
+
+One click: **Add to Codex** on the setup page. By hand:
 
 ```
 codex mcp add ecadlib -- ecadlib mcp --lib /path/to/libs --workspace /path/to/workspace
@@ -208,7 +241,7 @@ ecadlib has about 50 tools. Frontier models handle that well. A small or local m
 | `--tools` | What the agent gets |
 |-----------|---------------------|
 | `all` (default) | every tool |
-| `core` | the BOM-to-library flow: status, upload, triage, librarian, held parts, candidates, sign-off, AI quote and read, footprint preview, Altium 365 plan and push, job status, and the three free-read tools (24 tools) |
+| `core` | the BOM-to-library flow: status, upload, triage, librarian, held parts, candidates, sign-off, AI quote and read, footprint preview, job status, the three free-read tools, and the library into your tool: Altium 365 plan and push, `kicad_install`, `altium_dblib_sync` (26 tools) |
 | `read-only` | only tools that change nothing |
 | `triage_bom,held_parts,...` | exactly these (you can mix them with the sets) |
 
@@ -269,6 +302,9 @@ arguments of a tool call:
 - **Sign-off.** `approve_part` records nothing by itself either: your yes on the page records the approve or reject
   under your name. `choose_part` on a part that is already released leaves the change held for `ecadlib part
   approve`.
+- **Changes outside the workspace.** `kicad_install` and `altium_dblib_sync` (see
+  [Putting the library into KiCad or an Altium DbLib folder](#putting-the-library-into-kicad-or-an-altium-dblib-folder))
+  only show what they would change until you say yes on the page, and then write only the files they showed.
 - **Footprint edits.** A held part whose datasheet prints no hole (or names its pads T, R, S) is fixed with
   `edit_footprint`, the MCP form of `ecadlib fp-edit`. `show` lists the pad table and what the check says. A hole size,
   renumbered pads or pads on one net are your check against the datasheet, so the call only asks: your yes on the
@@ -322,6 +358,30 @@ names and defaults (not of a required parameter), supplier slots, the assembly /
 layers, footprint density and `[style] apply`. A release gate may be made stricter. Everything else (model prices
 and profiles, the datasheet checks and folder, sources, providers, the shared store, where requests and keys go,
 spending limits) is refused: edit `ecadlib.toml` yourself, or use the rules page.
+
+## Putting the library into KiCad or an Altium DbLib folder
+
+Without these two tools the library stayed in the workspace, and you ran `ecadlib kicad-install` or
+`ecadlib dblib-sync` yourself. Both tools write outside the workspace, so both work in two steps:
+
+1. **The dry run** (the default) writes nothing outside the workspace. It lists exactly what would change.
+2. **The real run** (`dry_run: false`) writes nothing on the agent's word. It answers with a request that you answer on
+   the ecadlib page, under **Waiting for your answer**. The page lists every file the change writes or deletes. After
+   your yes the agent calls again with the same arguments, and that change runs once, within a day. ecadlib makes a
+   fresh dry run first: if it would now write other files or other content (KiCad's tables changed, a part was
+   rebuilt), nothing is written and you are asked again.
+
+`kicad_install` (`bom`, optional `kicad` such as `9.0`, `uninstall`) is `ecadlib kicad-export --install` for an agent.
+The dry run exports the BOM's released parts into the workspace's `kicad/<BOM>/` folder. It then lists each KiCad
+version and settings folder it found, the `sym-lib-table` and `fp-lib-table` rows it would add, update or remove,
+the path variable in `kicad_common.json`, and each file with the backup copy kept first (`*.ecadlib-bak`). A row of
+your own with the same name is never replaced. Close KiCad before the real run and restart it afterwards.
+
+`altium_dblib_sync` (`bom`, `to`: the DbLib folder as an absolute path; optional `name`, `svn`, `prune`, `win_dir`)
+is `ecadlib dblib-sync` for an agent. The dry run lists the files it would write or delete in that folder and the
+parts it leaves out, each with why: held, no model, or a file open in Altium or Excel. With each model file come its
+build recipe and 3D files, and the folder gets `ecadlib_sync.json`, `NOTICE.txt` and a lock file. It never runs svn
+commit. `export_altium_dblib` still writes a DbLib into the workspace with no question asked.
 
 ## Altium open on the same PC
 
