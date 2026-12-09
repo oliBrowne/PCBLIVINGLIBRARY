@@ -92,3 +92,23 @@ def test_a_lead_count_before_the_name_is_not_another_packages_land():
     for t, name in (("3-SOT-23", "SOT-23"), ("SOT-23", "SOT-23"), ("5-SOT-23-5", "SOT-23-5"), ("3-TO-220", "TO-220-3_Vertical"),
                     ("4-SOT-89", "SOT-89-3"), ("6-SC-74", "SC-74-6_1.55x2.9mm_P0.95mm")):
         assert SP.footprint_for([t], "U", "X")[0] == name, t
+
+
+def test_review_1209_a_count_one_off_names_only_a_land_with_a_tab_or_exposed_pad():
+    # F5: '6-SOT-553' named the five-lead SOT-553 (one either way was let through for every land). Only a tab or an
+    # exposed pad may be counted as a lead or not; a land with neither is named by its own count alone
+    from ecadlib import librarian as L
+    for t in ("6-SOT-553", "4-SOT-553", "4-SOT-23", "2-SOT-23", "6-SOT-23-5", "4-SOT-23-5", "7-SOT-23-6", "7-SOT-23-8",
+              "9-TSOT-23-8", "2-TO-220", "4-TO-220", "5-SOT-363", "4-SC-70-5", "7-SC-74", "1-SOD-123", "3-SOD-123"):
+        for kind in ("U", "Q", "D"):
+            assert SP.footprint_for([t], kind, "X")[0] is None, (t, kind)
+            assert L.case_land(t, kind) is None, (t, kind)
+    for t, name in (("5-SOT-553", "SOT-553"), ("3-SOT-23", "SOT-23"), ("5-SOT-23-5", "SOT-23-5"), ("8-SOT-23-8", "SOT-23-8"),
+                    ("3-TO-220", "TO-220-3_Vertical"), ("6-SOT-363", "SOT-363_SC-70-6"), ("6-SC-74", "SC-74-6_1.55x2.9mm_P0.95mm")):
+        assert SP.footprint_for([t], "U", "X")[0] == name, t
+        assert L.case_land(t, "U") == name, t
+    for t, name in (("4-SOT-89", "SOT-89-3"), ("3-SOT-89", "SOT-89-3"), ("2-SOT-89", "SOT-89-3")):   # its tab, or not
+        assert SP.footprint_for([t], "U", "X")[0] == name, t
+    assert L.case_land("2-SOD-123", "D") == "D_SOD-123"
+    assert SP.count_first_clash("6-SOT-553", "SOT-553") == 6 and SP.count_first_clash("4-SOT-89", "SOT-89-3") is None
+    assert SP.count_first_clash("SOT-553", "SOT-553") is None and SP.count_first_clash("", "SOT-553") is None

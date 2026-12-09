@@ -107,3 +107,75 @@ def test_a_land_drawn_from_its_middle_is_compared_where_it_is():
     quarter = SP.as_drawn("D_DO-41_SOD81_P10.16mm_Horizontal", {"1": {"x": 0.0, "y": 5.08, "w": 2.2, "h": 2.0},
                                                                  "2": {"x": 0.0, "y": -5.08, "w": 2.2, "h": 2.0}})
     assert abs(quarter["2"]["x"] - 10.16) < 1e-9 and (quarter["2"]["w"], quarter["2"]["h"]) == (2.0, 2.2)
+
+
+# review 2026-12-09 (F3): a maker's DIP land with oblong pads, long across the rows (2.4-2.6 x 1.6 mm, the shape of
+# KiCad's own _LongPads DIP lands), was held as far from the package's 1.6 mm round pad. A through-hole land drawn from
+# pad 1 may have pads longer away from their neighbours; toward them (across the pitch), and in its centres, it is
+# compared as before. A surface-mount land is compared as before in both sides.
+def oval(w, h):
+    return {"type": "tht", "drill": 0.8, "shape": "oval", "w": w, "h": h}
+
+
+def turned_pads(t, k):
+    """turned(), with each pad's sides turned too (the same land, drawn after k quarter turns)."""
+    m = turned(t, k)
+    dp = m["pad_table"]["default_pad"]
+    if k % 2 and "w" in dp:
+        m["pad_table"]["default_pad"] = dict(dp, w=dp["h"], h=dp["w"])
+    return m
+
+
+def from_pin1(name, w, h, rows=7.62, n=8):
+    """A DIP read as makers number it from pin 1 (the land's own origin), pads w across the rows and h along them."""
+    half = n // 2
+    return {"name": name, "package_type": "custom", "pin_count": n, "pitch": 2.54,
+            "pad_table": {"unit": "mm", "y_axis": "down", "origin": "pin1", "footprint_origin": "pin1",
+                          "default_pad": oval(w, h),
+                          "arrays": [{"count": half, "x": 0, "y": 0, "dx": 0, "dy": 2.54, "first_number": 1},
+                                     {"count": half, "x": rows, "y": 2.54 * (half - 1), "dx": 0, "dy": -2.54,
+                                      "first_number": half + 1}]}}
+
+
+def test_review_1209_a_makers_oblong_dip_pads_long_across_the_rows_pass():
+    from ecadlib import datasheet as D, footprint_gen as F
+    for w in (2.4, 2.5, 2.6, 3.0):
+        t = dip("DIP-8_W7.62mm", T.dip_pads(8), oval(w, 1.6))
+        for k in range(4):
+            T.assert_ok(turned_pads(t, k))
+            T.assert_ok(moved(turned_pads(t, k), 2.1, -0.4))
+        s = from_pin1("DIP-8_W7.62mm", w, 1.6)
+        assert D.std_pads(s, F.build(s)[1]) is None, w
+    big = dip("DIP-24_W15.24mm", T.dip_pads(24, 15.24), oval(2.6, 1.7))
+    T.assert_ok(big)
+    T.assert_ok(turned_pads(big, 1))
+
+
+def test_review_1209_a_dip_pad_grown_toward_its_neighbours_or_shrunk_is_still_held():
+    from ecadlib import datasheet as D, footprint_gen as F
+    along = dip("DIP-8_W7.62mm", T.dip_pads(8), oval(1.6, 2.4))          # long along the row: 0.14 mm between pads
+    for k in range(4):
+        held = T.verdict(turned_pads(along, k))[3]
+        assert held and any("1.60 x 2.40 mm, the package's is 1.60 x 1.60 mm" in h or
+                            "2.40 x 1.60 mm, the package's is 1.60 x 1.60 mm" in h for h in held), (k, held)
+    s = from_pin1("DIP-8_W7.62mm", 1.6, 2.4)
+    assert D.std_pads(s, F.build(s)[1])[1] == "it is 1.60 x 2.40 mm, the package's is 1.60 x 1.60 mm"
+    for w, h in ((2.45, 2.45), (2.5, 2.4), (3.0, 2.4)):                   # bigger toward the neighbours too
+        s = from_pin1("DIP-8_W7.62mm", w, h)
+        assert D.std_pads(s, F.build(s)[1]), (w, h)
+    to247 = T.table("TO-247-3_Vertical", [{"number": str(i + 1), "x": 5.45 * (i - 1), "y": 0.0} for i in range(3)],
+                    {"type": "tht", "drill": 1.4, "d": 2.5}, body={"x1": -8.0, "y1": -3.0, "x2": 8.0, "y2": 2.0},
+                    pitch=5.45)
+    got = D.std_pads(to247, F.build(to247)[1])   # KiCad's 2.5 x 4.5 mm pads: a 2.5 mm round one is short across
+    assert got and got[1] == "it is 2.50 x 2.50 mm, the package's is 2.50 x 4.50 mm", got
+
+
+def test_review_1209_a_surface_mount_land_is_compared_in_both_sides_as_before():
+    from ecadlib import datasheet as D, footprint_gen as F
+    so8 = {"name": "SOIC-8_3.9x4.9mm_P1.27mm", "package_type": "custom", "pin_count": 8, "pitch": 1.27,
+           "pad_table": {"unit": "mm", "y_axis": "down", "origin": "center", "footprint_origin": "center",
+                         "default_pad": {"type": "smd", "w": 3.2, "h": 0.6},
+                         "pads": [{"number": str(i + 1), "x": -2.7, "y": (i - 1.5) * 1.27} for i in range(4)] +
+                                 [{"number": str(8 - i), "x": 2.7, "y": (i - 1.5) * 1.27} for i in range(4)]}}
+    got = D.std_pads(so8, F.build(so8)[1])                  # a terminal read twice too long, away from the neighbours
+    assert got and "3.20 x 0.60 mm" in got[1], got

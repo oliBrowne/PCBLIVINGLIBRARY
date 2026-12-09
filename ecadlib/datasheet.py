@@ -3275,8 +3275,12 @@ def std_pads(spec, rep):
     other way round when the box happens to fit (deep-dive open items 2026-11-12). Far is a centre over 0.5 mm off,
     or a side over 0.75 mm and a quarter off. Makers' lands differ from the table's by less: the real reads of
     2026-10-25 that name a table package sit within 0.15 mm in place and 0.6 mm in size, and a true SOD-323 read
-    builds a pad 0.63 mm longer than the table's. Not compared: a land with a tab (_tab_land) and a read whose pad
-    numbers are not the table's."""
+    builds a pad 0.63 mm longer than the table's. A through-hole land KiCad draws from pad 1 (DIP, TO-220, TO-92, an
+    axial diode: the entry's footprint_origin) is compared in its own frame (stdparts.as_drawn), and there a pad may
+    be longer AWAY from its nearest neighbour than the land's: a maker's oblong DIP pad, 2.4-2.6 mm across the rows
+    on the 1.6 mm along them (review 2026-12-09). Toward the neighbour (across the pitch, where a pad half as big
+    again leaves no copper gap) it is compared as on any land. Not compared: a land with a tab (_tab_land) and a read
+    whose pad numbers are not the table's."""
     try:
         from . import stdparts as SP
         name = str(spec.get("name") or "")
@@ -3288,13 +3292,20 @@ def std_pads(spec, rep):
         if not ref or set(ref) != set(mine) or len(ref) != len(std) or _tab_land(std) or _tab_land(rep.get("pads") or []):
             return None
         mine = SP.as_drawn(name, mine)                # a through-hole land is KiCad's from pad 1: the read's from there too
+        pin1 = (SP.packages()[name].get("pad_table") or {}).get("footprint_origin") == "pin1" and len(ref) > 1
+
+        def toward(k):                                # the axis from the land's pad k to its nearest other pad
+            a = ref[k]
+            o = min((q for j, q in ref.items() if j != k), key=lambda q: (q["x"] - a["x"]) ** 2 + (q["y"] - a["y"]) ** 2)
+            return "x" if abs(o["x"] - a["x"]) >= abs(o["y"] - a["y"]) else "y"
         for k, a in ref.items():
             b = mine[k]
             off = max(abs(a["x"] - b["x"]), abs(a["y"] - b["y"]))
             if off > 0.5:
                 return k, f"its centre is {off:.2f} mm from the package's"
-            for u, v in ((a["w"], b["w"]), (a["h"], b["h"])):
-                if abs(u - v) > max(0.75, 0.25 * u):
+            near = toward(k) if pin1 else None
+            for u, v, axis in ((a["w"], b["w"], "x"), (a["h"], b["h"], "y")):
+                if (u - v if near and axis != near else abs(u - v)) > max(0.75, 0.25 * u):
                     return k, f"it is {b['w']:.2f} x {b['h']:.2f} mm, the package's is {a['w']:.2f} x {a['h']:.2f} mm"
     except Exception:                                 # no table, or its entry does not build: nothing to compare with
         return None

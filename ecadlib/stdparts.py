@@ -774,9 +774,9 @@ def kicad_names():
 
 
 def _entry(name):
-    """The table's entry `name`, KiCad's plain DIP land for a DIP-<n>_W7.62mm / _W15.24mm name (dip_entry) or one of
-    KiCad's in-line bridge lands (bridge_entry): those two are built only by their rescues, never searched by
-    identify. KeyError for any other name."""
+    """The table's entry `name`, KiCad's plain DIP land for a DIP-<n>_W7.62mm / _W15.24mm name the table does not
+    hold (dip_entry) or one of KiCad's in-line bridge lands (bridge_entry): those two are built only by their rescues,
+    never searched by identify. KeyError for any other name."""
     e = packages().get(name) or dip_entry(name) or bridge_entry(name)
     if e is None:
         raise KeyError(name)
@@ -797,9 +797,13 @@ def kicad_ref(name):
 
 # ---------------------------------------------------------------- plain DIP (KiCad's Package_DIP lands)
 # KiCad draws every plain DIP the same way: round 1.6 mm pads on 0.8 mm holes (datasheet.standard_dip_holes uses the
-# same), 2.54 mm apart, pin 1 square, two rows. Its row spacing is the one fact a name like "DIP-40" leaves open
-# (KiCad has DIP-40_W15.24mm and DIP-40_W25.4mm), so these lands are not in the table identify searches: only the DIP
-# rescue builds one, with the rows taken from the body the datasheet prints (dip_rescue).
+# same), 2.54 mm apart, pin 1 marked, two rows. Its row spacing is the one fact a name like "DIP-40" leaves open
+# (KiCad has DIP-40_W15.24mm and DIP-40_W25.4mm), so these lands are never in the table identify searches (_generic
+# has none) and a bare "DIP-40" names none. The table holds KiCad's generated DIP-<n>_W7.62 / 10.16 / 15.24mm lands
+# (pin 1 roundrect, as KiCad's generator now draws it) under their full names, which give the rows: a BOM's KiCad
+# name, or a part search's case '16-DIP (0.300", 7.62mm)' (dip_case, dip_plain). dip_entry draws the other names
+# KiCad has (pin 1 square, as in KiCad's hand-drawn DIP-32_W7.62mm). The DIP rescue takes the rows from the body
+# the datasheet prints (dip_rescue).
 DIP_ROWS = ((6.0, 7.4, 7.62), (12.3, 15.3, 15.24))     # JEDEC body width E1 (MS-001 300 mil, MS-011 600 mil) -> rows
 DIP_NAME = re.compile(r"^DIP-(\d{1,2})_W(7\.62|15\.24)mm$")
 PLAIN_DIP = re.compile(r"^(?:P|C|CER)?DIP[-_ ]?(\d{1,2})$", re.I)
@@ -2128,22 +2132,34 @@ def _beside_package(text, name, span):
     return None
 
 
-def _count_first(text, start, have):
+def _count_first(text, start, have, slack=0):
     """The lead count a distributor writes before a package name (text[start:]), '8-SOT-23' like '8-SOIC', when it
-    is not the land's `have`: eight leads are not the three-lead SOT-23. One either way says nothing (a tab or an
-    exposed pad counted as a lead, or not). -> the count, or None."""
+    is not the land's `have`: eight leads are not the three-lead SOT-23. slack (_count_slack): one either way says
+    nothing on a land with a tab or an exposed pad (counted as a lead, or not). -> the count, or None."""
     first = re.search(r"(?<![\w.])(\d{1,2})-\s*$", text[:start])
-    return int(first.group(1)) if first and have and abs(int(first.group(1)) - have) >= 2 else None
+    return int(first.group(1)) if first and have and abs(int(first.group(1)) - have) > slack else None
 
 
-LEADS_TAB = re.compile(r"\((\d{1,2})\s*Leads?\s*\+\s*Tab\)", re.I)
+def _count_slack(name):
+    """How far a lead count written before the package name may be from the land's pin count: one for a land with a
+    tab or an exposed pad ('4-SOT-89': the three leads and the tab), none for any other ('6-SOT-553' is not the
+    five-lead SOT-553, review 2026-12-09; '4-SOT-23' not the three-lead SOT-23). A land that cannot be judged: none."""
+    try:
+        return 1 if (packages().get(name) or {}).get("exposed_pad") or _tab_entry(name) else 0
+    except Exception:                                 # no pad table to judge a tab by: the exact count
+        return 0
+
+
+# a part search's case counting its leads beside the tab, in DigiKey's brackets: 'D2PAK (5 Leads + Tab)'. Not
+# LEADS_TAB (a read's own words, any wording, one digit: _two_leads_said, _identify_tab)
+CASE_LEADS_TAB = re.compile(r"\((\d{1,2})\s*Leads?\s*\+\s*Tab\)", re.I)
 
 
 def leads_tab_clash(text, name):
     """The lead count a part search's case states beside its tab ('TO-263-6, D2PAK (5 Leads + Tab), TO-263BA': 5) when
     the tab land 'name' has another number of leads (TO-263-2: two) -> that count, else None. The family word alone
     (D2PAK, DPAK) names the two-lead land; the case's own count says which member of the family the part is."""
-    m = LEADS_TAB.search(str(text or ""))
+    m = CASE_LEADS_TAB.search(str(text or ""))
     try:
         e = _tab_entry(name) if m else None
     except Exception:                                 # no pad table to count: nothing to compare
@@ -2154,9 +2170,9 @@ def leads_tab_clash(text, name):
 def count_first_clash(text, name):
     """_count_first for any package word of a part search's case text against the table land `name` the text is taken
     to name -> the count that is not the land's, or None."""
-    have = (packages().get(name) or {}).get("pin_count")
+    have, slack = (packages().get(name) or {}).get("pin_count"), _count_slack(name)
     for m in PKG_WORD.finditer(str(text or "")):
-        n = _count_first(str(text), m.start(), have)
+        n = _count_first(str(text), m.start(), have, slack)
         if n:
             return n
     return None
@@ -2204,7 +2220,8 @@ def named_package(text, diode=False, weak=False, kind=None, strict=False):
             return None, f"{m.group(0).strip()} {other.group(0).strip()}: not the plain {name} land (another lead form or size)"
         said = [int(x) for c in LEAD_COUNT.finditer(rest) for x in c.groups() if x]
         have = (packages().get(name) or {}).get("pin_count") if name else None
-        said = said or ([_count_first(str(text), m.start(), have)] if name and _count_first(str(text), m.start(), have) else [])
+        first = _count_first(str(text), m.start(), have, _count_slack(name)) if name else None
+        said = said or ([first] if first else [])
         if name and have and said and have not in said:
             return None, (f"{m.group(0).strip()} with {said[0]} leads: {name} has {have}; name the package with its "
                           "lead count (SOT-23-5, SOT-353)")
