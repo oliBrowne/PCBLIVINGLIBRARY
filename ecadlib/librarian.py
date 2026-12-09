@@ -3011,12 +3011,15 @@ class Run:
         return numbered_only(pins, pads, desc, st.get("folder"), (st.get("footprint") or {}).get("source"))
 
     def land_symbol(self, st, fp_src, pads, designator, desc):
-        """KiCad's own generic symbol for one of KiCad's own lands -> ('Lib:Name', chain, why) or None. Three cases, all
+        """KiCad's own generic symbol for one of KiCad's own lands -> ('Lib:Name', chain, why) or None. Four cases, all
         with nothing left to choose: a USB / HDMI connector, whose land's pads carry the standard's contact names (A1 ..
         B12, S1): the one symbol named like the land whose footprint filter names it and whose pins are exactly those
-        pads; a coaxial connector (U.FL, SMA, MMCX) on a land with pads 1 and 2: KiCad's Conn_Coaxial when its filter
-        names the land (KiCad numbers the centre conductor 1 and the shield 2 on both); and a one-contact (SPST) switch
-        on a land with pads 1 and 2: KiCad's SW_Push, either way round."""
+        pads; a memory card socket on a Connector_Card land (microSD_HC_Molex_47219-2001): the one card symbol of
+        KiCad's Connector library (CARD_SYMBOL) whose footprint filter names the land and whose pins are exactly its
+        pads (Micro_SD_Card, not the detect-switch variants with pads 9 and 10); a coaxial connector (U.FL, SMA, MMCX)
+        on a land with pads 1 and 2: KiCad's Conn_Coaxial when its filter names the land (KiCad numbers the centre
+        conductor 1 and the shield 2 on both); and a one-contact (SPST) switch on a land with pads 1 and 2: KiCad's
+        SW_Push, either way round."""
         parts = str(fp_src or "").split(":")
         if len(parts) != 3 or parts[0] != "kicad" or not pads:
             return None
@@ -3029,6 +3032,11 @@ class Run:
         elif parts[1] == "Connector_Coaxial" and set(pads) == {"1", "2"} and refs and refs <= {"J", "P", "X", "CN", "CON"}:
             cands, why = ["Connector:Conn_Coaxial"], \
                 "KiCad's coaxial connector symbol: its footprint filter names this land and its pins (1 centre conductor, 2 shield) are exactly the land's pads"
+        elif parts[1] == "Connector_Card" and refs and refs <= {"J", "P", "X", "CN", "CON"}:
+            cands = [f"Connector:{n}" for n, libs in sorted(self.kicad().symbols.items())
+                     if "Connector" in libs and CARD_SYMBOL.search(n)]
+            why = "KiCad's card socket symbol for this land: its footprint filter names it and its pins are exactly " \
+                  "the land's pads, the only card symbol that is so"
         elif parts[1].startswith("Button_Switch") and set(pads) == {"1", "2"} and refs and refs <= {"SW", "S", "BTN", "K"} \
                 and one_contact(desc, parts[2]):
             cands, why = ["Switch:SW_Push"], "one contact between pads 1 and 2, either way round"
@@ -4557,7 +4565,7 @@ def land_named_after(land_ref, mpn, kind, case=""):
                  (USB_Micro-B_Molex-105017-0001 for 1050170001): KiCad drew it from that part's own drawing;
       series     an inductor line (kind L) on an Inductor_* land, or a crystal on a Crystal land, whose MPN is the
                  series the land is named after + '-' + only a value code (SRR1260-100M, LPS4018-103MRB,
-                 ABM3-16.000MHZ-B2-T): one body for the whole series. A crystal's pad count must also be the one the
+                 ABM3-16.000MHZ-B2-T, ABS25-32.768KHZ-T): one body for the whole series. A crystal's pad count must also be the one the
                  part search's case gives ('2-SMD' for ABM3-2Pin).
       wildcard   a connector land KiCad names with an 'xx' wildcard (USB4105-xx-A): the MPN is that name with letters
                  in the wildcard's places (USB4105-GF-A, a plating code), nothing else.
@@ -4590,7 +4598,7 @@ def land_named_after(land_ref, mpn, kind, case=""):
         said = re.match(r"\s*(\d+)-", str(case or ""))
         if not (pads and said and pads.group(1) == said.group(1)):
             return False
-        value = r"\d+(?:\.\d+)?MHZ(?:-[A-Z0-9]{1,4}){0,3}"
+        value = r"\d+(?:\.\d+)?[MK]HZ(?:-[A-Z0-9]{1,4}){0,3}"       # 16.000MHZ, or a watch crystal's 32.768KHZ
     else:
         return False
     for series in {re.sub(r"(?i)-\d+Pin$", "", tok), tok.split("-")[-1]} | ({coil_series(tok)} if kind == "L" else set()):
@@ -4620,6 +4628,7 @@ def search_case(row):
 
 
 STANDARD_CONTACTS = ("Connector_USB", "Connector_HDMI")   # lands whose pads carry the interface standard's contact names
+CARD_SYMBOL = re.compile(r"(?i)card|\bSIM\b|_SIM")              # KiCad's memory card / SIM socket symbols (Micro_SD_Card)
 
 
 def one_contact(desc, land):

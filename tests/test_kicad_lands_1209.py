@@ -408,3 +408,77 @@ def test_no_centre_pad_needs_the_parts_own_series_package_and_a_padless_symbol()
     # another land of that family, count and body with another pitch: the case does not tell them apart
     other = DFN_NAMES + ["DFN-4_1.5x1.5mm_P0.65mm"]
     assert not L.no_centre_pad_land("SHT40-AD1B-R2", case, device, SHT4X, SHT_PINS, other)
+
+
+# 6. Smaller ones. A 32.768 kHz crystal named after its series' land is that land as an MHz one is (S3).
+def test_a_khz_crystal_is_named_after_its_series_land_as_an_mhz_one_is():
+    X = "Crystal:Crystal_SMD_Abracon_ABS25-4Pin_8.0x3.8mm"
+    assert L.land_named_after(X, "ABS25-32.768KHZ-T", None, case="4-SOJ, 5.50mm pitch")
+    assert L.land_named_after(X, "ABS25-32.768KHZ-T", None, case="4-SMD")
+    assert not L.land_named_after(X, "ABS25-32.768KHZ-T", None, case="2-SMD, No Lead")     # another pad count
+    assert not L.land_named_after(X, "ABS25-32.768KHZ-T", None)                            # pad count unconfirmed
+    assert not L.land_named_after(X, "ABS25A-32.768KHZ-T", None, case="4-SOJ, 5.50mm pitch")   # another series
+    assert not L.land_named_after(X, "ABS25-32.768KHZ-T", "L", case="4-SOJ, 5.50mm pitch")
+    assert not L.land_named_after(X, "ABS25-32.768HZ-T", None, case="4-SOJ, 5.50mm pitch")     # no unit read
+    assert not L.land_named_after(X, "ABS25-32.768KHZ-T-XTRA-LONG-CODE", None, case="4-SOJ, 5.50mm pitch")
+
+
+# A memory card socket on KiCad's own Connector_Card land (S5 CARD-CONTACTS): the one KiCad card symbol whose
+# footprint filter names the land and whose pins are exactly the land's pads.
+CARD = "kicad:Connector_Card:microSD_HC_Molex_47219-2001"
+CARD_PADS = {"1", "2", "3", "4", "5", "6", "7", "8", "SH"}
+CARD_SYMS = {  # name -> (footprint filter, pins), as KiCad's Connector library has them
+    "Micro_SD_Card": ("microSD*", CARD_PADS),
+    "Micro_SD_Card_Det1": ("microSD*", CARD_PADS | {"9"}),
+    "Micro_SD_Card_Det2": ("microSD*", CARD_PADS | {"9", "10"}),
+    "Micro_SD_Card_Det_Hirose_DM3AT": ("Hirose*DM3AT*", CARD_PADS | {"9", "10"}),
+    "SD_Card": ("SD*", {str(i) for i in range(1, 12)}),
+    "USB_A": ("USB*", {"1", "2", "3", "4", "5"}),
+}
+
+
+class CardStub:
+    http = None
+
+    def __init__(self, syms=CARD_SYMS):
+        k = L.KiCadLibrary.__new__(L.KiCadLibrary)
+        k.symbols, k.footprints = {n: ["Connector"] for n in syms}, {}
+        self._k, self.syms = k, syms
+
+    def kicad(self):
+        return self._k
+
+
+def _card_kicad(monkeypatch, syms=CARD_SYMS, asked=None):
+    monkeypatch.setattr(L.K, "load_symbol", lambda ref, http: (asked.append(ref) if asked is not None else None,
+                                                                ([ref.split(":")[1]], None))[1])
+    monkeypatch.setattr(L.K, "convert_symbol", lambda chain, *a, **k: {
+        "prims": [("pin", {"num": p}) for p in sorted(syms[chain[0]][1])]})
+    monkeypatch.setattr(L.K, "_props", lambda chain: {"ki_fp_filters": syms[chain[0]][0]})
+
+
+@lite
+def test_a_card_socket_on_kicads_card_land_gets_the_one_card_symbol_drawn_for_it(monkeypatch):
+    asked = []
+    _card_kicad(monkeypatch, asked=asked)
+    got = L.Run.land_symbol(CardStub(), {}, CARD, set(CARD_PADS), "J73", "MICRO SD CARD CONN")
+    assert got and got[0] == "Connector:Micro_SD_Card", got
+    assert "USB_A" not in " ".join(asked)                          # only the card symbols are looked at
+
+
+@lite
+def test_a_card_symbol_needs_a_connector_designator_the_exact_pads_and_no_rival(monkeypatch):
+    _card_kicad(monkeypatch)
+    S = lambda pads, ref="J73", land=CARD, stub=None: L.Run.land_symbol(stub or CardStub(), {}, land, pads, ref, "")
+    assert S(set(CARD_PADS), "U7") is None                                        # not a connector designator
+    assert S(CARD_PADS | {"9"})[0] == "Connector:Micro_SD_Card_Det1"            # the detect switch's own pad set
+    assert S(CARD_PADS - {"SH"}) is None                                          # no symbol has exactly these
+    assert S(set(CARD_PADS), land="standard:Connector_Card:microSD_HC_Molex_47219-2001") is None
+    # two card symbols drawn for this land with these pads: nothing to choose by
+    twin = dict(CARD_SYMS, Micro_SD_Card_Twin=("microSD*", CARD_PADS))
+    _card_kicad(monkeypatch, syms=twin)
+    assert S(set(CARD_PADS), stub=CardStub(twin)) is None
+    # the filter must name the land
+    other = dict(CARD_SYMS, Micro_SD_Card=("SDcard*", CARD_PADS))
+    _card_kicad(monkeypatch, syms=other)
+    assert S(set(CARD_PADS), stub=CardStub(other)) is None

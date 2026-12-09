@@ -783,6 +783,13 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   turn of the land that fits; a read that pairs other pads, says nothing about the pairs, or sits on a square of pads
   that fits turned both ways is not checked this way. Only the footprint half is checked: the switch's symbol still
   needs its own check.
+- A 32.768 kHz crystal whose part number is its series' KiCad land name and a value code (ABS25-32.768KHZ-T on
+  Crystal_SMD_Abracon_ABS25-4Pin_8.0x3.8mm) is taken as that land's part as an MHz crystal already was; before, only
+  an MHz value counted, and the kHz part was held for a look at its land. The pad count must still be the case's.
+- A memory card socket on KiCad's own card land (microSD_HC_Molex_47219-2001) now gets KiCad's card symbol for that
+  land: the one card or SIM symbol of KiCad's Connector library whose footprint filter names the land and whose pins
+  are exactly its pads (Micro_SD_Card, not the card-detect variants with more pads). Two such symbols, or none: no
+  symbol, as before.
 
 ### Changed
 
