@@ -775,7 +775,7 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   text. Where that plain text shows no pin table, the same check, with every one of its rules, now runs on lines
   rebuilt from where the characters stand on the page (a table set landscape is read in its own direction), and the
   bars over active-low names are looked for on those lines too. Only an agreement counts: a doubt or a difference
-  that only shows there leaves the part held as before.
+  that only shows there keeps the part held (as a doubt: the pinout drawing is then not asked either).
 - A symbol built from a datasheet read is released in three more cases where the datasheet's own text holds its
   pinout. (1) A pin table with one number column per device of a family ("MCP6001 MCP6001R MCP6001U"): the column is
   taken by where its numbers stand under the header, for the device whose printed name begins the part number (the
@@ -783,9 +783,10 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   the part and package it is checking. (2) Pin descriptions written as paragraphs ("SHDN (Pin 1): ...", with a
   device named where the devices differ) or as a numbered list under a "Pin" heading ("1: Anode"): they must give
   every pin of the part exactly once. (3) A pinout drawing of which only some pins could be read no longer counts as
-  a difference when everything it does show agrees. An agreement with a table whose own title names another device
-  ("Pin Functions - UCC27512") is not taken. As before, only an agreement releases; nothing here can turn a
-  held part's difference into an agreement.
+  a difference when everything it does show agrees; a drawing that shows every lead is a whole drawing, whatever it
+  prints for the exposed pad, and its difference stands. An agreement with a table or a list whose own title names
+  another device ("Pin Functions - UCC27512") is not taken. As before, only an agreement releases; nothing here can
+  turn a held part's difference into an agreement.
 - A crystal's or ceramic resonator's symbol built from a datasheet read is released when the datasheet's own text
   says which pads are the crystal's and the read says the same for every pad. A crystal's sheet has no pin table:
   it says it in a note under the connection drawing ("#2 and #4 are connected to the cover", "Pin 2 and 3 are not
@@ -803,6 +804,32 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   which is only allowed to say "not connected", so the order was refused. A caption that is nothing but package
   names, a CASE number and a STYLE number labels no lead; any other wording by the third lead ("COMMON", "K1, A2")
   still refuses as before.
+- A datasheet read that lost the bar over one function of a pin name is not released. A pin with two functions is
+  printed "ALERT/TACH" with the bar over ALERT alone; the text check compares a bar over a whole name only, so a
+  read that named the pin "ALERT/TACH" with no bar agreed with the page, and the active-low alert would have gone
+  into the library as active high. Where a table is read from the page's printed lines, in a device's column or
+  from a pin list, the bars drawn on the page are now compared function by function: the symbol must mark exactly
+  the functions the page bars ("~{ALERT}/TACH"). A bar over part of a name that the symbol does not mark the same
+  way is a doubt, a mark the page does not show is not confirmed, and a page whose bars cannot be read confirms
+  nothing.
+- Two pin tables that the page prints side by side, or a table with a pair of number and name columns for each
+  package, confirm neither package's pins from the printed lines. One printed line then holds two tables' rows
+  ("2 IN- 2 OUT"), the row reader takes one number a line, and a read with the other package's numbers agreed as
+  well as the right one. A page whose line says a table heading twice ("Pin Name Pin Name", "PIN NO. NAME PIN NO.
+  NAME") is not read this way, and a page whose rows give one of the part's pin numbers the name of another of its
+  pins (a second table printed beside or below the first, on other lines) is a doubt. A second table under a title
+  that names another device is that device's and does not count.
+- One datasheet no longer confirms two different pin maps. The further ways of reading the text (printed lines, a
+  device's column, pin lists, a crystal's pad note) were tried in turn and the first agreement counted, so a read
+  could agree with a pin list while the page's table printed other numbers for the same names, and the reverse.
+  Every one of them is now asked, and an agreement counts only when none of the others says otherwise; a difference
+  or a doubt from any of them holds the part with that reason. The one explained difference is the printed lines'
+  about a table with a number column per device, which that device's own column settles. A crystal's pad note that
+  gives a pad another role than the read counts as such a difference. If one of them cannot read the PDF at all,
+  nothing is confirmed.
+- An oscillator is not taken for a crystal when the part search calls it "OSCILLATORS", "OSC" or "VCTCXO", and a
+  description from a part search that listed the part number under several makers does not make a part a crystal:
+  a crystal's pad note confirms a read only for a part the search itself calls a crystal or a resonator.
 
 ### Changed
 
