@@ -1,6 +1,7 @@
 """docs/mcp.md lists every MCP tool. Before: 21 of the 58 tools (triage_history, preview_footprint, part_candidates,
 doctor, ...) were named nowhere in the docs, and the docs said "about 50 tools". After: an "Every tool" table with one
 row per tool, the total and the core count taken from the server, so a new tool fails here until it is documented.
+`ecadlib mcp --help` said "core (24" while core had 27 tools; it now takes both counts from the server.
 Run:
     python3 -m tests.run_all test_mcp_docs_every_tool_1209"""
 import os, re
@@ -43,3 +44,10 @@ def test_counts_match_the_server():
     assert f"ecadlib has {len(M.TOOLS)} tools" in doc
     assert f"({len(M.CORE)} tools)" in doc
     assert f"the {len(M.CORE)} tools that" in doc
+
+
+def test_help_counts_come_from_the_server():
+    import inspect
+    src = inspect.getsource(M)
+    assert "core (24" not in src
+    assert "core ({len(CORE)}" in src and "all (default, {len(TOOLS)})" in src

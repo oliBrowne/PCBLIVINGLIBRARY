@@ -2134,7 +2134,8 @@ def main(argv=None):
     ap.add_argument("--providers")
     ap.add_argument("--offline", action="store_true")
     ap.add_argument("--tools", default=os.environ.get("ECADLIB_MCP_TOOLS", "all"),
-                    help="tools to offer: all (default), core (24, for small models), read-only, or tool names; comma separated")
+                    help=f"tools to offer: all (default, {len(TOOLS)}), core ({len(CORE)}, for small models), read-only, "
+                         "or tool names; comma separated")
     ap.add_argument("--wait", type=float, default=os.environ.get("ECADLIB_MCP_WAIT") or 45.0,
                     help="seconds a tool call may take before it answers with a job id for job_status (default 45)")
     ap.add_argument("--max-chars", type=int, default=os.environ.get("ECADLIB_MCP_MAX_CHARS") or 80000,
