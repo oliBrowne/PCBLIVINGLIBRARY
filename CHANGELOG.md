@@ -200,6 +200,10 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **A free datasheet read is no longer billed to the paid model in the cost table.** A read your own assistant made
+  over MCP was written to `cost.jsonl` and the review's cost table under the configured model's name (for example
+  `claude-opus-5-5`) with its price "n/a", so `--max-total-usd` refused the folder as unpriced. It now reads
+  "your assistant (free)", $0, and the table's total says how many reads were free.
 - **A broken datasheet PDF is no longer handed out as a read.** A PDF that does not open, or whose pages cannot be
   drawn, was handed to your assistant as "read the pictures below" with no pictures, and an answer written from
   nothing was accepted. It is now marked broken_pdf, the assistant is told to fetch it again, and no answer is taken.
