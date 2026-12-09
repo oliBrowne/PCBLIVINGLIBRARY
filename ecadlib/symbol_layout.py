@@ -191,11 +191,19 @@ def _natural(s):
 BANK_SUPPLY = re.compile(r"VCCIO|VCCO|VDDIO|VDDO|VIO")
 
 
+def _rail(name):
+    """A supply's name for stacking and hidden nets: the primary name in upper case, whole. _key's active-low suffixes
+    are not dropped: on a supply '_B' / '_L' / '_N' is a side or a rail (VCC_B of a level shifter, GND_B of an isolator,
+    PVDD_L, VDD_N), and dropping it joined that rail to VCC / GND (fuzz 2026-12-06)."""
+    s = primary(name).upper()
+    return re.sub(r"[#*]$", "", s) if len(s) > 2 else s
+
+
 def stack_key(name):
     """Pins whose names give the same key may be one net: 'VDD_1', 'VDD_2', 'VDD' -> 'VDD'. Only an index after a
     separator is dropped: 'VDD1' / 'VDD2' (an isolator's two sides) and 'VDD18' / 'VDD33' are different supplies, and
-    a bank supply's (VCCIO_0, VCCO_2) never."""
-    k = _key(name)
+    a bank supply's (VCCIO_0, VCCO_2) never; nor a side letter (VCC_B is not VCC: _rail)."""
+    k = _rail(name)
     m = re.fullmatch(r"(.+?)[_\-]\d+", k)
     return k if m and BANK_SUPPLY.fullmatch(m.group(1)) else (re.sub(r"[_\-]\d+$", "", k) or k)
 
@@ -206,7 +214,7 @@ def stack_keys(names):
     stacked together), nor are a bank supply's (VCCIO_0 x2, VCCIO_1 x2: two banks, two rails) (R-SY-4)."""
     idx, seen, twice = {}, set(), set()
     for n in names:
-        k = _key(n)
+        k = _rail(n)
         (twice if k in seen else seen).add(k)
         m = re.fullmatch(r"(.+?)[_\-](\d+)", k)
         if m:
@@ -220,8 +228,8 @@ def stack_keys(names):
             ok.add(st)
     out = {}
     for n in names:
-        m = re.fullmatch(r"(.+?)[_\-](\d+)", _key(n))
-        out[n] = m.group(1) if m and m.group(1) in ok else _key(n)
+        m = re.fullmatch(r"(.+?)[_\-](\d+)", _rail(n))
+        out[n] = m.group(1) if m and m.group(1) in ok else _rail(n)
     return out
 
 
@@ -518,11 +526,35 @@ def relayout(sym, rules=None, split=None):
 
 
 # ------------------------------------------------------------------ checks
+def _rest(name):
+    """What a name says after its primary word, for telling two signals apart: 'Drain 2' -> '2', 'VDD (1.8V)' ->
+    '1.8V', 'OUT A' -> 'A'; '' for a one-word name, a port pin (PA9/USART1_TX is pad PA9 whatever its function) and NC."""
+    s = plain(name).strip()
+    if port_of(name) or primary(name) == "NC":
+        return ""
+    s = s[1:] if s.startswith("/") and len(s) > 1 else s
+    m = re.search(r"[/,;(\s]", s)
+    return re.sub(r"[\s()]+", "", s[m.start():]).strip("/,;").upper() if m and m.start() else ""
+
+
+def _low(name):
+    """True for a name written active low ('~{Q}', 'Q\\', '/OE', 'RESET#', 'nRESET', 'RESET_N', a combining overline)."""
+    from .fingerprint import canon_pin_name
+    n = str(name or "")
+    return "\u0305" in n or "\u0304" in n or bool(re.match(r"[\u203e!]\w", n)) or "~" in canon_pin_name(n) \
+        or primary(n).upper() != _key(n)                   # '_B' / '_L' / '*', as _key reads them
+
+
 def same_signal(a, b):
     """Two pin names on one number are one signal: the same name, or a supply's / ground's / exposed pad's stack
-    (VSS and VSS_2). IN_1 and IN_2, OUT_1 and OUT_2 are two signals."""
-    return _key(a) == _key(b) or stack_key(a) == stack_key(b) and all(
-        classify({"name": stack_key(x)}) in POWER_GROUPS - {"power_out"} for x in (a, b))
+    (VSS and VSS_2). IN_1 and IN_2, OUT_1 and OUT_2 are two signals; so are 'Drain 1' and 'Drain 2' (names that say
+    something different after their first word) and Q and ~{Q} (one active low, one not) (fuzz 2026-12-06)."""
+    ra, rb = _rest(a), _rest(b)
+    if ra and rb and ra != rb:
+        return False
+    if all(classify({"name": stack_key(x)}) in POWER_GROUPS - {"power_out"} for x in (a, b)):
+        return stack_key(a) == stack_key(b)                # two supplies: VCC and VCC_B are two rails (_rail)
+    return _key(a) == _key(b) and _low(a) == _low(b)
 
 
 def unique_pins(pins):
@@ -805,6 +837,22 @@ class PinListError(ValueError):
     hint = "a pin CSV needs a header (num,name[,type][,group]) and one row per pin, each with its number"
 
 
+def usable_pins(src, pins):
+    """A pin list as read from a file -> the same pins, each a dict with its number as text and a name that is text
+    ('' for none); PinListError for a list that is no pin list or a pin without a number (a JSON pin list is the
+    user's file: {"name": "A"} with no num, null names and [1, 2] ended in an internal error)."""
+    if not isinstance(pins, list) or not all(isinstance(p, dict) for p in pins):
+        raise PinListError(f"{src}: not a pin list (a list of pins, each {{\"num\": ..., \"name\": ...}})")
+    out = []
+    for i, p in enumerate(pins, 1):
+        num = "" if p.get("num") is None or isinstance(p.get("num"), (dict, list, bool)) else str(p["num"]).strip()
+        name = "" if p.get("name") is None else str(p["name"])
+        if not num:
+            raise PinListError(f"{src}: pin {i} ({name or 'no name'}) has no pin number")
+        out.append(dict(p, num=num, name=name))
+    return out
+
+
 def pins_from_csv(path):
     """CSV/TSV with a header: number (num/pin/#), name, optional type, group. -> pins. Comma, tab or semicolon
     (Excel's CSV in many locales). A row with a name but no number is refused, never dropped."""
@@ -867,6 +915,8 @@ def load_pins(src, http=None):
         d = json.loads(Path(s).read_text(encoding="utf-8"))
         if isinstance(d, list):
             return Path(s).stem, d, {}
+        if not isinstance(d, dict) or not isinstance((d.get("symbol") if isinstance(d.get("symbol"), dict) else d).get("pins"), list):
+            raise PinListError(f"{s}: no pin list in it (a list of pins, or an object with \"pins\": [...])")
         d = d.get("symbol", d) if isinstance(d.get("symbol"), dict) else d
         extra = {k: d[k] for k in ("description", "designator", "footprint") if d.get(k)}
         return d.get("name") or d.get("mpn") or Path(s).stem, d["pins"], extra
@@ -915,9 +965,19 @@ def main(argv=None):
     name = a.name or name
     if not pins:                                         # never replace a symbol with a pinless one
         raise PinListError(f"{a.source}: no pins (is the header num,name? is it one row per pin?)")
-    sym = build(name, pins, extra.get("description", ""), extra.get("designator", "U?"), a.footprint or extra.get("footprint"),
-                rules={"symbols": sec})
-    out = Path(a.out or f"{AL.file_stem(name)}.SchLib")
+    pins = usable_pins(a.source, pins)
+    try:                                                 # a number or name an Altium library cannot store ('|', a
+        name = str(name)                                 # character outside cp1252) is the pin list's, not a bug
+        sym = build(name, pins, str(extra.get("description", "")), str(extra.get("designator", "U?")),
+                    a.footprint or extra.get("footprint"), rules={"symbols": sec})
+        out = Path(a.out or f"{AL.file_stem(name)}.SchLib")
+        data = AL.schlib_bytes([sym])
+    except ValueError as e:
+        if getattr(type(e), "plain_error", False):
+            raise
+        err = PinListError(f"{a.source}: {e}")
+        err.hint = "change it in the pin list (or name the symbol with --name) and run again"
+        raise err from e
     out.parent.mkdir(parents=True, exist_ok=True)
     AL.write_schlib(out, [sym])
     probs = check(sym, sec["grid"])
