@@ -33,8 +33,8 @@ only table_row (below) reads one.
 sheets). A drawing now agrees only when it is all that the land title shows, and in mm. No verdict: under a land
 title with a picture (the land drawing may be that picture, and the two rectangles in lines beside it the part's
 bottom view); for pads that stand under a view's caption ('Bottom view'); with a caption for flow or wave soldering
-near the title (the page draws a second land); for a size with an inch mark, and where no page of the PDF states mm
-unless every size has its inch twin beside it (in_mm); and no drawing's agreement counts while any land title's
+near the title (the page draws a second land); for a size with an inch mark, and where the land's page does not
+state mm unless every size has its inch twin beside it (in_mm); and no drawing's agreement counts while any land title's
 drawing was not read, also on the inductance-caption path (check). What the lines themselves say against a plain
 two-pad land (a rounded land around a rectangular paste opening, a third pad of another size) is land_drawing's.
 
@@ -867,8 +867,9 @@ def in_mm(pages, pg, title, drawing):
     names mm and no inches ('Recommended Land Pattern: [mm]'). A page that names inches and no mm is not read at
     all (check).
     2026-12-09 (review): inches are also named by 'Dimensions: in.', 'UNITS: IN', mils or an inch mark
-    (names_inches), and the same holds where NO page of the PDF states mm as the unit of its dimensions: an inch
-    drawing with no legend at all, read as mm, agreed with itself."""
+    (names_inches), and the same holds wherever the land drawing's own page does not state mm as the unit of its
+    dimensions: an inch drawing with no legend at all, read as mm, agreed with itself. (Every land page read so
+    far states its unit or prints both; a legend on another page only is not taken for this page's.)"""
     if not drawing.get("sizes"):
         return drawing
     runs = pages[pg]
@@ -879,10 +880,8 @@ def in_mm(pages, pg, title, drawing):
     elif not _MM_UNIT.search(text):
         texts = {p: " ".join(r[2] for r in pages[p]) for p in sorted(pages) if p != pg}
         other = next((p for p, t in texts.items() if _INCH_UNIT.search(t)), None)
-        if other is not None:
-            where = f"page {other} gives dimensions in inches and the land drawing's page states no unit"
-        elif not any(_MM_UNIT.search(t) for t in texts.values()):
-            where = "no page of the PDF states that its dimensions are in mm"
+        where = (f"page {other} gives dimensions in inches and the land drawing's page states no unit"
+                 if other is not None else "the land drawing's page does not state that its dimensions are in mm")
     if not where:
         return drawing
     own = " ".join(r[2] for r in runs if len(r[2]) <= 60 and LAND_TITLE.search(r[2])

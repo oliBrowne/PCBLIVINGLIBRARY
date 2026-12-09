@@ -473,11 +473,11 @@ def test_inches_stated_on_another_page_leave_a_page_without_a_unit_open():
     titled.title(322, 582, "Recommended Land Pattern: [mm]")
     assert verdict(["Dimensions are in inches"], titled)["status"] == "agreed"
     # an inch reel, an inch tolerance or a sentence on another page is no statement of the drawings' unit: the land
-    # page's own 'Unit: mm' stands (2026-12-09: with no unit stated on any page there is no verdict)
+    # page's own 'Unit: mm' stands (2026-12-09: with no unit stated on the land's page there is no verdict)
     for text in ("Packaging: 1000 pcs. per 13-inch reel", "Coplanarity 0.004 inch max", "Features", "7 inch reel"):
         assert verdict([text], land_sheet(l, w, g)[0])["status"] == "agreed", text
         v = verdict([text], plain)
-        assert v["status"] == "unchecked" and "no page of the PDF states" in v["why"], (text, v)
+        assert v["status"] == "unchecked" and "does not state that its dimensions are in mm" in v["why"], (text, v)
     assert verdict(["Dimensions are in inches"], twinned(l, w, g, skip=("2.2",), unit=None))["status"] == "unchecked"
 
 

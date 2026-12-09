@@ -367,11 +367,11 @@ def test_an_inch_drawing_never_agrees_as_mm_however_it_says_inches():
 
 
 def test_a_page_must_say_mm_before_its_numbers_are_mm():
-    # no unit anywhere in the PDF: an inch drawing with no legend reads just like this one
+    # no unit on the land drawing's page: an inch drawing with no legend reads just like this one
     s, _, _ = land_sheet(L, W, G, unit=None)
-    assert held(s.check(TRUE), "no page of the PDF states", "is in mm")
-    assert held(LT.check_pdf(s.pdf(), TRUE, "X"), "no page of the PDF states")
-    # the page's legend, the land title's own unit, or mm stated on another page of a PDF that never names inches
+    assert held(s.check(TRUE), "does not state that its dimensions are in mm", "is in mm")
+    assert held(LT.check_pdf(s.pdf(), TRUE, "X"), "does not state that its dimensions are in mm")
+    # the page's own legend or the land title's own unit says mm; a legend on another page does not
     for legend in ("Unit: mm", "Dimensions in mm", "DIMENSIONS: MM", "All dimensions are in millimeters", "(Unit: mm)"):
         s, _, _ = land_sheet(L, W, G, unit=legend)
         assert s.check(TRUE)["status"] == "agreed", legend
@@ -380,7 +380,7 @@ def test_a_page_must_say_mm_before_its_numbers_are_mm():
     assert s.check(TRUE)["status"] == "agreed"
     s, _, _ = land_sheet(L, W, G, unit=None)
     first = [(60.0, 700.0, "Dimensions in mm", 8.0, False)]
-    assert LT.check({1: first, 2: list(s.runs)}, TRUE, "X", {2: list(s.paths)})["status"] == "agreed"
+    assert held(LT.check({1: first, 2: list(s.runs)}, TRUE, "X", {2: list(s.paths)}), "does not state")
     # an mm drawing whose inch twins carry the inch mark (Littelfuse: 3.15 over (.124")): every size has its twin
     s, _, _ = land_sheet(L, W, G, unit=None)
     s.text(330, 410, "Dimensions: mm (in.)", 6.0)
