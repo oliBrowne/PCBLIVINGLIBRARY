@@ -617,8 +617,8 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   review says the pads were sized by the rule, with no hold of its own: it is judged like any other read (a
   through-hole read built from its own pad table still waits for a person, as no second source compares holes yet).
   Only for a connector read whose only open note says nothing but that the pad copper is not printed, that gives the
-  drill with no note doubting it, and whose pins stand in one row or two rows on one grid at one pitch of 2.54 mm or
-  less; any second unknown (an ambiguous hole, another variant's drawing, mounting pegs, row spacing), in that note or
+  drill with no note doubting it, and whose pins stand in one row or two rows on one grid at one pitch of 2.5 mm or
+  less (not 2.54 mm: see the through-hole entry below); any second unknown (an ambiguous hole, another variant's drawing, mounting pegs, row spacing), in that note or
   a note of its own, still holds as before, and so does a TO-92, an LED or a DIP read as a pad table.
 - **A read that gives the maker's whole land no longer fails the schema for the foot length it does not need.** The
   schema asks a gullwing, QFP, QFN, chip or molded read for its foot (terminal_length, or inner_span), but when the
@@ -704,11 +704,13 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   pin. Only the score changes; no part is built differently.
 - **A through-hole part whose datasheet prints only the holes is held, not built with guessed pads.** When the read
   gave a pad a hole and no copper size, the pad was sized by KiCad's connector rule (the hole plus 0.5 mm of copper),
-  which is KiCad's own land only for pin headers in rows at 2.54 mm or less. On anything else the pad was a guess:
-  with Neutrik's drawings, two XLR jacks were built with 2.6 mm pads where KiCad's are 3.4 mm, while three other
-  Neutrik reads that said the copper was missing were held. Such a part is now held unbuilt, saying which pads have
-  only a hole, whether or not the read said so. Pin headers keep the rule, a plain DIP whose holes are not printed
-  keeps KiCad's DIP pads, and a hole you confirm with `ecadlib fp-edit ... hole` still builds.
+  which is KiCad's own land only for JST-style pin headers. On anything else the pad was a guess: with Neutrik's
+  drawings, two XLR jacks were built with 2.6 mm pads where KiCad's are 3.4 mm, while three other Neutrik reads that
+  said the copper was missing were held. Such a part is now held unbuilt, naming the pads that have only a hole,
+  whether or not the read said so, and `ecadlib datasheet` says so in its review. The rule now stops at 2.5 mm:
+  KiCad's 2.54 mm pin headers have round 1.7 mm pads, where the rule gave a 1.74 x 2.0 mm oval, so a 2.54 mm header
+  whose datasheet prints only the holes is held too, said or not. A plain DIP whose holes are not printed keeps
+  KiCad's DIP pads, and a hole you confirm with `ecadlib fp-edit ... hole` still builds with KiCad's ring round it.
 
 ### Changed
 

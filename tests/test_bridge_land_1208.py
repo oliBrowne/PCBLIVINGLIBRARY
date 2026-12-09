@@ -157,7 +157,9 @@ def test_a_headers_unprinted_pad_copper_is_sized_by_kicads_rule():
         spec = header(note)
         assert DR.rule_sized_copper(spec) == [note], note
         assert DR.unread_copper(spec) == [], note
-    assert DR.rule_sized_copper(header(pitch=2.54)) and DR.rule_sized_copper(header(pitch=1.25))
+    assert DR.rule_sized_copper(header(pitch=2.5)) and DR.rule_sized_copper(header(pitch=1.25))
+    # review 2026-12-09: not 2.54 mm, where KiCad's pin headers are round 1.7 mm pads and the rule's an oval 1.74 x 2.0
+    assert DR.rule_sized_copper(header(pitch=2.54)) == []
 
 
 def test_a_second_unknown_a_doubted_hole_or_a_wide_pitch_still_holds_unbuilt():

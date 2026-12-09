@@ -1251,7 +1251,11 @@ def unread_copper(spec):
     return out
 
 
-HEADER_PITCH_MAX = 2.54 + 0.01   # a wire-to-board header's pitch: KiCad sizes its pads by the connector rule
+# a wire-to-board header's pitch: KiCad sizes its pads by the connector rule (JST PH, PHD, XH, EH: 2.0 to 2.5 mm).
+# Not 2.54 mm: KiCad's 2.54 mm pin headers have round 1.7 mm pads on 1.0 mm holes and Molex SL round 1.74 mm, where
+# the rule gives ovals 1.74 x 2.0 and 1.74 x 2.09 (0.3 mm off; review 2026-12-09). JST VH at 3.96 mm follows the rule
+# (2.7 mm on 1.7 mm holes), but no wider family has been shown to, so a wider pitch is no header here
+HEADER_PITCH_MAX = 2.5 + 0.01
 
 # A header's pad-copper note is read as a whole, against the shapes below; any other wording holds the read as a
 # second unknown. Three reviews (2026-12-08) of a word-by-word reading each found a note that said the copper is
@@ -1360,11 +1364,11 @@ def pad_copper_only(u, drill=None):
 
 def rule_sized_pads(spec):
     """Every through-hole pin pad of the read's pad table has a hole and no size of its own, the read gives the drill
-    (the hole is the drawing's) and no note doubts it, and the pins stand in straight rows at one pitch of 2.54 mm or
-    less (a wire-to-board header, S28B-PHDSS): footprint_adv.tht_pad_size sizes them by KiCad's connector rule, as
-    KiCad's own footprints of such headers are sized. Only a connector read (a TO-92 at 1.27 mm, an LED or a DIP
-    drawn as a pad table are not headers: KiCad's lands for them are not that rule's), in one row or two rows on one
-    grid (not staggered)."""
+    (the hole is the drawing's) and no note doubts it, and the pins stand in straight rows at one pitch of 2.5 mm or
+    less (a wire-to-board header, S28B-PHDSS; HEADER_PITCH_MAX): footprint_adv.tht_pad_size sizes them by KiCad's
+    connector rule, as KiCad's own footprints of such headers are sized. Only a connector read (a TO-92 at 1.27 mm,
+    an LED or a DIP drawn as a pad table are not headers: KiCad's lands for them are not that rule's), in one row or
+    two rows on one grid (not staggered)."""
     from . import footprint_adv as FA
     if spec.get("package_type") != "connector" or not spec.get("pad_table") or not spec.get("drill") or any(
             re.match(r"\s*(drill|holes?)\b", str(x), re.I) for x in spec.get("unresolved") or []):
@@ -1383,15 +1387,6 @@ def rule_sized_pads(spec):
         lim["max"] - lim["min"] <= 0.2 + 1e-9                 # (drilled 1.0 for a hole printed 0.9 +0.1/0)
     if not printed or any(not any(abs(d - h) <= 0.005 for h in printed) and not inside(d) for p in pins
                           for d in p.get("drill") or (None,) if d is not None) or any(not p.get("drill") for p in pins):
-        return False
-    return header_rows(pins)
-
-
-def header_rows(pins):
-    """The pins (footprint_adv.table_layout's pads) stand in one straight row, or two rows on one grid (not
-    staggered), at one pitch of 2.54 mm or less: a wire-to-board header's, which KiCad's connector rule sizes as
-    KiCad's own footprints of such headers are (rule_sized_pads; datasheet.tht_copper_unread)."""
-    if len(pins) < 2:
         return False
     r3 = lambda v: round(v, 3)
     for row_of, along_of in (("y", "x"), ("x", "y")):  # rows along x (one or two y values), else along y

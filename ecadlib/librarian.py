@@ -3535,7 +3535,8 @@ class Run:
             why = f"check: {e}"
             st["verify"].append(why)
             st["review"].append(why)
-        res, edited = FE.apply(FE.for_part(saved, st.get("name"), job.get("name"), job["part"]), res)
+        edit = FE.for_part(saved, st.get("name"), job.get("name"), job["part"])
+        res, edited = FE.apply(edit, res)
         if edited:
             st["tried"].extend(edited)
             st["review"].extend(edited)
@@ -3700,12 +3701,16 @@ class Run:
             held = None if edited else D.read_hold(res)   # built from the read's own numbers: after every rescue (no
             if held:                                  # checked land, no settle), a read that still fails a check
                 raise D.DatasheetError(held)          # that can build it wrong is held, nothing written
-            copper = None if edited else D.tht_copper_unread(res["spec"])   # holes with no printed copper on no pin
-            if copper:                                # header: KiCad's connector rule would guess the pads (NC3FAAV1-0,
-                raise D.DatasheetError(copper)        # 2026-12-09); a person's fp-edit hole settles it
+            # holes with no printed copper, on no header the rule sizes: KiCad's connector rule would guess the pads
+            # (NC3FAAV1-0, 2026-12-09). Only a hole a person confirms (fp-edit hole: KiCad's ring round it, said in
+            # its note) settles it; a rename or same-net edit says nothing about the copper (review 2026-12-09)
+            copper = None if (edit or {}).get("hole") else D.tht_copper_unread(res["spec"])
+            if copper:
+                raise D.DatasheetError(copper)
             st["review"].extend(pad_table_problems(res["spec"]))
             from . import ds_route as DR
-            if DR.rule_sized_copper(res["spec"]):     # a header's holes printed, its pad copper not: KiCad's rule sized
+            if DR.rule_sized_copper(res["spec"]) or DR.rule_sized_pads(res["spec"]):   # a header's holes printed, its
+                # pad copper not, whether or not the read said so (review 2026-12-09): KiCad's rule sized
                 st["review"].append("footprint: the datasheet prints the holes but no pad size, so the pads were "   # it,
                                     # released like any read, with this note (Oliver 2026-12-08: "Yes, and release them")
                                     "sized by KiCad's connector rule (the hole plus 0.5 mm of copper around it, "

@@ -2186,36 +2186,38 @@ def tht_holes_unread(spec):
 def tht_copper_unread(spec):
     """The hold line for a pad table built from the read whose through-hole pads have a hole and no copper size
     (footprint_adv.tht_pad_size would size them by KiCad's connector rule: the hole plus 0.5 mm of copper, narrower
-    where pins are close), on a part that is not a pin header in rows (ds_route.header_rows: the only land that rule
-    is KiCad's own for, Oliver 2026-12-08) and not a plain DIP whose holes are unread (standard_dip_holes: KiCad's DIP
-    pads). The rule's pads are then neither the maker's (the datasheet prints none) nor KiCad's: 110-part stand-in
-    2026-12-09 with Neutrik's drawings, NC3FAAV1-0 and NC3FBH2-DA built with 2.6 mm pads on 1.6 mm holes where
-    KiCad's are 3.4 mm. Three of the five Neutrik reads said the copper was missing (held by ds_route.unread_copper);
-    these two said so only in a note, so the hold does not wait for the read's word. A plated peg or lug with a hole
-    alone holds too (KiCad sizes those by hand). None otherwise, and for a table the layout rejects
-    (footprint_gen.build says why)."""
+    where pins are close), unless that rule is KiCad's own land for the part: a pin header the rule sizes
+    (ds_route.rule_sized_pads, Oliver 2026-12-08: rows at 2.5 mm or less, the read's own drill, nothing else in the
+    table) or a plain DIP whose holes are unread (standard_dip_holes: KiCad's DIP pads). Elsewhere the rule's pads
+    are neither the maker's (the datasheet prints none) nor KiCad's: 110-part stand-in 2026-12-09 with Neutrik's
+    drawings, NC3FAAV1-0 and NC3FBH2-DA were built with 2.6 mm pads on 1.6 mm holes where KiCad's are 3.4 mm. Three
+    of the five Neutrik reads said the copper was missing (held by ds_route.unread_copper); these two said so only in
+    a note, so the hold does not wait for the read's word, and a read that says nothing is held as one that says so
+    would be. A plated peg or lug with a hole alone holds too (KiCad sizes those by hand). Only the package types the
+    builder draws from the table (DRAWN_TABLE); None otherwise, and for a table the layout rejects (footprint_gen.build
+    raises on it, so it is never built)."""
     from . import ds_route as DR, footprint_adv as FA
-    if not isinstance(spec, dict) or not isinstance(spec.get("pad_table"), dict):
+    if not isinstance(spec, dict) or spec.get("package_type") not in DRAWN_TABLE or \
+            not isinstance(spec.get("pad_table"), dict):
         return None
     try:
         pads = FA.table_layout(spec)[0]
     except Exception:                                 # noqa: BLE001 -- a table the layout rejects: not this check
         return None
     bare = [p for p in pads if p["kind"] == "thru_hole" and p.get("auto_size")]
-    if not bare:
-        return None
-    pins = [p for p in pads if p["role"] == "pin"]
-    if spec.get("package_type") == "connector" and all(p["role"] == "pin" for p in bare) and \
-            all(p["kind"] == "thru_hole" for p in pins) and DR.header_rows(pins):
-        return None                                   # a header: the rule is KiCad's own land (rule_sized_pads)
-    if standard_dip_holes(spec):
-        return None                                   # KiCad's DIP pads stand in (the librarian puts them in)
-    nums = [str(p["num"]) or "(unnumbered)" for p in bare]
-    which = f"pad {nums[0]}" if len(nums) == 1 else "pads " + ", ".join(nums[:12]) + (" ..." if len(nums) > 12 else "")
-    return (f"no footprint: the datasheet prints the hole but no pad size for {which}, and the part is no pin header "
-            "in rows at 2.54 mm or less (the only land KiCad's connector rule, the hole plus 0.5 mm of copper, is "
-            "KiCad's own for), so those pads would be a guess at the maker's land; draw them from the maker's "
-            "recommended land, or pick a footprint")
+    if not bare or DR.rule_sized_pads(spec) or standard_dip_holes(spec):
+        return None                                   # a header's or a DIP's pads: KiCad's own (above)
+    named = lambda ps: sorted({str(p["num"]) or "(unnumbered)" for p in ps},
+                              key=lambda n: [int(t) if t.isdecimal() else t for t in re.split(r"(\d+)", n)])
+    def say(kind, ns):
+        return f"{kind} {ns[0]}" if len(ns) == 1 else f"{kind}s " + ", ".join(ns[:12]) + (" ..." if len(ns) > 12 else "")
+    pins = named(p for p in bare if p["role"] in FA.PIN_ROLES)
+    other = named(p for p in bare if p["role"] not in FA.PIN_ROLES)
+    which = " and ".join(say(k, ns) for k, ns in (("pin pad", pins), ("mounting pad", other)) if ns)
+    return (f"no footprint: the datasheet prints the hole but no pad size for {which}; KiCad's connector rule (the "
+            "hole plus 0.5 mm of copper) is KiCad's own land only for the pins of a pin header in rows at 2.5 mm or "
+            "less whose holes are the drill the read gives, so these pads would be a guess at the maker's land: draw "
+            "them from the maker's recommended land, or pick a footprint")
 
 
 def body_on_holes(spec):
@@ -8385,8 +8387,14 @@ def main(argv=None):
                 raise DatasheetError(f"{e} (the answer is saved in {f})")
         held = read_hold(res)                         # as the librarian: a read that can build wrong is not written
         from . import ds_route as DR
-        if not held and DR.rule_sized_copper(res["spec"]):   # a header's pads sized by KiCad's connector rule
-            res["needs_review"].append("footprint: the datasheet prints the holes but no pad size, so the pads were "
+        # a header's pads sized by KiCad's connector rule, said or not by the read; any other hole with no printed
+        # copper: the spec is written (a person runs footprint gen on it), saying its pads would be a guess, as the
+        # librarian holds it (tht_copper_unread; review 2026-12-09)
+        rule = not held and (DR.rule_sized_copper(res["spec"]) or DR.rule_sized_pads(res["spec"]))
+        guess = None if held or rule else tht_copper_unread(res["spec"])
+        if rule or guess:
+            res["needs_review"].append(guess[len("no "):] if guess else
+                                       "footprint: the datasheet prints the holes but no pad size, so the pads were "
                                        "sized by KiCad's connector rule (the hole plus 0.5 mm of copper around it, "
                                        "narrower where the pins are close); check them against the maker's recommended "
                                        "land")

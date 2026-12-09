@@ -284,6 +284,12 @@ CODES = {
                                   "If the maker recommends other pads, change them with ecadlib fp-edit.",
                                   [r"^(?:verify: )?footprint: the datasheet prints the holes but no pad size, so the "
                                    r"pads were sized by KiCad's connector rule"]),
+    "datasheet.tht_copper_unread": ("The datasheet prints the hole but no pad size for {pads}. KiCad's connector rule "
+                                    "(the hole plus 0.5 mm of copper) is KiCad's own land only for a pin header's pins, "
+                                    "so these pads would be a guess.",
+                                    "Draw the pads from the maker's recommended land, or pick a footprint.",
+                                    [r"^(?:verify: )?(?:no )?footprint: the datasheet prints the hole but no pad size "
+                                     r"for (?P<pads>[^;]+);"]),
     "librarian.value_prefix": ("The Value {value} is spelled like another kind of part, but the part is filed under {cat}.",
                                "Check which part the BOM line is, then fix its value or description.",
                                [r"^(?:verify: )?value: Value (?P<value>.+?) is spelled with a \w+ prefix but the part "
