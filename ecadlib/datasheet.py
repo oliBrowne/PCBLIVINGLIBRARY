@@ -2137,16 +2137,22 @@ def _unsized_dip(spec):
 
 
 def standard_dip_holes(spec):
-    """A plain DIP pad table whose holes the datasheet does not print (holes_unread) -> the spec with KiCad's DIP holes
-    and pads (0.8 mm / 1.6 mm, every DIP in Package_DIP) in place of the model's choice, or None when it is not one.
-    The pad positions and the body stay the read's."""
+    """A plain DIP pad table whose holes the datasheet does not print -> the spec with KiCad's DIP holes and pads
+    (0.8 mm / 1.6 mm, every DIP in Package_DIP) in place of the model's choice, or None when it is not one. Not
+    printed: the read lists the holes among what it could not find (holes_unread), or it gives no hole or pad size
+    anywhere, in the table or as its drill (AM26LS31CN, UCC1895J, 110-part stand-in 2026-12-09: TI's drawings print
+    the body and the leads but no hole, and the reads left every size blank with nothing unresolved, since nothing
+    printed was unreadable). A table with any size of its own is the read's. The pad positions and the body stay the
+    read's."""
     import copy
     from . import footprint_adv as FA, footprint_gen as F
+    blank = False
     if _tht_layout(spec) is None:                     # no pad or hole size at all (LTV-814, 23AA02M-IP: "land pattern
         spec = _unsized_dip(spec)                     # (pad size not given)"): laid out with KiCad's to see if it is a DIP
         if spec is None:
             return None
-    if not (holes_unread(spec) and dip_table(spec)):
+        blank = spec.get("package_type") in DRAWN_TABLE and not spec.get("drill")    # no hole of the read's at all
+    if not ((blank or holes_unread(spec)) and dip_table(spec)):
         return None
     try:
         lead = F.dim(spec.get("terminal_width"))
@@ -3937,10 +3943,17 @@ def process(ext, part, datasheet, model=MODEL, offset=0, msg=None, n_sent=None, 
     sanity(spec, review, f"{package or ''} {part or ''}")
     check_pins(spec, ext, review)
     info = self_check(spec, ext, review, package)
+    # a plain DIP whose holes the datasheet does not print is built with KiCad's DIP pads (the librarian's
+    # standard_dip_holes), so the pad-table and build checks run on that: a read that left every size blank as the
+    # drawing does no longer fails to build here (AM26LS31CN, UCC1895J 2026-12-09). The read's spec stays as read
+    try:
+        chk = (standard_dip_holes(spec) if spec.get("pad_table") else None) or spec
+    except Exception:                                 # noqa: BLE001 -- an odd table: checked as read, below
+        chk = spec
     if spec.get("pad_table"):
         try:
             from . import footprint_adv as FA                 # pad-table checks (added with the new families)
-            for m in FA.check_pad_table(spec) or []:      # [{level, rule, message}]; only errors fail the read
+            for m in FA.check_pad_table(chk) or []:       # [{level, rule, message}]; only errors fail the read
                 m = m if isinstance(m, dict) else {"level": "error", "message": str(m)}
                 review.append(f"pad_table{'' if m.get('level') == 'error' else ' (warning)'}: {m.get('message')}")
         except ImportError:
@@ -3952,7 +3965,7 @@ def process(ext, part, datasheet, model=MODEL, offset=0, msg=None, n_sent=None, 
     # and "schema:" alone holds nothing). A read that fails the schema and does not build has its schema lines
     built = None
     try:
-        built = F.build(spec)
+        built = F.build(chk)
     except Exception as e:
         if ok:
             review.append(f"footprint_gen.build failed: {e!r}")

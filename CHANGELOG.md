@@ -777,6 +777,12 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   KiCad's 2.54 mm pin headers have round 1.7 mm pads, where the rule gave a 1.74 x 2.0 mm oval, so a 2.54 mm header
   whose datasheet prints only the holes is held too, said or not. A plain DIP whose holes are not printed keeps
   KiCad's DIP pads, and a hole you confirm with `ecadlib fp-edit ... hole` still builds with KiCad's ring round it.
+- **A plain DIP read that leaves every hole and pad size blank gets KiCad's DIP pads.** A DIP whose datasheet draws
+  the body and the leads but no hole (TI's AM26LS31CN and UCC1895J) took KiCad's DIP hole and pad (0.8 mm / 1.6 mm)
+  only when the read listed the holes as unread. A read that left every size blank as the drawing does, and listed
+  nothing because nothing printed was unreadable, failed its own check build and the part was held. A table with no
+  hole or pad size at all now takes KiCad's DIP pads too, with the same note to check the maker's hole. A table
+  with any size of its own, or a hole the read gives, is still the read's, and only a plain DIP's rows qualify.
 
 ### Changed
 
