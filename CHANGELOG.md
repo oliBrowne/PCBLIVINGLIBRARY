@@ -234,6 +234,13 @@ From the 2026-11-23 code review. None of these was seen being used.
   checker refuses a coordinate over a metre (it walked the silk line for minutes, then passed it). A maker's land
   whose pads sit past the leads by more than their own length is refused on every path, not only in a datasheet
   read. All shipped specs and standard packages build byte for byte as before.
+- **Library writers and the release check, from a property-based fuzz hunt (2026-12-06).** `dblib-sync`: a new part
+  whose symbol or footprint name gives the same file name as a part already in the library ('A/B' and 'A_B') no
+  longer replaces that part's model file; the new part is refused with the reason. `kicad-export`: a part exported
+  before keeps its files when writing it fails this time (its footprint was removed, or its symbol reported as
+  gone from the plan). `export-parts` writes the table whole or not at all, so a run stopped half way never leaves
+  a shorter, valid-looking parts.csv. `release-check`: a plan entry it cannot get through (a footprint name Altium
+  cannot store, a field of the wrong kind) is held with the reason; it ended every publisher with a traceback.
 - **Datasheet reads see what each dimension means for each package type.** The read's schema kept only the first
   sentence of each dimension's description, so a gull-wing part (DPAK, SOIC) was told only the chip meaning of
   body length; it now carries the whole description (gull-wing body length runs along the pin rows).

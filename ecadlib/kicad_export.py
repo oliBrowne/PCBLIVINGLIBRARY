@@ -111,7 +111,7 @@ def check_plan(items, plan, names_only=False):
             raise PlanError(f"{plan}: entry #{k} is not a part (a part needs a \"name\")")
         if names_only:
             continue
-        for f in ("symbol", "footprint", "source", "change"):
+        for f in ("symbol", "footprint", "source", "change", "allow", "librarian", "release_check"):
             if (f in ("symbol", "footprint") or it.get(f) is not None) and not isinstance(it.get(f), dict):
                 raise PlanError(f"{plan}: {it['name']}: \"{f}\" must be an object")
         par = it.get("parameters")
@@ -1608,6 +1608,11 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
             row["symbol"] = how
         except Exception as e:
             rep["errors"].append(f"symbol {it['name']}: {type(e).__name__}: {e}")
+            if it["name"] in before:           # exported before: that version stays (keep), not "left the plan"
+                if row["footprint"] in fp_undo and fps[row["footprint"]].get("by") == it["name"]:
+                    undo_fp(row["footprint"])
+                held.append((it, [f"files: symbol {sname} was not written ({type(e).__name__}: {e})"]))
+                continue
         rep["parts"].append(row)
     for fpn in sorted(fp_undo):                # a footprint this run wrote that only held parts use says so as well
         users = [r for r in rep["parts"] if r.get("footprint") == fpn and r.get("symbol")]

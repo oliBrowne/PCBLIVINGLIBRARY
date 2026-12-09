@@ -201,17 +201,23 @@ def _xlsx(v):
 
 
 def write(rs, out, fmt):
+    """Write the table whole or not at all (a temporary file, then a rename): a run stopped half way leaves the table
+    written before, never a cut-off one (a cut-off .csv reads as a valid, shorter library)."""
+    from . import fsutil as FS
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
     if fmt == "json":
-        out.write_text(json.dumps({"format": "ecadlib-parts", "version": FORMAT_VERSION, "columns": COLUMNS, "parts": rs},
-                                  indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        FS.write_text_atomic(out, json.dumps({"format": "ecadlib-parts", "version": FORMAT_VERSION, "columns": COLUMNS,
+                                              "parts": rs}, indent=2, ensure_ascii=False) + "\n")
     elif fmt == "csv":
-        with open(out, "w", newline="", encoding="utf-8-sig") as f:      # utf-8-sig: Excel opens it as UTF-8
-            w = SS.DictWriter(f, fieldnames=COLUMNS)
-            w.writeheader()
-            w.writerows(_flat(r) for r in rs)
+        import io
+        f = io.StringIO(newline="")
+        w = SS.DictWriter(f, fieldnames=COLUMNS)
+        w.writeheader()
+        w.writerows(_flat(r) for r in rs)
+        FS.write_text_atomic(out, "\ufeff" + f.getvalue())              # the BOM of utf-8-sig: Excel opens it as UTF-8
     elif fmt == "xlsx":
+        import os
         from openpyxl import Workbook
         from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE      # control characters (a \x0b from a datasheet) that
         wb = Workbook()                                            # XML can't hold: openpyxl refuses the whole file
@@ -224,7 +230,13 @@ def write(rs, out, fmt):
             for c in row:
                 c.data_type, c.number_format = "s", "@"                    # text: '0603' and '1e-7' stay as typed
         ws.freeze_panes = "A2"
-        wb.save(out)
+        tmp = out.with_name(f"{out.name}.{os.getpid()}.tmp")
+        try:
+            wb.save(tmp)
+            FS.replace(tmp, out)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
     else:
         raise ValueError(f"unknown format {fmt!r}: csv, json or xlsx")
     return out
