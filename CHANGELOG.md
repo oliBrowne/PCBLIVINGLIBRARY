@@ -798,6 +798,11 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   gate). It is refused when the table's rows are not one table, a number is printed twice or left out, a row cannot
   be placed in the columns, the labels do not fit the gates, or another column of the same size moves anything but an
   input to the other input of its own gate.
+- A pin table that names every pin of a KiCad symbol but one supply pin, printed with a dash where its number goes
+  (TI's SN74HC595 table: "VCC — 20 —", the SOIC column's 16 lost from the text layer), now confirms that pin by
+  elimination: the other pins agree in one table and column, the column prints every other pin number once and
+  leaves out only the supply's, the supply's own row has the dash in that column, and nothing on the page gives it
+  another number of this part. Only a supply pin (a package never leaves its supply out); two pins left stay held.
 
 ### Changed
 

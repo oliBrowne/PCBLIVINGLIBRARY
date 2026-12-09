@@ -296,3 +296,61 @@ def test_few_named_keeps_the_agreeing_table():
     v = L.few_named({"status": "agreed", "page": 3, "column": 0, "pins": 2, "where": "pin table"}, _G1)
     assert v["status"] == "unchecked" and v["named_only"] == {"page": 3, "column": 0, "pins": 2, "where": "pin table"}
     assert "named_only" not in L.few_named({"status": "agreed", "page": 3, "column": 0, "pins": 4}, _G1)
+
+
+# --- rule 7 (K1 ELIMINATION): one supply pin left, printed with a dash where its number goes ---
+
+_595 = [("15", "QA"), ("1", "QB"), ("2", "QC"), ("3", "QD"), ("4", "QE"), ("5", "QF"), ("6", "QG"), ("7", "QH"),
+        ("8", "GND"), ("9", "QH'"), ("10", "~{SRCLR}"), ("11", "SRCLK"), ("12", "RCLK"), ("13", "~{OE}"),
+        ("14", "SER"), ("16", "VCC")]
+_595_TYPES = {n: ("power_in" if nm in ("GND", "VCC") else "output" if nm.startswith("Q") else "input") for n, nm in _595}
+_595_TABLE = """Pin Functions
+PIN
+I/O(1) DESCRIPTION
+NAME
+SOIC, PDIP,
+LCCC
+GND 8 10 — Ground Pin
+OE 13 17 I Output Enable
+QA 15 19 O QA Output
+QB 1 2 O QB Output
+QC 2 3 O QC Output
+QD 3 4 O QD Output
+QE 4 5 O QE Output
+QF 5 7 O QF Output
+QG 6 8 O QG Output
+QH 7 9 O QH Output
+QH' 9 12 O QH' Output
+RCLK 12 14 I RCLK Input
+SER 14 18 I SER Input
+SRCLK 11 14 I SRCLK Input
+SRCLR 10 13 I SRCLR Input
+NC —
+1
+— No Connection
+16
+VCC — 20 — Power Pin
+(1) Signal Types: I = Input, O = Output, I/O = Input or Output."""
+
+
+def _left(text=_595_TABLE, pins=_595, left=("16", "VCC"), col=0, types=_595_TYPES):
+    return L.one_left_by_elimination(text, pins, left, col, types)
+
+
+def test_one_supply_pin_left_by_elimination():
+    n, how = _left()
+    assert n == "16" and "VCC=16 by elimination" in how, how
+
+
+def test_elimination_refused():
+    two = _595_TABLE.replace("GND 8 10 — Ground Pin", "GND — 10 — Ground Pin")
+    assert _left(two)[0] is None                                       # two pins left (VCC and GND both dashes)
+    assert _left(two, left=("8", "GND"))[0] is None
+    assert _left(left=("14", "SER"))[0] is None                        # not a supply: a package may leave it out
+    assert _left(types={**_595_TYPES, "16": "input"})[0] is None
+    assert _left(_595_TABLE.replace("VCC — 20 —", "VCC 20 —"))[0] is None   # no dash in its column
+    assert _left(_595_TABLE.replace("VCC — 20 — Power Pin\n", ""))[0] is None  # no row for it
+    assert _left(_595_TABLE + "\nVCC 5 V supply")[0] is None          # the page gives it another number
+    other16 = _595_TABLE.replace("SRCLR 10 13 I", "TEST 16 15 I Test\nSRCLR 10 13 I")
+    assert _left(other16)[0] is None and "leave 16 out" in _left(other16)[1]   # its number on another row
+    assert _left(pins=[p if p[0] != "14" else ("14", "") for p in _595])[0] is None   # another pin has no name

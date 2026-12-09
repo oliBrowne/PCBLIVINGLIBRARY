@@ -2788,6 +2788,8 @@ class Run:
         data, link = self.datasheet_pdf(item, ln, row, st, mpn)
         v = few_named(PT.check_pdf(data, pins, part=mpn, package=(land, case, device)), pins)
         gates = self.text_gate_pins(st, sym_ref, mpn, pins, chain, data, v) if sym_lib in LOGIC_LIBS else ""
+        if not gates and v["status"] == "unchecked" and not v.get("doubt") and data:
+            gates = self.eliminated_pin(st, sym_ref, mpn, pins, chain, data, (land, case, device), v)
         if gates:
             st["tried"].append(f"kicad: {sym_ref} for {mpn} confirmed: {said} is its land {land}" +
                                (" (a package its footprint filters leave out)" if unfiltered else "") +
@@ -2843,6 +2845,41 @@ class Run:
         return (f"its {got.get('pins')} named pins agree with the pin table on page {got['page']}, and its "
                 f"{len(filled)} unnamed gate pins take that table's own rows in the same column ({', '.join(filled)}): "
                 f"each output its gate's Y, each input an A / B of the same gate, page {got['page']}")
+
+    def eliminated_pin(self, st, sym_ref, mpn, pins, chain, data, packages, v):
+        """K1 ELIMINATION: the pin check found a table that names all of the symbol's pins but one ('names 15 of 16
+        pins'): each supply pin (KiCad type power_in) is tried as the one left, with the others checked alone
+        (pin_text.check_pdf: a plain one-page 'pin table', every other pin agreeing, no doubt) and the left one taken
+        by elimination (one_left_by_elimination). Exactly one supply pin may come out so. -> the confirming words, or ''
+        (a tried line says why when a table was read and refused)."""
+        from . import pin_text as PT
+        m = re.search(r"names (\d+) of (\d+) pins", str((v or {}).get("why") or ""))
+        if not m or int(m.group(1)) + 1 != int(m.group(2)) or int(m.group(2)) != len(pins or ()):
+            return ""
+        types = {n: t for n, (_, t, _) in logic_pins(chain).items()}
+        found, why, texts = [], [], None
+        for n, nm in pins:
+            if types.get(str(n)) != "power_in" or not str(nm or "").strip():
+                continue
+            rest = [p for p in pins if p != (n, nm)]
+            try:
+                w = PT.check_pdf(data, rest, part=mpn, package=packages)
+                if w.get("status") != "agreed" or w.get("where") != "pin table" or w.get("pins") != len(rest) \
+                        or not isinstance(w.get("page"), int):
+                    continue
+                texts = texts if texts is not None else PT.page_texts(data)
+            except Exception:
+                continue
+            got, how = one_left_by_elimination(texts.get(w["page"]), pins, (n, nm), int(w.get("column") or 0), types)
+            (found if got else why).append((w, how))
+        if len(found) != 1:
+            if why or found:
+                st["tried"].append(f"kicad: {sym_ref} for {mpn}: no one pin is left by elimination (" +
+                                   (f"{len(found)} supply pins would be" if found else why[0][1]) + ")")
+            return ""
+        w, how = found[0]
+        return (f"its other {w['pins']} pins agree with the pin table on page {w['page']} (column {w['column'] + 1}), "
+                f"and {how}, page {w['page']}")
 
     def drawn_kicad_pins(self, st, item, row, mpn, pins, data, packages, logic=None):
         """The pinout drawing's verdict (ecadlib.pin_drawing) on a KiCad symbol matched by name + ordering suffix,
@@ -4474,27 +4511,14 @@ def few_named(v, pins):
     return v
 
 
-def table_gate_pins(text, pins, logic, col):
-    """K1 LOGIC-TEXT: KiCad's logic symbols (LOGIC_LIBS) draw the gates' pins without names, so a datasheet's pin table
-    can agree on VCC and GND only (few_named). Their names are then read from the SAME table: its rows on that page
-    (from the rows VCC / GND agreed in, on to the rows next to them as wide, never past where another table starts),
-    the same number column, and fitted to the symbol gate by gate (pin_drawing.logic_names: each output is its gate's
-    Y, each input an A / B of the same gate, one gate number per unit). Refused when:
-      - a named pin is not one row of that table in that column, or the rows are not one table;
-      - a row inside the table cannot be placed in its columns (another width), unless it is a no-connect row;
-      - the column prints a number twice, or a number the symbol has no pin for, or leaves a gate pin out;
-      - another column of the same size (no number above the symbol's highest pin, no ball names: not plainly
-        another package) gives any row another number, except an input moved to another input of its own gate
-        (an AND's two inputs are the same either way; pin_drawing.logic_names does not tell A from B either);
-      - the labels do not fit the gates (an output printed on an input pin, an enable with no bar, a mux's S).
-    -> (pins with the gate pins named, '') or (None, why). Code only, from the PDF's text layer: no model, no cost."""
-    from . import pin_text as PT, pin_drawing as PD
-    pins = [(str(n).strip(), str(nm or "").strip()) for n, nm in pins or ()]
-    logic = logic or {}
-    blank = [n for n, nm in pins if not nm and n in logic]
-    named = [(n, nm) for n, nm in pins if nm and not PT.NC.match(nm)]
-    if not text or not blank or len(named) < 2:
-        return None, "no unnamed gate pins, or no table"
+def _agreeing_table(text, pins, named, col, skip=()):
+    """The text table a pin check agreed in (table_gate_pins, one_left_by_elimination): rows as wide as each other in
+    which every one of `named` is exactly one row with its number in column `col` (a pinout drawing's text on the
+    same page, '5 VCC', is rows of another width), on to the rows next to them as wide, never past where another
+    table starts (pin_text._breaks). A row of another width inside it refuses, unless it is a no-connect row or
+    names one of `skip`. Its column must print each number once and only pins the symbol has.
+    -> ({rows, span [(name, row)], wide, lo, hi, seen {number: name}, cell, name}, '') or (None, why)."""
+    from . import pin_text as PT
     rows = PT._rows(text)
     width = lambda k: len(rows[k][1])
     cell = lambda k, c: [x for x in PT._numbers(rows[k][1][c][1]) if x] if c < width(k) else []
@@ -4526,7 +4550,7 @@ def table_gate_pins(text, pins, logic, col):
     span = []
     for k in range(lo, hi + 1):
         if width(k) != wide:
-            if PT.NC.match(name(k)) or PT._NC_ROW.match(name(k)):
+            if PT.NC.match(name(k)) or PT._NC_ROW.match(name(k)) or PT.norm_name(name(k)) in skip:
                 continue                      # 'NC 5 Not connected': another column's no-connect (its dashes lost)
             return None, f"the table's row '{' '.join(rows[k][0][:4])}' cannot be placed in its columns"
         span.append((name(k), k))
@@ -4538,6 +4562,84 @@ def table_gate_pins(text, pins, logic, col):
             if x not in have:
                 return None, f"column {col + 1} prints pin {x} ({nm}), which the symbol does not have"
             seen[x] = nm
+    return {"rows": rows, "span": span, "wide": wide, "lo": lo, "hi": hi, "seen": seen, "cell": cell, "name": name}, ""
+
+
+def one_left_by_elimination(text, pins, left, col, types):
+    """K1 ELIMINATION: every pin of the symbol but one (`left`) agrees with a text pin table, and that table prints the
+    one left on its own row with a dash where its number goes (TI's SN74HC595 table: 'VCC - 20 -', its SOIC column's
+    16 lost from the text layer). The number is then the one the column leaves out. Accepted only when:
+      - the pin left is a supply (KiCad type power_in: a package never leaves its supply out, so the dash cannot mean
+        'not in this package', as it may for any other pin) and has a name; every other pin is named;
+      - the other pins make one table in that column (_agreeing_table), printing every other pin number once;
+      - the left pin's number is the one number of the symbol the column does not print;
+      - the table has exactly one row for the left pin's name, next to or inside it, that prints a dash in that
+        column (its cells after the name a dash or a number each);
+      - no row of the page names it with another number of this part (any number up to the symbol's highest).
+    types: {pin number: KiCad electrical type}. -> (number, how) or (None, why)."""
+    from . import pin_text as PT
+    pins = [(str(n).strip(), str(nm or "").strip()) for n, nm in pins or ()]
+    n0, nm0 = str(left[0]).strip(), str(left[1] or "").strip()
+    if not text or (n0, nm0) not in pins or not nm0 or PT.NC.match(nm0):
+        return None, "no pin left with a name"
+    if [n for n, _ in pins].count(n0) != 1 or (types or {}).get(n0) != "power_in":
+        return None, f"{nm0}={n0} is not a supply pin (a package may leave any other pin out)"
+    named = [(n, nm) for n, nm in pins if n != n0]
+    if len(named) < 3 or any(not nm or PT.NC.match(nm) for _, nm in named):
+        return None, "the other pins are not all named"
+    target = PT.norm_name(nm0)
+    got, why = _agreeing_table(text, pins, named, col, skip={target})
+    if not got:
+        return None, why
+    rows, seen, wide = got["rows"], got["seen"], got["wide"]
+    have = {n for n, _ in pins}
+    if n0 in seen or set(seen) != have - {n0}:
+        return None, f"column {col + 1} does not print every other pin once and leave {n0} out"
+    lead = lambda c: next((j for j in range(1, min(len(c), 3) + 1) if PT.norm_name("".join(c[:j])) == target), None)
+    mine = [k for k in range(len(rows)) if target in PT._row_names(*rows[k]) or lead(rows[k][0])]
+    near = [k for k in mine if got["lo"] - 1 <= k <= got["hi"] + 1]
+    if len(near) != 1:
+        return None, f"the table has no one row for {nm0}"
+    cells = rows[near[0]][0]
+    j = lead(cells)
+    slots = cells[j:j + wide] if j else []
+    if len(slots) < wide or not all(c in PT.EMPTY or PT._CELL_NUM.match(c) for c in slots) or slots[col] not in PT.EMPTY:
+        return None, f"{nm0}'s row ('{' '.join(cells[:5])}') does not print a dash in column {col + 1}"
+    most = max([int(n) for n in have if n.isdigit()] or [0])
+    other = sorted({x for k in mine for _, c in rows[k][1] for x in PT._numbers(c)
+                    if x.isdigit() and int(x) <= most and x != n0}, key=int)
+    if other:
+        return None, f"the page prints {nm0} with {', '.join(other)} too"
+    return n0, (f"the table prints {nm0}'s row with a dash in that column, and {n0} is the one pin number the column "
+                f"leaves out ({nm0}={n0} by elimination: a package never leaves its supply out)")
+
+
+def table_gate_pins(text, pins, logic, col):
+    """K1 LOGIC-TEXT: KiCad's logic symbols (LOGIC_LIBS) draw the gates' pins without names, so a datasheet's pin table
+    can agree on VCC and GND only (few_named). Their names are then read from the SAME table: its rows on that page
+    (from the rows VCC / GND agreed in, on to the rows next to them as wide, never past where another table starts),
+    the same number column, and fitted to the symbol gate by gate (pin_drawing.logic_names: each output is its gate's
+    Y, each input an A / B of the same gate, one gate number per unit). Refused when:
+      - a named pin is not one row of that table in that column, or the rows are not one table;
+      - a row inside the table cannot be placed in its columns (another width), unless it is a no-connect row;
+      - the column prints a number twice, or a number the symbol has no pin for, or leaves a gate pin out;
+      - another column of the same size (no number above the symbol's highest pin, no ball names: not plainly
+        another package) gives any row another number, except an input moved to another input of its own gate
+        (an AND's two inputs are the same either way; pin_drawing.logic_names does not tell A from B either);
+      - the labels do not fit the gates (an output printed on an input pin, an enable with no bar, a mux's S).
+    -> (pins with the gate pins named, '') or (None, why). Code only, from the PDF's text layer: no model, no cost."""
+    from . import pin_text as PT, pin_drawing as PD
+    pins = [(str(n).strip(), str(nm or "").strip()) for n, nm in pins or ()]
+    logic = logic or {}
+    blank = [n for n, nm in pins if not nm and n in logic]
+    named = [(n, nm) for n, nm in pins if nm and not PT.NC.match(nm)]
+    if not text or not blank or len(named) < 2:
+        return None, "no unnamed gate pins, or no table"
+    got, why = _agreeing_table(text, pins, named, col)
+    if not got:
+        return None, why
+    span, seen, cell, wide = got["span"], got["seen"], got["cell"], got["wide"]
+    have = {n for n, _ in pins}
     if any(len(cell(k, col)) != 1 for nm, k in span if any(x in blank for x in cell(k, col))):
         return None, f"a gate's row prints more than one pin in column {col + 1}"
     mapping = {n: seen[n] for n in blank if n in seen}
