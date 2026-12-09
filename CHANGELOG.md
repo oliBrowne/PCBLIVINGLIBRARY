@@ -242,6 +242,9 @@ From the 2026-11-23 code review. None of these was seen being used.
   or `.SchDoc` stopped with a bare "No module named 'olefile'": `ecadlib project` printed it as a warning and the MCP
   server reported it as an internal error to send as a bug report. It now says plainly that olefile is missing and
   to run `pip install olefile`; a missing package over MCP is no longer treated as a bug.
+- **A part waiting for your assistant's read says so plainly.** `not_built`, review.md and "what was tried" showed
+  the raw "AssistantPending: ... (see READ_ME.md there)", pointing at the wrong folder. They now say which read it
+  waits for, and when a wider read was asked for, what the earlier answer fell short on.
 - **A librarian run with no API key uses the datasheet answers already saved.** Parts read earlier, by a paid
   read or by your assistant over MCP, said "needs datasheet reader (no API key)" on `librarian --refresh` without a
   key and lost the symbol and footprint the saved answer had built. They are built from the saved answer again, and

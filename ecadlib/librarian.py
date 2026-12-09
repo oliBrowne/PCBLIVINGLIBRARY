@@ -1791,7 +1791,10 @@ class Run:
                 getattr(self, f"src_{s}")(st, item, ln, row, kind, mpn, fp_name, sym_name)
             except Exception as e:            # one bad source or part must not stop the run
                 msg = cost_hint(str(e)) if s == "datasheet" else str(e)
-                st["tried"].append(f"{s}: failed ({type(e).__name__}: {msg}{_where(e)})")
+                if isinstance(e, D.AssistantPending):   # no failure: the read waits for your assistant, said plainly
+                    st["tried"].append(f"{s}: {e}")     # (it was "failed (AssistantPending: ...)": e2e 2026-12-07)
+                else:
+                    st["tried"].append(f"{s}: failed ({type(e).__name__}: {msg}{_where(e)})")
                 checks_cut_short(st, had, s, e)
         if id(st) not in self.__dict__.get("_easyeda_after", {}):   # (a part EasyEDA is asked for after the batch
             for k in ("easyeda_answer", "easyeda_mismatch", "easyeda_lcsc"):   # keeps them till then; the run's own
