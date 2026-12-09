@@ -10,7 +10,8 @@
 - the no-API-key read of a saved answer gets the same fuse word as the keyed one (librarian.src_datasheet).
 Plain functions, no pytest needed: python3 -m tests.run_all test_two_pad_smalls_1209"""
 from ecadlib import datasheet as D, ds_route as DR
-from tests.test_two_pad_numbering_1207 import URL, _numbers, _pad, _table
+from tests.fixtures_lite import lite
+from tests.test_two_pad_numbering_1207 import URL, _chip, _numbers, _pad, _table
 
 
 # ================================================================= numbering_note: one entry, two unknowns
@@ -133,3 +134,67 @@ def test_a_code_printed_only_as_a_word_elsewhere_never_names_the_part():
     for pages, mpn in cases:
         assert D.numbering_key(pages, mpn) is None, (mpn, pages[0][-80:])
     assert D.numbering_key([], "0451002.MRL") is None and D.numbering_key([None, ""], "0451002.MRL") is None
+
+
+# ================================================================= a fuse land read from its datasheet and #349's codes
+
+DS = "datasheet:https://www.example.com/fuse-datasheet.pdf"
+
+
+def _item(mpn, maker, land, sym):
+    return {"parameters": [{"name": "Manufacturer Part Number", "value": mpn}, {"name": "Manufacturer", "value": maker}],
+            "footprint": {"source": land}, "symbol": {"source": sym}, "source": {"footprint": land, "symbol": sym}}
+
+
+def test_a_fuse_land_read_with_the_generic_symbol_is_held_on_the_size_or_mount_its_part_number_says():
+    from ecadlib import release_check as RC
+    msg = RC.chip_size_problem(_item("0468003.NR", "Littelfuse", DS, "standard:Fuse"))
+    assert msg and msg.startswith("chip size: MPN 0468003.NR is a 1206") and "datasheet read" in msg, msg
+    assert "0603" in RC.chip_size_problem(_item("0467.500NR", "Littelfuse", DS, "standard:Fuse"))
+    msg = RC.chip_size_problem(_item("MF-R300", "Bourns", DS, "standard:Polyfuse"))
+    assert msg and msg.startswith("mount: MPN MF-R300 is a through-hole") and "two SMD pads" in msg, msg
+    # nothing to compare: a part number with no size code (0451002.MRL), another maker's number of that form
+    assert RC.chip_size_problem(_item("0451002.MRL", "Littelfuse", DS, "standard:Fuse")) is None
+    assert RC.chip_size_problem(_item("MF-R300", "Yageo", DS, "standard:Polyfuse")) is None
+    # as before: a read's land with the read's own pins, an EasyEDA land, a KiCad / standard land of the right size
+    assert RC.chip_size_problem(_item("0468003.NR", "Littelfuse", DS, DS)) is None
+    assert RC.chip_size_problem(_item("0468003.NR", "Littelfuse", "easyeda:C12345", "standard:Fuse")) is None
+    assert RC.chip_size_problem(_item("0468003.NR", "Littelfuse", "standard:Fuse:Fuse_1206_3216Metric", "standard:Fuse")) is None
+    assert "1206" in RC.chip_size_problem(_item("0468003.NR", "Littelfuse", "standard:Fuse:Fuse_0603_1608Metric", "standard:Fuse"))
+
+
+def test_a_fuse_land_read_with_the_generic_symbol_is_held_on_a_size_the_bom_names():
+    from ecadlib import librarian as L
+    st = {"footprint": {"source": DS}, "symbol": {"source": "standard:Polyfuse"}}
+    msg = L.chip_size_clash(st, {"description": "PTC RESET FUSE 6V 500MA 1206"}, {"description": ""})
+    assert msg and "datasheet read" in msg and "1206" in msg, msg
+    assert "0603" in L.chip_size_clash(st, {}, {"description": "Fuse 2A 0603"})
+    assert "0603" in L.chip_size_clash(st, {}, {"value": "2A 0603"})
+    assert L.chip_size_clash(st, {"description": "FUSE BRD MNT 2A 125VAC/VDC 2SMD"}, {"description": "", "value": "2A"}) is None
+    assert L.chip_size_clash(st, {}, {"value": "1206"}) is None                     # a value that is only a number
+    msg = L.chip_size_clash(dict(st, search_case="1206 (3216 Metric), Concave"), {}, {})       # the part search's case
+    assert msg and "the part search package says 1206" in msg, msg
+    assert L.chip_size_clash(dict(st, search_case="2-SMD, Square End Block"), {}, {}) is None
+    # a read's land with the read's own pins: not compared, as before; a standard land: compared, as before
+    assert L.chip_size_clash({"footprint": {"source": DS}, "symbol": {"source": DS}}, {}, {"description": "Fuse 0603"}) is None
+    std = {"footprint": {"source": "standard:Fuse:Fuse_1206_3216Metric"}, "symbol": {"source": "standard:Fuse"}}
+    assert L.chip_size_clash(std, {}, {"description": "Fuse 1206"}) is None
+    assert "0603" in L.chip_size_clash(std, {}, {"description": "Fuse 0603"})
+
+
+@lite
+def test_the_harness_parts_the_review_released_on_a_read_s_land_are_held(tmp_path, monkeypatch):
+    """review t4_349 / t4_case: the read faked as 0451002.MRL's 6.1 x 2.69 mm land, its land-text check 'agreed'."""
+    from tests.test_two_pad_fuse_1207 import _run, _tried
+    for n, (line, said, pkg, why) in enumerate((
+            ("F1,1,3A,,0468003.NR,Littelfuse,", "FUSE BRD MNT 3A 32VAC/VDC SMD", "", "chip size: MPN 0468003.NR is a 1206"),
+            ("F1,1,3A,,MF-R300,Bourns,", "PTC RESET FUSE 30V 3A", "", "mount: MPN MF-R300 is a through-hole"),
+            ("F1,1,,,1206L050YR,Littelfuse,", "PTC RESET FUSE 6V 500MA 1206", "1206 (3216 Metric), Concave",
+             "but the part search package says 1206"))):
+        it = _run(tmp_path / str(n), monkeypatch, line, _chip(), said=said, pkg=pkg)
+        assert str((it.get("source") or {}).get("footprint")).startswith("datasheet:"), (line, it.get("source"), _tried(it))
+        assert it["status"] == "held" and any(why in h for h in it.get("hold_reasons") or ()), \
+            (line, it.get("hold_reasons"), _tried(it))
+    # the stream's own part: no size in its part number or its words, released as before
+    it = _run(tmp_path / "451", monkeypatch, "F4,1,,,0451002.MRL,Littelfuse,", _chip())
+    assert it["status"] == "ready" and (it.get("source") or {}).get("symbol") == "standard:Fuse", (it.get("hold_reasons"), _tried(it))

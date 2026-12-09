@@ -115,10 +115,17 @@ def test_a_fuse_with_no_pin_list_gets_the_fuse_symbol_and_is_released_on_the_lan
 
 @lite
 def test_a_resettable_fuse_gets_the_polyfuse_symbol(tmp_path, monkeypatch):
-    it = _run(tmp_path, monkeypatch, "F6,1,,,1206L050YR,Littelfuse,", _chip(), said="PTC RESET FUSE 6V 500MA 1206",
-              pkg="1206 (3216 Metric)")
+    it = _run(tmp_path, monkeypatch, "F6,1,,,1206L050YR,Littelfuse,", _chip(), said="PTC RESET FUSE 6V 500MA SMD",
+              pkg="2-SMD")
     assert (it.get("source") or {}).get("symbol") == "standard:Polyfuse", (it.get("source"), _tried(it))
     assert it["status"] == "ready", (it.get("hold_reasons"), _tried(it))
+    # review 2026-12-07: a size the part search names (1206) is never compared with a land read from the datasheet
+    # (this read is the 6.1 x 2.69 mm 451's): held, with the symbol given all the same
+    it = _run(tmp_path / "sized", monkeypatch, "F6,1,,,1206L050YR,Littelfuse,", _chip(), said="PTC RESET FUSE 6V 500MA 1206",
+              pkg="1206 (3216 Metric)")
+    assert (it.get("source") or {}).get("symbol") == "standard:Polyfuse", (it.get("source"), _tried(it))
+    assert it["status"] == "held" and any("the datasheet read (with the generic Polyfuse symbol)" in h
+                                          for h in it.get("hold_reasons") or ()), (it.get("hold_reasons"), _tried(it))
 
 
 @lite
