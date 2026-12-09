@@ -200,6 +200,9 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **Datasheet reads see what each dimension means for each package type.** The read's schema kept only the first
+  sentence of each dimension's description, so a gull-wing part (DPAK, SOIC) was told only the chip meaning of
+  body length; it now carries the whole description (gull-wing body length runs along the pin rows).
 - **A part with a numbered tab (DPAK / TO-252-5, its fin as pin 6) is no longer held for "pin count 6 vs 5"** when
   the check read leaves the tab out of its count but lists the same pins, the tab's included. A check read that
   lists a different set of pins, or is two short, still holds the part.
