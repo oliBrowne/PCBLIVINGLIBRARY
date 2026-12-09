@@ -2926,7 +2926,8 @@ class Run:
         except Exception as e:
             st["tried"].append(f"kicad: the series land check could not be made ({type(e).__name__})")
             return res
-        odd = [r for r, text, _ in lands if r in series and not lands_agree(built, text)[0]]
+        groups = read_joins(res)
+        odd = [r for r, text, _ in lands if r in series and not read_land_agrees(built, text, groups)[0]]
         if odd and len(series) > 1:                   # the series' lands are not all the read's: none of them checks it
             st["tried"].append(f"kicad: the series' lands {', '.join(series)} are not all the read's land "
                                f"({', '.join(odd)} differs): no check by the series name")
@@ -2934,7 +2935,7 @@ class Run:
             refs = [r for r in refs if r not in series]
             if not lands:
                 return res
-        got = series_land_check(cc, built, lands)
+        got = series_land_check(cc, built, lands, groups)
         if not got:
             st["tried"].append(f"kicad: {', '.join(refs)} is not the read's land: no independent check of it")
             return res
@@ -4280,23 +4281,109 @@ def searched_land(case, device):
     return f"{lib}:{dev}"
 
 
+def grouped_lands_agree(read, kicad, groups):
+    """A KiCad land that numbers several pads alike (a tact switch's 1, 1, 2, 2: the pads one contact joins) against a
+    read's land numbered pad by pad (1 to 4) -> (True, how) or (False, why). The same land when the copper is the same
+    with the numbers left aside: every pad (holes too) at the other's place and of its size within LAND_POS_TOL /
+    LAND_SIZE_TOL, centred, turned 0 / 90 / 180 / 270 degrees, one pad for one; and under EVERY turn that fits the read
+    pads that fall on one KiCad number are exactly one of the read's own groups (groups: its same_net, the pads it says
+    are joined), each read pad in no group standing alone. A KiCad land with no number twice, an ambiguous fit (two
+    pads in one place) or a turn that pairs other pads: no agreement."""
+    from . import footprint_bench as B
+    try:
+        pa, pb = B.numbers(read)["pads"], B.numbers(kicad)["pads"]
+    except Exception as e:
+        return False, f"not readable ({type(e).__name__})"
+    nums_b = [str(p[0]) for p in pb if p[0]]
+    if not pa or len(pa) != len(pb) or len(set(nums_b)) == len(nums_b):
+        return False, "not a land with repeated pad numbers of the same pad count"
+    nums_a = [str(p[0]) for p in pa if p[0]]
+    if len(set(nums_a)) != len(nums_a):
+        return False, "the read's land numbers two pads alike"
+    want = {frozenset(map(str, g)) for g in groups or () if len(g) > 1}
+    if any(not g <= set(nums_a) for g in want) or sum(len(g) for g in want) != len(set().union(*want) if want else ()):
+        return False, "the read's joined pads are not its land's pads, or overlap"
+    want |= {frozenset([n]) for n in nums_a if not any(n in g for g in want)}
+
+    def centred(ps):
+        cx = (min(p[1] for p in ps) + max(p[1] for p in ps)) / 2
+        cy = (min(p[2] for p in ps) + max(p[2] for p in ps)) / 2
+        return [(str(p[0]), p[1] - cx, p[2] - cy, p[3], p[4]) for p in ps]
+    A, Bc = centred(pa), centred(pb)
+    fits, worst = [], 0.0
+    for turn in range(4):
+        rot = []
+        for n, x, y, w, h in A:
+            for _ in range(turn):
+                x, y, w, h = -y, x, h, w
+            rot.append((n, x, y, w, h))
+        pairs, used, worst_t = {}, set(), 0.0
+        for n, x, y, w, h in rot:
+            near = [i for i, q in enumerate(Bc) if max(abs(q[1] - x), abs(q[2] - y)) <= LAND_POS_TOL
+                    and max(abs(q[3] - w), abs(q[4] - h)) <= LAND_SIZE_TOL and bool(q[0]) == bool(n)]
+            if len(near) != 1 or near[0] in used:
+                break
+            used.add(near[0])
+            q = Bc[near[0]]
+            worst_t = max(worst_t, abs(q[1] - x), abs(q[2] - y), abs(q[3] - w), abs(q[4] - h))
+            if n:
+                pairs.setdefault(q[0], set()).add(n)
+        else:
+            fits.append((turn, {frozenset(g) for g in pairs.values()}))
+            worst = max(worst, worst_t)
+    if not fits:
+        return False, "pads differ by more than 0.15 mm"
+    bad = [t for t, got in fits if got != want]
+    if bad:
+        return False, (f"KiCad's pad numbers join other pads than the read's joined pads (turned {bad[0] * 90} "
+                       "degrees)")
+    joined = "; ".join(",".join(sorted(g, key=lambda n: (len(n), n))) for g in sorted(want, key=lambda g: sorted(g))
+                       if len(g) > 1)
+    return True, (f"{len(A)} pads within {worst:.2f} mm, numbers aside; KiCad's pad numbers join the read's joined "
+                  f"pads {joined}")
+
+
+def read_joins(res):
+    """The pads a datasheet read says are joined inside the part: its same_net groups, those the pin table kept and
+    those datasheet.py set aside because the pins carry no shared name (its review line 'same_net: the read lists
+    pads 1,2; 3,4 as one net, but the pin table does not give them one name: ...') -> [[pad, ...]]."""
+    out = [[str(n) for n in g] for g in ((res.get("spec") or {}).get("same_net") or []) if len(g) > 1]
+    for r in res.get("needs_review") or ():
+        m = re.match(r"same_net: the read lists pads (.+?) as one net, but the pin table does not give them one name",
+                     str(r))
+        if m:
+            out += [[n.strip() for n in g.split(",")] for g in m.group(1).split("; ")]
+    return out
+
+
 def printed_series(text, word):
     """The text prints '<word> series' (Taiyo Yuden's 'NR series', in KiCad's land description and the maker's PDF):
     the series word as a whole word, in the case given."""
     return bool(word) and bool(re.search(r"(?<![A-Za-z0-9])" + re.escape(word) + r"\s+[Ss]eries\b", str(text or "")))
 
 
-def series_land_check(cc, built, lands):
+def read_land_agrees(built, text, groups=None):
+    """lands_agree, and for a KiCad land that numbers the pads one contact joins alike (1, 1, 2, 2) grouped_lands_agree
+    with the read's joined pads (groups: read_joins) -> (True, how) or (False, why)."""
+    same, how = lands_agree(built, text)
+    if not same and how == "other pad numbers" and groups:
+        got = grouped_lands_agree(built, text, groups)
+        if got[0]:
+            return got
+    return same, how
+
+
+def series_land_check(cc, built, lands, groups=None):
     """cc: a read's cross-check record (self-checked or unchecked); built: the .kicad_mod text built from the read's
     land; lands: [(ref, .kicad_mod text)] of KiCad's lands for the part's series -> (record, ref, how) with the first
-    land that is the same land (lands_agree: every pad's place and size) added as an agreeing independent source, or
-    None. Every pad the read placed is compared, so nothing the land stands on is left uncompared (as with the land
-    drawing's printed numbers); a disagreement elsewhere in the record is never overruled (only those two statuses
-    are taken)."""
+    land that is the same land (lands_agree: every pad's place and size; read_land_agrees with groups, the read's
+    joined pads) added as an agreeing independent source, or None. Every pad the read placed is compared, so nothing
+    the land stands on is left uncompared (as with the land drawing's printed numbers); a disagreement elsewhere in
+    the record is never overruled (only those two statuses are taken)."""
     if not cc or cc.get("status") not in ("self-checked", "unchecked"):
         return None
     for ref, text, *why in lands:
-        same, how = lands_agree(built, text)
+        same, how = read_land_agrees(built, text, groups)
         if same:
             rec = {"source": "kicad land", "against": f"KiCad's {ref} ({why[0] if why else 'named after the MPN series'})",
                    "status": "agreed", "compared": ["land"], "agreed": ["pads"], "disagreed": [], "not_compared": [],

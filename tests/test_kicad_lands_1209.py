@@ -5,7 +5,10 @@ description only (never from the read) and only ever CHECKS the read's land, pad
 1. Series lands in every library (KiCadLibrary.named_series_lands): switches, relays, trimmers, oscillators named
    after the maker and the series, a whole first word or a bare stem, and Taiyo Yuden's 'NR-40xx' for the NRS type
    when the part's PDF and KiCad's land both print 'NR series'. A series name does not say which variant KiCad drew,
-   so the read's land is confirmed only when every land the name finds is the read's land."""
+   so the read's land is confirmed only when every land the name finds is the read's land.
+2. A plain connector's numbers-only symbol (Run.plain_symbol, numbered_only).
+4. KiCad lands that number the pads one contact joins alike (grouped_lands_agree): checked against the pads the read
+   itself joins."""
 from ecadlib import kicad_import as K
 from ecadlib import librarian as L
 from tests.fixtures_lite import lite
@@ -125,7 +128,8 @@ SELF = {"mode": "auto", "status": "self-checked",
                     "agreed": ["pin_count"], "same_pages": "your assistant"}]}
 
 
-def _run(tmp_path, monkeypatch, built, kicad, mpn="SG-210STF 25.0000ML3", maker="Epson", desc=OSC, pdf=None):
+def _run(tmp_path, monkeypatch, built, kicad, mpn="SG-210STF 25.0000ML3", maker="Epson", desc=OSC, pdf=None,
+         review=(), spec=None):
     (tmp_path / "x.kicad_mod").write_text(built, encoding="utf-8")
     monkeypatch.setattr(K, "load_footprint", lambda ref, http: (kicad[ref], ref))
     r = L.Run.__new__(L.Run)
@@ -134,7 +138,7 @@ def _run(tmp_path, monkeypatch, built, kicad, mpn="SG-210STF 25.0000ML3", maker=
     r._kicad.symbols = {}
     st = {"footprint": {"source": "datasheet:x.pdf", "kicad_mod": "x.kicad_mod"}, "tried": [], "maker": maker,
           "found": {"description": (desc, "")}}
-    res = r.series_land_agrees(st, {"cross_check": dict(SELF), "needs_review": []},
+    res = r.series_land_agrees(st, {"cross_check": dict(SELF), "needs_review": list(review), "spec": spec or {}},
                                {"part": mpn, "data": pdf, "search_description": desc})
     return res, st
 
@@ -281,3 +285,94 @@ def test_plain_symbol_reads_the_parts_own_land(tmp_path):
     assert r.plain_symbol(st, res, {"search_description": ""}, ["footprint"]) is None       # no symbol built
     res3 = {"symbol": {"pins": [{"num": n, "name": nm} for n, nm in NUM4[:3]]}}
     assert r.plain_symbol(st, res3, {"search_description": ""}, ["footprint", "symbol"]) is None
+
+
+# 4. A KiCad land that numbers the pads one contact joins alike (a tact switch's 1, 1, 2, 2) checks a read that numbers
+#    the same copper 1 to 4 only when, under every turn that fits, KiCad's numbers join exactly the pads the read
+#    itself says are joined (its same_net, kept or set aside for want of a shared pin name).
+B3FS = "Button_Switch_SMD:SW_SPST_Omron_B3FS-100xP"
+B3FS_KICAD = [("1", -4.0, -2.25, 1.6, 1.4), ("1", 4.0, -2.25, 1.6, 1.4), ("2", -4.0, 2.25, 1.6, 1.4),
+              ("2", 4.0, 2.25, 1.6, 1.4)]
+B3FS_READ = [("1", -4.0, -2.25, 1.6, 1.4), ("2", 4.0, -2.25, 1.6, 1.4), ("3", -4.0, 2.25, 1.6, 1.4),
+             ("4", 4.0, 2.25, 1.6, 1.4)]
+JOINED = "same_net: the read lists pads {} as one net, but the pin table does not give them one name: not used, " \
+         "so those pads may not overlap"
+
+
+def _holes(*holes):
+    """Unnumbered NPTH holes (x, y, d) to add to _pads' text."""
+    return "".join(f'  (pad "" np_thru_hole circle (at {x} {y}) (size {d} {d}) (drill {d}) (layers "*.Cu" "*.Mask"))\n'
+                   for x, y, d in holes)
+
+
+def test_the_reads_joined_pads_are_its_same_net_and_its_set_aside_groups():
+    assert L.read_joins({"needs_review": [JOINED.format("1,2; 3,4")]}) == [["1", "2"], ["3", "4"]]
+    assert L.read_joins({"spec": {"same_net": [["1", "3"], [2, 4], ["5"]]}}) == [["1", "3"], ["2", "4"]]
+    assert L.read_joins({"needs_review": ["same_net: pads 1,2 overlap"], "spec": {}}) == []
+    assert L.read_joins({}) == []
+
+
+def test_kicads_repeated_numbers_must_join_the_reads_joined_pads():
+    built, kicad = _pads(*B3FS_READ), _pads(*B3FS_KICAD)
+    assert L.lands_agree(built, kicad) == (False, "other pad numbers")
+    ok, how = L.grouped_lands_agree(built, kicad, [["1", "2"], ["3", "4"]])
+    assert ok and "join the read's joined pads 1,2; 3,4" in how, how
+    # a tact switch read whose same_net pairs the wrong pads, or says nothing, or one pair only
+    for groups in ([["1", "3"], ["2", "4"]], [["1", "4"], ["2", "3"]], [], [["1", "2"]], [["1", "2", "3", "4"]]):
+        assert not L.grouped_lands_agree(built, kicad, groups)[0], groups
+    # groups naming a pad the land lacks, or one pad twice
+    assert not L.grouped_lands_agree(built, kicad, [["1", "2"], ["3", "5"]])[0]
+    assert not L.grouped_lands_agree(built, kicad, [["1", "2"], ["2", "3"]])[0]
+    # one pad moved 0.3 mm, one pad bigger, one pad missing
+    moved = [("1", -4.3, -2.25, 1.6, 1.4)] + B3FS_READ[1:]
+    bigger = [("1", -4.0, -2.25, 1.9, 1.4)] + B3FS_READ[1:]
+    for read in (moved, bigger, B3FS_READ[:3]):
+        assert not L.grouped_lands_agree(_pads(*read), kicad, [["1", "2"], ["3", "4"]])[0], read
+    # a KiCad land with no repeated number is lands_agree's alone
+    assert not L.grouped_lands_agree(built, _pads(*B3FS_READ), [["1", "2"], ["3", "4"]])[0]
+    # the read numbering two pads alike is not a read numbered pad by pad
+    assert not L.grouped_lands_agree(_pads(*B3FS_KICAD), kicad, [["1", "2"]])[0]
+
+
+def test_a_square_land_that_fits_turned_both_ways_checks_nothing():
+    """Four pads on a square: turned 90 degrees the copper fits again, but KiCad's numbers then join the other pairs,
+    so which pads the land joins is not settled by the copper."""
+    sq_kicad = [("1", -3.0, -3.0, 1.5, 1.5), ("1", 3.0, -3.0, 1.5, 1.5), ("2", -3.0, 3.0, 1.5, 1.5),
+                ("2", 3.0, 3.0, 1.5, 1.5)]
+    sq_read = [("1", -3.0, -3.0, 1.5, 1.5), ("2", 3.0, -3.0, 1.5, 1.5), ("3", -3.0, 3.0, 1.5, 1.5),
+               ("4", 3.0, 3.0, 1.5, 1.5)]
+    ok, why = L.grouped_lands_agree(_pads(*sq_read), _pads(*sq_kicad), [["1", "2"], ["3", "4"]])
+    assert not ok and "join other pads" in why
+
+
+def test_unnumbered_holes_must_match_holes():
+    """Panasonic EVQ-PUL: four numbered pads (KiCad 1, 1, 2, 2 across the part) and two unnumbered holes."""
+    kicad = _pads(("1", -2.625, -0.85, 1.55, 1.0), ("1", 2.625, -0.85, 1.55, 1.0), ("2", -2.625, 0.85, 1.55, 1.0),
+                  ("2", 2.625, 0.85, 1.55, 1.0))
+    kicad = kicad[:-2] + _holes((0, -1.375, 0.75), (0, 1.375, 0.75)) + ")\n"
+    read = _pads(("3", -2.625, -0.85, 1.55, 1.0), ("4", -2.625, 0.85, 1.55, 1.0), ("1", 2.625, -0.85, 1.55, 1.0),
+                 ("2", 2.625, 0.85, 1.55, 1.0))
+    with_holes = read[:-2] + _holes((0, -1.375, 0.75), (0, 1.375, 0.75)) + ")\n"
+    ok, how = L.grouped_lands_agree(with_holes, kicad, [["1", "3"], ["2", "4"]])
+    assert ok, how
+    assert not L.grouped_lands_agree(with_holes, kicad, [["1", "2"], ["3", "4"]])[0]
+    assert not L.grouped_lands_agree(read, kicad, [["1", "3"], ["2", "4"]])[0]                    # holes left out
+    moved = read[:-2] + _holes((0, -1.375, 0.75), (0.3, 1.375, 0.75)) + ")\n"
+    assert not L.grouped_lands_agree(moved, kicad, [["1", "3"], ["2", "4"]])[0]
+
+
+@lite
+def test_a_tact_switch_read_is_confirmed_by_kicads_series_land_with_its_joined_pads(tmp_path, monkeypatch):
+    kw = dict(mpn="B3FS-1000P", maker="Omron", desc=SWITCH)
+    res, st = _run(tmp_path, monkeypatch, _pads(*B3FS_READ), {B3FS: _pads(*B3FS_KICAD)},
+                   review=[JOINED.format("1,2; 3,4")], **kw)
+    assert res["cross_check"]["status"] == "agreed", st["tried"]
+    assert "join the read's joined pads 1,2; 3,4" in res["cross_check"]["checks"][-1]["how"]
+    res, st = _run(tmp_path, monkeypatch, _pads(*B3FS_READ), {B3FS: _pads(*B3FS_KICAD)},
+                   spec={"same_net": [["1", "2"], ["3", "4"]]}, **kw)
+    assert res["cross_check"]["status"] == "agreed", st["tried"]
+    # the wrong pairs, no pairs, or a pad 0.3 mm out: not confirmed
+    for review, read in (([JOINED.format("1,3; 2,4")], B3FS_READ), ([], B3FS_READ),
+                         ([JOINED.format("1,2; 3,4")], [("1", -4.3, -2.25, 1.6, 1.4)] + B3FS_READ[1:])):
+        res, st = _run(tmp_path, monkeypatch, _pads(*read), {B3FS: _pads(*B3FS_KICAD)}, review=review, **kw)
+        assert res["cross_check"]["status"] == "self-checked", (review, read, st["tried"])

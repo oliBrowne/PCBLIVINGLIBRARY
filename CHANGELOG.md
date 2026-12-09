@@ -777,6 +777,12 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   KiCad land the series name finds is the same land: a read that differs by one pad, or a series name KiCad drew two
   different lands for, stays held for a look. SG-210STF 25.0000ML3, NRS4018T100MDGJ and NRS5020T4R7MMGJ are released
   this way.
+- KiCad's tact switch lands number the pads one contact joins alike (1, 1, 2, 2) where a datasheet read numbers them
+  1 to 4, so they never matched the read's land. Such a land now checks the read's land when the copper is the same,
+  pad for pad and hole for hole, and KiCad's numbers join exactly the pads the read itself says are joined, under every
+  turn of the land that fits; a read that pairs other pads, says nothing about the pairs, or sits on a square of pads
+  that fits turned both ways is not checked this way. Only the footprint half is checked: the switch's symbol still
+  needs its own check.
 
 ### Changed
 
