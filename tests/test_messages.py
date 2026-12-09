@@ -107,6 +107,10 @@ EXAMPLES = {
     "datasheet.archived": "datasheet from the Internet Archive's copy of https://x/a.pdf saved 2022-04-13 (the link gave no PDF "
                           "here): the maker may have a newer revision; check the package drawing against the current datasheet",
     "datasheet.some_pages": "only some pages were sent (pages 1-4 of 40): check nothing was missed",
+    "datasheet.pinout_file": "the pins came from the maker's pin-out file https://www.latticesemi.com/view_document?"
+                             "document_id=49386 (sheet HX8K, column 'BG121'): check it is this part's pin-out",
+    "datasheet.pinout_missing": "no pin-out file: the datasheet names few of the package's balls, and https://docs.altera."
+                                "com/x: the file does not name EPM240",
     "datasheet.outline_doc": "the package drawing came from 98ASS23174W (https://www.nxp.com/docs/en/package-information/"
                              "98ASS23174W.pdf), appended from page 55: check it is this part's package",
     "datasheet.outline_missing": "the datasheet has no drawing of this package, only its document number: 98ASS23174W (named "
@@ -123,6 +127,8 @@ EXAMPLES = {
                                  "3 K, second read 1 K, 3 A): check the symbol and the pads against the datasheet",
     "datasheet.not_this_part": "datasheet: a person confirms the PDF read is this part's (the datasheet does not seem to "
                                "name this part)",
+    "datasheet.assistant_read": "datasheet: a person compares this read with the PDF (your assistant read it, so its own "
+                                "review is not an independent check)",
     "datasheet.maker_land_waiting": "maker land: waiting for your assistant's second read: Q1-check-abc (see READ_ME.md "
                                     "there); the maker's land replaces the standard land Package_TO_SOT_SMD:SOT-23 when "
                                     "that read agrees with it pad by pad",
@@ -139,6 +145,13 @@ EXAMPLES = {
                                   "under the tab on the BOM's 'TO-252-2' and the drawing's 2 leads alone (the datasheet's "
                                   "own words do not name that package, as TO-263AB or \"2 Leads + Tab\" would); check "
                                   "the part has no full middle lead (else its land needs a pad for lead 2)",
+    "datasheet.bridge_land": "footprint: the datasheet prints no hole or pad size for its KBU case, so KiCad's "
+                             "Diode_Bridge_Vishay_KBU land was used (1.4 mm holes, 2.8 mm pads) and the pins were "
+                             "numbered as KiCad numbers the case (+ 1, - 4); check the holes and pads against the "
+                             "maker's recommendation",
+    "datasheet.rule_sized_pads": "footprint: the datasheet prints the holes but no pad size, so the pads were "
+                                 "sized by KiCad's connector rule (the hole plus 0.5 mm of copper around it, narrower "
+                                 "where the pins are close); check them against the maker's recommended land",
     "datasheet.joined_land": "joined_pins: pins 5,6,7,8 and the exposed pad are one pad on the maker's land; that merged "
                              "pad is built, not the standard table's separate pads, so the footprint matches the symbol's "
                              "one pin for it",
@@ -199,6 +212,8 @@ EXAMPLES = {
                                    "Altium variant names no footprint for its alternate): check MCP6002T-I/MS comes in "
                                    "that package, or give the alternate its own footprint",
     "librarian.easyeda": "EasyEDA C8734 conversion: check pads and pins against the datasheet (native converter, format assumed)",
+    "librarian.read_lead_no_pad": "footprint: the land built has no pad 9, a lead the datasheet's read lists: check the "
+                                  "package against the datasheet",
     "librarian.check_error": "symbol from kicad: an error stopped its checks (TypeError): compare with the datasheet",
     "librarian.family_pinout": "symbol pinout AMS1117 from the AMS1117-3.3 family table (ecadlib.stdparts): check pins 1-3 against the datasheet",
     "librarian.value_two_ways": "verify: value 4,700pF reads two ways: 4.7pF or 4700pF; write it without the comma",
@@ -410,7 +425,7 @@ def test_every_parity_field_has_a_specific_code():
 
 
 NOTE_SITES = {   # file -> number of places that append a review / verify note (each has an EXAMPLES entry above)
-    "librarian.py": 44, "datasheet.py": 10,
+    "librarian.py": 47, "datasheet.py": 11,
 }
 
 

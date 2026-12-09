@@ -665,7 +665,7 @@ class Workspace:
         rd = D.Reader(out, self.root / "http_cache", None, rules,
                       CachedHTTP(self.root / "http_cache", offline=self.offline, timeout=60), batch=False,
                       log=lambda *a: None, handoff=False)
-        rd.cfg.update(reader="assistant", web_search=False, web_search_package=False)
+        rd.cfg.update(reader="assistant", web_search=False, web_search_package=False, web_search_pinout=False)
         rd.assistant, rd.key, rd.batch = DA.root(out), None, False
         return rd
 
