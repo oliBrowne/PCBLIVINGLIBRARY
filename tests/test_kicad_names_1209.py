@@ -892,3 +892,96 @@ def test_a_diode_series_land_is_held_with_no_case_at_the_gate():
         assert it["status"] == "held", (name, it["hold_reasons"])
         assert any("KiCad draws Diode:" + name + " and its whole series on this one land" in h
                    for h in it["hold_reasons"]), it["hold_reasons"]
+
+
+# ---------------------------------------------------------------- rule 6 looks at the PDF's other pages too
+# TI's sheets give each package group a table of its own; a 14-lead TSSOP bonded in another order than the SOIC / PDIP
+# (same supply pins) prints the same gate labels with other numbers on the next page (review 2026-12-09, g6_pages.py)
+_HC00_OTHER = """Pin Functions (PW package)
+PIN
+I/O DESCRIPTION
+NAME NO.
+1Y 1 O Output
+1A 2 I Input
+1B 3 I Input
+2Y 4 O Output
+2A 5 I Input
+2B 6 I Input
+GND 7 — Ground
+3A 8 I Input
+3B 9 I Input
+3Y 10 O Output
+4A 11 I Input
+4B 12 I Input
+4Y 13 O Output
+VCC 14 — Supply"""
+_HC00_ONCE = [(n, "") for n in ("1", "2", "3", "4", "5", "6", "8", "9", "10", "11", "12", "13")] + [("7", "GND"),
+                                                                                                    ("14", "VCC")]
+_NAMED_ONLY = {"status": "unchecked", "named_only": {"page": 3, "column": 0, "pins": 2, "where": "pin table"}}
+
+
+@lite
+def test_text_gate_pins_refused_when_another_page_prints_the_gates_otherwise(monkeypatch):
+    """Rule 6 reads the gate pins from page 3's table; page 4 prints the same gate labels with other numbers (another
+    package's table): main's own check of the filled names on the other pages doubts it, so it is refused."""
+    pages = {1: "SN74HC00 Quadruple 2-Input Positive-NAND Gates\nFeatures: wide operating voltage range",
+             3: _HC00_TABLE, 4: _HC00_OTHER}
+    _fake_pdf(monkeypatch, pages)
+    run, st = _VarRun(pages), {"tried": []}
+    got = run.text_gate_pins(st, "74xx:74HC00", "SN74HC00DR", _HC00_ONCE, _gate_sym(), b"%PDF made-up", _NAMED_ONLY)
+    assert got == "" and any("another page" in t for t in st["tried"]), st["tried"]
+    ok, tried = _variant(_VarRun(pages), _gate_sym())                    # at the release gate: held
+    assert ok is False, tried
+    for same in ({1: pages[1], 3: _HC00_TABLE}, {3: _HC00_TABLE, 5: _HC00_TABLE}):   # no other table / the same one again
+        _fake_pdf(monkeypatch, same)
+        st = {"tried": []}
+        got = _VarRun(same).text_gate_pins(st, "74xx:74HC00", "SN74HC00DR", _HC00_ONCE, _gate_sym(), b"%PDF made-up",
+                                           _NAMED_ONLY)
+        assert "1Y=3" in got, (same.keys(), st["tried"])
+
+
+@lite
+def test_text_gate_pins_refused_when_the_other_pages_check_breaks(monkeypatch):
+    """An error in the other pages' check is a doubt: no confirmation, nothing raised."""
+    from ecadlib import pin_text as PT
+    pages = {3: _HC00_TABLE, 4: "Pin Functions\nsomething"}
+    _fake_pdf(monkeypatch, pages)
+
+    def broken(*a, **k):
+        raise ValueError("a broken page")
+    monkeypatch.setattr(PT, "check", broken)
+    st = {"tried": []}
+    got = _VarRun(pages).text_gate_pins(st, "74xx:74HC00", "SN74HC00DR", _HC00_ONCE, _gate_sym(), b"%PDF made-up",
+                                        _NAMED_ONLY)
+    assert got == "" and any("ValueError" in t for t in st["tried"]), st["tried"]
+
+
+@lite
+def test_text_gate_pins_never_after_a_doubt(monkeypatch):
+    """A verdict of main's check that carries a doubt (names printed with other numbers somewhere) is never followed by
+    rule 6, whatever it says about the named pins (review 2026-12-09, va_order.py)."""
+    _fake_pdf(monkeypatch, {3: _HC00_TABLE})
+    st = {"tried": []}
+    got = _VarRun({3: _HC00_TABLE}).text_gate_pins(st, "74xx:74HC00", "SN74HC00DR", _HC00_ONCE, _gate_sym(),
+                                                   b"%PDF made-up", {**_NAMED_ONLY, "doubt": True})
+    assert got == "", got
+
+
+@lite
+def test_text_gate_pins_refused_when_another_pages_drawing_prints_the_gates_otherwise(monkeypatch):
+    """The same with no table on page 4, only a pinout drawing of the other package (its labels by their numbers, as
+    pin_text.figure_lines reads them); a drawing on the agreeing page itself is that page's, not looked at here."""
+    from ecadlib import pin_text as PT
+    fig = "\n".join(" ".join(r.split()[:2]) for r in _HC00_OTHER.splitlines()[4:])     # '1Y 1', '1A 2', ...
+    pages = {3: _HC00_TABLE, 4: "PW Package 14-Pin TSSOP Top View"}
+    _fake_pdf(monkeypatch, pages)
+    monkeypatch.setattr(PT, "page_figures", lambda data, *a, **k: [(4, fig)])
+    st = {"tried": []}
+    got = _VarRun(pages).text_gate_pins(st, "74xx:74HC00", "SN74HC00DR", _HC00_ONCE, _gate_sym(), b"%PDF made-up",
+                                        _NAMED_ONLY)
+    assert got == "" and any("another page" in t for t in st["tried"]), st["tried"]
+    monkeypatch.setattr(PT, "page_figures", lambda data, *a, **k: [(3, fig)])
+    st = {"tried": []}
+    got = _VarRun(pages).text_gate_pins(st, "74xx:74HC00", "SN74HC00DR", _HC00_ONCE, _gate_sym(), b"%PDF made-up",
+                                        _NAMED_ONLY)
+    assert "1Y=3" in got, st["tried"]

@@ -2982,7 +2982,8 @@ class Run:
         gates = ""
         try:
             if not nocentre:                          # (that land is confirmed only by a whole agreeing table)
-                gates = self.text_gate_pins(st, sym_ref, mpn, once, chain, data, v) if sym_lib in LOGIC_LIBS else ""
+                gates = self.text_gate_pins(st, sym_ref, mpn, once, chain, data, v, (land, case, device)) \
+                    if sym_lib in LOGIC_LIBS else ""
                 if not gates and v["status"] == "unchecked" and not v.get("doubt") and data:
                     gates = self.eliminated_pin(st, sym_ref, mpn, once, chain, data, (land, case, device), v)
         except Exception as e:
@@ -3020,19 +3021,25 @@ class Run:
                            f"of {link}")
         return True
 
-    def text_gate_pins(self, st, sym_ref, mpn, pins, chain, data, v):
+    def text_gate_pins(self, st, sym_ref, mpn, pins, chain, data, v, packages=()):
         """K1 LOGIC-TEXT: a KiCad logic symbol whose named pins (VCC, GND) alone agreed with a pin table in the PDF's
         text layer (few_named: 'named_only'): its unnamed gate pins from that table's own rows and column
         (table_gate_pins). Only a one-page text table with no other column for these pins (check's 'pin table'; not
-        a drawing, not a table over two pages, not a column picked by its package heading). -> the confirming words,
-        or '' (a tried line says why when the table was read and refused)."""
+        a drawing, not a table over two pages, not a column picked by its package heading), and never after a verdict
+        that carries a doubt. The names it fills are then checked by main's own check (pin_text.check, with the part
+        number and packages: this land, case and device) on the PDF's OTHER pages, their text tables and pinout
+        drawings: one there that prints these gate labels with other numbers (another package's table in another
+        order, which that page's table does not show) is a disagreement or a doubt, and refuses, as an error in that
+        check does. -> the confirming words, or ''
+        (a tried line says why when the table was read and refused)."""
         from . import pin_text as PT
         got = (v or {}).get("named_only") or {}
-        if (v or {}).get("status") != "unchecked" or got.get("where") != "pin table" or not data \
-                or not isinstance(got.get("page"), int):
+        if (v or {}).get("status") != "unchecked" or (v or {}).get("doubt") or got.get("where") != "pin table" \
+                or not data or not isinstance(got.get("page"), int):
             return ""
         try:
-            text = PT.page_texts(data).get(got["page"])
+            texts = PT.page_texts(data)
+            text = texts.get(got["page"])
         except Exception:
             return ""
         try:
@@ -3043,7 +3050,18 @@ class Run:
             st["tried"].append(f"kicad: {sym_ref} for {mpn}: its gate pins are not read from page {got['page']}'s pin "
                                f"table ({why})")
             return ""
-        filled = [f"{nm}={n}" for (n, nm), (_, old) in zip(out, pins) if not str(old or "").strip() and nm]
+        try:                                       # main's check of the filled names on the other pages (their tables
+            others = {pg: t for pg, t in texts.items() if pg != got["page"]}            # and pinout drawings)
+            figs = [(pg, t) for pg, t in PT.page_figures(data) if pg != got["page"]] if others else []
+            w = PT.check(others, out, figures=figs, part=mpn, package=packages or ()) if others else \
+                {"status": "unchecked"}
+        except Exception as e:                     # (a check that breaks is a doubt: no confirmation)
+            w = {"status": "unchecked", "doubt": True, "why": f"the check failed: {type(e).__name__}"}
+        if w.get("status") == "disagreed" or w.get("doubt"):
+            st["tried"].append(f"kicad: {sym_ref} for {mpn}: its gate pins, named from page {got['page']}'s table, are "
+                               f"printed otherwise on another page ({w.get('why') or w.get('status')}): not confirmed")
+            return ""
+        filled =[f"{nm}={n}" for (n, nm), (_, old) in zip(out, pins) if not str(old or "").strip() and nm]
         named = sum(1 for _, nm in pins if str(nm or "").strip() and not PT.NC.match(str(nm).strip()))
         return (f"its {named} named pins agree with the pin table on page {got['page']}, and its "
                 f"{len(filled)} unnamed gate pins take that table's own rows in the same column ({', '.join(filled)}): "
