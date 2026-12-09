@@ -122,6 +122,15 @@ def test_a_two_row_pattern_is_exact():
     bent = [(t, x, y - 6.5) if t == "6" else (t, x, y) for t, x, y in nums]
     assert PD.two_row(bent, 8) == []
     assert PD.two_row([w for w in nums if w[0] != "3"], 8) == []
+    # a second 3 (or 6) a number's width beside the outline's own: which of the two is the row's is not told, and
+    # nothing is taken (the same number set twice in one place is one; one far off its line is no candidate)
+    three, six = (next(w for w in nums if w[0] == t) for t in ("3", "6"))
+    assert len(PD.two_row(nums, 8)) == 1
+    for t, x, y in (three, six):
+        assert PD.two_row(nums + [(t, x + 2.0, y)], 8) == [], t
+        assert len(PD.two_row(nums + [(t, x + 0.2, y)], 8)) == 1 and len(PD.two_row(nums + [(t, x + 30.0, y)], 8)) == 1
+    why = PD.placed_names(b"", [2], TINY_READ, page(words + [W("3", three[1] + 2.0, three[2])]), dual=True)
+    assert why and "whole pinout drawing" in why, why
     # four numbers make no pattern a table could not make by chance
     assert PD.two_row([W("1", 10, 50)[:3], W("2", 10, 37)[:3], W("4", 51, 50)[:3], W("3", 51, 37)[:3]], 4) == []
 
@@ -205,6 +214,18 @@ def test_a_long_label_is_placed_from_its_near_end():
     assert PD.placed_names(b"", [1], read, page(words), dual=True) is None
     swapped = dict(read, **{"9": names[9], "10": names[8]})
     assert PD.placed_names(b"", [1], swapped, page(words), dual=True)
+    # each label one long word (no short 'PB7' next to the number): its centre is 60 pt from its own number and
+    # nearer to the next line's two-digit one; by its near end it is under 8 pt from its own
+    long = [f"(PCINT{k}/XTAL{k}/TOSC{k}/PB{k})" for k in range(1, 15)] + [f"(PC{k}/ADC{k}/PCINT{k + 20})" for k in range(15, 29)]
+    words = [w for w in words if w[0].isdecimal()]
+    for k in range(14):
+        words += left_of([long[k]], 188.0, 600.0 - 7.0 * k, 7.0, 3.0) + right_of([long[27 - k]], 238.0, 600.0 - 7.0 * k, 7.0, 3.0)
+    read = {str(k + 1): s for k, s in enumerate(long)}
+    assert PD.placed_names(b"", [1], read, page(words), dual=True) is None
+    assert PD.placed_names(b"", [1], dict(read, **{"9": long[9], "10": long[8]}), page(words), dual=True)
+    nine = next(w for w in words if w[0] == long[8])
+    by = lambda num: PD._beside(nine, next(w for w in words if w[0] == num))
+    assert abs(by("9")[0] - 7.6) < 0.01 and by("9")[1] == 0.0 and by("10")[1] == 7.0
 
 
 def test_two_outlines_side_by_side_pair_each_with_its_own_row():
@@ -253,6 +274,50 @@ def test_a_two_row_part_takes_no_single_line_and_a_four_sided_part_no_two_row_ou
     assert PD.placed_names(b"", [1], read, page(row)) is None             # a single-row part's eight pins
 
 
+def test_a_two_row_part_leaves_out_a_four_sided_drawing_and_nothing_else():
+    """ATmega328P's page draws the 28-pin DIP beside the 28-pin MLF, whose pins are numbered four on: the DIP part
+    takes no four-sided drawing, so the MLF's does not object. Every other drawing of 28 numbers still does."""
+    dip = [f"S{k + 100}" for k in range(1, 29)]
+    mlf = dip[4:] + dip[:4]
+    own = outline(dip, x=100.0, y=700.0, pitch=9.0, wide=40.0)
+    quad = ring(28, mlf, pitch=10.0, x=350.0, y=500.0)
+    read = {str(k + 1): s for k, s in enumerate(dip)}
+    nums = [w[:3] for w in own + quad if w[0].isdecimal()]
+    assert len(PD.whole_drawings(nums, 28)) == 2 and len(PD.whole_drawings(nums, 28, dual=True)) == 1
+    assert PD.placed_names(b"", [1], read, page(own + quad), dual=True) is None
+    why = PD.placed_names(b"", [1], read, page(own + quad))               # a part not known to be two-row: it objects
+    assert why and "S105 by 1" in why, why
+    # the four-sided drawing alone confirms nothing for the two-row part, whatever it prints
+    why = PD.placed_names(b"", [1], {str(k + 1): s for k, s in enumerate(mlf)}, page(quad), dual=True)
+    assert why and "whole pinout drawing" in why, why
+    # another pinout in a pin table's number column, or in a second two-row outline, still objects
+    column = [W(str(k + 1), 400.0, 700.0 - 12.0 * k) for k in range(28)] + [W(mlf[k], 430.0, 700.0 - 12.0 * k) for k in range(28)]
+    for other in (column, outline(mlf, x=350.0, y=700.0, pitch=9.0, wide=40.0)):
+        why = PD.placed_names(b"", [1], read, page(own + other), dual=True)
+        assert why and "S105 by 1" in why, why
+    # four_sided itself: a ring is, a two-row outline (however ragged a row) and a single column are not
+    idx = lambda ws: ({i for i, w in enumerate(ws) if w[0].isdecimal()}, [w[:3] for w in ws])
+    assert PD.four_sided(*idx(quad)) and not PD.four_sided(*idx(own)) and not PD.four_sided(*idx(column))
+    ragged = [(t, x + (2.5 if t in ("3", "12") else 0.0), y, *rest) for t, x, y, *rest in own]
+    assert not PD.four_sided(*idx(ragged))
+
+
+def test_a_copy_beyond_the_reach_of_its_nearest_number_is_placed_by_no_pin():
+    """GND printed 50 pt along from pin 5's number and 10 pt under its line is not that pin's label, though another
+    number of the page (a figure's, a footnote's) stands near the word: the pin is not placed by it, and the same
+    word of another pin's name there objects to nothing."""
+    words = outline(MAX_DIP)
+    read = {str(k + 1): s for k, s in enumerate(MAX_DIP)}
+    five, gnd = (next(w for w in words if w[0] == t) for t in ("5", "GND"))
+    left = five[4] + 50.0
+    away = lambda t: (t, left + 2.2 * len(t), five[2] - 10.0, left, left + 4.4 * len(t), 6.0)
+    stray = W("12", left + 6.6, five[2] - 38.0)
+    for more in ([away("GND")], [away("GND"), stray]):
+        why = PD.placed_names(b"", [1], read, page([w for w in words if w is not gnd] + more), dual=True)
+        assert why and "7 of 8 names placed" in why, why
+    assert PD.placed_names(b"", [1], read, page(words + [away("RO"), stray]), dual=True) is None
+
+
 def test_a_pin_tables_number_column_still_places_the_names_beside_it():
     """Diodes' AP3012: 'Pin Number | Pin Name | Function', the names 90 pt right of the numbers on the same lines, the
     function text mentioning other pins' names lines away. Placed, as before; a name on another row's line is not."""
@@ -276,14 +341,21 @@ def test_a_pin_tables_number_column_still_places_the_names_beside_it():
 
 
 # ---------------------------------------------------------------- a minus sign that ends its line
-def _pdf(lines, extra=b""):
-    """A one-page PDF with each (x, y, text) set on its own, in a standard font; extra: more of the page's drawing."""
+def _pdf(lines, extra=b"", unread=""):
+    """A one-page PDF with each (x, y, text) set on its own, in a standard font; extra: more of the page's drawing;
+    unread: characters whose glyph the font maps to no character (the text layer cannot say what they are)."""
     import io
     content = b" ".join(b"BT /F1 9 Tf %d %d Td (%s) Tj ET" % (x, y, t.encode()) for x, y, t in lines) + b" " + extra
     objs = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
             b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
             b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream",
             b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    if unread:
+        cmap = (b"/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /X def /CMapType 2 def "
+                b"1 begincodespacerange <00> <FF> endcodespacerange %d beginbfchar " % len(unread)
+                + b" ".join(b"<%02X> <0000>" % ord(c) for c in unread) + b" endbfchar endcmap end end")
+        objs[4] = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode 6 0 R >>"
+        objs.append(b"<< /Length %d >>\nstream\n" % len(cmap) + cmap + b"\nendstream")
     out, offs = io.BytesIO(), []
     out.write(b"%PDF-1.4\n")
     for i, o in enumerate(objs, 1):
@@ -309,6 +381,15 @@ def test_a_minus_sign_that_ends_its_line_is_read_as_printed():
     read = {str(k + 1): s for k, s in enumerate(names)}
     assert PD.placed_names(data, [1], read) is None
     assert PD.placed_names(data, [1], dict(read, **{"3": "D+", "4": "D-"}))        # the pair swapped is not placed
+    # only the sign pdfium itself calls a line-end hyphen is read as '-'. A glyph the font gives no character for
+    # comes out as the same U+FFFE and stays unread: 'D+' printed in such a font is no second 'D-' on the page
+    data = _pdf([(100, 700 - 20 * k, s) for k, s in enumerate(names)] + [(150, 700 - 20 * k, str(k + 1)) for k in range(6)],
+                unread="+")
+    words = [w[0] for w in PD.page_words(data, 1)]
+    assert words.count("D-") == 1 and "D\ufffe" in words and "D+" not in words, words
+    both = dict(read, **{"4": "D-"})                    # a symbol that names pins 3 and 4 both D-
+    why = PD.placed_names(data, [1], both)
+    assert why and "D- by 3" in why, why                 # it stands by one of its two pins only
 
 
 # ---------------------------------------------------------------- which pages are read
@@ -327,6 +408,10 @@ def test_a_lead_assignments_page_is_sent_to_the_drawing_read():
     pinout = ["Pin configuration (top view)", "1 VCC 8 VB"]
     data = pdf_lines([front, contents, filler, pinout, pinout, pinout])
     assert PD.pages(data, "IRS2186SPBF", packages=["SOIC-8_3.9x4.9mm_P1.27mm"]) == [4, 5, 6]
+    # ... nor does a contents list push out a front page that shows pin 1 under no pinout heading
+    marked = ["HALF-BRIDGE DRIVER", "Features", "Pin 1 is marked by a dot"]
+    data = pdf_lines([marked, contents, filler, filler, pinout, pinout])
+    assert PD.pages(data, "IRS2186SPBF", packages=["SOIC-8_3.9x4.9mm_P1.27mm"]) == [1, 5, 6]
 
 
 # ---------------------------------------------------------------- the whole verdict (judge)
@@ -371,6 +456,14 @@ def test_a_rail_matched_by_its_class_is_looked_for_as_the_drawing_spells_it():
     # a symbol with two supply rails keeps them apart by their exact names: nothing is matched by class
     two = [("1", "VCC"), ("2", "VDD")] + [(str(k + 1), s) for k, s in enumerate(TINY16) if k > 1]
     v = verdict(["VDD", "VCC"] + TINY16[2:], two, ["VDD", "VCC"] + TINY16[2:])
+    assert v["status"] == "disagreed", v
+    # a rail the drawing marks active low is not the symbol's plain rail by class (judge never gets that far: the
+    # comparison of read and symbol refuses the pin first, so inside judge this clause repeats it)
+    rails = [("1", "OUT"), ("4", "GND"), ("8", "VCC")]
+    assert PD._by_class("other", "VCC", "VDD", rails, {"1": "OUT", "4": "GND", "8": "VDD"})
+    for marked in ("/VDD", "VDD#"):
+        assert not PD._by_class("other", "VCC", marked, rails, {"1": "OUT", "4": "GND", "8": marked}), marked
+    v = verdict(["/VDD"] + TINY16[1:], symbol, ["/VDD"] + TINY16[1:])
     assert v["status"] == "disagreed", v
 
 
