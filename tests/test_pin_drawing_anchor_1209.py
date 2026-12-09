@@ -161,7 +161,7 @@ def test_a_64_pin_outline_is_no_48_pin_drawing():
     assert len(PD.drawings([w for w in nums if int(w[0]) <= 48], 48)) == 1      # what the old grouping saw
     assert PD.whole_drawings(nums, 48) == []
     why = PD.placed_names(b"", [1], read, page(words))
-    assert why and "whole pinout drawing" in why, why
+    assert why and "49 stands beside" in why, why       # (a ring is not found whole by its numbering: it may object)
     full = {str(k): f"S{k + 100}" for k in range(1, 65)}
     assert PD.placed_names(b"", [1], full, page(words), quad=True) is None       # the 64-pin part itself is placed
 
@@ -446,3 +446,106 @@ def test_a_spelled_out_word_in_a_sentence_objects_to_nothing():
     # a word spelled as one of the labels is no ordinary word: 'Vcc Gnd' side by side is no sentence
     assert PD._running_text(right_of(["Vcc", "Gnd"], 100.0, 300.0), {"VCC", "GND"}) == set()
     assert PD._running_text(right_of(["Vcc", "Gnd"], 100.0, 300.0)) == {0, 1}
+
+
+def sot(labels, x, y, pitch=12.0, tall=22.0):
+    """A SOT-23-n top view: 1 .. ceil(n/2) along the bottom, the rest along the top right to left, each label 10 pt
+    outside its number."""
+    n, out = len(labels), []
+    b = (n + 1) // 2
+    for k in range(n):
+        px, py, ly = (x + k * pitch, y, y - 10) if k < b else (x + (n - 1 - k) * pitch, y + tall, y + tall + 10)
+        out += [W(str(k + 1), px, py), W(labels[k], px, ly)]
+    return out
+
+
+def top_read(labels, title=""):
+    """A drawing read of a SOT-23-n top view (numbers printed, counter-clockwise), as pin_drawing.parse gives it."""
+    n = len(labels)
+    b = (n + 1) // 2
+    terms = [{"number": str(k + 1), "label": labels[k], "side": "bottom" if k < b else "top",
+              "position": k + 1 if k < b else n - k} for k in range(n)]
+    return {"found": True, "title": title, "view": "top", "printed": True, "connections": {}, "notes": "",
+            "instructions": [], "terminals": terms}
+
+
+OPAMP, OPAMP_R = ["VOUT", "VSS", "VIN+", "VIN-", "VDD"], ["VOUT", "VDD", "VIN+", "VIN-", "VSS"]
+
+
+def test_a_stray_number_beside_the_parts_own_outline_does_not_silence_it():
+    """Review 2026-12-09, HIGH 3. Two SOT-23-5 variants on one page (a family's two pin orders), and 'Figure 6' under
+    the part's own outline: the 6 made that outline 'a bigger package's drawing', it was dropped whole, and the other
+    variant's outline alone confirmed a symbol built in ITS order. A group with only a number n + 1 beside it may not
+    confirm, but what it prints still objects."""
+    stray = [W("Figure", 190.0, 465.0), W("6", 212.0, 465.0)]
+    words = sot(OPAMP, 100.0, 500.0) + sot(OPAMP_R, 200.0, 500.0) + stray
+    wrong = {str(k + 1): s for k, s in enumerate(OPAMP)}
+    nums = [w[:3] for w in words if w[0].isdecimal()]
+    assert sorted(round(min(nums[i][1] for i in g)) for g in PD.whole_drawings(nums, 5)) == [100]
+    assert sorted(round(min(nums[i][1] for i in g)) for g in PD.cut_drawings(nums, 5)) == [200]
+    why = PD.placed_names(b"", [1], wrong, page(words))
+    assert why and "VSS by 5" in why and "VDD by 2" in why, why
+    v = gate(top_read(OPAMP, "SOT-23-5"), [(str(k + 1), s) for k, s in enumerate(OPAMP)], words, ["SOT-23-5", "SOT-23-5"])
+    assert v["status"] == "unchecked" and " by " in v["why"], v
+    # the objection reaches a confirmation on ANOTHER page too (as two whole drawings on two pages always did)
+    two = lambda data, p: sot(OPAMP, 100.0, 500.0) if p == 1 else sot(OPAMP_R, 200.0, 500.0) + stray
+    why = PD.placed_names(b"", [1, 2], wrong, two)
+    assert why and "page 2" in why and "VSS by 5" in why, why
+    # the outline with the stray number beside it confirms nothing by itself, even in its own order ...
+    own = {str(k + 1): s for k, s in enumerate(OPAMP_R)}
+    why = PD.placed_names(b"", [1], own, page(sot(OPAMP_R, 200.0, 500.0) + stray))
+    assert why and "6" in why and "bigger" in why, why
+    # ... and without the stray number it does, as before
+    assert PD.placed_names(b"", [1], own, page(sot(OPAMP_R, 200.0, 500.0))) is None
+
+
+def test_a_lone_number_across_from_a_single_row_does_not_silence_it():
+    """Review 2026-12-09, HIGH 3 (_row_goes_on). Two three-lead rows with other pin orders; a lone '4' under the '3'
+    of the part's own row made it 'the first row of a two-row outline'."""
+    theirs, mine = row3(["GND", "OUT", "IN"], 100.0, 500.0), row3(["IN", "GND", "OUT"], 300.0, 500.0)
+    wrong = {"1": "GND", "2": "OUT", "3": "IN"}
+    for dy in (40.0, 70.0):
+        words = theirs + mine + [W("4", 340.0, 500.0 - dy)]
+        why = PD.placed_names(b"", [1], wrong, page(words))
+        assert why and "IN by 1" in why and "GND by 2" in why, (dy, why)
+        v = gate(front(["GND", "OUT", "IN"]), [("1", "GND"), ("2", "OUT"), ("3", "IN")], words, ["SOT-89-3", "TO-243AA"])
+        assert v["status"] == "unchecked" and " by " in v["why"], (dy, v)
+
+
+def test_a_bigger_packages_drawing_found_whole_still_objects_to_nothing():
+    """What the n + 1 rule was written for stays: a 16-pin outline whose first row carries the 8-pin part's names in
+    another order, and a 16-row pin table, are positively another package's (the outline is found whole by its
+    numbering; the column keeps counting past n at its pitch). They neither confirm nor object."""
+    small = ["CS", "DO", "WP", "GND", "DI", "CLK", "HOLD", "VCC"]
+    big = ["HOLD", "VCC", "RESET", "NC", "NC", "NC", "CS", "DO", "WP", "GND", "NC", "NC", "NC", "NC", "DI", "CLK"]
+    read = {str(k + 1): s for k, s in enumerate(small)}
+    own = outline(small, x=262.0, y=640.0)
+    wide = outline(big, x=262.0, y=500.0, pitch=18.0, wide=58.0)
+    assert PD.placed_names(b"", [1], read, page(own + wide), dual=True) is None
+    nums = [w[:3] for w in own + wide if w[0].isdecimal()]
+    assert PD.cut_drawings(nums, 8) == [] and len(PD.whole_drawings(nums, 8)) == 1
+    table = []
+    for k, s in enumerate(big):                        # 'PIN NO. | PIN NAME', rows of uneven height
+        y = 430.0 - 16.0 * k - (5.0 if k > 6 else 0.0)
+        table += [W(str(k + 1), 103.0, y), W(s, 175.0, y)]
+    assert PD.placed_names(b"", [1], read, page(own + table), dual=True) is None
+    nums = [w[:3] for w in own + table if w[0].isdecimal()]
+    assert PD.cut_drawings(nums, 8) == [] and len(PD.whole_drawings(nums, 8)) == 1
+    # a column that stops at n + 1 is not told from the part's own table with one stray number under it: it objects
+    nine = [w for w in table if not (w[0].isdecimal() and int(w[0]) > 9)]
+    nums = [w[:3] for w in own + nine if w[0].isdecimal()]
+    assert len(PD.cut_drawings(nums, 8)) == 1
+    why = PD.placed_names(b"", [1], read, page(own + nine), dual=True)
+    assert why and "VCC by 2" in why, why
+    # 'keeps counting' is on the line itself and at its pitch: 9 and 10 in the next column, or far below, are no rows
+    col = [(str(k + 1), 103.0, 430.0 - 16.0 * k) for k in range(8)]
+    g = set(range(8))
+    assert PD._line_goes_on(g, col + [("9", 103.0, 302.0), ("10", 104.5, 286.0)], 8)
+    assert not PD._line_goes_on(g, col + [("9", 123.0, 302.0), ("10", 123.0, 286.0)], 8)        # beside the line
+    assert not PD._line_goes_on(g, col + [("9", 103.0, 240.0), ("10", 103.0, 224.0)], 8)        # five pitches on
+    assert not PD._line_goes_on(g, col + [("9", 103.0, 446.0), ("10", 103.0, 462.0)], 8)        # before the 1
+    assert not PD._line_goes_on(g, col + [("9", 103.0, 302.0), ("9", 103.0, 286.0), ("10", 103.0, 270.0)], 8)
+    # the two rows of the bigger outline printed one pin off level (no exact pattern): not found whole, so it objects
+    bent = [(w[0], w[1], w[2] - 9.0, *w[3:]) if w[0].isdecimal() and int(w[0]) > 8 else w for w in wide]
+    why = PD.placed_names(b"", [1], read, page(own + bent), dual=True)
+    assert why and " by " in why, why

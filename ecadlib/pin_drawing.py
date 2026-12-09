@@ -953,33 +953,87 @@ def whole_drawings(nums, n, dual=False, quad=False):
     """The whole pinout drawings of an n-pin package among a page's number words, nums [(text, x, y)] with EVERY
     number of the page (not only those up to n). -> [set of indexes into nums], each holding 1..n once:
       - the numbers up to n that stand together (drawings(): single linkage), unless the number n + 1 stands as near
-        to them as they stand to each other: that is a bigger package's drawing cut off at n (a 64-pin outline is no
-        48-pin one; a 16-pin outline's first row is no 8-pin part);
+        to them as they stand to each other: that may be a bigger package's drawing cut off at n (a 64-pin outline is
+        no 48-pin one; a 16-pin outline's first row is no 8-pin part);
       - two-row outlines found by their numbering (two_row()).
     A single line 1..n stays a drawing (a single-row part, or a pin table's number column with the names beside it)
     unless n + 1 stands level with n across from it (_row_goes_on()).
     dual: the part's package is two-row, so a drawing on four sides is another package's (TI's RGY QFN beside its PW).
-    quad: the part's package has leads on four sides, so a two-row outline is another package's."""
+    quad: the part's package has leads on four sides, so a two-row outline is another package's.
+    A group left out for the number n + 1 alone is not always another package's: see cut_drawings()."""
+    return _grouped(nums, n, dual, quad)[0]
+
+
+def cut_drawings(nums, n, dual=False, quad=False):
+    """The groups 1..n that whole_drawings() leaves out only because the number n + 1 stands beside them, and that
+    are NOT positively part of a bigger package's drawing or of a longer list (_bigger()). One stray token does that
+    to the part's own outline ('Figure 6' under a five-lead drawing, a lone 4 under a three-lead row, a dimension):
+    such a group confirms nothing, but the labels it prints still object (review 2026-12-09, HIGH 3: with the part's
+    own outline dropped whole, another variant's outline on the page confirmed a symbol built in its order)."""
+    return _grouped(nums, n, dual, quad)[1]
+
+
+def _grouped(nums, n, dual=False, quad=False):
+    """-> (whole_drawings(), cut_drawings())."""
     idx = [i for i, w in enumerate(nums) if int(w[0]) <= n]
     sub = [nums[i] for i in idx]
     groups, lim = _linked(sub)
     want = [str(k) for k in range(1, n + 1)]
     more = [w for w in nums if int(w[0]) == n + 1]
-    out = []
+    whole, cut = [], []
     for g in groups:
         if sorted((sub[i][0] for i in g), key=int) != want:
             continue
         g = {idx[i] for i in g}
-        if any((w[1] - nums[i][1]) ** 2 + (w[2] - nums[i][2]) ** 2 <= lim for w in more for i in g):
-            continue
         if dual and four_sided(g, nums):
             continue
-        if one_line(g, nums) and _row_goes_on(g, nums, n, more):
-            continue
-        out.append(g)
+        if not (any((w[1] - nums[i][1]) ** 2 + (w[2] - nums[i][2]) ** 2 <= lim for w in more for i in g)
+                or one_line(g, nums) and _row_goes_on(g, nums, n, more)):
+            whole.append(g)
+        elif not _bigger(g, nums, n):
+            cut.append(g)
     if not quad:
-        out += [g for g in two_row(nums, n) if g not in out]
-    return out
+        whole += [g for g in two_row(nums, n) if g not in whole]
+    return whole, [g for g in cut if g not in whole]
+
+
+def _bigger(group, nums, n):
+    """The group 1..n with n + 1 beside it is positively not this package's drawing:
+      - it is part of a two-row outline of more pins found whole by its numbering (two_row(): the exact pattern, which
+        stray tokens do not make); or
+      - it is one line that keeps counting: n + 1 and n + 2 follow n on that line at the line's own pitch (the pin
+        table of a bigger package, a numbered list).
+    Anything less (a lone n + 1, a ring of numbers no finder here knows whole) is not told from the part's own
+    drawing with a stray number beside it."""
+    have = {int(w[0]) for w in nums}
+    top = n
+    while top + 1 in have:
+        top += 1
+    for more in range(n + 1 + (n + 1) % 2, top + 1, 2):
+        if any(group <= g for g in two_row(nums, more)):
+            return True
+    return one_line(group, nums) and _line_goes_on(group, nums, n)
+
+
+def _line_goes_on(group, nums, n):
+    """The single line 1..n runs one way and goes on: exactly one n + 1 and then one n + 2 stand on the same line
+    past n, each a step of the line's pitch further (a row of a table may be two lines tall: up to 3 pitches)."""
+    by = {int(nums[i][0]): nums[i] for i in group}
+    pts = [nums[i][1:3] for i in group]
+    ax = 0 if max(p[0] for p in pts) - min(p[0] for p in pts) > 3.0 else 1      # the axis the line runs along
+    steps = [by[k + 1][1 + ax] - by[k][1 + ax] for k in range(1, n)]
+    if not steps or not (all(d > 0 for d in steps) or all(d < 0 for d in steps)):
+        return False
+    way = 1 if steps[0] > 0 else -1
+    pitch = sorted(abs(d) for d in steps)[len(steps) // 2]
+    last = by[n]
+    for k in (n + 1, n + 2):
+        nxt = [w for w in nums if w[0] == str(k) and abs(w[2 - ax] - last[2 - ax]) <= 3.0
+               and 0.4 * pitch <= way * (w[1 + ax] - last[1 + ax]) <= 3.0 * pitch]
+        if len(nxt) != 1:
+            return False
+        last = nxt[0]
+    return True
 
 
 def _row_goes_on(group, nums, n, more):
@@ -1181,21 +1235,22 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
     spelt = {num: {plain(x) for x in re.split(r"[\s/()\[\],;]+", str(mapping[num]))} for num in named}
     # a name several pins carry (GND on 3, 5 and 21): its copies sit by every one of those pins, and by no other
     same = {num: {m for m in named if named[m] == named[num]} for num in named}
-    confirmed, conflict, partial = None, None, None
+    confirmed, conflict, partial, doubt = None, None, None, None
     for page in page_list:
         raw = (words_of or page_words)(data, page)
         numw = [w for w in raw if w[0].isdecimal() and int(w[0]) >= 1]
         nums = [w[:3] for w in numw]
         whole = whole_drawings(nums, n, dual, quad)
-        if not whole:
+        every = whole + cut_drawings(nums, n, dual, quad)      # the cut ones confirm nothing, but still object
+        if not every:
             continue
         where = {}
-        for k, g in enumerate(whole):
+        for k, g in enumerate(every):
             for i in g:
                 where.setdefault(i, []).append(k)
-        pitch = [_pitch(g, nums) for g in whole]
-        seen = [dict() for _ in whole]                 # per drawing: pin -> numbers its name's copies sit by
-        against = [dict() for _ in whole]              # per drawing: pin -> other pins' numbers its spelled-out name sits by
+        pitch = [_pitch(g, nums) for g in every]
+        seen = [dict() for _ in every]                 # per drawing: pin -> numbers its name's copies sit by
+        against = [dict() for _ in every]              # per drawing: pin -> other pins' numbers its spelled-out name sits by
         prose = None                                   # the words in running text (worked out when first asked)
         for w in _spans(raw):
             if w[0].isdecimal():
@@ -1243,6 +1298,9 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
                     if got.get(num, same[num]) == same[num]]
             if off:
                 conflict = conflict or f"page {page}: {'; '.join(off[:4])}" + (", not by its pin" if len(off) else "")
+            elif k >= len(whole):
+                doubt = doubt or (f"page {page}: the number {n + 1} stands beside a drawing's numbers 1 to {n} (a bigger "
+                                  "package's drawing, or this one with a stray number: the text layer does not say)")
             elif len(got) == len(named):
                 confirmed = confirmed or page
             else:
@@ -1251,7 +1309,7 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
         return conflict
     if confirmed:
         return None
-    return partial or "no page's text layer prints a whole pinout drawing of this package"
+    return partial or doubt or "no page's text layer prints a whole pinout drawing of this package"
 
 
 DOUBT = re.compile(r"\b(can ?not|unsure|unclear|not sure|uncertain|ambiguous|disagree|differ|conflict|mismatch|"
