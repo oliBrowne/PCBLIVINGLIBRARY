@@ -21,6 +21,8 @@ A second review (of that fix) found five more, all on made-up pages built from r
     11  'mm' in a note about the tape or the reel taken for the unit of the land drawing
     12  a third pad drawn as one thick stroke
     13  a solder paste or stencil drawing, captioned so, alone under the land title
+    14  (found while closing 10) a second land title over a land that is dimensioned in full but is no plain
+        two-pad land, printed in whole numbers: the first title's land agreed as the PDF's one land
 
 Every wrong or unsure case here must stay "unchecked": only "agreed" lets a part release with no person's look. The
 drawings are made by tests.land_draw. Plain functions: python3 -m tests.run_all test_land_drawing_1209"""
@@ -823,3 +825,53 @@ def test_a_drawing_captioned_solder_paste_is_not_the_land_titles_own():
     s = wurth_lhmi()
     s.text(342.5 + 0.25 * 6.0 * 13, 398.5, "Solder Resist", 6.0)
     assert s.check(spec(2.95, 3.5, 5.45, (7.3, 6.6)))["status"] == "agreed"
+
+
+# ================================================================== 14: a second land title over a land that is not read
+WHOLE = {"pad length": "2", "gap": "4", "pad width": "3"}
+
+
+def second_title(kind, labels=WHOLE):
+    """Size A's land (1.4 x 2.2, 3.0 apart) under its land title and, under a second land title beside it, size B's
+    (2 x 3, 4 apart), dimensioned in full (labels: what its dimensions print; whole numbers by default, so the page's
+    text shows no second set of sizes). kind: "plain", "rounded" (B's pads have rounded corners), "three pads" (a
+    third pad in B's gap), "two pairs" (a second dimensioned pair under B's title), "bare" (nothing under it)."""
+    s = Sheet()
+    land_sheet(1.4, 2.2, 3.0, at=(100.0, 500.0), sheet=s)
+    if kind == "bare":
+        return s.title(409, 590)
+    t, (a1, b1, a2, b2), (c, d) = land_sheet(2.0, 3.0, 4.0, at=(380.0, 500.0), labels=labels)
+    if kind == "rounded":
+        t.paths = [p for p in t.paths if not (len(p[0]) == 4 and p[1] and not p[2])]
+        t._ops = [o for o in t._ops if not o.endswith("re S")]
+        for x0, x1 in ((a1, b1), (a2, b2)):
+            t.rounded(x0, c, x1, d)
+    elif kind == "three pads":
+        t.rect(b1 + 12, c - 4, a2 - 12, d + 4)
+    elif kind == "two pairs":
+        land_sheet(1.0, 1.0, 1.0, at=(400.0, 440.0), title=False, sheet=t, labels={"pad length": "1", "gap": "1", "pad width": "1"})
+    s.runs += [r for r in t.runs if r not in s.runs]
+    s.paths += t.paths
+    s._ops += t._ops
+    return s
+
+
+def test_a_second_land_title_over_a_land_that_is_no_plain_two_pad_land_gives_no_verdict():
+    # size A alone, and beside a second land title with nothing drawn under it: A's drawing is the PDF's one land
+    assert second_title("bare").check(SIZE_A)["status"] == "agreed"
+    # two plain lands: two land drawings (also when the second prints whole numbers only)
+    for labels in (None, WHOLE):
+        assert held(second_title("plain", labels).check(SIZE_A), "2 land drawings")
+    # the second land dimensioned in full, but no plain two-pad land, and printed in whole numbers: it is a second
+    # land drawing all the same, one that was not read, so a read of A may be a part of the other size
+    for kind, word in (("rounded", "not plain rectangles"), ("three pads", "another rectangle or outline"),
+                       ("two pairs", "more than one pair")):
+        s = second_title(kind)
+        v = s.check(SIZE_A)
+        assert held(v, word), (kind, v)
+        assert held(LT.check_pdf(s.pdf(), SIZE_A, "X"), word), kind
+        assert held(second_title(kind, None).check(SIZE_A)), kind              # (with decimal numbers: as before)
+    # what read() says of such a drawing: it is there, and not read
+    s = second_title("rounded")
+    d = LT._drawing(s.runs, s.paths, max((t[0], t[1]) for t in LT.titles(s.runs) if t[2]))
+    assert d.get("unread") and "not plain rectangles" in d["why"], d

@@ -655,8 +655,9 @@ def read(paths, numbers, keep=None, mine=None, title=None):
     a second pair of rectangles or outlines that a printed dimension measures, more pads than two, another outline
     at the pads (not_alone, in_the_gap), dimensioned pads that are no plain rectangles, a size dimensioned on the
     pads that is none of theirs (_stray), two sizes printed on one dimension, two different sizes for one role, or
-    more drawn points than MOST or rectangles and outlines than MOST_RECTS ("unread": True with it: the drawing is
-    there and was not read).
+    more drawn points than MOST or rectangles and outlines than MOST_RECTS. "unread": True comes with the reason
+    whenever a land drawing is there and was not read: too many lines, or a pair of pads dimensioned in full (its
+    width and two sizes along) that is no plain two-pad land for any of the reasons above.
     keep(pair): which pairs may be the pads at all (land_text: those that stand under the land title); mine(pair):
     whether the pair that was read is the land title's own (land_text: not under another view's caption).
     title: (x, y) of the land title. 2026-12-09 (second review): with it, the pads are not taken for the title's
@@ -704,18 +705,24 @@ def read(paths, numbers, keep=None, mine=None, title=None):
     if not full:
         return {"why": "the land drawing's dimensions cannot be tied to the edges of two pads (their width and two "
                        "sizes along the line through them)"}
+    # from here on a pair of pads is dimensioned in full under this title: a land drawing is there. Whatever keeps it
+    # from being read as a plain two-pad land, it is a drawing that was not read ("unread": land_text takes no other
+    # drawing's agreement beside it). 2026-12-09 (second review): only too many lines counted so, and beside a second
+    # land title over rounded pads, a third pad or two pairs, printed in whole numbers, the first title's land
+    # agreed as the PDF's one land.
     pair, sizes, why, tied = full[0]
     more = not_alone(pair, rects, shapes) if len(full) == 1 else None
     if more:
-        return {"why": more}
+        return {"why": more, "unread": True}
     if len(some) > 1:
-        return {"why": "the drawing shows more than one pair of pads with dimensions, so it is not a plain two-pad land"}
+        return {"why": "the drawing shows more than one pair of pads with dimensions, so it is not a plain two-pad land",
+                "unread": True}
     if not all(r in rects for r in pair[3]):
         return {"why": "the two pads the drawing dimensions are not plain rectangles (rounded or cut corners, or "
-                       "another shape), which this does not read"}
+                       "another shape), which this does not read", "unread": True}
     if mine is not None and not mine(pair):
         return {"why": "the two dimensioned pads stand under another caption (a view's, a soldering process's or "
-                       "the solder paste's), not under the land title"}
+                       "the solder paste's), not under the land title", "unread": True}
     if title is not None:
         far = math.hypot(middle(pair)[0] - title[0], middle(pair)[1] - title[1])
         nearer = []
@@ -731,9 +738,9 @@ def read(paths, numbers, keep=None, mine=None, title=None):
                     "unread": True}
     more = in_the_gap(pair, lines, dims) or _stray(pair, dims, on, tied, lines)
     if more:
-        return {"why": more}
+        return {"why": more, "unread": True}
     if why:
-        return {"why": why}
+        return {"why": why, "unread": True}
     return {"axis": pair[0], "pads": pair[1], "across": pair[2], "sizes": sizes}
 
 
