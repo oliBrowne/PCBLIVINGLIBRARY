@@ -810,9 +810,12 @@ def _to_box(x, y, box):
 
 
 def _no_bullets(runs, paths):
-    """The paths without the bullets of the page's titles: a square mark no larger than the title's text, on its
-    line and right before it (TDK prints a filled square before 'RECOMMENDED LAND PATTERN', 14 pt over the left
-    pad: it is no pad of the land)."""
+    """The paths without the marks of the page's titles: a title's bullet, a square mark no larger than the title's
+    text, on its line and right before it (TDK prints a filled square before 'RECOMMENDED LAND PATTERN', 14 pt over
+    the left pad: it is no pad of the land); and the bar a title is printed on, when that bar is one wide stroke
+    (land_drawing._bands) no higher than 2.5 x the title's text with the title's start on it (Bourns draws the bar
+    behind each heading, 'Recommended Layout' too, as one stroke 12 pt wide, right over the pads). Any other shape
+    a title stands on (a filled rectangle) is a shape like any other, as it was before wide strokes were read."""
     heads = [(r[0], r[1], r[3] or 1.0) for r in runs
              if not r[4] and len(r[2]) <= 60 and (LAND_TITLE.search(r[2]) or OTHER_TITLE.search(r[2]))]
     if not heads:
@@ -826,6 +829,9 @@ def _no_bullets(runs, paths):
         if max(w, h) >= 2.0 and abs(w - h) <= 0.25 * max(w, h) and \
                 any(max(w, h) <= 1.3 * size and 0.0 <= x - x1 <= 1.5 * size and y0 >= y - 0.35 * size
                     and y1 <= y + 1.1 * size for x, y, size in heads):
+            continue
+        if len(p) > 4 and p[4] and any(h <= 2.5 * size and x0 - 1.0 <= x <= x1 and y0 - 1.0 <= y <= y1
+                                       for x, y, size in heads):
             continue
         out.append(p)
     return out

@@ -85,7 +85,7 @@ def page_paths(pdf_bytes, pages=None, limit=80, pictures=None):
     read whole takes (a land drawing that is a picture has no lines to read: land_text).
     2026-12-09 (second review): a stroke LEAST or more wide on the page is a shape, not a line (a CAD plot draws a
     pad as one stroke of a wide pen): besides the stroke's own line, each straight piece of it is listed as the
-    band it paints (_bands), which outlines() then finds like any filled shape."""
+    band it paints (_bands: a fifth item, True, marks it), which outlines() then finds like any filled shape."""
     try:
         import ctypes
         import pypdfium2 as pdfium
@@ -207,7 +207,8 @@ def _bands(path, wide, capped):
     (capped: half the width longer at both ends, as a round or projecting line cap paints; a piece of no length is
     then a dot), a closed filled sub-path of the band's four corners. Every corner is written as a curve's point
     (None before it), so the band is no rectangle and has no straight lines: it adds no pad, no dimension's end and
-    no line in a gap, only an outline (outlines()) that says something is drawn there."""
+    no line in a gap, only an outline (outlines()) that says something is drawn there. A band carries a fifth
+    item, True, after (points, closed, filled, stroked): land_text takes the bar a title is printed on back out."""
     out = []
     half = wide / 2
     for a, b in _lines(path):
@@ -219,7 +220,7 @@ def _bands(path, wide, capped):
         (ax, ay), (bx, by) = (a[0] - ux * more, a[1] - uy * more), (b[0] + ux * more, b[1] + uy * more)
         nx, ny = -uy * half, ux * half
         corners = [(ax + nx, ay + ny), (bx + nx, by + ny), (bx - nx, by - ny), (ax - nx, ay - ny)]
-        out.append(([corners[0], None, corners[1], None, corners[2], None, corners[3]], True, True, False))
+        out.append(([corners[0], None, corners[1], None, corners[2], None, corners[3]], True, True, False, True))
     return out
 
 

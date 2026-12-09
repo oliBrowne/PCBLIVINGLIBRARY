@@ -630,6 +630,30 @@ def test_a_thick_stroke_is_a_shape_as_wide_as_it_is_drawn():
     assert [tuple(round(v) for v in b) for b in LD.outlines(LD.page_paths(t.pdf(), [1])[1])] == [(100, 97, 160, 103), (157, 100, 163, 150)]
 
 
+def test_the_bar_a_title_is_printed_on_is_no_pad():
+    # Bourns (SRR0604, SRP4020: 'Recommended Layout') draws the bar behind each heading as one stroke 12 pt wide,
+    # right over the pads
+    def sheet(bar=(250.0, 410.0, 541.0), wide=12.0, title=(329, 540), heading=None):
+        s, _, _ = land_sheet(L, W, G, title=False)
+        s.title(*title)
+        if heading:
+            s.text(329, 540, heading, 8.0)
+        s._ops.append(f"q 0.6 g 0.6 G {wide:g} w 0 J {bar[0]:.2f} {bar[2]:.2f} m {bar[1]:.2f} {bar[2]:.2f} l S Q")
+        return s
+    assert LT.check_pdf(sheet().pdf(), TRUE, "X")["status"] == "agreed"
+    # the same stroke with no title on it (higher up; starting after the title does; under a heading that titles
+    # no drawing), or far higher than a line of text: a shape beside the pads like any other
+    for name, s in (("higher up", sheet(bar=(250.0, 410.0, 552.0))), ("to the right", sheet(bar=(290.0, 450.0, 541.0))),
+                    ("another heading's", sheet(title=(329, 600), heading="Materials")),
+                    ("24 pt wide", sheet(bar=(250.0, 410.0, 547.0), wide=24.0))):
+        v = LT.check_pdf(s.pdf(), TRUE, "X")
+        assert held(v, "another rectangle or outline"), (name, v)
+    # a filled rectangle behind the title was a shape beside the pads before wide strokes were read, and still is
+    s, _, _ = land_sheet(L, W, G, title=False)
+    s.title(329, 540).paths.append(([(250.0, 535.0), (410.0, 535.0), (410.0, 547.0), (250.0, 547.0)], True, True, False))
+    assert held(s.check(TRUE), "another rectangle or outline")
+
+
 def test_a_land_in_thick_strokes_beside_the_bottom_view_is_seen():
     # the land's pads drawn as thick strokes are a second dimensioned pair, under whatever caption the view has
     for x in (150.0, 180.0):
