@@ -427,3 +427,42 @@ if __name__ == "__main__":
         if name.startswith("test_"):
             fn()
             print("ok", name)
+
+
+def test_a_pitch_in_mil_in_a_title_is_no_body_width():
+    """Second review 2026-12-09: the title rule took any 3-digit mil number as the family's body width, a lead pitch
+    too: a 300-mil DIP part's page titled "8-Lead PDIP (100 mil pitch)" was another package's (a needless miss)."""
+    for t in ("8-Lead PDIP (100 mil pitch)", "8-Lead PDIP, 100-mil pitch", "8-LEAD PDIP 100MIL PITCH",
+              "8-Lead PDIP (100 mils pitch)"):
+        assert not R._other_width({"DIP": {300}}, t, title=True), t
+    # a body width beside a pitch is still read, and another one still makes the page another package's
+    assert R._other_width({"DIP": {300}}, "8-Lead PDIP 600 mil body, 100 mil pitch", title=True)
+    assert not R._other_width({"DIP": {300}}, "8-Lead PDIP 300 mil body, 100 mil pitch", title=True)
+    assert R._other_width({"SO": {208}}, "8-PIN JEDEC 150MIL SOIC (N)", title=True)
+
+
+@lite
+def test_a_read_that_failed_is_listed_for_the_assistant_whatever_built_the_footprint(tmp_path):
+    """Second review 2026-12-09: a copied answer.json that could not be set aside held the part with a DatasheetError
+    naming the folder, but nothing the assistant reads listed it: not waiting (answer.json is there), and not in
+    not_built, which skipped every part with a footprint from another source (the standard table's, KiCad's)."""
+    from ecadlib import ds_assistant as DA
+    j = {"part": "TESTPART-1", "name": "TESTPART-1", "package": "TQFP-100", "url": "https://example.com/t.pdf",
+         "key": "0123456789abcdef-assistant-x-0", "n_pages": 40, "route": {"attempts": []},
+         "body": {"system": "sys", "messages": [{"role": "user", "content": [{"type": "text", "text": "Read it."}]}]}}
+    d = DA.request(tmp_path, j)
+    (d / "answer.json").write_text("{}", encoding="utf-8")
+    fp = {"source": "standard:Package_QFP:TQFP-100_14x14mm_P0.5mm"}
+    why = (f"DatasheetError: the answer.json in datasheet/assistant/{d.name} is this part's earlier answer sent again "
+           "for more pages, and it could not be set aside (Is a directory): delete it, or write this read's own answer "
+           "there, and run again")
+    state = {"TESTPART-1": {"footprint": fp, "tried": ["standard: TQFP-100", f"datasheet: failed ({why})"]}}
+    (row,) = DA.rejected(tmp_path, state)
+    assert row["id"] == d.name and row["why"].startswith("the answer.json in datasheet/assistant/"), row
+    # a part with a footprint that only waits for a read is listed by waiting(), not here; one with no failed read
+    # is not listed at all
+    wait = "datasheet: waiting for your assistant to read the datasheet (read X)"
+    assert DA.rejected(tmp_path, {"TESTPART-1": {"footprint": fp, "tried": [f"datasheet: failed ({why})", wait]}}) == []
+    assert DA.rejected(tmp_path, {"TESTPART-1": {"footprint": fp, "tried": ["standard: TQFP-100"]}}) == []
+    # a part with no footprint: as before
+    assert DA.rejected(tmp_path, {"TESTPART-1": {"footprint": None, "tried": [wait]}})[0]["why"].startswith("waiting")
