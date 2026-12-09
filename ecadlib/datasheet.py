@@ -1181,6 +1181,19 @@ def message_text(msg):
                    if isinstance(b, dict) and b.get("type") == "text")
 
 
+def _schema_error(e):
+    """A jsonschema error -> "$.a.b: message", from the deepest error under it (e.context, skipping the bare type
+    errors of the other branches). A pad_table body given as x/y/w/h was refused as "{...the whole table...} is not
+    valid under any of the given schemas", cut at 200 characters before the field was named (MCP test 2026-12-04)."""
+    while e.context:
+        subs = [c for c in e.context if c.validator != "type"] or list(e.context)
+        e = max(subs, key=lambda c: len(c.absolute_path))
+    msg = e.message
+    if len(msg) > 160 and e.validator in ("anyOf", "oneOf", "additionalProperties", "type"):
+        r = repr(e.instance)                          # the message starts with the whole value: keep what it says of it
+        msg = (r[:60] + "..." + msg[len(r):]) if msg.startswith(r) else msg[:157] + "..."
+    return "$" + "".join(f"[{p}]" if isinstance(p, int) else f".{p}" for p in e.absolute_path) + ": " + msg
+
 # the feedback turn's line for an answer whose package.other_json came back empty ("x", "{}"): pin_count, the land, the
 # pins' places and a tab go there, so nothing of them was given (BCV61, C3D08060G, KBU4A, GBU4A, SM13B-GHS-TB: 12-07
 # benchmark run, each with the facts in its notes or on its pages). It asks for what is printed and lets the answer
@@ -1242,11 +1255,11 @@ def parse_message(msg):
         raise DatasheetError(f"response {bad} is not a finite number; rejected")
     try:
         import jsonschema
-        errs = [e.message for e in jsonschema.Draft202012Validator(output_schema()).iter_errors(ext)]
+        errs = [_schema_error(e) for e in jsonschema.Draft202012Validator(output_schema()).iter_errors(ext)]
     except ImportError:                               # same contract by hand: a missing field is an error, not a KeyError
         errs = [e for e in [check_shape(ext, output_schema())] if e]
     if errs:
-        raise DatasheetError(f"response does not match the output schema; rejected: {errs[0][:200]}")
+        raise DatasheetError(f"response does not match the output schema; rejected: {errs[0][:300]}")
     pkg = ext.get("package") if isinstance(ext.get("package"), dict) else {}
     for k in COUNT_FIELDS:                            # the schema has no maximum (a change to it re-keys the cache):
         v = pkg.get(k)                                # pin_count 100000000 ran for a minute and ran out of memory
