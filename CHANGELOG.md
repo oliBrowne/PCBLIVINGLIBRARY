@@ -773,32 +773,41 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   and the series (SW_SPST_Omron_B3FS-100xP, Potentiometer_Bourns_TC33X_Vertical, Oscillator_SMD_SeikoEpson_SG210-4Pin),
   after the part number's whole first word (SW_SPST_PTS645Sx43SMTR92), or after a bare series stem on a land of the
   part's own kind (SW_SPST_TL3342 for a switch), and Taiyo Yuden's NR land for an NRS part when the part's datasheet
-  and KiCad's land both say "NR series". KiCad's land only checks the read's land, pad for pad, and only when every
-  KiCad land the series name finds is the same land: a read that differs by one pad, or a series name KiCad drew two
-  different lands for, stays held for a look. SG-210STF 25.0000ML3, NRS4018T100MDGJ and NRS5020T4R7MMGJ are released
+  and KiCad's land both say "NR series". KiCad's land only checks the read's land, pad for pad and hole for hole, and
+  only when every KiCad land the series name finds is the same land: a read that differs by one pad, or a series name
+  KiCad drew two different lands for, stays held for a look. SG-210STF 25.0000ML3, NRS4018T100MDGJ and NRS5020T4R7MMGJ are released
   this way.
 - KiCad's tact switch lands number the pads one contact joins alike (1, 1, 2, 2) where a datasheet read numbers them
   1 to 4, so they never matched the read's land. Such a land now checks the read's land when the copper is the same,
-  pad for pad and hole for hole, and KiCad's numbers join exactly the pads the read itself says are joined, under every
-  turn of the land that fits; a read that pairs other pads, says nothing about the pairs, or sits on a square of pads
-  that fits turned both ways is not checked this way. Only the footprint half is checked: the switch's symbol still
+  pad for pad and hole for hole, every pad KiCad numbers once keeps its number, and KiCad's numbers join exactly the
+  pads the read itself says are joined, under every turn of the land that fits; a read that pairs other pads, says
+  nothing about the pairs, or sits on a square of pads that fits turned both ways is not checked this way. Only the footprint half is checked: the switch's symbol still
   needs its own check.
 - A 32.768 kHz crystal whose part number is its series' KiCad land name and a value code (ABS25-32.768KHZ-T on
   Crystal_SMD_Abracon_ABS25-4Pin_8.0x3.8mm) is taken as that land's part as an MHz crystal already was; before, only
   an MHz value counted, and the kHz part was held for a look at its land. The pad count must still be the case's.
 - A memory card socket on KiCad's own card land (microSD_HC_Molex_47219-2001) now gets KiCad's card symbol for that
   land: the one card or SIM symbol of KiCad's Connector library whose footprint filter names the land and whose pins
-  are exactly its pads (Micro_SD_Card, not the card-detect variants with more pads). Two such symbols, or none: no
-  symbol, as before.
+  are exactly its pads (Micro_SD_Card, not the card-detect variants with more pads), and only a symbol with the card's
+  own contacts and shield. Two such symbols, none, or one with card detect, write protect or switch pins: no symbol,
+  as before.
 - A plain connector's symbol built from a datasheet read that names every pin only by its own number, those numbers
   being exactly the land's pads, claims nothing a datasheet could contradict: its symbol half is now confirmed once
   its footprint half is, when the datasheet's pin table does not disagree. Only for a part in the Connectors folder
-  whose part search calls it a header, socket, receptacle, plug or terminal block, on a connector land, and never a
-  battery holder, switch, relay, power or audio jack, USB or card socket, or any part whose contacts have roles.
+  whose part search calls it a pin header, socket strip, wire-to-board housing, terminal block, FFC/FPC connector or
+  IC DIP socket (or a receptacle, plug or socket with a contact count and a pitch), on a connector land, and whose
+  datasheet has a text layer with no table naming its contacts; never a battery holder, switch, relay, power, phone or
+  audio jack, modular (RJ) jack, USB or USB-C, coax or RF, card, SIM or memory socket, HDMI, D-Sub or any other part
+  whose contacts have roles.
 - A part whose case says "Exposed Pad" where KiCad's land for the part's own series is drawn without the centre pad
   (SHT40-AD1B-R2 on Sensirion_DFN-4_1.5x1.5mm_P0.8mm_SHT4x_NoCentralPad, as the maker advises) is now taken as that
   land's package when the case is otherwise that land's package and the symbol has no pad pin; the datasheet's pin
-  table must still agree with the symbol.
+  table must still agree with the symbol, and must have no pad row (an exposed or thermal pad).
+- A datasheet read that KiCad's series land seemed to confirm is no longer released when it is another land in
+  KiCad's numbers: a connector read counted from the other end, mirrored, or with two contacts swapped, beside shell
+  or mounting pads KiCad numbers alike (MP, MP; SH x4), and a through-hole read whose holes are not KiCad's (a hole on
+  one side only, a drill more than 0.2 mm off, a slot by either of its sizes). Such a part stays held for a look
+  (code review of 2026-12-09).
 
 ### Changed
 
