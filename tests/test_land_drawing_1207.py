@@ -10,7 +10,7 @@ python3 -m tests.run_all test_land_drawing_1207"""
 import itertools
 
 from ecadlib import crosscheck as CC, land_drawing as LD, land_text as LT
-from tests.land_draw import (Sheet, clf7045, fmt, ihlp1616, ihlp4040, land_sheet, spec, srp4020, wurth_lhmi,
+from tests.land_draw import (UNIT, Sheet, clf7045, fmt, ihlp1616, ihlp4040, land_sheet, spec, srp4020, wurth_lhmi,
                              xfl4020)
 
 ALONG = ("pad length", "gap", "span", "centre distance")
@@ -381,7 +381,7 @@ def twinned(l, w, g, legend=None, skip=(), **kw):
     (skip: the sizes printed without), and a units legend."""
     s, _, _ = land_sheet(l, w, g, **kw)
     for r in list(s.runs):
-        if "Land" in r[2] or r[2] in skip:
+        if "Land" in r[2] or r[2] in skip or r[2] == UNIT:
             continue
         cx, cy = (r[0], r[1] + 0.25 * r[3] * len(r[2])) if r[4] else (r[0] + 0.25 * r[3] * len(r[2]), r[1])
         s.text(cx + (5.0 if r[4] else 0.0), cy - (0.0 if r[4] else 5.0), f"({float(r[2]) / 25.4:.3f})", turned=r[4])
@@ -407,7 +407,7 @@ AS_MM = spec(0.055, 0.087, 0.173, (0.205, 0.197))     # a read that took every i
 def test_a_page_dimensioned_in_inches_only_is_not_read():
     # 0.055 x 0.087 inch pads: the numbers are the drawing's, and a read that took them for mm (body and all) would
     # agree with every one of them. The page says inches and prints no mm: nothing is converted, nothing agrees
-    s, _, _ = land_sheet(1.4, 2.2, 3.0, labels=INCH_LAND)
+    s, _, _ = land_sheet(1.4, 2.2, 3.0, labels=INCH_LAND, unit=None)
     s.text(330, 410, "Dimensions in inches", 6.0)
     v = s.check(AS_MM)
     assert v["status"] == "unchecked" and "in inches and prints no mm" in v["why"], v
@@ -422,7 +422,7 @@ def test_where_the_page_names_inches_a_size_is_mm_only_with_its_inches_beside_it
     # an inch drawing on a page that says mm somewhere else (its tape, its height): before 2026-12-07 a page that
     # named mm at all was taken to be in mm, and the read that took the inches for mm agreed with every number
     for other in ("Tape width 12 mm", "Unit height of 2 mm", "DIMENSIONS in inches [millimeters]"):
-        s, _, _ = land_sheet(l, w, g, labels=INCH_LAND)
+        s, _, _ = land_sheet(l, w, g, labels=INCH_LAND, unit=None)
         s.text(330, 410, "Dimensions are in inches", 6.0).text(330, 400, other, 6.0)
         v = s.check(AS_MM)
         assert v["status"] == "unchecked" and "the page names inches" in v["why"] and "is in mm" in v["why"], (other, v)
@@ -446,7 +446,8 @@ def test_where_the_page_names_inches_a_size_is_mm_only_with_its_inches_beside_it
         s.title(322, 582, title).text(330, 410, "The parts are supplied 1000 pieces to a 13-inch reel of 12 mm tape.", 6.0)
         v = s.check(true)
         assert v["status"] == want and (want == "agreed" or "the page names inches" in v["why"]), (title, v)
-    # and a page that never names inches is in mm, as before
+    # and a page that states mm and never names inches is in mm (2026-12-09: one that states no unit at all is
+    # not: test_land_drawing_1209)
     assert land_sheet(l, w, g)[0].check(true)["status"] == "agreed"
 
 
@@ -457,24 +458,27 @@ def test_inches_stated_on_another_page_leave_a_page_without_a_unit_open():
 
     def verdict(first, sheet, read=true):
         return LT.check({1: [run(t) for t in first], 2: list(sheet.runs)}, read, "XYZ5252-100M", {2: list(sheet.paths)})
-    inch_land = land_sheet(l, w, g, labels=INCH_LAND)[0]
-    plain = land_sheet(l, w, g)[0]
+    inch_land = land_sheet(l, w, g, labels=INCH_LAND, unit=None)[0]
+    plain = land_sheet(l, w, g, unit=None)[0]
     for legend in ("Dimensions are in inches", "DIMENSIONS: INCHES", "Unit: inch", "Outline (inches)",
                    "DIMENSIONS in inches [millimeters]", "Dimensions: mm (inches)", "inch / mm"):
         v = verdict([legend], inch_land, AS_MM)       # the inch drawing, read as mm
         assert v["status"] == "unchecked" and "page 1 gives dimensions in inches" in v["why"], (legend, v)
         assert verdict([legend], plain)["status"] == "unchecked", legend       # nothing says this page is in mm
-        assert verdict([legend], twinned(l, w, g))["status"] == "agreed", legend          # its twins do
-    stated, _, _ = land_sheet(l, w, g)
+        assert verdict([legend], twinned(l, w, g, unit=None))["status"] == "agreed", legend          # its twins do
+    stated, _, _ = land_sheet(l, w, g, unit=None)
     stated.text(330, 410, "Dimensions in mm", 6.0)
     assert verdict(["Dimensions are in inches"], stated)["status"] == "agreed"            # the page's own legend does
-    titled, _, _ = land_sheet(l, w, g, title=False)
+    titled, _, _ = land_sheet(l, w, g, title=False, unit=None)
     titled.title(322, 582, "Recommended Land Pattern: [mm]")
     assert verdict(["Dimensions are in inches"], titled)["status"] == "agreed"
-    # an inch reel, an inch tolerance or a sentence on another page is no statement of the drawings' unit
+    # an inch reel, an inch tolerance or a sentence on another page is no statement of the drawings' unit: the land
+    # page's own 'Unit: mm' stands (2026-12-09: with no unit stated on any page there is no verdict)
     for text in ("Packaging: 1000 pcs. per 13-inch reel", "Coplanarity 0.004 inch max", "Features", "7 inch reel"):
-        assert verdict([text], plain)["status"] == "agreed", text
-    assert verdict(["Dimensions are in inches"], twinned(l, w, g, skip=("2.2",)))["status"] == "unchecked"
+        assert verdict([text], land_sheet(l, w, g)[0])["status"] == "agreed", text
+        v = verdict([text], plain)
+        assert v["status"] == "unchecked" and "no page of the PDF states" in v["why"], (text, v)
+    assert verdict(["Dimensions are in inches"], twinned(l, w, g, skip=("2.2",), unit=None))["status"] == "unchecked"
 
 
 # ================================================================== a drawing that is not read whole

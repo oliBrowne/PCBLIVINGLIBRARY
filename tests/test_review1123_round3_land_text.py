@@ -15,7 +15,7 @@ one, but one that took a printed number for another size (Wurth WE-LHMI: the pad
 the drawing's lines (ecadlib.land_drawing, tests/test_land_drawing_1207.py), and the sweeps at the end of this file
 run on a drawing with its lines as well. Plain functions: python3 -m tests.run_all test_review1123_round3_land_text"""
 from ecadlib import land_text as LT
-from tests.land_draw import land_sheet
+from tests.land_draw import land_sheet, UNIT
 
 TITLE = (250.0, 600.0, "Recommended Land Pattern", 8.0, False)
 
@@ -200,7 +200,7 @@ def verdicts(labels, true, body, sheet=None):
     if sheet is None:
         pages, shapes = {1: [TITLE] + runs}, None
     else:
-        pages, shapes = {1: [r for r in sheet.runs if "Land" in r[2]] + runs}, sheet.shapes()
+        pages, shapes = {1: [r for r in sheet.runs if "Land" in r[2] or r[2] == UNIT] + runs}, sheet.shapes()
     return tuple(LT.check(pages, land(*pads, body), "XYZ5252-100M", shapes)["status"]
                  for pads in ((l, w, g + l), (w, l, g + w)))
 
