@@ -14,7 +14,7 @@ def _width(t, s):
 
 class Sheet:
     def __init__(self, size=7.0):
-        self.size, self.runs, self.paths, self._ops = size, [], [], []
+        self.size, self.runs, self.paths, self._ops, self.boxes = size, [], [], [], []
 
     # ------------------------------------------------------------ text
     def text(self, cx, cy, t, size=None, turned=False):
@@ -47,6 +47,33 @@ class Sheet:
             return self
         self.paths.append(([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], True, False, True))
         self._ops.append(f"{x0:.2f} {y0:.2f} {x1 - x0:.2f} {y1 - y0:.2f} re S")
+        return self
+
+    def rounded(self, x0, y0, x1, y1, r=2.0, close=True):
+        """A pad with rounded corners, as one outline of four lines and four curves (Nexperia's solder lands);
+        close=False: the same as eight loose strokes (a CAD export that writes every line and arc by itself)."""
+        k = 0.55 * r
+        parts = [((x0 + r, y0), [(x1 - r, y0)]), ((x1 - r, y0), [(x1 - r + k, y0), (x1, y0 + r - k), (x1, y0 + r)]),
+                 ((x1, y0 + r), [(x1, y1 - r)]), ((x1, y1 - r), [(x1, y1 - r + k), (x1 - r + k, y1), (x1 - r, y1)]),
+                 ((x1 - r, y1), [(x0 + r, y1)]), ((x0 + r, y1), [(x0 + r - k, y1), (x0, y1 - r + k), (x0, y1 - r)]),
+                 ((x0, y1 - r), [(x0, y0 + r)]), ((x0, y0 + r), [(x0, y0 + r - k), (x0 + r - k, y0), (x0 + r, y0)])]
+        op = lambda pts: " ".join(f"{px:.2f} {py:.2f}" for px, py in pts) + (" l" if len(pts) == 1 else " c")
+        if close:
+            pts = [parts[0][0]]
+            for _, to in parts:
+                pts += to if len(to) == 1 else [q for c in to for q in (None, c)]
+            self.paths.append((pts, True, False, True))
+            self._ops.append(f"{x0 + r:.2f} {y0:.2f} m " + " ".join(op(to) for _, to in parts) + " h S")
+            return self
+        for start, to in parts:
+            self.paths.append(([start] + (to if len(to) == 1 else [q for c in to for q in (None, c)]), False, False, True))
+            self._ops.append(f"{start[0]:.2f} {start[1]:.2f} m {op(to)} S")
+        return self
+
+    def picture(self, x0, y0, x1, y1):
+        """An image that takes the box (a land drawing that is a picture, a photo of the part)."""
+        self.boxes.append((x0, y0, x1, y1))
+        self._ops.append(f"q {x1 - x0:.2f} 0 0 {y1 - y0:.2f} {x0:.2f} {y0:.2f} cm /Im1 Do Q")
         return self
 
     def head(self, x, y, axis, sign, n=4.5):
@@ -102,8 +129,11 @@ class Sheet:
     def shapes(self):
         return {1: list(self.paths)}
 
-    def check(self, spec, part="XYZ5252-100M"):
-        return LT.check(self.pages(), spec, part, self.shapes())
+    def pictures(self):
+        return {1: list(self.boxes)}
+
+    def check(self, spec, part="XYZ5252-100M", values=()):
+        return LT.check(self.pages(), spec, part, self.shapes(), values, self.pictures())
 
     def pdf(self, hidden=None):
         """The page as a real PDF (Helvetica, lines 0.5 pt). hidden: another Sheet whose drawing is in the file too,
@@ -114,7 +144,10 @@ class Sheet:
         objs = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [5 0 R] /Count 1 >>",
                 "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
                 f"<< /Length {len(ops)} >>\nstream\n{ops}endstream",
-                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 4 0 R >>"]
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> "
+                "/XObject << /Im1 6 0 R >> >> /Contents 4 0 R >>",
+                "<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 "
+                "/Length 1 >>\nstream\nA\nendstream"]
         out, offs = b"%PDF-1.4\n", []
         for i, o in enumerate(objs, 1):
             offs.append(len(out))
@@ -134,14 +167,20 @@ def fmt(v):
     return f"{v:.3f}".rstrip("0").rstrip(".") if abs(v - round(v, 1)) > 1e-9 else f"{v:.1f}"
 
 
+UNIT = "Unit: mm"
+
+
 def land_sheet(l, w, g, k=10.0, upright=False, show=("pad length", "gap", "pad width"), at=(300.0, 500.0),
-               title=True, both=False, drawn=None, sheet=None, labels=None):
+               title=True, both=False, drawn=None, sheet=None, labels=None, unit=UNIT):
     """A land drawn the usual way: two pads l x w mm with a gap of g, k points a mm, side by side (upright: one over
     the other), with a dimension for each role in `show` ("pad length", "gap", "span", "centre distance", "pad
     width"), labelled with its true size (labels: {role: text} to print something else). both: the pad length on both
     pads. drawn: (l, w, g) the pads are DRAWN with when the drawing is not to scale. at: the first pad's corner.
+    unit: the page's units legend, printed once in a corner (None: the page states no unit).
     -> (sheet, pads edges (a1, b1, a2, b2), (c, d))."""
     s = sheet or Sheet()
+    if unit and not any(r[2] == unit for r in s.runs):
+        s.text(70.0, 770.0, unit, 6.0)
     dl, dw, dg = drawn or (l, w, g)
     ax = 1 if upright else 0
     a1 = at[ax]
