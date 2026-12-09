@@ -1,9 +1,13 @@
 """Further ways of READING the same evidence pin_text reads: the datasheet's own text layer. No model, no network.
 
-check_pdf(pdf_bytes, pins, ...) is pin_text.check_pdf first. Where that verdict is "unchecked" WITHOUT a doubt (no pin
-table found in the text as pypdf hands it over), the further readers below are tried in turn, and only an "agreed"
-from one of them counts: a doubt or a disagreement that only a further reader sees leaves the verdict "unchecked" as
-it was (never "disagreed", never "agreed"). A "disagreed" or a doubt from the plain check always stands.
+check_pdf(pdf_bytes, pins, ...) is pin_text.check_pdf first. A "disagreed" or a doubt from that plain check always
+stands. Where its verdict is "unchecked" WITHOUT a doubt (no pin table found in the text as pypdf hands it over),
+EVERY further reader below is asked, and their verdicts are taken together (_together):
+  * one of them disagrees or has a doubt -> "unchecked" WITH a doubt (never "disagreed", never "agreed"), whatever
+    another reader agrees with: one PDF must not confirm two different pin maps. The one exception: what the printed
+    lines say about the page of a device-per-column table is settled by this part's own column of that table;
+  * else one of them agrees -> "agreed"; else the plain verdict, with the reason a reader refused for when it has one;
+  * a reader that raises confirms nothing and lets no other reader confirm: the plain verdict stands.
 
   visual lines   pypdf follows the PDF's content stream, which glues a table's cells ("422" for three number cells,
                  "1V DD", "7T 2 OUT") and spaces out a name's letters ("A L E R T"). visual_texts() builds each page's
@@ -22,12 +26,28 @@ it was (never "disagreed", never "agreed"). A "disagreed" or a doubt from the pl
   crystal pads   a crystal's or resonator's sheet has no pin table: a note ("#2 and #4 are connected to the cover"), a
                  terminal list ("(1) Input (2) GND (3) Output") or the connection drawing's labels say which pads
                  are the crystal's. crystal_pads() reads each pad's role from them and the symbol must give the same
-                 role to every pad. Asked only for a part the part search's description calls a crystal.
+                 role to every pad (another role for a pad: the reader disagrees). Asked only for a part the part
+                 search's description calls a crystal, never an oscillator; the standard pattern only.
+
+An agreement of a further reader still has to pass three things before it counts (_one_table, _held):
+  one table      a printed line that says a pin table's heading twice ("Pin Name Pin Name", "PIN NO. NAME PIN NO.
+                 NAME") runs two tables, or one table's columns for two packages, together: pin_text's row reader
+                 takes one number per line, so either package's numbers would agree. Nothing is confirmed from such a
+                 page. Nor from a page whose rows give one of the symbol's numbers the name of ANOTHER of its pins
+                 (two tables on different baselines read as one interleaved table): a doubt.
+  other devices  pin_text's own refusal of a table titled for other devices, asked again on the reader's text.
+  bars           the active-low bars as DRAWN on the page (bar_words: which characters of a word a drawn line runs
+                 over). pin_text compares whole-name bars only; a name of several functions ("ALERT/TACH", the bar
+                 over ALERT alone) is compared here function by function with the symbol's marks ("~{ALERT}/TACH"):
+                 a partly barred name the symbol does not mark the same way is a doubt, a symbol with a mark on one
+                 function whose row does not show exactly those bars is unchecked, bars that cannot be read confirm
+                 nothing.
 
 Before any of that, a pinout drawing that pin_text's figure reader read only in part (fewer numbers paired than the
-symbol has pins) and that agrees with the symbol on every pair it did read is left out of the plain check: with one
-name on several pins (GND on 3, 4, 5 and 8) its unread numbers counted as "printed with other numbers", a false
-"disagreed" (LTC6655). A part-read drawing that pairs any number with another name stays in, and still disagrees.
+symbol has leads, its exposed pad not counted) and that agrees with the symbol on every pair it did read is left out
+of the plain check: with one name on several pins (GND on 3, 4, 5 and 8) its unread numbers counted as "printed with
+other numbers", a false "disagreed" (LTC6655). A part-read drawing that pairs any number with another name stays in,
+and still disagrees.
 """
 import re
 
