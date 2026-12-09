@@ -798,3 +798,18 @@ def test_a_third_pad_drawn_as_one_thick_stroke_is_seen():
     # the same strokes thin are lines like any other: a leader, an underline
     s = extra(lambda s, a1, b1, a2, b2, c, d: s.line((a1 + b2) / 2, d + 10, (a1 + b2) / 2, d + 30))
     assert LT.check_pdf(s.pdf(), TRUE, "X")["status"] == "agreed"
+
+
+# ================================================================== 13: a drawing captioned as the solder paste
+def test_a_drawing_captioned_solder_paste_is_not_the_land_titles_own():
+    # a paste or stencil drawing under the land title, captioned so and nothing else: its pads stand under that
+    # caption (as under a view's)
+    for cap in ("Solder paste", "Solder paste pattern", "Stencil", "Stencil aperture", "STENCIL DESIGN"):
+        s = footprint(None, cap, copper=False)
+        assert held(s.check(PASTE_READ), "under another caption"), (cap, s.check(PASTE_READ))
+        assert held(LT.check_pdf(s.pdf(), PASTE_READ, "X"), "under another caption"), cap
+    # Wurth WE-LHMI 74437346100 labels the resist band between the pads of the true land 'Solder Resist', nearer to
+    # the pads than the land title is: no such caption
+    s = wurth_lhmi()
+    s.text(342.5 + 0.25 * 6.0 * 13, 398.5, "Solder Resist", 6.0)
+    assert s.check(spec(2.95, 3.5, 5.45, (7.3, 6.6)))["status"] == "agreed"

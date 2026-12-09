@@ -85,6 +85,10 @@ _INCH_MARK = re.compile(r"(?i)\s*(?:[\"″”]|''|′′|in\.|inch(?:es)?\b|mils
 _OTHER_DRAWING = re.compile(OTHER_TITLE.pattern.replace("|reflow", ""))
 _VIEW = re.compile(r"(?i)\b(?:views?|bottom|top|side|front|rear|back|terminals?|electrodes?)\b")
 _FLOW = re.compile(r"(?i)\b(?:flow|wave)\b")
+# a caption that names the solder paste or the stencil titles a drawing of THEIR openings, not of the land (second
+# review, 2026-12-09). Not 'solder resist' / 'solder mask': Wurth labels the resist band between the pads of the true
+# land so, nearer to the pads than the land title is
+_PASTE = re.compile(r"(?i)\b(?:paste|stencil)\b")
 # a drawing's legend ('solder lands' beside 'solder paste', 'solder resist', 'occupied area': NXP, Nexperia) is no title
 _KEY = re.compile(r"(?i)\s*solder(?:ing)?\s*(?:lands?|pads?)\s*")
 _KEY_MATE = re.compile(r"(?i)\s*(?:solder(?:ing)?\s*(?:paste|resist|mask)|occupied\s+area)\s*")
@@ -850,8 +854,10 @@ def _drawing(runs, paths, title, pictures=None):
         part's bottom view ("unread": no other drawing's agreement counts either);
         when a caption near the title, or the title itself, names flow or wave soldering: the page then draws the
         land for that process too, and which drawing is which is not read;
-        when the two dimensioned pads stand nearer to a view's caption ('Bottom view', 'Terminal layout') or to a
-        caption that says only 'Reflow soldering' than to the land title (land_drawing.read's mine).
+        when the two dimensioned pads stand nearer to a view's caption ('Bottom view', 'Terminal layout'), to a
+        caption that says only 'Reflow soldering', or (second review) to one that names the solder paste or the
+        stencil ('Solder paste', 'Stencil aperture': a drawing of the paste openings, alone under the land title,
+        agreed as the land) than to the land title (land_drawing.read's mine).
     Pads under such a 'Reflow ...' caption still count as a second pair of pads beside the land title's own (they
     used to be left out, and the flow drawing beside them was then the one land).
     2026-12-09 (second review): a drawing that reads as a plain two-pad land is still not this title's one land
@@ -885,8 +891,8 @@ def _drawing(runs, paths, title, pictures=None):
             return {"why": f"the page captions a land for flow or wave soldering near the land title ('{r[2].strip()}'): "
                            "which drawing is the land for reflow is not read"}
     others = [(x, y) for x, y, _ in titles(runs, _OTHER_DRAWING) if (x, y) != (tx, ty)]
-    views = every + [at(r) for r in runs if len(r[2]) <= 40 and len(r[2].split()) <= 5 and _VIEW.search(r[2])
-                     and not LAND_TITLE.search(r[2])]
+    views = every + [at(r) for r in runs if len(r[2]) <= 40 and len(r[2].split()) <= 5
+                     and (_VIEW.search(r[2]) or _PASTE.search(r[2])) and not LAND_TITLE.search(r[2])]
 
     def under(pair, than, reach=REACH):
         mx, my = LD.middle(pair)

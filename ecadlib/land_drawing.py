@@ -714,8 +714,8 @@ def read(paths, numbers, keep=None, mine=None, title=None):
         return {"why": "the two pads the drawing dimensions are not plain rectangles (rounded or cut corners, or "
                        "another shape), which this does not read"}
     if mine is not None and not mine(pair):
-        return {"why": "the two dimensioned pads stand under another caption (a view's, or a soldering process's), "
-                       "not under the land title"}
+        return {"why": "the two dimensioned pads stand under another caption (a view's, a soldering process's or "
+                       "the solder paste's), not under the land title"}
     if title is not None:
         far = math.hypot(middle(pair)[0] - title[0], middle(pair)[1] - title[1])
         nearer = []
