@@ -774,9 +774,9 @@ def kicad_names():
 
 
 def _entry(name):
-    """The table's entry `name`, KiCad's plain DIP land for a DIP-<n>_W7.62mm / _W15.24mm name (dip_entry) or one of
-    KiCad's in-line bridge lands (bridge_entry): those two are built only by their rescues, never searched by
-    identify. KeyError for any other name."""
+    """The table's entry `name`, KiCad's plain DIP land for a DIP-<n>_W7.62mm / _W15.24mm name the table does not
+    hold (dip_entry) or one of KiCad's in-line bridge lands (bridge_entry): those two are built only by their rescues,
+    never searched by identify. KeyError for any other name."""
     e = packages().get(name) or dip_entry(name) or bridge_entry(name)
     if e is None:
         raise KeyError(name)
@@ -797,9 +797,13 @@ def kicad_ref(name):
 
 # ---------------------------------------------------------------- plain DIP (KiCad's Package_DIP lands)
 # KiCad draws every plain DIP the same way: round 1.6 mm pads on 0.8 mm holes (datasheet.standard_dip_holes uses the
-# same), 2.54 mm apart, pin 1 square, two rows. Its row spacing is the one fact a name like "DIP-40" leaves open
-# (KiCad has DIP-40_W15.24mm and DIP-40_W25.4mm), so these lands are not in the table identify searches: only the DIP
-# rescue builds one, with the rows taken from the body the datasheet prints (dip_rescue).
+# same), 2.54 mm apart, pin 1 marked, two rows. Its row spacing is the one fact a name like "DIP-40" leaves open
+# (KiCad has DIP-40_W15.24mm and DIP-40_W25.4mm), so these lands are never in the table identify searches (_generic
+# has none) and a bare "DIP-40" names none. The table holds KiCad's generated DIP-<n>_W7.62 / 10.16 / 15.24mm lands
+# (pin 1 roundrect, as KiCad's generator now draws it) under their full names, which give the rows: a BOM's KiCad
+# name, or a part search's case '16-DIP (0.300", 7.62mm)' (dip_case, dip_plain). dip_entry draws the other names
+# KiCad has (pin 1 square, as in KiCad's hand-drawn DIP-32_W7.62mm). The DIP rescue takes the rows from the body
+# the datasheet prints (dip_rescue).
 DIP_ROWS = ((6.0, 7.4, 7.62), (12.3, 15.3, 15.24))     # JEDEC body width E1 (MS-001 300 mil, MS-011 600 mil) -> rows
 DIP_NAME = re.compile(r"^DIP-(\d{1,2})_W(7\.62|15\.24)mm$")
 PLAIN_DIP = re.compile(r"^(?:P|C|CER)?DIP[-_ ]?(\d{1,2})$", re.I)
