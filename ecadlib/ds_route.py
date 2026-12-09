@@ -88,10 +88,18 @@ STOP = {"ACTIVE", "NRND", "OBSOLETE", "ROHS", "GREEN", "LEVEL", "TAPE", "REEL", 
         "PCS", "QTY", "PART", "NUMBER", "DEVICE", "PACKAGE", "PINS", "PIN", "TYPE", "TEMP", "RANGE"}
 
 
+# a drawing page that also holds the reel box: ROHM's "Physical Dimension Tape and Reel Information" (BDxxKA5 p13,
+# daily test 2026-12-03, its only drawing page, was never sent)
+_DWG_AND_REEL = re.compile(r"(?:physical dimensions?|package (?:outline|drawing|dimensions?)|outline dimensions?)"
+                           r"[ \t,/&]*(?:and[ \t]+)?tape and reel", re.I)
+
+
 def _noise(t, vs=()):
     """A tape-and-reel / revision / notice page. "Tape and Reel" on a line that names this part is an ordering-guide
     row ("ADAU1702JSTZ-RL ... 48-Lead LQFP in 13" Tape and Reel"), not the subject of the page: ADAU1702 p52 holds
     the drawing above it."""
+    if _DWG_AND_REEL.search(t):
+        return False
     rows = None
     for m_ in NOISE.finditer(t):
         if m_.group(0).lower() != "tape and reel":
