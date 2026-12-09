@@ -8,11 +8,18 @@ finding has its pages here, and they must stay held:
   3  a table's ball column whose balls are not rows A, B, C ... from A on (a WCSP's corner balls, a continuation
      page's rows D and E) was read as the pins' names. A cell that looks like a ball is a name only when its own row
      spells out the terminal it stands for ('A1 anode', 'E1 emitter').
+  1  the page read as it is laid out showed a sibling's table that the guard did not see: beside the part's own, under
+     it with a type column before the names, a footnote's mark after them, a dash column, the two devices' rows under
+     one heading, names matched by class. A name is now a rival's by the very matching that lets it agree, and the
+     table's title no longer settles which of two tables is the part's.
+  4  ... and the guard crashed on a second table that writes G/D/S for Gate/Drain/Source.
+  5  a doubt or a disagreement of the laid-out reading was thrown away; it is a doubt now.
   7  any 'a-b' first on a line became a run of pins ('1-4 Gbps', '10-20 mA'). A run is read only in a no-connect row.
   8  a no-connect row that orders its pins tied ('N.C. Must be connected to ground') read like an agreement.
 """
 from ecadlib import pin_text as PT
-from tests.test_pin_text_reading_1207 import BAS16, BCM847, BCM847_PINS, PUMH11, PUMH11_PINS, RTC, RTC_PINS, _all_held
+from tests.test_pin_text_reading_1207 import (BAS16, BCM847, BCM847_PINS, PUMH11, PUMH11_PINS, RTC, RTC_PINS, _all_held,
+                                              _two_readings, _wrong_reads)
 
 
 def _status(text, pins, **k):
@@ -190,6 +197,151 @@ def test_a_no_connect_pin_that_must_be_tied_is_said_as_an_order():
     # 'may be tied', 'leave open': still a no-connect row
     assert _status(RTC.format(nc="No connection. May be tied to ground or left open."), RTC_PINS, pin_count=16,
                    blank=True) == "agreed"
+
+
+# ---- 1, 4, 5: the page read as it is laid out -------------------------------------------------------------------------
+
+L511 = [(1, "VDD"), (2, "OUTH"), (3, "OUTL"), (4, "GND"), (5, "IN-"), (6, "IN+")]       # UCC27511
+R512 = [(1, "IN+"), (2, "GND"), (3, "VDD"), (4, "OUT"), (5, "GND"), (6, "IN-")]         # UCC27512, its sibling
+MIXED = [(1, "IN+"), (2, "OUTH"), (3, "VDD"), (4, "GND"), (5, "GND"), (6, "IN+")]       # rows of both
+GARBLED = {1: "x\n", 2: "Pin Functions\nVDD\nIN+\nIN\nGND\nOUT\nEN\nFB\n"}               # as pypdf hands the table over
+
+
+def _laid(text, pins, **k):
+    """check_pdf's verdict when the first reading finds no table and the page laid out reads `text`."""
+    return _two_readings(GARBLED, {1: "x", 2: text}, pins, **k)
+
+
+def _table(rows, title="Pin Functions", head="NO. NAME I/O", row="{n} {nm} {io}"):
+    io = {"VDD": "P", "GND": "G", "OUTH": "O", "OUTL": "O", "OUT": "O"}
+    return f"{title}\n{head}\n" + "".join(row.format(n=n, nm=nm, io=io.get(nm, "I")) + "\n" for n, nm in rows)
+
+
+def _beside(left, right, row="{n} {nm} {io}", title="Pin Functions - UCC27511 Pin Functions - UCC27512"):
+    a, b = _table(left, "", "", row).split("\n")[2:-1], _table(right, "", "", row).split("\n")[2:-1]
+    return f"{title}\nNO. NAME I/O NO. NAME I/O\n" + "".join(f"{x} {y}\n" for x, y in zip(a, b))
+
+
+S511, S512 = _table(L511, "Pin Functions - UCC27511"), _table(R512, "Pin Functions - UCC27512")
+TWO_TABLES = [
+    ("one under the other", S511 + S512),
+    ("one under the other, no device in the titles", _table(L511) + _table(R512)),
+    ("a type column before the names", _table(L511, "Pin Functions - UCC27511", "NO. I/O NAME", "{n} {io} {nm}")
+     + _table(R512, "Pin Functions - UCC27512", "NO. I/O NAME", "{n} {io} {nm}")),
+    ("name first, a footnote's mark after the sibling's names", _table(L511, "Pin Functions - UCC27511", "NAME NO. I/O", "{nm} {n} {io}")
+     + _table(R512, "Pin Functions - UCC27512", "NAME NO. I/O", "{nm} (1) {n} {io}")),
+    ("a footnote's mark after the sibling's names", S511 + _table(R512, "Pin Functions - UCC27512", row="{n} {nm} (1) {io}")),
+    ("a dash column before the sibling's names", S511 + _table(R512, "Pin Functions - UCC27512", row="{n} - {nm} {io}")),
+    ("two devices' rows under one heading", "Pin Functions\nNO. NAME I/O\nUCC27511\n" + "".join(_table(L511).splitlines(True)[2:])
+     + "UCC27512\n" + "".join(_table(R512).splitlines(True)[2:])),
+    ("side by side", _beside(L511, R512)),
+    ("side by side, a type column before the names", _beside(L511, R512, "{n} {io} {nm}")),
+    ("side by side, name first", _beside(L511, R512, "{nm} {n} {io}")),
+    ("side by side, a number and a name only", _beside(L511, R512, "{n} {nm}", "Pin Functions Pin Functions")),
+    ("side by side, name first, a footnote's mark", _beside(L511, R512, "{nm} (1) {n} {io}")),
+]
+
+
+def test_a_siblings_table_on_the_laid_out_page_is_never_settled():
+    """Two devices' tables on one page, however they stand and whatever the part number: neither device's list, nor a
+    mix of both, agrees through the second reading."""
+    for what, text in TWO_TABLES:
+        for pins in (L511, R512, MIXED):
+            for part in (None, "UCC27511DBVR", "UCC27512DRSR"):
+                v = _laid(text, pins, pin_count=6, blank=True, part=part)
+                assert v["status"] != "agreed", (what, pins, part, v)
+    # (each table alone is read: the pages above are held for the second table, not for their form)
+    for what, text in (("plain", S511), ("type column first", _table(L511, head="NO. I/O NAME", row="{n} {io} {nm}")),
+                       ("name first, footnote marks", _table(L511, head="NAME NO. I/O", row="{nm} (1) {n} {io}")),
+                       ("footnote marks", _table(L511, row="{n} {nm} (1) {io}"))):
+        v = _laid(text, L511, pin_count=6, blank=True)
+        assert v["status"] == "agreed" and "laid out" in v["where"], (what, v)
+        for bad, wrong in _wrong_reads(L511):
+            assert _laid(text, wrong, pin_count=6, blank=True)["status"] != "agreed", (what, bad)
+
+
+def test_names_matched_by_class_see_the_siblings_table_too():
+    """A regulator read 'VI' / 'VO' is matched to the table's IN / OUT by class. The sibling's table under it, with IN
+    and OUT the other way round, is seen the same way."""
+    a = "Pin Functions - LDO-A\nNO. NAME DESCRIPTION\n1 IN Input\n2 GND Ground\n3 EN Enable\n4 FB Feedback\n5 OUT Output\n"
+    b = "Pin Functions - LDO-B\nNO. NAME DESCRIPTION\n1 OUT Output\n2 GND Ground\n3 EN Enable\n4 FB Feedback\n5 IN Input\n"
+    one = [(1, "VI"), (2, "GND"), (3, "EN"), (4, "FB"), (5, "VO")]
+    other = [(5, "VI"), (2, "GND"), (3, "EN"), (4, "FB"), (1, "VO")]
+    assert _laid(a, one, pin_count=5)["status"] == "agreed"
+    assert _laid(b, other, pin_count=5)["status"] == "agreed"
+    for pins in (one, other):
+        assert _laid(a + b, pins, pin_count=5)["status"] != "agreed", pins
+
+
+def test_a_sibling_that_differs_in_one_pin_is_seen():
+    """The fixed version's table ('4 NC') over the adjustable one's ('4 FB'), every other row the same: a read with
+    FB on 4 agrees with the second table, and the first says the part may have no such pin. And the other way round."""
+    fixed = "Pin Functions - fixed\nNO. NAME\n1 IN Input\n2 GND Ground\n3 EN Enable\n4 NC Not connected\n5 OUT Output\n"
+    adj = "Pin Functions - adjustable\nNO. NAME\n1 IN Input\n2 GND Ground\n3 EN Enable\n4 FB Feedback\n5 OUT Output\n"
+    with_fb = [(1, "IN"), (2, "GND"), (3, "EN"), (4, "FB"), (5, "OUT")]
+    with_nc = [(1, "IN"), (2, "GND"), (3, "EN"), (4, "NC"), (5, "OUT")]
+    assert _laid(adj, with_fb, pin_count=5, blank=True)["status"] == "agreed"
+    assert _laid(fixed, with_nc, pin_count=5, blank=True)["status"] == "agreed"
+    for text in (fixed + adj, adj + fixed):
+        for pins in (with_fb, with_nc):
+            assert _laid(text, pins, pin_count=5, blank=True)["status"] != "agreed", (text, pins)
+
+
+def test_a_second_table_that_writes_the_terminals_as_letters_does_not_crash():
+    """Review 4: a read 'Gate / Source / Drain' agreed with the first table of the page; the second (another package)
+    writes G / D / S, and quoting its row raised StopIteration out of check_pdf."""
+    text = "Pin Functions - SOT-23\nNO. NAME\n1 Gate\n2 Source\n3 Drain\nPin Functions - SOT-89\nNO. NAME\n1 G\n2 D\n3 S\n"
+    first = {1: "x\n", 2: "Pin Functions\nGate\nSource\nDrain\n"}
+    for pins in ([(1, "Gate"), (2, "Source"), (3, "Drain")], [(1, "G"), (2, "S"), (3, "D")], [(1, "G"), (2, "D"), (3, "S")]):
+        v = _two_readings(first, {1: "x", 2: text}, pins, pin_count=3, blank=True)
+        assert v["status"] == "unchecked", (pins, v)
+
+
+def test_the_laid_out_table_may_stand_beside_what_is_plainly_not_a_rival():
+    """What the guard must not take for a second table: a bigger package's table, the other package's column of the
+    part's own table, the same table printed twice."""
+    eight = [(1, "OUT"), (2, "IN-"), (3, "IN+"), (4, "GND"), (5, "REF"), (6, "SET"), (7, "EN"), (8, "VCC")]
+    small = "Pin Functions (8 pins)\nNO. NAME\n" + "".join(f"{n} {nm}\n" for n, nm in eight)
+    big = "Pin Functions (14 pins)\nNO. NAME\n" + "".join(f"{n + 6} {nm}\n" for n, nm in eight)
+    first = {1: "x\n", 2: "Pin Functions\nOUT\nIN-\nIN+\nGND\nREF\nSET\nEN\nVCC\n"}
+    v = _two_readings(first, {1: "x", 2: small + big}, eight, pin_count=8, blank=True)
+    assert v["status"] == "agreed" and "laid out" in v["where"], v
+    v = _two_readings(first, {1: "x", 2: small + small.replace("(8 pins)", "(again)")}, eight, pin_count=8, blank=True)
+    assert v["status"] == "agreed", v
+    # the same names with other numbers of this very package under it: not settled
+    turned = "Pin Functions (8 pins, other package)\nNO. NAME\n" + "".join(f"{9 - n} {nm}\n" for n, nm in eight)
+    assert _two_readings(first, {1: "x", 2: small + turned}, eight, pin_count=8, blank=True)["status"] != "agreed"
+    # Microchip's MCP73831: one table, a DFN column and a SOT-23-5 column; the DFN's own pins have a dash in the other
+    charger = ("TABLE 3-1: PIN FUNCTION TABLE\nDFN SOT-23-5 Symbol Function\n1 4 VDD Battery Management Input Supply\n"
+               "2 — VDD Battery Management Input Supply\n3 3 VBAT Battery Charge Control Output\n"
+               "4 — VBAT Battery Charge Control Output\n5 1 STAT Charge Status Output\n6 2 VSS Battery Management 0V Reference\n"
+               "7 — NC No Connection\n8 5 PROG Current Regulation Set and Charge Control Enable\n9 — EP Exposed Thermal Pad\n")
+    sot = [(1, "STAT"), (2, "VSS"), (3, "VBAT"), (4, "VDD"), (5, "PROG")]
+    first = {1: "x\n", 2: "PIN FUNCTION TABLE\nVDD\nVBAT\nSTAT\nVSS\nPROG\n"}
+    v = _two_readings(first, {1: "x", 2: charger}, sot, pin_count=5, blank=True)
+    assert v["status"] == "agreed" and v["column"] == 1, v
+    for bad, wrong in _wrong_reads(sot):
+        assert _two_readings(first, {1: "x", 2: charger}, wrong, pin_count=5, blank=True)["status"] != "agreed", bad
+
+
+def test_a_doubt_of_the_laid_out_reading_is_a_doubt():
+    """Review 5: the first reading found no table, the page laid out names the pins with other numbers, or in a column
+    that is not this part's alone. That was returned as 'no table found', and the next check went on as if no table
+    had been read."""
+    pins = [(1, "IN"), (2, "GND"), (3, "EN"), (4, "NC"), (5, "OUT")]
+    first = {1: "x\n", 2: "PIN NAME\nIN\nGND\nEN\nOUT\n"}
+    other = "PIN NAME FUNCTION\n1 OUT Output\n2 GND Ground\n3 EN Enable\n4 NC No connection\n5 IN Input\n"
+    v = _two_readings(first, {1: "x", 2: other}, pins, pin_count=5, blank=True)
+    assert v["status"] == "unchecked" and v.get("doubt") and "laid out" in v["why"] and "IN=1" in v["why"], v
+    columns = "Pin Functions\nNAME SOIC DFN\nIN 1 5\nGND 2 2\nEN 3 4\nNC 4 3\nOUT 5 1\n"
+    v = _two_readings(first, {1: "x", 2: columns}, pins, pin_count=5, blank=True)
+    assert v["status"] == "unchecked" and v.get("doubt") and "another column" in v["why"], v
+    wrong = "PIN NAME FUNCTION\n1 IN Input\n2 GND Ground\n5 EN Enable\n4 NC No connection\n3 OUT Output\n6 X\n7 Y\n"
+    v = _two_readings(first, {1: "x", 2: wrong}, pins, pin_count=5, blank=True)
+    assert v["status"] == "unchecked" and v.get("doubt") and "laid out" in v["why"], v
+    # a page laid out that does not name the pins is no doubt: the first reading's verdict stands as it was
+    v = _two_readings(first, {1: "x", 2: "PIN NAME FUNCTION\n1 A Input\n2 B Input\n3 Y Output\n"}, pins, pin_count=5, blank=True)
+    assert v["status"] == "unchecked" and not v.get("doubt"), v
 
 
 if __name__ == "__main__":

@@ -314,17 +314,17 @@ def _rows(text, at=None):
     return rows
 
 
-def _find(rows, name, num, found=None, loose=False):
-    """Columns (index among the line's number cells) where `num` is printed on a line that names `name`, and whether
-    the name was printed at all (with any numbers). found: {column: [the line's number cells]} of the lines that
-    matched, for the variant check in check(). loose: the name may be matched by its class (loose_names), but only
-    when no line of the page prints it letter for letter."""
+def _named_rows(rows, name, loose=False, more=()):
+    """Which lines name `name`: [bool], one for each of `rows` and then of `more`. The name is printed before the
+    line's numbers ("OUT A 1 1 O ...": any one to three words of them) or after them ("1 OUT A ...": of the first
+    three words). loose: the name may be matched by its class (loose_names), but only when no line of `rows` prints
+    it letter for letter. more: lines matched the same way that do not count as printing it."""
     target = norm_name(name)
     # 'GATE' is the 'G' of a transistor's drawing, and back; but only as the row's own name, its leading words (D2 F7:
     # 'ID drain current VGS = 5 V', a spec line, 'named' D on 5)
     alts = TERMINAL_ALT.get(target, set())
     named, lead = [], []
-    for cells, nums in rows:
+    for cells, nums in list(rows) + list(more):
         first = nums[0][0]
         words = cells[:first]                          # the name is printed before the numbers ("OUT A 1 1 O ...")
         if not words:                                  # or after them ("1 OUT A ...": number first)
@@ -336,11 +336,19 @@ def _find(rows, name, num, found=None, loose=False):
         exact = any(norm_name("".join(c[:n[0][0]] or c[n[-1][0] + 1:][:3])) == target   # of '15 IN2 -' in a
                     and all(re.fullmatch(r"[\d,]+", x) for _, x in n) for c, n in rows)        # drawing is IN2-'s
     else:
-        exact = any(hits)
+        exact = any(hits[:len(rows)])
     kind = loose_class(target) if loose and not exact else None
+    return [hit or bool(kind and any(loose_class(c) == kind for c in cand)) for cand, hit in zip(named, hits)]
+
+
+def _find(rows, name, num, found=None, loose=False):
+    """Columns (index among the line's number cells) where `num` is printed on a line that names `name`
+    (_named_rows), and whether the name was printed at all (with any numbers). found: {column: [the line's number
+    cells]} of the lines that matched, for the variant check in check(). loose: the name may be matched by its
+    class (loose_names), but only when no line of the page prints it letter for letter."""
     cols, seen = set(), False
-    for (cells, nums), cand, hit in zip(rows, named, hits):
-        if not hit and not (kind and any(loose_class(c) == kind for c in cand)):
+    for (cells, nums), hit in zip(rows, _named_rows(rows, name, loose)):
+        if not hit:
             continue
         seen = True
         for col, (_, c) in enumerate(nums):
@@ -1538,42 +1546,89 @@ def _table_pages(texts, pins):
     return out
 
 
-def _rival_table(text, pins, part=None):
-    """Why a page may hold another part's pin table beside the one these pins agree with, or None. The page's rows
-    fall into tables (_breaks: a heading or a blank line starts another). The table that prints most of the pins with
-    their own numbers is this read's. Another table of the page that names two or more of the pins and prints them
-    with other numbers only (UCC27512's table under UCC27511's: VDD 3, GND 2 and 5, IN+ 1) is a sibling's or another
-    package's, and which of the two is this part's is not in the text. The tables' own titles may say it: this
-    part's number begins with a device the agreeing table's title names and the other tables' titles name devices,
-    none of them this part ('Pin Functions - UCC27511' over 'Pin Functions - UCC27512', part UCC27511DBVR)."""
-    at = []
-    rows = _rows(text, at)
-    cut = _breaks(text, rows)
-    table = lambda k: sum(1 for b in cut if b <= k)
-    own, other = {}, {}                                # table -> the pins it prints with their number / with others
-    for k, (cells, nums) in enumerate(rows):
-        names = _row_names(cells, nums)
-        printed = {x for _, c in nums for x in _numbers(c) if x}
-        for i, (n, nm) in enumerate(pins):
-            key = norm_name(nm)
-            if key in names or TERMINAL_ALT.get(key, set()) & names:
-                (own if str(n).strip() in printed else other).setdefault(table(k), set()).add(i)
-    if not own:
-        return None
-    mine = max(own, key=lambda t: (len(own[t]), -t))
-    rivals = sorted(t for t in other if t != mine and len(other[t] - own.get(t, set())) >= 2)
-    if not rivals:
-        return None
-    lines = _joined_lines(text)
+_NOTE_CELL = re.compile(r"^(?:\(\d{1,2}\)|[*†‡§]+)$")      # a footnote's mark standing as a cell of its own
 
-    def titled(t):
-        first = min(k for k in range(len(rows)) if table(k) == t)
-        return _titled_for("\n".join(lines[at[first - 1] + 1 if first else 0:at[first]]))
-    if part and _is_part(titled(mine), part) and all(titled(t) and not _is_part(titled(t), part) for t in rivals):
+
+def _beside(cells, nums, numbers, most):
+    """The rows a line may hold beside its own: a second table printed side by side puts its row on the same line
+    ('1 P VDD 1 I IN+', 'VDD 1 P IN+ 1 I'), and only the line's first run of numbers is read as the row's. Every
+    later cell that is one pin number of this part (one of `numbers`, or a plain number up to `most`) may start
+    one. It is read both ways: number first (the number, then what follows it) and name first (the one to three
+    cells right before it as one name, a footnote's mark left out, then the number)."""
+    out, end = [], nums[-1][0]
+    for j in range(end + 2, len(cells)):
+        c = cells[j]
+        if not (c in numbers or re.fullmatch(r"\d{1,3}", c) and (not most or int(c) <= most)):
+            continue
+        if cells[j + 1:]:
+            out.append((cells[j:], [(0, c)]))
+        before = [w for w in cells[end + 1:j] if not _NOTE_CELL.match(w)][-3:]
+        out += [(["".join(before[k:]), c], [(1, c)]) for k in range(len(before))]
+    return out
+
+
+def _rival_table(rows, cut, pins, col, most=0, loose=()):
+    """Why a page's rows may hold another table for these pins beside the one they agree with in column `col`, or
+    None. rows: the page's (_rows; of both pages when the table runs over two), cut: the rows before which another
+    table starts (_breaks), pins: the named ones, most: the part's highest pin number.
+    A name is matched here exactly as it is matched to agree (_named_rows: any one to three words before the
+    numbers or of the three after them, a loose name by its class), so whatever lets a row agree lets a row be seen
+    as a rival: a type column before the name ('1 P VDD'), a footnote's mark ('IN+ (1) 1'), a dash column, the
+    rows of two devices under one heading. The pins' own table is the rows from the first to the last that agree
+    (and the rows next to them that have no number in this column: another package's pins). The page is doubted when
+    - a row outside it names one of the pins and prints none of the numbers the read gives that name (a sibling's
+      or another package's table above or below: UCC27512's under UCC27511's), unless that row or its table prints
+      only numbers above this part's highest (a bigger package);
+    - a row inside it does so in this very column (a mix of two tables that stand one over the other);
+    - a row prints a named pin's number and calls it not connected (the fixed version's '4 NC' beside the
+      adjustable one's '4 FB');
+    - a line holds a second row beside its own that gives one of the names another number (_beside: two tables
+      side by side).
+    Which of the two tables is this part's is not in the rows."""
+    pins = [(str(n).strip(), str(nm or "").strip()) for n, nm in pins]
+    numbers = {n for n, _ in pins}
+    side = [r for cells, nums in rows for r in _beside(cells, nums, numbers, most)]
+    hits = {}
+    for _, nm in pins:
+        if norm_name(nm) not in hits:
+            hits[norm_name(nm)] = _named_rows(rows, nm, norm_name(nm) in loose, side)
+    given = {}                                         # name -> the numbers the read gives it
+    for n, nm in pins:
+        given.setdefault(norm_name(nm), set()).add(n)
+
+    def printed(nums, only=None):
+        return {x for j, (_, c) in enumerate(nums) if only is None or j == only for x in _numbers(c) if x}
+    agree = {k for k, (_, nums) in enumerate(rows) if any(hits[key][k] and given[key] & printed(nums, col) for key in given)}
+    if not agree:
         return None
-    k = next(k for k in range(len(rows)) if table(k) == rivals[0] and any(
-        norm_name(nm) in _row_names(*rows[k]) for i, (_, nm) in enumerate(pins) if i in other[rivals[0]]))
-    return f"another pin table on the page prints these names with other numbers ('{' '.join(rows[k][0][:4])}')"
+    lo, hi = min(agree), max(agree)
+    while lo > 0 and lo not in cut and not printed(rows[lo - 1][1], col):
+        lo -= 1
+    while hi + 1 < len(rows) and hi + 1 not in cut and not printed(rows[hi + 1][1], col):
+        hi += 1
+    table = lambda k: sum(1 for b in cut if b <= k)
+    own = {table(k) for k in range(lo, hi + 1)}
+    bigger = {t for t in {table(k) for k in range(len(rows))} - own
+              if most and _top([r for k, r in enumerate(rows) if table(k) == t], pins, loose) > most}
+    said = lambda cells: " ".join(cells[:5])
+    for k, (cells, nums) in enumerate(rows):
+        inside = lo <= k <= hi
+        mine = printed(nums, col if inside else None)
+        if not inside and table(k) in bigger or not any(not x.isdigit() or not most or int(x) <= most for x in mine):
+            continue
+        for key in given:
+            if hits[key][k] and not given[key] & mine:
+                return (f"a row of the table prints {key} with another number ('{said(cells)}')" if inside else
+                        f"another pin table on the page prints these names with other numbers ('{said(cells)}')")
+        before, after = cells[:nums[0][0]], cells[nums[-1][0] + 1:]
+        if k not in agree and mine & numbers \
+                and (_nc_name(before) if before else any(_nc_name(after[:j]) for j in (1, 2, 3))):
+            return f"a table on the page calls pin {sorted(mine & numbers)[0]} not connected ('{said(cells)}')"
+    for v, (cells, nums) in enumerate(side):
+        for key in given:
+            if hits[key][len(rows) + v] and not given[key] & printed(nums):
+                return f"a second table stands beside the pin table and prints {key} with another number ('{said(cells)}')"
+    return None
 
 
 def check_pdf(pdf_bytes, pins, pin_count=None, part=None, package=(), blank=False):
@@ -1582,30 +1637,41 @@ def check_pdf(pdf_bytes, pins, pin_count=None, part=None, package=(), blank=Fals
     The text is read as the PDF hands it over (page_texts). When that reading finds no table that names every pin
     (pypdf gives a table's cells in the order the file wrote them: 'VCC 2 8' as '82', a row's number on one line
     and its name on another), the pages that hold a pin table (_table_pages) are read once more as they are laid
-    out (layout_texts), every other page as before, with the same rules. Only an agreement is taken from the second
-    reading: a doubt, a disagreement or an unconfirmed no-connect pin of the first is never set aside by it. And the
-    agreeing table must be the only one on its page (on both its pages, when it runs over two) that gives these pins
-    numbers, or the one titled for this part (_rival_table): a page laid out shows a sibling's table beside it that
-    the first reading may not have followed."""
+    out (layout_texts), every other page as before, with the same rules. A doubt, a disagreement or an unconfirmed
+    no-connect pin of the first reading is never set aside by the second. An agreement of the second is taken only
+    when its page gives these pins no other numbers anywhere (_rival_table): a page laid out shows a sibling's
+    table under or beside the part's own, and which of the two is this part's is not in the rows. A doubt or a
+    disagreement of the second reading is a doubt: the table was found, and it does not say what the read says."""
     if not pdf_bytes:
         return {"status": "unchecked", "why": "none of the part's datasheet links gave a PDF to check it against"}
     figures = page_figures(pdf_bytes)
     bars = lambda pages: bar_rows(pdf_bytes, pages)
     texts = page_texts(pdf_bytes)
     first = check(texts, pins, figures=figures, pin_count=pin_count, part=part, package=package, bars=bars, blank=blank)
-    named = [(n, str(nm).strip()) for n, nm in pins or [] if str(n).strip() and str(nm or "").strip()
-             and not NC.match(str(nm).strip())]
+    every = [(str(n).strip(), str(nm or "").strip()) for n, nm in pins or [] if str(n).strip()]
+    named = [(n, nm) for n, nm in every if nm and not NC.match(nm)]
     if first.get("status") != "unchecked" or first.get("doubt") or "page" in first or len(named) < 2:
         return first                                   # a verdict, or a table found and a doubt about it
     laid = layout_texts(pdf_bytes)
     tables = _table_pages(laid, named)
     if not tables:
         return first
-    again = check({**texts, **{pg: laid[pg] for pg in tables}}, pins, figures=figures, pin_count=pin_count, part=part,
-                  package=package, bars=bars, blank=blank)
+    both = {**texts, **{pg: laid[pg] for pg in tables}}
+    again = check(both, pins, figures=figures, pin_count=pin_count, part=part, package=package, bars=bars, blank=blank)
+    if again.get("status") == "disagreed" or again.get("doubt"):
+        return {**first, "doubt": True, **({"page": again["page"]} if again.get("page") else {}),
+                "why": f"read as the page is laid out: {again.get('why')}"}
+    if again.get("status") != "agreed":
+        return first
     over = re.search(r"\(pages (\d+) and (\d+)\)", str(again.get("where") or ""))       # check's two-page table
     pages = [int(x) for x in over.groups()] if over else [again.get("page")]
-    if again.get("status") != "agreed" or any(_rival_table(laid.get(pg), named, part) for pg in pages):
+    rows, cut = [], set()
+    for pg in pages:
+        mine = _rows(both.get(pg))
+        cut |= {k + len(rows) for k in _breaks(both.get(pg), mine)}                   # (the page break itself is none)
+        rows += mine
+    most = max([int(n) for n, _ in every if n.isdigit()] + [pin_count if isinstance(pin_count, int) else 0])
+    if _rival_table(rows, cut, named, again.get("column") or 0, most, loose_names(named)):
         return first
     again["where"] = f"{again.get('where') or 'pin table'}, read as the page is laid out"
     return again

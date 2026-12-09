@@ -345,9 +345,9 @@ def test_the_second_reading_never_sets_a_doubt_or_a_disagreement_aside():
         PT.page_texts = lambda data, limit=80: {1: "IN\nGND\nEN\nNC\nOUT\n"}            # no table at all: read again
         v = PT.check_pdf(b"%PDF", pins, pin_count=5, blank=True)
         assert v["status"] == "agreed" and "laid out" in v["where"], v
-        PT.layout_texts = lambda data, limit=80: {1: "PIN NAME\n" + firsts["disagreed"]}   # only an agreement is taken
-        v = PT.check_pdf(b"%PDF", pins, pin_count=5, blank=True)
-        assert v["status"] == "unchecked" and "laid out" not in str(v), v
+        PT.layout_texts = lambda data, limit=80: {1: "PIN NAME\n" + firsts["disagreed"]}   # the second reading's own
+        v = PT.check_pdf(b"%PDF", pins, pin_count=5, blank=True)                            # disagreement: a doubt
+        assert v["status"] == "unchecked" and v.get("doubt") and "laid out" in v["why"], v
     finally:
         PT.page_texts, PT.layout_texts, PT.page_figures, PT.bar_rows = saved
 
@@ -398,22 +398,19 @@ SIBLING = ("Pin Functions - UCC27512\nPIN\nI/O DESCRIPTION\nNO. NAME\n1 IN+ I No
 UCC2 = [(1, "IN+"), (2, "GND"), (3, "VDD"), (4, "OUT"), (5, "GND"), (6, "IN-")]
 
 
-def test_a_siblings_table_on_the_laid_out_page_needs_the_tables_title_to_name_this_part():
+def test_a_siblings_table_on_the_laid_out_page_is_not_settled_by_its_title():
     # UCC27511's table and UCC27512's on one page: both lists are printed there, so the page alone does not say which
-    # is this part's. The second reading is taken only when the part number is known and the table's title names it
+    # is this part's. Review 2026-12-09 (1): the tables' titles do not settle it either (a title is one line among
+    # many on a page laid out; no part of the replay was released through it)
     laid = {1: DRAWN, 2: TABLE + SIBLING}
-    assert _two_readings(AS_WRITTEN, laid, UCC, pin_count=6, blank=True)["status"] == "unchecked"
-    assert _two_readings(AS_WRITTEN, laid, UCC2, pin_count=6, blank=True)["status"] == "unchecked"
-    v = _two_readings(AS_WRITTEN, laid, UCC, pin_count=6, part="UCC27511DBVR")
-    assert v["status"] == "agreed" and v["page"] == 2, v
-    assert _two_readings(AS_WRITTEN, laid, UCC2, pin_count=6, part="UCC27512DRSR")["status"] == "agreed"
-    # the sibling's pin list for this part, and this part's for the sibling: the agreeing table is titled for the other
-    assert _two_readings(AS_WRITTEN, laid, UCC2, pin_count=6, part="UCC27511DBVR")["status"] == "unchecked"
-    assert _two_readings(AS_WRITTEN, laid, UCC, pin_count=6, part="UCC27512DRSR")["status"] == "unchecked"
-    # two tables with no title that names a device: never settled, whatever the part
     bare = {1: DRAWN, 2: (TABLE + SIBLING).replace(" - UCC27511", "").replace(" - UCC27512", "")}
-    assert _two_readings(AS_WRITTEN, bare, UCC, pin_count=6, part="UCC27511DBVR")["status"] == "unchecked"
-    assert PT._rival_table(TABLE, UCC) is None and PT._rival_table(TABLE + SIBLING, UCC)
+    for pages in (laid, bare):
+        for pins in (UCC, UCC2):
+            for part in (None, "UCC27511DBVR", "UCC27512DRSR"):
+                v = _two_readings(AS_WRITTEN, pages, pins, pin_count=6, blank=True, part=part)
+                assert v["status"] == "unchecked", (pins, part, v)
+    rows = lambda text: (PT._rows(text), PT._breaks(text))
+    assert PT._rival_table(*rows(TABLE), UCC, 0, 6) is None and PT._rival_table(*rows(TABLE + SIBLING), UCC, 0, 6)
 
 
 def test_a_laid_out_table_over_two_pages_is_checked_for_a_sibling_on_both():
