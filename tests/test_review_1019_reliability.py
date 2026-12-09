@@ -247,7 +247,7 @@ def test_librarian_leaves_easyeda_out_when_off():
     with tempfile.TemporaryDirectory() as d, _off():
         b = Path(d) / "bom.csv"
         b.write_text(TL.BOM)
-        http = TL.FakeHTTP({"C2002": TL.EE})
+        http = TL.FakeHTTP({"C2002": TL.ee_land("EEPART1", "C2002", "SOT-23")})
         with mock.patch.dict(os.environ, {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}, clear=True):
             items = {i["name"]: i for i in L.run(b, [], Path(d) / "out", cache=Path(d) / "cache", http=http, log=logs.append)}
         assert any("easyeda source skipped" in str(x) for x in logs), logs

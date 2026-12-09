@@ -257,7 +257,62 @@ _SYMBOL_HEADER = re.compile(r"(?<![a-z])(?:lib\w*|symbol\w*|sym|device|schlib)(?
 _SYMBOL_NAME_HEADER = re.compile(r"(?<![a-z])(?:lib ?ref\w*|lib ?part|library (?:ref\w*|part)|symbol(?: name)?|sym|"
                                  r"device|cmp ?name|component ?name|schlib ?ref)$")
 _BARE_CELL = re.compile(r"(?i)\s*(?:yes|y|true|t|x|ja|j|oui|si|s\u00ed|\u2713|\u2714|\+|\d+(?:[.,]\d+)?)\s*")
+_QTY_HEAD = re.compile(r"\s*(\d{1,18})(?!\d)")                  # a Qty cell's count; 19+ digits is none (int()'s limit)
 SAID_CELL_MAX = 1000                                              # characters of an unmapped cell kept on the line
+# The longest cell that is read, by the field its column maps to (review 2026-12-06, C4 / F5). A longer cell is not
+# handed to the pattern searches (several take time that grows with the square of the length: one cell of 300,000
+# characters was tens of minutes) and its line is held with the reason. Real cells are far shorter: a part number,
+# value, footprint name, maker or description is under a few hundred characters; a datasheet link can be a long
+# signed URL; a designator list of a big decoupling group runs to thousands of characters, so it gets the most a
+# spreadsheet cell can hold at all (Excel's 32,767), and the designator readers are linear in its length.
+CELL_MAX = 1000
+CELL_MAX_BY_FIELD = {"designator": 32767, "datasheet": 4000, "description": 4000}   # a generic part's description
+#                     runs to 1,500 characters in real BOMs (Flux.ai); none seen is over 2,000
+CELL_MAX_ANY = max(CELL_MAX_BY_FIELD.values())                    # any cell at all, before the header is known
+
+
+def _blank_long_cells(df, caps, long_cells):
+    """Empty every cell of df longer than its column's cap ({column position: characters}) and note it in long_cells
+    ({row label: [(column position, length, cap)]}), so read_bom holds that line (a row that names no part without
+    the cell is left out as before: a long note under the table is not a part). A long cell of blanks is emptied
+    and not noted (it says nothing). In place; cells are compared stripped, as they are read."""
+    for j, cap in caps.items():
+        if j >= df.shape[1]:
+            continue
+        text = df.iloc[:, j].astype(str)
+        over = text.str.len() > cap                              # cheap first pass: most columns have none
+        if not over.any():
+            continue
+        for k in [k for k, o in enumerate(over.tolist()) if o]:
+            n = len(text.iloc[k].strip())
+            if n > cap:
+                long_cells.setdefault(df.index[k], []).append((j, n, cap))
+            if n > cap or not n:
+                df.iat[k, j] = ""
+
+
+# what read_bom itself puts on a line (notes, hold reasons, the cells of unmapped columns joined): not a cell
+# (and not the designator list: a spreadsheet's cell is capped above; a schematic reader joins the references of
+# one part itself, and thousands of test points on one line are an ordinary line; its readers are linear)
+_NOT_CELLS = ("bom_note", "bom_hold", "other_cells", "designator")
+
+
+def cap_lines(lines):
+    """The same cap for the lines of EVERY reader (a spreadsheet's cells are emptied before they are searched, above;
+    a KiCad schematic's or netlist's fields and an Altium project's parameters come here as they were written): a
+    field longer than its cap is emptied and the line held with the reason, so no later search runs on it (one
+    Footprint field of 20,000 characters in a .kicad_sch took 23 s, 80,000 over three minutes). In place."""
+    for ln in lines:
+        for f, v in list(ln.items()):
+            if not isinstance(v, str) or f in _NOT_CELLS:
+                continue
+            cap = CELL_MAX_BY_FIELD.get(f, CELL_MAX)
+            if len(v) > cap:
+                ln[f] = ""
+                ln["bom_hold"] = "; ".join(x for x in (ln.get("bom_hold"), (
+                    f"the cell under {f!r} is {len(v)} characters long (the most read there is {cap}) and "
+                    "was not read: what it says about the part is not known: shorten the cell")) if x)
+    return lines
 
 
 def admin_header(header):
@@ -469,6 +524,65 @@ def _plain_number(x):
     if "e" in s:                                           # 123456.789000000004
         s = f"{float(s):.15f}"
     return s.rstrip("0").rstrip(".") if "." in s else s
+
+
+_EXP_RANGE = {"R": (1e9, "ohm"), "C": (1.0, "F"), "L": (1.0, "H")}   # above this an exponent Value is no real part
+
+
+def _take_shown(raw):
+    """{(row label, column): what the cell shows, '' when not known} for a workbook's cells read with shown=True
+    (bom_inputs.shown_cell); the frame keeps the stored number alone, so every column reads as before and read_bom
+    takes what is shown only in the Value, footprint and MPN columns."""
+    mark = _BI().SHOWN
+    out = {}
+    for j in range(raw.shape[1]):
+        col = raw.iloc[:, j]
+        for i, c in enumerate(col):
+            if isinstance(c, str) and mark in c:
+                plain, _, text = c.partition(mark)
+                out[(raw.index[i], j)] = text.strip()
+                raw.iat[i, j] = plain
+    return out
+
+
+# a workbook's date or time cell as _xl_text writes it ('2025-01-02', '2025-01-02T08:30:00', '12:30:00'): no Value,
+# footprint or part number (Excel turned '1-2' or '10:00' into a date)
+_DATE_CELL = re.compile(r"(?:19|20)\d\d-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?:[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?)?|"
+                        r"\d\d:\d\d:\d\d(?:\.\d+)?")
+
+
+def _exp_value(value, designator):
+    """A Value written with an exponent ('1E-07', '4.7E+03', '4E7', '4.00E+07') -> (the value as BOM text, a hold or
+    None). Review 2026-12-06 (B4): 'digits E digits' is also how BOMs write an R as the decimal point (4E7 = 4.7 ohm,
+    2E2 = 2.2 ohm; mpn_decode.fill_lines reads it so), and every such Value was rewritten as Excel's exponent
+    (4E7 -> 40000000) and released. Round 2: Excel itself turns a typed 4E7 into 4.00E+07 (and 1E3 into 1.00E+03),
+    so a whole mantissa (no decimals, or only zeros) with an exponent that is not negative reads two ways however it
+    is spelled ('4E7', '4E+07', '4.00E+07', '+1E3'): held as typed on a resistor, capacitor or inductor line (and
+    on a line whose kind the designator does not say). Only a negative exponent or a mantissa with real decimals
+    ('4.7E+03') is one number. On any other line 'digits E digits' is left as typed (a name there, not a number) and
+    Excel's spelling is converted. A number above what a part of the kind can be (1 Gohm, 1 F, 1 H: an exponent
+    Value is in ohms, farads, henries) is held too."""
+    kinds = {k[0] for k in _classes(designator)} if _classes(designator) else set()
+    passive = not kinds or bool(kinds & set("RCL")) or "FB" in _classes(designator)
+    m = re.fullmatch(r"\+?(\d+)(?:\.0*)?[eE]\+?(\d+)", value.strip())
+    if m and (passive or re.fullmatch(r"\d+[eE]\d+", value.strip())):
+        if not passive:
+            return value, None
+        dec = m.group(2) if re.fullmatch(r"\d+[eE]\d+", value.strip()) else str(int(m.group(2)))   # '4E07' as typed
+        return value, (f"Value {value} reads two ways: {m.group(1)}.{dec} (the E as the decimal point, as in 4E7 = "
+                       f"4.7 ohm; Excel shows a typed 4E7 as 4.00E+07) or {m.group(1)} x 10^{int(m.group(2))}: "
+                       f"write it with its unit ({m.group(1)}R{dec}, or the number in full)")
+    text = _plain_number(value)
+    try:
+        x = abs(float(value))
+    except ValueError:
+        return text, None
+    for k in sorted(kinds & set(_EXP_RANGE)):
+        top, unit = _EXP_RANGE[k]
+        if x > top:
+            return text, (f"Value {value} is {text} {unit}: more than a part on a {k} designator can be (the "
+                          f"exponent spelling is read in {unit}): check the Value and write it with its unit")
+    return text, None
 
 
 def _xl_text(v):
@@ -732,7 +846,7 @@ def _read_csv(p, widths=None):
     except csv.Error as e:                                                # not a ValueError: would be an 'internal error'
         raise ValueError(f"{p}: not a readable CSV ({e})") from e
     width = max(len(r) for r in rows)
-    rows = [[re.sub(r"\s*[\r\n\u2028\u2029\x85\x0b\x0c\x1c-\x1e]+\s*", " ", c) for c in r] for r in rows]   # 'RES 10k
+    rows = [[_one_line(c) for c in r] for r in rows]                                                 # 'RES 10k
     df = pd.DataFrame([r + [""] * (width - len(r)) for r in rows], dtype=str)                         # <newline>0603'
     df.attrs["text"] = True                                               # cells past the header are an unquoted comma
     df.attrs["delimiter"] = delim
@@ -740,6 +854,19 @@ def _read_csv(p, widths=None):
     if widths is not None:
         widths[:] = [len(r) for r in rows]                                # before padding: 'Footprint,' declares a column
     return df
+
+
+_LINE_BREAKS = re.compile(r"[\r\n\u2028\u2029\x85\x0b\x0c\x1c-\x1e]+")
+
+
+def _one_line(cell):
+    """A cell's line breaks, with the blanks around them, as one space each. What re.sub(r"\\s*[breaks]+\\s*", " ")
+    gives, in time that grows with the cell's length and not its square (a cell of 80,000 blanks took a minute)."""
+    parts = _LINE_BREAKS.split(cell)
+    if len(parts) == 1:
+        return cell
+    mid = [m for m in (x.strip() for x in parts[1:-1]) if m]
+    return " ".join([parts[0].rstrip(), *mid, parts[-1].lstrip()])
 
 
 _ONE_QUOTED_CELL = re.compile(r'\s*"(?:[^"]|"")*"\s*')
@@ -896,7 +1023,7 @@ def _designator_column_by_content(df, headers, mapping, columns=None):
             near = {}
             for ts in refs:
                 for t in ts:
-                    m = re.fullmatch(r"([A-Z$]+?)(\d+)[A-Z]?", t)
+                    m = re.fullmatch(r"([A-Z$]+?)(\d{1,18})[A-Z]?", t)
                     if m:
                         near.setdefault(m.group(1), []).append(int(m.group(2)))
             if not (any(len(ts) > 1 for ts in refs) or
@@ -952,6 +1079,13 @@ def _json_not_bom(p):
 
 
 def read_bom(path, columns=None, rules=None, root=None):
+    """(lines, mapping) of a BOM file, a KiCad schematic / netlist or an Altium project (_read_bom), every line's
+    fields within the cell caps whatever read them (cap_lines)."""
+    lines, mapping = _read_bom(path, columns, rules, root)
+    return cap_lines(lines), mapping
+
+
+def _read_bom(path, columns=None, rules=None, root=None):
     """columns: the rules' [bom] columns ({field: header}), applied over the fuzzy header match. rules: for an Altium
     project, the house parameter names to read the MPN / manufacturer from (default: ecadlib.toml found from the project).
     root: a KiCad schematic's sub-sheets and an Altium project's documents must be inside this folder (servers pass
@@ -975,9 +1109,12 @@ def read_bom(path, columns=None, rules=None, root=None):
     if p.suffix.lower() == ".json":
         raise _json_not_bom(p)
     widths = []                                                   # a CSV's cells per row, before padding
-    raw = _read_excel(p, columns, widths) if p.suffix.lower() in (".xlsx", ".xlsm", ".xls") else _read_csv(p, widths)
+    raw = _read_excel(p, columns, widths, shown=True) if p.suffix.lower() in (".xlsx", ".xlsm", ".xls") else _read_csv(p, widths)
     text_src = bool(raw.attrs.get("text"))
     raw = raw.fillna("")
+    shown = {} if text_src else _take_shown(raw)                 # numbers whose Excel format shows a unit (B3)
+    long_cells = {}                                               # C4: cells too long to be read, by row
+    _blank_long_cells(raw, {j: CELL_MAX_ANY for j in range(raw.shape[1])}, long_cells)
     if raw.empty or not raw.astype(str).apply(lambda c: c.str.strip()).ne("").any().any():
         raise ValueError(f"{p}: the BOM file is empty")
     hdr_row = header_row(raw, columns)                            # the header may not be row 0
@@ -1014,6 +1151,10 @@ def read_bom(path, columns=None, rules=None, root=None):
     hwidth = max(widths[hdr_row:hdr_row + (2 if two else 1)]) if widths else 0   # the header row's own cells: Excel
                                                                   # saves an unnamed notes column as 'Footprint,'
     suppliers = _supplier_pairs(headers)
+    caps = {j: CELL_MAX for pair in list(alt) + list(suppliers) for j in pair if j is not None}
+    caps.update({comment: CELL_MAX} if comment is not None else {})
+    caps.update({j: CELL_MAX_BY_FIELD.get(f, CELL_MAX) for f, j in col.items()})
+    _blank_long_cells(df, caps, long_cells)                       # before any column is searched (the scans below too)
     maker_mpn = "mpn" in col and "manufacturer" not in col and bool(_MAKER_MPN_HEADER.fullmatch(str(headers[col["mpn"]]).strip()))
     metric_fp = "footprint" in col and metric_header(_hnorm(headers[col["footprint"]]))
     mixed_fp = "footprint" in col and mixed_header(_hnorm(headers[col["footprint"]]))   # 'Case (Metric / Imp.)'
@@ -1025,10 +1166,18 @@ def read_bom(path, columns=None, rules=None, root=None):
             and "value" in col and j < col["value"]}            # a Qty before Value, in the rows that fit (a package
                                                                   # only one row has is no evidence of a shift)
     others = _other_columns(df, headers, set(col.values()))       # Color / Tolerance / Voltage ...: kept on the line
+    unread = others + [j for j, h in enumerate(headers) if j not in col.values() and j not in others and h
+                       and not _hnorm(h) and "<" not in h]         # a header in another script ('料号'): looked at for
+                                                                  # a part number on a line that has none (B1)
+    weak = [j for j, h in enumerate(headers) if j not in col.values() and j not in unread and "<" not in str(h)]
+    # (round 2) ... and a column with no header, a second designator column, a counter: for a maker's part number only
+    shared = _shared_cells(df, unread + weak, col.get("value"))   # a cell lines of 3+ different values share
+    named = _elsewhere(df, col)                                   # the Values and MPNs of the BOM's lines
     lines, skipped = [], 0
     for idx, row in df.iterrows():
         cells = [str(x).strip() for x in row]
         note, shifted = [], False
+        too_long = long_cells.get(idx) or []                      # cells of this row emptied above: the line is held
         n = max((j + 1 for j, c in enumerate(cells) if c), default=0)
         vj = col.get("value")
         split = (vj is not None and vj + 1 < len(cells) and re.fullmatch(r"\d+", cells[vj])
@@ -1048,7 +1197,20 @@ def read_bom(path, columns=None, rules=None, root=None):
                 shifted = True
                 note.append(f"row {idx + 1} has {n} cells but the header has {hlen} (an unquoted comma?): its MPN and "
                             "footprint were not used; quote the cell or fix the row")
+        unshown = []
+        for f in ("value", "footprint", "mpn"):                   # review 2026-12-06 (B3): the cell is a number whose
+            j = col.get(f)                                        # Excel format shows a unit or a multiplier with it
+            if j is not None and (idx, j) in shown and not (f != "value" and _EXP.fullmatch(shown[(idx, j)])):
+                                                                  # (0.0"k": 4.7k): read as shown; when what is shown
+                if shown[(idx, j)] and not (f == "value" and shown[(idx, j)].endswith("%")):   # is not known (or is a
+                                                                  # percent: no value), the line is held
+                    note.append(f"{headers[j]} {cells[j]} is shown as {shown[(idx, j)]} by the cell's number format: "
+                                f"read as {shown[(idx, j)]}")
+                    cells[j] = shown[(idx, j)]
+                else:
+                    unshown.append(headers[j])
         d = {f: SS.unquote(cells[j]) for f, j in col.items()}     # "'=X" from our own reports
+        dated = [(headers[col[f]], d[f]) for f in ("value", "footprint", "mpn") if f in d and _DATE_CELL.fullmatch(d[f].strip())]
         if not d.get("mpn"):
             for jm, jf in alt:
                 if jm < len(cells) and cells[jm]:
@@ -1134,28 +1296,18 @@ def read_bom(path, columns=None, rules=None, root=None):
                 d["bom_hold"] = f"{d['bom_hold']}; {hold}" if d.get("bom_hold") else hold
             d["mpn"] = ""
             # review 2026-11-25 (F1): the value moved out, the line has no part number yet. Altium's 'Manufacturer
-            # Part Number 2' (with its own maker) is read as for an empty first one; a part number in a column no field
-            # reads ('MAN PART NUMBER', 'Vendor Part', 'Order Code') holds the line: it may be a tantalum, not the
-            # plain chip its value says
+            # Part Number 2' (with its own maker) is read as for an empty first one (a part number in a column no field
+            # reads holds the line further on: _unread_part_number)
             own = {t for t in re.split(r"[\s,;]+", str(d.get("designator") or "").upper()) if t}
-            took = False
             for jm, jf in alt:
                 cand = SS.unquote(cells[jm]).strip() if jm < len(cells) else ""
                 if not cand or _not_a_part_number(cand) or placeholder_mpn(cand) or DNP_MARK.fullmatch(cand) \
                         or DNP_SHORT.fullmatch(cand) or cand.upper() in own:
                     continue
-                d["mpn"], took = clean_part_number(cand), True
+                d["mpn"] = clean_part_number(cand)
                 if jf is not None and jf < len(cells) and cells[jf]:
                     d["manufacturer"] = SS.unquote(cells[jf])
                 break
-            seen = [] if took else [(headers[j], SS.unquote(cells[j]).strip()) for j in others
-                                    if j < len(cells) and _PN_HEADER.search(_hnorm(headers[j]))
-                                    and _part_number_shape(SS.unquote(cells[j]))]
-            if seen:
-                hold = (f"the MPN cell holds {why}, and the column '{seen[0][0]}' holds {seen[0][1]!r}, which reads "
-                        "like a part number: that column is not read; if it is the maker's part number, put it in the "
-                        "MPN column")
-                d["bom_hold"] = f"{d['bom_hold']}; {hold}" if d.get("bom_hold") else hold
         if d.get("mpn"):
             d["mpn"], extra, mpn_dnp = _split_mpn(d["mpn"], d.get("manufacturer", ""))
             note += extra
@@ -1174,24 +1326,76 @@ def read_bom(path, columns=None, rules=None, root=None):
             if d.get("manufacturer"):                             # a maker named beside it: it may be the maker's
                 d["bom_hold"] = f"{d['bom_hold']}; {msg}" if d.get("bom_hold") else msg   # own number ending -ND
             d["digikey"] = d.pop("mpn")
+        for h in unshown:                                         # review 2026-12-06 (B3)
+            hold = (f"the cell under '{h}' is a number whose Excel number format shows text the file does not store "
+                    "(a unit, a multiplier, a percent sign): what the sheet means there is not known; type the cell "
+                    "as text")
+            note.append(hold)
+            d["bom_hold"] = f"{d['bom_hold']}; {hold}" if d.get("bom_hold") else hold
+        for h, v in dated:
+            hold = (f"the cell under '{h}' holds {v}, a date or a time, which names no part: Excel turned what was "
+                    "typed into a date; type it again as text")
+            note.append(hold)
+            d["bom_hold"] = f"{d['bom_hold']}; {hold}" if d.get("bom_hold") else hold
+        if not shifted and not _has_part_number(d):
+            # review 2026-12-06 (B1): the line ends with no part number (never there, a placeholder, the designator, a
+            # value that was moved out). A part number in a column no field reads, whatever its header, holds the
+            # line: it may be a tantalum or an array, not the plain chip its value and footprint say
+            taken = {str(d.get(f) or "").strip().upper() for f in ("lcsc", "digikey", "designator")} | \
+                {t for t in re.split(r"[\s,;]+", str(d.get("designator") or "").upper()) if t}
+            other = _OtherLines(named, idx, _classes(str(d.get("designator") or "")))
+            mouser = any(re.search(r"(?i)\bmouser\b", c) for c in cells)
+            bad_lcsc = str(d.get("lcsc") or "").strip()            # a mapped LCSC cell that holds a part number and
+            found = _unread_part_number("", bad_lcsc, taken - {bad_lcsc.upper()}, other, maker_only=True) if bad_lcsc else None
+            if found:                                             # no LCSC code ('C25804, C25803', 'C25804 (basic)' and
+                hold = (f"the line has no part number, and the LCSC cell holds {bad_lcsc[:80]!r}, where {found!r} is no "   # '25804' are read as before)
+                        "LCSC code (C and digits) and reads like a part number: if it is the part's number, put it in "
+                        "the MPN column")
+                note.append(hold)
+                d["bom_hold"] = f"{d['bom_hold']}; {hold}" if d.get("bom_hold") else hold
+            for j in unread + weak:
+                found = _unread_part_number(headers[j], SS.unquote(cells[j]).strip(), taken, other, mouser, j in weak) \
+                    if j < len(cells) and (j, cells[j]) not in shared else None
+                if found:
+                    hold = (f"the line has no part number, and the column '{headers[j]}' holds "
+                            f"{SS.unquote(cells[j]).strip()[:80]!r}, where {found!r} reads like a part number: that "
+                            "column is not read; if it is the part's number, put it in the MPN column (or name the "
+                            "column in [bom.columns]); if it is not, empty the cell")
+                    note.append(hold)
+                    d["bom_hold"] = f"{d['bom_hold']}; {hold}" if d.get("bom_hold") else hold
+                    break
         if note:
             d["bom_note"] = "; ".join(note)
-        if lines and d.get("designator") and not any(v for f, v in d.items() if f != "designator"):
-            prev, q = lines[-1], re.match(rf"\s*({_COUNT})(?!\d)", lines[-1].get("qty", ""))
+        if lines and d.get("designator") and not any(v for f, v in d.items() if f != "designator") and not too_long:
+            prev, q = lines[-1], re.match(_QTY_HEAD, lines[-1].get("qty", ""))
             if q and count_refs(prev["designator"]) < int(q.group(1)) and _same_classes(d["designator"], prev["designator"]) \
                     and count_refs(prev["designator"] + ", " + d["designator"]) <= int(q.group(1)):
                 prev["designator"] += ", " + d["designator"]            # designator list wrapped onto the next row
                 continue
         if _EXP.fullmatch(d.get("value", "")):                         # a CSV that kept Excel's 1e-07
-            d["value"] = _plain_number(d["value"])
+            d["value"], hold = _exp_value(d["value"], d.get("designator", ""))
+            if hold:
+                note.append(hold)
+                d["bom_note"] = "; ".join(note)
+                d["bom_hold"] = f"{d['bom_hold']}; {hold}" if d.get("bom_hold") else hold
+        kinds = set(_part_kinds(d.get("designator", "")).values())   # (round 2: the classes the tool files parts in)
+        if len(kinds) > 1 and not _has_part_number(d) and re.fullmatch(r"\d+(?:[.,]\d+)?", d.get("value", "").strip()):
+            hold = (f"the designators {d['designator'][:60]} are of {len(kinds)} kinds ({', '.join(sorted(kinds))}) and "   # review
+                    f"the Value {d['value']} has no unit: whether it is ohms, picofarads or something else is not "  # 2026-12-06
+                    "known; give each kind its own line, or write the unit")       # (B5): the first designator decided
+            d["bom_note"] = "; ".join(x for x in (d.get("bom_note"), hold) if x)
+            d["bom_hold"] = f"{d['bom_hold']}; {hold}" if d.get("bom_hold") else hold
         q = re.fullmatch(r"(\d+)(?:,0{1,2}|\.0+)", d.get("qty", ""))
         if q:                                                            # '1,0' / '2,00' (European Excel), '1.0':
             d["qty"] = q.group(1)                                        # not 10 / 200 pieces ('1,000' stays 1000)
-        q = re.fullmatch(rf"({_COUNT}),000", d.get("qty", "")) if decimal_comma else None
+        q = re.fullmatch(r"(\d{1,18}),000", d.get("qty", "")) if decimal_comma else None
         if q and count_refs(d.get("designator", "")) == int(q.group(1)):   # a ';' (decimal-comma) CSV: '1,000' on one
             d["qty"] = q.group(1)                                        # designator is 1,000 = 1 piece
-        if _is_total(d) or not any(v for f, v in d.items() if f not in ("qty", "dnp", "fitted", "bom_note", "bom_hold")):
-            continue                                                     # 'Total;;;12' footer / a bare sum, not a part
+        if _is_total(d) or not any(v for f, v in d.items() if f not in ("qty", "dnp", "fitted", "bom_note", "bom_hold")
+                                   and not (f == "designator" and not re.search(r"[^\s,;]", v))):
+            continue                                                     # 'Total;;;12' footer / a bare sum, not a part;
+            # nor a row of empty cells whose Designator is only ',,' (a real export's first row: it became a held
+            # part with no name, which the commands that read the plan back then refused)
         if _not_a_part(d):                                               # 'Resistors' heading, 'Notes: ...' row
             skipped += 1
             continue
@@ -1234,6 +1438,10 @@ def read_bom(path, columns=None, rules=None, root=None):
             d["bom_hold"] = "; ".join(x for x in (d.get("bom_hold"), (     # cut ('... tantalum') was lost silently
                 f"the cell under {cut[0]!r} is longer than {SAID_CELL_MAX} characters and was not read whole: what it "
                 "says about the part past that is not known: shorten the cell")) if x)
+        for j, size, cap in too_long:                          # C4: never searched, so never half read
+            d["bom_hold"] = "; ".join(x for x in (d.get("bom_hold"), (
+                f"the cell under {str(headers[j])[:60]!r} is {size} characters long (the most read there is {cap}) and "
+                "was not read: what it says about the part is not known: shorten the cell")) if x)
         lines.append(d)
     if skipped:
         print(f"  note: {p.name}: skipped {skipped} row(s) that name no part (section headings, notes)", file=sys.stderr)
@@ -1375,7 +1583,7 @@ def _fill_merged(df, full, kept, spans, h, columns=None):
         for r0, c0, r1, c1 in spans:           # below with no Qty continue its designator list (read_bom joins them)
             if c0 != c1 or r1 <= r0 or r0 not in pos:
                 continue
-            q = re.match(rf"\s*({_COUNT})(?!\d)", str(df.iat[pos[r0], qj]))
+            q = re.match(_QTY_HEAD, str(df.iat[pos[r0], qj]))
             if q and count_refs(str(df.iat[pos[r0], dj])) < int(q.group(1)):
                 grouped |= {r for r in range(r0 + 1, r1 + 1) if r in pos and not str(df.iat[pos[r], qj]).strip()}
     for r0, c0, r1, c1 in spans:
@@ -1571,6 +1779,30 @@ def _maker_and_mpn(cell):
     return pn, mk, note
 
 
+def _name_after(s):
+    """'PN (NAME)', 'PN [NAME]', 'PN - NAME', 'PN , NAME', 'PN, NAME' -> (PN, NAME), else None: the first place the
+    cell splits that way, NAME holding no comma or bracket. One pass over the cell: the pattern this replaces,
+    (.+?)\\s*(?:[(\\[]\\s*([^()\\[\\]]+?)\\s*[)\\]]|\\s+[-–,]\\s*([^,()\\[\\]]+?)|,\\s*([^,()\\[\\]]+?)), took time that grew with the
+    cube of a run of blanks (2,000 blanks: 12 s; review 2026-12-06 C4)."""
+    if not s or "\n" in s:
+        return None
+    last = max(s.rfind(c) for c in ",()[]")                       # NAME starts after the last comma or bracket
+    if s[-1] in ")]":                                             # PN (NAME): the bracket that closes at the end
+        o = max(s.rfind(c, 0, len(s) - 1) for c in ",()[]" if c != ",")
+        if o < 1 or s[o] not in "([":
+            return None
+        k, name = o, s[o + 1:-1].strip()
+    elif last >= 1 and s[last] == ",":                            # PN, NAME: the last comma
+        k, name = last, s[last + 1:].lstrip()
+    else:                                                         # PN - NAME: the first dash with a blank before it
+        k = next((i for i in range(max(last + 1, 2), len(s) - 1) if s[i] in "-–" and s[i - 1].isspace()), None)
+        if k is None:
+            return None
+        name = s[k + 1:].lstrip()
+    pn = s[:k].rstrip()
+    return (pn, name) if pn and name else None
+
+
 def _drop_maker(s, maker):
     """The line's own maker typed into its MPN cell ('Yageo RC0603FR-07470RL', 'C0603C104K5RACTU (KEMET)',
     'RK73H1JTTD1002F - KOA Speer') -> (part number, True). Only a name that is the Manufacturer cell's company
@@ -1578,9 +1810,9 @@ def _drop_maker(s, maker):
     in brackets stays (it may be part of the number, B2B-XH-A(LF)(SN), or a question for a person)."""
     if not maker or not str(maker).strip():
         return s, False
-    m = re.fullmatch(r"(.+?)\s*(?:[(\[]\s*([^()\[\]]+?)\s*[)\]]|\s+[-–,]\s*([^,()\[\]]+?)|,\s*([^,()\[\]]+?))", s)
-    if m and P.same_maker(next(g for g in m.groups()[1:] if g), maker) and _PN_CELL.fullmatch(m.group(1)):
-        return m.group(1), True
+    m = _name_after(s)
+    if m and P.same_maker(m[1], maker) and _PN_CELL.fullmatch(m[0]):
+        return m[0], True
     words = s.split()
     for k in range(1, min(4, len(words))):
         if P.same_maker(" ".join(words[:k]), maker) and _PN_CELL.fullmatch(" ".join(words[k:])):
@@ -1653,8 +1885,283 @@ def _size_value_cell(s):
                 seen.add((e, min(k + 1, 2)))
                 starts.append((e, min(k + 1, 2)))
     return False
-# a column whose header names a part or order number ('MAN PART NUMBER', 'Vendor Part', 'Order Code', 'Mfg P/N', 'SKU')
-_PN_HEADER = re.compile(r"(?<![a-z])(?:part|parts|number|no|nr|num|pn|p n|mpn|code|order|sku|item|article|art)(?![a-z])")
+
+
+# --- a part number in a column no field reads (review 2026-12-06, B1) ------------------------------------------------
+# a column whose header names a part or order number ('MAN PART NUMBER', 'Vendor Part', 'Order Code', 'Mfg P/N', 'SKU',
+# 'Artikelnummer', 'Digi-Key', 'IPN'): a shorter code counts there (an LCSC 'C25804', a Farnell '1759037')
+_PN_HEADER = re.compile(r"(?<![a-z])(?:part|parts|number|no|nr|num|pn|p n|mpn|ipn|code|order|sku|item|article|art|"
+                        r"\w*nummer|digi ?key|mouser|farnell|newark|element ?14|rs|tme|arrow|avnet|lcsc|jlc|jlcpcb)"
+                        r"(?![a-z])")
+# a column that says something else about the part than its number: how many, what it costs, where it sits, a link, a
+# date, an electrical rating, the value, the land, whether it is fitted, the board, where it is stocked, customs
+_NOT_PN_HEADER = re.compile(
+    r"(?<![a-z])(?:qty|qnty|quantity|quantities|count|pcs|pieces|menge|anzahl|stuck|stueck|units?|"
+    r"price|prices|cost|costs|subtotal|total|amount|currency|usd|eur|gbp|cny|rmb|budget|"
+    r"x|y|rot|rotation|angle|orientation|layer|side|"
+    r"url|urls|link|links|website|web|datasheet|data sheet|doc|docs|documentation|pdf|"
+    r"date|time|created|modified|updated|timestamp|tstamp|uuid|guid|path|sheetpath|"
+    r"tolerance|tol|voltage|volt|volts|rating|rated|power|watt|watts|wattage|current|dielectric|tempco|temp|"
+    r"temperature|tc|tcr|esr|material|"
+    r"value|val|capacitance|resistance|inductance|impedance|frequency|freq|"
+    r"footprint|footprints|package|pkg|case|size|pattern|land|decal|outline|gehause|bauform|housing|dimensions?|"
+    r"height|length|width|pitch|mount|mounting|"
+    r"dnp|dnf|dni|fitted|fit|populate|populated|assembly|assemble|assembled|smd|tht|"
+    r"rev|revision|version|variant|board|pcb|project|"
+    r"stock|inventory|bin|location|shelf|drawer|box|storage|warehouse|lager|lagerort|"
+    r"hs|hts|eccn|tariff|customs|coo|country|origin|rohs|reach|life ?cycle|status|lead ?time|moq|spq|"
+    r"net|nets|net ?name|signal|function|purpose|usage|sheet ?(?:name|file|path|number|no)?|page|schematic|weight|"
+    r"drawing|dwg|document|serial|lot|batch|po|purchase|invoice|job|work order|quote|rfq|commodity|"
+    r"taric|pins?|pads?|author|designer|engineer|(?:checked|approved|drawn|released) by|"
+    r"ts|pack|import|imports|imported)"
+    r"(?![a-z])")
+# round 2: a header that names the part's number outright ('Current Part Number', 'Material No.', 'Temp PN', 'Part
+# Number (Rev B)') is looked at though one of its other words is in the list above; a stock, paperwork, status,
+# variant, link, quantity or price column is not, whatever number word it carries ('Stock Number', 'RS Stock No.')
+_PART_NO_HEADER = re.compile(r"(?<![a-z])(?:(?:part|parts|material|article) ?(?:number|no|nr|num)|pn|mpn|ipn)(?![a-z])")
+_NEVER_PN_HEADER = re.compile(r"(?<![a-z])(?:stock|inventory|bin|lot|batch|po|job|status|variant|datasheet|data sheet|"
+                              r"link|links|url|urls|serial|qty|qnty|quantity|quantities|count|pcs|price|prices|cost|"
+                              r"costs|total|date|invoice|quote|rfq|drawing|dwg|document)(?![a-z])")
+# review 2026-12-06, round 2: whether a distributor's order code in an unread column holds a line with no part number
+# is the owner's decision (250 of 8,329 real ready parts carry one). False: it does not, as before the review. True:
+# it does (it names one part the tool cannot check). An LCSC code (C and digits) never holds.
+HOLD_ORDER_CODES = False
+# a column of a distributor's order codes by its header ('Digi-Key_PN', 'DK', 'Mouser Part Number', 'Vendorpart',
+# 'Supplier Part', 'Order Code', 'JLPCB#'). Only a token of a distributor's own form is an order code there
+# (_order_code): a bare maker's part number under such a header is still a part number
+_DIST_HEADER = re.compile(r"(?<![a-z])(?:digi ?key\w*|dk|mouser\w*|farnell|newark|element ?14|rs|tme|arrow|avnet|lcsc|jlc|"
+                          r"jlcpcb|jlpcb|vendor\w*|supplier\w*|distributor\w*|order)(?![a-z])")
+_LCSC_CODE = re.compile(r"(?i)C\d{3,}")
+_FILE_WORD = re.compile(r"(?i).*\.(?:kicad_(?:pcb|sch|mod|sym|pro|wks)|step|stp|wrl|igs|iges|pdf|sch|schdoc|pcbdoc|pcblib|"
+                        r"schlib|prjpcb|brd|lbr|dsn|dxf|dwg|csv|tsv|xlsx?|ods|txt|md|png|jpe?g|svg|html?|zip|gbr|json|xml)")
+_WEB_WORD = re.compile(r"(?i)\b(?:https?|ftp)://\S+|\bwww\.\S+|\S+\.(?:com|net|org|cn|de)/\S*")
+
+
+def _order_code(t, dist_header=False, mouser=False):
+    """The distributor whose own order-code form the token t has, else '': DigiKey's '-ND' ending under any header;
+    under a header that names a distributor, a supplier or an order (_DIST_HEADER) also 5 to 8 digits alone or
+    3 digits, a dash and 3 or 4 (Farnell, RS, Newark), and, where the header or another cell of the line names
+    Mouser, Mouser's two or three digits and a dash before the maker's number ('603-RC0603FR-0710KL'). Anything
+    else under such a header ('TAJA106K016RNJ', 12 digits, '581-...' with nothing naming Mouser) is no order code."""
+    if distributor_sku(t):
+        return "DigiKey"
+    if dist_header:
+        if re.fullmatch(r"\d{5,8}|\d{3}-\d{3,4}", t):
+            return "Farnell / RS"
+        if mouser and re.fullmatch(r"\d{2,3}-[A-Za-z0-9][-A-Za-z0-9_./#+]*", t):
+            return "Mouser"
+    return ""
+_PN_SPLIT = re.compile(r"[\s,;:/()\[\]{}|=\"'<>]+")
+_DIELECTRIC = r"(?:[XYZ]\d[A-Z]|C0G|COG|NP0|NPO|U2J|C0H|CH)"
+# one piece of a token that only describes the part: a word, a number, a number with a unit (50V, 100ppm, 1608Metric),
+# a value (4k7), a dielectric, a size given as AxB, a KiCad pitch / length (P2.54mm)
+_SPEC_PIECE = re.compile(rf"(?i)(?:[a-z]+|[±+~]?\d+(?:[.,]\d+)?|[±+~]?\d+(?:[.,]\d+)?[a-zµμΩ°%]{{1,6}}|{_DIELECTRIC}|"
+                         r"\d+(?:\.\d+)?x\d+(?:\.\d+)?(?:x\d+(?:\.\d+)?)?(?:mm)?|[a-z]{1,3}\d+(?:\.\d+)?mm|"
+                         r"\d{1,3}[pnuµμrkmv]\d{1,3}[fh]?)")       # 4k7, 1n5, a rail's 3V3
+# ... with a unit that is one (round 2): '4816P', '103LF', '0710KL' are pieces of a part number, not 4816 of a unit
+_SPEC_UNIT = (r"(?:%|ppm|ppmk|v|vdc|vac|kv|mv|a|ma|ua|µa|w|mw|kw|f|pf|nf|uf|µf|μf|mf|h|nh|uh|µh|μh|mh|r|k|m|g|ohm|ohms|"
+              r"kohm|mohm|Ω|kΩ|mΩ|hz|khz|mhz|ghz|mm|cm|um|µm|mil|mils|in|inch|c|°c|°|deg|metric|pin|pins|p|pos|way|pol|"
+              r"s|ms|us|ns|db|dbm|mcd|lm|nm|awg|oz|bit|bits|mah|ah|wh|x)")
+_SPEC_PIECE_UNITS = re.compile(rf"(?i)(?:[a-z]+|[±+~]?\d+(?:[.,]\d+)?|[±+~]?\d+(?:[.,]\d+)?{_SPEC_UNIT}|{_DIELECTRIC}|"
+                               r"\d+(?:\.\d+)?x\d+(?:\.\d+)?(?:x\d+(?:\.\d+)?)?(?:mm)?|[a-z]{1,3}\d+(?:\.\d+)?mm|"
+                               r"\d{1,3}[pnuµμrkmv]\d{1,3}[fh]?)")
+_REF_LIKE = re.compile(r"[A-Za-z]{1,5}\d{1,4}[A-Za-z]?")          # 'R12', 'U3A', 'AN4545', 'ISO9001', 'SPI1'
+_STANDARD_WORD = re.compile(r"(?i)(?:AEC-?Q\d+|UL-?\d+\w*(?:-\w+)?|IPC-?\w+|MIL-\w+(?:-\w+)*|ISO-?\d+\w*|IEC-?\d+\w*(?:-\d+)*|"
+                            r"EN-?\d+\w*(?:-\d+)*|JESD-?\w+|EIA-?\w+|RoHS\w*|REACH\w*|USB\d(?:\.\d)?\w?|IP\d\d\w?)")
+_DATE_WORD = re.compile(r"(?i)\d{1,2}[-.][a-z]{3,9}[-.]\d{2,4}|[a-z]{3,9}[-.]\d{1,2}[-.]\d{2,4}|\d{4}-\d{2}-\d{2}t[\d.:+-]*z?")
+_UUID_WORD = re.compile(r"(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,}")
+
+
+def _spec_token(t, refs=False, units=False):
+    """True for a token that only describes a part: its pieces between - and _ are all words, numbers, numbers with
+    a unit, values, sizes or dielectrics, and not all bare numbers ('X7R-50V', 'RES-0603-10K', 'C_0603_1608Metric',
+    'Conn_01x04', 'CAP-CER-100nF-50V'). A maker's part number has a piece that is none of these ('RC0603FR-0710KL').
+    refs: a piece shaped like a designator, a pin or a signal (letters, then digits, one letter: 'U12', 'Pad1',
+    'SPI1', 'ESP32') describes too ('C12-Pad1', 'U3-pin4', 'ESP32-C3' in a note).
+    units (round 2, _unread_part_number): a number's unit must be one ('50V', '100ppm', '1608Metric'): letter-digit
+    pieces made '4816P-1-103LF' and '4609X-101-103LF' (resistor arrays) read as a description."""
+    from . import stdparts as SP
+    pieces = [x for x in re.split(r"[-_]+", t) if x]
+    if not pieces or all(re.fullmatch(r"\d+(?:[.,]\d+)?", x) for x in pieces):
+        return False
+    piece = _SPEC_PIECE_UNITS if units else _SPEC_PIECE
+    sized = lambda x: any(x[:k].isalpha() and SP.chip_size(x[k:]) for k in (1, 2, 3))   # EAGLE's 'C-EUC0805': C-EU, C0805
+    return all(piece.fullmatch(x) or _VALUE_ONLY.fullmatch(x) or SP.chip_size(x) or units and sized(x)
+               or refs and _REF_LIKE.fullmatch(x) for x in pieces)
+
+
+def _ref_token(t):
+    """True for a token whose pieces between - and _ are all words or shaped like a designator, a pin or a signal
+    ('U12', 'R1_A1', 'C12-Pad1', 'U3-pin4', 'ESP32-C3', 'AN4545'), with one such piece at least."""
+    pieces = [x for x in re.split(r"[-_]+", t) if x]
+    return bool(pieces) and all(re.fullmatch(r"[A-Za-z]+", x) or _REF_LIKE.fullmatch(x) for x in pieces) \
+        and any(_REF_LIKE.fullmatch(x) for x in pieces)
+
+
+def _shared_cells(df, columns, vj):
+    """{(column, cell)} for the cells of the unmapped `columns` that lines of three or more different Values share
+    (column vj): a board or project number, a purchase order, an author. One part number is one value, so such a
+    cell names no part of any one of those lines. Values are compared as numbers where they read ('0.1uF' is
+    '100nF'), else as text; nothing when there is no Value column."""
+    if vj is None or not columns:
+        return set()
+    seen = {}
+    for row in df.to_numpy():
+        v = str(row[vj]).strip() if vj < len(row) else ""
+        if not v:
+            continue
+        num = parse_value(v)
+        if num is None:
+            num = parse_value(v.lower())
+        key = f"{num:.6g}" if num is not None else re.sub(r"\s+", "", v.lower())
+        for j in columns:
+            c = str(row[j]).strip() if j < len(row) else ""
+            if c:
+                seen.setdefault((j, c), set()).add(key)
+    return {k for k, vals in seen.items() if len(vals) >= 3}
+
+
+def _has_part_number(d):
+    """True when a BOM line names its part by a number the tool reads: an MPN that is no placeholder, or a Value that
+    is itself a part number (an IC's 'STM32F103C8T6', a diode's '1N4148': part_numbers takes it as the MPN
+    candidate), not a value with a rating or a size."""
+    m = str(d.get("mpn") or "").strip()
+    if m and not placeholder_mpn(m) and not DNP_MARK.fullmatch(m) and not DNP_SHORT.fullmatch(m):
+        return True
+    v = str(d.get("value") or "").strip()
+    return bool(len(v) >= 4 and parse_value(v) is None and re.search(r"[A-Za-z]", v) and re.search(r"\d", v)
+                and " " not in v and not KICAD_GENERIC.fullmatch(v) and not _VALUE_ONLY.match(v)
+                and not _spec_token(v) and not _package_word(v))   # not '10uF/16V', 'X7R-50V', '0603'
+
+
+def _unread_part_number(header, cell, taken=(), elsewhere=(), mouser=False, maker_only=False):
+    """The token of an unmapped cell that reads like a part number, or None. Looked at for a line that ends with no
+    part number, in every column the reader maps to no field, whatever its header (review 2026-12-06, B1: the
+    11-25 fix asked for a header naming a part number and a one-word cell, so 'Manufacturer Ref', 'Artikelnummer',
+    'Alternate', 'AVX TAJA106K016RNJ' and an empty MPN cell still released a tantalum as a ceramic chip).
+    Not looked at: a column that says something else by its header (_NOT_PN_HEADER: quantity, price, placement,
+    link, date, rating, value, land, DNP, board, stock place, customs, the paperwork; unless the header names the
+    part's number outright, _PART_NO_HEADER), a schematic symbol's column, a generic symbol's name, and (read_bom) a
+    cell that lines of three or more different values share (a board or project number, an order number, a name: no
+    part of any one of them). A web address is taken out of the cell; the rest is cut at spaces , ; : / ( ) and each
+    token is asked:
+      * any column: _part_number_shape (6+ characters, 2 letters, 2 digits, no value / size / package), or 8+ digits
+        and nothing else (Wurth 865080540001); never a describing token (_spec_token with real units: 'X7R-50V',
+        'RES-0603-10K'), a standard ('AEC-Q200'), a file name, a date or a UUID, nor, in a cell of three or more
+        words, a designator, pin or signal (_ref_token: 'see U12-pin4 and AN4545');
+      * a column whose header names a part or order number (_PN_HEADER; also a distributor's name, 'IPN',
+        '...nummer'): also a code of 4+ characters with a letter and a digit ('T491A'), digits with dashes or
+        dots (6+ digits: '100-00123'), and 5+ digits alone.
+    Round 2 (the review of this fix on 1,550 real BOMs):
+      * an LCSC code (C and digits) is never a part number here, under any header;
+      * a distributor's order code (_order_code) holds only when HOLD_ORDER_CODES is set (the owner's decision);
+      * a token that is the Value or MPN of another line of the BOM whose designators are of another kind (elsewhere:
+        upper-case tokens) names that line's part ('MCP73831 charge current setting' on a resistor);
+      * maker_only (a column with no header, a second designator or counter column: 'Item', 'Parts', 'Reference'):
+        only the first rule, and never a designator-shaped token.
+    taken: what the line already reads (its LCSC / DigiKey code, its designators), upper case.
+    mouser: another cell of the line names Mouser (a supplier pair)."""
+    cell = str(cell or "").strip()
+    if not cell or len(cell) > SAID_CELL_MAX:
+        return None
+    nh = _hnorm(_camel_header(header))
+    if _NOT_PN_HEADER.search(nh) and not (_PART_NO_HEADER.search(nh) and not _NEVER_PN_HEADER.search(nh)) \
+            or symbol_header(_camel_header(header)):
+        return None
+    pn_header = bool(_PN_HEADER.search(nh)) and not maker_only
+    dist_header = bool(_DIST_HEADER.search(nh))
+    mouser = mouser or "mouser" in nh
+    if placeholder_mpn(cell) or DNP_MARK.fullmatch(cell) or DNP_SHORT.fullmatch(cell) or cell.upper() in taken:
+        return None
+    from .altium_project import is_vault_id
+    if GENERIC_LIBREF.fullmatch(cell) and not re.search(r"\d{3}", cell) or KICAD_GENERIC.fullmatch(cell) or is_vault_id(cell):
+        return None                                        # Altium's 'DesignItemId' Res1 / Cap Pol1 / CMP-1035-02800-1
+    cell = _WEB_WORD.sub(" ", cell)                        # a web address names no part of the line; what stands
+    prose = len(cell.split()) >= 3                         # beside it may ('TAJA106K016RNJ see https://...')
+    for tok in _PN_SPLIT.split(cell):
+        t = tok.strip(".-_*#+!?")
+        if len(t) < 4 or len(t) > 60 or t.upper() in taken:
+            continue
+        if _UUID_WORD.fullmatch(t) or _DATE_WORD.fullmatch(t) or _STANDARD_WORD.fullmatch(t) or _FILE_WORD.fullmatch(t) \
+                or _LCSC_CODE.fullmatch(t):
+            continue
+        if _order_code(t, dist_header, mouser) and not HOLD_ORDER_CODES:
+            continue
+        if maker_only:
+            hit = _part_number_shape(t) and not _spec_token(t, units=True) and not _ref_token(t)
+        else:
+            hit = bool(re.fullmatch(r"\d{8,}", t)) and not re.fullmatch(           # (not a date written 20240115)
+                r"(?:19|20)\d\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?:\d{4,6})?", t) \
+                or bool(distributor_sku(t))                # a DigiKey order code: it names one part
+            hit = hit or _part_number_shape(t) and not _spec_token(t, units=True) and not (prose and _ref_token(t))
+            if not hit and pn_header and not _spec_token(t) and not _VALUE_ONLY.fullmatch(t) and not _not_a_part_number(t) \
+                    and not _package_word(t):
+                hit = bool(re.fullmatch(r"\d{5,}", t)) or bool(re.fullmatch(r"\d+(?:[-.]\d+)+", t)) \
+                    and sum(c.isdigit() for c in t) >= 6 and not re.fullmatch(r"\d{1,4}[-.]\d{1,2}[-.]\d{1,4}", t) \
+                    or bool(re.fullmatch(r"[A-Za-z0-9][-A-Za-z0-9_./#+]*", t) and re.search(r"[A-Za-z]", t) and re.search(r"\d", t))
+        if hit and t.upper() not in elsewhere:
+            return t
+    return None
+
+
+def _part_kinds(designator):
+    """The part classes the designators of one line name, as the tool files them (altium_export.CATEGORY: R, C, L,
+    D / LED, Q, Y, J / P / CN / JP, U / IC), by each designator's whole letter prefix. A prefix the tool files
+    nowhere ('COL1', 'ROW1' of a key matrix, 'RN1') counts as no other kind, and letters after the number are not
+    a prefix ('R1_A1', 'R1A')."""
+    from .altium_export import CATEGORY
+    out = {}
+    for t in re.split(r"[\s,;/&+\-]+", str(designator or "")):
+        m = re.match(r"([A-Za-z]+)\d", t)
+        cat = CATEGORY.get(m.group(1).upper()) if m else None
+        if cat:
+            out.setdefault(cat, m.group(1).upper())
+    return out
+
+
+class _OtherLines:
+    """The Values and MPNs of the other lines of a BOM whose designators are of another kind than this line's:
+    `token in _OtherLines(named, row label, this line's designator prefixes)`."""
+    def __init__(self, named, idx, own):
+        self.named, self.idx, self.own = named, idx, own
+
+    def __contains__(self, t):
+        if not self.own:
+            return False
+        other = lambda rows: any(i != self.idx and c and not (self.own & c) for i, c in rows)
+        if other(self.named.get(t, ())):
+            return True                                   # ... or the family that line's part number begins with
+        return len(t) >= 6 and any(k.startswith(t) and other(rows) for k, rows in self.named.items())   # ('MCP73831' of
+        #                                                   'MCP73831T-2ACI/OT')
+
+
+def _elsewhere(df, col):
+    """{upper-case Value or MPN cell: [(row label, the row's designator prefixes)]} of a BOM (_unread_part_number)."""
+    out = {}
+    dj = col.get("designator")
+    for f in ("value", "mpn"):
+        j = col.get(f)
+        if j is None or j >= df.shape[1]:
+            continue
+        for pos, c in enumerate(df.iloc[:, j]):
+            c = str(c).strip().upper()
+            if len(c) < 4:
+                continue
+            kinds = _classes(str(df.iat[pos, dj])) if dj is not None else set()
+            for t in {c} | {x.strip(".-_*#+!?") for x in _PN_SPLIT.split(c)}:     # 'MCP73831T-2ACI/OT' is cut at the /
+                if len(t) >= 4:
+                    out.setdefault(t, []).append((df.index[pos], kinds))
+    return out
+
+
+_PACKAGE_WORD = re.compile(r"(?i)(?:SOT|SOD|SOIC|SOP|SSOP|TSSOP|MSOP|QFN|DFN|QFP|LQFP|TQFP|BGA|SMA|SMB|SMC|DO|TO|SC|"
+                           r"MELF|DIP|CAP|RES|IND|LED)[-_ ]?\d")
+
+
+def _package_word(s):
+    """True for a package, chip size or footprint name ('SOT-23', 'C_0603_1608Metric', '0603')."""
+    from . import stdparts as SP
+    return bool(SP.chip_size(s) or _PACKAGE_WORD.match(s))
 
 
 def _part_number_shape(s):
@@ -1670,9 +2177,7 @@ def _part_number_shape(s):
         return False                                       # a DigiKey order code, a web address
     if re.fullmatch(r"(?i)\d+(?:[.,]\d+)?\s*(?:mm|mil|in)", s) or "/" in s and _VALUE_ONLY.match(s):
         return False                                       # a height, '10uF/16V'
-    from . import stdparts as SP
-    if SP.chip_size(s) or re.match(r"(?i)(?:SOT|SOD|SOIC|SOP|SSOP|TSSOP|QFN|DFN|QFP|LQFP|TQFP|BGA|SMA|SMB|SMC|DO|TO|"
-                                   r"MELF|CAP|RES|IND|LED)[-_ ]?\d", s):
+    if _package_word(s):
         return False                                       # a package or footprint name ('SOT-23', 'C_0603_1608Metric')
     return not (_VALUE_ONLY.fullmatch(s) or _not_a_part_number(s) or DNP_MARK.fullmatch(s) or placeholder_mpn(s))
 
@@ -1767,10 +2272,10 @@ def _uncached_message(p, sheet, refs):
             "open it in Excel or LibreOffice, save it, and try again")
 
 
-def _xlsx_frames(p):
+def _xlsx_frames(p, shown=False):
     """[(sheet name, DataFrame of text, [formula cells with no saved value])] of an .xlsx / .xlsm. A sheet whose
     used range is huge (one cell at XFD1048576 in a 5 KB file) is read sparsely instead of as a dense grid."""
-    import zipfile
+    import zipfile, zlib
     try:
         with zipfile.ZipFile(p) as z:
             total = sum(i.file_size for i in z.infolist())
@@ -1782,17 +2287,27 @@ def _xlsx_frames(p):
                 if i.filename.startswith("xl/worksheets/") and i.filename.endswith(".xml"):
                     x = z.read(i)
                     has_f = has_f or bool(re.search(rb"<(?:\w+:)?f[ >/]", x))
-                    rows = [int(r) for r in re.findall(rb"<(?:\w+:)?row\b[^>]*?\br=\"(\d+)\"", x)] or [0]
+                    rows = [int(r[:10]) for r in re.findall(rb"<(?:\w+:)?row\b[^>]*?\br=\"(\d+)\"", x)] or [0]   # [:10]: int()'s digit limit
                     cols = [_col_no(c) for c in set(re.findall(rb"<(?:\w+:)?c\b[^>]*?\br=\"([A-Z]+)\d+\"", x))] or [0]
                     grid = max(grid, max(rows) * max(cols))
-    except (zipfile.BadZipFile, OSError, KeyError, RuntimeError) as e:
+    except (zipfile.BadZipFile, OSError, KeyError, RuntimeError, zlib.error, EOFError) as e:
+        # zlib.error / EOFError: a sheet's compressed data is damaged or cut off (a broken download or sync)
         raise ValueError(f"{p}: not a readable Excel workbook ({type(e).__name__}: {e})") from e
     try:
         if grid > MAX_XL_CELLS:
-            frames = _sparse_frames(p)
+            frames = _sparse_frames(p, shown)
         else:
-            frames = [(n, df.map(_xlsx_text) if hasattr(df, "map") else df.applymap(_xlsx_text))   # numbers as typed:
-                      for n, df in pd.read_excel(p, header=None, dtype=object, sheet_name=None).items()]  # 1e-07 F -> '100n'
+            shown = _BI().xlsx_number_formats(p) if shown else {}       # cells whose format shows text ('4.7k')
+            frames = []
+            for n, df in pd.read_excel(p, header=None, dtype=object, sheet_name=None).items():
+                for (r, c), (v, text) in shown.get(n, {}).items():       # (review 2026-12-06, B3)
+                    if r < df.shape[0] and c < df.shape[1] and df.iat[r, c] == v:
+                        df.iat[r, c] = text
+                    else:                                                # the two readers disagree on where the cell
+                        raise ValueError(f"{p}: sheet {n!r}: a cell's number format shows text and the cell could "
+                                         "not be matched to its row; save the sheet as CSV and try again")
+                frames.append((n, df.map(_xlsx_text) if hasattr(df, "map") else df.applymap(_xlsx_text)))   # numbers as
+                                                                         # typed: 1e-07 F -> '100n'
     except ImportError:                                                  # .xlsx without openpyxl: read it ourselves
         unc = {}
         sheets = _BI().xlsx_sheets(p, uncached=unc)
@@ -1818,13 +2333,16 @@ def _col_no(letters):
     return n
 
 
-def _sparse_frames(p):
+def _sparse_frames(p, shown=False):
     """Every sheet as a DataFrame of the cells that exist, empty rows and columns left out."""
     import openpyxl
     wb = openpyxl.load_workbook(p, data_only=True)        # not read_only: only the cells in the file are made
     out = []
     for ws in wb.worksheets:
-        cells = {k: _xlsx_text(c.value).strip() for k, c in getattr(ws, "_cells", {}).items() if c.value is not None}
+        fmt = _BI().shown_cell if shown else (lambda v, f: None)
+        cells = {k: _xlsx_text(c.value if c.is_date or fmt(c.value, c.number_format) is None
+                             else fmt(c.value, c.number_format)).strip()
+                 for k, c in getattr(ws, "_cells", {}).items() if c.value is not None}
         cells = {k: v for k, v in cells.items() if v}
         rows, cols = _compact(cells, f"{p}: sheet {ws.title!r}") if cells else ([], [])
         df = pd.DataFrame(rows, columns=cols, dtype=object)   # labelled by sheet column, as _bom_sheet hides by it;
@@ -1844,7 +2362,7 @@ def _uncached_formulas(p):
     return out
 
 
-def _read_excel(p, columns=None, widths=None, keep_hidden=False):
+def _read_excel(p, columns=None, widths=None, keep_hidden=False, shown=False):
     """The sheet that holds the BOM: workbooks often put a cover / notes sheet first. columns: the rules' [bom]
     columns, so a sheet with house headers is found behind a cover sheet. widths: as for _read_csv, when the file
     is text. keep_hidden: see _bom_sheet."""
@@ -1852,17 +2370,17 @@ def _read_excel(p, columns=None, widths=None, keep_hidden=False):
     if not head.startswith((b"PK\x03\x04", b"\xd0\xcf\x11\xe0")):     # not a workbook: CSV / tab text named .xls(x)
         return _read_csv(p, widths)
     if head.startswith(b"PK"):
-        return _bom_sheet(p, _xlsx_frames(p), columns, keep_hidden)
-    sheets, hidden, merged = _xls_frames(p)                               # old binary .xls (Excel 97-2003)
+        return _bom_sheet(p, _xlsx_frames(p, shown), columns, keep_hidden)
+    sheets, hidden, merged = _xls_frames(p, shown)                               # old binary .xls (Excel 97-2003)
     return _bom_sheet(p, sheets, columns, keep_hidden, layout=(hidden, merged))
 
 
-def _xls_frames(p):
+def _xls_frames(p, shown=False):
     """[(sheet name, DataFrame of text, [])], hidden, merged of an old .xls (xlrd). Every formula's result is saved
     in an .xls, so no cell is an unknown formula. A sheet with a huge used range is read with the empty rows and
     columns left out, as an .xlsx is."""
     try:
-        books, hidden, merged = _BI().xls_read(p)
+        books, hidden, merged = _BI().xls_read(p, shown)
     except ImportError as e:                                  # an install from before xlrd was a dependency
         raise ValueError(f"{p}: reading an old .xls workbook needs xlrd (`pip install xlrd`); or save the BOM "
                          "as .xlsx or CSV in Excel") from e
@@ -1985,9 +2503,12 @@ def _ref_spans(s):
     s = re.sub(r"(?<=[0-9A-Za-z])\s*([-–—~～:]|\.\.|\s(?i:to)\s)\s*(?=[A-Za-z]*\d)", "-",
                str(s or "").strip())                             # 'R1 – R4', 'C1~C4', 'R1..R4', 'R1 to R4' -> 'R1-R4'
     for tok in re.split(r"[,;/&+\s]+", s):
-        m = re.fullmatch(rf"([A-Za-z]+)({_COUNT})[A-Za-z]?(?:-(?:\1)?({_COUNT})[A-Za-z]?)?", tok)
+        # {1,18}: a "number" of thousands of digits is no designator's (and int() refuses over 4300 digits): such a
+        m = re.fullmatch(r"([A-Za-z]+)(\d{1,18})[A-Za-z]?(?:-(?:\1)?(\d{1,18})[A-Za-z]?)?", tok)   # token is one place
         if not m:
-            if re.fullmatch(r"[A-Za-z]+\d+[A-Za-z0-9_.]*", tok):   # Altium channel designators (R1_CH1, R1_A): one each
+            if re.fullmatch(r"[A-Za-z]+\d+[A-Za-z0-9_.]*", tok) or \
+                    re.search(r"\d{19}", tok) and re.fullmatch(r"[A-Za-z]+\d+[A-Za-z]?-[A-Za-z]*\d+[A-Za-z]?", tok):
+                # Altium channel designators (R1_CH1, R1_A), and a range to a 19+ digit "number": one each
                 yield None, tok.upper(), None
             continue
         lo = int(m.group(2))
@@ -2038,6 +2559,41 @@ def shared_designators(lines):
     return {i: "designator on two lines: " + "; ".join(v) + (" ..." if i in more else "") for i, v in out.items()}
 
 
+def trusted_land(cell):
+    """The KiCad-library or standard-table land a BOM line's footprint cell names exactly ('R_0603_1608Metric',
+    'Resistor_SMD:R_0603_1608Metric'; case is not told apart, as file names are not on Windows and macOS), else ''.
+    '0603' or 'SOIC-8' names a package, not a land."""
+    from . import stdparts as SP
+    low = str(cell or "").strip().split(":")[-1].strip().lower()
+    if not low:
+        return ""
+    return next((n for names in (SP.packages(), SP.kicad_names()) for n in names if n.lower() == low), "")
+
+
+def local_footprint(index, ln, pkg, sym_fp=""):
+    """The footprint of the indexed libraries (the person's --lib libraries and the workspace's own footprints) a BOM
+    line takes: (its key when the line, or its library symbol, names it; else the key of one matched by the line's
+    package, or None). The BOM's land first (R-BF-5), then the symbol's unless the BOM names another, then one of the
+    line's package. A workspace-generated footprint (index.generated) is matched by package only for a line that
+    names no KiCad-library or standard-table land exactly: the line that names R_0603_1608Metric keeps that land
+    whatever 0603 footprint the workspace has under another name (code review of the 2026-12-06 fixes: an
+    R_0603_ACME saved with a 1206's dimensions replaced it). It still wins by its exact name; a library given
+    with --lib keeps its place. The one selection: the triage and the save request's page (confirm) both ask here."""
+    cell = ln.get("footprint", "")
+    fp_key, _ = index.footprint(cell)
+    if not fp_key and sym_fp:
+        from .altium_export import lands_differ
+        if not lands_differ(sym_fp, cell):
+            fp_key, _ = index.footprint(sym_fp)
+    if fp_key:
+        return fp_key, None
+    cls = re.match(r"[A-Z]+", str(ln.get("designator") or "").upper())
+    own = getattr(index, "generated", None)
+    skip = {"without": own} if isinstance(own, (set, frozenset)) and own and trusted_land(cell) else {}
+    return None, index.find_footprint_for_package(
+        pkg, cls.group(0) if cls else "", hint=f"{cell} {ln.get('description', '')}", **skip)
+
+
 def triage(lines, index, provs, http, shared=None):
     """shared: {line number in `lines` (1-based): designator-on-two-lines note}, for a caller that triages a BOM a line
     at a time (the web UI and MCP report progress per line) and so must work them out on the whole BOM; None = from
@@ -2073,14 +2629,8 @@ def triage(lines, index, provs, http, shared=None):
                 how = f"Comment/Value {pn}; MPN {own} is a variant of it: check"   # a suggestion: held (librarian)
             if sym:
                 break
-        fp_key, _ = index.footprint(ln.get("footprint", ""))    # the BOM's land first (R-BF-5), then the symbol's
-        sym_fp = str(sym.props.get("Footprint", "") or "") if sym else ""                 # unless the BOM names another
-        if not fp_key and sym_fp:
-            from .altium_export import lands_differ
-            if not lands_differ(sym_fp, ln.get("footprint", "")):
-                fp_key, _ = index.footprint(sym_fp)
-        gen_fp = None if fp_key else index.find_footprint_for_package(
-            pkg, cls.group(0) if cls else "", hint=f"{ln.get('footprint', '')} {ln.get('description', '')}")
+        sym_fp = str(sym.props.get("Footprint", "") or "") if sym else ""
+        fp_key, gen_fp = local_footprint(index, ln, pkg, sym_fp)
         notes, src, errored, work, unconfigured, desc, sheet, desc_from = [], None, False, dict(ln), [], "", "", ""
         sheet_from = ""                                # the source whose link is `sheet`
         src_pkg = src_pkg_from = src_height = src_device = ""       # the package text (and body height) a source gives for this exact MPN
@@ -2129,9 +2679,9 @@ def triage(lines, index, provs, http, shared=None):
                         r"([-/ ]\d{2,4})?|(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[-/ ]\d{1,4}", ln.get("mpn", "")):
             notes.append(f"MPN '{ln['mpn']}' looks like a date Excel made of the part number; re-export the BOM with the "
                          "MPN column formatted as text")
-        nref, qm = count_refs(ln.get("designator", "")), re.fullmatch(rf"\s*({_COUNT})\s*", ln.get("qty", ""))
-        if nref and qm and int(qm.group(1)) != nref:
-            notes.append(f"Qty {qm.group(1)} but {nref} designator(s) ({ln['designator'][:60]}): check the BOM line")
+        nref, qm = count_refs(ln.get("designator", "")), re.fullmatch(r"\s*(\d+)\s*", ln.get("qty", ""))
+        if nref and qm and (len(qm.group(1)) > 18 or int(qm.group(1)) != nref):   # (int() refuses 4301+ digits)
+            notes.append(f"Qty {qm.group(1)[:20]} but {nref} designator(s) ({ln['designator'][:60]}): check the BOM line")
         if ln.get("lcsc_invalid"):
             notes.append(f"ignored malformed LCSC '{ln['lcsc_invalid']}'")
         if ln.get("bom_note"):

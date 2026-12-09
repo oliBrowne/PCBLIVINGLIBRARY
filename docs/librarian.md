@@ -17,18 +17,18 @@ On this page:
 
 ```
 python3 -m ecadlib.librarian examples/sample_bom.csv --lib examples/kicad_lib --lib out/footprints -o out/librarian \
-        [--sources kicad,easyeda,standard,datasheet] [--allow PART] [--refresh [PART ...]] [--refresh-index] [--offline]
+        [--sources kicad,standard,datasheet,easyeda] [--allow PART] [--refresh [PART ...]] [--refresh-index] [--offline]
 python3 -m ecadlib.release_check out/librarian/plan.json [--allow PART --reason "why"] [--unallow PART]
 python3 -m tests.test_librarian; python3 -m tests.test_release_check
 ```
 
 Triages the BOM, converts parts already in your `--lib` libraries, and for anything still missing tries in order:
 * **kicad**: the official KiCad libraries. A name index is built once from the GitLab tree API and cached. Symbols match the MPN by exact name, KiCad `x` wildcards, or the MPN minus an ordering suffix; the footprint comes from the symbol's Footprint property, the BOM footprint, or a footprint named after the MPN. R/C/L/LED use `Device:*` plus the footprint by package.
-* **easyeda**: by LCSC number, through a native converter (`easyeda_convert.py`).
 * **standard**: `ecadlib.stdparts` ([standard parts](footprints-and-symbols.md#stdpartspy-standard-parts-without-claude)), offline: chip passives and standard packages built from checked dimensions, plus symbols for R/C/L/LED/diodes and listed transistor/LDO families. Never placed ahead of kicad; fills only a missing half.
 * **datasheet**: `ecadlib.datasheet`, when a datasheet URL is known and `ANTHROPIC_API_KEY` is set (never with `--offline`: it is network and it bills, so the part is held with "--offline: datasheet not read"). `--datasheet-batch` reads every part that reaches this step as one Message Batch ([datasheet reader](bom-and-datasheets.md#datasheetpy-datasheet-reader-step-1-of-the-design)).
+* **easyeda**: asked last, whatever `[sources] order` or `--sources` says (Oliver 2026-12-07): every EasyEDA conversion is held until a person has compared it, so it builds only what the sources above could not. At its own place in the order it still gives its facts (its datasheet link, maker, LCSC number, package), so the datasheet read finds LCSC's datasheet link as before. In the live benchmark of 2026-12-07 (`--sources easyeda,standard,datasheet`), EasyEDA answering first kept 10 parts held that the standard table or the datasheet read could have built. By LCSC number, through a native converter (`easyeda_convert.py`). The converted footprint is checked first (`easyeda_check.py`): when the package is a standard one (EasyEDA's own package name or the line's, read by `stdparts`), EasyEDA's pads must be the standard land's pads numbered and placed alike, or neither the footprint nor EasyEDA's symbol is used; pads placed alike but sized otherwise (same pitch and spread) get the standard land instead, with EasyEDA's symbol (a chip R/C/L: the standard source's shared symbol; a diode, LED or polarized capacitor keeps EasyEDA's own land, since which end its symbol calls pin 1 is not known). When another source already built the land, EasyEDA's symbol is used only if EasyEDA's own footprint is that land numbered alike, with the same pitch and spread of pads (BUK7M10-40EX: EasyEDA's SOT-1210 beside the standard LFPAK33). A package with no standard land must have no pad numbers past the pin count its name gives (SOIC-8, TO-252-5, 8-PowerTDFN). EasyEDA's package and the line's naming two different standard lands: not used. (Live benchmark 2026-12-07: all 10 parts built wrong came from EasyEDA footprints.)
 
-Outputs in `out/librarian/`: `models/`, a `plan.json` for `altium365 push` recording each part's source, `review.md/.csv` (what came from where and what needs a person), and the release-check report. Re-running skips finished parts unless `--refresh` is given.
+Outputs in `out/librarian/`: `models/`, a `plan.json` for `altium365 push` recording each part's source, `review.md/.csv` (what came from where and what needs a person), and the release-check report. Re-running skips finished parts unless `--refresh` is given; a skipped part is not built again, but the checks that compare its BOM line (description, value, manufacturer, package) with what was built are asked again, so an edited line that now contradicts the part holds it. Such a hold lasts only as long as the line contradicts the part: put the line right and the next run takes it out again (a hold the part got when it was built stays until it is built again with `--refresh`).
 
 The release check runs at the end and works on any plan. A part is **held** (and `altium365 push` skips it) unless: every pin has a pad and every pad a pin (mechanical and mounting pads excepted); a footprint link in the symbol names the part's footprint; the footprint passes `footprint_check` (KiCad-library parts: pad overlap, courtyard and pin 1); a 3D height is present and plausible for the package; Manufacturer, MPN, datasheet link and Description are filled in; the files exist and read back; and nothing from a source that needs a second look is unreviewed (datasheet-reader output, an EasyEDA conversion, a pinout from a family table, a KiCad symbol or footprint picked by a near name). A person releases such a part with `--allow` / Release anyway; picking another symbol or footprint for that half (`ecadlib resolve`, the web UI's Pick) also drops the note once the pick is applied, for an EasyEDA conversion once neither half comes from EasyEDA (datasheet-reader output always needs `--allow`). `--allow PART` overrides the failures present at that moment and is recorded in the plan; missing or unreadable files cannot be overridden. Every publisher that reads a plan (`altium365 push`, `dblib-sync` / `altium-pkg`, `kicad-export`, `kicad-dblib`, `export-parts` and exporter plugins) runs the check again on the files as they are and holds a part that fails it, whatever `status` the plan says; `kicad-export` (and `kicad-dblib --export`, for the part's database row) keeps the version it exported before of a released part it now holds, unless the library file was edited by hand since.
 
@@ -234,6 +234,7 @@ web_search = true          # on by default; false = never search (a part with no
 web_search_model = ""      # "" = claude-haiku-5-5 (see the 2026-10-22 test below)
 web_search_max_uses = 3    # searches per part
 web_search_package = false # the second search below, for a package drawing the datasheet lacks: off by default
+web_search_pinout = true   # the third, for a BGA part's pin-out file when its product page links none: on
 ```
 
 - One short request per part names the MPN, the BOM's maker and the package, and asks for direct PDF links: the
@@ -265,6 +266,10 @@ gives 0.75 mm). For a flat or square lead, use its diagonal. If the suggestion i
 `ecadlib fp-edit PLAN --part PART hole`, or gives another size with `hole 1.7`. Every through-hole pin then gets that
 hole and KiCad's pad around it, the edit is noted with who made it, and the part builds on the next librarian run.
 When other values are blank too (KTY83 has no bend spacing), the hold says the hole alone does not build it.
+The edits are kept in `footprint_edits.json` beside the plan. If that file cannot be read (cut off by a sync tool, or
+holding something else), ecadlib says so and names it, saves nothing over it, and holds the parts built from a
+datasheet until a good copy is back (or the file is moved away and the edits made again). Two edits made at the same
+moment, from two terminals or from the ecadlib page and the command line, are both kept.
 
 **The package drawing, when the datasheet has none.** Some datasheets have no drawing of the part's package at all. Neutrik's
 product sheets have only photos and spec tables. Altera, Lattice and Microchip family sheets keep their BGA drawings in
@@ -287,6 +292,82 @@ package drawing: a package-information document, a case outline, a product drawi
   search again. Delete the entry to search sooner.
 - If nothing is found, the first read stands and the review says no package drawing was found. The part is still
   held for the blank dimension.
+
+**The pin-out file, when the datasheet has no ball map.** FPGA and CPLD family datasheets (Intel MAX II, Lattice iCE40,
+Microchip IGLOO2) leave each device's ball map to a file of its own: a spreadsheet, a text table or a PDF. On the
+2026-12-07 benchmark, EPM240F100, EPM1270M256, ICE40HX8K-BG121 and M2GL090T-FG484 were held with no symbol pins for
+this. When a BGA read names fewer than half its balls, ecadlib looks for the file (`ecadlib/pinout_files.py`):
+
+- First the file that gave the part's pins before: it is kept in `web_search.json` as "<part> pin-out file", and the
+  file itself in the datasheet cache (only that file: no other download is kept there), so a later run (an offline
+  one too) reads it again and looks nowhere else. It is dropped when its link is gone (404 or 410), too big or no
+  longer public. A link that answers with a web page for a run (a bot check, the file moved) is kept to try again for
+  free, with no search that run; a site that is down or a run that is offline keeps it too.
+- Then the part's product pages: the BOM's links and the page the datasheet came from (never the datasheet's own
+  link, another PDF link or a document server's link). A link must be on that page's own server and name the device,
+  and say it is a pin-out or name the package code. Nothing is billed.
+- Else, with `web_search_pinout = true` (the default) and `web_search` on, one web search for the device's pin-out file,
+  billed and capped like the datasheet search and written to `cost.jsonl` as "web search (pin-out file)". What it
+  found is written to `web_search.json` before any of it is downloaded, so a run stopped half way (Ctrl-C, a crash)
+  never pays for it again; an answer that can't be read or priced is billed once at its worst case and remembered as
+  finding nothing (so are the datasheet and package-drawing searches'). One datasheet downloaded on one run and sent
+  as its link on another is the same datasheet: it is searched for once. When no file
+  it found gives pins, the search is not made again for 30 days for that datasheet (delete the entry to search sooner), and the links that may still give a file (a site that was down, a web
+  page that may be a bot check, two files that disagree) are tried again on each run, for free. A search the cost cap
+  cuts short says so and keeps nothing. No search is made by a read of your own assistant, an offline run or an
+  estimate, and an `ecadlib eval` re-score (`--cached-only`) or replay downloads nothing at all: it reads only the
+  file a live run kept (copy the datasheet cache with the out folder to re-score elsewhere).
+  `ECADLIB_NO_WEB_SEARCH=1` turns the search off for one run.
+- A part makes 12 downloads at most for its pin-out file (product pages, document pages and files together), each of
+  16 MB at most (a longer one is cut off there and refused; a product page 8 MB). The product pages leave half of them
+  for the links kept from before and the search's links. A download way (`[datasheet] download`: browser headers,
+  curl_cffi, the browser) that gets past a bot check gives the file, read to 16 MB at most as ecadlib's own request
+  is. The datasheet's own link is never downloaded as a pin-out file. A short message a site serves at a file's link (a rate-limit notice, JSON, XML, a script) is never
+  taken for the file; a UTF-16 text file (Excel's "Unicode Text") is read.
+- A file gives pins only when all of this holds: the table's own heading (its title, its PDF page's first lines, its
+  sheet's name) names the device, never its family alone, a letter-suffix variant (EPM240Z is not EPM240) or another
+  density beside it; exactly one column is this package's, by its code (BG121) or its pin count and kind (EPM240F100's
+  F100 is "100-Pin FBGA", never "100-Pin MBGA"), or a "Pin" / "Ball" column under a heading that names the package
+  code and no other package of as many balls; every ball of the read's grid is given once, each with a name on a line
+  of its own; two files that read give the same pins; and every ball the datasheet names itself has the same name in
+  the file (VCCIO for the file's VCCIO1, GND for its GNDIO and IO/GCLK0 for its IO1_B3/GCLK0 agree). A file of up to
+  16 MB, 60 PDF pages, 20,000 rows, 256 columns and 500,000 cells (counted in the workbook's XML before it is read,
+  whatever its parts are named and however they are written: UTF-16 with or without a byte-order mark, a namespace
+  prefix; a workbook with a DTD is
+  refused), with no run of PDF text longer than 400 characters and no glyph without a place, is read. Balls written
+  with a leading zero (A01) are the grid's. A heading that lists the device with its own variants or ordering codes
+  ("EPM240, EPM240G", "EPM240 and EPM240G", "EPM240T100, EPM240F100") is the device's.
+- Columns set close in a PDF (Intel's own MAX II files): two headings set closer than a word gap read as one run
+  ("100-Pin FBGA 100-Pin MBGA") are cut between their words when the rows' balls under them stay apart in two groups
+  and exactly one cut makes each part a column's heading; a run of pin or ball numbers alone that runs into the next
+  column ("10, 26, ..., 135 A1, A16,") is cut where that column starts. A package code alone under a group heading
+  ("Package" over "F256") heads its column.
+- What refuses a file, because it could give a ball the wrong name: a table with a second, different header in it (two
+  tables run together); any cell a PDF wraps over two lines, the first row's too, and a name wrapped beside a ball list
+  broken after a comma; a footnote mark left in a name (a raised digit is left off, judged by its font size and
+  baseline, however many marks follow a name; a superscript in a workbook cell refuses it); a ball in two tables
+  under different names; a header cell holding two columns' headings (columns set closer than a gap between words run
+  together: "PIN NAME TYPE"), or a name that ends in a number on its own ("IO 13", the next column's); a bracket,
+  parenthesis or star glued to a name (DQ[0], BA(0), WE*: a bus index or an active-low name, never cut off as a
+  mark); a superscript in an XLS workbook cell, or in an XLSX's strings whatever their part is named or however they
+  are written; a name, an optional function or a bank of two words (a column set close runs into it: "CLK I",
+  "12 IO", "VREFB1N0 IO"; an NC's words, another name in brackets after a name and "Bank 1" are one); two balls in
+  one cell with no comma between them (two packages' columns run together); a heading that names another device
+  beside this one (a letter-suffix variant, or the same number under another prefix: 5M240Z beside EPM240, EPM240Z
+  beside EPM240G); two columns that fit the package, however the first row below the header reads. A caption set under one table is never taken as the next table's heading, a title line above a
+  two-line header is never read as part of the header, the first row's wrapped cell is never read into the header, and
+  a space-aligned table's two-line header is never joined by its cells (its words are not under each other).
+- A generic I/O name the file gives many balls becomes KiCad's form, IO<bank>_<ball>, with the pin's optional function
+  after a slash (IO1_E1/GCLK1); the bank is its number however the file writes it (B1, Bank 1, I/O Bank 3A, 1A), or
+  its one-word name (Bottom). A ball whose bank the file does not give, or gives as no bank's name, refuses the file.
+- The pins always wait for a person's look: the review names the file, its pages or sheet and its column ("check it is
+  this part's pin-out"), and the hold's fix opens the file's link. With the cross-check on, a second read of the
+  datasheet is compared only with the balls the datasheet names itself (it names no others): a name with a word or a
+  digit more in the file ("20 TMS", "CLK10" for CLK1) disagrees, an active-low name written another way (~{CE}, CE#,
+  nCE, CE*, /CE) agrees. The cross-check
+  record says the other names came from the file ("pin names from the maker's pin-out file"). When no file gives pins,
+  the review says what each file failed on, and the part is held with no pins, as before. Both lines are explained
+  in whatever list they are shown (the hold reasons' "verify: datasheet: " too), with the file's whole link.
 
 ## Updates never break a library: `migrate.py`, `library.lock.json` and `ecadlib rebuild`
 

@@ -47,10 +47,13 @@ def test_a_lift_is_taken_back_when_its_record_is_no_longer_confirmed():
         items = {i["name"]: i for i in L.run(d / "bom.csv", out=d / "out", sources=["standard"], offline=True,
                                              cache=d / "cache", rules={}, log=quiet)}
         it = items["RES-0603-10k"]
-        rec = SR.merge(SR.from_item(it, d / "out", by="alice", at="2026-11-23T10:00:00Z"),
-                       SR.from_item(it, d / "out", by="mallory", at="2026-11-24T10:00:00Z"))
-        root = d / "store"
-        SRP.init(root, maintainers=("maint",), log=quiet)
+        from tests.test_store_record import as_read              # (two datasheet reads by two reader models: the
+        rec = SR.merge(as_read(SR.from_item(it, d / "out", by="alice", at="2026-11-23T10:00:00Z"), "model-a"),   # only
+                       as_read(SR.from_item(it, d / "out", by="mallory", at="2026-11-24T10:00:00Z"), "model-b"))
+        root = d / "store"                                        # builds that confirm; a new store trusts only its
+        SRP.init(root, maintainers=("maint",), log=quiet)         # maintainers, so both names are added first)
+        meta = json.loads((root / "store.json").read_text())
+        (root / "store.json").write_text(json.dumps(dict(meta, trusted=["alice", "mallory"])))
         (d / "rec.json").write_text(json.dumps(rec))
         SRP.add(root, [d / "rec.json"], maintainer=True, log=quiet)
         h = SC.Store(str(root)).lookup("Yageo", "RC0603FR-0710KL")
@@ -113,7 +116,7 @@ def test_confirm_records_the_name_it_showed(tmp_path, monkeypatch):
     from ecadlib.ui import server as S                # answered on the page since the decision of 2026-12-01
     (shown,) = S.confirm_list(ws)["waiting"]
     assert "Ann Lee" in shown["asks"], shown
-    S.confirm_answer(ws, {"id": r["id"], "answer": "yes"})
+    S.confirm_answer(ws, {"id": r["id"], "answer": "yes", "shown": shown["shown"]})
     who = [a.get("who") for a in json.loads(plan.read_text())[0].get("approvals") or []]
     assert who and all("Ann Lee" in str(w) for w in who), who
 
