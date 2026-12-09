@@ -3873,14 +3873,38 @@ NUMBERING_NOTE = frozenset("pad pads pin pins terminal terminals land lands numb
                            "not no none neither nor on in of by to for the a an this that these are is were was be shown "
                            "given printed marked labelled labeled indicated assigned defined stated identified drawn "
                            "drawing datasheet document figure layout pattern anywhere".split())
+# ... and each of its clauses speaks of the numbering, but for a remark in brackets that says only how or where it is
+# missing, after the numbering it qualifies: "pin numbering (not printed)", "pad numbering (not shown on the drawing)"
+NUMBERING_HOW = frozenset("not no none neither is are were was be shown given printed marked labelled labeled indicated "
+                          "assigned defined stated identified drawn anywhere".split())
+NUMBERING_WHERE = re.compile(r"\b(?:on|in|of|by)\s+(?:(?:the|this|that|a|an)\s+)?(?:drawing|datasheet|document|figure)\b")
 
 
 def numbering_note(u):
     """Does an unresolved entry only say that the drawing numbers no pad? ("pad numbering (pads not numbered on the
-    drawing)", "pin numbers not shown".) A word it does not know, or a digit, may be a second unknown: then no."""
-    words = re.findall(r"[^\W\d_]+", str(u).lower())
-    return bool(words) and not re.search(r"\d", str(u)) and all(w in NUMBERING_NOTE for w in words) \
-        and any(w.startswith("number") or w == "unnumbered" for w in words)
+    drawing)", "pin numbers not shown".) A word it does not know, or a digit, may be a second unknown: then no. So may
+    a clause of its own (review 2026-12-07: "land pattern not drawn, pads not numbered", "terminal not drawn; pad
+    numbering not shown" were taken whole): split at every mark between words (, ; : / & + . - brackets) and at "nor",
+    each clause must name the numbering, or be a bracketed remark of how or where only (NUMBERING_HOW) right after
+    the numbering it qualifies."""
+    text = str(u if u is not None else "").lower()
+    words = re.findall(r"[^\W\d_]+", text)
+    if not words or re.search(r"\d", text) or not all(w in NUMBERING_NOTE for w in words):
+        return False
+    numbered = lambda ws: any(w.startswith("number") or w == "unnumbered" for w in ws)
+    before = None                                     # the words of the last clause that named the numbering
+    for m in re.finditer(r"\(([^()]*)\)|[^()]+", text):   # (a bracket left open: its words are a clause of their own)
+        remark = m.group(1) is not None
+        for clause in re.split(r"[^\w\s'-]|_|\s-+\s|-{2,}|\bnor\b", m.group(1) if remark else m.group(0)):
+            ws = re.findall(r"[^\W\d_]+", clause)
+            if not ws:
+                continue
+            if numbered(ws):
+                before = ws
+            elif not (remark and before and numbered(before[-1:])
+                      and all(w in NUMBERING_HOW for w in re.findall(r"[^\W\d_]+", NUMBERING_WHERE.sub(" ", clause)))):
+                return False
+    return before is not None
 
 
 def polarity_marks(spec, ext):
