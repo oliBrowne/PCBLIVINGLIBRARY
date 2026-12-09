@@ -165,6 +165,24 @@ def test_a_code_printed_only_as_a_word_elsewhere_never_names_the_part():
     assert D.numbering_key([], "0451002.MRL") is None and D.numbering_key([None, ""], "0451002.MRL") is None
 
 
+def test_a_plain_number_in_a_column_of_a_dimension_table_never_names_the_part():
+    # review 2026-12-09 (review2_smalls item 4): a dimension table's rows are of one shape, so the 0.4 mm pitch part
+    # was named on its 0.5 mm sibling's sheet; a sentence's end is no code either
+    key = "ABC1 C - 30 DS - 0.5 V"
+    for lines in (("Symbol Min Nom Max", "A 0.4 0.5 0.6", "B 0.2 0.3 0.4", "Pitch 0.5 mm"),
+                  ("Recommended land pattern", "Pad width 0.4", "Pad pitch 0.5", "Pad length 1.2"),
+                  ("b 0.4", "e 0.5"), ("0.4", "1.2", "30")):
+        assert D.numbering_key(_key_pages(*lines, key=key), "ABC1C-30DS-0.4V") is None, lines
+    for lines in (("Rated up to 125.", "Rated up to 250."), ("125. The fuse is tested", "260. Peak reflow")):
+        assert D.numbering_key(_key_pages(*lines), "0451125.MRL") is None, lines
+    assert D.numbering_key(_key_pages("0.20 0.40 15 100", "0.50 1.00 15 100", key="PTC12 L 0.20 YR"), "PTC12L0.50YR") is None
+    # a code padded with zeros, or in brackets, is still a code of the list
+    assert D.numbering_key(_key_pages("1.00 001. 125", "2.00 002. 125"), "0451002.MRL") == ("0451 001. M R L", "002.")
+    assert D.numbering_key(_key_pages("004. 4.00 125", "010. 10.0 125"), "0451010.MRL") == ("0451 001. M R L", "010.")
+    assert D.numbering_key(_key_pages("(3.0) 3.0 mm", "(4.0) 4.0 mm", key="DF12 (3.0) - 30 DP - 0.5 V (86)"),
+                           "DF12(4.0)-30DP-0.5V(86)") == ("DF12 (3.0) - 30 DP - 0.5 V (86)", "(4.0)")
+
+
 # ================================================================= a fuse land read from its datasheet and #349's codes
 
 DS = "datasheet:https://www.example.com/fuse-datasheet.pdf"

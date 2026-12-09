@@ -4804,6 +4804,10 @@ def mentions_part(texts, mpn, short=False, whole=False):
     return not short and numbering_key(texts, main) is not None
 
 
+# a number as one writes it (numbering_key): a sign, no zero padding it, a decimal point ("0.4", "125.", ".5", "-40")
+PLAIN_NUMBER = re.compile(r"[-+\u2212\u00b1]?(?:(?:0|[1-9]\d*)(?:\.\d*)?|\.\d+)")
+
+
 def numbering_key(texts, mpn):
     """A datasheet that never prints the part number whole can still spell it: its part-numbering key is one line
     with a sample number set out field by field ("0451 001. M R L": series, ampere code, quantity, packaging,
@@ -4814,11 +4818,14 @@ def numbering_key(texts, mpn):
       series: a key of another series, 0452 or 0154, says nothing), and every other field but one is the part's, in place;
     - the part's code in that one field has the sample's form (digit for digit, letter for letter, the same
       punctuation), is 3 characters or more and no plain number or word (002., 2R5, 4K7: "100" or "TR" is in any
-      text), and the document prints it as an entry of its list of codes: a word of its own on another line, where a
-      third line of the same shape (as far as the code) holds another code of that form, in the same place ("2.00
-      002. 125" with "3.00 003. 125 ..."; "2TE3 : ..." with "2WE3 : ..."). A code printed only in a sentence ("Rated up
-      to 125."), as a dimension ("+/- 0.4") or in a run of sizes on one line ("2.0X1.2 3.2X1.6") is no entry (review
-      2026-12-07: a later field that decides the land, named so, would let a sibling's sheet be read);
+      text; so is a number as one writes it, with no zero to pad it, "0.4" or "125.": review 2026-12-09, the rows
+      "Pad width 0.4" / "Pad pitch 0.5" of a dimension table made a column of them, and named a 0.4 mm pitch part
+      on its 0.5 mm sibling's sheet), and the document prints it as an entry of its list of codes: a word of its own
+      on another line, where a third line of the same shape (as far as the code) holds another code of that form, in
+      the same place ("2.00 002. 125" with "3.00 003. 125 ..."; "2TE3 : ..." with "2WE3 : ..."). A code printed only
+      in a sentence ("Rated up to 125."), as a dimension ("+/- 0.4") or in a run of sizes on one line ("2.0X1.2
+      3.2X1.6") is no entry (review 2026-12-07: a later field that decides the land, named so, would let a sibling's
+      sheet be read);
     - a sample of another length (0154 001. D R T L for 0154002.DRT) says nothing."""
     main = str(mpn or "").strip().upper()
     if not main or re.search(r"\s", main):
@@ -4839,7 +4846,7 @@ def numbering_key(texts, mpn):
         if len(other) != 1:
             continue
         code, sample = other[0]
-        if form(code) != form(sample) or len(code) < 3 or \
+        if form(code) != form(sample) or len(code) < 3 or PLAIN_NUMBER.fullmatch(code) or \
                 not (re.search(r"[^A-Z0-9]", code) or (re.search(r"\d", code) and re.search(r"[A-Z]", code))):
             continue
         shape = lambda words, n: [form(w) for w in words[:n]]
