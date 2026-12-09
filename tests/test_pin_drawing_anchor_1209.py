@@ -1059,3 +1059,20 @@ def test_the_release_gate_holds_the_symbol_to_the_marks_of_its_own_functions(mon
     assert v["status"] == "disagreed", v
     v = judge(["(PCINT5/ADC0/dW) PB5"] + TINY[1:], pins_of(["RESET/PB5"] + kicad[1:]))
     assert v["status"] == "disagreed" and "pin 1" in v["why"], v
+
+
+@lite
+def test_a_page_check_that_breaks_leaves_the_part_unchecked(monkeypatch):
+    """A page whose words are not what the reader should give (a coordinate that is no number): the page check
+    breaks on it. The release gate answers 'unchecked' itself; it neither agrees nor passes the error on."""
+    words = outline(MAX_DIP)
+    text = {7: "\n".join(w[0] for w in words)}
+    packages = ["SOIC-8_3.9x4.9mm_P1.27mm", "8-SOIC"]
+    judge = lambda: PD.judge(reading(MAX_DIP), pins_of(MAX_DIP), "other", packages, data=b"%PDF", page_list=[7], texts=text)
+    monkeypatch.setattr(PD, "page_words", lambda data, p: list(words))
+    monkeypatch.setattr(PO, "page_bars", drawn())
+    assert judge()["status"] == "agreed"
+    for broken in (words[:3] + [("RE", "x", None, 0.0, 1.0, 6.0)] + words[3:], [("1", 1.0)] + words, None):
+        monkeypatch.setattr(PD, "page_words", lambda data, p, b=broken: b if b is None else list(b))
+        v = judge()
+        assert v["status"] == "unchecked" and "could not be checked" in v["why"], v

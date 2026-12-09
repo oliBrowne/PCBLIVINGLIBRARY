@@ -780,7 +780,8 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   taken for two halves. A long label is placed by the number at its near end (ATmega328P's "(PCINT7/XTAL2/TOSC2)"
   was put by pin 9, not 10). A word is a copy of a label only when it is spelled as the label and stands beside a
   number: "Ground" in a pin table's function column, "ground." in a note and a legend under the outline are no
-  labels, and no longer count for or against a pin (ATmega328P-AU, W25Q32JV, W25Q128JV were held on "GND by 4/5").
+  labels. They confirm no pin, and in a sentence or a table's description they do not count against one either
+  (ATmega328P-AU, W25Q32JV, W25Q128JV were held on "GND by 4/5").
   Every number on the page now competes for a label, so a name beside pin 14 of a bigger outline is not taken for a
   name of this one.
 - Two ways a bigger package's drawing could pass for this part's are closed. The first row of a 16-pin outline
@@ -797,6 +798,29 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   asked for the drawing's spelling, and that word must stand by the pin. The comparison already took the two for one
   pin; the text check then looked for a word the page does not print. With the rails the other way round the text
   still refuses.
+- A drawing that spells its labels out still holds a wrong pin order. A regulator's outline labelled INPUT, GROUND,
+  OUTPUT confirmed no pin (a spelled-out word may be prose) and objected to none, so a symbol with IN and OUT
+  exchanged was confirmed by the other package's outline on the same page, which prints IN, GND, OUT in that other
+  order. A spelled-out word beside another pin's number in a drawing now counts against the symbol, unless it stands
+  in a sentence or in a table row that describes the pin.
+- A stray number beside the part's own outline no longer hides that outline. A 5-pin outline with "Figure 6" printed
+  beside it was taken for part of a 6-pin drawing and left out, labels and all, and the other package's outline on
+  the page then confirmed its own pinout for this part. A drawing is left out only when it is positively a bigger
+  package's: a two-row outline of more pins found whole, or a row that keeps counting past the last pin at its own
+  pitch. Any other drawing with the next number beside it confirms nothing, but its labels still object.
+- A page that also prints the pin names where no pin number stands confirms nothing. Where a datasheet draws the
+  numbers of this part's outline as curves, only the other package's outline has numbers in the text, and it
+  confirmed that package's pinout for this part. When at least half of the names also stand beyond the reach of
+  every printed number, outside sentences and described table rows, that page cannot confirm (another page can).
+- The bar or slash a page prints on a pin name is compared with the symbol. A symbol and a drawing read that both
+  lacked the active-low mark the page prints ("/CS", "/WP" and "/HOLD" on Winbond's W25Q32JV, the bar over RESET on
+  Atmel's outlines) were confirmed by that very page. For each label found by its pin number, the mark the page
+  prints (a leading "/", a trailing "#", a small n, a line drawn over the name, over one function of
+  "(PCINT5/RESET/ADC0/dW)", or beside a name set bottom to top) must now be the symbol's mark for that function. A
+  mark that cannot be told (the page's lines cannot be read, a trailing "*", a line over only part of a name) leaves
+  the page unable to confirm. Expect more holds where a datasheet read dropped a bar the page draws: such a symbol
+  was passed by the drawing check before and is now held with "RESET by pin 1 is printed active low (a bar, '/' or
+  '#'), the symbol's is not".
 
 ### Changed
 

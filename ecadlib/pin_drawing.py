@@ -1578,11 +1578,14 @@ def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=
         # a rail the comparison took for the drawing's by its class (KiCad's VCC, the drawing's VDD: _same_class) is
         # printed as the drawing spells it: that spelling is looked for, and placed by its pin below
         spelt = [(n, mapping[n] if n in mapping and _by_class(kind, s, mapping[n], pins, mapping) else s) for n, s in pins]
-        miss = text_names(texts, page_list, spelt, None if placed else data) if data is not None else \
-            "no PDF to check the names in"
-        if not miss:
-            miss = placed_names(data, page_list, mapping, dual=dual_row(packages) and len(mapping) % 2 == 0,
-                                quad=quad_row(packages), pins=pins) if placed is None else placed(mapping)
+        try:
+            miss = text_names(texts, page_list, spelt, None if placed else data) if data is not None else \
+                "no PDF to check the names in"
+            if not miss:
+                miss = placed_names(data, page_list, mapping, dual=dual_row(packages) and len(mapping) % 2 == 0,
+                                    quad=quad_row(packages), pins=pins) if placed is None else placed(mapping)
+        except Exception as e:                         # a page check that breaks confirms nothing
+            miss = f"the page's own text could not be checked ({type(e).__name__}: {str(e)[:120]})"
         if miss:
             return {"status": "unchecked", "why": miss}
     return {"status": "agreed", "why": f"{len(pins)} pins agree with the pinout drawing ({how})", "drawing": mapping,
