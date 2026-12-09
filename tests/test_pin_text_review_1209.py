@@ -5,8 +5,11 @@ The review made up pages on which the new rules of 2026-12-07 confirmed a pin li
 finding has its pages here, and they must stay held:
   2  a numbered legend ('1.Gate 2.Source 3.Drain') confirmed another package's order, an applications list, a note.
      No part of the 998-part replay was released through a legend, so legends are not read any more.
+  7  any 'a-b' first on a line became a run of pins ('1-4 Gbps', '10-20 mA'). A run is read only in a no-connect row.
+  8  a no-connect row that orders its pins tied ('N.C. Must be connected to ground') read like an agreement.
 """
 from ecadlib import pin_text as PT
+from tests.test_pin_text_reading_1207 import RTC, RTC_PINS
 
 
 def _status(text, pins, **k):
@@ -73,6 +76,51 @@ def test_a_table_beside_a_legend_is_still_read():
     assert _status(page, GSD, pin_count=3, blank=True) != "agreed"
     assert _status(page, [(1, "S"), (2, "G"), (3, "D")], pin_count=3, blank=True) == "agreed"
     assert not hasattr(PT, "_legends") and not hasattr(PT, "_legend_items")
+
+
+# ---- 7: a run of pins is read only in a no-connect row -----------------------------------------------------------------
+
+def test_a_run_before_any_other_word_is_no_row():
+    for line in ("1-4 Gbps data rate", "2-3 days lead time", "10-20 mA typical", "1-2 Tbsp", "10-30 sec", "4-48 MHz",
+                 "7-8 Bluetooth LE specification", "5-12 - spare", "7-8 OUT", "3-4 GND Ground", "1-3 VCC Supply"):
+        assert not PT._rows(line), (line, PT._rows(line))
+    # a footer '1-2 Chapter 1': the run is no number cell (the 1 after it is read as it always was)
+    assert all(c != "1-2" for _, nums in PT._rows("1-2 Chapter 1") for _, c in nums)
+    for line in ("5-12 N.C. No connection", "5-12 NC", "5-12 No connect", "5-12 Do not connect", "5-12 Reserved for future use",
+                 "N.C. 5-12", "No connect 5-12", "5\u201012 N.C.", "5\u221212 N.C.", "5\u201312 N.C."):
+        assert [nums for _, nums in PT._rows(line) if any(c == "5-12" for _, c in nums)], (line, PT._rows(line))
+
+
+def test_a_run_in_a_revision_note_or_a_named_run_changes_no_verdict():
+    table = "Pin Functions\nNO. NAME DESCRIPTION\n1 SW Switch node\n2 GND Ground\n3 VIN Input\n"
+    right, wrong = [(1, "SW"), (2, "GND"), (3, "VIN")], [(1, "VIN"), (2, "GND"), (3, "SW")]
+    for more in ("", "Revision history\n1-3 VIN Changed the pin name\n", "1-3 SW see the layout example\n"):
+        assert _status(table + more, right, pin_count=3) == "agreed", more
+        assert PT.check({1: table + more}, wrong, pin_count=3) == PT.check({1: table}, wrong, pin_count=3), more
+    # a row that names a run of pins ('1-4 GND') is not read: its pins are not confirmed by it (held, as before the run rule)
+    named = "Pin Functions\nPIN NAME DESCRIPTION\n1-4 GND Ground\n5 VIN Input\n6 EN Enable\n7 FB Feedback\n8 SW Switch\n"
+    pins = [(1, "GND"), (2, "GND"), (3, "GND"), (4, "GND"), (5, "VIN"), (6, "EN"), (7, "FB"), (8, "SW")]
+    assert _status(named, pins, pin_count=8) != "agreed"
+
+
+# ---- 8: a no-connect row that orders its pins tied ---------------------------------------------------------------------
+
+def test_a_no_connect_pin_that_must_be_tied_is_said_as_an_order():
+    # Maxim's DS3231: pins 5-12 'N.C. No connection. Must be connected to ground.'
+    v = PT.check({1: RTC.format(nc="No Connection. Must be connected to ground.")}, RTC_PINS, pin_count=16, blank=True)
+    assert v["status"] == "disagreed", v
+    assert "says pin 5, pin 6, pin 7, pin 8 ... must be connected" in v["why"] and "table names" not in v["why"], v
+    assert "Must be connected to ground" in v["why"] and "calls them not connected" in v["why"], v
+    v = PT.check({1: "IN 1 Input\nGND 2 Ground\nRESERVED 3 Must be tied to VIN\nOUT 4 Output\n"},
+                 [(1, "IN"), (2, "GND"), (3, "NC"), (4, "OUT")], pin_count=4)
+    assert v["status"] == "disagreed" and "says pin 3 must be connected ('RESERVED Must be tied to VIN')" in v["why"], v
+    # a row that names the pin otherwise is still said as a name
+    v = PT.check({1: "IN 1 Input\nGND 2 Ground\nEN 3 Enable\nOUT 4 Output\n"}, [(1, "IN"), (2, "GND"), (3, "NC"), (4, "OUT")],
+                 pin_count=4)
+    assert v["status"] == "disagreed" and "table names pin 3 EN" in v["why"], v
+    # 'may be tied', 'leave open': still a no-connect row
+    assert _status(RTC.format(nc="No connection. May be tied to ground or left open."), RTC_PINS, pin_count=16,
+                   blank=True) == "agreed"
 
 
 if __name__ == "__main__":

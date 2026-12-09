@@ -115,9 +115,11 @@ def _numbers(cell):
     return out
 
 
-# A cell that prints a run of pins ('5-12', '1,3-5'). It is a number cell only where a table puts its pin numbers:
-# first on the line ('5-12 N.C. No connection') or right after a no-connect name ('N.C. 5-12'), never further in
-# ('VCC supply current 25-100 uA' names no pin), and only when it runs upwards from a pin number (1 or more).
+# A cell that prints a run of pins ('5-12', '1,3-5'). It is a number cell only in a no-connect row, where a table
+# prints such a run: first on the line and then the no-connect name ('5-12 N.C. No connection'), or right after it
+# ('N.C. 5-12'); never before any other word ('1-4 Gbps data rate', '10-20 mA typical', a contents line '7-8 Bluetooth
+# LE', a footer '1-2 Chapter 1': review 2026-12-09, 7) nor further in ('VCC supply current 25-100 uA'), and only when
+# it runs upwards from a pin number (1 or more).
 _CELL_RUN = re.compile(r"^\d{1,3}(?:-\d{1,3})?(?:,\d{1,3}(?:-\d{1,3})?)*$")
 RUN_MOST = 64             # the longest run of pins one cell may print
 
@@ -132,15 +134,24 @@ def _run_cell(cell):
     return True
 
 
+def _nc_name(words):
+    """Are these words a no-connect name ('N.C.', 'No connect', 'Reserved')? A dash is none here ('- 1-32 MHz
+    oscillator' is a list's item)."""
+    name = " ".join(words)
+    return bool(words) and bool(_NC_ROW.match(name.strip(" .,;:()"))) and not _DASHES.match(name)
+
+
 def _number_cell(cells, i, started):
-    """Is cells[i] a pin-number cell? One number, a ball, a list of them; or a run of pins (_run_cell) where a
-    table's numbers stand."""
+    """Is cells[i] a pin-number cell? One number, a ball, a list of them; or a run of pins (_run_cell) in a
+    no-connect row."""
     c = cells[i]
     if _CELL_NUM.match(c):
         return True
-    name = " ".join(cells[:i])                         # (a dash is no name here: '- 1-32 MHz oscillator' is a list's item)
-    return _run_cell(c) and (i == 0 or not started and i <= 3 and bool(_NC_ROW.match(name.strip(" .,;:()")))
-                             and not _DASHES.match(name))
+    if not _run_cell(c):
+        return False
+    if i == 0:                                         # '5-12 N.C.', '5-12 No connect', '5-12 Do not connect'
+        return any(_nc_name(cells[1:j]) for j in (2, 3, 4))
+    return not started and i <= 3 and _nc_name(cells[:i])
 
 
 _LONE_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9+\-−–_/#~]{0,11}$")
@@ -695,22 +706,31 @@ def _quiet(quiet, pins, rows, col, pages, loose=(), cut=()):
         before = c[:nums[0][0]]
         return sum(1 for w in before if w in EMPTY) if any(w not in EMPTY for w in before) else 0
 
-    def nc_row(k):
-        """Is the row's whole name a no-connect one ('NC', 'N.C.', a dash, 'No internal connection')? Not a part of
-        it: 'EN - 3' is EN's row with a dash column, not a no-connect row."""
+    def nc_parts(k):
+        """A row whose whole name is a no-connect one ('NC', 'N.C.', a dash, 'No internal connection') -> (its name,
+        what it says after it), else None. Not a part of the name: 'EN - 3' is EN's row with a dash column."""
         c, nums = rows[k]
         before = [w for w in c[:nums[0][0]] if w not in EMPTY] or c[:nums[0][0]]
         after = c[nums[-1][0] + 1:]
         for name, rest in ([(before, after)] if before else [(after[:j], after[j:]) for j in (1, 2, 3)]):
-            if not name or not _NC_ROW.match(" ".join(name).strip(" .,;:()")):
-                continue
-            said = " ".join(rest)
-            if _TIE.search(said) and not _NOT_TIE.search(said):
-                return False                           # 'RESERVED 3 Must be tied to VIN': a pin that needs a net
-            if _DASHES.match(" ".join(name)) and said.strip(" .,;:()-\u2013\u2014\u2012") and not _NC_SAID.search(said):
-                return False                           # '- 3 Enable input': a dash for a name, and a function after it
-            return True
-        return False
+            if name and _NC_ROW.match(" ".join(name).strip(" .,;:()")):
+                return name, " ".join(rest)
+        return None
+
+    def tied(k):
+        """A no-connect name whose row orders the pin connected ('N.C. No connection. Must be connected to ground')."""
+        got = nc_parts(k)
+        return bool(got) and bool(_TIE.search(got[1])) and not _NOT_TIE.search(got[1])
+
+    def nc_row(k):
+        """Is the row a no-connect row: a no-connect name, and nothing after it that gives the pin a net?"""
+        got = nc_parts(k)
+        if not got or tied(k):
+            return False                               # 'RESERVED 3 Must be tied to VIN': a pin that needs a net
+        name, said = got
+        if _DASHES.match(" ".join(name)) and said.strip(" .,;:()-\u2013\u2014\u2012") and not _NC_SAID.search(said):
+            return False                               # '- 3 Enable input': a dash for a name, and a function after it
+        return True
     hit = [k for k in range(len(rows)) for n, nm, kind in names if has(k, n)
            and any(norm_name(c) == nm or kind and loose_class(norm_name(c)) == kind for c in cands(k))]
     if not hit:                                        # the table's rows are not found again: nothing was confirmed
@@ -728,7 +748,7 @@ def _quiet(quiet, pins, rows, col, pages, loose=(), cut=()):
     while hi + 1 < len(rows) and len(cells[hi + 1]) == wide and part(hi + 1) == own:
         hi += 1
     first = sum(1 for k in set(hit) if rows[k][1][0][0] == 0) * 2 > len(set(hit))     # the table prints the number first
-    named, blank, unseen, elsewhere = [], [], [], []
+    named, blank, unseen, elsewhere, must = [], [], [], [], []
     title = lambda k: " ".join(rows[k][0][:rows[k][1][0][0]] or rows[k][0][rows[k][1][-1][0] + 1:][:1])
     for n, nm in quiet:
         # another pin table on the page (two or more of the named pins agree in it too) that names this number
@@ -748,9 +768,17 @@ def _quiet(quiet, pins, rows, col, pages, loose=(), cut=()):
             continue                                   # no-connect rows only: confirmed
         c, nums = rows[other[0]]                       # a row that names it otherwise, whatever the rows beside it say
         what = title(other[0])
+        if nm and tied(other[0]):                      # the table's own 'N.C.' that must be tied (DS3231's pins 5-12):
+            must.append((f"pin {n}", " ".join((c[:nums[0][0]] + c[nums[-1][0] + 1:])[:9])))   # said as an order to
+            continue                                   # connect it, not as a name (review 2026-12-09, 8)
         if _NC_ROW.match(what.strip(" .,;:()")):       # a no-connect name, and a row that gives the pin a net or a function
             what += f" ('{' '.join(c[nums[-1][0] + 1:][:6])}')"
         (named if nm else blank).append(f"pin {n} {what}")
+    if must:
+        return {"status": "disagreed", "page": page,
+                "why": f"page {page}'s table says {', '.join(p for p, _ in must[:4])}{' ...' if len(must) > 4 else ''} "
+                       f"must be connected ('{must[0][1]}'), and the symbol calls "
+                       f"{'it' if len(must) == 1 else 'them'} not connected"}
     if named:
         return {"status": "disagreed", "page": page,
                 "why": f"page {page}'s table names {', '.join(named[:4])}, and the symbol calls "
