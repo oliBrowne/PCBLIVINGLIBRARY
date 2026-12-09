@@ -71,7 +71,12 @@ at: fix the answer (`assistant_answer`, `replace: true`) where the page shows th
 
 When ecadlib could not download a datasheet (some makers' sites refuse scripts, or the server runs `--offline`), the
 read says needs_pdf, with the file to save. Claude Code and Codex can usually download it themselves; otherwise save
-the PDF there and ask again. A datasheet you already have can go in your `[datasheet] folder` (see
+the PDF there and ask again. An assistant that cannot save files (Claude Desktop, claude.ai) hands it over with
+`put_datasheet` instead: a link ecadlib downloads with its usual checks, or the PDF itself as base64 (up to 24 MB).
+The same works for a part with no datasheet link at all (`assistant_reads` lists those under no_datasheet). It is
+saved only if it is a whole PDF that opens and names the part; the next `assistant_reads` then asks for the read with
+its pages. A scan with no text to check is saved too, but said unconfirmed, and the part stays held until you check
+the PDF is the part's. A datasheet you already have can go in your `[datasheet] folder` (see
 `ecadlib.toml`), named `<part number>.pdf`.
 
 A PDF that ecadlib got but that is broken (it does not open, or none of its pages can be drawn) is said as
@@ -275,7 +280,7 @@ ecadlib has about 50 tools. Frontier models handle that well. A small or local m
 | `--tools` | What the agent gets |
 |-----------|---------------------|
 | `all` (default) | every tool |
-| `core` | the BOM-to-library flow: status, upload, triage, librarian, held parts, candidates, sign-off, AI quote and read, footprint preview, job status, the three free-read tools, and the library into your tool: Altium 365 plan and push, `kicad_install`, `altium_dblib_sync` (26 tools) |
+| `core` | the BOM-to-library flow: status, upload, triage, librarian, held parts, candidates, sign-off, AI quote and read, footprint preview, job status, the three free-read tools, `put_datasheet`, and the library into your tool: Altium 365 plan and push, `kicad_install`, `altium_dblib_sync` (27 tools) |
 | `read-only` | only tools that change nothing |
 | `triage_bom,held_parts,...` | exactly these (you can mix them with the sets) |
 
