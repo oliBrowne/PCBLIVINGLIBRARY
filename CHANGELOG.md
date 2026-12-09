@@ -218,6 +218,7 @@ From the 2026-11-23 code review. None of these was seen being used.
 - **A height printed only as a nominal sets the 3D body's height**, with a note, instead of the family's default.
 - **A ROHM drawing page headed "Physical Dimension Tape and Reel Information" is sent to the datasheet read**; it
   was taken for a tape-and-reel page, so parts like BD33KA5WF were read without their package drawing.
+- **A drawing page whose only text is its dimension remark is sent** ("All dimensions are in mm, tolerance is ±0.1mm unless otherwise noted": XINGLIGHT XL-2835WWC-02 p7); a tape, reel or reliability page with the same remark is not.
 - **A librarian run with no API key uses the datasheet answers already saved.** Parts read earlier, by a paid
   read or by your assistant over MCP, said "needs datasheet reader (no API key)" on `librarian --refresh` without a
   key and lost the symbol and footprint the saved answer had built. They are built from the saved answer again, and
