@@ -59,3 +59,6 @@ def test_package_height_and_rating_columns_hold_nothing(tmp_path):
     lines = _read(tmp_path, "Designator,Qty,Value,Footprint,PART,Package,Height,Rating,Supplier Part Number\n"
                             "C1,1,4.7uF,0603,4.7uF,C_0603_1608Metric,0.85mm,10uF/16V,490-1234-1-ND\n")
     assert not lines[0].get("bom_hold"), lines
+    lines = _read(tmp_path, "Designator,Qty,Value,Footprint,PART,Info,Info,Info\n"      # (review 2026-12-06, round 2:)
+                            "C1,1,4.7uF,0603,4.7uF,C_0603_1608Metric,0.85mm,10uF/16V\n")  # the same cells under a
+    assert not lines[0].get("bom_hold"), lines                                           # header that says nothing
