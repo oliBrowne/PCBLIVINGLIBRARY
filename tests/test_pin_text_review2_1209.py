@@ -13,6 +13,7 @@ pin list that may not be the part's. Each finding has its pages here, and they m
   C   a footnote's mark glued to every name of the sibling's table ('IN+(1)') hid its rows from the guard.
   -   a page set aside for a rival said 'no pin table found' and the drawing check went on as if no table had been
       read. It is a doubt now, and it says which row.
+  -   a kept answer read back after another thread had emptied the store raised a KeyError.
   F2  a pin table titled for another device of the family ('Pin Functions: TL072x' for TL071CDR) is refused only when
       the check is told the part number; its laid-out reading now looks for the part's own title on every page, not
       only on the pages it read again.
@@ -309,6 +310,29 @@ def test_a_footnotes_mark_glued_to_the_siblings_names_does_not_hide_them():
     assert _two_readings(first, {1: "x", 2: table}, io, pin_count=4, blank=True)["status"] == "agreed"
     swapped = table + "Pin Functions - other\nNO. NAME\n1 IO(2)\n2 IO(1)\n3 GND\n4 VCC\n"
     assert _two_readings(first, {1: "x", 2: swapped}, io, pin_count=4, blank=True)["status"] != "agreed"
+
+
+# ---- a kept answer and a store that is emptied meanwhile -----------------------------------------------------------------
+
+class _Emptied(dict):
+    """A store that another thread empties right after this one has written to it."""
+
+    def __setitem__(self, key, value):
+        dict.__setitem__(self, key, value)
+        dict.clear(self)
+
+
+def test_a_kept_answer_is_handed_back_when_the_store_is_emptied_meanwhile():
+    """_loose_of looked a name up, kept its class, and read it back from the store: a KeyError when another thread
+    had emptied the store in between (the stores are emptied when they grow past their size). row_bars the same."""
+    saved = PT._LOOSE, PT._ROW_BARS, PT._row_bars
+    try:
+        PT._LOOSE, PT._ROW_BARS = _Emptied(), _Emptied()
+        PT._row_bars = lambda data, pins, pages: {"3": True}
+        assert PT._loose_of("VIN") == "vin" and PT._loose_of("XQZ") is None and PT._loose_of("VIN") == "vin"
+        assert PT.row_bars(b"%PDF-1.4 x", [(3, "RESET")]) == {"3": True}
+    finally:
+        PT._LOOSE, PT._ROW_BARS, PT._row_bars = saved
 
 
 # ---- F2: the part number, and a table titled for another device of the family ----------------------------------------------

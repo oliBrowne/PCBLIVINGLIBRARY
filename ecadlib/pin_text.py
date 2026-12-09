@@ -363,11 +363,14 @@ def _index(rows):
 
 
 def _loose_of(name):
-    if name not in _LOOSE:
+    """loose_class, kept by the name (_LOOSE). The answer is handed back from a local: another thread may empty the
+    store between the look and the read (review 2026-12-09, round 2: a KeyError then)."""
+    got = _LOOSE.get(name, _LOOSE)                     # (the store itself: not kept yet; None is an answer too)
+    if got is _LOOSE:
         if len(_LOOSE) > KEPT:
             _LOOSE.clear()
-        _LOOSE[name] = loose_class(name)
-    return _LOOSE[name]
+        got = _LOOSE[name] = loose_class(name)
+    return got
 
 
 def _naming(rows, name, loose=False, more=(), index=None):
@@ -2195,11 +2198,12 @@ def row_bars(pdf_bytes, pins, pages=None):
         return {}
     key = (hashlib.sha256(bytes(pdf_bytes)).hexdigest(), tuple(pages) if pages else None,
            tuple((str(n), str(nm)) for n, nm in pins))
-    if key not in _ROW_BARS:
+    got = _ROW_BARS.get(key)
+    if got is None:                                    # (handed back from a local, as _loose_of does)
         if len(_ROW_BARS) > 32:
             _ROW_BARS.clear()
-        _ROW_BARS[key] = _row_bars(pdf_bytes, pins, pages)
-    return dict(_ROW_BARS[key])
+        got = _ROW_BARS[key] = _row_bars(pdf_bytes, pins, pages)
+    return dict(got)
 
 
 _ROW_BARS = {}
