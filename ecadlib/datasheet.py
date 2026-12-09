@@ -4823,19 +4823,35 @@ def a_notice(texts):
     return why and why.replace("not a datasheet", "a notice, not a package drawing")
 
 
+def running_on(before, line):
+    """Does `line` go on with a sentence the line before it began? It starts with a lower-case letter, and `before` is
+    running text cut off mid-sentence: four words or more, 30 characters or more, ending on a lower-case letter (no
+    full stop, colon or comma). ICM-42688-P (2026-12-09): "designated by InvenSense in writing as subject to a" /
+    "specified Product / Process Change Notification Method". A title never starts so; nor does a line after a blank
+    line, a name ("Example Corp"), a salutation ("Dear valued customer") or a sentence that ended."""
+    before, line = str(before or "").strip(), str(line or "").strip()
+    return line[:1].isalpha() and line[:1].islower() and len(before.split()) >= 4 and len(before) >= 30 \
+        and before[-1:].isalpha() and before[-1:].islower()
+
+
 def not_a_datasheet(texts, rx=OTHER_DOC):
     """The reason when a PDF's first page opens as another kind of document (a heading in its first 400 characters: a
     change or discontinuation notice, a letter, a development board's sheet, a user guide or application note), else
     None. A heading is a line that starts with the phrase, or a short line (60 characters or less) that holds it; a
-    datasheet's "Evaluation Kit Available" banner or "see application note" link does not count.
+    datasheet's "Evaluation Kit Available" banner or "see application note" link does not count, nor does a line that
+    goes on with a running sentence (running_on: a datasheet's legal note wrapped as "... subject to a" / "specified
+    Product / Process Change Notification Method").
     Web searches found these for parts in the 2026-10-23 run: AUIPS6011R an Infineon product discontinuation, DNA40U2200GU
     a Littelfuse order-quantity notification, EPM1270M256 the MAX II development board sheet; none has a drawing."""
     first = (list(texts or []) or [""])[0] or ""
+    before = ""
     for line in first[:400].splitlines():
         line = line.strip()
         m = rx.search(line)
-        if m and len(line) <= 90 and (m.start() == 0 or len(line) <= 60) and not POINTER.search(line):
+        if m and len(line) <= 90 and (m.start() == 0 or len(line) <= 60) and not POINTER.search(line) \
+                and not running_on(before, line):
             return f"the PDF opens as \"{m.group()}\", not a datasheet"
+        before = line
     return None
 
 
