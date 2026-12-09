@@ -253,9 +253,30 @@ def _terminal_symbol(cells, i):
     return word[0] == c[0].lower() or c[0] == "K" and word.startswith("cathode")
 
 
+_ROWS = {}                 # a page's text -> (its rows, their line numbers)
+_WINDOWS = {}              # a line's name words -> (the names they may spell, the names they may start with)
+_LOOSE = {}                # a name -> its loose class
+KEPT = 50000               # how many of each are kept (review 2026-12-09, 6: a PDF's pages are read once for the first
+#                            reading and once more for the second, each page's rows again for every pin and every check)
+
+
 def _rows(text, at=None):
     """Lines of a page -> [(joined name candidates, [cells that are pin-number cells])]. at: a list that is given
-    each row's line number (in _joined_lines)."""
+    each row's line number (in _joined_lines). A page's rows are read once and kept (_ROWS): the list handed out is
+    the caller's own, its rows are not to be changed."""
+    key = text if isinstance(text, str) else str(text or "")
+    got = _ROWS.get(key)
+    if got is None:
+        if len(_ROWS) > KEPT // 100:
+            _ROWS.clear()
+        got = _ROWS[key] = _read_rows(key)
+    if at is not None:
+        at.extend(got[1])
+    return list(got[0])
+
+
+def _read_rows(text):
+    """_rows' reading of one page: (its rows, the line number of each)."""
     rows, where = [], []
     lines = _joined_lines(text)
     named = []                                         # (row, how many of its number cells are plain numbers)
@@ -305,54 +326,99 @@ def _rows(text, at=None):
         for r, k in reversed(named):                   # names, not a second column of balls: the row read that way too
             rows.insert(r + 1, (rows[r][0], rows[r][1][:k]))
             where.insert(r + 1, where[r])
-    if at is not None:
-        at.extend(where)
     if any(len(n) >= 2 and n[0][0] == 0 and n[1][0] == 1 and n[0][1].isdigit() and n[1][1].isdigit() for _, n in rows):
         for k, (cells, nums) in enumerate(rows):       # a table with two number columns: the dash that leads a row is
             if cells[0] in EMPTY and nums[0][0] == 1:  # the first column's empty cell ("- 3 CE": no such pin in that
                 rows[k] = (cells, [(0, "")] + nums)    # package), not the row's name
-    return rows
+    return rows, where
 
 
-def _named_rows(rows, name, loose=False, more=()):
-    """Which lines name `name`: [bool], one for each of `rows` and then of `more`. The name is printed before the
-    line's numbers ("OUT A 1 1 O ...": any one to three words of them) or after them ("1 OUT A ...": of the first
-    three words). loose: the name may be matched by its class (loose_names), but only when no line of `rows` prints
-    it letter for letter. more: lines matched the same way that do not count as printing it."""
+def _windows(words):
+    """The names a line's name words may spell: any one to three of them in a row, joined (norm_name), and those of
+    them that start with the first word. Kept by the words (_WINDOWS)."""
+    key = tuple(words)
+    got = _WINDOWS.get(key)
+    if got is None:
+        if len(_WINDOWS) > KEPT:
+            _WINDOWS.clear()
+        got = _WINDOWS[key] = (
+            frozenset(norm_name("".join(words[k:j])) for k in range(len(words)) for j in range(k + 1, min(len(words), k + 3) + 1)),
+            frozenset(norm_name("".join(words[:j])) for j in range(1, min(len(words), 3) + 1)))
+    return got
+
+
+def _index(rows):
+    """What each line of `rows` may be named, to look a name up in: ({name: [lines]}, the same for the names that
+    start a line's words, {loose class: lines}: filled when first asked for). The name is printed before the line's
+    numbers ("OUT A 1 1 O ...": any one to three words of them) or after them ("1 OUT A ...": of the first three
+    words)."""
+    named, lead = {}, {}
+    for k, (cells, nums) in enumerate(rows):
+        every, first = _windows(cells[:nums[0][0]] or cells[nums[-1][0] + 1:][:3])
+        for w in every:
+            named.setdefault(w, []).append(k)
+        for w in first:
+            lead.setdefault(w, []).append(k)
+    return named, lead, {}
+
+
+def _loose_of(name):
+    if name not in _LOOSE:
+        if len(_LOOSE) > KEPT:
+            _LOOSE.clear()
+        _LOOSE[name] = loose_class(name)
+    return _LOOSE[name]
+
+
+def _naming(rows, name, loose=False, more=(), index=None):
+    """The lines that name `name`, as their numbers in `rows` followed by `more`, in order. loose: the name may be
+    matched by its class (loose_names), but only when no line of `rows` prints it letter for letter. more: lines
+    matched the same way that do not count as printing it. index: _index of rows + more, when the caller has it."""
+    named, lead, kinds = index or _index(list(rows) + list(more))
     target = norm_name(name)
+    hit = set(named.get(target, ()))
     # 'GATE' is the 'G' of a transistor's drawing, and back; but only as the row's own name, its leading words (D2 F7:
     # 'ID drain current VGS = 5 V', a spec line, 'named' D on 5)
-    alts = TERMINAL_ALT.get(target, set())
-    named, lead = [], []
-    for cells, nums in list(rows) + list(more):
-        first = nums[0][0]
-        words = cells[:first]                          # the name is printed before the numbers ("OUT A 1 1 O ...")
-        if not words:                                  # or after them ("1 OUT A ...": number first)
-            words = cells[nums[-1][0] + 1:][:3]
-        named.append({norm_name("".join(words[k:j])) for k in range(len(words)) for j in range(k + 1, min(len(words), k + 3) + 1)})
-        lead.append({norm_name("".join(words[:j])) for j in range(1, min(len(words), 3) + 1)})
-    hits = [target in c or bool(alts & d) for c, d in zip(named, lead)]
+    for alt in TERMINAL_ALT.get(target, ()):
+        hit.update(lead.get(alt, ()))
+    if not loose:
+        return sorted(hit)
     if target in ("+", "-"):                           # a bare sign is printed only as a whole name: the '-' cell
         exact = any(norm_name("".join(c[:n[0][0]] or c[n[-1][0] + 1:][:3])) == target   # of '15 IN2 -' in a
                     and all(re.fullmatch(r"[\d,]+", x) for _, x in n) for c, n in rows)        # drawing is IN2-'s
     else:
-        exact = any(hits[:len(rows)])
-    kind = loose_class(target) if loose and not exact else None
-    return [hit or bool(kind and any(loose_class(c) == kind for c in cand)) for cand, hit in zip(named, hits)]
+        exact = any(k < len(rows) for k in hit)
+    kind = None if exact else _loose_of(target)
+    if kind:
+        if not kinds:                                  # the lines by the class of each name they may spell
+            for w, ks in named.items():
+                if _loose_of(w):
+                    kinds.setdefault(_loose_of(w), set()).update(ks)
+            kinds[None] = ()
+        hit.update(kinds.get(kind, ()))
+    return sorted(hit)
 
 
-def _find(rows, name, num, found=None, loose=False):
-    """Columns (index among the line's number cells) where `num` is printed on a line that names `name`
-    (_named_rows), and whether the name was printed at all (with any numbers). found: {column: [the line's number
-    cells]} of the lines that matched, for the variant check in check(). loose: the name may be matched by its
-    class (loose_names), but only when no line of the page prints it letter for letter."""
-    cols, seen = set(), False
-    for (cells, nums), hit in zip(rows, _named_rows(rows, name, loose)):
-        if not hit:
-            continue
+def _named_rows(rows, name, loose=False, more=(), index=None):
+    """Which lines name `name` (_naming): [bool], one for each of `rows` and then of `more`."""
+    out = [False] * (len(rows) + len(more))
+    for k in _naming(rows, name, loose, more, index):
+        out[k] = True
+    return out
+
+
+def _find(rows, name, num, found=None, loose=False, index=None):
+    """Columns (index among the line's number cells) where `num` is printed on a line that names `name` (_naming),
+    and whether the name was printed at all (with any numbers). found: {column: [the line's number cells]} of the
+    lines that matched, for the variant check in check(). loose: the name may be matched by its class
+    (loose_names), but only when no line of the page prints it letter for letter. index: _index(rows), when the
+    caller looks many names up in the same rows."""
+    cols, seen, num = set(), False, str(num)
+    for k in _naming(rows, name, loose, index=index):
         seen = True
+        nums = rows[k][1]
         for col, (_, c) in enumerate(nums):
-            if c and str(num) in _numbers(c):
+            if c and num in _numbers(c):
                 cols.add(col)
                 if found is not None:
                     found.setdefault(col, [x for _, x in nums])
@@ -898,8 +964,8 @@ def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), b
         rows = _figure_rows(text) if drawn else _rows(text)
         if not rows:
             continue
-        lines = [{} for _ in pins]
-        per = [_find(rows, nm, n, f, loose=norm_name(nm) in loose) for (n, nm), f in zip(pins, lines)]
+        lines, index = [{} for _ in pins], _index(rows)
+        per = [_find(rows, nm, n, f, loose=norm_name(nm) in loose, index=index) for (n, nm), f in zip(pins, lines)]
         named = sum(1 for _, seen in per if seen)
         if named < len(pins):
             if best is None or named > best[1]:
@@ -945,8 +1011,9 @@ def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), b
         pages = sorted((page_texts or {}).items())
         for (pa, ta), (pb, tb) in zip(pages, pages[1:]):
             rows = _rows(ta) + _rows(tb) if pb == pa + 1 else []
-            lines = [{} for _ in pins]
-            per = [_find(rows, nm, n, f, loose=norm_name(nm) in loose) for (n, nm), f in zip(pins, lines)] if rows else []
+            lines, index = [{} for _ in pins], _index(rows)
+            per = [_find(rows, nm, n, f, loose=norm_name(nm) in loose, index=index)
+                   for (n, nm), f in zip(pins, lines)] if rows else []
             common = set.intersection(*[cols for cols, _ in per]) if per else set()
             if common and not variant_columns(lines, min(common), most, _span(rows, lines, min(common))):
                 agreed = {"status": "agreed", "page": pa, "column": min(common), "pins": len(pins),
@@ -1588,10 +1655,10 @@ def _rival_table(rows, cut, pins, col, most=0, loose=()):
     pins = [(str(n).strip(), str(nm or "").strip()) for n, nm in pins]
     numbers = {n for n, _ in pins}
     side = [r for cells, nums in rows for r in _beside(cells, nums, numbers, most)]
-    hits = {}
+    hits, index = {}, _index(list(rows) + side)
     for _, nm in pins:
         if norm_name(nm) not in hits:
-            hits[norm_name(nm)] = _named_rows(rows, nm, norm_name(nm) in loose, side)
+            hits[norm_name(nm)] = _named_rows(rows, nm, norm_name(nm) in loose, side, index)
     given = {}                                         # name -> the numbers the read gives it
     for n, nm in pins:
         given.setdefault(norm_name(nm), set()).add(n)

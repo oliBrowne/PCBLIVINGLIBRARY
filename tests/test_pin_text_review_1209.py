@@ -14,6 +14,8 @@ finding has its pages here, and they must stay held:
      table's title no longer settles which of two tables is the part's.
   4  ... and the guard crashed on a second table that writes G/D/S for Gate/Drain/Source.
   5  a doubt or a disagreement of the laid-out reading was thrown away; it is a doubt now.
+  6  the second reading read every page's rows again, and every row's name again for every pin (STM32G071RBT6's 64
+     pins: 27 s -> 48 s). A page's rows are kept, and its names are looked up in an index made once.
   7  any 'a-b' first on a line became a run of pins ('1-4 Gbps', '10-20 mA'). A run is read only in a no-connect row.
   8  a no-connect row that orders its pins tied ('N.C. Must be connected to ground') read like an agreement.
 """
@@ -342,6 +344,52 @@ def test_a_doubt_of_the_laid_out_reading_is_a_doubt():
     # a page laid out that does not name the pins is no doubt: the first reading's verdict stands as it was
     v = _two_readings(first, {1: "x", 2: "PIN NAME FUNCTION\n1 A Input\n2 B Input\n3 Y Output\n"}, pins, pin_count=5, blank=True)
     assert v["status"] == "unchecked" and not v.get("doubt"), v
+
+
+# ---- 6: a page is read once ------------------------------------------------------------------------------------------
+
+def test_a_pages_rows_are_read_once_for_both_readings():
+    pins = [(1, "IN"), (2, "GND"), (3, "EN"), (4, "NC"), (5, "OUT")]
+    good = "PIN NAME FUNCTION\n1 IN Input\n2 GND Ground\n3 EN Enable\n4 NC No connection\n5 OUT Output\n"
+    first = {1: "Features\n1 A of output current\n", 2: "PIN NAME\nIN\nGND\nEN\nOUT\n", 3: "Limits\nIN 6 V\nEN 6 V\n", 4: "Notes\n2 of 3\n"}
+    read, real = [], PT._read_rows
+    PT._ROWS.clear()
+    PT._read_rows = lambda text: read.append(text) or real(text)
+    try:
+        v = _two_readings(first, {**first, 2: good}, pins, pin_count=5, blank=True)
+    finally:
+        PT._read_rows = real
+    assert v["status"] == "agreed" and "laid out" in v["where"], v
+    assert sorted(read) == sorted(set(first.values()) | {good}), read      # five texts, each read once
+    # the rows handed out are the caller's own list: emptying it does not empty the page for the next reader
+    rows = PT._rows(good)
+    assert len(rows) == 5
+    rows.clear()
+    at = []
+    assert len(PT._rows(good, at)) == 5 and at == [1, 2, 3, 4, 5]
+
+
+def test_a_name_looked_up_in_the_pages_index_is_found_as_before():
+    """_find with the page's index (made once for all pins) and without it (made for the one name) say the same, for
+    names matched letter for letter, by a terminal's letter and by class."""
+    pages = (BAS16, BCM847, PUMH11, RTC, S511 + S512, _beside(L511, R512),
+             "PIN NAME\n1 IN+ Noninverting input\n2 V- Negative supply\n3 IN- Inverting input\n4 OUT Output\n5 V+ Positive supply\n",
+             "Pin Symbol Description\n1 G gate\n2 S source\n3 D drain\nVDS drain-source voltage 20 V\n",
+             "IN 1 3\nGND 2 2\nEN 3 1\nOUT 5 5\n15 IN2 -\n- 4 NC\n")
+    names = ["A1", "K", "E1", "GND", "I1", "32kHz", "VCC", "N.C.", "VDD", "IN+", "IN-", "OUT", "+", "-", "V+", "V-", "VI", "VO",
+             "Gate", "Source", "Drain", "G", "S", "D", "EN", "IN2", "NOSUCH"]
+    seen = 0
+    for text in pages:
+        rows = PT._rows(text)
+        index = PT._index(rows)
+        for name in names:
+            for loose in (False, True):
+                for num in ("1", "3", "5"):
+                    a, b = {}, {}
+                    assert PT._find(rows, name, num, a, loose=loose) == PT._find(rows, name, num, b, loose=loose, index=index)
+                    assert a == b, (text, name, num, loose)
+                    seen += bool(a)
+    assert seen > 40, seen
 
 
 if __name__ == "__main__":
