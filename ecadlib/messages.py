@@ -213,6 +213,9 @@ CODES = {
     "footprint.not_a_number": ("The footprint has a position or size that is not a number (nan / inf).",
                                "Read the land pattern again from the datasheet, or pick another footprint.",
                                [r"is not a number \(nan / inf\)"]),
+    "footprint.too_far": ("The footprint has a position or size over a metre: no footprint is that big.",
+                          "Check the unit of the land pattern (mils read as mm?), or pick another footprint.",
+                          [r"over \S+ mm: no footprint is that"]),
     "librarian.read_lead_no_pad": ("The footprint built has no pad for {lead}, which the datasheet's read lists; it "
                                    "was built from the package the BOM or the part search names.",
                                    "Check the package against the datasheet, then fix the BOM's footprint or release "

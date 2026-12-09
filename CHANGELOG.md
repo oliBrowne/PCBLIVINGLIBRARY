@@ -225,6 +225,15 @@ From the 2026-11-23 code review. None of these was seen being used.
   with the wrong MPN and footprint. An `.xlsx` cell with a carriage return or tab (Excel stores `_x000D_`,
   `_x0009_`) is read as Excel shows it, not with `_x000D_` on the end of the part number. A Qty or designator cell
   of thousands of pasted digits is read as text; it ended triage with an internal error.
+- **Footprint generator limits, from a property-based fuzz hunt (2026-12-06).** A hand-written or read package spec
+  with a gross slip was built as given, or hung the generator. Now refused with the reason: a nominal outside its
+  own min and max (a 100 mm body on a D_SMA), a maker's land, tab or second lead span over 60 mm, a footprint over
+  300 mm across or from its origin (`center_at`, a header pitch typed in mils, `courtyard_excess`), a pad table pad
+  or hole under 0.05 mm, more than 5000 table pads, 200 header rows or 2500 thermal vias on a pad. The pad table
+  check no longer divides by a zero pitch or builds every number up to a 16-digit pad number, and the footprint
+  checker refuses a coordinate over a metre (it walked the silk line for minutes, then passed it). A maker's land
+  whose pads sit past the leads by more than their own length is refused on every path, not only in a datasheet
+  read. All shipped specs and standard packages build byte for byte as before.
 - **Datasheet reads see what each dimension means for each package type.** The read's schema kept only the first
   sentence of each dimension's description, so a gull-wing part (DPAK, SOIC) was told only the chip meaning of
   body length; it now carries the whole description (gull-wing body length runs along the pin rows).

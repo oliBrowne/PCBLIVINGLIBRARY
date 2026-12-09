@@ -52,6 +52,7 @@ EXAMPLES = {
     "footprint.pad_outside": "footprint: courtyard: pad 7 sticks out of the courtyard outline",
     "footprint.courtyard_open": "footprint: courtyard: courtyard is not a closed outline",
     "footprint.not_a_number": "footprint: geometry: pad 3 has a position or size that is not a number (nan / inf)",
+    "footprint.too_far": "footprint: geometry: pad 3 has a position or size over 1000 mm: no footprint is that big (a unit or a slipped digit?)",
     "footprint.other": "footprint: fab: something new",
     "height.missing": "height: no 3D height (no 3D body and no HEIGHT)",
     "height.out_of_range": "height: 3D height 2.10 mm outside 0.8-1.45 mm for ^SOT-23",
