@@ -27,7 +27,9 @@ CAT_REF = {"Resistors": "R", "Capacitors": "C", "Inductors": "L", "Diodes": "D",
            "Connectors": "J", "ICs": "U", "Misc": "U", "Thermistors": "TH",
            "Varistors": "RV"}
 PASSIVES = ("Resistors", "Capacitors", "Inductors")          # the categories with a generic symbol and a synthetic name
-DEFAULT_SOURCES = ("kicad", "easyeda", "standard", "datasheet")   # standard: ecadlib.stdparts (offline, before Claude)
+DEFAULT_SOURCES = ("kicad", "standard", "datasheet", "easyeda")   # standard: ecadlib.stdparts (offline, before Claude)
+# easyeda last (Oliver 2026-12-07): every EasyEDA conversion is held for a person's look, so it builds only what no
+# other source could; the librarian asks it last whatever the order (librarian.build_order)
 # store: the shared store of checked parts (ecadlib.store_client). Never in the default order and never written by
 # `ecadlib init`: it runs first by itself whenever [store] url is set (accept = "off" turns it off); an explicit order
 # may name it (harmless)
@@ -105,6 +107,9 @@ DEFAULTS = {
                   # the second search, for a package drawing the datasheet does not have (after a read that left a
                   # dimension blank): billed like the first; off by default
                   "web_search_package": False,
+                  # ... and, with web_search on, for the pin-out file of a ball-grid part (an FPGA, a CPLD) whose
+                  # datasheet has no ball map: one search when its product page links none; billed like the first
+                  "web_search_pinout": True,
                   # last: open the link in your own browser and take the PDF from Downloads ("auto": when a person is
                   # watching the run in a terminal; "off"), waiting this long; "" = the system Downloads folder
                   "handoff": "auto", "handoff_wait_s": 180, "downloads_folder": "",
@@ -242,9 +247,9 @@ def read_file(f):
     f = Path(f)
     data = f.read_bytes()
     try:
-        if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
-            return data.decode("utf-16")
-        return data.decode("utf-8-sig")
+        text = data.decode("utf-16") if data[:2] in (b"\xff\xfe", b"\xfe\xff") else data.decode("utf-8-sig")
+        return text.replace("\r\n", "\n").replace("\r", "\n")   # as read_text does: Windows writes CRLF, and a
+        #                                                          caller that compares or rewrites the text must not see it
     except UnicodeDecodeError as e:
         raise RulesError(f"{f}: not UTF-8 text (byte {e.start}: {data[e.start:e.start + 1]!r}); save it as UTF-8 "
                          "(Notepad: Save as, Encoding UTF-8)") from None
@@ -1043,6 +1048,10 @@ HELP = {
                             "$0.03 a part), counted in max_cost_usd (on by default; false = never search)",
     "datasheet.web_search_package": "also search for a package drawing the datasheet does not have, after a read that left "
                                     "a dimension blank; billed like the datasheet search (off by default)",
+    "datasheet.web_search_pinout": "with web_search on, also search for the maker's pin-out file of a ball-grid part "
+                                   "(an FPGA or CPLD) whose datasheet has no ball map, when its product page links "
+                                   "none; billed like the datasheet search; a file that reads is kept, a search that "
+                                   "found none is not made again for 30 days (on by default)",
     "datasheet.web_search_model": "model for the web search (\"\" = claude-haiku-5-5)",
     "datasheet.web_search_max_uses": "most searches per part (default 3; 0 = none)",
     "datasheet.cross_check_model": "model for the second read (\"\" = the model whose answer is checked; endpoint:model works)",

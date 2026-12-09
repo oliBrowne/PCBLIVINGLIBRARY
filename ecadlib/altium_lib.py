@@ -135,17 +135,25 @@ def storable(s):
     return "".join(out)
 
 
+class Unstorable(ValueError):
+    """A name, pin number or symbol the Altium library format cannot hold: the person's input, said in plain words
+    (cliutil.friendly: exit 2), not an internal error with a bug report."""
+    plain_error = True
+    hint = ("Altium library files hold Western (Windows-1252) text and 16-bit pin places: rename it with plain "
+            "letters, digits and signs, or split a very large symbol into parts")
+
+
 def lib_name(s):
     """Library entry name as Altium stores it (cp1252 in the binary records). 'Ω' becomes 'Ohm';
     anything else cp1252 can't hold is an error rather than a silent '?' that makes the entry unreadable."""
     s = storable(s)
     bad = re.search(r"[\x00-\x1f\x7f]", s)
     if bad:                                   # a line break would add a ghost entry to the line-based TOC streams
-        raise ValueError(f"name {s!r} has a line break or control character ({bad.group()!r}); rename it")
+        raise Unstorable(f"name {s!r} has a line break or control character ({bad.group()!r}); rename it")
     try:
         s.encode("cp1252")
     except UnicodeEncodeError as e:
-        raise ValueError(f"name {s!r} has characters Altium libraries can't store ({s[e.start:e.end]!r}); rename it") from None
+        raise Unstorable(f"name {s!r} has characters Altium libraries can't store ({s[e.start:e.end]!r}); rename it") from None
     return s
 
 
@@ -156,7 +164,7 @@ def pin_number(s, what="pin number"):
     try:
         s.encode("cp1252")
     except UnicodeEncodeError as e:
-        raise ValueError(f"{what} {s!r} has characters Altium libraries can't store ({s[e.start:e.end]!r}); rename it") from None
+        raise Unstorable(f"{what} {s!r} has characters Altium libraries can't store ({s[e.start:e.end]!r}); rename it") from None
     return s
 
 
@@ -753,6 +761,10 @@ def pin_rec(num, name, etype, orient, x, y, length, show=True, hidden=False, par
                       f"(e.g. 'F' for 'Φ')", PinNameWarning, stacklevel=2)
     cong = orient | 0x20 | (0x04 if hidden else 0) | (0x08 if sn else 0) | (0x10 if sd else 0)   # 0x04 hidden, 0x08 name, 0x10 number
     d = enc(desc)[:255]
+    if not all(isinstance(v, int) and -32768 <= v <= 32767 for v in (x, y, length)) or not 0 <= part <= 32767:
+        # the pin record holds 16-bit places: a symbol of many thousands of pins in one part does not fit
+        raise Unstorable(f"pin {num} would sit at ({x}, {y}) in part {part}: too large for one Altium symbol (a place "
+                         "is at most 32767 either way); split the symbol into more parts (ecadlib symbol --split N)")
     b = struct.pack("<iBhB4B", 2, 0, part, mode, *symbols) + bytes([len(d)]) + d      # owner part, display mode, symbols, description
     b += struct.pack("<BBBhhhI", 1, ETYPE[etype], cong, length, x, y, 0)
     strs = [enc(s)[:255] for s in (name, pin_number(num), "", "|&|", "")]       # Pascal short strings
@@ -969,7 +981,6 @@ def relink_schlib(path, old, new):
     """Point the footprint links (RECORD=45) of a .SchLib on disk that name footprint `old` at `new`, and its recipe's
     FOOTPRINTLINK lines: write_schlib(dict(sym, footprint=new)) for a file whose symbol dicts are gone (resolve).
     Nothing else in the file changes. -> True when a link was changed."""
-    import olefile
     from .fsutil import write_bytes_atomic
     from . import altium_native as AN
     path, old, new = Path(path), lib_name(old), lib_name(new)
@@ -1125,12 +1136,27 @@ def parse_pcb_data(d):
 MODEL_CAP = 64 * 2 ** 20                     # bytes an embedded 3D model may unpack to
 
 
+OLEFILE_MISSING = ("the Python package olefile is not installed, and reading Altium .SchLib, .PcbLib and .SchDoc files "
+                   "needs it: pip install olefile (it comes with ecadlib; `ecadlib doctor` checks every package)")
+
+
+def olefile_module():
+    """import olefile, or ModuleNotFoundError that says plainly what is missing and how to get it: a bare "No module
+    named 'olefile'" from deep inside a read said neither (the MCP server reported it as an internal error, 2026-12-07)."""
+    try:
+        import olefile
+    except ImportError as e:
+        raise ModuleNotFoundError(OLEFILE_MISSING, name="olefile") from e
+    return olefile
+
+
 def ole_open(path):
     """olefile.OleFileIO(path), refused (ValueError) when a stream says it is bigger than the whole file: olefile reads a
     stream's whole declared size when it is opened, following its sector chain, so a 100 kB file whose chain loops
     back on itself and whose size says 1 GB took 2.35 GB and 14 s before failing. Every stream (the root entry holds
     the mini stream) fits in the file, so no chain is followed further than the file is long."""
-    import olefile, os
+    import os
+    olefile = olefile_module()
     limit = os.path.getsize(path)
     with open(path, "rb") as f:                   # MS-CFB 2.2: 512 / 4096-byte sectors, 64-byte mini sectors; olefile
         head = f.read(34)                         # only warns, then reads a 2**34-byte sector (MemoryError)

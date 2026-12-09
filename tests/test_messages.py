@@ -24,6 +24,7 @@ EXAMPLES = {
                                "FILE.pdf --part LTM4671`)",
     "files.missing": "files: footprint file missing: /srv/ws/models/PcbLib/X.PcbLib",
     "files.unreadable": "files: symbol file does not read back (ValueError: library is empty)",
+    "files.missing_package": "files: footprint file not checked: the Python package olefile is not installed (pip install olefile)",
     "pins.no_pins": "pins: symbol has no pins",
     "pins.no_pads": "pins: footprint has no pads",
     "pins.pin_without_pad": "pins: symbol pins without a pad: 5-8",
@@ -107,6 +108,10 @@ EXAMPLES = {
     "datasheet.archived": "datasheet from the Internet Archive's copy of https://x/a.pdf saved 2022-04-13 (the link gave no PDF "
                           "here): the maker may have a newer revision; check the package drawing against the current datasheet",
     "datasheet.some_pages": "only some pages were sent (pages 1-4 of 40): check nothing was missed",
+    "datasheet.pinout_file": "the pins came from the maker's pin-out file https://www.latticesemi.com/view_document?"
+                             "document_id=49386 (sheet HX8K, column 'BG121'): check it is this part's pin-out",
+    "datasheet.pinout_missing": "no pin-out file: the datasheet names few of the package's balls, and https://docs.altera."
+                                "com/x: the file does not name EPM240",
     "datasheet.outline_doc": "the package drawing came from 98ASS23174W (https://www.nxp.com/docs/en/package-information/"
                              "98ASS23174W.pdf), appended from page 55: check it is this part's package",
     "datasheet.outline_missing": "the datasheet has no drawing of this package, only its document number: 98ASS23174W (named "
@@ -123,12 +128,31 @@ EXAMPLES = {
                                  "3 K, second read 1 K, 3 A): check the symbol and the pads against the datasheet",
     "datasheet.not_this_part": "datasheet: a person confirms the PDF read is this part's (the datasheet does not seem to "
                                "name this part)",
+    "datasheet.assistant_read": "datasheet: a person compares this read with the PDF (your assistant read it, so its own "
+                                "review is not an independent check)",
     "datasheet.maker_land_waiting": "maker land: waiting for your assistant's second read: Q1-check-abc (see READ_ME.md "
                                     "there); the maker's land replaces the standard land Package_TO_SOT_SMD:SOT-23 when "
                                     "that read agrees with it pad by pad",
     "datasheet.standard_land": "standard land: the datasheet read identified SOIC-8_3.9x4.9mm_P1.27mm (8 pins, pitch 1.27, body "
                                "3.9 x 4.9 -> SOIC-8_3.9x4.9mm_P1.27mm); the read left terminal_length blank, so the checked "
                                "standard land was used. Check the package code on the drawing is this one",
+    "datasheet.dip_rescue": "standard land: KiCad's DIP-40_W15.24mm_Socket (40 pins, body 13.97 x 52.58); the datasheet "
+                            "draws no outline of this DIP, only its body size; a plain DIP's land is fixed by its pin "
+                            "count and rows. Check the part's rows (300 or 600 mil) and that it has no lead-form option",
+    "datasheet.tab_stub_drawn": "verify: footprint: the drawing places lead 2, which TO-263-2 has no pad for: the BOM's "
+                                "'TO-263-2' and the datasheet's two-lead name say it is the middle lead cut short under "
+                                "the tab; check the part has no full middle lead (else its land needs a pad for lead 2)",
+    "datasheet.tab_stub_unnamed": "verify: footprint: lead 2, on the tab's net, was taken as the middle lead cut short "
+                                  "under the tab on the BOM's 'TO-252-2' and the drawing's 2 leads alone (the datasheet's "
+                                  "own words do not name that package, as TO-263AB or \"2 Leads + Tab\" would); check "
+                                  "the part has no full middle lead (else its land needs a pad for lead 2)",
+    "datasheet.bridge_land": "footprint: the datasheet prints no hole or pad size for its KBU case, so KiCad's "
+                             "Diode_Bridge_Vishay_KBU land was used (1.4 mm holes, 2.8 mm pads) and the pins were "
+                             "numbered as KiCad numbers the case (+ 1, - 4); check the holes and pads against the "
+                             "maker's recommendation",
+    "datasheet.rule_sized_pads": "footprint: the datasheet prints the holes but no pad size, so the pads were "
+                                 "sized by KiCad's connector rule (the hole plus 0.5 mm of copper around it, narrower "
+                                 "where the pins are close); check them against the maker's recommended land",
     "datasheet.joined_land": "joined_pins: pins 5,6,7,8 and the exposed pad are one pad on the maker's land; that merged "
                              "pad is built, not the standard table's separate pads, so the footprint matches the symbol's "
                              "one pin for it",
@@ -141,6 +165,9 @@ EXAMPLES = {
                               "so it was numbered 4 (check the pin table)",
     "datasheet.tab_cut_pin": "symbol: pin 2 (N.C., the cut lead) left out: it has no lead and no pad",
     "symbol.unknown_pin_type": "symbol: pin type not known, drawn passive: pin 3 'analog'",
+    "symbol.ball_placeholders": "symbol: pins missing ['A1', 'A2', 'A3'] ... (balls of the 10 x 10 grid with no symbol "
+                                "pin; 100 of them named only with their own ball number, as ball A1 'A1': a placeholder, "
+                                "not a name)",
     "datasheet.failed": "datasheet reader: failed (HTTP 500)",
     "librarian.lcsc_mismatch": "LCSC C123 is BSS84, not BSS138: fix the BOM's LCSC number",
     "librarian.footprint_guess": "footprint SOT-23 chosen by name: compare with the datasheet land pattern",
@@ -176,6 +203,9 @@ EXAMPLES = {
     "librarian.kind_word_clash": "part kind: filed under Resistors but the BOM description 'Capacitor 10k' names a "
                                  "capacitor: check which part the BOM line is",
     "librarian.check_failed": "check: the value check could not read this line (TypeError): check the part by hand",
+    "librarian.edits_unreadable": "check: /w/librarian/bom/footprint_edits.json cannot be read (it is not whole JSON), so "
+                                  "the footprint edits made by hand are not known and nothing is saved over it. Put "
+                                  "back a good copy, or move the file away to start with no edits",
     "librarian.maker_clash": "maker: the BOM names Rohm but the part search lists onsemi for this part number: check "
                              "whose part it is",
     "librarian.thermistor_type": "thermistor: NTC or PTC is not said by the line, its part number or the part search; "
@@ -186,6 +216,8 @@ EXAMPLES = {
                                    "Altium variant names no footprint for its alternate): check MCP6002T-I/MS comes in "
                                    "that package, or give the alternate its own footprint",
     "librarian.easyeda": "EasyEDA C8734 conversion: check pads and pins against the datasheet (native converter, format assumed)",
+    "librarian.read_lead_no_pad": "footprint: the land built has no pad 9, a lead the datasheet's read lists: check the "
+                                  "package against the datasheet",
     "librarian.check_error": "symbol from kicad: an error stopped its checks (TypeError): compare with the datasheet",
     "librarian.family_pinout": "symbol pinout AMS1117 from the AMS1117-3.3 family table (ecadlib.stdparts): check pins 1-3 against the datasheet",
     "librarian.value_two_ways": "verify: value 4,700pF reads two ways: 4.7pF or 4700pF; write it without the comma",
@@ -397,7 +429,7 @@ def test_every_parity_field_has_a_specific_code():
 
 
 NOTE_SITES = {   # file -> number of places that append a review / verify note (each has an EXAMPLES entry above)
-    "librarian.py": 40, "datasheet.py": 10,
+    "librarian.py": 47, "datasheet.py": 11,
 }
 
 

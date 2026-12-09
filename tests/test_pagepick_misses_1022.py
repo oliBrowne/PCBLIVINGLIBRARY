@@ -233,6 +233,20 @@ def test_greptile_cases_on_pr_167():
     assert not R._noise("ORDERING GUIDE\nADAU1702JSTZ-RL 48-Lead LQFP in 13\" Tape and Reel ST-48", {"ADAU1702JSTZ"})
 
 
+def test_a_rohm_drawing_page_that_also_holds_the_tape_and_reel_box_is_a_drawing():
+    # BDxxKA5 p13 (daily test 2026-12-03), its only drawing page: "Physical Dimension Tape and Reel Information"
+    # read as a tape-and-reel page, so the SOP8 drawing was never sent
+    page = ("Physical Dimension Tape and Reel Information\nPackage Name TO252-3\nmin max A1 D1 E1 (UNIT: mm)\n"
+            "Package Name SOP8\n5.0±0.2 6.2±0.3 4.4±0.2 1.27 0.42±0.1 (UNIT: mm)\n"
+            "<Tape and Reel information>\nTape Embossed carrier tape\nQuantity 2500pcs\nDirection of feed E2")
+    assert not R._noise(page, {"BD33KA5WF"})
+    texts = _pages(20, p12=page, p17="Ordering Information BD33KA5WF-E2 SOP8 Embossed tape and reel")
+    pages, why = R.pick_pages(texts, 3, "BD33KA5WF-E2", "SOP8")
+    assert 13 in pages and "drawing" in why[13], (pages, why)
+    # a reel figure that only names the outline stays a tape-and-reel page
+    assert R._noise("Figure 14. Tape and reel STULPI01A uTFBGA36 package outline", {"STULPI01A"})
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

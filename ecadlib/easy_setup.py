@@ -12,7 +12,9 @@ What the page does (each step also works on its own, later):
   4. Add to Altium: writes the "ecadlib" menu script project (ecadlib.altium_menu) into <workspace>/altium-menu, set to
      run this ecadlib, and shows the one step left inside Altium (Install from file...). Add to KiCad: copies the
      "ecadlib: add part" PCB editor plugin into KiCad's plugin folder for each KiCad found, with this ecadlib's command
-     next to it, so it works without PATH changes.
+     next to it, so it works without PATH changes. Add to Claude Desktop / Claude Code / Codex: the same for an AI
+     assistant over MCP (ecadlib.assistant_setup): a preview first, and the assistant's settings are written only when
+     the person presses Write it, the old file kept as .ecadlib-bak.
   +. Part lookups (optional): DigiKey, Mouser and Nexar keys, each with its sign-up steps and a Check button that runs
      one test search (ecadlib.lookup_keys).
   5. Altium 365 (optional): the workspace address (saved as [altium365] workspace) and "Sign in to Altium 365", the
@@ -81,7 +83,7 @@ def _ws_rules_raw(ws_root):
     from . import rules as RU
     f = Path(ws_root) / "ecadlib.toml"
     try:
-        return RU.parse_text(f.read_text(encoding="utf-8"), f.name) if f.is_file() else {}
+        return RU.parse_text(RU.read_file(f), f.name) if f.is_file() else {}
     except (OSError, RU.RulesError):
         return {}
 
@@ -580,6 +582,25 @@ def install_kicad_plugin(series=None):
     return {"installed": done, "schematic": sch, "api_plugin": api, "steps": steps}
 
 
+# ------------------------------------------------------------------ add to Claude Desktop / Claude Code / Codex
+def assistant_preview(ws_root, b):
+    """What Add to Claude Desktop / Claude Code / Codex would change (ecadlib.assistant_setup). Writes nothing."""
+    from . import assistant_setup as AS
+    return AS.preview(b.get("client"), ws_root)
+
+
+def assistant_apply(ws_root, b):
+    """The person pressed Write it under that preview: b = {client, digest (the preview's), confirm: true}. Served
+    only to a browser session ecadlib opened itself (ui/server.py PERSON_ROUTES), as the page's other answers are."""
+    from . import assistant_setup as AS
+    if b.get("confirm") is not True:
+        raise ValueError("nothing written: press Write it under the preview to change your assistant's settings")
+    res = AS.apply(b.get("client"), ws_root, b.get("digest"))
+    if res.get("written"):
+        _record_install(res["client"], res["path"])
+    return res
+
+
 # ------------------------------------------------------------------ web routes
 # Keys and installs are per person, on their own computer. The web UI checks Host, Origin and the run's key (only the
 # page ecadlib opened has it) before any of them runs.
@@ -592,7 +613,9 @@ POST_ROUTES = {"/api/setup": save, "/api/setup/key": lambda ws, b: store_key(b),
                "/api/setup/nexar/signin": lambda ws, b: start_nexar_signin(b),
                "/api/setup/nexar/signout": lambda ws, b: nexar_signout(b),
                "/api/setup/crash-reports": lambda ws, b: set_crash_reports(b),
-               "/api/setup/lookup/check": lambda ws, b: lookup_check(b)}
+               "/api/setup/lookup/check": lambda ws, b: lookup_check(b),
+               "/api/setup/assistant": assistant_preview}
+PERSON_ROUTES = {"/api/setup/assistant/apply": assistant_apply}   # writes outside the workspace: a page session only
 WRITES = {"/api/setup", "/api/setup/altium"}             # these write into the workspace: under the server's write lock
 
 

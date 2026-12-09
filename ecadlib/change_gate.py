@@ -35,7 +35,7 @@ tests/test_change_control.py fails when a module that writes library files is no
 Released means: a ledger head exists. The first revision is recorded when a part passes the release check (status
 ready) or comes from the workspace (status existing); a part released before change control existed is adopted as it
 is on disk when a writer first opens the folder (begin), before anything is rewritten."""
-import json, os
+import json, os, re
 from pathlib import Path
 
 from . import change_diff as CD, fingerprint as FP, ledger as LG
@@ -48,6 +48,15 @@ POLICY = {"identity": "hold", "electrical": "hold", "geometry_major": "hold", "g
 ALLOWED = {"identity": ("hold", "warn"), "electrical": ("hold", "warn")}
 CLASS_KEY = {c: c.replace("-", "_") for c in CD.CLASSES}
 RELEASED_STATUSES = ("ready", "existing")
+REBUILDERS = ("librarian",)                 # writers that build parts from their sources again
+# what a librarian run says of a part whose datasheet it did not read this time (librarian.Run): no key, --offline, a
+# read queued or priced and not sent. Only then is a lost symbol / footprint "not built again" rather than "built and
+# held": a read that came back and was held (a cross-check disagreeing, a check failing) still proposes the change, so
+# a person sees it (review of this change, 2026-12-01)
+NOT_READ = re.compile(r"^(?:needs datasheet reader \(no API key\)|datasheet: --offline: datasheet not read|"
+                      r"datasheet: queued for the batch|datasheet: waiting for your OK to read it|datasheet: pending|"
+                      r"datasheet: not sent)")
+READ_BACK = re.compile(r"^(?:datasheet reader\b|cross-check \(|datasheet: failed|pinout drawing: )")
 
 # Every module that writes a library part (a .SchLib / .PcbLib / .kicad_mod or the plan fields a release is made of),
 # and how it goes through the gate. tests/test_change_control.py checks this list against the code.
@@ -278,6 +287,16 @@ def _locked_step(fn):
     return step
 
 
+def not_read_this_run(it):
+    """Whether this librarian run left the part's datasheet unread (NOT_READ) and got no read back for it (no
+    READ_BACK line, no cross-check that disagreed)."""
+    lib = it.get("librarian") or {}
+    tried = [str(t) for t in lib.get("tried") or []]
+    if (it.get("cross_check") or {}).get("status") == "disagreed" or any(READ_BACK.search(t) for t in tried):
+        return False
+    return any(NOT_READ.search(t) for t in tried)
+
+
 class Guard:
     """One writer's pass over a library folder. Use as a context manager (begin on enter) or call begin() yourself."""
 
@@ -396,7 +415,8 @@ class Guard:
             if why:
                 return why
         for e in lg.history(part):
-            if e.get("event") in ("publish", "retired", "superseded", "overwritten") or e.get("base") is not None:
+            if e.get("event") in ("publish", "retired", "superseded", "overwritten", "rebuilt") \
+                    or e.get("base") is not None:
                 return f"{LG.LEDGER} has {e.get('event')} lines for it but no release line"
         try:
             used = [(p, r) for p, r, _ in LG.used_in(self.folder, part) if r]
@@ -699,10 +719,16 @@ class Guard:
                 continue
             new = FP.of_item(it, self.base)
             if new["hashes"]["digest"] == head.get("digest"):
+                self._rebuilt_as_head(it, head)
+                self._note_rebuilt(it, head)
                 self._mark_unchanged(it, head)
                 self._settle_sides(it, head, new)
                 continue
             old = self.ledger.fingerprint(head)
+            lost = [k for k in ("symbol", "footprint") if old and old.get(k) is not None and new.get(k) is None]
+            if lost and self.writer in REBUILDERS and not_read_this_run(it):   # a rebuild that found no symbol / footprint this run (its datasheet
+                self._keep_head(it, head, lost)      # not read again: no key, priced only, a cache miss) proposes nothing
+                continue
             changes = CD.diff(old, new) if old else [{"class": "electrical", "area": "ledger", "what": "fingerprint",
                                                        "old": None, "new": None, "text": "the released fingerprint is missing"}]
             self._settle_sides(it, head, new, old)  # also before a pass / warn release: it must not snapshot an edited
@@ -798,6 +824,8 @@ class Guard:
             sha = LG.sha_bytes(f.read_bytes())
             same = sha == r.get("sha256")
             if not same and new is not None and kind in ("symbol", "footprint") and not self._rewrote(f, sha):
+                if self._own_pair(it["name"], head, kind, f, sha):
+                    continue                          # an ecadlib rebuild's own pair (a `rebuilt` line), as written
                 if old is None:
                     old = self.ledger.fingerprint(head) or {}
                 keys = ("symbol",) if kind == "symbol" else ("footprint", "model")
@@ -1012,6 +1040,78 @@ class Guard:
         return {str((self.base / r["path"]).resolve()) if not Path(r["path"]).is_absolute() else str(Path(r["path"]).resolve())
                 for r in (entry.get("files") or {}).values()}
 
+    def _keep_head(self, it, head, lost):
+        """A rebuild of a released part that built no symbol / footprint at all: the released revision is kept (its files
+        and plan fields back) with no held change. A half that is gone is no change anyone can approve (the release
+        check holds a part without one); it only says this run could not build it again."""
+        self._restore(head.get("files"))
+        LG.apply_content(it, head.get("item") or {})
+        if it.get("status") and not it.get("_manifest"):
+            from . import release_check as RC
+            RC.apply([it], self.base, rules=self.rules)
+        self._mark_unchanged(it, head)
+        self.log(f"  change keep  {it['name']:<28} r{head.get('revision')} kept: this run built no {' or '.join(lost)}")
+
+    def _note_rebuilt(self, it, head):
+        """This writer rebuilt a released part as the released revision (the same fingerprint) in other bytes (a field
+        the fingerprint does not read, such as the description), with its recipe: a `rebuilt` line records that pair,
+        so a later run that does not rebuild the part knows the recipe beside it is ecadlib's own, not an edit made
+        outside ecadlib (_own_pair). The released revision stays the one released."""
+        if self.writer not in REBUILDERS:
+            return
+        files = {}
+        for k, r in (head.get("files") or {}).items():
+            f = Path(r["path"]) if Path(r["path"]).is_absolute() else self.base / r["path"]
+            if not f.is_file():
+                continue
+            sha = LG.sha_bytes(f.read_bytes())
+            if sha != r.get("sha256") and self._rewrote(f, sha):
+                files[k] = {"path": r["path"], "sha256": sha, **_sides_now(f)}
+        if not files:
+            return
+        last = self._last_rebuilt(it["name"], head)
+        if last and all(last.get(k) == v for k, v in files.items()):
+            return                                 # the same pair as recorded already: no new line every run
+        self.ledger.append({"event": "rebuilt", "part": it["name"], "revision": head.get("revision"),
+                            "digest": head.get("digest"), "writer": self.writer, "by": self.who(),
+                            "files": dict(last or {}, **files),
+                            "reason": f"rebuilt as released r{head.get('revision')} in other bytes"})
+
+    def _last_rebuilt(self, part, head):
+        """The files of the last `rebuilt` line of this released revision, or None."""
+        for e in reversed(self.ledger.history(part)):
+            if e.get("event") in LG.RELEASES:
+                return None                        # a release after it: that pair is no longer this revision's
+            if e.get("event") == "rebuilt" and e.get("revision") == head.get("revision") \
+                    and e.get("digest") == head.get("digest"):
+                return e.get("files") or {}
+        return None
+
+    def _own_pair(self, part, head, kind, f, sha):
+        """File f (now sha) and the recipe and 3D models beside it are the pair an ecadlib rebuild of this released
+        revision wrote (a `rebuilt` line), unchanged since."""
+        rec = (self._last_rebuilt(part, head) or {}).get(kind)
+        return bool(rec) and rec.get("sha256") == sha and not LG.side_drift(rec, f)
+
+    def _rebuilt_as_head(self, it, head):
+        """This writer rebuilt a released part and it came out as the released revision (the same fingerprint): a change
+        this writer proposed earlier is no longer what it builds, so it is superseded (a change another writer or a
+        hand edit proposed stays for a person)."""
+        if self.writer not in REBUILDERS:
+            return
+        files = {(Path(r["path"]) if Path(r["path"]).is_absolute() else self.base / r["path"]).resolve(): r
+                 for r in (head.get("files") or {}).values()}
+        if not any(str(f) in self.written for f in files):
+            return                             # not rebuilt by this run (skipped): nothing of it is this writer's
+        prop = self.ledger.proposal(it["name"])
+        if prop and prop.get("base") == head.get("revision") and prop.get("writer") == self.writer:
+            self.ledger.append({"event": "superseded", "part": it["name"], "digest": prop.get("digest"),
+                                "revision": head.get("revision"), "writer": self.writer, "by": self.who(),
+                                "reason": f"rebuilt as released r{head.get('revision')} again"})
+            self.ledger.drop_proposal(it["name"])
+            self.log(f"  change clear {it['name']:<28} the held change ({CD.summary(prop.get('changes') or [])})"
+                     f" is gone: rebuilt as released r{head.get('revision')}")
+
     def _mark_unchanged(self, it, head):
         prop = self.ledger.proposal(it["name"])
         if prop and prop.get("base") == head.get("revision"):
@@ -1180,9 +1280,12 @@ def read_plan(folder):
     if not f.is_file():
         return []
     try:
-        return json.loads(f.read_text(encoding="utf-8"))
+        items = json.loads(f.read_text(encoding="utf-8"))
     except ValueError:
         return []
+    from .kicad_export import check_plan           # whole JSON that is no plan (null, {}, another file's content):
+    check_plan(items, f, names_only=True)          # PlanError in plain words, not an internal error further on
+    return items
 
 
 def write_plan(plan, items, rules=None):

@@ -311,22 +311,37 @@ def enter_page(session, to, nonce):
             '<noscript>ecadlib\'s page needs JavaScript.</noscript></body></html>').encode("utf-8")
 
 
-def confirm_list(root):
+HOW_TO_ANSWER = ("This page was opened by a program (a second `ecadlib start`, or the Altium / KiCad menu), so it "
+                 "cannot take your answer. Answer on the page ecadlib opened itself: press Open ecadlib in the small "
+                 "ecadlib window. If ecadlib has no window (the menu started it), stop it and run `ecadlib start`.")
+
+
+def confirm_list(root, can_answer=True):
     """The requests waiting for the person (ecadlib.confirm) as the page shows them: what each asks, in plain lines,
-    and what "yes" does, built from the request's own fields."""
+    what "yes" does, built from the request's own fields, and `shown`, the hash of exactly that, which the page
+    sends back with the answer (review 2026-12-06, S1). can_answer: whether this session may answer (a browser
+    session of a link ecadlib opened itself); when not, `how` says the one way that works, and the page shows that
+    in place of a Yes button that would be refused (S4)."""
     from .. import confirm as CF
     from ..approvals import identity
     who = identity(None, cwd=root)
-    return {"who": CF.plain(who), "waiting": [
-        {"id": r["id"], "kind": r["kind"], "asked_at": r.get("asked_at"), "lines": CF.describe(r),
-         "asks": CF.asks(r, who) if r["kind"] != "release_anyway" else
-         f"release {CF.plain(', '.join(str(n) for n in (r.get('show') or {}).get('parts') or []))} anyway, as {CF.plain(who)}",
-         "reason": r["kind"] == "release_anyway"} for r in CF.pending(root)]}
+    waiting = []
+    for r, lines, asks in CF.readable(root, who):          # (one that cannot be shown is left out: review 2026-12-06, C7)
+        try:
+            waiting.append({"id": r["id"], "kind": r["kind"], "asked_at": r.get("asked_at"), "lines": lines,
+                            "asks": asks, "shown": CF.shown(r, who, root), "reason": r["kind"] == "release_anyway"})
+        except Exception:
+            continue
+    out = {"who": CF.plain(who), "can_answer": bool(can_answer), "waiting": waiting}
+    if not can_answer:
+        out["how"] = HOW_TO_ANSWER
+    return out
 
 
-def confirm_answer(root, b):
+def confirm_answer(root, b, ws=None):
     """The person's yes or no to one request (decision 2026-12-01, review 2026-11-25 X1: on the page, not at a
-    terminal an assistant can hold). -> what was done."""
+    terminal an assistant can hold). A yes carries `shown`, the hash /api/confirm gave for the request as the page
+    showed it: refused when the request is another by now. -> what was done."""
     from .. import confirm as CF
     from ..approvals import identity
     rid, answer = _str(b.get("id"), "id"), b.get("answer")
@@ -334,7 +349,14 @@ def confirm_answer(root, b):
         raise ValueError("answer is yes or no")
     if answer == "no":
         return CF.refuse(root, rid)
-    return CF.grant(root, rid, identity(None, cwd=root), _str(b.get("reason"), "reason", True) or "", log=lambda *a: None)
+    seen = _str(b.get("shown"), "shown", True)
+    if not seen:
+        raise ValueError("not carried out: the answer does not say which request text it is for (reload the page)")
+    try:
+        return CF.grant(root, rid, identity(None, cwd=root), _str(b.get("reason"), "reason", True) or "",
+                        log=lambda *a: None, seen=seen, ws=ws)
+    except SystemExit as e:                                # a command line's exit inside the answer: still an answer
+        raise ValueError(f"not carried out: {e.code if isinstance(e.code, str) else 'the command refused it'}") from None
 
 
 def make_handler(ws: Workspace, access=None):
@@ -511,7 +533,7 @@ def make_handler(ws: Workspace, access=None):
                 if u.path == "/api/doctor":
                     return self._send(200, ws.doctor())
                 if u.path == "/api/confirm":                    # what your assistant asked for over MCP (ecadlib.confirm)
-                    return self._send(200, confirm_list(ws.root))
+                    return self._send(200, confirm_list(ws.root, access.session(self._key())))
                 if u.path == "/api/triage/history":            # every finished triage, whoever ran it
                     return self._send(200, ws.triage_history())
                 if u.path == "/api/triage/result":
@@ -570,6 +592,16 @@ def make_handler(ws: Workspace, access=None):
                 self.close_connection = True
 
         def _post(self, u):
+            if u.path in ES.PERSON_ROUTES:              # setup page: writes the person's own assistant settings, so
+                b = self._json()                        # only their press on a page ecadlib opened, never the run's key
+                if not access.session(self._key()):
+                    return self._send(403, {"error": "press this on the setup page ecadlib opened itself: press Setup "
+                                                     "in the small ecadlib window, or run `ecadlib start --setup`"})
+                with write_lock:
+                    try:
+                        return self._send(200, ES.PERSON_ROUTES[u.path](ws.root, b))
+                    except (ValueError, PermissionError, OSError) as e:
+                        return self._send(400, {"error": (str(e) or type(e).__name__)[:800]})
             if u.path in ES.POST_ROUTES:                # setup page (ecadlib.easy_setup)
                 b = self._json()
                 with write_lock if u.path in ES.WRITES else contextlib.nullcontext():
@@ -593,10 +625,9 @@ def make_handler(ws: Workspace, access=None):
             if u.path == "/api/confirm/answer":                   # the person's own answer, on this page only:
                 b = self._json()                                  # a session (never the run's key, which this user's
                 if not access.session(self._key()):               # programs and their assistant can read)
-                    return self._send(403, {"error": "answer this on the page ecadlib opened itself: press Open ecadlib "
-                                                     "in the small ecadlib window, or start it with `ecadlib start`"})
+                    return self._send(403, {"error": HOW_TO_ANSWER})
                 with write_lock:
-                    return self._send(200, confirm_answer(ws.root, b))
+                    return self._send(200, confirm_answer(ws.root, b, ws))
             if u.path == "/api/setup/mcp-cap":                    # what an assistant may spend unasked: the person's
                 b = self._json()                                  # own setting, from a page only (as above)
                 if not access.session(self._key()):
