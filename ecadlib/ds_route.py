@@ -212,7 +212,10 @@ def package_tokens(text):
 
 _FAM_MIL = re.compile(r"(?<![A-Z0-9])(" + "|".join(sorted(FAMILY, key=len, reverse=True)) +
                       r")(?:\s?-\s?|\s)?(\d{3})\s?-?\s?MILS?\b(?!\s?-?\s?STD)")
-MIL_TOL = 5                                           # "150-mil" and "154 mil", "208-mil" and "209 mil": one body
+_ANY_MIL = re.compile(r"(?<![\d./])((?:\d{3}\s?/\s?)*\d{3})\s?-?\s?MILS?\b(?!\s?-?\s?STD)")   # "208MIL", "150/208-mil"
+MIL_TOL = 10                                          # "150-mil" and "154 mil", "200mil" and "208-mil": one body (the
+                                                      # 5.3 mm EIAJ SOIC is printed both ways); 150, 173, 208 and 300
+                                                      # stay apart
 
 
 def body_mils(text):
@@ -225,13 +228,20 @@ def body_mils(text):
     return out
 
 
-def _other_width(own_mils, text):
+def _other_width(own_mils, text, title=False):
     """The text names one of the part's package families with body widths, none of them the part's (own_mils: the
     width its ordering key prints): "3.4 Pin Configuration SOIC 300-mil" for a part ordered as "SS = 8-pin SOIC
-    208-mil". Such a page is another package's. No width known for the part, or none on the page: False."""
+    208-mil". Such a page is another package's. No width known for the part, or none on the page: False.
+    title: the text is one title (a bookmark, a picture page's caption), and a width anywhere in it is the width of
+    the family it names: ISSI prints it before the family word ("10.4 8-PIN JEDEC 150MIL BROAD SMALL OUTLINE
+    INTEGRATED CIRCUIT (SOIC) PACKAGE (N)"), which body_mils does not tie to the family (review 2026-12-09: a 208-mil
+    part's datasheet that also draws the 150-mil SOIC had both pictures scored its own drawing)."""
     if not own_mils:
         return False
     got = body_mils(text)
+    if title and not any(got.get(f) for f in own_mils):
+        wide = {int(w) for m in _ANY_MIL.finditer(norm_text(text).upper()) for w in re.findall(r"\d{3}", m.group(1))}
+        got = {_fam_n(x)[0]: wide for x in package_tokens(text)} if wide else {}
     named = [f for f in own_mils if got.get(f)]
     return bool(named) and not any(abs(a - b) <= MIL_TOL for f in named for a in got[f] for b in own_mils[f])
 
@@ -862,8 +872,11 @@ def page_scores(texts, part=None, package=None, marks=None):
                 counts = {int(m_.group(1)) for m_ in _COUNT_RX.finditer(body)}
                 numbered = bool(counts) and counts <= own_counts
             if numbered and len(body) < 120 and CAPTION.search(body) and not MARK_NOISE.search(body):
-                s["drawing"] = max(s["drawing"], 5)   # the running header and footer aside, an image drawing captioned
-                                                      # only "Package Name TO252-3" (ROHM BD33FC0FP p35)
+                if not has_code and _other_width(own_mils, body, title=True):   # titled with another body width:
+                    s["own"], s["other"], s["solo"] = False, True, False         # that width's picture, not this part's
+                else:
+                    s["drawing"] = max(s["drawing"], 5)   # the running header and footer aside, an image drawing
+                                                          # captioned only "Package Name TO252-3" (ROHM BD33FC0FP p35)
         s["mark"] = ""
         m = (marks[i] if marks and i < len(marks) else "") or ""
         if m and not toc and not s["noise"]:
@@ -886,7 +899,7 @@ def page_scores(texts, part=None, package=None, marks=None):
                 count = next((int(m_.group(1)) for x in reversed(chain) for m_ in [_COUNT_RX.search(_SEC_NO.sub("", x))]
                               if m_), None)   # ("6 Pin Configuration": the 6 is the chapter's number, not a pin count)
                 if hit and mtoks and (own or codes):
-                    if own and _tok_match(own, mtoks) and not _other_width(own_mils, titled):
+                    if own and _tok_match(own, mtoks) and not _other_width(own_mils, titled, title=True):
                         mine += 1
                         sure = sure or len(mtoks) <= 1
                     else:

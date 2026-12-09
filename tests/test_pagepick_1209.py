@@ -315,6 +315,77 @@ def test_the_member_tie_break_needs_a_member_name_and_never_outranks_a_better_pa
     assert 7 in pages, (pages, why)
 
 
+# ---------------------------------------------------------------- a picture-only drawing page of another body width
+HEAD, FOOT = "TESTFL080D\nTESTFL080E\n", "\nTest Silicon Inc. - www.example.com\nRev. B\n"
+
+
+def _two_widths():
+    """SYNTHETIC serial flash datasheet laid out like ISSI's: the 8-pin SOIC at 150 mil (N) and at 208 mil (B), each
+    drawing a picture under its title only, the width printed before the family word."""
+    body = "Body text about the flash memory operation, status registers and commands. " * 6
+    t = [HEAD + f"{i}. SECTION {i}\n" + body + FOOT for i in range(1, 25)]
+    t[0] = HEAD + "8M-BIT SERIAL FLASH MEMORY. 8-pin SOIC 150mil, 8-pin SOIC 208mil, WSON 6x5mm" + FOOT
+    t[19] = HEAD + "10.1 8-PIN JEDEC 150MIL BROAD SMALL OUTLINE INTEGRATED CIRCUIT (SOIC) PACKAGE (N)" + FOOT
+    t[20] = HEAD + "10.2 8-PIN JEDEC 208MIL BROAD SMALL OUTLINE INTEGRATED CIRCUIT (SOIC) PACKAGE (B)" + FOOT
+    t[21] = HEAD + "10.3 8-CONTACT ULTRA-THIN SMALL OUTLINE NO-LEAD (WSON) PACKAGE 6X5MM (K)" + FOOT
+    t[22] = (HEAD + "11. ORDERING INFORMATION\nTESTFL 080 D - J B L E\nPACKAGE Type\nN = 8-pin SOIC 150mil\n"
+             "B = 8-pin SOIC 208mil\nK = 8-contact WSON 6x5mm\nTESTFL080D-JNLE 8-pin SOIC 150mil\n"
+             "TESTFL080D-JBLE 8-pin SOIC 208mil" + FOOT)
+    return t
+
+
+def test_a_picture_page_titled_with_another_body_width_is_not_this_parts_drawing():
+    """ISSI's title prints the width before the family word ("8-PIN JEDEC 150MIL ... (SOIC)"), which the width rule did
+    not tie to the family: both SOIC-8 pictures scored as this package's drawing and the lowest page, the 150-mil one,
+    was sent as the 208-mil part's drawing (at a budget of 3, alone; review 2026-12-09)."""
+    texts = _two_widths()
+    rows = R.page_scores(texts, "TESTFL080D-JBLE", "TESTFL080D-JBLE")[0]
+    assert rows[20]["drawing"] >= 5 and rows[20]["own"], rows[20]
+    assert rows[19]["drawing"] < 5 and rows[19]["other"] and not rows[19]["own"], rows[19]
+    for budget in (3, 6):
+        pages, why = R.pick_pages(texts, budget, "TESTFL080D-JBLE", "TESTFL080D-JBLE")
+        assert 21 in pages and "drawing" in why[21] and 20 not in pages, (budget, pages, why)
+    # the 150-mil part: its own picture, not the 208-mil one
+    rows = R.page_scores(texts, "TESTFL080D-JNLE", "TESTFL080D-JNLE")[0]
+    assert rows[19]["drawing"] >= 5 and rows[20]["other"], (rows[19], rows[20])
+    pages, why = R.pick_pages(texts, 3, "TESTFL080D-JNLE", "TESTFL080D-JNLE")
+    assert 20 in pages and 21 not in pages, (pages, why)
+
+
+def test_a_bookmark_titled_with_another_body_width_is_another_packages_chapter():
+    """The same titles as bookmarks over image-only pages: both were this package's chapter, and the 150-mil picture
+    was sent as the 208-mil part's drawing with its own one as "drawing (continued)"."""
+    texts = _two_widths()
+    texts[19] = texts[20] = HEAD + FOOT
+    marks = [""] * len(texts)
+    marks[19] = "10. PACKAGE TYPE INFORMATION > 10.1 8-PIN JEDEC 150MIL BROAD SMALL OUTLINE INTEGRATED CIRCUIT (SOIC) PACKAGE (N)"
+    marks[20] = "10. PACKAGE TYPE INFORMATION > 10.2 8-PIN JEDEC 208MIL BROAD SMALL OUTLINE INTEGRATED CIRCUIT (SOIC) PACKAGE (B)"
+    for part, mine, theirs in (("TESTFL080D-JBLE", 21, 20), ("TESTFL080D-JNLE", 20, 21)):
+        rows = R.page_scores(texts, part, part, marks=marks)[0]
+        assert rows[mine - 1]["own"] and rows[theirs - 1]["other"], (part, rows[mine - 1], rows[theirs - 1])
+        pages, why = R.pick_pages(texts, 3, part, part, marks=marks)
+        assert mine in pages and "drawing" in why[mine] and theirs not in pages, (part, pages, why)
+
+
+def test_a_picture_page_with_this_width_or_no_width_or_a_part_of_no_known_width_is_as_before():
+    texts = _two_widths()
+    # "200mil" and "208mil": the same 5.3 mm EIAJ body under two names
+    texts[20] = texts[20].replace("208MIL", "200MIL")
+    rows = R.page_scores(texts, "TESTFL080D-JBLE", "TESTFL080D-JBLE")[0]
+    assert rows[20]["drawing"] >= 5 and rows[20]["own"], rows[20]
+    # no width in the title: as before (the model reads the title in the picture)
+    texts = _two_widths()
+    texts[19] = HEAD + "10.1 8-PIN SMALL OUTLINE INTEGRATED CIRCUIT (SOIC) PACKAGE (N)" + FOOT
+    rows = R.page_scores(texts, "TESTFL080D-JBLE", "TESTFL080D-JBLE")[0]
+    assert rows[19]["drawing"] >= 5 and rows[19]["own"], rows[19]
+    # a part whose ordering key prints no width: both pictures stay its drawings, as before
+    texts = _two_widths()
+    texts[22] = HEAD + "11. ORDERING INFORMATION\nTESTFL080D-JNLE 8-pin SOIC\nTESTFL080D-JBLE 8-pin SOIC" + FOOT
+    rows = R.page_scores(texts, "TESTFL080D-JBLE", "SOIC-8")[0]
+    assert rows[19]["drawing"] >= 5 and rows[20]["drawing"] >= 5, (rows[19], rows[20])
+    assert R.body_mils("SOIC 200mil") == {"SO": {200}} and R.MIL_TOL >= 8
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
