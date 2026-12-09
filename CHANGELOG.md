@@ -768,11 +768,12 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   "NC". It took the slash for a pin with two functions, N and C, and sorted them to "CN", so a symbol with the
   datasheet's own name failed on that pin, and an "N/C" pin that KiCad's symbol leaves out counted as a wrong extra
   pin. Only the score changes; no part is built differently.
-- A BOM line that names no maker is no longer taken for the maker of the KiCad symbol it matched. KiCad's SS34 is
-  drawn on the SMA land, while onsemi's and Taiwan Semiconductor's SS34 (and Vishay's SS34-E3) are SMC; a line "SS34"
-  with no maker, whose part search listed several makers with a clone's SMA listing first, or found no listing at all,
-  was released on the SMA land. Such a line's KiCad land is now held for a look unless one listing of the exact part
-  number names that land.
+- A BOM line that names no maker, whose part number the part search lists under several makers none of which is the
+  maker KiCad drew the symbol for, is no longer built on KiCad's land unchecked. KiCad's SS34 (Vishay's sheet) is drawn
+  on the SMA land, while onsemi's and Taiwan Semiconductor's SS34 are SMC; a line "SS34" with no maker, listed under
+  Slkor, onsemi and Taiwan Semiconductor with a clone's SMA case first, was released on the SMA land. It is now held
+  for a look. A line with no maker and no listing, or listed under several makers that include KiCad's, is still taken
+  as KiCad's maker's part (its Manufacturer filled from the symbol's datasheet link), as before.
 - A datasheet names a part only where its part number stands as a token of its own. "74HC595D" was found inside TI's
   "SN74HC595D", so Nexperia's 74HC595D,118, 74LVC1G04GW,125 and 74HC4051D,653 were checked against TI's datasheets
   (the KiCad symbol's link); 74HC4051D,653 was released on TI's pin drawing. Another maker's longer part number no

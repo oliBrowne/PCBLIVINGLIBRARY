@@ -2589,32 +2589,37 @@ class Run:
         in its Footprint property (D_SMA). Another maker's part of the same number may be in another package (onsemi's
         and Taiwan Semiconductor's SS34 are SMC, and so is Vishay's SS34-E3: KiCad's own pair is not always its
         maker's land either): unless the part search's case text for this exact MPN names that land, the land is held
-        for a look -> why, or ''. A line that names no maker, where the part search names none either (several makers
-        list the number, or there is no listing), is not KiCad's maker's part by default (review 2026-12-09: SS34 with
-        no maker and a clone's SMA listing first was released on D_SMA): held unless one listing's case names the land."""
+        for a look -> why, or ''. A line that names no maker (a BOM with no Manufacturer column, which is common) is
+        taken as KiCad's maker's part when no listing names a maker at all, or when the part search lists the number
+        under several makers and KiCad's maker is one of them (its Manufacturer is then filled from the symbol's
+        datasheet link, src_kicad). When the part search lists it under several makers and KiCad's maker is not one of
+        them (SS34 with no maker, listed under Slkor, onsemi and Taiwan Semiconductor, a clone's SMA case first; KiCad's
+        is Vishay's), whoever makes it is not KiCad's maker: held. One listing by one maker fills that maker (resolve),
+        and its case must name the land as for a named maker."""
         from . import stdparts as SP
         theirs = st.get("sym_maker") or ""
         ours = str(ln.get("manufacturer") or row.get("src_manufacturer") or "").strip()
         if not theirs or (ours and P.same_maker(theirs, ours)):
             return ""      # KiCad's maker unknown (no maker claim to test), or this part is that maker's
+        if not ours:       # no maker on the line, and no one-maker listing filled one
+            listed = [m.strip() for m in str(row.get("src_makers") or "").split(";") if m.strip()]
+            if not row.get("src_several") or any(P.same_maker(theirs, m) for m in listed):
+                return ""  # no listing names a maker, or KiCad's maker is one of those listed: taken as KiCad's
+            return (f"footprint {land_ref}: KiCad's symbol is {theirs}'s part; the part search lists {mpn} under " +
+                    (f"{_par_safe(listed)}, not {theirs}," if listed else "several makers, none said to be it,") +
+                    " and the BOM names no maker, so it may be another maker's part in another package: compare with "
+                    "the datasheet")
         land = str(land_ref).split(":")[-1]
         case = "" if easyeda_case(row) else SP.case_text(row.get("src_package"))
-        whose = f"{ours}'s {mpn}" if ours else f"the one listing of {mpn}"
         if case and not row.get("src_several"):
             kinds = [kind] + (["D"] if land.startswith("D_") else [])
             if any(SP.footprint_for(["", case], k, mpn)[0] == land for k in kinds) \
                     or SP.names_only(case, land, group=True)[1]:
                 st["tried"].append(f"kicad: {land} (KiCad's {theirs} part) is the case {row.get('src_package_from')} "
-                                   f"gives for {whose} ({case})")
+                                   f"gives for {ours}'s {mpn} ({case})")
                 return ""
             return (f"footprint {land_ref}: KiCad's symbol is {theirs}'s part, and {row.get('src_package_from')} gives "
-                    f"{whose} as '{case}': compare with the datasheet")
-        if not ours:
-            listed = [m.strip() for m in str(row.get("src_makers") or "").split(";") if m.strip()]
-            why = ("the part search lists it under several makers" + (f" ({_par_safe(listed)})" if listed else "")
-                   if row.get("src_several") else "no part search listing names one")
-            return (f"footprint {land_ref}: KiCad's symbol is {theirs}'s part; no maker is named for {mpn} and {why}, "
-                    f"so it may be another maker's part in another package: compare with the datasheet")
+                    f"{ours}'s {mpn} as '{case}': compare with the datasheet")
         # no case text: the package the part number's own ordering code names in this maker's code table (TI / NXP
         # 'PW': the 4.4 mm TSSOP), when it is the very land KiCad drew this symbol on (two namings of one outline;
         # PCA9685BS, a PWP HTSSOP code or a code the table lacks name nothing)

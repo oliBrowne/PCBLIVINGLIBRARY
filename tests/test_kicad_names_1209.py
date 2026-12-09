@@ -12,20 +12,38 @@ def _other(case="", ours="onsemi", theirs="Vishay", several="", src_maker="", ma
     return L.Run.other_makers_land(st, {"manufacturer": ours}, row, None, "SS34", "Diode_SMD:D_SMA"), st
 
 
-def test_no_maker_named_is_not_kicads_maker():
-    """KiCad's Diode:SS34 links Vishay's sheet and carries D_SMA; onsemi's and Taiwan Semiconductor's SS34 are SMC.
-    A line that names no maker is not 'KiCad's maker's part': with several makers listing the number, or no listing
-    at all, KiCad's land is held for a look (a clone's SMA listing first must not release it on D_SMA)."""
+def test_no_maker_and_no_listing_is_taken_as_kicads_maker():
+    """(a) A BOM line with no maker column and no part search listing (NE555DR, 2N7002 on a BOM with no Manufacturer):
+    the part is taken as KiCad's maker's, as on main (its Manufacturer is filled from the symbol's datasheet link)."""
+    assert _other("", ours="")[0] == ""
+    assert _other("", ours="", theirs="")[0] == ""                       # KiCad's maker not known either: no claim
+    assert _other("DO-214AC, SMA", ours="")[0] == ""                     # a listing that names no maker: no claim
+
+
+def test_no_maker_and_kicads_maker_among_the_listed_makers():
+    """(b) Several makers list the number and KiCad's maker (its datasheet link) is one of them: as on main, the part
+    is taken as KiCad's maker's (the Manufacturer is filled from the link)."""
+    why, _ = _other("", ours="", several="yes", makers="Vishay General Semiconductor; onsemi; Taiwan Semiconductor")
+    assert why == ""
+    why, _ = _other("DO-214AB, SMC", ours="", several="yes", makers="onsemi; Vishay")
+    assert why == ""
+
+
+def test_no_maker_and_kicads_maker_not_listed_is_held():
+    """(c) KiCad's Diode:SS34 links Vishay's sheet and carries D_SMA; the part search lists SS34 under Slkor, onsemi
+    and Taiwan Semiconductor (a clone's 'DO-214AC, SMA' first), not Vishay, and the BOM names no maker: whoever makes
+    it, it is not KiCad's maker's part, and onsemi's and Taiwan Semiconductor's SS34 are SMC. Held for a look."""
     why, _ = _other("DO-214AC, SMA", ours="", several="yes", makers="Slkor; onsemi; Taiwan Semiconductor")
-    assert why.startswith("footprint Diode_SMD:D_SMA: KiCad's symbol is Vishay's part; ") and "no maker" in why
-    assert "several makers" in why and why.endswith("compare with the datasheet")
-    why, _ = _other("", ours="")                                  # no listing, no maker: nothing says whose part it is
-    assert "no maker" in why and why.endswith("compare with the datasheet")
-    why, _ = _other("DO-214AB, SMC", ours="", several="yes")      # (the first listing another land: held too)
-    assert why
+    assert why.startswith("footprint Diode_SMD:D_SMA: KiCad's symbol is Vishay's part; the part search lists SS34 "
+                          "under Slkor / onsemi / Taiwan Semiconductor, not Vishay"), why
+    assert why.endswith("compare with the datasheet")
+    from ecadlib import messages as M                                    # the review line's message code still reads it
+    assert M.explain("verify: " + why)["code"] == "librarian.other_makers_land"
+    assert _other("", ours="", several="yes", makers="onsemi; Taiwan Semiconductor")[0]
+    assert _other("", ours="", several="yes")[0]                         # several makers, not said which: held
 
 
-def test_no_maker_named_one_listing_confirms():
+def test_no_maker_one_listing_keeps_the_listed_makers_path():
     """One listing of this exact number (one maker, the part search fills the maker): its case confirms or holds it
     as for a named maker."""
     why, st = _other("DO-214AC, SMA", ours="", src_maker="Vishay")      # the listing's maker is KiCad's: as before
