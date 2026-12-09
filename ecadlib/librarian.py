@@ -547,14 +547,82 @@ class KiCadLibrary:
                 elif ordered:                                     # the longest series name that starts the MPN:
                     by_order.setdefault(len(series if series != t else t), set()).add(f"{libs[0]}:{name}")   # B10B-ZR-SM4-TF, not B10B-ZR
 
-    def series_lands(self, mpn, maker):
+    def series_lands(self, mpn, maker, kind="", series_word=None):
         """KiCad's maker-named two-pad inductor lands (Inductor_SMD, L_<Maker>_<series>) that are this part's series'
         land, found from the MPN, the maker and the part search's device package code only, never from a datasheet
         read -> ['Lib:Name'] (at most 3). They only CHECK a read's land (Run.series_land_agrees); choosing a land stays
         with footprint_by_series. A land matches when the MPN starts with its series token, KiCad's lower-case 'x'
         standing for any one character ('NR-30xx': NR3015T2R2M; 'XxL4020': XFL4020-102MEB), no digit follows it in the
         MPN (NR30151... is another number), and the land's maker is the part's (the BOM's or the part search's).
-        2026-12-01."""
+        2026-12-01. Since 2026-12-09 also the lands of every other library named after the series
+        (named_series_lands: switches, relays, trimmers, oscillators ...; kind: the part's description, series_word:
+        see there), after these."""
+        hits = self._inductor_series(mpn, maker)
+        return hits + [r for r in self.named_series_lands(mpn, maker, kind, series_word) if r not in hits]
+
+    def named_series_lands(self, mpn, maker, kind="", series_word=None):
+        """The KiCad lands of any library named after this part's series, found from the MPN, the maker and the
+        part's description only, never from a datasheet read -> ['Lib:Name'] (at most 3, the longest series name
+        only). Like series_lands they only CHECK a read's land pad for pad, never choose one; and since a series name
+        says nothing about the variant, the caller confirms only when EVERY land returned is the read's land. Name
+        forms (series_name_form), a lower-case 'x' in a part-number token standing for one character:
+          maker      a token naming the part's maker, then the series: SW_SPST_Omron_B3FS-100xP for B3FS-1000P,
+                     Potentiometer_Bourns_TC33X_Vertical for TC33X-2-103E, Relay_SPDT_Omron_G5V-1 for G5V-1-DC5,
+                     Oscillator_SMD_SeikoEpson_SG210-4Pin_2.5x2.0mm for SG-210STF (KiCad's '-4Pin' is the pad count,
+                     which the pad comparison checks); no digit may follow the series in the MPN. Or a series of six
+                     or more capital letters, the MPN going on with a digit (Panasonic_EVQPUL_EVQPUC: EVQ-PUL02K)
+          whole      no maker named: the token is the MPN's whole first word (SW_SPST_PTS645Sx43SMTR92 for
+                     PTS645SM43SMTR92 LFS)
+          stem       no maker named: a stem of six or more characters with no 'x', the MPN going on with a letter
+                     (SW_SPST_TL3342 for TL3342F160QG/TR), only on a land of the part's own kind (KIND_LIBS: a
+                     switch's on Button_Switch_*, by the part's description)
+          type       series_word given (a function of the series letters and the land: True when the part's own PDF
+                     and KiCad's land both print '<letters> series'): KiCad's 'NR-40xx' for NRS4018T100MDGJ, one type
+                     letter between the series letters and KiCad's size digits
+        Common-mode chokes, coupled and array lands and KiCad's variants of a land (HandSoldering ...) are left out.
+        2026-12-09."""
+        raw = re.sub(r"[\s(].*$", "", str(mpn or "").upper().strip())
+        flat, at = "", []
+        for i, c in enumerate(raw):
+            if c.isalnum():
+                flat += c
+                at.append(i)
+        if len(flat) < 5:
+            return []
+        mk = _maker_key(maker)
+        what = kind_libs(kind)
+        found = {}
+        for ref, lib, toks, keys, firsts in self._series_names():
+            mi = next((i for i, k in enumerate(keys) if k and _maker_keys_match(mk, k)), None)
+            for i, t in enumerate(toks):
+                if i == mi or firsts[i] not in (flat[0], "X"):
+                    continue                            # (every form matches from the MPN's first character)
+                n = series_name_form(t, raw, flat, at, mi is not None and i > mi, any(lib.startswith(k) for k in what),
+                                     series_word and (lambda w, ref=ref: series_word(w, ref)))
+                if n:
+                    found[ref] = max(found.get(ref, 0), n)
+        top = max(found.values(), default=0)
+        hits = sorted(r for r, n in found.items() if n == top)
+        return hits if len(hits) <= 3 else []
+
+    def _series_names(self):
+        """named_series_lands' view of the footprint index, made once: [(ref, library, name tokens, each token's maker
+        key or '', each token's first letter or digit upper case)], KiCad's land variants, chokes and arrays left out."""
+        got = getattr(self, "_series_idx", None)
+        if got is None or got[0] is not self.footprints:
+            rows = []
+            for name, libs in self.footprints.items():
+                if LAND_VARIANT_NAME.search(name) or re.search(r"(?i)CommonMode|Choke|Coupled|Array", name):
+                    continue
+                toks = name.split("_")
+                rows.append((f"{libs[0]}:{name}", libs[0], toks,
+                             [_maker_key(t) if re.fullmatch(r"[A-Za-z][A-Za-z-]*[A-Za-z]", t) else "" for t in toks],
+                             [re.sub(r"[^A-Za-z0-9]", "", t)[:1].upper() for t in toks]))
+            self._series_idx = (self.footprints, rows)
+        return self._series_idx[1]
+
+    def _inductor_series(self, mpn, maker):
+        """series_lands' Inductor_SMD 'L_<Maker>_<series>' lands (as before 2026-12-09)."""
         mk = _maker_key(maker)
         if len(mk) < 3:
             return []
@@ -618,6 +686,62 @@ def _maker_key(maker):
 def _same_maker(a, b):
     """One maker key starts the other ('wurth' / 'wurthelektronik', 'bourns' / 'bournsinc'), 3 letters at least."""
     return min(len(a), len(b)) >= 3 and (a.startswith(b) or b.startswith(a))
+
+
+def _maker_keys_match(mk, tk):
+    """A KiCad land name's maker token (key tk, _maker_key) names the maker whose key is mk: _same_maker, or one ends
+    the other with five letters at least (KiCad's 'SeikoEpson' for Epson)."""
+    return _same_maker(mk, tk) or (min(len(mk), len(tk)) >= 5 and (tk.endswith(mk) or mk.endswith(tk)))
+
+
+# The kinds of part whose KiCad library a bare series stem (named_series_lands, 'stem') may be looked for in: a word of
+# the part's description -> the library names' starts. Exactly one kind must be named.
+KIND_LIBS = ((r"\bSWITCH|\bTACT", ("Button_Switch",)), (r"\bRELAY", ("Relay",)),
+             (r"POTENTIOMETER|TRIMMER|\bTRIM\b", ("Potentiometer",)),
+             (r"CRYSTAL|\bXTAL|OSCILLATOR|\bOSC\b|RESONATOR", ("Crystal", "Oscillator")),
+             (r"INDUCTOR|\bIND\b", ("Inductor",)), (r"\bCONN\b|CONNECTOR|\bHEADER", ("Connector",)))
+
+
+def kind_libs(kind):
+    """The KiCad library starts (KIND_LIBS) of the one kind of part the description names, else ()."""
+    t = str(kind or "").upper()
+    got = [libs for rx, libs in KIND_LIBS if re.search(rx, t)]
+    return got[0] if len(got) == 1 else ()
+
+
+def series_name_form(token, raw, flat, at, after_maker, kind_ok, said=None):
+    """How a KiCad land name's token names the part's series (KiCadLibrary.named_series_lands) -> the number of fixed
+    characters it matches (the longer, the surer), or 0. raw: the MPN's first word, upper case; flat: its letters and
+    digits; at: their places in raw; after_maker: the token comes after a token naming the part's maker; kind_ok: the
+    land's library is the part's kind; said: the 'type' form's series-word test (None: not asked)."""
+    tok = re.sub(r"(?i)-\d+Pin$", "", str(token or ""))   # KiCad's '-4Pin' is the pad count, compared pad for pad
+    word = after_maker and re.fullmatch(r"[A-Z]{6,}", tok)
+    if not (_pn_token(tok) or word) or re.search(r"[a-wyz]", tok):
+        return 0                                          # a size or pitch ('1x02', '2.5x2.0mm'), a word; a token with
+    pat = re.sub(r"[^A-Za-z0-9]", "", tok)                # lower-case letters ('iCE40', 'h0.85mm') is no part number
+    fixed = pat.replace("x", "").upper()
+    letter, digit = re.search(r"[A-Z]", fixed), re.search(r"\d", fixed)
+
+    def after(end):                                       # the MPN's character after the first end letters/digits
+        return raw[at[end - 1] + 1:at[end - 1] + 2] if 0 < end < len(flat) else ""
+    g = re.match("".join("[A-Z0-9]" if c == "x" else re.escape(c.upper()) for c in pat), flat)
+    if g:
+        nxt = after(g.end())
+        if after_maker and len(fixed) >= 4 and letter and digit and not nxt.isdigit():
+            return len(fixed)                             # maker: SW_SPST_Omron_B3FS-100xP
+        if word and nxt.isdigit():
+            return len(fixed)                             # maker, a letters-only series: Panasonic_EVQPUL_EVQPUC
+        if g.end() == len(flat) and len(fixed) >= 6 and letter and digit:
+            return len(fixed)                             # whole: SW_SPST_PTS645Sx43SMTR92
+        if kind_ok and "x" not in pat and len(fixed) >= 6 and letter and digit and nxt.isalpha():
+            return len(fixed)                             # stem: SW_SPST_TL3342 for a switch
+    m = re.fullmatch(r"([A-Z]{2,})-(\d{2,})(x+)", tok)
+    if after_maker and said and m:                        # type: NR-40xx for NRS4018 when both print 'NR series'
+        s, d, x = m.groups()
+        g = re.match(re.escape(s) + "[A-Z]" + re.escape(d) + "[A-Z0-9]" * len(x), flat)
+        if g and not after(g.end()).isdigit() and said(s):
+            return len(s) + len(d)
+    return 0
 
 
 LAND_VARIANT_NAME = re.compile(r"HandSolder|ThermalVias|_Pad\d|Mask", re.I)    # a variant of the plain land
@@ -2771,17 +2895,29 @@ class Run:
         (KiCadLibrary.series_lands: the series the MPN and maker name; searched_land: the land
         the part search's device package names) that is the same land as the one built, every pad's number, place and
         size (lands_agree), is that independent source -> res with the agreement in its cross-check
-        (series_land_check), else res unchanged. The footprint stays the one built from the read."""
+        (series_land_check), else res unchanged. The footprint stays the one built from the read. Since 2026-12-09 the
+        series' lands of every library count (KiCadLibrary.named_series_lands), and only when EVERY land the series
+        name finds is the read's land: a series name does not say which variant KiCad drew."""
         fp = st.get("footprint") or {}
         cc = res.get("cross_check")
         if not str(fp.get("source") or "").startswith("datasheet:") or not fp.get("kicad_mod") or \
                 not cc or cc.get("status") not in ("self-checked", "unchecked"):
             return res
         maker = st.get("maker") or (st.get("found", {}).get("manufacturer") or ("",))[0]
+        kind = " ".join(str(x or "") for x in (job.get("search_description"),
+                                               (st.get("found", {}).get("description") or ("",))[0]))
+        texts = {}
+
+        def series_word(word, ref):                   # the part's own PDF and KiCad's land both print '<word> series'
+            from . import pin_text as PT
+            if "pdf" not in texts:
+                texts["pdf"] = "\n".join(PT.page_texts(job.get("data")).values()) if job.get("data") else ""
+            descr = re.search(r'\(descr "([^"]*)"', K.load_footprint(ref, self.http)[0])
+            return bool(descr) and all(printed_series(t, word) for t in (texts["pdf"], descr.group(1)))
         try:
-            refs = self.kicad().series_lands(job.get("part"), maker)
+            series = self.kicad().series_lands(job.get("part"), maker, kind, series_word)
             named = searched_land(st.get("search_case"), st.get("search_device"))
-            refs += [named] if named and named not in refs else []
+            refs = series + ([named] if named and named not in series else [])
             if not refs:
                 return res
             built = (self.out / fp["kicad_mod"]).read_text(encoding="utf-8")
@@ -2790,6 +2926,14 @@ class Run:
         except Exception as e:
             st["tried"].append(f"kicad: the series land check could not be made ({type(e).__name__})")
             return res
+        odd = [r for r, text, _ in lands if r in series and not lands_agree(built, text)[0]]
+        if odd and len(series) > 1:                   # the series' lands are not all the read's: none of them checks it
+            st["tried"].append(f"kicad: the series' lands {', '.join(series)} are not all the read's land "
+                               f"({', '.join(odd)} differs): no check by the series name")
+            lands = [x for x in lands if x[0] not in series]
+            refs = [r for r in refs if r not in series]
+            if not lands:
+                return res
         got = series_land_check(cc, built, lands)
         if not got:
             st["tried"].append(f"kicad: {', '.join(refs)} is not the read's land: no independent check of it")
@@ -4121,6 +4265,12 @@ def searched_land(case, device):
     if listed and SP._norm(dev) not in listed:
         return None
     return f"{lib}:{dev}"
+
+
+def printed_series(text, word):
+    """The text prints '<word> series' (Taiyo Yuden's 'NR series', in KiCad's land description and the maker's PDF):
+    the series word as a whole word, in the case given."""
+    return bool(word) and bool(re.search(r"(?<![A-Za-z0-9])" + re.escape(word) + r"\s+[Ss]eries\b", str(text or "")))
 
 
 def series_land_check(cc, built, lands):

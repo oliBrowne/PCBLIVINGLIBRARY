@@ -768,6 +768,15 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   "NC". It took the slash for a pin with two functions, N and C, and sorted them to "CN", so a symbol with the
   datasheet's own name failed on that pin, and an "N/C" pin that KiCad's symbol leaves out counted as a wrong extra
   pin. Only the score changes; no part is built differently.
+- A footprint built from a datasheet read is now checked against KiCad's own land for the part's series in every
+  KiCad library, not only the inductors': a switch, relay, trimmer, crystal or oscillator land named after the maker
+  and the series (SW_SPST_Omron_B3FS-100xP, Potentiometer_Bourns_TC33X_Vertical, Oscillator_SMD_SeikoEpson_SG210-4Pin),
+  after the part number's whole first word (SW_SPST_PTS645Sx43SMTR92), or after a bare series stem on a land of the
+  part's own kind (SW_SPST_TL3342 for a switch), and Taiyo Yuden's NR land for an NRS part when the part's datasheet
+  and KiCad's land both say "NR series". KiCad's land only checks the read's land, pad for pad, and only when every
+  KiCad land the series name finds is the same land: a read that differs by one pad, or a series name KiCad drew two
+  different lands for, stays held for a look. SG-210STF 25.0000ML3, NRS4018T100MDGJ and NRS5020T4R7MMGJ are released
+  this way.
 
 ### Changed
 
