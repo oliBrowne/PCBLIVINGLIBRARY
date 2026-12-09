@@ -246,8 +246,11 @@ def test_what_an_ordinary_land_drawing_shows_beside_its_pads_is_still_read():
                 lambda s, a1, b1, a2, b2, c, d: s.rect((a1 + b1) / 2, c - 5, (a2 + b2) / 2, d + 5),
                 lambda s, a1, b1, a2, b2, c, d: s.rounded(a1 - 5, c - 5, b2 + 5, d + 5, r=6.0),
                 lambda s, a1, b1, a2, b2, c, d: s.rect(250, 400, 420, 440),
+                lambda s, a1, b1, a2, b2, c, d: s.rect(a1 - 55, c - 30, a1 - 15, c - 15),     # off a corner, 21 pt
                 lambda s, a1, b1, a2, b2, c, d: s.rect(40, 40, 570, 750)):
         assert extra(add).check(TRUE)["status"] == "agreed"
+    # (the box that stands off a corner, moved level with the pads: beside them)
+    assert held(extra(lambda s, a1, b1, a2, b2, c, d: s.rect(a1 - 55, c + 2, a1 - 15, c + 12)).check(TRUE), "another rectangle")
     # the land's centre lines: one through both pads, one at the middle of the gap (dash-dot)
     s, (a1, b1, a2, b2), (c, d) = land_sheet(L, W, G)
     dashes(s, a1 - 8, (c + d) / 2, b2 + 8, (c + d) / 2, on=6.0, off=3.0)
@@ -277,14 +280,15 @@ def test_what_an_ordinary_land_drawing_shows_beside_its_pads_is_still_read():
 
 def test_a_titles_bullet_is_no_pad():
     # TDK prints a filled square before 'RECOMMENDED LAND PATTERN', 14 pt over the left pad
-    def sheet(square, title="RECOMMENDED LAND PATTERN"):
+    def sheet(square, start=310.0):
         s, _, _ = land_sheet(L, W, G, title=False)
-        s.text(374.8, 536.0, title, 10.8)                                        # (the run starts at x = 310)
+        s.text(start + 64.8, 536.0, "RECOMMENDED LAND PATTERN", 10.8)            # (the run starts at x = start)
         s.paths.append(([(square, 536.3), (square + 7.3, 536.3), (square + 7.3, 543.6), (square, 543.6)], True, True, False))
         return s
     assert sheet(300.1).check(TRUE)["status"] == "agreed"
-    # the same square away from the title's start, or a larger one, is a rectangle beside the pads like any other
-    assert held(sheet(270.0).check(TRUE), "another rectangle or outline")
+    # the same square with the title's start well away from it, or a larger one, is a rectangle beside the pads
+    # like any other
+    assert held(sheet(300.1, start=335.0).check(TRUE), "another rectangle or outline")
     s = sheet(300.1)
     s.rect(288.0, 536.0, 308.0, 556.0)
     assert held(s.check(TRUE), "another rectangle or outline")
@@ -296,8 +300,9 @@ def test_in_the_gap_knows_an_edge_a_centre_line_and_a_dimension():
     assert LD.in_the_gap(pair, [up(322.0)], []) and LD.in_the_gap(pair, [up(340.0, 480.0, 540.0)], [])
     assert LD.in_the_gap(pair, [up(322.0, 500.0, 505.0), up(322.2, 508.0, 513.0)], [])          # dashes: 10 of 22
     for lines in ([up(314.5)], [up(343.5)], [up(329.0, 480.0, 540.0)], [up(322.0, 500.0, 508.0)], [up(322.0, 530.0, 560.0)],
-                  [(0, 511.0, 290.0, 370.0)], [up(300.0), up(380.0)], []):
+                  [(0, 511.0, 290.0, 370.0)], [up(300.0), up(380.0)], [up(331.0)], []):
         assert LD.in_the_gap(pair, lines, []) is None, lines
+    assert LD.in_the_gap(pair, [up(327.5), up(330.5)], [])       # two lines at the middle are no centre line
     assert LD.in_the_gap(pair, [up(322.0)], [(1, 322.0, 500.0, 522.0, (500.0, 522.0))]) is None  # a dimension's line
     turned = (1, pair[1], pair[2], tuple((r[1], r[0], r[3], r[2]) for r in pair[3]))
     assert LD.in_the_gap(turned, [(0, 322.0, 500.0, 522.0)], []) and LD.in_the_gap(turned, [up(322.0)], []) is None

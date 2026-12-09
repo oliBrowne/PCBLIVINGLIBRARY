@@ -329,10 +329,11 @@ def not_alone(pair, rects, shapes=()):
         an outline drawn inside a pad, around one pad alone or across one pad alone (a paste or solder-mask opening,
         a terminal's outline, the rounded land a rectangular paste opening lies in, a second drawing in the same
         place: which of the two the dimensions measure is not told);
-        2026-12-09: any other rectangle or outline, of whatever size, no farther from the box around both pads than
-        NEAR of that box's larger side, or up to that whole side away when it continues a pad's two edges (a pad of
-        another size in the gap, over or under it, in a second row: a land of more than two pads; or another
-        drawing in the land's place).
+        2026-12-09: any other rectangle or outline, of whatever size, that stands in the box around both pads or
+        beside it (over, under, left or right of it) no farther than NEAR of that box's larger side, off one of
+        its corners no farther than half of that, or up to that whole side away when it continues a pad's two
+        edges (a pad of another size in the gap, over or under it, in a second row: a land of more than two pads;
+        or another drawing in the land's place).
     An outline around both pads or over both is the part's body or a frame, and says nothing against them."""
     axis, edges, across, (p, q) = pair
     o = 1 - axis
@@ -355,8 +356,9 @@ def not_alone(pair, rects, shapes=()):
                 return "a pad is drawn with another outline inside, around or across it"
         if inside(p, r) or across_(r, p):
             continue                                      # around both pads, or over both: the body, a frame
-        away = math.hypot(max(frame[0] - r[2], r[0] - frame[2], 0.0), max(frame[1] - r[3], r[1] - frame[3], 0.0))
-        if away <= NEAR * larger or ((in_line or beside) and away <= larger):
+        dx, dy = max(frame[0] - r[2], r[0] - frame[2], 0.0), max(frame[1] - r[3], r[1] - frame[3], 0.0)
+        away = math.hypot(dx, dy)
+        if away <= (NEAR if min(dx, dy) == 0.0 else NEAR / 2) * larger or ((in_line or beside) and away <= larger):
             return ("another rectangle or outline is drawn in line with the pads, beside them or between them (a "
                     "land of more than two pads, or another drawing in its place)")
     return None
@@ -365,22 +367,22 @@ def not_alone(pair, rects, shapes=()):
 def in_the_gap(pair, lines, dims):
     """Why a line drawn between the two pads says the drawing shows more than them, or None: a line across the line
     through the pads that stands in the gap beside a pad's inner edge, along 0.4 or more of the pads' width (dashes
-    on one line count together): not on that edge (an extension line, a band drawn from pad to pad), not at the
-    gap's middle (the land's centre line) and not a dimension's own line (Littelfuse draws the pad width's in the
-    gap). It is the side of a third pad, or of a larger outline around a pad, drawn in loose strokes or dashes that
-    rectangles() and outlines() do not join. lines: axis_lines(); dims: measured()."""
+    on one line count together): not on that edge (an extension line, a band drawn from pad to pad), not a
+    dimension's own line (Littelfuse draws the pad width's in the gap), and not the land's centre line: the one
+    line at the gap's middle (within 0.08 of the gap: makers draw it a little off; two lines there are no centre
+    line). It is the side of a third pad, or of a larger outline around a pad, drawn in loose strokes or dashes
+    that rectangles() and outlines() do not join. lines: axis_lines(); dims: measured()."""
     axis, (a1, b1, a2, b2), (c, d) = pair[:3]
     o = 1 - axis
-    mid = (b1 + a2) / 2
     found = []
     for ax, at, lo, hi in lines:
-        if ax != o or not b1 + ON_EDGE < at < a2 - ON_EDGE or abs(at - mid) <= 1.5 or hi <= c or lo >= d:
+        if ax != o or not b1 + ON_EDGE < at < a2 - ON_EDGE or hi <= c or lo >= d:
             continue
         if any(m[0] == o and abs(m[1] - at) <= 1.2 and lo >= m[4][0] - 3.0 and hi <= m[4][1] + 3.0 for m in dims):
             continue
         found.append((at, max(lo, c), min(hi, d)))
     found.sort()
-    k = 0
+    hits, k = [], 0
     while k < len(found):
         j, upto, covered = k, c, 0.0
         while j < len(found) and found[j][0] - found[k][0] <= EDGE:
@@ -390,9 +392,12 @@ def in_the_gap(pair, lines, dims):
                 covered += hi - max(lo, upto)
                 upto = hi
         if covered >= 0.4 * (d - c):
-            return ("a line is drawn in the gap beside a pad's inner edge (the side of another pad or of a larger "
-                    "outline around the pad)")
+            hits.append(found[k][0])
         k = j
+    middle = [at for at in hits if abs(at - (b1 + a2) / 2) <= max(1.5, 0.08 * (a2 - b1))]
+    if len(hits) > len(middle) or len(middle) > 1:
+        return ("a line is drawn in the gap beside a pad's inner edge (the side of another pad or of a larger "
+                "outline around the pad)")
     return None
 
 

@@ -795,6 +795,8 @@ def _no_bullets(runs, paths):
         return paths
     out = []
     for p in paths:
+        if not any(q is not None for q in p[0]):
+            continue
         x0, y0, x1, y1 = LD._hull(p[0])
         w, h = x1 - x0, y1 - y0
         if max(w, h) >= 2.0 and abs(w - h) <= 0.25 * max(w, h) and \
@@ -851,7 +853,7 @@ def _drawing(runs, paths, title, pictures=None):
         return d <= REACH and all(d <= math.hypot(mx - ox, my - oy) for ox, oy in than)
     reach = REACH + 45.0
     nums = [n for n in drawn_numbers(runs, whole=True) if abs(n[2] - tx) <= reach and abs(n[3] - ty) <= reach]
-    return LD.read(LD.in_box(_no_bullets(runs, paths), (tx, ty, tx, ty), reach), nums,
+    return LD.read(_no_bullets(runs, LD.in_box(paths, (tx, ty, tx, ty), reach)), nums,
                    lambda pair: under(pair, others), lambda pair: under(pair, views))
 
 
