@@ -790,6 +790,15 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   land: the one card or SIM symbol of KiCad's Connector library whose footprint filter names the land and whose pins
   are exactly its pads (Micro_SD_Card, not the card-detect variants with more pads). Two such symbols, or none: no
   symbol, as before.
+- A plain connector's symbol built from a datasheet read that names every pin only by its own number, those numbers
+  being exactly the land's pads, claims nothing a datasheet could contradict: its symbol half is now confirmed once
+  its footprint half is, when the datasheet's pin table does not disagree. Only for a part in the Connectors folder
+  whose part search calls it a header, socket, receptacle, plug or terminal block, on a connector land, and never a
+  battery holder, switch, relay, power or audio jack, USB or card socket, or any part whose contacts have roles.
+- A part whose case says "Exposed Pad" where KiCad's land for the part's own series is drawn without the centre pad
+  (SHT40-AD1B-R2 on Sensirion_DFN-4_1.5x1.5mm_P0.8mm_SHT4x_NoCentralPad, as the maker advises) is now taken as that
+  land's package when the case is otherwise that land's package and the symbol has no pad pin; the datasheet's pin
+  table must still agree with the symbol.
 
 ### Changed
 

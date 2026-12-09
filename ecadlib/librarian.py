@@ -2762,7 +2762,8 @@ class Run:
                 [case_land(t, k) for t in (ln.get("footprint"),) if str(t or "").strip()]
         fits = named[0] != land and not any(n != land for n in named[1:]) and (
             case_fits_land(case, device, land, self.kicad().footprints) or jedec_case_fits(case, device, land)
-            or self.same_copper(named[0], land))
+            or self.same_copper(named[0], land)
+            or no_centre_pad_land(mpn, case, device, land, chain_pins(chain, sym_ref), self.kicad().footprints))
         if not fits and any(n != land for n in named):
             st["tried"].append(f"kicad: {sym_ref} for {mpn}: the part search's case {case!r} does not name its land "
                                f"{land} alone (still held for a look)")
@@ -3963,7 +3964,8 @@ class Run:
         res = self.series_land_agrees(st, res, job)   # the read's land, checked against KiCad's land for its series
         self.kicad_land_confirmed(st, res)            # a KiCad land picked by name, checked against the read's land
         drawn = {}
-        checked = read_confirmed(res, job, got, drawn=lambda: drawn.setdefault("v", self.drawn_pins(st, res, job)))
+        checked = read_confirmed(res, job, got, drawn=lambda: drawn.setdefault("v", self.drawn_pins(st, res, job)),
+                                 plain=self.plain_symbol(st, res, job, got))
         unmarked = checked and polarity_unmarked(st.get("symbol"), res, got)
         if unmarked:
             st["tried"].append(f"datasheet reader output ({', '.join(got)}) not released: {unmarked}")
@@ -4912,7 +4914,7 @@ def polarity_unmarked(symbol, res, got):
             "(the read did not say the part is polarized)")
 
 
-def read_confirmed(res, job, got, drawn=None):
+def read_confirmed(res, job, got, drawn=None, plain=None):
     """Why a datasheet read may be released with no person's look, or None (it waits for one). Every half the read
     built must be confirmed by a source independent of the read itself (never a confidence score):
       footprint  the cross-check AGREED with an independent source (crosscheck.run: the standard table entry the BOM's
@@ -4941,6 +4943,8 @@ def read_confirmed(res, job, got, drawn=None):
         v = few_named(PT.check_pdf(data, pins, pin_count=(res.get("spec") or {}).get("pin_count"), blank=True), pins)
         if v["status"] == "agreed":
             why.append(f"{v['pins']} pins agree with the {v.get('where', 'pin table')} on PDF page {v['page']} (text layer)")
+        elif plain and v["status"] != "disagreed":         # a plain connector's numbers-only symbol (numbered_only)
+            why.append(plain)
         elif v["status"] == "unchecked" and not v.get("doubt") and drawn is not None:   # no pin table in the text: the pinout DRAWING, read
             d = drawn() or {}                                   # again from pictures and checked in code (pin_drawing)
             # the read's own symbol confirmed by your assistant's look at the drawing is the same assistant twice:
