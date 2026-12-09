@@ -805,3 +805,375 @@ def test_gate_row_with_two_pins_refused_on_its_own(monkeypatch):
     assert _gates(_G1_TABLE)[0] is not None
     out, why = _gates(_G1_TABLE.replace("A 1 1 2 Input\nB 2 2 1 Input", "A 1,2 1,2 1,2 Input"))
     assert out is None and "more than one pin" in why
+
+
+# ================================================================ second review (2026-12-09, round 2)
+# ---------------------------------------------------------------- a Diode library series' one DO-214 land
+def _series(case="", src_mpn="SS35", mpn="SS35", several="", sym="Diode:SS35", land="Diode_SMD:D_SMA", easyeda=False):
+    st = {"tried": []}
+    row = {"src_package": case, "src_package_from": "easyeda" if easyeda else "digikey", "src_several": several,
+           "src_mpn": src_mpn, "src_description": ""}
+    return L.Run.diode_series_land(st, row, mpn, sym, land), st["tried"]
+
+
+def test_diode_series_land_needs_the_case_for_this_part():
+    """KiCad's Diode library draws the whole SS22 .. SS36 series on D_SMA (with Vishay's sheets), but Vishay's SS3x are
+    SMC and its SS2x SMB; makers put such numbers in SMA, SMB or SMC. The symbol's own land of that family is taken only
+    when the part search's case for this exact number (one maker) names it; else it is held for a look."""
+    from ecadlib import messages as M
+    why, _ = _series()                                                    # 'SS35, Vishay': no listing, no case
+    assert why.startswith("footprint Diode_SMD:D_SMA: KiCad draws Diode:SS35 and its whole series on this one land")
+    assert "no part search case for SS35 confirms it" in why and why.endswith("compare with the datasheet"), why
+    e = M.explain("verify: " + why)
+    assert e["code"] == "librarian.diode_series_land" and "SMA, SMB or SMC" in e["text"], e
+    why, tried = _series("DO-214AC, SMA")                                 # the case names D_SMA: taken, said
+    assert why == "" and "D_SMA" in tried[-1] and "DO-214AC, SMA" in tried[-1], tried
+    assert _series("DO-214AB, SMC", land="Diode_SMD:D_SMC", sym="Diode:MBRS340", mpn="MBRS340T3G",
+                   src_mpn="MBRS340T3G")[0] == ""
+    held = _series("DO-214AB, SMC")[0]                                    # the case names another land
+    assert "the part search's case for SS35 ('DO-214AB, SMC') does not name it" in held, held
+    assert _series("DO-214AC, SMA", several="yes")[0]                     # several makers: no case is this part's
+    assert _series("DO-214AC, SMA", src_mpn="SS35-E3/57T")[0]             # another part number's listing
+    assert _series("DO-214AC, SMA", easyeda=True)[0]                      # EasyEDA's CAD label is no listing
+    assert _series("SMA")[0]                                              # a case text with no case in it
+    for land in ("Diode_SMD:D_SMB", "Diode_SMD:D_SMC", "Diode_SMD:D_SMA_Handsoldering",
+                 "Diode_SMD:D_SMB-SMC_Universal_Handsoldering", "Diode_SMD:D_SMB_Modified"):
+        assert _series(land=land)[0], land                                # every DO-214 land of the family
+    assert _series("DO-214AC, SMA", land="Diode_SMD:D_SMA_Handsoldering")[0]   # a variant the case does not name
+    # the part number's own series letters are not read as a case (stdparts.series_package only ever holds a land)
+    assert _series(sym="Diode:SMAJ5.0A", mpn="SMAJ5.0A", src_mpn="")[0]
+    assert _series("DO-214AC, SMA", sym="Diode:SMAJ5.0A", mpn="SMAJ5.0A", src_mpn="SMAJ5.0A")[0] == ""
+    # not this guard's: another land, a symbol of another library
+    assert _series(land="Diode_SMD:D_SOD-123")[0] == ""
+    assert _series(land="Diode_SMD:D_SMF")[0] == ""
+    assert _series(sym="Device:D_Schottky")[0] == ""
+    assert _series(sym=None)[0] == ""
+
+
+@lite
+def test_diode_series_land_broken_case_reader_holds(monkeypatch):
+    """A case the standard table cannot read (an error inside it) confirms nothing: held, no exception."""
+    from ecadlib import stdparts as SP
+
+    def broken(*a, **k):
+        raise ValueError("a broken case")
+    monkeypatch.setattr(SP, "footprint_for", broken)
+    assert _series("DO-214AC, SMA")[0]
+
+
+def _diode_run(d, bom, syms):
+    from unittest import mock
+    from ecadlib import kicad_import as K, stdparts as SP
+    from tests import test_librarian as TL
+    with mock.patch.dict(TL.FOOTS, {"Diode_SMD:D_SMA": SP.build("D_SMA")[0], "Diode_SMD:D_SMC": SP.build("D_SMC")[0]}):
+        http = TL.FakeHTTP({}, syms=syms)
+    return TL.run(d, http=http, bom=bom)[0]
+
+
+def _diode_sym(name, footprint="Diode_SMD:D_SMA", sheet="https://www.vishay.com/docs/88751/ss32.pdf"):
+    from tests import test_librarian as TL
+    return TL.ksym(name, ["1", "2"], "D", footprint=footprint, datasheet=sheet, desc="Schottky diode") \
+        .replace('(name "P1"', '(name "K"').replace('(name "P2"', '(name "A"')
+
+
+def test_a_diode_series_land_is_held_with_no_case_at_the_gate():
+    """The hole reproduced at the release gate (review 2026-12-09, mini/bom4.csv): 'SS35, Vishay' and 'SS34' with no
+    maker, and no part search listing (a user with no distributor keys), were released on KiCad's D_SMA; Vishay's own
+    SS35 is SMC. Held now, with the plain reason."""
+    import tempfile
+    bom = ("Designator,Qty,Value,Footprint,Manufacturer,Mfr. Part #,LCSC Part Number,Description,Datasheet\n"
+           "D1,1,,,Vishay,SS35,,,\nD2,1,,,,SS34,,,\n")
+    syms = {"Diode:SS35": _diode_sym("SS35"), "Diode:SS34": _diode_sym("SS34")}
+    with tempfile.TemporaryDirectory() as d:
+        items = _diode_run(d, bom, syms)
+    for name in ("SS35", "SS34"):
+        it = items[name]
+        assert it["source"]["footprint"] == "kicad:Diode_SMD:D_SMA", it["source"]
+        assert it["status"] == "held", (name, it["hold_reasons"])
+        assert any("KiCad draws Diode:" + name + " and its whole series on this one land" in h
+                   for h in it["hold_reasons"]), it["hold_reasons"]
+
+
+# ---------------------------------------------------------------- rule 6 looks at the PDF's other pages too
+# TI's sheets give each package group a table of its own; a 14-lead TSSOP bonded in another order than the SOIC / PDIP
+# (same supply pins) prints the same gate labels with other numbers on the next page (review 2026-12-09, g6_pages.py)
+_HC00_OTHER = """Pin Functions (PW package)
+PIN
+I/O DESCRIPTION
+NAME NO.
+1Y 1 O Output
+1A 2 I Input
+1B 3 I Input
+2Y 4 O Output
+2A 5 I Input
+2B 6 I Input
+GND 7 — Ground
+3A 8 I Input
+3B 9 I Input
+3Y 10 O Output
+4A 11 I Input
+4B 12 I Input
+4Y 13 O Output
+VCC 14 — Supply"""
+_HC00_ONCE = [(n, "") for n in ("1", "2", "3", "4", "5", "6", "8", "9", "10", "11", "12", "13")] + [("7", "GND"),
+                                                                                                    ("14", "VCC")]
+_NAMED_ONLY = {"status": "unchecked", "named_only": {"page": 3, "column": 0, "pins": 2, "where": "pin table"}}
+
+
+@lite
+def test_text_gate_pins_refused_when_another_page_prints_the_gates_otherwise(monkeypatch):
+    """Rule 6 reads the gate pins from page 3's table; page 4 prints the same gate labels with other numbers (another
+    package's table): main's own check of the filled names on the other pages doubts it, so it is refused."""
+    pages = {1: "SN74HC00 Quadruple 2-Input Positive-NAND Gates\nFeatures: wide operating voltage range",
+             3: _HC00_TABLE, 4: _HC00_OTHER}
+    _fake_pdf(monkeypatch, pages)
+    run, st = _VarRun(pages), {"tried": []}
+    got = run.text_gate_pins(st, "74xx:74HC00", "SN74HC00DR", _HC00_ONCE, _gate_sym(), b"%PDF made-up", _NAMED_ONLY)
+    assert got == "" and any("another page" in t for t in st["tried"]), st["tried"]
+    ok, tried = _variant(_VarRun(pages), _gate_sym())                    # at the release gate: held
+    assert ok is False, tried
+    for same in ({1: pages[1], 3: _HC00_TABLE}, {3: _HC00_TABLE, 5: _HC00_TABLE}):   # no other table / the same one again
+        _fake_pdf(monkeypatch, same)
+        st = {"tried": []}
+        got = _VarRun(same).text_gate_pins(st, "74xx:74HC00", "SN74HC00DR", _HC00_ONCE, _gate_sym(), b"%PDF made-up",
+                                           _NAMED_ONLY)
+        assert "1Y=3" in got, (same.keys(), st["tried"])
+
+
+@lite
+def test_text_gate_pins_refused_when_the_other_pages_check_breaks(monkeypatch):
+    """An error in the other pages' check is a doubt: no confirmation, nothing raised."""
+    from ecadlib import pin_text as PT
+    pages = {3: _HC00_TABLE, 4: "Pin Functions\nsomething"}
+    _fake_pdf(monkeypatch, pages)
+
+    def broken(*a, **k):
+        raise ValueError("a broken page")
+    monkeypatch.setattr(PT, "check", broken)
+    st = {"tried": []}
+    got = _VarRun(pages).text_gate_pins(st, "74xx:74HC00", "SN74HC00DR", _HC00_ONCE, _gate_sym(), b"%PDF made-up",
+                                        _NAMED_ONLY)
+    assert got == "" and any("ValueError" in t for t in st["tried"]), st["tried"]
+
+
+@lite
+def test_text_gate_pins_never_after_a_doubt(monkeypatch):
+    """A verdict of main's check that carries a doubt (names printed with other numbers somewhere) is never followed by
+    rule 6, whatever it says about the named pins (review 2026-12-09, va_order.py)."""
+    _fake_pdf(monkeypatch, {3: _HC00_TABLE})
+    st = {"tried": []}
+    got = _VarRun({3: _HC00_TABLE}).text_gate_pins(st, "74xx:74HC00", "SN74HC00DR", _HC00_ONCE, _gate_sym(),
+                                                   b"%PDF made-up", {**_NAMED_ONLY, "doubt": True})
+    assert got == "", got
+
+
+@lite
+def test_text_gate_pins_refused_when_another_pages_drawing_prints_the_gates_otherwise(monkeypatch):
+    """The same with no table on page 4, only a pinout drawing of the other package (its labels by their numbers, as
+    pin_text.figure_lines reads them); a drawing on the agreeing page itself is that page's, not looked at here."""
+    from ecadlib import pin_text as PT
+    fig = "\n".join(" ".join(r.split()[:2]) for r in _HC00_OTHER.splitlines()[4:])     # '1Y 1', '1A 2', ...
+    pages = {3: _HC00_TABLE, 4: "PW Package 14-Pin TSSOP Top View"}
+    _fake_pdf(monkeypatch, pages)
+    monkeypatch.setattr(PT, "page_figures", lambda data, *a, **k: [(4, fig)])
+    st = {"tried": []}
+    got = _VarRun(pages).text_gate_pins(st, "74xx:74HC00", "SN74HC00DR", _HC00_ONCE, _gate_sym(), b"%PDF made-up",
+                                        _NAMED_ONLY)
+    assert got == "" and any("another page" in t for t in st["tried"]), st["tried"]
+    monkeypatch.setattr(PT, "page_figures", lambda data, *a, **k: [(3, fig)])
+    st = {"tried": []}
+    got = _VarRun(pages).text_gate_pins(st, "74xx:74HC00", "SN74HC00DR", _HC00_ONCE, _gate_sym(), b"%PDF made-up",
+                                        _NAMED_ONLY)
+    assert "1Y=3" in got, st["tried"]
+
+
+# ---------------------------------------------------------------- the same-size column's excuse (rule 6)
+# KiCad's 74LVC1G125: pin 1 the enable, an inverted input; pin 2 the data input; pin 4 a tri-state output
+_125 = [("1", ""), ("2", ""), ("3", "GND"), ("4", ""), ("5", "VCC")]
+_125_LOGIC = {"1": (1, "input", True), "2": (1, "input", False), "3": (1, "power_in", False),
+              "4": (1, "tri_state", False), "5": (1, "power_in", False)}
+_126_LOGIC = {**_125_LOGIC, "1": (1, "input", False)}                 # the 126: the enable is active high
+
+
+def _125_table(mark="/OE", second=True, a2=1, oe2=2):
+    if not second:
+        return (f"Pin Functions\nPIN\nNAME DBV, DCK I/O DESCRIPTION\nA 2 I Input\nGND 3 — Ground\n{mark} 1 I Output "
+                f"enable\nVCC 5 — Supply\nY 4 O Output\n")
+    return (f"Pin Functions\nPIN\nNAME DBV, DCK DRL I/O DESCRIPTION\nA 2 {a2} I Input\nGND 3 3 — Ground\n{mark} 1 {oe2} I "
+            f"Output enable\nVCC 5 5 — Supply\nY 4 4 O Output\n")
+
+
+def test_gate_column_excuse_refuses_an_enable_exchanged_with_its_input():
+    """A 125-type buffer whose table writes the enable with a text mark ('/OE', 'OE#', '~OE'); a second column of the
+    same size exchanges the enable and A (review 2026-12-09, M12 / m12_case.py). The excuse (an input moved to the
+    other input of its own gate: an AND's A and B are the same either way) is for an A or a B on two plain inputs only,
+    so which column is this part's is not in the text: refused. One column alone: the enable and A are read."""
+    for mark in ("/OE", "OE#", "~OE"):
+        out, why = _gates(_125_table(mark, second=False), _125, _125_LOGIC)
+        assert out == {"1": mark, "2": "A", "3": "GND", "4": "Y", "5": "VCC"}, (mark, why)
+        out, why = _gates(_125_table(mark), _125, _125_LOGIC)
+        assert out is None and "which column is this part's package" in why, (mark, why)
+
+
+def test_gate_column_excuse_refuses_an_input_moved_onto_an_inverted_pin():
+    """The excuse also needs both pins plain (not inverted): column 2 prints A on the enable's own pin (the enable's
+    row alike in both columns) -> refused."""
+    out, why = _gates(_125_table("/OE", a2=1, oe2=1), _125, _125_LOGIC)
+    assert out is None and "column 2 prints A on pin 1" in why, why
+
+
+@lite
+def test_gate_column_excuse_needs_an_a_or_b_label_on_its_own(monkeypatch):
+    """The label guard of the excuse alone (the inverted-pin guard and pin_drawing.logic_names would refuse the same
+    table today): an enable whose KiCad pin is drawn plain, logic_names stubbed to take any label; the enable's row
+    moves to A's pin -> refused, because '/OE' is no A or B."""
+    from ecadlib import pin_drawing as PD
+    monkeypatch.setattr(PD, "logic_names", lambda pins, mapping, logic: [(n, mapping.get(n, nm)) for n, nm in pins])
+    plain = {**_125_LOGIC, "4": (1, "output", False), "1": (1, "input", False)}
+    assert _gates(_125_table("/OE", second=False), _125, plain)[0] is not None
+    out, why = _gates(_125_table("/OE"), _125, plain)
+    assert out is None and "column 2 prints /OE on pin 2" in why, why
+
+
+@lite
+def test_gate_column_excuse_at_the_release_gate(monkeypatch):
+    """The 125-type of the first test through Run.variant_agrees: held; one column: released."""
+    sym = _typed_sym("74LVC1G125", [("1", "", "input"), ("2", "", "input"), ("3", "GND", "power_in"),
+                                     ("4", "", "tri_state"), ("5", "VCC", "power_in")], fp="Package_TO_SOT_SMD:SOT-23-5")
+    sym[0][-1] = [x if not (isinstance(x, list) and x[:1] == ["pin"] and ["number", "1"] in x) else
+                  ["pin", "input", "inverted"] + x[3:] for x in sym[0][-1]]
+    assert L.logic_pins(sym)["1"] == (1, "input", True)
+    args = dict(sym_ref="74xGxx:74LVC1G125", mpn="SN74LVC1G125DBVR", case="SC-74A, SOT-753",
+                fp="Package_TO_SOT_SMD:SOT-23-5")
+    for table, want in ((_125_table("/OE", second=False), True), (_125_table("/OE"), False)):
+        _fake_pdf(monkeypatch, {3: table})
+        ok, tried = _variant(_VarRun({3: table}), sym, **args)
+        assert ok is want, tried
+
+
+# ---------------------------------------------------------------- an A / B pair on a tri-state unit (rule 6)
+def test_gate_pins_refuse_an_a_b_pair_on_a_tri_state_unit():
+    """A tri-state output's unit has an enable and one data input: a table that labels them A and B (an enable called
+    B, or A and B exchanged) does not say which pin enables the output (the 126-type, review 2026-12-09, g6_asym.py)."""
+    t = "Pin Functions\nPIN\nNAME DBV I/O DESCRIPTION\nB 1 I Input\nA 2 I Input\nGND 3 — Ground\nY 4 O Output\nVCC 5 — Supply"
+    out, why = _gates(t, _125, _126_LOGIC)
+    assert out is None and "tri-state" in why, why
+    t2 = t.replace("B 1 I", "A 1 I").replace("A 2 I", "B 2 I")
+    assert _gates(t2, _125, _126_LOGIC)[0] is None
+    g2 = [("1", ""), ("2", ""), ("3", ""), ("4", "GND"), ("5", ""), ("6", ""), ("7", ""), ("8", "VCC")]
+    g2l = {"1": (1, "input", False), "2": (1, "input", False), "6": (1, "tri_state", False), "3": (2, "tri_state", False),
+           "5": (2, "input", False), "7": (2, "input", False), "4": (3, "power_in", False), "8": (3, "power_in", False)}
+    t3 = ("Pin Functions\nPIN\nNAME DCU I/O DESCRIPTION\n1B 1 I Enable\n1A 2 I Input\n2Y 3 O Output\nGND 4 — Ground\n"
+          "2A 5 I Input\n1Y 6 O Output\n2B 7 I Enable\nVCC 8 — Supply")
+    assert _gates(t3, g2, g2l)[0] is None
+    # a plain AND (its output not tri-state) keeps its A / B pair
+    assert _gates(t, _125, {**_126_LOGIC, "4": (1, "output", False)})[0] is not None
+
+
+# ---------------------------------------------------------------- rule 7: every row of the page, and a continued table
+def test_elimination_refused_when_any_row_of_the_page_prints_the_left_number():
+    """Rows the table's region did not reach (review 2026-12-09, e7_blind.py): after a blank line, after a wrapped
+    package line or a package heading, or before the table's own heading lines. Every row of the page is looked at."""
+    vcc = "VCC — 20 — Power Pin"
+    for after in ("\n\nNC 16 1 — No Connection", "\n(DB package only)\nNC 16 1 — No Connection",
+                  "\nPW package\nNC 16 No Connection"):
+        t = _595_TABLE.replace(vcc, vcc + after)
+        assert _left(t)[0] is None and "prints 16 too" in _left(t)[1], after
+    # a row as wide as the table but outside its region: which of its cells is that column is not known, so any cell
+    t = _595_TABLE.replace(vcc, vcc + "\n\nTable 5-2. Pin Functions, DGV\nNC 6 16 — No Connection")
+    assert _left(t)[0] is None and "prints 16 too" in _left(t)[1]
+    before = "5 Pin Configuration and Functions\nNC 16 1 — No Connection\nDGV package\n" + _595_TABLE
+    assert _left(before)[0] is None and "prints 16 too" in _left(before)[1]
+    assert _left(_595_TABLE + "\n\n6 Specifications\nTA Operating free-air temperature -40 85 C")[0] == "16"   # no 16
+
+
+_595_NEXT = ("Table 5-1. Pin Functions (continued)\nPIN\nI/O(1) DESCRIPTION\nNAME\nSOIC, PDIP,\nLCCC\n"
+             "NC 16 1 — No Connection\n")
+
+
+@lite
+def test_elimination_refused_when_the_next_page_continues_the_table(monkeypatch):
+    """The table goes on over the page ('Pin Functions (continued)'): its rows there are not read, and one of them may
+    print the number left (an NC row). Refused; a next page that does not continue it changes nothing."""
+    for nxt, want in ((_595_NEXT, False), (_595_NEXT.replace("(continued)", "(cont'd)"), False),
+                      ("6 Specifications\n6.1 Absolute Maximum Ratings\nVCC Supply voltage -0.5 7 V", True)):
+        pages = {3: _595_TABLE, 4: nxt}
+        _fake_pdf(monkeypatch, pages, barred={"OE", "SRCLR"})
+        ok, tried = _variant(_VarRun(pages), _595_CHAIN(), **_595_ARGS)
+        assert ok is want, (nxt[:40], tried)
+        if not want:
+            assert any("continues" in t for t in tried), tried
+
+
+# ---------------------------------------------------------------- another package in a BOM cell, in any spelling
+def test_package_tag_refused_when_a_cell_names_another_package_in_any_spelling():
+    """The land readers know the standard spellings only (review 2026-12-09, r3_cells.py): a family or a lead count
+    pin_text.package_words reads in a BOM cell that is not the land's own holds the tagged name too; D-PAK and I-PAK
+    are read as DPAK and TO-251 first."""
+    for cell in ("D-PAK", "d-pak", "DPAK-3", "TO-252-3", "SO-8", "SOIC-8", "8-SOIC", "DFN-8", "SC-63", "SOT-428", "IPAK",
+                 "I-PAK", "PPAK", "LDO 3.3V SOT-223 (also DPAK)", "SOT-223-4", "TO-261-4, TO-261AA"):
+        for where in ("bom_fp", "desc", "value", "item_fp"):
+            assert _tag(**{where: cell})[0] is False, (where, cell)
+    for cell in ("SOT-223", "SOT223", "SOT-223-3", "TO-261AA", "LDO 3.3V 800mA SOT-223", "LD1117S33TR", "1A LDO 3.3V"):
+        assert _tag(desc=cell)[0] is True, cell
+        assert _tag(value=cell)[0] is True, cell
+
+
+def test_listed_land_refused_when_a_cell_names_another_package_in_any_spelling():
+    """The same for the listed diode land (review 2026-12-09, r5_cells.py, mini/bom4.csv: onsemi's SS36 with the
+    description 'Schottky 60V 3A SOD-123FL' was built on D_SMC): a family word not the listed land's own holds it."""
+    for cell in ("Schottky 60V 3A SOD-123FL", "SOD-123FL", "DO-221AC", "DO-214", "DO-214-AC", "DO-41", "SOD-128", "SMAF",
+                 "SMA-FL", "SMA-2"):
+        assert _listed(desc=cell)[0] is None, cell
+        assert _listed(bom_fp=cell, desc="")[0] is None, cell
+    for cell in ("DIODE SCHOTTKY 40V 3A DO214AB", "DO-214AB", "SMC", "SMC (DO-214AB)", "Diode_SMD:D_SMC", "Schottky 40V 3A",
+                 ""):
+        assert _listed(desc=cell)[0] == "Diode_SMD:D_SMC", cell
+
+
+def test_cell_reader_takes_a_lands_own_names_in_any_spelling():
+    """cell_names_other_package: D-PAK and I-PAK are the TO-252 and TO-251 lands' own names (normalised before
+    pin_text.package_words reads them), SMC the D_SMC land's; another family or lead count is named back."""
+    for cell, land in (("D-PAK", "TO-252-2"), ("d-pak", "TO-252-2"), ("DPAK", "TO-252-2"), ("I-PAK", "TO-251-3_Vertical"),
+                       ("IPAK", "TO-251-3_Vertical"), ("D2-PAK", "TO-263-2"), ("SMC", "D_SMC"), ("SMC (DO-214AB)", "D_SMC"),
+                       ("SMAJ", "D_SMA"), ("8-SOIC", "SOIC-8_3.9x4.9mm_P1.27mm"), ("100nF 0603 X7R", "C_0603_1608Metric"),
+                       ("IC REG LINEAR 3.3V 800MA SOT-223", "SOT-223-3_TabPin2"), ("", "D_SMC")):
+        assert L.cell_names_other_package(cell, land) == "", (cell, land)
+    for cell, land, word in (("D-PAK", "SOT-223-3_TabPin2", "DPAK"), ("SMB", "D_SMC", "DO214AA"),
+                             ("SMAF", "D_SMA", "DO221AC"), ("SOIC-14", "SOIC-8_3.9x4.9mm_P1.27mm", "SOIC-14"),
+                             ("PowerPAK SO-8", "SOIC-8_3.9x4.9mm_P1.27mm", "POWERPAK"),
+                             ("SOT-223-4", "Package_TO_SOT_SMD:SOT-223-3_TabPin2", "SOT223-4")):
+        assert L.cell_names_other_package(cell, land) == word, (cell, land)
+
+
+# ---------------------------------------------------------------- a listed entry that names two makers
+def test_a_listed_entry_naming_another_maker_beside_kicads_is_not_kicads():
+    """Review 2026-12-09 (nomaker.py): one entry of the listed makers that names KiCad's maker beside another
+    ('onsemi / Vishay', 'onsemi (Vishay second source)') is not KiCad's maker's listing: held, as for a list without
+    KiCad's maker. One company's own spellings, divisions and brands still count (providers.other_makers)."""
+    for cell in ("onsemi / Vishay; Taiwan Semiconductor", "onsemi (Vishay second source); Taiwan Semiconductor",
+                 "Vishay & onsemi"):
+        why, _ = _other("", ours="", several="yes", makers=cell)
+        assert why.startswith("footprint Diode_SMD:D_SMA: KiCad's symbol is Vishay's part; the part search lists"), cell
+    for cell in ("onsemi; Vishay General Semiconductor - Diodes Division", "onsemi;VISHAY", "onsemi; Vishay Semiconductors",
+                 "Vishay Siliconix; onsemi", "onsemi / Vishay; Vishay"):
+        assert _other("", ours="", several="yes", makers=cell)[0] == "", cell
+
+
+# ---------------------------------------------------------------- another maker's datasheet link
+def test_kicad_symbols_datasheet_link_is_not_another_makers_parts_datasheet():
+    """Review 2026-12-09: KiCad's Diode:SS34 links Vishay's sheet; onsemi's SS34 (the BOM's maker) was given Vishay's
+    link as its datasheet. The symbol's link is the part's datasheet only when the symbol's maker is the part's (the
+    BOM's maker, else the one listing's) or the part's maker is not known (a line with no maker: as before, NE555DR)."""
+    import tempfile
+    bom = ("Designator,Qty,Value,Footprint,Manufacturer,Mfr. Part #,LCSC Part Number,Description,Datasheet\n"
+           "D1,1,,,onsemi,SS34,,,\nD2,1,,,Vishay General Semiconductor,SS35,,,\nD3,1,,,,SS36,,,\nD4,1,,,N/A,SS33,,,\n")
+    syms = {f"Diode:{n}": _diode_sym(n) for n in ("SS33", "SS34", "SS35", "SS36")}
+    with tempfile.TemporaryDirectory() as d:
+        items = _diode_run(d, bom, syms)
+    link = lambda n: {p["name"]: p["value"] for p in items[n]["parameters"]}.get("ComponentLink2URL")
+    assert not link("SS34"), items["SS34"]["parameters"]
+    assert any("Diode:SS34's datasheet link is Vishay's and this part is onsemi's: not taken as its datasheet" in t
+               for t in items["SS34"]["librarian"]["tried"]), items["SS34"]["librarian"]["tried"]
+    for n in ("SS35", "SS36", "SS33"):                    # Vishay's own part; no maker; a stand-in for no maker
+        assert link(n) == "https://www.vishay.com/docs/88751/ss32.pdf", (n, items[n]["parameters"])
