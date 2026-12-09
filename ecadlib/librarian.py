@@ -2558,26 +2558,36 @@ class Run:
 
     @staticmethod
     def other_makers_land(st, ln, row, kind, mpn, land_ref):
-        """KiCad drew a symbol after one maker's part (its datasheet link: Vishay's SS34) and gave it that part's land
-        (D_SMA). Another maker's part of the same number (onsemi's SS34 is an SMC) may be in another package: unless
-        the part search's case text for this exact MPN names that land, the land is held for a look -> why, or ''."""
+        """KiCad drew a symbol after one maker's part (its datasheet link: Vishay's sheet for SS34) and gave it a land
+        in its Footprint property (D_SMA). Another maker's part of the same number may be in another package (onsemi's
+        and Taiwan Semiconductor's SS34 are SMC, and so is Vishay's SS34-E3: KiCad's own pair is not always its
+        maker's land either): unless the part search's case text for this exact MPN names that land, the land is held
+        for a look -> why, or ''. A line that names no maker, where the part search names none either (several makers
+        list the number, or there is no listing), is not KiCad's maker's part by default (review 2026-12-09: SS34 with
+        no maker and a clone's SMA listing first was released on D_SMA): held unless one listing's case names the land."""
         from . import stdparts as SP
         theirs = st.get("sym_maker") or ""
         ours = str(ln.get("manufacturer") or row.get("src_manufacturer") or "").strip()
-        if not theirs or not ours or P.same_maker(theirs, ours):
-            return ""      # KiCad's maker unknown, this part is that maker's, or no maker is named: the part is then
-            #                taken as KiCad's maker's (its Manufacturer filled from the symbol's datasheet link)
+        if not theirs or (ours and P.same_maker(theirs, ours)):
+            return ""      # KiCad's maker unknown (no maker claim to test), or this part is that maker's
         land = str(land_ref).split(":")[-1]
         case = "" if easyeda_case(row) else SP.case_text(row.get("src_package"))
+        whose = f"{ours}'s {mpn}" if ours else f"the one listing of {mpn}"
         if case and not row.get("src_several"):
             kinds = [kind] + (["D"] if land.startswith("D_") else [])
             if any(SP.footprint_for(["", case], k, mpn)[0] == land for k in kinds) \
                     or SP.names_only(case, land, group=True)[1]:
                 st["tried"].append(f"kicad: {land} (KiCad's {theirs} part) is the case {row.get('src_package_from')} "
-                                   f"gives for {ours}'s {mpn} ({case})")
+                                   f"gives for {whose} ({case})")
                 return ""
             return (f"footprint {land_ref}: KiCad's symbol is {theirs}'s part, and {row.get('src_package_from')} gives "
-                    f"{ours}'s {mpn} as '{case}': compare with the datasheet")
+                    f"{whose} as '{case}': compare with the datasheet")
+        if not ours:
+            listed = [m.strip() for m in str(row.get("src_makers") or "").split(";") if m.strip()]
+            why = ("the part search lists it under several makers" + (f" ({_par_safe(listed)})" if listed else "")
+                   if row.get("src_several") else "no part search listing names one")
+            return (f"footprint {land_ref}: KiCad's symbol is {theirs}'s part; no maker is named for {mpn} and {why}, "
+                    f"so it may be another maker's part in another package: compare with the datasheet")
         return (f"footprint {land_ref}: KiCad's symbol is {theirs}'s part; {ours}'s {mpn} may be in another package "
                 f"(no case text confirms it): compare with the datasheet")
 

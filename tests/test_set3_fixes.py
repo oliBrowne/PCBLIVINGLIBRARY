@@ -171,5 +171,6 @@ def test_another_makers_kicad_land_is_held_unless_the_case_confirms_it():
     assert "no case text" in _other("")                                      # nothing to confirm it
     assert _other("DO-214AC, SMA") == ""                                     # the case is KiCad's land
     assert _other("", ours="Vishay") == "" and _other("", ours="Vishay Semiconductor Diodes Division") == ""
-    assert _other("", ours="") == "" and _other("", theirs="") == ""         # no maker named: taken as KiCad's
+    assert _other("", theirs="") == ""                                       # KiCad's maker not known: no claim
+    assert "no maker is named" in _other("", ours="")                        # no maker named: not KiCad's (12-09)
     assert "compare" in _other("DO-214AC, SMA", several="yes")

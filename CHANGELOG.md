@@ -768,6 +768,11 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   "NC". It took the slash for a pin with two functions, N and C, and sorted them to "CN", so a symbol with the
   datasheet's own name failed on that pin, and an "N/C" pin that KiCad's symbol leaves out counted as a wrong extra
   pin. Only the score changes; no part is built differently.
+- A BOM line that names no maker is no longer taken for the maker of the KiCad symbol it matched. KiCad's SS34 is
+  drawn on the SMA land, while onsemi's and Taiwan Semiconductor's SS34 (and Vishay's SS34-E3) are SMC; a line "SS34"
+  with no maker, whose part search listed several makers with a clone's SMA listing first, or found no listing at all,
+  was released on the SMA land. Such a line's KiCad land is now held for a look unless one listing of the exact part
+  number names that land.
 
 ### Changed
 
