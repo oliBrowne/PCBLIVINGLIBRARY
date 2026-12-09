@@ -186,6 +186,7 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **Fuses built at the wrong size from the BOM's land.** Littelfuse 466, 468 and 469 chip fuses (1206) are now read from the part number like the 467 (0603), and Bourns MF-R / MF-RX / MF-RG / MF-RHT radial PolyFuses are held on a chip land. Found on real BOMs: 0468003.NR on an 0603 land and MF-R300 on an 1812 land were released.
 - **A librarian run with no API key uses the datasheet answers already saved.** Parts read earlier, by a paid
   read or by your assistant over MCP, said "needs datasheet reader (no API key)" on `librarian --refresh` without a
   key and lost the symbol and footprint the saved answer had built. They are built from the saved answer again, and
@@ -695,6 +696,9 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
 
 ### Changed
 
+- **Shorter MCP tool descriptions.** The tool list an assistant receives with every request is about 4,700
+  characters shorter (45,392 to under 40,700), with repeated and padded wording cut and each tool's title sent once. Every sentence about cost,
+  your yes, sign-off, what is held and what is refused over MCP is kept. This makes room for new tools.
 - **A package only the BOM names is held until something confirms it.** A line with a maker part number whose
   Footprint cell or description names the package was built on that package with nothing to say the BOM was right:
   on 589 real open-source BOMs, B130LAW-7-F (SOD-123) was built on the BOM's SOD-323, SS34FA on SMC, a 1206 fuse on
