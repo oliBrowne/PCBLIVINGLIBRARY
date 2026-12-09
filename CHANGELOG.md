@@ -200,6 +200,9 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **A part waiting for your assistant's read says so plainly.** `not_built`, review.md and "what was tried" showed
+  the raw "AssistantPending: ... (see READ_ME.md there)", pointing at the wrong folder. They now say which read it
+  waits for, and when a wider read was asked for, what the earlier answer fell short on.
 - **Free datasheet reads no longer loop on more pages that cannot help.** A maker's land that failed the land check
   on a page the read already had was asked again with more and more pages (6, then 12, then 26 for one part), the same
   failure each time. The part is now held at once, saying which page holds the land and what to check there, and a
