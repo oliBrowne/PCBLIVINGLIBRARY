@@ -483,13 +483,23 @@ def test_a_paste_drawing_beside_a_captioned_copper_land_is_not_the_land():
     # the paste drawing alone under the land title is a plain two-pad drawing (so the cases below are live)
     assert footprint(None, None, copper=False).check(PASTE_READ)["status"] == "agreed"
     # the review's page: the copper land captioned 'Solder pads' 240 pt left of the paste drawing's 'Solder paste'.
-    # 'Solder pads' is that drawing's land title, so the page prints two land drawings
+    # 'Solder pads' is that drawing's land title again, and a page that captions both gives no verdict
     for cap_a, cap_b in (("Solder pads", "Solder paste"), ("Solder land", "Solder mask"), ("Soldering lands", "Solder resist"),
-                         ("solder lands", "occupied area"), ("Solder pads", None)):
+                         ("solder lands", "occupied area")):
         s = footprint(cap_a, cap_b)
+        assert sum(1 for t in LT.titles(s.runs) if t[2]) == 2, (cap_a, cap_b)
         for read in (PASTE_READ, COPPER_READ):
-            assert held(s.check(read), "2 land drawings"), (cap_a, cap_b, read, s.check(read))
-            assert held(LT.check_pdf(s.pdf(), read, "X")), (cap_a, cap_b, read)
+            assert held(s.check(read), "solder lands beside solder paste"), (cap_a, cap_b, read, s.check(read))
+            assert held(LT.check_pdf(s.pdf(), read, "X"), "solder lands beside solder paste"), (cap_a, cap_b, read)
+    # the copper land captioned so and the paste drawing not captioned at all: two land drawings, two sets of numbers
+    s = footprint("Solder pads", None)
+    for read in (PASTE_READ, COPPER_READ):
+        assert held(s.check(read), "2 land drawings"), (read, s.check(read))
+        assert held(LT.check_pdf(s.pdf(), read, "X"), "2 land drawings"), read
+    # the two captions anywhere on one page, in line or not, however far apart
+    s = footprint(None, None)
+    s.text(100, 700, "Solder pads", 7.0).text(480, 120, "Solder paste", 7.0)
+    assert held(s.check(PASTE_READ), "solder lands beside solder paste")
 
 
 def test_a_page_with_a_legend_of_solder_lands_and_paste_gives_no_verdict():
@@ -498,24 +508,24 @@ def test_a_page_with_a_legend_of_solder_lands_and_paste_gives_no_verdict():
     for dx in (100.0, 105.0, 108.0):
         s = footprint(copper_x=300.0 - dx, title=(420, 582))
         for read in (PASTE_READ, COPPER_READ):
-            assert held(s.check(read), "legend of solder lands"), (dx, read, s.check(read))
-            assert held(LT.check_pdf(s.pdf(), read, "X"), "legend of solder lands"), (dx, read)
+            assert held(s.check(read), "solder lands beside solder paste"), (dx, read, s.check(read))
+            assert held(LT.check_pdf(s.pdf(), read, "X"), "solder lands beside solder paste"), (dx, read)
     # ... in one column beside the paste drawing, the copper land far off or not drawn in lines at all
     for copper in (True, False):
         s = footprint(None, None, copper=copper)
         s.text(420, 520, "Solder pads", 7.0).text(421.75, 508, "Solder paste", 7.0)
-        assert held(s.check(PASTE_READ), "legend of solder lands"), s.check(PASTE_READ)
-        assert held(LT.check_pdf(s.pdf(), PASTE_READ, "X"), "legend of solder lands")
+        assert held(s.check(PASTE_READ), "solder lands beside solder paste"), s.check(PASTE_READ)
+        assert held(LT.check_pdf(s.pdf(), PASTE_READ, "X"), "solder lands beside solder paste")
     # ... or with the copper land a picture out of the title's reach
     s = footprint(copper_x=190.0, title=(420, 582), copper=False).picture(170, 495, 250, 560)
-    assert held(s.check(PASTE_READ), "legend of solder lands")
-    assert held(LT.check_pdf(s.pdf(), PASTE_READ, "X"), "legend of solder lands")
+    assert held(s.check(PASTE_READ), "solder lands beside solder paste")
+    assert held(LT.check_pdf(s.pdf(), PASTE_READ, "X"), "solder lands beside solder paste")
     # a legend on another page of the PDF: that page draws a footprint this did not read
     s, _, _ = land_sheet(L, W, G)
     assert s.check(TRUE)["status"] == "agreed"
     other = [(417.7, 671.3, "solder lands", 5.5, False), (417.7, 660.0, "solder paste", 5.5, False)]
     v = LT.check({1: list(s.runs), 2: other}, TRUE, "X", {1: list(s.paths)})
-    assert held(v, "legend of solder lands", "page 2"), v
+    assert held(v, "solder lands beside solder paste", "page 2"), v
 
 
 # ================================================================== 9: the land in lines this does not read

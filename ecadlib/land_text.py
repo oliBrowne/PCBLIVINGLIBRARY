@@ -102,7 +102,7 @@ _INCH_UNIT = re.compile(r"(?i)\b(?:dimensions?|units?)\b[^.;]{0,30}?\binch|[\[(]
 # reel: 180 mm' or 'Packing unit: 3000 pcs per reel on 8 mm tape' so made the page of an inch drawing an mm page.
 # Now mm must follow the word directly, within one run of text (states_mm), and a run that names the tape, the reel
 # or the packing states THEIR unit, not the drawing's.
-_MM_UNIT = re.compile(r"(?i)\b(?:dimensions?|units?)\s*(?:[:=：]\s*)?(?:(?:are\s+)?(?:(?:shown|given|stated|expressed)\s+)?"
+_MM_UNIT = re.compile(r"(?i)\b(?:dimensions?|units?)\b\s*(?:[:=：]\s*)?(?:(?:are\s+)?(?:(?:shown|given|stated|expressed)\s+)?"
                       r"in\s+)?[\[(]?\s*(?:mm\b|millimet)")
 _PACKING = re.compile(r"(?i)\b(?:reels?|tapes?|taping|packing|packaging|packed|carrier|cartons?|box(?:es)?|pockets?|"
                       r"emboss\w*|trays?|tubes?|bags?|labels?|spools?)\b")
@@ -182,7 +182,8 @@ def legend(runs):
     farthest 73 pt down it, or on one line 104 pt apart).
     2026-12-09 (second review): any 'Solder paste' run anywhere on the page used to make 'Solder pads' a legend's
     entry. A copper land captioned 'Solder pads' so lost its title, and the paste drawing beside it, under the
-    page's other land title, agreed as the land. A PDF with such a legend gives no verdict at all (check)."""
+    page's other land title, agreed as the land. A PDF with a page that prints both, in line or not, gives no
+    verdict at all (check)."""
     mates = [r for r in runs if _KEY_MATE.fullmatch(r[2])]
     return [r for r in runs if mates and _KEY.fullmatch(r[2]) and any(
         (abs(m[0] - r[0]) <= 1.0 or abs(m[1] - r[1]) <= 2.0) and math.hypot(m[0] - r[0], m[1] - r[1]) <= 110.0
@@ -1069,15 +1070,17 @@ def check(pages, spec, part=None, shapes=None, values=(), pictures=None):
     found = [(pg, title, region) for pg in sorted(pages) for title, region in regions(pages[pg])]
     if not found:
         return {"status": "unchecked", "why": "no land drawing title in the PDF's text"}
-    # 2026-12-09 (second review): a legend of 'solder lands' beside 'solder paste' or 'solder resist' says its drawing
-    # shows the land together with its paste and resist openings. Which outline a dimension measures there is not
-    # read, and the entry that was dropped as a title (titles) may have been the copper land's own caption: no
-    # drawing of such a PDF agrees (none of the real sheets with such a legend, NXP's and Nexperia's, ever did)
+    # 2026-12-09 (second review): a page that prints 'solder lands' and 'solder paste' (or 'solder resist', 'solder
+    # mask', 'occupied area'), each as a run of its own, shows the land together with its paste and resist openings
+    # (a legend's entries) or the land beside a drawing of those (two captions). Which outline or drawing a
+    # dimension measures there is not read: no drawing of such a PDF agrees, wherever the two runs stand (none of
+    # the real sheets that print both, NXP's and Nexperia's legends, ever did)
     for pg in sorted(pages):
-        if legend(pages[pg]):
+        if any(_KEY.fullmatch(r[2]) for r in pages[pg]) and any(_KEY_MATE.fullmatch(r[2]) for r in pages[pg]):
             return {"status": "unchecked",
-                    "why": f"page {pg} prints a legend of solder lands beside solder paste or solder resist: its "
-                           "drawing shows more than the land, and which outline the dimensions measure is not read"}
+                    "why": f"page {pg} prints solder lands beside solder paste or solder resist, as a legend's entries "
+                           "or as the captions of two drawings: which outline or drawing the dimensions measure is "
+                           "not read"}
     two ="the PDF prints {} land drawings with different numbers, so the text cannot show which one is this part's"
     drawn = {tuple(sorted(n[1] for n in r)) for _, _, r in found if len(r) >= 3}
     one = by_value(pages, found, values) if len(found) > 1 else None
