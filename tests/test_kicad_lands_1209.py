@@ -484,6 +484,83 @@ def test_a_contact_numbering_kicad_disagrees_with_is_never_released_on_a_shell_g
     assert not checked and status == "self-checked", tried
 
 
+# The series check compares the holes too (review C, finding 2): a hole on both or on neither, the drill within 0.2 mm,
+# a slot by both its sizes. The other callers of lands_agree (same_copper, measured_land, kicad_land_confirmed: KiCad's
+# land against KiCad's, or KiCad's chosen land, whose holes are what gets built) keep comparing the copper only.
+G5V1 = "Relay_THT:Relay_SPDT_Omron_G5V-1"
+G5V1_AT = [("1", 0.0, 0.0), ("2", 0.0, 2.54), ("5", 0.0, 10.16), ("6", 5.08, 10.16), ("9", 5.08, 2.54),
+           ("10", 5.08, 0.0)]
+G5V1_KW = dict(mpn="G5V-1-DC5", maker="Omron", desc="Low Signal Relays - PCB ThruHole SPDT 5VDC",
+               folder="Components/Relays")
+
+
+def _g5v1(drill=1.0):
+    return _mod(tht=[(n, x, y, 2.0, 2.0, drill) for n, x, y in G5V1_AT])
+
+
+def test_the_series_check_compares_each_pads_hole():
+    kicad = _g5v1()
+    assert L.lands_agree(_g5v1(1.0), kicad, holes=True)[0]
+    assert L.lands_agree(_g5v1(1.1), kicad, holes=True)[0]                     # 0.1 mm: within 0.2
+    for drill in (0.5, 0.7, 1.35, 2.0):                                          # the pin's width for the hole ...
+        ok, why = L.lands_agree(_g5v1(drill), kicad, holes=True)
+        assert not ok and "hole" in why, (drill, why)
+        assert L.lands_agree(_g5v1(drill), kicad)[0]                             # copper only: today's other callers
+    smd = _mod([(n, x, y, 2.0, 2.0) for n, x, y in G5V1_AT])                     # no holes at all, the same copper
+    ok, why = L.lands_agree(smd, kicad, holes=True)
+    assert not ok and "hole" in why, why
+    assert not L.lands_agree(kicad, smd, holes=True)[0]
+    assert L.lands_agree(smd, _mod([(n, x, y, 2.0, 2.0) for n, x, y in G5V1_AT]), holes=True)[0]   # SMD on both
+    # one hole of six wrong; the land turned 90 degrees keeps its holes
+    one = _mod(tht=[(n, x, y, 2.0, 2.0, 0.6 if n == "9" else 1.0) for n, x, y in G5V1_AT])
+    assert not L.lands_agree(one, kicad, holes=True)[0]
+    turned = _mod(tht=[(n, -y, x, 2.0, 2.0, 1.0) for n, x, y in G5V1_AT])
+    assert L.lands_agree(turned, kicad, holes=True)[0]
+
+
+def test_a_slot_is_compared_by_both_its_sizes_and_turns_with_the_land():
+    kicad = _mod(tht=[("1", 0, 0, 1.6, 2.4, (0.8, 1.6)), ("2", 5.0, 0, 1.6, 2.4, (0.8, 1.6))])
+    same = _mod(tht=[("1", 0, 0, 1.6, 2.4, (0.9, 1.7)), ("2", 5.0, 0, 1.6, 2.4, (0.9, 1.7))])
+    assert L.lands_agree(same, kicad, holes=True)[0]
+    round_ = _mod(tht=[("1", 0, 0, 1.6, 2.4, 1.6), ("2", 5.0, 0, 1.6, 2.4, 1.6)])          # a round hole for the slot
+    across = _mod(tht=[("1", 0, 0, 1.6, 2.4, (1.6, 0.8)), ("2", 5.0, 0, 1.6, 2.4, (1.6, 0.8))])   # the slot across
+    short = _mod(tht=[("1", 0, 0, 1.6, 2.4, (0.8, 1.1)), ("2", 5.0, 0, 1.6, 2.4, (0.8, 1.1))])    # 0.5 mm shorter
+    for read in (round_, across, short):
+        assert not L.lands_agree(read, kicad, holes=True)[0], read
+    turned = _mod(tht=[("1", 0, 0, 2.4, 1.6, (1.6, 0.8)), ("2", 0, 5.0, 2.4, 1.6, (1.6, 0.8))])  # the land turned 90
+    assert L.lands_agree(turned, kicad, holes=True)[0]
+
+
+def test_unnumbered_holes_are_compared_by_their_drill():
+    kicad = _pads(*SG210)[:-2] + _holes((0, -2.0, 1.0), (0, 2.0, 1.0)) + ")\n"
+    assert L.lands_agree(_pads(*SG210)[:-2] + _holes((0, -2.0, 1.1), (0, 2.0, 1.1)) + ")\n", kicad, holes=True)[0]
+    wrong = _pads(*SG210)[:-2] + _holes((0, -2.0, 1.0), (0, 2.0, 1.5)) + ")\n"
+    assert not L.lands_agree(wrong, kicad, holes=True)[0]
+
+
+def test_kicads_repeated_numbers_land_compares_the_holes_too():
+    """A through-hole tact switch (KiCad's SW_PUSH_6mm: 1, 1, 2, 2 with 1.1 mm holes)."""
+    at = [(0.0, 0.0), (6.5, 0.0), (0.0, 4.5), (6.5, 4.5)]
+    kicad = _mod(tht=[(n, x, y, 2.0, 2.0, 1.1) for n, (x, y) in zip("1122", at)])
+    read = lambda d: _mod(tht=[(n, x, y, 2.0, 2.0, d) for n, (x, y) in zip("1234", at)])
+    assert L.grouped_lands_agree(read(1.1), kicad, [["1", "2"], ["3", "4"]])[0]
+    for d in (0.6, 1.6):
+        assert not L.grouped_lands_agree(read(d), kicad, [["1", "2"], ["3", "4"]])[0], d
+    smd = _pads(*[(n, x, y, 2.0, 2.0) for n, (x, y) in zip("1234", at)])
+    assert not L.grouped_lands_agree(smd, kicad, [["1", "2"], ["3", "4"]])[0]
+    assert not L.read_land_agrees(read(0.6), kicad, [["1", "2"], ["3", "4"]])[0]
+
+
+@lite
+def test_a_through_hole_read_with_other_holes_is_never_released_on_kicads_series_land(tmp_path, monkeypatch):
+    checked, status, tried = _gate(tmp_path, monkeypatch, _g5v1(), {G5V1: _g5v1()}, **G5V1_KW)
+    assert checked and status == "agreed", tried                             # the control: KiCad's own holes
+    smd = _mod([(n, x, y, 2.0, 2.0) for n, x, y in G5V1_AT])
+    for built in (_g5v1(0.5), smd):
+        checked, status, tried = _gate(tmp_path, monkeypatch, built, {G5V1: _g5v1()}, **G5V1_KW)
+        assert not checked and status == "self-checked", tried
+
+
 # 5. A series land drawn with no centre pad (K4 R5): DigiKey's case says 'Exposed Pad', KiCad drew the land for the
 #    part's own series without it (the maker says no copper under the die pad). The same package only for the part's
 #    own series, the same family / count / body, and a symbol with no pad pin.

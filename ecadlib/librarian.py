@@ -4340,11 +4340,11 @@ def grouped_lands_agree(read, kicad, groups):
     once keeps its number (a connector's contacts beside its MP, MP or SH x4: a read counted from the other end or
     mirrored is another land, review 2026-12-09); and under EVERY turn that fits so the read pads that fall on one
     KiCad number are exactly one of the read's own groups (groups: its same_net, the pads it says are joined), each
-    read pad in no group standing alone. A KiCad land with no number twice, an ambiguous fit (two pads in one place)
-    or a turn that pairs other pads: no agreement."""
-    from . import footprint_bench as B
+    read pad in no group standing alone. Each pad's hole is compared as lands_agree(holes=True) does (on both or on
+    neither, within LAND_DRILL_TOL). A KiCad land with no number twice, an ambiguous fit (two pads in one place) or a
+    turn that pairs other pads: no agreement."""
     try:
-        pa, pb = B.numbers(read)["pads"], B.numbers(kicad)["pads"]
+        pa, pb = land_holes(read), land_holes(kicad)
     except Exception as e:
         return False, f"not readable ({type(e).__name__})"
     nums_b = [str(p[0]) for p in pb if p[0]]
@@ -4361,24 +4361,28 @@ def grouped_lands_agree(read, kicad, groups):
     def centred(ps):
         cx = (min(p[1] for p in ps) + max(p[1] for p in ps)) / 2
         cy = (min(p[2] for p in ps) + max(p[2] for p in ps)) / 2
-        return [(str(p[0]), p[1] - cx, p[2] - cy, p[3], p[4]) for p in ps]
+        return [(str(p[0]), p[1] - cx, p[2] - cy, p[3], p[4], p[6], p[7]) for p in ps]
     once = {n for n in nums_b if nums_b.count(n) == 1}
     A, Bc = centred(pa), centred(pb)
-    fits, renumbered, worst = [], [], 0.0
+    fits, renumbered, worst, other_hole = [], [], 0.0, None
     for turn in range(4):
         rot = []
-        for n, x, y, w, h in A:
+        for n, x, y, w, h, hw, hh in A:
             for _ in range(turn):
-                x, y, w, h = -y, x, h, w
-            rot.append((n, x, y, w, h))
+                x, y, w, h, hw, hh = -y, x, h, w, hh, hw
+            rot.append((n, x, y, w, h, hw, hh))
         pairs, used, worst_t, other = {}, set(), 0.0, False
-        for n, x, y, w, h in rot:
+        for n, x, y, w, h, hw, hh in rot:
             near = [i for i, q in enumerate(Bc) if max(abs(q[1] - x), abs(q[2] - y)) <= LAND_POS_TOL
                     and max(abs(q[3] - w), abs(q[4] - h)) <= LAND_SIZE_TOL and bool(q[0]) == bool(n)]
             if len(near) != 1 or near[0] in used:
                 break
             used.add(near[0])
             q = Bc[near[0]]
+            if not same_hole(q[5:7], (hw, hh)):
+                other_hole = other_hole or f"pad {n or '(hole)'}'s hole is not KiCad's ({_hole_text(hw, hh)} " \
+                                           f"against {_hole_text(*q[5:7])})"
+                break
             worst_t = max(worst_t, abs(q[1] - x), abs(q[2] - y), abs(q[3] - w), abs(q[4] - h))
             other = other or (q[0] in once and q[0] != n)          # a contact KiCad numbers once, numbered otherwise
             if n:
@@ -4393,7 +4397,7 @@ def grouped_lands_agree(read, kicad, groups):
         return False, (f"other pad numbers: a pad KiCad numbers once has another number in the read (turned "
                        f"{renumbered[0] * 90} degrees)")
     if not fits:
-        return False, "pads differ by more than 0.15 mm"
+        return False, other_hole or "pads differ by more than 0.15 mm"
     bad = [t for t, got in fits if got != want]
     if bad:
         return False, (f"KiCad's pad numbers join other pads than the read's joined pads (turned {bad[0] * 90} "
@@ -4424,9 +4428,10 @@ def printed_series(text, word):
 
 
 def read_land_agrees(built, text, groups=None):
-    """lands_agree, and for a KiCad land that numbers the pads one contact joins alike (1, 1, 2, 2) grouped_lands_agree
-    with the read's joined pads (groups: read_joins) -> (True, how) or (False, why)."""
-    same, how = lands_agree(built, text)
+    """lands_agree with the holes compared too (a read's through-hole land is KiCad's only with KiCad's holes), and for
+    a KiCad land that numbers the pads one contact joins alike (1, 1, 2, 2) grouped_lands_agree with the read's joined
+    pads (groups: read_joins) -> (True, how) or (False, why)."""
+    same, how = lands_agree(built, text, holes=True)
     if not same and how == "other pad numbers" and groups:
         got = grouped_lands_agree(built, text, groups)
         if got[0]:
@@ -4479,13 +4484,46 @@ def logic_pins(chain):
     return out
 
 
-def lands_agree(a, b):
+LAND_DRILL_TOL = 0.2        # mm: a hole read from the datasheet against KiCad's hole for the same pad (2026-12-09)
+
+
+def land_holes(text):
+    """footprint_bench.numbers' pads of a .kicad_mod text, each with its hole's width and height on the board (a slot
+    turned with its pad; 0, 0 for none) -> [[num, x, y, w, h, drill, hole w, hole h]]. ValueError when a hole cannot
+    be told (a slot at an odd angle) or the pads do not line up with numbers()' own."""
+    from . import footprint_bench as B, footprint_check as FC
+    t = sexpr.parse(text)
+    out = []
+    for p, r in zip(sexpr.find(t, "pad"), FC._pad_rects(t)):
+        if not any(str(lay).startswith(("F.", "*.", "F&B.")) for lay in r["layers"]):
+            continue                                  # (as numbers(): a B.Cu-only copy is not compared)
+        d = sexpr.first(p, "drill") or ["drill"]
+        sizes = [float(v) for v in d[1:] if isinstance(v, str) and v != "oval"]
+        hw, hh = (sizes[0], sizes[1] if "oval" in d[1:] and len(sizes) > 1 else sizes[0]) if sizes else (0.0, 0.0)
+        turned = round(r["rot"] / 90)
+        if hw != hh and abs(r["rot"] / 90 - turned) > 1e-6:
+            raise ValueError("a slot at an odd angle")
+        if turned % 2:
+            hw, hh = hh, hw
+        if r["num"] or max(hw, hh):
+            out.append((r["num"], r["x"], r["y"], hw, hh))
+    pads = B.numbers(text)["pads"]
+    if len(pads) != len(out) or any(str(p[0]) != str(o[0]) or abs(p[1] - o[1]) > 1e-3 or abs(p[2] - o[2]) > 1e-3
+                                    for p, o in zip(pads, out)):
+        raise ValueError("the pads' holes do not line up")
+    return [list(p) + [o[3], o[4]] for p, o in zip(pads, out)]
+
+
+def lands_agree(a, b, holes=False):
     """Two .kicad_mod texts give the same land: the same pad numbers, each pad's centre and size within LAND_POS_TOL /
     LAND_SIZE_TOL of the other's, after centring both on their pads and turning one by 0 / 90 / 180 / 270 degrees (a
-    whole footprint turned is the same land) -> (True, how) or (False, why)."""
+    whole footprint turned is the same land) -> (True, how) or (False, why). holes (the series check of a read's land,
+    read_land_agrees; 2026-12-09): each pad's hole too, on both or on neither, its width and height (a slot's both
+    sizes, turned with the land) within LAND_DRILL_TOL. The other callers (same_copper, measured_land,
+    kicad_land_confirmed) compare the copper only, as before."""
     from . import footprint_bench as B
     try:
-        pa, pb = B.numbers(a)["pads"], B.numbers(b)["pads"]
+        pa, pb = (land_holes(a), land_holes(b)) if holes else (B.numbers(a)["pads"], B.numbers(b)["pads"])
     except Exception as e:
         return False, f"not readable ({type(e).__name__})"
     if not pa or sorted(str(p[0]) for p in pa) != sorted(str(p[0]) for p in pb):
@@ -4494,17 +4532,19 @@ def lands_agree(a, b):
     def centred(ps):
         cx = (min(p[1] for p in ps) + max(p[1] for p in ps)) / 2
         cy = (min(p[2] for p in ps) + max(p[2] for p in ps)) / 2
-        return [(str(p[0]), p[1] - cx, p[2] - cy, p[3], p[4]) for p in ps]
+        return [(str(p[0]), p[1] - cx, p[2] - cy, p[3], p[4], p[6] if holes else 0.0, p[7] if holes else 0.0)
+                for p in ps]
     A, Bc = centred(pa), centred(pb)
+    other_hole = None
     for turn in range(4):
         rot = []
-        for n, x, y, w, h in A:
+        for n, x, y, w, h, hw, hh in A:
             for _ in range(turn):
-                x, y, w, h = -y, x, h, w
-            rot.append((n, x, y, w, h))
+                x, y, w, h, hw, hh = -y, x, h, w, hh, hw
+            rot.append((n, x, y, w, h, hw, hh))
         worst = 0.0
         ok = True
-        for n, x, y, w, h in rot:
+        for n, x, y, w, h, hw, hh in rot:
             cand = [q for q in Bc if q[0] == n]
             q = min(cand, key=lambda q: abs(q[1] - x) + abs(q[2] - y))
             d = max(abs(q[1] - x), abs(q[2] - y))
@@ -4512,10 +4552,26 @@ def lands_agree(a, b):
             if d > LAND_POS_TOL or s > LAND_SIZE_TOL:
                 ok = False
                 break
+            if holes and not same_hole(q[5:7], (hw, hh)):
+                other_hole = other_hole or f"pad {n or '(hole)'}'s hole is not KiCad's ({_hole_text(hw, hh)} " \
+                                           f"against {_hole_text(*q[5:7])})"
+                ok = False
+                break
             worst = max(worst, d, s)
         if ok:
-            return True, f"{len(A)} pads within {worst:.2f} mm" + (f", turned {turn * 90} degrees" if turn else "")
-    return False, "pads differ by more than 0.15 mm"
+            return True, f"{len(A)} pads within {worst:.2f} mm" + (" with their holes" if holes and any(
+                p[5] for p in A) else "") + (f", turned {turn * 90} degrees" if turn else "")
+    return False, other_hole or "pads differ by more than 0.15 mm"
+
+
+def same_hole(a, b):
+    """Two pads' holes (width, height; 0, 0 for none) are the same: on both or on neither, and both sizes within
+    LAND_DRILL_TOL."""
+    return (max(a) > 0) == (max(b) > 0) and abs(a[0] - b[0]) <= LAND_DRILL_TOL and abs(a[1] - b[1]) <= LAND_DRILL_TOL
+
+
+def _hole_text(w, h):
+    return "no hole" if not max(w, h) else f"a {w:g} mm hole" if w == h else f"a {w:g} x {h:g} mm slot"
 
 
 def rest_after_name(mpn, name):
