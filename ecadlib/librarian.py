@@ -1023,6 +1023,25 @@ def _positions_clash(built, texts):
     return None
 
 
+def _code_names_land(mpn, code, land):
+    """Two more conditions on an IC maker's ordering code (mpn_decode.ic_package -> (text, code)) naming a land
+    (other_makers_land): the code read is the longest code of the maker's table that the part number's letters hold
+    (a code followed by a packing letter is not a shorter code: TI's NT is the narrow DIP, PT the LQFP, never N or P
+    on a reel); and a DIP code names a DIP land only by its row spacing, the land's own (_W): '8-DIP (0.300",
+    7.62mm)' names DIP-8_W7.62mm, a count-only '24-DIP' (made 0.300" and 0.600" wide) names no DIP land."""
+    from . import mpn_decode as MD
+    text, c = code
+    s = re.sub(r"(?:G4|Q1)$", "", re.sub(r"\s+", "", str(mpn or "")).upper())
+    after = re.search(re.escape(str(c)) + r"([RT])$", s)
+    if after and str(c) + after.group(1) in MD.TI_CODES:
+        return False
+    if re.search(r"(?i)\bDIP\b|\d-DIP", f"{text} {land}"):
+        said = re.search(r"(\d+(?:\.\d+)?)\s*mm\)", str(text))
+        drawn = re.search(r"_W(\d+(?:\.\d+)?)mm", str(land))
+        return bool(said and drawn) and abs(float(said.group(1)) - float(drawn.group(1))) < 0.01
+    return True
+
+
 def _built_pins(built):
     """The lead count a KiCad / table land's name says: SOIC-8_3.9x4.9mm_P1.27mm 8, SOT-23-5 5, SOT-353_SC-70-5 5,
     SOT-23 3 (KiCad's 3-lead name), TSSOP-16_4.4x5mm_P0.65mm 16; None for a name with no count."""
@@ -2622,11 +2641,14 @@ class Run:
                     f"{ours}'s {mpn} as '{case}': compare with the datasheet")
         # no case text: the package the part number's own ordering code names in this maker's code table (TI / NXP
         # 'PW': the 4.4 mm TSSOP), when it is the very land KiCad drew this symbol on (two namings of one outline;
-        # PCA9685BS, a PWP HTSSOP code or a code the table lacks name nothing)
+        # PCA9685BS, a PWP HTSSOP code or a code the table lacks name nothing). The lead count is the land's: KiCad's
+        # symbol of this very name is drawn with the part's pins, so its land's count is the part's (a land of another
+        # count is not checked against the part here). The maker is the BOM's, the user's statement: its code table
+        # is read whether or not that maker is KiCad's (PCA9685PW, BOM Texas Instruments, KiCad's NXP part)
         from . import mpn_decode as MD
         pins = _built_pins(land)
         code = MD.ic_package(mpn, ours, pins) if pins else None        # (ours: this line's maker, named above)
-        if code and _names_built(code[0], land, land.startswith("D_"), kind):
+        if code and _names_built(code[0], land, land.startswith("D_"), kind) and _code_names_land(mpn, code, land):
             st["tried"].append(f"kicad: {land} (KiCad's {theirs} part) is the package {ours}'s ordering code "
                                f"'{code[1]}' in {mpn} names ({code[0]})")
             return ""
@@ -2675,7 +2697,8 @@ class Run:
         """KiCad names some symbols after the part number and the package it is drawn for: Regulator_Linear:
         LD1117S33TR_SOT223 (KiCadLibrary.tagged_names). It counts as this MPN's exact name (no hold) only when the tag
         names the symbol's own land (its Footprint property: SOT223 -> SOT-223-3_TabPin2), the part search found this
-        exact MPN (one maker) and its case text names that land, the BOM names no other package, and the MPN has no
+        exact MPN (one maker) and its case text names that land, nothing on the BOM line (its footprint, KiCad
+        footprint, description or value: the cells listed_diode_land reads) names another package, and the MPN has no
         other tagged KiCad name (another package's). Anything else -> False (held for a look)."""
         from . import pin_text as PT
         name, land = sym_ref.split(":")[-1], str(st.get("hint_fp") or "").split(":")[-1]
@@ -2702,6 +2725,10 @@ class Run:
             other = case_land(said_bom, k) if str(said_bom or "").strip() else None
             if other and other != land:
                 return False                              # the BOM names another package
+        for said_bom in (ln.get("footprint"), item["footprint"].get("kicad"), ln.get("description"), ln.get("value")):
+            named = _lands_named(str(said_bom or ""), k == "D", kind=k) if str(said_bom or "").strip() else set()
+            if named and land not in named:
+                return False                              # (as listed_diode_land reads the line: 'TO-252' in its value)
         st["tried"].append(f"kicad: {sym_ref} is named {mpn} + its package '{tag}', which is its own land {land}, and "
                            f"{row.get('src_package_from') or 'the part search'}'s case {case!r} for {mpn} is that land: "
                            "the exact name")
@@ -4539,7 +4566,8 @@ def _agreeing_table(text, pins, named, col, skip=()):
     same page, '5 VCC', is rows of another width), on to the rows next to them as wide, never past where another
     table starts (pin_text._breaks). A row of another width inside it refuses, unless it is a no-connect row or
     names one of `skip`. Its column must print each number once and only pins the symbol has.
-    -> ({rows, span [(name, row)], wide, lo, hi, seen {number: name}, cell, name}, '') or (None, why)."""
+    -> ({rows, span [(name, row)], wide, lo, hi, seen {number: name}, cell, name, region [rows of that table's part
+    of the page]}, '') or (None, why)."""
     from . import pin_text as PT
     rows = PT._rows(text)
     width = lambda k: len(rows[k][1])
@@ -4584,17 +4612,22 @@ def _agreeing_table(text, pins, named, col, skip=()):
             if x not in have:
                 return None, f"column {col + 1} prints pin {x} ({nm}), which the symbol does not have"
             seen[x] = nm
-    return {"rows": rows, "span": span, "wide": wide, "lo": lo, "hi": hi, "seen": seen, "cell": cell, "name": name}, ""
+    region = [k for k in range(len(rows)) if part(k) == part(hit[0])]     # (the rows between two table starts)
+    return {"rows": rows, "span": span, "wide": wide, "lo": lo, "hi": hi, "seen": seen, "cell": cell, "name": name,
+            "region": region}, ""
 
 
 def one_left_by_elimination(text, pins, left, col, types):
     """K1 ELIMINATION: every pin of the symbol but one (`left`) agrees with a text pin table, and that table prints the
-    one left on its own row with a dash where its number goes (TI's SN74HC595 table: 'VCC - 20 -', its SOIC column's
-    16 lost from the text layer). The number is then the one the column leaves out. Accepted only when:
+    one left on its own row with a dash where its number goes (TI's SN74HC595 table prints 'VCC - 20 -': the dash in
+    its SOIC column is in the maker's table itself, an error of the table, not a number the text layer lost). The
+    number is then the one the column leaves out. Accepted only when:
       - the pin left is a supply (KiCad type power_in: a package never leaves its supply out, so the dash cannot mean
         'not in this package', as it may for any other pin) and has a name; every other pin is named;
       - the other pins make one table in that column (_agreeing_table), printing every other pin number once;
-      - the left pin's number is the one number of the symbol the column does not print;
+      - the left pin's number is the one number of the symbol the column does not print, and no other row of the
+        table's region (any width, before or after the rows that agree) prints it: in that column for a row as wide,
+        in any cell for a row of another width;
       - the table has exactly one row for the left pin's name, next to or inside it, that prints a dash in that
         column (its cells after the name a dash or a number each);
       - no row of the page names it with another number of this part (any number up to the symbol's highest).
@@ -4627,6 +4660,12 @@ def one_left_by_elimination(text, pins, left, col, types):
     slots = cells[j:j + wide] if j else []
     if len(slots) < wide or not all(c in PT.EMPTY or PT._CELL_NUM.match(c) for c in slots) or slots[col] not in PT.EMPTY:
         return None, f"{nm0}'s row ('{' '.join(cells[:5])}') does not print a dash in column {col + 1}"
+    for k in got["region"]:       # no other row of the table's region prints the number left, before or after the
+        if k in mine:             # rows that agree: in the column for a row as wide; in any cell for a row of another
+            continue              # width (its dashes are no cells, so which cell is that column is not in the text)
+        nums = got["cell"](k, col) if len(rows[k][1]) == wide else [x for _, c in rows[k][1] for x in PT._numbers(c)]
+        if n0 in nums:
+            return None, f"the table's row '{' '.join(rows[k][0][:4])}' prints {n0} too"
     most = max([int(n) for n in have if n.isdigit()] or [0])
     other = sorted({x for k in mine for _, c in rows[k][1] for x in PT._numbers(c)
                     if x.isdigit() and int(x) <= most and x != n0}, key=int)

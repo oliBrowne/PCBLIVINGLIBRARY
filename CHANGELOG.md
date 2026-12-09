@@ -783,12 +783,15 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
 - KiCad symbols named after the part number and its package (Regulator_Linear:LD1117S33TR_SOT223) are found for that
   part number. One counts as the part's exact name, so the part is built on KiCad's symbol and land with no hold,
   only when the tag names the symbol's own land, the part search's case for the exact part number names that land
-  too, and the BOM names no other package; anything else stays held for a look.
+  too, and nothing on the BOM line (footprint, description or value) names another package; anything else stays held
+  for a look.
 - A KiCad land drawn for another maker's part of the same number is confirmed by the part number's own ordering code
   when no listing gives a case: PCA9685PW, whose BOM names Texas Instruments while KiCad drew NXP's part, is built on
   KiCad's TSSOP-28 4.4 mm land because TI's and NXP's code "PW" is that 4.4 mm TSSOP. Only a code in ecadlib's
   maker tables that names that very land counts (PCA9685BS, a "PWP" HTSSOP or an unknown code still hold the part),
-  and a listing's case that names another package still holds it.
+  and a listing's case that names another package still holds it. The longest code is read (TI's "NT" and "PT" are
+  not "N" or "P" with a reel letter), and a DIP code confirms a DIP land only by its row spacing (a count-only
+  "24-DIP" confirms nothing).
 - A two-pin diode whose KiCad symbol carries another maker's land is built on the land the BOM maker's own listing
   names: onsemi's SS34 is listed "DO-214AB, SMC" while KiCad's SS34 carries D_SMA, so it was held as built on the
   wrong land; it is now built on D_SMC with KiCad's cathode-first symbol. Only when the BOM names the maker, the
@@ -801,10 +804,11 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   be placed in the columns, the labels do not fit the gates, or another column of the same size moves anything but an
   input to the other input of its own gate.
 - A pin table that names every pin of a KiCad symbol but one supply pin, printed with a dash where its number goes
-  (TI's SN74HC595 table: "VCC — 20 —", the SOIC column's 16 lost from the text layer), now confirms that pin by
-  elimination: the other pins agree in one table and column, the column prints every other pin number once and
-  leaves out only the supply's, the supply's own row has the dash in that column, and nothing on the page gives it
-  another number of this part. Only a supply pin (a package never leaves its supply out); two pins left stay held.
+  (TI's SN74HC595 table prints "VCC — 20 —": the dash in the SOIC column is in TI's table itself), now confirms that
+  pin by elimination: the other pins agree in one table and column, the column prints every other pin number once and
+  leaves out only the supply's, no other row of that table prints the number left, the supply's own row has the dash
+  in that column, and nothing on the page gives it another number of this part. Only a supply pin (a package never
+  leaves its supply out); two pins left stay held.
 
 ### Changed
 

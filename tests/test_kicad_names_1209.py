@@ -129,13 +129,14 @@ class _TagRun(L.Run):
 
 
 def _tag(case="TO-261-4, TO-261AA", hint="Package_TO_SOT_SMD:SOT-223-3_TabPin2", several="", src_mpn="LD1117S33TR",
-         names=("Regulator_Linear:LD1117S33TR_SOT223",), bom_fp="", device=""):
+         names=("Regulator_Linear:LD1117S33TR_SOT223",), bom_fp="", device="", desc="", value="", item_fp=""):
     run = _TagRun(_klib(list(names)))
     st = {"hint_fp": hint, "tried": []}
-    item = {"footprint": {"kicad": ""}}
+    item = {"footprint": {"kicad": item_fp}}
     row = {"src_package": case, "src_package_from": "digikey", "src_several": several, "src_mpn": src_mpn,
            "src_package_device": device}
-    ok = run.package_tag_agrees(st, item, {"footprint": bom_fp}, row, None, "LD1117S33TR", names[0])
+    ln = {"footprint": bom_fp, "description": desc, "value": value}
+    ok = run.package_tag_agrees(st, item, ln, row, None, "LD1117S33TR", names[0])
     return ok, st["tried"]
 
 
@@ -539,3 +540,49 @@ def test_a_digits_only_number_is_named_with_leading_zeros():
     for mpn, text in (("53261-0471", "1532610471 PicoBlade Header"), ("532610471", "10532610471"),
                       ("1050281001", "SHEET NO. 21050281001"), ("61300621121", "613006211210")):
         assert D.mentions_part([text + FILL], mpn) is False, (mpn, text)
+
+
+# ---------------------------------------------------------------- LOW findings of the review (2026-12-09)
+def test_ordering_code_longest_code_first():
+    """A code followed by a packing letter is not a shorter code when the two letters are a code of the maker's
+    table: TI's NT is the narrow DIP (not N on a reel), PT the 48-pin LQFP (not P on a reel)."""
+    assert "no case text" in _code(mpn="LM358PT", land="Package_DIP:DIP-8_W7.62mm")[0]
+    assert "no case text" in _code(mpn="SN74HC154NT", land="Package_DIP:DIP-24_W7.62mm")[0]
+    assert _code(mpn="LM358P", land="Package_DIP:DIP-8_W7.62mm")[0] == ""            # P alone: the 0.300" PDIP
+    assert _code(mpn="SN65HVD230DR", land="Package_SO:SOIC-8_3.9x4.9mm_P1.27mm")[0] == ""   # D + the reel R
+
+
+def test_ordering_code_dip_needs_its_row_spacing():
+    """A DIP code confirms a DIP land only when its text gives the row spacing and the land's _W is that one; a
+    count-only '24-DIP' (made 0.300" and 0.600") confirms nothing."""
+    assert _code(mpn="LM358P", land="Package_DIP:DIP-8_W7.62mm_LongPads")[0] == ""
+    assert "no case text" in _code(mpn="LM358P", land="Package_DIP:DIP-8_W10.16mm")[0]
+    assert "no case text" in _code(mpn="LM358P", land="Package_DIP:SMDIP-8_W9.53mm")[0]
+    assert "no case text" in _code(mpn="SN74HC154N", land="Package_DIP:DIP-24_W15.24mm")[0]
+    assert "no case text" in _code(mpn="SN74HC154N", land="Package_DIP:DIP-24_W7.62mm")[0]
+    assert "no case text" in _code(mpn="PIC16F877A-I/P", ours="Microchip", land="Package_DIP:DIP-40_W7.62mm")[0]
+    assert _code(mpn="PIC16F877A-I/P", ours="Microchip", land="Package_DIP:DIP-40_W15.24mm")[0] == ""
+    assert "no case text" in _code(mpn="PIC16F876A-I/P", ours="Microchip", land="Package_DIP:DIP-28_W7.62mm")[0]
+
+
+def test_elimination_refused_when_a_row_after_the_table_prints_the_left_number():
+    """Any row of the table's region, of any width, before or after the rows that agree, that prints the left pin's
+    number (an NC row 'NC 16', a row for a pin the symbol lacks) contradicts 'the one number the column leaves out'."""
+    assert _left()[0] == "16"
+    after = _595_TABLE.replace("VCC — 20 — Power Pin", "VCC — 20 — Power Pin\nNC 16 No Connection")
+    assert _left(after)[0] is None and "16" in _left(after)[1]
+    after = _595_TABLE.replace("VCC — 20 — Power Pin", "VCC — 20 — Power Pin\nEN2 16 Second enable")
+    assert _left(after)[0] is None
+    before = _595_TABLE.replace("GND 8 10 — Ground Pin", "EN2 16 Second enable\nGND 8 10 — Ground Pin")
+    assert _left(before)[0] is None
+    assert _left(_595_TABLE + "\nVCC 16 V supply pin")[0] == "16"           # a row naming VCC itself with 16
+
+
+def test_package_tag_refused_when_the_description_or_value_names_another_package():
+    """The same four cells as the listed diode land: footprint, KiCad footprint, description and value."""
+    assert _tag(desc="IC REG LINEAR 3.3V 800MA TO-252")[0] is False
+    assert _tag(value="TO-252")[0] is False
+    assert _tag(value="LD1117 DPAK")[0] is False
+    assert _tag(item_fp="Package_TO_SOT_SMD:TO-252-2")[0] is False
+    assert _tag(desc="IC REG LINEAR 3.3V 800MA SOT-223")[0] is True        # its own package: still the exact name
+    assert _tag(desc="IC REG LINEAR 3.3V 800MA", value="LD1117S33TR")[0] is True
