@@ -200,6 +200,9 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **A part with a numbered tab (DPAK / TO-252-5, its fin as pin 6) is no longer held for "pin count 6 vs 5"** when
+  the check read leaves the tab out of its count but lists the same pins, the tab's included. A check read that
+  lists a different set of pins, or is two short, still holds the part.
 - **Page numbers in a free read match what your assistant was shown.** A held part said "page 93" for a read of 6
   pages: messages name the datasheet's own pages while the read's pictures counted from 1. Each picture is now
   labelled with its datasheet page, and the feedback to a paid read names the page as that model was sent it.
