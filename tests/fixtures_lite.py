@@ -185,19 +185,35 @@ def confirmed_call(ws, name, args, user=PERSON, reason="checked against the data
     raise AssertionError(f"{name} ran on the caller's own approval")
 
 
-DEMO_PINOUTS = ("AMS1117-3.3", "AO3401A")      # the demo parts held for a family-table pinout until a person looks
+# the demo parts held until a person looks: two family-table pinouts, and the LED whose package only the BOM names
+# (2026-12-06: no part search confirms it offline)
+DEMO_PINOUTS = ("AMS1117-3.3", "AO3401A", "KT-0603R")
 
 
-def demo_released(out, cwd=None):
-    """`ecadlib demo -o out` as a librarian leaves it after the review: the two family-table pinouts checked and
-    released anyway (release-check --allow, by a reviewer), then the demo run again so its exports carry them. Every
-    part but CH340C is then released, as in the demo before those pinouts were held. -> the plan's folder"""
+def built_right(item):
+    """A plan item that is ready, or held for nothing but its package being only the BOM's word (since 2026-12-06
+    librarian.package_unconfirmed holds a part with a part number whose package no part search, part-number code or
+    KiCad pair confirms; the offline tests have no part search). For tests about what was built, not that hold."""
+    why = item.get("hold_reasons") or []
+    return item.get("status") == "ready" or (item.get("status") == "held" and bool(why)
+                                             and all("package: only this BOM says" in r for r in why))
+
+
+DEMO_PACKAGE = ("KT-0603R",)     # the demo part whose package only the BOM names (held since 2026-12-06)
+
+
+def demo_released(out, cwd=None, parts=DEMO_PINOUTS):
+    """`ecadlib demo -o out` as a librarian leaves it after the review: the two family-table pinouts and the LED's
+    package checked and released anyway (release-check --allow, by a reviewer), then the demo run again so its exports
+    carry them. Every part but CH340C is then released, as in the demo before those parts were held. parts:
+    DEMO_PACKAGE releases only the LED (the demo's 4 ready parts of before 2026-12-06). -> the plan's folder"""
     import subprocess, sys
     run = lambda *a: subprocess.run([sys.executable, "-m", *a], cwd=cwd, capture_output=True, text=True, timeout=300)
     assert run("ecadlib", "demo", "-o", str(out)).returncode == 0
     lib = Path(out) / "librarian" / "demo_bom_demo"
-    r = run("ecadlib.release_check", str(lib / "plan.json"), *[x for n in DEMO_PINOUTS for x in ("--allow", n)],
-            "--user", "Demo Reviewer <reviewer@example.com>", "--reason", "pinouts checked against the datasheets")
-    assert r.returncode == 2 and "1 held" in r.stdout, r     # 2: CH340C stays held (the demo has no symbol for it)
+    r = run("ecadlib.release_check", str(lib / "plan.json"), *[x for n in parts for x in ("--allow", n)],
+            "--user", "Demo Reviewer <reviewer@example.com>", "--reason", "pinouts and packages checked against the datasheets")
+    left = 7 - 3 - len(parts)                                # 3 parts are ready by themselves
+    assert r.returncode == 2 and f"{left} held" in r.stdout, r     # 2: CH340C stays held (the demo has no symbol for it)
     assert run("ecadlib", "demo", "-o", str(out)).returncode == 0
     return lib

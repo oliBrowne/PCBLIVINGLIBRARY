@@ -65,7 +65,8 @@ def chip_size_problem(item):
     par = {p.get("name"): p.get("value", "") for p in item.get("parameters") or [] if isinstance(p, dict)}
     mpn = str(par.get("Manufacturer Part Number") or "")
     kind, size = SP.mpn_size(mpn, str(par.get("Manufacturer") or ""))   # (a rule of another maker than the part's is
-    if not size:                                                        # not used: round 2 of the 2026-11-23 review)
+    tht = not size and SP.mpn_mount(mpn, str(par.get("Manufacturer") or ""))   # not used: round 2 of the 2026-11-23
+    if not size and not tht:                                                    # review)
         return None
     from .store_client import item_origin               # a shared-store record: the land it was made from
     src = item_origin(item, "footprint")
@@ -75,6 +76,9 @@ def chip_size_problem(item):
     names = [src.split(":")[-1]] if src else [str(fp.get("kicad") or ""), str(fp.get("ref") or "")]
     for n in names:                   # any chip land name: R_0402_1005Metric, a local R0402 / CAP_0402 / RESC1005X40N
         code = _land_size(n)
+        if code and tht:              # a leaded-only series on a chip land (Bourns MF-R300 on an 1812 land)
+            return (f"mount: MPN {mpn} is a through-hole (leaded) part but the footprint is {n}, a {code} chip land: the "
+                    "BOM's footprint and its part number disagree; fix the BOM line")
         if code:
             if code != size:
                 return (f"chip size: MPN {mpn} is a {size} {kind or 'part'} but the footprint is {n} ({code}): "
@@ -346,7 +350,10 @@ def _supplier_number(par, field, rules):
 DOUBTS = (("symbol", "kicad:", re.compile(r"symbol (\S+) matched by .*check")),
           ("footprint", "kicad:", re.compile(r"footprint (\S+) chosen by (?:shortest|footprint named)")),
           (None, "easyeda:", re.compile(r"EasyEDA (\S+) conversion: ")),
-          ("symbol", "standard:", re.compile(r"symbol pinout (\S+) from the .+ family table")))
+          ("symbol", "standard:", re.compile(r"symbol pinout (\S+) from the .+ family table")),
+          # librarian.package_unconfirmed: the land the BOM named, built with nothing else to confirm it (its source
+          # whole, so the note goes once a person picks another footprint)
+          ("footprint", "", re.compile(r"package: only this BOM says which package .+? has \(its .+; land built: (\S+)\) ")))
 
 
 def _doubt(note):
@@ -459,11 +466,22 @@ def numbering_hold(text, src, pin_names):
         return _row_reversed(po)
     from . import symbol_layout as SL
 
+    from collections import Counter
+    rail = lambda nm: SL.classify({"name": SL.stack_key(nm)}) in SL.POWER_GROUPS - {"power_out"}
+    stack = Counter(SL.stack_key(nm) for nm in pin_names.values() if nm and rail(nm))
+
     def key(n):
         nm = pin_names.get(n)
         if nm in (None, ""):
             return ("pin", n)                  # no pin of that number: never interchangeable
-        return "NC" if SL.classify({"name": nm, "num": n}) == "nc" else SL.stack_key(nm)
+        if SL.classify({"name": nm, "num": n}) == "nc":
+            return "NC"
+        # only one supply's instances drop their index (VDD_1 / VDD_2, VSS / VSS_2): IN_1 / IN_2 and GPIO_1 / GPIO_2
+        # are two signals, and VDD_18 / VDD_33 (an index beyond the count of such pins) two rails (fuzz 2026-12-06)
+        m = re.search(r"[_\-](\d+)$", SL._rail(nm))
+        if rail(nm) and (not m or int(m.group(1)) <= stack[SL.stack_key(nm)]):
+            return ("rail", SL.stack_key(nm))
+        return ("signal", SL._rail(nm) if rail(nm) else SL._key(nm))
     bad = [(a, b) for a, b in pairs if key(a) != key(b)]
     if not bad:
         return None
@@ -559,6 +577,13 @@ def check_item(item, base=".", rules=None):
                 r = r[1] if kind == "symbol" else r
                 if not r:
                     raise ValueError("library is empty")
+            except ModuleNotFoundError as e:   # a package not installed (olefile): the file was never opened, so it
+                if not e.name or e.name.startswith("ecadlib"):   # is not "damaged" (MCP test 2026-12-07)
+                    add("files", f"{kind} file does not read back ({type(e).__name__}: {e})")
+                    continue
+                pkg = e.name.split(".")[0]
+                add("files", f"{kind} file not checked: the Python package {pkg} is not installed (pip install {pkg})")
+                continue
             except Exception as e:             # unreadable: altium_lib's reader is the gate
                 add("files", f"{kind} file does not read back ({type(e).__name__}: {e})")
                 continue

@@ -4,13 +4,15 @@ Codex or Claude Code pointed at a URL, and anything behind a tunnel.
     ecadlib mcp --http --workspace /path/to/workspace [--host 127.0.0.1] [--port 8766] [--token ...]
 
 One endpoint (default /mcp): POST a JSON-RPC message, get the answer as application/json (no server-sent events: the
-tools answer within the --wait time or hand back a job id). GET answers 405, as the spec allows for a server that
-never pushes. Same tools and handling as stdio (ecadlib.mcp_server.handle).
+tools answer within the --wait time or hand back a job id; so no progress notifications either). GET answers 405, as
+the spec allows for a server that never pushes. Same tools and handling as stdio (ecadlib.mcp_server.handle).
 
 Safety, because a tunnel puts this on the internet even when it listens on 127.0.0.1:
 - every request needs "Authorization: Bearer <token>" (or the bare token) (--token / ECADLIB_MCP_TOKEN, else a new one is printed);
   --no-auth is refused unless the server listens on a loopback address, and then the Host header must be local too;
 - a request from a web page (an Origin header) is refused unless the origin is local or given with --allow-origin;
+  with --no-auth, unless it was given with --allow-origin (a page on another local port is not this user's client);
+- a POST must be Content-Type: application/json (a page's form or text/plain post is refused);
   only an origin given with --allow-origin gets the CORS answers (OPTIONS preflight, Access-Control-Allow-Origin) a
   browser needs to read the reply, and it needs the token like any request (with --no-auth, none);
 - file arguments must be inside the workspace or a --lib folder (--any-path lifts that);
@@ -91,6 +93,16 @@ def make_server(ws, host="127.0.0.1", port=8766, path="/mcp", token=None, origin
                 return self._send(403, {"error": "origin not allowed (start the server with --allow-origin to allow it)"}) or True
             if origin == "null":
                 return self._send(403, {"error": "origin not allowed"}) or True
+            # no token: a web page is the one caller that needs none of this user's secrets, so a request that
+            # carries an Origin (any page, also one on a local port: another program's dev server showing someone
+            # else's content) runs nothing unless that origin was given with --allow-origin (review 2026-12-06, S8)
+            if token is None and origin and origin.rstrip("/").lower() not in allowed_origins:
+                return self._send(403, {"error": "origin not allowed without a token (start the server with "
+                                                 "--allow-origin to allow it)"}) or True
+            # a JSON-RPC message is sent as application/json: a page's form or text/plain post, which a browser
+            # sends without asking first (no preflight), is not one
+            if self.command == "POST" and self.headers.get_content_type() != "application/json":
+                return self._send(415, {"error": "POST the JSON-RPC message with Content-Type: application/json"}) or True
             if token is None:                               # no token: only a local client, by name (DNS rebinding)
                 if not _loopback(_hostname(self.headers.get("Host", ""))):
                     return self._send(403, {"error": "host not allowed"}) or True
@@ -181,8 +193,9 @@ def make_server(ws, host="127.0.0.1", port=8766, path="/mcp", token=None, origin
                 msg = json.loads(raw.decode("utf-8-sig", errors="replace")) if raw.strip() else None
             except (ValueError, RecursionError):
                 return self._send(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}})
-            resp = M.respond(ws, msg)                       # one message or a batch; a bug is an error response
-            if resp is None:                                # a notification or a response from the client
+            resp = M.respond(ws, msg, scope=self.headers.get("Mcp-Session-Id"))   # one message or a batch; a bug
+            if resp is None:                                # is an error response. None: a notification, a response
+                                                            # from the client, or a call the client cancelled
                 return self._send(202)
             headers = {}
             if isinstance(msg, dict) and msg.get("method") == "initialize":

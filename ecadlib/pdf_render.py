@@ -53,7 +53,7 @@ def _band(h, band):
     return (0, h) if not band else (max(0, int(h * band[0])), min(h, int(round(h * band[1]))))
 
 
-def _pdfium(pdf, page, dpi, band=None):
+def _pdfium(pdf, page, dpi, band=None, cols=None):
     import pypdfium2 as pdfium
     doc = pdfium.PdfDocument(pdf if isinstance(pdf, (bytes, bytearray)) else str(pdf))
     try:
@@ -67,12 +67,13 @@ def _pdfium(pdf, page, dpi, band=None):
         buf = bytes(bm.buffer)
         rows = []
         y0, y1 = _band(h, band)
+        x0, x1 = _band(w, cols)
         for y in range(y0, y1):
-            r = buf[y * stride:y * stride + w * n]
+            r = buf[y * stride + x0 * n:y * stride + x1 * n]
             if n == 4:                                   # drop alpha / padding byte
                 r = bytes(b for i, b in enumerate(r) if i % 4 != 3)
             rows.append(r)
-        return _png(w, y1 - y0, rows)
+        return _png(x1 - x0, y1 - y0, rows)
     finally:
         doc.close()
 
@@ -83,7 +84,7 @@ def _pdftoppm():
     return find("pdftoppm")
 
 
-def _poppler(pdf, page, dpi, band=None):
+def _poppler(pdf, page, dpi, band=None, cols=None):
     exe = _pdftoppm()
     if not exe:
         raise RenderError("no PDF renderer: pip install pypdfium2 (or install poppler's pdftoppm)")
@@ -95,10 +96,11 @@ def _poppler(pdf, page, dpi, band=None):
             src = Path(pdf)
         stem = Path(d) / "p"
         crop = []
-        if band:
+        if band or cols:
             w, h = (round(v * dpi / 72) for v in page_size(pdf, page))
             y0, y1 = _band(h, band)
-            crop = ["-x", "0", "-y", str(y0), "-W", str(w), "-H", str(y1 - y0)]
+            x0, x1 = _band(w, cols)
+            crop = ["-x", str(x0), "-y", str(y0), "-W", str(x1 - x0), "-H", str(y1 - y0)]
         r = subprocess.run([exe, "-png", "-r", str(int(dpi)), "-f", str(page), "-l", str(page), *crop, "-singlefile",
                             str(src), str(stem)], capture_output=True, timeout=120)
         f = stem.with_suffix(".png")
@@ -107,9 +109,10 @@ def _poppler(pdf, page, dpi, band=None):
         return f.read_bytes()
 
 
-def render_png(pdf, page, dpi=110, band=None):
+def render_png(pdf, page, dpi=110, band=None, cols=None):
+    """One page as a PNG; band (top, bottom) and cols (left, right), as fractions of the page, cut out a part of it."""
     try:
         import pypdfium2  # noqa: F401
     except ImportError:
-        return _poppler(pdf, page, dpi, band)
-    return _pdfium(pdf, page, dpi, band)
+        return _poppler(pdf, page, dpi, band, cols)
+    return _pdfium(pdf, page, dpi, band, cols)

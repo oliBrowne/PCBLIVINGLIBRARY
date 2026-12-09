@@ -161,15 +161,17 @@ def test_the_report_counts_built_wrong_apart_from_parts_not_built():
     row = lambda i, ok, src, **k: {"id": i, "family": "qfn", "mpn": i, "pass": ok, "source": src, "fields": {},
                                    "usd": None, "tokens_in": 0, "tokens_out": 0, "tried": [], "errors": ["x: y"], **k}
     rows = [row("a", True, "standard"), row("b", False, "datasheet", kicad_differs_maker_land=True),
-            row("c", False, "datasheet"), row("d", False, "standard"), row("e", False, "none"),
+            row("c", False, "datasheet"), row("d", False, "standard", status="held"), row("e", False, "none"),
             row("f", False, "none", tried=["datasheet: failed (DatasheetError: no datasheet link gave a PDF: x)"])]
     s = R.summarize(rows)
-    assert s["outcome"] == {"right": 2, "built_wrong": ["c", "d"], "unverified": [], "not_built": ["e", "f"],
+    # d was held by the librarian (a person looks first): still built wrong, and said so beside the count
+    assert s["outcome"] == {"right": 2, "built_wrong": ["c", "d"], "built_wrong_held": ["d"], "unverified": [], "not_built": ["e", "f"],
                             "right_held": [], "built": 4, "precision": 0.5, "not_run": 0, "cases": 6}, s
     assert s["outcome"]["right"] == s["overall"]["right"]
     md = R.report_md({"meta": {"set": "mini", "set_version": 1, "model": "m", "sources": ["standard", "datasheet"],
                                "mode": "live", "cases": 6, "wall_s": 1, "wall_s_per_part": 0.2}, "summary": s, "cases": rows})
     head = md.split("\n")[2]
+    assert "Built wrong: 2** (1 of them held for a person's look, not released)" in head, head
     assert "Right: 2/6" in head and "Built wrong: 2" in head and "2 not built" in head and "4 parts are not right" in head, head
 
 

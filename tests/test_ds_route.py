@@ -344,13 +344,14 @@ def test_librarian_through_the_ladder_reports_cost():
         with TB.patched(api):
             items, _ = TB.TL.run(d, http=http, bom=bom, reader=rd)
         a = items["DSPART1"]
-        assert a["source"]["symbol"].startswith("datasheet:") and [m for m, _ in api.sent] == [SONNET, OPUS, OPUS]   # DSPART2: no hint
+        # DSPART2: no hint; EEPART1 is read too (EasyEDA is asked last, 2026-12-07)
+        assert a["source"]["symbol"].startswith("datasheet:") and [m for m, _ in api.sent] == [SONNET, OPUS, OPUS, OPUS], api.sent
         assert any("read by claude-opus-5-5 after" in t for t in a["librarian"]["tried"]), a["librarian"]["tried"]
         md = (Path(d) / "out" / "review.md").read_text()
         assert "## Datasheet reads: tokens and cost" in md and "| DSPART1 | claude-sonnet-5-5 |" in md and "-> claude-" in md
         s = WS.status(d)                                                  # the workspace summary sums every ledger
         assert s["datasheet"]["answers"] == len(api.sent) and s["datasheet"]["usd"] > 0 and OPUS in s["datasheet"]["by_model"]
-        assert "datasheet  " in WS.render(s) and "Claude answers for 2 parts" in WS.render(s)
+        assert "datasheet  " in WS.render(s) and "Claude answers for 3 parts" in WS.render(s)
 
 
 # ---------------------------------------------------------------- cost

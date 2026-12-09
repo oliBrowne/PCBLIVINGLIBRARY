@@ -42,14 +42,16 @@ def h(o):
 # 2026-10-29: pin_sides, joined_pins and land.ep_center (datasheet.ADDED_FIELDS); with them taken out
 # (datasheet._legacy_schema) the build_* and batch requests hash to the earlier hashes, so nothing else changed.
 # 2026-11-13: re-taken for the task text's connector line (datasheet.CONNECTOR_TASK), on purpose
-GOLDEN = {"build_sync": "9055b0f5f7bff4832059fad6cffbb885ee9b157fef1da9b741af00343d66cdb8",
-          "build_batch": "58327df779a2ea31583adbf805864bb34608ee3156922194be3845821489557f",
-          "build_url_haiku": "07a9bf61be0362f95e7edd8f5fb2210866b0ab69a4d068058915f120a29f6137",
-          "reader_sync_calls": ["3529b0d390904fc7e83ffe5df8612626b0833a21e77f0c338f8ee46a92a55b6f",
-                                "5c95846db336f12b2018889f815264db999e8f0b00dddce1e666efcdc471aebb"],
+# 2026-12-07: re-taken for wire_schema()'s dims text, each name's whole package_schema.json description; with the
+# earlier first-sentence text put back, every request hashed to the earlier hashes, so nothing else changed.
+GOLDEN = {"build_sync": "f056d6de465f0623989c61ef8cd218ed3e618008472e2e639597a71ed3e24d0d",
+          "build_batch": "4619d4dfa9b242dd1940da0a9c69a2bb0fcb705ad27f45d379a0e25d86f6110b",
+          "build_url_haiku": "58d8a2c0c3f79009e84246042c5a709ab007e65d43958c53abce5c0775c1df51",
+          "reader_sync_calls": ["6d29406120f02920ccd9dbe50568c7109dec87c9e4b3334edd2d596ebb5ece36",
+                                "22d2246569a654fb329943322ddc65944e383e857ce3b2cdd91cd1acd4987aa1"],
           "visual": "2617a48dcb947471108561ff7f8eabce190b1cb553e2d2c4cbf4ff3974a03181",
-          "batch_posts": ["baecbe194ed890501d35eec51b6da7b205019e9452d23ce21b4ddac764649272",
-                          "a2ef9a9bc2088103f0d25b821e98d353358e048f5c19096e06d3051354f01d68"]}
+          "batch_posts": ["5d8aded1d8f8fe47f3deece4785e0c0f696c845cd2cf6f3c3cd9324d53f0c37e",
+                          "6777ed6631f5e365ad8284c067c60f1f7386d9eb135d15a24cddf351b963fe9f"]}
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
 
 

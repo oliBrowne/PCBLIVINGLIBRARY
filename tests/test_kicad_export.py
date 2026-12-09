@@ -12,7 +12,9 @@ from tests import test_datasheet as TD, test_librarian as TL
 
 FIX = Path(__file__).parent / "fixtures" / "kicad"
 FPS = Path(__file__).parent.parent / "out" / "footprints" / "ecadlib.pretty"
-CHECKED = ("TPS1234DSGR", "EEPART1")     # held to verify (ordering-suffix symbol, EasyEDA conversion), released anyway
+# held to verify (ordering-suffix symbol, EasyEDA conversion; since 2026-12-06 the two parts whose package only the
+# BOM names: no part search runs here), released anyway
+CHECKED = ("TPS1234DSGR", "EEPART1", "RES-0603-10k", "LED-RED-0603")
 REVIEWER = "Test Reviewer <reviewer@example.com>"
 
 
@@ -170,6 +172,9 @@ def test_include_held_reads_datasheet_schlib_back():
         assert items["DSPART1"]["status"] == "held" and items["DSPART1"]["source"]["symbol"].startswith("datasheet:")
         out = Path(d) / "kicad"
         rep = X.export(plan, out, "lib", include_held=True, http=http, log=lambda *a: None)
+        # EEPART1 (SOT-23) is read too since EasyEDA builds last, and the fake read answers every part with DSPART1's
+        # QFN: the release check held it for that (the reviewer's --allow released it anyway)
+        assert any("part search package names SOT-23" in f for f in items["EEPART1"]["allow"]["failures"])
         assert not rep["errors"] and not rep["skipped"], (rep["errors"], rep["skipped"])
         row = next(r for r in rep["parts"] if r["part"] == "DSPART1")
         assert "SchLib read back" in row["symbol"], row
@@ -195,7 +200,7 @@ def test_plan_fields_escaping_and_names():
     with tempfile.TemporaryDirectory() as d:
         plan, items, http = _plan(d)
         data = json.loads(plan.read_text())
-        it = next(i for i in data if i["name"] == "RES-0603-10k")
+        it = next(i for i in data if i["name"] == "TPS1234DSGR")     # (ready by itself: a renamed part keeps no --allow)
         it["name"] = "RES 10k/0603"
         it["description"] = 'Resistor "10k" C:\\path\nsecond line'
         it["parameters"].append({"name": "Note (int'l)", "value": "a\\b \"c\""})

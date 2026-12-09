@@ -378,6 +378,23 @@ def _num(v):
     return "" if v is None else str(v)
 
 
+def _over(base, own):
+    """default_pad overlaid with a pad's (or an array's) own keys. A size the pad gives replaces the inherited one
+    whole: own w/h drop the default's d, own d drops its w/h, own drill without drill_h drops its drill_h. A round
+    default (d 0.6) beat the 1.8 x 0.9 a shield slot gave, so the slot was refused for its drill (MCP test 2026-12-04)."""
+    own = {k: v for k, v in own.items() if v is not None}
+    out = dict(base)
+    if "w" in own or "h" in own:
+        out.pop("d", None)
+    if "d" in own:
+        out.pop("w", None)
+        out.pop("h", None)
+    if "drill" in own and "drill_h" not in own:
+        out.pop("drill_h", None)
+    out.update(own)
+    return out
+
+
 def _expand_table(t):
     """pad_table rows + arrays -> list of raw pad dicts (drawing units, drawing frame)."""
     base = dict(t.get("default_pad") or {})
@@ -386,13 +403,13 @@ def _expand_table(t):
     if total > MAX_TABLE_PADS:
         raise ValueError(f"pad_table lists {total} pads, over {MAX_TABLE_PADS}: check the arrays' count")
     for i, p in enumerate(t.get("pads") or []):
-        rows.append(dict(base, **{k: v for k, v in p.items() if v is not None}, _src=f"pads[{i}]"))
+        rows.append(dict(_over(base, p), _src=f"pads[{i}]"))
     for i, a in enumerate(t.get("arrays") or []):
         step = a.get("number_step", 1)
         first = a.get("first_number", 1)
         for k in range(a["count"]):
-            p = dict(base, **{kk: v for kk, v in a.items() if v is not None and kk not in
-                              ("count", "dx", "dy", "first_number", "number_step", "prefix", "x", "y")})
+            p = _over(base, {kk: v for kk, v in a.items() if kk not in
+                             ("count", "dx", "dy", "first_number", "number_step", "prefix", "x", "y")})
             p["number"] = f"{a.get('prefix', '')}{first + k * step}"
             p["x"], p["y"] = a["x"] + k * a.get("dx", 0), a["y"] + k * a.get("dy", 0)
             p["_src"] = f"arrays[{i}] #{k + 1}"
@@ -1305,7 +1322,7 @@ def table_geometry(spec):
 
 
 def _pin1_upper_left(pads, body, keepouts):
-    """Turn a pad table whose pin 1 lies right of the pins' centre and not above it half a turn about that centre, so
+    """Turn a pad table whose pin 1 lies right of the pins' centre and not above it half a turn about the origin, so
     pin 1 sits upper left (IPC-7351B zero orientation, KLC F1.2). A half turn changes no connection, only the angle
     the part is placed at. S28B-PHDSS (live benchmark 2026-10-21): JST draws its side-entry layout with No. 1 at
     the right end of the lower row; KiCad, like any IPC library, has it upper left. Returns (note or None, body);
@@ -1320,6 +1337,8 @@ def _pin1_upper_left(pads, body, keepouts):
     # column, 1 x N, drawn with pin 1 at the bottom)
     if not (p1["x"] > cx + 1e-6 and p1["y"] >= cy - 1e-6 or abs(p1["x"] - cx) <= 1e-6 and p1["y"] > cy + 1e-6):
         return None, body
+    cx = cy = 0.0         # the half turn is about the frame's origin, the package centre: the pins' middle is off it
+                          # when the pads differ (an LED's 1.0 and 2.1 mm pads: the origin ended 0.55 mm off the body)
     for p in pads:
         p["x"], p["y"] = _r4(2 * cx - p["x"]), _r4(2 * cy - p["y"])
         if p.get("poly"):

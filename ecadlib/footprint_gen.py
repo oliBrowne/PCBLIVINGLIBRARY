@@ -457,11 +457,17 @@ def one_sided_tab(spec):
     return len(sides) == 1 and None not in sides and sides != {tab.get("side", "R")}
 
 
+MIN_FOOT = 0.3   # how far in from the lead tip (a two-terminal part: its body end) a maker's land read with no foot must
+                 # reach. Real lands reach the foot's heel and past it (IPC's heel fillet); a land centre read as the
+                 # pad's outer end shifts the pad out by half its length and stops short of it (review 2026-12-08)
+
+
 def land_short(spec):
     """What of the maker's land (spec["land"]) would not solder the leads read from the same drawing, as _apply_land
     lays it: a pad (pin 1's own size included) narrower than terminal_width min, short of the lead tip (lead_span, or
-    the body edge for a QFN/DFN, as _qfn takes it) or starting past the shortest foot's heel. The eval scorer's
-    maker_land test (eval.score covers); a 0.1 mm wide pin 1 misread for a 0.3 mm lead would become copper. -> lines."""
+    the body edge for a QFN/DFN, as _qfn takes it) or starting past the shortest foot's heel. With no foot read
+    (land_sizes_leads) a pad must still reach MIN_FOOT in from the shortest lead tip. The eval scorer's maker_land
+    test (eval.score covers); a 0.1 mm wide pin 1 misread for a 0.3 mm lead would become copper. -> lines."""
     land, t = spec.get("land") or {}, spec.get("package_type")
     num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
     pl, pw, pc = (land.get(k) for k in ("pad_length", "pad_width", "pad_center"))
@@ -498,8 +504,9 @@ def land_short(spec):
             why.append(f"outer end at {c + l / 2:g} mm, short of the lead tip at {span[0] / 2:g}")
         if span and T and c - l / 2 > span[2] / 2 - T[0] + tol:
             why.append(f"inner end at {c - l / 2:g} mm, past the shortest foot's heel at {span[2] / 2 - T[0]:g}")
-        elif span and bare and c - l / 2 > span[2] / 2 - tol:
-            why.append(f"inner end at {c - l / 2:g} mm, past the lead tip at {span[2] / 2:g}, so no lead is under it")
+        elif span and bare and c - l / 2 > span[0] / 2 - MIN_FOOT + tol:
+            why.append(f"inner end at {c - l / 2:g} mm: with no foot read it must reach {MIN_FOOT:g} mm in from the "
+                       f"shortest lead tip at {span[0] / 2:g}, or the pad may miss the foot")
         if why:
             out.append(f"land pattern: the {what} ({l:g} x {w:g} mm at {c:g}) would not solder the lead read from the "
                        f"same drawing: {'; '.join(why)} (check land pad_length / pad_width / pad_center"
@@ -510,7 +517,9 @@ def land_short(spec):
 def _two_terminal_land_short(spec, pl, pw, pc):
     """land_short for a chip / molded part built from the maker's land with no terminal read (land_sizes_leads):
     nothing else checks that land, so its pads must reach the body's ends (a pad's outer end at least the body's
-    half length min) and not meet in the middle. A read with a terminal (or inner span) is left as it was. -> lines."""
+    half length min), start under the body (MIN_FOOT in from its shortest end, or a tenth of its length for the
+    smallest chips: an 0201's terminal is 0.15 mm) and not meet in the middle. A read with a terminal (or inner span)
+    is left as it was. -> lines."""
     if spec.get("terminal_length") is not None or spec.get("inner_span") is not None:
         return []
     try:
@@ -521,6 +530,10 @@ def _two_terminal_land_short(spec, pl, pw, pc):
     if L and pc + pl / 2 < L[0] / 2 - tol:
         why.append(f"outer end at {pc + pl / 2:g} mm, short of the body end at {L[0] / 2:g} (body_length min "
                    f"{L[0]:g}), and no terminal was read to check it against")
+    foot = min(MIN_FOOT, L[0] / 10) if L else None
+    if L and pc - pl / 2 > L[0] / 2 - foot + tol:
+        why.append(f"inner end at {pc - pl / 2:g} mm: with no terminal read it must reach {foot:g} mm in from the "
+                   f"body end at {L[0] / 2:g} (body_length min {L[0]:g}), or the pad may miss the terminal")
     if pc - pl / 2 <= 0:
         why.append(f"inner end at {pc - pl / 2:g} mm: the two pads meet in the middle")
     return [f"land pattern: the pads ({pl:g} x {pw:g} mm at {pc:g}) would not solder the terminals read from the same "
@@ -942,11 +955,22 @@ def non_finite(v, path=""):
     return None
 
 
+COUNTS = ("pin_count", "pins_left_right", "pins_top_bottom", "rows", "cols")
+
+
+def whole_counts(spec):
+    """The spec with a count written as 8.0 or 0.0 (a whole number to the schema, a float to Python's range()) as the
+    integer it is; unchanged when every count is one already."""
+    fix = {k: int(spec[k]) for k in COUNTS if isinstance(spec.get(k), float) and spec[k].is_integer()}
+    return dict(spec, **fix) if fix else spec
+
+
 def build(spec, density=None):
     """Return (kicad_mod_text, report_dict)."""
     bad = non_finite(spec)
     if bad:
         raise ValueError(f"the package numbers don't add up: {bad[0]} is {bad[1]}, not a number (check the drawing)")
+    spec = whole_counts(spec)
     if spec["package_type"] in ADVANCED:
         from . import footprint_adv
         return footprint_adv.build(spec, density)
@@ -1254,15 +1278,27 @@ def descr(spec, r):
 _VALIDATOR = []
 
 
-def validate(spec):
-    """Raise jsonschema.ValidationError (the best match, as jsonschema.validate does) when the spec breaks the schema.
-    The validator is built once: jsonschema.validate re-checks the whole schema on every call (~80 ms)."""
+def _validator():
     import jsonschema                                   # a runtime dependency: never skip validation silently
     if not _VALIDATOR:
         schema = json.loads((Path(__file__).with_name("package_schema.json")).read_text(encoding="utf-8"))
         cls = jsonschema.validators.validator_for(schema)
         cls.check_schema(schema)
         _VALIDATOR.append(cls(schema))
+    return _VALIDATOR[0]
+
+
+def schema_keys():
+    """(every top-level key a package spec may have, those of them that are a toleranced dimension), from the schema."""
+    props = _validator().schema["properties"]
+    return set(props), {k for k, v in props.items() if v.get("$ref") == "#/$defs/dim"}
+
+
+def validate(spec):
+    """Raise jsonschema.ValidationError (the best match, as jsonschema.validate does) when the spec breaks the schema.
+    The validator is built once: jsonschema.validate re-checks the whole schema on every call (~80 ms)."""
+    import jsonschema
+    _validator()
     err = jsonschema.exceptions.best_match(_VALIDATOR[0].iter_errors(spec))
     if err is not None:
         raise err
@@ -1316,6 +1352,8 @@ def main(argv=None):
     g.add_argument("-o", "--out", default="out/footprints/ecadlib.pretty")
     g.add_argument("--density", choices="ABC")
     g.add_argument("--rules", help="library rules file: [footprint] density (default: ecadlib.toml found from here)")
+    g.add_argument("--write-failed", action="store_true",
+                   help="write a footprint whose check reports an error anyway, to look at it (the command still fails)")
     c = sub.add_parser("compare", help="compare a generated footprint's pads with a reference (path or URL)")
     c.add_argument("mine")
     c.add_argument("ref")
@@ -1345,10 +1383,11 @@ def main(argv=None):
                 print(f"{spec['name']}: not written: {shorts(rep)}", file=sys.stderr)
                 bad += 1
                 continue
-            failed = [c["message"] for c in rep.get("checks", []) if c["level"] == "error"]
-            if failed:                                                # the checker's errors: no file is left behind
-                print(f"{spec['name']}: not written: " + "; ".join(failed), file=sys.stderr)   # to be used by mistake
-                bad += 1                                              # (it was written, then the command failed)
+            errs = [c["message"] for c in rep.get("checks", []) if c["level"] == "error"]
+            if errs and not a.write_failed:                           # the footprint's own check failed: no file that
+                print(f"{spec['name']}: not written: {'; '.join(errs)}\n"   # looks usable is left behind
+                      "  hint: fix the spec; --write-failed writes the file anyway, to look at it", file=sys.stderr)
+                bad += 1
                 continue
             from . import sexpr
             sexpr.parse(txt)                                          # sanity: balanced S-expression
@@ -1372,7 +1411,7 @@ def main(argv=None):
                   + (f"  WARN {rep['warning']}" if "warning" in rep else "")
                   + "".join(f"\n    {c['level']}: {c['message']}" for c in rep.get("table_checks", []) if c["level"] != "info")
                   + "".join(f"\n    error: {c['message']}" for c in rep.get("checks", []) if c["level"] == "error"))
-            bad += any(c["level"] == "error" for c in rep.get("checks", []))
+            bad += bool(errs)
         if bad:
             sys.exit(f"{bad} footprint spec(s) failed: fix them before using the footprints")
     else:
