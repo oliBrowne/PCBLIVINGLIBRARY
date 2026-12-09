@@ -3061,7 +3061,7 @@ class Run:
             st["tried"].append(f"kicad: {sym_ref} for {mpn}: its gate pins, named from page {got['page']}'s table, are "
                                f"printed otherwise on another page ({w.get('why') or w.get('status')}): not confirmed")
             return ""
-        filled =[f"{nm}={n}" for (n, nm), (_, old) in zip(out, pins) if not str(old or "").strip() and nm]
+        filled = [f"{nm}={n}" for (n, nm), (_, old) in zip(out, pins) if not str(old or "").strip() and nm]
         named = sum(1 for _, nm in pins if str(nm or "").strip() and not PT.NC.match(str(nm).strip()))
         return (f"its {named} named pins agree with the pin table on page {got['page']}, and its "
                 f"{len(filled)} unnamed gate pins take that table's own rows in the same column ({', '.join(filled)}): "
@@ -3071,8 +3071,10 @@ class Run:
         """K1 ELIMINATION: the pin check found a table that names all of the symbol's pins but one ('names 15 of 16
         pins'): each supply pin (KiCad type power_in) is tried as the one left, with the others checked alone
         (pin_text.check_pdf: a plain one-page 'pin table', every other pin agreeing, no doubt) and the left one taken
-        by elimination (one_left_by_elimination). Exactly one supply pin may come out so. -> the confirming words, or ''
-        (a tried line says why when a table was read and refused)."""
+        by elimination (one_left_by_elimination). Exactly one supply pin may come out so. Never when the next page's
+        first lines say a table is continued there ('Pin Functions (continued)'): its rows there, which may print the
+        number left, are not read. -> the confirming words, or '' (a tried line says why when a table was read and
+        refused)."""
         from . import pin_text as PT
         m = re.search(r"names (\d+) of (\d+) pins", str((v or {}).get("why") or ""))
         if not m or int(m.group(1)) + 1 != int(m.group(2)) or int(m.group(2)) != len(pins or ()):
@@ -3092,7 +3094,12 @@ class Run:
             except Exception:
                 continue
             try:
-                got, how = one_left_by_elimination(texts.get(w["page"]), pins, (n, nm), int(w.get("column") or 0), types)
+                nxt = "\n".join(str(texts.get(w["page"] + 1) or "").splitlines()[:12])
+                if CONTINUED.search(nxt):          # the table goes on over the page: its rows there are not read
+                    got, how = None, f"page {w['page'] + 1} continues a table: its rows are not read"
+                else:
+                    got, how = one_left_by_elimination(texts.get(w["page"]), pins, (n, nm), int(w.get("column") or 0),
+                                                       types)
             except Exception as e:                 # a check that breaks confirms nothing
                 got, how = None, f"the check failed: {type(e).__name__}"
             (found if got else why).append((w, how))
@@ -5093,6 +5100,9 @@ def _agreeing_table(text, pins, named, col, skip=()):
             "region": region}, ""
 
 
+CONTINUED = re.compile(r"(?i)\bcontinued\b|\bcont['’]d\b")   # 'Table 5-1. Pin Functions (continued)', '(cont'd)'
+
+
 def one_left_by_elimination(text, pins, left, col, types):
     """K1 ELIMINATION: every pin of the symbol but one (`left`) agrees with a text pin table, and that table prints the
     one left on its own row with a dash where its number goes (TI's SN74HC595 table prints 'VCC - 20 -': the dash in
@@ -5102,8 +5112,11 @@ def one_left_by_elimination(text, pins, left, col, types):
         'not in this package', as it may for any other pin) and has a name; every other pin is named;
       - the other pins make one table in that column (_agreeing_table), printing every other pin number once;
       - the left pin's number is the one number of the symbol the column does not print, and no other row of the
-        table's region (any width, before or after the rows that agree) prints it: in that column for a row as wide,
-        in any cell for a row of another width;
+        page (any width, before or after the rows that agree, past a blank line or a heading) prints it: in that
+        column for a row of the table's region as wide, in any cell for a row of another width or outside the region.
+        A number alone on its line is no row (_rows), so a wrapped cell's lone number is not seen: TI's own
+        SN74HC595 page prints such a lone '16' (the NC row's other column) inside the table, so that cannot be closed
+        here; a table continued on the next page is refused by Run.eliminated_pin;
       - the table has exactly one row for the left pin's name, next to or inside it, that prints a dash in that
         column (its cells after the name a dash or a number each);
       - no row of the page names it with another number of this part (any number up to the symbol's highest).
@@ -5136,10 +5149,12 @@ def one_left_by_elimination(text, pins, left, col, types):
     slots = cells[j:j + wide] if j else []
     if len(slots) < wide or not all(c in PT.EMPTY or PT._CELL_NUM.match(c) for c in slots) or slots[col] not in PT.EMPTY:
         return None, f"{nm0}'s row ('{' '.join(cells[:5])}') does not print a dash in column {col + 1}"
-    for k in got["region"]:       # no other row of the table's region prints the number left, before or after the
-        if k in mine:             # rows that agree: in the column for a row as wide; in any cell for a row of another
-            continue              # width (its dashes are no cells, so which cell is that column is not in the text)
-        nums = got["cell"](k, col) if len(rows[k][1]) == wide else [x for _, c in rows[k][1] for x in PT._numbers(c)]
+    for k in range(len(rows)):    # no other row of the page prints the number left, before or after the rows that
+        if k in mine:             # agree: in the column for a row of the table's region as wide; in any cell for a
+            continue              # row of another width (its dashes are no cells, so which cell is that column is not
+        #                           in the text) or outside the region (another table, a line after a gap or a heading)
+        inside = k in got["region"] and len(rows[k][1]) == wide
+        nums = got["cell"](k, col) if inside else [x for _, c in rows[k][1] for x in PT._numbers(c)]
         if n0 in nums:
             return None, f"the table's row '{' '.join(rows[k][0][:4])}' prints {n0} too"
     most = max([int(n) for n in have if n.isdigit()] or [0])

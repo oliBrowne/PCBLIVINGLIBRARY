@@ -1068,3 +1068,38 @@ def test_gate_pins_refuse_an_a_b_pair_on_a_tri_state_unit():
     assert _gates(t3, g2, g2l)[0] is None
     # a plain AND (its output not tri-state) keeps its A / B pair
     assert _gates(t, _125, {**_126_LOGIC, "4": (1, "output", False)})[0] is not None
+
+
+# ---------------------------------------------------------------- rule 7: every row of the page, and a continued table
+def test_elimination_refused_when_any_row_of_the_page_prints_the_left_number():
+    """Rows the table's region did not reach (review 2026-12-09, e7_blind.py): after a blank line, after a wrapped
+    package line or a package heading, or before the table's own heading lines. Every row of the page is looked at."""
+    vcc = "VCC — 20 — Power Pin"
+    for after in ("\n\nNC 16 1 — No Connection", "\n(DB package only)\nNC 16 1 — No Connection",
+                  "\nPW package\nNC 16 No Connection"):
+        t = _595_TABLE.replace(vcc, vcc + after)
+        assert _left(t)[0] is None and "prints 16 too" in _left(t)[1], after
+    # a row as wide as the table but outside its region: which of its cells is that column is not known, so any cell
+    t = _595_TABLE.replace(vcc, vcc + "\n\nTable 5-2. Pin Functions, DGV\nNC 6 16 — No Connection")
+    assert _left(t)[0] is None and "prints 16 too" in _left(t)[1]
+    before = "5 Pin Configuration and Functions\nNC 16 1 — No Connection\nDGV package\n" + _595_TABLE
+    assert _left(before)[0] is None and "prints 16 too" in _left(before)[1]
+    assert _left(_595_TABLE + "\n\n6 Specifications\nTA Operating free-air temperature -40 85 C")[0] == "16"   # no 16
+
+
+_595_NEXT = ("Table 5-1. Pin Functions (continued)\nPIN\nI/O(1) DESCRIPTION\nNAME\nSOIC, PDIP,\nLCCC\n"
+             "NC 16 1 — No Connection\n")
+
+
+@lite
+def test_elimination_refused_when_the_next_page_continues_the_table(monkeypatch):
+    """The table goes on over the page ('Pin Functions (continued)'): its rows there are not read, and one of them may
+    print the number left (an NC row). Refused; a next page that does not continue it changes nothing."""
+    for nxt, want in ((_595_NEXT, False), (_595_NEXT.replace("(continued)", "(cont'd)"), False),
+                      ("6 Specifications\n6.1 Absolute Maximum Ratings\nVCC Supply voltage -0.5 7 V", True)):
+        pages = {3: _595_TABLE, 4: nxt}
+        _fake_pdf(monkeypatch, pages, barred={"OE", "SRCLR"})
+        ok, tried = _variant(_VarRun(pages), _595_CHAIN(), **_595_ARGS)
+        assert ok is want, (nxt[:40], tried)
+        if not want:
+            assert any("continues" in t for t in tried), tried
