@@ -1215,6 +1215,43 @@ def _jobs(ws):
     return ws._mcp_jobs
 
 
+# notifications/cancelled: a client that gives up on a tools/call says so with the call's id. The call's job is asked
+# to stop at its next safe point (job_status cancel's way: a librarian run between parts; a tool without progress
+# finishes in the background) and the call sends no answer, as MCP asks.
+_PENDING_LOCK = threading.Lock()
+_REQ = threading.local()                      # the tools/call this thread is answering: {"job", "cancelled"}
+
+
+@contextlib.contextmanager
+def _cancellable(ws, mid, scope=None):
+    """Track one tools/call while it runs, so a notifications/cancelled naming its id (and HTTP session) can reach it."""
+    req, key = {"job": None, "cancelled": False}, (scope, isinstance(mid, str), mid)
+    with _PENDING_LOCK:
+        pending = vars(ws).setdefault("_mcp_pending", {}) if hasattr(ws, "__dict__") else {}
+        pending[key] = req
+    _REQ.req = req
+    try:
+        yield req
+    finally:
+        _REQ.req = None
+        with _PENDING_LOCK:
+            if pending.get(key) is req:
+                del pending[key]
+
+
+def _cancel_request(ws, params, scope=None):
+    rid = params.get("requestId") if isinstance(params, dict) else None
+    if isinstance(rid, bool) or not isinstance(rid, (str, int)):
+        return
+    with _PENDING_LOCK:
+        req = getattr(ws, "_mcp_pending", {}).get((scope, isinstance(rid, str), rid))
+        if req is None:                       # done already, never seen, or another session's: nothing to stop
+            return
+        req["cancelled"], jid = True, req["job"]
+    if jid:
+        _jobs(ws).cancel(jid)
+
+
 def _offered(ws):
     allowed = _opts(ws).tools
     # job_status always: any tool may answer with a job id, and only job_status gets that result
@@ -1801,6 +1838,8 @@ def _await(ws, jid, wait, notify=None, token=None, forget=False):
         if j is None:
             return _result(ws, f"unknown job {jid!r}: jobs live in this server's memory (a restarted server forgets them); "
                                "job_status without id lists the current ones", True)
+        if getattr(_REQ, "req", None) and _REQ.req["cancelled"]:
+            return None                       # the client cancelled this call: no answer, and job_status keeps the job
         if j["state"] != "running":
             break
         now = (j["done"], j["total"], j["label"])
@@ -1877,12 +1916,18 @@ def _call(ws, tool, args, notify=None, token=None):
                 raise
             return ("error", _error_text(e))
     jid = jobs.start(run, label=name, key=key, tool=name)["job"]
+    req = getattr(_REQ, "req", None)
+    if req is not None:                       # job_status never gets here: cancelling it leaves the job it watches
+        with _PENDING_LOCK:
+            req["job"], stop = jid, req["cancelled"]
+        if stop:                              # the cancel came while the job was starting
+            jobs.cancel(jid)
     return _await(ws, jid, _opts(ws).wait, notify, token, forget=True)
 
 
-def handle(ws, msg, notify=None):
-    """Return a JSON-RPC response dict, or None for notifications. notify(message) sends a notification (progress)
-    while a tool runs."""
+def handle(ws, msg, notify=None, scope=None):
+    """Return a JSON-RPC response dict, or None for notifications and cancelled calls. notify(message) sends a
+    notification (progress) while a tool runs. scope: the HTTP session, so a cancel reaches only its own calls."""
     if not isinstance(msg, dict) or not isinstance(msg.get("params", {}), (dict, type(None))):
         mid = msg.get("id") if isinstance(msg, dict) else None
         return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32600, "message": "invalid request"}}
@@ -1893,6 +1938,8 @@ def handle(ws, msg, notify=None):
         return {"jsonrpc": "2.0", "id": None,             # MCP: an id is a string or an integer, never null
                 "error": {"code": -32600, "message": "invalid request: id must be a string or an integer"}}
     if mid is None:
+        if method == "notifications/cancelled":
+            _cancel_request(ws, params, scope)
         return None                                       # notifications (initialized, cancelled) need no answer
     if method == "initialize":
         asked = params.get("protocolVersion")
@@ -1941,23 +1988,26 @@ def handle(ws, msg, notify=None):
             result = _result(ws, f"{bad}. {name} takes: {_usage(tool)}", True)                   # and calls again
         else:
             meta = params.get("_meta") if isinstance(params.get("_meta"), dict) else {}
-            try:
-                result = _call(ws, tool, args, notify, meta.get("progressToken"))
-            except Exception as e:
-                result = _result(ws, _error_text(e), True)
+            with _cancellable(ws, mid, scope) as req:
+                try:
+                    result = _call(ws, tool, args, notify, meta.get("progressToken"))
+                except Exception as e:
+                    result = _result(ws, _error_text(e), True)
+            if req["cancelled"]:
+                return None                               # MCP: no answer to a cancelled request
     else:
         return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"method not found: {method}"}}
     return {"jsonrpc": "2.0", "id": mid, "result": result}
 
 
-def respond(ws, msg, notify=None):
+def respond(ws, msg, notify=None, scope=None):
     """The answer to one decoded JSON-RPC message, or to a batch (a list: MCP 2025-03-26, which this server still
     negotiates, says a server must accept them): a response dict, a list of them, or None when nothing is owed (a
     notification, or a batch of only notifications). A bug in one request is an internal-error response, never the
     end of the server."""
     def one(m):
         try:
-            return handle(ws, m, notify)
+            return handle(ws, m, notify, scope)
         except Exception as e:                          # a bug or odd input in one request: report and go on
             traceback.print_exc(file=sys.stderr)
             from . import bugreport
@@ -2037,13 +2087,47 @@ def _protect_stdout():
     return out
 
 
+def _read_ahead(ws, inp):
+    """stdin's lines, read on a thread of their own: a tool call blocks the loop that answers, and a client's
+    notifications/cancelled for it must still get through. Such a cancel is acted on here at once; every other line
+    is yielded in order. A short line only: anything else is parsed on the answering thread as before."""
+    import queue
+    lines, end, failed = queue.Queue(), object(), []
+
+    def read():
+        try:
+            for raw in inp:
+                if len(raw) < 4096 and b"notifications/cancelled" in raw:
+                    with contextlib.suppress(ValueError, RecursionError):
+                        msg = json.loads(raw.decode("utf-8", errors="replace").lstrip("\ufeff"))
+                        if isinstance(msg, dict) and msg.get("method") == "notifications/cancelled" and "id" not in msg:
+                            respond(ws, msg)      # a notification: never answered
+                            continue
+                lines.put(raw)
+        except BaseException as e:            # stdin broke: the answering loop ends and raises it
+            failed.append(e)
+        finally:
+            lines.put(end)
+    threading.Thread(target=read, name="mcp-stdin", daemon=True).start()
+    while True:
+        try:
+            raw = lines.get(timeout=1)        # a timeout, so Ctrl+C still stops a server waiting on Windows
+        except queue.Empty:
+            continue
+        if raw is end:
+            break
+        yield raw
+    if failed:
+        raise failed[0]
+
+
 def serve(ws, inp, out):
     """JSON-RPC over newline-delimited UTF-8 (bytes in, bytes out, whatever the OS locale is).
     No single bad line can stop the server: it gets an error response and the next line is read."""
     def send(resp):
         out.write(_encode(resp) + b"\n")
         out.flush()
-    for raw in inp:
+    for raw in _read_ahead(ws, inp):
         line = raw.decode("utf-8", errors="replace").lstrip("﻿")   # a byte-order mark (Windows tools)
         if not line.strip():
             continue

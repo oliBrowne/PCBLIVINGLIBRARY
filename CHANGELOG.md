@@ -19,6 +19,10 @@ a minor release may change command-line options and file formats.
   `why_held` as slash commands: the assistant walks a BOM through triage, the librarian, the free datasheet reads
   and the release check, or explains why parts are held. Each tells the assistant never to approve or release a part
   for you and to stop and ask wherever ecadlib asks you; it ends by sending you to ecadlib's page for the sign-off.
+- **Stopping a slow call from the assistant.** When Claude Code, Codex or another client gives up on an ecadlib call
+  (its timeout, or you pressed Esc), ecadlib now stops the work too: a librarian run or the free datasheet reads stop
+  at the next part and keep the finished ones, instead of running on unseen. The MCP guide now says plainly that
+  progress updates come over stdio only, not over `--http`.
 - **MCP `altium_put_in`: an assistant hands parts to the Altium open on the same PC.** It goes through the ecadlib
   menu your own setup installed (Add to Altium, or `altium-menu install-menu`, which now notes its folder): `mpn`
   builds one part as *Add part from MPN* does, `bom` fills the library from a BOM in the workspace as *Fill the
