@@ -2958,6 +2958,73 @@ def merge_pins(spec, pins, review):
     return out
 
 
+PLACEHOLDER_SHARE = 4   # 1 in 4 of the package's balls or more named only with their own number: a read with no ball map
+_BALL_KEY = re.compile(r"([A-Z]{1,2})0*([1-9][0-9]{0,2})")
+_PLACEHOLDER = re.compile(r"(?:(?:BALL|PIN|PAD|BGA|BUMP)[\s_:#-]*)?([A-Z]{1,2})[\s_-]?0*([1-9][0-9]{0,2})", re.I)
+_BARE_BALL = re.compile(r"[A-Z]{1,2}[0-9]{1,3}")        # "A3", "D15", "P13" as written: a name a signal can have
+
+
+def _ball_key(s):
+    """A ball's number as one spelling ("a01" -> "A1"), or None when s is not one."""
+    m = _BALL_KEY.fullmatch(str(s if s is not None else "").strip().upper())
+    return m.group(1) + m.group(2) if m else None
+
+
+def _named_as_ball(num, name):
+    """A pin name that is only the ball's own number: "A1", "a-1", "A 01", "Ball A1", "pin_a1", "(A1)" for ball A1.
+    A separator only between the letters and the digits, a word (Ball, Pin, Pad, BGA, Bump) only before them: not
+    "A1#", "~{A1}", "/A1", "IO_A1", nor "P1.0" or "P1_0" on ball P10 (a port's bit)."""
+    k = _ball_key(num)
+    if k is None or not isinstance(name, str):
+        return False
+    s = name.strip()[:40]
+    if len(s) > 2 and (s[0], s[-1]) in (("(", ")"), ("[", "]")):
+        s = s[1:-1].strip()
+    m = _PLACEHOLDER.fullmatch(s)
+    return bool(m) and m.group(1).upper() + m.group(2) == k
+
+
+def placeholder_balls(pins, count):
+    """The numbers of a ball-grid read's pins named only with their own ball number (_named_as_ball) -> a set. Such
+    balls are unnamed, as balls a read leaves out are. All of them when they are a quarter or more of the package's
+    `count` balls (PLACEHOLDER_SHARE); else each one unless it can be a signal's name: written bare ("A3"), no other
+    pin named the same, and another pin's bare name of the same letters on another ball (an SRAM's address line A3 on
+    ball A3 among A0 .. A17; K9 and K10 named "K9" and "K10" among other names are placeholders).
+    110-part paid run 2026-12-08: EPM240F100's datasheet is the MAX II family handbook, which prints no ball map, and
+    its read named all 100 balls "A1" .. "K10"; every ball had a pin, so neither the pin-out file finder
+    (Reader._pinout_pins) nor the missing-balls check fired, and the symbol was built with those names."""
+    rows = [p for p in pins or () if isinstance(p, dict)]
+    ph = {str(p.get("num")).strip() for p in rows if _named_as_ball(p.get("num"), p.get("name"))}
+    if not ph or PLACEHOLDER_SHARE * len(ph) >= (count or 0):
+        return ph
+    from collections import Counter
+    name = lambda p: p.get("name").strip() if isinstance(p.get("name"), str) else ""
+    seen = Counter(name(p).upper() for p in rows)
+    bare = {name(p).rstrip("0123456789") for p in rows
+            if str(p.get("num")).strip() not in ph and _BARE_BALL.fullmatch(name(p))}
+    return {n for p in rows for n in [str(p.get("num")).strip()] if n in ph and not (
+        _BARE_BALL.fullmatch(name(p)) and seen[name(p).upper()] == 1 and name(p).rstrip("0123456789") in bare)}
+
+
+def _placeholder_note(ph, pins):
+    """The words a "pins missing" line adds for the balls placeholder_balls() found (messages: symbol.ball_placeholders)."""
+    x = min(ph, key=lambda b: (len(b), b))
+    said = next((p["name"].strip() for p in pins or () if isinstance(p, dict) and str(p.get("num")).strip() == x
+                 and _named_as_ball(p.get("num"), p.get("name"))), x)
+    return f"; {len(ph)} of them named only with their own ball number, as ball {x} '{said}': a placeholder, not a name"
+
+
+def _ball_grid(nums):
+    """Pin numbers that make a ball grid: 4 balls or more (A1, B2 ...) over 2 rows and 2 columns or more, and plain
+    numbers for a quarter of the pins at most. A relay's coil A1/A2 (a latching one's B1/B2 too) among its contacts
+    11, 12, 14, or a SIM holder's C1 .. C8 in one row, are no grid: names like their numbers are theirs."""
+    balls = [(re.match(r"[A-Z]+", x).group(), x.lstrip("ABCDEFGHJKLMNPRSTUVWXYZ")) for x in map(str, nums)
+             if GRID_PIN.fullmatch(x)]
+    plain = sum(str(x).isdigit() for x in nums)
+    return len(balls) >= 4 and len({r for r, _ in balls}) >= 2 and len({c for _, c in balls}) >= 2 and \
+        4 * plain <= len(nums)
+
+
 def check_pins(spec, ext, review):
     n, pins, rows = spec.get("pin_count"), ext["pins"], ext["pin_table"]["rows"]
     nums = [p["num"] for p in pins]
@@ -2977,16 +3044,28 @@ def check_pins(spec, ext, review):
         if balls:
             order = {b: i for i, b in enumerate(balls)}
             key = lambda s: (s not in order, order.get(s, 0), s)
-            miss, extra = sorted(set(balls) - set(nums), key=key), sorted(set(nums) - set(balls), key=key)
+            ph = placeholder_balls(pins, len(balls))   # balls named only with their own number: not named
+            named = {x for x in nums if str(x).strip() not in ph}
+            miss, extra = sorted(set(balls) - named, key=key), sorted(set(nums) - set(balls), key=key)
             if miss:
                 review.append(f"symbol: pins missing {miss[:20]}{' ...' if len(miss) > 20 else ''} (balls of the "
-                              f"{spec['rows']} x {spec['cols']} grid with no symbol pin)")
+                              f"{spec['rows']} x {spec['cols']} grid with no symbol pin"
+                              f"{_placeholder_note(ph, pins) if ph else ''})")
             if extra:
                 review.append(f"symbol: pins not on the footprint {extra[:20]}{' ...' if len(extra) > 20 else ''} "
                               f"(the footprint's balls are {balls[0]}..{balls[-1]})")
             return
+    kind = spec.get("package_type")
     grid = all(x.isdigit() or GRID_PIN.fullmatch(x) for x in nums) and any(GRID_PIN.fullmatch(x) for x in nums) \
-        and spec.get("package_type") not in LINEAR_TYPES
+        and kind not in LINEAR_TYPES
+    # balls named only with their own number are no names: a ball-grid read with no rows/cols (even with a pad numbered
+    # otherwise, "EP"), or another family's whose numbers make a grid (not a connector's, a relay's coil A1/A2)
+    if kind == "bga" or grid and kind not in ("connector", "pin_header") and _ball_grid(nums):
+        ph = placeholder_balls(pins, n if isinstance(n, int) else len(nums))
+        if ph:                                         # named only with their own number: no names for the symbol
+            shown = sorted(ph, key=lambda b: (len(b), b))
+            review.append(f"symbol: pins missing {shown[:20]}{' ...' if len(shown) > 20 else ''} (balls of the "
+                          f"package with no name{_placeholder_note(ph, pins)})")
     if grid:                                           # ball grid (A1, B2, ...) of a family added to the schema later
         if n is not None and len(set(nums)) != n:
             review.append(f"symbol: {len(set(nums))} ball names, pin_count {n}")
@@ -6388,7 +6467,9 @@ class Reader:
         count = len(grid) if grid else spec.get("pin_count")
         if not isinstance(count, int) or count < 4:
             return ext, []
-        named = {str(p.get("num") or "").strip().upper() for p in ext.get("pins") or []}
+        ph = placeholder_balls(ext.get("pins"), count)    # balls named only with their own number: not named
+        mine = [p for p in ext.get("pins") or [] if str(p.get("num")).strip() not in ph]
+        named = {str(p.get("num") or "").strip().upper() for p in mine}
         if sum(FA.ball_index(b) is not None for b in named) >= count / 2:
             return ext, []                            # the datasheet's own ball table: read, never replaced
         codes = OD.mpn_package_codes(part, (f"BGA{count}",))
@@ -6396,7 +6477,7 @@ class Reader:
             return ext, []
         st = self._pinout_candidates(job, codes)
         why, read, refused = list(st["tried"]), [], set()
-        own = [(str(p.get("num") or "").strip().upper(), p.get("name")) for p in ext.get("pins") or []]
+        own = [(str(p.get("num") or "").strip().upper(), p.get("name")) for p in mine]
         for data, url, how, origin, _ in st["files"]:
             try:
                 got = PF.read(data, part, codes, count, grid=grid)
@@ -6916,7 +6997,8 @@ class Reader:
 
     def _result(self, job, rec):
         ext = parse_message(rec["message"])
-        own = [[p.get("num"), p.get("name")] for p in ext.get("pins") or [] if isinstance(p, dict)]
+        own = [[p.get("num"), p.get("name")] for p in ext.get("pins") or []   # (the balls the datasheet names: the
+               if isinstance(p, dict) and not _named_as_ball(p.get("num"), p.get("name"))]   # cross-check compares those)
         ext, pin_lines = self._pinout_pins(job, ext)
         # the job's pages, as _judge reads them: its cache key holds them, while a record's page_offset can be 0 (a batch
         # answer collected by a run without this part, from a state file with no 'sent', or adopted after a lost create)
