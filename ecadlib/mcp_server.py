@@ -1825,6 +1825,9 @@ def _error_text(e):
     if type(e) is OSError and e.errno is None and e.args and isinstance(e.args[0], str):   # a fetch ecadlib refused
         m = e.args[0]                                   # (--offline cache miss, a library file not found upstream)
         return m + ("; run the server without --offline to fetch it" if "offline" in m else "")
+    if isinstance(e, ModuleNotFoundError) and e.name and not e.name.startswith("ecadlib"):   # a package not installed
+        from . import messages as M                     # (olefile for an Altium library): what to install, no traceback
+        return "\n".join(M.friendly_error(e))
     import errno
     if isinstance(e, OSError) and e.errno in (errno.ENAMETOOLONG, errno.ENOTDIR, errno.EINVAL, errno.ELOOP):
         return f"not found: that path is not valid here ({e.strerror or type(e).__name__}); check the BOM / file path"
