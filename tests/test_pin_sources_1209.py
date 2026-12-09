@@ -16,8 +16,8 @@ def _has_pdfium():
 
 def _pdf(*pages):
     """A PDF, one list of items a page: (x, y, size, text) in Helvetica, or (x, y, size, text, 'up') for text turned
-    a quarter turn (reading upwards), or ('bar', x0, x1, y) / ('vbar', x, y0, y1) for a thin line (an active-low
-    bar)."""
+    a quarter turn (reading upwards), (x, y, size, text, 'slant') for text set 30 degrees up, or ('bar', x0, x1, y) /
+    ('vbar', x, y0, y1) for a thin line (an active-low bar)."""
     import io
     objs = [b"<< /Type /Catalog /Pages 2 0 R >>", None, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
     kids = []
@@ -30,6 +30,8 @@ def _pdf(*pages):
                 parts.append(b"0.5 w %g %g m %g %g l S" % (it[1], it[2], it[1], it[3]))
             elif len(it) > 4 and it[4] == "up":
                 parts.append(b"BT /F1 %g Tf 0 1 -1 0 %g %g Tm (%s) Tj ET" % (it[2], it[0], it[1], it[3].encode()))
+            elif len(it) > 4 and it[4] == "slant":     # text set 30 degrees up (a watermark, a slanted label)
+                parts.append(b"BT /F1 %g Tf 0.866 0.5 -0.5 0.866 %g %g Tm (%s) Tj ET" % (it[2], it[0], it[1], it[3].encode()))
             else:
                 parts.append(b"BT /F1 %g Tf %g %g Td (%s) Tj ET" % (it[2], it[0], it[1], it[3].encode()))
         content = b" ".join(parts)
@@ -165,6 +167,21 @@ def test_a_table_set_landscape_is_read_in_its_own_direction():
     upright = _pdf(_by_column(extra=[(300, 300, 10, "PA0", "up"), (320, 300, 10, "PA1", "up")]))
     text = PS.visual_texts(upright)[1]
     assert "1 VDD Supply" in text and "PA0" not in text
+
+
+def test_slanted_text_is_not_read_into_the_lines():
+    """Text that is not set along the page or a quarter turn from it (a watermark across a table, a slanted label of
+    a drawing) crosses the printed lines letter by letter: each letter would join the line it happens to lie on."""
+    if not _has_pdfium():
+        return
+    mark = [(95, 560, 14, "QJQJQJQJQJQJQJQJQJQJQJ", "slant")]
+    data = _pdf(_by_column(extra=mark))
+    text = PS.visual_texts(data)[1]
+    assert "Q" not in text and "J" not in text, text
+    assert "1 VDD Supply" in text.splitlines() and "6 ALERT Interrupt" in text.splitlines()
+    assert _status(data, PINS) == "agreed"
+    # the same letters upright are text like any other
+    assert "QJQJ" in PS.visual_texts(_pdf(_by_column(extra=[(95, 300, 14, "QJQJ")])))[1]
 
 
 def NO_BARS(data, pages):
@@ -331,6 +348,26 @@ def test_the_further_readers_verdicts_taken_together():
     assert PS._together([(L, refused), (T, yes(12))]) == yes(12)
 
 
+@lite
+def test_a_pin_list_that_agrees_while_another_page_prints_other_numbers_is_a_doubt(monkeypatch):
+    """The pin-list reader by itself (the plain check and the printed-lines reader would each have said so first, so
+    only the function shows it): its list agrees, a table on another page gives two pins other numbers."""
+    listed = "PIN DESCRIPTIONS\n" + "\n".join(f"{nm} (Pin {n}): Text." for n, nm in BUCK)
+    table = "PIN NAME\n" + "\n".join(f"{n} {nm} Text" for n, nm in BUCK_OTHER)
+    monkeypatch.setattr(PT, "bar_rows", lambda data, pages: {})
+    monkeypatch.setattr(PS, "bar_words", NO_BARS)
+    monkeypatch.setattr(PS, "visual_texts", lambda data, limit=PS.PAGES: {})
+    kw = dict(pin_count=6, part="XYZ1234DDCR", package=(), blank=True)
+    monkeypatch.setattr(PT, "page_texts", lambda data, limit=80: {1: listed})
+    assert PS._pin_lists(b"%PDF", BUCK, dict(kw))["status"] == "agreed"
+    monkeypatch.setattr(PT, "page_texts", lambda data, limit=80: {1: listed, 2: table})
+    v = PS._pin_lists(b"%PDF", BUCK, dict(kw))
+    assert v["status"] == "unchecked" and v["doubt"] is True and v["page"] == 1, v
+    # the list itself gives two pins other numbers than the read
+    monkeypatch.setattr(PT, "page_texts", lambda data, limit=80: {1: listed})
+    assert PS._pin_lists(b"%PDF", BUCK_OTHER, dict(kw))["status"] == "disagreed"
+
+
 def _family_pdf(second_page=()):
     rows = [("1", "1", "4", "VOUT"), ("4", "4", "3", "VIN-"), ("3", "3", "1", "VIN+"), ("5", "2", "5", "VDD"), ("2", "5", "2", "VSS")]
     xs = (100, 190, 280, 430)
@@ -358,6 +395,8 @@ def test_the_printed_lines_doubt_about_a_device_table_is_settled_by_its_own_colu
     v = PS.check_pdf(two, BASE, **kw)
     assert v["status"] == "unchecked" and v["doubt"] is True, v
     # this part's own column says otherwise than the read (the sibling's pins): a doubt, never an agreement
+    own = PS._device_column(data, R_PINS, dict(kw))
+    assert own["status"] == "unchecked" and own["doubt"] is True and "VDD=2, VSS=5" in own["why"], own
     v = PS.check_pdf(data, R_PINS, **kw)
     assert v["status"] == "unchecked" and v["doubt"] is True, v
 
@@ -416,6 +455,38 @@ def test_a_bar_over_some_letters_of_a_name_confirms_nothing():
     assert _status(other, PINS) == "unchecked"
     # a word that is none of the read's names: nothing to do with its pins
     assert _status(_pdf(_by_column(extra=[(72, 300, 10, "RD/WR"), ("bar", 72, 87, 308.5)])), PINS) == "agreed"
+    # the read gives pin 6 two functions, ALERT/TACH, and its row draws no bar; another line prints ALERT/PWM with the
+    # bar over ALERT: a bar over one of this pin's functions, in a word that is not its whole name
+    part = [(72, 300, 10, "ALERT/PWM"), ("bar", 72, 104.2, 308.5)]
+    assert _status(_pdf(_by_column(MULTI, extra=part[:1])), _pin6("ALERT/TACH")) == "agreed"
+    assert _status(_pdf(_by_column(MULTI, extra=part)), _pin6("ALERT/TACH")) == "unchecked"
+
+
+def test_part_bars_function_by_function():
+    """_part_bars on bar_words' lines: (is it a doubt about the read, why), or None."""
+    def word(x, text, over=""):
+        return (x, text, False, tuple(c == "^" for c in over.ljust(len(text), "_")))
+    row = lambda name, over, gap=0: [word(0, "6")] + [word(10 + k, "x") for k in range(gap)] + [word(40, name, over), word(90, "Interrupt")]
+    pin = lambda name: [("5", "GND"), ("6", name)]
+    assert PS._part_bars(pin("ALERT/TACH"), [row("ALERT/TACH", "")]) is None
+    assert PS._part_bars(pin("~{ALERT}/TACH"), [row("ALERT/TACH", "^^^^^")]) is None
+    assert PS._part_bars(pin("ALERT/~{TACH}"), [row("ALERT/TACH", "______^^^^")]) is None
+    assert PS._part_bars(pin("ALERT#/TACH"), [row("ALERT#/TACH", "")]) is None            # a mark the text itself prints
+    # the page bars a function the symbol does not mark: a doubt about the read
+    for name, over in (("ALERT/TACH", "^^^^^"), ("ALERT/TACH", "______^^^^"), ("~{ALERT}/TACH", "______^^^^"),
+                       ("ALERT/TACH", "^^^"), ("~{ALERT}/TACH", "^^^"), ("~{ALERT/TACH}", "^^^^^")):
+        got = PS._part_bars(pin(name), [row("ALERT/TACH", over)])
+        assert got and got[0] is True and "ALERT/TACH" in got[1], (name, over)
+    # the symbol marks a function and its row shows no such bar, or the name is not printed by its number at all
+    for lines in ([row("ALERT/TACH", "")], [row("ALERT/TACH", "^^^^^", gap=4)], [[word(0, "6"), word(40, "Interrupt")]], []):
+        got = PS._part_bars(pin("~{ALERT}/TACH"), lines)
+        assert got and got[0] is False and "pin 6" in got[1], lines
+    # two copies by the number that differ
+    assert PS._part_bars(pin("~{ALERT}/TACH"), [row("ALERT/TACH", "^^^^^"), row("ALERT/TACH", "")])
+    assert PS._name_parts("~{ALERT}/TACH") == [("ALERT", True), ("TACH", False)]
+    assert PS._name_parts("~{CS/SS}") == [("CS", True), ("SS", True)] and PS._name_parts("RD/~{WR}") == [("RD", False), ("WR", True)]
+    assert PS._name_parts("/EN") == [("EN", True)] and PS._name_parts("VDD") == [("VDD", False)]
+    assert PS._name_parts("nCS/PA4") == [("NCS", True), ("PA4", False)]
 
 
 @lite
@@ -656,6 +727,21 @@ def test_a_device_column_is_refused_on_anything_unusual():
     assert _own(balls, "MCP6001T-I/OT", BASE) != ("MCP6001", "agreed")
 
 
+def test_two_cells_of_one_row_under_this_parts_name_are_not_one_column():
+    """This part's device name over two number cells of one row (two packages of the device under one name): which
+    is this part's the name does not say. A list of pins in one cell ('3, 5') is one cell."""
+    extra = {"1": "4", "4": "3", "3": "1", "5": "5", "—": "—", "2": "2"}
+    two = FAMILY[:3] + [ln[:1] + _words((112, extra[ln[0][2]])) + ln[1:] for ln in FAMILY[3:]]
+    assert [w[2] for w in two[3][:3]] == ["1", "4", "1"] and two[3][0][0] < two[3][1][0] < 120     # both under MCP6001
+    assert PS._own_column(two, "MCP6001T-I/OT") is None
+    assert PS._own_column(two, "MCP6001RT-I/OT")[1] == "MCP6001R"         # the other devices' columns are as before
+    listed = FAMILY[:3] + [_family_row("114111", (371, "VOUT")), _family_row("443222", (375, "VIN-")),
+                           [(98.0, 106.0, "3,", 10.0), (108.0, 113.0, "5", 10.0)] + _family_row("331333", (373, "VIN+"))[1:],
+                           _family_row(("2", "5", "2", "4", "4", "11"), (388, "VSS"))]
+    text, name = PS._own_column(listed, "MCP6001T-I/OT")
+    assert name == "MCP6001" and "3, 5 VIN+" in text, text
+
+
 def test_device_column_from_a_pdf_and_only_with_the_part_number():
     if not _has_pdfium():
         return
@@ -731,6 +817,48 @@ def test_pin_paragraphs_wrong_symbols_are_not_confirmed():
     assert PS._listed_pins(two, NUMS, "LTC6655BHMS8-2.5#PBF") is None
 
 
+def test_pin_paragraphs_one_unread_entry_or_an_unknown_device_refuses_the_page():
+    """Each guard on its own, with a list that is complete without the line in question (review 2026-12-09: the
+    tests above would pass without these guards, because the list was then short of a pin anyway)."""
+    part = "LTC6655BHMS8-2.5#PBF"
+    assert PS._listed_pins(LTC, NUMS, part)
+    # one '(Pin N' line that is not read as an entry: what it says of the pins is not known
+    for line in ("EP (Pin 9, DFN Only): Exposed pad.", "VIN (Pin 2/Pin 4): Supply of the other package.",
+                 "the reference input (Pin 3 of the MSOP) is grounded"):
+        assert PS._listed_pins(LTC + "\n" + line, NUMS, part) is None, line
+    # two entries on one printed line (two lists side by side): the second is not read, so the line is not either
+    assert PS._listed_pins(LTC.replace("GND (Pin 4): Device Ground.", "GND (Pin 4): Device Ground. VIN (Pin 4): the other package's."),
+                           NUMS, part) is None
+    # device qualifiers of which none is this part's, on a list whose unqualified entries are complete by themselves
+    plain = LTC.replace(" – LTC6655):", "):")
+    assert "VOUT_S (Pin 6):" in plain and "NR (Pin 6 – LTC6655LN):" in plain
+    assert PS._listed_pins(plain, NUMS, "LT1234CS8") is None and PS._listed_pins(plain, NUMS, None) is None
+    assert PS._listed_pins(plain.replace("NR (Pin 6 – LTC6655LN)", "NR (Pin 6 – LT1234)"), NUMS, "LT9999CS8") is None
+
+
+@lite
+def test_a_pin_list_titled_for_another_device_is_not_confirmed(monkeypatch):
+    """The pin-table title over a list ('Pin Descriptions: XYZ1234B') is carried into the table the list is read as,
+    so that a list titled for other devices is refused as a table is (_another_devices)."""
+    listed = "XYZ1234A, XYZ1234B\nPin Descriptions: XYZ1234B\n" + "\n".join(f"{nm} (Pin {n}): Text." for n, nm in BUCK)
+    text, _ = PS._listed_pins(listed, [n for n, _ in BUCK], "XYZ1234ADDCR")
+    assert text.splitlines()[:3] == ["Pin Descriptions: XYZ1234B", "PIN NAME", "1 VIN"], text
+    monkeypatch.setattr(PT, "check_pdf", lambda *a, **k: {"status": "unchecked", "why": "no pin table found in the text layer"})
+    monkeypatch.setattr(PT, "page_texts", lambda data, limit=80: {3: listed})
+    monkeypatch.setattr(PT, "bar_rows", lambda data, pages: {})
+    monkeypatch.setattr(PS, "bar_words", NO_BARS)
+    monkeypatch.setattr(PS, "visual_texts", lambda data, limit=PS.PAGES: {})
+    check = lambda part: PS.check_pdf(b"%PDF", BUCK, pin_count=6, part=part, blank=True)["status"]
+    assert check("XYZ1234BDDCR") == "agreed" and check("XYZ1234ADDCR") == "unchecked"
+    assert check(None) == "agreed"                                   # no part number: as pin_text, no title is compared
+    # the numbered list under its heading keeps the title too
+    numbered = "Pin Assignment: TLP185\n1: Anode\n2: Cathode\n3: Emitter\n4: Collector"
+    assert PS._listed_pins(numbered, "1234")[0].splitlines()[0] == "Pin Assignment: TLP185"
+    monkeypatch.setattr(PT, "page_texts", lambda data, limit=80: {1: numbered})
+    check = lambda part: PS.check_pdf(b"%PDF", COUPLER, pin_count=4, part=part, blank=True)["status"]
+    assert check("TLP185(GB-TPL,SE") == "agreed" and check("TLP291(GB-TP,SE") == "unchecked"
+
+
 TOSHIBA = """3. Features
 (1) Collector-emitter voltage: 80 V (min)
 (2) Current transfer ratio: 50% (min)
@@ -783,6 +911,33 @@ def test_a_drawing_read_in_part_that_agrees_so_far_says_nothing():
     assert not PS._part_read(PART_READ.replace("VIN 2", "VIN 1").replace("SHDN 1", "SHDN 2"), LTC_PINS)   # says otherwise
     assert not PS._part_read(PART_READ + "\nGND 4\nGND 8", LTC_PINS)                 # read whole: it counts
     assert not PS._part_read("", LTC_PINS)
+
+
+def test_a_drawing_of_every_lead_is_not_read_in_part_because_of_the_exposed_pad():
+    """MP1584EN (review 2026-12-09): the read numbers the exposed pad 9; the drawing pairs all eight leads. That is a
+    whole drawing: what the plain check says of it stands (main's verdict), it is not set aside as 'read in part'."""
+    leads = [("1", "SW"), ("2", "EN"), ("3", "COMP"), ("4", "FB"), ("5", "GND"), ("6", "FREQ"), ("7", "VIN"), ("8", "BST")]
+    whole = "SW 1\nEN 2\nCOMP 3\nFB 4\nBST 8\nVIN 7\nFREQ 6\nGND 5"
+    assert not PS._part_read(whole, leads + [("9", "GND")]) and not PS._part_read(whole, leads + [("9", "GND")], 8)
+    assert not PS._part_read(whole, leads)
+    assert PS._part_read(whole.rsplit("\n", 2)[0], leads + [("9", "GND")])            # six of the eight leads: in part
+    assert PS._part_read(whole, leads + [("9", "GND")], 9)       # a nine-lead package: pin 9 is a lead the drawing lacks
+    assert PS._part_read(whole, leads + [("9", "NC")])           # a no-connect is no exposed pad
+    assert PS._part_read(whole, leads + [("9", "GND"), ("10", "PGND")])
+
+
+@lite
+def test_a_whole_drawings_disagreement_stands_with_an_exposed_pad(monkeypatch):
+    leads = [("1", "SW"), ("2", "EN"), ("3", "COMP"), ("4", "FB"), ("5", "GND"), ("6", "FREQ"), ("7", "VIN"), ("8", "BST")]
+    whole = "SW 1\nEN 2\nCOMP 3\nFB 4\nBST 8\nVIN 7\nFREQ 6\nGND 5"
+    false = {"status": "disagreed", "page": 2, "why": "page 2 prints GND=9 with other numbers"}
+    monkeypatch.setattr(PT, "check_pdf", lambda *a, **k: dict(false))
+    monkeypatch.setattr(PT, "page_texts", lambda data, limit=80: {2: "TOP VIEW"})
+    monkeypatch.setattr(PT, "bar_rows", lambda data, pages: {})
+    monkeypatch.setattr(PT, "page_figures", lambda data, limit=80: [(2, whole)])
+    monkeypatch.setattr(PS, "visual_texts", lambda data, limit=PS.PAGES: {})
+    assert PS.check_pdf(b"%PDF", leads + [("9", "GND")], blank=True) == false
+    assert PS.check_pdf(b"%PDF", leads + [("9", "GND")], pin_count=8, blank=True) == false
 
 
 @lite
@@ -958,10 +1113,19 @@ def test_what_a_crystals_text_does_not_settle_confirms_nothing(monkeypatch):
             "#2 and #5 are connected to the cover.",                      # a pad this part does not have
             "#2 and #4 are connected to the cover. #1 : Vcc",             # an oscillator's sheet
             "#2 and #4 are connected to the cover. Pin 3 is the thermistor terminal.",
+            "#2 and #4 are connected to the cover. #1 : X'tal",           # one pad named the crystal's, pad 3: nobody
+            #                                                               said (the thermistor's, of a sister model?)
             "#1 is connected to the cover."):                             # three pads left
         check = _crystal_on(monkeypatch, {1: text})
         assert check(XTAL13)["status"] == "unchecked", text
         assert check(XTAL12)["status"] == "unchecked", text
+    for text, n in (("#2 and #4 are connected to the cover. #1 : X'tal", 4), ("#2 is connected to the cover. #1 : X'tal", 3),
+                    ("#2 and #4 are connected to the cover. #2 and #4 are not connected.", 4),      # two roles, whichever
+                    ("#2, #4 and #5 are connected to the cover.", 4)):                               # a pad it has not
+        monkeypatch.setattr(PT, "page_texts", lambda data, limit=80, _t=text: {1: _t})
+        assert PS.crystal_pads(b"%PDF", n) is None, text
+    monkeypatch.setattr(PT, "page_texts", lambda data, limit=80: {1: "#2 and #4 are connected to the cover."})
+    assert PS.crystal_pads(b"%PDF", 4)[0] == {1: "x", 2: "gnd", 3: "x", 4: "gnd"}
     # an oscillator's read on a crystal's description: a pin that is neither crystal nor ground is not compared
     check = _crystal_on(monkeypatch, {1: COVER})
     assert check([("1", "OE"), ("2", "GND"), ("3", "OUT"), ("4", "VCC")])["status"] == "unchecked"
@@ -988,6 +1152,24 @@ def test_a_crystals_text_and_another_reader_that_say_different_things_confirm_no
     assert check(XTAL13)["status"] == "agreed"
     v = check(XTAL12)
     assert v["status"] == "unchecked" and v["doubt"] is True and "pads" in v["why"], v
+
+
+@lite
+def test_a_description_from_a_search_with_several_makers_does_not_make_a_crystal(monkeypatch):
+    """The crystal reader is asked only for a part the part search's description calls a crystal. When the search
+    listed the part number under several makers that description may be another maker's part (as its case text may:
+    librarian.search_case), so the reader is not asked."""
+    from ecadlib import librarian as L
+    import inspect
+    _crystal_on(monkeypatch, {1: COVER})
+    res = {"needs_review": [], "spec": {"pin_count": 4}, "symbol": {"pins": [{"num": n, "name": nm} for n, nm in XTAL13]}}
+    job = {"data": b"%PDF", "part": "X1", "search_description": "CRYSTAL 16.0000MHZ 9PF SMD"}
+    assert "4 pins agree with the note on the crystal's pads" in L.read_confirmed(res, job, ["symbol"])
+    assert L.read_confirmed(res, dict(job, search_several=True), ["symbol"]) is None
+    assert L.read_confirmed(res, dict(job, search_description=""), ["symbol"]) is None
+    # every place that gives a read's job the part search's description says whether several makers were listed
+    src = inspect.getsource(L)
+    assert src.count('job["search_description"] = ') == src.count('job["search_several"] = ') >= 3
 
 
 RESONATOR = "端子番号\nTerminal \nNumber\n: （１）入力   Input  \n（２）アース  GND \n（３）出力   Output \n(1) (3)\n(2)"
@@ -1050,6 +1232,10 @@ def test_a_ceramic_resonator_is_a_crystal_by_its_description_and_an_oscillator_i
     assert PD.kind_of("CRYSTAL 16.0000MHZ 9PF SMD") == "crystal"
     assert PD.kind_of("XTAL OSC XO 25.0000MHZ CMOS SMD") == "other"
     assert PD.kind_of("MEMS OSC XO 32.7680KHZ LVCMOS") == "other"
+    for said in ("CRYSTAL OSCILLATORS 25MHZ", "Crystal Oscillator 25 MHz", "XTAL OSC 25.0000MHZ CMOS SMD",
+                 "XTAL OSC VCTCXO 26.0000MHZ", "Oscillators, crystal controlled"):
+        assert PD.kind_of(said) == "other", said
+    assert PD.kind_of("CRYSTAL 32.7680KHZ 12.5PF SMD") == "crystal" and PD.kind_of("CER RESONATOR 16MHZ") == "crystal"
     assert PD.kind_of("RES 10K OHM 1% 1/10W 0603") == "other"
     assert PD.kind_of("CERAMIC RESISTOR ARRAY") != "crystal"
 

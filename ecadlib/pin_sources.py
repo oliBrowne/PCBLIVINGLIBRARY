@@ -562,10 +562,14 @@ def _device_column(pdf_bytes, pins, kw):
             texts[p], cut[p] = got
     if not cut:
         return None
-    v = PT.check(texts, pins, bars=lambda pages: visual_bars(pdf_bytes, pages), **kw)
+    bars = lambda pages: visual_bars(pdf_bytes, pages)
+    own = PT.check({p: texts[p] for p in cut}, pins, bars=bars, **kw)      # what this part's columns say by themselves
+    if own.get("status") == "disagreed" or own.get("doubt"):
+        return own                                     # this part's own column says otherwise, or leaves a doubt
+    v = PT.check(texts, pins, bars=bars, **kw)         # ... and with the rest of the PDF's printed lines
     if v.get("page") not in cut:                       # about a page read as the printed-lines reader reads it: that
         return None                                    # reader's own matter
-    if v.get("status") != "agreed":                    # this part's own column says otherwise, or leaves a doubt
+    if v.get("status") != "agreed":                    # the column agrees, another page prints other numbers
         return v if v.get("status") == "disagreed" or v.get("doubt") else None
     v["via"] = f"the page's printed lines, the {cut[v['page']]} column of its pin table (the header names one device per column)"
     return _one_table(texts, v, pins, kw.get("part")) or _held(pdf_bytes, v, pins, kw.get("part")) or v
@@ -581,6 +585,13 @@ _PIN_HEADING = re.compile(r"(?i)\bpins?\b")
 HEADING_ABOVE = 3         # printed lines: a numbered pin list starts at most this far under its 'Pin ...' heading
 
 
+def _titled(above):
+    """The pin-table title nearest over a pin list ('Pin Descriptions: XYZ1234B', as pin_text reads a table's), as
+    a line to put over the table the list is read as: whose list it is stays in the text (_another_devices). '' when
+    the lines over the list have none."""
+    return next((ln.strip() + "\n" for ln in reversed(above) if PT._titled_for(ln)), "")
+
+
 def _listed_pins(text, numbers, part=None):
     """A page's text -> (its pin list written as a table, 'N NAME' a line; what kind of list), or None.
     numbers: this part's pin numbers; the list must give exactly these, each once, else None (a list of some of the
@@ -588,7 +599,8 @@ def _listed_pins(text, numbers, part=None):
     (a) paragraphs that begin 'NAME (Pin N):' / 'NAME (Pins 3, 5, 8):'. An entry may be for one device of the family
         ('(Pin 6 - LTC6655LN)'): the entries of this part's device are read (device_of: the longest such name that
         begins the part number), the other devices' are not; qualifiers with none that is this part's: None. A
-        line with '(Pin N' that is not read as an entry ('(Pin 3/Pin 5)': two packages) refuses the page.
+        '(Pin N' that is not read as an entry ('(Pin 3/Pin 5)': two packages; a second entry on the same printed
+        line: two lists side by side) refuses the page.
     (b) lines 'N: Name' / 'N. Name' / 'N) Name' (a name of up to three words and nothing after it), one after the
         other, numbered 1, 2 ... in order, the first at most HEADING_ABOVE lines under a line with the word Pin (a
         features list, numbered sections: no such heading, or text after the names, or not this part's count)."""
@@ -596,8 +608,8 @@ def _listed_pins(text, numbers, part=None):
     lines = str(text or "").splitlines()
     found = [m for m in (_PROSE.match(ln) for ln in lines) if m]
     if found:
-        if sum(1 for ln in lines if _PROSE_ANY.search(ln)) != len(found):
-            return None
+        if sum(len(_PROSE_ANY.findall(ln)) for ln in lines) != len(found):
+            return None                                # a '(Pin N' that is no entry read here: what it says is not known
         devs = sorted({m.group("dev") for m in found if m.group("dev")})
         mine = device_of(devs, part) if devs else None
         if devs and not mine:
@@ -606,7 +618,8 @@ def _listed_pins(text, numbers, part=None):
                 for n in re.findall(r"\d{1,3}", m.group("nums"))]
         if sorted(n for n, _ in rows) != want:
             return None
-        return "PIN NAME\n" + "\n".join(f"{n} {nm}" for n, nm in rows), "pin list ('NAME (Pin N): ...')"
+        first = next(k for k, ln in enumerate(lines) if _PROSE.match(ln))
+        return _titled(lines[:first]) + "PIN NAME\n" + "\n".join(f"{n} {nm}" for n, nm in rows), "pin list ('NAME (Pin N): ...')"
     got = [_LISTED.match(ln) for ln in lines]
     blocks, k = [], 0
     while k < len(lines):
@@ -624,7 +637,7 @@ def _listed_pins(text, numbers, part=None):
     if len(full) != 1 or len([1 for a, b in blocks if b - a + 1 == len(want)]) != 1:
         return None
     a, b = full[0]
-    return "PIN NAME\n" + "\n".join(f"{got[i].group('num')} {got[i].group('name')}" for i in range(a, b + 1)), \
+    return _titled(lines[:a]) + "PIN NAME\n" + "\n".join(f"{got[i].group('num')} {got[i].group('name')}" for i in range(a, b + 1)), \
         "pin list ('N: Name' lines under a pin heading)"
 
 
@@ -868,10 +881,8 @@ def _name_parts(name, names=()):
     """A symbol pin name's functions as [(name to compare, marked active low?)]: '~{ALERT}/TACH' is ALERT (marked)
     and TACH (not); one mark over the whole name (~{CS/SS}, /EN, RESET#) marks every function."""
     from .eval.score import active_low
-    from .house_style import pin_low
     s = str(name or "").strip()
-    if active_low(s, names):
-        return [(PT.norm_name(p), True) for p in pin_low(s)[0].split("/") if PT.norm_name(p)]
+    whole = active_low(s, names)
     pieces, depth = [""], 0
     for c in s:
         if c == "/" and not depth:
@@ -881,8 +892,8 @@ def _name_parts(name, names=()):
         pieces[-1] += c
     out = []
     for piece in pieces:
-        low = active_low(piece)
-        out += [(PT.norm_name(p), low) for p in (pin_low(piece)[0] if low else piece).split("/") if PT.norm_name(p)]
+        low = whole or active_low(piece)
+        out += [(PT.norm_name(p), low) for p in piece.split("/") if PT.norm_name(p)]
     return out
 
 
@@ -959,13 +970,10 @@ def _pages(v):
 def _bars_agree(pdf_bytes, v, pins):
     """A further reader's agreement `v` against the bars drawn over part of a name on its page(s) (_part_bars) ->
     None when it stands, else the verdict in its place: 'unchecked', with a doubt when the page draws a bar the
-    symbol lacks. A page whose bars cannot be read confirms nothing."""
+    symbol lacks. A page whose bars cannot be read (bar_words leaves it out, or breaks) confirms nothing."""
     pages = _pages(v)
     try:
         seen = bar_words(pdf_bytes, pages)
-        if any(p not in seen for p in pages):
-            return {"status": "unchecked", "page": pages[0],
-                    "why": f"the bars drawn on PDF page {pages[0]} could not be read, so its active-low marks are not known"}
         got = _part_bars([(str(n).strip(), str(nm or "").strip()) for n, nm in pins or ()], [ln for p in pages for ln in seen[p]])
     except Exception:
         return {"status": "unchecked", "page": pages[0],
@@ -978,15 +986,18 @@ def _bars_agree(pdf_bytes, v, pins):
     return out
 
 
-def _part_read(figure, pins):
+def _part_read(figure, pins, pin_count=None):
     """Is this pinout drawing (pin_text.figure_lines' text, 'NAME NUMBER' a line) one the figure reader read only
-    in part, and nothing against the symbol: fewer lines than the symbol has pins, and every number it pairs is paired
-    with the name the symbol gives that pin? Such a drawing says nothing either way (see the module doc)."""
+    in part, and nothing against the symbol: fewer lines than the symbol has LEADS, and every number it pairs is
+    paired with the name the symbol gives that pin? Such a drawing says nothing either way (see the module doc).
+    The read's exposed pad (pin_text._ep_pin: the one pin numbered above every lead) is no lead: a drawing that
+    pairs every lead is a whole drawing, whatever it prints for the pad (MP1584EN: review 2026-12-09)."""
     rows = [ln.split() for ln in str(figure or "").splitlines() if ln.split()]
+    numbered = [(str(n).strip(), str(nm or "").strip()) for n, nm in pins if str(n).strip()]
     names = {}
-    for n, nm in pins:
-        names.setdefault(str(n).strip(), set()).add(PT.norm_name(nm))
-    if not rows or len(rows) >= len([1 for n, _ in pins if str(n).strip()]):
+    for n, nm in numbered:
+        names.setdefault(n, set()).add(PT.norm_name(nm))
+    if not rows or len(rows) >= len(numbered) - (1 if PT._ep_pin(numbered, pin_count) else 0):
         return False
     return all(len(r) >= 2 and PT.norm_name("".join(r[:-1])) in names.get(r[-1], ()) for r in rows)
 
@@ -999,7 +1010,7 @@ def _plain(pdf_bytes, pins, kw):
         return v
     try:
         figures = PT.page_figures(pdf_bytes)
-        whole = [(pg, f) for pg, f in figures if not _part_read(f, pins)]
+        whole = [(pg, f) for pg, f in figures if not _part_read(f, pins, kw.get("pin_count"))]
         if len(whole) == len(figures):
             return v
         return PT.check(PT.page_texts(pdf_bytes), pins, figures=whole, bars=lambda pages: PT.bar_rows(pdf_bytes, pages), **kw)
