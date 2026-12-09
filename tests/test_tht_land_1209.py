@@ -6,13 +6,15 @@ F1  A 5.08 mm terminal block (Phoenix 1715721, MKDS 1,5/ 2-5,08) was released on
     of a 5.08 mm one. Now any dash is a '-', a name that goes on past its text (or into the next text of its line) is
     no name, and whatever the finder says, the holes' pitch (holes_agree) and the pitch in the land's name
     (kicad_land_adopted) must be the read's within 0.02 mm.
+F2  A read whose own checks say some of its values have no source (ds_route.INCOMPLETE) confirms no land, and a part
+    released on KiCad's land keeps the read's notes as review lines (they hold nothing).
 Offline: no network, no model.
     python3 -m tests.run_all test_tht_land_1209"""
 from ecadlib import librarian as L
 from tests import test_fix1026_rd as T
 from tests.fixtures_lite import lite
-from tests.test_tht_land_1207 import (MC2, MKDS2, MKDS2_508, PHOENIX, PIN1, PT35H, QUIET, RING, ROW, SKIPPED, _Reader,
-                                      _adopt, _lib, _mod, block)
+from tests.test_tht_land_1207 import (K_PT35H, MC2, MKDS2, MKDS2_508, PHOENIX, PIN1, PT35H, QUIET, RING, ROW, SKIPPED,
+                                      _Reader, _adopt, _lib, _mod, block)
 
 # how a PDF's text layer may set a type name's '-': hyphen, non-breaking hyphen, figure dash, en dash, em dash, minus,
 # soft hyphen, small and full-width hyphen-minus
@@ -246,3 +248,31 @@ def test_a_508_bom_line_is_released_on_its_own_land_or_held_whatever_its_pdf_set
                        ("before", _pdf(row("MKDS 1,5/ 2", (300, 590, 8, "-5,08"))))):             # before it
         it = run(name, data)
         assert it["status"] == "held" and not str(it["source"]["footprint"] or "").startswith("kicad:"), (name, it["source"])
+
+
+# ---------------------------------------------------------------- F2: a read whose values have no source
+NO_SOURCE = ("the model cited page(s) [7] of the 3 pages sent: those values have no source page",
+             "pin count: drawing says 3, pin table has 2", "body_width: no value printed",
+             "pin_count missing: pin numbers not checked", "symbol: pins missing ['3'] (expected 1..3)")
+SOME_PAGES = "only some pages were sent (pages 1-3 of 12): check nothing was missed"
+
+
+@lite
+def test_a_read_whose_values_have_no_source_confirms_no_land(tmp_path, monkeypatch):
+    for note in NO_SOURCE:
+        ok, st, run, _ = _adopt(tmp_path, monkeypatch, block([RING]), review=[note])
+        assert not ok and not run.fp and st["footprint"] is None and "have no source" in st["tried"][-1], (note, st["tried"])
+    ok, st, run, _ = _adopt(tmp_path, monkeypatch, block([RING]), review=[SOME_PAGES])   # says nothing of its sources
+    assert ok and run.fp, st["tried"]
+
+
+@lite
+def test_a_part_on_kicads_land_keeps_the_reads_notes_and_one_with_unsourced_values_stays_held(tmp_path, monkeypatch):
+    line = "J57,1,TERM BLK 2POS,,1984617,Phoenix Contact,TERM BLK 2POS SIDE ENT 3.5MM PCB"
+    run = lambda name, review: _bom(tmp_path / name, monkeypatch, block([RING, PIN1]), _lib(**PHOENIX),
+                                    {f"TerminalBlock_Phoenix:{PT35H}": K_PT35H}, line, lines=(ROW,), review=review)
+    it = run("a", [SOME_PAGES])
+    assert it["status"] == "ready" and it["source"]["footprint"] == f"kicad:TerminalBlock_Phoenix:{PT35H}", it["source"]
+    assert f"datasheet read: {SOME_PAGES}" in it["librarian"]["review"] and not it.get("verify"), it["librarian"]["review"]
+    it = run("b", [NO_SOURCE[0]])
+    assert it["status"] == "held" and not str(it["source"]["footprint"] or "").startswith("kicad:"), it["source"]

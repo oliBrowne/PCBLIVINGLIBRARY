@@ -3009,11 +3009,13 @@ class Run:
         place and size) -> True when it was put. A datasheet prints a drilling plan, not copper: the ring is KiCad's,
         and nothing of the read's own numbers is built, so what the read says of its pad copper holds nothing. The
         land is never looked up by the name the read gave its package. Nothing is put when the read may not be this
-        part's (UNSURE_READ), when no land or more than one fits, when the land's name gives another pitch than the
-        read (PITCH_TOL; its holes are compared by holes_agree), or when no symbol would stand on the land (the land's
-        own generic symbol, stdparts.mechanical_symbol: a single-row connector's Conn_01xNN; else the read's pins,
-        which keep their own check)."""
-        from . import stdparts as SP
+        part's (UNSURE_READ), when the read's own checks say some of its values have no source (ds_route.INCOMPLETE:
+        a value cited from a page that was not sent, no value printed, pins missing, the drawing's pin count not the
+        table's: its holes are then no evidence), when no land or more than one fits, when the land's name gives
+        another pitch than the read (PITCH_TOL; its holes are compared by holes_agree), or when no symbol would stand
+        on the land (the land's own generic symbol, stdparts.mechanical_symbol: a single-row connector's Conn_01xNN;
+        else the read's pins, which keep their own check)."""
+        from . import ds_route as DR, stdparts as SP
         spec = res.get("spec") or {}
         if st["footprint"] or not spec.get("pad_table") or \
                 any(UNSURE_READ.search(str(r)) for r in res.get("needs_review") or ()):
@@ -3041,6 +3043,12 @@ class Run:
         except Exception as e:
             st["tried"].append(f"kicad: {names} is named after this part, but it could not be compared with the "
                                f"datasheet read's pad table ({type(e).__name__}: {str(e)[:120]})")
+            return False
+        unsourced = next((str(r) for r in res.get("needs_review") or () if DR.INCOMPLETE.search(str(r))), None)
+        if unsourced:                                  # review 2026-12-09 F2: the read's holes are the only evidence
+            st["tried"].append(f"kicad: {names} is named after this part, but the datasheet read says some of its "
+                               f"values have no source ({unsourced[:160]}), so its holes do not confirm the land: "
+                               "not used")
             return False
         try:                                           # the pitch the read gives (its holes' own: holes_agree)
             pitch = F.dim(spec.get("pitch"))[1] if spec.get("pitch") is not None else None
@@ -4093,7 +4101,9 @@ class Run:
             st["tried"].append(f"datasheet reader output ({', '.join(got)}) confirmed: {checked}")
             st["review"].extend(f"datasheet read: {r}" for r in res["needs_review"])
         elif adopted and not got:                     # KiCad's own land and its generic symbol: nothing of the read
-            pass                                      # was written, so nothing of it is left to compare or to note
+            # was written, so nothing of it is left to compare; its notes stay for a person to see (they hold nothing;
+            # a note that some value has no source stopped the land being used at all: kicad_land_adopted)
+            st["review"].extend(f"datasheet read: {r}" for r in res["needs_review"])
         else:
             st["verify"].append(f"datasheet reader output ({', '.join(got)}): compare with {url or where}; "
                                 "see datasheet/*.review.md"
