@@ -2613,6 +2613,18 @@ class Run:
                    if row.get("src_several") else "no part search listing names one")
             return (f"footprint {land_ref}: KiCad's symbol is {theirs}'s part; no maker is named for {mpn} and {why}, "
                     f"so it may be another maker's part in another package: compare with the datasheet")
+        # no case text: the package the part number's own ordering code names in this maker's code table (TI / NXP
+        # 'PW': the 4.4 mm TSSOP), when it is the very land KiCad drew this symbol on (two namings of one outline;
+        # PCA9685BS, a PWP HTSSOP code or a code the table lacks name nothing)
+        from . import mpn_decode as MD
+        pins = _built_pins(land)
+        for m in dict.fromkeys(x for x in (str(ln.get("manufacturer") or "").strip(),
+                                           str(row.get("src_manufacturer") or "").strip()) if x):
+            code = MD.ic_package(mpn, m, pins) if pins else None
+            if code and _names_built(code[0], land, land.startswith("D_"), kind):
+                st["tried"].append(f"kicad: {land} (KiCad's {theirs} part) is the package {m}'s ordering code "
+                                   f"'{code[1]}' in {mpn} names ({code[0]})")
+                return ""
         return (f"footprint {land_ref}: KiCad's symbol is {theirs}'s part; {ours}'s {mpn} may be in another package "
                 f"(no case text confirms it): compare with the datasheet")
 

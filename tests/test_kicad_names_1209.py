@@ -135,3 +135,28 @@ def test_package_tag_refused():
     assert not _tag(src_mpn="LD1117S33")[0]                                 # the listing is another part number
     assert not _tag(names=("Regulator_Linear:LD1117S33TR_SOT223", "Regulator_Linear:LD1117S33TR_TO252"))[0]
     assert not _tag(bom_fp="Package_TO_SOT_SMD:TO-252-2")[0]                # the BOM names another package
+
+
+# ---------------------------------------------------------------- 4. the land the part number's own code names
+def _code(mpn="PCA9685PW", ours="Texas Instruments", land="Package_SO:TSSOP-28_4.4x9.7mm_P0.65mm", case="",
+          theirs="NXP"):
+    st = {"sym_maker": theirs, "tried": []}
+    row = {"src_package": case, "src_package_from": "digikey"}
+    return L.Run.other_makers_land(st, {"manufacturer": ours}, row, None, mpn, land), st["tried"]
+
+
+def test_ordering_code_names_kicads_own_land():
+    """PCA9685PW (KiCad: NXP's, on TSSOP-28 4.4 mm), the BOM says Texas Instruments, no listing: TI's (and NXP's)
+    'PW' is the 4.4 mm TSSOP, the very land KiCad drew it on."""
+    why, tried = _code()
+    assert why == "" and "'PW'" in tried[-1] and "TSSOP" in tried[-1]
+    assert _code(mpn="PCA9685PWR")[0] == ""
+
+
+def test_ordering_code_refused():
+    assert "no case text" in _code(mpn="PCA9685BS", land="Package_DFN_QFN:QFN-28-1EP_6x6mm_P0.65mm")[0]   # not in the table
+    assert "no case text" in _code(mpn="DRV8833PWPR",                 # PWP: an HTSSOP with a pad, not in TI's table
+                                   land="Package_SO:HTSSOP-16-1EP_4.4x5mm_P0.65mm_EP3.4x5mm")[0]
+    assert "no case text" in _code(land="Package_SO:SSOP-28_5.3x10.2mm_P0.65mm")[0]   # the code names another body
+    assert "no case text" in _code(ours="Diodes Incorporated")[0]     # a maker whose code table ecadlib lacks
+    assert "28-SSOP" in _code(case="28-SSOP (0.209\", 5.30mm Width)")[0]   # a case naming another package wins

@@ -782,6 +782,11 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   part number. One counts as the part's exact name, so the part is built on KiCad's symbol and land with no hold,
   only when the tag names the symbol's own land, the part search's case for the exact part number names that land
   too, and the BOM names no other package; anything else stays held for a look.
+- A KiCad land drawn for another maker's part of the same number is confirmed by the part number's own ordering code
+  when no listing gives a case: PCA9685PW, whose BOM names Texas Instruments while KiCad drew NXP's part, is built on
+  KiCad's TSSOP-28 4.4 mm land because TI's and NXP's code "PW" is that 4.4 mm TSSOP. Only a code in ecadlib's
+  maker tables that names that very land counts (PCA9685BS, a "PWP" HTSSOP or an unknown code still hold the part),
+  and a listing's case that names another package still holds it.
 
 ### Changed
 
