@@ -519,7 +519,10 @@ def _footprint_lines(s, root=None):
     the page shows it, whether the workspace has one of that name and which parts of its plans would take it."""
     f, name = s.get("facts") if isinstance(s.get("facts"), dict) else {}, str(s.get("name"))
     span, body = (f.get(k) if isinstance(f.get(k), list) else [] for k in ("span", "body"))
-    out = [f"  {f.get('pads', '?')} pads" + (f", pitch {_mm(f.get('pitch'))} mm" if f.get("pitch") else "")
+    ep = f.get("exposed_pad") if isinstance(f.get("exposed_pad"), list) else []
+    out = [f"  {f.get('pads', '?')} pads"
+           + (f" (one is the exposed pad, {' x '.join(_mm(x) for x in ep)} mm)" if ep else "")
+           + (f", pitch {_mm(f.get('pitch'))} mm" if f.get("pitch") else "")
            + (f", land span {' x '.join(_mm(x) for x in span)} mm (toe to toe)" if span else "")
            + (f", body {' x '.join(_mm(x) for x in body)} mm" if body else "")
            + (f", {f['type']} package" if f.get("type") else "")]
@@ -863,7 +866,7 @@ def _save(ws, root, r, who, log):
                                  "must replace a library one is saved by you, in the footprint generator of the "
                                  "ecadlib page")
             now, was = ws.footprint_facts(k["spec"], k.get("density") or None), r["show"].get("facts") or {}
-            if not isinstance(was, dict) or any(_plain_json(now.get(x)) != _plain_json(was.get(x)) for x in ("pads", "pitch", "span", "body", "type")):
+            if not isinstance(was, dict) or any(_plain_json(now.get(x)) != _plain_json(was.get(x)) for x in ("pads", "pitch", "span", "body", "type", "exposed_pad")):
                 raise ValueError(f"request {r['id']} would not build the footprint it shows: not saved")
             res = ws.approve_footprint(k["spec"], k.get("density") or None, bool(k.get("overwrite")))
             out = {"name": res["name"], "files": res["files"], "warnings": res["warnings"], "by": who}

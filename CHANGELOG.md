@@ -9,6 +9,12 @@ a minor release may change command-line options and file formats.
 
 ### Added
 
+- **`put_datasheet` over MCP.** When ecadlib could not download a datasheet, the read asked the assistant to save the
+  PDF at a path, which Claude Desktop and claude.ai cannot do, so the part stayed stuck. The new tool takes a link
+  (downloaded with ecadlib's usual checks) or the PDF itself, checks it is a whole PDF that opens and names the part,
+  and saves it where the next `assistant_reads` picks it up. It also works for a part with no datasheet link at all
+  (`assistant_reads` now lists those). A scanned PDF with no text is saved but said unconfirmed, and its part held
+  until you check it.
 - **Stopping a slow call from the assistant.** When Claude Code, Codex or another client gives up on an ecadlib call
   (its timeout, or you pressed Esc), ecadlib now stops the work too: a librarian run or the free datasheet reads stop
   at the next part and keep the finished ones, instead of running on unseen. The MCP guide now says plainly that
@@ -199,6 +205,11 @@ From the 2026-11-23 code review. None of these was seen being used.
   datasheet hosts and the crash-report store; the address hash is keyed.
 
 ### Fixed
+
+- **The request to save a footprint shows its exposed pad.** When your assistant asks to save a footprint it made, the
+  page now counts the exposed pad among the pads and gives its size ("9 pads (one is the exposed pad, 1.6 x 2.4 mm)"),
+  where every DFN or QFN was shown one pad short before. A DFN with leads on two sides shows one land span, not two.
+  Datasheet pages headed "Appearance drawing" (or 外觀尺寸) are now read as the outline drawing.
 
 - **Library writers and the release check, from a property-based fuzz hunt (2026-12-06).** `dblib-sync`: a new part
   whose symbol or footprint name gives the same file name as a part already in the library ('A/B' and 'A_B') no
