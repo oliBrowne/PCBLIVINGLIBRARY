@@ -275,7 +275,7 @@ claude.ai's web connectors need OAuth sign-in, which ecadlib does not offer. Use
 
 ## Choosing tools for smaller models
 
-ecadlib has about 50 tools. Frontier models handle that well. A small or local model does better with fewer:
+ecadlib has 58 tools ([every tool](#every-tool)). Frontier models handle that well. A small or local model does better with fewer:
 
 | `--tools` | What the agent gets |
 |-----------|---------------------|
@@ -289,6 +289,72 @@ ecadlib has about 50 tools. Frontier models handle that well. A small or local m
 The server also forgives the slips smaller models make. It accepts `null` for an optional argument, `"true"` or `"5"`
 as text, an object sent as a JSON string, and a single name where a list goes. A wrong or missing argument comes back
 as an error the model can read, naming the arguments the tool takes, so the model can try again.
+
+## Every tool
+
+The agent sees each tool's full description; this is the short version. "Core" marks the 27 tools that
+`--tools core` keeps.
+
+| Tool | What it does | What it changes | Core |
+|------|--------------|-----------------|------|
+| `workspace_info` | Show the workspace folder, indexed KiCad libraries, symbol/footprint counts, part sources and uploaded BOMs | changes nothing | yes |
+| `upload_bom` | Put a BOM into the workspace when its file is not on this computer | writes in the workspace | yes |
+| `triage_bom` | Check each BOM line against the library and part sources (in library, available, missing) | writes in the workspace | yes |
+| `triage_history` | Past triages and their results, nothing looked up again | changes nothing |  |
+| `preview_footprint` | Generate an IPC-7351B footprint from package dimensions without saving | changes nothing | yes |
+| `approve_footprint` | Ask the person to save a generated footprint to the workspace library | may overwrite, or change something outside the workspace | yes |
+| `preview_symbol` | Lay out an IC symbol with pins grouped by function | may overwrite, or change something outside the workspace |  |
+| `export_altium_dblib` | Write the Altium DbLib for a BOM's release-checked ready parts | writes in the workspace |  |
+| `altium_dblib_sync` | Sync the BOM's released parts into the user's own Altium DbLib folder | may overwrite, or change something outside the workspace | yes |
+| `librarian_run` | BOM to library in one go | writes in the workspace | yes |
+| `release_check` | Re-run the release check on a BOM's librarian plan | writes in the workspace | yes |
+| `held_parts` | Parts the release check held in a BOM's librarian plan | changes nothing | yes |
+| `part_candidates` | Ranked symbol or footprint candidates for one plan part | changes nothing | yes |
+| `choose_part` | Use a part_candidates id for one half of a plan part | writes in the workspace | yes |
+| `approval_status` | Sign-off state of a BOM's librarian plan | changes nothing | yes |
+| `approve_part` | Ask a person to approve or reject one plan part | writes in the workspace | yes |
+| `open_ecadlib_page` | Open ecadlib's page for this workspace in the person's browser | writes in the workspace |  |
+| `edit_footprint` | Show a held part's datasheet footprint, or ask the person to edit it (as `ecadlib fp-edit` does) | writes in the workspace |  |
+| `find_duplicates` | Duplicate parts, footprints and symbols across the plan and workspace libraries | may overwrite, or change something outside the workspace |  |
+| `datasheet_estimate` | How many parts still need a datasheet read, and its cost with your API key | changes nothing |  |
+| `datasheet_batch` | Read every missing part's datasheet with your API key in one half-price batch | writes in the workspace |  |
+| `cross_checks` | Which datasheet-read parts of a BOM's plan were cross-checked against a second source | changes nothing |  |
+| `library_parts` | A BOM's library part by part in plain words: ready, held or awaiting sign-off | changes nothing | yes |
+| `build_altium_models` | Write Altium .PcbLib files for footprints found in the KiCad libraries | writes in the workspace |  |
+| `altium365_plan` | Plan an Altium 365 release for a BOM | changes nothing | yes |
+| `altium365_push` | Release a BOM's ready parts into an Altium 365 workspace and update parameters of parts already there | may overwrite, or change something outside the workspace | yes |
+| `upkeep_run` | Library upkeep: lifecycle, KiCad upstream changes, Altium 365 drift | may overwrite, or change something outside the workspace |  |
+| `file_formats` | Which workspace files are in an older or newer ecadlib format | may overwrite, or change something outside the workspace |  |
+| `rebuild_check` | Prove a BOM's library is reproducible | changes nothing |  |
+| `project_bom` | Read the BOM straight from an Altium project | changes nothing |  |
+| `where_used` | Scan folders of Altium projects for where each part is used | changes nothing |  |
+| `propose_rules` | Propose the library rules (ecadlib.toml) from your own libraries and BOMs | changes nothing |  |
+| `save_rules` | Write ecadlib.toml once you agree to the proposal | may overwrite, or change something outside the workspace |  |
+| `learn_house_style` | Learn the user's house style from their library so new parts match it | writes in the workspace |  |
+| `house_style` | Show the learned house style, or add direction to it | may overwrite, or change something outside the workspace |  |
+| `check_house_style` | How far each part of a BOM's librarian plan is from the house style, per part and field | changes nothing |  |
+| `apply_house_style` | Adapt a BOM's plan to the house style | may overwrite, or change something outside the workspace |  |
+| `visual_check` | Ask the model whether our footprint and symbol match the datasheet drawings | writes in the workspace |  |
+| `ai_quote` | Cost of reading the datasheets with your API key, sending nothing | changes nothing | yes |
+| `ai_read` | Read the datasheets ai_quote priced, after you agree to the cost | writes in the workspace | yes |
+| `assistant_reads` | Free datasheet reads for you, the assistant: no API key, nothing billed | writes in the workspace | yes |
+| `assistant_read` | One datasheet read: the task, the answer schema and the pages as pictures | changes nothing | yes |
+| `assistant_answer` | Save your answer to one datasheet read | writes in the workspace | yes |
+| `put_datasheet` | Hand ecadlib a part's datasheet PDF (a link or the file itself) | writes in the workspace | yes |
+| `house_style_guide` | Have the model write the house style guide, after you agree to the cost | writes in the workspace |  |
+| `job_status` | Wait for, or cancel, a slow tool that answered with a job id | writes in the workspace | yes |
+| `list_example_specs` | Return the example package specs | changes nothing | yes |
+| `workspace_status` | One-screen workspace summary | changes nothing | yes |
+| `doctor` | Check the setup: Python, packages, tools, API key names, the rules file | changes nothing | yes |
+| `list_plugins` | Installed part-source and exporter plugins and their order | changes nothing |  |
+| `plugin_export` | Run an exporter plugin on the librarian plan of a BOM | writes in the workspace |  |
+| `export_parts` | Write a BOM's parts table with stable columns | writes in the workspace |  |
+| `kicad_dblib` | Write the library as KiCad files plus a KiCad database library | writes in the workspace |  |
+| `kicad_install` | Put the BOM's library into KiCad itself for every project | may overwrite, or change something outside the workspace | yes |
+| `parity` | Check that the BOM's KiCad and Altium libraries match, read back from the files | changes nothing |  |
+| `tool_packages` | Package the library for KiCad's plugin manager and Altium | writes in the workspace |  |
+| `altium_menu` | Write the 'ecadlib' menu for Altium Designer into altium_menu/ | writes in the workspace |  |
+| `altium_put_in` | Hand parts to the Altium Designer open on this Windows PC | may overwrite, or change something outside the workspace |  |
 
 ## Slow tools
 
