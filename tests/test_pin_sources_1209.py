@@ -1448,3 +1448,103 @@ def test_the_plain_agreement_when_its_guards_cannot_look(monkeypatch):
         monkeypatch.setattr(PS, name, real)
     monkeypatch.setattr(PS, "_part_bars", lambda *a: 1 / 0)
     assert PS.check_pdf(b"%PDF", pins)["status"] == "unchecked"
+
+
+# ---------------------------------------------------------------- HIGH 2: marks function by function, however printed
+def _row6(*words):
+    """bar_words' lines of a page whose row of pin 6 prints `words`, each (word, marks): '^' under a character a bar
+    is over; a word marked all over is 'barred' as a whole, as bar_words reports a word a drawn line covers."""
+    row = [(0, "6", False, (False,))]
+    for k, (word, marks) in enumerate(words):
+        over = tuple(c == "^" for c in marks)
+        row.append((20 + 40 * k, word, all(over), over))
+    return [[(0, "5", False, (False,)), (20, "GND", False, (False,) * 3)], row]
+
+
+def test_part_bars_a_name_printed_as_several_words_or_with_a_text_mark():
+    """Second review, HIGH 2: only one '/'-joined word with a drawn partial bar was compared. A name printed as
+    separate words ('ALERT / TACH', the bar over ALERT), a mark the text prints on one function ('ALERT#/TACH',
+    'ALERT/TACH#', '/ALERT/TACH') or overline characters on some letters showed 'no mark', and the read that lost the
+    mark agreed. A mark the page prints and the symbol lacks is a doubt; one that cannot be told confirms nothing."""
+    bars = lambda name6, *words: PS._part_bars(_pin6(name6), _row6(*words))
+    apart = (("ALERT", "^^^^^"), ("/", "_"), ("TACH", "____"))
+    got = bars("ALERT/TACH", *apart)
+    assert got and got[0] is True and "active-low mark on ALERT" in got[1], got
+    assert bars("ALERT/TACH", ("ALERT", "^^^^^"), ("/TACH", "_____"))[0] is True
+    assert bars("ALERT/TACH", ("ALERT", "_____"), ("/", "_"), ("TACH", "^^^^"))[0] is True
+    assert bars("ALERT/TACH", ("ALERT", "_____"), ("/", "_"), ("TACH", "____")) is None       # no mark printed: agreed
+    for name6 in ("~{ALERT}/TACH", "ALERT/~{TACH}", "~{ALERT/TACH}"):       # a name in several words confirms no mark
+        got = bars(name6, *apart)                                           # of one function, nor one over them all
+        assert got, name6
+    # a mark the text prints on one function
+    for printed in ("ALERT#/TACH", "/ALERT/TACH", "ALERT/TACH#"):
+        got = bars("ALERT/TACH", (printed, "_" * len(printed)))
+        assert got and got[0] is True and printed in got[1], (printed, got)
+    assert bars("~{ALERT}/TACH", ("ALERT#/TACH", "_" * 11)) is None and bars("ALERT/~{TACH}", ("ALERT/TACH#", "_" * 11)) is None
+    assert bars("ALERT/~{TACH}", ("ALERT#/TACH", "_" * 11))[0] is True
+    # a '/' behind the last function ('ALERT/TACH/'): what it marks cannot be told; never an agreement, no doubt
+    got = bars("ALERT/TACH", ("ALERT/TACH/", "_" * 11))
+    assert got and got[0] is False, got
+    # the name is not printed by its number: its marks cannot be compared function by function
+    got = PS._part_bars(_pin6("ALERT/TACH"), [[(0, "6", False, (False,)), (20, "ALERT", False, (False,) * 5)]])
+    assert got and got[0] is False and "ALERT/TACH" in got[1], got
+    assert PS._part_bars(_pin6("ALERT/TACH"), []) and PS._part_bars(PINS, []) is None      # one-function names: nothing
+    # overline characters on the letters of one function: bar_words calls the word barred and says which letters
+    marked = [(0, "6", False, (False,)), (20, "ALERT/TACH", True, tuple(c == "^" for c in "^^^^^_____"))]
+    assert PS._part_bars(_pin6("ALERT/TACH"), [marked])[0] is True
+    assert PS._part_bars(_pin6("~{ALERT/TACH}"), [marked])[0] is True
+    assert PS._part_bars(_pin6("~{ALERT}/TACH"), [marked]) is None
+    # _run_parts: the words' letters put together and split at '/' again
+    assert PS._run_parts(_row6(*apart)[1][1:]) == ("ALERT/TACH", [("ALERT", True), ("TACH", False)])
+    assert PS._run_parts([(0, "nALERT/TACH", False, (False,) * 11)])[1] == [("NALERT", True), ("TACH", False)]
+    assert PS._run_parts([(0, "ALERT/TACH", False, tuple(c == "^" for c in "^^^_______"))])[1] == [("ALERT", None), ("TACH", False)]
+
+
+def test_a_mark_on_one_function_is_seen_however_the_page_prints_the_name():
+    """HIGH 2 on PDFs and at the release gate: the read that lost the mark is held (a doubt: no drawing is asked
+    either); the same page without the mark still confirms it."""
+    if not _has_pdfium():
+        return
+    lost = _pin6("ALERT/TACH")
+    for printed, bar in (("ALERT / TACH", (0, 5)), ("ALERT /TACH", (0, 5)), ("ALERT#/TACH", None), ("/ALERT/TACH", None),
+                         ("ALERT/TACH#", None)):
+        page = _named6(printed, extra=[_bar_over(printed, *bar)] if bar else ())
+        v = PS.check_pdf(page, lost, pin_count=8, blank=True)
+        assert v["status"] == "unchecked" and v["doubt"] is True and "active-low mark" in v["why"], (printed, v)
+        assert _gate(page, lost) is None and _gate(page, lost, drawn=DRAWN) is None, printed
+    for printed in ("ALERT / TACH", "ALERT /TACH"):                    # no bar drawn: the plain read is confirmed
+        assert _status(_named6(printed), lost) == "agreed", printed
+        assert _status(_named6(printed), _pin6("~{ALERT}/TACH")) == "unchecked", printed
+    # the read that has the mark the text prints is confirmed, one with the mark on the other function is not
+    assert _status(_named6("ALERT#/TACH"), _pin6("~{ALERT}/TACH")) == "agreed"
+    assert _status(_named6("ALERT/TACH#"), _pin6("ALERT/~{TACH}")) == "agreed"
+    assert _status(_named6("ALERT/TACH#"), _pin6("~{ALERT}/TACH")) == "unchecked"
+    why = _gate(_named6("ALERT/TACH#"), _pin6("ALERT/~{TACH}"))
+    assert why and "8 pins agree with the pin table on PDF page 1" in why, why
+
+
+def test_overline_characters_on_one_function_are_marks_of_that_function():
+    """HIGH 2, the bar given as overline characters letter by letter (a macron round each letter of ALERT, then
+    '/TACH'): the word was called barred as a whole, so the read that marks BOTH functions agreed; with the letters
+    set apart the row reader lost the marks and the read with NO mark agreed."""
+    if not _has_pdfium():
+        return
+    glued, apart = "¯A¯¯L¯¯E¯¯R¯¯T¯/TACH", "¯A¯ ¯L¯ ¯E¯ ¯R¯ ¯T¯/TACH"
+    page = _named6(glued, latin1=True)
+    word = [w for ln in PS.bar_words(page, [1])[1] for w in ln if "TACH" in w[1]]
+    assert [(w[1], w[2], "".join("^" if o and c.isalnum() else "_" for o, c in zip(w[3], w[1]))) for w in word] \
+        == [("ALERT/TACH", True, "^^^^^_____")], word
+    for data in (page, _named6(apart, latin1=True)):
+        for name6 in ("ALERT/TACH", "~{ALERT/TACH}", "ALERT/~{TACH}"):
+            pins = _pin6(name6)
+            assert _status(data, pins) == "unchecked", name6
+            assert _gate(data, pins) is None, name6
+    v = PS.check_pdf(page, _pin6("~{ALERT/TACH}"), pin_count=8, blank=True)
+    assert v["doubt"] is True and "ALERT/TACH" in v["why"], v
+    v = PS.check_pdf(_named6(apart, latin1=True), _pin6("ALERT/TACH"), pin_count=8, blank=True)
+    assert v["doubt"] is True, v
+    # _char_marks: which letters the text marks, in the order the text gives them
+    chars = lambda text: [(float(k), float(k + 1), 0.0, 10.0, c, k) for k, c in enumerate(text)]
+    assert PS._char_marks(chars("A¯L¯/B")) == (True, True, True, False)                 # ('/' right after a mark)
+    assert PS._char_marks(chars("¯A¯¯L¯/B")) == (True, True, True, False)
+    assert PS._char_marks(chars("AL/B")) == (False,) * 4 and PS._char_marks(chars("A̅L/B")) == (True, False, False, False)
