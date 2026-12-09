@@ -768,6 +768,11 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   "NC". It took the slash for a pin with two functions, N and C, and sorted them to "CN", so a symbol with the
   datasheet's own name failed on that pin, and an "N/C" pin that KiCad's symbol leaves out counted as a wrong extra
   pin. Only the score changes; no part is built differently.
+- A bar drawn over a pin name (active low) is no longer lost when the page draws the same bar again further along
+  the line. International Rectifier's IR2104 draws its 8-lead package twice side by side, a bar over each SD: the two
+  bars were joined into one line across the gap between the drawings, over neither name, so the page read as
+  printing SD with no bar, and a symbol whose SD pin had lost its active-low mark could have agreed with it. A stroke
+  now continues a bar only where that bar ends; pieces of one bar still join, in whatever order they are drawn.
 
 ### Changed
 
