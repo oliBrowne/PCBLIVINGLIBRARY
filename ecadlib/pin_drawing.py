@@ -294,7 +294,7 @@ def kind_of(text, designator="", pins=()):
         return "dual"
     if re.search(r"\b(OSCILLATOR|XO|TCXO|VCXO|OCXO)\b", t):
         return "other"
-    if re.search(r"\bCRYSTAL|\bXTAL|RESONATOR", t) or d in ("Y", "X", "XTAL") and not t:
+    if re.search(r"\bCRYSTAL|\bXTAL|RESONATOR|\bCERAMIC RES\b", t) or d in ("Y", "X", "XTAL") and not t:   # (DigiKey: 'CERAMIC RES 8.0000MHZ')
         return "crystal"
     if re.search(r"MOSFET|\bFET\b|[NP]-CHANNEL|[NP]-CH\b", t):
         return "mosfet"

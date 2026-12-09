@@ -19,6 +19,10 @@ it was (never "disagreed", never "agreed"). A "disagreed" or a doubt from the pl
                  qualifier "(Pin 6 - LTC6655LN)" picks the entry of this part's device) and "N: Name" / "N. Name" /
                  "N) Name" lists under a heading with "Pin" in it (Toshiba's couplers), read as the pin table they
                  are when they give exactly this part's pin numbers, each once (_listed_pins).
+  crystal pads   a crystal's or resonator's sheet has no pin table: a note ("#2 and #4 are connected to the cover"), a
+                 terminal list ("(1) Input (2) GND (3) Output") or the connection drawing's labels say which pads
+                 are the crystal's. crystal_pads() reads each pad's role from them and the symbol must give the same
+                 role to every pad. Asked only for a part the part search's description calls a crystal.
 
 Before any of that, a pinout drawing that pin_text's figure reader read only in part (fewer numbers paired than the
 symbol has pins) and that agrees with the symbol on every pair it did read is left out of the plain check: with one
@@ -515,6 +519,161 @@ def _pin_lists(pdf_bytes, pins, kw):
     return None
 
 
+# ---------------------------------------------------------------- crystals and resonators: the pads' roles in the text
+# A crystal's sheet has no pin table. It says which pads are the crystal's in a note under the connection drawing
+# ("#2 and #4 are connected to the cover.", "Pin 2 and 3 are not connected to the GND (Floating)", "#1, #3 : X'tal"),
+# in a terminal list ("(1) Input (2) GND (3) Output", a ceramic resonator) or in the drawing's own labels (GND / HOT
+# beside "#4" "#3" "#1" "#2"). Pad numbers count only where they are MARKED as such ("#2", "Pin 2", "(2)"): a bare
+# digit is a dimension.
+_PAD_MARK = r"(?:#\s*|\b(?:pins?|pads?|terminals?)\s*(?:no\.?\s*)?#?\s*)"
+_PAD_SET = rf"(?P<pads>{_PAD_MARK}\d(?!\d)(?:\s*(?:,\s*and|,|and|&|/)\s*{_PAD_MARK}?\d(?!\d))*)"
+_PAD_SAYS = (
+    (re.compile(_PAD_SET + r"\s*(?:are|is)\s+not\s+connected\b", re.I), "nc"),
+    (re.compile(_PAD_SET + r"\s*(?:are|is)\s+(?:floating|left\s+open|no\s+connection)\b", re.I), "nc"),
+    (re.compile(_PAD_SET + r"\s*(?:are|is)\s+(?:internally\s+)?connected\s+(?:to|with)\s+(?:the\s+|a\s+)?(?:metal\s+)?"
+                           r"(?:cover|case|lid|shield|ground|GND)\b", re.I), "gnd"),
+    (re.compile(_PAD_SET + r"\s*[:=]\s*(?:X'?tal|crystal|XTAL|HOT)\b", re.I), "x"),
+)
+# what a marked pad of a plain crystal is never said to be: a supply, an enable, an output, a thermistor (an
+# oscillator's or a thermistor crystal's sheet). One such statement and the PDF's text confirms nothing.
+_PAD_OTHER = re.compile(r"\b(?:V\s?CC|V\s?DD|V\s?SS|supply|power|O\.?E\.?|output|enable|S\.?T\.?|standby|E/D|"
+                        r"tri-?state|thermistor|clock|CLK|control)\b", re.I)
+_PAD_THEN = re.compile(_PAD_SET + r"\s*[:=]?\s*(?:are|is)?\s*(?:internally\s+)?(?:connected\s+(?:to|with)\s+)?"
+                                  r"(?:the\s+|a\s+)?(?=(\S+(?:\s+\S+)?))", re.I)   # (the two words after it)
+_LEGEND = re.compile(r"\((\d)\)\s*(?:[^\x00-\x7F\s]+\s*)?([A-Za-z][A-Za-z'./]*)")
+_LEGEND_ROLE = {"INPUT": "x", "OUTPUT": "x", "IN": "x", "OUT": "x", "HOT": "x", "GND": "gnd", "GROUND": "gnd",
+                "EARTH": "gnd", "NC": "nc", "N.C.": "nc"}
+_LABEL_ROLE = {"GND": "gnd", "GROUND": "gnd", "CASE": "gnd", "COVER": "gnd", "LID": "gnd", "NC": "nc", "N.C.": "nc",
+               "HOT": "x", "XTAL": "x", "X'TAL": "x", "CRYSTAL": "x"}
+LABEL_NEAR = 3            # type sizes: a drawing's label belongs to a "#N" no further away than this,
+LABEL_CLEAR = 1.6         # that is this many times nearer to it than any other "#N" (and the other way round),
+LABEL_SPAN = 110          # all of one drawing: its labels no further apart than this (pt)
+_NC_NAME = re.compile(r"\bN\.?C\b|NOT\s*CONNECTED|NO\s*CONNECT|FLOAT|^DNC$", re.I)
+
+
+def _fold(text):
+    """A page's text as one line, full-width forms folded ('（１）' is '(1)')."""
+    import unicodedata
+    return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", str(text or "")))
+
+
+def _pad_notes(flat):
+    """[(pad numbers, role)] of a page's notes on marked pads, or None when one of them gives a pad a role no plain
+    crystal's pad has (_PAD_OTHER)."""
+    if any(_PAD_OTHER.search(m.group(m.lastindex)) for m in _PAD_THEN.finditer(flat)):
+        return None
+    return [(tuple(int(d) for d in re.findall(r"\d", m.group("pads"))), role) for rx, role in _PAD_SAYS
+            for m in rx.finditer(flat)]
+
+
+def _pad_legend(flat, n):
+    """[(pad numbers, role)] of a page's terminal list '(1) Input (2) GND (3) Output': a run (1) .. (n), each followed
+    by a role word, on a page that says 'terminal'. A run of other words is no terminal list (an ordering code's
+    legend); None when a run gives a terminal a role no plain crystal's pad has."""
+    if not re.search(r"terminal", flat, re.I):
+        return []
+    out, run = [], []
+    for num, word in [(int(a), b.upper()) for a, b in _LEGEND.findall(flat)] + [(0, "")]:
+        if run and num == run[-1][0] + 1:
+            run.append((num, word))
+            continue
+        if len(run) == n:
+            if any(_PAD_OTHER.search(w) and w not in _LEGEND_ROLE for _, w in run):
+                return None
+            if all(w in _LEGEND_ROLE for _, w in run):
+                out += [((k,), _LEGEND_ROLE[w]) for k, w in run]
+        run = [(num, word)] if num == 1 else []
+    return out
+
+
+def _pad_labels(runs, n):
+    """[(pad numbers, role)] of a connection drawing's labels: each role word (GND, HOT, NC ...) paired with the '#N'
+    it stands beside (each the other's nearest, within LABEL_NEAR type sizes and LABEL_CLEAR times nearer than the
+    next), when the pairs are a whole set #1 .. #n of one drawing. `runs`: pin_text.glyph_runs of the page."""
+    nums = [(x + 0.25 * size * len(t), y, int(t[1:]), size) for x, y, t, size in runs if re.fullmatch(r"#\d", t)]
+    labels = [(x + 0.25 * size * len(t), y, _LABEL_ROLE[t.upper()], size) for x, y, t, size in runs
+              if t.upper() in _LABEL_ROLE]
+
+    def far(a, b):
+        return ((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5
+
+    def nearest(a, others):
+        near = sorted((far(a, o), k) for k, o in enumerate(others))
+        if not near or near[0][0] > LABEL_NEAR * a[3] or len(near) > 1 and near[1][0] < LABEL_CLEAR * near[0][0]:
+            return None
+        return near[0][1]
+    pairs = []
+    for k, label in enumerate(labels):
+        j = nearest(label, nums)
+        if j is not None and nearest(nums[j], labels) == k:
+            pairs.append((nums[j][2], label))
+    if sorted(p[0] for p in pairs) != list(range(1, n + 1)) \
+            or max(far(a[1], b[1]) for a in pairs for b in pairs) > LABEL_SPAN:
+        return []
+    return [((num,), label[2]) for num, label in pairs]
+
+
+def crystal_pads(pdf_bytes, n):
+    """What the PDF's text says each of a crystal's / resonator's n pads is: ({pad: 'x' | 'gnd' | 'nc'}, page, a
+    'where' text), or None when it does not say it for every pad, or says anything that does not fit:
+      - a marked pad given a supply / enable / output / thermistor role anywhere (an oscillator's sheet)
+      - a pad number outside 1..n, or one pad given two roles (two models in one PDF)
+      - pads no statement names are the crystal's only when there are exactly two of them and every other pad is
+        named ground / case / not connected (never from '#1, #3 : X'tal' alone: a thermistor's pads nobody read
+        would become the crystal's)
+      - in the end exactly two crystal terminals."""
+    said, first = {}, None
+
+    def take(page, found, where):
+        nonlocal first
+        for pads, role in found:
+            for k in pads:
+                said.setdefault(k, set()).add(role)
+        if found and first is None:
+            first = (page, where)
+    for page, text in sorted(PT.page_texts(pdf_bytes).items()):
+        flat = _fold(text)
+        notes, legend = _pad_notes(flat), _pad_legend(flat, n)
+        if notes is None or legend is None:
+            return None
+        take(page, notes, "note on the crystal's pads")
+        take(page, legend, "terminal list")
+    for page, runs in PT.glyph_runs(pdf_bytes):
+        take(page, _pad_labels(runs, n), "labels of the connection drawing")
+    if not said or any(k < 1 or k > n for k in said) or any(len(r) != 1 for r in said.values()):
+        return None
+    roles = {k: next(iter(r)) for k, r in said.items()}
+    rest = [k for k in range(1, n + 1) if k not in roles]
+    if rest:
+        if len(rest) != 2 or "x" in roles.values():
+            return None
+        roles.update({k: "x" for k in rest})
+    if sum(1 for r in roles.values() if r == "x") != 2:
+        return None
+    return roles, first[0], first[1]
+
+
+def _crystal(pdf_bytes, pins, description):
+    """The symbol of a crystal or resonator (the part search's description says so: pin_drawing.kind_of; never an
+    oscillator) against crystal_pads: every pad's ROLE must be the text's (crystal terminal, ground / case, not
+    connected). A read that names any pin something else (VCC, OE, a name that says nothing) is not compared."""
+    from . import pin_drawing as PD
+    n = len(pins or ())
+    if PD.kind_of(description) != "crystal" or n not in (3, 4) \
+            or sorted(str(num) for num, _ in pins) != [str(k) for k in range(1, n + 1)]:
+        return None
+    mine = {}
+    for num, name in pins:
+        role = PD.xtal_role(num, name)
+        if role is None:
+            return None
+        mine[int(num)] = "x" if role == "x" else "nc" if _NC_NAME.search(str(name or "")) else "gnd"
+    got = crystal_pads(pdf_bytes, n)
+    if not got or got[0] != mine:
+        return None
+    return {"status": "agreed", "pins": n, "page": got[1], "where": got[2], "via": "the page's text"}
+
+
 READERS = (_visual, _device_column, _pin_lists)
 
 
@@ -547,7 +706,7 @@ def _plain(pdf_bytes, pins, kw):
         return v
 
 
-def check_pdf(pdf_bytes, pins, pin_count=None, part=None, package=(), blank=False):
+def check_pdf(pdf_bytes, pins, pin_count=None, part=None, package=(), blank=False, description=None):
     """pin_text.check_pdf, then the further readers of this module where it found no pin table (see the module doc).
     The verdict is pin_text's own unless a further reader agreed: then that reader's, with 'via' saying how the text
     was read. A further reader's agreement with a table titled for another device (_another_devices) is none."""
@@ -555,7 +714,7 @@ def check_pdf(pdf_bytes, pins, pin_count=None, part=None, package=(), blank=Fals
     v = _plain(pdf_bytes, pins, kw)
     if not pdf_bytes or v.get("status") != "unchecked" or v.get("doubt"):
         return v
-    for reader in READERS:
+    for reader in READERS + (lambda data, pins, kw: _crystal(data, pins, description),):
         try:
             w = reader(pdf_bytes, pins, kw)
         except Exception:                              # a reader that breaks confirms nothing

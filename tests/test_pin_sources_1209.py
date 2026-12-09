@@ -535,3 +535,131 @@ def test_a_further_readers_table_titled_for_another_device_is_not_confirmed(monk
     # the nearest title over a row is its table's: the other device's table further down does not refuse this one
     assert not PS._another_devices({"above": "Pin Functions - UCC27511\n1 VDD\nPin Functions - UCC27512\n1 IN+"},
                                    [("1", "VDD")], "UCC27511DBVR")
+
+
+# ---------------------------------------------------------------- crystals and resonators: the pads' roles in the text
+XTAL13 = [("1", "XTAL1"), ("2", "GND"), ("3", "XTAL2"), ("4", "GND")]
+XTAL12 = [("1", "XTAL1"), ("2", "XTAL2"), ("3", "GND"), ("4", "GND")]
+COVER = "Internal connection\n(TOP VIEW)\n#4 #3\n#1 #2\n#2 and #4 \n are connected to the cover. \n(Please connect to ground)"
+
+
+def _crystal_on(monkeypatch, texts, runs=()):
+    monkeypatch.setattr(PT, "check_pdf", lambda *a, **k: {"status": "unchecked", "why": "page 1 names 0 of 4 pins"})
+    monkeypatch.setattr(PT, "page_texts", lambda data, limit=80: dict(texts))
+    monkeypatch.setattr(PT, "glyph_runs", lambda data, *a: [(1, list(runs))] if runs else [])
+    monkeypatch.setattr(PS, "visual_texts", lambda data, limit=PS.PAGES: {})
+    monkeypatch.setattr(PS, "visual_bars", lambda data, pages: {})
+    monkeypatch.setattr(PS, "visual_lines", lambda data, pages: {})
+    return lambda pins, description="CRYSTAL 16.0000MHZ 9PF SMD": PS.check_pdf(
+        b"%PDF", pins, pin_count=len(pins), blank=True, description=description)
+
+
+@lite
+def test_a_crystals_note_on_its_cover_pads_confirms_the_read(monkeypatch):
+    """'#2 and #4 are connected to the cover' (the note broken over two stored lines): 2 and 4 are ground, and the
+    two pads left are the crystal's. The read must say exactly that."""
+    check = _crystal_on(monkeypatch, {1: COVER})
+    v = check(XTAL13)
+    assert (v["status"], v["pins"], v["page"], v["where"]) == ("agreed", 4, 1, "note on the crystal's pads")
+    assert check([("1", "#1"), ("2", "GND"), ("3", "#3"), ("4", "GND")])["status"] == "agreed"      # numbered = crystal
+    # a read that puts the crystal on 1 and 2, on a sheet that says 1 and 3
+    assert check(XTAL12)["status"] == "unchecked"
+    # the cover pads read as not connected: another statement than the sheet's
+    assert check([("1", "XTAL1"), ("2", "NC"), ("3", "XTAL2"), ("4", "NC")])["status"] == "unchecked"
+    # a read that says nothing about which pads are the crystal's (all four numbered)
+    assert check([("1", "1"), ("2", "2"), ("3", "3"), ("4", "4")])["status"] == "unchecked"
+    # not a crystal by the part search's description, or no description: this reader is not asked
+    assert check(XTAL13, "XTAL OSC XO 25.0000MHZ CMOS SMD")["status"] == "unchecked"
+    assert check(XTAL13, None)["status"] == "unchecked"
+    assert check(XTAL13, "IC REG LINEAR 3.3V")["status"] == "unchecked"
+
+
+@lite
+def test_a_crystals_floating_pads_and_named_crystal_pads(monkeypatch):
+    check = _crystal_on(monkeypatch, {2: "Electrode Arrangement\nPin 2 and 3 are not connected \nto the GND (Floating)"})
+    assert check([("1", "1"), ("2", "NC"), ("3", "NC"), ("4", "4")])["status"] == "agreed"          # crystal on 1 and 4
+    assert check(XTAL13)["status"] == "unchecked"
+    assert check([("1", "1"), ("2", "GND"), ("3", "GND"), ("4", "4")])["status"] == "unchecked"      # floating is not ground
+    check = _crystal_on(monkeypatch, {1: "*#1, #3 : X'tal\n #2 and #4 are connected with a cover.\n (Please connect with a GND.)"})
+    assert check([("1", "X'tal"), ("2", "GND"), ("3", "X'tal"), ("4", "GND")])["status"] == "agreed"
+    assert check(XTAL12)["status"] == "unchecked"
+
+
+@lite
+def test_what_a_crystals_text_does_not_settle_confirms_nothing(monkeypatch):
+    for text in (
+            "#1, #3 : X'tal",                                             # the other two pads: nobody said (a thermistor's?)
+            "Note: the chamfer could be located on pin #1, 3, or 4.",     # no role at all
+            "Pin 1 is always located at the bottom left corner. 2 and 4 are connected to the cover.",   # bare digits
+            "#2 and #4 are connected to the cover. #3 and #4 are connected to the cover.",   # two models: one pad left
+            "#2 and #4 are connected to the cover. #1 : X'tal #2 : X'tal",                   # one pad, two roles
+            "#2 and #5 are connected to the cover.",                      # a pad this part does not have
+            "#2 and #4 are connected to the cover. #1 : Vcc",             # an oscillator's sheet
+            "#2 and #4 are connected to the cover. Pin 3 is the thermistor terminal.",
+            "#1 is connected to the cover."):                             # three pads left
+        check = _crystal_on(monkeypatch, {1: text})
+        assert check(XTAL13)["status"] == "unchecked", text
+        assert check(XTAL12)["status"] == "unchecked", text
+    # an oscillator's read on a crystal's description: a pin that is neither crystal nor ground is not compared
+    check = _crystal_on(monkeypatch, {1: COVER})
+    assert check([("1", "OE"), ("2", "GND"), ("3", "OUT"), ("4", "VCC")])["status"] == "unchecked"
+    assert check([("1", "XTAL1"), ("2", "GND"), ("3", "XTAL2"), ("4", "VCC")])["status"] == "unchecked"
+
+
+RESONATOR = "端子番号\nTerminal \nNumber\n: （１）入力   Input  \n（２）アース  GND \n（３）出力   Output \n(1) (3)\n(2)"
+RES = [("1", "Input"), ("2", "GND"), ("3", "Output")]
+
+
+@lite
+def test_a_resonators_terminal_list_confirms_the_read(monkeypatch):
+    """Murata: '（１）入力 Input （２）アース GND （３）出力 Output' in full-width forms with the Japanese word between."""
+    check = _crystal_on(monkeypatch, {3: RESONATOR})
+    v = check(RES, "CERAMIC RES 8.0000MHZ 33PF SMD")
+    assert (v["status"], v["pins"], v["page"], v["where"]) == ("agreed", 3, 3, "terminal list")
+    assert check([("1", "Input"), ("2", "Output"), ("3", "GND")], "CERAMIC RES 8.0000MHZ 33PF SMD")["status"] == "unchecked"
+    assert check([("1", "GND"), ("2", "Input"), ("3", "Output")], "CERAMIC RES 8.0000MHZ 33PF SMD")["status"] == "unchecked"
+    for text in ("Terminal (1) Model (2) Frequency (3) Tolerance",       # an ordering code's legend
+                 "(1) Input (2) GND (3) Output",                           # no page that speaks of terminals
+                 "Terminal (1) Input (2) GND",                             # not all three
+                 "Terminal (1) Input (2) GND (3) Vcc",                     # a supply: no resonator's terminal
+                 "Terminal (1) Re-flow (2) Soldering (3) Output"):
+        assert _crystal_on(monkeypatch, {3: text})(RES, "CERAMIC RES 8.0000MHZ 33PF SMD")["status"] == "unchecked", text
+
+
+def _labels(*runs):
+    return [(x, y, t, 6.0) for x, y, t in runs]
+
+
+CONNECTION = _labels((203, 106, "#4"), (252, 106, "#3"), (194, 101, "GND"), (252, 101, "HOT"), (194, 78, "HOT"),
+                     (252, 78, "GND"), (203, 72, "#1"), (252, 72, "#2"),
+                     (60, 300, "#1"), (120, 300, "#2"), (60, 340, "#4"), (120, 340, "#3"))    # (the outline drawing's)
+HOT13 = [("1", "HOT"), ("2", "GND"), ("3", "HOT"), ("4", "GND")]
+
+
+@lite
+def test_a_connection_drawings_labels_confirm_the_read(monkeypatch):
+    """Kyocera 'CONNECTION (TOP VIEW)': GND and HOT printed beside #4 #3 #1 #2 of the drawing."""
+    check = _crystal_on(monkeypatch, {1: "CONNECTION\n(TOP VIEW)"}, CONNECTION)
+    v = check(HOT13)
+    assert (v["status"], v["pins"], v["where"]) == ("agreed", 4, "labels of the connection drawing")
+    assert check([("1", "GND"), ("2", "HOT"), ("3", "GND"), ("4", "HOT")])["status"] == "unchecked"   # read a quarter turn off
+    assert check([("1", "HOT"), ("2", "HOT"), ("3", "GND"), ("4", "GND")])["status"] == "unchecked"
+    # a label midway between two numbers is nobody's; a drawing with a label missing is no whole set
+    midway = [r for r in CONNECTION if r[:3] != (194, 101, "GND")] + _labels((228, 104, "GND"))
+    assert _crystal_on(monkeypatch, {1: ""}, midway)(HOT13)["status"] == "unchecked"
+    assert _crystal_on(monkeypatch, {1: ""}, CONNECTION[:5] + CONNECTION[6:])(HOT13)["status"] == "unchecked"
+    # labels far apart are not one drawing's
+    apart = [(x + (400 if y < 90 else 0), y, t, s) for x, y, t, s in CONNECTION[:8]]
+    assert _crystal_on(monkeypatch, {1: ""}, apart)(HOT13)["status"] == "unchecked"
+    # the drawing's labels and a note that say different things: nothing is confirmed
+    assert _crystal_on(monkeypatch, {1: "#3 and #4 are connected to the cover."}, CONNECTION)(HOT13)["status"] == "unchecked"
+
+
+def test_a_ceramic_resonator_is_a_crystal_by_its_description_and_an_oscillator_is_not():
+    from ecadlib import pin_drawing as PD
+    assert PD.kind_of("CERAMIC RES 8.0000MHZ 33PF SMD") == "crystal"
+    assert PD.kind_of("CRYSTAL 16.0000MHZ 9PF SMD") == "crystal"
+    assert PD.kind_of("XTAL OSC XO 25.0000MHZ CMOS SMD") == "other"
+    assert PD.kind_of("MEMS OSC XO 32.7680KHZ LVCMOS") == "other"
+    assert PD.kind_of("RES 10K OHM 1% 1/10W 0603") == "other"
+    assert PD.kind_of("CERAMIC RESISTOR ARRAY") != "crystal"

@@ -786,6 +786,14 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   a difference when everything it does show agrees. An agreement with a table whose own title names another device
   ("Pin Functions - UCC27512") is not taken. As before, only an agreement releases; nothing here can turn a
   held part's difference into an agreement.
+- A crystal's or ceramic resonator's symbol built from a datasheet read is released when the datasheet's own text
+  says which pads are the crystal's and the read says the same for every pad. A crystal's sheet has no pin table:
+  it says it in a note under the connection drawing ("#2 and #4 are connected to the cover", "Pin 2 and 3 are not
+  connected to the GND (Floating)", "#1, #3 : X'tal"), in a terminal list ("(1) Input (2) GND (3) Output") or in the
+  drawing's labels (GND / HOT beside #1 to #4). Only numbers marked as pads count, a part is a crystal by the part
+  search's description (never an oscillator), and the text must settle every pad: one statement of a supply, enable,
+  output or thermistor pad, two statements that differ, or pads nobody names confirm nothing. A sheet whose pad
+  drawing is only a picture stays held as before. A DigiKey "CERAMIC RES" is now known as a resonator.
 
 ### Changed
 

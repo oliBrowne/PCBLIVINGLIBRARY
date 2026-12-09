@@ -4598,8 +4598,9 @@ def read_confirmed(res, job, got, drawn=None):
         # family's datasheet prints one per device, the package (the part search's and the BOM's words, never the
         # read's own) where it prints one column per package
         package = tuple(str(job.get(k) or "") for k in ("search_package", "search_case", "bom_package") if job.get(k))
+        # the part search's description says whether the part is a crystal: its sheet has a note, not a pin table
         v = few_named(PS.check_pdf(data, pins, pin_count=(res.get("spec") or {}).get("pin_count"), part=job.get("part"),
-                                   package=package, blank=True), pins)
+                                   package=package, blank=True, description=job.get("search_description")), pins)
         if v["status"] == "agreed":
             why.append(f"{v['pins']} pins agree with the {v.get('where', 'pin table')} on PDF page {v['page']} (text layer"
                        + (f", read from {v['via']}" if v.get("via") else "") + ")")
