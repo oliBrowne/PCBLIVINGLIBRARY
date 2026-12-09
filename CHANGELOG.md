@@ -783,6 +783,13 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   nothing because nothing printed was unreadable, failed its own check build and the part was held. A table with no
   hole or pad size at all now takes KiCad's DIP pads too, with the same note to check the maker's hole. A table
   with any size of its own, or a hole the read gives, is still the read's, and only a plain DIP's rows qualify.
+  Only a custom table counts as blank (a connector's datasheet prints its holes), and a blank one is held when the
+  pages read print a recommended land. A plain DIP's two columns must now face each other and be numbered
+  counter-clockwise seen from the top, so a second column read a pitch off or a bottom view copied unmirrored is not
+  taken as one; every row must be through-hole, by its own type or the default's; polygon copper or a slot counts
+  as a size of the read's own; a lead width over 0.7 mm in any form refuses the 0.8 mm hole; the body is checked
+  against the pads that will be built; and `ecadlib datasheet` says the pads are KiCad's, since the file it writes
+  has none.
 
 ### Changed
 

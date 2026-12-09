@@ -2061,7 +2061,8 @@ def _tht_layout(spec):
 
 def dip_table(spec):
     """True when a pad table is a plain DIP: two columns of N/2 through-hole pins 2.54 mm apart, the columns 300, 400,
-    600 or 900 mil apart, numbered down one column and back up the other (counter-clockwise from pin 1)."""
+    600 or 900 mil apart and facing each other, numbered down one column and back up the other (counter-clockwise from
+    pin 1, seen from the top)."""
     return dip_axis(spec) is not None
 
 
@@ -2092,8 +2093,18 @@ def dip_axis(spec):
         down = [str(p["num"]) for p in (col if col[0] is one else col[::-1])]
         other = by[cols[1] if col is by[cols[0]] else cols[0]]
         back = [str(p["num"]) for p in (other[::-1] if col[0] is one else other)]
-        if down == [str(i) for i in range(1, n // 2 + 1)] and back == [str(i) for i in range(n // 2 + 1, n + 1)]:
-            return axis
+        if down != [str(i) for i in range(1, n // 2 + 1)] or back != [str(i) for i in range(n // 2 + 1, n + 1)]:
+            continue
+        # the columns face each other, pin k across from pin n + 1 - k, and pin 1 -> 2 -> n turns counter-clockwise in
+        # KiCad's top view (y down): a second column read a pitch or half a pitch off, or a bottom view copied
+        # unmirrored (pin 1 top right, or a y axis the wrong way round), puts pads where the part has none, and a blank
+        # read of it would be built with KiCad's DIP pads at those places (independent review 2026-12-09)
+        if any(abs(along(a) - along(b)) > 0.03 for a, b in zip(by[cols[0]], by[cols[1]])):
+            continue
+        two, last = (next(p for p in pins if str(p["num"]) == k) for k in ("2", str(n)))
+        if (two["x"] - one["x"]) * (last["y"] - one["y"]) - (two["y"] - one["y"]) * (last["x"] - one["x"]) >= 0:
+            continue
+        return axis
     return None
 
 
@@ -2114,7 +2125,7 @@ def holes_unread(spec):
     return _tht_layout(spec) is not None
 
 
-SIZE_KEYS = ("d", "w", "h", "drill")
+SIZE_KEYS = ("d", "w", "h", "drill", "drill_h", "polygon")     # a pad's copper or hole: the read's own (a slot, an octagon)
 
 
 def _unsized_dip(spec):
@@ -2127,8 +2138,11 @@ def _unsized_dip(spec):
     entries = [t.get("default_pad") or {}] + list(t.get("arrays") or []) + list(t.get("pads") or [])
     if not t.get("arrays") and not t.get("pads") or any(e.get(k) is not None for e in entries for k in SIZE_KEYS):
         return None
-    if any(e.get("type") not in (None, "tht") for e in entries) or not any(e.get("type") == "tht" for e in entries):
-        return None                                   # (typeless pads may be an SMD gull-wing DIP: never guessed THT)
+    dt = entries[0].get("type")
+    if dt not in (None, "tht") or any((e.get("type") or dt) != "tht" for e in entries[1:]):
+        return None                                   # every row through-hole, said or the default's: typeless pads may
+    #                                                   be an SMD gull-wing DIP, never guessed THT (one row typed THT
+    #                                                   made the other one THT too: independent review 2026-12-09)
     out = copy.deepcopy(spec)
     f = FA.UNIT[out["pad_table"].get("unit", "mm")]
     out["pad_table"]["default_pad"] = dict(out["pad_table"].get("default_pad") or {}, type="tht", shape="circle",
@@ -2139,27 +2153,64 @@ def _unsized_dip(spec):
 def standard_dip_holes(spec):
     """A plain DIP pad table whose holes the datasheet does not print -> the spec with KiCad's DIP holes and pads
     (0.8 mm / 1.6 mm, every DIP in Package_DIP) in place of the model's choice, or None when it is not one. Not
-    printed: the read lists the holes among what it could not find (holes_unread), or it gives no hole or pad size
-    anywhere, in the table or as its drill (AM26LS31CN, UCC1895J, 110-part stand-in 2026-12-09: TI's drawings print
-    the body and the leads but no hole, and the reads left every size blank with nothing unresolved, since nothing
-    printed was unreadable). A table with any size of its own is the read's. The pad positions and the body stay the
-    read's."""
+    printed: the read lists the holes among what it could not find (holes_unread), or a custom table gives no hole or
+    pad size anywhere, in the table or as its drill (AM26LS31CN, UCC1895J, 110-part stand-in 2026-12-09: TI's drawings
+    print the body and the leads but no hole, and the reads left every size blank with nothing unresolved, since
+    nothing printed was unreadable). A table with any size of its own is the read's, and so is a connector's (its
+    datasheet prints the holes: a connector read with none is a misread). The pad positions and the body stay the
+    read's. dip_land_unread holds a blank one whose pages print a land."""
+    got = _dip_holes(spec)
+    return got[0] if got else None
+
+
+def dip_blank(spec):
+    """True when standard_dip_holes fills a table that gives no hole or pad size at all and does not say they are
+    unread (the read's silence is all that says the datasheet prints none)."""
+    got = _dip_holes(spec)
+    return bool(got and got[1])
+
+
+def dip_land_unread(spec, pages):
+    """The hold line when the pages read print a recommended land (ds_route.land_pages, the reader's sidecar) but the
+    read gives a plain DIP's pads no hole or pad size and does not say they are unread (dip_blank): KiCad's DIP pads
+    stand in only for a land the datasheet does not print, and a read that missed the land on a page it was sent is
+    held, as land_unread holds an IPC package's (independent review 2026-12-09). None otherwise."""
+    pages = [q for q in pages or () if isinstance(q, int) and not isinstance(q, bool)]
+    if not pages or not dip_blank(spec):
+        return None
+    where = ", ".join(str(q) for q in pages[:4])
+    return (f"no footprint: the datasheet prints a recommended land (page {where}) but the read gives this DIP's pads "
+            "no hole or pad size, so KiCad's DIP pads would stand in for the maker's land; read the land from that page")
+
+
+def _wide_leads(spec, limit=0.7):
+    """True when a lead width the read gives is over limit (KiCad's 0.8 mm DIP hole takes leads up to 0.7 mm): its
+    min, nom, max or nom + tol, one-sided too, a list's values or a bare number (independent review 2026-12-09: a
+    one-sided "max" or a list slipped past footprint_gen.dim)."""
+    w = spec.get("terminal_width")
+    num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
+    if isinstance(w, dict):
+        vals = [w.get(k) for k in ("min", "nom", "max")]
+        if num(w.get("nom")) and num(w.get("tol")):
+            vals.append(w["nom"] + w["tol"])
+    else:
+        vals = w if isinstance(w, list) else [w]
+    return any(num(v) and v > limit for v in vals)
+
+
+def _dip_holes(spec):
+    """standard_dip_holes -> (the spec with KiCad's DIP pads, blank: the table gave no size and named none unread), or
+    None."""
     import copy
-    from . import footprint_adv as FA, footprint_gen as F
+    from . import footprint_adv as FA
     blank = False
     if _tht_layout(spec) is None:                     # no pad or hole size at all (LTV-814, 23AA02M-IP: "land pattern
         spec = _unsized_dip(spec)                     # (pad size not given)"): laid out with KiCad's to see if it is a DIP
         if spec is None:
             return None
-        blank = spec.get("package_type") in DRAWN_TABLE and not spec.get("drill")    # no hole of the read's at all
-    if not ((blank or holes_unread(spec)) and dip_table(spec)):
-        return None
-    try:
-        lead = F.dim(spec.get("terminal_width"))
-    except (KeyError, TypeError):
-        lead = None
-    if lead and isinstance(lead[2], (int, float)) and lead[2] > 0.7:
-        return None                                   # leads too wide for the 0.8 mm hole
+        blank = spec.get("package_type") == "custom" and not spec.get("drill") and not holes_unread(spec)
+    if not ((blank or holes_unread(spec)) and dip_table(spec)) or _wide_leads(spec):
+        return None                                   # (leads too wide for the 0.8 mm hole)
     out = copy.deepcopy(spec)
     t = out["pad_table"]
     f = FA.UNIT[t.get("unit", "mm")]
@@ -2173,7 +2224,12 @@ def standard_dip_holes(spec):
             for k in ("d", "w", "h"):
                 if e.get(k) is not None or (e is t["default_pad"] and k != "d"):
                     e[k] = pad
-    return out
+    return out, blank
+
+
+DIP_CLI = ("DIP holes: the datasheet prints no hole size and the read gives none, so the library builds this DIP with "
+           "KiCad's DIP hole and pad (0.8 mm / 1.6 mm); put them in the pad table before running footprint gen on this "
+           "file, and check the maker's recommended hole")
 
 
 IPC_HOLE_B = 0.20                          # IPC-2222 level B: hole = largest lead dimension + 0.20 mm (A 0.25, C 0.15)
@@ -8499,8 +8555,11 @@ def main(argv=None):
         # librarian holds it (tht_copper_unread; review 2026-12-09)
         rule = not held and (DR.rule_sized_copper(res["spec"]) or DR.rule_sized_pads(res["spec"]))
         guess = None if held or rule else tht_copper_unread(res["spec"])
-        if rule or guess:
-            res["needs_review"].append(guess[len("no "):] if guess else
+        # a plain DIP read with no hole or pad size: the library builds it with KiCad's DIP pads, the file written here
+        # has none, and footprint gen on it stops with no size (independent review 2026-12-09)
+        dip = not (held or rule or guess) and dip_blank(res["spec"])
+        if rule or guess or dip:
+            res["needs_review"].append(DIP_CLI if dip else guess[len("no "):] if guess else
                                        "footprint: the datasheet prints the holes but no pad size, so the pads were "
                                        "sized by KiCad's connector rule (the hole plus 0.5 mm of copper around it, "
                                        "narrower where the pins are close); check them against the maker's recommended "

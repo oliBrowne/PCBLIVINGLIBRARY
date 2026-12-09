@@ -3666,14 +3666,18 @@ class Run:
             raise D.DatasheetError(held)
         if not st["footprint"]:                       # before any land choice: a table land never replaces these holds
             maker = st.get("maker") or (st.get("found", {}).get("manufacturer") or ("",))[0]
+            # a DIP whose holes the datasheet doesn't print gets KiCad's (below): the body is checked against those
+            # pads, as a read that gives no size at all cannot be laid out (independent review 2026-12-09)
+            dip = D.standard_dip_holes(res["spec"])
             joined = D.joined_to_pad(res["spec"], (res.get("symbol") or {}).get("pins")) or \
                 D.thermal_land_missing(res["spec"], maker, url) or D.thermal_land_body_sized(res["spec"]) or \
                 D.body_unread(res["spec"]) or \
                 (None if std else D.tab_land_unread(res["spec"])) or D.tht_holes_unread(res["spec"]) or \
-                D.body_on_holes(res["spec"])                  # (a checked standard land carries its own tab land)
-            if joined:                                # leads merged with the pad, a TI thermal land not read or too
-                raise D.DatasheetError(joined)        # small, no housing to draw, half a maker's land, guessed holes
-            dip = D.standard_dip_holes(res["spec"])
+                D.body_on_holes(dip or res["spec"]) or \
+                D.dip_land_unread(res["spec"], res["sidecar"].get("land_pages"))   # (a checked standard land carries
+            if joined:                                # its own tab land) leads merged with the pad, a TI thermal land not
+                raise D.DatasheetError(joined)        # read or too small, no housing to draw, half a maker's land, guessed
+            #                                           holes, a land printed that a blank DIP read missed
             if dip:                                   # a DIP whose holes the datasheet doesn't print: KiCad's, not a guess
                 res = dict(res, spec=dip)
                 st["review"].append("DIP holes: the datasheet prints no hole size, so KiCad's DIP hole and pad (0.8 mm / "
