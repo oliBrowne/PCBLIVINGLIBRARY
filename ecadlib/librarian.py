@@ -584,18 +584,25 @@ class KiCadLibrary:
 
     def _lands_of(self, maker):
         """[(Lib:Name, the name's '_' tokens after its maker)] of the lands named after this maker (maker_tokens),
-        outside the generic packages (Package_*: named after no maker's part) and the variants of a plain land."""
+        outside the generic packages (Package_*: named after no maker's part) and the variants of a plain land. A
+        token is the maker when it is the maker's name (the same letters: PhoenixContact) or one of its names as
+        providers.same_maker knows them (Phoenix for Phoenix Contact, TE, SeikoEpson for Epson; KiCad's 'Wuerth' as
+        'Wurth'), never by its first letters alone, and never when it is a word KiCad names a kind of part or land by
+        (KICAD_KIND_WORDS: 'LED' is no LED Engin's, 'Crystal' no Crystal Clear Technology's; review 2026-12-09 F3)."""
         mk, known, out = _maker_key(maker), {}, []
         if not str(maker or "").strip():
             return out
         kept = self.__dict__.setdefault("_by_maker", {})     # one pass over the index for a maker, not for each part
         if str(maker) in kept:
             return kept[str(maker)]
+        plain = lambda s: re.sub(r"(?i)(u)e", r"\1", str(s))   # Wuerth / Würth (as _maker_key reads both)
 
         def same(tok):
             if tok not in known:
-                known[tok] = bool(re.search(r"[A-Za-z]{2}", tok)) and (_same_maker(mk, _maker_key(tok)) or
-                                                                     P.same_maker(tok, maker))
+                key = _maker_key(tok)
+                known[tok] = bool(re.search(r"[A-Za-z]{2}", tok)) and key not in KICAD_KIND_WORDS and (
+                    key == mk and not re.search(r"\d", tok) or     # (a token with digits is a type: CK605 is no C&K)
+                    P.same_maker(tok, maker) or P.same_maker(plain(tok), plain(maker)))
             return known[tok]
         for name, libs in sorted(self.footprints.items()):
             if LAND_VARIANT_NAME.search(name) or libs[0].startswith("Package_"):
@@ -702,6 +709,20 @@ def _maker_key(maker):
 def _same_maker(a, b):
     """One maker key starts the other ('wurth' / 'wurthelektronik', 'bourns' / 'bournsinc'), 3 letters at least."""
     return min(len(a), len(b)) >= 3 and (a.startswith(b) or b.startswith(a))
+
+
+# The words KiCad names a kind of part or land by, in its library and land names (_maker_key's letters): never a
+# maker's name in a land's name, whatever maker starts with the same word (LED Engin, Crystal Clear Technology, Power
+# Integrations; review 2026-12-09 F3: LED_*, Crystal_*, Relay_*, Fuse_*, Jack_* and Diode_Bridge_* lands were taken
+# for those makers' own)
+KICAD_KIND_WORDS = frozenset(
+    "antenna audio banana barreljack battery batteryholder beeper bridge button buzzer cable capacitor card choke "
+    "coaxial coil connector converter crystal current diode display encoder fan ferrite fiducial filter fuse fuseholder "
+    "gauge header heatsink holder idcheader inductor jack jumper keyboard lamp laser led lightpipe magneticbuzzer "
+    "microphone module motor motors mounting mountinghole nettie opto optodevice oscillator package pin pinheader "
+    "pinsocket plug polarity potentiometer power pressure receptacle relay resistor resonator rotary rotaryencoder "
+    "sensor shield shielding socket solderjumper solderwire speaker switch symbol terminal terminalblock testpoint "
+    "thermistor transformer transistor trimmer valve varistor video voltage wire".split())
 
 
 def maker_tokens(name, same):

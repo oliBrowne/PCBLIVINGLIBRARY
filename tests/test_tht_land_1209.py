@@ -8,6 +8,8 @@ F1  A 5.08 mm terminal block (Phoenix 1715721, MKDS 1,5/ 2-5,08) was released on
     (kicad_land_adopted) must be the read's within 0.02 mm.
 F2  A read whose own checks say some of its values have no source (ds_route.INCOMPLETE) confirms no land, and a part
     released on KiCad's land keeps the read's notes as review lines (they hold nothing).
+F3  A word KiCad names a kind of part by (LED, Crystal, Relay, Fuse, Jack, Diode, Power ...) is never the maker in a
+    land's name, and a maker's name is never matched by its first three letters.
 Offline: no network, no model.
     python3 -m tests.run_all test_tht_land_1209"""
 from ecadlib import librarian as L
@@ -276,3 +278,33 @@ def test_a_part_on_kicads_land_keeps_the_reads_notes_and_one_with_unsourced_valu
     assert f"datasheet read: {SOME_PAGES}" in it["librarian"]["review"] and not it.get("verify"), it["librarian"]["review"]
     it = run("b", [NO_SOURCE[0]])
     assert it["status"] == "held" and not str(it["source"]["footprint"] or "").startswith("kicad:"), it["source"]
+
+
+# ---------------------------------------------------------------- F3: whose name a land carries
+KINDS = dict(LED_SMD=["LED_SK6812MINI-E_3.2x2.8mm_P1.5mm_ReverseMount", "LED_Cree-XP-G"],
+             Crystal=["Crystal_AT310_D3.0mm_L10.0mm_Horizontal", "Crystal_SMD_SeikoEpson_FA128-4Pin_2.0x1.6mm"],
+             Diode_THT=["Diode_Bridge_15.1x15.1x6.3mm_P10.9mm"], Diode_SMD=["Diode_Bridge_Bourns_CD-DF4xxS"],
+             Relay_THT=["Relay_1-Form-A_Schrack-RYII_RM5mm", "Relay_SPDT_Omron_G5V-1"], Fuse=["Fuse_0402_1005Metric"],
+             Connector=["Banana_Jack_1Pin"], Connector_Audio=["Jack_3.5mm_CUI_SJ-3523-SMT_Horizontal"],
+             Converter_DCDC=["Converter_DCDC_XP_POWER-IA48xxD_THT", "Converter_DCDC_TRACO_TEC2-12xxWI_24xxWI_48xxWI_THT"],
+             RF_GPS=["ublox_SAM-M8Q"], TestPoint=["TestPoint_Keystone_5015_Micro_Mini"],
+             RF_Mini_Circuits=["Mini-Circuits_CK605_LandPatternPL-012"], TerminalBlock_Wuerth=["Wuerth_691311400102_P7.62mm"],
+             Connector_Coaxial=["BNC_TEConnectivity_1478035_Horizontal"])
+
+
+def test_a_kind_word_or_a_makers_first_letters_are_no_makers_name():
+    lib = _lib(**KINDS)
+    names = lambda maker: {r.split(":")[1] for r, _ in lib._lands_of(maker)}
+    for maker in ("LED Engin", "Shenzhen LED Colour", "Crystal Clear Technology", "Relay Pros", "Fuse Co", "Jack Industries",
+                  "Diodes Incorporated", "Power Integrations", "Samtec", "Microchip", "Micro Crystal", "C&K", "Winbond"):
+        assert not names(maker), (maker, names(maker))
+    assert names("TE Connectivity") == {"BNC_TEConnectivity_1478035_Horizontal"}        # not TRACO's TEC2
+    assert names("Bourns Inc.") == {"Diode_Bridge_Bourns_CD-DF4xxS"}                     # the maker after kind words
+    assert names("Würth Elektronik") == names("Wurth Electronics Inc.") == {"Wuerth_691311400102_P7.62mm"}
+    assert names("Epson") == {"Crystal_SMD_SeikoEpson_FA128-4Pin_2.0x1.6mm"}
+    assert names("Omron Electronics Inc-EMC Div") == {"Relay_SPDT_Omron_G5V-1"}
+    assert names("Same Sky") == names("CUI Devices") == {"Jack_3.5mm_CUI_SJ-3523-SMT_Horizontal"}
+    # a part number those words would have given another maker's land, or a land named after no maker at all
+    assert lib.maker_lands("SK6812MINI-E", "Shenzhen LED Colour") == []
+    assert lib.maker_lands("IA4805D", "Power Integrations") == [] and lib.maker_lands("1205WI", "TE Connectivity") == []
+    assert lib.maker_lands("SJ-3523-SMT-TR", "Same Sky") == ["Connector_Audio:Jack_3.5mm_CUI_SJ-3523-SMT_Horizontal"]
