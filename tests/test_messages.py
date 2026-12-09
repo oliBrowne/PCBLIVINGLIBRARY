@@ -24,6 +24,7 @@ EXAMPLES = {
                                "FILE.pdf --part LTM4671`)",
     "files.missing": "files: footprint file missing: /srv/ws/models/PcbLib/X.PcbLib",
     "files.unreadable": "files: symbol file does not read back (ValueError: library is empty)",
+    "files.missing_package": "files: footprint file not checked: the Python package olefile is not installed (pip install olefile)",
     "pins.no_pins": "pins: symbol has no pins",
     "pins.no_pads": "pins: footprint has no pads",
     "pins.pin_without_pad": "pins: symbol pins without a pad: 5-8",

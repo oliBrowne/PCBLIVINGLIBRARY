@@ -357,6 +357,7 @@
 "nfc",
 "not_cp1252",
 "ole_open",
+"olefile_module",
 "overline",
 "packed",
 "pad_rec",
