@@ -386,6 +386,37 @@ def test_a_picture_page_with_this_width_or_no_width_or_a_part_of_no_known_width_
     assert R.body_mils("SOIC 200mil") == {"SO": {200}} and R.MIL_TOL >= 8
 
 
+# ---------------------------------------------------------------- a table of contents is never the second pin page
+def test_a_contents_page_naming_the_package_is_not_sent_as_its_second_pin_page():
+    """W25Q64JV / W25Q128JV at the default budget: the table of contents (p2) lists "Pin Configuration SOIC 208-mil",
+    names the part's package and kept a quarter of a pin score, so it went as "pinout (this package)" ahead of the
+    pages that score more (review 2026-12-09). It now waits its turn by its score like any other page."""
+    texts = [FILL] * 30
+    texts[0] = "TESTQ64 3V 64M-BIT SERIAL FLASH MEMORY\nFeatures\nStandard, Dual and Quad SPI"
+    texts[1] = "Table of Contents\n" + "\n".join(f"{w} .......... {i}" for i, w in enumerate(
+        ["1. General Descriptions", "2. Features", "3. Package Types and Pin Configurations",
+         "3.1 Pin Configuration SOIC 208-mil", "3.2 Pin Description SOIC 208-mil", "4. Block Diagram",
+         "10.1 8-Pin SOIC 208-mil (Package Code SS)"], 4))
+    texts[4] = ("3.1 Pin Configuration SOIC 208-mil\nTop View\n1 /CS 8 VCC\n2 DO (IO1) 7 /HOLD (IO3)\n3 /WP (IO2) 6 CLK\n"
+                "4 GND 5 DI (IO0)\n3.2 Pin Description SOIC 208-mil\nPIN NO. PIN NAME I/O FUNCTION\n1 /CS I Chip Select")
+    texts[20] = ("10.1 8-Pin SOIC 208-mil (Package Code SS)\nPackage outline\nSYMBOL MILLIMETERS MIN NOM MAX\n"
+                 "A 1.75 1.95 2.16\nA1 0.05 0.15 0.25\nb 0.35 0.42 0.48\nD 5.18 5.28 5.38\nE 7.70 7.90 8.10\ne 1.27 BSC")
+    texts[25] = "11. ORDERING INFORMATION\nTESTQ64JV SS I Q\nPackage Type\nSS = 8-pin SOIC 208-mil\nI = Industrial"
+    texts[26] = ("11.1 Valid Part Numbers and Top Side Marking\nPackage Type Density Product Number Top Side Marking\n"
+                 "SS SOIC-8 208mil 64M-bit TESTQ64JVSSIQ 25Q64JVSIQ")
+    rows = R.page_scores(texts, "TESTQ64JVSSIQ", "SOIC-8")[0]
+    assert rows[1]["toc"] and rows[1]["own"], rows[1]
+    pages, why = R.pick_pages(texts, 4, "TESTQ64JVSSIQ", "SOIC-8")
+    assert 2 not in pages and {5, 21, 26, 27} <= set(pages), (pages, why)
+    # with room to spare it still comes by its score, never as the package's pin page
+    pages, why = R.pick_pages(texts, 6, "TESTQ64JVSSIQ", "SOIC-8")
+    assert "pinout (this package)" not in why.get(2, []), (pages, why)
+    # a real second pin page naming the package still goes as its pin page
+    texts[5] = "3.3 Pin Description SOIC 208-mil (continued)\nPIN NO. PIN NAME I/O FUNCTION\n5 DI (IO0) I/O Data Input"
+    pages, why = R.pick_pages(texts, 4, "TESTQ64JVSSIQ", "SOIC-8")
+    assert any("pinout" in w for w in why.get(6, [])) and 2 not in pages, (pages, why)
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

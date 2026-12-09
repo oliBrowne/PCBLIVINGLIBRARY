@@ -1002,7 +1002,10 @@ def pick_pages(texts, budget, part=None, package=None, marks=None, first=None):
                 for i in [i for i in cands if i != best[cat] and rows[i]["blank"] and
                           (_rank(rows[i], cat), total(i)) == key][:TIED_IMAGES]:
                     add(i, "drawing (image-only, tied)")
-    pins_own = [i for i in range(len(rows)) if rows[i]["own"] and _rank(rows[i], "pinout") > 0 and i != best.get("pinout")]
+    # (never a table of contents or a tape-and-reel page: W25Q64JV's contents page p2 lists "8-Pin SOIC 208-mil" and
+    # "Pin Configuration" and went as its second pin page, review 2026-12-09)
+    pins_own = [i for i in range(len(rows)) if rows[i]["own"] and _rank(rows[i], "pinout") > 0 and i != best.get("pinout")
+                and not rows[i]["toc"] and not rows[i]["noise"]]
     if pins_own:                                      # a second pin page naming this package (pinout figure + pin table)
         add(max(pins_own, key=lambda i: (rows[i]["solo"], _rank(rows[i], "pinout"), member[i], -i)), "pinout (this package)")
     if "drawing" in best:                             # the drawing's continuation (table, notes, second view)
