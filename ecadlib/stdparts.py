@@ -2568,7 +2568,7 @@ FUSE_PACKAGE_NOT = re.compile(r"(?i)hold(?:er|ers|r|rs)\b|\bhldrs?\b|\bclips?\b|
 WITH_HOLDER = re.compile(r"(?i)\bwith\s+holder\b")
 # how many terminals the text gives the part: '2SMD', '2-SMD', '3 terminal', '4 pin' (never a size: '0603 SMD'), and a
 # package named with its lead count ('8-SOIC', 'SOT-23-3')
-FUSE_TERMINALS = re.compile(r"(?i)(?<![\w.])(\d{1,2})\s*-?\s*(?:SMD|SMT|pins?|pos(?:itions?)?|leads?|term(?:inal)?s?|pads?|"
+FUSE_TERMINALS = re.compile(r"(?i)(?<![\w.])(\d{1,2})\s*(?:-\s*)?(?:SMD|SMT|pins?|pos(?:itions?)?|leads?|term(?:inal)?s?|pads?|"
                             r"poles?|contacts?)\b")
 FUSE_PACKAGE_LEADS = (re.compile(r"(?<![\w.])(\d{1,3})\s*-\s*[A-Za-z]"), re.compile(r"(?i)\b(?:T?SOT|TO|SC)-?\d+[A-Z]*-(\d+)\b"))
 # ... a transistor's or IC's package named with no lead count ('SOT-23', 'TO-220') has more than two
@@ -2580,10 +2580,10 @@ MANY_LEAD_PACKAGE = re.compile(r"(?i)\b(?:T?SOT|TO)-?\d+[A-Z]*\b(?!\s*-\s*\d)")
 # 'Fuse Board Mount (Cartridge Style Excluded) Surface Mount 1206'
 NOT_A_TWO_PAD_FUSE = re.compile(
     r"(?i)\bthermal|\bcut-?\s?offs?\b|\bTCOs?\b|\baxial|\bradial|\bthr(?:ough|u)[\s-]*holes?\b|\bTHT\b|\bPTH\b|\bleaded\b|"
-    r"\bT[RE]\s?5\b|\bcart(?:ridge)?s?\b|\bcrtrdge\b|\b[1-8]A[BG]\b|1/4\s*(?:\"|in\b|inch)?\s*[x×]\s*1-?1/4|"
-    r"(?<![\w.])(?:5|6\.3|6\.35|10|14|22)\s*(?:mm)?\s*[x×]\s*(?:15|20|25|30|31\.75|31\.8|32|38|51|58)\s*(?:mm)?(?![\w.])|"
+    r"\bT[RE]\s?5\b|\bcart(?:ridge)?s?\b|\bcrtrdge\b|\b[1-8]A[BG]\b|1/4\s*(?:(?:\"|in\b|inch)\s*)?[x×]\s*1-?1/4|"
+    r"(?<![\w.])(?:5|6\.3|6\.35|10|14|22)\s*(?:mm\s*)?[x×]\s*(?:15|20|25|30|31\.75|31\.8|32|38|51|58)\s*(?:mm)?(?![\w.])|"
     r"\bblades?\b|\bbolt|\blinks?\b")
-CARTRIDGE_EXCLUDED = re.compile(r"(?i)\(?\s*cartridge\s+style\s+excluded\s*\)?")
+CARTRIDGE_EXCLUDED = re.compile(r"(?i)(?:\(|(?<!\s))\s*cartridge\s+style\s+excluded\s*\)?")
 
 
 def fuse_part(designator, said, package="", line=(), mpn=""):

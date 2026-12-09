@@ -341,6 +341,23 @@ def test_a_plain_chip_or_square_end_fuse_is_still_one():
     assert SP.fuse_part("F1", long, "", (), "0466.500NR")[0] == "Fuse"
 
 
+def test_a_long_run_of_spaces_in_a_fuse_s_description_takes_no_time():
+    # review 2026-12-09 (review2_smalls item 5): a terminal count, a cartridge size and DigiKey's "(Cartridge Style
+    # Excluded)" were each sought with two runs of spaces side by side, so 20 000 spaces after a "5" took 40 s
+    import time
+    from ecadlib import stdparts as SP
+    for said, line in (("FUSE BRD MNT 2A 5" + " " * 20000 + "y", ()), ("FUSE BRD MNT 2A 1/4" + " " * 20000 + "y", ()),
+                       ("FUSE BRD MNT 2A", ("5" + "\t" * 20000 + "y", ""))):
+        t = time.time()
+        assert SP.fuse_part("F1", said, "", line, "X")[0] == "Fuse"
+        assert time.time() - t < 3, time.time() - t
+    # ... and they still read what they did
+    assert SP.FUSE_TERMINALS.findall("2 - SMD, 3 terminal, 4pin, 0603 SMD") == ["2", "3", "4"]
+    assert SP.fuse_part("F1", "FUSE CRTRDGE 2A 5 mm x 20 mm", "", (), "X")[0] is None
+    assert SP.fuse_part("F1", "FUSE GLASS 1/4\" x 1-1/4\"", "", (), "X")[0] is None
+    assert SP.CARTRIDGE_EXCLUDED.sub("|", "Fuse Board Mount  (Cartridge Style Excluded) 1206") == "Fuse Board Mount  | 1206"
+
+
 # ================================================================= src_datasheet: a saved read, no API key
 
 class _NoKeyReader:
