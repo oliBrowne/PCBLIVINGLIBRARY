@@ -3242,7 +3242,7 @@ class Run:
     def plain_symbol(self, st, res, job, got):
         """numbered_only for the symbol this read built, on the land the part was given, with the text layer of the PDF
         read -> the reason, or None (no symbol built, no land file, not a plain connector's numbers-only symbol, a PDF
-        that names the contacts or has no text layer, or the check broke)."""
+        that names the contacts or has no text layer, or the check broke: then a tried line says so)."""
         if "symbol" not in (got or ()) or not st.get("footprint"):
             return None
         from . import pin_text as PT
@@ -3255,7 +3255,9 @@ class Run:
                                                    (st.get("found", {}).get("description") or ("",))[0]))
             texts = PT.page_texts(job.get("data")) if job.get("data") else None
             return numbered_only(pins, pads, desc, st.get("folder"), (st.get("footprint") or {}).get("source"), texts)
-        except Exception:                             # a check that breaks confirms nothing
+        except Exception as e:                        # a check that breaks confirms nothing, and says so
+            st.setdefault("tried", []).append(f"plain connector symbol: the check could not run ({type(e).__name__}): "
+                                              "not confirmed by it")
             return None
 
     def land_symbol(self, st, fp_src, pads, designator, desc):
@@ -4219,7 +4221,7 @@ class Run:
         self.kicad_land_confirmed(st, res)            # a KiCad land picked by name, checked against the read's land
         drawn = {}
         checked = read_confirmed(res, job, got, drawn=lambda: drawn.setdefault("v", self.drawn_pins(st, res, job)),
-                                 plain=self.plain_symbol(st, res, job, got))
+                                 plain=self.plain_symbol(st, res, job, got) if PLAIN_SYMBOL_RELEASE else None)
         unmarked = checked and polarity_unmarked(st.get("symbol"), res, got)
         if unmarked:
             st["tried"].append(f"datasheet reader output ({', '.join(got)}) not released: {unmarked}")
@@ -4561,18 +4563,44 @@ def no_centre_pad_land(mpn, case, device, land, pins, names):
 
 
 PAD_CELL = re.compile(r"E-?PAD|EP|PAD|DAP|TAB|SLUG|PADDLE|THERMAL|EXPOSED")   # a pad's cell, in capitals as tables print it
+PAD_WORD = re.compile(r"(?i)E-?PAD|EP|EXP|PAD|TAB|POWERPAD|DAP|SLUG|PADDLE|HEATSINK")   # a pad's cell in any case
+PAD_KIND = re.compile(r"(?i)EXPOSED|THERMAL|DIE|CENTRE|CENTER|BOTTOM|BACKSIDE|BACK|HEAT")   # '<kind> pad' / 'heat sink'
+PAD_TAIL = re.compile(r"(?i)PAD|SLUG|SINK")
+ROW_LEAD = re.compile(r"[0-9]+|[-\u2013\u2014]")              # a row's pin number, or a dash for none
+ROW_NAME = re.compile(r"[A-Z0-9][A-Z0-9_/+\-]*")                # a pin-name cell: GND, VSS, NC, EP
 
 
 def pad_row_printed(text):
     """A page of a pin table prints a row for an exposed / thermal pad: a line that starts with a pad's cell (EP, EPAD,
     PAD, DAP, TAB, THERMAL ... in capitals) and goes on ('EP PAD Thermal pad ...'), or a table row whose name is one
-    ('5 EP Exposed pad', '5 Exposed pad ...'). Prose about the pad ('The die pad is not directly connected', a heading's
-    'pad soldered') is none."""
+    ('5 EP Exposed pad', '5 Exposed pad ...'). In any case too (second review 2026-12-09): a line that begins with at
+    most a pin number or a dash and at most one pin-name cell (GND, VSS, EP), then a pad word (EP, EPAD, E-PAD, EXP,
+    PAD, TAB, PowerPAD, DAP, slug, paddle, heatsink, or exposed / thermal / die / centre / center / bottom / backside
+    pad, heat sink / slug), and either had the number / name cell before it or goes on as a table's next cell does
+    (after a colon, or with a capital, a digit, a sign or another pad word: 'Exposed Pad - Connect to VSS', 'ePad VSS',
+    'E-Pad: connect to VSS', '5 GND Exposed pad'). Prose about the pad ('The die pad is not directly connected',
+    'Soldering of the die pad', a heading's 'pad soldered') and a figure's label alone on its line ('die pad') are
+    none."""
     from . import pin_text as PT
     for line in str(text or "").splitlines():
         cells = line.split()
         if len(cells) >= 2 and PAD_CELL.fullmatch(cells[0].strip(",:;")):
             return True
+        bare = [re.sub(r"\(\w*$", "", c.strip(",:;()[]")) for c in cells]      # ('EP(5)': the pad's cell 'EP')
+        at = 1 if bare[:1] and ROW_LEAD.fullmatch(bare[0]) else 0          # a pin number or a dash
+        for named in (False, True):                                         # the pad word, or a name cell before it
+            if named and not (at < len(bare) and ROW_NAME.fullmatch(bare[at])):
+                break
+            i = at + named
+            size = 1 if i < len(bare) and PAD_WORD.fullmatch(bare[i]) else \
+                2 if i + 1 < len(bare) and PAD_KIND.fullmatch(bare[i]) and PAD_TAIL.fullmatch(bare[i + 1]) else 0
+            if not size:
+                continue
+            nxt = bare[i + size:i + size + 2]
+            if i > 0 or nxt and (cells[i + size - 1].endswith(":") or not nxt[0][:1].islower() or
+                                 PAD_WORD.fullmatch(nxt[0]) or
+                                 len(nxt) == 2 and PAD_KIND.fullmatch(nxt[0]) and PAD_TAIL.fullmatch(nxt[1])):
+                return True
     for cells, cols in PT._rows(str(text or "")):
         if cols[0][0] == 0 and cols[-1][0] + 1 < len(cells):
             after = cells[cols[-1][0] + 1:]
@@ -4596,7 +4624,7 @@ def no_centre_pad_table(v, data):
         return dict(v, doubt=True)
     try:
         texts = PT.page_texts(data)
-        pages = [v["page"]] + ([v["page"] + 1] if "pages" in str(v.get("where") or "") else [])
+        pages = [v["page"], v["page"] + 1]           # the next page too: a table's pad row carried over to it
         hit = next((pg for pg in pages if pad_row_printed(texts.get(pg))), None)
     except Exception as e:                            # a check that breaks confirms nothing
         return {"status": "unchecked", "doubt": True, "why": f"the pad row check could not run ({type(e).__name__})"}
@@ -4817,7 +4845,11 @@ def land_holes(text):
 def lands_agree(a, b, holes=False):
     """Two .kicad_mod texts give the same land: the same pad numbers, each pad's centre and size within LAND_POS_TOL /
     LAND_SIZE_TOL of the other's, after centring both on their pads and turning one by 0 / 90 / 180 / 270 degrees (a
-    whole footprint turned is the same land) -> (True, how) or (False, why). holes (the series check of a read's land,
+    whole footprint turned is the same land), one pad for one: each pad is paired with the nearest pad of its number
+    on the other land not yet taken (of two at one place, the one nearest in size), so a land with a pad of a repeated
+    number lying beside its twin and none at its own place is another land (second review 2026-12-09); the nearest
+    pad of its number of all must fit too, as before (a guard only: no land compared before is now agreed)
+    -> (True, how) or (False, why). holes (the series check of a read's land,
     read_land_agrees; 2026-12-09): each pad's hole too, on both or on neither, its width and height (a slot's both
     sizes, turned with the land) within LAND_DRILL_TOL. The other callers (same_copper, measured_land,
     kicad_land_confirmed) compare the copper only, as before."""
@@ -4844,20 +4876,31 @@ def lands_agree(a, b, holes=False):
             rot.append((n, x, y, w, h, hw, hh))
         worst = 0.0
         ok = True
+        taken = set()                                 # each of the other land's pads is taken once
         for n, x, y, w, h, hw, hh in rot:
-            cand = [q for q in Bc if q[0] == n]
-            q = min(cand, key=lambda q: abs(q[1] - x) + abs(q[2] - y))
-            d = max(abs(q[1] - x), abs(q[2] - y))
-            s = max(abs(q[3] - w), abs(q[4] - h))
-            if d > LAND_POS_TOL or s > LAND_SIZE_TOL:
+            cand = [i for i, q in enumerate(Bc) if q[0] == n]
+            free = [i for i in cand if i not in taken]
+            if not free:
                 ok = False
                 break
-            if holes and not same_hole(q[5:7], (hw, hh)):
-                other_hole = other_hole or f"pad {n or '(hole)'}'s hole is not KiCad's ({_hole_text(hw, hh)} " \
-                                           f"against {_hole_text(*q[5:7])})"
-                ok = False
+            i = min(free, key=lambda i: (round(abs(Bc[i][1] - x) + abs(Bc[i][2] - y), 3),
+                                         abs(Bc[i][3] - w) + abs(Bc[i][4] - h)))
+            taken.add(i)
+            near = min(cand, key=lambda i: abs(Bc[i][1] - x) + abs(Bc[i][2] - y))
+            for q in (Bc[i], Bc[near]):               # the pad taken, and (as before) the nearest of its number
+                d = max(abs(q[1] - x), abs(q[2] - y))
+                s = max(abs(q[3] - w), abs(q[4] - h))
+                if d > LAND_POS_TOL or s > LAND_SIZE_TOL:
+                    ok = False
+                elif holes and not same_hole(q[5:7], (hw, hh)):
+                    other_hole = other_hole or f"pad {n or '(hole)'}'s hole is not KiCad's ({_hole_text(hw, hh)} " \
+                                               f"against {_hole_text(*q[5:7])})"
+                    ok = False
+                if not ok:
+                    break
+                worst = max(worst, d, s)
+            if not ok:
                 break
-            worst = max(worst, d, s)
         if ok:
             return True, f"{len(A)} pads within {worst:.2f} mm" + (" with their holes" if holes and any(
                 p[5] for p in A) else "") + (f", turned {turn * 90} degrees" if turn else "")
@@ -4866,8 +4909,10 @@ def lands_agree(a, b, holes=False):
 
 def same_hole(a, b):
     """Two pads' holes (width, height; 0, 0 for none) are the same: on both or on neither, and both sizes within
-    LAND_DRILL_TOL."""
-    return (max(a) > 0) == (max(b) > 0) and abs(a[0] - b[0]) <= LAND_DRILL_TOL and abs(a[1] - b[1]) <= LAND_DRILL_TOL
+    LAND_DRILL_TOL (exactly that far off is within it whatever the sizes: 1e-9 for the floats' rounding, second review
+    2026-12-09)."""
+    return (max(a) > 0) == (max(b) > 0) and abs(a[0] - b[0]) <= LAND_DRILL_TOL + 1e-9 and \
+        abs(a[1] - b[1]) <= LAND_DRILL_TOL + 1e-9
 
 
 def _hole_text(w, h):
@@ -5170,15 +5215,17 @@ def search_case(row):
 
 STANDARD_CONTACTS = ("Connector_USB", "Connector_HDMI")   # lands whose pads carry the interface standard's contact names
 CARD_SYMBOL = re.compile(r"(?i)card|\bSIM\b|_SIM")              # KiCad's memory card / SIM socket symbols (Micro_SD_Card)
-CARD_EXTRA = re.compile(r"(?i)DET|PROTECT|SWITCH|^(?:~\{)?(?:CD|WP|SW|[CD]SW|COM)\}?$")
+# a memory card's / SIM's own contacts and the shield, as KiCad's card symbols name them (an allow-list, second review
+# 2026-12-09: a deny-list of detect / protect / switch names let through any name it had not heard of)
+CARD_CONTACTS = {"DAT0", "DAT1", "DAT2", "DAT3", "CD/DAT3", "DAT3/CD", "CMD", "CLK", "VDD", "VSS", "VCC", "GND", "RST",
+                 "VPP", "I/O", "SH", "SHIELD", "SHELL"}
 
 
 def card_extra_pin(name):
-    """A card socket symbol's pin that is none of the card's own contacts nor the shield: a card detect, write protect
-    or switch contact (DET, CARD_DETECT, WRITE_PROTECT, CSW, ~{CD}); a card contact that also detects (DAT3/CD) is the
-    card's own."""
-    parts = [p.strip() for p in str(name or "").split("/")]
-    return not any(re.match(r"(?i)DAT", p) for p in parts) and any(CARD_EXTRA.search(p) for p in parts)
+    """A card socket symbol's pin that is none of the card's own contacts nor the shield (CARD_CONTACTS): a card
+    detect, write protect or switch contact (DET, CARD_DETECT, WRITE_PROTECT, CSW, ~{CD}), and any other name; a card
+    contact that also detects (DAT3/CD) is the card's own."""
+    return str(name or "").strip().upper() not in CARD_CONTACTS
 
 
 def one_contact(desc, land):
@@ -5253,6 +5300,17 @@ _UNIT_WORDS = {"A", "V", "W", "MA", "MV", "MM", "CM", "IN", "N", "G", "KG", "PCS
 CONTACT_NAME = re.compile(r"(?=.*[A-Za-z])[A-Z0-9+\-_/#~()]+|[A-Za-z]+\d+[A-Za-z0-9]*[+\-]?|[A-Za-z]+[+\-]")
 
 
+# The plain connector's numbers-only symbol (numbered_only, Run.plain_symbol) is NOT released for now (second review,
+# 2026-12-09): table_names_contacts sees one table form only ('1 VBUS', 'VBUS 1' in capitals), so the symbol stood
+# beside PDFs that name the contacts in other forms (lower or mixed case, words such as 'Power' / 'Ground', 'Pin 1
+# VBUS', '1: VBUS', '1. VBUS', '1VBUS', two contacts per line, numbers counting down, numbers in one line and names in
+# the next, circled numbers), and the description's deny-list misses contact families listed without their family
+# word. Run.put_datasheet passes no plain reason while this is False. Turn it on only with a contact-table reader that
+# refuses on every such form (the second review's twenty forms, review2/C/b12_plain_gate.py) and a description test
+# that needs no family word.
+PLAIN_SYMBOL_RELEASE = False
+
+
 def table_names_contacts(texts, nums):
     """The PDF's text layer prints a table that names this connector's contacts (texts: {page: text}; nums: the
     contact numbers) -> the first page of it, or None. A table's rows: one after another, each a contact number and a
@@ -5260,18 +5318,20 @@ def table_names_contacts(texts, nums):
     it: '1 3 VBUS') or the name alone before it ('VBUS 1'), the numbers going up one by one
     with two names at least ('1 VBUS', '2 D-'; not a drawing's '4 PLACES', '3 PLACES' or 'FIG 1' ... 'FIG 2'); such
     rows over the whole PDF must name two contacts at least and at least half of them. A numbers-only symbol is then
-    poorer than the datasheet (numbered_only refuses)."""
+    poorer than the datasheet (numbered_only refuses). A contact number is ASCII digits: a circled or raised digit
+    (U+2776 before 'Series name' on Hirose's sheets) passes str.isdigit() and int() refuses it (second review
+    2026-12-09)."""
     from . import pin_text as PT
     want, named, first = {str(n) for n in nums}, set(), None
     for page, text in sorted((texts or {}).items()):
         run = []                                                  # [(number, name)] of the rows one after another
         for cells, _ in PT._rows(str(text or "")) + [(None, None)]:
             row, lead = None, 0
-            while cells is not None and lead < len(cells) and cells[lead].isdigit():
+            while cells is not None and lead < len(cells) and cells[lead].isascii() and cells[lead].isdigit():
                 lead += 1                                         # the leading number cells ('1', or '1 3' per package)
             if cells is not None and 0 < lead < len(cells):
                 row = (str(int(cells[0])), cells[lead])           # '1 VBUS Power', '01 VBUS', '1 3 VBUS', '5 CC1'
-            elif cells is not None and lead == 0 and len(cells) > 1 and cells[1].isdigit():
+            elif cells is not None and lead == 0 and len(cells) > 1 and cells[1].isascii() and cells[1].isdigit():
                 row = (str(int(cells[1])), cells[0])              # 'VBUS 1', 'CC1 5'
             if row and not (row[0] in want and PT._NAME.match(row[1]) and CONTACT_NAME.fullmatch(row[1])
                             and row[1].upper() not in _UNIT_WORDS):

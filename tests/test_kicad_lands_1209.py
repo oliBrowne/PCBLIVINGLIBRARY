@@ -164,11 +164,12 @@ def _run(tmp_path, monkeypatch, built, kicad, **kw):
 
 
 def _gate(tmp_path, monkeypatch, built, kicad, got=("footprint",), **kw):
-    """The release gate as Run.put_datasheet runs it: the series land check, then read_confirmed with plain_symbol ->
-    (why released or None, the cross-check's status, tried)."""
+    """The release gate as Run.put_datasheet runs it: the series land check, then read_confirmed with plain_symbol
+    while PLAIN_SYMBOL_RELEASE is on -> (why released or None, the cross-check's status, tried)."""
     r, st, res, job = _case(tmp_path, monkeypatch, built, kicad, **kw)
     res = r.series_land_agrees(st, res, job)
-    checked = L.read_confirmed(res, job, list(got), plain=r.plain_symbol(st, res, job, list(got)))
+    plain = r.plain_symbol(st, res, job, list(got)) if L.PLAIN_SYMBOL_RELEASE else None
+    checked = L.read_confirmed(res, job, list(got), plain=plain)
     return checked, res["cross_check"]["status"], st["tried"]
 
 
@@ -479,6 +480,36 @@ def test_plain_symbol_reads_the_parts_own_land(tmp_path):
     assert r.plain_symbol(st, res, dict(job, data=b"%PDF-1.4 not a pdf"), ["footprint", "symbol"]) is None
 
 
+def test_a_circled_or_raised_digit_is_no_contact_number():
+    """Second review C, MEDIUM 3: str.isdigit() is true for a circled or raised digit and int() refuses it (Hirose's
+    DF40 sheet starts a line with U+2776 'Series Name'): such a cell is no contact number, and the check runs on."""
+    for mark in ("❶", "¹", "①"):
+        assert mark.isdigit()                                                  # (what made int() raise)
+        sheet = {1: f"1 2 3\n{mark} Series Name DF40 {mark} Contact Pitch 0.4mm\nDF40 {mark} series\nPC board layout"}
+        assert L.table_names_contacts(sheet, ["1", "2"]) is None, mark
+        named = {1: f"{mark} Series Name DF40\nDF40 {mark} series\n1 VBUS\n2 D-\n3 D+\n4 GND"}
+        assert L.table_names_contacts(named, ["1", "2", "3", "4"]) == 1, mark   # the table beside them is still seen
+
+
+@lite
+def test_a_plain_symbol_check_that_breaks_says_so(tmp_path, monkeypatch):
+    r = L.Run.__new__(L.Run)
+    r.out = tmp_path
+    (tmp_path / "x.kicad_mod").write_text(_pads(*[(str(i), i * 2.54, 0, 1.7, 2.0) for i in range(1, 5)]),
+                                          encoding="utf-8")
+    st = {"footprint": {"source": "datasheet:x.pdf", "kicad_mod": "x.kicad_mod"}, "folder": CONN,
+          "found": {"description": (KK, "mouser")}, "tried": []}
+    res = {"symbol": {"pins": [{"num": n, "name": nm} for n, nm in NUM4]}}
+    job = {"search_description": "", "data": _pdf("KK 254 Solid Header 2.54mm pitch")}
+    assert r.plain_symbol(st, res, job, ["footprint", "symbol"]) and st["tried"] == []      # the control
+
+    def broken(texts, nums):
+        raise ValueError("made-up break in the contact table check")
+    monkeypatch.setattr(L, "table_names_contacts", broken)
+    assert r.plain_symbol(st, res, job, ["footprint", "symbol"]) is None
+    assert st["tried"] == ["plain connector symbol: the check could not run (ValueError): not confirmed by it"]
+
+
 # 4. A KiCad land that numbers the pads one contact joins alike (a tact switch's 1, 1, 2, 2) checks a read that numbers
 #    the same copper 1 to 4 only when, under every turn that fits, KiCad's numbers join exactly the pads the read
 #    itself says are joined (its same_net, kept or set aside for want of a shared pin name).
@@ -648,7 +679,8 @@ def test_kicads_once_numbered_pads_keep_their_numbers_beside_a_repeated_one():
 
 @lite
 def test_a_contact_numbering_kicad_disagrees_with_is_never_released_on_a_shell_group(tmp_path, monkeypatch):
-    """At the release gate (series land check, then read_confirmed with the plain connector's symbol)."""
+    """At the release gate (series land check, then read_confirmed with the plain connector's symbol, switched on)."""
+    monkeypatch.setattr(L, "PLAIN_SYMBOL_RELEASE", True)
     sheet = _pdf("F32Q series FFC connector, 0.5 mm pitch, 10 positions")
     right = _pads(*FFC_KICAD[:10], *FFC_TABS)
     checked, status, tried = _gate(tmp_path, monkeypatch, right, {FFC: _pads(*FFC_KICAD)}, got=("footprint", "symbol"),
@@ -715,6 +747,19 @@ def test_the_series_check_compares_each_pads_hole():
     assert L.lands_agree(turned, kicad, holes=True)[0]
 
 
+def test_a_hole_exactly_the_tolerance_off_is_judged_alike_whatever_its_size():
+    """Second review C, LOW 7: abs(a - b) <= 0.2 on floats agreed for 0.8 / 1.0 and refused 0.6 / 0.8 (binary
+    rounding): exactly LAND_DRILL_TOL off is within it for every size, a hundredth more is not."""
+    for k10 in range(6, 31):
+        kicad = k10 / 10
+        for read in (round(kicad - 0.2, 2), round(kicad + 0.2, 2)):
+            assert L.same_hole((kicad, kicad), (read, read)) and L.same_hole((read, read), (kicad, kicad)), (read, kicad)
+            assert L.same_hole((kicad, kicad + 0.5), (read, kicad + 0.5)), (read, kicad)       # a slot's width
+        for read in (round(kicad - 0.21, 2), round(kicad + 0.21, 2)):
+            assert not L.same_hole((kicad, kicad), (read, read)), (read, kicad)
+            assert not L.same_hole((kicad + 0.5, kicad), (kicad + 0.5, read)), (read, kicad)  # a slot's height
+
+
 def test_a_slot_is_compared_by_both_its_sizes_and_turns_with_the_land():
     kicad = _mod(tht=[("1", 0, 0, 1.6, 2.4, (0.8, 1.6)), ("2", 5.0, 0, 1.6, 2.4, (0.8, 1.6))])
     same = _mod(tht=[("1", 0, 0, 1.6, 2.4, (0.9, 1.7)), ("2", 5.0, 0, 1.6, 2.4, (0.9, 1.7))])
@@ -753,6 +798,42 @@ def test_kicads_repeated_numbers_land_compares_the_holes_too():
     smd = _pads(*[(n, x, y, 2.0, 2.0) for n, (x, y) in zip("1234", at)])
     assert not L.grouped_lands_agree(smd, kicad, [["1", "2"], ["3", "4"]])[0]
     assert not L.read_land_agrees(read(0.6), kicad, [["1", "2"], ["3", "4"]])[0]
+
+
+# Each pad of the other land is taken once (second review C, HIGH 1): a read land whose pad of a repeated number lies
+# on (or beside) its twin, its own place empty, is not KiCad's land, though every read pad has a KiCad pad of its number
+# within the tolerance.
+def test_each_pad_of_the_other_land_is_taken_once():
+    kicad = _pads(*B3FS_KICAD)
+    p1 = B3FS_KICAD[0]
+    for twin in ((p1[0], p1[1] + 0.1, p1[2], p1[3], p1[4]),             # 0.1 mm beside the first pad 1
+                 (p1[0], p1[1], p1[2], p1[3] + 0.05, p1[4])):            # on its place, 0.05 mm wider
+        read = _pads(p1, twin, *B3FS_KICAD[2:])
+        for holes in (False, True):
+            assert not L.lands_agree(read, kicad, holes=holes)[0], (twin, holes)
+            assert not L.lands_agree(kicad, read, holes=holes)[0], (twin, holes)
+        assert not L.read_land_agrees(read, kicad, [["1", "2"], ["3", "4"]])[0]
+    assert L.lands_agree(kicad, kicad)[0] and L.lands_agree(kicad, kicad, holes=True)[0]          # the control
+    # a pad drawn twice at one place: each copy pairs with a copy of its own, so the land still agrees with itself;
+    # a read with a third pad 1 on that place and none at its own is not that land
+    twice = [("1", 0, 0, 1.0, 1.0), ("1", 0, 0, 1.0, 1.0), ("1", 3.0, 0, 1.0, 1.0), ("2", 6.0, 0, 1.0, 1.0)]
+    assert L.lands_agree(_pads(*twice), _pads(*twice))[0] and L.lands_agree(_pads(*twice), _pads(*twice), holes=True)[0]
+    third = twice[:2] + [("1", 0.1, 0, 1.0, 1.0), twice[3]]
+    assert not L.lands_agree(_pads(*third), _pads(*twice))[0] and not L.lands_agree(_pads(*twice), _pads(*third))[0]
+
+
+@lite
+def test_a_read_with_a_pad_on_its_twins_place_is_never_released_on_kicads_series_land(tmp_path, monkeypatch):
+    """At the release gate: a read numbering the tact switch as KiCad does (1, 1, 2, 2), one pad 1 drawn beside the
+    other and none at its own corner."""
+    kw = dict(mpn="B3FS-1000P", maker="Omron", desc=SWITCH, folder="Components/Switches")
+    checked, status, tried = _gate(tmp_path, monkeypatch, _pads(*B3FS_KICAD), {B3FS: _pads(*B3FS_KICAD)}, **kw)
+    assert checked and status == "agreed", tried                             # the control: KiCad's own land
+    p1 = B3FS_KICAD[0]
+    for twin in ((p1[0], p1[1] + 0.1, p1[2], p1[3], p1[4]), (p1[0], p1[1], p1[2], p1[3] + 0.05, p1[4])):
+        built = _pads(p1, twin, *B3FS_KICAD[2:])
+        checked, status, tried = _gate(tmp_path, monkeypatch, built, {B3FS: _pads(*B3FS_KICAD)}, **kw)
+        assert not checked and status == "self-checked", (twin, tried)
 
 
 @lite
@@ -820,7 +901,7 @@ MICROSD = {"1": "DAT2", "2": "DAT3/CD", "3": "CMD", "4": "VDD", "5": "CLK", "6":
 CARD_PADS = set(MICROSD)
 SD = {"1": "CD/DAT3", "2": "CMD", "3": "VSS", "4": "VDD", "5": "CLK", "6": "VSS", "7": "DAT0", "8": "DAT1", "9": "DAT2",
       "SH": "SHELL"}
-SIM = {"C1": "VCC", "C2": "RST", "C3": "CLK", "C5": "GND", "C6": "VPP/SWP", "C7": "I/O", "SH": "SH"}
+SIM = {"C1": "VCC", "C2": "RST", "C3": "CLK", "C5": "GND", "C6": "VPP", "C7": "I/O", "SH": "SH"}
 CARD_SYMS = {  # name -> (footprint filter, {pin: name}), as KiCad's Connector library has them
     "Micro_SD_Card": ("microSD*", MICROSD),
     "Micro_SD_Card_Det1": ("microSD*", dict(MICROSD, **{"9": "DET"})),
@@ -828,7 +909,7 @@ CARD_SYMS = {  # name -> (footprint filter, {pin: name}), as KiCad's Connector l
     "Micro_SD_Card_Det_Hirose_DM3AT": ("Hirose*DM3AT*", dict(MICROSD, **{"9": "DET_B", "10": "DET_A"})),
     "SD_Card_Receptacle": ("SD*", dict(SD, **{"10": "CARD_DETECT", "11": "WRITE_PROTECT"})),
     "SD_Card_Device": ("SD*Device*", SD),
-    "JAE_SIM_Card_SF72S006": ("JAE*SIM*Card*SF72S006*", dict(SIM, CSW="CSW", DSW="DSW")),
+    "JAE_SIM_Card_SF72S006": ("JAE*SIM*Card*SF72S006*", dict(SIM, C6="VPP/SWP", CSW="CSW", DSW="DSW")),
     "SIM_Card_Shielded": ("*SIM*Card*Holder*", SIM),
     "USB_A": ("USB*", {"1": "VBUS", "2": "D-", "3": "D+", "4": "GND", "5": "Shield"}),
 }
@@ -880,8 +961,32 @@ def test_a_card_symbol_with_detect_protect_or_switch_pins_waits_for_the_parts_ow
     assert S("kicad:Connector_Card:JAE_SIM_Card_SF72S006", set(SIM) | {"CSW", "DSW"}) is None       # switch pins
     assert L.card_extra_pin("DET") and L.card_extra_pin("CARD_DETECT") and L.card_extra_pin("WRITE_PROTECT")
     assert L.card_extra_pin("CSW") and L.card_extra_pin("~{CD}") and L.card_extra_pin("WP")
-    for name in ("DAT3/CD", "CD/DAT3", "VPP/SWP", "SHIELD", "SH", "VSS", "CLK"):
+    for name in ("DAT3/CD", "CD/DAT3", "SHIELD", "SH", "VSS", "CLK"):
         assert not L.card_extra_pin(name), name
+
+
+@lite
+def test_a_card_symbol_is_given_only_when_every_pin_is_a_card_contact_or_the_shield(monkeypatch):
+    """Second review C, LOW 6: an allow-list, not a deny-list of detect / protect / switch names: a card symbol with any
+    other pin (a name the deny-list never heard of, an ExpressCard's bus pins, a SIM's SWP) waits for the part's PDF."""
+    for name in ("DAT0", "DAT1", "DAT2", "DAT3", "CD/DAT3", "DAT3/CD", "CMD", "CLK", "VDD", "VSS", "VCC", "GND", "RST",
+                 "VPP", "I/O", "SH", "SHIELD", "SHELL", "dat0", " Shield "):
+        assert not L.card_extra_pin(name), name
+    for name in ("CARD_IN", "INSERT", "C_SENSE", "SW_A", "NC", "", None, "VPP/SWP", "USBD+", "REFCLK-", "DAT4", "CD",
+                 "~{CD}", "WP", "DET", "MP", "COMMON"):
+        assert L.card_extra_pin(name), name
+    _card_kicad(monkeypatch)
+    S = lambda syms, land, pads: L.Run.land_symbol(CardStub(syms), {}, land, set(pads), "J73", "")
+    assert S(CARD_SYMS, CARD, CARD_PADS)[0] == "Connector:Micro_SD_Card"           # the control
+    for extra in ({"9": "CARD_IN"}, {"9": "INSERT", "10": "COMMON"}, {"9": "NC"}):
+        syms = dict(CARD_SYMS, Micro_SD_Card=("microSD*", dict(MICROSD, **extra)))
+        _card_kicad(monkeypatch, syms=syms)
+        assert S(syms, CARD, CARD_PADS | set(extra)) is None, extra
+    _card_kicad(monkeypatch)
+    sim = dict(SIM, C6="VPP/SWP")
+    syms = dict(CARD_SYMS, SIM_Card_Shielded=("*SIM*Card*Holder*", sim))
+    _card_kicad(monkeypatch, syms=syms)
+    assert S(syms, "kicad:Connector_Card:SIM_Card_Holder_X", set(sim)) is None
 
 
 @lite
@@ -926,9 +1031,29 @@ def test_read_confirmed_takes_a_plain_symbol_only_after_its_own_holds(monkeypatc
 def test_put_datasheet_hands_the_plain_symbol_to_the_release_check():
     import inspect
     src = inspect.getsource(L.Run.put_datasheet)
-    call = "plain=self.plain_symbol(st, res, job, got)"
+    call = "plain=self.plain_symbol(st, res, job, got) if PLAIN_SYMBOL_RELEASE else None"
     assert call in src and src.index("self.series_land_agrees(st, res, job)") < src.index(call), \
-        "put_datasheet must pass plain_symbol to read_confirmed, after the series land check"
+        "put_datasheet must pass plain_symbol to read_confirmed, after the series land check, only while switched on"
+
+
+@lite
+def test_the_plain_symbol_is_never_released_while_its_switch_is_off(tmp_path, monkeypatch):
+    """Second review C, MEDIUM 2 + LOW 5: the numbers-only connector symbol path is switched off (its contact-table
+    check sees one table form only). At the real gate (Run.put_datasheet in a whole run of one BOM line), a plain reason
+    that the check would give releases nothing while PLAIN_SYMBOL_RELEASE is False."""
+    from ecadlib import pin_text as PT
+    from tests import test_review1206_release as R
+    assert L.PLAIN_SYMBOL_RELEASE is False
+    monkeypatch.setattr(PT, "check_pdf", lambda *a, **k: {"status": "unchecked", "why": "no pin table found"})
+    monkeypatch.setattr(L.Run, "plain_symbol", lambda self, *a: "PLAIN-REASON stand-in")
+    monkeypatch.setattr(L.Run, "src_datasheet", R._now)
+    (tmp_path / "off").mkdir()
+    it = R._lib(tmp_path / "off", R.LDO)
+    assert it["status"] == "held" and "PLAIN-REASON" not in str(it), it.get("hold_reasons")
+    monkeypatch.setattr(L, "PLAIN_SYMBOL_RELEASE", True)           # the control: switched on, the reason releases
+    (tmp_path / "on").mkdir()
+    it = R._lib(tmp_path / "on", R.LDO)
+    assert it["status"] == "ready" and "PLAIN-REASON" in str(it), it.get("hold_reasons")
 
 
 class _VRun(L.Run):
@@ -952,16 +1077,28 @@ class _VRun(L.Run):
 SHT_TABLE = ("Pin Name Comments", "1 SDA Serial data", "2 SCL Serial clock", "3 VDD Supply voltage", "4 VSS Ground")
 
 
-def _sht(lines, case="4-WDFN Exposed Pad", pins=SHT_PINS):
+def _sht(lines, case="4-WDFN Exposed Pad", pins=SHT_PINS, data=None, sym_ref="Sensor_Humidity:SHT4x"):
     from tests.test_name_match_autocheck import _chain
-    run = _VRun(_pdf(*lines))
+    run = _VRun(data or _pdf(*lines))
     st = {"hint_fp": SHT4X, "tried": []}
     row = {"src_package": case, "src_package_device": "4-DFN (1.5x1.5)", "src_package_from": "digikey",
            "src_several": "", "src_mpn": "SHT40-AD1B-R2"}
     ok = run.variant_agrees(st, {"footprint": {"kicad": ""}, "description": "", "name": "SHT40-AD1B-R2"},
                             {"footprint": "", "description": "", "value": ""}, row, None, "SHT40-AD1B-R2",
-                            "Sensor_Humidity:SHT4x", _chain("SHT4x", pins, SHT4X))
+                            sym_ref, _chain("SHT4x", pins, SHT4X))
     return ok, st["tried"], run.asked
+
+
+def _pdf_pages(*pages):
+    """A PDF with one page per list of lines (each as _pdf writes it)."""
+    import io
+    import pypdf
+    w = pypdf.PdfWriter()
+    for lines in pages:
+        w.add_page(pypdf.PdfReader(io.BytesIO(_pdf(*lines))).pages[0])
+    b = io.BytesIO()
+    w.write(b)
+    return b.getvalue()
 
 
 @lite
@@ -987,4 +1124,76 @@ def test_a_no_centre_pad_land_is_never_confirmed_beside_a_pad_row_or_with_no_tab
     assert ok, tried
     assert L.pad_row_printed("5 EP Exposed pad") and not L.pad_row_printed("Heater off, die\npad soldered")
 
+
+# Second review C, LOW 4: a pad row in the forms pin tables print it, case-blind; a ROW begins with at most a pin number
+# or a dash and at most one pin-name cell, then a pad word (EP, EPAD, E-PAD, PAD, TAB, PowerPAD, exposed / thermal / die /
+# centre / center pad), and goes on after it as a table cell does (or had the number / name cell before it)
+PAD_ROWS = ["Exposed Pad - Connect to VSS", "Exposed pad Connect to ground", "Thermal Pad Connect to GND plane",
+            "Die pad Internally connected to VSS", "Die Pad (center pad) VSS", "Center pad VSS Ground",
+            "Centre pad Connect to VSS", "- EP Exposed pad", "\u2014 Exposed pad Ground", "\u2013 EP Ground",
+            "5 GND Exposed pad, connect to ground", "5 VSS Thermal pad", "5 Pad Ground", "5 ePAD Ground",
+            "5 (EP) Ground", "ePad VSS", "Epad Ground", "Pad VSS Ground", "PowerPAD Ground", "5 Tab Drain",
+            "5 NC Exposed pad, leave floating", "E-Pad: connect to VSS", "GND exposed pad", "EP(5) Ground",
+            "Backside pad VSS", "Bottom pad Connect to VSS", "Heat sink VSS", "Paddle VSS", "5 EXP Ground",
+            "DAP Die attach pad, connect to VSS", "Heat slug - Connect to GND"]
+# the real SHT4x page's prose and its thermal table's headings (Sensirion, page 17), its next page's footnote, and
+# figure labels alone on their lines
+SHT_PROSE = ["below. The die pad is not directly connected to any pin.", "Heater off, die", "pad soldered", "(K/W)",
+             "Heater on, die", "die pad", "die pad  ", " not soldered", "5.5 Thermal Information",
+             "assumed. Soldering of the die pad is not recommended, therefore the two right hand side columns are bold.",
+             "16 US 10,281,442 ;  EP 2871152 ; CN 104627945", "Table 10. Typical values for thermal metrics.",
+             "Figure 18. Pin assignment (transparent top view).", "Pad", "exposed pad", "pad is soldered to the board",
+             "Tab", "heat sink", "die pad internally connected to VSS"]
+
+
+def test_a_pad_row_is_seen_in_the_forms_pin_tables_print_it():
+    for row in PAD_ROWS:
+        assert L.pad_row_printed("\n".join(SHT_TABLE + (row,))), row
+    for line in SHT_PROSE:
+        assert not L.pad_row_printed("\n".join(SHT_TABLE + (line,))), line
+    assert not L.pad_row_printed("\n".join(SHT_PROSE))
+
+
+@lite
+def test_a_no_centre_pad_land_is_held_beside_a_pad_row_in_any_of_its_forms():
+    for row in (r for r in PAD_ROWS if r.isascii()):            # (_pdf writes Latin-1 text only: no long dash)
+        ok, tried, _ = _sht(SHT_TABLE + (row,))
+        assert not ok and "pad row" in tried[-1], (row, tried)
+    ok, tried, _ = _sht(SHT_TABLE + tuple(SHT_PROSE))                         # the control: prose and headings only
+    assert ok, tried
+
+
+@lite
+def test_the_page_after_the_table_is_checked_for_a_pad_row_too():
+    """LOW 9 (b21: no_centre_pad_table's second page had no test), LOW 4 (always the next page): the table on page 1,
+    its pad row carried over to page 2."""
+    data = _pdf_pages(SHT_TABLE, ("Table 2 (continued)", "5 EP Exposed pad, solder to VSS"))
+    ok, tried, _ = _sht((), data=data)
+    assert not ok and "page 2's pin table prints a pad row" in tried[-1], tried
+    ok, tried, _ = _sht((), data=_pdf_pages(SHT_TABLE, ("Table 2 (continued)", "Package outline")))   # the control
+    assert ok, tried
+    data = _pdf_pages(SHT_TABLE, ("Table 2 (continued)",), ("5 EP Exposed pad, solder to VSS",))   # two pages on
+    assert _sht((), data=data)[0]
+
+
+@lite
+def test_a_no_centre_pad_land_is_never_confirmed_by_the_gate_pin_or_elimination_checks(monkeypatch):
+    """LOW 9 (b21: the merge line 'if not nocentre:' in Run.variant_agrees had no test): a land with no centre pad is
+    confirmed only by a whole agreeing table with no pad row, never by topic D's gate-pin or elimination checks. Tested
+    alone: the pad row check passes the verdict through, no drawing agrees, and both checks would confirm."""
+    monkeypatch.setattr(L, "no_centre_pad_table", lambda v, data: v)
+    monkeypatch.setattr(_VRun, "drawn_kicad_pins", lambda self, *a, **k: {"status": "unchecked", "why": "stand-in"})
+    monkeypatch.setattr(_VRun, "eliminated_pin", lambda self, *a, **k: "STAND-IN elimination")
+    monkeypatch.setattr(_VRun, "text_gate_pins", lambda self, *a, **k: "STAND-IN gate pins")
+    three = SHT_TABLE[:4]                                         # names 3 of the 4 pins: unchecked, no doubt
+    for sym_ref in ("Sensor_Humidity:SHT4x", "74xGxx:SHT4x"):     # (a logic library's symbol: the gate pin check)
+        ok, tried, _ = _sht(three, sym_ref=sym_ref)
+        assert not ok and "STAND-IN" not in " ".join(tried), (sym_ref, tried)
+    # the control: the same land taken as one with a centre pad, both checks confirm
+    import re
+    monkeypatch.setattr(L, "NO_CENTRE_PAD", re.compile(r"(?!)"))
+    monkeypatch.setattr(L, "case_fits_land", lambda *a, **k: True)
+    for sym_ref, how in (("Sensor_Humidity:SHT4x", "STAND-IN elimination"), ("74xGxx:SHT4x", "STAND-IN gate pins")):
+        ok, tried, _ = _sht(three, sym_ref=sym_ref)
+        assert ok and how in tried[-1], (sym_ref, tried)
 
