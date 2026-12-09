@@ -198,3 +198,65 @@ def test_the_harness_parts_the_review_released_on_a_read_s_land_are_held(tmp_pat
     # the stream's own part: no size in its part number or its words, released as before
     it = _run(tmp_path / "451", monkeypatch, "F4,1,,,0451002.MRL,Littelfuse,", _chip())
     assert it["status"] == "ready" and (it.get("source") or {}).get("symbol") == "standard:Fuse", (it.get("hold_reasons"), _tried(it))
+
+
+# ================================================================= fuse_part: thermal, leaded, cartridge, blade fuses
+
+NOT_A_TWO_PAD_FUSE = (     # (part search description, its package, the BOM line's words): review t1_hostile
+    ("Thermal Fuse", "", ()), ("THERMAL FUSE 2A 250V", "", ()), ("THERMAL CUTOFF FUSE 73C", "", ()),
+    ("Fuse, Thermal, 10A 250V, Axial", "Axial", ()), ("FUSE BOARD MOUNT 2A 125V AXIAL", "", ()),
+    ("FUSE BOARD MOUNT 2A 125V AXIAL", "Axial", ()), ("FUSE BOARD MOUNT 2A 125V RADIAL", "Radial", ()),
+    ("FUSE BRD MNT 2A 250VAC RADIAL", "Radial, Can", ()), ("PTC RESET FUSE 30V 1.1A RADIAL", "Radial", ()),
+    ("PTC RESET FUSE 60V 750MA", "Radial, Disc", ()), ("FUSE 2A 125V", "Through Hole", ()), ("FUSE 2A 125V", "2-Axial", ()),
+    ("FUSE 2A 125V", "Radial, 2 Leads", ()), ("FUSE 2A 125V TR5", "", ()), ("FUSE PCB MOUNT 2A 250V 8.5X8 TE5", "", ()),
+    ("Fuse Pico II 2A axial leads", "", ()), ("PTC Resettable Fuse 0.5A Radial Leaded", "", ()), ("Polyfuse THT", "", ()),
+    ("FUSE GLASS 5X20MM", "", ()), ("FUSE GLASS 2A 250VAC 5X20MM", "5mm x 20mm", ()), ("FUSE 2A 250VAC", "5mm x 20mm", ()),
+    ("FUSE CRTRDGE 2A 250VAC 5X20MM", "5mm x 20mm", ()), ("FUSE CART 2A 250VAC 5X20MM", "", ()),
+    ("FUSE CERAMIC 10A 250VAC 3AB 3AG", "3AB, 3AG, 1/4\" x 1-1/4\"", ()), ("FUSE 10A 250VAC", "1/4\" x 1-1/4\"", ()),
+    ("Fuse Cartridge 6.3x32", "", ()), ("FUSE 2A 125V", "Cartridge, Glass", ()), ("FUSE 2A 125V", "Cartridge", ()),
+    ("FUSE AUTO 10A 32VDC BLADE MINI", "Blade, Mini", ()), ("FUSE BLADE ATO 10A", "", ()), ("FUSE 2A 125V", "Blade", ()),
+    ("FUSE, AUTOMOTIVE, BLADE", "", ()), ("FUSE 2A 125V", "Bolt", ()), ("Fuse Link", "", ()), ("FUSE LINK 2A", "", ()),
+    ("FUSE 2A", "SOT-23", ()), ("FUSE 2A", "TO-220", ()),
+    # the BOM line's own words say it as well
+    ("FUSE BRD MNT 2A 125VAC 2SMD", "Nonstandard SMD", ("FUSE PTH ATO", "", "")),
+    ("FUSE 2A", "", ("Mini blade fuse", "", "")),
+    ("FUSE 2A", "", ("1A 250V AC DC Fuse Board Mount (Cartridge Style Excluded) Through Hole Radial, Rectangle", "", "")))
+
+PLAIN_TWO_PAD_FUSES = (    # every fuse of the 1000-part replay as its part search calls it (review t1_replay) ...
+    ("FUSE BOARD MOUNT 500MA 63VAC/VDC", "1206 (3216 Metric)", "0466.500NR", "Fuse"),
+    ("FUSE BRD MNT 1A 63VAC 63VDC 1206", "1206 (3216 Metric)", "0466001.NR", "Fuse"),
+    ("FUSE BRD MT 500MA 32VAC 32VDC", "0603 (1608 Metric)", "0467.500NR", "Fuse"),
+    ("FUSE BRD MNT 2A 125VAC/VDC 2SMD", "2-SMD, Square End Block", "0451002.MRL", "Fuse"),
+    ("FUSE BRD MNT 2A 125VAC/VDC 2SMD", "2-SMD, Square End Block with Holder", "0154002.DRT", "Fuse"),
+    ("PTC RESET FUSE 6V 500MA 1206", "1206 (3216 Metric), Concave", "1206L050YR", "Polyfuse"),
+    ("PTC RESET FUSE 15V 100MA 0603", "0603 (1608 Metric), Concave", "0603L010YR", "Polyfuse"),
+    ("PTC RESET FUSE 12V 1.5A 1812", "1812 (4532 Metric), Concave", "1812L150/12DR", "Polyfuse"),
+    ("PTC RESET FUSE 15V 500MA 1812", "1812 (4532 Metric), Concave", "MF-MSMF050-2", "Polyfuse"),
+    ("PTC RESET FUSE 6V 500MA 0805", "0805 (2012 Metric), Concave", "MF-PSMF050X-2", "Polyfuse"),
+    ("FUSE BOARD MOUNT 2A 32VDC 0603", "0603 (1608 Metric)", "SF-0603F200-2", "Fuse"),
+    ("PTC RESET FUSE 24V 500MA 1206", "1206 (3216 Metric), Concave", "0ZCJ0050AF2E", "Polyfuse"),
+    ("Surface Mount Fuses OMF 125V 1.25A", "", "3404.0010.11", "Fuse"),
+    # ... and as other distributors and BOMs word one
+    ("Surface Mount Fuses 125VAC 1A .078ohms 451 NANO2", "", "0451001.MRL", "Fuse"),
+    ("Resettable Fuses - PPTC 6V 0.5A 1206", "", "X", "Polyfuse"), ("FUSE SMD 2410 2A", "", "X", "Fuse"),
+    ("FUSE 2A 32V 0402", "0402 (1005 Metric)", "X", "Fuse"), ("Fuse 2-pin", "", "X", "Fuse"),
+    ("FUSE BRD MNT 2A", "Square End Block with Holder, 2-SMD", "X", "Fuse"), ("FUSE BRD MNT 2A 125VAC 2SMD", "2-SMD, J-Lead", "X", "Fuse"),
+    ("FUSE BRD MNT 500MA 600VAC/VDC 2SMD", "2-SMD, Square End Block", "X", "Fuse"))
+
+
+def test_a_thermal_leaded_cartridge_or_blade_fuse_is_not_a_plain_two_pad_fuse():
+    from ecadlib import stdparts as SP
+    for said, pkg, line in NOT_A_TWO_PAD_FUSE:
+        key, why = SP.fuse_part("F1", said, pkg, line, "X")
+        assert key is None, (said, pkg, line, key, why)
+
+
+def test_a_plain_chip_or_square_end_fuse_is_still_one():
+    from ecadlib import stdparts as SP
+    for said, pkg, mpn, want in PLAIN_TWO_PAD_FUSES:
+        assert SP.fuse_part("F1", said, pkg, (), mpn)[0] == want, (said, pkg, SP.fuse_part("F1", said, pkg, (), mpn))
+    # DigiKey's long description of a board-mount fuse says what it is not: "(Cartridge Style Excluded)"
+    long = "500 mA AC/DC 63 V Fuse Board Mount (Cartridge Style Excluded) Surface Mount 1206 (3216 Metric)"
+    assert SP.fuse_part("F1", "FUSE BOARD MOUNT 500MA 63VAC/VDC", "1206 (3216 Metric)", (long, "", "500mA"),
+                        "0466.500NR")[0] == "Fuse"
+    assert SP.fuse_part("F1", long, "", (), "0466.500NR")[0] == "Fuse"
