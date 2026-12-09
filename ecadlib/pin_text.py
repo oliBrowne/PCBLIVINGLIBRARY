@@ -151,6 +151,14 @@ def _joined_lines(text):
     return out
 
 
+# a row's name glued to the end of a description that wraps into the row (TI's "Pin Functions": "Ground pin ... the
+# ground terminal forGND 1 — controller circuit", "Connect 0.1 uF capacitor betweenVBST 6 O VBST and SW pins";
+# TPS563201, clear-rate run 2026-12-01: 4 of 6 pins found, the symbol held). Only a lower-case word of three letters
+# or more before an upper-case name, and only when there is text before it on the line: "nRESET", "xRST" and a name
+# that starts the line are never split.
+_GLUED = re.compile(r"^([a-z]{3,})([A-Z][A-Z0-9_+\-/#]{1,11})$")
+
+
 def _rows(text, at=None):
     """Lines of a page -> [(joined name candidates, [cells that are pin-number cells])]. at: a list that is given
     each row's line number (in _joined_lines)."""
@@ -169,12 +177,18 @@ def _rows(text, at=None):
             elif started:
                 break
         if len(nums) >= 2 and nums[0][0] == 0 and not nums[0][1][0].isdigit() and "," not in nums[0][1] \
-                and (nums[1][1].isdigit() or not nums[1][1]):
+                and (re.fullmatch(r"\d{1,3}(?:,\d{1,3})*", nums[1][1]) or not nums[1][1]):
             nums = nums[1:]                            # "A0 1 1 — 1": a pin NAMED like a ball, then its numbers
+            # ("L1 8, 9": TPS63020's inductor pins, a list of two numbers)
         while nums and not nums[-1][1]:
             nums.pop()
         if not any(c for _, c in nums):
             continue
+        k = nums[0][0] - 1
+        m = _GLUED.match(cells[k]) if k >= 1 else None
+        if m:                                          # "...terminal forGND 1 —": a wrapped description glued to the
+            cells = cells[:k] + [m.group(1), m.group(2)] + cells[k + 1:]   # row's name; the name is its own cell
+            nums = [(i + 1, c) for i, c in nums]
         rows.append((cells, nums))
         if at is not None:
             at.append(li)
@@ -672,7 +686,44 @@ def _quiet(quiet, pins, rows, col, pages, loose=(), cut=()):
     return None
 
 
-def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), bars=None, blank=False):
+# a pin table's row for the exposed pad, named with no number of its own (TI "PGND PowerPAD(TM) Power ground", "GND
+# Exposed Thermal Pad", "EP — Exposed pad"): a read numbers it one above the package's pins (TPS63020: PGND = 15)
+_EP_CELL = r"(?:PowerPAD|Power\s*Pad|Exposed\s+(?:Thermal\s+|Die\s+)?Pad|Thermal\s+Pad|EPAD|E\.?P\.?|PAD)(?![A-Za-z])"
+
+
+def _ep_pin(pins, pin_count=None):
+    """The read's exposed pad among `pins`, or None: the one pin numbered one above every other (and above the
+    package's pin count, when known), so a table that prints it by name only can still agree."""
+    nums = sorted((int(n), (n, nm)) for n, nm in pins if str(n).isdigit())
+    if len(nums) < 3 or nums[-1][0] != nums[-2][0] + 1 or len(nums) != len(pins):
+        return None
+    if re.fullmatch(r"N\.?C\.?|DNC|NIC|-+|", norm_name(nums[-1][1][1]), re.I):   # a no-connect is no exposed pad (an NC
+        return None                                                        # the table leaves out stays unconfirmed)
+    if isinstance(pin_count, int) and nums[-1][0] != pin_count + 1:
+        return None
+    if [k for k, _ in nums[:-1]] != list(range(1, nums[-1][0])):   # the others must be 1..N, each once
+        return None
+    return nums[-1][1]
+
+
+def _ep_printed(ep, texts):
+    """Does one of the agreeing table's pages print the exposed pad's name on a row that gives the exposed pad in place
+    of a number ("PGND PowerPAD(TM) Power ground", "EP Exposed Pad ...", "Exposed Thermal Pad GND")?"""
+    name = norm_name(ep[1])
+    for t in texts:
+        for line in str(t or "").splitlines():
+            cells = line.split()
+            if not cells:
+                continue
+            m = re.match(_EP_CELL, line.strip(), re.I)
+            if re.match(r"\s*\S+\s+" + _EP_CELL, line, re.I) and norm_name(cells[0]) == name:
+                return True                            # "PGND PowerPAD ..."
+            if m and name in {norm_name(c) for c in line.strip()[m.end():].split()[:2]}:
+                return True                            # "Exposed Pad GND ..."
+    return False
+
+
+def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), bars=None, blank=False, _ep=True):
     """page_texts: {page number: text}; pins: [(num, name)]; figures: [(page, text)] of pinout drawings
     (figure_lines), each read as a table of its own; bars: bar_rows for these pages, when there is a PDF (the bars
     drawn over active-low names: _marks); pin_count: the package's, when known; part: the part number,
@@ -681,6 +732,8 @@ def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), b
     module doc). A table elsewhere that names these pins otherwise but prints a pin number above this part's highest
     (TL074's 20-pin LCCC table after its 14-pin SOIC one) is another package's: it is not a doubt about this one."""
     pins = [(str(n).strip(), str(nm or "").strip()) for n, nm in pins or [] if str(n).strip()]
+    ep = _ep_pin(pins, pin_count) if _ep else None     # (from every pin: a no-connect left out is never the pad)
+    every = pins                                       # (the plain check below gets the no-connects too)
     most = max([int(n) for n, _ in pins if n.isdigit()] + [pin_count if isinstance(pin_count, int) else 0])
     # confirmed after the named ones agree (_quiet). blank: a pin with no name too (a datasheet read's symbol; not a
     # KiCad symbol's, which draws an op-amp's outputs and a gate's pins without a name)
@@ -691,6 +744,11 @@ def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), b
     units = sorted((page_texts or {}).items()) + [(pg, t) for pg, t in figures or ()]
     if not any(str(t or "").strip() for _, t in units):
         return {"status": "unchecked", "why": "the PDF has no text layer (scanned?)"}
+    if ep:                                             # the exposed pad, printed by name with no number: matched
+        v = check(page_texts, every, figures, pin_count, part, package, bars, blank, _ep=False)
+        if v["status"] in ("agreed", "disagreed") or v.get("doubt"):
+            return v                                   # (only when the plain check finds no table at all)
+        pins = [p for p in pins if p != ep]            # after the table that names the others agrees (_ep_printed)
     loose = loose_names(pins)
     mine = package_families(package)
     best, agreed, conflicts, at = None, None, [], None     # at: the agreeing table's rows, column and page(s)
@@ -760,6 +818,12 @@ def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), b
         conflicts = [(pg, miss) for pg, miss in conflicts           # 'Pin Functions: TL071x' beside the agreeing
                      if not _titled_for((page_texts or {}).get(pg))  # 'Pin Functions: TL072x': another device's table
                      or _is_part(_titled_for((page_texts or {}).get(pg)), part)]
+    if agreed is not None and ep and not _ep_printed(ep, [(page_texts or {}).get(pg) for pg in at[2]]):
+        return {"status": "unchecked", "page": agreed["page"],
+                "why": f"page {agreed['page']}'s table names {len(pins)} of {len(pins) + 1} pins: the exposed pad "
+                       f"{ep[1]}={ep[0]} is not printed as this part's exposed pad"}
+    if agreed is not None and ep:
+        agreed["pins"] += 1
     if agreed is not None:
         if conflicts:                                  # a table on another page names the same pins with other numbers:
             pg, miss = conflicts[0]                    # which table is this part's is not in the text, whichever came first
