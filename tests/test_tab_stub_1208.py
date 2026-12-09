@@ -153,3 +153,46 @@ def test_a_stub_is_released_only_on_the_datasheets_own_two_lead_name_and_an_empt
            "body_length": {"min": 9.65, "max": 10.67}}
     assert SP.stub_unconfirmed(c3d, "TO-263-2_TabPin1", [("1", "K"), ("2", "A"), ("3", "K")], "TO-263-2") is None
     assert SP.stub_unconfirmed(D2PAK, "nothing", IR, "TO-263-2") is None
+
+
+def test_a_read_named_with_the_boms_count_takes_the_cut_middle_lead_too():
+    # the 110 stand-in run 2026-12-08: the read named itself after the BOM's package hint, "TO-263-2", drew JEDEC's
+    # TO-263AB with leads 1 and 3 and the tab 4, and its pin table puts 2 and 4 on the drain: KiCad's TO-263-2 (tab 2),
+    # released on the datasheet's own two-lead name (before, no land fitted and the read's own pads were built)
+    named = dict(NO_STUB, name="TO-263-2", drawing="TO-263AB")
+    assert SP.identify_tab(named, IR, "TO-263-2")[0] == "TO-263-2"
+    assert SP.stub_unconfirmed(named, "TO-263-2", IR, "TO-263-2") is None
+    # without the two-lead name the land is built but waits for a person, as with a name that counts nothing
+    bare = dict(named, drawing=None)
+    assert SP.identify_tab(bare, IR, "TO-263-2")[0] == "TO-263-2"
+    assert "cut under the tab" in SP.identify_tab(bare, IR, "TO-263-2")[1]
+    assert SP.stub_unconfirmed(bare, "TO-263-2", IR, "TO-263-2")
+    # a drawn middle lead is still never dropped on that word: built, held
+    drawn = dict(D2PAK, name="TO-263-2", drawing="TO-263AB")
+    assert SP.stub_unconfirmed(drawn, SP.identify_tab(drawn, IR, "TO-263-2")[0], IR, "TO-263-2")
+    # a name that counts otherwise than the BOM keeps its own count (no stub), and no BOM count, no stub
+    assert SP.identify_tab(dict(NO_STUB, name="TO-263-3", drawing="TO-263AB"), IR, "TO-263-2")[0] != "TO-263-2"
+    assert SP.identify_tab(named, IR)[0] is None
+    assert SP.identify_tab(named, IR, "D2PAK")[0] is None
+
+
+def test_review_1208_the_boms_hint_repeated_by_the_read_is_not_the_datasheets_word():
+    # a read named "TO-263-2 (TO-263AB)" after a BOM's hint of the same words, leads 1 and 3 drawn, a regulator's pins:
+    # its full middle lead may be one the read missed, so the land is built but waits for a person
+    reg = [("1", "IN"), ("2", "GND"), ("3", "OUT"), ("4", "GND")]
+    echo = dict(NO_STUB, name="TO-263-2 (TO-263AB)")
+    got = SP.identify_tab(echo, reg, "TO-263-2 (TO-263AB)")[0]
+    assert got == "TO-263-2" and SP.stub_unconfirmed(echo, got, reg, "TO-263-2 (TO-263AB)")
+    # the datasheet's own drawing code still counts when the BOM does not say it
+    own = dict(NO_STUB, name="TO-263-2", drawing="TO-263AB")
+    assert SP.stub_unconfirmed(own, SP.identify_tab(own, reg, "TO-263-2")[0], reg, "TO-263-2") is None
+
+
+def test_review_1208_no_cut_middle_lead_for_a_sot223():
+    # SOT-223's middle lead is never cut: a read named with the BOM's count keeps KiCad's TabPin2 land, as before
+    sot = {"name": "SOT-223-3", "package_type": "gullwing", "tab": {"number": "2", "side": "R"},
+           "pin_positions": [{"number": n, "side": "L", "offset": o} for n, o in (("1", -2.3), ("2", 0.0), ("3", 2.3))],
+           "body_length": {"min": 6.3, "max": 6.7}}
+    pins = [("1", "GND"), ("2", "OUT"), ("3", "IN"), ("4", "OUT")]
+    assert SP.identify_tab(sot, pins, "SOT-223-3")[0] == "SOT-223-3_TabPin2"
+    assert SP.identify_tab(dict(sot, name="SOT-223"), pins, "SOT-223-3")[0] == "SOT-223-3_TabPin2"

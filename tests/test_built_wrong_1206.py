@@ -227,3 +227,36 @@ def test_round3_review_no_false_holds():
     dpak = _mod([(1, -2.28, 4.0, 1.2, 1.6), (3, 2.28, 4.0, 1.2, 1.6), (4, 0, -2.0, 6.4, 5.8)])
     read = {"package_type": "gullwing", "pin_count": 3, "pitch": {"nom": 4.56}}
     assert L.read_land_clash(dict(read, pin_count=4), dpak + "", "TO-252-3_TabPin4") is None
+
+
+# ------------------------------------------------------------------ real BOM sweep finds (2026-12-06)
+
+def _fuse_item(mpn, maker, land):
+    return {"parameters": [{"name": "Manufacturer Part Number", "value": mpn}, {"name": "Manufacturer", "value": maker}],
+            "footprint": {"source": land}, "source": {"footprint": land}}
+
+
+def test_littelfuse_thin_film_fuse_series_sizes():
+    from ecadlib import stdparts as SP
+    for mpn, want in (("0466.500NR", "1206"), ("0466001.NR", "1206"), ("0467.500NR", "0603"),
+                      ("0468003.NR", "1206"), ("0469005.NRHF", "1206")):
+        assert SP.mpn_size(mpn, "Littelfuse") == ("F", want), (mpn, SP.mpn_size(mpn, "Littelfuse"))
+
+
+def test_a_1206_fuse_on_a_bom_0603_land_holds():
+    from ecadlib import release_check as RC
+    assert "1206" in RC.chip_size_problem(_fuse_item("0468003.NR", "Littelfuse", "standard:Fuse:Fuse_0603_1608Metric"))
+    assert RC.chip_size_problem(_fuse_item("0468003.NR", "Littelfuse", "standard:Fuse:Fuse_1206_3216Metric")) is None
+
+
+def test_radial_ptc_series_on_an_smd_land_holds():
+    from ecadlib import release_check as RC, stdparts as SP
+    for mpn in ("MF-R300", "MF-RX110", "MF-RG300", "MF-RHT200", "MF-R050-0-99"):
+        assert SP.mpn_mount(mpn, "Bourns") == "THT", mpn
+    for mpn in ("MF-MSMF050-2", "MF-NSMF050-2", "MF-SM100", "MF-LSMF300X-2"):
+        assert SP.mpn_mount(mpn, "Bourns") is None, mpn
+    assert SP.mpn_mount("MF-R300", "Yageo") is None                   # another maker's number of that form
+    msg = RC.chip_size_problem(_fuse_item("MF-R300", "Bourns", "standard:Fuse:Fuse_1812_4532Metric"))
+    assert msg and "through-hole" in msg
+    assert RC.chip_size_problem(_fuse_item("MF-R300", "Bourns", "kicad:Fuse:Fuse_Bourns_MF-RHT300")) is None
+    assert RC.chip_size_problem(_fuse_item("MF-R300", "", "local:PTC_Radial_P5.08mm")) is None
