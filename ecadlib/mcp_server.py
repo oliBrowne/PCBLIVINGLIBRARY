@@ -412,6 +412,20 @@ TOOLS = [
                                                "description": "the extraction, matching the read's schema"},
                                     "replace": {"type": "boolean",
                                                 "description": "replace an answer already saved for this read (the next assistant_reads builds the part again)"}}}},
+    {"name": "put_datasheet",
+     "description": "Give ecadlib a part's datasheet PDF when a read says needs_pdf (ecadlib could not download it) or a "
+                    "part has no datasheet link, for an assistant that cannot save files itself (Claude Desktop, "
+                    "claude.ai). Pass part (its part number) or id (the read's id), and either url (a link to the PDF: "
+                    "ecadlib downloads it, with its usual checks) or content_base64 (the PDF itself, at most 24 MB). "
+                    "It must be a whole PDF that opens and names the part, else nothing is saved (a scan with no text "
+                    "is saved but said unconfirmed, and its part held for a person). "
+                    "Then call assistant_reads: the read is asked for again with the PDF's pages.",
+     "inputSchema": {"type": "object", "required": ["bom"],
+                     "properties": {"bom": {"type": "string"},
+                                    "part": {"type": "string", "description": "the part number (MPN) the PDF is for"},
+                                    "id": {"type": "string", "description": "or: the read's id from assistant_reads"},
+                                    "url": {"type": "string", "description": "an https link to the PDF"},
+                                    "content_base64": {"type": "string", "description": "or: the PDF's bytes, base64"}}}},
     {"name": "house_style_guide",
      "description": "Have the model write the house style guide priced by learn_house_style (ai true), after the user "
                     "agreed to that cost. approved_usd is the amount they said yes to. Costs money.",
@@ -899,6 +913,19 @@ def call_tool(ws, name, args, progress=None):
                                               args.get("page_text") is not False))
         if name == "assistant_answer":
             return ws.assistant_answer(args["bom"], args["id"], args["answer"], args.get("replace") is True)
+        if name == "put_datasheet":
+            import base64, binascii
+            data = args.get("content_base64")
+            if data is not None:
+                if len(data) > ws.PUT_MAX * 4 // 3 + 8:
+                    raise ValueError(f"content_base64 is more than {ws.PUT_MAX >> 20} MB, more than a read can use: nothing saved")
+                try:
+                    data = base64.b64decode(re.sub(r"\s+", "", data), validate=True)
+                except (binascii.Error, ValueError):
+                    raise ValueError("content_base64 is not valid base64: nothing saved")
+            if args.get("url") is not None and _opts(ws).confine:
+                _check_url("url", str(args["url"]).strip())
+            return ws.put_datasheet(args["bom"], args.get("part"), args.get("id"), args.get("url"), data)
         if name == "house_style_guide":
             return ws.style_guide(args["approved_usd"], args.get("over_limit_ok") is True,
                                   args.get("price_unknown_ok") is True, args.get("model") or None, progress)
@@ -1085,8 +1112,10 @@ def _handout(h):
     if info.get("needs_pdf") and not info.get("broken_pdf"):   # (a broken PDF was got: not "the site refused" it)
         head.append(f"No PDF yet: ecadlib could not get this part's datasheet (the site refused its download, the "
                     f"link is dead, or the server runs --offline). If you can, download it from its link and save it "
-                    f"as {info['needs_pdf']}, then call assistant_reads again: the read is then asked for again with "
-                    "the PDF's pages. Otherwise leave this read unanswered and tell the user which PDF to save there.")
+                    f"as {info['needs_pdf']}; if you cannot save files, call put_datasheet with bom, this id and url "
+                    "(a link to the PDF) or content_base64 (the PDF itself). Then call assistant_reads again: the read "
+                    "is then asked for again with the PDF's pages. Otherwise leave this read unanswered and tell the "
+                    "user which PDF to save there.")
     if info["kind"] == "check":
         head.append("This is the second read of the cross-check: read the pages afresh and do not reuse or copy your "
                     "first answer for this part (a copied answer agrees with any mistake). If you can, have a sub-agent "
@@ -1136,7 +1165,8 @@ Rules:
 - Free datasheet reads (no API key): you read the datasheets yourself. assistant_reads lists the reads a BOM still owes
   (it runs the librarian, never pays); for each, assistant_read hands you the task, the pages as pictures, their text
   and the answer schema; read them and call assistant_answer with one JSON object; then assistant_reads again until
-  nothing is waiting. A read whose kind is "check" is the cross-check: answer it afresh, never by copying your first
+  nothing is waiting. A read with needs_pdf has no pages yet: save the PDF at that path, or pass it to put_datasheet
+  (a link or the PDF itself) if you cannot save files. A read whose kind is "check" is the cross-check: answer it afresh, never by copying your first
   answer (a sub-agent or fresh session is best). Pass schema=false after the first read (same schema_id) to save room.
   An answered read listed in not_built built no part: it says why. Fix the answer (assistant_answer, replace true)
   where the pages show what is wrong or missing; where they do not, leave the part held and tell the user why.
@@ -1169,16 +1199,16 @@ READ_ONLY = {"workspace_info", "triage_history", "preview_footprint", "held_part
 DESTRUCTIVE = {"approve_footprint", "preview_symbol", "find_duplicates", "upkeep_run", "altium365_push",
                "save_rules", "apply_house_style", "house_style",
                "file_formats", "kicad_install", "altium_dblib_sync", "altium_put_in"}
-OPEN_WORLD = {"triage_bom", "part_candidates", "librarian_run", "assistant_reads", "datasheet_batch", "datasheet_estimate", "ai_quote",
+OPEN_WORLD = {"triage_bom", "part_candidates", "librarian_run", "assistant_reads", "put_datasheet", "datasheet_batch", "datasheet_estimate", "ai_quote",
               "ai_read", "house_style_guide", "learn_house_style", "apply_house_style", "visual_check", "altium365_push",
               "upkeep_run", "kicad_install", "altium_put_in"}
-# --tools core: the BOM-to-library flow in 26 tools, for small models that lose their way among 50. It ends with the
+# --tools core: the BOM-to-library flow in 27 tools, for small models that lose their way among 50. It ends with the
 # library in the tool: altium365_push (Altium 365), kicad_install (KiCad: it exports too) or altium_dblib_sync (an
 # Altium DbLib folder). export_altium_dblib, kicad_dblib and tool_packages only write copies into the workspace for a
 # person to bring in by hand; a small model is better off without three more ways to the same place.
 CORE = ["workspace_status", "workspace_info", "doctor", "upload_bom", "triage_bom", "librarian_run", "job_status", "held_parts",
         "library_parts", "part_candidates", "choose_part", "release_check", "approval_status", "approve_part",
-        "ai_quote", "ai_read", "assistant_reads", "assistant_read", "assistant_answer", "list_example_specs", "preview_footprint", "approve_footprint", "altium365_plan",
+        "ai_quote", "ai_read", "assistant_reads", "assistant_read", "assistant_answer", "put_datasheet", "list_example_specs", "preview_footprint", "approve_footprint", "altium365_plan",
         "altium365_push", "kicad_install", "altium_dblib_sync"]
 PROGRESS = {"librarian_run", "ai_read", "assistant_reads", "house_style_guide", "learn_house_style"}   # take progress= (and can be stopped)
 WORDS = {"bom": "BOM", "ai": "AI", "altium365": "Altium 365", "a365": "Altium 365", "kicad": "KiCad", "dblib": "DbLib"}
