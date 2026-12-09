@@ -1,0 +1,793 @@
+"""Further ways of READING the same evidence pin_text reads: the datasheet's own text layer. No model, no network.
+
+check_pdf(pdf_bytes, pins, ...) is pin_text.check_pdf first. Where that verdict is "unchecked" WITHOUT a doubt (no pin
+table found in the text as pypdf hands it over), the further readers below are tried in turn, and only an "agreed"
+from one of them counts: a doubt or a disagreement that only a further reader sees leaves the verdict "unchecked" as
+it was (never "disagreed", never "agreed"). A "disagreed" or a doubt from the plain check always stands.
+
+  visual lines   pypdf follows the PDF's content stream, which glues a table's cells ("422" for three number cells,
+                 "1V DD", "7T 2 OUT") and spaces out a name's letters ("A L E R T"). visual_texts() builds each page's
+                 text again from where the glyphs are printed (pypdfium2's character boxes): characters on one
+                 baseline make a line, a gap wider than a fraction of the type size starts a new cell. The SAME
+                 pin_text.check then runs on it, every guard unchanged.
+  device column  a pin table with one number column per DEVICE of a family (MCP6001 | MCP6001R | MCP6001U, OPA350 |
+                 OPA2350): this part's column is the one under the longest printed device name that begins its part
+                 number. The other devices' number cells are taken out of the page's lines (by where they stand under
+                 the header's names) and the same check runs on what is left: nothing of another device's column is
+                 used. See _own_column for what makes a line such a header.
+  pin lists      "NAME (Pin N): ..." / "NAME (Pins 3, 5, 8): ..." paragraphs (Linear / Analog Devices; a device
+                 qualifier "(Pin 6 - LTC6655LN)" picks the entry of this part's device) and "N: Name" / "N. Name" /
+                 "N) Name" lists under a heading with "Pin" in it (Toshiba's couplers), read as the pin table they
+                 are when they give exactly this part's pin numbers, each once (_listed_pins).
+  crystal pads   a crystal's or resonator's sheet has no pin table: a note ("#2 and #4 are connected to the cover"), a
+                 terminal list ("(1) Input (2) GND (3) Output") or the connection drawing's labels say which pads
+                 are the crystal's. crystal_pads() reads each pad's role from them and the symbol must give the same
+                 role to every pad. Asked only for a part the part search's description calls a crystal.
+
+Before any of that, a pinout drawing that pin_text's figure reader read only in part (fewer numbers paired than the
+symbol has pins) and that agrees with the symbol on every pair it did read is left out of the plain check: with one
+name on several pins (GND on 3, 4, 5 and 8) its unread numbers counted as "printed with other numbers", a false
+"disagreed" (LTC6655). A part-read drawing that pairs any number with another name stays in, and still disagrees.
+"""
+import re
+
+from . import pin_text as PT
+
+PAGES = 80                # as pin_text.page_texts: the pages a pin table is looked for on
+GAP = 0.15                # of the type size: a wider gap between two characters on a line is a space (a word space is
+#                           0.25 to 0.33 of it, the room between two letters of a word under 0.1)
+LINE = 0.45               # of the type size: characters whose middles are nearer than this are on one line (a
+#                           subscript sits about 0.25 lower, the next line of a table a whole size)
+_VISUAL = {}              # sha256 of a PDF -> visual_texts (the last few PDFs)
+_BREAK_HYPHEN = (chr(0xFFFE), chr(2))            # how pdfium gives a hyphen it takes for a word break
+_NO_CHAR = "\r\n\x00" + chr(0xFFFE) + chr(0xFFFF)
+
+
+def _page_chars(tp, raw):
+    """A text page's characters as (x0, x1, middle y, type size, character, index), in the frame the page's text is
+    read in, and that frame (along, down): the page directions a line runs in and the next line lies in.
+    The box is the character's advance box (pdfium's 'loose' box): two letters of one word touch, whatever ink each
+    has. A real space of the text is kept as ' ' (it ends a cell however narrow it is set); spaces pdfium made up are
+    not. Text is read in ONE direction per page: upright when half of the page's characters or more are; turned a
+    quarter or half turn when two thirds of them are turned that one way (a pin table set landscape on a portrait
+    page: the PSoC 4200's), and then the upright rest (a running header) is left out. Text turned any other way (a
+    QFN drawing's top row on an upright page) is left out, as pin_text.glyph_runs leaves it out."""
+    import math
+    n = tp.count_chars()
+    text = tp.get_text_range(0, n) if n else ""
+    if len(text) != n:                                 # a character outside the basic plane: one by one
+        text = [tp.get_text_range(k, 1) for k in range(n)]
+    seen = []                                          # (turn 0-3, box, character, index)
+    for k in range(n):
+        c = text[k]
+        if c in _BREAK_HYPHEN and not raw.FPDFText_IsGenerated(tp.raw, k):
+            c = "-"                                    # a '-' that ends a line of the stream ('VIN-' in a table's cell):
+            #                                            pdfium hands it over as a word-break hyphen
+        if not c or c in _NO_CHAR:
+            continue
+        if not c.strip() and raw.FPDFText_IsGenerated(tp.raw, k):
+            continue
+        q = raw.FPDFText_GetCharAngle(tp.raw, k) / (math.pi / 2)
+        if abs(q - round(q)) > 0.02:                   # not a quarter turn: slanted text
+            continue
+        box = tp.get_charbox(k, loose=True)
+        if box[3] - box[1] <= 0 or box[2] < box[0]:
+            box = tp.get_charbox(k)
+            if box[3] - box[1] <= 0 or box[2] < box[0]:
+                continue
+        seen.append((int(round(q)) % 4, box, c if c.strip() else " ", k))
+    upright = ((1, 0), (0, -1))
+    inked = [s for s in seen if s[2] != " "]
+    if not inked:
+        return [], upright
+    count = [sum(1 for s in inked if s[0] == t) for t in range(4)]
+    turn = 0
+    if 2 * count[0] < len(inked):
+        turn = max(range(4), key=lambda t: count[t])
+        if not turn or 3 * count[turn] < 2 * len(inked):
+            turn = 0                                   # no one direction: the upright text only
+    mine = [s for s in seen if s[0] == turn]
+    along = (1, 0)
+    if turn:                                           # which way the turned text runs, from the text itself: the step
+        votes = {}                                     # from each character to the next one of its word
+        for a, b in zip(mine, mine[1:]):
+            if b[3] != a[3] + 1 or a[2] == " " or b[2] == " ":
+                continue
+            dx = (b[1][0] + b[1][2] - a[1][0] - a[1][2]) / 2
+            dy = (b[1][1] + b[1][3] - a[1][1] - a[1][3]) / 2
+            step = (0, 1 if dy > 0 else -1) if abs(dy) >= abs(dx) else (1 if dx > 0 else -1, 0)
+            votes[step] = votes.get(step, 0) + 1
+        if not votes:
+            return [], upright
+        along = max(votes, key=votes.get)
+        if 5 * votes[along] < 4 * sum(votes.values()):
+            return [], upright
+    frame = (along, (along[1], -along[0]))             # the next line lies a quarter turn clockwise of the text's run
+    out = []
+    for _, box, c, k in mine:
+        x0, y0, x1, y1 = _framed(box, frame)
+        if y1 - y0 > 0:
+            out.append((x0, x1, (y0 + y1) / 2, y1 - y0, c, k))
+    return out, frame
+
+
+def _framed(box, frame):
+    """A box in page points -> (x0, y0, x1, y1) in the frame the page's text is read in (upright text: unchanged)."""
+    (ax, ay), (dx, dy) = frame
+    xs = [x * ax + y * ay for x in (box[0], box[2]) for y in (box[1], box[3])]
+    ys = [-(x * dx + y * dy) for x in (box[0], box[2]) for y in (box[1], box[3])]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def _lines(chars):
+    """Characters -> lines, top to bottom, each its characters left to right. A character joins the line whose
+    middle is nearest, within LINE of the larger type size of the two; a line's middle is that of its largest type
+    (a superscript note mark printed first does not set it)."""
+    lines = []                                         # [middle y, size, [chars]]
+    for ch in sorted(chars, key=lambda r: (-r[2], r[0])):
+        if ch[4] == " ":
+            continue
+        best = None
+        for ln in lines[-6:]:                          # sorted top to bottom: only the last lines can be near
+            d = abs(ln[0] - ch[2])
+            if d <= LINE * max(ln[1], ch[3]) and (best is None or d < best[0]):
+                best = (d, ln)
+        if best is None:
+            lines.append([ch[2], ch[3], [ch]])
+            continue
+        ln = best[1]
+        ln[2].append(ch)
+        if ch[3] > 1.05 * ln[1]:
+            ln[0], ln[1] = ch[2], ch[3]
+    for sp in (ch for ch in chars if ch[4] == " "):    # a real space, on the line it is printed in
+        for ln in lines:
+            if abs(ln[0] - sp[2]) <= LINE * max(ln[1], sp[3]):
+                ln[2].append(sp)
+                break
+    return [sorted(ln[2], key=lambda r: (r[0], r[1])) for ln in sorted(lines, key=lambda l: -l[0])]
+
+
+def _words(chars):
+    """One line's characters, left to right -> its words, each the list of its characters: a new word where a real
+    space is printed or where the gap to the character before is wider than GAP of the type size."""
+    out, prev, fresh = [], None, True
+    for ch in chars:
+        x0, x1, size, c = ch[0], ch[1], ch[3], ch[4]
+        if c == " ":
+            fresh = True
+            continue
+        if fresh or prev is None or x0 - prev[0] > GAP * max(size, prev[1]):
+            out.append([])
+        out[-1].append(ch)
+        fresh = False
+        if prev is None or x1 >= prev[0]:
+            prev = (x1, size)
+    return out
+
+
+def _line_text(chars):
+    """One line's characters -> its text, a space between its words."""
+    return " ".join("".join(ch[4] for ch in w) for w in _words(chars))
+
+
+def _open(pdf_bytes):
+    import pypdfium2 as pdfium
+    import pypdfium2.raw as raw
+    return pdfium.PdfDocument(bytes(pdf_bytes)), raw
+
+
+def visual_texts(pdf_bytes, limit=PAGES):
+    """{page: text} of a PDF as its pages show it: each line of text is one printed line, read left to right, its
+    cells apart (pypdfium2's character boxes; see the module doc and _page_chars). {} when the PDF cannot be read."""
+    import hashlib
+    if not pdf_bytes:
+        return {}
+    key = (hashlib.sha256(bytes(pdf_bytes)).hexdigest(), limit)
+    if key in _VISUAL:
+        return dict(_VISUAL[key])
+    try:
+        doc, raw = _open(pdf_bytes)
+    except Exception:
+        return {}
+    out = {}
+    try:
+        for i in range(min(len(doc), limit)):
+            try:
+                chars, _ = _page_chars(doc[i].get_textpage(), raw)
+                out[i + 1] = "\n".join(t for t in (_line_text(ln) for ln in _lines(chars)) if t)
+            except Exception:
+                out[i + 1] = ""
+    finally:
+        doc.close()
+    if len(_VISUAL) > 4:
+        _VISUAL.clear()
+    _VISUAL[key] = out
+    return dict(out)
+
+
+class _Turned:
+    """A page (or one of its top-level objects) as pdf_overline._bars reads it, with every point placed in the frame
+    the page's text is read in: _bars finds the strokes that lie ALONG the text, whichever way the text runs."""
+
+    def __init__(self, inner, frame):
+        self._inner, self._frame = inner, frame
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+    def get_objects(self, *a, **k):
+        for o in self._inner.get_objects(*a, **k):
+            yield _Turned(o, self._frame) if not getattr(o, "level", 0) else o
+
+    def get_matrix(self):
+        from . import pdf_overline as OV
+        (ax, ay), (dx, dy) = self._frame
+        m = OV._then(self._inner.get_matrix().get(), (ax, -dx, ay, -dy, 0, 0))
+        return type("Placed", (), {"get": staticmethod(lambda: m)})()
+
+
+def visual_bars(pdf_bytes, pages):
+    """pin_text.bar_rows for the page's printed lines: {page: lines}, each line its words left to right, [(x, word,
+    barred)], the words as visual_texts splits them (bar_rows takes pdfium's own words, which follow the content
+    stream: a column of pin numbers written in one go is one word there, '12345678', and the bar over a name on the
+    row of pin 6 is then not found). barred as bar_rows says it: a thin line drawn over the word (over its own letters
+    when a smaller subscript follows), a font that draws the bar, or overline characters in the text. {} when the
+    PDF cannot be read."""
+    try:
+        import ctypes
+        from . import pdf_overline as OV
+        doc, raw = _open(pdf_bytes)
+    except Exception:
+        return {}
+    out = {}
+    try:
+        for p in pages:
+            if not isinstance(p, int) or not 1 <= p <= len(doc):
+                continue
+            try:
+                page = doc[p - 1]
+                tp = page.get_textpage()
+                chars, frame = _page_chars(tp, raw)
+                drawn = OV._bars(page if frame[0] == (1, 0) else _Turned(page, frame))
+                buf, flags = ctypes.create_string_buffer(256), ctypes.c_int()
+
+                def font_bar(k):
+                    raw.FPDFText_GetFontInfo(tp.raw, k, buf, 256, ctypes.byref(flags))
+                    return bool(OV.FONT_BAR.search(buf.value.decode("latin-1", "replace")))
+
+                def under(word):
+                    box = [_framed(tp.get_charbox(ch[5]), frame) for ch in word]
+                    held = type("Boxes", (), {"get_charbox": staticmethod(lambda i: box[i])})
+                    return bool(box) and OV._under_bar(held, drawn, 0, len(box))
+                lines = []
+                for ln in _lines(chars):
+                    row = []
+                    for word in _words(ln):
+                        text = "".join(ch[4] for ch in word)
+                        core = [ch for ch in word if ch[4] not in "̅¯"]
+                        if not re.search(r"[A-Za-z0-9]", text) or not core:
+                            row.append((word[0][0], text, False))
+                            continue
+                        head = next((k for k, ch in enumerate(core) if ch[3] < 0.9 * core[0][3]), len(core))
+                        barred = bool(re.search("[̅¯]", text)) or all(font_bar(ch[5]) for ch in core) \
+                            or bool(drawn) and under(core) \
+                            or bool(drawn) and 0 < head < len(core) and all(ch[3] < 0.9 * core[0][3] for ch in core[head:]) \
+                            and under(core[:head])
+                        row.append((word[0][0], re.sub("[̅¯]", "", text) if barred else text, barred))
+                    if row:
+                        lines.append(row)
+                out[p] = lines
+            except Exception:
+                continue
+    finally:
+        doc.close()
+    return out
+
+
+def _visual(pdf_bytes, pins, kw):
+    """Reader 1: the same check on the page's printed lines, the bars over active-low names read on those lines too.
+    The pinout drawings (page_figures) are not read again: the plain check has read them, and one that agreed or
+    raised a doubt ended the matter there."""
+    texts = visual_texts(pdf_bytes)
+    if not any(str(t or "").strip() for t in texts.values()):
+        return None
+    v = PT.check(texts, pins, bars=lambda pages: visual_bars(pdf_bytes, pages), **kw)
+    if v.get("status") == "agreed":
+        v["via"] = "the page's printed lines"
+    return v
+
+
+def visual_lines(pdf_bytes, pages):
+    """{page: lines} for the 1-based pages: each printed line its words left to right, [(x0, x1, word, type size)]
+    in the frame the page's text is read in (visual_texts is these words joined). {} when the PDF cannot be read."""
+    try:
+        doc, raw = _open(pdf_bytes)
+    except Exception:
+        return {}
+    out = {}
+    try:
+        for p in pages:
+            if not isinstance(p, int) or not 1 <= p <= len(doc):
+                continue
+            try:
+                chars, _ = _page_chars(doc[p - 1].get_textpage(), raw)
+                out[p] = [[(w[0][0], max(ch[1] for ch in w), "".join(ch[4] for ch in w), max(ch[3] for ch in w))
+                           for w in _words(ln)] for ln in _lines(chars)]
+            except Exception:
+                continue
+    finally:
+        doc.close()
+    return out
+
+
+_DEVICE_WORD = re.compile(r"[A-Z]{1,6}\d{2,}[A-Za-z0-9]*")       # a device name as a header prints it (pin_text._DEVICE)
+_HEAD_WORD = re.compile(r"(?i)^(?:PINS?|NAMES?|NO\.?|NUMBER|SYMBOL|FUNCTION|DESCRIPTION|TYPE|I/O|DEVICE)$")
+_PLAIN_CELL = re.compile(r"^\d{1,3},?$")                           # a pin number, or one of a list ('1,' of '1, 5, 8')
+_LIST_NAME = re.compile(r"(?<=[^\d\s,]),$")                       # 'VOUT,' of a name cell that lists 'VOUT, VOUTA'
+
+
+def device_of(names, part):
+    """The one printed device name that is this part's: the longest of `names` that begins the part number (letters
+    and digits compared; an X in a printed name stands for any one character, 'MCP41X1'; a trailing lower-case x is
+    the name's own wildcard, 'TL071x'). None when no name begins it, or when the longest one is printed twice (one
+    device over two columns: which is this part's is not in the name)."""
+    p = re.sub(r"[^A-Z0-9]", "", str(part or "").upper())
+
+    def key(name):
+        return re.sub(r"[^A-Z0-9]", "", re.sub(r"x+$", "", str(name)).upper())
+
+    def begins(name):
+        n = key(name)
+        return 4 <= len(n) <= len(p) and all(a == b or a == "X" for a, b in zip(n, p))
+    hits = [n for n in names if begins(n)]
+    if not hits:
+        return None
+    best = max(len(key(n)) for n in hits)
+    longest = [n for n in hits if len(key(n)) == best]
+    return longest[0] if len(longest) == 1 else None
+
+
+NEAR_HEADER = 8           # printed lines: a table's first row stands at most this far under its header
+
+
+def _device_header(line):
+    """The device names of a line that may be a pin table's header with one number column per device, as (x0, x1,
+    name, size), or None. Such a line prints two or more different device names, each a word of its own (a title
+    that lists the family, 'OPA350, OPA2350, OPA4350', has commas), and nothing else but header words (NAME, NO.,
+    I/O, DESCRIPTION ...) and package names ('OPA4350 SO-14'). Whether it IS a table's header, the rows under it
+    say (_own_column)."""
+    devs = [w for w in line if _DEVICE_WORD.fullmatch(w[2]) and not PT._family(w[2])]
+    if len({w[2] for w in devs}) < 2:
+        return None
+    if any(not (w in devs or _HEAD_WORD.match(w[2]) or PT._family(w[2]) or PT.package_words(w[2])) for w in line):
+        return None
+    return devs
+
+
+def _own_column(lines, part):
+    """A page's printed lines (visual_lines) -> (the page's text with the other devices' number cells taken out, this
+    part's device name as the header prints it), or None when the page has no pin table headed by device names with
+    one that is this part's (device_of).
+    Below the header, a number cell (or a dash) that stands under the header's device and package names is this
+    part's when its middle is under this part's own name (give or take one type size) and nearer to it than to any
+    other device's name, and another device's otherwise: those are left out. Everything else on the line stays (the row's name, type, description). Refused
+    (None) on anything unusual: a header name with no column of cells under it (the line is a title, not a header),
+    the first row far under the header, this part's name printed over two cells of one row that are not one list
+    ('1, 5, 8'), a name of the header overlapping this part's, fewer than two rows with a cell of this part's."""
+    for i, line in enumerate(lines):
+        devs = _device_header(line)
+        if not devs:
+            continue
+        name = device_of([w[2] for w in devs], part)
+        mine = next((w for w in devs if w[2] == name), None) if name else None
+        if mine is None:
+            continue
+        room = mine[3]
+        if any(w is not mine and w[0] < mine[1] and w[1] > mine[0] for w in devs):
+            return None
+        heads = [w for w in line if w in devs or PT._family(w[2]) or PT.package_words(w[2])]
+        left, right = min(w[0] for w in heads) - room, max(w[1] for w in heads) + room
+        out, rows, under, first = [" ".join(w[2] for w in ln) for ln in lines[:i + 1]], 0, {}, None
+        for k, ln in enumerate(lines[i + 1:], i + 1):
+            if _device_header(ln):                     # another table headed by devices: not read here
+                out += [" ".join(w[2] for w in rest) for rest in lines[k:]]
+                break
+            keep, own = [], []
+            for w in ln:
+                mid = (w[0] + w[1]) / 2
+                cell = w[2] in PT.EMPTY or bool(_PLAIN_CELL.match(w[2]))
+                if cell and left <= mid <= right:
+                    away = sorted((max(d[0] - mid, mid - d[1], 0), d is not mine, n) for n, d in enumerate(devs))
+                    under[away[0][2]] = under.get(away[0][2], 0) + 1
+                    if not away[0][1] and away[0][0] <= room and away[1][0] > away[0][0]:   # nearest to this part's
+                        keep.append(w[2])
+                        own.append(w[2])
+                    elif devs[away[0][2]] is mine or away[1][0] <= away[0][0] and devs[away[1][2]] is mine:
+                        return None                    # by this part's name but not under it: a second column of its
+                    continue                           # device (two packages), or a table that is not set in columns
+                keep.append(w[2])
+            if any(not c.endswith(",") for c in own[:-1]):
+                return None                            # two cells under this part's name on one row
+            if own:
+                rows += 1
+                first = k if first is None else first
+                keep = [_LIST_NAME.sub("", c) for c in keep]
+            out.append(" ".join(keep))
+        if rows >= 2 and first - i <= NEAR_HEADER and all(under.get(d, 0) >= 2 for d in range(len(devs))):
+            return "\n".join(out), name
+    return None
+
+
+def _device_column(pdf_bytes, pins, kw):
+    """Reader 2: the same check on the printed lines with the other devices' columns taken out (_own_column). Only
+    an agreement on such a page counts."""
+    if not kw.get("part"):
+        return None
+    texts = visual_texts(pdf_bytes)
+    likely = [p for p, t in sorted(texts.items())
+              if any(len(set(_DEVICE_WORD.findall(ln))) >= 2 for ln in str(t or "").splitlines())]
+    if not likely:
+        return None
+    lines, cut = visual_lines(pdf_bytes, likely), {}
+    for p in likely:
+        got = _own_column(lines.get(p) or [], kw["part"])
+        if got:
+            texts[p], cut[p] = got
+    if not cut:
+        return None
+    v = PT.check(texts, pins, bars=lambda pages: visual_bars(pdf_bytes, pages), **kw)
+    if v.get("status") != "agreed" or v.get("page") not in cut:
+        return None
+    v["via"] = f"the page's printed lines, the {cut[v['page']]} column of its pin table (the header names one device per column)"
+    return v
+
+
+_DASH = "–—−-"
+_PROSE = re.compile(r"^\s*(?P<name>[A-Za-z~/#+\-][A-Za-z0-9_+\-/~#.]{0,15})\s*\(\s*Pins?\s+"
+                    r"(?P<nums>\d{1,3}(?:\s*(?:,\s*and|,|and)\s*\d{1,3})*)\s*"
+                    r"(?:[" + _DASH + r"]\s*(?P<dev>[A-Z]{1,6}\d{2,}[A-Za-z0-9]*)\s*)?\)\s*:")
+_PROSE_ANY = re.compile(r"\(\s*Pins?\s+\d")              # any '(Pin 3' / '(Pins 3' on a line: an entry, read or not
+_LISTED = re.compile(r"^\s*(?P<num>\d{1,3})\s*[:.)]\s+(?P<name>[A-Za-z~/#+\-][A-Za-z0-9_+\-/~#.]*(?: [A-Za-z0-9_+\-/~#.]+){0,2})\s*$")
+_PIN_HEADING = re.compile(r"(?i)\bpins?\b")
+HEADING_ABOVE = 3         # printed lines: a numbered pin list starts at most this far under its 'Pin ...' heading
+
+
+def _listed_pins(text, numbers, part=None):
+    """A page's text -> (its pin list written as a table, 'N NAME' a line; what kind of list), or None.
+    numbers: this part's pin numbers; the list must give exactly these, each once, else None (a list of some of the
+    pins, of another package's pins, a second list on the page: nothing).
+    (a) paragraphs that begin 'NAME (Pin N):' / 'NAME (Pins 3, 5, 8):'. An entry may be for one device of the family
+        ('(Pin 6 - LTC6655LN)'): the entries of this part's device are read (device_of: the longest such name that
+        begins the part number), the other devices' are not; qualifiers with none that is this part's: None. A
+        line with '(Pin N' that is not read as an entry ('(Pin 3/Pin 5)': two packages) refuses the page.
+    (b) lines 'N: Name' / 'N. Name' / 'N) Name' (a name of up to three words and nothing after it), one after the
+        other, numbered 1, 2 ... in order, the first at most HEADING_ABOVE lines under a line with the word Pin (a
+        features list, numbered sections: no such heading, or text after the names, or not this part's count)."""
+    want = sorted(str(n) for n in numbers)
+    lines = str(text or "").splitlines()
+    found = [m for m in (_PROSE.match(ln) for ln in lines) if m]
+    if found:
+        if sum(1 for ln in lines if _PROSE_ANY.search(ln)) != len(found):
+            return None
+        devs = sorted({m.group("dev") for m in found if m.group("dev")})
+        mine = device_of(devs, part) if devs else None
+        if devs and not mine:
+            return None
+        rows = [(n, m.group("name")) for m in found if not m.group("dev") or m.group("dev") == mine
+                for n in re.findall(r"\d{1,3}", m.group("nums"))]
+        if sorted(n for n, _ in rows) != want:
+            return None
+        return "PIN NAME\n" + "\n".join(f"{n} {nm}" for n, nm in rows), "pin list ('NAME (Pin N): ...')"
+    got = [_LISTED.match(ln) for ln in lines]
+    blocks, k = [], 0
+    while k < len(lines):
+        if got[k] and got[k].group("num") == "1":
+            j = k
+            while j + 1 < len(lines) and got[j + 1] and int(got[j + 1].group("num")) == j + 1 - k + 1:
+                j += 1
+            blocks.append((k, j))
+            k = j + 1
+        else:
+            k += 1
+    full = [(a, b) for a, b in blocks if [str(i) for i in range(1, b - a + 2)] == sorted(want, key=int)
+            and any(_PIN_HEADING.search(ln) for ln in [x for x in lines[:a] if x.strip()][-HEADING_ABOVE:])] \
+        if all(n.isdigit() for n in want) else []
+    if len(full) != 1 or len([1 for a, b in blocks if b - a + 1 == len(want)]) != 1:
+        return None
+    a, b = full[0]
+    return "PIN NAME\n" + "\n".join(f"{got[i].group('num')} {got[i].group('name')}" for i in range(a, b + 1)), \
+        "pin list ('N: Name' lines under a pin heading)"
+
+
+def _pin_lists(pdf_bytes, pins, kw):
+    """Reader 3: the same check with a page's pin list (_listed_pins) read as its table. The text as pypdf gives it
+    first (a two-column page keeps its paragraphs there), then the page's printed lines."""
+    numbers = [str(n).strip() for n, _ in pins if str(n).strip()]
+    for texts, bars in ((PT.page_texts(pdf_bytes), lambda pages: PT.bar_rows(pdf_bytes, pages)),
+                        (visual_texts(pdf_bytes), lambda pages: visual_bars(pdf_bytes, pages))):
+        said = {}
+        for p, t in sorted(texts.items()):
+            got = _listed_pins(t, numbers, kw.get("part"))
+            if got:
+                texts[p], said[p] = got
+        if not said:
+            continue
+        v = PT.check(texts, pins, bars=bars, **kw)
+        if v.get("status") == "agreed" and v.get("page") in said:
+            v["where"], v["via"] = said[v["page"]], "the page's text"
+            return v
+    return None
+
+
+# ---------------------------------------------------------------- crystals and resonators: the pads' roles in the text
+# A crystal's sheet has no pin table. It says which pads are the crystal's in a note under the connection drawing
+# ("#2 and #4 are connected to the cover.", "Pin 2 and 3 are not connected to the GND (Floating)", "#1, #3 : X'tal"),
+# in a terminal list ("(1) Input (2) GND (3) Output", a ceramic resonator) or in the drawing's own labels (GND / HOT
+# beside "#4" "#3" "#1" "#2"). Pad numbers count only where they are MARKED as such ("#2", "Pin 2", "(2)"): a bare
+# digit is a dimension.
+_PAD_MARK = r"(?:#\s*|\b(?:pins?|pads?|terminals?)\s*(?:no\.?\s*)?#?\s*)"
+_PAD_SET = rf"(?P<pads>{_PAD_MARK}\d(?!\d)(?:\s*(?:,\s*and|,|and|&|/)\s*{_PAD_MARK}?\d(?!\d))*)"
+_PAD_SAYS = (
+    (re.compile(_PAD_SET + r"\s*(?:are|is)\s+not\s+connected\b", re.I), "nc"),
+    (re.compile(_PAD_SET + r"\s*(?:are|is)\s+(?:floating|left\s+open|no\s+connection)\b", re.I), "nc"),
+    (re.compile(_PAD_SET + r"\s*(?:are|is)\s+(?:internally\s+)?connected\s+(?:to|with)\s+(?:the\s+|a\s+)?(?:metal\s+)?"
+                           r"(?:cover|case|lid|shield|ground|GND)\b", re.I), "gnd"),
+    (re.compile(_PAD_SET + r"\s*[:=]\s*(?:X'?tal|crystal|XTAL|HOT)\b", re.I), "x"),
+)
+# what a marked pad of a plain crystal is never said to be: a supply, an enable, an output, a thermistor (an
+# oscillator's or a thermistor crystal's sheet). One such statement and the PDF's text confirms nothing.
+_PAD_OTHER = re.compile(r"\b(?:V\s?CC|V\s?DD|V\s?SS|supply|power|O\.?E\.?|output|enable|S\.?T\.?|standby|E/D|"
+                        r"tri-?state|thermistor|clock|CLK|control)\b", re.I)
+_PAD_THEN = re.compile(_PAD_SET + r"\s*[:=]?\s*(?:are|is)?\s*(?:internally\s+)?(?:connected\s+(?:to|with)\s+)?"
+                                  r"(?:the\s+|a\s+)?(?=(\S+(?:\s+\S+)?))", re.I)   # (the two words after it)
+_LEGEND = re.compile(r"\((\d)\)\s*(?:[^\x00-\x7F\s]+\s*)?([A-Za-z][A-Za-z'./]*)")
+_LEGEND_ROLE = {"INPUT": "x", "OUTPUT": "x", "IN": "x", "OUT": "x", "HOT": "x", "GND": "gnd", "GROUND": "gnd",
+                "EARTH": "gnd", "NC": "nc", "N.C.": "nc"}
+_LABEL_ROLE = {"GND": "gnd", "GROUND": "gnd", "CASE": "gnd", "COVER": "gnd", "LID": "gnd", "NC": "nc", "N.C.": "nc",
+               "HOT": "x", "XTAL": "x", "X'TAL": "x", "CRYSTAL": "x"}
+LABEL_NEAR = 3            # type sizes: a drawing's label belongs to a "#N" no further away than this,
+LABEL_CLEAR = 1.6         # that is this many times nearer to it than any other "#N" (and the other way round),
+LABEL_SPAN = 110          # all of one drawing: its labels no further apart than this (pt)
+_NC_NAME = re.compile(r"\bN\.?C\b|NOT\s*CONNECTED|NO\s*CONNECT|FLOAT|^DNC$", re.I)
+
+
+def _fold(text):
+    """A page's text as one line, full-width forms folded ('（１）' is '(1)')."""
+    import unicodedata
+    return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", str(text or "")))
+
+
+def _pad_notes(flat):
+    """[(pad numbers, role)] of a page's notes on marked pads, or None when one of them gives a pad a role no plain
+    crystal's pad has (_PAD_OTHER)."""
+    if any(_PAD_OTHER.search(m.group(m.lastindex)) for m in _PAD_THEN.finditer(flat)):
+        return None
+    return [(tuple(int(d) for d in re.findall(r"\d", m.group("pads"))), role) for rx, role in _PAD_SAYS
+            for m in rx.finditer(flat)]
+
+
+def _pad_legend(flat, n):
+    """[(pad numbers, role)] of a page's terminal list '(1) Input (2) GND (3) Output': a run (1) .. (n), each followed
+    by a role word, on a page that says 'terminal'. A run of other words is no terminal list (an ordering code's
+    legend); None when a run gives a terminal a role no plain crystal's pad has."""
+    if not re.search(r"terminal", flat, re.I):
+        return []
+    out, run = [], []
+    for num, word in [(int(a), b.upper()) for a, b in _LEGEND.findall(flat)] + [(0, "")]:
+        if run and num == run[-1][0] + 1:
+            run.append((num, word))
+            continue
+        if len(run) == n:
+            if any(_PAD_OTHER.search(w) and w not in _LEGEND_ROLE for _, w in run):
+                return None
+            if all(w in _LEGEND_ROLE for _, w in run):
+                out += [((k,), _LEGEND_ROLE[w]) for k, w in run]
+        run = [(num, word)] if num == 1 else []
+    return out
+
+
+def _pad_labels(runs, n):
+    """[(pad numbers, role)] of a connection drawing's labels: each role word (GND, HOT, NC ...) paired with the '#N'
+    it stands beside (each the other's nearest, within LABEL_NEAR type sizes and LABEL_CLEAR times nearer than the
+    next), when the pairs are a whole set #1 .. #n of one drawing. `runs`: pin_text.glyph_runs of the page."""
+    nums = [(x + 0.25 * size * len(t), y, int(t[1:]), size) for x, y, t, size in runs if re.fullmatch(r"#\d", t)]
+    labels = [(x + 0.25 * size * len(t), y, _LABEL_ROLE[t.upper()], size) for x, y, t, size in runs
+              if t.upper() in _LABEL_ROLE]
+
+    def far(a, b):
+        return ((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5
+
+    def nearest(a, others):
+        near = sorted((far(a, o), k) for k, o in enumerate(others))
+        if not near or near[0][0] > LABEL_NEAR * a[3] or len(near) > 1 and near[1][0] < LABEL_CLEAR * near[0][0]:
+            return None
+        return near[0][1]
+    pairs = []
+    for k, label in enumerate(labels):
+        j = nearest(label, nums)
+        if j is not None and nearest(nums[j], labels) == k:
+            pairs.append((nums[j][2], label))
+    if sorted(p[0] for p in pairs) != list(range(1, n + 1)) \
+            or max(far(a[1], b[1]) for a in pairs for b in pairs) > LABEL_SPAN:
+        return []
+    if n == 4:        # four pads: the drawing must number them as KiCad's four-pad crystal lands do, seen from the
+        at = {num: label for num, label in pairs}      # top: #4 #3 over #1 #2. A bottom view's mirror image, or
+        if not (at[1][0] < at[2][0] and at[4][0] < at[3][0] and max(at[1][1], at[2][1]) < min(at[3][1], at[4][1])):
+            return []                                  # another way round, says its roles in other pad numbers
+    return [((num,), label[2]) for num, label in pairs]
+
+
+_LAND_VIEWS = {(4, 3, 1, 2), (3, 4, 2, 1), (1, 2, 4, 3), (2, 1, 3, 4)}     # the top view, its two mirror images (a
+#                                                 bottom view, drawn either way) and the top view turned half round
+
+
+def _numbered_as_the_land(runs):
+    """Do a page's '#1' .. '#4' labels number a four-pad part the way KiCad's four-pad crystal lands do: seen from
+    the top, #4 #3 over #1 #2? Every set of four such labels that stands as a rectangle (two on one line, two on
+    another, in two columns) is read as (upper left, upper right, lower left, lower right): one of them must be that
+    top view, and none may be anything but it or its mirror images. A sheet that numbers its pads another way round
+    says its roles in pad numbers that are not the land's; one whose numbers are not text shows nothing."""
+    marks = [(x, y, int(t[1:]), size) for x, y, t, size in runs if re.fullmatch(r"#[1-4]", t)]
+    seen = set()
+    for a in marks:
+        for b in marks:
+            if not (b[0] > a[0] + a[3] and abs(a[1] - b[1]) <= a[3]):
+                continue
+            for c in marks:
+                if not (abs(c[0] - a[0]) <= 2 * a[3] and c[1] < a[1] - a[3]):
+                    continue
+                for d in marks:
+                    if abs(d[0] - b[0]) <= 2 * a[3] and abs(d[1] - c[1]) <= a[3] \
+                            and {a[2], b[2], c[2], d[2]} == {1, 2, 3, 4}:
+                        seen.add((a[2], b[2], c[2], d[2]))
+    return (4, 3, 1, 2) in seen and seen <= _LAND_VIEWS
+
+
+def crystal_pads(pdf_bytes, n):
+    """What the PDF's text says each of a crystal's / resonator's n pads is: ({pad: 'x' | 'gnd' | 'nc'}, page, a
+    'where' text), or None when it does not say it for every pad, or says anything that does not fit:
+      - a marked pad given a supply / enable / output / thermistor role anywhere (an oscillator's sheet)
+      - a pad number outside 1..n, or one pad given two roles (two models in one PDF)
+      - pads no statement names are the crystal's only when there are exactly two of them and every other pad is
+        named ground / case / not connected (never from '#1, #3 : X'tal' alone: a thermistor's pads nobody read
+        would become the crystal's)
+      - in the end exactly two crystal terminals
+      - four pads: the page of a note must show its '#1' .. '#4' numbered as the land numbers them
+        (_numbered_as_the_land), and so must the labelled drawing (_pad_labels)."""
+    said, first = {}, None
+    drawn = dict(PT.glyph_runs(pdf_bytes))             # {page: its text where it is printed}
+
+    def take(page, found, where):
+        nonlocal first
+        for pads, role in found:
+            for k in pads:
+                said.setdefault(k, set()).add(role)
+        if found and first is None:
+            first = (page, where)
+    for page, text in sorted(PT.page_texts(pdf_bytes).items()):
+        flat = _fold(text)
+        notes, legend = _pad_notes(flat), _pad_legend(flat, n)
+        if notes is None or legend is None:
+            return None
+        if n == 4 and (notes or legend) and not _numbered_as_the_land(drawn.get(page) or ()):
+            return None                                # four pads: the sheet's numbers must be the land's (see there)
+        take(page, notes, "note on the crystal's pads")
+        take(page, legend, "terminal list")
+    for page, runs in sorted(drawn.items()):
+        take(page, _pad_labels(runs, n), "labels of the connection drawing")
+    if not said or any(k < 1 or k > n for k in said) or any(len(r) != 1 for r in said.values()):
+        return None
+    roles = {k: next(iter(r)) for k, r in said.items()}
+    rest = [k for k in range(1, n + 1) if k not in roles]
+    if rest:
+        if len(rest) != 2 or "x" in roles.values():
+            return None
+        roles.update({k: "x" for k in rest})
+    if sum(1 for r in roles.values() if r == "x") != 2:
+        return None
+    return roles, first[0], first[1]
+
+
+def _crystal(pdf_bytes, pins, description):
+    """The symbol of a crystal or resonator (the part search's description says so: pin_drawing.kind_of; never an
+    oscillator) against crystal_pads: every pad's ROLE must be the text's (crystal terminal, ground / case, not
+    connected). A read that names any pin something else (VCC, OE, a name that says nothing) is not compared, nor
+    one whose crystal is not on the standard pads."""
+    from . import pin_drawing as PD
+    n = len(pins or ())
+    if PD.kind_of(description) != "crystal" or n not in (3, 4) \
+            or sorted(str(num) for num, _ in pins) != [str(k) for k in range(1, n + 1)]:
+        return None
+    mine = {}
+    for num, name in pins:
+        role = PD.xtal_role(num, name)
+        if role is None or "~{" in str(name or ""):            # (a barred name: no crystal's pad)
+            return None
+        mine[int(num)] = "x" if role == "x" else "nc" if _NC_NAME.search(str(name or "")) else "gnd"
+    # only the standard pattern (pin_drawing.XTAL_PADS: the crystal on pads 1 and 3), the one KiCad's generic crystal
+    # lands and symbols are numbered for. A sheet that puts the crystal on other pads (1 and 4, two pads of one side)
+    # may well be right, but then how the land numbers its pads decides the board, and nothing here compares that
+    if sorted(k for k, r in mine.items() if r == "x") != sorted(int(k) for k in PD.XTAL_PADS.get(n) or ()):
+        return None
+    got = crystal_pads(pdf_bytes, n)
+    if not got or got[0] != mine:
+        return None
+    return {"status": "agreed", "pins": n, "page": got[1], "where": got[2], "via": "the page's text"}
+
+
+READERS = (_visual, _device_column, _pin_lists)
+
+
+def _part_read(figure, pins):
+    """Is this pinout drawing (pin_text.figure_lines' text, 'NAME NUMBER' a line) one the figure reader read only
+    in part, and nothing against the symbol: fewer lines than the symbol has pins, and every number it pairs is paired
+    with the name the symbol gives that pin? Such a drawing says nothing either way (see the module doc)."""
+    rows = [ln.split() for ln in str(figure or "").splitlines() if ln.split()]
+    names = {}
+    for n, nm in pins:
+        names.setdefault(str(n).strip(), set()).add(PT.norm_name(nm))
+    if not rows or len(rows) >= len([1 for n, _ in pins if str(n).strip()]):
+        return False
+    return all(len(r) >= 2 and PT.norm_name("".join(r[:-1])) in names.get(r[-1], ()) for r in rows)
+
+
+def _plain(pdf_bytes, pins, kw):
+    """pin_text.check_pdf, and where its verdict is a doubt or a disagreement while the PDF has a part-read drawing
+    that agrees with the symbol as far as it was read (_part_read): the same check without such drawings."""
+    v = PT.check_pdf(pdf_bytes, pins, **kw)
+    if not pdf_bytes or not (v.get("status") == "disagreed" or v.get("doubt")):
+        return v
+    try:
+        figures = PT.page_figures(pdf_bytes)
+        whole = [(pg, f) for pg, f in figures if not _part_read(f, pins)]
+        if len(whole) == len(figures):
+            return v
+        return PT.check(PT.page_texts(pdf_bytes), pins, figures=whole, bars=lambda pages: PT.bar_rows(pdf_bytes, pages), **kw)
+    except Exception:
+        return v
+
+
+def check_pdf(pdf_bytes, pins, pin_count=None, part=None, package=(), blank=False, description=None):
+    """pin_text.check_pdf, then the further readers of this module where it found no pin table (see the module doc).
+    The verdict is pin_text's own unless a further reader agreed: then that reader's, with 'via' saying how the text
+    was read. A further reader's agreement with a table titled for another device (_another_devices) is none."""
+    kw = dict(pin_count=pin_count, part=part, package=package, blank=blank)
+    v = _plain(pdf_bytes, pins, kw)
+    if not pdf_bytes or v.get("status") != "unchecked" or v.get("doubt"):
+        return v
+    for reader in READERS + (lambda data, pins, kw: _crystal(data, pins, description),):
+        try:
+            w = reader(pdf_bytes, pins, kw)
+        except Exception:                              # a reader that breaks confirms nothing
+            continue
+        if w and w.get("status") == "agreed" and not _another_devices(w, pins, part):
+            return w
+    return v
+
+
+def _another_devices(v, pins, part):
+    """Is the table a further reader agreed with titled for other devices than this part ('Pin Functions - UCC27512'
+    over a table that a UCC27511's read fits name for name, both tables on one page)? Its heading (the verdict's
+    'above': the lines over its first row, and its rows) has a pin-table title that names devices, none of which
+    begins this part's number, and a pin's rows all stand under such a title (the nearest title over a row is its
+    table's). A pin whose row is not found in the heading: any such title refuses. A title that names a package
+    ('Pin Functions: SOT23-5') names no device."""
+    if not part:
+        return False
+    lines = str(v.get("above") or "").splitlines()
+    other = {}                                         # line index of a title -> does it name only other devices
+    for k, line in enumerate(lines):
+        devices = {d for d in PT._titled_for(line) if not PT._family(d) and not PT.package_words(d)}
+        if devices:
+            other[k] = not PT._is_part(devices, part)
+    if not any(other.values()):
+        return False
+    heads = [[PT.norm_name(t.strip(",;:()")) for t in line.split()[:4]] for line in lines]
+    for num, name in pins:
+        want = PT.norm_name(name)
+        rows = [k for k, head in enumerate(heads) if k not in other and str(num) in head and want in head]
+        if not rows:
+            return True
+        if all(other.get(max((t for t in other if t < k), default=-1)) for k in rows):
+            return True
+    return False

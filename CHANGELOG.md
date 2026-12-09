@@ -797,6 +797,41 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   asked for the drawing's spelling, and that word must stand by the pin. The comparison already took the two for one
   pin; the text check then looked for a word the page does not print. With the rails the other way round the text
   still refuses.
+- A symbol built from a datasheet read is released when its pins agree with the datasheet's pin table as the page
+  prints it, line by line. The free text check read a PDF's text in the order the file stores it, where a table's
+  cells can run together ("422" for three number cells, "1V DD", "A L E R T"), or a table written column by column
+  has no line with a pin's number and its name; such a part was held for a person although its pin table is in the
+  text. Where that plain text shows no pin table, the same check, with every one of its rules, now runs on lines
+  rebuilt from where the characters stand on the page (a table set landscape is read in its own direction), and the
+  bars over active-low names are looked for on those lines too. Only an agreement counts: a doubt or a difference
+  that only shows there leaves the part held as before.
+- A symbol built from a datasheet read is released in three more cases where the datasheet's own text holds its
+  pinout. (1) A pin table with one number column per device of a family ("MCP6001 MCP6001R MCP6001U"): the column is
+  taken by where its numbers stand under the header, for the device whose printed name begins the part number (the
+  longest such name; a part that no column names, or a name over several columns, stays held), and the check is told
+  the part and package it is checking. (2) Pin descriptions written as paragraphs ("SHDN (Pin 1): ...", with a
+  device named where the devices differ) or as a numbered list under a "Pin" heading ("1: Anode"): they must give
+  every pin of the part exactly once. (3) A pinout drawing of which only some pins could be read no longer counts as
+  a difference when everything it does show agrees. An agreement with a table whose own title names another device
+  ("Pin Functions - UCC27512") is not taken. As before, only an agreement releases; nothing here can turn a
+  held part's difference into an agreement.
+- A crystal's or ceramic resonator's symbol built from a datasheet read is released when the datasheet's own text
+  says which pads are the crystal's and the read says the same for every pad. A crystal's sheet has no pin table:
+  it says it in a note under the connection drawing ("#2 and #4 are connected to the cover", "Pin 2 and 3 are not
+  connected to the GND (Floating)", "#1, #3 : X'tal"), in a terminal list ("(1) Input (2) GND (3) Output") or in the
+  drawing's labels (GND / HOT beside #1 to #4). Only numbers marked as pads count, a part is a crystal by the part
+  search's description (never an oscillator), and the text must settle every pad: one statement of a supply, enable,
+  output or thermistor pad, two statements that differ, or pads nobody names confirm nothing. Only the standard
+  pattern is released this way (the crystal on pads 1 and 3), and for a four-pad part only when the sheet's own
+  drawing numbers the pads as the land does (#4 #3 over #1 #2 seen from the top; a bottom view's mirror image beside
+  it is fine, any other numbering is not). A sheet whose pad drawing is only a picture stays held as before. A
+  DigiKey "CERAMIC RES" is now known as a resonator.
+- A single diode in a three-lead package whose datasheet draws ANODE and CATHODE beside their pin numbers gets its
+  pin order from those words again when the package outline beside them has its caption underneath ("SOT-23",
+  "CASE 318", "STYLE 8"). The caption stood close to the outline's third pin and was taken for that lead's label,
+  which is only allowed to say "not connected", so the order was refused. A caption that is nothing but package
+  names, a CASE number and a STYLE number labels no lead; any other wording by the third lead ("COMMON", "K1, A2")
+  still refuses as before.
 
 ### Changed
 
