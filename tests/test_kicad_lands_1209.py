@@ -197,8 +197,8 @@ NR40 = '(footprint "L_Taiyo-Yuden_NR-40xx" (descr "Inductor, Taiyo Yuden, NR ser
        '  (pad "2" smd rect (at 1.4 0) (size 1.2 3.7) (layers "F.Cu" "F.Paste" "F.Mask"))\n)\n'
 
 
-def _pdf(text):
-    """A one-page PDF whose text layer is text (pypdf writes it; page_texts reads it back)."""
+def _pdf(*lines):
+    """A one-page PDF whose text layer is the lines given (pypdf writes it; page_texts reads it back)."""
     import io
     import pypdf
     from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
@@ -208,7 +208,7 @@ def _pdf(text):
                              NameObject("/BaseFont"): NameObject("/Helvetica")})
     page[NameObject("/Resources")] = DictionaryObject({NameObject("/Font"): DictionaryObject({NameObject("/F1"): font})})
     s = DecodedStreamObject()
-    s.set_data(f"BT /F1 12 Tf 72 700 Td ({text}) Tj ET".encode())
+    s.set_data("\n".join(f"BT /F1 12 Tf 72 {700 - 16 * i} Td ({t}) Tj ET" for i, t in enumerate(lines)).encode())
     page[NameObject("/Contents")] = w._add_object(s)
     b = io.BytesIO()
     w.write(b)
@@ -235,56 +235,174 @@ def test_the_nr_type_is_checked_with_kicads_nr_land_when_both_print_the_series(t
 
 # 2. A connector's symbol that names its pins only by their own numbers (S5 NUMONLY): when those are exactly the land's
 #    numbered pads it claims nothing a datasheet could contradict, so its symbol half is confirmed once the footprint
-#    half is. It lets through a symbol poorer than the datasheet, never a wrong one.
+#    half is. It lets through a symbol poorer than the datasheet, never a wrong one. Only for a part the description
+#    positively calls a plain header / socket strip / terminal block / FFC-FPC / wire housing (an allow-list), never for
+#    one it names a contact family with named signals, and never when the PDF's text layer names the contacts.
 CONN = "Components/Connectors"
 KK = "Headers & Wire Housings KK 254 Solid Header, Vert., w/ Friction Lock, 4 Pos., 2.54 m Matte Tin (Sn) Pltg"
 NUM4 = [(str(i), str(i)) for i in range(1, 5)]
+SHEET = {1: "KK 254 Solid Header, Vertical, 2.54mm pitch\nPart number Circuits A B\n22-23-2041 4 10.16 7.62"}
+
+
+def _plain(desc, n=4, land="datasheet:x.pdf", texts=SHEET, folder=CONN):
+    pins = [(str(i), str(i)) for i in range(1, n + 1)]
+    return L.numbered_only(pins, {str(i) for i in range(1, n + 1)}, desc, folder, land, texts)
 
 
 def test_a_numbers_only_header_symbol_on_its_own_pads_makes_no_claim():
-    assert L.numbered_only(NUM4, {"1", "2", "3", "4"}, KK, CONN, "datasheet:https://x/22-23-2041.pdf")
+    assert L.numbered_only(NUM4, {"1", "2", "3", "4"}, KK, CONN, "datasheet:https://x/22-23-2041.pdf", SHEET)
     dual = [(str(i), str(i)) for i in range(1, 7)]
-    assert L.numbered_only(dual, set("123456"), "CONN HEADER VERT 6POS 2.54MM", CONN, "datasheet:x.pdf")
+    assert L.numbered_only(dual, set("123456"), "CONN HEADER VERT 6POS 2.54MM", CONN, "datasheet:x.pdf", SHEET)
     df40 = [(str(i), str(i)) for i in range(1, 31)]
-    assert L.numbered_only(df40, {str(i) for i in range(1, 31)}, "CONN RCPT 30POS SMD GOLD", CONN,
-                           "kicad:Connector_Hirose_DF40:Hirose_DF40C-30DS-0.4V_2x15_P0.4mm")
+    assert L.numbered_only(df40, {str(i) for i in range(1, 31)}, "CONN RCPT 30POS 0.4MM SMD GOLD", CONN,
+                           "kicad:Connector_Hirose_DF40:Hirose_DF40C-30DS-0.4V_2x15_P0.4mm", SHEET)
     # KiCad's mounting pads ('MP') are no contacts; a blank name is no claim either
     assert L.numbered_only([("1", ""), ("2", "")], {"1", "2", "MP"}, "CONN HEADER SMD 2POS 1MM", CONN,
-                           "kicad:Connector_JST:JST_SH_SM02B-SRSS-TB_1x02-1MP_P1.00mm_Horizontal")
+                           "kicad:Connector_JST:JST_SH_SM02B-SRSS-TB_1x02-1MP_P1.00mm_Horizontal", SHEET)
 
 
 def test_a_symbol_that_names_a_pin_or_misses_a_pad_is_not_confirmed_so():
     named = [("1", "VCC"), ("2", "2"), ("3", "3"), ("4", "GND")]
-    assert L.numbered_only(named, set("1234"), KK, CONN, "datasheet:x.pdf") is None      # for the pin table
-    swapped = [("1", "2"), ("2", "1"), ("3", "3"), ("4", "4")]                               # a number named as another
-    assert L.numbered_only(swapped, set("1234"), KK, CONN, "datasheet:x.pdf") is None
-    assert L.numbered_only(NUM4, set("12345"), KK, CONN, "datasheet:x.pdf") is None        # one pad more than pins
-    assert L.numbered_only(NUM4, set("123"), KK, CONN, "datasheet:x.pdf") is None          # one pin more than pads
-    assert L.numbered_only(NUM4, {"1", "2", "3", "4", "SH"}, KK, CONN, "datasheet:x.pdf") is None   # a shield pad
-    assert L.numbered_only(NUM4 + [("4", "4")], set("1234"), KK, CONN, "datasheet:x.pdf") is None   # a number twice
-    assert L.numbered_only([], set(), KK, CONN, "datasheet:x.pdf") is None
+    assert L.numbered_only(named, set("1234"), KK, CONN, "datasheet:x.pdf", SHEET) is None      # for the pin table
+    swapped = [("1", "2"), ("2", "1"), ("3", "3"), ("4", "4")]                                     # a number named as another
+    assert L.numbered_only(swapped, set("1234"), KK, CONN, "datasheet:x.pdf", SHEET) is None
+    assert L.numbered_only(NUM4, set("12345"), KK, CONN, "datasheet:x.pdf", SHEET) is None        # one pad more than pins
+    assert L.numbered_only(NUM4, set("123"), KK, CONN, "datasheet:x.pdf", SHEET) is None          # one pin more than pads
+    assert L.numbered_only(NUM4, {"1", "2", "3", "4", "SH"}, KK, CONN, "datasheet:x.pdf", SHEET) is None   # a shield pad
+    assert L.numbered_only(NUM4 + [("4", "4")], set("1234"), KK, CONN, "datasheet:x.pdf", SHEET) is None   # a number twice
+    assert L.numbered_only([], set(), KK, CONN, "datasheet:x.pdf", SHEET) is None
 
 
 def test_only_a_plain_connector_symbol_makes_no_claim():
     two = [("1", "1"), ("2", "2")]
     # a two-terminal polarised part (a battery holder filed with the connectors, J68 at the BOM), a relay, a switch
     assert L.numbered_only(two, {"1", "2"}, "BATTERY HOLDER 18650 SMD", CONN,
-                           "kicad:Battery:BatteryHolder_Keystone_1042_1x18650") is None
-    assert L.numbered_only(two, {"1", "2"}, "CONN HEADER BATTERY 2POS", CONN, "datasheet:x.pdf") is None
+                           "kicad:Battery:BatteryHolder_Keystone_1042_1x18650", SHEET) is None
     six = [(str(i), str(i)) for i in (1, 2, 5, 6, 9, 10)]
     assert L.numbered_only(six, {"1", "2", "5", "6", "9", "10"}, "Low Signal Relays - PCB ThruHole SPDT",
-                           "Components/Misc", "datasheet:x.pdf") is None
+                           "Components/Misc", "datasheet:x.pdf", SHEET) is None
     assert L.numbered_only(NUM4, set("1234"), "SWITCH TACTILE SPST-NO 0.05A 24V", "Components/Misc",
-                           "datasheet:x.pdf") is None
-    # a connector whose contacts have roles: a power jack, a USB or card socket
-    assert L.numbered_only([("1", "1"), ("2", "2"), ("3", "3")], set("123"), "CONN PWR JACK 2X5.5MM SOLDER", CONN,
-                           "datasheet:x.pdf") is None
-    assert L.numbered_only(NUM4, set("1234"), "Memory Card Connectors microSD", CONN, "datasheet:x.pdf") is None
+                           "datasheet:x.pdf", SHEET) is None
     # not filed as a connector, or the description names none, or KiCad's land is no connector's
-    assert L.numbered_only(NUM4, set("1234"), KK, "Components/ICs", "datasheet:x.pdf") is None
-    assert L.numbered_only(NUM4, set("1234"), "", CONN, "datasheet:x.pdf") is None
-    assert L.numbered_only(NUM4, set("1234"), KK, CONN, "kicad:Package_SO:SOIC-4_4.55x2.6mm_P1.27mm") is None
-    assert L.numbered_only(NUM4, set("1234"), KK, CONN, "easyeda:C12345") is None
+    assert _plain(KK, folder="Components/ICs") is None
+    assert _plain("") is None
+    assert _plain(KK, land="kicad:Package_SO:SOIC-4_4.55x2.6mm_P1.27mm") is None
+    assert _plain(KK, land="easyeda:C12345") is None
+    assert _plain(KK, land="kicad:Connector_JST:JST_XH_B4B-XH-A_1x04_P2.50mm_Vertical")              # the control
+
+
+# Each word that makes a description a plain connector's (PLAIN_WORDS): taking one out of the list fails this test.
+PLAIN_DESCS = [
+    "CONN HEADER VERT 4POS",                          # \bHEADERS?\b
+    "CONN HDR 4POS W/POLARIZING KEY",                 # \bHDR\b
+    "WIRE HOUSING 4 CIRCUITS",                        # WIRE HOUSING
+    "WIRE-TO-BOARD RECEPTACLE 4 CIRCUITS",            # WIRE-TO-BOARD
+    "CONN RCPT HSG 4POS",                             # \bHSG\b
+    "CONN RCPT HOUSING 4POS",                         # \bHOUSING\b
+    "TERM BLK 4POS SIDE ENTRY 5MM PCB",               # TERM BLK (DigiKey)
+    "TERMINAL BLOCK 4POS 5MM",                        # TERMINAL BLOCK
+    "CONN FFC BOTTOM 4POS 0.5MM R/A",                 # \bFFC\b
+    "CONN FPC TOP 4POS 0.5MM R/A",                    # \bFPC\b
+    "CONN SOCKET STRIP 4POS GOLD",                    # SOCKET STRIP
+    "CONN IC DIP SOCKET 4POS TIN",                    # DIP SOCKET
+    "CONN SOCKET SIP 4POS GOLD",                      # SOCKET SIP
+    "CONN RCPT 4POS 0.1 TIN PCB",                     # a receptacle strip of a pitch: '0.1'
+    "CONN RCPT 4POS 2.54MM GOLD",                     # ... '2.54MM'
+]
+
+
+def test_a_plain_connector_is_one_the_description_names_so():
+    for desc in PLAIN_DESCS:
+        assert _plain(desc), desc
+    # a receptacle, socket or plug alone, with no pitch: an interface socket listed without its standard's name
+    for desc in ("CONN RCPT 19POS SMD R/A", "CONN RCPT 30POS SMD GOLD", "CONN SOCKET PLCC 4POS TIN",
+                 "CONN CAM SOCKET 4POS GOLD", "PHOTO INTERRUPTER SOCKET", "SOCKET ADAPTER SOIC TO 8DIP",
+                 "CONN PLUG 2POS MALE PCB", "Connectors", "CONN 4POS"):
+        assert _plain(desc) is None, desc
+
+
+# Each word that names a contact family with named signals or roles (NAMED_WORDS), in a description that is a plain
+# connector's but for it: taking one word out of the list fails this test.
+NAMED_DESCS = [
+    ("CONN HEADER USB2.0 4POS 2.54MM", "USB2.0"), ("CONN RCPT USB3.1 4POS 0.5MM SMD", "USB3.1"),
+    ("CONN RCPT TYPEC 4POS 0.5MM SMD", "TYPEC"), ("CONN RCPT TYPE-C 4POS 0.5MM", "TYPE-C"),
+    ("CONN RCPT TYP C 4POS 0.5MM", "TYP C"),
+    ("CONN RCPT MAGJACK 4POS 1.02MM", "MAGJACK"), ("CONN HEADER JACK 4POS 2.54MM", "JACK"),
+    ("CONN RCPT RJ45 4POS 1.02MM", "RJ45"), ("CONN RCPT MODULAR 4POS 1.02MM", "MODULAR"),
+    ("CONN RCPT ETHERNET 4POS 1.02MM", "ETHERNET"),
+    ("CONN RCPT Phone 4POS 3.5MM SMT", "Phone"), ("CONN HEADER AUDIO 4POS 2.54MM", "AUDIO"),
+    ("CONN RCPT STEREO 4POS 2.54MM", "STEREO"),
+    ("CONN RCPT DC 4POS 2.54MM", "DC"), ("CONN HEADER POWER 4POS 2.54MM", "POWER"),
+    ("CONN HEADER PWR 4POS 2.54MM", "PWR"), ("CONN RCPT BARREL 4POS 2.54MM", "BARREL"),
+    ("CONN HEADER XT30 4POS PCB", "XT30"), ("CONN HEADER ANDERSON 4POS", "ANDERSON"),
+    ("CONN RCPT COAX 4POS 2.54MM", "COAX"), ("CONN RCPT RF 4POS 2.54MM", "RF"),
+    ("CONN SMA RCPT 4POS 2.54MM", "SMA"), ("CONN SMB PLUG STR 4POS 2.54MM", "SMB"),
+    ("CONN SMP PLUG 4POS 2.54MM", "SMP"), ("CONN MCX RCPT 4POS 2.54MM", "MCX"),
+    ("CONN MMCX PLUG STR 4POS 2.54MM", "MMCX"), ("CONN BNC RCPT 4POS 2.54MM", "BNC"),
+    ("CONN TNC RCPT 4POS 2.54MM", "TNC"), ("CONN U.FL RCPT 4POS 2.54MM", "U.FL"),
+    ("CONN W.FL RCPT 4POS 2.54MM", "W.FL"), ("CONN MHF4 RCPT 4POS 2.54MM", "MHF"),
+    ("CONN UMC RCPT 4POS 2.54MM", "UMC"), ("CONN IPEX RCPT 4POS 2.54MM", "IPEX"),
+    ("CONN RCPT STR 50 OHM 4POS 2.54MM", "50 OHM"), ("CONN RCPT 75OHM 4POS 2.54MM", "75OHM"),
+    ("CONN RCPT ANTENNA 4POS 2.54MM", "ANTENNA"),
+    ("CONN RCPT CARD 4POS 2.54MM", "CARD"), ("CONN RCPT SIM 4POS 2.54MM", "SIM"),
+    ("CONN SKT SODIMM 4POS 0.5MM", "SODIMM"), ("CONN RCPT MEMORY 4POS 2.54MM", "MEMORY"),
+    ("CONN RCPT SD 4POS 2.54MM", "SD"), ("CONN RCPT MICROSD 4POS 2.54MM", "MICROSD"),
+    ("CONN SOCKET TRANSFLASH 4POS 1.1MM", "TRANSFLASH"), ("CONN RCPT COMPACTFLASH 4POS 1.27MM", "COMPACTFLASH"),
+    ("CONN RCPT HDMI 4POS 0.5MM", "HDMI"), ("CONN RCPT DISPLAYPORT 4POS 0.5MM", "DISPLAYPORT"),
+    ("CONN RCPT DVI 4POS 1.9MM", "DVI"), ("CONN RCPT THUNDERBOLT 4POS 0.5MM", "THUNDERBOLT"),
+    ("CONN RCPT FIREWIRE 4POS 1MM", "FIREWIRE"), ("CONN ESATA RCPT 4POS 1.27MM", "SATA"),
+    ("CONN RCPT PCIE 4POS 1MM", "PCIE"), ("CONN SOCKET M.2 4POS 0.5MM", "M.2"),
+    ("CONN RCPT MINI DIN 4POS 2.54MM", "DIN"), ("CONN RCPT XLR 4POS 2.54MM", "XLR"),
+    ("CONN RCPT MIDI 4POS 2.54MM", "MIDI"), ("CONN RCPT SPEAKON 4POS 2.54MM", "SPEAKON"),
+    ("CONN RCPT D-SUB 4POS 2.77MM", "D-SUB"), ("CONN RCPT DB9 4POS 2.77MM", "DB9"),
+    ("CONN RCPT QWIIC 4POS 1MM SMD", "QWIIC"), ("CONN HEADER STEMMA 4POS 2MM", "STEMMA"),
+    ("CONN FAN HEADER 4POS 2.54MM", "FAN"), ("CONN CAMERA SOCKET 4POS 0.4MM", "CAMERA"),
+    ("CONN SOCKET LGA 4POS 1MM", "LGA"), ("CONN SOCKET BGA 4POS 1MM", "BGA"), ("CONN SOCKET PGA 4POS 2.54MM", "PGA"),
+    ("CONN SOCKET PLCC 4POS 1.27MM", "PLCC"), ("CONN SOCKET CPU 4POS 1MM", "CPU"),
+    ("CONN HEADER BATTERY 4POS", "BATTERY"), ("CONN BATT HEADER 4POS 2.54MM", "BATT"),
+    ("CONN HEADER CELL 4POS 2.54MM", "CELL"), ("CONN SOCKET COIN 4POS 2.54MM", "COIN"),
+    ("CONN SOCKET CR2032 4POS 2.54MM", "CR2032"),
+    ("CONN HEADER R/A 4POS 2.54MM W/ SWITCH", "SWITCH"), ("CONN HEADER RELAY 4POS 2.54MM", "RELAY"),
+    ("CONN RCPT 4POS 0.1 GOLD PCB LED", "LED"), ("CONN HEADER DIODE 4POS 2.54MM", "DIODE"),
+    ("CONN HEADER FUSE 4POS 2.54MM", "FUSE"), ("CONN HEADER BUZZER 4POS 2.54MM", "BUZZER"),
+    ("CONN HEADER TRANSDUCER 4POS 2.54MM", "TRANSDUCER"), ("CONN HEADER SPEAKER 4POS 2.54MM", "SPEAKER"),
+    ("CONN HEADER MOTOR 4POS 2.54MM", "MOTOR"), ("CONN HEADER CRYSTAL 4POS 2.54MM", "CRYSTAL"),
+    ("CONN HEADER OSCILLATOR 4POS 2.54MM", "OSCILLATOR"), ("CONN TRANSIST SOCKET 4POS 2.54MM", "TRANSIST"),
+    ("CONN HEADER MOSFET 4POS 2.54MM", "MOSFET"), ("CONN HEADER SENSOR 4POS 2.54MM", "SENSOR"),
+    ("CONN HEADER IC 4POS 2.54MM", "IC"), ("CONN HEADER REGULATOR 4POS 2.54MM", "REGULATOR"),
+    ("CONN HEADER INDUCTOR 4POS 2.54MM", "INDUCTOR"), ("CONN HEADER CAPACITOR 4POS 2.54MM", "CAPACITOR"),
+    ("CONN HEADER RESISTOR 4POS 2.54MM", "RESISTOR"), ("CONN HEADER POTENTIOMETER 4POS 2.54MM", "POTENTIOMETER"),
+    ("CONN HEADER TRIMMER 4POS 2.54MM", "TRIMMER"), ("CONN HEADER POLARIZED 4POS 2.54MM", "POLARIZED"),
+    ("CONN HEADER LAMP 4POS 2.54MM", "LAMP"),
+]
+
+
+def test_a_contact_family_with_named_signals_is_never_a_plain_connector():
+    for desc, word in NAMED_DESCS:
+        assert _plain(desc) is None, (desc, word)
+        assert _plain(desc.replace(word, "")), (desc, word)       # (the description is a plain connector's but for it)
+    # a DIP / SIP socket is one: the IC it takes is the next part's business; not an IC socket of another kind
+    assert _plain("CONN IC DIP SOCKET 4POS TIN") and _plain("IC & Component Sockets 4POS") is None
+    # a DIN rail terminal block is a plain one; a DIN socket is not
+    assert _plain("TERMINAL BLOCK 4POS DIN RAIL 5MM") and _plain("TERMINAL BLOCK 4POS DIN 5MM") is None
+
+
+def test_a_pdf_that_names_the_contacts_is_not_one_a_numbers_only_symbol_can_stand_for():
+    usb = {1: "Pin Assignment\nPin Name Function\n1 VBUS Power\n2 D- Data\n3 D+ Data\n4 GND Ground"}
+    assert _plain("CONN HEADER VERT 4POS 2.54MM", texts=usb) is None
+    # name first, then the number; the table over two pages
+    assert _plain("CONN HEADER VERT 4POS 2.54MM", texts={1: "VBUS 1\nD- 2", 2: "D+ 3\nGND 4"}) is None
+    # a sheet with only an ordering table, dimensions or a single named row: nothing named
+    assert _plain("CONN HEADER VERT 4POS 2.54MM", texts=SHEET)
+    assert _plain("CONN HEADER VERT 4POS 2.54MM", texts={1: "Dimensions\nA 10.16 B 7.62\n1 Housing PA66"})
+    # a drawing's notes: '4 PLACES', '3 PLACES' ... (not counting up, one word); 'FIG 1', 'FIG 2' (one word); an address
+    notes = {1: "4 PLACES +-0.2\n3 PLACES +-0.2\n2 PLACES +-0.2\n1 PLACE +-0.2\nFIG 1\nFIG 2\nFIG 3\nFIG 4"}
+    assert _plain("CONN HEADER VERT 4POS 2.54MM", texts=notes)
+    assert _plain("CONN HEADER VERT 4POS 2.54MM", texts={1: "1 VBUS\nnotes\n3 D+\nScale 2 :1\n2 D-\n4 GND"})
+    assert _plain("CONN HEADER VERT 4POS 2.54MM", texts={1: "1 End\n2 Pins\n3 Housing\n4 Ramp-down"})
+    # no text layer (a scan): whether it names the contacts is not known
+    assert _plain("CONN HEADER VERT 4POS 2.54MM", texts={1: "  "}) is None
+    assert _plain("CONN HEADER VERT 4POS 2.54MM", texts=None) is None
 
 
 @lite
@@ -296,10 +414,17 @@ def test_plain_symbol_reads_the_parts_own_land(tmp_path):
     st = {"footprint": {"source": "datasheet:x.pdf", "kicad_mod": "x.kicad_mod"}, "folder": CONN,
           "found": {"description": (KK, "mouser")}}
     res = {"symbol": {"pins": [{"num": n, "name": nm} for n, nm in NUM4]}}
-    assert r.plain_symbol(st, res, {"search_description": ""}, ["footprint", "symbol"])
-    assert r.plain_symbol(st, res, {"search_description": ""}, ["footprint"]) is None       # no symbol built
+    job = {"search_description": "", "data": _pdf("KK 254 Solid Header 2.54mm pitch")}
+    assert r.plain_symbol(st, res, job, ["footprint", "symbol"])
+    assert r.plain_symbol(st, res, job, ["footprint"]) is None                                 # no symbol built
     res3 = {"symbol": {"pins": [{"num": n, "name": nm} for n, nm in NUM4[:3]]}}
-    assert r.plain_symbol(st, res3, {"search_description": ""}, ["footprint", "symbol"]) is None
+    assert r.plain_symbol(st, res3, job, ["footprint", "symbol"]) is None
+    assert r.plain_symbol(st, res, dict(job, data=None), ["footprint", "symbol"]) is None      # no PDF to look at
+    named = _pdf("Pin Assignment", "1 VBUS Power", "2 D- Data", "3 D+ Data", "4 GND Ground")   # the PDF names them
+    assert r.plain_symbol(st, res, dict(job, data=named), ["footprint", "symbol"]) is None
+    # a broken input: no reason, no exception
+    assert r.plain_symbol(st, {"symbol": {"pins": ["1", "2"]}}, job, ["footprint", "symbol"]) is None
+    assert r.plain_symbol(st, res, dict(job, data=b"%PDF-1.4 not a pdf"), ["footprint", "symbol"]) is None
 
 
 # 4. A KiCad land that numbers the pads one contact joins alike (a tact switch's 1, 1, 2, 2) checks a read that numbers
@@ -456,14 +581,15 @@ def test_kicads_once_numbered_pads_keep_their_numbers_beside_a_repeated_one():
 @lite
 def test_a_contact_numbering_kicad_disagrees_with_is_never_released_on_a_shell_group(tmp_path, monkeypatch):
     """At the release gate (series land check, then read_confirmed with the plain connector's symbol)."""
+    sheet = _pdf("F32Q series FFC connector, 0.5 mm pitch, 10 positions")
     right = _pads(*FFC_KICAD[:10], *FFC_TABS)
     checked, status, tried = _gate(tmp_path, monkeypatch, right, {FFC: _pads(*FFC_KICAD)}, got=("footprint", "symbol"),
-                                   **FFC_KW)
+                                   pdf=sheet, **FFC_KW)
     assert checked and status == "agreed", tried                            # the control: KiCad's own numbers
     # an FFC read counted from the wrong end (contact 1 at the other side), tabs 11, 12 joined
     wrong_end = _pads(*[(str(11 - int(n)),) + tuple(p) for n, *p in FFC_KICAD[:10]], *FFC_TABS)
     checked, status, tried = _gate(tmp_path, monkeypatch, wrong_end, {FFC: _pads(*FFC_KICAD)},
-                                   got=("footprint", "symbol"), **FFC_KW)
+                                   got=("footprint", "symbol"), pdf=sheet, **FFC_KW)
     assert not checked and status == "self-checked", tried
     # a USB-C land mirrored (CC1 <-> SBU1, D+ <-> D- ...), the shell S1..S4 one net
     mirror = {"A1": "A12", "A4": "A9", "A5": "A8", "A6": "A7", "A7": "A6", "A8": "A5", "A9": "A4", "A12": "A1",
@@ -477,10 +603,10 @@ def test_a_contact_numbering_kicad_disagrees_with_is_never_released_on_a_shell_g
     jst = lambda swap: _pads(*[(swap.get(n, n),) + tuple(p) for n, *p in JSTSH_KICAD[:4]],
                              ("5",) + JSTSH_KICAD[4][1:], ("6",) + JSTSH_KICAD[5][1:])
     checked, status, tried = _gate(tmp_path, monkeypatch, jst({}), {JSTSH: _pads(*JSTSH_KICAD)},
-                                   got=("footprint", "symbol"), **JSTSH_KW)
+                                   got=("footprint", "symbol"), pdf=sheet, **JSTSH_KW)
     assert checked and status == "agreed", tried                            # the control
     checked, status, tried = _gate(tmp_path, monkeypatch, jst({"2": "3", "3": "2"}), {JSTSH: _pads(*JSTSH_KICAD)},
-                                   got=("footprint", "symbol"), **JSTSH_KW)
+                                   got=("footprint", "symbol"), pdf=sheet, **JSTSH_KW)
     assert not checked and status == "self-checked", tried
 
 
