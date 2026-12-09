@@ -4264,6 +4264,47 @@ def covers_foot(mine, entry, theirs=None):
     return True, f"{n} pads cover their leads' feet by the package table's numbers"
 
 
+NO_CENTRE_PAD = re.compile(r"(.+)_([A-Z][A-Za-z0-9-]*x[A-Za-z0-9-]*)_NoCentralPad")
+PAD_PIN = re.compile(r"(?i)(?:^|[^A-Z0-9])(?:E?PAD|EP|DAP|TAB|THERMAL|SLUG|PADDLE)(?:[^A-Z0-9]|$)|EXPOSED|DIE[ _-]?PAD")
+
+
+def no_centre_pad_land(mpn, case, device, land, pins, names):
+    """A part search's case that says 'Exposed Pad' where KiCad's land for the part's own series is drawn with no
+    centre pad (Sensirion_DFN-4_1.5x1.5mm_P0.8mm_SHT4x_NoCentralPad: the maker says to put no copper under the die
+    pad). The same package only when all of these hold: the land's name ends '_<series>_NoCentralPad', <series> being
+    the MPN's own (KiCad's x one character, the rest at least 4 characters, the MPN going on with no further letter or
+    digit: SHT4x for SHT40-AD1B-R2, never for SHT401); without those words the land's name and the case without
+    'Exposed Pad' are one package (case_fits_land: family, pad count, body, no other pitch); and the symbol (pins:
+    [(number, name)]) has exactly the land's numbered pins 1..N, none of them a pad (EP, PAD, an exposed / thermal pad).
+    Whether the datasheet's pin table lists a pad pin is the caller's pin-table check. -> True / False."""
+    m = NO_CENTRE_PAD.fullmatch(str(land or "").split(":")[-1])
+    if not m or not re.search(r"(?i)\bExposed Pad\s*$", str(case or "")):
+        return False
+    series = m.group(2).upper()
+    fixed = [c for c in series if c != "X"]
+    raw = str(mpn or "").upper()
+    if series.count("X") != 1 or len(fixed) < 4 or len(raw) < len(series) or \
+            any(a != "X" and a != b for a, b in zip(series, raw)) or raw[len(series):len(series) + 1].isalnum():
+        return False
+    plain = re.sub(r"(?i),?\s*Exposed Pad\s*$", "", str(case)).strip()
+    if not case_fits_land(plain, device, m.group(1), names):
+        return False
+    n = int(CASE_SHAPE.fullmatch(plain).group(1))
+    nums = [str(p[0]) for p in pins or ()]
+    if sorted(nums, key=lambda s: (len(s), s)) != [str(i) for i in range(1, n + 1)]:
+        return False
+    return not any(PAD_PIN.search(str(p[1] or "")) for p in pins)
+
+
+def chain_pins(chain, sym_ref):
+    """A KiCad symbol's [(number, name)] from its extends chain, [] when it cannot be read."""
+    try:
+        sym = K.convert_symbol(chain, str(sym_ref).split(":")[-1], None, (), None, [])
+        return [(pr[1].get("num"), pr[1].get("name")) for pr in sym["prims"] if pr[0] == "pin"]
+    except Exception:
+        return []
+
+
 def searched_land(case, device):
     """KiCad's land that the part search's device package names exactly ('SOT-563', 'TSOT-23-8': DigiKey's 'Supplier
     Device Package'), when its case text lists that name too (or gives none) and the name is not one stdparts calls

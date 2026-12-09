@@ -376,3 +376,35 @@ def test_a_tact_switch_read_is_confirmed_by_kicads_series_land_with_its_joined_p
                          ([JOINED.format("1,2; 3,4")], [("1", -4.3, -2.25, 1.6, 1.4)] + B3FS_READ[1:])):
         res, st = _run(tmp_path, monkeypatch, _pads(*read), {B3FS: _pads(*B3FS_KICAD)}, review=review, **kw)
         assert res["cross_check"]["status"] == "self-checked", (review, read, st["tried"])
+
+
+# 5. A series land drawn with no centre pad (K4 R5): DigiKey's case says 'Exposed Pad', KiCad drew the land for the
+#    part's own series without it (the maker says no copper under the die pad). The same package only for the part's
+#    own series, the same family / count / body, and a symbol with no pad pin.
+SHT4X = "Sensor_Humidity:Sensirion_DFN-4_1.5x1.5mm_P0.8mm_SHT4x_NoCentralPad"
+SHT_PINS = [("1", "SDA"), ("2", "SCL"), ("3", "VDD"), ("4", "VSS")]
+DFN_NAMES = ["Sensirion_DFN-4_1.5x1.5mm_P0.8mm_SHT4x_NoCentralPad", "DFN-4-1EP_2x2mm_P1mm_EP0.7x1.6mm"]
+
+
+def test_the_series_own_land_with_no_centre_pad_is_the_exposed_pad_case():
+    args = ("4-WDFN Exposed Pad", "4-DFN (1.5x1.5)", SHT4X)
+    assert L.no_centre_pad_land("SHT40-AD1B-R2", *args, SHT_PINS, DFN_NAMES)
+    assert L.no_centre_pad_land("SHT45-AD1B-R2", *args, SHT_PINS, DFN_NAMES)
+
+
+def test_no_centre_pad_needs_the_parts_own_series_package_and_a_padless_symbol():
+    case, device = "4-WDFN Exposed Pad", "4-DFN (1.5x1.5)"
+    for mpn in ("SHT401", "SHT4-AD1B", "SHT31-DIS-B", "STS40-AD1B-R2", ""):         # not the SHT4x series
+        assert not L.no_centre_pad_land(mpn, case, device, SHT4X, SHT_PINS, DFN_NAMES), mpn
+    for c, d in (("4-WDFN", device), ("6-WDFN Exposed Pad", "6-DFN (1.5x1.5)"), (case, "4-DFN (2x2)"),
+                 ("4-UFQFN Exposed Pad", "4-QFN (1.5x1.5)"), (case, "")):
+        assert not L.no_centre_pad_land("SHT40-AD1B-R2", c, d, SHT4X, SHT_PINS, DFN_NAMES), (c, d)
+    for pins in (SHT_PINS + [("5", "EP")], SHT_PINS[:3] + [("4", "EPAD")], SHT_PINS[:3] + [("4", "VSS/PAD")],
+                 SHT_PINS[:3], SHT_PINS[:3] + [("5", "VSS")], []):
+        assert not L.no_centre_pad_land("SHT40-AD1B-R2", case, device, SHT4X, pins, DFN_NAMES), pins
+    for land in ("Sensor_Humidity:Sensirion_DFN-4_1.5x1.5mm_P0.8mm_SHT4x",        # not a no-centre-pad land
+                 "Package_DFN_QFN:DFN-4_1.5x1.5mm_P0.8mm_NoCentralPad"):           # no series named
+        assert not L.no_centre_pad_land("SHT40-AD1B-R2", case, device, land, SHT_PINS, DFN_NAMES), land
+    # another land of that family, count and body with another pitch: the case does not tell them apart
+    other = DFN_NAMES + ["DFN-4_1.5x1.5mm_P0.65mm"]
+    assert not L.no_centre_pad_land("SHT40-AD1B-R2", case, device, SHT4X, SHT_PINS, other)
