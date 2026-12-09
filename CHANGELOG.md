@@ -215,6 +215,7 @@ From the 2026-11-23 code review. None of these was seen being used.
   CON) whose footprint came from KiCad's Connector_Coaxial library now gets KiCad's own Conn_Coaxial symbol, when that
   symbol's footprint filter names the land and its pins 1 and 2 are exactly the land's pads, as a USB connector already
   gets KiCad's USB symbol. Before, U.FL-R-SMT-1(01) built its footprint and was held with "no symbol model".
+- **A height printed only as a nominal sets the 3D body's height**, with a note, instead of the family's default.
 - **A librarian run with no API key uses the datasheet answers already saved.** Parts read earlier, by a paid
   read or by your assistant over MCP, said "needs datasheet reader (no API key)" on `librarian --refresh` without a
   key and lost the symbol and footprint the saved answer had built. They are built from the saved answer again, and

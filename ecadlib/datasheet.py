@@ -1413,6 +1413,9 @@ def to_spec(pkg, part, datasheet, model, offset, review):
     review += [r for r in hrev if not r.endswith(": no value printed")]
     if h and "max" in h:
         spec["height_max"] = h["max"]
+    elif h and "nom" in h:                            # SK6812-EC20 0.65 mm got a 1.10 mm body (2026-12-05)
+        spec["height_max"] = h["nom"]
+        review.append(f"height_max: only a nominal height ({h['nom']:g} mm) is printed; the 3D body uses it")
     elif h:
         unres.append("height_max")
     if "height_max" not in spec:                      # TLP2361 (2026-10-19) was held "left height_max unresolved"
