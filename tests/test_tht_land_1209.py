@@ -12,6 +12,20 @@ F2  A read whose own checks say some of its values have no source (ds_route.INCO
     released on KiCad's land keeps the read's notes as review lines (they hold nothing).
 F3  A word KiCad names a kind of part by (LED, Crystal, Relay, Fuse, Jack, Diode, Power ...) is never the maker in a
     land's name, and a maker's name is never matched by its first three letters.
+Review 2 of the same day (the tests its findings ask for, at the end):
+N1  The 5.00 mm land was still named for a 5.08 mm part: pdfium gives a hyphen that ends a printed line after a letter
+    as U+FFFE ('MSTBA 2,5/ 2-G-' wrapped before '5,08'), a 2 to 6 pt gap before '-5,08' as one space, and an odd
+    character may stand for a dash. Now U+FFFE / 0x02 are a '-', a name followed by spaces and a joined part ('-5,08')
+    or by any character but a space, a closer or a stop goes on, and so does one whose line goes on into a longer
+    type KiCad has a land for ('MKDS 1,5/ 2 - 5,08', or '5,08' in a cell of its own).
+N3  A read that doubts its own holes, pitch or housing (a pitch note, a value its datasheet prints otherwise, pages
+    cited in any wording, the hole, pitch or housing among what it could not find) confirms no land.
+N2  A note of the read's symbol (symbol: pins missing, as for a relay numbered 1, 2, 5, 6, 9, 10) is not one of them.
+N5  A text beside the type counts only when it touches it and is a piece of a name ('-40 °C', '-', 'Order No.' are
+    none), and the longer-type rule holds only a type whose cell may wrap: one that ends its text, with nothing set
+    under it that tells otherwise.
+N4  The holes' pitch is compared hole by hole by place, a number on two holes too, within 0.015 mm (1.27 is not 1.25).
+#6  A type whose cell goes on under it with a joined part ('-LR') is no type, whether KiCad has a land for it or not.
 Offline: no network, no model.
     python3 -m tests.run_all test_tht_land_1209"""
 from ecadlib import librarian as L
@@ -19,6 +33,8 @@ from tests import test_fix1026_rd as T
 from tests.fixtures_lite import lite
 from tests.test_tht_land_1207 import (K_PT35H, MC2, MKDS2, MKDS2_508, PHOENIX, PIN1, PT35H, QUIET, RING, ROW, SKIPPED,
                                       _Reader, _adopt, _lib, _mod, block)
+
+ORDER_LINES = L.order_lines                           # the real one (_adopt and _bom put another in its place)
 
 # how a PDF's text layer may set a type name's '-': hyphen, non-breaking hyphen, figure dash, en dash, em dash, minus,
 # soft hyphen, small and full-width hyphen-minus
@@ -43,7 +59,9 @@ def _row(n, pitch, drill=1.3, copper=2.6):
 
 def _read(holes, **kw):
     """A 2-way terminal block's read whose holes are `holes` apart and whose housing is where _row(2, holes) puts KiCad's
-    (its courtyard 0.5 mm past); its pitch is `holes` unless kw gives another."""
+    (its courtyard 0.5 mm past); its pitch is `holes` unless kw gives another. It names its package with its own pitch
+    (a name with another pitch is a doubt of the read's own: review 2 N3)."""
+    kw.setdefault("name", f"TerminalBlock_1x02_P{holes:.2f}mm_Horizontal")
     return block([RING], dx=holes, drill=1.3, body={"x1": -2.5, "y1": -4.6, "x2": round(holes + 2.5, 4), "y2": 5.21}, **kw)
 
 
@@ -84,9 +102,12 @@ def test_a_type_that_goes_on_past_its_text_or_into_the_next_is_no_type():
                       [[f"GMSTBA 2,5/ 2-G{d}", "1766000"]]):
             assert lib.type_lands(lines, "Phoenix Contact") == [], (hex(ord(d)), ascii(lines))
     # ... or one that comes from the text before (FK-MKDS is another type)
-    for left in ("FK-", "FK" + chr(0x2011), "-"):
+    for left in ("FK-", "FK" + chr(0x2011), "FK/"):
         assert lib.type_lands([[left, "MKDS 1,5/ 2", "1700000"]], "Phoenix Contact") == [], ascii(left)
+    assert lib.type_lands([["FK", "- MKDS 1,5/ 2", "1700000"]], "Phoenix Contact") == []
     assert lib.type_lands([[f"FK{chr(0x2011)}MKDS 1,5/ 2 - 1700000"]], "Phoenix Contact") == []
+    # a dash with nothing before it is a bullet or an empty cell, not a join (review 2 N5)
+    assert lib.type_lands([["-", "MKDS 1,5/ 2", "1700000"]], "Phoenix Contact") == [f"TerminalBlock_Phoenix:{MKDS2}"]
     # a separator is no join: the text before ending on ' -'; a cell of its own after the type
     assert lib.type_lands([["PCB terminal block -", "MKDS 1,5/ 2-5,08", ORDER]], "Phoenix Contact") == [TB508]
     assert lib.type_lands([["MKDS 1,5/ 2", "1715022", "5,0"]], "Phoenix Contact") == [f"TerminalBlock_Phoenix:{MKDS2}"]
@@ -141,16 +162,18 @@ def test_a_508_part_is_never_put_on_the_500_land(tmp_path, monkeypatch):
     for line in (["MKDS 1,5/ 2-", ORDER], ["MKDS 1,5/ 2", chr(0x2011) + "5,08", ORDER]):
         ok, st, run, _ = adopt(_read(5.08), line)
         assert not ok and not run.fp and st["footprint"] is None, (ascii(line), st["tried"])
-    # the type's cell gives only the shorter name (the pitch wrapped before its dash, or set in a cell of its own):
-    # no text can tell, the holes' pitch does
-    for line in (["MKDS 1,5/ 2", ORDER], ["MKDS 1,5/ 2", "5,08", ORDER]):
-        ok, st, run, _ = adopt(_read(5.08), line)
-        assert not ok and not run.fp and st["footprint"] is None and "another pitch" in st["tried"][-1], st["tried"]
+    # the type's cell gives only the shorter name (the pitch wrapped before its dash): no text can tell, the holes'
+    # pitch does
+    ok, st, run, _ = adopt(_read(5.08), ["MKDS 1,5/ 2", ORDER])
+    assert not ok and not run.fp and st["footprint"] is None and "another pitch" in st["tried"][-1], st["tried"]
+    # the pitch in a cell of its own after the name: the longer type stands on the line, so no type at all (review 2)
+    ok, st, run, _ = adopt(_read(5.08), ["MKDS 1,5/ 2", "5,08", ORDER])
+    assert not ok and not run.fp and st["footprint"] is None and not st["tried"], st["tried"]
     # ... and a 5.00 mm part on that line is the 5.00 mm land's
     ok, st, run, _ = adopt(_read(5.0), ["MKDS 1,5/ 2", "1715022"])
     assert ok and run.fp[0][0] == f"kicad:TerminalBlock_Phoenix:{MKDS2}", st["tried"]
     # a read that gives a pitch its own holes do not have: not the land of either
-    ok, st, run, _ = adopt(_read(5.08, pitch=5.0), [f"MKDS 1,5/ 2-5,08", ORDER])
+    ok, st, run, _ = adopt(_read(5.08, pitch=5.0, name="TB"), [f"MKDS 1,5/ 2-5,08", ORDER])
     assert not ok and not run.fp and "another pitch" in st["tried"][-1], st["tried"]
     # the land's name alone, should its holes ever agree: never a land whose name gives another pitch than the read
     monkeypatch.setattr(L, "holes_agree", lambda a, b: (True, "agreed"))
@@ -206,11 +229,11 @@ def test_a_type_printed_cut_short_is_never_the_shorter_types_land_when_a_longer_
 
 
 # ---------------------------------------------------------------- the whole way: PDF text -> BOM line
-def _pdf(items):
-    """A one-page PDF whose text layer gives the characters of DASHES as themselves (a ToUnicode map: byte 0x80 + i
-    is DASHES[i], every other byte itself); items (x, y, size, text)."""
+def _pdf(items, chars=()):
+    """A one-page PDF whose text layer gives the characters of DASHES and chars as themselves (a ToUnicode map: byte
+    0x80 + i is (DASHES + chars)[i], every other byte itself); items (x, y, size, text)."""
     import io
-    code = {c: 0x80 + i for i, c in enumerate(DASHES)}
+    code = {c: 0x80 + i for i, c in enumerate(list(DASHES) + list(chars))}
     enc = lambda t: bytes(code.get(c, ord(c)) for c in t).replace(b"(", b"\\(").replace(b")", b"\\)")
     content = b" ".join(b"BT /F1 %g Tf %g %g Td (%s) Tj ET" % (sz, x, y, enc(t)) for x, y, sz, t in items)
     cmap = (b"/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CIDSystemInfo << /Registry (Adobe) "
@@ -285,15 +308,17 @@ def test_a_508_bom_line_is_released_on_its_own_land_or_held_whatever_its_pdf_set
 # ---------------------------------------------------------------- F2: a read whose values have no source
 NO_SOURCE = ("the model cited page(s) [7] of the 3 pages sent: those values have no source page",
              "pin count: drawing says 3, pin table has 2", "body_width: no value printed",
-             "pin_count missing: pin numbers not checked", "symbol: pins missing ['3'] (expected 1..3)")
+             "pin_count missing: pin numbers not checked")
 SOME_PAGES = "only some pages were sent (pages 1-3 of 12): check nothing was missed"
+NOT_CONFIRMED = "so its holes do not confirm the land: not used"
 
 
 @lite
 def test_a_read_whose_values_have_no_source_confirms_no_land(tmp_path, monkeypatch):
     for note in NO_SOURCE:
         ok, st, run, _ = _adopt(tmp_path, monkeypatch, block([RING]), review=[note])
-        assert not ok and not run.fp and st["footprint"] is None and "have no source" in st["tried"][-1], (note, st["tried"])
+        assert not ok and not run.fp and st["footprint"] is None and NOT_CONFIRMED in st["tried"][-1], (note, st["tried"])
+        assert f"not sure of its own values ({note[:40]}" in st["tried"][-1], st["tried"]
     ok, st, run, _ = _adopt(tmp_path, monkeypatch, block([RING]), review=[SOME_PAGES])   # says nothing of its sources
     assert ok and run.fp, st["tried"]
 
@@ -338,3 +363,281 @@ def test_a_kind_word_or_a_makers_first_letters_are_no_makers_name():
     assert lib.maker_lands("SK6812MINI-E", "Shenzhen LED Colour") == []
     assert lib.maker_lands("IA4805D", "Power Integrations") == [] and lib.maker_lands("1205WI", "TE Connectivity") == []
     assert lib.maker_lands("SJ-3523-SMT-TR", "Same Sky") == ["Connector_Audio:Jack_3.5mm_CUI_SJ-3523-SMT_Horizontal"]
+
+
+# ======================================================================== review 2 (2026-12-09)
+MSTB = "Connector_Phoenix_MSTB"
+MSTB_LANDS = {f"{MSTB}:{MSTBA2}": _row(2, 5.0), f"{MSTB}:{MSTBA2_508}": _row(2, 5.08)}
+HEAD = [(40, 640, 8, "Description"), (300, 640, 8, "Type"), (420, 640, 8, "Order No."), (500, 640, 8, "Pcs./Pkt.")]
+T35 = "PT 1,5/2-3,5-H"
+# Helvetica's widths (thousandths of the size) of the characters set below: to place a text just after another
+_HELV = dict(zip(" ,-./0123456789ABDEGHKLMPRSTX", (278, 278, 333, 278, 278) + (556,) * 10 +
+                 (667, 667, 722, 667, 778, 722, 667, 556, 833, 667, 722, 667, 611, 667)))
+
+
+def _wide(text, size=8):
+    return sum(_HELV[c] for c in text) * size / 1000
+
+
+def _table(order, typ, *under, desc="PCB header, nominal current 12 A", more=()):
+    """An ordering table's row as a PDF sets it, each cell in turn: the description, the type cell's text and what is
+    set under it (10 pt lower each), the order number, the pack; more: other texts of the page."""
+    return HEAD + [(40, 600, 8, desc), (300, 600, 8, typ)] + [(300, 590 - 10 * i, 8, t) for i, t in enumerate(under)] + \
+        [(420, 600, 8, order), (500, 600, 8, "250")] + list(more)
+
+
+def _pdf_lib():
+    try:
+        import pypdfium2  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
+# ---------------------------------------------------------------- N1: what the text layer makes of a name
+def test_a_line_end_hyphen_or_an_odd_character_after_a_name_goes_on():
+    lib = _lib(**SIBLINGS)
+    for mark in ("\ufffe", "\x02"):                   # pdfium's line-end hyphen after a letter (0x02: older pdfium)
+        assert lib.type_lands([[f"MSTBA 2,5/ 2-G{mark}", "1757242", "250"]], "Phoenix Contact") == [], ascii(mark)
+        assert lib.type_lands([[f"GMSTBA 2,5/ 2-G{mark}", "1766343"]], "Phoenix Contact") == [], ascii(mark)
+        assert lib.type_lands([[f"MSTBA 2,5/ 2-G{mark}5,08", "1757242"]], "Phoenix Contact") == [f"{MSTB}:{MSTBA2_508}"]
+    runs = ("MSTBA", "2", "5", "2", "G")
+    # a 2 to 6 pt gap before '-5,08' (one space), a character that may be a dash the text layer does not give as one,
+    # a join and spaces before the next word
+    for tail in (" -5,08", "  -5,08", "\ufffd5,08", "_5,08", "~5,08", "\u00b75,08", "\u20225,08", "\x1e5,08", "\x965,08",
+                 "\u20275,08", "\u25005,08", "\uf02d5,08", "\u00b05,08", "-  5,08", "/  2"):
+        assert not L.type_in_text(runs, f"MSTBA 2,5/ 2-G{tail}"), ascii(tail)
+        assert not L.type_in_text(runs, f"MSTBA 2,5/ 2-G{tail} 1757242"), ascii(tail)
+    for tail in (" -", "-  ", "/", " /", " - "):                 # a join that ends the text, spaces before it or not
+        assert not L.type_in_text(runs, f"MSTBA 2,5/ 2-G{tail}"), ascii(tail)
+    # ... and what may follow a name that stops: a space, a closer, a stop, a footnote mark, a spaced dash
+    for tail in ("", " 1757242", " - 1757242", ") 1757242", "; 1757242", ": 1757242", "* 1757242", "' 1757242",
+                 " (BK)", "\u201d 1757242"):
+        assert L.type_in_text(runs, f"MSTBA 2,5/ 2-G{tail}") == [0], ascii(tail)
+    assert L.type_in_text(runs, "'MSTBA 2,5/ 2-G' 1757242") == [1]
+
+
+def test_a_name_whose_line_goes_on_into_a_longer_type_kicad_has_is_no_type():
+    lib = _lib(**SIBLINGS)
+    short = [f"TerminalBlock_Phoenix:{MKDS2}"]
+    # the longer type's part after a spaced dash, in a cell of its own, after a lone dash: neither type
+    for line in (["MKDS 1,5/ 2 - 5,08", ORDER], ["MKDS 1,5/ 2", "5,08", ORDER], ["MKDS 1,5/ 2", "-", "5,08", ORDER],
+                 ["MKDS 1,5/ 2", "- 5,08 mm", ORDER], ["MKDS 1,5/ 2 - 5,08 BK", ORDER], ["MKDS 1,5/ 2 5,08", ORDER],
+                 ["PCB terminal block - MKDS 1,5/ 2 - 5,08 - 1715721"]):
+        assert lib.type_lands([line], "Phoenix Contact") == [], line
+    assert lib.type_lands([["GMSTBA 2,5/ 2-G - 7,62", "1766343"]], "Phoenix Contact") == []
+    # the line goes on with something else: the type stands
+    for line in (["MKDS 1,5/ 2 - 1715022"], ["MKDS 1,5/ 2", "1715022", "5,0"], ["MKDS 1,5/ 2", "5,0", "1715022"],
+                 ["MKDS 1,5/ 2 - 5,0 mm - 1715022"], ["PCB terminal block, pitch 5.08 mm", "MKDS 1,5/ 2", "1715022"]):
+        assert lib.type_lands([line], "Phoenix Contact") == short, line
+    assert lib.type_lands([["GMSTBA 2,5/ 2-G", "7,5", "1766343"]], "Phoenix Contact") == [f"Connector_Phoenix_GMSTB:{GMSTBA2}"]
+
+
+@lite
+def test_a_wrapped_or_gapped_508_type_never_releases_the_500_land_whatever_the_read_says(tmp_path, monkeypatch):
+    if not _pdf_lib():
+        return
+    lib, line = _lib(**SIBLINGS), "J1,1,TERM BLK 2POS 5.08MM,,1757242,Phoenix Contact,HEADER 2POS 5.08MM"
+    wrong, right = _read(5.0), _read(5.08)             # a read that gives the 5.00 mm sibling's holes, and a right one
+    for spec in (wrong, right):
+        spec["unresolved"].append(PIN1)
+    wrapped = _pdf(_table("1757242", "MSTBA 2,5/ 2-G-", "5,08"))                  # '-G-' wraps before '5,08'
+    assert ORDER_LINES(wrapped, "1757242")[0][1] == "MSTBA 2,5/ 2-G\ufffe"          # as pdfium gives it
+    first = "MSTBA 2,5/ 2-G"
+    gapped = _pdf([(40, 600, 8, "PCB header"), (300, 600, 8, first), (300 + _wide(first) + 3, 600, 8, "-5,08"),
+                   (420, 600, 8, "1757242")])                                       # a 3 pt gap: one space
+    assert "MSTBA 2,5/ 2-G -5,08" in ORDER_LINES(gapped, "1757242")[0]
+    for name, data in (("wrapped", wrapped), ("gapped", gapped)):
+        for spec in (wrong, right):
+            it = _bom(tmp_path / f"{name}{spec['pitch']}", monkeypatch, spec, lib, MSTB_LANDS, line, data=data)
+            assert it["status"] == "held" and not str(it["source"]["footprint"] or "").startswith("kicad:"), \
+                (name, spec["pitch"], it["source"], it["librarian"]["tried"])
+    # the type printed whole: the right read is released on its own land, the wrong one on none
+    whole = _pdf(_table("1757242", "MSTBA 2,5/ 2-G-5,08"))
+    it = _bom(tmp_path / "whole", monkeypatch, right, lib, MSTB_LANDS, line, data=whole)
+    assert it["status"] == "ready" and it["source"]["footprint"] == f"kicad:{MSTB}:{MSTBA2_508}", it["source"]
+    it = _bom(tmp_path / "whole_wrong", monkeypatch, wrong, lib, MSTB_LANDS, line, data=whole)
+    assert it["status"] == "held" and not str(it["source"]["footprint"] or "").startswith("kicad:"), it["source"]
+
+
+# ---------------------------------------------------------------- N3, N2: what the read says of itself
+DOUBTS = ("the model cited pages [9] of the 7 pages sent",
+          "pitch (e) differs from the dimension table on p2 (read in code): nom 3.5, table 3.81 mm: check the read",
+          "self-check: name says pitch 3.81 mm, the drawing value is 3.5 mm",
+          "pitch: printed only as 3.5 mm MAX; used as the nominal, check the land against the drawing",
+          "drill (b) differs from the dimension table on p2 (read in code): nom 1.2, table 1.3 mm: check the read",
+          "pin_count 2 differs from the ordering table (p1: 1984617 PT 1,5/2-3,5-H, 3 pins): check the package variant")
+UNFOUND = ("drill (not given on drawing; chosen from lead width)", "hole diameter not printed; 1.2 assumed",
+           "pitch: not dimensioned on the drawing; 3.5 assumed from the type name PT 1,5/2-3,5-H",
+           "pad_table.body: position of the housing about the pin row not dimensioned; assumed as KiCad draws it",
+           "land pattern (not given in datasheet)", "row spacing not dimensioned", "body outline not drawn from the top")
+KEPT = (SOME_PAGES, "symbol: pins missing ['3', '4'] (expected 1..6)", "symbol: pins not on the footprint ['9', '10']",
+        "pad_table: copied as the model gave it; check every value against the drawing",
+        "height_max: only a nominal height (9.2 mm) is printed; the 3D body uses it",
+        "body_length: printed only as 12.5 mm MAX; used as the nominal, check the land against the drawing",
+        "pad_table (warning): pin numbers skip 3, 4, 7, 8", "pitch: 5.08 mm is implausible (unit mislabelled?)",
+        "self-check: pitch 7.62 mm is not a standard pitch (0.3, 0.35 ...): unit or reading error?")
+
+
+@lite
+def test_a_read_that_doubts_its_own_holes_pitch_or_housing_confirms_no_land(tmp_path, monkeypatch):
+    for note in DOUBTS:
+        ok, st, run, _ = _adopt(tmp_path, monkeypatch, block([RING]), review=[note])
+        assert not ok and not run.fp and st["footprint"] is None and NOT_CONFIRMED in st["tried"][-1], (note, st["tried"])
+    for entry in UNFOUND:
+        ok, st, run, _ = _adopt(tmp_path, monkeypatch, block([RING, entry]))
+        assert not ok and not run.fp and f"not found: {entry[:30]}" in st["tried"][-1], (entry, st["tried"])
+    # what says nothing of the holes: the symbol's notes (N2), advice, the plausibility notes every 5.08 / 7.62 mm read
+    # carries, a body size printed as a maximum, the ring and pin 1 not printed
+    for note in KEPT:
+        ok, st, run, _ = _adopt(tmp_path, monkeypatch, block([RING, PIN1]), review=[note])
+        assert ok and run.fp, (note, st["tried"])
+    # (the reader itself writes those plausibility notes for a 5.08 or 7.62 mm read: they hold nothing here)
+    assert any("implausible" in r for r in T.read(_read(5.08))["needs_review"])
+    assert any("not a standard pitch" in r for r in T.read(_read(7.62))["needs_review"])
+    lib = _lib(Connector_Phoenix_GMSTB=[GMSTBA2, GMSTBA2_762])
+    lands = {f"Connector_Phoenix_GMSTB:{GMSTBA2}": _row(2, 7.5), f"Connector_Phoenix_GMSTB:{GMSTBA2_762}": _row(2, 7.62)}
+    ok, st, run, _ = _adopt(tmp_path, monkeypatch, _read(7.62), lines=(["GMSTBA 2,5/ 2-G-7,62", "1766343"],),
+                            part="1766343", lib=lib, lands=lands)
+    assert ok and run.fp[0][0] == f"kicad:Connector_Phoenix_GMSTB:{GMSTBA2_762}", st["tried"]
+
+
+# ---------------------------------------------------------------- N5: the texts beside a type
+def test_a_type_beside_an_ordinary_cell_is_found_and_beside_a_piece_of_a_name_is_not():
+    lib, want = _lib(**PHOENIX), [f"TerminalBlock_Phoenix:{PT35H}"]
+    for line in ([T35, "-40 °C ... 105 °C", "1984617"], [T35, "-", "1984617", "250"], [T35, "\u2013", "1984617"],
+                 [T35, "+105 °C", "1984617"], [T35, ".5 mm", "1984617"], [T35, "/ 250 pcs", "1984617"],
+                 ["Order No.", T35, "1984617"], ["PCB terminal block,", T35, "1984617"], ["Typ.", T35, "Art.-Nr.", "1984617"],
+                 ["1.", T35, "1984617"], ["-", T35, "1984617"], [f"- {T35} 1984617"], ["Type:", f"- {T35}", "1984617"]):
+        assert lib.type_lands([line], "Phoenix Contact") == want, line
+    # a piece of a name set as a text of its own beside it (where nothing tells how far): the name goes on
+    for line in ([T35, "-LR", "1984617"], [T35, "-5,08", "1984617"], [T35, "-40", "1984617"], ["FK-", T35, "1984617"],
+                 ["FK/", T35, "1984617"], ["FK", f"- {T35}", "1984617"]):
+        assert lib.type_lands([line], "Phoenix Contact") == [], line
+
+
+@lite
+def test_how_a_text_sits_tells_a_far_cell_or_the_next_row_from_a_piece_of_the_name(tmp_path, monkeypatch):
+    if not _pdf_lib():
+        return
+    lib, want = _lib(**PHOENIX), [f"TerminalBlock_Phoenix:{PT35H}"]
+    end = 300 + _wide(T35)
+    # a cell that starts with a dash, set far from the type (a temperature column), or close to it
+    far = ORDER_LINES(_pdf([(300, 600, 8, T35), (400, 600, 8, "-40"), (460, 600, 8, "1984617")]), "1984617")
+    near = ORDER_LINES(_pdf([(300, 600, 8, T35), (end + 9, 600, 8, "-40"), (460, 600, 8, "1984617")]), "1984617")
+    assert [len(x) for x in far + near] == [3, 3], (far, near)
+    assert far[0][0].gap_after > L.TOUCH >= near[0][0].gap_after > 0.5, (far[0][0].gap_after, near[0][0].gap_after)
+    assert far[0][1].gap_before > L.TOUCH and far[0][0].gap_before is None and far[0][2].gap_after is None
+    assert lib.type_lands(far, "Phoenix Contact") == want and lib.type_lands(near, "Phoenix Contact") == []
+    # what is set under the type in its column: nothing, the next row, a colour, a piece of its name
+    under = lambda *items: ORDER_LINES(_pdf(_table("1984617", T35, more=items)), "1984617")
+    nothing = under()
+    nxt = under((40, 588, 8, "PCB terminal block"), (300, 588, 8, "PT 1,5/3-3,5-H"), (420, 588, 8, "1984620"))
+    colour, latch = under((300, 590, 8, "BK")), under((300, 590, 8, "-LR"))
+    assert [lines[0][1].below for lines in (nothing, nxt, colour, latch)] == ["", "PT 1,5/3-3,5-H", "BK", "-LR"]
+    assert [str(t) for t in nothing[0]] == ["PCB header, nominal current 12 A", T35, "1984617", "250"]
+    for lines, cut in ((nothing, False), (nxt, False), (colour, True)):
+        got = set()
+        assert lib.type_lands(lines, "Phoenix Contact", cut=got) == want and bool(got) == cut, (lines, got)
+    assert lib.type_lands(latch, "Phoenix Contact") == []
+    # plain texts (no place known): the cell may wrap
+    got = set()
+    assert lib.type_lands([[T35, "1984617"]], "Phoenix Contact", cut=got) == want and got == set(want)
+    got = set()
+    assert lib.type_lands([[f"Type {T35} - 1984617"]], "Phoenix Contact", cut=got) == want and not got
+
+
+SPT, SPT_PLAIN = "Connector_Phoenix_SPT", "PhoenixContact_SPT_2.5_2-H-5.0_1x02_P5.0mm_Horizontal"
+SPT_EX = "PhoenixContact_SPT_2.5_2-H-5.0-EX_1x02_P5.0mm_Horizontal"
+
+
+@lite
+def test_a_type_printed_whole_is_its_own_land_though_a_longer_type_has_the_same_holes(tmp_path, monkeypatch):
+    if not _pdf_lib():
+        return
+    lib = _lib(Connector_Phoenix_SPT=[SPT_PLAIN, SPT_EX])
+    lands = {f"{SPT}:{SPT_PLAIN}": _row(2, 5.0), f"{SPT}:{SPT_EX}": _row(2, 5.0)}         # KiCad's: the same holes
+    pdf = lambda *more: ORDER_LINES(_pdf(_table("1990001", "SPT 2,5/ 2-H-5,0", more=more)), "1990001")
+    cases = dict(title=[["PCB terminal block - SPT 2,5/ 2-H-5,0 - 1990001"]], alone=pdf(),
+                 next_row=pdf((40, 588, 8, "PCB header"), (300, 588, 8, "SPT 2,5/ 3-H-5,0"), (420, 588, 8, "1990002")),
+                 cell=[["PCB header", "SPT 2,5/ 2-H-5,0", "1990001", "250"]], ex_under=pdf((300, 590, 8, "EX")),
+                 dash_ex_under=pdf((300, 590, 8, "-EX")))
+    got = {}
+    for name, lines in cases.items():
+        got[name] = _adopt(tmp_path, monkeypatch, _read(5.0), lines=lines, part="1990001", lib=lib, lands=lands)
+    # in a title, or in a cell with nothing or the next row set under it: the type is printed whole
+    for name in ("title", "alone", "next_row"):
+        ok, st, run, _ = got[name]
+        assert ok and run.fp[0][0] == f"kicad:{SPT}:{SPT_PLAIN}", (name, st["tried"])
+    # a cell that may wrap (its text alone, or a piece of a name set under it): not chosen between
+    for name in ("cell", "ex_under"):
+        ok, st, run, _ = got[name]
+        assert not ok and not run.fp and "for a longer type" in st["tried"][-1], (name, st["tried"])
+    ok, st, run, _ = got["dash_ex_under"]                                       # the name goes on under it
+    assert not ok and not run.fp and not st["tried"], st["tried"]
+
+
+# ---------------------------------------------------------------- the first fixer's open risk (#6)
+@lite
+def test_a_type_whose_cell_goes_on_under_it_is_no_type_though_kicad_has_no_land_for_the_longer_one(tmp_path, monkeypatch):
+    if not _pdf_lib():
+        return
+    line = "J57,1,TERM BLK 2POS,,1984999,Phoenix Contact,TERM BLK 2POS SIDE ENT 3.5MM PCB"
+    run = lambda name, *under: _bom(tmp_path / name, monkeypatch, block([RING, PIN1]), _lib(**PHOENIX),
+                                    {f"TerminalBlock_Phoenix:{PT35H}": K_PT35H}, line,
+                                    data=_pdf(_table("1984999", T35, *under, desc="PCB terminal block, with latch")))
+    it = run("lr", "-LR")
+    assert it["status"] == "held" and not str(it["source"]["footprint"] or "").startswith("kicad:"), it["source"]
+    for name, under in (("alone", ()), ("colour", ("BK",))):
+        it = run(name, *under)
+        assert it["status"] == "ready" and it["source"]["footprint"] == f"kicad:TerminalBlock_Phoenix:{PT35H}", \
+            (name, it["source"], it["librarian"]["tried"])
+
+
+# ---------------------------------------------------------------- N4: the holes' pitch, hole by hole
+def _poles(n, pitch, per_pole=1, back=5.0, drill=1.3):
+    """A 1 x n terminal block whose every pole has per_pole solder pins of its own number, `back` mm behind each
+    other, the courtyard as _row's."""
+    pads = [(str(i + 1), round(i * pitch, 4), round(k * back, 4), drill) for i in range(n) for k in range(per_pole)]
+    return _mod(pads, (-3.0, -5.71, round((n - 1) * pitch + 3.0, 4), round(5.1 + (per_pole - 1) * back, 4)), copper=2.6)
+
+
+def test_holes_a_pitch_apart_are_compared_by_place_a_number_on_two_holes_too():
+    for short, long_, ways in ((5.0, 5.08, (2, 3, 4)), (7.5, 7.62, (2, 3)), (2.5, 2.54, (2, 4))):
+        for n in ways:
+            ok, why = L.holes_agree(_poles(n, long_, 2), _poles(n, short, 2))
+            assert not ok and "another pitch" in why, (short, n, why)
+            assert not L.holes_agree(_poles(n, short, 2), _poles(n, long_, 2))[0], (short, n)
+            assert L.holes_agree(_poles(n, long_, 2), _poles(n, long_, 2))[0], (long_, n)
+    ok, why = L.holes_agree(_poles(2, 5.0, 2, back=5.08), _poles(2, 5.0, 2))      # the poles' own two pins
+    assert not ok and "numbered" in why and "another pitch" in why, why
+    # 1.27 is not 1.25 (0.02 apart: KiCad's closest through-hole pitches)
+    assert L.PITCH_TOL == 0.015
+    for n in (2, 6, 8):
+        ok, why = L.holes_agree(_poles(n, 1.27, drill=0.5), _poles(n, 1.25, drill=0.5))
+        assert not ok and "another pitch" in why, (n, why)
+    # a hundredth off, as two drawings of one part are: the same land
+    assert L.holes_agree(_poles(4, 3.8, 2, drill=1.2), _poles(4, 3.81, 2, drill=1.2))[0]
+    # a read drawn a quarter turn round: its holes are paired with KiCad's as it lies on them
+    def turned(n, pitch, back):
+        pads = [(str(i + 1), -round(k * back, 4), round(i * pitch, 4), 1.3) for i in range(n) for k in range(2)]
+        return _mod(pads, (round(-5.1 - back, 4), -3.0, 5.71, round((n - 1) * pitch + 3.0, 4)), copper=2.2)
+    assert L.holes_agree(turned(2, 5.0, 4.0), _poles(2, 5.0, 2, back=4.0))[0]
+    ok, why = L.holes_agree(turned(2, 5.08, 4.0), _poles(2, 5.0, 2, back=4.0))
+    assert not ok and "another pitch" in why, why
+
+
+@lite
+def test_a_127_read_is_never_put_on_a_125_land(tmp_path, monkeypatch):
+    name = "TerminalBlock_Phoenix_XK-1,25-2_1x02_P1.25mm_Horizontal"
+    spec = block([RING], dx=1.27, drill=0.5, body={"x1": -2.5, "y1": -4.6, "x2": 3.77, "y2": 5.21},
+                 name="TerminalBlock_1x02_P1.27mm_Horizontal")
+    ok, st, run, _ = _adopt(tmp_path, monkeypatch, spec, lines=(["XK 1,25/ 2", "1999001"],), part="1999001",
+                            lib=_lib(TerminalBlock_Phoenix=[name]),
+                            lands={f"TerminalBlock_Phoenix:{name}": _row(2, 1.25, drill=0.5, copper=0.9)})
+    assert not ok and not run.fp and "another pitch" in st["tried"][-1], st["tried"]
+    monkeypatch.setattr(L, "holes_agree", lambda a, b: (True, "agreed"))          # the name's pitch alone
+    ok, st, run, _ = _adopt(tmp_path, monkeypatch, spec, lines=(["XK 1,25/ 2", "1999001"],), part="1999001",
+                            lib=_lib(TerminalBlock_Phoenix=[name]),
+                            lands={f"TerminalBlock_Phoenix:{name}": _row(2, 1.25, drill=0.5, copper=0.9)})
+    assert not ok and not run.fp and "1.25 mm pitch, the read 1.27 mm" in st["tried"][-1], st["tried"]

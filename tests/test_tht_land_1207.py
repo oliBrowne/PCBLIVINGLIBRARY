@@ -347,16 +347,17 @@ def test_a_relay_gets_kicads_land_and_keeps_its_own_symbol_check(tmp_path, monke
                                      (("1", 0, 0), ("2", -2.54, 0), ("5", -10.16, 0), ("10", 0, 5.08), ("9", -2.54, 5.08), ("6", -10.16, 5.08))],
                             "body": {"x1": -11.33, "y1": -1.21, "x2": 1.17, "y2": 6.29}})
     # as the reader gives it, the read says pins 3 and 4 are missing from 1..6 (Omron numbers the G5V-1 1, 2, 5, 6, 9,
-    # 10): a note that some of its values have no source, so its holes confirm no land (review 2026-12-09 F2)
+    # 10): a note of the read's symbol, which says nothing of its holes (review 2 of 2026-12-09, N2: the first review's
+    # F2 had taken it for a value with no source and lost the relay's land)
     ok, st, run, res = _adopt(tmp_path, monkeypatch, relay, part="G5V-1-DC5", maker="Omron", designator="K1", lines=())
-    assert any("pins missing" in r for r in res["needs_review"]), res["needs_review"]
-    assert not ok and not run.fp and st["footprint"] is None and "have no source" in st["tried"][-1], st["tried"]
-    # a read whose own checks say no such thing: KiCad's land, and the read's own pins
-    monkeypatch.setattr(T, "read", lambda s, pins=None, _r=T.read: (lambda r: dict(r, needs_review=[
-        x for x in r["needs_review"] if "pins missing" not in x]))(_r(s, pins)))
-    ok, st, run, _ = _adopt(tmp_path, monkeypatch, relay, part="G5V-1-DC5", maker="Omron", designator="K1", lines=())
+    assert any(r.startswith("symbol: pins missing") for r in res["needs_review"]), res["needs_review"]
     assert ok and st["footprint"]["source"] == "kicad:Relay_THT:Relay_SPDT_Omron_G5V-1", st["tried"]
+    assert not any("no source" in t or "not sure" in t for t in st["tried"]), st["tried"]
     assert not run.sym and st["symbol"] is None            # no generic symbol for a relay: the read's pins, checked as ever
+    # a note that the drawing's own count of pins is not the pin table's: its holes confirm no land
+    ok, st, run, _ = _adopt(tmp_path, monkeypatch, relay, part="G5V-1-DC5", maker="Omron", designator="K1", lines=(),
+                            review=["pin count: drawing says 8, pin table has 6"])
+    assert not ok and not run.fp and "so its holes do not confirm the land" in st["tried"][-1], st["tried"]
 
 
 @lite
@@ -386,22 +387,23 @@ def test_a_land_of_another_maker_or_an_unsure_read_is_not_used(tmp_path, monkeyp
 
 @lite
 def test_a_read_that_is_not_the_land_keeps_its_hold(tmp_path, monkeypatch):
+    # (each read names its package after its own pitch: one whose name gives another pitch doubts itself, review 2 N3)
     cases = dict(
         wrong_end=block([RING], first=2, step=-1),                               # pin 1 at the other end of the row
         other_side=block([RING], body={"x1": -1.75, "y1": -3.1, "x2": 5.25, "y2": 4.5}),
         no_housing=block([RING], body={"x1": -1.75, "y1": -3.8, "x2": 5.25, "y2": 3.8}),
-        other_pitch=block([RING], dx=3.81), other_hole=block([RING], drill=1.5),
-        mil_as_mm=block([RING], dx=137.8, drill=47.2))
+        other_pitch=block([RING], dx=3.81, name="TerminalBlock_1x02_P3.81mm_Horizontal"), other_hole=block([RING], drill=1.5),
+        mil_as_mm=block([RING], dx=137.8, drill=47.2, name="TB"))
     for name, spec in cases.items():
         ok, st, run, res = _adopt(tmp_path, monkeypatch, spec)
         assert not ok and not run.fp and st["footprint"] is None and st["symbol"] is None, name
         assert any("is not that land" in t or "could not be compared" in t for t in st["tried"]), (name, st["tried"])
         assert D.read_hold(res), name                                            # ... and the read's own hold stands
     # the 5 mm sibling's read on the 3.5 mm type's order line, and the MKDS sibling's land for a PT read
-    ok, st, run, _ = _adopt(tmp_path, monkeypatch, block([RING], dx=5.0, drill=1.3, body={"x1": -2.5, "y1": -5, "x2": 7.5, "y2": 4}))
+    pt50 = block([RING], dx=5.0, drill=1.3, body={"x1": -2.5, "y1": -5, "x2": 7.5, "y2": 4}, name=PT50H)
+    ok, st, run, _ = _adopt(tmp_path, monkeypatch, pt50)
     assert not ok and not run.fp
-    ok, st, run, _ = _adopt(tmp_path, monkeypatch, block([RING], dx=5.0, drill=1.3, body={"x1": -2.5, "y1": -5, "x2": 7.5, "y2": 4}),
-                            lines=(["MKDS 1,5/ 2 - 1984617"],))
+    ok, st, run, _ = _adopt(tmp_path, monkeypatch, pt50, lines=(["MKDS 1,5/ 2 - 1984617"],))
     assert not ok and not run.fp and "housing" in st["tried"][-1], st["tried"]
     # a read with no hole size builds nothing to compare
     bare = block([RING])

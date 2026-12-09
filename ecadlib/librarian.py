@@ -644,33 +644,54 @@ class KiCadLibrary:
         hits = sorted(best[max(best)]) if best else []
         return hits if len(hits) <= 3 else []
 
-    def type_lands(self, lines, maker):
+    def type_lands(self, lines, maker, cut=None):
         """KiCad's lands named after the type that this maker's own document prints beside a part's order number: a
         Phoenix Contact 1984617 is 'PT 1,5/2-3,5-H' on its datasheet's ordering line, and KiCad names
         TerminalBlock_Phoenix_PT-1,5-2-3.5-H_1x02_P3.50mm_Horizontal after that type. lines: the printed lines that
         hold the order number, each the texts set on it (order_lines) -> ['Lib:Name'] (at most 3), found without a
         datasheet read. The land's maker must be the part's, and its whole type must stand on such a line as a name of
         its own (type_in_text: 'MKDS 1,5/ 2' is not found inside 'MKDS 1,5/ 2-5,08', a 2-way type not inside a 12-way
-        one). When the lines name more than one type KiCad has a land for, none is taken; a name that only goes on,
-        after a space, where a shorter one stops ('... -H THR') is the one type. They only CHECK what a read gives,
-        as maker_lands'."""
-        cells = [(str(t), str(line[j - 1]) if j else "", str(line[j + 1]) if j + 1 < len(line) else "")
-                 for line in (list(x) for x in lines or ()) for j, t in enumerate(line)]   # each text, the texts
-        found = {}                                                                      # beside it on its line
-        for ref, after in self._lands_of(maker) if cells else ():
+        one), and its line must not go on, past a spaced dash or into the next texts, with the rest of a longer type
+        KiCad has a land for ('MKDS 1,5/ 2 - 5,08', or '5,08' in a cell of its own: neither type; review 2 N1). When
+        the lines name more than one type KiCad has a land for, none is taken; a name that only goes on, after a space,
+        where a shorter one stops ('... -H THR') is the one type. They only CHECK what a read gives, as maker_lands'.
+        cut: a set, given, gets the lands returned whose type stands where its cell may wrap before a last part it
+        does not show (Run.kicad_land_adopted then asks the longer types' lands): the type ends its text, and nothing
+        set under it says otherwise (no place known, or a piece of a name under it: 'EX'). A type with more after it
+        in its text, or with nothing or the next row under it, is printed whole (review 2 N5)."""
+        rows = [list(x) for x in lines or ()]
+        kinds = {}
+        for ref, after in self._lands_of(maker) if any(rows) else ():
             runs = type_runs(after)
-            if not runs:
-                continue                               # a series' name alone ('AK300') is not a type
-            at = found[runs][1] if runs in found else {(k, i) for k, (t, left, right) in enumerate(cells)
-                                                       for i in type_in_text(runs, t, left, right)}
+            if runs:                                   # (a series' name alone, 'AK300', is not a type)
+                kinds.setdefault(runs, []).append(ref)
+        runs_of = lambda s: [x.upper() for x in re.findall(r"[^\W_]+", name_text(s))]
+        found = {}
+        for runs, refs in kinds.items():
+            at, more = set(), None
+            for li, row in enumerate(rows):
+                for j, t in enumerate(row):
+                    for i in type_in_text(runs, t, row[j - 1] if j else "", row[j + 1] if j + 1 < len(row) else ""):
+                        if more is None:               # the rest of each longer type of the maker's
+                            more = [r[len(runs):] for r in kinds if len(r) > len(runs) and r[:len(runs)] == runs]
+                        rest = runs_of(name_text(t)[i:])[len(runs):]
+                        on = rest + [x for u in row[j + 1:] for x in runs_of(u)]
+                        if not any(tuple(on[:len(m)]) == m for m in more):
+                            at.add((li, j, i, not rest))
             if at:
-                found.setdefault(runs, ([], at))[0].append(ref)
+                found[runs] = (refs, at)
         if not found:
             return []
         top = max(found, key=len)
-        if any(runs != top[:len(runs)] or not at <= found[top][1] for runs, (_, at) in found.items()):
+        spots = lambda at: {a[:3] for a in at}
+        if any(runs != top[:len(runs)] or not spots(at) <= spots(found[top][1]) for runs, (_, at) in found.items()):
             return []                                  # two types on the order number's lines: not chosen between
-        return found[top][0] if len(found[top][0]) <= 3 else []
+        refs, at = found[top]
+        if len(refs) > 3:
+            return []
+        if cut is not None and any(ends and _may_wrap(rows[li][j]) for li, j, _, ends in at):
+            cut.update(refs)
+        return refs
 
     def longer_types(self, ref, maker):
         """The maker's lands (_lands_of) whose type is this land's type and more (type_runs: MKDS-1,5-2-5.08 of
@@ -768,10 +789,12 @@ def type_runs(after):
 _NAME_JOIN = re.compile(r"[-,./] ?")
 # How a PDF's text layer may set the characters a type name is joined by, each as the plain one: a hyphen set
 # unbreakable (U+2011), as a minus (U+2212), an en dash or a soft hyphen is a '-' (review 2026-12-09 F1: 'MKDS 1,5/
-# 2<U+2011>5,08' was read as the 5.00 mm type 'MKDS 1,5/ 2' and its land released for a 5.08 mm part), a space of any
+# 2<U+2011>5,08' was read as the 5.00 mm type 'MKDS 1,5/ 2' and its land released for a 5.08 mm part), and so is the
+# mark pdfium gives a hyphen that ends a printed line after a letter (U+FFFE, 0x02 in older pdfium; review 2 N1:
+# 'MSTBA 2,5/ 2-G-' wrapped before '5,08' read 'MSTBA 2,5/ 2-G<U+FFFE>' and named the 5.00 mm land), a space of any
 # width is a space, and a character of no width (zero-width space, joiner, byte-order mark) is none
 _NAME_CHARS = {**dict.fromkeys(map(ord, "\u00ad\u2010\u2011\u2012\u2013\u2014\u2015\u2043\u2212\u02d7\u207b\u208b"
-                                        "\ufe58\ufe63\uff0d\u2e3a\u2e3b"), "-"),
+                                        "\ufe58\ufe63\uff0d\u2e3a\u2e3b\ufffe\x02"), "-"),
                **dict.fromkeys(map(ord, "\u2044\u2215\uff0f"), "/"), **dict.fromkeys(map(ord, "\uff0c\ufe50\u201a"), ","),
                **dict.fromkeys(map(ord, "\uff0e\ufe52\u2024"), "."), **dict.fromkeys(map(ord, "\uff0b\ufe62"), "+"),
                **dict.fromkeys(map(ord, "\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007"
@@ -784,19 +807,61 @@ def name_text(text):
     return str(text or "").translate(_NAME_CHARS)
 
 
+# A name goes on past where it seems to stop (type_in_text): a join and then (spaces and) a letter or digit ('-5,08',
+# '/ 2'); spaces and then a join right before a letter or digit ('MKDS 1,5/ 2 -5,08': pdfium sets a gap of 2 to 6 pt
+# as one space; review 2 N1); a join that ends the text, spaces before it or not (the cell wrapped); any character but
+# a space (name_text's: a control character such as 0x1E is none), a join, a closing mark, a stop or a footnote mark
+# ('PT 1,5/2-3,5-H)', '... -H; 1984617', '... -H*'): one the text layer gives for a join it could not read (U+FFFD,
+# a private-use glyph, '_', '~', a middle dot; review 2 N1)
+_GOES_ON = re.compile(r"[-,./+]\s*[^\W_]|\s+[-,./+][^\W_]|\s*[-,./+]\s*$|[^ \-,./+\"')\]}\u2019\u201d\u00bb;:*!?]")
+# A text that is a piece of a name and nothing more: a join, then runs of letters or digits joined as a maker joins
+# them ('-5,08', '- 5,08', '-LR'). '-40 °C ... 105 °C', '/ 250 pcs', '+105 °C' and a lone dash (an empty cell) are none
+_NAME_PIECE = re.compile(r"[-,./+] ?[^\W_]+(?:[-,./] ?[^\W_]+)*")
+# ... and with no join before it ('EX', '5,08'): what a cell that wraps may set on its next line ('PT 1,5/3-3,5-H',
+# the next row's type, is no such piece: a plain space between its runs)
+_NAME_PART = re.compile(r"[^\W_]+(?:[-,./] ?[^\W_]+)*")
+TOUCH = 3.0     # text heights: a text farther from a type name than this, on its printed line, is a cell of its own
+
+
+class _PlacedText(str):
+    """A text of a printed line as order_lines gives it, and how it sits among the texts around it: gap_before /
+    gap_after, the room to the text before / after it on its line in its own text heights (None at the line's ends),
+    and below, the text set under it in its column on the next printed line within two text heights ('' when none).
+    A plain text knows none of it (None): there a text beside a name is taken as touching it, and a cell as one that
+    may wrap (review 2 N5)."""
+    gap_before = gap_after = below = None
+
+
+def _may_wrap(text):
+    """A text that ends with a type name (KiCadLibrary.type_lands) may be a cell that wraps before the type's last
+    part: unless order_lines says what is set under it and that is nothing, or no piece of a name (_NAME_PART: the next
+    row's 'PT 1,5/3-3,5-H' is none; 'EX' is one)."""
+    below = getattr(text, "below", None)
+    return below is None or bool(_NAME_PART.fullmatch(name_text(below).strip()))
+
+
 def type_in_text(runs, text, before="", after=""):
     """Where a type name stands in a text as a name of its own -> [character offset in name_text(text)]. runs: the
     name's runs of letters and digits, upper case (PT 1 5 2 3 5 H for KiCad's 'PT-1,5-2-3.5-H'): the text must give
     the same runs in a row, joined as a maker joins a name (_NAME_JOIN, any dash as a '-': name_text; a plain space
     only after a run of letters: 'PT 1,5', 'H THR', never between two table cells '2  3.5'), and the name must not go
     on before or after ('MKDS 1,5/ 2' inside 'MKDS 1,5/ 2-5,08' is another type; a word after a space, 'BK', is not
-    part of it). A name that stops on a join at the end of its text ('MKDS 1,5/ 2-': the cell wrapped) goes on where
-    it cannot be read, and so does one that ends its text when the next text on its printed line (after) starts with
-    a join ('MKDS 1,5/ 2' then '-5,08': one name set as two texts), or that starts its text when the text before ends
-    on a join ('FK-' then 'MKDS 1,5/ 2'): none of them is found."""
+    part of it; _GOES_ON: a join that ends the text, 'MKDS 1,5/ 2-' where the cell wrapped, goes on where it cannot
+    be read). Nor may it go on into the texts around it (before, after: the texts beside it on its printed line; a
+    _PlacedText says how far they are, a text farther than TOUCH is another cell): a name that ends its text goes on
+    when the next text is a piece of a name ('MKDS 1,5/ 2' then '-5,08': one name set as two texts; _NAME_PIECE, so a
+    cell '-40 °C' or '-' is no such piece) or when its cell goes on, on the next line, with a join and more ('-LR'
+    set under it: the first fixer's open risk, review 2 #6); one that starts its text comes from the text before when
+    that ends on a letter or digit and a '-' or '/' ('FK-' then 'MKDS 1,5/ 2'; 'Order No.' and 'block,' are no
+    joins), or when the text starts with a join and the text before ends on a letter or digit ('FK' then '- MKDS ...';
+    a dash with nothing before it is a bullet). None of them is found."""
     t = name_text(text)
     toks = [(m.group(0).upper(), m.start(), m.end()) for m in re.finditer(r"[^\W_]+", t)]   # (a run of letters or
     out, n = [], len(runs)                                                                    # digits of any script)
+    near = lambda gap: gap is None or gap <= TOUCH                    # (where nothing says how far: as touching)
+    lead = name_text(before).rstrip() if near(getattr(text, "gap_before", None)) else ""
+    goes = near(getattr(text, "gap_after", None)) and _NAME_PIECE.fullmatch(name_text(after).strip())
+    under = name_text(getattr(text, "below", None)).strip()
     for i in range(len(toks) - n + 1 if n else 0):
         if tuple(x[0] for x in toks[i:i + n]) != tuple(runs):
             continue
@@ -804,11 +869,12 @@ def type_in_text(runs, text, before="", after=""):
         if not all(_NAME_JOIN.fullmatch(g) or (g == " " and was.isalpha()) for g, was in gaps):
             continue
         head, tail = t[:toks[i][1]], t[toks[i + n - 1][2]:]
-        if re.search(r"[-,./+]$|^\s*[-,./+] ?$", head) or re.match(r"[-,./+](?: ?[^\W_]|\s*$)", tail):
+        if re.search(r"[-,./+]$", head) or _GOES_ON.match(tail):
             continue                                  # a piece of a longer name (or of one going on past its text)
-        if not tail.strip() and name_text(after).lstrip()[:1] in tuple("-,./+"):
-            continue                                  # ... going on in the next text of its line
-        if not head.strip() and re.search(r"(?:^|[^\W_])[-,./+]$", name_text(before).rstrip()):
+        if not tail.strip() and (goes or re.match(r"[-,./+][^\W_]", under)):
+            continue                                  # ... going on in the next text of its line, or under it
+        if re.fullmatch(r"\s*[-,./+] ?", head) and re.search(r"[^\W_]$", lead) or \
+                not head.strip() and re.search(r"[^\W_][-/]$", lead):
             continue                                  # ... or coming from the text before
         out.append(toks[i][1])
     return out
@@ -817,8 +883,9 @@ def type_in_text(runs, text, before="", after=""):
 def order_lines(pdf_bytes, number):
     """The printed lines of a PDF's text layer that hold an order number ('1984617', also set as '19 84 61 7') ->
     [[text, ...]]: each line's texts as they are set (land_text.placed_runs: one text per stretch with no wide gap,
-    so a table's cells stay apart). [] for a part number that is not 6 to 12 digits and nothing else: only such a
-    number says nothing of the type by itself, and the maker's document is where the type stands beside it."""
+    so a table's cells stay apart), each a _PlacedText that says how far the texts beside it are and what is set
+    under it (_placed_line). [] for a part number that is not 6 to 12 digits and nothing else: only such a number says
+    nothing of the type by itself, and the maker's document is where the type stands beside it."""
     from . import land_text as LT
     digits = re.sub(r"\s", "", str(number or ""))
     if not re.fullmatch(r"\d{6,12}", digits) or not pdf_bytes:
@@ -826,10 +893,36 @@ def order_lines(pdf_bytes, number):
     rx = re.compile(r"(?<![0-9A-Za-z])" + r"[  ]?".join(digits) + r"(?![0-9A-Za-z])")
     out = []
     for _, runs in sorted(LT.placed_runs(pdf_bytes).items()):
-        for _, line in LT._page_lines(runs):
-            texts = [str(r[2]) for r in line]
-            if any(rx.search(t) for t in texts):
-                out.append(texts)
+        lines = LT._page_lines(runs)
+        for k, (_, line) in enumerate(lines):
+            if any(rx.search(str(r[2])) for r in line):
+                out.append(_placed_line(lines, k))
+    return out
+
+
+def _placed_line(lines, k):
+    """Printed line k of a page (land_text._page_lines: its lines, the lowest first) -> its texts as _PlacedText: the
+    room to the texts beside each, and the text set under each in its column (the most of it under the text) on the
+    nearest line below within two text heights."""
+    from . import land_text as LT
+    y, line = lines[k]
+    ext = [LT._extent(r) for r in line]
+    out = []
+    for j, r in enumerate(line):
+        t, size = _PlacedText(str(r[2])), float(r[3] or 1.0)
+        t.gap_before = (ext[j][0] - ext[j - 1][1]) / size if j else None
+        t.gap_after = (ext[j + 1][0] - ext[j][1]) / size if j + 1 < len(line) else None
+        t.below = ""
+        for y2, under in reversed(lines[:k]):
+            if y - y2 > 2.0 * size:
+                break
+            over = [(min(ext[j][1], e[1]) - max(ext[j][0], e[0]), str(u[2])) for u, e in
+                    ((u, LT._extent(u)) for u in under)]
+            over = [o for o in over if o[0] > 0]
+            if over:
+                t.below = max(over)[1]
+                break
+        out.append(t)
     return out
 
 
@@ -3063,14 +3156,15 @@ class Run:
         place and size) -> True when it was put. A datasheet prints a drilling plan, not copper: the ring is KiCad's,
         and nothing of the read's own numbers is built, so what the read says of its pad copper holds nothing. The
         land is never looked up by the name the read gave its package. Nothing is put when the read may not be this
-        part's (UNSURE_READ), when the read's own checks say some of its values have no source (ds_route.INCOMPLETE:
-        a value cited from a page that was not sent, no value printed, pins missing, the drawing's pin count not the
-        table's: its holes are then no evidence), when no land or more than one fits, when the land's name gives
-        another pitch than the read (PITCH_TOL; its holes are compared by holes_agree), when the land of a longer type
-        than the one printed fits as well (KiCadLibrary.longer_types: the type's cell may wrap before its last part),
-        or when no symbol would stand on the land (the land's own generic symbol, stdparts.mechanical_symbol: a
-        single-row connector's Conn_01xNN; else the read's pins, which keep their own check)."""
-        from . import ds_route as DR, stdparts as SP
+        part's (UNSURE_READ), when the read is not sure of its own holes, pitch or housing (_read_doubt: a value with
+        no source, pages cited that were not sent, the pitch in doubt, a value its datasheet prints otherwise, the
+        hole, pitch or housing not found: its holes are then no evidence; a note of its symbol's is none of them),
+        when no land or more than one fits, when the land's name gives another pitch than the read (PITCH_TOL; its
+        holes are compared by holes_agree), when the land of a longer type than the one printed fits as well and the
+        type's cell may wrap before its last part (KiCadLibrary.longer_types; type_lands' cut), or when no symbol would
+        stand on the land (the land's own generic symbol, stdparts.mechanical_symbol: a single-row connector's
+        Conn_01xNN; else the read's pins, which keep their own check)."""
+        from . import stdparts as SP
         spec = res.get("spec") or {}
         if st["footprint"] or not spec.get("pad_table") or \
                 any(UNSURE_READ.search(str(r)) for r in res.get("needs_review") or ()):
@@ -3081,9 +3175,11 @@ class Run:
             lib = self.kicad()
             refs = [(r, "named after the MPN's type") for r in lib.maker_lands(part, maker)]
             lines = order_lines(job.get("data"), part) if maker and not refs else []
-            typed = lib.type_lands(lines, maker)
+            cuts = set()
+            typed = lib.type_lands(lines, maker, cut=cuts)
             refs += [(r, f"named after the type the datasheet prints beside the order number {part}") for r in typed]
-            longer = list(dict.fromkeys(o for r in typed for o in lib.longer_types(r, maker) if o not in typed))
+            longer = list(dict.fromkeys(o for r in typed if r in cuts for o in lib.longer_types(r, maker)
+                                        if o not in typed))
         except Exception as e:
             st["tried"].append(f"kicad: no land looked up for the read's pad table ({type(e).__name__})")
             return False
@@ -3100,11 +3196,10 @@ class Run:
             st["tried"].append(f"kicad: {names} is named after this part, but it could not be compared with the "
                                f"datasheet read's pad table ({type(e).__name__}: {str(e)[:120]})")
             return False
-        unsourced = next((str(r) for r in res.get("needs_review") or () if DR.INCOMPLETE.search(str(r))), None)
-        if unsourced:                                  # review 2026-12-09 F2: the read's holes are the only evidence
-            st["tried"].append(f"kicad: {names} is named after this part, but the datasheet read says some of its "
-                               f"values have no source ({unsourced[:160]}), so its holes do not confirm the land: "
-                               "not used")
+        doubt = _read_doubt(res)                       # review 2026-12-09 F2, review 2 N3: the read's holes are
+        if doubt:                                      # the only evidence that the land is the part's
+            st["tried"].append(f"kicad: {names} is named after this part, but the datasheet read is not sure of its "
+                               f"own values ({doubt[:160]}), so its holes do not confirm the land: not used")
             return False
         try:                                           # the pitch the read gives (its holes' own: holes_agree)
             pitch = F.dim(spec.get("pitch"))[1] if spec.get("pitch") is not None else None
@@ -4720,8 +4815,40 @@ def lands_agree(a, b):
 HOLE_TOL = 0.15                        # mm: a hole (each side of a slot) as KiCad drills it and as a datasheet prints it
 # mm: how far two neighbouring holes' spacing (the pitch) may differ between the read and KiCad's land. A maker prints
 # the pitch KiCad draws, to the hundredth; an inch type and its metric sibling differ by 0.04 mm or more (5.08 / 5.00,
-# 7.62 / 7.50, 2.54 / 2.50, 3.96 / 4.00), which LAND_POS_TOL cannot see on a short row (review 2026-12-09 F1)
-PITCH_TOL = 0.02
+# 7.62 / 7.50, 2.54 / 2.50, 3.96 / 4.00), which LAND_POS_TOL cannot see on a short row (review 2026-12-09 F1). KiCad's
+# closest through-hole pitches are 0.02 apart (1.25 / 1.27), and its land files set their holes at the pitch their name
+# gives exactly (the 39 through-hole lands of the replay's cache): under 0.02, over a hundredth (review 2 N4)
+PITCH_TOL = 0.015
+# What a datasheet read says of itself that makes its holes no evidence that a land is the part's (_read_doubt;
+# review 2026-12-09 F2, review 2 N3): a value with no source (ds_route.INCOMPLETE), pages cited in any wording ('cited
+# pages [9]'), the pitch or a spacing in doubt, a value its own datasheet prints otherwise ('pitch (e) differs from the
+# dimension table', 'pin_count 2 differs from the ordering table'). Not the notes of its symbol (review 2 N2: 'symbol:
+# pins missing' of a relay numbered 1, 2, 5, 6, 9, 10 says nothing of its holes), nor those that find a pitch unusual
+# for a package family, which every 5.08 and 7.62 mm read carries ('pitch: 5.08 mm is implausible (unit mislabelled?)',
+# 'not a standard pitch': its holes are compared with the land's all the same)
+READ_DOUBT = re.compile(r"\bcit\w* pages?\b|\bpitch(?:es)?\b|\bspacing\b|\bdiffers? from\b", re.I)
+PITCH_UNUSUAL = re.compile(r"is implausible \(unit mislabelled\?\)|is not a standard pitch|is outside the usual", re.I)
+# ... and what it lists as not found (unresolved): the pitch, a spacing, the housing; the hole: datasheet.HOLES_UNREAD
+UNREAD_DOUBT = re.compile(r"\bpitch(?:es)?\b|\bspacing\b|\bbody\b|\bhousing\b|\boutline\b", re.I)
+
+
+def _read_doubt(res):
+    """What a datasheet read says of itself that makes its holes no evidence for a land (READ_DOUBT, UNREAD_DOUBT, and
+    the hole not found with no drill printed: datasheet.drill_unread, which holds whatever holes_unread does) -> the
+    note ('not found: ...' for what it lists as not found), or None."""
+    from . import ds_route as DR
+    for r in map(str, res.get("needs_review") or ()):
+        if re.match(r"\s*symbol:", r, re.I):
+            continue
+        if DR.INCOMPLETE.search(r) or READ_DOUBT.search(r) and not PITCH_UNUSUAL.search(r):
+            return r
+    spec = res.get("spec") or {}
+    for u in map(str, spec.get("unresolved") or ()):
+        if UNREAD_DOUBT.search(u) or not spec.get("drill") and D.HOLES_UNREAD.match(u):
+            return f"not found: {u}"
+    return None
+
+
 NO_HOLE = "KiCad's land has no hole: its copper is compared, not its holes"     # holes_agree's answer for a surface land
 BODY_TOL, BODY_SIZE_TOL = 0.3, 0.6     # mm: where a land's housing (its courtyard) sits about its pads; its two sides
 
@@ -4829,7 +4956,7 @@ def holes_agree(a, b):
         if alike(hk) or alike(_quarter_turns(pa, ha, (turn + more) % 4)[1]):
             return False, (f"the holes look the same turned {more * 90} degrees and so does the housing: they do "
                            "not tell which way round the land goes")
-    other = _pitch_differs(pa, pb)
+    other = _pitch_differs(_quarter_turns(pa, ha, turn)[0], pb)
     if other:
         return False, other
     return True, (f"{len(pa)} pads' numbers, places and holes within {worst:.2f} mm, the holes' pitch the same, the "
@@ -4837,22 +4964,33 @@ def holes_agree(a, b):
 
 
 def _pitch_differs(pa, pb):
-    """Two lands' holes (_land_parts' pads, matched by number) at another pitch -> why, else None: each numbered hole
-    and its nearest numbered hole, in either land, must lie as far apart in the other within PITCH_TOL. A 2-way 5.00 mm
-    land is not a 5.08 mm part's, though each of its holes lies within LAND_POS_TOL of the part's."""
-    a, b = {}, {}
-    for side, pads in ((a, pa), (b, pb)):
-        for p in pads:
-            if str(p[0]).strip() and p[5]:
-                side.setdefault(str(p[0]), []).append((p[1], p[2]))
-    nums = [n for n in b if len(b[n]) == 1 and len(a.get(n, ())) == 1]
-    far = lambda side, n, m: ((side[n][0][0] - side[m][0][0]) ** 2 + (side[n][0][1] - side[m][0][1]) ** 2) ** 0.5
-    for near_in in (b, a):
-        for n in nums:
-            m = min((q for q in nums if q != n), key=lambda q: far(near_in, n, q), default=None)
-            if m is not None and abs(far(a, n, m) - far(b, n, m)) > PITCH_TOL + 1e-9:
-                return (f"holes {n} and {m} are {far(a, n, m):.2f} mm apart on the read and {far(b, n, m):.2f} mm on "
-                        "KiCad's land: another pitch")
+    """Two lands' holes (_land_parts' pads; the read's, pa, turned as it lies on KiCad's, pb) at another pitch -> why,
+    else None. The holes are paired by number and place, a number on two holes too (two solder pins of one pole;
+    review 2 N4: they were left out, and a 5.08 mm part with two pins a pole went on the 5.00 mm land). Each numbered
+    hole and its nearest hole of another number, and its nearest hole of its own number, in either land, must lie as
+    far apart in the other within PITCH_TOL. A 2-way 5.00 mm land is not a 5.08 mm part's, though each of its holes
+    lies within LAND_POS_TOL of the part's, nor a 1.25 mm land a 1.27 mm part's."""
+    holes = lambda pads: [(str(p[0]), p[1], p[2]) for p in pads if str(p[0]).strip() and p[5]]
+    left, pairs = holes(pb), []
+    for a in holes(pa):                                # (holes_agree has found each its own hole of KiCad's)
+        cand = [q for q in left if q[0] == a[0]]
+        if not cand:
+            return None
+        b = min(cand, key=lambda q: abs(q[1] - a[1]) + abs(q[2] - a[2]))
+        left.remove(b)
+        pairs.append((a, b))
+    far = lambda p, q: ((p[1] - q[1]) ** 2 + (p[2] - q[2]) ** 2) ** 0.5
+    for side in (1, 0):                                # the nearest as KiCad's land has it, then as the read's
+        for i, (a, b) in enumerate(pairs):
+            for own in (False, True):
+                near = [q for k, q in enumerate(pairs) if k != i and (q[0][0] == a[0]) == own]
+                if not near:
+                    continue
+                c, d = min(near, key=lambda q: far((a, b)[side], q[side]))
+                if abs(far(a, c) - far(b, d)) > PITCH_TOL + 1e-9:
+                    what = f"two holes numbered {a[0]}" if own else f"holes {a[0]} and {c[0]}"
+                    return (f"{what} are {far(a, c):.2f} mm apart on the read and {far(b, d):.2f} mm on KiCad's "
+                            "land: another pitch")
     return None
 
 
