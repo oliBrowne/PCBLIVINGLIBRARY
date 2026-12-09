@@ -773,6 +773,20 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   bars were joined into one line across the gap between the drawings, over neither name, so the page read as
   printing SD with no bar, and a symbol whose SD pin had lost its active-low mark could have agreed with it. A stroke
   now continues a bar only where that bar ends; pieces of one bar still join, in whatever order they are drawn.
+- More KiCad library parts whose pinout is only a drawing are released without a look, where the drawing read already
+  agreed with the library pin for pin and the check then failed to find the drawing in the PDF's own text. A two-row
+  outline (DIP, SOIC, TSSOP) is now found by its numbering (1 beside the last pin, 2 beside the one before, down two
+  lines), however wide its body is drawn: ATtiny85's two columns of numbers stand three pin pitches apart and were
+  taken for two halves. A long label is placed by the number at its near end (ATmega328P's "(PCINT7/XTAL2/TOSC2)"
+  was put by pin 9, not 10). A word is a copy of a label only when it is spelled as the label and stands beside a
+  number: "Ground" in a pin table's function column, "ground." in a note and a legend under the outline are no
+  labels, and no longer count for or against a pin (ATmega328P-AU, W25Q32JV, W25Q128JV were held on "GND by 4/5").
+  Every number on the page now competes for a label, so a name beside pin 14 of a bigger outline is not taken for a
+  name of this one.
+- Two ways a bigger package's drawing could pass for this part's are closed. The first row of a 16-pin outline
+  (1 to 8 down one column) is no 8-pin drawing, and 1 to 48 of a 64-pin outline are no 48-pin drawing: the check
+  dropped the numbers above the part's pin count before it looked for a drawing. A part in a four-sided package is
+  never checked against a two-row outline on the same page, as a two-row part never was against a four-sided one.
 
 ### Changed
 
