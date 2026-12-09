@@ -3424,7 +3424,8 @@ class Run:
             hard = hard or [h for h in (D.joined_to_pad(spec, (res.get("symbol") or {}).get("pins")),
                                         D.thermal_land_missing(spec, maker, url), D.thermal_land_body_sized(spec),
                                         D.body_unread(spec), D.tab_land_unread(spec), D.tht_holes_unread(spec),
-                                        D.body_on_holes(spec), D.read_hold(res), D.F.joined(spec) and "leads joined") if h]
+                                        D.tht_copper_unread(spec), D.body_on_holes(spec), D.read_hold(res),
+                                        D.F.joined(spec) and "leads joined") if h]
             if hard:
                 return stay(f"the read of it fails a check ({str(hard[0])[:120]})")
             pkg = fp["source"].rsplit(":", 1)[-1]
@@ -3699,6 +3700,9 @@ class Run:
             held = None if edited else D.read_hold(res)   # built from the read's own numbers: after every rescue (no
             if held:                                  # checked land, no settle), a read that still fails a check
                 raise D.DatasheetError(held)          # that can build it wrong is held, nothing written
+            copper = None if edited else D.tht_copper_unread(res["spec"])   # holes with no printed copper on no pin
+            if copper:                                # header: KiCad's connector rule would guess the pads (NC3FAAV1-0,
+                raise D.DatasheetError(copper)        # 2026-12-09); a person's fp-edit hole settles it
             st["review"].extend(pad_table_problems(res["spec"]))
             from . import ds_route as DR
             if DR.rule_sized_copper(res["spec"]):     # a header's holes printed, its pad copper not: KiCad's rule sized

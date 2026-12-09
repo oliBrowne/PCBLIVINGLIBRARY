@@ -2183,6 +2183,41 @@ def tht_holes_unread(spec):
             "the read are a guess; check the maker's recommended hole on the drawing" + ipc_hole_hint(spec))
 
 
+def tht_copper_unread(spec):
+    """The hold line for a pad table built from the read whose through-hole pads have a hole and no copper size
+    (footprint_adv.tht_pad_size would size them by KiCad's connector rule: the hole plus 0.5 mm of copper, narrower
+    where pins are close), on a part that is not a pin header in rows (ds_route.header_rows: the only land that rule
+    is KiCad's own for, Oliver 2026-12-08) and not a plain DIP whose holes are unread (standard_dip_holes: KiCad's DIP
+    pads). The rule's pads are then neither the maker's (the datasheet prints none) nor KiCad's: 110-part stand-in
+    2026-12-09 with Neutrik's drawings, NC3FAAV1-0 and NC3FBH2-DA built with 2.6 mm pads on 1.6 mm holes where
+    KiCad's are 3.4 mm. Three of the five Neutrik reads said the copper was missing (held by ds_route.unread_copper);
+    these two said so only in a note, so the hold does not wait for the read's word. A plated peg or lug with a hole
+    alone holds too (KiCad sizes those by hand). None otherwise, and for a table the layout rejects
+    (footprint_gen.build says why)."""
+    from . import ds_route as DR, footprint_adv as FA
+    if not isinstance(spec, dict) or not isinstance(spec.get("pad_table"), dict):
+        return None
+    try:
+        pads = FA.table_layout(spec)[0]
+    except Exception:                                 # noqa: BLE001 -- a table the layout rejects: not this check
+        return None
+    bare = [p for p in pads if p["kind"] == "thru_hole" and p.get("auto_size")]
+    if not bare:
+        return None
+    pins = [p for p in pads if p["role"] == "pin"]
+    if spec.get("package_type") == "connector" and all(p["role"] == "pin" for p in bare) and \
+            all(p["kind"] == "thru_hole" for p in pins) and DR.header_rows(pins):
+        return None                                   # a header: the rule is KiCad's own land (rule_sized_pads)
+    if standard_dip_holes(spec):
+        return None                                   # KiCad's DIP pads stand in (the librarian puts them in)
+    nums = [str(p["num"]) or "(unnumbered)" for p in bare]
+    which = f"pad {nums[0]}" if len(nums) == 1 else "pads " + ", ".join(nums[:12]) + (" ..." if len(nums) > 12 else "")
+    return (f"no footprint: the datasheet prints the hole but no pad size for {which}, and the part is no pin header "
+            "in rows at 2.54 mm or less (the only land KiCad's connector rule, the hole plus 0.5 mm of copper, is "
+            "KiCad's own for), so those pads would be a guess at the maker's land; draw them from the maker's "
+            "recommended land, or pick a footprint")
+
+
 def body_on_holes(spec):
     """The hold line when a through-hole part's body outline (pad_table body) runs through its pin holes: an edge
     within a hole's radius of a whole row of pins, so the housing behind the row was not read (benchmark 2026-10-23,

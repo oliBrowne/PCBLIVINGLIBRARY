@@ -702,6 +702,13 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   "NC". It took the slash for a pin with two functions, N and C, and sorted them to "CN", so a symbol with the
   datasheet's own name failed on that pin, and an "N/C" pin that KiCad's symbol leaves out counted as a wrong extra
   pin. Only the score changes; no part is built differently.
+- **A through-hole part whose datasheet prints only the holes is held, not built with guessed pads.** When the read
+  gave a pad a hole and no copper size, the pad was sized by KiCad's connector rule (the hole plus 0.5 mm of copper),
+  which is KiCad's own land only for pin headers in rows at 2.54 mm or less. On anything else the pad was a guess:
+  with Neutrik's drawings, two XLR jacks were built with 2.6 mm pads where KiCad's are 3.4 mm, while three other
+  Neutrik reads that said the copper was missing were held. Such a part is now held unbuilt, saying which pads have
+  only a hole, whether or not the read said so. Pin headers keep the rule, a plain DIP whose holes are not printed
+  keeps KiCad's DIP pads, and a hole you confirm with `ecadlib fp-edit ... hole` still builds.
 
 ### Changed
 

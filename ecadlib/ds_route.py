@@ -1384,6 +1384,15 @@ def rule_sized_pads(spec):
     if not printed or any(not any(abs(d - h) <= 0.005 for h in printed) and not inside(d) for p in pins
                           for d in p.get("drill") or (None,) if d is not None) or any(not p.get("drill") for p in pins):
         return False
+    return header_rows(pins)
+
+
+def header_rows(pins):
+    """The pins (footprint_adv.table_layout's pads) stand in one straight row, or two rows on one grid (not
+    staggered), at one pitch of 2.54 mm or less: a wire-to-board header's, which KiCad's connector rule sizes as
+    KiCad's own footprints of such headers are (rule_sized_pads; datasheet.tht_copper_unread)."""
+    if len(pins) < 2:
+        return False
     r3 = lambda v: round(v, 3)
     for row_of, along_of in (("y", "x"), ("x", "y")):  # rows along x (one or two y values), else along y
         rows = {}
