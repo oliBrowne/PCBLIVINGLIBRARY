@@ -269,7 +269,7 @@ def test_a_drawing_without_arrowheads_or_with_other_pads_is_not_read():
     for x0, x1 in ((a1, b1), (a2, b2)):
         cut.paths.append(([(x0, c), (x1, c), (x1, d - 4), (x1 - 4, d), (x0, d)], True, False, True))
     v = cut.check(spec(l, w, g + l, body))
-    assert v["status"] == "unchecked" and "no two equal rectangular pads" in v["why"], v
+    assert v["status"] == "unchecked" and "not plain rectangles" in v["why"], v
 
 
 # ================================================================== a neighbour's numbers

@@ -18,6 +18,13 @@ on where a label stands relative to another label, or on which way its text runs
 image, pads that are not plain rectangles, arrowheads it does not know, a label it cannot tie to one dimension) gives
 no roles, and land_text then gives no verdict.
 
+2026-12-09 (review of the 2026-12-07 work): the two rectangles must also be ALL the drawing shows there. Nexperia's
+SOD882 footprint draws each solder land with rounded corners and the solder paste inside it as a plain rectangle: the
+paste was read as the land. So every other closed outline counts too (outlines(): rounded or cut corners, round, any
+filled shape), and a pair is no plain two-pad land when anything else is drawn inside, around or across one pad, in
+line with the pads, beside them or between them (not_alone, in_the_gap), when the dimensioned pads themselves are no
+plain rectangles, or when a size is dimensioned on the pads that is none of theirs (read).
+
 page_paths(pdf_bytes, pages) reads the paths with pypdfium2 (a core dependency); read(paths, numbers) does the rest
 on plain lists, so tests can draw a land without a PDF."""
 import math
@@ -30,6 +37,7 @@ GAP = 6.0            # points: what may be missing of an extension line between 
 DEPTH = 6            # forms inside forms: how deep a page's content is read
 MOST = 20000         # a drawing with more drawn points around its title is not read (real ones: under 1500),
 MOST_RECTS = 1500    # nor one with more rectangles there (real ones: under 150): the work grows with their square
+NEAR = 0.5           # of the larger side of the box around both pads: what stands this near them is drawn with them
 
 
 # ---------------------------------------------------------------- the PDF's paths
@@ -62,16 +70,19 @@ def clipped_away(box, clips, slack=0.5):
                for c in clips)
 
 
-def page_paths(pdf_bytes, pages=None, limit=80):
+def page_paths(pdf_bytes, pages=None, limit=80, pictures=None):
     """{page: [(points, closed, filled, stroked)]}: every drawn sub-path of the pages (1-based; None: the first
-    `limit`), its points in page units through every form's placement. A curve is kept as its end point only and
-    marks the sub-path's points after it with None between (no straight line is assumed across a curve). Left out:
-    paths that paint nothing (a clip) or paint white, and paths of the page's own content that its clipping hides
-    (Bourns leaves an older drawing in the file, clipped away: it is not on the page a person sees). {} when
+    `limit`), its points in page units through every form's placement. Each point of a curve (its two control
+    points and its end) is kept with None before it: no straight line is assumed to it, and the points still bound
+    the curve. Left out: paths that paint nothing (a clip) or paint white, and sub-paths of the page's own content
+    that its clipping hides (Bourns leaves an older drawing in the file, clipped away: it is not on the page a
+    person sees; 2026-12-09: judged for each sub-path, as one path object may hold shown and hidden ones). {} when
     pypdfium2 cannot read the file. A page that is not read whole has no entry (a drawing read from a part of its
     lines could miss the outline that says it is no plain two-pad land): one that fails, one with a path of more
     than 20000 segments or with more than 400000 points in all, one with forms nested DEPTH deep (the innermost
-    one's content is not listed)."""
+    one's content is not listed).
+    pictures: a dict that is filled with {page: [(x0, y0, x1, y1)]}, the room each image and each shading of a page
+    read whole takes (a land drawing that is a picture has no lines to read: land_text)."""
     try:
         import ctypes
         import pypdfium2 as pdfium
@@ -89,11 +100,23 @@ def page_paths(pdf_bytes, pages=None, limit=80):
         if not get(obj, ctypes.byref(r), ctypes.byref(g), ctypes.byref(b), ctypes.byref(a)):
             return False
         return a.value == 0 or min(r.value, g.value, b.value) >= 250
+    edge = [ctypes.c_float() for _ in range(4)]
+
+    def picture(obj, up, own):
+        """The page box of an image or shading object, None when its bounds cannot be read or nothing of it shows."""
+        if not R.FPDFPageObj_GetBounds(obj, *(ctypes.byref(e) for e in edge)):
+            return None
+        l, bt, rt, t = (e.value for e in edge)
+        cs = [_apply(up, px, py) for px, py in ((l, bt), (rt, bt), (rt, t), (l, t))]
+        box = [min(c[0] for c in cs), min(c[1] for c in cs), max(c[0] for c in cs), max(c[1] for c in cs)]
+        for c in (clip_boxes(R, obj, x, y) if own else ()):    # (a form's own clip is in the form's units)
+            box = [max(box[0], c[0]), max(box[1], c[1]), min(box[2], c[2]), min(box[3], c[3])]
+        return tuple(box) if box[2] > box[0] and box[3] > box[1] else None
     try:
         for pg in (pages if pages is not None else range(1, min(len(doc), limit) + 1)):
             if not isinstance(pg, int) or not 1 <= pg <= len(doc):
                 continue
-            paths, forms, count, whole = [], {0: (1, 0, 0, 1, 0, 0)}, 0, True
+            paths, shown, forms, count, whole = [], [], {0: (1, 0, 0, 1, 0, 0)}, 0, True
             try:
                 for o in doc[pg - 1].get_objects(max_depth=DEPTH):
                     lv = getattr(o, "level", 0)
@@ -103,6 +126,11 @@ def page_paths(pdf_bytes, pages=None, limit=80):
                             whole = False
                             break
                         forms[lv + 1] = _then(o.get_matrix().get(), up)
+                        continue
+                    if o.type in (R.FPDF_PAGEOBJ_IMAGE, R.FPDF_PAGEOBJ_SHADING):
+                        box = picture(o.raw, up, lv == 0)
+                        if box:
+                            shown.append(box)
                         continue
                     if o.type != R.FPDF_PAGEOBJ_PATH:
                         continue
@@ -143,10 +171,7 @@ def page_paths(pdf_bytes, pages=None, limit=80):
                     if mine and lv == 0:                  # (a form's own clip is in the form's units: not judged)
                         clips = clip_boxes(R, o.raw, x, y)
                         if clips:
-                            every = [q for sub in mine for q in sub[0] if q is not None]
-                            if clipped_away((min(q[0] for q in every), min(q[1] for q in every),
-                                             max(q[0] for q in every), max(q[1] for q in every)), clips):
-                                continue
+                            mine = [sub for sub in mine if not clipped_away(_hull(sub[0]), clips)]
                     paths += mine
                     if count > 400000:
                         whole = False
@@ -155,9 +180,17 @@ def page_paths(pdf_bytes, pages=None, limit=80):
                 continue
             if whole:
                 out[pg] = paths
+                if pictures is not None:
+                    pictures[pg] = shown
     finally:
         doc.close()
     return out
+
+
+def _hull(pts):
+    """(x0, y0, x1, y1) around a sub-path's points, a curve's control points included (they bound the curve)."""
+    real = [q for q in pts if q is not None]
+    return (min(q[0] for q in real), min(q[1] for q in real), max(q[0] for q in real), max(q[1] for q in real))
 
 
 def _lines(path):
@@ -238,6 +271,34 @@ def _near(a, b, tol=EDGE):
     return abs(a[0] - b[0]) <= tol and abs(a[1] - b[1]) <= tol
 
 
+def outlines(paths, rects=()):
+    """[(x0, y0, x1, y1)]: the box around every other closed outline the paths draw: a sub-path that is closed, is
+    filled or returns to its start, at least LEAST wide and high, and neither one of `rects` (rectangles()) nor an
+    arrowhead (a pointed shape no larger than 16 pt). A pad with rounded or cut corners, a round or oval pad, a
+    filled shape of any kind: what it is, is not read; that it is there is what counts (not_alone, read). No more
+    than MOST_RECTS + 1 are listed."""
+    out, seen = [], {}
+    for r in rects:
+        seen.setdefault(round(r[0]), []).append(r)
+    for p in paths:
+        real = [q for q in p[0] if q is not None]
+        if len(real) < 3 or not (p[1] or p[2] or _near(real[0], real[-1])):
+            continue
+        box = _hull(p[0])
+        if box[2] - box[0] < LEAST or box[3] - box[1] < LEAST:
+            continue
+        k = round(box[0])
+        if any(all(abs(box[i] - r[i]) <= EDGE for i in range(4)) for j in (k - 1, k, k + 1) for r in seen.get(j, ())):
+            continue                                      # a plain rectangle, or an outline listed already
+        if max(box[2] - box[0], box[3] - box[1]) <= 16.0 and arrow_tips([p]):
+            continue
+        seen.setdefault(k, []).append(box)
+        out.append(box)
+        if len(out) > MOST_RECTS:
+            break
+    return out
+
+
 def pairs(rects):
     """Every two equal rectangles side by side on one line: [(axis, (a1, b1, a2, b2), (c, d), (p, q))] with axis 0
     when the line through both runs along x (a1 < b1 < a2 < b2 their edges along it, c < d across it), 1 along y;
@@ -261,29 +322,77 @@ def pairs(rects):
     return found
 
 
-def not_alone(pair, rects):
-    """Why the pair's two rectangles are not the whole of a two-pad land, or None: a third rectangle of their size
-    in line with them or beside one of them (a land of three or more pads), or a rectangle drawn inside a pad,
-    around one pad alone or across one pad alone (a paste or solder-mask opening, a terminal's outline, a second
-    drawing in the same place: which of the two the dimensions measure is not told)."""
+def not_alone(pair, rects, shapes=()):
+    """Why the pair's two rectangles are not the whole of a two-pad land, or None. rects: rectangles(); shapes: the
+    other closed outlines (outlines()), each taken as its box.
+        a third rectangle of their size in line with them or beside one of them (a land of three or more pads);
+        an outline drawn inside a pad, around one pad alone or across one pad alone (a paste or solder-mask opening,
+        a terminal's outline, the rounded land a rectangular paste opening lies in, a second drawing in the same
+        place: which of the two the dimensions measure is not told);
+        2026-12-09: any other rectangle or outline, of whatever size, no farther from the box around both pads than
+        NEAR of that box's larger side, or up to that whole side away when it continues a pad's two edges (a pad of
+        another size in the gap, over or under it, in a second row: a land of more than two pads; or another
+        drawing in the land's place).
+    An outline around both pads or over both is the part's body or a frame, and says nothing against them."""
     axis, edges, across, (p, q) = pair
     o = 1 - axis
     size = (p[2] - p[0], p[3] - p[1])
     tol = max(EDGE, 0.03 * max(size))
+    frame = (min(p[0], q[0]), min(p[1], q[1]), max(p[2], q[2]), max(p[3], q[3]))
+    larger = max(frame[2] - frame[0], frame[3] - frame[1])
     same = lambda r, s: all(abs(r[k] - s[k]) <= EDGE for k in range(4))
     inside = lambda r, s: all(r[k] >= s[k] - EDGE for k in (0, 1)) and all(r[k] <= s[k] + EDGE for k in (2, 3))
     across_ = lambda r, s: min(r[2], s[2]) - max(r[0], s[0]) > EDGE and min(r[3], s[3]) - max(r[1], s[1]) > EDGE
-    for r in rects:
+    for r in list(rects) + list(shapes):
         if same(r, p) or same(r, q):
             continue
-        if abs((r[2] - r[0]) - size[0]) <= tol and abs((r[3] - r[1]) - size[1]) <= tol:
-            in_line = abs(r[o] - p[o]) <= tol and abs(r[o + 2] - p[o + 2]) <= tol
-            beside = any(abs(r[axis] - s[axis]) <= tol and abs(r[axis + 2] - s[axis + 2]) <= tol for s in (p, q))
-            if in_line or beside:
-                return "the drawing shows more than two pads of this size"
+        in_line = abs(r[o] - p[o]) <= tol and abs(r[o + 2] - p[o + 2]) <= tol
+        beside = any(abs(r[axis] - s[axis]) <= tol and abs(r[axis + 2] - s[axis + 2]) <= tol for s in (p, q))
+        if abs((r[2] - r[0]) - size[0]) <= tol and abs((r[3] - r[1]) - size[1]) <= tol and (in_line or beside):
+            return "the drawing shows more than two pads of this size"
         for s, other in ((p, q), (q, p)):
             if inside(r, s) or (inside(s, r) and not inside(other, r)) or (across_(r, s) and not across_(r, other)):
                 return "a pad is drawn with another outline inside, around or across it"
+        if inside(p, r) or across_(r, p):
+            continue                                      # around both pads, or over both: the body, a frame
+        away = math.hypot(max(frame[0] - r[2], r[0] - frame[2], 0.0), max(frame[1] - r[3], r[1] - frame[3], 0.0))
+        if away <= NEAR * larger or ((in_line or beside) and away <= larger):
+            return ("another rectangle or outline is drawn in line with the pads, beside them or between them (a "
+                    "land of more than two pads, or another drawing in its place)")
+    return None
+
+
+def in_the_gap(pair, lines, dims):
+    """Why a line drawn between the two pads says the drawing shows more than them, or None: a line across the line
+    through the pads that stands in the gap beside a pad's inner edge, along 0.4 or more of the pads' width (dashes
+    on one line count together): not on that edge (an extension line, a band drawn from pad to pad), not at the
+    gap's middle (the land's centre line) and not a dimension's own line (Littelfuse draws the pad width's in the
+    gap). It is the side of a third pad, or of a larger outline around a pad, drawn in loose strokes or dashes that
+    rectangles() and outlines() do not join. lines: axis_lines(); dims: measured()."""
+    axis, (a1, b1, a2, b2), (c, d) = pair[:3]
+    o = 1 - axis
+    mid = (b1 + a2) / 2
+    found = []
+    for ax, at, lo, hi in lines:
+        if ax != o or not b1 + ON_EDGE < at < a2 - ON_EDGE or abs(at - mid) <= 1.5 or hi <= c or lo >= d:
+            continue
+        if any(m[0] == o and abs(m[1] - at) <= 1.2 and lo >= m[4][0] - 3.0 and hi <= m[4][1] + 3.0 for m in dims):
+            continue
+        found.append((at, max(lo, c), min(hi, d)))
+    found.sort()
+    k = 0
+    while k < len(found):
+        j, upto, covered = k, c, 0.0
+        while j < len(found) and found[j][0] - found[k][0] <= EDGE:
+            j += 1
+        for _, lo, hi in sorted(found[k:j], key=lambda f: f[1]):
+            if hi > upto:
+                covered += hi - max(lo, upto)
+                upto = hi
+        if covered >= 0.4 * (d - c):
+            return ("a line is drawn in the gap beside a pad's inner edge (the side of another pad or of a larger "
+                    "outline around the pad)")
+        k = j
     return None
 
 
@@ -501,23 +610,29 @@ def middle(pair):
     return (along, across) if pair[0] == 0 else (across, along)
 
 
-def read(paths, numbers, keep=None):
+def read(paths, numbers, keep=None, mine=None):
     """The two-pad land a drawing shows, read from its lines (paths: page_paths() of the drawing's part of the page)
     and the numbers printed on it (land_text.numbers() tuples): {"axis": 0 | 1, "pads": (a1, b1, a2, b2),
     "across": (c, d), "sizes": {role: number}} with a role (ROLES) for every dimension that stands on the pads'
     edges, reaches the pads and carries one size; or {"why": ...} when the drawing does not show that much: no two
     equal rectangular pads that printed dimensions measure (their width and two sizes along the line through them),
-    a second pair of rectangles that a printed dimension measures, more pads than two, two sizes printed on one
-    dimension, two different sizes for one role, or more drawn points than MOST or rectangles than MOST_RECTS
-    ("unread": True with it: the drawing is there and was not read).
-    keep(pair): which pairs of rectangles may be the pads at all (land_text: those that stand under the land title)."""
+    a second pair of rectangles or outlines that a printed dimension measures, more pads than two, another outline
+    at the pads (not_alone, in_the_gap), dimensioned pads that are no plain rectangles, a size dimensioned on the
+    pads that is none of theirs (_stray), two sizes printed on one dimension, two different sizes for one role, or
+    more drawn points than MOST or rectangles and outlines than MOST_RECTS ("unread": True with it: the drawing is
+    there and was not read).
+    keep(pair): which pairs may be the pads at all (land_text: those that stand under the land title); mine(pair):
+    whether the pair that was read is the land title's own (land_text: not under another view's caption)."""
     busy = {"why": "the page draws more lines around the land drawing's title than this reads", "unread": True}
     if sum(len(p[0]) for p in paths) > MOST:
         return busy
     rects = rectangles(paths)
     if len(rects) > MOST_RECTS:
         return busy
-    cands = [c for c in pairs(rects) if keep is None or keep(c)]
+    shapes = outlines(paths, rects)
+    if len(rects) + len(shapes) > MOST_RECTS:
+        return busy
+    cands = [c for c in pairs(rects + shapes) if keep is None or keep(c)]
     if not cands:
         return {"why": "the land drawing's lines show no two equal rectangular pads side by side (an image, or pads "
                        "of another shape)"}
@@ -530,37 +645,64 @@ def read(paths, numbers, keep=None):
             on.setdefault(k, []).append(n)
     full, some = [], []
     for pair in cands:
-        sizes, seen, why = {}, set(), None
+        sizes, seen, why, tied = {}, set(), None, set()
         for k, nums in on.items():
             role = role_of(dims[k], pair)
             if not role or not reaches(dims[k], pair, lines):
                 continue
             seen.add(role)
-            mine = _sizes(nums)
-            if len({n[0] for n in mine}) > 1:
-                why = why or (f"the drawing prints two sizes on one dimension ({mine[0][1]} and "
-                              f"{next(n[1] for n in mine if n[0] != mine[0][0])}: its {role})")
-            elif role in sizes and abs(sizes[role][0] - mine[0][0]) > 1e-9:
-                why = why or f"the drawing prints two sizes for the {role} ({sizes[role][1]} and {mine[0][1]})"
+            tied.add(k)
+            mine_ = _sizes(nums)
+            if len({n[0] for n in mine_}) > 1:
+                why = why or (f"the drawing prints two sizes on one dimension ({mine_[0][1]} and "
+                              f"{next(n[1] for n in mine_ if n[0] != mine_[0][0])}: its {role})")
+            elif role in sizes and abs(sizes[role][0] - mine_[0][0]) > 1e-9:
+                why = why or f"the drawing prints two sizes for the {role} ({sizes[role][1]} and {mine_[0][1]})"
             else:
-                sizes.setdefault(role, mine[0])
+                sizes.setdefault(role, mine_[0])
         if not seen or any(_same_pair(pair, f) for f in some):
             continue
         some.append(pair)
         if "pad width" in seen and sum(r in seen for r in ALONG) >= 2:
-            full.append((pair, sizes, why))
+            full.append((pair, sizes, why, tied))
     if not full:
         return {"why": "the land drawing's dimensions cannot be tied to the edges of two pads (their width and two "
                        "sizes along the line through them)"}
-    pair, sizes, why = full[0]
-    more = not_alone(pair, rects) if len(full) == 1 else None
+    pair, sizes, why, tied = full[0]
+    more = not_alone(pair, rects, shapes) if len(full) == 1 else None
     if more:
         return {"why": more}
     if len(some) > 1:
         return {"why": "the drawing shows more than one pair of pads with dimensions, so it is not a plain two-pad land"}
+    if not all(r in rects for r in pair[3]):
+        return {"why": "the two pads the drawing dimensions are not plain rectangles (rounded or cut corners, or "
+                       "another shape), which this does not read"}
+    if mine is not None and not mine(pair):
+        return {"why": "the two dimensioned pads stand under another caption (a view's, or a soldering process's), "
+                       "not under the land title"}
+    more = in_the_gap(pair, lines, dims) or _stray(pair, dims, on, tied, lines)
+    if more:
+        return {"why": more}
     if why:
         return {"why": why}
     return {"axis": pair[0], "pads": pair[1], "across": pair[2], "sizes": sizes}
+
+
+def _stray(pair, dims, on, tied, lines):
+    """Why a size printed on the drawing is none of the two pads' own, or None: a labelled dimension that is drawn
+    on the pads (reaches) with both ends within the pads' own extent (and a quarter of it more) and on no pad edge
+    or centre line (not in `tied`: the dimensions that got a role). It measures an outline this did not read: the
+    land a paste opening lies in, drawn in loose strokes; a third pad."""
+    axis, (a1, b1, a2, b2), (c, d) = pair[:3]
+    for k, nums in on.items():
+        if k in tied:
+            continue
+        lo, hi = (a1, b2) if dims[k][0] == axis else (c, d)
+        more = 0.25 * (hi - lo)
+        if dims[k][2] >= lo - more and dims[k][3] <= hi + more and reaches(dims[k], pair, lines):
+            return (f"the drawing dimensions a size on the pads that is none of their own ({nums[0][1]}: another "
+                    "outline or pad there, which this did not read)")
+    return None
 
 
 def _same_pair(a, b):
