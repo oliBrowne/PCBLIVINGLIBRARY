@@ -1103,3 +1103,44 @@ def test_elimination_refused_when_the_next_page_continues_the_table(monkeypatch)
         assert ok is want, (nxt[:40], tried)
         if not want:
             assert any("continues" in t for t in tried), tried
+
+
+# ---------------------------------------------------------------- another package in a BOM cell, in any spelling
+def test_package_tag_refused_when_a_cell_names_another_package_in_any_spelling():
+    """The land readers know the standard spellings only (review 2026-12-09, r3_cells.py): a family or a lead count
+    pin_text.package_words reads in a BOM cell that is not the land's own holds the tagged name too; D-PAK and I-PAK
+    are read as DPAK and TO-251 first."""
+    for cell in ("D-PAK", "d-pak", "DPAK-3", "TO-252-3", "SO-8", "SOIC-8", "8-SOIC", "DFN-8", "SC-63", "SOT-428", "IPAK",
+                 "I-PAK", "PPAK", "LDO 3.3V SOT-223 (also DPAK)", "SOT-223-4", "TO-261-4, TO-261AA"):
+        for where in ("bom_fp", "desc", "value", "item_fp"):
+            assert _tag(**{where: cell})[0] is False, (where, cell)
+    for cell in ("SOT-223", "SOT223", "SOT-223-3", "TO-261AA", "LDO 3.3V 800mA SOT-223", "LD1117S33TR", "1A LDO 3.3V"):
+        assert _tag(desc=cell)[0] is True, cell
+        assert _tag(value=cell)[0] is True, cell
+
+
+def test_listed_land_refused_when_a_cell_names_another_package_in_any_spelling():
+    """The same for the listed diode land (review 2026-12-09, r5_cells.py, mini/bom4.csv: onsemi's SS36 with the
+    description 'Schottky 60V 3A SOD-123FL' was built on D_SMC): a family word not the listed land's own holds it."""
+    for cell in ("Schottky 60V 3A SOD-123FL", "SOD-123FL", "DO-221AC", "DO-214", "DO-214-AC", "DO-41", "SOD-128", "SMAF",
+                 "SMA-FL", "SMA-2"):
+        assert _listed(desc=cell)[0] is None, cell
+        assert _listed(bom_fp=cell, desc="")[0] is None, cell
+    for cell in ("DIODE SCHOTTKY 40V 3A DO214AB", "DO-214AB", "SMC", "SMC (DO-214AB)", "Diode_SMD:D_SMC", "Schottky 40V 3A",
+                 ""):
+        assert _listed(desc=cell)[0] == "Diode_SMD:D_SMC", cell
+
+
+def test_cell_reader_takes_a_lands_own_names_in_any_spelling():
+    """cell_names_other_package: D-PAK and I-PAK are the TO-252 and TO-251 lands' own names (normalised before
+    pin_text.package_words reads them), SMC the D_SMC land's; another family or lead count is named back."""
+    for cell, land in (("D-PAK", "TO-252-2"), ("d-pak", "TO-252-2"), ("DPAK", "TO-252-2"), ("I-PAK", "TO-251-3_Vertical"),
+                       ("IPAK", "TO-251-3_Vertical"), ("D2-PAK", "TO-263-2"), ("SMC", "D_SMC"), ("SMC (DO-214AB)", "D_SMC"),
+                       ("SMAJ", "D_SMA"), ("8-SOIC", "SOIC-8_3.9x4.9mm_P1.27mm"), ("100nF 0603 X7R", "C_0603_1608Metric"),
+                       ("IC REG LINEAR 3.3V 800MA SOT-223", "SOT-223-3_TabPin2"), ("", "D_SMC")):
+        assert L.cell_names_other_package(cell, land) == "", (cell, land)
+    for cell, land, word in (("D-PAK", "SOT-223-3_TabPin2", "DPAK"), ("SMB", "D_SMC", "DO214AA"),
+                             ("SMAF", "D_SMA", "DO221AC"), ("SOIC-14", "SOIC-8_3.9x4.9mm_P1.27mm", "SOIC-14"),
+                             ("PowerPAK SO-8", "SOIC-8_3.9x4.9mm_P1.27mm", "POWERPAK"),
+                             ("SOT-223-4", "Package_TO_SOT_SMD:SOT-223-3_TabPin2", "SOT223-4")):
+        assert L.cell_names_other_package(cell, land) == word, (cell, land)

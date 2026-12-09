@@ -2815,7 +2815,8 @@ class Run:
         as another maker's: the land the standard table names for that case (stdparts.footprint_for, as the standard
         source and other_makers_land read a case), and a two-pin diode has its cathode on pad 1 of every diode land
         (diode_land_numbering). Only when the BOM names the maker and the listing is that maker's (one maker, the exact
-        MPN), and nothing on the BOM line names another land -> KiCad footprint ref, or None."""
+        MPN), and nothing on the BOM line names another land, in any spelling (cell_names_other_package: 'SOD-123FL',
+        'DO-214-AC', 'SMAF') -> KiCad footprint ref, or None."""
         from . import stdparts as SP
         hint = str(st.get("hint_fp") or "").split(":")[-1]
         bom_maker = str(ln.get("manufacturer") or "").strip()
@@ -2831,8 +2832,8 @@ class Run:
             return None
         for said in (ln.get("footprint"), item["footprint"].get("kicad"), ln.get("description"), ln.get("value")):
             named = _lands_named(str(said or ""), True, kind="D") if str(said or "").strip() else set()
-            if named and land not in named:
-                return None                        # the BOM line names another land: a person says which
+            if named and land not in named or cell_names_other_package(said, land):
+                return None                        # the BOM line names another land (in any spelling): a person says which
         try:
             sym = K.convert_symbol(chain, sym_ref.split(":")[-1], None, (), None, [])
             pins = [(pr[1].get("num"), pr[1].get("name")) for pr in sym["prims"] if pr[0] == "pin"]
@@ -2851,7 +2852,8 @@ class Run:
         LD1117S33TR_SOT223 (KiCadLibrary.tagged_names). It counts as this MPN's exact name (no hold) only when the tag
         names the symbol's own land (its Footprint property: SOT223 -> SOT-223-3_TabPin2), the part search found this
         exact MPN (one maker) and its case text names that land, nothing on the BOM line (its footprint, KiCad
-        footprint, description or value: the cells listed_diode_land reads) names another package, and the MPN has no
+        footprint, description or value: the cells listed_diode_land reads) names another package, in any spelling
+        (cell_names_other_package: 'D-PAK', 'TO-252-3', '8-SOIC', a lead count not the land's), and the MPN has no
         other tagged KiCad name (another package's). Anything else -> False (held for a look)."""
         from . import pin_text as PT
         name, land = sym_ref.split(":")[-1], str(st.get("hint_fp") or "").split(":")[-1]
@@ -2881,6 +2883,11 @@ class Run:
             named = _lands_named(str(said_bom), k == "D", kind=k)
             if (other and other != land) or (named and land not in named):
                 return False                              # the BOM names another package
+            word = cell_names_other_package(said_bom, land)
+            if word:                                      # in any spelling ('D-PAK', 'TO-252-3', '8-SOIC')
+                st["tried"].append(f"kicad: {sym_ref} for {mpn}: the BOM line names the package {word}, not its land "
+                                   f"{land} (held for a look)")
+                return False
         st["tried"].append(f"kicad: {sym_ref} is named {mpn} + its package '{tag}', which is its own land {land}, and "
                            f"{row.get('src_package_from') or 'the part search'}'s case {case!r} for {mpn} is that land: "
                            "the exact name")
@@ -5233,6 +5240,35 @@ def table_gate_pins(text, pins, logic, col):
 
 
 DO214_LAND = re.compile(r"D_SM[ABC](?:[-_].*)?")   # KiCad's DO-214 lands (SMA / SMB / SMC, hand-soldering and other variants)
+# Package spellings pin_text.package_words does not read, as words it does (review 2026-12-09, LOW 6): D-PAK, D2-PAK,
+# I-PAK (TO-251), the flat SMA (SMAF, SMA-FL: DO-221AC) and SMA / SMB / SMC as their DO-214 codes; any other '...PAK'
+# word (PPAK, LFPAK, PowerPAK) is read as a package name of its own.
+CELL_SPELLINGS = [(re.compile(r"(?i)(?<![A-Za-z0-9])(?:" + a + r")(?![A-Za-z0-9])"), b) for a, b in (
+    (r"D-PAK", "DPAK"), (r"D(?:2|²)-?PAK", "D2PAK"), (r"I-?PAK", "TO-251"), (r"SMA-?F|SMA[- ]?FL", "DO-221AC"),
+    (r"SMA(?:-?2|J)?", "DO-214AC"), (r"SMB(?:-?2|J)?", "DO-214AA"), (r"SMC(?:-?2|J)?", "DO-214AB"))]
+PAK_WORD = re.compile(r"(?i)(?<![A-Za-z0-9])([A-Z0-9]{0,8}PAK)(?![A-Za-z0-9])")
+
+
+def cell_names_other_package(cell, land):
+    """A BOM cell (footprint, KiCad footprint, description, value) that names a package family or a lead count that
+    is not the land's own -> that package as read ('SOD123FL', 'DPAK', 'SOT223-4'), or ''. The land readers
+    (case_land, _lands_named) know the standard spellings only; pin_text.package_words reads the families in any
+    spelling ('DPAK-3', 'TO-252-3', '8-SOIC', 'DO-214-AC'), after CELL_SPELLINGS. The land's own names are
+    pin_text.own_packages' (SOT-223-3_TabPin2: SOT223, TO261, TO261AA, SC73 with 3 leads) and, for a diode land,
+    the DO-214 code stdparts files it under (D_SMC: DO214AB). The count is the land's own: a cell that counts a tab
+    as a lead ('SOT-223-4') names another count and holds the part."""
+    from . import pin_text as PT, stdparts as SP
+    land = str(land or "").split(":")[-1]
+    text = str(cell or "")
+    for rx, to in CELL_SPELLINGS:
+        text = rx.sub(to, text)
+    mine, count = PT.own_packages([land])
+    mine = mine | {w for k, v in SP.DIODE_ALIASES.items() if v == land for w, _ in PT.package_words(k)}
+    said = PT.package_words(text) | {(m.group(1).upper(), None) for m in PAK_WORD.finditer(text)}
+    for w, n in sorted(said, key=str):
+        if w not in mine or (n is not None and count is not None and n != count):
+            return w + (f"-{n}" if n else "")
+    return ""
 
 
 def search_case(row):
