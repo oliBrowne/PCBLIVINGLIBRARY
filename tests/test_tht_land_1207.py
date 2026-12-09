@@ -346,6 +346,14 @@ def test_a_relay_gets_kicads_land_and_keeps_its_own_symbol_check(tmp_path, monke
                             "pads": [{"number": n, "x": x, "y": y} for n, x, y in
                                      (("1", 0, 0), ("2", -2.54, 0), ("5", -10.16, 0), ("10", 0, 5.08), ("9", -2.54, 5.08), ("6", -10.16, 5.08))],
                             "body": {"x1": -11.33, "y1": -1.21, "x2": 1.17, "y2": 6.29}})
+    # as the reader gives it, the read says pins 3 and 4 are missing from 1..6 (Omron numbers the G5V-1 1, 2, 5, 6, 9,
+    # 10): a note that some of its values have no source, so its holes confirm no land (review 2026-12-09 F2)
+    ok, st, run, res = _adopt(tmp_path, monkeypatch, relay, part="G5V-1-DC5", maker="Omron", designator="K1", lines=())
+    assert any("pins missing" in r for r in res["needs_review"]), res["needs_review"]
+    assert not ok and not run.fp and st["footprint"] is None and "have no source" in st["tried"][-1], st["tried"]
+    # a read whose own checks say no such thing: KiCad's land, and the read's own pins
+    monkeypatch.setattr(T, "read", lambda s, pins=None, _r=T.read: (lambda r: dict(r, needs_review=[
+        x for x in r["needs_review"] if "pins missing" not in x]))(_r(s, pins)))
     ok, st, run, _ = _adopt(tmp_path, monkeypatch, relay, part="G5V-1-DC5", maker="Omron", designator="K1", lines=())
     assert ok and st["footprint"]["source"] == "kicad:Relay_THT:Relay_SPDT_Omron_G5V-1", st["tried"]
     assert not run.sym and st["symbol"] is None            # no generic symbol for a relay: the read's pins, checked as ever
@@ -468,9 +476,11 @@ def test_a_bom_line_is_released_on_kicads_land_and_stays_held_without_it(tmp_pat
     it = _bom_run(tmp_path / "a", monkeypatch, block([RING, PIN1]))
     assert it["status"] == "ready", it.get("hold_reasons")
     assert it["source"]["footprint"] == f"kicad:TerminalBlock_Phoenix:{PT35H}" and it["source"]["symbol"] == "standard:Conn_01x02"
-    # nothing of the read was written: its own cross-check and its notes on its own numbers are not the part's
+    # nothing of the read was written: its own cross-check is not the part's; its notes stay as review lines, which
+    # hold nothing (review 2026-12-09 F2: a person sees what the read said)
     assert "cross_check" not in it and not any(t.startswith("cross-check") for t in it["librarian"]["tried"])
-    assert not it["librarian"]["review"] and not it.get("verify"), (it["librarian"]["review"], it.get("verify"))
+    assert not it.get("verify") and it["librarian"]["review"], (it["librarian"]["review"], it.get("verify"))
+    assert all(r.startswith("datasheet read: ") for r in it["librarian"]["review"]), it["librarian"]["review"]
     # the pads the released footprint has are KiCad's: holes 3.5 mm apart, 1.2 mm, numbered 1 and 2
     for bad, lines in ((block([RING, PIN1], first=2, step=-1), (ROW,)),          # numbered from the wrong end
                        (block([RING, PIN1]), ()),                                # no order line: only the read's own name
