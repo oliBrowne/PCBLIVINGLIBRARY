@@ -206,6 +206,11 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **The request to save a footprint shows its exposed pad.** When your assistant asks to save a footprint it made, the
+  page now counts the exposed pad among the pads and gives its size ("9 pads (one is the exposed pad, 1.6 x 2.4 mm)"),
+  where every DFN or QFN was shown one pad short before. A DFN with leads on two sides shows one land span, not two.
+  Datasheet pages headed "Appearance drawing" (or 外觀尺寸) are now read as the outline drawing.
+
 - **Datasheet reads see what each dimension means for each package type.** The read's schema kept only the first
   sentence of each dimension's description, so a gull-wing part (DPAK, SOIC) was told only the chip meaning of
   body length; it now carries the whole description (gull-wing body length runs along the pin rows).
