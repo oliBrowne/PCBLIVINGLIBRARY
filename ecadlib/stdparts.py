@@ -6,12 +6,14 @@ part kinds whose pinout is standard, the symbol) offline and deterministically. 
     ecadlib stdparts bench [--kicad DIR] [--fixture F] every table entry against KiCad's official footprint
     ecadlib stdparts coverage BOM [BOM ...]            how many BOM lines this source resolves (no network)
 
-Footprints come only from package_specs/standard.json.gz: 631 packages, each with its KiCad name and library. Their
+Footprints come only from package_specs/standard.json.gz: 664 packages, each with its KiCad name and library. Their
 dimensions are the KiCad footprint generator's size definitions (JEDEC / IPC-SM-782 / manufacturer package drawings,
 built here with footprint_gen's IPC-7351B equations) or, for the packages KiCad draws by hand (SOD, SMA/SMB/SMC, MELF,
 SOT-223, SOT-89, SC-82AB, SOD-882, PowerDI-123, DO-15, DO-34, DO-35, DO-41, DO-201AD, DPAK/D2PAK, TO-220, TO-92), the published recommended land as a pad table. Every entry was built and
 compared with kicad-footprints (pads and courtyard within footprint_bench tolerances) before it went into the table;
-`bench` repeats that check.
+`bench` repeats that check. The plain DIP (2.54 mm pitch; 7.62, 10.16 and 15.24 mm rows), SOT-553, SOT-23-8 / TSOT-23-8
+and the 44-lead 400 mil TSOP-II are pad tables of KiCad's own land too (its generator draws them from sizes
+footprint_gen has no family for).
 
 What resolves (first match wins; footprint text = the BOM footprint, the KiCad footprint name, a KiCad symbol's
 Footprint property; then the description and value; then the MPN):
@@ -71,6 +73,8 @@ ALIASES = {
     "SOT235": "SOT-23-5", "SOT25": "SOT-23-5", "SOT753": "SOT-23-5",
     "SOT236": "SOT-23-6", "SOT26": None,          # SOT-26 is also sold as SC-74 (1.5 mm body)
     "TSOT235": "TSOT-23-5", "TSOT236": "TSOT-23-6", "TSOT23": None,
+    "SOT238": "SOT-23-8", "TSOT238": "TSOT-23-8",    # JEDEC MO-178 BA / MO-193 BA: KiCad draws both with the same copper
+    "SOT553": "SOT-553",                              # JEDEC MO-293 (TI DRL-5). SOT-563 / SOT-666 are not in the table
     "SOT323": "SOT-323_SC-70", "SC70": None, "SC703": "SOT-323_SC-70",
     "SOT353": "SOT-353_SC-70-5", "SC705": "SOT-353_SC-70-5", "SC88A": "SOT-353_SC-70-5",
     "SOT363": "SOT-363_SC-70-6", "SC706": "SOT-363_SC-70-6", "SC88": "SOT-363_SC-70-6",
@@ -84,7 +88,8 @@ ALIASES = {
     "SC82AB": "SC-82AB",                          # 4 leads, 2 x 2.1 mm body (SOT-343 is a different land)
     "SC74": "SC-74-6_1.55x2.9mm_P0.95mm", "SC746": "SC-74-6_1.55x2.9mm_P0.95mm",   # JEITA SC-74 = Nexperia SOT457
     "SOT457": "SC-74-6_1.55x2.9mm_P0.95mm",
-}
+    "SOT669": "LFPAK56",                          # Nexperia's outline code: one land (KiCad's LFPAK56 is drawn from it).
+}                                                 # The word LFPAK itself stays a family of several lands (POWER_PKG)
 DIODE_ALIASES = {
     # JEITA SC-90 is the flat-lead SOD-323F (SC-76 is the gull-wing SOD-323)
     "SOD123": "D_SOD-123", "SOD123F": "D_SOD-123F", "SOD323": "D_SOD-323", "SC76": "D_SOD-323", "SC90": "D_SOD-323F",
@@ -1119,6 +1124,33 @@ def build(name, density=None):
     return F.build(spec(name), density)
 
 
+def as_drawn(name, pads):
+    """A read's built pads ({number: {x, y, w, h}}) in the frame of the table land 'name', where KiCad draws that land
+    from pad 1 (a through-hole land: DIP, TO-220, TO-92, an axial diode; the entry's footprint_origin): moved so that
+    pad 1 sits on the land's pad 1, at the quarter turn (never mirrored) that brings the pads nearest the land's. A
+    land's origin and its turn are no copper: a DIP drawn from its middle, or with its rows across the page, is the
+    same land, and one with its pins counted the other way round is not. Any other land (drawn from its middle, as a
+    read is), or a read with other pad numbers than the land's: the pads as given."""
+    if ((packages().get(name) or {}).get("pad_table") or {}).get("footprint_origin") != "pin1":
+        return pads
+    ref = {str(p["num"]): p for p in build(name)[1].get("pads") or []}
+    if "1" not in ref or set(ref) != set(pads):
+        return pads
+    best = None
+    for k in range(4):
+        out = {}
+        for n, p in pads.items():
+            x, y = p["x"] - pads["1"]["x"], p["y"] - pads["1"]["y"]
+            for _ in range(k):
+                x, y = -y, x
+            w, h = (p["h"], p["w"]) if k % 2 else (p["w"], p["h"])
+            out[n] = dict(p, x=x + ref["1"]["x"], y=y + ref["1"]["y"], w=w, h=h)
+        far = max(max(abs(out[n]["x"] - ref[n]["x"]), abs(out[n]["y"] - ref[n]["y"])) for n in ref)
+        if best is None or far < best[0] - 1e-9:
+            best = (far, out)
+    return best[1]
+
+
 @functools.lru_cache(maxsize=1)
 def _generic():
     """Every generic IC footprint name in KiCad's library (the table's kicad_generic_names, built and checked or
@@ -1519,6 +1551,13 @@ def _close(x, y, tol=0.051):
     return abs(x - y) <= tol
 
 
+# Bodies JEDEC registers by their width, one outline for each pin count: the 4.4 mm TSSOP (MO-153) and the 5.3 mm SSOP
+# (MO-150). Only for these may a distributor's width in words be the body's longer side (ic_package). A maker's own
+# short wide body is not one land: the 7.5 mm SOIC-8 is sold with 10.3 and with 11.5 mm between its lead tips, and a
+# four-lead SO body at 1.27 and at 2.54 mm pitch, under one width.
+JEDEC_WIDTH = {("TSSOP", 4.4), ("SSOP", 5.3)}
+
+
 def _candidates(a):
     out = []
     for g, n in _generic():
@@ -1532,8 +1571,8 @@ def _candidates(a):
             continue
         if a["body"] and not all(_close(x, y) for x, y in zip(g["body"], a["body"])):
             continue
-        if a.get("body_w") and not _close(g["body"][0], a["body_w"]):
-            continue
+        if a.get("body_w") and _close(g["body"][0], a["body_w"]) == bool(a.get("long_side")):
+            continue                                      # (long_side: the width is the body's LONGER side, see ic_package)
         named = re.search(r"_(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)mm", n)       # '(3.00mm Width)' is the width, not the
         if a.get("body_w_words") and not (named and _close(float(named.group(1)), a["body_w_words"])):   # shorter
             continue                                                         # side: SSOP-8_5.3x3mm is 5.3 mm wide
@@ -1582,8 +1621,15 @@ def ic_package(text, defaults=True):
         return None, f"{label}: no body size in the name (several bodies share it)"
     if (a["ep"] or a["fam"] in NO_LEAD) and not a["epsize"]:
         return None, f"{label}: no exposed-pad size in the name; give e.g. _EP2.1x2.1mm"
+    pitch = a["pitch"]
     a = _defaults(a) if defaults else dict(a, fam="SOIC" if a["fam"] == "SO" else a["fam"])
     c = _candidates(a)
+    if not c and (a["fam"], a.get("body_w_words")) in JEDEC_WIDTH:
+        # '8-TSSOP (0.173", 4.40mm Width)': a width in words is the body ACROSS the leads, and on a short package that
+        # is the longer side (JEDEC MO-153 AA is 4.4 x 3.0: KiCad's TSSOP-8_4.4x3mm). Tried only when no package of
+        # that family and pin count has the width as its shorter side, and without the family's default pitch: every
+        # KiCad package with that width counts, so two pitches stay ambiguous.
+        c = _candidates(dict(a, pitch=pitch, long_side=True))
     if not c and a["fam"] in NO_LEAD:                     # VQFN/WQFN/...: same land as QFN, height differs
         for fam in ("QFN", "DFN") if a["fam"] not in ("QFN", "DFN") else ():
             c = _candidates(dict(a, fam=fam))
@@ -2082,6 +2128,40 @@ def _beside_package(text, name, span):
     return None
 
 
+def _count_first(text, start, have):
+    """The lead count a distributor writes before a package name (text[start:]), '8-SOT-23' like '8-SOIC', when it
+    is not the land's `have`: eight leads are not the three-lead SOT-23. One either way says nothing (a tab or an
+    exposed pad counted as a lead, or not). -> the count, or None."""
+    first = re.search(r"(?<![\w.])(\d{1,2})-\s*$", text[:start])
+    return int(first.group(1)) if first and have and abs(int(first.group(1)) - have) >= 2 else None
+
+
+LEADS_TAB = re.compile(r"\((\d{1,2})\s*Leads?\s*\+\s*Tab\)", re.I)
+
+
+def leads_tab_clash(text, name):
+    """The lead count a part search's case states beside its tab ('TO-263-6, D2PAK (5 Leads + Tab), TO-263BA': 5) when
+    the tab land 'name' has another number of leads (TO-263-2: two) -> that count, else None. The family word alone
+    (D2PAK, DPAK) names the two-lead land; the case's own count says which member of the family the part is."""
+    m = LEADS_TAB.search(str(text or ""))
+    try:
+        e = _tab_entry(name) if m else None
+    except Exception:                                 # no pad table to count: nothing to compare
+        e = None
+    return int(m.group(1)) if e and len(e[1]) != int(m.group(1)) else None
+
+
+def count_first_clash(text, name):
+    """_count_first for any package word of a part search's case text against the table land `name` the text is taken
+    to name -> the count that is not the land's, or None."""
+    have = (packages().get(name) or {}).get("pin_count")
+    for m in PKG_WORD.finditer(str(text or "")):
+        n = _count_first(str(text), m.start(), have)
+        if n:
+            return n
+    return None
+
+
 def named_package(text, diode=False, weak=False, kind=None, strict=False):
     """SOT/SOD/DO-214/TO names -> (table name, how) / (None, why) / (None, None). weak (a description): a bare family
     name (SOT-23, TO-220 ...) counts only for a transistor or diode, where it means the 3-lead package. strict (a
@@ -2124,6 +2204,7 @@ def named_package(text, diode=False, weak=False, kind=None, strict=False):
             return None, f"{m.group(0).strip()} {other.group(0).strip()}: not the plain {name} land (another lead form or size)"
         said = [int(x) for c in LEAD_COUNT.finditer(rest) for x in c.groups() if x]
         have = (packages().get(name) or {}).get("pin_count") if name else None
+        said = said or ([_count_first(str(text), m.start(), have)] if name and _count_first(str(text), m.start(), have) else [])
         if name and have and said and have not in said:
             return None, (f"{m.group(0).strip()} with {said[0]} leads: {name} has {have}; name the package with its "
                           "lead count (SOT-23-5, SOT-353)")
@@ -2707,6 +2788,82 @@ def case_text(text, desc=""):
         if not first or first.group(1) != leads.group(1):
             return ""
     return t
+
+
+# ---- the plain DIP, by a part search's case. A DIP's land is its pin count and row spacing (2.54 mm pitch, KiCad's
+# 0.8 mm hole in a 1.6 mm pad, pins numbered down one row and back up the other), so DigiKey's '16-DIP (0.300", 7.62mm)'
+# names KiCad's DIP-16_W7.62mm. Only the plain moulded DIP: a shrink DIP (SDIP, 1.778 mm pitch), a ceramic or bridge
+# body (CDIP, EDIP), a module, formed leads or a lead count ('14-DIP ..., 8 Leads') is another text and never matches.
+DIP_CASE = re.compile(r'\s*(\d{1,2})-P?DIP\s*\(0?\.(300|400|600)",\s*(7\.62|10\.16|15\.24)mm\)\s*', re.I)
+DIP_ROW = {"300": "7.62", "400": "10.16", "600": "15.24"}
+# the device package beside it, when one is given: the same count as a plain, skinny or moulded DIP ('16-PDIP',
+# '28-SPDIP', '8-MDIP', 'PDIP-8'). Anything else (SDIP, PSDIP, CERDIP, a module, an SMD form) is not the plain DIP
+DIP_DEVICE = re.compile(r"\s*(?:(\d{1,2})-(?:P|SP|M)?DIP|(?:P|SP|M)?DIP-?(\d{1,2}))\s*", re.I)
+# a description that names a part whose body is not the moulded DIP between its rows (a display's face, a bridge, a
+# switch, an oscillator can ...), unless it also says the part is an IC, a driver of such a thing, or an optocoupler
+# ('IC DRVR 7 SEGMENT 8 DIGIT 24DIP', '8-Digit LED Display Driver'); a relay only when it is a solid-state one
+DIP_NOT_PLAIN = re.compile(r"(?i)display|dsply|\d\s*-?\s*seg\b|segment|\bdigits?\b|bar\s*-?\s*graph|light\s*bar|dot\s*matrix|"
+                           r"alpha-?numeric|bridge|rectif|\bswitch|\bSW\b|oscillat|\bOSC\b|\bXTAL\b|\bXO\b|crystal|resonat|"
+                           r"transformer|\bXFMR\b|\bXFRMR\b|sensor|buzzer")
+DIP_IC = re.compile(r"(?i)\bICs?\b|\bdriver|\bdrvr\b|\bdecoder|\bcontroller|\bctrlr?\b|\binterface|\btransceiver|\bMCU\b|"
+                    r"microcontroller|\bopto")
+# ...and what is never the plain DIP: the shrink DIP's 1.778 mm pitch, a module, a socket
+DIP_NEVER = re.compile(r"(?i)shrink|\bS-?DIP\b|\bPS-?DIP\b|1\.778|0\.07\s*\"|\bmodule|\bsocket")
+DIP_RELAY_OK = re.compile(r"(?i)\bSSR\b|solid[\s-]*state|photo\s*-?\s*(?:mos|relay|voltaic)|\bopto|mosfet")
+
+
+def dip_case(case):
+    """KiCad's plain DIP land a part search's case names: '28-DIP (0.300", 7.62mm)' -> 'DIP-28_W7.62mm' (also PDIP,
+    and the 400 / 600 mil rows), whether or not the checked table holds that row; any other wording -> None."""
+    m = DIP_CASE.fullmatch(str(case or ""))
+    if not m or DIP_ROW[m.group(2)] != m.group(3):
+        return None
+    return f"DIP-{int(m.group(1))}_W{m.group(3)}mm"
+
+
+def dip_plain(case, device="", kind=None, desc=""):
+    """May the DIP land a case names (dip_case) be BUILT for this part with no drawing read? -> (True, '') or (False,
+    why). The part's kind is an IC, a transistor array or unknown (never a diode or LED: a bridge or a display is not
+    the moulded DIP body; never a resistor, capacitor or inductor: those kinds get the generic two-pin symbol); its
+    device package, when the search gives one, is a plain DIP of the same count; and its description names no other
+    body or pitch."""
+    name = dip_case(case)
+    if not name:
+        return False, "the case is not a plain DIP with its row spacing"
+    if name not in packages():
+        return False, f"{name} is not in the checked standard table"
+    if kind not in (None, "", "U", "Q"):
+        return False, f"a DIP case on a part of kind {kind}: not built from the case alone"
+    dev = str(device or "").strip()
+    if dev:
+        d = DIP_DEVICE.fullmatch(dev)
+        if not d or int(d.group(1) or d.group(2)) != spec_pins(name):
+            return False, f"the device package {dev!r} is not a plain DIP of that pin count"
+    desc = str(desc or "")
+    word = DIP_NEVER.search(desc) or (None if DIP_IC.search(desc) else DIP_NOT_PLAIN.search(desc))
+    if word:
+        return False, f"{word.group(0).strip()!r} in the description: the body or pitch may not be the plain DIP's"
+    if re.search(r"(?i)\brelays?\b", desc) and not DIP_RELAY_OK.search(desc):
+        return False, "a relay that is not a solid-state one: its body may not be the plain DIP's"
+    return True, ""
+
+
+# ---- the 400 mil TSOP type II, by a part search's case and device package together. DigiKey's case '44-TSOP (0.400",
+# 10.16mm Width)' gives the count and the body width; that it is the type II outline (leads on the two long sides,
+# 0.8 mm pitch at 44 leads: JEDEC's memory TSOP) is said by the device package, '44-TSOP II'. Both, with one count.
+TSOP2_CASE = re.compile(r'\s*(\d{2})-TSOP\s*\(0?\.400",\s*10\.16mm Width\)\s*', re.I)
+TSOP2_DEVICE = re.compile(r"\s*(?:(\d{2})-TSOP[- ]?(?:II|2)|TSOP[- ]?(?:II|2)-(\d{2}))\s*", re.I)
+
+
+def tsop2_land(case, device):
+    """The checked table's 400 mil TSOP-II land for a part search's case and device package ('44-TSOP (0.400",
+    10.16mm Width)' + '44-TSOP II' -> TSOP-II-44_10.16x18.41mm_P0.8mm), or None: the case alone (no type), another
+    count on either side, a lead count beside it ('..., 40 Leads'), or a count the table has no land for."""
+    c, d = TSOP2_CASE.fullmatch(str(case or "")), TSOP2_DEVICE.fullmatch(str(device or ""))
+    if not c or not d or int(c.group(1)) != int(d.group(1) or d.group(2)):
+        return None
+    hits = [n for n in packages() if re.fullmatch(rf"TSOP-II-{int(c.group(1))}_10\.16x[\d.]+mm_P[\d.]+mm", n)]
+    return hits[0] if len(hits) == 1 else None
 
 
 HEADER_NOT_PLAIN = re.compile(r"(?i)RCPT|RECEPT|SOCKET|FEMALE|SHROUD|\bBOX|R/A|RIGHT\s*ANGLE|\bSMD\b|\bSMT\b|SURFACE|"

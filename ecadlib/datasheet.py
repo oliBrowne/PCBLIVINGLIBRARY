@@ -3278,6 +3278,7 @@ def std_pads(spec, rep):
         mine = {str(p["num"]): p for p in rep.get("pads") or []}
         if not ref or set(ref) != set(mine) or len(ref) != len(std) or _tab_land(std) or _tab_land(rep.get("pads") or []):
             return None
+        mine = SP.as_drawn(name, mine)                # a through-hole land is KiCad's from pad 1: the read's from there too
         for k, a in ref.items():
             b = mine[k]
             off = max(abs(a["x"] - b["x"]), abs(a["y"] - b["y"]))
