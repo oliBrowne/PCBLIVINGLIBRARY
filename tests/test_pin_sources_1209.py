@@ -571,11 +571,9 @@ def test_two_tables_side_by_side_on_one_printed_line_confirm_neither():
     assert _status(alone, SOIC, **kw) == "agreed" and _status(alone, DFN, **kw) == "unchecked"
 
 
-def test_a_pin_name_pair_of_columns_per_package_confirms_no_package():
-    """Cypress PSoC's layout: 'Pin Name | Pin Name | Description', one pair per package. Only the first pair's numbers
-    are read as the row's: the other package's part must not be confirmed with them."""
-    if not _has_pdfium():
-        return
+def _pair_per_package():
+    """'Pin Name | Pin Name | Description', a pair of columns per package (SOIC-8, DFN-8) -> the PDF, the first
+    pair's pins, the second pair's."""
     rows = [("1", "OUT", "3", "OUT", "Output"), ("2", "IN-", "4", "IN-", "Inverting input"), ("3", "IN+", "5", "IN+", "Noninverting input"),
             ("4", "VSS", "6", "VSS", "Ground"), ("5", "EN", "7", "EN", "Enable"), ("6", "PG", "8", "PG", "Power good"),
             ("7", "FB", "1", "FB", "Feedback"), ("8", "VDD", "2", "VDD", "Supply")]
@@ -584,12 +582,51 @@ def test_a_pin_name_pair_of_columns_per_package_confirms_no_package():
              (190, 685, 10, "Pin"), (228, 685, 10, "Name"), (330, 685, 10, "Description")]
     for col, x in enumerate(xs):
         items += [(x, 665 - 20 * k, 10, r[col]) for k, r in enumerate(rows)]
-    data = _pdf(items)
+    return _pdf(items), [(r[0], r[1]) for r in rows], [(r[2], r[3]) for r in rows]
+
+
+def test_a_pin_name_pair_of_columns_per_package_confirms_no_package():
+    """Cypress PSoC's layout: 'Pin Name | Pin Name | Description', one pair per package. Only the first pair's numbers
+    are read as the row's: the other package's part must not be confirmed with them."""
+    if not _has_pdfium():
+        return
+    data, first, second = _pair_per_package()
     assert "Pin Name Pin Name Description" in PS.visual_texts(data)[1].splitlines()
-    first, second = [(r[0], r[1]) for r in rows], [(r[2], r[3]) for r in rows]
     assert PT.check(PS.visual_texts(data), first, pin_count=8, blank=True)["status"] == "agreed"
     kw = dict(part="XYZ1234DRBR", package=("DFN-8-1EP_3x3mm_P0.65mm", "8-VDFN Exposed Pad"))
     assert _status(data, first, **kw) == "unchecked" and _status(data, second, **kw) == "unchecked"
+
+
+def test_the_release_gate_holds_two_tables_on_one_line_and_readers_that_differ():
+    """The release gate itself (librarian.read_confirmed) on the review's HIGH 2, 3 and 4: neither package's pins of
+    two tables side by side, nor of a Pin / Name pair of columns per package, nor a read that one reader of the text
+    agrees with while another says otherwise is released; and where the verdict is a doubt (HIGH 4, a second table
+    on other lines), not from a pinout drawing that agrees either. The same gate releases the table that stands
+    alone."""
+    if not _has_pdfium():
+        return
+    from ecadlib import librarian as L
+    res = lambda pins: {"needs_review": [], "spec": {"pin_count": len(pins)},
+                        "symbol": {"pins": [{"num": n, "name": nm} for n, nm in pins]}}
+    drawn = lambda: {"status": "agreed", "why": "x", "pages": [1]}
+    job = lambda data, part, land: {"data": data, "part": part, "search_package": land, "search_description": "IC OPAMP"}
+    pair, first, second = _pair_per_package()
+    for data, part, land, reads in (
+            (_side_by_side(), "XYZ1234DR", "8-SOIC", (SOIC, DFN)),                           # HIGH 2
+            (_side_by_side(titles=True), "XYZ1234DRBR", "8-VDFN Exposed Pad", (SOIC, DFN)),
+            (pair, "XYZ1234DRBR", "8-VDFN Exposed Pad", (first, second)),                    # HIGH 3
+            (pair, "XYZ1234DR", "8-SOIC", (first, second))):
+        for pins in reads:
+            assert L.read_confirmed(res(pins), job(data, part, land), ["symbol"]) is None, (part, pins)
+    for data, reads in ((_table_and_paragraphs(BUCK, BUCK_OTHER), (BUCK, BUCK_OTHER)),      # HIGH 4, both orders
+                        (_side_by_side(heads=False, lower=7), (SOIC, DFN))):                  # a second table on other lines
+        for pins in reads:
+            j = job(data, "XYZ1234DDCR", "SOT-23-6")
+            assert L.read_confirmed(res(pins), j, ["symbol"]) is None, pins
+            assert L.read_confirmed(res(pins), j, ["symbol"], drawn=drawn) is None, pins     # a doubt: no drawing asked
+    why = L.read_confirmed(res(BUCK), job(_table_and_paragraphs(BUCK, BUCK), "XYZ1234DDCR", "SOT-23-6"), ["symbol"])
+    assert why and "6 pins agree with the pin table on PDF page 1" in why, why
+    assert L.read_confirmed(res(BUCK_OTHER), job(_table_and_paragraphs(BUCK, BUCK), "XYZ1234DDCR", "SOT-23-6"), ["symbol"]) is None
 
 
 def test_a_heading_said_twice_on_one_line():
