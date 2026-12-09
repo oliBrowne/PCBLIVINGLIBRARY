@@ -188,70 +188,6 @@ def _joined_lines(text):
 _GLUED = re.compile(r"^([a-z]{3,})([A-Z][A-Z0-9_+\-/#]{1,11})$")
 
 
-# A numbered legend beside a drawing or under a table: '1.Gate', '2: V DD', '1. BASE 2. EMITTER 3. COLLECTOR'. An item
-# is a pin number, a dot or a colon, and a name of one to three short words; a decimal ('1.5 V') is none.
-_LEGEND = re.compile(r"(?:^|(?<=\s))(\d{1,2})\s*[.:]\s*(?=[A-Za-z~/+(])")
-_LEGEND_WORD = re.compile(r"^[A-Za-z0-9+\-−_/#~.()]{1,14}$")
-_STYLE = re.compile(r"(?i)\bstyle\s*\d")
-
-
-def _legend_items(line):
-    """'1.Gate 2.Source 3.Drain' -> [('1', 'Gate'), ('2', 'Source'), ('3', 'Drain')]; [] for any other line: the line
-    must be legend items from its first character to its last, each name one to three short words (no sentence, no
-    value)."""
-    s = str(line or "").strip()
-    marks = list(_LEGEND.finditer(s))
-    if not marks or marks[0].start() != 0:
-        return []
-    out = []
-    for m, nxt in zip(marks, marks[1:] + [None]):
-        name = s[m.end():nxt.start() if nxt else len(s)].strip().rstrip(".,;")
-        words = name.split()
-        if not 1 <= len(words) <= 3 or len(name) > 24 or not all(_LEGEND_WORD.match(w) for w in words) \
-                or not re.search(r"[A-Za-z]", name):
-            return []
-        out.append((m.group(1), name))
-    return out
-
-
-def _legends(lines):
-    """{line number: [(pin number, name)]} for the lines of a page that are a numbered legend: items numbered 1, 2,
-    ... K in order (two or more), on one line or on lines one under the other. Left out: a list under a 'STYLE n'
-    heading (a package outline's list of pinouts: diode_orders reads those), and every list of a page on which two
-    lists give one name different numbers (two packages or two parts: which is this part's is not in the text)."""
-    blocks, cur, last = [], [], 0                      # cur: [(line, number, name)] of the list being read
-    for li, raw in enumerate(lines):
-        items = _legend_items(raw)
-        for n, name in items:
-            if int(n) == last + 1:
-                cur.append((li, n, name))
-                last += 1
-                continue
-            if len(cur) >= 2:
-                blocks.append(cur)
-            cur, last = ([(li, n, name)], 1) if n == "1" else ([], 0)
-        if not items and raw.strip():
-            if len(cur) >= 2:
-                blocks.append(cur)
-            cur, last = [], 0
-    if len(cur) >= 2:
-        blocks.append(cur)
-    keep = []
-    for blk in blocks:
-        above = next((lines[k] for k in range(blk[0][0] - 1, -1, -1) if lines[k].strip()), "")
-        if _STYLE.search(above) or _STYLE.search(lines[blk[0][0]]):
-            continue
-        keep.append(blk)
-    said = [{norm_name(name): n for _, n, name in blk} for blk in keep]
-    if any(a is not b and any(k in b and b[k] != v for k, v in a.items()) for a in said for b in said):
-        return {}
-    out = {}
-    for blk in keep:
-        for li, n, name in blk:
-            out.setdefault(li, []).append((n, name))
-    return out
-
-
 _CONT_OPEN = re.compile(r"^\((?=[^)]*[A-Z])[A-Za-z0-9+\-/#~_]{2,10}\)$")      # '(IO3)'; not a footnote's '(1)', '(a)'
 _JOINER = {"or", "and", "/", "&"}
 
@@ -295,14 +231,8 @@ def _rows(text, at=None):
     each row's line number (in _joined_lines)."""
     rows, where = [], []
     lines = _joined_lines(text)
-    legend = _legends(lines)
     named = []                                         # (row, how many of its number cells are plain numbers)
     for li, raw in enumerate(lines):
-        if li in legend:                               # '1.Gate 2.Source 3.Drain': a row for each item
-            for n, name in legend[li]:
-                rows.append(([n] + name.split(), [(0, n)]))
-                where.append(li)
-            continue
         cells = _cells(raw)
         if len(cells) < 2:
             continue
@@ -344,18 +274,6 @@ def _rows(text, at=None):
         for r, k in reversed(named):                   # names, not a second column of balls: the row read that way too
             rows.insert(r + 1, (rows[r][0], rows[r][1][:k]))
             where.insert(r + 1, where[r])
-    if legend:                                         # a legend whose name a table row of the page gives another
-        mine = {k for k, li in enumerate(where) if li in legend}        # number: not used (which is right is not
-        said = {}                                                       # in the text)
-        for k in sorted(set(range(len(rows))) - mine):
-            for nm in _row_names(*rows[k]):
-                said.setdefault(nm, set()).update(x for _, c in rows[k][1] for x in _numbers(c) if x)
-        clash = any(key in said and rows[k][1][0][1] not in said[key]
-                    for k in mine for nm in [norm_name("".join(rows[k][0][1:]))]
-                    for key in {nm} | TERMINAL_ALT.get(nm, set()))
-        if clash:
-            rows = [r for k, r in enumerate(rows) if k not in mine]
-            where = [li for k, li in enumerate(where) if k not in mine]
     if at is not None:
         at.extend(where)
     if any(len(n) >= 2 and n[0][0] == 0 and n[1][0] == 1 and n[0][1].isdigit() and n[1][1].isdigit() for _, n in rows):
