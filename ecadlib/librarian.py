@@ -4594,7 +4594,12 @@ def read_confirmed(res, job, got, drawn=None):
         # few_named, as variant_agrees and pinout_agrees apply it: a read that names two pins of eight and calls the
         # rest NC compared too little to release on (review 2026-11-23, 1.10). pin_sources: pin_text's check, then the
         # same text read in further ways where pypdf's plain text shows no pin table (2026-12-09)
-        v = few_named(PS.check_pdf(data, pins, pin_count=(res.get("spec") or {}).get("pin_count"), blank=True), pins)
+        # part and package as variant_agrees passes them: the part number picks this part's table or column where a
+        # family's datasheet prints one per device, the package (the part search's and the BOM's words, never the
+        # read's own) where it prints one column per package
+        package = tuple(str(job.get(k) or "") for k in ("search_package", "search_case", "bom_package") if job.get(k))
+        v = few_named(PS.check_pdf(data, pins, pin_count=(res.get("spec") or {}).get("pin_count"), part=job.get("part"),
+                                   package=package, blank=True), pins)
         if v["status"] == "agreed":
             why.append(f"{v['pins']} pins agree with the {v.get('where', 'pin table')} on PDF page {v['page']} (text layer"
                        + (f", read from {v['via']}" if v.get("via") else "") + ")")

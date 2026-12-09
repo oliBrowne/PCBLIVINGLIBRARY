@@ -776,6 +776,16 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   rebuilt from where the characters stand on the page (a table set landscape is read in its own direction), and the
   bars over active-low names are looked for on those lines too. Only an agreement counts: a doubt or a difference
   that only shows there leaves the part held as before.
+- A symbol built from a datasheet read is released in three more cases where the datasheet's own text holds its
+  pinout. (1) A pin table with one number column per device of a family ("MCP6001 MCP6001R MCP6001U"): the column is
+  taken by where its numbers stand under the header, for the device whose printed name begins the part number (the
+  longest such name; a part that no column names, or a name over several columns, stays held), and the check is told
+  the part and package it is checking. (2) Pin descriptions written as paragraphs ("SHDN (Pin 1): ...", with a
+  device named where the devices differ) or as a numbered list under a "Pin" heading ("1: Anode"): they must give
+  every pin of the part exactly once. (3) A pinout drawing of which only some pins could be read no longer counts as
+  a difference when everything it does show agrees. An agreement with a table whose own title names another device
+  ("Pin Functions - UCC27512") is not taken. As before, only an agreement releases; nothing here can turn a
+  held part's difference into an agreement.
 
 ### Changed
 
