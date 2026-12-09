@@ -4518,12 +4518,13 @@ def _printed_as_token(sub, raw, flat, end=False, digits=False):
     before it (74HC595D is not printed inside SN74HC595D, another maker's part number). Anything else may stand inside
     it, as flat reads it (ESP32-S3-WROOM-1 for ESP32S3WROOM1). digits: the part number is digits only (a connector
     maker's 1050281001): letters before it are a label the text layer glued to it ('SIZE1050281001' in a drawing's
-    title block), not a longer part number; a digit before it still is. end: sub is the whole part number, and when it
+    title block), not a longer part number, and so are leading zeros (Molex prints 53261-0471 as 0532610471); any
+    other digit before it still makes a longer number. end: sub is the whole part number, and when it
     ends in a digit no digit may follow (BAS16 is not printed inside BAS160); a shorter prefix may run on (PIC12F15 of
     PIC12F1572 in 'PIC12F1571/2': mentions_part's numeric core decides how short)."""
     if not sub or sub not in flat:
         return False
-    head = r"(?<![0-9])" if digits else r"(?<![A-Z0-9])"
+    head = r"(?<![0-9])0*" if digits else r"(?<![A-Z0-9])"
     tail = r"(?![0-9])" if end and sub[-1].isdigit() else ""
     return re.search(head + r"[^A-Z0-9]*".join(map(re.escape, sub)) + tail, raw) is not None
 

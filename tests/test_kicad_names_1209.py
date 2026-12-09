@@ -526,3 +526,16 @@ def test_table_gate_pins_refuses_a_pin_list_with_copies():
     assert out and dict(out)["3"] == "1Y", why
     out, why = L.table_gate_pins(_HC00_TABLE, hc00 + hc00, logic, 0)
     assert out is None and "twice" in why
+
+
+def test_a_digits_only_number_is_named_with_leading_zeros():
+    """Molex writes one part both ways: 0532610471 = 53261-0471 (land_named_after treats them as one). A BOM number
+    without the leading zero is named by a page that prints only the 10-digit form; a longer number is not."""
+    from ecadlib import datasheet as D
+    for mpn, text in (("53261-0471", "0532610471 PicoBlade Header"), ("532610471", "0532610471 PicoBlade Header"),
+                      ("87438-0443", "Part Number: 0874380443 Status: Active"), ("502578-0500", "05025780500")):
+        assert D.mentions_part([text + FILL], mpn) is True, (mpn, text)
+        assert D.mentions_part([text + FILL], mpn, whole=True) is True, (mpn, text)
+    for mpn, text in (("53261-0471", "1532610471 PicoBlade Header"), ("532610471", "10532610471"),
+                      ("1050281001", "SHEET NO. 21050281001"), ("61300621121", "613006211210")):
+        assert D.mentions_part([text + FILL], mpn) is False, (mpn, text)

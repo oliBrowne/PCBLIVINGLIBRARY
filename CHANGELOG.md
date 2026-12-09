@@ -778,7 +778,8 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   "SN74HC595D", so Nexperia's 74HC595D,118, 74LVC1G04GW,125 and 74HC4051D,653 were checked against TI's datasheets
   (the KiCad symbol's link); 74HC4051D,653 was released on TI's pin drawing. Another maker's longer part number no
   longer counts, nor does a number that goes on in digits (BAS16 inside BAS160); a part number of digits only may still
-  stand glued to a drawing's title-block label ("SIZE1050281001").
+  stand glued to a drawing's title-block label ("SIZE1050281001") or be printed with leading zeros (Molex's
+  0532610471 for 53261-0471).
 - KiCad symbols named after the part number and its package (Regulator_Linear:LD1117S33TR_SOT223) are found for that
   part number. One counts as the part's exact name, so the part is built on KiCad's symbol and land with no hold,
   only when the tag names the symbol's own land, the part search's case for the exact part number names that land
