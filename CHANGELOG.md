@@ -200,6 +200,10 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **Free datasheet reads no longer loop on more pages that cannot help.** A maker's land that failed the land check
+  on a page the read already had was asked again with more and more pages (6, then 12, then 26 for one part), the same
+  failure each time. The part is now held at once, saying which page holds the land and what to check there, and a
+  read with more pages is never asked again for the same reasons. Such a read is listed as kind `wider`, not `first`.
 - **A missing olefile says what to install.** Without the olefile package, reading an Altium `.SchLib`, `.PcbLib`
   or `.SchDoc` stopped with a bare "No module named 'olefile'": `ecadlib project` printed it as a warning and the MCP
   server reported it as an internal error to send as a bug report. It now says plainly that olefile is missing and
