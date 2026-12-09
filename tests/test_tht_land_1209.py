@@ -5,7 +5,9 @@ F1  A 5.08 mm terminal block (Phoenix 1715721, MKDS 1,5/ 2-5,08) was released on
     soft hyphen ...) or wrapped the type's cell after its '-'; a 2- to 4-way row of 5.00 mm holes lies within 0.15 mm
     of a 5.08 mm one. Now any dash is a '-', a name that goes on past its text (or into the next text of its line) is
     no name, and whatever the finder says, the holes' pitch (holes_agree) and the pitch in the land's name
-    (kicad_land_adopted) must be the read's within 0.02 mm.
+    (kicad_land_adopted) must be the read's within 0.02 mm. A type whose cell wraps before its last part leaves only
+    the shorter name beside the order number: when KiCad's land for a longer type fits the read as well, neither is
+    used.
 F2  A read whose own checks say some of its values have no source (ds_route.INCOMPLETE) confirms no land, and a part
     released on KiCad's land keeps the read's notes as review lines (they hold nothing).
 F3  A word KiCad names a kind of part by (LED, Crystal, Relay, Fuse, Jack, Diode, Power ...) is never the maker in a
@@ -173,6 +175,34 @@ def test_a_35_part_is_never_put_on_the_381_land(tmp_path, monkeypatch):
     ok, st, run, _ = _adopt(tmp_path, monkeypatch, spec, lines=(["MC 1,5/ 2-G-3,81", "1803578"],), part="1803578",
                             lib=_lib(**SIBLINGS), lands=lands)
     assert not ok and not run.fp and "is not that land" in st["tried"][-1], st["tried"]
+
+
+@lite
+def test_a_type_printed_cut_short_is_never_the_shorter_types_land_when_a_longer_ones_fits_too(tmp_path, monkeypatch):
+    short = "TerminalBlock_Phoenix_PTSM-0,5-2-2.5-H_1x02_P2.50mm_Horizontal"
+    long_ = "TerminalBlock_Phoenix_PTSM-0,5-2-2.5-H-THR_1x02_P2.50mm_Horizontal"
+    lib = _lib(TerminalBlock_Phoenix=[short, long_])
+    same = {f"TerminalBlock_Phoenix:{short}": _row(2, 2.5), f"TerminalBlock_Phoenix:{long_}": _row(2, 2.5)}
+    adopt = lambda line, lands: _adopt(tmp_path, monkeypatch, _read(2.5), lines=(line,), part="1770966", lib=lib,
+                                       lands=lands)
+    # '-THR' wrapped onto the cell's next line: the line with the order number names the shorter type
+    ok, st, run, _ = adopt(["PTSM 0,5/ 2-2,5-H", "1770966"], same)
+    assert not ok and not run.fp and st["footprint"] is None and "for a longer type" in st["tried"][-1], st["tried"]
+    # the longer type's land not to be read: nothing tells them apart
+    ok, st, run, _ = adopt(["PTSM 0,5/ 2-2,5-H", "1770966"], {f"TerminalBlock_Phoenix:{short}": _row(2, 2.5)})
+    assert not ok and not run.fp and "could not be read" in st["tried"][-1], st["tried"]
+    # the longer type's land is another (its holes of another size): the printed type's own
+    other = dict(same, **{f"TerminalBlock_Phoenix:{long_}": _row(2, 2.5, drill=0.8)})
+    ok, st, run, _ = adopt(["PTSM 0,5/ 2-2,5-H", "1770966"], other)
+    assert ok and run.fp[0][0] == f"kicad:TerminalBlock_Phoenix:{short}", st["tried"]
+    # the whole name printed: the longer type's land
+    ok, st, run, _ = adopt(["PTSM 0,5/ 2-2,5-H-THR", "1770966"], same)
+    assert ok and run.fp[0][0] == f"kicad:TerminalBlock_Phoenix:{long_}", st["tried"]
+    # the lands a type may be cut from
+    assert lib.longer_types(f"TerminalBlock_Phoenix:{short}", "Phoenix Contact") == [f"TerminalBlock_Phoenix:{long_}"]
+    assert lib.longer_types(f"TerminalBlock_Phoenix:{long_}", "Phoenix Contact") == []
+    assert _lib(**SIBLINGS).longer_types(f"TerminalBlock_Phoenix:{MKDS2}", "Phoenix Contact") == [TB508]
+    assert _lib(**PHOENIX).longer_types(f"TerminalBlock_Phoenix:{PT35H}", "Phoenix Contact") == []
 
 
 # ---------------------------------------------------------------- the whole way: PDF text -> BOM line
