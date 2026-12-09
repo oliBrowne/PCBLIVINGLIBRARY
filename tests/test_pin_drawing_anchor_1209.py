@@ -1,0 +1,379 @@
+"""KiCad library symbols confirmed by the pinout DRAWING (replay 2026-12-07, 147 held parts read one by one): the
+picture reads agreed with the library pin for pin, and the release failed later, where code looks for the drawing's
+numbers and labels in the PDF's text layer. Each rule here is about FINDING the drawing; none changes what counts as
+agreement, and every one has its refusals tested beside it. Word positions are laid out like the datasheets named
+(ATtiny85, ATmega328P, MAX485, W25Q32JV, AP2112, IR2104 ...), not copied from them."""
+from ecadlib import pdf_overline as PO
+
+
+# ---------------------------------------------------------------- the bar over a name (pdf_overline._joined)
+def test_a_bar_is_never_joined_to_a_stroke_far_to_its_left_or_right():
+    """IR2104's lead assignments draw the part twice side by side, a bar over each SD: one at x 166..177, one at
+    380..391, a quarter point apart in height. Sorted by height the right one came first and the left one was 'joined'
+    to it (no left-hand bound): one line 224 pt long, over neither name. A symbol with NO bar on that pin then agreed."""
+    left, right = (166.32, 198.96, 177.0, 198.96), (380.0, 198.72, 390.7, 198.72)
+    for strokes in ([left, right], [right, left]):
+        out = PO._joined(strokes)
+        assert sorted(out) == [left, right], out
+
+
+def test_pieces_of_one_bar_join_in_whatever_order_their_heights_sort_them():
+    """Two pieces of one bar a hair apart in height: the right-hand piece sorts first. They still continue each other."""
+    out = PO._joined([(210.0, 262.04, 220.0, 262.04), (200.0, 262.06, 210.0, 262.06)])
+    assert out == [(200.0, 262.04, 220.0, 262.06)], out
+    # TI's three pieces (bq51051b's AD-EN), as before
+    out = PO._joined([(199.2, 262.0, 209.2, 262.0), (209.2, 262.0, 211.6, 262.0), (211.6, 262.0, 221.6, 262.0)])
+    assert out == [(199.2, 262.0, 221.6, 262.0)], out
+
+
+def test_two_bars_on_one_line_drawn_in_pieces_stay_two_bars():
+    """Two names barred on one line, each bar in two pieces whose heights differ by a hair: sorted by height the
+    pieces of the two bars alternate. Each bar is joined from its own pieces; the gap between the names is no bar."""
+    a1, a2 = (200.0, 262.04, 210.0, 262.04), (210.0, 262.06, 220.0, 262.06)
+    b1, b2 = (300.0, 262.04, 310.0, 262.04), (310.0, 262.06, 320.0, 262.06)
+    out = sorted(PO._joined([a1, b1, a2, b2]))
+    assert out == [(200.0, 262.04, 220.0, 262.06), (300.0, 262.04, 320.0, 262.06)], out
+
+
+def test_strokes_on_other_lines_or_past_a_gap_are_left_apart():
+    out = PO._joined([(100.0, 500.0, 110.0, 500.0), (111.5, 500.0, 120.0, 500.0),      # a 1.5 pt gap: two strokes
+                      (100.0, 500.5, 110.0, 500.5)])                                   # half a point lower: another line
+    assert len(out) == 3, out
+
+
+# ---------------------------------------------------------------- finding the drawing in the text layer
+from ecadlib import pin_drawing as PD
+
+
+def W(text, x, y, size=8.0):
+    """A word as pin_drawing.page_words gives it: (text, centre x, centre y, left, right, height)."""
+    w = 0.55 * size * len(text)
+    return (text, x, y, x - w / 2, x + w / 2, 0.75 * size)
+
+
+def left_of(words, x, y, size=8.0, space=4.0):
+    """The words of a label printed leftwards from x (its last word ends at x): [(word ...)], first word leftmost."""
+    out, right = [], x
+    for t in reversed(words):
+        w = 0.55 * size * len(t)
+        out.append((t, right - w / 2, y, right - w, right, 0.75 * size))
+        right -= w + space
+    return out[::-1]
+
+
+def right_of(words, x, y, size=8.0, space=4.0):
+    out, left = [], x
+    for t in words:
+        w = 0.55 * size * len(t)
+        out.append((t, left + w / 2, y, left, left + w, 0.75 * size))
+        left += w + space
+    return out
+
+
+def outline(labels, x=262.0, y=640.0, pitch=13.0, wide=41.0, gap=8.0):
+    """A two-row outline as a text layer prints it: 1 .. n/2 down a column at x, n .. n/2+1 down a column at
+    x + wide, each label outside its number (its words given from the left, as printed). labels: one per pin, 1 first."""
+    n, out = len(labels), []
+    for k in range(n // 2):
+        out += [W(str(k + 1), x, y - k * pitch), W(str(n - k), x + wide, y - k * pitch)]
+        out += left_of(labels[k].split(), x - gap, y - k * pitch)
+        out += right_of(labels[n - 1 - k].split(), x + wide + gap, y - k * pitch)
+    return out
+
+
+def page(words):
+    return lambda data, p: list(words)
+
+
+# ATtiny85's PDIP/SOIC/TSSOP outline: 13 pt between pins, the two columns of numbers 41 pt apart
+TINY = ["(PCINT5/RESET/ADC0/dW) PB5", "(PCINT3/XTAL1/CLKI/OC1B/ADC3) PB3", "(PCINT4/XTAL2/CLKO/OC1B/ADC2) PB4", "GND",
+        "PB0 (MOSI/DI/SDA/AIN0/OC0A/OC1A/AREF/PCINT0)", "PB1 (MISO/DO/AIN1/OC0B/OC1A/PCINT1)",
+        "PB2 (SCK/USCK/SCL/ADC1/T0/INT0/PCINT2)", "VCC"]
+TINY_READ = {str(k + 1): s for k, s in enumerate(TINY)}
+
+
+def test_a_two_row_outline_is_found_by_its_numbering_however_wide_its_body():
+    words = outline(TINY)
+    nums = [w[:3] for w in words if w[0].isdecimal()]
+    assert PD.drawings(nums, 8) == []                  # single linkage: the columns are over three pitches apart
+    assert [sorted(nums[i][0] for i in g) for g in PD.two_row(nums, 8)] == [list("12345678")]
+    assert PD.placed_names(b"", [2], TINY_READ, page(words), dual=True) is None
+    assert PD.placed_names(b"", [2], TINY_READ, page(words)) is None
+
+
+def test_two_labels_swapped_are_not_placed():
+    """The same page; the read (and the symbol it agreed with) has pins 6 and 7 the other way round."""
+    swapped = dict(TINY_READ, **{"6": TINY[6], "7": TINY[5]})
+    why = PD.placed_names(b"", [2], swapped, page(outline(TINY)), dual=True)
+    assert why and " by " in why, why
+    swapped = dict(TINY_READ, **{"4": "VCC", "8": "GND"})
+    assert PD.placed_names(b"", [2], swapped, page(outline(TINY)), dual=True)
+
+
+def test_a_two_row_pattern_is_exact():
+    words = outline(TINY)
+    nums = [w[:3] for w in words if w[0].isdecimal()]
+    assert PD.two_row(nums, 6) == [] and PD.two_row(nums, 10) == [] and PD.two_row(nums, 7) == []
+    # the second column numbered the same way round as the first (a two-column table: 1-4 beside 5-8): no outline
+    table = [W(str(k + 1), 100.0, 600.0 - 13 * k)[:3] for k in range(4)] + \
+            [W(str(k + 5), 141.0, 600.0 - 13 * k)[:3] for k in range(4)]
+    assert PD.two_row(table, 8) == []
+    # one number off its line by half a pitch, or a number missing: no outline
+    bent = [(t, x, y - 6.5) if t == "6" else (t, x, y) for t, x, y in nums]
+    assert PD.two_row(bent, 8) == []
+    assert PD.two_row([w for w in nums if w[0] != "3"], 8) == []
+    # four numbers make no pattern a table could not make by chance
+    assert PD.two_row([W("1", 10, 50)[:3], W("2", 10, 37)[:3], W("4", 51, 50)[:3], W("3", 51, 37)[:3]], 4) == []
+
+
+def test_the_first_row_of_a_bigger_outline_is_no_whole_drawing():
+    """A 16-pin outline: its numbers 1 to 8 run down one column. An 8-pin symbol whose names stand by those eight
+    numbers was placed (the numbers over 8 were dropped before the drawing was looked for)."""
+    names = [f"S{k + 30}" for k in range(1, 17)]
+    words = outline(names)
+    read = {str(k): f"S{k + 30}" for k in range(1, 9)}
+    for dual in (True, False):
+        why = PD.placed_names(b"", [1], read, page(words), dual=dual)
+        assert why and "whole pinout drawing" in why, why
+    nums = [w[:3] for w in words if w[0].isdecimal()]
+    assert PD.whole_drawings(nums, 8) == [] and len(PD.whole_drawings(nums, 16)) == 1
+
+
+def ring(n, labels, pitch=10.0, x=100.0, y=500.0, corner=14.0):
+    """A four-sided outline's numbers, counter-clockwise from the top of the left side, each label 12 pt outside."""
+    side, out = n // 4, []
+    span = (side - 1) * pitch
+    for k in range(n):
+        s, i = divmod(k, side)
+        px, py, lx, ly = [(x, y - i * pitch, -12, 0), (x + corner + i * pitch, y - span - corner, 0, -12),
+                          (x + 2 * corner + span, y - span + i * pitch, 12, 0),
+                          (x + corner + span - i * pitch, y + corner, 0, 12)][s]
+        out += [W(str(k + 1), px, py), W(labels[k], px + lx * 2, py + ly)]
+    return out
+
+
+def test_a_64_pin_outline_is_no_48_pin_drawing():
+    """Its numbers 1 to 48 stand together like a whole drawing once 49 to 64 are left out; 49 stands right beside."""
+    names = [f"S{k + 100}" for k in range(1, 65)]
+    words = ring(64, names)
+    read = {str(k): f"S{k + 100}" for k in range(1, 49)}
+    nums = [w[:3] for w in words if w[0].isdecimal()]
+    assert len(PD.drawings([w for w in nums if int(w[0]) <= 48], 48)) == 1      # what the old grouping saw
+    assert PD.whole_drawings(nums, 48) == []
+    why = PD.placed_names(b"", [1], read, page(words))
+    assert why and "whole pinout drawing" in why, why
+    full = {str(k): f"S{k + 100}" for k in range(1, 65)}
+    assert PD.placed_names(b"", [1], full, page(words), quad=True) is None       # the 64-pin part itself is placed
+
+
+def test_a_spelled_out_word_or_a_legend_is_no_copy_of_a_label():
+    """'Ground' in a pin table's function column, 'ground.' in a note, a legend's 'VDD power domain' far under the
+    outline: none is a label. They gave false conflicts (ATmega328P-AU 'GND by 3/5/9/21', W25Q32JV 'GND by 4/5')."""
+    words = outline(TINY)
+    note = [W("NOTE:", 200, 560), W("pad", 240, 560), W("soldered", 270, 560), W("to", 300, 560), W("ground", 320, 560),
+            W("Ground", 262, 577)]                       # right under pin 4, nearer to it than GND's own label is far
+    assert PD.placed_names(b"", [2], TINY_READ, page(words + note), dual=True) is None
+    legend = [W("GPIO", 200, 500), W("VCC", 222, 500), W("power", 247, 500), W("domain", 276, 500)]
+    assert PD.placed_names(b"", [2], TINY_READ, page(words + legend), dual=True) is None
+
+
+def test_a_label_printed_only_in_running_text_anchors_no_pin():
+    """The outline's own GND label is not in the text layer (drawn as curves); the word stands in a note under the
+    outline and in a legend. Pin 4 is then not placed, whatever else is."""
+    words = [w for w in outline(TINY) if w[0] != "GND"]
+    note = [W("Ground", 262, 577), W("GND", 262, 480), W("is", 280, 480), W("the", 295, 480), W("reference", 330, 480)]
+    why = PD.placed_names(b"", [2], TINY_READ, page(words + note), dual=True)
+    assert why and "7 of 8 names placed" in why, why
+    # a label that IS the spelled-out word (a regulator's GROUND / INPUT / OUTPUT) is still found beside its number
+    reg = ["INPUT", "GROUND", "OUTPUT", "NC", "NC", "ENABLE"]
+    assert PD.placed_names(b"", [1], {str(k + 1): s for k, s in enumerate(reg)}, page(outline(reg)), dual=True) is None
+
+
+def test_a_long_label_is_placed_from_its_near_end():
+    """ATmega328P's 28-pin DIP: 7 pt between pins, the labels long. Centre to centre '(PCINT7/XTAL2/TOSC2)' stood
+    nearer to 9 than to its own 10 (a two-digit number's centre is further out)."""
+    names = [f"(PCINT{k}/XTAL{k}/TOSC{k}) PB{k}" for k in range(1, 15)] + [f"PC{k} (ADC{k}/PCINT{k + 20})" for k in range(15, 29)]
+    words = []
+    for k in range(14):                                # numbers set flush to the body: 10 .. 14 reach further out
+        y = 600.0 - 7.0 * k
+        for num, x, flush in ((str(k + 1), 200.0, "r"), (str(28 - k), 226.0, "l")):
+            w = 4.4 * len(num)
+            words.append((num, x - w / 2 if flush == "r" else x + w / 2, y, x - w if flush == "r" else x,
+                          x if flush == "r" else x + w, 6.0))
+        words += left_of(names[k].split(), 188.0, y, 7.0, 3.0) + right_of(names[27 - k].split(), 238.0, y, 7.0, 3.0)
+    read = {str(k + 1): s for k, s in enumerate(names)}
+    assert PD.placed_names(b"", [1], read, page(words), dual=True) is None
+    swapped = dict(read, **{"9": names[9], "10": names[8]})
+    assert PD.placed_names(b"", [1], swapped, page(words), dual=True)
+
+
+def test_two_outlines_side_by_side_pair_each_with_its_own_row():
+    """IR2104's lead assignments: the PDIP and the SOIC drawn side by side on the same four lines, the same pinout."""
+    names = ["VCC", "IN", "SD", "COM", "LO", "VS", "HO", "VB"]
+    words = outline(names, x=153.0, y=224.0, pitch=15.0, wide=90.0) + outline(names, x=367.0, y=224.0, pitch=15.0, wide=90.0)
+    read = {str(k + 1): s for k, s in enumerate(names)}
+    nums = [w[:3] for w in words if w[0].isdecimal()]
+    got = PD.two_row(nums, 8)
+    assert len(got) == 2 and all(max(nums[i][1] for i in g) - min(nums[i][1] for i in g) == 90.0 for g in got), got
+    assert PD.placed_names(b"", [4], read, page(words), dual=True) is None
+    # the gap between the outlines narrower than their bodies: still each with its own row, never a row of each
+    words = outline(names, x=100.0, y=224.0, pitch=15.0, wide=100.0, gap=3.0) + \
+        outline(names, x=230.0, y=224.0, pitch=15.0, wide=100.0, gap=3.0)
+    nums = [w[:3] for w in words if w[0].isdecimal()]
+    got = PD.two_row(nums, 8)
+    assert sorted(sorted({nums[i][1] for i in g}) for g in got) == [[100.0, 200.0], [230.0, 330.0]], got
+    # a lone row beside a whole outline could go with either of its rows: nothing is taken from those lines
+    three = outline(names, x=100.0, y=224.0, pitch=15.0, wide=100.0, gap=3.0) + \
+        [W(str(k + 1), 300.0, 224.0 - 15.0 * k) for k in range(4)]
+    assert PD.two_row([w[:3] for w in three if w[0].isdecimal()], 8) == []
+
+
+def test_another_outline_with_another_pinout_on_the_page_still_holds_the_part():
+    """MAX485's DIP/SO outline beside its uMAX outline (other pins on the same numbers): the text layer does not say
+    which is this part's, so nothing is placed. Finding more outlines only makes this refusal reach further."""
+    dip = ["RO", "RE", "DE", "DI", "GND", "A", "B", "VCC"]
+    umax = ["B", "VCC", "RO", "RE", "DE", "DI", "GND", "A"]
+    words = outline(dip, x=122.0, y=245.0, pitch=13.7, wide=69.0) + outline(umax, x=261.0, y=204.0, pitch=13.5, wide=69.0)
+    read = {str(k + 1): s for k, s in enumerate(dip)}
+    why = PD.placed_names(b"", [7], read, page(words), dual=True)
+    assert why and " by " in why, why
+    assert PD.placed_names(b"", [7], read, page(outline(dip, x=122.0, y=245.0, pitch=13.7, wide=69.0)), dual=True) is None
+
+
+def test_a_two_row_part_takes_no_single_line_and_a_four_sided_part_no_two_row_outline():
+    assert PD.quad_row(["TQFP-32_7x7mm_P0.8mm", "32-TQFP", "32-TQFP (7x7)"])
+    assert PD.quad_row(["QFN-56-1EP_8x8mm", "56-VFQFN Exposed Pad"]) and not PD.quad_row(["SOIC-8", "8-SOIC"])
+    assert not PD.quad_row(["QFN-16", "16-TSSOP"]) and not PD.quad_row(["8-DFN"]) and not PD.quad_row([])
+    names = [f"S{k + 30}" for k in range(1, 9)]
+    words = outline(names)
+    read = {str(k + 1): s for k, s in enumerate(names)}
+    assert PD.placed_names(b"", [1], read, page(words)) is None
+    assert PD.placed_names(b"", [1], read, page(words), quad=True)        # an SOIC's outline is not the QFN part's
+    row = [W(str(k + 1), 100.0 + 12.0 * k, 300.0) for k in range(8)] + [W(names[k], 100.0 + 12.0 * k, 312.0) for k in range(8)]
+    assert PD.placed_names(b"", [1], read, page(row)) is None             # a single-row part's eight pins
+
+
+def test_a_pin_tables_number_column_still_places_the_names_beside_it():
+    """Diodes' AP3012: 'Pin Number | Pin Name | Function', the names 90 pt right of the numbers on the same lines, the
+    function text mentioning other pins' names lines away. Placed, as before; a name on another row's line is not."""
+    rows = [("1", "SW"), ("2", "GND"), ("3", "FB"), ("4", "SHDN"), ("5", "VIN")]
+    words = []
+    for k, (num, name) in enumerate(rows):
+        y = 636.0 - 24.0 * k
+        words += [W(num, 108.0, y), W(name, 205.0, y), W("Pin.", 290.0, y), W("Connect", 315.0, y)]
+    words += [W("pulse", 282.0, 617.0), W("on", 298.0, 617.0), W("the", 311.0, 617.0), W("SHDN", 330.0, 617.0)]
+    read = dict(rows)
+    assert PD.placed_names(b"", [2], read, page(words)) is None
+    assert PD.placed_names(b"", [2], dict(read, **{"3": "SHDN", "4": "FB"}), page(words))
+    # the same names in a table with no numbers, above an outline: no copy is beside a number
+    names = ["HIN", "LIN", "COM", "LO", "VCC", "VS", "HO", "VB"]
+    table = [W(s, 70.0, 655.0 - 14.0 * k) for k, s in enumerate(["LIN", "HIN", "VB", "HO", "VS", "VCC", "LO", "COM"])]
+    drawn = outline(names, x=225.0, y=448.0, pitch=27.2, wide=167.0, gap=26.0)
+    assert PD.placed_names(b"", [7], {str(k + 1): s for k, s in enumerate(names)}, page(table + drawn), dual=True) is None
+
+
+# ---------------------------------------------------------------- a minus sign that ends its line
+def _pdf(lines):
+    """A one-page PDF with each (x, y, text) set on its own, in a standard font."""
+    import io
+    content = b" ".join(b"BT /F1 9 Tf %d %d Td (%s) Tj ET" % (x, y, t.encode()) for x, y, t in lines)
+    objs = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+            b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream",
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    out, offs = io.BytesIO(), []
+    out.write(b"%PDF-1.4\n")
+    for i, o in enumerate(objs, 1):
+        offs.append(out.tell())
+        out.write(b"%d 0 obj\n" % i + o + b"\nendobj\n")
+    x = out.tell()
+    out.write(b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1) + b"".join(b"%010d 00000 n \n" % o for o in offs))
+    out.write(b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, x))
+    return out.getvalue()
+
+
+def test_a_minus_sign_that_ends_its_line_is_read_as_printed():
+    """ATmega32U4's outline labels pin 3 'D-' and pin 4 'D+', each alone on its line. pdfium takes a '-' that ends a
+    line for a word broken in two and gives U+FFFE for it: the name read 'D\\ufffe' and 43 of 44 names were placed."""
+    try:
+        import pypdfium2  # noqa: F401
+    except ImportError:
+        return
+    names = ["PE6", "UVcc", "D-", "D+", "UGnd", "UCap"]
+    data = _pdf([(100, 700 - 20 * k, s) for k, s in enumerate(names)] + [(150, 700 - 20 * k, str(k + 1)) for k in range(6)])
+    words = [w[0] for w in PD.page_words(data, 1)]
+    assert "D-" in words and "D+" in words and not any("￾" in w for w in words), words
+    read = {str(k + 1): s for k, s in enumerate(names)}
+    assert PD.placed_names(data, [1], read) is None
+    assert PD.placed_names(data, [1], dict(read, **{"3": "D+", "4": "D-"}))        # the pair swapped is not placed
+
+
+# ---------------------------------------------------------------- which pages are read
+def test_a_lead_assignments_page_is_sent_to_the_drawing_read():
+    """International Rectifier titles its pinout drawings 'Lead Assignments' (IR2104 page 4): no pinout word of the
+    list matched, the page was never sent, and the read reported the package outline with no names."""
+    from tests.test_ds_route import pdf_lines
+    front = ["IR2104(S)", "HALF-BRIDGE DRIVER", "Features", "Typical Connection"]
+    filler = ["Absolute Maximum Ratings", "Symbol Definition Min. Max. Units"]
+    leads = ["Lead Definitions", "Symbol Description", "Lead Assignments", "8 Lead PDIP 8 Lead SOIC", "IR2104 IR2104S"]
+    outline_page = ["Case outlines", "8 Lead SOIC", "package outline dimensions are shown in millimeters"]
+    data = pdf_lines([front, filler, filler, leads, filler, outline_page])
+    assert 4 in PD.pages(data, "IR2104STRPBF", packages=["SOIC-8_3.9x4.9mm_P1.27mm"])
+    # it counts little: a page with a real pinout heading still comes before a page that only lists the words
+    contents = ["Table of contents", "Lead Assignments 7", "Application information 9"]
+    pinout = ["Pin configuration (top view)", "1 VCC 8 VB"]
+    data = pdf_lines([front, contents, filler, pinout, pinout, pinout])
+    assert PD.pages(data, "IRS2186SPBF", packages=["SOIC-8_3.9x4.9mm_P1.27mm"]) == [4, 5, 6]
+
+
+# ---------------------------------------------------------------- the whole verdict (judge)
+def reading(labels, title="", notes=""):
+    """A drawing read of a two-row outline as pin_drawing.parse gives it: labels[0] is pin 1."""
+    n = len(labels)
+    terms = [{"number": str(k + 1), "label": labels[k], "side": "left", "position": k + 1} for k in range(n // 2)] + \
+            [{"number": str(n - k), "label": labels[n - 1 - k], "side": "right", "position": k + 1} for k in range(n // 2)]
+    return {"found": True, "title": title, "view": "top", "printed": True, "terminals": terms, "connections": {},
+            "notes": notes, "instructions": []}
+
+
+def verdict(read_labels, symbol, printed, packages=("SOIC-8_3.9x4.9mm_P1.27mm", "8-SOIC"), words=None, **kw):
+    """judge() of a symbol [(num, name)] against a read, on a page whose text layer prints the outline `printed`."""
+    words = outline(printed) if words is None else words
+    text = "\n".join(w[0] for w in words)
+    return PD.judge(reading(read_labels, **kw), symbol, "other", list(packages), data=b"%PDF", page_list=[1],
+                    texts={1: text}, placed=lambda m: PD.placed_names(b"", [1], m, words_of=page(words), dual=True))
+
+
+TINY16 = ["VDD", "PA4", "PA5", "PA6", "PA1", "PA2", "PA3", "GND"]
+
+
+def test_a_rail_matched_by_its_class_is_looked_for_as_the_drawing_spells_it():
+    """ATtiny1616: KiCad's symbol names the supply VCC, the outline prints VDD. The comparison already takes the two
+    for one pin (the symbol's only supply rail, the drawing's only one); the text check then asked the page for the
+    word 'VCC'. It now asks for the drawing's VDD, and that must stand by the pin."""
+    symbol = [(str(k + 1), s) for k, s in enumerate(["VCC"] + TINY16[1:])]
+    v = verdict(TINY16, symbol, TINY16)
+    assert v["status"] == "agreed", v
+    # the read and the symbol both have the rails the other way round: the page's own text refuses
+    turned = ["GND"] + TINY16[1:7] + ["VDD"]
+    v = verdict(turned, [(str(k + 1), s) for k, s in enumerate(["GND"] + TINY16[1:7] + ["VCC"])], TINY16)
+    assert v["status"] == "unchecked" and " by " in v["why"], v
+    # a page that prints neither spelling by the pin (the label is a curve): held
+    v = verdict(TINY16, symbol, ["SUPPLY"] + TINY16[1:])
+    assert v["status"] == "unchecked" and "VDD" in v["why"], v
+    # a symbol with two supply rails keeps them apart by their exact names: nothing is matched by class
+    two = [("1", "VCC"), ("2", "VDD")] + [(str(k + 1), s) for k, s in enumerate(TINY16) if k > 1]
+    v = verdict(["VDD", "VCC"] + TINY16[2:], two, ["VDD", "VCC"] + TINY16[2:])
+    assert v["status"] == "disagreed", v
+
+
+def test_a_symbol_without_the_bar_the_drawing_shows_disagrees():
+    drawn = ["RO", "/RE", "DE", "DI", "GND", "A", "B", "VCC"]            # the read writes a drawn bar as '/'
+    printed = ["RO", "RE", "DE", "DI", "GND", "A", "B", "VCC"]           # the text layer has the letters only
+    with_bar = [(str(k + 1), s) for k, s in enumerate(["RO", "~{RE}", "DE", "DI", "GND", "A", "B", "VCC"])]
+    assert verdict(drawn, with_bar, printed)["status"] == "agreed"
+    without = [(n, s.replace("~{RE}", "RE")) for n, s in with_bar]
+    v = verdict(drawn, without, printed)
+    assert v["status"] == "disagreed" and "pin 2" in v["why"], v
+    v = verdict(printed, with_bar, printed)                              # the bar the symbol has is not drawn
+    assert v["status"] == "disagreed" and "pin 2" in v["why"], v

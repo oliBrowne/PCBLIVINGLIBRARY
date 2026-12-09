@@ -768,6 +768,35 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   "NC". It took the slash for a pin with two functions, N and C, and sorted them to "CN", so a symbol with the
   datasheet's own name failed on that pin, and an "N/C" pin that KiCad's symbol leaves out counted as a wrong extra
   pin. Only the score changes; no part is built differently.
+- A bar drawn over a pin name (active low) is no longer lost when the page draws the same bar again further along
+  the line. International Rectifier's IR2104 draws its 8-lead package twice side by side, a bar over each SD: the two
+  bars were joined into one line across the gap between the drawings, over neither name, so the page read as
+  printing SD with no bar, and a symbol whose SD pin had lost its active-low mark could have agreed with it. A stroke
+  now continues a bar only where that bar ends; pieces of one bar still join, in whatever order they are drawn.
+- More KiCad library parts whose pinout is only a drawing are released without a look, where the drawing read already
+  agreed with the library pin for pin and the check then failed to find the drawing in the PDF's own text. A two-row
+  outline (DIP, SOIC, TSSOP) is now found by its numbering (1 beside the last pin, 2 beside the one before, down two
+  lines), however wide its body is drawn: ATtiny85's two columns of numbers stand three pin pitches apart and were
+  taken for two halves. A long label is placed by the number at its near end (ATmega328P's "(PCINT7/XTAL2/TOSC2)"
+  was put by pin 9, not 10). A word is a copy of a label only when it is spelled as the label and stands beside a
+  number: "Ground" in a pin table's function column, "ground." in a note and a legend under the outline are no
+  labels, and no longer count for or against a pin (ATmega328P-AU, W25Q32JV, W25Q128JV were held on "GND by 4/5").
+  Every number on the page now competes for a label, so a name beside pin 14 of a bigger outline is not taken for a
+  name of this one.
+- Two ways a bigger package's drawing could pass for this part's are closed. The first row of a 16-pin outline
+  (1 to 8 down one column) is no 8-pin drawing, and 1 to 48 of a 64-pin outline are no 48-pin drawing: the check
+  dropped the numbers above the part's pin count before it looked for a drawing. A part in a four-sided package is
+  never checked against a two-row outline on the same page, as a two-row part never was against a four-sided one.
+- A pin named with a minus sign that stands alone on its line in a drawing ("D-" on the ATmega32U4's outline, "V-")
+  is found by its pin. The PDF library gives a line-ending "-" as a special character, so the name read "D" plus an
+  unreadable sign and the drawing was held with "43 of 44 names placed". The sign is read as "-" only where the
+  library itself says it is a hyphen.
+- International Rectifier's "Lead Assignments" page is sent to the pinout drawing read (IR2104: the page was never
+  picked, and the read saw the package outline with no names).
+- Where a library symbol names its one supply rail VCC and the drawing prints VDD (ATtiny1616), the PDF's text is
+  asked for the drawing's spelling, and that word must stand by the pin. The comparison already took the two for one
+  pin; the text check then looked for a word the page does not print. With the rails the other way round the text
+  still refuses.
 
 ### Changed
 

@@ -70,14 +70,24 @@ def _bars(page):
 
 def _joined(bars):
     """One bar for the strokes that continue each other on one line: TI draws AD-EN's bar as three (one over AD, one
-    over the hyphen, one over EN; bq51051b page 4), which no single stroke covers."""
-    out = []
-    for b in sorted(bars, key=lambda b: (round(b[1], 1), b[0])):
-        if out and abs(out[-1][1] - b[1]) < 0.3 and abs(out[-1][3] - b[3]) < 0.3 and b[0] <= out[-1][2] + 1.0:
-            p = out[-1]
-            out[-1] = (p[0], min(p[1], b[1]), max(p[2], b[2]), max(p[3], b[3]))
-        else:
+    over the hyphen, one over EN; bq51051b page 4), which no single stroke covers.
+    A stroke continues a bar only where it starts: at most a point past the bar's right end. Never across a gap,
+    in either direction (IR2104 draws the part twice side by side with a bar over each SD, a quarter point apart in
+    height; sorted by height first, the left one was 'joined' to the right one into a line 224 pt long, over neither
+    name, and a symbol with no bar on that pin agreed: replay 2026-12-07). The strokes are taken left to right and
+    each is tried against the bars of its own height, so pieces whose heights differ by a hair join in any order."""
+    out, lines = [], {}                               # lines: height bucket -> indexes into out
+    for b in sorted(bars, key=lambda b: (b[0], b[1])):
+        k = int(b[1] // 0.3)
+        hit = next((i for q in (k - 2, k - 1, k, k + 1, k + 2) for i in reversed(lines.get(q, ()))
+                    if abs(out[i][1] - b[1]) < 0.3 and abs(out[i][3] - b[3]) < 0.3
+                    and out[i][0] - 1.0 <= b[0] <= out[i][2] + 1.0), None)
+        if hit is None:
+            lines.setdefault(k, []).append(len(out))
             out.append(b)
+        else:
+            p = out[hit]
+            out[hit] = (p[0], min(p[1], b[1]), max(p[2], b[2]), max(p[3], b[3]))
     return out
 
 
