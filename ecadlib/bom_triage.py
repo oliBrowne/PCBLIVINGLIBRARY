@@ -597,6 +597,16 @@ def _xl_text(v):
     return str(v)
 
 
+_XL_ESCAPE = re.compile(r"_x([0-9A-Fa-f]{4})_")
+
+
+def _xlsx_text(v):
+    """_xl_text for a cell of an .xlsx read through openpyxl, which hands back Excel's escape for a character XML
+    can't hold as it is: '_x000D_' (a carriage return pasted with a part number), '_x0009_' (a tab), '_x005F_' (the
+    underscore of a typed '_x0041_'). Read as Excel shows the cell, and as bom_inputs.xlsx_sheets reads it."""
+    return _XL_ESCAPE.sub(lambda m: chr(int(m.group(1), 16)), v) if isinstance(v, str) and "_x" in v else _xl_text(v)
+
+
 def _decode_line(b):
     for enc in ("utf-8-sig", "cp1252"):
         try:
@@ -1438,6 +1448,8 @@ def _read_bom(path, columns=None, rules=None, root=None):
     return lines, mapping
 
 
+_COUNT = r"\d{1,18}"            # a quantity or a designator's number: digits a person types. Python refuses int() of
+                                # more than 4300 digits (a cell of pasted digits), so longer runs are never counted
 HEADER_ROWS = 50                                                 # title blocks and blank rows above the header
 
 
@@ -1486,7 +1498,7 @@ def _fraction_fits(cells, vj, col, shapes=(), left=None):
     q, ref = cells[qj + (qj > vj)], cells[dj + (dj > vj)] if dj is not None else ""
     if not q and qj < vj:                                # a blank Qty before Value: nothing to check
         return True
-    return bool(re.fullmatch(r"\d+(?:\.0*)?", q)) and (not ref or count_refs(ref) == int(float(q)))   # '1.0': Excel
+    return bool(re.fullmatch(rf"{_COUNT}(?:\.0*)?", q)) and (not ref or count_refs(ref) == int(q.partition(".")[0]))   # '1.0': Excel
 
 
 def header_row(raw, columns=None):
@@ -2294,7 +2306,7 @@ def _xlsx_frames(p, shown=False):
                     else:                                                # the two readers disagree on where the cell
                         raise ValueError(f"{p}: sheet {n!r}: a cell's number format shows text and the cell could "
                                          "not be matched to its row; save the sheet as CSV and try again")
-                frames.append((n, df.map(_xl_text) if hasattr(df, "map") else df.applymap(_xl_text)))   # numbers as
+                frames.append((n, df.map(_xlsx_text) if hasattr(df, "map") else df.applymap(_xlsx_text)))   # numbers as
                                                                          # typed: 1e-07 F -> '100n'
     except ImportError:                                                  # .xlsx without openpyxl: read it ourselves
         unc = {}
@@ -2328,7 +2340,7 @@ def _sparse_frames(p, shown=False):
     out = []
     for ws in wb.worksheets:
         fmt = _BI().shown_cell if shown else (lambda v, f: None)
-        cells = {k: _xl_text(c.value if c.is_date or fmt(c.value, c.number_format) is None
+        cells = {k: _xlsx_text(c.value if c.is_date or fmt(c.value, c.number_format) is None
                              else fmt(c.value, c.number_format)).strip()
                  for k, c in getattr(ws, "_cells", {}).items() if c.value is not None}
         cells = {k: v for k, v in cells.items() if v}

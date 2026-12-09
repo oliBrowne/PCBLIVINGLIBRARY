@@ -32,6 +32,7 @@ from . import sexpr
 
 MIN_WEB, HARD_WEB, SILK_CLEAR, SILK_CLEAR_SMALL = 0.2, 0.1, 0.2, 0.1
 EPS = 0.005
+FAR = 1000.0                                         # mm from the origin, or across a pad: beyond any footprint
 MOUNT = re.compile(r"^((MP|MH|SH|MTG|MOUNT|MECH|NPTH|S|H)\d*)?$", re.I)   # mounting / shield pads: not pins
 BALL = re.compile(r"^([A-Z]{1,2})(\d{1,3})$")
 GRID_ROW = re.compile(r"^(?:[A-GJ-NPRTUVWY]|[A-GJ-NPRTUVWY][A-HJ-NPRTUVWY])\d{1,3}$")   # JEDEC ball names, H aside
@@ -400,6 +401,17 @@ def check(text, allow_duplicate_pads=None, same_net=None):
     for layer in ("F.CrtYd", "F.Fab", "F.SilkS"):
         if any(not math.isfinite(v) for s in _graphics(tree, layer)[0] for v in s):
             add("error", "geometry", f"a {layer} outline has a coordinate that is not a number (nan / inf)")
+    # ---- and no number a footprint cannot have: the silk rule walks every silk line in 0.005 mm steps, so one point
+    # at 1e5 mm kept the check busy for minutes (1e300 for ever) and, missing the pads, passed (fuzz 2026-12-06)
+    if not issues:
+        far = [p["num"] or "(unnumbered)" for p in pads if max(abs(p["x"]), abs(p["y"]), p["w"], p["h"]) > FAR]
+        if far:
+            add("error", "geometry", f"pad {far[0]} has a position or size over {FAR:g} mm: no footprint is that big "
+                                     "(a unit or a slipped digit?)")
+        for layer in ("F.CrtYd", "F.Fab", "F.SilkS"):
+            if any(abs(v) > FAR for s in _graphics(tree, layer)[0] for v in s[:4]):
+                add("error", "geometry", f"a {layer} outline has a coordinate over {FAR:g} mm: no footprint is that "
+                                         "big (a unit or a slipped digit?)")
     if issues:
         return issues                                # the other rules cannot measure it (some would raise)
 

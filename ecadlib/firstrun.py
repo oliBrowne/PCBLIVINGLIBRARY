@@ -225,6 +225,28 @@ def out_workspace(start=".", environ=None):
     return Path(page[0]) if page else None
 
 
+def mcp_workspace(start=".", environ=None):
+    """(folder, where it came from) for `ecadlib mcp` without --workspace: $ECADLIB_WORKSPACE, else [setup] workspace,
+    else the folder picked on the setup page (settings.json: the one the desktop app and its page use, so what an
+    assistant asks for waits on that page; test audit 2026-12-07), else ./ecadlib_workspace in the folder the
+    assistant app started ecadlib in, as before. Unlike the other commands, ./ecadlib_workspace does not win over
+    the setup page: an assistant app starts ecadlib in a folder of its own choosing."""
+    environ = os.environ if environ is None else environ
+    env = (environ.get("ECADLIB_WORKSPACE") or "").strip()
+    if env:
+        return Path(env).expanduser(), "$ECADLIB_WORKSPACE"
+    ws = setup_workspace(start)
+    if ws:
+        return ws, "[setup] workspace in ecadlib.toml"
+    try:
+        page = UC.load_settings(environ).get("workspace")
+    except Exception:
+        page = None
+    if isinstance(page, str) and page.strip():
+        return Path(page).expanduser(), "the setup page (settings.json)"
+    return Path(start) / "ecadlib_workspace", "./ecadlib_workspace in the folder the assistant app started in (no setup page yet)"
+
+
 def bom_stem(bom):
     """A BOM's name as a folder / report name: punctuation -> '_', no trailing dot (Windows drops it, so 'rev2.' and
     'rev2' would be one folder there) and no Windows device name (aux.csv, the auxiliary board's BOM -> 'aux_')."""
@@ -347,7 +369,8 @@ def config_defaults(cmd, argv, environ=None, start="."):
         elif flag == "--workspace":
             vals, where = _settings_workspace(start, environ), "the setup page (settings.json)"
         elif "libs" not in st:                  # no [setup] libs here (none given: `libs = []` says none): the
-            vals, where = _settings_libs(start, environ, argv), "the setup page (settings.json)"   # page's folders
+            used = mcp_workspace(start, environ)[0] if cmd == "mcp" and not _has_flag(argv, "--workspace") else None
+            vals, where = _settings_libs(start, environ, argv, used), "the setup page (settings.json)"   # page's folders
         if not vals:
             continue
         extra = [x for v in vals for x in (flag, v)]
@@ -374,7 +397,7 @@ def _settings_workspace(start=".", environ=None):
     return []
 
 
-def _settings_libs(start=".", environ=None, argv=()):
+def _settings_libs(start=".", environ=None, argv=(), used=None):
     """The library folders saved on the setup page (settings.json), when its workspace is the one in use here (a
     --workspace in argv, else out_workspace: $ECADLIB_WORKSPACE, [setup] workspace, ./ecadlib_workspace, the page's)
     and they are folders; else []."""
@@ -382,7 +405,7 @@ def _settings_libs(start=".", environ=None, argv=()):
     if not page:
         return []
     given = _values(list(argv), ["--workspace"])
-    used = Path(given[-1]).expanduser() if given else out_workspace(start, environ)
+    used = Path(given[-1]).expanduser() if given else used or out_workspace(start, environ)
     try:
         if used is None or not os.path.samefile(used, page[0]):
             return []

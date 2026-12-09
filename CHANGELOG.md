@@ -9,6 +9,11 @@ a minor release may change command-line options and file formats.
 
 ### Added
 
+- **Your assistant can open the ecadlib page for you.** When it asks for your yes (a sign-off, a release anyway, a
+  paid run), it now calls `open_ecadlib_page`, which opens ecadlib's page in your browser at that request, so you no
+  longer need a terminal and `ecadlib start`. It approves nothing: you answer on the page. Without `--workspace`, `ecadlib mcp`
+  now uses the workspace picked on the setup page, the same one the page shows, and `workspace_info` says where its
+  workspace came from. See [docs/mcp.md](docs/mcp.md#which-workspace-and-opening-the-page).
 - **`put_datasheet` over MCP.** When ecadlib could not download a datasheet, the read asked the assistant to save the
   PDF at a path, which Claude Desktop and claude.ai cannot do, so the part stayed stuck. The new tool takes a link
   (downloaded with ecadlib's usual checks) or the PDF itself, checks it is a whole PDF that opens and names the part,
@@ -206,11 +211,29 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **No pointless second read of the maker's land.** With your assistant reading datasheets, a part whose datasheet
+  prints its own land no longer waits for the assistant to read that land a second time: the same reader on the same
+  PDF is no independent check, so the standard land is kept and the review says why. Part numbers whose only digits
+  come after a dash (SS-13D07VG4, MSK-12C02) are now found in their own datasheet, which was held as "a scan?" before.
 - **The request to save a footprint shows its exposed pad.** When your assistant asks to save a footprint it made, the
   page now counts the exposed pad among the pads and gives its size ("9 pads (one is the exposed pad, 1.6 x 2.4 mm)"),
   where every DFN or QFN was shown one pad short before. A DFN with leads on two sides shows one land span, not two.
   Datasheet pages headed "Appearance drawing" (or 外觀尺寸) are now read as the outline drawing.
 
+- **BOM reading, from a property-based fuzz hunt (2026-12-06).** The copy `ecadlib dedupe --bom` writes keeps each
+  row's own width: padded to the widest row, a row shifted by an unquoted comma lost its hold in the copy and read
+  with the wrong MPN and footprint. An `.xlsx` cell with a carriage return or tab (Excel stores `_x000D_`,
+  `_x0009_`) is read as Excel shows it, not with `_x000D_` on the end of the part number. A Qty or designator cell
+  of thousands of pasted digits is read as text; it ended triage with an internal error.
+- **Footprint generator limits, from a property-based fuzz hunt (2026-12-06).** A hand-written or read package spec
+  with a gross slip was built as given, or hung the generator. Now refused with the reason: a nominal outside its
+  own min and max (a 100 mm body on a D_SMA), a maker's land, tab or second lead span over 60 mm, a footprint over
+  300 mm across or from its origin (`center_at`, a header pitch typed in mils, `courtyard_excess`), a pad table pad
+  or hole under 0.05 mm, more than 5000 table pads, 200 header rows or 2500 thermal vias on a pad. The pad table
+  check no longer divides by a zero pitch or builds every number up to a 16-digit pad number, and the footprint
+  checker refuses a coordinate over a metre (it walked the silk line for minutes, then passed it). A maker's land
+  whose pads sit past the leads by more than their own length is refused on every path, not only in a datasheet
+  read. All shipped specs and standard packages build byte for byte as before.
 - **Library writers and the release check, from a property-based fuzz hunt (2026-12-06).** `dblib-sync`: a new part
   whose symbol or footprint name gives the same file name as a part already in the library ('A/B' and 'A_B') no
   longer replaces that part's model file; the new part is refused with the reason. `kicad-export`: a part exported
@@ -701,8 +724,8 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   review says the pads were sized by the rule, with no hold of its own: it is judged like any other read (a
   through-hole read built from its own pad table still waits for a person, as no second source compares holes yet).
   Only for a connector read whose only open note says nothing but that the pad copper is not printed, that gives the
-  drill with no note doubting it, and whose pins stand in one row or two rows on one grid at one pitch of 2.54 mm or
-  less; any second unknown (an ambiguous hole, another variant's drawing, mounting pegs, row spacing), in that note or
+  drill with no note doubting it, and whose pins stand in one row or two rows on one grid at one pitch of 2.5 mm or
+  less (not 2.54 mm: see the through-hole entry below); any second unknown (an ambiguous hole, another variant's drawing, mounting pegs, row spacing), in that note or
   a note of its own, still holds as before, and so does a TO-92, an LED or a DIP read as a pad table.
 - **A read that gives the maker's whole land no longer fails the schema for the foot length it does not need.** The
   schema asks a gullwing, QFP, QFN, chip or molded read for its foot (terminal_length, or inner_span), but when the
@@ -786,6 +809,28 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   "NC". It took the slash for a pin with two functions, N and C, and sorted them to "CN", so a symbol with the
   datasheet's own name failed on that pin, and an "N/C" pin that KiCad's symbol leaves out counted as a wrong extra
   pin. Only the score changes; no part is built differently.
+- **A through-hole part whose datasheet prints only the holes is held, not built with guessed pads.** When the read
+  gave a pad a hole and no copper size, the pad was sized by KiCad's connector rule (the hole plus 0.5 mm of copper),
+  which is KiCad's own land only for JST-style pin headers. On anything else the pad was a guess: with Neutrik's
+  drawings, two XLR jacks were built with 2.6 mm pads where KiCad's are 3.4 mm, while three other Neutrik reads that
+  said the copper was missing were held. Such a part is now held unbuilt, naming the pads that have only a hole,
+  whether or not the read said so, and `ecadlib datasheet` says so in its review. The rule now stops at 2.5 mm:
+  KiCad's 2.54 mm pin headers have round 1.7 mm pads, where the rule gave a 1.74 x 2.0 mm oval, so a 2.54 mm header
+  whose datasheet prints only the holes is held too, said or not. A plain DIP whose holes are not printed keeps
+  KiCad's DIP pads, and a hole you confirm with `ecadlib fp-edit ... hole` still builds with KiCad's ring round it.
+- **A plain DIP read that leaves every hole and pad size blank gets KiCad's DIP pads.** A DIP whose datasheet draws
+  the body and the leads but no hole (TI's AM26LS31CN and UCC1895J) took KiCad's DIP hole and pad (0.8 mm / 1.6 mm)
+  only when the read listed the holes as unread. A read that left every size blank as the drawing does, and listed
+  nothing because nothing printed was unreadable, failed its own check build and the part was held. A table with no
+  hole or pad size at all now takes KiCad's DIP pads too, with the same note to check the maker's hole. A table
+  with any size of its own, or a hole the read gives, is still the read's, and only a plain DIP's rows qualify.
+  Only a custom table counts as blank (a connector's datasheet prints its holes), and a blank one is held when the
+  pages read print a recommended land. A plain DIP's two columns must now face each other and be numbered
+  counter-clockwise seen from the top, so a second column read a pitch off or a bottom view copied unmirrored is not
+  taken as one; every row must be through-hole, by its own type or the default's; polygon copper or a slot counts
+  as a size of the read's own; a lead width over 0.7 mm in any form refuses the 0.8 mm hole; the body is checked
+  against the pads that will be built; and `ecadlib datasheet` says the pads are KiCad's, since the file it writes
+  has none.
 
 ### Changed
 

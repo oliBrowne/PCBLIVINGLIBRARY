@@ -3461,13 +3461,18 @@ class Run:
                                                "pad") and None
         if any(UNSURE_READ.search(str(r)) for r in res.get("needs_review") or ()):
             return stay("the PDF or its drawing may not be this part's")
+        if getattr(rd, "assistant", None) is not None:  # daily test 12-08: its second read would be the same reader on
+            #   the same PDF, and an assistant's land never replaces the standard one (12-01, D4): nothing to ask it
+            return stay("its second read would be your assistant reading the same PDF again, which is not an "
+                        "independent check")
         try:
             hard = DR.hold_reasons(res, True) or DR.open_unresolved(spec) or pad_table_problems(spec)
             maker = st.get("maker") or (st.get("found", {}).get("manufacturer") or ("",))[0]
             hard = hard or [h for h in (D.joined_to_pad(spec, (res.get("symbol") or {}).get("pins")),
                                         D.thermal_land_missing(spec, maker, url), D.thermal_land_body_sized(spec),
                                         D.body_unread(spec), D.tab_land_unread(spec), D.tht_holes_unread(spec),
-                                        D.body_on_holes(spec), D.read_hold(res), D.F.joined(spec) and "leads joined") if h]
+                                        D.tht_copper_unread(spec), D.body_on_holes(spec), D.read_hold(res),
+                                        D.F.joined(spec) and "leads joined") if h]
             if hard:
                 return stay(f"the read of it fails a check ({str(hard[0])[:120]})")
             pkg = fp["source"].rsplit(":", 1)[-1]
@@ -3577,7 +3582,8 @@ class Run:
             why = f"check: {e}"
             st["verify"].append(why)
             st["review"].append(why)
-        res, edited = FE.apply(FE.for_part(saved, st.get("name"), job.get("name"), job["part"]), res)
+        edit = FE.for_part(saved, st.get("name"), job.get("name"), job["part"])
+        res, edited = FE.apply(edit, res)
         if edited:
             st["tried"].extend(edited)
             st["review"].extend(edited)
@@ -3664,14 +3670,18 @@ class Run:
             raise D.DatasheetError(held)
         if not st["footprint"]:                       # before any land choice: a table land never replaces these holds
             maker = st.get("maker") or (st.get("found", {}).get("manufacturer") or ("",))[0]
+            # a DIP whose holes the datasheet doesn't print gets KiCad's (below): the body is checked against those
+            # pads, as a read that gives no size at all cannot be laid out (independent review 2026-12-09)
+            dip = D.standard_dip_holes(res["spec"])
             joined = D.joined_to_pad(res["spec"], (res.get("symbol") or {}).get("pins")) or \
                 D.thermal_land_missing(res["spec"], maker, url) or D.thermal_land_body_sized(res["spec"]) or \
                 D.body_unread(res["spec"]) or \
                 (None if std else D.tab_land_unread(res["spec"])) or D.tht_holes_unread(res["spec"]) or \
-                D.body_on_holes(res["spec"])                  # (a checked standard land carries its own tab land)
-            if joined:                                # leads merged with the pad, a TI thermal land not read or too
-                raise D.DatasheetError(joined)        # small, no housing to draw, half a maker's land, guessed holes
-            dip = D.standard_dip_holes(res["spec"])
+                D.body_on_holes(dip or res["spec"]) or \
+                D.dip_land_unread(res["spec"], res["sidecar"].get("land_pages"))   # (a checked standard land carries
+            if joined:                                # its own tab land) leads merged with the pad, a TI thermal land not
+                raise D.DatasheetError(joined)        # read or too small, no housing to draw, half a maker's land, guessed
+            #                                           holes, a land printed that a blank DIP read missed
             if dip:                                   # a DIP whose holes the datasheet doesn't print: KiCad's, not a guess
                 res = dict(res, spec=dip)
                 st["review"].append("DIP holes: the datasheet prints no hole size, so KiCad's DIP hole and pad (0.8 mm / "
@@ -3742,9 +3752,16 @@ class Run:
             held = None if edited else D.read_hold(res)   # built from the read's own numbers: after every rescue (no
             if held:                                  # checked land, no settle), a read that still fails a check
                 raise D.DatasheetError(held)          # that can build it wrong is held, nothing written
+            # holes with no printed copper, on no header the rule sizes: KiCad's connector rule would guess the pads
+            # (NC3FAAV1-0, 2026-12-09). Only a hole a person confirms (fp-edit hole: KiCad's ring round it, said in
+            # its note) settles it; a rename or same-net edit says nothing about the copper (review 2026-12-09)
+            copper = None if (edit or {}).get("hole") else D.tht_copper_unread(res["spec"])
+            if copper:
+                raise D.DatasheetError(copper)
             st["review"].extend(pad_table_problems(res["spec"]))
             from . import ds_route as DR
-            if DR.rule_sized_copper(res["spec"]):     # a header's holes printed, its pad copper not: KiCad's rule sized
+            if DR.rule_sized_copper(res["spec"]) or DR.rule_sized_pads(res["spec"]):   # a header's holes printed, its
+                # pad copper not, whether or not the read said so (review 2026-12-09): KiCad's rule sized
                 st["review"].append("footprint: the datasheet prints the holes but no pad size, so the pads were "   # it,
                                     # released like any read, with this note (Oliver 2026-12-08: "Yes, and release them")
                                     "sized by KiCad's connector rule (the hole plus 0.5 mm of copper around it, "

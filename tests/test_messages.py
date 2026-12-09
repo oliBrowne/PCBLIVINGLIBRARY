@@ -52,6 +52,7 @@ EXAMPLES = {
     "footprint.pad_outside": "footprint: courtyard: pad 7 sticks out of the courtyard outline",
     "footprint.courtyard_open": "footprint: courtyard: courtyard is not a closed outline",
     "footprint.not_a_number": "footprint: geometry: pad 3 has a position or size that is not a number (nan / inf)",
+    "footprint.too_far": "footprint: geometry: pad 3 has a position or size over 1000 mm: no footprint is that big (a unit or a slipped digit?)",
     "footprint.other": "footprint: fab: something new",
     "height.missing": "height: no 3D height (no 3D body and no HEIGHT)",
     "height.out_of_range": "height: 3D height 2.10 mm outside 0.8-1.45 mm for ^SOT-23",
@@ -153,6 +154,11 @@ EXAMPLES = {
     "datasheet.rule_sized_pads": "footprint: the datasheet prints the holes but no pad size, so the pads were "
                                  "sized by KiCad's connector rule (the hole plus 0.5 mm of copper around it, narrower "
                                  "where the pins are close); check them against the maker's recommended land",
+    "datasheet.tht_copper_unread": "footprint: the datasheet prints the hole but no pad size for pin pads 1, 2, 3; "
+                                   "KiCad's connector rule (the hole plus 0.5 mm of copper) is KiCad's own land only for "
+                                   "the pins of a pin header in rows at 2.5 mm or less whose holes are the drill the read "
+                                   "gives, so these pads would be a guess at the maker's land: draw them from the maker's "
+                                   "recommended land, or pick a footprint",
     "datasheet.joined_land": "joined_pins: pins 5,6,7,8 and the exposed pad are one pad on the maker's land; that merged "
                              "pad is built, not the standard table's separate pads, so the footprint matches the symbol's "
                              "one pin for it",

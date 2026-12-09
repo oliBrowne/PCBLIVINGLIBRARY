@@ -143,10 +143,10 @@ def test_review_a_number_is_never_brought_next_to_hole_by_what_is_taken_out():
 
 def test_review_every_pins_hole_is_the_reads_drill():
     for note in ("pad diameter not printed; only the hole 0.7 given", "pad diameter not printed"):
-        odd = header(note, pitch=2.54, drill=1.3)                     # the table's holes 1.3, the read's drill 0.7
+        odd = header(note, pitch=2.5, drill=1.3)                      # the table's holes 1.3, the read's drill 0.7
         odd["drill"] = {"min": 0.7, "nom": 0.7, "max": 0.8}
         assert DR.rule_sized_copper(odd) == [], note
-    assert DR.rule_sized_copper(header("pad diameter not printed", pitch=2.54)) == ["pad diameter not printed"]
+    assert DR.rule_sized_copper(header("pad diameter not printed", pitch=2.5)) == ["pad diameter not printed"]
 
 
 def test_review_a_long_note_is_judged_at_once():
