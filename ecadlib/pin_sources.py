@@ -1,9 +1,13 @@
 """Further ways of READING the same evidence pin_text reads: the datasheet's own text layer. No model, no network.
 
-check_pdf(pdf_bytes, pins, ...) is pin_text.check_pdf first. Where that verdict is "unchecked" WITHOUT a doubt (no pin
-table found in the text as pypdf hands it over), the further readers below are tried in turn, and only an "agreed"
-from one of them counts: a doubt or a disagreement that only a further reader sees leaves the verdict "unchecked" as
-it was (never "disagreed", never "agreed"). A "disagreed" or a doubt from the plain check always stands.
+check_pdf(pdf_bytes, pins, ...) is pin_text.check_pdf first. A "disagreed" or a doubt from that plain check always
+stands. Where its verdict is "unchecked" WITHOUT a doubt (no pin table found in the text as pypdf hands it over),
+EVERY further reader below is asked, and their verdicts are taken together (_together):
+  * one of them disagrees or has a doubt -> "unchecked" WITH a doubt (never "disagreed", never "agreed"), whatever
+    another reader agrees with: one PDF must not confirm two different pin maps. The one exception: what the printed
+    lines say about the page of a device-per-column table is settled by this part's own column of that table;
+  * else one of them agrees -> "agreed"; else the plain verdict, with the reason a reader refused for when it has one;
+  * a reader that raises confirms nothing and lets no other reader confirm: the plain verdict stands.
 
   visual lines   pypdf follows the PDF's content stream, which glues a table's cells ("422" for three number cells,
                  "1V DD", "7T 2 OUT") and spaces out a name's letters ("A L E R T"). visual_texts() builds each page's
@@ -22,12 +26,28 @@ it was (never "disagreed", never "agreed"). A "disagreed" or a doubt from the pl
   crystal pads   a crystal's or resonator's sheet has no pin table: a note ("#2 and #4 are connected to the cover"), a
                  terminal list ("(1) Input (2) GND (3) Output") or the connection drawing's labels say which pads
                  are the crystal's. crystal_pads() reads each pad's role from them and the symbol must give the same
-                 role to every pad. Asked only for a part the part search's description calls a crystal.
+                 role to every pad (another role for a pad: the reader disagrees). Asked only for a part the part
+                 search's description calls a crystal, never an oscillator; the standard pattern only.
+
+An agreement of a further reader still has to pass three things before it counts (_one_table, _held):
+  one table      a printed line that says a pin table's heading twice ("Pin Name Pin Name", "PIN NO. NAME PIN NO.
+                 NAME") runs two tables, or one table's columns for two packages, together: pin_text's row reader
+                 takes one number per line, so either package's numbers would agree. Nothing is confirmed from such a
+                 page. Nor from a page whose rows give one of the symbol's numbers the name of ANOTHER of its pins
+                 (two tables on different baselines read as one interleaved table): a doubt.
+  other devices  pin_text's own refusal of a table titled for other devices, asked again on the reader's text.
+  bars           the active-low bars as DRAWN on the page (bar_words: which characters of a word a drawn line runs
+                 over). pin_text compares whole-name bars only; a name of several functions ("ALERT/TACH", the bar
+                 over ALERT alone) is compared here function by function with the symbol's marks ("~{ALERT}/TACH"):
+                 a partly barred name the symbol does not mark the same way is a doubt, a symbol with a mark on one
+                 function whose row does not show exactly those bars is unchecked, bars that cannot be read confirm
+                 nothing.
 
 Before any of that, a pinout drawing that pin_text's figure reader read only in part (fewer numbers paired than the
-symbol has pins) and that agrees with the symbol on every pair it did read is left out of the plain check: with one
-name on several pins (GND on 3, 4, 5 and 8) its unread numbers counted as "printed with other numbers", a false
-"disagreed" (LTC6655). A part-read drawing that pairs any number with another name stays in, and still disagrees.
+symbol has leads, its exposed pad not counted) and that agrees with the symbol on every pair it did read is left out
+of the plain check: with one name on several pins (GND on 3, 4, 5 and 8) its unread numbers counted as "printed with
+other numbers", a false "disagreed" (LTC6655). A part-read drawing that pairs any number with another name stays in,
+and still disagrees.
 """
 import re
 
@@ -226,23 +246,39 @@ class _Turned:
         return type("Placed", (), {"get": staticmethod(lambda: m)})()
 
 
-def visual_bars(pdf_bytes, pages):
-    """pin_text.bar_rows for the page's printed lines: {page: lines}, each line its words left to right, [(x, word,
-    barred)], the words as visual_texts splits them (bar_rows takes pdfium's own words, which follow the content
-    stream: a column of pin numbers written in one go is one word there, '12345678', and the bar over a name on the
-    row of pin 6 is then not found). barred as bar_rows says it: a thin line drawn over the word (over its own letters
-    when a smaller subscript follows), a font that draws the bar, or overline characters in the text. {} when the
-    PDF cannot be read."""
+_BARS = {}                # (sha256 of a PDF, page) -> bar_words' lines of that page (the last pages asked for)
+
+
+def bar_words(pdf_bytes, pages):
+    """{page: lines} for the 1-based pages: each printed line its words left to right, [(x, word, barred, over)], the
+    words as visual_texts splits them (pin_text.bar_rows takes pdfium's own words, which follow the content stream: a
+    column of pin numbers written in one go is one word there, '12345678', and the bar over a name on the row of pin 6
+    is then not found).
+    barred: as bar_rows says it of the whole word: a thin line drawn over it (over its own letters when a smaller
+    subscript follows), a font that draws the bar, or overline characters in the text.
+    over: for each character of the word, does a drawn line run over its middle (a line just above the word and no
+    longer than the word allows: a table's rule runs far past)? A bar over ONE function of a name ('ALERT/TACH' with
+    the bar over ALERT) is in `over` only: `barred` is about the whole word.
+    A page that cannot be read is left out, {} when the PDF cannot be opened: its bars are then not known, which is
+    not the same as 'no bar drawn'."""
+    import hashlib
+    try:
+        sha = hashlib.sha256(bytes(pdf_bytes)).hexdigest()
+    except Exception:
+        return {}
+    want = [p for p in pages if isinstance(p, int)]
+    out = {p: _BARS[(sha, p)] for p in want if (sha, p) in _BARS}
+    if len(out) == len(want):
+        return out
     try:
         import ctypes
         from . import pdf_overline as OV
         doc, raw = _open(pdf_bytes)
     except Exception:
-        return {}
-    out = {}
+        return out
     try:
-        for p in pages:
-            if not isinstance(p, int) or not 1 <= p <= len(doc):
+        for p in want:
+            if p in out or not 1 <= p <= len(doc):
                 continue
             try:
                 page = doc[p - 1]
@@ -255,10 +291,22 @@ def visual_bars(pdf_bytes, pages):
                     raw.FPDFText_GetFontInfo(tp.raw, k, buf, 256, ctypes.byref(flags))
                     return bool(OV.FONT_BAR.search(buf.value.decode("latin-1", "replace")))
 
+                def boxes(word):
+                    return [_framed(tp.get_charbox(ch[5]), frame) for ch in word]
+
                 def under(word):
-                    box = [_framed(tp.get_charbox(ch[5]), frame) for ch in word]
+                    box = boxes(word)
                     held = type("Boxes", (), {"get_charbox": staticmethod(lambda i: box[i])})
                     return bool(box) and OV._under_bar(held, drawn, 0, len(box))
+
+                def over(word):
+                    box = boxes(word)
+                    left, right = min(b[0] for b in box), max(b[2] for b in box)
+                    top, bot = max(b[3] for b in box), min(b[1] for b in box)
+                    high = max(top - bot, 1.0)
+                    near = [q for q in drawn if q[2] - q[0] <= 1.2 * (right - left) + 4.0
+                            and top - 0.3 * high <= q[1] <= top + 0.8 * high]
+                    return tuple(any(q[0] <= (b[0] + b[2]) / 2 <= q[2] for q in near) for b in box)
                 lines = []
                 for ln in _lines(chars):
                     row = []
@@ -266,22 +314,120 @@ def visual_bars(pdf_bytes, pages):
                         text = "".join(ch[4] for ch in word)
                         core = [ch for ch in word if ch[4] not in "̅¯"]
                         if not re.search(r"[A-Za-z0-9]", text) or not core:
-                            row.append((word[0][0], text, False))
+                            row.append((word[0][0], text, False, (False,) * len(text)))
                             continue
                         head = next((k for k, ch in enumerate(core) if ch[3] < 0.9 * core[0][3]), len(core))
                         barred = bool(re.search("[̅¯]", text)) or all(font_bar(ch[5]) for ch in core) \
                             or bool(drawn) and under(core) \
                             or bool(drawn) and 0 < head < len(core) and all(ch[3] < 0.9 * core[0][3] for ch in core[head:]) \
                             and under(core[:head])
-                        row.append((word[0][0], re.sub("[̅¯]", "", text) if barred else text, barred))
+                        if barred or len(core) != len(word):
+                            text = "".join(ch[4] for ch in core)
+                        row.append((word[0][0], text, barred, over(core) if drawn else (False,) * len(core)))
                     if row:
                         lines.append(row)
                 out[p] = lines
+                if len(_BARS) > 24:
+                    _BARS.clear()
+                _BARS[(sha, p)] = lines
             except Exception:
                 continue
     finally:
         doc.close()
     return out
+
+
+def visual_bars(pdf_bytes, pages):
+    """pin_text.bar_rows for the page's printed lines: {page: lines}, each line its words left to right, [(x, word,
+    barred)] (bar_words without the character-by-character part). {} when the PDF cannot be read."""
+    return {p: [[w[:3] for w in ln] for ln in lines] for p, lines in bar_words(pdf_bytes, pages).items()}
+
+
+# ---------------------------------------------------------------- one table, or two that the lines run together?
+# pin_text's row reader takes ONE run of number cells per line and the words by it. On the page's printed lines that
+# is not enough to know whose numbers a row gives (review 2026-12-09, HIGH 2 and 3):
+#   - two packages' tables side by side come out as one line a row, '2 IN- 2 OUT': both names are 'by' the number 2;
+#   - a table with a Pin / Name pair of columns per package ('Pin Name Pin Name Description', Cypress): only the
+#     first pair's numbers are ever the row's;
+#   - side by side with rows on other baselines, or one below the other, the two tables' rows come in turn ('1 OUT',
+#     '1 VDD', '2 IN-', '2 OUT'): each name is printed with either package's number somewhere.
+# The heading tells the first two (_repeated_heading), the rows the third (_second_names).
+_HEADING = re.compile(r"(?i)^(?:pin|terminal|lead|ball|pad|no|n[°º]|num|number|name|symbol|signal|function|description|"
+                      r"type|configuration|assignment|designation|mnemonic)$")
+
+
+def _repeated_heading(text):
+    """The first printed line of a page's text that says a table heading twice: the same two heading words, one after
+    the other, twice on the line ('PIN NAME PIN NAME', 'Pin No. Symbol Pin No. Symbol', '... Pin Functions ... Pin
+    Functions'); None when no line does. 'Pin Name Pin Type Description' (the pin's name, the pin's type) repeats no
+    pair."""
+    for line in str(text or "").splitlines():
+        words = []
+        for w in line.split():
+            w = w.strip(".:;,()|*").lower().rstrip("#")
+            words.append(w[:-1] if len(w) > 3 and w.endswith("s") else w)
+        pairs = [(a, b) for a, b in zip(words, words[1:]) if _HEADING.match(a) and _HEADING.match(b)]
+        if len(set(pairs)) < len(pairs):
+            return line
+    return None
+
+
+def _other_titles(lines, part):
+    """{line index: does this pin-table title name only OTHER devices than `part`} for the lines that are such a
+    title ('Pin Functions - UCC27512'); a title that names a package ('Pin Functions: SOT23-5') names no device."""
+    out = {}
+    for k, line in enumerate(lines):
+        devices = {d for d in PT._titled_for(line) if not PT._family(d) and not PT.package_words(d)}
+        if devices:
+            out[k] = not PT._is_part(devices, part)
+    return out
+
+
+def _second_names(text, col, pins, part=None):
+    """The rows of a page's text (pin_text._rows) that give one of this symbol's pin numbers, in number column `col`,
+    the name of ANOTHER of the symbol's pins as the row's own name (its leading words), as ['N NAME']: the rows of a
+    second table (another package's, another device's) that the page prints beside or below the one the pins agreed
+    with. Rows under a pin-table title that names only other devices are that device's (_other_titles), told apart
+    by the title. A number in a sentence ('3 V VDD supply') names no row."""
+    at, own = [], {}
+    rows, lines = PT._rows(text, at), PT._joined_lines(text)
+    for n, nm in pins:
+        if PT.norm_name(nm) and not PT.NC.match(str(nm or "").strip()):
+            own.setdefault(PT.norm_name(nm), set()).add(str(n).strip())
+    numbers = {str(n).strip() for n, _ in pins}
+    other = _other_titles(lines, part) if part else {}
+    out = []
+    for (cells, nums), li in zip(rows, at):
+        if col >= len(nums) or not nums[col][1]:
+            continue
+        words = cells[:nums[0][0]] or cells[nums[-1][0] + 1:][:3]
+        lead = {PT.norm_name("".join(words[:j])) for j in range(1, min(len(words), 3) + 1)} & set(own)
+        if not lead or other.get(max((t for t in other if t < li), default=-1)):
+            continue
+        out += [f"{n} {sorted(lead)[0]}" for n in PT._numbers(nums[col][1])
+                if n in numbers and not any(n in own[nm] for nm in lead)]
+    return out
+
+
+def _one_table(texts, v, pins, part):
+    """A further reader's agreement `v` with rows of the printed lines `texts` -> None when it stands, else the
+    verdict in its place: 'unchecked' when a line of its page says a table heading twice (which numbers are this
+    part's the row reader cannot tell), and with a doubt when its rows give a pin number another of the symbol's
+    names as well (a second table: which is this part's is not in the text)."""
+    pins = [(str(n).strip(), str(nm or "").strip()) for n, nm in pins or ()]
+    for p in _pages(v):
+        line = _repeated_heading(texts.get(p))
+        if line:
+            return {"status": "unchecked", "page": p, "refused": True,
+                    "why": f"page {p} prints a table heading twice on one line ('{line[:60]}'): two tables side by side, "
+                           "or a pair of columns per package, which a reader of one number column per line cannot tell apart"}
+    for p in _pages(v):
+        twice = _second_names(texts.get(p), v.get("column") or 0, pins, part)
+        if twice:
+            return {"status": "unchecked", "page": p, "doubt": True,
+                    "why": f"page {p}'s table agrees, but the page also prints {', '.join(twice[:4])} (a second table: "
+                           "another package or device?): which table is this part's is not in the text"}
+    return None
 
 
 def _visual(pdf_bytes, pins, kw):
@@ -294,6 +440,7 @@ def _visual(pdf_bytes, pins, kw):
     v = PT.check(texts, pins, bars=lambda pages: visual_bars(pdf_bytes, pages), **kw)
     if v.get("status") == "agreed":
         v["via"] = "the page's printed lines"
+        v = _one_table(texts, v, pins, kw.get("part")) or _held(pdf_bytes, v, pins, kw.get("part")) or v
     return v
 
 
@@ -419,8 +566,8 @@ def _own_column(lines, part):
 
 
 def _device_column(pdf_bytes, pins, kw):
-    """Reader 2: the same check on the printed lines with the other devices' columns taken out (_own_column). Only
-    an agreement on such a page counts."""
+    """Reader 2: the same check on the printed lines with the other devices' columns taken out (_own_column). Its
+    verdict is about such a page only: an agreement there, or what this part's own column says otherwise."""
     if not kw.get("part"):
         return None
     texts = visual_texts(pdf_bytes)
@@ -435,11 +582,17 @@ def _device_column(pdf_bytes, pins, kw):
             texts[p], cut[p] = got
     if not cut:
         return None
-    v = PT.check(texts, pins, bars=lambda pages: visual_bars(pdf_bytes, pages), **kw)
-    if v.get("status") != "agreed" or v.get("page") not in cut:
-        return None
+    bars = lambda pages: visual_bars(pdf_bytes, pages)
+    own = PT.check({p: texts[p] for p in cut}, pins, bars=bars, **kw)      # what this part's columns say by themselves
+    if own.get("status") == "disagreed" or own.get("doubt"):
+        return own                                     # this part's own column says otherwise, or leaves a doubt
+    v = PT.check(texts, pins, bars=bars, **kw)         # ... and with the rest of the PDF's printed lines
+    if v.get("page") not in cut:                       # about a page read as the printed-lines reader reads it: that
+        return None                                    # reader's own matter
+    if v.get("status") != "agreed":                    # the column agrees, another page prints other numbers
+        return v if v.get("status") == "disagreed" or v.get("doubt") else None
     v["via"] = f"the page's printed lines, the {cut[v['page']]} column of its pin table (the header names one device per column)"
-    return v
+    return _one_table(texts, v, pins, kw.get("part")) or _held(pdf_bytes, v, pins, kw.get("part")) or v
 
 
 _DASH = "–—−-"
@@ -452,6 +605,13 @@ _PIN_HEADING = re.compile(r"(?i)\bpins?\b")
 HEADING_ABOVE = 3         # printed lines: a numbered pin list starts at most this far under its 'Pin ...' heading
 
 
+def _titled(above):
+    """The pin-table title nearest over a pin list ('Pin Descriptions: XYZ1234B', as pin_text reads a table's), as
+    a line to put over the table the list is read as: whose list it is stays in the text (_another_devices). '' when
+    the lines over the list have none."""
+    return next((ln.strip() + "\n" for ln in reversed(above) if PT._titled_for(ln)), "")
+
+
 def _listed_pins(text, numbers, part=None):
     """A page's text -> (its pin list written as a table, 'N NAME' a line; what kind of list), or None.
     numbers: this part's pin numbers; the list must give exactly these, each once, else None (a list of some of the
@@ -459,7 +619,8 @@ def _listed_pins(text, numbers, part=None):
     (a) paragraphs that begin 'NAME (Pin N):' / 'NAME (Pins 3, 5, 8):'. An entry may be for one device of the family
         ('(Pin 6 - LTC6655LN)'): the entries of this part's device are read (device_of: the longest such name that
         begins the part number), the other devices' are not; qualifiers with none that is this part's: None. A
-        line with '(Pin N' that is not read as an entry ('(Pin 3/Pin 5)': two packages) refuses the page.
+        '(Pin N' that is not read as an entry ('(Pin 3/Pin 5)': two packages; a second entry on the same printed
+        line: two lists side by side) refuses the page.
     (b) lines 'N: Name' / 'N. Name' / 'N) Name' (a name of up to three words and nothing after it), one after the
         other, numbered 1, 2 ... in order, the first at most HEADING_ABOVE lines under a line with the word Pin (a
         features list, numbered sections: no such heading, or text after the names, or not this part's count)."""
@@ -467,8 +628,8 @@ def _listed_pins(text, numbers, part=None):
     lines = str(text or "").splitlines()
     found = [m for m in (_PROSE.match(ln) for ln in lines) if m]
     if found:
-        if sum(1 for ln in lines if _PROSE_ANY.search(ln)) != len(found):
-            return None
+        if sum(len(_PROSE_ANY.findall(ln)) for ln in lines) != len(found):
+            return None                                # a '(Pin N' that is no entry read here: what it says is not known
         devs = sorted({m.group("dev") for m in found if m.group("dev")})
         mine = device_of(devs, part) if devs else None
         if devs and not mine:
@@ -477,7 +638,8 @@ def _listed_pins(text, numbers, part=None):
                 for n in re.findall(r"\d{1,3}", m.group("nums"))]
         if sorted(n for n, _ in rows) != want:
             return None
-        return "PIN NAME\n" + "\n".join(f"{n} {nm}" for n, nm in rows), "pin list ('NAME (Pin N): ...')"
+        first = next(k for k, ln in enumerate(lines) if _PROSE.match(ln))
+        return _titled(lines[:first]) + "PIN NAME\n" + "\n".join(f"{n} {nm}" for n, nm in rows), "pin list ('NAME (Pin N): ...')"
     got = [_LISTED.match(ln) for ln in lines]
     blocks, k = [], 0
     while k < len(lines):
@@ -495,14 +657,16 @@ def _listed_pins(text, numbers, part=None):
     if len(full) != 1 or len([1 for a, b in blocks if b - a + 1 == len(want)]) != 1:
         return None
     a, b = full[0]
-    return "PIN NAME\n" + "\n".join(f"{got[i].group('num')} {got[i].group('name')}" for i in range(a, b + 1)), \
+    return _titled(lines[:a]) + "PIN NAME\n" + "\n".join(f"{got[i].group('num')} {got[i].group('name')}" for i in range(a, b + 1)), \
         "pin list ('N: Name' lines under a pin heading)"
 
 
 def _pin_lists(pdf_bytes, pins, kw):
-    """Reader 3: the same check with a page's pin list (_listed_pins) read as its table. The text as pypdf gives it
-    first (a two-column page keeps its paragraphs there), then the page's printed lines."""
+    """Reader 3: the same check with a page's pin list (_listed_pins) read as its table: in the text as pypdf gives
+    it (a two-column page keeps its paragraphs there) and in the page's printed lines. Both are asked: a list that
+    says otherwise in either is a disagreement, an agreement is the first one that agrees."""
     numbers = [str(n).strip() for n, _ in pins if str(n).strip()]
+    best = None
     for texts, bars in ((PT.page_texts(pdf_bytes), lambda pages: PT.bar_rows(pdf_bytes, pages)),
                         (visual_texts(pdf_bytes), lambda pages: visual_bars(pdf_bytes, pages))):
         said = {}
@@ -512,11 +676,18 @@ def _pin_lists(pdf_bytes, pins, kw):
                 texts[p], said[p] = got
         if not said:
             continue
-        v = PT.check(texts, pins, bars=bars, **kw)
-        if v.get("status") == "agreed" and v.get("page") in said:
+        own = PT.check({p: texts[p] for p in said}, pins, bars=bars, **kw)     # what the lists say by themselves
+        if own.get("status") == "disagreed" or own.get("doubt"):
+            return own                                 # a list that gives a pin another number, or leaves a doubt
+        v = PT.check(texts, pins, bars=bars, **kw)     # ... and with the rest of the PDF's text
+        if v.get("page") not in said:                  # about a page that is no pin list: the reader of that page's
+            continue                                   # own matter (the plain check's, the printed-lines reader's)
+        if v.get("status") == "disagreed" or v.get("doubt"):
+            return v                                   # the list agrees, another page prints other numbers
+        if v.get("status") == "agreed" and best is None:
             v["where"], v["via"] = said[v["page"]], "the page's text"
-            return v
-    return None
+            best = _held(pdf_bytes, v, pins, kw.get("part")) or v
+    return best
 
 
 # ---------------------------------------------------------------- crystals and resonators: the pads' roles in the text
@@ -691,8 +862,9 @@ def crystal_pads(pdf_bytes, n):
 def _crystal(pdf_bytes, pins, description):
     """The symbol of a crystal or resonator (the part search's description says so: pin_drawing.kind_of; never an
     oscillator) against crystal_pads: every pad's ROLE must be the text's (crystal terminal, ground / case, not
-    connected). A read that names any pin something else (VCC, OE, a name that says nothing) is not compared, nor
-    one whose crystal is not on the standard pads."""
+    connected), else 'disagreed' (the text gives a pad another role). A read that names any pin something else (VCC,
+    OE, a name that says nothing) is not compared; one whose crystal is not on the standard pads is never agreed
+    with."""
     from . import pin_drawing as PD
     n = len(pins or ())
     if PD.kind_of(description) != "crystal" or n not in (3, 4) \
@@ -704,29 +876,148 @@ def _crystal(pdf_bytes, pins, description):
         if role is None or "~{" in str(name or ""):            # (a barred name: no crystal's pad)
             return None
         mine[int(num)] = "x" if role == "x" else "nc" if _NC_NAME.search(str(name or "")) else "gnd"
+    got = crystal_pads(pdf_bytes, n)
+    if not got:
+        return None
+    if got[0] != mine:                                 # the text says which pads are the crystal's, and not as the read
+        role = {"x": "the crystal's", "gnd": "ground / case", "nc": "not connected"}
+        diff = [f"pad {k} is {role[got[0][k]]}" for k in sorted(mine) if got[0][k] != mine[k]]
+        return {"status": "disagreed", "page": got[1],
+                "why": f"page {got[1]}'s {got[2]} gives the pads other roles than the symbol ({', '.join(diff)})"}
     # only the standard pattern (pin_drawing.XTAL_PADS: the crystal on pads 1 and 3), the one KiCad's generic crystal
     # lands and symbols are numbered for. A sheet that puts the crystal on other pads (1 and 4, two pads of one side)
     # may well be right, but then how the land numbers its pads decides the board, and nothing here compares that
     if sorted(k for k, r in mine.items() if r == "x") != sorted(int(k) for k in PD.XTAL_PADS.get(n) or ()):
         return None
-    got = crystal_pads(pdf_bytes, n)
-    if not got or got[0] != mine:
-        return None
     return {"status": "agreed", "pins": n, "page": got[1], "where": got[2], "via": "the page's text"}
 
 
-READERS = (_visual, _device_column, _pin_lists)
+# ---------------------------------------------------------------- a bar over ONE function of a name
+# pin_text compares a name's active-low mark as a whole (_marks: 'the word has a bar or it has none'). A pin with two
+# functions is printed 'ALERT/TACH' with the bar over ALERT only (EMC2101, review 2026-12-09 CRITICAL 1): no bar over
+# the WORD, so a read that lost the bar agreed. What a further reader agreed with is therefore compared once more,
+# function by function ('/' separates them), against the bars its page draws (bar_words).
+def _name_parts(name, names=()):
+    """A symbol pin name's functions as [(name to compare, marked active low?)]: '~{ALERT}/TACH' is ALERT (marked)
+    and TACH (not); one mark over the whole name (~{CS/SS}, /EN, RESET#) marks every function."""
+    from .eval.score import active_low
+    s = str(name or "").strip()
+    whole = active_low(s, names)
+    pieces, depth = [""], 0
+    for c in s:
+        if c == "/" and not depth:
+            pieces.append("")
+            continue
+        depth += (c == "{") - (c == "}" and depth > 0)
+        pieces[-1] += c
+    out = []
+    for piece in pieces:
+        low = whole or active_low(piece)
+        out += [(PT.norm_name(p), low) for p in piece.split("/") if PT.norm_name(p)]
+    return out
 
 
-def _part_read(figure, pins):
+def _word_parts(text, barred, over):
+    """A printed word's functions (bar_words: its text, is the whole word barred, each character under a line?) as
+    [(name to compare, state)]: True when a bar is over every letter and digit of that function (or it is printed
+    with a mark of its own: EN#, nCS), False when over none, None when over some of them (what that marks is not
+    known)."""
+    from .eval.score import active_low
+    out, at = [], 0
+    for part in str(text).split("/"):
+        hit = [barred or bool(over[k]) for k in range(at, min(at + len(part), len(over))) if text[k].isalnum()]
+        at += len(part) + 1
+        name = PT.norm_name(part.strip(",;:()"))
+        if name:
+            out.append((name, True if hit and all(hit) or active_low(part.strip(",;:()")) else False if not any(hit) else None))
+    return out
+
+
+def _row_parts(lines, name, num):
+    """The states (_word_parts) of each copy of `name` printed by pin `num`'s number: on a line of bar_words, the
+    copies nearest the number, within three words of it (as pin_text._drawn_low finds a pin's row)."""
+    target, out = PT.norm_name(name), []
+    for line in lines:
+        at = [i for i, w in enumerate(line) if str(num) in PT._numbers(PT._bar_num(w[1]))]
+        mine = [(min(abs(i - k) for k in at), w) for i, w in enumerate(line)
+                if at and i not in at and PT.norm_name(w[1].strip(",;:()")) == target]
+        near = min((d for d, _ in mine), default=9)
+        if near <= 3:
+            out += [[state for _, state in _word_parts(*w[1:])] for d, w in mine if d == near]
+    return out
+
+
+def _part_bars(pins, lines):
+    """The bars a page draws over PART of a word (bar_words' lines) against the symbol's pins -> None when nothing is
+    in doubt, else (is it a doubt about the read?, why):
+      - a word a line covers only in part, which is a pin's name or holds one as a function (or one of a pin's
+        functions): unless it is that pin's whole name and the bar is over exactly the functions the symbol marks,
+        the page draws a mark the symbol does not have (a doubt), whichever line of the page prints it;
+      - a symbol pin with a mark on one function only ('~{ALERT}/TACH'): the row of its number must print the name
+        with the bar over exactly those functions, every copy the same; else its mark is not confirmed (no doubt:
+        as pin_text._marks leaves a barred name the page shows no bar for)."""
+    from .eval.score import active_low
+    names = [nm for _, nm in pins]
+    mine = [(str(n).strip(), nm, _name_parts(nm, names)) for n, nm in pins if PT.norm_name(nm)]
+    for line in lines:
+        for _, text, barred, over in line:
+            if barred or not any(o for o, c in zip(over, text) if c.isalnum()):
+                continue
+            parts = _word_parts(text, barred, over)
+            forms = {nm for nm, _ in parts} | {"".join(nm for nm, _ in parts)}
+            for n, name, want in mine:
+                if not forms & ({nm for nm, _ in want} | {PT.norm_name(name)}) or parts == want:
+                    continue
+                marked = "".join(c if o else "_" for c, o in zip(text, over))
+                return True, f"a bar is drawn over part of '{text}' ({marked}), and the symbol's pin {n} {name} " \
+                             "does not mark that part active low"
+    for n, name, want in mine:
+        if len(want) < 2 or not any(low for _, low in want) or active_low(name, names):
+            continue
+        seen = _row_parts(lines, name, n)
+        if not seen or any(got != [low for _, low in want] for got in seen):
+            return False, f"the symbol marks one function of pin {n} {name} active low, and the row of pin {n} does " \
+                          "not print the name with a bar over just that function"
+    return None
+
+
+def _pages(v):
+    """The page(s) of a further reader's agreement: a table read over two pages names both in its 'where'."""
+    m = re.search(r"\(pages (\d+) and (\d+)\)", str(v.get("where") or ""))
+    return [int(m.group(1)), int(m.group(2))] if m else [v.get("page")]
+
+
+def _bars_agree(pdf_bytes, v, pins):
+    """A further reader's agreement `v` against the bars drawn over part of a name on its page(s) (_part_bars) ->
+    None when it stands, else the verdict in its place: 'unchecked', with a doubt when the page draws a bar the
+    symbol lacks. A page whose bars cannot be read (bar_words leaves it out, or breaks) confirms nothing."""
+    pages = _pages(v)
+    try:
+        seen = bar_words(pdf_bytes, pages)
+        got = _part_bars([(str(n).strip(), str(nm or "").strip()) for n, nm in pins or ()], [ln for p in pages for ln in seen[p]])
+    except Exception:
+        return {"status": "unchecked", "page": pages[0],
+                "why": f"the bars drawn on PDF page {pages[0]} could not be read, so its active-low marks are not known"}
+    if not got:
+        return None
+    out = {"status": "unchecked", "page": pages[0], "why": f"the pin numbers agree with page {pages[0]}, but {got[1]}"}
+    if got[0]:
+        out["doubt"] = True
+    return out
+
+
+def _part_read(figure, pins, pin_count=None):
     """Is this pinout drawing (pin_text.figure_lines' text, 'NAME NUMBER' a line) one the figure reader read only
-    in part, and nothing against the symbol: fewer lines than the symbol has pins, and every number it pairs is paired
-    with the name the symbol gives that pin? Such a drawing says nothing either way (see the module doc)."""
+    in part, and nothing against the symbol: fewer lines than the symbol has LEADS, and every number it pairs is
+    paired with the name the symbol gives that pin? Such a drawing says nothing either way (see the module doc).
+    The read's exposed pad (pin_text._ep_pin: the one pin numbered above every lead) is no lead: a drawing that
+    pairs every lead is a whole drawing, whatever it prints for the pad (MP1584EN: review 2026-12-09)."""
     rows = [ln.split() for ln in str(figure or "").splitlines() if ln.split()]
+    numbered = [(str(n).strip(), str(nm or "").strip()) for n, nm in pins if str(n).strip()]
     names = {}
-    for n, nm in pins:
-        names.setdefault(str(n).strip(), set()).add(PT.norm_name(nm))
-    if not rows or len(rows) >= len([1 for n, _ in pins if str(n).strip()]):
+    for n, nm in numbered:
+        names.setdefault(n, set()).add(PT.norm_name(nm))
+    if not rows or len(rows) >= len(numbered) - (1 if PT._ep_pin(numbered, pin_count) else 0):
         return False
     return all(len(r) >= 2 and PT.norm_name("".join(r[:-1])) in names.get(r[-1], ()) for r in rows)
 
@@ -739,7 +1030,7 @@ def _plain(pdf_bytes, pins, kw):
         return v
     try:
         figures = PT.page_figures(pdf_bytes)
-        whole = [(pg, f) for pg, f in figures if not _part_read(f, pins)]
+        whole = [(pg, f) for pg, f in figures if not _part_read(f, pins, kw.get("pin_count"))]
         if len(whole) == len(figures):
             return v
         return PT.check(PT.page_texts(pdf_bytes), pins, figures=whole, bars=lambda pages: PT.bar_rows(pdf_bytes, pages), **kw)
@@ -747,22 +1038,61 @@ def _plain(pdf_bytes, pins, kw):
         return v
 
 
+LINES, COLUMN, LISTS, PADS = ("the page's printed lines", "this part's column of a device-per-column pin table",
+                              "a pin list in the text", "the text on the crystal's pads")
+
+
+def _held(pdf_bytes, v, pins, part):
+    """The guards every agreement of a reader of the printed text passes -> None when it stands, else the verdict in
+    its place ('unchecked'): a table titled for another device (_another_devices), the bars over part of a name
+    (_bars_agree)."""
+    if _another_devices(v, pins, part):
+        return {"status": "unchecked", "page": v.get("page"), "refused": True,
+                "why": f"page {v.get('page')}'s table agrees, but its title names other devices than {part}"}
+    held = _bars_agree(pdf_bytes, v, pins)
+    return dict(held, refused=True) if held else None
+
+
+def _together(said):
+    """The further readers' verdicts [(which reader, verdict or None)] as one, or None when none of them agreed or
+    said otherwise. An agreement counts only when no reader disagrees or doubts (review 2026-12-09, HIGH 4: one PDF
+    confirmed two different pin maps, each by another reader): then the verdict is 'unchecked' with a doubt, never
+    'disagreed' (these readers are newer than the plain check: what they see alone holds a part, it does not call
+    the read wrong). The one disagreement that is explained: the printed-lines reader's about a page whose table has
+    one number column per device, when the device-column reader agrees on that same page (it read all the devices'
+    columns as one table's)."""
+    agreed = [(how, w) for how, w in said if w and w.get("status") == "agreed"]
+    against = [(how, w) for how, w in said if w and (w.get("status") == "disagreed" or w.get("doubt"))]
+    column = [w for how, w in agreed if how == COLUMN]
+    if column:
+        against = [(how, w) for how, w in against if not (how == LINES and w.get("page") in _pages(column[0]))]
+    if against:
+        how, w = against[0]
+        first = f"{agreed[0][0]} agrees (page {agreed[0][1].get('page')}), but " if agreed else ""
+        return {"status": "unchecked", "doubt": True, "page": w.get("page"),
+                "why": f"{first}{how} says otherwise: {w.get('why')}"}
+    if agreed:
+        return agreed[0][1]
+    refused = [w for _, w in said if w and w.get("refused")]
+    return {k: x for k, x in refused[0].items() if k != "refused"} if refused else None
+
+
 def check_pdf(pdf_bytes, pins, pin_count=None, part=None, package=(), blank=False, description=None):
     """pin_text.check_pdf, then the further readers of this module where it found no pin table (see the module doc).
-    The verdict is pin_text's own unless a further reader agreed: then that reader's, with 'via' saying how the text
-    was read. A further reader's agreement with a table titled for another device (_another_devices) is none."""
+    The verdict is pin_text's own unless a further reader agreed and none said otherwise (_together): then that
+    reader's, with 'via' saying how the text was read. A further reader that says otherwise makes it 'unchecked'
+    with a doubt. Every reader is asked; one that breaks was not heard, and then nothing is confirmed (the plain
+    verdict stands as it was)."""
     kw = dict(pin_count=pin_count, part=part, package=package, blank=blank)
     v = _plain(pdf_bytes, pins, kw)
     if not pdf_bytes or v.get("status") != "unchecked" or v.get("doubt"):
         return v
-    for reader in READERS + (lambda data, pins, kw: _crystal(data, pins, description),):
-        try:
-            w = reader(pdf_bytes, pins, kw)
-        except Exception:                              # a reader that breaks confirms nothing
-            continue
-        if w and w.get("status") == "agreed" and not _another_devices(w, pins, part):
-            return w
-    return v
+    try:
+        said = [(LINES, _visual(pdf_bytes, pins, dict(kw))), (COLUMN, _device_column(pdf_bytes, pins, dict(kw))),
+                (LISTS, _pin_lists(pdf_bytes, pins, dict(kw))), (PADS, _crystal(pdf_bytes, pins, description))]
+        return _together(said) or v
+    except Exception:
+        return v
 
 
 def _another_devices(v, pins, part):
@@ -775,11 +1105,7 @@ def _another_devices(v, pins, part):
     if not part:
         return False
     lines = str(v.get("above") or "").splitlines()
-    other = {}                                         # line index of a title -> does it name only other devices
-    for k, line in enumerate(lines):
-        devices = {d for d in PT._titled_for(line) if not PT._family(d) and not PT.package_words(d)}
-        if devices:
-            other[k] = not PT._is_part(devices, part)
+    other = _other_titles(lines, part)                 # line index of a title -> does it name only other devices
     if not any(other.values()):
         return False
     heads = [[PT.norm_name(t.strip(",;:()")) for t in line.split()[:4]] for line in lines]

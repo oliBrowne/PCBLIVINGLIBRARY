@@ -3519,6 +3519,7 @@ class Run:
                 job = self.read_job(rd, st, item, ln, mpn, urls, fp_name, maker)
                 job["search_package"] = case_land(search_case(row)) or ""   # an independent source (crosscheck)
                 job["search_description"] = str(row.get("src_description") or "")   # the part's kind (pin_drawing)
+                job["search_several"] = bool(row.get("src_several"))   # (several makers listed: it may be another's part)
                 job["search_case"], job["bom_text"] = search_case(row), str(item.get("description") or "")   # (bridge_land)
                 if self.reading(st) and not rd.answered(job):
                     self.refused(st, job, None, cfg.get("folder"))
@@ -3545,6 +3546,7 @@ class Run:
                                  mpn=mpn or None, maker=maker)
                     job["search_package"] = case_land(search_case(row)) or ""
                     job["search_description"] = str(row.get("src_description") or "")
+                    job["search_several"] = bool(row.get("src_several"))
                     was, rd.cached_only = getattr(rd, "cached_only", False), True    # never a feedback turn: no key
                     try:
                         res = rd.cached(job)
@@ -3567,6 +3569,7 @@ class Run:
         job = self.read_job(rd, st, item, ln, mpn, urls, fp_name, maker)
         job["search_package"] = case_land(search_case(row)) or ""   # an independent source (crosscheck)
         job["search_description"] = str(row.get("src_description") or "")   # the part's kind (pin_drawing)
+        job["search_several"] = bool(row.get("src_several"))   # (several makers listed: it may be another's part)
         job["search_case"], job["bom_text"] = search_case(row), str(item.get("description") or "")   # (bridge_land)
         if refused_before and not rd.answered(job):   # (an earlier answer: the API fetched the link)
             self.refused(st, job, None, cfg.get("folder"))
@@ -5294,9 +5297,11 @@ def read_confirmed(res, job, got, drawn=None, plain=None):
         # family's datasheet prints one per device, the package (the part search's and the BOM's words, never the
         # read's own) where it prints one column per package
         package = tuple(str(job.get(k) or "") for k in ("search_package", "search_case", "bom_package") if job.get(k))
-        # the part search's description says whether the part is a crystal: its sheet has a note, not a pin table
+        # the part search's description says whether the part is a crystal: its sheet has a note, not a pin table.
+        # Not when the search listed the part number under several makers (as search_case: it may be another's part)
+        said = None if job.get("search_several") else job.get("search_description")
         v = few_named(PS.check_pdf(data, pins, pin_count=(res.get("spec") or {}).get("pin_count"), part=job.get("part"),
-                                   package=package, blank=True, description=job.get("search_description")), pins)
+                                   package=package, blank=True, description=said), pins)
         if v["status"] == "agreed":
             why.append(f"{v['pins']} pins agree with the {v.get('where', 'pin table')} on PDF page {v['page']} (text layer"
                        + (f", read from {v['via']}" if v.get("via") else "") + ")")
