@@ -200,6 +200,9 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **Page numbers in a free read match what your assistant was shown.** A held part said "page 93" for a read of 6
+  pages: messages name the datasheet's own pages while the read's pictures counted from 1. Each picture is now
+  labelled with its datasheet page, and the feedback to a paid read names the page as that model was sent it.
 - **A part waiting for your assistant's read says so plainly.** `not_built`, review.md and "what was tried" showed
   the raw "AssistantPending: ... (see READ_ME.md there)", pointing at the wrong folder. They now say which read it
   waits for, and when a wider read was asked for, what the earlier answer fell short on.

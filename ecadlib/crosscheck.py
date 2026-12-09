@@ -1229,7 +1229,8 @@ def second_read(reader, job, first, first_pins, model, own_only=False):
         src_hash = hashlib.sha256(source[1] if source[0] == "base64" else ("url" + source[1]).encode()).hexdigest()
         key = "check-" + D.ResultCache.key(src_hash, cm, job["part"], job.get("package"), order or [0, None],
                                            f"{reader.effort}|check:{version(positions, pads)}")
-        msg, via = reader.check_message(job, cm, headers, body, key, len(order) if order else None)
+        msg, via = reader.check_message(dict(job, sent_pages=order) if order else job, cm, headers, body, key,
+                                        len(order) if order else None)   # (sent_pages: which datasheet page is which)
         other = other_part(_text_of(msg), job["part"])
         if other:                                     # D1 (2026-12-06): another part's answer filed for this one
             raise Unavailable(f"the second read's answer names {other}, not {job['part']}: it is another part's "

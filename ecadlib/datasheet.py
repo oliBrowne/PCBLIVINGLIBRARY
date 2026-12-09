@@ -1361,6 +1361,20 @@ def _pg(page, offset):
     return page + (offset or 0) if isinstance(page, int) else None   # (pins from a pin-out file: no page)
 
 
+def _as_sent(pages, offset):
+    """Datasheet pages -> "page 6 of the attached PDF (datasheet page 93)", the words for a model that was sent only
+    some pages (its PDF counts from 1); "page 3" when the numbers are the same. The feedback turn said "page 93" to a
+    model sent 6 pages (e2e 2026-12-07)."""
+    pages = list(pages)
+    if isinstance(offset, list):
+        idx = [offset.index(p) + 1 if p in offset else None for p in pages]
+    else:
+        idx = [p - offset if isinstance(p, int) and isinstance(offset, int) else p for p in pages]
+    if not pages or any(not isinstance(i, int) or i < 1 for i in idx) or idx == pages:
+        return f"page {', '.join(map(str, pages))}"
+    return f"page {', '.join(map(str, idx))} of the attached PDF (datasheet page {', '.join(map(str, pages))})"
+
+
 def _cited_pages(ext):
     """Every page number the model cited (dimensions, exposed pad, pins, pin table)."""
     pkg, out = ext.get("package") or {}, []
@@ -7501,7 +7515,7 @@ class Reader:
         thermal = thermal_land_missing(spec, job.get("maker"), job.get("url"))
         if not (unread or thermal):
             return []
-        where = f"page {', '.join(map(str, pages[:4]))}" if pages else "the land pattern page"
+        where = _as_sent(pages[:4], job.get("offset")) if pages else "the land pattern page"   # (sent to the model)
         out = []
         if unread:
             out.append(f"land pattern: {where} prints the maker's recommended land for this package, but the answer did "
