@@ -212,7 +212,10 @@ def package_tokens(text):
 
 _FAM_MIL = re.compile(r"(?<![A-Z0-9])(" + "|".join(sorted(FAMILY, key=len, reverse=True)) +
                       r")(?:\s?-\s?|\s)?(\d{3})\s?-?\s?MILS?\b(?!\s?-?\s?STD)")
-MIL_TOL = 5                                           # "150-mil" and "154 mil", "208-mil" and "209 mil": one body
+_ANY_MIL = re.compile(r"(?<![\d./])((?:\d{3}\s?/\s?)*\d{3})\s?-?\s?MILS?\b(?!\s?-?\s?STD)")   # "208MIL", "150/208-mil"
+MIL_TOL = 10                                          # "150-mil" and "154 mil", "200mil" and "208-mil": one body (the
+                                                      # 5.3 mm EIAJ SOIC is printed both ways); 150, 173, 208 and 300
+                                                      # stay apart
 
 
 def body_mils(text):
@@ -225,13 +228,20 @@ def body_mils(text):
     return out
 
 
-def _other_width(own_mils, text):
+def _other_width(own_mils, text, title=False):
     """The text names one of the part's package families with body widths, none of them the part's (own_mils: the
     width its ordering key prints): "3.4 Pin Configuration SOIC 300-mil" for a part ordered as "SS = 8-pin SOIC
-    208-mil". Such a page is another package's. No width known for the part, or none on the page: False."""
+    208-mil". Such a page is another package's. No width known for the part, or none on the page: False.
+    title: the text is one title (a bookmark, a picture page's caption), and a width anywhere in it is the width of
+    the family it names: ISSI prints it before the family word ("10.4 8-PIN JEDEC 150MIL BROAD SMALL OUTLINE
+    INTEGRATED CIRCUIT (SOIC) PACKAGE (N)"), which body_mils does not tie to the family (review 2026-12-09: a 208-mil
+    part's datasheet that also draws the 150-mil SOIC had both pictures scored its own drawing)."""
     if not own_mils:
         return False
     got = body_mils(text)
+    if title and not any(got.get(f) for f in own_mils):
+        wide = {int(w) for m in _ANY_MIL.finditer(norm_text(text).upper()) for w in re.findall(r"\d{3}", m.group(1))}
+        got = {_fam_n(x)[0]: wide for x in package_tokens(text)} if wide else {}
     named = [f for f in own_mils if got.get(f)]
     return bool(named) and not any(abs(a - b) <= MIL_TOL for f in named for a in got[f] for b in own_mils[f])
 
@@ -862,8 +872,11 @@ def page_scores(texts, part=None, package=None, marks=None):
                 counts = {int(m_.group(1)) for m_ in _COUNT_RX.finditer(body)}
                 numbered = bool(counts) and counts <= own_counts
             if numbered and len(body) < 120 and CAPTION.search(body) and not MARK_NOISE.search(body):
-                s["drawing"] = max(s["drawing"], 5)   # the running header and footer aside, an image drawing captioned
-                                                      # only "Package Name TO252-3" (ROHM BD33FC0FP p35)
+                if not has_code and _other_width(own_mils, body, title=True):   # titled with another body width:
+                    s["own"], s["other"], s["solo"] = False, True, False         # that width's picture, not this part's
+                else:
+                    s["drawing"] = max(s["drawing"], 5)   # the running header and footer aside, an image drawing
+                                                          # captioned only "Package Name TO252-3" (ROHM BD33FC0FP p35)
         s["mark"] = ""
         m = (marks[i] if marks and i < len(marks) else "") or ""
         if m and not toc and not s["noise"]:
@@ -886,7 +899,7 @@ def page_scores(texts, part=None, package=None, marks=None):
                 count = next((int(m_.group(1)) for x in reversed(chain) for m_ in [_COUNT_RX.search(_SEC_NO.sub("", x))]
                               if m_), None)   # ("6 Pin Configuration": the 6 is the chapter's number, not a pin count)
                 if hit and mtoks and (own or codes):
-                    if own and _tok_match(own, mtoks) and not _other_width(own_mils, titled):
+                    if own and _tok_match(own, mtoks) and not _other_width(own_mils, titled, title=True):
                         mine += 1
                         sure = sure or len(mtoks) <= 1
                     else:
@@ -926,8 +939,9 @@ def _rank(s, cat):
 
 TIED_IMAGES = 3             # more image-only drawing pages sent when they tie with the best one
 PIN_TABLE_EXTRA = 6         # pages a "(continued)" pin table may run past the page budget
-_TABLE_NO = re.compile(r"\bTable\s+(\d+(?:[-.]\d+)?)\.?\s", re.I)
-_CAPTION_CONT = re.compile(r"\bTable\s+(\d+(?:[-.]\d+)?)\.?\s[^\n]{0,120}?(?:\bcontinued\b|\(cont(?:\.|inued)?\))", re.I)
+_TABLE_NO = re.compile(r"\bTable\s+(\d+(?:[-.]\d+)?)(?:\.?\s|:)", re.I)   # "Table 12. ", Microchip's "TABLE 3-1:"
+_CAPTION_CONT = re.compile(r"\bTable\s+(\d+(?:[-.]\d+)?)(?:\.?\s|:)[^\n]{0,120}?(?:\bcontinued\b|\(cont(?:\.|inued)?\))",
+                           re.I)
 
 
 def pick_pages(texts, budget, part=None, package=None, marks=None, first=None):
@@ -941,6 +955,26 @@ def pick_pages(texts, budget, part=None, package=None, marks=None, first=None):
     total = lambda i: (sum(_rank(rows[i], c) for c in CATS) + rows[i]["mpn"])
     if not any(total(i) for i in range(len(rows))):
         return None, {}
+    # the family member the MPN names before its ordering suffix ("USB2514B" of USB2514B-I/M2). A family datasheet's
+    # pin diagrams, one per member, tie (USB251xB p7-9), and the lowest page went: the 2-port USB2512B's for the 4-port
+    # USB2514B-I/M2, whose pins 6, 7, 18 and 19 are NC there (review 2026-12-09). In a tie a pin page naming this member
+    # goes first, and one naming only another member (as long, the same first four characters, a digit where this one
+    # has a digit: never the family's "USB251xB") last. A list names each member in it: "ATtiny25/45/85" names the
+    # ATtiny85, "ATmega16U4/32U4" the ATmega32U4, "USB2512B/12Bi" not the USB2514B
+    mpn = re.sub(r"\s+", "", norm_text(str(part or ""))).upper()
+    base = re.match(r"[A-Z0-9]*", mpn).group(0)
+    member = [0] * len(rows)
+    if base != mpn and len(base) >= 5 and re.search(r"\d", base) and re.search(r"[A-Z]", base):
+        shape = "".join(r"\d" if ch.isdigit() else "[A-Z]" for ch in base[4:])
+        word = re.compile(rf"(?<![A-Z0-9])({re.escape(base[:4])}{shape})((?:/[A-Z0-9]+)*)(?![A-Z0-9])")
+        for i, t in enumerate(texts):
+            names = set()
+            if rows[i]["pinout"] and not rows[i]["noise"] and not rows[i]["toc"]:
+                for m_ in word.finditer(norm_text(t or "").upper()):
+                    names.add(m_.group(1))
+                    if any(m_.group(1)[:k] + q == base for q in m_.group(2).split("/")[1:] for k in range(len(base))):
+                        names.add(base)
+            member[i] = 1 if base in names else -1 if names else 0
     keep, why = [], {}
     for q in first or []:
         if 1 <= q <= len(rows) and q not in keep and len(keep) < budget:
@@ -958,7 +992,7 @@ def pick_pages(texts, budget, part=None, package=None, marks=None, first=None):
     for cat in ("drawing", "pinout", "land", "ordering"):
         cands = [i for i in range(len(rows)) if _rank(rows[i], cat) > 0 and not (cat in ("drawing", "land") and rows[i]["other"])]
         if cands:
-            best[cat] = max(cands, key=lambda i: (_rank(rows[i], cat), total(i), -i))
+            best[cat] = max(cands, key=lambda i: (_rank(rows[i], cat), total(i), member[i], -i))
             add(best[cat], cat)
             if cat == "drawing" and rows[best[cat]]["blank"]:
                 # image-only drawing pages nothing tells apart (AM26LS31CD, held-out test 2026-11-12: N, D, W and J
@@ -968,9 +1002,12 @@ def pick_pages(texts, budget, part=None, package=None, marks=None, first=None):
                 for i in [i for i in cands if i != best[cat] and rows[i]["blank"] and
                           (_rank(rows[i], cat), total(i)) == key][:TIED_IMAGES]:
                     add(i, "drawing (image-only, tied)")
-    pins_own = [i for i in range(len(rows)) if rows[i]["own"] and _rank(rows[i], "pinout") > 0 and i != best.get("pinout")]
+    # (never a table of contents or a tape-and-reel page: W25Q64JV's contents page p2 lists "8-Pin SOIC 208-mil" and
+    # "Pin Configuration" and went as its second pin page, review 2026-12-09)
+    pins_own = [i for i in range(len(rows)) if rows[i]["own"] and _rank(rows[i], "pinout") > 0 and i != best.get("pinout")
+                and not rows[i]["toc"] and not rows[i]["noise"]]
     if pins_own:                                      # a second pin page naming this package (pinout figure + pin table)
-        add(max(pins_own, key=lambda i: (rows[i]["solo"], _rank(rows[i], "pinout"), -i)), "pinout (this package)")
+        add(max(pins_own, key=lambda i: (rows[i]["solo"], _rank(rows[i], "pinout"), member[i], -i)), "pinout (this package)")
     if "drawing" in best:                             # the drawing's continuation (table, notes, second view)
         j = best["drawing"] + 1
         if j < len(rows) and (rows[j]["drawing"] or rows[j]["land"] or rows[j]["blank"]) and not rows[j]["other"] \
@@ -989,9 +1026,12 @@ def pick_pages(texts, budget, part=None, package=None, marks=None, first=None):
                         add(k, "drawing (continued, no text layer)")
                 else:
                     break
-    extra = 0
+    extra, anyone = 0, not (own or codes)
     for p in sorted({best.get("pinout"), *[q - 1 for q in keep if "pinout (this package)" in why.get(q, [])]} - {None}):
-        if not rows[p]["own"]:
+        # a part with no package token of its own: its best pin page too, but only as far as the pages say the table
+        # goes on ("(continued)"): no token tells the next page apart as another member's or model's (USB2514B's pin
+        # list p10-11, review 2026-12-09; MAX232E's next page is MAX203E's pin diagram)
+        if not rows[p]["own"] and not anyone:
             continue
         # a pin table that runs over the following pages ("...continued": SAM E70's 144-pin table, p31-35 after the
         # p29 figure, live benchmark 2026-10-21: only the figure was sent, the read had no pins); another package's
@@ -1007,8 +1047,9 @@ def pick_pages(texts, budget, part=None, package=None, marks=None, first=None):
             # holds: ST's text layer puts the caption after the rows (STM32G071RBT6 p43-48, clear-rate run 2026-12-01:
             # the 64-pin table's first rows were sent, the read stopped at pin 17 and built nothing)
             cont = CONTINUED.search(t[:300]) or any(m.group(1) in tables for m in _CAPTION_CONT.finditer(t))
-            if rows[j]["other"] or not (TABLE["pinout"].search(t) or cont):
-                break
+            if rows[j]["other"] or not (TABLE["pinout"].search(t) or cont) or anyone and not (cont and rows[j]["pinout"]):
+                break                                 # (no token: a continued table that is a pin table, never
+                                                      # LAN8720A's "TABLE 2-9: BUFFER TYPES (CONTINUED)" after its pins)
             tables |= set(_TABLE_NO.findall(t))
             if len(keep) >= budget and j + 1 not in keep and extra < PIN_TABLE_EXTRA and cont:
                 keep.append(j + 1)                    # a pin table marked "(continued)" goes in whole, past the
@@ -1016,7 +1057,7 @@ def pick_pages(texts, budget, part=None, package=None, marks=None, first=None):
                 extra += 1                            # F5333IZQW: a 7-page ball table, 3 pages sent, 66 balls unnamed)
                 continue
             add(j, "pin table (continued)")
-    for i in sorted(range(len(rows)), key=lambda i: (-total(i), i)):
+    for i in sorted(range(len(rows)), key=lambda i: (-total(i), -member[i], i)):
         if total(i) <= 0 or len(keep) >= budget:
             break
         if not rows[i]["other"]:                      # a page about another package only comes with the whole PDF

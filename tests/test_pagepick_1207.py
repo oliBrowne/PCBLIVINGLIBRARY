@@ -194,19 +194,24 @@ def _reader(d, data, rules=WIDE):
 
 def test_a_pdf_within_the_page_budget_is_read_whole_after_its_cut_left_something_out():
     """page_budget 60 over auto_pages 40: a 50-page PDF was cut to the pages the keyword picker finds and never read
-    whole, whatever the answer left out (USB2514B's pin pages, ESP32-C3-MINI-1's drawing, L7805's order code)."""
+    whole, whatever the answer left out (USB2514B's pin pages, ESP32-C3-MINI-1's drawing, L7805's order code). Free
+    reads only (reader = "assistant"): a paid read keeps the cut alone (review 2026-12-09, test_pagepick_1209)."""
     data = TR.pdf_lines(TR.ldo_pages(50))
     old_cut = D.prepare(data, None, 40, D.MAX_PAGES)[1]
     assert isinstance(old_cut, list) and len(old_cut) < 50, old_cut
-    api = TR.ModelAPI(lambda m, n: TR.GOOD if n == 50 else TR.INCOMPLETE)
-    with tempfile.TemporaryDirectory() as d, TB.patched(api):
-        rd = _reader(d, data)
+    with tempfile.TemporaryDirectory() as d:
+        rd = _reader(d, data, ASSIST)
         j = rd.job(PART, [(URL, "BOM")], HINT)
         # the first request is the one of before: the same pages, the same key (a saved answer still answers it)
         assert j["offset"] == old_cut, (j["offset"], old_cut)
         assert j["key"] == D.ResultCache.key(j["src_hash"], j["model"], PART, HINT, old_cut, rd.effort), j["key"]
-        res = rd.read_now(j)
-        assert [n for _, n in api.sent] == [len(old_cut), 50], api.sent
+        _, f0 = _run(d, data)
+        (f0 / "answer.json").write_text(json.dumps(TR.INCOMPLETE), encoding="utf-8")
+        _, f1 = _run(d, data)
+        assert D.pdf_pages((f1 / "sent.pdf").read_bytes()) == 50, f1
+        (f1 / "answer.json").write_text(json.dumps(TR.GOOD), encoding="utf-8")
+        res, again = _run(d, data)
+        assert again is None, again
         assert [a["verdict"] for a in res["sidecar"]["route"]["attempts"]] == ["incomplete", "ok"]
         assert [a["pages"] for a in res["sidecar"]["route"]["attempts"]] == [len(old_cut), "all"]
         assert res["needs_review"] == [], res["needs_review"]      # read whole: no "only some pages were sent"
@@ -223,29 +228,31 @@ def test_a_cut_that_reads_right_is_kept_and_nothing_more_is_asked():
 
 
 def test_the_whole_pdf_step_is_only_for_a_cut_pdf_within_the_page_budget():
-    api = TR.ModelAPI(lambda m, n: TR.INCOMPLETE)
-    with tempfile.TemporaryDirectory() as d, TB.patched(api):
+    free = lambda **k: {"datasheet": {"reader": "assistant", **k}}   # (the mode the step is taken in)
+    with tempfile.TemporaryDirectory() as d:
         # 30 pages: sent whole the first time, nothing wider to ask
         small = TR.pdf_lines(TR.ldo_pages(30))
-        j = _reader(d, small).job(PART, [(URL, "BOM")], HINT)
+        j = _reader(d, small, free(page_budget=60)).job(PART, [(URL, "BOM")], HINT)
         assert j["levels"] == [None] and j["offset"] == 0, (j["levels"], j["offset"])
-    with tempfile.TemporaryDirectory() as d, TB.patched(api):
+    with tempfile.TemporaryDirectory() as d:
         # 50 pages, no page budget ([datasheet] page_budget = 0): the cut of before, and no second step
         data = TR.pdf_lines(TR.ldo_pages(50))
-        j = _reader(d, data, {"datasheet": {"page_budget": 0}}).job(PART, [(URL, "BOM")], HINT)
+        j = _reader(d, data, free(page_budget=0)).job(PART, [(URL, "BOM")], HINT)
         assert j["levels"] == [None] and isinstance(j["offset"], list), j["levels"]
         # the default budget (6): picked pages, wider picks, then one cut of the whole PDF, as before
-        j = _reader(d, data, {}).job(PART, [(URL, "BOM")], HINT)
+        j = _reader(d, data, free()).job(PART, [(URL, "BOM")], HINT)
         assert j["levels"][-1] is None and j["levels"].count(None) == 1 and isinstance(j["levels"][0], list), j["levels"]
-    with tempfile.TemporaryDirectory() as d, TB.patched(api):
+        # the 60-page budget: the cut, then the whole PDF
+        assert _reader(d, data, free(page_budget=60)).job(PART, [(URL, "BOM")], HINT)["levels"] == [None, None]
+    with tempfile.TemporaryDirectory() as d:
         # 70 pages under the 60-page budget: page picking as before (one whole-PDF step at the end)
         big = TR.pdf_lines(TR.ldo_pages(70))
-        j = _reader(d, big).job(PART, [(URL, "BOM")], HINT)
+        j = _reader(d, big, free(page_budget=60)).job(PART, [(URL, "BOM")], HINT)
         assert j["levels"].count(None) == 1 and j["levels"][-1] is None, j["levels"]
-    with tempfile.TemporaryDirectory() as d, TB.patched(api):
+    with tempfile.TemporaryDirectory() as d:
         # 50 pages with no text layer: nothing to pick by, so the first request was the whole PDF already
         blank = TR.pdf_lines([[] for _ in range(50)])
-        j = _reader(d, blank).job(PART, [(URL, "BOM")], HINT)
+        j = _reader(d, blank, free(page_budget=60)).job(PART, [(URL, "BOM")], HINT)
         assert j["levels"] == [None] and j["offset"] == 0, (j["levels"], j["offset"])
 
 
@@ -265,21 +272,24 @@ def _run(d, data, rules=ASSIST):
 
 def test_a_wider_read_answered_with_a_copy_of_the_narrower_answer_is_asked_again():
     """W25Q64JVSSIQ (2026-12-06): the 28-page re-read's answer.json was the 6-page answer word for word ("The attached
-    PDF (6 pages ..."), so the pages added for it were never read and the part was held on the first read's gaps."""
+    PDF (6 pages ..."), so the pages added for it were never read and the part was held on the first read's gaps.
+    The copy cites the drawing as page 11 of the 13-page cut (datasheet page 13), which is another page in the whole
+    PDF (review 2026-12-09: the same answer citing the same datasheet pages may be honest, and is taken)."""
     data = TR.pdf_lines(TR.ldo_pages(50))
+    lazy = TR.on_page(TR.INCOMPLETE, 11)
     with tempfile.TemporaryDirectory() as d:
         _, f0 = _run(d, data)
-        (f0 / "answer.json").write_text(json.dumps(TR.INCOMPLETE), encoding="utf-8")
+        (f0 / "answer.json").write_text(json.dumps(lazy), encoding="utf-8")
         _, f1 = _run(d, data)                                    # incomplete: the whole PDF is asked for
         assert f1 is not None and f1 != f0, (f0, f1)
-        (f1 / "answer.json").write_text(json.dumps(TR.INCOMPLETE, indent=2), encoding="utf-8")   # the same answer
+        (f1 / "answer.json").write_text(json.dumps(lazy, indent=2), encoding="utf-8")   # the same answer
         res, again = _run(d, data)
         assert res is None and again == f1, (res, again)         # not taken: still waiting, on the same folder
         assert not (f1 / "answer.json").exists() and (f1 / "answer.copied.json").is_file()
         assert f1.name in DA.waiting(DA.root(Path(d) / "out"))
         res, again = _run(d, data)                               # and it stays so
         assert res is None and again == f1
-        (f1 / "answer.json").write_text(json.dumps(TR.GOOD), encoding="utf-8")                   # read afresh
+        (f1 / "answer.json").write_text(json.dumps(TR.on_page(TR.GOOD, 13)), encoding="utf-8")   # read afresh
         res, again = _run(d, data)
         assert again is None and [a["verdict"] for a in res["sidecar"]["route"]["attempts"]] == ["incomplete", "ok"]
 
