@@ -4513,6 +4513,21 @@ def _numeric_core(main, key):
     return end - (n - 2) if i and n >= 4 else end
 
 
+def _printed_as_token(sub, raw, flat, end=False, digits=False):
+    """Is sub (capitals and digits) printed in raw (upper case) where a part number starts: no letter or digit right
+    before it (74HC595D is not printed inside SN74HC595D, another maker's part number). Anything else may stand inside
+    it, as flat reads it (ESP32-S3-WROOM-1 for ESP32S3WROOM1). digits: the part number is digits only (a connector
+    maker's 1050281001): letters before it are a label the text layer glued to it ('SIZE1050281001' in a drawing's
+    title block), not a longer part number; a digit before it still is. end: sub is the whole part number, and when it
+    ends in a digit no digit may follow (BAS16 is not printed inside BAS160); a shorter prefix may run on (PIC12F15 of
+    PIC12F1572 in 'PIC12F1571/2': mentions_part's numeric core decides how short)."""
+    if not sub or sub not in flat:
+        return False
+    head = r"(?<![0-9])" if digits else r"(?<![A-Z0-9])"
+    tail = r"(?![0-9])" if end and sub[-1].isdigit() else ""
+    return re.search(head + r"[^A-Z0-9]*".join(map(re.escape, sub)) + tail, raw) is not None
+
+
 def mentions_part(texts, mpn, short=False, whole=False):
     """Does the text of a PDF's first pages name the part? True: the MPN, or a prefix of it that keeps its whole
     numeric core (AD5274BRM -> AD5274 in "AD5272/AD5274"; LTC4060EDHC -> LTC4060, never LTC40, which LTC4054 has;
@@ -4537,13 +4552,15 @@ def mentions_part(texts, mpn, short=False, whole=False):
     if sum(ord(c) < 32 and c not in "\t\n\r" for c in raw) > 0.05 * len(raw):
         return None                                   # a text layer that does not read (JST: every character 31 low)
     n = max(4, core)
-    if any(key[:i] in flat for i in range(len(key), len(key) - 1 if whole else n - 1, -1)):
+    digits = key.isdigit()
+    if any(_printed_as_token(key[:i], raw, flat, end=i == len(key), digits=digits)
+           for i in range(len(key), len(key) - 1 if whole else n - 1, -1)):
         return True
     if whole:   # the ordering form's plating or reel tail is not the part: a document prints S13B-EH for
         # S13B-EH(LF)(SN) and XC6206P332MR for XC6206P332MR-G. A series letter never goes: S13B-EH stays apart from S13B-XH
         base = re.sub(r"-(?:G|T|TR|R|RL|LF|PBF|E\d|T\d|R\d)$", "", re.sub(r"(?:\([A-Z0-9]{1,4}\))+$", "", main))
         b = re.sub(r"[^A-Z0-9]", "", base)
-        return b != key and len(b) >= n and b in flat
+        return b != key and len(b) >= n and _printed_as_token(b, raw, flat, end=True, digits=b.isdigit())
     tape = re.fullmatch(r"([A-Z0-9]*\d[A-Z0-9]*?)([HE]\d{4})(?:[A-Z]{2,4}\d?)?", key)
     if tape and len(tape.group(1)) >= 4 and re.search(r"(?<![A-Z0-9])" + tape.group(1) + r"(?![A-Z0-9])", raw) and \
             re.search(r"(?<![A-Z0-9])" + tape.group(2) + r"(?![0-9])", raw):

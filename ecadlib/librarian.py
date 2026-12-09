@@ -339,6 +339,11 @@ class KiCadLibrary:
         if nm in self._norm:
             ref, more = self._pick(self._norm[nm])
             return ref, "exact name" + more
+        tagged = self.tagged_names().get(nm)
+        if tagged:                                   # Regulator_Linear:LD1117S33TR_SOT223 for LD1117S33TR: the name and
+            ref, more = self._pick([r for r, _ in tagged])   # the package KiCad drew it for (src_kicad checks the
+            tag = next(t for r, t in tagged if r == ref)     # tag's land against the case: package_tag_agrees)
+            return ref, f"exact name + its package tag '_{tag}' (check the package)" + more
         tr = re.fullmatch(r"(.{4,}\d[A-Z]?)TR[LR]?PBF", nm)   # IR / Infineon: IRF7341 + TR (tape and reel, L / R: its
         if tr and tr.group(1) + "PBF" in self._norm:          # side) + PBF; KiCad names the lead-free part IRF7341PBF
             ref, more = self._pick(self._norm[tr.group(1) + "PBF"])
@@ -411,6 +416,24 @@ class KiCadLibrary:
                 return ref, (how if "check" in how else how + " (check the variant)") + \
                     f", the logic maker's prefix '{logic.group(1).upper()}' left off"
         return None, None
+
+    def tagged_names(self):
+        """{normalised MPN: [('Lib:Name', tag)]} for the KiCad symbols named after a part number and the package
+        they are drawn for, '<MPN>_<package>' (LD1117S33TR_SOT223, ...): the tag names a package as a word
+        (pin_text.package_words: SOT223, TO220, SOT23-5), and the part number holds a digit and 5+ characters. A tag
+        that names no package (_Shielded, _US, _Tx) is no such name. Built once from the index."""
+        got = getattr(self, "_tagged", None)
+        if got is None:
+            from . import pin_text as PT
+            got = {}
+            for name, libs in (getattr(self, "symbols", None) or {}).items():
+                base, _, tag = str(name).rpartition("_")
+                key = norm_mpn(base)
+                if base and len(key) >= 5 and re.search(r"\d", key) and PT.package_words(tag) \
+                        and re.fullmatch(r"[A-Za-z0-9-]+", tag):
+                    got.setdefault(key, []).extend((f"{l}:{name}", tag) for l in libs)
+            self._tagged = got
+        return got
 
     @staticmethod
     def _marked(mpn, nm):
@@ -2176,7 +2199,9 @@ class Run:
                 # connector ..., script generated" describes the symbol, not this part
             self.put_kicad_sym(st, chain, sym_name, None if shared else fp_name, f"kicad:{sym_ref}", kicad_params(mpn, shared))
             st["tried"].append(f"kicad: symbol {sym_ref} ({how})")
-            if "(check the case)" in how and self.case_agrees(st, item, ln, row, kind, mpn, sym_ref):
+            if "(check the package)" in how and self.package_tag_agrees(st, item, ln, row, kind, mpn, sym_ref):
+                pass                               # MPN + the package tag of its own land, which the case names
+            elif "(check the case)" in how and self.case_agrees(st, item, ln, row, kind, mpn, sym_ref):
                 pass                               # the part search's case for this exact MPN is the symbol's land
             elif "check" in how and "(check the maker)" not in how and \
                     self.variant_agrees(st, item, ln, row, kind, mpn, sym_ref, chain):   # (another maker: a person looks)
@@ -2195,6 +2220,8 @@ class Run:
         bom_fp = ln.get("footprint", "")
         from . import stdparts as SP
         for cand, why in ((fp_ref, fp_how), (lib.footprint(bom_fp), "BOM footprint name"),     # the BOM's land first (R-BF-5)
+                          (lambda: self.listed_diode_land(st, item, ln, row, mpn, sym_ref, chain),
+                           "the land the part search's case names for this exact part"),
                           (lib.footprint(st["hint_fp"]), "symbol's Footprint property"),
                           (None if kind else lib.footprint_by_mpn(mpn), "footprint named after the MPN"),
                           (None if kind not in (None, "L") else lib.footprint_by_series(mpn, stem_ok=kind == "L"),
@@ -2558,28 +2585,122 @@ class Run:
 
     @staticmethod
     def other_makers_land(st, ln, row, kind, mpn, land_ref):
-        """KiCad drew a symbol after one maker's part (its datasheet link: Vishay's SS34) and gave it that part's land
-        (D_SMA). Another maker's part of the same number (onsemi's SS34 is an SMC) may be in another package: unless
-        the part search's case text for this exact MPN names that land, the land is held for a look -> why, or ''."""
+        """KiCad drew a symbol after one maker's part (its datasheet link: Vishay's sheet for SS34) and gave it a land
+        in its Footprint property (D_SMA). Another maker's part of the same number may be in another package (onsemi's
+        and Taiwan Semiconductor's SS34 are SMC, and so is Vishay's SS34-E3: KiCad's own pair is not always its
+        maker's land either): unless the part search's case text for this exact MPN names that land, the land is held
+        for a look -> why, or ''. A line that names no maker, where the part search names none either (several makers
+        list the number, or there is no listing), is not KiCad's maker's part by default (review 2026-12-09: SS34 with
+        no maker and a clone's SMA listing first was released on D_SMA): held unless one listing's case names the land."""
         from . import stdparts as SP
         theirs = st.get("sym_maker") or ""
         ours = str(ln.get("manufacturer") or row.get("src_manufacturer") or "").strip()
-        if not theirs or not ours or P.same_maker(theirs, ours):
-            return ""      # KiCad's maker unknown, this part is that maker's, or no maker is named: the part is then
-            #                taken as KiCad's maker's (its Manufacturer filled from the symbol's datasheet link)
+        if not theirs or (ours and P.same_maker(theirs, ours)):
+            return ""      # KiCad's maker unknown (no maker claim to test), or this part is that maker's
         land = str(land_ref).split(":")[-1]
         case = "" if easyeda_case(row) else SP.case_text(row.get("src_package"))
+        whose = f"{ours}'s {mpn}" if ours else f"the one listing of {mpn}"
         if case and not row.get("src_several"):
             kinds = [kind] + (["D"] if land.startswith("D_") else [])
             if any(SP.footprint_for(["", case], k, mpn)[0] == land for k in kinds) \
                     or SP.names_only(case, land, group=True)[1]:
                 st["tried"].append(f"kicad: {land} (KiCad's {theirs} part) is the case {row.get('src_package_from')} "
-                                   f"gives for {ours}'s {mpn} ({case})")
+                                   f"gives for {whose} ({case})")
                 return ""
             return (f"footprint {land_ref}: KiCad's symbol is {theirs}'s part, and {row.get('src_package_from')} gives "
-                    f"{ours}'s {mpn} as '{case}': compare with the datasheet")
+                    f"{whose} as '{case}': compare with the datasheet")
+        if not ours:
+            listed = [m.strip() for m in str(row.get("src_makers") or "").split(";") if m.strip()]
+            why = ("the part search lists it under several makers" + (f" ({_par_safe(listed)})" if listed else "")
+                   if row.get("src_several") else "no part search listing names one")
+            return (f"footprint {land_ref}: KiCad's symbol is {theirs}'s part; no maker is named for {mpn} and {why}, "
+                    f"so it may be another maker's part in another package: compare with the datasheet")
+        # no case text: the package the part number's own ordering code names in this maker's code table (TI / NXP
+        # 'PW': the 4.4 mm TSSOP), when it is the very land KiCad drew this symbol on (two namings of one outline;
+        # PCA9685BS, a PWP HTSSOP code or a code the table lacks name nothing)
+        from . import mpn_decode as MD
+        pins = _built_pins(land)
+        code = MD.ic_package(mpn, ours, pins) if pins else None        # (ours: this line's maker, named above)
+        if code and _names_built(code[0], land, land.startswith("D_"), kind):
+            st["tried"].append(f"kicad: {land} (KiCad's {theirs} part) is the package {ours}'s ordering code "
+                               f"'{code[1]}' in {mpn} names ({code[0]})")
+            return ""
         return (f"footprint {land_ref}: KiCad's symbol is {theirs}'s part; {ours}'s {mpn} may be in another package "
                 f"(no case text confirms it): compare with the datasheet")
+
+    def listed_diode_land(self, st, item, ln, row, mpn, sym_ref, chain):
+        """KiCad's two-pin diode symbol for this part number carries one maker's land in its Footprint property (SS34:
+        D_SMA) while the BOM maker's own listing of this exact part number names another standard land (onsemi's SS34:
+        'DO-214AB, SMC' -> D_SMC). Then the listed land is built, with KiCad's symbol, rather than KiCad's land held
+        as another maker's: the land the standard table names for that case (stdparts.footprint_for, as the standard
+        source and other_makers_land read a case), and a two-pin diode has its cathode on pad 1 of every diode land
+        (diode_land_numbering). Only when the BOM names the maker and the listing is that maker's (one maker, the exact
+        MPN), and nothing on the BOM line names another land -> KiCad footprint ref, or None."""
+        from . import stdparts as SP
+        hint = str(st.get("hint_fp") or "").split(":")[-1]
+        bom_maker = str(ln.get("manufacturer") or "").strip()
+        listed_by = str(row.get("src_manufacturer") or "").strip()
+        if not chain or not sym_ref or not str(sym_ref).startswith("Diode:") or not hint.startswith("D_") \
+                or not bom_maker or (listed_by and not P.same_maker(bom_maker, listed_by)) \
+                or not str((st.get("symbol") or {}).get("source") or "").startswith("kicad:") \
+                or norm_mpn(row.get("src_mpn") or "") != norm_mpn(mpn or ""):
+            return None
+        case = search_case(row)                    # '' when several makers list it or no listing gave a case
+        land = SP.footprint_for(["", case], "D", mpn)[0] if case else None
+        if not land or land == hint or not land.startswith("D_") or SP._same_land([land, hint]):
+            return None
+        for said in (ln.get("footprint"), item["footprint"].get("kicad"), ln.get("description"), ln.get("value")):
+            named = _lands_named(str(said or ""), True, kind="D") if str(said or "").strip() else set()
+            if named and land not in named:
+                return None                        # the BOM line names another land: a person says which
+        try:
+            sym = K.convert_symbol(chain, sym_ref.split(":")[-1], None, (), None, [])
+            pins = [(pr[1].get("num"), pr[1].get("name")) for pr in sym["prims"] if pr[0] == "pin"]
+        except Exception:
+            return None
+        ref = self.kicad().footprint(land)
+        if not ref or not diode_land_numbering("Diode", pins, land):
+            return None
+        st["tried"].append(f"kicad: {sym_ref}'s own land is {hint}, but {row.get('src_package_from') or 'the part search'}'s "
+                           f"listing of {bom_maker}'s {mpn} gives the case {case!r}, the land {land}: that land is built "
+                           f"(a two-pin diode has its cathode on pad 1 of every diode land)")
+        return ref
+
+    def package_tag_agrees(self, st, item, ln, row, kind, mpn, sym_ref):
+        """KiCad names some symbols after the part number and the package it is drawn for: Regulator_Linear:
+        LD1117S33TR_SOT223 (KiCadLibrary.tagged_names). It counts as this MPN's exact name (no hold) only when the tag
+        names the symbol's own land (its Footprint property: SOT223 -> SOT-223-3_TabPin2), the part search found this
+        exact MPN (one maker) and its case text names that land, the BOM names no other package, and the MPN has no
+        other tagged KiCad name (another package's). Anything else -> False (held for a look)."""
+        from . import pin_text as PT
+        name, land = sym_ref.split(":")[-1], str(st.get("hint_fp") or "").split(":")[-1]
+        tagged = self.kicad().tagged_names().get(norm_mpn(mpn), [])
+        tag = name.rpartition("_")[2]
+        if len({t for _, t in tagged}) != 1 or not land or row.get("src_several") \
+                or norm_mpn(row.get("src_mpn") or "") != norm_mpn(mpn or ""):
+            return False
+        mine, count = PT.own_packages([land])
+        said = PT.package_words(tag)
+        if not said or not all(w in mine and (n is None or n == count) for w, n in said):
+            st["tried"].append(f"kicad: {sym_ref}: its package tag '{tag}' does not name its own land {land}")
+            return False
+        k = kind or ("D" if sym_ref.startswith(("Diode:", "LED:")) else None)
+        case = search_case(row)
+        device = str(row.get("src_package_device") or "") if case else ""
+        named = case_or_device_land(case, device, k) if case else None
+        if not case or not (named == land or case_fits_land(case, device, land, self.kicad().footprints)
+                            or jedec_case_fits(case, device, land)):
+            st["tried"].append(f"kicad: {sym_ref} for {mpn}: the part search's case {case!r} does not name its land "
+                               f"{land} (still held for a look)")
+            return False
+        for said_bom in (ln.get("footprint"), item["footprint"].get("kicad")):
+            other = case_land(said_bom, k) if str(said_bom or "").strip() else None
+            if other and other != land:
+                return False                              # the BOM names another package
+        st["tried"].append(f"kicad: {sym_ref} is named {mpn} + its package '{tag}', which is its own land {land}, and "
+                           f"{row.get('src_package_from') or 'the part search'}'s case {case!r} for {mpn} is that land: "
+                           "the exact name")
+        return True
 
     def case_agrees(self, st, item, ln, row, kind, mpn, sym_ref):
         """MPN = a KiCad symbol's name + an onsemi case and reel code (MMBT3904 + LT1G). The part is released on that
@@ -2666,6 +2787,14 @@ class Run:
             return True
         data, link = self.datasheet_pdf(item, ln, row, st, mpn)
         v = few_named(PT.check_pdf(data, pins, part=mpn, package=(land, case, device)), pins)
+        gates = self.text_gate_pins(st, sym_ref, mpn, pins, chain, data, v) if sym_lib in LOGIC_LIBS else ""
+        if not gates and v["status"] == "unchecked" and not v.get("doubt") and data:
+            gates = self.eliminated_pin(st, sym_ref, mpn, pins, chain, data, (land, case, device), v)
+        if gates:
+            st["tried"].append(f"kicad: {sym_ref} for {mpn} confirmed: {said} is its land {land}" +
+                               (" (a package its footprint filters leave out)" if unfiltered else "") +
+                               f", and {gates} of {link}")
+            return True
         if v["status"] != "agreed":
             st["tried"].append(f"kicad: {sym_ref} for {mpn}: the datasheet's pin table did not confirm it ({v.get('why')})")
             # no pin table in the text layer (a drawn pinout, a table with no numbers): the pinout DRAWING, read from
@@ -2691,6 +2820,66 @@ class Run:
                            f", and its {v['pins']} pins agree with the {v.get('where', 'pin table')} on page {v['page']} "
                            f"of {link}")
         return True
+
+    def text_gate_pins(self, st, sym_ref, mpn, pins, chain, data, v):
+        """K1 LOGIC-TEXT: a KiCad logic symbol whose named pins (VCC, GND) alone agreed with a pin table in the PDF's
+        text layer (few_named: 'named_only'): its unnamed gate pins from that table's own rows and column
+        (table_gate_pins). Only a one-page text table with no other column for these pins (check's 'pin table'; not
+        a drawing, not a table over two pages, not a column picked by its package heading). -> the confirming words,
+        or '' (a tried line says why when the table was read and refused)."""
+        from . import pin_text as PT
+        got = (v or {}).get("named_only") or {}
+        if (v or {}).get("status") != "unchecked" or got.get("where") != "pin table" or not data \
+                or not isinstance(got.get("page"), int):
+            return ""
+        try:
+            text = PT.page_texts(data).get(got["page"])
+        except Exception:
+            return ""
+        out, why = table_gate_pins(text, pins, logic_pins(chain), int(got.get("column") or 0))
+        if not out:
+            st["tried"].append(f"kicad: {sym_ref} for {mpn}: its gate pins are not read from page {got['page']}'s pin "
+                               f"table ({why})")
+            return ""
+        filled = [f"{nm}={n}" for (n, nm), (_, old) in zip(out, pins) if not str(old or "").strip() and nm]
+        return (f"its {got.get('pins')} named pins agree with the pin table on page {got['page']}, and its "
+                f"{len(filled)} unnamed gate pins take that table's own rows in the same column ({', '.join(filled)}): "
+                f"each output its gate's Y, each input an A / B of the same gate, page {got['page']}")
+
+    def eliminated_pin(self, st, sym_ref, mpn, pins, chain, data, packages, v):
+        """K1 ELIMINATION: the pin check found a table that names all of the symbol's pins but one ('names 15 of 16
+        pins'): each supply pin (KiCad type power_in) is tried as the one left, with the others checked alone
+        (pin_text.check_pdf: a plain one-page 'pin table', every other pin agreeing, no doubt) and the left one taken
+        by elimination (one_left_by_elimination). Exactly one supply pin may come out so. -> the confirming words, or ''
+        (a tried line says why when a table was read and refused)."""
+        from . import pin_text as PT
+        m = re.search(r"names (\d+) of (\d+) pins", str((v or {}).get("why") or ""))
+        if not m or int(m.group(1)) + 1 != int(m.group(2)) or int(m.group(2)) != len(pins or ()):
+            return ""
+        types = {n: t for n, (_, t, _) in logic_pins(chain).items()}
+        found, why, texts = [], [], None
+        for n, nm in pins:
+            if types.get(str(n)) != "power_in" or not str(nm or "").strip():
+                continue
+            rest = [p for p in pins if p != (n, nm)]
+            try:
+                w = PT.check_pdf(data, rest, part=mpn, package=packages)
+                if w.get("status") != "agreed" or w.get("where") != "pin table" or w.get("pins") != len(rest) \
+                        or not isinstance(w.get("page"), int):
+                    continue
+                texts = texts if texts is not None else PT.page_texts(data)
+            except Exception:
+                continue
+            got, how = one_left_by_elimination(texts.get(w["page"]), pins, (n, nm), int(w.get("column") or 0), types)
+            (found if got else why).append((w, how))
+        if len(found) != 1:
+            if why or found:
+                st["tried"].append(f"kicad: {sym_ref} for {mpn}: no one pin is left by elimination (" +
+                                   (f"{len(found)} supply pins would be" if found else why[0][1]) + ")")
+            return ""
+        w, how = found[0]
+        return (f"its other {w['pins']} pins agree with the pin table on page {w['page']} (column {w['column'] + 1}), "
+                f"and {how}, page {w['page']}")
 
     def drawn_kicad_pins(self, st, item, row, mpn, pins, data, packages, logic=None):
         """The pinout drawing's verdict (ecadlib.pin_drawing) on a KiCad symbol matched by name + ordering suffix,
@@ -4314,9 +4503,168 @@ def few_named(v, pins):
     """A pin-table verdict that agreed on fewer than half the symbol's pins (KiCad's 74HC14 names only VCC and GND:
     its twelve gate pins are drawn unnamed) checked too little to release on: unchecked instead."""
     if v.get("status") == "agreed" and 2 * int(v.get("pins") or 0) < len(pins or ()):
+        # named_only: the table they agreed in (a logic symbol's gate pins may then be read from its rows:
+        # table_gate_pins)
         return {"status": "unchecked", "why": f"the pin table agrees on the {v['pins']} named pins only, of "
-                                              f"{len(pins)} (the rest are drawn without names)"}
+                                              f"{len(pins)} (the rest are drawn without names)",
+                "named_only": {k: v[k] for k in ("page", "column", "pins", "where") if k in v}}
     return v
+
+
+def _agreeing_table(text, pins, named, col, skip=()):
+    """The text table a pin check agreed in (table_gate_pins, one_left_by_elimination): rows as wide as each other in
+    which every one of `named` is exactly one row with its number in column `col` (a pinout drawing's text on the
+    same page, '5 VCC', is rows of another width), on to the rows next to them as wide, never past where another
+    table starts (pin_text._breaks). A row of another width inside it refuses, unless it is a no-connect row or
+    names one of `skip`. Its column must print each number once and only pins the symbol has.
+    -> ({rows, span [(name, row)], wide, lo, hi, seen {number: name}, cell, name}, '') or (None, why)."""
+    from . import pin_text as PT
+    rows = PT._rows(text)
+    width = lambda k: len(rows[k][1])
+    cell = lambda k, c: [x for x in PT._numbers(rows[k][1][c][1]) if x] if c < width(k) else []
+
+    def name(k):
+        cells, nums = rows[k]
+        before = [w for w in cells[:nums[0][0]] if w not in PT.EMPTY]
+        return "".join(before) if before else "".join(cells[nums[-1][0] + 1:][:1])
+    # the table: rows as wide as each other in which every named pin is exactly one row with its number in the column
+    # (a pinout drawing's text on the same page, '5 VCC', is rows of another width)
+    at = {n: [k for k in range(len(rows)) if PT.norm_name(nm) in PT._row_names(*rows[k]) and n in cell(k, col)]
+          for n, nm in named}
+    fit = [w for w in sorted({width(k) for ks in at.values() for k in ks})
+           if all(len([k for k in ks if width(k) == w]) == 1 for ks in at.values())]
+    if len(fit) != 1:
+        return None, (f"the named pins are not each one row of one table in column {col + 1}" if not fit else
+                      "the named pins agree in rows of two widths: which is the table is not in the text")
+    wide = fit[0]
+    hit = [k for ks in at.values() for k in ks if width(k) == wide]
+    cut = PT._breaks(text, rows)
+    part = lambda k: sum(1 for b in cut if b <= k)
+    if len({part(k) for k in hit}) != 1:
+        return None, "the named pins agreed in two tables of the page"
+    lo, hi = min(hit), max(hit)
+    while lo > 0 and width(lo - 1) == wide and part(lo - 1) == part(hit[0]):
+        lo -= 1
+    while hi + 1 < len(rows) and width(hi + 1) == wide and part(hi + 1) == part(hit[0]):
+        hi += 1
+    span = []
+    for k in range(lo, hi + 1):
+        if width(k) != wide:
+            if PT.NC.match(name(k)) or PT._NC_ROW.match(name(k)) or PT.norm_name(name(k)) in skip:
+                continue                      # 'NC 5 Not connected': another column's no-connect (its dashes lost)
+            return None, f"the table's row '{' '.join(rows[k][0][:4])}' cannot be placed in its columns"
+        span.append((name(k), k))
+    have, seen = {n for n, _ in pins}, {}
+    for nm, k in span:
+        for x in cell(k, col):
+            if x in seen:
+                return None, f"column {col + 1} prints pin {x} twice ({seen[x]}, {nm})"
+            if x not in have:
+                return None, f"column {col + 1} prints pin {x} ({nm}), which the symbol does not have"
+            seen[x] = nm
+    return {"rows": rows, "span": span, "wide": wide, "lo": lo, "hi": hi, "seen": seen, "cell": cell, "name": name}, ""
+
+
+def one_left_by_elimination(text, pins, left, col, types):
+    """K1 ELIMINATION: every pin of the symbol but one (`left`) agrees with a text pin table, and that table prints the
+    one left on its own row with a dash where its number goes (TI's SN74HC595 table: 'VCC - 20 -', its SOIC column's
+    16 lost from the text layer). The number is then the one the column leaves out. Accepted only when:
+      - the pin left is a supply (KiCad type power_in: a package never leaves its supply out, so the dash cannot mean
+        'not in this package', as it may for any other pin) and has a name; every other pin is named;
+      - the other pins make one table in that column (_agreeing_table), printing every other pin number once;
+      - the left pin's number is the one number of the symbol the column does not print;
+      - the table has exactly one row for the left pin's name, next to or inside it, that prints a dash in that
+        column (its cells after the name a dash or a number each);
+      - no row of the page names it with another number of this part (any number up to the symbol's highest).
+    types: {pin number: KiCad electrical type}. -> (number, how) or (None, why)."""
+    from . import pin_text as PT
+    pins = [(str(n).strip(), str(nm or "").strip()) for n, nm in pins or ()]
+    n0, nm0 = str(left[0]).strip(), str(left[1] or "").strip()
+    if not text or (n0, nm0) not in pins or not nm0 or PT.NC.match(nm0):
+        return None, "no pin left with a name"
+    if [n for n, _ in pins].count(n0) != 1 or (types or {}).get(n0) != "power_in":
+        return None, f"{nm0}={n0} is not a supply pin (a package may leave any other pin out)"
+    named = [(n, nm) for n, nm in pins if n != n0]
+    if len(named) < 3 or any(not nm or PT.NC.match(nm) for _, nm in named):
+        return None, "the other pins are not all named"
+    target = PT.norm_name(nm0)
+    got, why = _agreeing_table(text, pins, named, col, skip={target})
+    if not got:
+        return None, why
+    rows, seen, wide = got["rows"], got["seen"], got["wide"]
+    have = {n for n, _ in pins}
+    if n0 in seen or set(seen) != have - {n0}:
+        return None, f"column {col + 1} does not print every other pin once and leave {n0} out"
+    lead = lambda c: next((j for j in range(1, min(len(c), 3) + 1) if PT.norm_name("".join(c[:j])) == target), None)
+    mine = [k for k in range(len(rows)) if target in PT._row_names(*rows[k]) or lead(rows[k][0])]
+    near = [k for k in mine if got["lo"] - 1 <= k <= got["hi"] + 1]
+    if len(near) != 1:
+        return None, f"the table has no one row for {nm0}"
+    cells = rows[near[0]][0]
+    j = lead(cells)
+    slots = cells[j:j + wide] if j else []
+    if len(slots) < wide or not all(c in PT.EMPTY or PT._CELL_NUM.match(c) for c in slots) or slots[col] not in PT.EMPTY:
+        return None, f"{nm0}'s row ('{' '.join(cells[:5])}') does not print a dash in column {col + 1}"
+    most = max([int(n) for n in have if n.isdigit()] or [0])
+    other = sorted({x for k in mine for _, c in rows[k][1] for x in PT._numbers(c)
+                    if x.isdigit() and int(x) <= most and x != n0}, key=int)
+    if other:
+        return None, f"the page prints {nm0} with {', '.join(other)} too"
+    return n0, (f"the table prints {nm0}'s row with a dash in that column, and {n0} is the one pin number the column "
+                f"leaves out ({nm0}={n0} by elimination: a package never leaves its supply out)")
+
+
+def table_gate_pins(text, pins, logic, col):
+    """K1 LOGIC-TEXT: KiCad's logic symbols (LOGIC_LIBS) draw the gates' pins without names, so a datasheet's pin table
+    can agree on VCC and GND only (few_named). Their names are then read from the SAME table: its rows on that page
+    (from the rows VCC / GND agreed in, on to the rows next to them as wide, never past where another table starts),
+    the same number column, and fitted to the symbol gate by gate (pin_drawing.logic_names: each output is its gate's
+    Y, each input an A / B of the same gate, one gate number per unit). Refused when:
+      - a named pin is not one row of that table in that column, or the rows are not one table;
+      - a row inside the table cannot be placed in its columns (another width), unless it is a no-connect row;
+      - the column prints a number twice, or a number the symbol has no pin for, or leaves a gate pin out;
+      - another column of the same size (no number above the symbol's highest pin, no ball names: not plainly
+        another package) gives any row another number, except an input moved to another input of its own gate
+        (an AND's two inputs are the same either way; pin_drawing.logic_names does not tell A from B either);
+      - the labels do not fit the gates (an output printed on an input pin, an enable with no bar, a mux's S).
+    -> (pins with the gate pins named, '') or (None, why). Code only, from the PDF's text layer: no model, no cost."""
+    from . import pin_text as PT, pin_drawing as PD
+    pins = [(str(n).strip(), str(nm or "").strip()) for n, nm in pins or ()]
+    logic = logic or {}
+    blank = [n for n, nm in pins if not nm and n in logic]
+    named = [(n, nm) for n, nm in pins if nm and not PT.NC.match(nm)]
+    if not text or not blank or len(named) < 2:
+        return None, "no unnamed gate pins, or no table"
+    got, why = _agreeing_table(text, pins, named, col)
+    if not got:
+        return None, why
+    span, seen, cell, wide = got["span"], got["seen"], got["cell"], got["wide"]
+    have = {n for n, _ in pins}
+    if any(len(cell(k, col)) != 1 for nm, k in span if any(x in blank for x in cell(k, col))):
+        return None, f"a gate's row prints more than one pin in column {col + 1}"
+    mapping = {n: seen[n] for n in blank if n in seen}
+    if len(mapping) != len(blank):
+        return None, f"column {col + 1} leaves pin {next(n for n in blank if n not in seen)} out"
+    most = max(int(n) for n in have if n.isdigit()) if any(n.isdigit() for n in have) else 0
+    for c in range(wide):
+        vals = [x for _, k in span for x in cell(k, c)]
+        if c == col or any(not x.isdigit() or int(x) > most for x in vals):
+            continue                          # (another package: ball names, or more pins than the symbol's)
+        for nm, k in span:
+            a, b = cell(k, col), cell(k, c)
+            if set(a) == set(b):
+                continue
+            m = PD.LOGIC_LABEL.fullmatch(nm.upper())
+            if m and m.group(2) in ("A", "B") and len(a) == len(b) == 1 and a[0] in logic and b[0] in logic \
+                    and logic[a[0]][:2] == logic[b[0]][:2] and logic[a[0]][1] == "input":
+                continue                      # an input moved to the other input of its own gate
+            return None, (f"column {c + 1} prints {nm} on pin {', '.join(b) or 'none'}, column {col + 1} on "
+                          f"{', '.join(a)}: which column is this part's package is not in the text")
+    out = PD.logic_names(pins, mapping, logic)
+    if any(not nm for n, nm in out if n in blank):
+        return None, f"the table's labels ({', '.join(f'{mapping[n]}={n}' for n in blank)}) do not fit the " \
+                     "symbol's gates (each output its gate's Y, each input an A / B)"
+    return out, ""
 
 
 def search_case(row):
