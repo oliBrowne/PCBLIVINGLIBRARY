@@ -9,6 +9,20 @@ a minor release may change command-line options and file formats.
 
 ### Added
 
+- **Stopping a slow call from the assistant.** When Claude Code, Codex or another client gives up on an ecadlib call
+  (its timeout, or you pressed Esc), ecadlib now stops the work too: a librarian run or the free datasheet reads stop
+  at the next part and keep the finished ones, instead of running on unseen. The MCP guide now says plainly that
+  progress updates come over stdio only, not over `--http`.
+- **Ready-made prompts over MCP.** Claude Code now shows ecadlib's `bom_to_library`, `read_waiting_datasheets` and
+  `why_held` as slash commands: the assistant walks a BOM through triage, the librarian, the free datasheet reads
+  and the release check, or explains why parts are held. Each tells the assistant never to approve or release a part
+  for you and to stop and ask wherever ecadlib asks you; it ends by sending you to ecadlib's page for the sign-off.
+- **Add ecadlib to Claude Desktop, Claude Code or Codex in one click.** The setup page has three new buttons next to Add to Altium and Add to KiCad: each shows what it would add to that assistant's settings and writes only when you press Write it (the old file kept as `.ecadlib-bak`, your other servers and comments untouched). There is also a Claude Desktop extension: `python3 scripts/build_mcpb.py` builds `ecadlib-<version>.mcpb`. See [docs/mcp.md](docs/mcp.md#installing-it-in-one-click).
+- **Your assistant can put the library into KiCad and your Altium DbLib folder.** Over MCP the library stopped in the
+  workspace: KiCad's tables and a DbLib folder needed `ecadlib kicad-install` or `ecadlib dblib-sync` at a terminal. The
+  new tools `kicad_install` and `altium_dblib_sync` first show what they would change (the KiCad versions found, the
+  library table rows and path variable, every file written, the parts left out and why), and change it only after
+  your yes on the ecadlib page, writing nothing but the files that list named. Both are in `--tools core`.
 - **MCP `altium_put_in`: an assistant hands parts to the Altium open on the same PC.** It goes through the ecadlib
   menu your own setup installed (Add to Altium, or `altium-menu install-menu`, which now notes its folder): `mpn`
   builds one part as *Add part from MPN* does, `bom` fills the library from a BOM in the workspace as *Fill the
@@ -61,6 +75,50 @@ a minor release may change command-line options and file formats.
   GitHub's own, over https). New commands: `ecadlib store
   status|get|share|report` (share writes record files and sends nothing; report builds a GitHub issue link) and
   `ecadlib store-repo` for the people who run a store. Guide: [docs/shared-store.md](docs/shared-store.md).
+- **A datasheet with no package drawing gets the drawing its product page lists** (Neutrik's connectors in the
+  110-part benchmark: the product sheet the BOM's page link gives has photos only, and the drawing is a PDF of its own
+  on the same page). When the BOM links a maker's product page and the PDF it gave holds no drawing of the part's
+  package, the page already fetched is looked at again (its links read from where it was served) and the first PDF on
+  it named for the part (its whole part number in the file name or the link's text, with nothing after it but a sheet
+  number, a revision or a drawing word; never a 3D model, certificate, manual, catalogue, notice or a file on another
+  host) that is short and about the part is appended like a package document. No search and nothing billed. The review
+  names it, and the part waits for a person's look.
+- **A ball-grid part whose datasheet has no ball map gets its pins from the maker's pin-out file** (FPGAs and CPLDs:
+  EPM240F100, EPM1270M256, ICE40HX8K-BG121 and M2GL090T-FG484 in the 110-part benchmark were held with no pins, because
+  their datasheets point to a file of its own). When a read of a BGA names fewer than half its balls, ecadlib looks
+  for that file on the part's product pages (the BOM's links and the page its datasheet came from), then, with
+  `[datasheet] web_search_pinout` (on by default, and only while `web_search` is on), with one web search billed like
+  the datasheet search and counted in `max_cost_usd`. A spreadsheet (XLSX, XLS), a text table (tab, comma or space
+  aligned) or a PDF table is read only when its own heading names the device (never its family alone, a letter-suffix
+  variant such as EPM240Z for EPM240, or another density beside it), exactly one column is this package's (its code, or
+  its pin count and kind: F100 is "100-Pin FBGA"), every ball of the read's grid is given once with a name on a line of
+  its own, and two files that read give the same pins. Intel's own PDFs read (checked 12-08 against the real EPM240 and
+  EPM1270 files, and Lattice's iCE40 workbook, with no ball named otherwise than an independent reading of them): two
+  package headings set close enough to read as one ("100-Pin FBGA 100-Pin MBGA") are cut apart over their own balls,
+  and a long list of pin numbers run into the next column's balls is cut where that column starts. A table with a
+  second header in it, a cell wrapped over two lines (the first row's too), a footnote mark left in a name (a raised
+  digit in a PDF, a superscript in a workbook, XLS or XLSX, in UTF-16 too), two columns' headings run together in one
+  header cell, a name, optional function or bank of two words (a column set close runs into it: "CLK I", "12 IO"), two
+  balls in one cell with no comma between them, a bus index or active-low star glued to a name (DQ[0], WE*: never cut
+  off as a mark), a heading naming another device beside this one (5M240Z beside EPM240, EPM240Z beside EPM240G; a
+  list of the device's own variants or ordering codes reads), two columns that fit the package (never told apart by
+  the first row's cells) or a ball the datasheet itself names otherwise (a word or a digit more: "20 TMS", "CLK10" for
+  CLK1) refuses the file, and a caption under one table is never the next table's heading. Anything else gives no pins: the part stays held, never with half a symbol. A generic I/O name becomes
+  KiCad's IO<bank>_<ball>[/function]. The pins always wait for a person's look, and a second read of the datasheet is
+  compared only with the balls the datasheet names. The file that gave the pins is kept in `web_search.json` as
+  "<part> pin-out file" (and on disk with the PDFs: only that file), and read first on every later run, offline too;
+  what a search found is saved before anything is downloaded, so a stopped run never pays for it again; a search that
+  gave no pins is not made again for 30 days for that datasheet, and the links it found that may still give a file (a
+  site that was down, a web page, two files that disagree) are tried again for free; a search whose answer can't be
+  read or priced is billed once at its worst case and remembered as finding nothing (the datasheet and package-drawing
+  searches too), and one datasheet downloaded on one run and sent as its link on the next is searched for once. A
+  generic I/O pin's bank is its number however the file writes it ("B1", "Bank 1", "I/O Bank 3A"). A part makes 12
+  downloads at most for it, 16 MB each (a
+  product page 8 MB), and its product pages leave half of them for the links kept and the search's; a file a download
+  way gets (browser headers, curl_cffi, the browser) is the file, read to 16 MB at most whatever way gets it. A
+  workbook's cells are counted whatever its sheet parts are named and however they are written. No search is made by an assistant's read (`--read-with-assistant`), an offline run or an
+  estimate, and an `ecadlib eval` re-score or replay downloads nothing (it reads the file a live run kept). See
+  docs/librarian.md.
 
 ### Security
 
@@ -145,6 +203,58 @@ From the 2026-11-23 code review. None of these was seen being used.
 - **A part with a numbered tab (DPAK / TO-252-5, its fin as pin 6) is no longer held for "pin count 6 vs 5"** when
   the check read leaves the tab out of its count but lists the same pins, the tab's included. A check read that
   lists a different set of pins, or is two short, still holds the part.
+- **Page numbers in a free read match what your assistant was shown.** A held part said "page 93" for a read of 6
+  pages: messages name the datasheet's own pages while the read's pictures counted from 1. Each picture is now
+  labelled with its datasheet page, and the feedback to a paid read names the page as that model was sent it.
+- **A part waiting for your assistant's read says so plainly.** `not_built`, review.md and "what was tried" showed
+  the raw "AssistantPending: ... (see READ_ME.md there)", pointing at the wrong folder. They now say which read it
+  waits for, and when a wider read was asked for, what the earlier answer fell short on.
+- **Free datasheet reads no longer loop on more pages that cannot help.** A maker's land that failed the land check
+  on a page the read already had was asked again with more and more pages (6, then 12, then 26 for one part), the same
+  failure each time. The part is now held at once, saying which page holds the land and what to check there, and a
+  read with more pages is never asked again for the same reasons. Such a read is listed as kind `wider`, not `first`.
+- **A missing olefile says what to install.** Without the olefile package, reading an Altium `.SchLib`, `.PcbLib`
+  or `.SchDoc` stopped with a bare "No module named 'olefile'": `ecadlib project` printed it as a warning and the MCP
+  server reported it as an internal error to send as a bug report. It now says plainly that olefile is missing and
+  to run `pip install olefile`; a missing package over MCP is no longer treated as a bug.
+- **A free datasheet read is no longer billed to the paid model in the cost table.** A read your own assistant made
+  over MCP was written to `cost.jsonl` and the review's cost table under the configured model's name (for example
+  `claude-opus-5-5`) with its price "n/a", so `--max-total-usd` refused the folder as unpriced. It now reads
+  "your assistant (free)", $0, and the table's total says how many reads were free.
+- **A broken datasheet PDF is no longer handed out as a read.** A PDF that does not open, or whose pages cannot be
+  drawn, was handed to your assistant as "read the pictures below" with no pictures, and an answer written from
+  nothing was accepted. It is now marked broken_pdf, the assistant is told to fetch it again, and no answer is taken.
+  `assistant_read` also keeps its page pictures under about 4 MB: pages left out are named, to ask for next.
+- **`assistant_answer` refuses what the build would refuse, naming the field.** A first read's answer is checked against the full output schema (a `pad_table` body as x/y/w/h is refused at `$.package.pad_table.body`), and a pad's own w/h or d now beats the pad table's default_pad, so shield slots are no longer drawn as the default's round pad.
+- **A footprint turned so pin 1 is upper left keeps its origin at the package centre.** The half turn was made about the middle of the pin centres, so an LED with 1.0 and 2.1 mm pads ended up with its origin 0.55 mm off the body.
+- **A drawing page whose only text is its dimension remark is sent** ("All dimensions are in mm, tolerance is ±0.1mm unless otherwise noted": XINGLIGHT XL-2835WWC-02 p7); a tape, reel or reliability page with the same remark is not.
+- **A ROHM drawing page headed "Physical Dimension Tape and Reel Information" is sent to the datasheet read**; it
+  was taken for a tape-and-reel page, so parts like BD33KA5WF were read without their package drawing.
+- **A height printed only as a nominal sets the 3D body's height**, with a note, instead of the family's default.
+- **A coaxial connector on KiCad's own land gets a symbol.** A U.FL, SMA or MMCX receptacle (designator J, P, X, CN or
+  CON) whose footprint came from KiCad's Connector_Coaxial library now gets KiCad's own Conn_Coaxial symbol, when that
+  symbol's footprint filter names the land and its pins 1 and 2 are exactly the land's pads, as a USB connector already
+  gets KiCad's USB symbol. Before, U.FL-R-SMT-1(01) built its footprint and was held with "no symbol model".
+- **A free datasheet read is told why its earlier answer was refused.** When your assistant's answer failed the checks
+  (a land that would not solder the lead it read, say), ecadlib asked for more pages and never said why, so the same
+  misread came back. STM32G071RBT6 was read twice with the land's 10.30 mm taken as centre to centre, then asked for
+  40 pages, and the assistant gave up. The next read's request now lists the checks' reasons, as a paid read's
+  feedback turn does, and `assistant_reads` shows them as `earlier_answer_refused`.
+- **A long pin table goes whole when its "(continued)" caption sits at the foot of the page.** ST's text layer puts
+  "Table 12. Pin assignment and description (continued)" after the rows, so only the table's first page was sent and
+  the STM32G071RBT6 read stopped at pin 17 with nothing built. Now the table's pages go together, as a table marked
+  at the top of its pages already did.
+- **The BOM's package picks the datasheet pages.** With no Footprint column, a read was asked for the part number's
+  package with no package named, so a long datasheet could send another package's drawing (STM32G071RBT6, "LQFP-64"
+  in the description: its WLCSP25 and UFQFPN48 pages). The description's package words ("LQFP-64", "VQFN-32 (RHB)")
+  now go with the request, and TI's "Generic package view" page of another package (RGE-24 for an RHB-32 part) is
+  no longer sent as this one's. An answer already saved is kept (also one your assistant wrote), and the cross-check
+  does not count the description as a check of its own.
+- **More symbols confirmed against the datasheet's own pin table.** Three things in TI's "Pin Functions" tables hid
+  pins from the free text-layer check, so a datasheet-read symbol waited for you: a description that wraps onto the
+  row and glues to the pin name ("ground terminal forGND 1"), a pin named like a BGA ball with two numbers ("L1 8,
+  9"), and the exposed pad printed by name only ("PGND PowerPAD"). TPS563201 and TPS63020 now confirm all their pins.
+- **Fuses built at the wrong size from the BOM's land.** Littelfuse 466, 468 and 469 chip fuses (1206) are now read from the part number like the 467 (0603), and Bourns MF-R / MF-RX / MF-RG / MF-RHT radial PolyFuses are held on a chip land. Found on real BOMs: 0468003.NR on an 0603 land and MF-R300 on an 1812 land were released.
 - **A librarian run with no API key uses the datasheet answers already saved.** Parts read earlier, by a paid
   read or by your assistant over MCP, said "needs datasheet reader (no API key)" on `librarian --refresh` without a
   key and lost the symbol and footprint the saved answer had built. They are built from the saved answer again, and
@@ -198,6 +308,14 @@ From the 2026-11-23 code review. None of these was seen being used.
   KiCad parts are always built on your computer and only compared with the store. A new store counts its
   maintainers' evidence only, and its workflows pin actions by commit.
 
+- **Symbol checks, from a property-based fuzz hunt (2026-12-06).** With `[symbols] stack_power` on, a supply's side
+  letter was dropped: an isolator's GND_B was hidden onto the net GND and VCC_B stacked on VCC. They are now kept
+  apart. A generated footprint with two pads swapped was released when the two pins were numbered signals (IN_1 /
+  IN_2, GPIO_1 / GPIO_2) or two rails (VDD_18 / VDD_33); only one supply's instances (VDD_1 / VDD_2) are
+  interchangeable now. One pin number with two signals (R-SY-3) is also caught for 'Drain 1' / 'Drain 2', 'OUT A' /
+  'OUT B' and Q / ~{Q}. A KiCad symbol whose hidden stacked pin is listed before the shown one is read back from
+  the .SchLib with the shown power pin still shown. `ecadlib symbol` says what is wrong with a bad JSON pin list
+  in one line, not "internal error". None of KiCad 9's 10,191 library symbols is newly flagged.
 - **A resistor Value written as a plain number is read as ohms when it can be nothing else.** `22`, `4.7`, `0`,
   `49.9 1%` on R1 with no part number were held with only "Description is empty" (136 of 575 real open-source
   BOMs). They are now described (`RES 22Ω 0402`) and released like `22R`: 359 parts on those BOMs, none lost. A
@@ -207,6 +325,69 @@ From the 2026-11-23 code review. None of these was seen being used.
   designator that is not R<number> (F1, RN1, RV1), a `Unit` / `Resistance` column or a unit in the Value header, a
   part number that is not read or reads another value, a description naming another value (on any line built as
   the same part), and power-rating fractions (`0.25`). Capacitors and inductors are unchanged.
+- **Code review of 2026-12-06, release checks.** Each of these holds more parts than before and releases none that
+  was held:
+  - **An exposed pad named for a net is no longer confirmed by a drawing that leaves the pad out.** A QFN or DFN drawn
+    with its leads only, on a symbol whose extra pin is named `GND`, `VSS` or `PGND`, was released without anything
+    saying the pad is ground, even when the same page called it the switch node, a negative rail or floating. Now
+    the page's text must say the exposed or thermal pad is that ground (for example "Exposed pad: connect to GND"),
+    with no "not", "float", "or" or other net in the sentence; otherwise the part is held. The ground has to follow
+    the pad's words in the same sentence or table row ("GND pin: connect to the plane near the thermal pad" says
+    nothing of the pad), and a pad the page calls a drain, cathode, output or input, ties to ground through a
+    capacitor or resistor, or names in capitals (`Exposed pad = BOOT`) is held, as is a `VSS` the page gives a
+    voltage. A table row is no longer read into the next row, so "Thermal pad - Connect to GND" above an `NC` row
+    is confirmed. When the pin table goes on over the page ("Pin Functions (continued)"), that page is read
+    for the pad's row too, under the same rules (BQ25601's "Thermal Pad" row). A pin named for the pad
+    itself (`EP`, `PAD`, `Exposed Pad`) is set aside as before. The pad's number printed in brackets or in the
+    middle of a large QFN drawing is now seen too (footnote marks such as `(1)` beside the drawing are not read as
+    pin numbers).
+  - **A datasheet read whose checks stop on an internal error is held in every pass.** In the batch pass and in
+    `ecadlib datasheet batch PLAN` (the app's paid reads) such a part came out ready with no hold; the normal pass
+    already held it ("an error stopped its checks").
+  - **Pads a quarter turn against the body no longer agree when the second read leaves a body number out.** A turn
+    by a quarter is accepted only when both reads give both body sizes and the body is square, or turned with them.
+  - **A datasheet read that names another body holds the land.** A part search that lists the 3x3 mm member of a
+    family for a 2x2 mm DFN-8 (the same pin count and pitch) built that land and nothing was said. The read's body,
+    lead span and exposed pad are now compared with the land built, for no-lead and QFP packages, and for a
+    gull-wing read that left its lead span or foot length blank. TI's and Microchip's three-lead SOT-23 package code
+    (`DBZ`) now holds a part built on another three-lead land.
+  - **A re-run checks an edited description or manufacturer.** A ready part is still skipped and not built again,
+    but the checks that compare the BOM line with the land, value and maker are asked again, so a line edited to
+    name another size, value or maker holds the part as a new run would. The hold goes again when the line is put
+    right, and a line edited twice carries one hold, not two; a hold the part got when it was built is never lifted
+    this way.
+  - **Your assistant no longer reviews its own datasheet read.** With `reader = "assistant"` and the opt-in AI hold
+    reviewer on, the same assistant could mark its own read ready. Such a read now carries a hold only a person can
+    lift.
+  - **The SOT-23 pad layout is given only to a read whose package name is a SOT-23 family name.** A read named
+    SOT-89 whose description mentioned SOT-23 got the SOT-23 layout; any text naming another outline now stops it.
+- **A maker's part number in a column the reader does not read holds a line that has none.** A tantalum whose part
+  number sat under `Manufacturer Ref`, `Artikelnummer`, `Alternate`, `Remarks`, `Current Part Number` or a column
+  with no header, or beside a maker's name in the cell, was built as a plain ceramic chip from the line's value and
+  footprint; so was a resistor array (`4816P-1-103LF`) and a line whose MPN cell was empty, `N/A` or the designator.
+  Now every unread cell of such a line is looked at, whatever its header. A house part number (`100-00123`) under a
+  part-number header holds the line too. Not held: a distributor's order code (`311-10.0KHRCT-ND`,
+  `603-RC0603FR-0710KL` under a Mouser header, a Farnell number), which is still to be decided; an LCSC code
+  (`C25804`); quantity, price, placement, link, date, rating, footprint, board and stock columns; a house number that
+  only repeats the kind, size and value (`RES-0603-10K`); a note that names another line's part (`MCP73831 charge
+  current setting` on a resistor). To release a held line, put the maker's part number in the MPN column or empty the
+  cell. See [docs/bom-and-datasheets.md](docs/bom-and-datasheets.md).
+- **Excel cells that show a unit the file does not store.** A Value cell formatted `0.0"k"` shows 4.7k and stores
+  4.7; the line was built as a 4.7 ohm resistor. In `.xls` and `.xlsx` BOMs the Value, Footprint and MPN columns are
+  now read as shown (`4.7k`, `100 nF`, `0603` for a zero-padded 603, `C0603` for `"C"0000`). A format that cannot be
+  read exactly as Excel shows it (a percent, a unit typed without quotes such as `0.0µF`, rounding), and a date or
+  time in those columns, hold the line.
+- **A Value `4E7` is held, not turned into 40000000.** `4E7` is how many BOMs write 4.7 ohm, and Excel rewrites it as
+  `4.00E+07`: both spellings are held on resistor, capacitor and inductor lines. `1E-07` and `4.7E+03` are still
+  converted, and a result above 1 Gohm, 1 F or 1 H is held.
+- **One line for a resistor and a capacitor with a Value that has no unit** (`"R1, C1"`, `100`) is held: the first
+  designator decided which part was built. Designators of one kind of part (`COL1, ROW1, R6`) are not.
+- **A TVS or zener whose series name gives another package than the footprint cell is held.** `SMBJ5.0A` with
+  footprint `SMA` was built on the SMA land. SMAJ / SMBJ / SMCJ, P4SMA / P6SMB / 1.5SMC and 1SMA / 1SMB / 1SMC part
+  numbers are now compared with the land; the series name never picks the land.
+- **Microchip and TI DIP codes name the right row spacing** (40-pin `-I/P`: 0.600"; 22 to 28 pins: no width, both
+  are made).
+
 - **KiCad export: a part whose footprint step fails is left out and reported**, instead of being published with an
   empty footprint field. An earlier exported version of the part is kept.
 - **DbLib sync: a row you typed in by hand is never rewritten or pruned.** Its part is reported as an error;
@@ -473,10 +654,123 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   goes). Nothing in a read tells a stub from a full lead it missed, so such a land is released only when the
   datasheet's own words name the two-lead package and the drawing places no lead there; otherwise it is built but
   held for a look. The read's own words for three leads (TO-263AA, TO-263-3, "3 Leads + Tab", "three-lead", "(3L)",
-  "3 terminals", TI's R-PSFM-G3) stop the BOM's count.
+  "3 terminals", TI's R-PSFM-G3) stop the BOM's count. A read whose name counts the leads as the BOM does (often the
+  BOM's package hint, "TO-263-2") takes the same path; before, no land fitted it and the read's own pads were built
+  (IRFS4115 in a fresh read, 2026-12-08: leads 1 and 3 and tab 4 built for KiCad's 1, 2 (tab) and 3). A word of the
+  read that only repeats the BOM's package is not the datasheet's own word for the two-lead package, and a SOT-223's
+  middle lead is never taken as cut.
+- **An in-line bridge rectifier whose datasheet prints no hole or pad size is built on KiCad's land for its case**
+  (KBU4A, GBU4A, DNA40U2200GU in the 110-part benchmark: Vishay and IXYS draw the case, mark "- ~ ~ +" on it and print
+  neither holes nor pin numbers). KiCad's Diode_THT lands for the KBU, KBL, GBU, GBL and GUFP cases are built exactly
+  as KiCad draws them, with the pins numbered as KiCad numbers the case ("+" 1, the AC leads, "-" last). Only when the
+  datasheet's own words name one of those cases and nothing in the BOM, the part search, the part number or the read
+  names another case (GBU4A, MB6S, DB107 ...), another package or a surface-mount form (a BOM package cell or the
+  search's case text may hold only the case and its lead count; a line with no footprint cell, named after the part,
+  counts as the case its number begins with), the read says the hole is not printed and gives no hole or land of its
+  own, its pins are one
+  "+", one "-" and the AC leads with "+" and "-" at the ends of the row, and the body it reads, both sizes, and any
+  pitch it reads are KiCad's for that case. KiCad's hole and pad are its contributors' choice, not the maker's: the
+  part's review says so, and it is released like any other read (a second read is made, as for any read). The BOM's
+  case is then not the BOM's word alone (the datasheet names it). A person's saved fp-edit for the part takes the
+  rescue away (the edited read's own pads are built and checked as before). These lands are never offered by the
+  standard table's own search (a datasheet symbol numbered its own way would put "+" on the "-" pad). Off with
+  `[datasheet] standard_land = "off"`.
+- **A header whose datasheet prints the holes but no pad size is built with KiCad's connector pad rule** (S28B-PHDSS:
+  JST's PC board layout gives 0.7 mm holes at 2 mm and no pad), instead of being held with nothing built; the part's
+  review says the pads were sized by the rule, with no hold of its own: it is judged like any other read (a
+  through-hole read built from its own pad table still waits for a person, as no second source compares holes yet).
+  Only for a connector read whose only open note says nothing but that the pad copper is not printed, that gives the
+  drill with no note doubting it, and whose pins stand in one row or two rows on one grid at one pitch of 2.54 mm or
+  less; any second unknown (an ambiguous hole, another variant's drawing, mounting pegs, row spacing), in that note or
+  a note of its own, still holds as before, and so does a TO-92, an LED or a DIP read as a pad table.
+- **A read that gives the maker's whole land no longer fails the schema for the foot length it does not need.** The
+  schema asks a gullwing, QFP, QFN, chip or molded read for its foot (terminal_length, or inner_span), but when the
+  maker's land sizes every pad the build takes none, and the read already said so; the schema line made such a read
+  "failed", so the route kept a worse answer (LTV-352T in a fresh stand-in run, 2026-12-08: the all-pages read with
+  Lite-On's land was dropped for the 6-page read with no land, which built nothing). Every other schema error stands.
+  With no foot read, the land is still checked against the leads: each pad must reach 0.3 mm in from the shortest lead
+  tip (a two-terminal part: under the body, 0.3 mm or a tenth of its length in from its end), or the read fails as
+  before; a land centre read as the pad's outer end no longer passes.
+- **A size, voltage or speed after a dash is no longer read as a range of part numbers** ("iCE40-1K" was the part
+  numbers ICE40 to ICE41, so a 2013 iCE40 sheet without the BG121 package was taken for ICE40HX8K-BG121; "LM2596-12"
+  was LM2512 to LM2596, "LM1117-33" LM1117 to LM1133). A dash between two numbers is a range when the second repeats
+  the first's letters (MAX22201-MAX22207, either way round, or MAX3221E-MAX3223) or has three digits or more and the
+  same ending (ADM2582E-2587E); a slash names the parts it lists and no others (AD5272/74 and ADM2587E/82E count,
+  MAX1617A/MAX1619 is not MAX1618).
+  A family sheet that names the part only in its ordering table further in is still refused, as a board guide's
+  bill of materials or a cross-reference guide would be.
+- **Three kinds of wrong part are now held** (found by checking 521 ready parts of real open-source BOMs against
+  their makers' packages). The BOM line's own text contradicts the land its Footprint column names: a pitch
+  (`5.08mm Pitch` on a `P5.00mm` terminal block land) or a body size (`4.5x4.1mm` power inductor on `L_0402`).
+  Or an inductor's land is one maker's series and the part number is another's (a Coilcraft MSS7341 on Taiyo
+  Yuden's NR-60xx land). On 6,897 ready parts of 575 real BOMs this holds 9, none of them a part known to be right.
+- **A header's pad-copper note is read as a whole** (S13B-EH: "through-hole pad copper size and shape (pad_table
+  w/h/d): not printed - page 2 gives only the hole phi0.9 +0.1/0; left null" held a read that is right). When the
+  datasheet prints a header's holes but no pad copper, KiCad's connector-rule pads are built only when the whole note
+  is one of a few shapes: the copper said missing ("pad (annular ring) diameter not printed", "no pad size given"),
+  only the hole given ("the PC board layout prints only the hole diameter", "page 2 gives only the hole phi0.9
+  +0.1/0"), or the field left null, joined by ; , : or a dash. A hole value in the note must be the read's drill (its
+  nominal or min, a tolerance's ends its max and min), and every pin's hole in the pad table must be that drill or
+  inside its printed tolerance. Any other wording holds the read unbuilt: three reviews of the old word-by-word
+  reading found notes that said the copper is printed somewhere else ("pad copper size given on the recommended
+  footprint - not on the drawing") or doubted something else and were built all the same, some of them on main too.
+  Every note the 998-part replay and the 110-part stand-in reads give builds as before, plus S13B-EH's. And when the
+  pages read print a recommended land (a "land pattern" heading in the PDF's text), KiCad's rule never stands in for
+  it, whatever the note says: the read is held and asked to read the pad size from that page.
+- **EasyEDA's land is not used when it has no pad for a lead the datasheet's read lists.** A read that is not built
+  (its cross-check disagreed, or a check held it) still lists the part's pins. FDMT800100DC in a 110-part stand-in run
+  (2026-12-08): the read listed pins 1 to 9, the bottom drain pad being 9 after the leads, as every exposed pad is
+  numbered; its cross-check disagreed, so EasyEDA, asked last, built its land, which numbers the drain pad 8 and has no
+  pad 9, and the part was built wrong. Now neither EasyEDA's footprint nor its symbol is used and the part is held,
+  saying which lead has no pad. The pins are the read's own (its pin table before pins on one pad are joined into one
+  symbol pin, the pin and thermal pads its own pad table draws), and the exposed pad's number as the read would build
+  it, whether or not its pin table lists the pad; a pad named EP, exposed or thermal pad, or heat slug always counts.
+  Left out: a lead among the leads the read's own land places that it has no pad for, when the read lays its pads out
+  itself (its pad table, or the leads it places with its tab: the cut middle lead of BD33FC0FP's TO-252, listed N.C.;
+  a no-connect lead that has a pad, as on BAT160A's SOT-223, is a lead; a row past its leads, as an exposed pad's, is
+  asked), a tab the read numbers after the leads (its tab, unless the pin table names it as a pad or the read's own
+  pad table draws it, or, on a leaded package, a pin named TAB or heatsink: KiCad numbers a SOT-223 or TO-252 tab
+  with a lead's number, and a TO-220's tab is no pad), on a leaded package numbers listed past its signal pin count (a
+  tab or mounting pads), a removed lead's place ("Missing", "Pin removed", "NP", "-"), mounting and shield pads (a
+  connector's "Fixing pad" too), and pads named EP or TP. A datasheet's "01" is pad 1 (a land's "01" is not). Leads
+  the read joins with the pad (a MOSFET's drain leads), when its pin table names them one net, may be one pad
+  numbered with the lowest of them, as KiCad's TDSON-8-1 numbers them. When a standard land that the BOM or a part
+  search names (not EasyEDA's own package label) vouches for the land, it is built as before, but held, saying which
+  lead it has no pad for.
+- **With `--datasheet-batch`, EasyEDA and the checks after the sources wait for the batch's answer.** EasyEDA, asked
+  last, was asked while the read still waited for its batch, so it built both halves and the read that came back had
+  nothing left to build; and the checks run once the sources are done (the BOM's land against the symbol's, the
+  line's own clashes, a package only the BOM names, the description) ran before the batch's answer, so they never saw
+  a land built after it. Now EasyEDA is asked once the answer is in, only for a half the read did not build, and the
+  checks run after it, as they do without a batch. While a batch's answer is not back, and in `ecadlib datasheet
+  estimate` (with a batch or without one, a datasheet link found or not), EasyEDA is not asked: the run that reads
+  the datasheets asks it, so the part is not left built from EasyEDA alone and skipped as done, never read (the app's
+  free pass, priced but not read, still asks EasyEDA). What is fetched after the batch goes into `library.lock.json`
+  too. Parts held on an earlier version are built again on the next run.
+- **A ball-grid read that names its balls only with their own numbers is not built with those names.** EPM240F100
+  in the 110-part paid run (2026-12-08): its datasheet is the MAX II family handbook, which prints no ball map, and the
+  read listed all 100 balls named "A1" to "K10", their own ball numbers. Every ball had a pin, so neither the pin-out
+  file finder (a read naming fewer than half the balls) nor the missing-balls check fired, and the symbol was built
+  with those names. A ball named only with its own number ("A1", "a-1", "A01", "(A1)", "Ball A1", "pin_a1"; not
+  "A1#", "IO_A1" or a port's bit such as "P1_0" on ball P10) now counts as unnamed, as a ball the read leaves out does:
+  the maker's pin-out file is looked for, the datasheet's real names are still checked against it, and with no file
+  the part is held, saying which ball is named with its own number. When a quarter of the package's balls or more are
+  named so, all of them count; fewer, and one keeps its name only when it can be a signal's: written bare ("A3"), no
+  other pin named the same, and a pin on another ball named with the same letters (an SRAM's address line A3 on ball
+  A3 among A0 to A17). The read's own words for the package never skip the check; only a package it calls a connector
+  or a pin header, whose contacts are named by their place, is left as it is, and another family only when its numbers
+  make a grid (a relay's coil A1/A2 among its contacts does not). With the file giving the pins, a second read is
+  compared with the first without the balls either names only with their own number.
+- The benchmark scorer reads a no-connect pin named "N/C" (Diodes' AL8860: "7 | N/C | No Connection") as KiCad's
+  "NC". It took the slash for a pin with two functions, N and C, and sorted them to "CN", so a symbol with the
+  datasheet's own name failed on that pin, and an "N/C" pin that KiCad's symbol leaves out counted as a wrong extra
+  pin. Only the score changes; no part is built differently.
 
 ### Changed
 
+- **Shorter MCP tool descriptions.** The tool list an assistant receives with every request is about 4,700
+  characters shorter (45,392 to under 40,700), with repeated and padded wording cut and each tool's title sent once. Every sentence about cost,
+  your yes, sign-off, what is held and what is refused over MCP is kept. This makes room for new tools.
 - **A package only the BOM names is held until something confirms it.** A line with a maker part number whose
   Footprint cell or description names the package was built on that package with nothing to say the BOM was right:
   on 589 real open-source BOMs, B130LAW-7-F (SOD-123) was built on the BOM's SOD-323, SS34FA on SMC, a 1206 fuse on

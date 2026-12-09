@@ -63,6 +63,7 @@ a { color: inherit; }
 .found .mono, .mono { font-family: var(--mono); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 ol.steps { margin: 8px 0 0; padding-left: 20px; }
 ol.steps li { margin: 4px 0; }
+.msg pre { margin: 8px 0; padding: 8px 10px; border: 1px solid var(--line-2); border-radius: 6px; white-space: pre-wrap; }
 details.lk { border: 1px solid var(--line-2); border-radius: 10px; padding: 10px 12px; margin-top: 8px; }
 details.lk summary { cursor: pointer; font-weight: 550; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
 .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
@@ -155,11 +156,18 @@ details.lk summary { cursor: pointer; font-weight: 550; display: flex; gap: 10px
   </div>
 
   <section class="card" id="c-add">
-    <h2><span class="n">4</span>Add ecadlib to Altium and KiCad</h2>
+    <h2><span class="n">4</span>Add ecadlib to Altium, KiCad and your AI assistant</h2>
     <p class="sub">An "add part from MPN" command inside your tool. Optional: everything also works from this web page.</p>
     <div class="row">
       <button id="add-altium">Add to Altium</button>
       <button id="add-kicad">Add to KiCad</button>
+    </div>
+    <p class="sub" style="margin-top:14px">Your AI assistant (over MCP) can build parts from a BOM and read their
+      datasheets itself, with no API key. You see what changes in its settings before anything is written.</p>
+    <div class="row">
+      <button data-client="claude_desktop">Add to Claude Desktop</button>
+      <button data-client="claude_code">Add to Claude Code</button>
+      <button data-client="codex">Add to Codex</button>
     </div>
     <div id="addmsg"></div>
   </section>
@@ -454,6 +462,32 @@ $("add-kicad").onclick = async () => {
     const r = await api("/api/setup/kicad", {});
     msg("addmsg", `<b>Added to KiCad</b> in <span class="mono">${r.installed.map(esc).join("<br>")}</span><ol class="steps">` +
                   r.steps.map((s) => `<li>${esc(s)}</li>`).join("") + "</ol>", "ok");
+  } catch (e) { msg("addmsg", esc(e.message), "bad"); }
+};
+
+// Add to Claude Desktop / Claude Code / Codex: a preview first; only Write it (and the browser's own question) writes
+for (const b of document.querySelectorAll("[data-client]")) b.onclick = async () => {
+  try {
+    const r = await api("/api/setup/assistant", {client: b.dataset.client});
+    const write = r.changed && r.can_write;
+    let html = (r.changed ? `<b>${esc(r.label)}</b>: ecadlib would add this to <span class="mono">${esc(r.path)}</span>`
+                          : `<b>${esc(r.message)}</b> (<span class="mono">${esc(r.path)}</span>)`) +
+               `<pre class="mono">${esc(r.snippet)}</pre>`;
+    if (r.changed) html += `<div class="hint">${esc(r.keeps)}${r.backup ? "; the file as it is now is kept as " + esc(r.backup) : ""}.</div>`;
+    if (r.changed && !r.can_write) html += `<div class="hint"><b>${esc(r.why)}</b></div>`;
+    html += `<div class="row" style="margin-top:8px">` + (write ? `<button class="primary" id="aswrite">Write it</button>` : "") +
+            `<button id="ascopy">Copy</button></div>`;
+    msg("addmsg", html, write ? "info" : r.changed ? "warn" : "ok");
+    $("ascopy").onclick = () => navigator.clipboard.writeText(r.snippet).then(() => { $("ascopy").textContent = "Copied"; });
+    if (!write) return;
+    $("aswrite").onclick = async () => {
+      if (!confirm(`Write ecadlib into ${r.label}'s settings?\n\n${r.path}` + (r.backup ? `\n\nThe file as it is now is kept as ${r.backup}.` : ""))) return;
+      try {
+        const w = await api("/api/setup/assistant/apply", {client: r.client, digest: r.digest, confirm: true});
+        msg("addmsg", `<b>${esc(w.message)}</b>` + (w.backup ? `<div class="hint">The old file is kept as <span class="mono">${esc(w.backup)}</span>.</div>` : "") +
+                      `<ol class="steps">` + w.steps.map((s) => `<li>${esc(s)}</li>`).join("") + "</ol>", "ok");
+      } catch (e) { msg("addmsg", esc(e.message), "bad"); }
+    };
   } catch (e) { msg("addmsg", esc(e.message), "bad"); }
 };
 
