@@ -869,7 +869,7 @@ def _drawing(runs, paths, title, pictures=None):
     reach = REACH + 45.0
     nums = [n for n in drawn_numbers(runs, whole=True) if abs(n[2] - tx) <= reach and abs(n[3] - ty) <= reach]
     return LD.read(_no_bullets(runs, LD.in_box(paths, (tx, ty, tx, ty), reach)), nums,
-                   lambda pair: under(pair, others), lambda pair: under(pair, views))
+                   lambda pair: under(pair, others), lambda pair: under(pair, views), title=(tx, ty))
 
 
 def in_mm(pages, pg, title, drawing):

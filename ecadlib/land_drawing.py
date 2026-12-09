@@ -82,7 +82,10 @@ def page_paths(pdf_bytes, pages=None, limit=80, pictures=None):
     than 20000 segments or with more than 400000 points in all, one with forms nested DEPTH deep (the innermost
     one's content is not listed).
     pictures: a dict that is filled with {page: [(x0, y0, x1, y1)]}, the room each image and each shading of a page
-    read whole takes (a land drawing that is a picture has no lines to read: land_text)."""
+    read whole takes (a land drawing that is a picture has no lines to read: land_text).
+    2026-12-09 (second review): a stroke LEAST or more wide on the page is a shape, not a line (a CAD plot draws a
+    pad as one stroke of a wide pen): besides the stroke's own line, each straight piece of it is listed as the
+    band it paints (_bands), which outlines() then finds like any filled shape."""
     try:
         import ctypes
         import pypdfium2 as pdfium
@@ -93,6 +96,7 @@ def page_paths(pdf_bytes, pages=None, limit=80, pictures=None):
     from .pdf_overline import _apply, _then
     out = {}
     x, y = ctypes.c_float(), ctypes.c_float()
+    pen = ctypes.c_float()
     fill, stroke = ctypes.c_int(), ctypes.c_int()
     r, g, b, a = (ctypes.c_uint() for _ in range(4))
 
@@ -172,6 +176,11 @@ def page_paths(pdf_bytes, pages=None, limit=80, pictures=None):
                         clips = clip_boxes(R, o.raw, x, y)
                         if clips:
                             mine = [sub for sub in mine if not clipped_away(_hull(sub[0]), clips)]
+                    if mine and stroked and R.FPDFPageObj_GetStrokeWidth(o.raw, ctypes.byref(pen)):
+                        wide = pen.value * math.sqrt(abs(m[0] * m[3] - m[1] * m[2]))       # the pen's width on the page
+                        if wide >= LEAST:
+                            capped = R.FPDFPageObj_GetLineCap(o.raw) != 0
+                            mine += [band for sub in mine for band in _bands(sub, wide, capped)]
                     paths += mine
                     if count > 400000:
                         whole = False
@@ -191,6 +200,27 @@ def _hull(pts):
     """(x0, y0, x1, y1) around a sub-path's points, a curve's control points included (they bound the curve)."""
     real = [q for q in pts if q is not None]
     return (min(q[0] for q in real), min(q[1] for q in real), max(q[0] for q in real), max(q[1] for q in real))
+
+
+def _bands(path, wide, capped):
+    """What a stroke `wide` across paints along one sub-path, as shapes: for each straight piece the band around it
+    (capped: half the width longer at both ends, as a round or projecting line cap paints; a piece of no length is
+    then a dot), a closed filled sub-path of the band's four corners. Every corner is written as a curve's point
+    (None before it), so the band is no rectangle and has no straight lines: it adds no pad, no dimension's end and
+    no line in a gap, only an outline (outlines()) that says something is drawn there."""
+    out = []
+    half = wide / 2
+    for a, b in _lines(path):
+        length = math.hypot(b[0] - a[0], b[1] - a[1])
+        if length < 1e-6 and not capped:
+            continue
+        ux, uy = ((b[0] - a[0]) / length, (b[1] - a[1]) / length) if length >= 1e-6 else (1.0, 0.0)
+        more = half if capped else 0.0
+        (ax, ay), (bx, by) = (a[0] - ux * more, a[1] - uy * more), (b[0] + ux * more, b[1] + uy * more)
+        nx, ny = -uy * half, ux * half
+        corners = [(ax + nx, ay + ny), (bx + nx, by + ny), (bx - nx, by - ny), (ax - nx, ay - ny)]
+        out.append(([corners[0], None, corners[1], None, corners[2], None, corners[3]], True, True, False))
+    return out
 
 
 def _lines(path):
@@ -615,7 +645,7 @@ def middle(pair):
     return (along, across) if pair[0] == 0 else (across, along)
 
 
-def read(paths, numbers, keep=None, mine=None):
+def read(paths, numbers, keep=None, mine=None, title=None):
     """The two-pad land a drawing shows, read from its lines (paths: page_paths() of the drawing's part of the page)
     and the numbers printed on it (land_text.numbers() tuples): {"axis": 0 | 1, "pads": (a1, b1, a2, b2),
     "across": (c, d), "sizes": {role: number}} with a role (ROLES) for every dimension that stands on the pads'
@@ -627,7 +657,13 @@ def read(paths, numbers, keep=None, mine=None):
     more drawn points than MOST or rectangles and outlines than MOST_RECTS ("unread": True with it: the drawing is
     there and was not read).
     keep(pair): which pairs may be the pads at all (land_text: those that stand under the land title); mine(pair):
-    whether the pair that was read is the land title's own (land_text: not under another view's caption)."""
+    whether the pair that was read is the land title's own (land_text: not under another view's caption).
+    title: (x, y) of the land title. 2026-12-09 (second review): with it, the pads are not taken for the title's
+    own drawing ("unread": True) when two or more printed dimensions that measure nothing on them stand nearer to
+    the title than the pads' middle does. A land drawn in dashes, in hatching alone or in any lines this does not
+    join leaves nothing but its dimensions, right under its title, and the two rectangles that were read are then
+    another view's (the part's terminals, seen from below, beside it). One such dimension is not enough: Schurter
+    prints 'Soldering pads' between the land and the fuse's own drawing, one of whose sizes is the nearer."""
     busy = {"why": "the page draws more lines around the land drawing's title than this reads", "unread": True}
     if sum(len(p[0]) for p in paths) > MOST:
         return busy
@@ -685,6 +721,19 @@ def read(paths, numbers, keep=None, mine=None):
     if mine is not None and not mine(pair):
         return {"why": "the two dimensioned pads stand under another caption (a view's, or a soldering process's), "
                        "not under the land title"}
+    if title is not None:
+        far = math.hypot(middle(pair)[0] - title[0], middle(pair)[1] - title[1])
+        nearer = []
+        for k in on:
+            axis, level, w0, w1 = dims[k][:4]
+            at = ((w0 + w1) / 2, level) if axis == 0 else (level, (w0 + w1) / 2)
+            if k not in tied and math.hypot(at[0] - title[0], at[1] - title[1]) < far:
+                nearer.append(on[k][0][1])
+        if len(nearer) >= 2:
+            return {"why": f"{len(nearer)} sizes that are none of the two pads' own are dimensioned nearer to the land "
+                           f"title than the pads ({', '.join(nearer[:4])}): the title's own drawing may be one this "
+                           "did not read (drawn in dashes or hatching), and the two pads another view's",
+                    "unread": True}
     more = in_the_gap(pair, lines, dims) or _stray(pair, dims, on, tied, lines)
     if more:
         return {"why": more}

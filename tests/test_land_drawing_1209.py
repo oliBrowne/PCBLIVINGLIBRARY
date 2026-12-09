@@ -516,3 +516,135 @@ def test_a_page_with_a_legend_of_solder_lands_and_paste_gives_no_verdict():
     other = [(417.7, 671.3, "solder lands", 5.5, False), (417.7, 660.0, "solder paste", 5.5, False)]
     v = LT.check({1: list(s.runs), 2: other}, TRUE, "X", {1: list(s.paths)})
     assert held(v, "legend of solder lands", "page 2"), v
+
+
+# ================================================================== 9: the land in lines this does not read
+def loose(s, x0, y0, x1, y1, on=3.0, off=2.0):
+    """A pad's outline in dashes, every dash a stroke of its own."""
+    for e in ((x0, y0, x1, y0), (x1, y0, x1, y1), (x1, y1, x0, y1), (x0, y1, x0, y0)):
+        dashes(s, *e, on=on, off=off)
+    return s
+
+
+def hatch(s, x0, y0, x1, y1, step=3.0):
+    """A pad as hatching only, no outline: 45 degree lines cut at the pad's box."""
+    w, h = x1 - x0, y1 - y0
+    t = step
+    while t < w + h:
+        ax, ay = (x0 + t, y0) if t <= w else (x1, y0 + t - w)
+        bx, by = (x0, y0 + t) if t <= h else (x0 + t - h, y1)
+        s.line(ax, ay, bx, by)
+        t += step
+    return s
+
+
+def thick(s, x0, y0, x1, y1, cap=0):
+    """A pad drawn as ONE stroke along its longer side, as wide as the pad (a CAD plot's line aperture). Only the PDF
+    carries the stroke's width: as plain lists (Sheet.check) it is a thin line."""
+    if (x1 - x0) >= (y1 - y0):
+        ym = (y0 + y1) / 2
+        s.paths.append(([(x0, ym), (x1, ym)], False, False, True))
+        s._ops.append(f"q {y1 - y0:.2f} w {cap} J {x0:.2f} {ym:.2f} m {x1:.2f} {ym:.2f} l S Q")
+    else:
+        xm = (x0 + x1) / 2
+        s.paths.append(([(xm, y0), (xm, y1)], False, False, True))
+        s._ops.append(f"q {x1 - x0:.2f} w {cap} J {xm:.2f} {y0:.2f} m {xm:.2f} {y1:.2f} l S Q")
+    return s
+
+
+def unread_land(draw, x=180.0, caption=None):
+    """bottom_view() with the land (1.4 x 2.2, 3.0 apart) drawn under its title after all and dimensioned, its two
+    pads drawn by draw(sheet, x0, y0, x1, y1) instead of as rectangles."""
+    s = bottom_view(x, caption)
+    t, (a1, b1, a2, b2), (c, d) = land_sheet(L, W, G, at=(300.0, 500.0), title=False)
+    t.paths = [p for p in t.paths if not (len(p[0]) == 4 and p[1] and not p[2])]
+    t._ops = [o for o in t._ops if not o.endswith("re S")]
+    for x0, x1 in ((a1, b1), (a2, b2)):
+        draw(t, x0, c, x1, d)
+    s.runs += [r for r in t.runs if r not in s.runs]
+    s.paths += t.paths
+    s._ops += t._ops
+    return s
+
+
+def test_a_land_in_dashes_or_hatching_beside_the_bottom_views_rectangles():
+    # nothing of the land's pads is drawn in lines this joins, but its three sizes are dimensioned right under the
+    # land title, nearer to it than the terminals that were read
+    for name, draw in (("dashes", loose), ("dashes that nearly meet", lambda t, *box: loose(t, *box, on=4.0, off=1.0)),
+                       ("hatching", hatch)):
+        for x in (180.0, 220.0):
+            s = unread_land(draw, x)
+            for read in (TERMINALS, TRUE):
+                assert held(s.check(read), "nearer to the land title"), (name, x, read, s.check(read))
+        for x in (150.0, 180.0):
+            v = LT.check_pdf(unread_land(draw, x).pdf(), TERMINALS, "X")
+            assert held(v, "nearer to the land title"), (name, x, v)
+    # ... and no other land drawing's agreement counts beside it: the drawing under that title was not read
+    s = unread_land(loose)
+    d = LT._drawing(s.runs, s.paths, (329.0, 582.0))
+    assert d.get("unread") and "nearer to the land title" in d["why"], d
+
+
+def test_one_size_of_another_drawing_near_the_land_title_takes_nothing_away():
+    # Schurter's OMF 125 (3404.0010.11): 'Soldering pads' stands between the land and the fuse's own drawing, and
+    # one of that drawing's sizes is nearer to it than the pads are
+    s, _, _ = land_sheet(L, W, G, title=False)
+    s.title(329, 640)
+    s.dim(0, 610.0, 240.0, 290.0, "7.4")
+    assert s.check(TRUE)["status"] == "agreed", s.check(TRUE)
+    assert LT.check_pdf(s.pdf(), TRUE, "X")["status"] == "agreed"
+    s.dim(0, 625.0, 240.0, 290.0, "5.8")                 # a second one: a drawing of its own under the title
+    assert held(s.check(TRUE), "nearer to the land title", "7.4", "5.8"), s.check(TRUE)
+    # two sizes of another drawing that stand farther from the title than the pads do
+    s, _, _ = land_sheet(L, W, G)
+    s.dim(0, 560.0, 200.0, 250.0, "7.4").dim(0, 545.0, 200.0, 250.0, "5.8")
+    assert s.check(TRUE)["status"] == "agreed", s.check(TRUE)
+    # numbers near the title that are on no dimension's line (a table, a note) are no drawing
+    s, _, _ = land_sheet(L, W, G, title=False)
+    s.title(329, 640).text(300, 610, "7.4").text(300, 600, "5.8").text(330, 610, "2.6")
+    assert s.check(TRUE)["status"] == "agreed", s.check(TRUE)
+
+
+def test_a_thick_stroke_is_a_shape_as_wide_as_it_is_drawn():
+    s = Sheet()
+    thick(s, 100, 100, 114, 122)                         # upright: 14 wide, 22 long
+    thick(s, 200, 100, 240, 110)                         # level: 40 long, 10 wide
+    s.line(300, 100, 340, 100)                           # an ordinary line (0.5 pt)
+    s._ops.append("q 4 w 400 100 m 440 100 l S Q")       # 4 pt wide: narrower than any pad that is read
+    s._ops.append("q 1 1 1 RG 12 w 500 100 m 540 100 l S Q")      # white: paints nothing
+    paths = LD.page_paths(s.pdf(), [1])[1]
+    assert [tuple(round(v) for v in b) for b in LD.outlines(paths)] == [(100, 100, 114, 122), (200, 100, 240, 110)]
+    assert LD.rectangles(paths) == []
+    assert len(LD.axis_lines(paths)) == 4                # the strokes' own centre lines only: the shape adds none
+    # the stroke's ends: cut off square, or half its width longer with a round or a projecting cap
+    for cap, box in ((0, (100, 100, 140, 110)), (1, (95, 100, 145, 110)), (2, (95, 100, 145, 110))):
+        t = thick(Sheet(), 100, 100, 140, 110, cap=cap)
+        assert [tuple(round(v) for v in b) for b in LD.outlines(LD.page_paths(t.pdf(), [1])[1])] == [box], cap
+    # the width is the page's: a stroke drawn at twice the size is twice as wide
+    t = Sheet()
+    t._ops.append("q 2 0 0 2 0 0 cm 5 w 0 J 50 50 m 70 50 l S Q")
+    assert [tuple(round(v) for v in b) for b in LD.outlines(LD.page_paths(t.pdf(), [1])[1])] == [(100, 95, 140, 105)]
+    # every side of a thick outline is a band of its own
+    t = Sheet()
+    t._ops.append("q 6 w 0 J 100 100 m 160 100 l 160 150 l S Q")
+    assert [tuple(round(v) for v in b) for b in LD.outlines(LD.page_paths(t.pdf(), [1])[1])] == [(100, 97, 160, 103), (157, 100, 163, 150)]
+
+
+def test_a_land_in_thick_strokes_beside_the_bottom_view_is_seen():
+    # the land's pads drawn as thick strokes are a second dimensioned pair, under whatever caption the view has
+    for x in (150.0, 180.0):
+        for caption in (None, "Pad configuration", "Mechanical", "Underside", "As seen from below", "Mounting surface",
+                        "Dimensional drawing", "Pin out"):
+            data = unread_land(thick, x, caption).pdf()
+            for read in (TERMINALS, TRUE):
+                v = LT.check_pdf(data, read, "X")
+                assert held(v), (x, caption, read, v)
+    assert held(LT.check_pdf(unread_land(thick).pdf(), TERMINALS, "X"), "more than one pair")
+    # the land alone, in thick strokes: seen, and no plain rectangles
+    alone = Sheet()
+    u, (a1, b1, a2, b2), (c, d) = land_sheet(L, W, G)
+    alone.runs = u.runs
+    alone._ops = [o for o in u._ops if not o.endswith("re S")]
+    for x0, x1 in ((a1, b1), (a2, b2)):
+        thick(alone, x0, c, x1, d)
+    assert held(LT.check_pdf(alone.pdf(), TRUE, "X"), "not plain rectangles")
