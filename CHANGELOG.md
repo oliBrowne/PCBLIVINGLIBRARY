@@ -211,6 +211,10 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **No pointless second read of the maker's land.** With your assistant reading datasheets, a part whose datasheet
+  prints its own land no longer waits for the assistant to read that land a second time: the same reader on the same
+  PDF is no independent check, so the standard land is kept and the review says why. Part numbers whose only digits
+  come after a dash (SS-13D07VG4, MSK-12C02) are now found in their own datasheet, which was held as "a scan?" before.
 - **The request to save a footprint shows its exposed pad.** When your assistant asks to save a footprint it made, the
   page now counts the exposed pad among the pads and gives its size ("9 pads (one is the exposed pad, 1.6 x 2.4 mm)"),
   where every DFN or QFN was shown one pad short before. A DFN with leads on two sides shows one land span, not two.

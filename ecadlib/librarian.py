@@ -3461,6 +3461,10 @@ class Run:
                                                "pad") and None
         if any(UNSURE_READ.search(str(r)) for r in res.get("needs_review") or ()):
             return stay("the PDF or its drawing may not be this part's")
+        if getattr(rd, "assistant", None) is not None:  # daily test 12-08: its second read would be the same reader on
+            #   the same PDF, and an assistant's land never replaces the standard one (12-01, D4): nothing to ask it
+            return stay("its second read would be your assistant reading the same PDF again, which is not an "
+                        "independent check")
         try:
             hard = DR.hold_reasons(res, True) or DR.open_unresolved(spec) or pad_table_problems(spec)
             maker = st.get("maker") or (st.get("found", {}).get("manufacturer") or ("",))[0]
