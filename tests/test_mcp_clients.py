@@ -89,9 +89,9 @@ def test_initialize_offers_instructions_and_newer_protocols():
             r = M.handle(ws, {"jsonrpc": "2.0", "id": 1, "method": "initialize",
                               "params": {"protocolVersion": asked, "capabilities": {}, "clientInfo": {"name": "codex"}}})["result"]
             assert r["protocolVersion"] == want and "job_status" in r["instructions"] and r["capabilities"] == {
-                "tools": {"listChanged": False}}, r
-        # clients that ask for resources / prompts whatever the capabilities say get empty lists, not errors
-        for m, k in (("resources/list", "resources"), ("resources/templates/list", "resourceTemplates"), ("prompts/list", "prompts")):
+                "tools": {"listChanged": False}, "prompts": {"listChanged": False}}, r
+        # clients that ask for resources whatever the capabilities say get empty lists, not errors
+        for m, k in (("resources/list", "resources"), ("resources/templates/list", "resourceTemplates")):
             assert M.handle(ws, {"jsonrpc": "2.0", "id": 2, "method": m})["result"] == {k: []}
         assert M.handle(ws, {"jsonrpc": "2.0", "id": 3, "method": "logging/setLevel", "params": {"level": "info"}})["result"] == {}
         assert M.handle(ws, {"jsonrpc": "2.0", "id": 4, "method": "nope"})["error"]["code"] == -32601

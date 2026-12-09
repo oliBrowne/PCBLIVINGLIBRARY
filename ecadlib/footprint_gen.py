@@ -457,11 +457,17 @@ def one_sided_tab(spec):
     return len(sides) == 1 and None not in sides and sides != {tab.get("side", "R")}
 
 
+MIN_FOOT = 0.3   # how far in from the lead tip (a two-terminal part: its body end) a maker's land read with no foot must
+                 # reach. Real lands reach the foot's heel and past it (IPC's heel fillet); a land centre read as the
+                 # pad's outer end shifts the pad out by half its length and stops short of it (review 2026-12-08)
+
+
 def land_short(spec):
     """What of the maker's land (spec["land"]) would not solder the leads read from the same drawing, as _apply_land
     lays it: a pad (pin 1's own size included) narrower than terminal_width min, short of the lead tip (lead_span, or
-    the body edge for a QFN/DFN, as _qfn takes it) or starting past the shortest foot's heel. The eval scorer's
-    maker_land test (eval.score covers); a 0.1 mm wide pin 1 misread for a 0.3 mm lead would become copper. -> lines."""
+    the body edge for a QFN/DFN, as _qfn takes it) or starting past the shortest foot's heel. With no foot read
+    (land_sizes_leads) a pad must still reach MIN_FOOT in from the shortest lead tip. The eval scorer's maker_land
+    test (eval.score covers); a 0.1 mm wide pin 1 misread for a 0.3 mm lead would become copper. -> lines."""
     land, t = spec.get("land") or {}, spec.get("package_type")
     num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
     pl, pw, pc = (land.get(k) for k in ("pad_length", "pad_width", "pad_center"))
@@ -498,8 +504,9 @@ def land_short(spec):
             why.append(f"outer end at {c + l / 2:g} mm, short of the lead tip at {span[0] / 2:g}")
         if span and T and c - l / 2 > span[2] / 2 - T[0] + tol:
             why.append(f"inner end at {c - l / 2:g} mm, past the shortest foot's heel at {span[2] / 2 - T[0]:g}")
-        elif span and bare and c - l / 2 > span[2] / 2 - tol:
-            why.append(f"inner end at {c - l / 2:g} mm, past the lead tip at {span[2] / 2:g}, so no lead is under it")
+        elif span and bare and c - l / 2 > span[0] / 2 - MIN_FOOT + tol:
+            why.append(f"inner end at {c - l / 2:g} mm: with no foot read it must reach {MIN_FOOT:g} mm in from the "
+                       f"shortest lead tip at {span[0] / 2:g}, or the pad may miss the foot")
         if why:
             out.append(f"land pattern: the {what} ({l:g} x {w:g} mm at {c:g}) would not solder the lead read from the "
                        f"same drawing: {'; '.join(why)} (check land pad_length / pad_width / pad_center"
@@ -510,7 +517,9 @@ def land_short(spec):
 def _two_terminal_land_short(spec, pl, pw, pc):
     """land_short for a chip / molded part built from the maker's land with no terminal read (land_sizes_leads):
     nothing else checks that land, so its pads must reach the body's ends (a pad's outer end at least the body's
-    half length min) and not meet in the middle. A read with a terminal (or inner span) is left as it was. -> lines."""
+    half length min), start under the body (MIN_FOOT in from its shortest end, or a tenth of its length for the
+    smallest chips: an 0201's terminal is 0.15 mm) and not meet in the middle. A read with a terminal (or inner span)
+    is left as it was. -> lines."""
     if spec.get("terminal_length") is not None or spec.get("inner_span") is not None:
         return []
     try:
@@ -521,6 +530,10 @@ def _two_terminal_land_short(spec, pl, pw, pc):
     if L and pc + pl / 2 < L[0] / 2 - tol:
         why.append(f"outer end at {pc + pl / 2:g} mm, short of the body end at {L[0] / 2:g} (body_length min "
                    f"{L[0]:g}), and no terminal was read to check it against")
+    foot = min(MIN_FOOT, L[0] / 10) if L else None
+    if L and pc - pl / 2 > L[0] / 2 - foot + tol:
+        why.append(f"inner end at {pc - pl / 2:g} mm: with no terminal read it must reach {foot:g} mm in from the "
+                   f"body end at {L[0] / 2:g} (body_length min {L[0]:g}), or the pad may miss the terminal")
     if pc - pl / 2 <= 0:
         why.append(f"inner end at {pc - pl / 2:g} mm: the two pads meet in the middle")
     return [f"land pattern: the pads ({pl:g} x {pw:g} mm at {pc:g}) would not solder the terminals read from the same "
