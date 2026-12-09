@@ -920,3 +920,21 @@ def test_variant_agrees_takes_the_series_land_with_no_centre_pad_for_the_exposed
     assert ok and "confirmed" in tried[-1] and "NoCentralPad" in tried[-1], tried
     ok, tried, _ = _sht(SHT_TABLE, pins=SHT_PINS + [("5", "EP")])                # a symbol with a pad pin: held
     assert not ok, tried
+
+
+@lite
+def test_a_no_centre_pad_land_is_never_confirmed_beside_a_pad_row_or_with_no_table():
+    """LOW 5 of review C: the pin table that confirms the land's pins must print no pad row (EP, exposed / thermal pad);
+    with no pin table in the text layer, no drawing confirms it either (whether the drawing has a pad is not checked)."""
+    for row in ("5 EP Exposed pad, solder to VSS", "EP PAD Thermal pad, must be soldered to ground",
+                "5 Exposed pad Not connected", "EPAD - connect to VSS"):
+        ok, tried, _ = _sht(SHT_TABLE + (row,))
+        assert not ok and "pad" in tried[-1], (row, tried)
+    ok, tried, asked = _sht(("SHT4x humidity sensor, 1.5 x 1.5 mm DFN",))
+    assert not ok and not asked, tried
+    # prose about the die pad under the table is no pad row (SHT4x: 'The die pad is not directly connected')
+    ok, tried, _ = _sht(SHT_TABLE + ("The die pad is not directly connected to any pin.", "pad soldered (K/W)"))
+    assert ok, tried
+    assert L.pad_row_printed("5 EP Exposed pad") and not L.pad_row_printed("Heater off, die\npad soldered")
+
+

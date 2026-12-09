@@ -2791,6 +2791,8 @@ class Run:
             return True
         data, link = self.datasheet_pdf(item, ln, row, st, mpn)
         v = few_named(PT.check_pdf(data, pins, part=mpn, package=(land, case, device)), pins)
+        if fits and NO_CENTRE_PAD.fullmatch(land):        # the series' land with no centre pad: no pad row in the table
+            v = no_centre_pad_table(v, data)
         if v["status"] != "agreed":
             st["tried"].append(f"kicad: {sym_ref} for {mpn}: the datasheet's pin table did not confirm it ({v.get('why')})")
             # no pin table in the text layer (a drawn pinout, a table with no numbers): the pinout DRAWING, read from
@@ -4314,6 +4316,52 @@ def no_centre_pad_land(mpn, case, device, land, pins, names):
     if sorted(nums, key=lambda s: (len(s), s)) != [str(i) for i in range(1, n + 1)]:
         return False
     return not any(PAD_PIN.search(str(p[1] or "")) for p in pins)
+
+
+PAD_CELL = re.compile(r"E-?PAD|EP|PAD|DAP|TAB|SLUG|PADDLE|THERMAL|EXPOSED")   # a pad's cell, in capitals as tables print it
+
+
+def pad_row_printed(text):
+    """A page of a pin table prints a row for an exposed / thermal pad: a line that starts with a pad's cell (EP, EPAD,
+    PAD, DAP, TAB, THERMAL ... in capitals) and goes on ('EP PAD Thermal pad ...'), or a table row whose name is one
+    ('5 EP Exposed pad', '5 Exposed pad ...'). Prose about the pad ('The die pad is not directly connected', a heading's
+    'pad soldered') is none."""
+    from . import pin_text as PT
+    for line in str(text or "").splitlines():
+        cells = line.split()
+        if len(cells) >= 2 and PAD_CELL.fullmatch(cells[0].strip(",:;")):
+            return True
+    for cells, cols in PT._rows(str(text or "")):
+        if cols[0][0] == 0 and cols[-1][0] + 1 < len(cells):
+            after = cells[cols[-1][0] + 1:]
+        elif cols[0][0] == 1:
+            after = cells[:1]
+        else:
+            continue
+        if PAD_CELL.fullmatch(after[0].strip(",:;")) or \
+                re.match(r"(?i)(?:exposed|thermal|die)[ _-]?pad\b", " ".join(after[:2])):
+            return True
+    return False
+
+
+def no_centre_pad_table(v, data):
+    """The pin-table verdict v (pin_text.check_pdf on data, the part's PDF) for a part on KiCad's land of its series
+    drawn with no centre pad (no_centre_pad_land): 'agreed' stands only when the agreeing table's page(s) print no pad
+    row (pad_row_printed; review 2026-12-09, LOW 5); with no agreeing table no pinout drawing may confirm it (doubt:
+    whether the drawing has a pad is not checked) -> the verdict to go on with."""
+    from . import pin_text as PT
+    if v.get("status") != "agreed":
+        return dict(v, doubt=True)
+    try:
+        texts = PT.page_texts(data)
+        pages = [v["page"]] + ([v["page"] + 1] if "pages" in str(v.get("where") or "") else [])
+        hit = next((pg for pg in pages if pad_row_printed(texts.get(pg))), None)
+    except Exception as e:                            # a check that breaks confirms nothing
+        return {"status": "unchecked", "doubt": True, "why": f"the pad row check could not run ({type(e).__name__})"}
+    if hit is None:
+        return v
+    return {"status": "unchecked", "doubt": True, "page": hit,
+            "why": f"page {hit}'s pin table prints a pad row, and KiCad's land for the series has no centre pad"}
 
 
 def chain_pins(chain, sym_ref):
