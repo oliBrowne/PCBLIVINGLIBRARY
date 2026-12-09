@@ -9,6 +9,20 @@ a minor release may change command-line options and file formats.
 
 ### Added
 
+- **Stopping a slow call from the assistant.** When Claude Code, Codex or another client gives up on an ecadlib call
+  (its timeout, or you pressed Esc), ecadlib now stops the work too: a librarian run or the free datasheet reads stop
+  at the next part and keep the finished ones, instead of running on unseen. The MCP guide now says plainly that
+  progress updates come over stdio only, not over `--http`.
+- **Ready-made prompts over MCP.** Claude Code now shows ecadlib's `bom_to_library`, `read_waiting_datasheets` and
+  `why_held` as slash commands: the assistant walks a BOM through triage, the librarian, the free datasheet reads
+  and the release check, or explains why parts are held. Each tells the assistant never to approve or release a part
+  for you and to stop and ask wherever ecadlib asks you; it ends by sending you to ecadlib's page for the sign-off.
+- **Add ecadlib to Claude Desktop, Claude Code or Codex in one click.** The setup page has three new buttons next to Add to Altium and Add to KiCad: each shows what it would add to that assistant's settings and writes only when you press Write it (the old file kept as `.ecadlib-bak`, your other servers and comments untouched). There is also a Claude Desktop extension: `python3 scripts/build_mcpb.py` builds `ecadlib-<version>.mcpb`. See [docs/mcp.md](docs/mcp.md#installing-it-in-one-click).
+- **Your assistant can put the library into KiCad and your Altium DbLib folder.** Over MCP the library stopped in the
+  workspace: KiCad's tables and a DbLib folder needed `ecadlib kicad-install` or `ecadlib dblib-sync` at a terminal. The
+  new tools `kicad_install` and `altium_dblib_sync` first show what they would change (the KiCad versions found, the
+  library table rows and path variable, every file written, the parts left out and why), and change it only after
+  your yes on the ecadlib page, writing nothing but the files that list named. Both are in `--tools core`.
 - **MCP `altium_put_in`: an assistant hands parts to the Altium open on the same PC.** It goes through the ecadlib
   menu your own setup installed (Add to Altium, or `altium-menu install-menu`, which now notes its folder): `mpn`
   builds one part as *Add part from MPN* does, `bom` fills the library from a BOM in the workspace as *Fill the
@@ -189,6 +203,55 @@ From the 2026-11-23 code review. None of these was seen being used.
 - **Page numbers in a free read match what your assistant was shown.** A held part said "page 93" for a read of 6
   pages: messages name the datasheet's own pages while the read's pictures counted from 1. Each picture is now
   labelled with its datasheet page, and the feedback to a paid read names the page as that model was sent it.
+- **A part waiting for your assistant's read says so plainly.** `not_built`, review.md and "what was tried" showed
+  the raw "AssistantPending: ... (see READ_ME.md there)", pointing at the wrong folder. They now say which read it
+  waits for, and when a wider read was asked for, what the earlier answer fell short on.
+- **Free datasheet reads no longer loop on more pages that cannot help.** A maker's land that failed the land check
+  on a page the read already had was asked again with more and more pages (6, then 12, then 26 for one part), the same
+  failure each time. The part is now held at once, saying which page holds the land and what to check there, and a
+  read with more pages is never asked again for the same reasons. Such a read is listed as kind `wider`, not `first`.
+- **A missing olefile says what to install.** Without the olefile package, reading an Altium `.SchLib`, `.PcbLib`
+  or `.SchDoc` stopped with a bare "No module named 'olefile'": `ecadlib project` printed it as a warning and the MCP
+  server reported it as an internal error to send as a bug report. It now says plainly that olefile is missing and
+  to run `pip install olefile`; a missing package over MCP is no longer treated as a bug.
+- **A free datasheet read is no longer billed to the paid model in the cost table.** A read your own assistant made
+  over MCP was written to `cost.jsonl` and the review's cost table under the configured model's name (for example
+  `claude-opus-5-5`) with its price "n/a", so `--max-total-usd` refused the folder as unpriced. It now reads
+  "your assistant (free)", $0, and the table's total says how many reads were free.
+- **A broken datasheet PDF is no longer handed out as a read.** A PDF that does not open, or whose pages cannot be
+  drawn, was handed to your assistant as "read the pictures below" with no pictures, and an answer written from
+  nothing was accepted. It is now marked broken_pdf, the assistant is told to fetch it again, and no answer is taken.
+  `assistant_read` also keeps its page pictures under about 4 MB: pages left out are named, to ask for next.
+- **`assistant_answer` refuses what the build would refuse, naming the field.** A first read's answer is checked against the full output schema (a `pad_table` body as x/y/w/h is refused at `$.package.pad_table.body`), and a pad's own w/h or d now beats the pad table's default_pad, so shield slots are no longer drawn as the default's round pad.
+- **A footprint turned so pin 1 is upper left keeps its origin at the package centre.** The half turn was made about the middle of the pin centres, so an LED with 1.0 and 2.1 mm pads ended up with its origin 0.55 mm off the body.
+- **A drawing page whose only text is its dimension remark is sent** ("All dimensions are in mm, tolerance is ±0.1mm unless otherwise noted": XINGLIGHT XL-2835WWC-02 p7); a tape, reel or reliability page with the same remark is not.
+- **A ROHM drawing page headed "Physical Dimension Tape and Reel Information" is sent to the datasheet read**; it
+  was taken for a tape-and-reel page, so parts like BD33KA5WF were read without their package drawing.
+- **A height printed only as a nominal sets the 3D body's height**, with a note, instead of the family's default.
+- **A coaxial connector on KiCad's own land gets a symbol.** A U.FL, SMA or MMCX receptacle (designator J, P, X, CN or
+  CON) whose footprint came from KiCad's Connector_Coaxial library now gets KiCad's own Conn_Coaxial symbol, when that
+  symbol's footprint filter names the land and its pins 1 and 2 are exactly the land's pads, as a USB connector already
+  gets KiCad's USB symbol. Before, U.FL-R-SMT-1(01) built its footprint and was held with "no symbol model".
+- **A free datasheet read is told why its earlier answer was refused.** When your assistant's answer failed the checks
+  (a land that would not solder the lead it read, say), ecadlib asked for more pages and never said why, so the same
+  misread came back. STM32G071RBT6 was read twice with the land's 10.30 mm taken as centre to centre, then asked for
+  40 pages, and the assistant gave up. The next read's request now lists the checks' reasons, as a paid read's
+  feedback turn does, and `assistant_reads` shows them as `earlier_answer_refused`.
+- **A long pin table goes whole when its "(continued)" caption sits at the foot of the page.** ST's text layer puts
+  "Table 12. Pin assignment and description (continued)" after the rows, so only the table's first page was sent and
+  the STM32G071RBT6 read stopped at pin 17 with nothing built. Now the table's pages go together, as a table marked
+  at the top of its pages already did.
+- **The BOM's package picks the datasheet pages.** With no Footprint column, a read was asked for the part number's
+  package with no package named, so a long datasheet could send another package's drawing (STM32G071RBT6, "LQFP-64"
+  in the description: its WLCSP25 and UFQFPN48 pages). The description's package words ("LQFP-64", "VQFN-32 (RHB)")
+  now go with the request, and TI's "Generic package view" page of another package (RGE-24 for an RHB-32 part) is
+  no longer sent as this one's. An answer already saved is kept (also one your assistant wrote), and the cross-check
+  does not count the description as a check of its own.
+- **More symbols confirmed against the datasheet's own pin table.** Three things in TI's "Pin Functions" tables hid
+  pins from the free text-layer check, so a datasheet-read symbol waited for you: a description that wraps onto the
+  row and glues to the pin name ("ground terminal forGND 1"), a pin named like a BGA ball with two numbers ("L1 8,
+  9"), and the exposed pad printed by name only ("PGND PowerPAD"). TPS563201 and TPS63020 now confirm all their pins.
+- **Fuses built at the wrong size from the BOM's land.** Littelfuse 466, 468 and 469 chip fuses (1206) are now read from the part number like the 467 (0603), and Bourns MF-R / MF-RX / MF-RG / MF-RHT radial PolyFuses are held on a chip land. Found on real BOMs: 0468003.NR on an 0603 land and MF-R300 on an 1812 land were released.
 - **A librarian run with no API key uses the datasheet answers already saved.** Parts read earlier, by a paid
   read or by your assistant over MCP, said "needs datasheet reader (no API key)" on `librarian --refresh` without a
   key and lost the symbol and footprint the saved answer had built. They are built from the saved answer again, and
@@ -681,9 +744,30 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   the datasheets asks it, so the part is not left built from EasyEDA alone and skipped as done, never read (the app's
   free pass, priced but not read, still asks EasyEDA). What is fetched after the batch goes into `library.lock.json`
   too. Parts held on an earlier version are built again on the next run.
+- **A ball-grid read that names its balls only with their own numbers is not built with those names.** EPM240F100
+  in the 110-part paid run (2026-12-08): its datasheet is the MAX II family handbook, which prints no ball map, and the
+  read listed all 100 balls named "A1" to "K10", their own ball numbers. Every ball had a pin, so neither the pin-out
+  file finder (a read naming fewer than half the balls) nor the missing-balls check fired, and the symbol was built
+  with those names. A ball named only with its own number ("A1", "a-1", "A01", "(A1)", "Ball A1", "pin_a1"; not
+  "A1#", "IO_A1" or a port's bit such as "P1_0" on ball P10) now counts as unnamed, as a ball the read leaves out does:
+  the maker's pin-out file is looked for, the datasheet's real names are still checked against it, and with no file
+  the part is held, saying which ball is named with its own number. When a quarter of the package's balls or more are
+  named so, all of them count; fewer, and one keeps its name only when it can be a signal's: written bare ("A3"), no
+  other pin named the same, and a pin on another ball named with the same letters (an SRAM's address line A3 on ball
+  A3 among A0 to A17). The read's own words for the package never skip the check; only a package it calls a connector
+  or a pin header, whose contacts are named by their place, is left as it is, and another family only when its numbers
+  make a grid (a relay's coil A1/A2 among its contacts does not). With the file giving the pins, a second read is
+  compared with the first without the balls either names only with their own number.
+- The benchmark scorer reads a no-connect pin named "N/C" (Diodes' AL8860: "7 | N/C | No Connection") as KiCad's
+  "NC". It took the slash for a pin with two functions, N and C, and sorted them to "CN", so a symbol with the
+  datasheet's own name failed on that pin, and an "N/C" pin that KiCad's symbol leaves out counted as a wrong extra
+  pin. Only the score changes; no part is built differently.
 
 ### Changed
 
+- **Shorter MCP tool descriptions.** The tool list an assistant receives with every request is about 4,700
+  characters shorter (45,392 to under 40,700), with repeated and padded wording cut and each tool's title sent once. Every sentence about cost,
+  your yes, sign-off, what is held and what is refused over MCP is kept. This makes room for new tools.
 - **A package only the BOM names is held until something confirms it.** A line with a maker part number whose
   Footprint cell or description names the package was built on that package with nothing to say the BOM was right:
   on 589 real open-source BOMs, B130LAW-7-F (SOD-123) was built on the BOM's SOD-323, SS34FA on SMC, a 1206 fuse on

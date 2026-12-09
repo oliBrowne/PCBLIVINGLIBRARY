@@ -239,7 +239,13 @@ class DatasheetError(Exception):
 
 
 class AssistantPending(DatasheetError):
-    """[datasheet] reader = "assistant": the read's pages are in their folder and no answer.json is there yet."""
+    """[datasheet] reader = "assistant": the read's pages are in their folder and no answer.json is there yet. Its
+    text is the plain sentence a person and the assistant see (ds_assistant.pending_line); rid: the read's id (its
+    folder's name)."""
+
+    def __init__(self, msg, rid=None):
+        super().__init__(msg)
+        self.rid = rid
 
 
 class APIError(DatasheetError):
@@ -1181,6 +1187,19 @@ def message_text(msg):
                    if isinstance(b, dict) and b.get("type") == "text")
 
 
+def _schema_error(e):
+    """A jsonschema error -> "$.a.b: message", from the deepest error under it (e.context, skipping the bare type
+    errors of the other branches). A pad_table body given as x/y/w/h was refused as "{...the whole table...} is not
+    valid under any of the given schemas", cut at 200 characters before the field was named (MCP test 2026-12-04)."""
+    while e.context:
+        subs = [c for c in e.context if c.validator != "type"] or list(e.context)
+        e = max(subs, key=lambda c: len(c.absolute_path))
+    msg = e.message
+    if len(msg) > 160 and e.validator in ("anyOf", "oneOf", "additionalProperties", "type"):
+        r = repr(e.instance)                          # the message starts with the whole value: keep what it says of it
+        msg = (r[:60] + "..." + msg[len(r):]) if msg.startswith(r) else msg[:157] + "..."
+    return "$" + "".join(f"[{p}]" if isinstance(p, int) else f".{p}" for p in e.absolute_path) + ": " + msg
+
 # the feedback turn's line for an answer whose package.other_json came back empty ("x", "{}"): pin_count, the land, the
 # pins' places and a tab go there, so nothing of them was given (BCV61, C3D08060G, KBU4A, GBU4A, SM13B-GHS-TB: 12-07
 # benchmark run, each with the facts in its notes or on its pages). It asks for what is printed and lets the answer
@@ -1242,11 +1261,11 @@ def parse_message(msg):
         raise DatasheetError(f"response {bad} is not a finite number; rejected")
     try:
         import jsonschema
-        errs = [e.message for e in jsonschema.Draft202012Validator(output_schema()).iter_errors(ext)]
+        errs = [_schema_error(e) for e in jsonschema.Draft202012Validator(output_schema()).iter_errors(ext)]
     except ImportError:                               # same contract by hand: a missing field is an error, not a KeyError
         errs = [e for e in [check_shape(ext, output_schema())] if e]
     if errs:
-        raise DatasheetError(f"response does not match the output schema; rejected: {errs[0][:200]}")
+        raise DatasheetError(f"response does not match the output schema; rejected: {errs[0][:300]}")
     pkg = ext.get("package") if isinstance(ext.get("package"), dict) else {}
     for k in COUNT_FIELDS:                            # the schema has no maximum (a change to it re-keys the cache):
         v = pkg.get(k)                                # pin_count 100000000 ran for a minute and ran out of memory
@@ -1427,6 +1446,9 @@ def to_spec(pkg, part, datasheet, model, offset, review):
     review += [r for r in hrev if not r.endswith(": no value printed")]
     if h and "max" in h:
         spec["height_max"] = h["max"]
+    elif h and "nom" in h:                            # SK6812-EC20 0.65 mm got a 1.10 mm body (2026-12-05)
+        spec["height_max"] = h["nom"]
+        review.append(f"height_max: only a nominal height ({h['nom']:g} mm) is printed; the 3D body uses it")
     elif h:
         unres.append("height_max")
     if "height_max" not in spec:                      # TLP2361 (2026-10-19) was held "left height_max unresolved"
@@ -2932,6 +2954,73 @@ def merge_pins(spec, pins, review):
     return out
 
 
+PLACEHOLDER_SHARE = 4   # 1 in 4 of the package's balls or more named only with their own number: a read with no ball map
+_BALL_KEY = re.compile(r"([A-Z]{1,2})0*([1-9][0-9]{0,2})")
+_PLACEHOLDER = re.compile(r"(?:(?:BALL|PIN|PAD|BGA|BUMP)[\s_:#-]*)?([A-Z]{1,2})[\s_-]?0*([1-9][0-9]{0,2})", re.I)
+_BARE_BALL = re.compile(r"[A-Z]{1,2}[0-9]{1,3}")        # "A3", "D15", "P13" as written: a name a signal can have
+
+
+def _ball_key(s):
+    """A ball's number as one spelling ("a01" -> "A1"), or None when s is not one."""
+    m = _BALL_KEY.fullmatch(str(s if s is not None else "").strip().upper())
+    return m.group(1) + m.group(2) if m else None
+
+
+def _named_as_ball(num, name):
+    """A pin name that is only the ball's own number: "A1", "a-1", "A 01", "Ball A1", "pin_a1", "(A1)" for ball A1.
+    A separator only between the letters and the digits, a word (Ball, Pin, Pad, BGA, Bump) only before them: not
+    "A1#", "~{A1}", "/A1", "IO_A1", nor "P1.0" or "P1_0" on ball P10 (a port's bit)."""
+    k = _ball_key(num)
+    if k is None or not isinstance(name, str):
+        return False
+    s = name.strip()[:40]
+    if len(s) > 2 and (s[0], s[-1]) in (("(", ")"), ("[", "]")):
+        s = s[1:-1].strip()
+    m = _PLACEHOLDER.fullmatch(s)
+    return bool(m) and m.group(1).upper() + m.group(2) == k
+
+
+def placeholder_balls(pins, count):
+    """The numbers of a ball-grid read's pins named only with their own ball number (_named_as_ball) -> a set. Such
+    balls are unnamed, as balls a read leaves out are. All of them when they are a quarter or more of the package's
+    `count` balls (PLACEHOLDER_SHARE); else each one unless it can be a signal's name: written bare ("A3"), no other
+    pin named the same, and another pin's bare name of the same letters on another ball (an SRAM's address line A3 on
+    ball A3 among A0 .. A17; K9 and K10 named "K9" and "K10" among other names are placeholders).
+    110-part paid run 2026-12-08: EPM240F100's datasheet is the MAX II family handbook, which prints no ball map, and
+    its read named all 100 balls "A1" .. "K10"; every ball had a pin, so neither the pin-out file finder
+    (Reader._pinout_pins) nor the missing-balls check fired, and the symbol was built with those names."""
+    rows = [p for p in pins or () if isinstance(p, dict)]
+    ph = {str(p.get("num")).strip() for p in rows if _named_as_ball(p.get("num"), p.get("name"))}
+    if not ph or PLACEHOLDER_SHARE * len(ph) >= (count or 0):
+        return ph
+    from collections import Counter
+    name = lambda p: p.get("name").strip() if isinstance(p.get("name"), str) else ""
+    seen = Counter(name(p).upper() for p in rows)
+    bare = {name(p).rstrip("0123456789") for p in rows
+            if str(p.get("num")).strip() not in ph and _BARE_BALL.fullmatch(name(p))}
+    return {n for p in rows for n in [str(p.get("num")).strip()] if n in ph and not (
+        _BARE_BALL.fullmatch(name(p)) and seen[name(p).upper()] == 1 and name(p).rstrip("0123456789") in bare)}
+
+
+def _placeholder_note(ph, pins):
+    """The words a "pins missing" line adds for the balls placeholder_balls() found (messages: symbol.ball_placeholders)."""
+    x = min(ph, key=lambda b: (len(b), b))
+    said = next((p["name"].strip() for p in pins or () if isinstance(p, dict) and str(p.get("num")).strip() == x
+                 and _named_as_ball(p.get("num"), p.get("name"))), x)
+    return f"; {len(ph)} of them named only with their own ball number, as ball {x} '{said}': a placeholder, not a name"
+
+
+def _ball_grid(nums):
+    """Pin numbers that make a ball grid: 4 balls or more (A1, B2 ...) over 2 rows and 2 columns or more, and plain
+    numbers for a quarter of the pins at most. A relay's coil A1/A2 (a latching one's B1/B2 too) among its contacts
+    11, 12, 14, or a SIM holder's C1 .. C8 in one row, are no grid: names like their numbers are theirs."""
+    balls = [(re.match(r"[A-Z]+", x).group(), x.lstrip("ABCDEFGHJKLMNPRSTUVWXYZ")) for x in map(str, nums)
+             if GRID_PIN.fullmatch(x)]
+    plain = sum(str(x).isdigit() for x in nums)
+    return len(balls) >= 4 and len({r for r, _ in balls}) >= 2 and len({c for _, c in balls}) >= 2 and \
+        4 * plain <= len(nums)
+
+
 def check_pins(spec, ext, review):
     n, pins, rows = spec.get("pin_count"), ext["pins"], ext["pin_table"]["rows"]
     nums = [p["num"] for p in pins]
@@ -2951,16 +3040,28 @@ def check_pins(spec, ext, review):
         if balls:
             order = {b: i for i, b in enumerate(balls)}
             key = lambda s: (s not in order, order.get(s, 0), s)
-            miss, extra = sorted(set(balls) - set(nums), key=key), sorted(set(nums) - set(balls), key=key)
+            ph = placeholder_balls(pins, len(balls))   # balls named only with their own number: not named
+            named = {x for x in nums if str(x).strip() not in ph}
+            miss, extra = sorted(set(balls) - named, key=key), sorted(set(nums) - set(balls), key=key)
             if miss:
                 review.append(f"symbol: pins missing {miss[:20]}{' ...' if len(miss) > 20 else ''} (balls of the "
-                              f"{spec['rows']} x {spec['cols']} grid with no symbol pin)")
+                              f"{spec['rows']} x {spec['cols']} grid with no symbol pin"
+                              f"{_placeholder_note(ph, pins) if ph else ''})")
             if extra:
                 review.append(f"symbol: pins not on the footprint {extra[:20]}{' ...' if len(extra) > 20 else ''} "
                               f"(the footprint's balls are {balls[0]}..{balls[-1]})")
             return
+    kind = spec.get("package_type")
     grid = all(x.isdigit() or GRID_PIN.fullmatch(x) for x in nums) and any(GRID_PIN.fullmatch(x) for x in nums) \
-        and spec.get("package_type") not in LINEAR_TYPES
+        and kind not in LINEAR_TYPES
+    # balls named only with their own number are no names: a ball-grid read with no rows/cols (even with a pad numbered
+    # otherwise, "EP"), or another family's whose numbers make a grid (not a connector's, a relay's coil A1/A2)
+    if kind == "bga" or grid and kind not in ("connector", "pin_header") and _ball_grid(nums):
+        ph = placeholder_balls(pins, n if isinstance(n, int) else len(nums))
+        if ph:                                         # named only with their own number: no names for the symbol
+            shown = sorted(ph, key=lambda b: (len(b), b))
+            review.append(f"symbol: pins missing {shown[:20]}{' ...' if len(shown) > 20 else ''} (balls of the "
+                          f"package with no name{_placeholder_note(ph, pins)})")
     if grid:                                           # ball grid (A1, B2, ...) of a family added to the schema later
         if n is not None and len(set(nums)) != n:
             review.append(f"symbol: {len(set(nums))} ball names, pin_count {n}")
@@ -5589,7 +5690,16 @@ def read_hold(res, fp_from_read=True):
     own numbers, so only the symbol's checks count."""
     from . import ds_route as DR
     hold = DR.hold_reasons(res, fp_from_read)
-    return f"{HELD_FAILED}: {'; '.join(hold[:3])[:400]}" if hold else None
+    if not hold:
+        return None
+    said = "; ".join(hold[:3])
+    stop = (((res.get("sidecar") or {}).get("route") or {}).get("stopped")) if isinstance(res, dict) else None
+    if isinstance(stop, dict) and stop.get("why") and (not stop.get("land") or
+                                                       any(str(h).startswith("land pattern:") for h in hold)):
+        # the route ended here because more pages could not help (Reader._wider_futile): say so, and where to look
+        said = said if len(said) <= 300 else said[:300].rsplit(" ", 1)[0] + " ..."
+        return f"{HELD_FAILED}: {said}. {stop['why']}"
+    return f"{HELD_FAILED}: {said[:400]}"
 
 
 def cross_check_review(cc):
@@ -6353,7 +6463,9 @@ class Reader:
         count = len(grid) if grid else spec.get("pin_count")
         if not isinstance(count, int) or count < 4:
             return ext, []
-        named = {str(p.get("num") or "").strip().upper() for p in ext.get("pins") or []}
+        ph = placeholder_balls(ext.get("pins"), count)    # balls named only with their own number: not named
+        mine = [p for p in ext.get("pins") or [] if str(p.get("num")).strip() not in ph]
+        named = {str(p.get("num") or "").strip().upper() for p in mine}
         if sum(FA.ball_index(b) is not None for b in named) >= count / 2:
             return ext, []                            # the datasheet's own ball table: read, never replaced
         codes = OD.mpn_package_codes(part, (f"BGA{count}",))
@@ -6361,7 +6473,7 @@ class Reader:
             return ext, []
         st = self._pinout_candidates(job, codes)
         why, read, refused = list(st["tried"]), [], set()
-        own = [(str(p.get("num") or "").strip().upper(), p.get("name")) for p in ext.get("pins") or []]
+        own = [(str(p.get("num") or "").strip().upper(), p.get("name")) for p in mine]
         for data, url, how, origin, _ in st["files"]:
             try:
                 got = PF.read(data, part, codes, count, grid=grid)
@@ -6751,7 +6863,9 @@ class Reader:
         try:
             ext = parse_message(rec["message"])
             res = process(ext, job["part"], job["url"], rec.get("model") or job["model"], job["offset"], rec["message"],
-                          facts=job.get("facts"), tables=job.get("tables"), package=job.get("package"))
+                          facts=job.get("facts"), tables=job.get("tables"),
+                          package=job.get("bom_package", job.get("package")))
+            # the BOM's footprint only: a BOM description's package words pick the pages, never evidence a check trusts
         except DatasheetError as e:
             return "failed", [str(e)], None
         kind, why = DR.assess(res)
@@ -6772,6 +6886,9 @@ class Reader:
                                                 "served": (rec.get("message") or {}).get("model"),
                                                 "usage": (rec.get("message") or {}).get("usage") or rec.get("usage")}]
             nxt = self.router.next_step(job["rung"], job["level"], len(job["levels"]), kind, len(done))
+            stop = self._wider_futile(job, nxt, kind, why, res, done) if "message" in rec else None
+            if stop:                                  # more pages could not fix it: held on this answer, saying why
+                nxt = None
             best = job["route"].get("best")           # [rank, rung, level, answer no.] of the best answer so far
             more = self._package_retry(job, res, done) if nxt is None and "message" in rec else None
             if more is not None:                      # the read left the footprint's dimensions blank and the
@@ -6780,16 +6897,49 @@ class Reader:
             if nxt is None:
                 if best and tuple(best[0]) > rank:    # CY14U256LA-BA: the whole-PDF read came back with no pins and no
                     job = self._at(job, best[1], best[2])  # grid ("x"), after a 5-page read that had them: keep that one
-                    job["route"] = dict(job["route"], attempts=done, kept=f"answer {best[3]} (a later one was worse)")
+                    job["route"] = dict(job["route"], attempts=done, kept=f"answer {best[3]} (a later one was worse)",
+                                        **({"stopped": stop} if stop else {}))
                     job["final"] = True
                     return job
                 job["route"]["attempts"] = done
+                if stop:
+                    job["route"]["stopped"] = stop
                 job["final"] = "message" in rec
                 return job
             if best is None or rank > tuple(best[0]):
                 best = [list(rank), job["rung"], job["level"], len(done)]
             job = self._at(dict(job, route=dict(job["route"], attempts=done, best=best),
                                 earlier_keys=job.get("earlier_keys", []) + [job["key"]]), *nxt)   # (Reader.answered)
+
+    def _wider_futile(self, job, nxt, kind, why, res, done):
+        """Free reads ([datasheet] reader = "assistant"): when the route's next step, the same reader with more pages,
+        could not help -> {"why": what to tell, "land": whether it is about the maker's land}; else None. More pages
+        help an answer that left something out, not one whose values fail a check on a page it already read
+        (DRV8316CRRGFR, MCP end-to-end test 2026-12-07: TI's land read as outer ends when the drawing dimensions pad
+        centres was asked again with 6, 12 and then 26 pages, the same failure each time). So no wider read when:
+          - the answer before this one, with fewer pages, fell short with the same verdict and reasons: the wider read
+            changed nothing, so the next one would not either;
+          - every check that holds this answer is on the maker's land and its page was among the pages read: the
+            land's values are on that page and nowhere else.
+        The part is then held on this answer, and read_hold says why and where to look. Another model (a rung up)
+        is never stopped here, nor a paid route: its last answer gets the feedback turn with the checks' errors."""
+        if self.assistant is None or not nxt or nxt[0] != job.get("rung") or nxt[1] <= job.get("level", 0) or not why:
+            return None
+        prev = done[-2] if len(done) >= 2 else None
+        if isinstance(prev, dict) and prev.get("verdict") == kind and list(prev.get("why") or []) == list(why[:4]):
+            return {"why": f"no read with more pages was asked for: the read before this one ({prev.get('pages')} pages) "
+                           "fell short the same way, so more pages would not change it", "land": False}
+        from . import ds_route as DR
+        hard = DR.hard_failures(why, (res or {}).get("spec"))
+        if kind != "failed" or not hard or not all(str(w).startswith("land pattern:") for w in hard):
+            return None
+        lp = self._land_pages(job)
+        if not lp:                                    # the land's page was not sent (or can't be told): more may help
+            return None
+        return {"why": f"no read with more pages was asked for: the maker's land is on page{'s' if len(lp) > 1 else ''} "
+                       f"{', '.join(map(str, lp[:4]))} of the datasheet, which this read already had, so more pages "
+                       "would not change it. Look at that land again (are its spans measured between pad centres or "
+                       "across the pads' outer ends?) and fix the read", "land": True}
 
     def _package_retry(self, job, res, done):
         """The route ended on an answer that leaves a dimension the footprint needs blank (build_blockers, or a
@@ -6843,12 +6993,14 @@ class Reader:
 
     def _result(self, job, rec):
         ext = parse_message(rec["message"])
-        own = [[p.get("num"), p.get("name")] for p in ext.get("pins") or [] if isinstance(p, dict)]
+        own = [[p.get("num"), p.get("name")] for p in ext.get("pins") or []   # (the balls the datasheet names: the
+               if isinstance(p, dict) and not _named_as_ball(p.get("num"), p.get("name"))]   # cross-check compares those)
         ext, pin_lines = self._pinout_pins(job, ext)
         # the job's pages, as _judge reads them: its cache key holds them, while a record's page_offset can be 0 (a batch
         # answer collected by a run without this part, from a state file with no 'sent', or adopted after a lost create)
         res = process(ext, job["part"], job["url"], rec.get("model") or self.model, job["offset"], rec["message"],
-                      facts=job.get("facts"), tables=job.get("tables"), package=job.get("package"))
+                      facts=job.get("facts"), tables=job.get("tables"),
+                      package=job.get("bom_package", job.get("package")))   # (the BOM's footprint only, as above)
         active_low_from_pdf(res, job)
         res["needs_review"] += pin_lines
         fig = str((ext.get("pin_table") or {}).get("figure") or "")
@@ -6932,7 +7084,7 @@ class Reader:
             self.assistant_asked.add(here.name)
             if msg is None:
                 d = DA.request(self.assistant, ajob)
-                raise CC.Unavailable(f"waiting for your assistant's second read: {d.name} (see READ_ME.md there)")
+                raise CC.Unavailable(f"waiting for your assistant's second read: {d.name} (in datasheet/assistant/)")
             _own_second_read(msg, body, self.assistant, here, job)
             CC.parse(msg)                             # (kept only once it reads: a fixed answer.json is read again)
             self.results.put(key, {"key": key, "part": job["part"], "url": job.get("url", ""), "model": "assistant",
@@ -7117,9 +7269,13 @@ class Reader:
             raise
         rec = dict(base, message=msg)
         self.results.put(job["key"], rec)
-        kind = self._judge(job, rec)[0] if "rung" in job else "ok"
+        kind, why, res = self._judge(job, rec) if "rung" in job else ("ok", [], None)
+        nx = step(kind)
+        if nx and self._wider_futile(job, nx, kind, why, res, list((job.get("route") or {}).get("attempts") or [])
+                                     + [{"verdict": kind, "why": why[:4], "pages": self._pages_sent(job)}]):
+            nx = None                                 # (as _walk: the route ends here)
         self.ledger.add(DR.attempt_record(job["part"], job.get("name"), model, msg, via, self._pages_sent(job),
-                                          job.get("n_pages"), kind, label(step(kind))))
+                                          job.get("n_pages"), kind, label(nx)))
         return rec
 
     def read_now(self, job, _guarded=False):
@@ -7214,7 +7370,7 @@ class Reader:
             self.assistant_asked.add(DA.folder(self.assistant, job).name)
             if msg is None:
                 d = DA.request(self.assistant, job)
-                raise AssistantPending(f"waiting for your assistant to read it: {d} (see {DA.README} there)")
+                raise AssistantPending(DA.pending_line(self.assistant, job, d), rid=d.name)
             return msg
         from .llm import run as LR
         inf = self.info(job.get("model") or self.model)
@@ -8029,6 +8185,8 @@ def fill_plan(plan, reader, rules=None, log=print, parts=None):
         try:
             r.src_datasheet(st, it, ln, {}, L.passive_kind(it), mpn, it["footprint"].get("ref") or AL.lib_name(it["name"]),
                             it["symbol"].get("ref") or it["name"])
+        except AssistantPending as e:                 # waiting, not failed: said plainly (as the librarian says it)
+            st["tried"].append(f"datasheet: {e}")
         except Exception as e:
             st["tried"].append(f"datasheet: failed ({type(e).__name__}: {e})")
             L.checks_cut_short(st, had, "datasheet", e)       # review 2026-12-06 (R1): as Run.resolve does

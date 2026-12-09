@@ -1791,7 +1791,10 @@ class Run:
                 getattr(self, f"src_{s}")(st, item, ln, row, kind, mpn, fp_name, sym_name)
             except Exception as e:            # one bad source or part must not stop the run
                 msg = cost_hint(str(e)) if s == "datasheet" else str(e)
-                st["tried"].append(f"{s}: failed ({type(e).__name__}: {msg}{_where(e)})")
+                if isinstance(e, D.AssistantPending):   # no failure: the read waits for your assistant, said plainly
+                    st["tried"].append(f"{s}: {e}")     # (it was "failed (AssistantPending: ...)": e2e 2026-12-07)
+                else:
+                    st["tried"].append(f"{s}: failed ({type(e).__name__}: {msg}{_where(e)})")
                 checks_cut_short(st, had, s, e)
         if id(st) not in self.__dict__.get("_easyeda_after", {}):   # (a part EasyEDA is asked for after the batch
             for k in ("easyeda_answer", "easyeda_mismatch", "easyeda_lcsc"):   # keeps them till then; the run's own
@@ -2850,10 +2853,12 @@ class Run:
         return True
 
     def land_symbol(self, st, fp_src, pads, designator, desc):
-        """KiCad's own generic symbol for one of KiCad's own lands -> ('Lib:Name', chain, why) or None. Two cases, both
+        """KiCad's own generic symbol for one of KiCad's own lands -> ('Lib:Name', chain, why) or None. Three cases, all
         with nothing left to choose: a USB / HDMI connector, whose land's pads carry the standard's contact names (A1 ..
         B12, S1): the one symbol named like the land whose footprint filter names it and whose pins are exactly those
-        pads; and a one-contact (SPST) switch on a land with pads 1 and 2: KiCad's SW_Push, either way round."""
+        pads; a coaxial connector (U.FL, SMA, MMCX) on a land with pads 1 and 2: KiCad's Conn_Coaxial when its filter
+        names the land (KiCad numbers the centre conductor 1 and the shield 2 on both); and a one-contact (SPST) switch
+        on a land with pads 1 and 2: KiCad's SW_Push, either way round."""
         parts = str(fp_src or "").split(":")
         if len(parts) != 3 or parts[0] != "kicad" or not pads:
             return None
@@ -2863,6 +2868,9 @@ class Run:
             names = [n for n, libs in self.kicad().symbols.items() if "Connector" in libs]
             cands, why = [f"Connector:{n}" for n in land_symbol_names(parts[2], names)[:12]], \
                 "KiCad's symbol for this land: its footprint filter names it and its pins are exactly the land's pads"
+        elif parts[1] == "Connector_Coaxial" and set(pads) == {"1", "2"} and refs and refs <= {"J", "P", "X", "CN", "CON"}:
+            cands, why = ["Connector:Conn_Coaxial"], \
+                "KiCad's coaxial connector symbol: its footprint filter names this land and its pins (1 centre conductor, 2 shield) are exactly the land's pads"
         elif parts[1].startswith("Button_Switch") and set(pads) == {"1", "2"} and refs and refs <= {"SW", "S", "BTN", "K"} \
                 and one_contact(desc, parts[2]):
             cands, why = ["Switch:SW_Push"], "one contact between pads 1 and 2, either way round"
@@ -3070,6 +3078,43 @@ class Run:
             return None
         return {m.group(1) for m in re.finditer(r'\(pad\s+"([^"]*)"\s+(smd|thru_hole|connect)\b', text) if m.group(1)}
 
+    @staticmethod
+    def saved_read(rd, job):
+        """An answer saved for this read: in the result cache, or (reader = "assistant") an answer.json your assistant
+        wrote for this very request, which reaches the result cache only once the read runs (measured 2026-12-01: 7
+        parts of 31 read under the plain hint asked to be read again when the description's package was added)."""
+        if rd.answered(job):
+            return True
+        if getattr(rd, "assistant", None) is None:
+            return False
+        from . import ds_assistant as DA
+        for k in [job.get("key"), *job.get("earlier_keys", [])]:
+            try:
+                if k and DA.answer(rd.assistant, dict(job, key=k)) is not None:
+                    return True
+            except Exception:                         # a broken answer.json is still an answer to this request
+                return True
+        return False
+
+    @staticmethod
+    def read_job(rd, st, item, ln, mpn, urls, fp_name, maker):
+        """The datasheet read's job. Its package hint is the footprint name; when that names no package (no Footprint
+        column: it is the part's own name) and the BOM's description does ("Cortex-M0+ MCU, LQFP-64"), the description's
+        package words are added, so the pages sent are that package's and the read is asked for that package's drawing
+        (clear-rate run 2026-12-01: STM32G071RBT6 was sent its WLCSP25 and UFQFPN48 pages, MSP430FR2633IRHBR an RGE24
+        page; neither read could find its drawing). An answer already saved under the plain hint is kept, so no read is
+        asked or paid for twice. The cross-check's "BOM package" stays the footprint name (job["bom_package"]): words in
+        a description are no independent source for it."""
+        def make(hint):
+            return rd.job(mpn or item["name"], urls, hint, name=item["name"], fp_needed=not st["footprint"],
+                          mpn=mpn or None, maker=maker)
+        job = make(fp_name)
+        words = description_package(item, ln, fp_name)
+        if words and not Run.saved_read(rd, job):
+            job = make(f"{fp_name} ({words})")
+        job["bom_package"] = fp_name
+        return job
+
     def src_datasheet(self, st, item, ln, row, kind, mpn, fp_name, sym_name):
         st["tried"] = [t for t in st["tried"] if "waiting for your OK to read it with AI" not in t   # asked again now
                        and "your [datasheet] folder" not in t]     # said below as the folder is now (`batch PLAN`)
@@ -3115,8 +3160,7 @@ class Run:
             # --offline: an answer already cached, else none (reader = "assistant" sends nothing anywhere: its reads
             # are still asked for offline, from a PDF already downloaded or saved; MCP assistant_reads, 2026-12-01)
             try:
-                job = rd.job(mpn or item["name"], urls, fp_name, name=item["name"], fp_needed=not st["footprint"],
-                             mpn=mpn or None, maker=maker)
+                job = self.read_job(rd, st, item, ln, mpn, urls, fp_name, maker)
                 job["search_package"] = case_land(search_case(row)) or ""   # an independent source (crosscheck)
                 job["search_description"] = str(row.get("src_description") or "")   # the part's kind (pin_drawing)
                 job["search_case"], job["bom_text"] = search_case(row), str(item.get("description") or "")   # (bridge_land)
@@ -3164,8 +3208,7 @@ class Run:
             rd._recollected = True
             rd.recollect()
         refused_before = self.reading(st)             # (a link that no longer gives a PDF at all: said no more)
-        job = rd.job(mpn or item["name"], urls, fp_name, name=item["name"], fp_needed=not st["footprint"],
-                     mpn=mpn or None, maker=maker)
+        job = self.read_job(rd, st, item, ln, mpn, urls, fp_name, maker)
         job["search_package"] = case_land(search_case(row)) or ""   # an independent source (crosscheck)
         job["search_description"] = str(row.get("src_description") or "")   # the part's kind (pin_drawing)
         job["search_case"], job["bom_text"] = search_case(row), str(item.get("description") or "")   # (bridge_land)
@@ -4487,6 +4530,19 @@ PINOUT_FILE = re.compile(r"^the pins came from the maker's pin-out file ")
 WORD_ONLY = re.compile(r"cross-check agreed once a difference was set aside: package type read (?:chip|molded), other "
                        r"source (?:chip|molded): a word only, the pads are built from the maker's land; check it on the "
                        r"drawing")
+
+
+def description_package(item, ln, fp_name):
+    """The BOM description's words that name the package ("LQFP-64", "VQFN-32 (RHB)", "SO-8 PowerPAD (DDA)"), when the
+    footprint name names none -> text or ''. One comma-separated phrase of the description, as written."""
+    from . import ds_route as DR
+    if DR.package_tokens(str(fp_name or "")):
+        return ""
+    for d in dict.fromkeys(str(x) for x in (item.get("description"), (ln or {}).get("description")) if x):
+        for seg in re.split(r"[,;]", d):
+            if DR.package_tokens(seg) and len(seg.strip()) <= 60:
+                return seg.strip()
+    return ""
 
 
 POLAR_GENERIC = re.compile(r"(?i)(?:^|:)(?:C_Polarized\w*|CP(?:_Small)?\w*|D|D_Small|LED\w*)$")

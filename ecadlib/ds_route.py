@@ -50,14 +50,22 @@ _COUNT_FAM_RX = re.compile(r"(?<![A-Z0-9.])(\d{1,3})[ \t]?-?[ \t]?(?:PIN|LEAD|BA
 _COUNT_RX = re.compile(r"(?<![\d.])(\d{1,3})\s?-?\s?(?:pin|lead|ball|terminal)s?\b", re.I)
 _DWG_ID = re.compile(r"(?<![A-Z0-9-])([A-Z]{1,4})(0\d{3})[A-Z](?![A-Za-z0-9])")   # TI drawing numbers: D0014A, RGE0024B
                                                                                 # (pins padded to 4 digits: never UCC1895J)
+# TI's "GENERIC PACKAGE VIEW" page names its package by designator and pin count only ("RGE 24 VQFN - 1 mm max height"),
+# with no drawing number: MSP430FR2633IRHBR (clear-rate run 2026-12-01) was sent the RGE-24 view, not its RHB-32 outline
+_GENERIC_VIEW = re.compile(r"(?:^|height)([A-Z]{1,4}) (\d{1,3})(?![\d.])", re.M)   # (on such a page only)
 _SEC_NO = re.compile(r"^\s*(?:\d+(?:\.\d+)*\.?|[A-Z]\.\d+(?:\.\d+)*)\s+")   # "6 ", "6.2 ", "62.1. ", "A.3 "
 CONTINUED = re.compile(r"\bcontinued\b|\(cont(?:\.|inued)?\)", re.I)
 THREE_PIN = {"SOT23", "SOT323", "SOT523", "SOT416", "SOT346", "SC59", "SC70", "SC75", "SC89", "TO92", "SOT89"}
 OUTLINE_FAMS = {"SOT", "SOD", "SC", "TO", "DO", "TO252", "TO263"}             # first number names the outline, not pins
+# the remark under a drawing: on an image-only drawing (XINGLIGHT XL-2835WWC-02 p7) it is the page's only text
+DIM_REMARK = re.compile(r"all (?:linear )?dimensions are in (?:mm|millimet)|"
+                        r"tolerance is\s*[±+]\s*\d*\.?\d+\s*mm unless otherwise (?:noted|specified)", re.I)
+NOT_DRAWING = re.compile(r"\btape\b|\breels?\b|carrier|emboss|packing|packaging|reliability", re.I)   # same remark
 CATS = {
     "drawing": re.compile(r"package (outline|drawing|dimensions?|information|details)|outline dimensions?|dimensions shown in|mechanical (data|drawing|"
                           r"dimensions?)|physical dimensions?|shape (&|and) dimensions|case outline|packaging information|"
-                          r"dimensions\s*(-|in)\s*(mm|millimet)|chip resistor outlines|package profile|外形尺寸|封装尺寸", re.I),
+                          r"dimensions\s*(-|in)\s*(mm|millimet)|chip resistor outlines|package profile|外形尺寸|封装尺寸|"
+                          + DIM_REMARK.pattern, re.I),
     "land": re.compile(r"land pattern|board layout|etch and via\s+pattern|"
                        r"thermal (?:pad areas?|lands?)\b(?=[\s\S]{0,80}?\d\s*(?:mm|mils?)?\s*[x×]\s*\d)|"   # PowerPAD lands in
                        # prose, with a size ("Thermal Land 299 mils x 510 mils", OPA569DWP p19), not layout advice
@@ -85,10 +93,18 @@ STOP = {"ACTIVE", "NRND", "OBSOLETE", "ROHS", "GREEN", "LEVEL", "TAPE", "REEL", 
         "PCS", "QTY", "PART", "NUMBER", "DEVICE", "PACKAGE", "PINS", "PIN", "TYPE", "TEMP", "RANGE"}
 
 
+# a drawing page that also holds the reel box: ROHM's "Physical Dimension Tape and Reel Information" (BDxxKA5 p13,
+# daily test 2026-12-03, its only drawing page, was never sent)
+_DWG_AND_REEL = re.compile(r"(?:physical dimensions?|package (?:outline|drawing|dimensions?)|outline dimensions?)"
+                           r"[ \t,/&]*(?:and[ \t]+)?tape and reel", re.I)
+
+
 def _noise(t, vs=()):
     """A tape-and-reel / revision / notice page. "Tape and Reel" on a line that names this part is an ordering-guide
     row ("ADAU1702JSTZ-RL ... 48-Lead LQFP in 13" Tape and Reel"), not the subject of the page: ADAU1702 p52 holds
     the drawing above it."""
+    if _DWG_AND_REEL.search(t):
+        return False
     rows = None
     for m_ in NOISE.finditer(t):
         if m_.group(0).lower() != "tape and reel":
@@ -727,6 +743,9 @@ def page_scores(texts, part=None, package=None, marks=None):
         t = norm_text(raw)
         one = _SPACES.sub(" ", t)                     # "OUTLINE  DIMENSIONS": a heading set in spaced type (LTV-352T)
         s = {c: min(2, len(rx.findall(one))) * (3 if c != "ordering" else 2) for c, rx in CATS.items()}
+        if s["drawing"] and all(DIM_REMARK.fullmatch(m_.group(0)) for m_ in CATS["drawing"].finditer(one)):
+            # the dimension remark alone counts once, and not on a tape, reel or reliability page, which prints it too
+            s["drawing"] = 0 if NOT_DRAWING.search(t) else 3
         for c, rx in TABLE.items():
             if rx.search(t) and (c != "drawing" or (DIM_SYMS.search(t) and re.search(r"\bmm\b|millimet|\binch", t, re.I))):
                 s[c] += 2                             # a dimension table: min/max with A1/D1/E1/b/e and a length unit
@@ -742,7 +761,9 @@ def page_scores(texts, part=None, package=None, marks=None):
         s["other"] = bool(ptoks) and not s["own"] and bool(own or codes)
         s["solo"] = s["own"] and len(ptoks) <= 1      # names this package and no other
         dwg = {m_.group(1): int(m_.group(2)) for m_ in _DWG_ID.finditer(t)}   # (as printed: "heightD0014A")
-        mech = s["drawing"] or s["land"] or TABLE["drawing"].search(t)
+        if "GENERIC PACKAGE VIEW" in t:                 # "RGE 24 VQFN", "VQFN - 1 mm max heightRHB 32"
+            dwg.update((m_.group(1), int(m_.group(2))) for m_ in _GENERIC_VIEW.finditer(t))
+        mech = s["drawing"] or s["land"] or TABLE["drawing"].search(t) or "GENERIC PACKAGE VIEW" in t
         if dwg and desig:                             # TI drawing numbers (D0014A, NS0014A): SOIC-14 and SOP-14 are
             if set(dwg) & desig:                      # both "SO14", the designator tells them apart
                 s["own"], s["other"], s["solo"] = True, False, len(dwg) == 1
@@ -855,6 +876,8 @@ def _rank(s, cat):
 
 TIED_IMAGES = 3             # more image-only drawing pages sent when they tie with the best one
 PIN_TABLE_EXTRA = 6         # pages a "(continued)" pin table may run past the page budget
+_TABLE_NO = re.compile(r"\bTable\s+(\d+(?:[-.]\d+)?)\.?\s", re.I)
+_CAPTION_CONT = re.compile(r"\bTable\s+(\d+(?:[-.]\d+)?)\.?\s[^\n]{0,120}?(?:\bcontinued\b|\(cont(?:\.|inued)?\))", re.I)
 
 
 def pick_pages(texts, budget, part=None, package=None, marks=None, first=None):
@@ -924,14 +947,20 @@ def pick_pages(texts, budget, part=None, package=None, marks=None, first=None):
         # p29 figure, live benchmark 2026-10-21: only the figure was sent, the read had no pins); another package's
         # page between (the BGA outline) is stepped over once
         skipped = False
+        tables = set(_TABLE_NO.findall(norm_text(texts[p])))     # the tables this pin page starts or holds
         for j in range(p + 1, min(len(rows), p + 9)):
             t = norm_text(texts[j])
             if rows[j]["other"] and not skipped:
                 skipped = True
                 continue
-            if rows[j]["other"] or not (TABLE["pinout"].search(t) or CONTINUED.search(t[:300])):
+            # "Table 12. Pin assignment and description (continued)" anywhere on the page, for a table the run already
+            # holds: ST's text layer puts the caption after the rows (STM32G071RBT6 p43-48, clear-rate run 2026-12-01:
+            # the 64-pin table's first rows were sent, the read stopped at pin 17 and built nothing)
+            cont = CONTINUED.search(t[:300]) or any(m.group(1) in tables for m in _CAPTION_CONT.finditer(t))
+            if rows[j]["other"] or not (TABLE["pinout"].search(t) or cont):
                 break
-            if len(keep) >= budget and j + 1 not in keep and extra < PIN_TABLE_EXTRA and CONTINUED.search(t[:300]):
+            tables |= set(_TABLE_NO.findall(t))
+            if len(keep) >= budget and j + 1 not in keep and extra < PIN_TABLE_EXTRA and cont:
                 keep.append(j + 1)                    # a pin table marked "(continued)" goes in whole, past the
                 why.setdefault(j + 1, []).append("pin table (continued, over the page budget)")   # budget (MSP430
                 extra += 1                            # F5333IZQW: a 7-page ball table, 3 pages sent, 66 balls unnamed)
@@ -1625,10 +1654,18 @@ def billed_model(model, msg=None):
     return served if isinstance(served, str) and served and served != model and D.price_of(served) else model
 
 
+# The model column of a read your own assistant made ([datasheet] reader = "assistant", over MCP): nothing was sent to a
+# paid model, so neither the configured model's name nor a price belongs on its line (2026-12-07).
+ASSISTANT_LABEL = "your assistant (free)"
+
+
 def attempt_record(part, name, model, msg, via, pages_sent, pages_total, verdict, nxt=None, error=None):
     batch = str(via or "").startswith("batch")
     u = (msg or {}).get("usage") or {}
-    if u:
+    free = ((msg or {}).get("ecadlib") or {}).get("reader") == "assistant"
+    if free:                                          # your assistant read it: $0, not the paid model's usage or price
+        tin, tout, usd, how, model = 0, 0, 0.0, "free", ASSISTANT_LABEL
+    elif u:
         usd, how = usage_usd(billed_model(model, msg), u, batch), "usage"
         t = usage_tokens(u) or {}                      # a garbled count: 0 here, the line's usd is None (unknown)
         tin = sum(t.get(k) or 0 for k in USAGE_KEYS[:3])
@@ -1639,7 +1676,7 @@ def attempt_record(part, name, model, msg, via, pages_sent, pages_total, verdict
         tin, usd = estimate_usd(model, pages_sent or pages_total, batch)
         from . import datasheet as D
         tout, how = D.OUT_TOKENS, "estimate"
-    rec = {"part": part, "name": name or part, "model": model, "model_served": (msg or {}).get("model"), "via": via,
+    rec = {"part": part, "name": name or part, "model": model, "model_served": None if free else (msg or {}).get("model"), "via": via,
            "pages_sent": pages_sent, "pages_total": pages_total, "input_tokens": tin, "output_tokens": tout,
            "usd": usd, "how": how, "verdict": verdict}
     if nxt:
@@ -1700,10 +1737,12 @@ def review_lines(out):
     if not recs:
         return []
     s = summarize(recs)
+    free = sum(1 for r in recs if r.get("how") == "free")
     md = ["", "## Datasheet reads: tokens and cost", "",
           f"{s['answers']} answers for {s['parts']} parts, {s['input_tokens']:,} tokens in / {s['output_tokens']:,} out, "
           f"${s['usd']:.4f} from the API usage" + (f" + ${s['usd_estimated']:.4f} estimated" if s["usd_estimated"] else "")
-          + (f"; {s['escalations']} answers led to a wider or stronger retry" if s["escalations"] else "") + ".", "",
+          + (f"; {s['escalations']} answers led to a wider or stronger retry" if s["escalations"] else "")
+          + (f"; {free} read by your assistant, free" if free else "") + ".", "",
           "| Part | Model | Pages sent | Tokens in / out | USD | How | Verdict |", "|---|---|---|---|---|---|---|"]
     for r in recs:
         usd = f"{r['usd']:.4f}" if isinstance(r.get("usd"), (int, float)) else "n/a"

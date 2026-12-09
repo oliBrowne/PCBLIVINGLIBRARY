@@ -118,6 +118,11 @@ CODES = {
     "files.missing": ("The {kind} file is missing.",
                       "Fill the library again so the file is written.",
                       [r"^files: (?P<kind>symbol|footprint) file missing"]),
+    "files.missing_package": ("The {kind} file could not be checked: the Python package {package} is not installed.",
+                              "Install it with pip install {package} (it comes with ecadlib; `ecadlib doctor` checks "
+                              "every package), then check the parts again.",
+                              [r"^files: (?P<kind>symbol|footprint) file not checked: the Python package "
+                               r"(?P<package>[\w.-]+) is not installed"]),
     "files.unreadable": ("The {kind} file is damaged and does not open.",
                          "Fill the library again; if it happens again, report it with the file attached.",
                          [r"^files: (?P<kind>symbol|footprint) file does not read back"]),
@@ -487,6 +492,11 @@ CODES = {
                                 "passive, which KiCad's ERC and Altium's checks treat as anything goes.",
                                 "Set each listed pin's electrical type in the symbol (input, output, power ...) from the datasheet.",
                                 [r"symbol: pin type not known, drawn passive: (?P<pins>.+)"]),
+    "symbol.ball_placeholders": ("The datasheet read gives {n} of the balls only their own ball number as a name (ball {ball} "
+                                 "is called '{name}'), which is no pin name, so the symbol has no real names for them.",
+                                 "Name those pins from the maker's ball map or pin-out file for this exact package.",
+                                 [r"symbol: pins missing .*; (?P<n>\d+) of them named only with their own ball number, as "
+                                  r"ball (?P<ball>\S+) '(?P<name>[^']*)'"]),
     "datasheet.dip_holes": ("The datasheet prints no hole size for this DIP, so KiCad's DIP hole and pad (0.8 mm / 1.6 mm) "
                             "were used in place of the sizes the read chose.",
                             "Check the maker's recommended hole if the leads are unusually wide.",
@@ -763,6 +773,8 @@ ERRORS = {
     "permission": ("ecadlib is not allowed to write {name}.", "Pick a folder you can write to, or fix its permissions."),
     "locked": ("Someone else is changing this library right now.", "Wait a moment and try again."),
     "bad_value": ("{what} is not valid[: {why}].", "Fix it and try again."),
+    "missing_package": ("The Python package {name} is not installed.",
+                        "Install it with pip install {name} and try again; `ecadlib doctor` checks every package."),
     "unexpected": ("Something went wrong[ ({what})].", "Run `ecadlib report-bug` to report it (you see the text before anything is sent); --debug shows the traceback."),
 }
 
@@ -785,6 +797,9 @@ def friendly_error(exc):
         return error("network", host=host)
     if isinstance(exc, OSError) and exc.errno == errno.ENOSPC:
         return error("unexpected", what="the disk is full")
+    if isinstance(exc, ModuleNotFoundError) and exc.name and not exc.name.startswith("ecadlib"):   # not installed:
+        top = exc.name.split(".")[0]                                                       # the fix, not a bug report
+        return error("missing_package", name={"PIL": "pillow", "yaml": "pyyaml", "fitz": "pymupdf"}.get(top, top))
     if isinstance(exc, ValueError):
         return error("bad_value", what="A value", why=clean(str(exc))[:160])
     return error("unexpected", what=clean(f"{type(exc).__name__}: {exc}")[:160])
