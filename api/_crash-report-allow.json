@@ -4504,6 +4504,7 @@
 "bridge_land",
 "build_order",
 "built_pins",
+"card_extra_pin",
 "case_agrees",
 "case_fits_land",
 "case_fits_land.<locals>.body",

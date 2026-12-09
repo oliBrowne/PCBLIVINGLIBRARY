@@ -84,11 +84,25 @@ def test_another_series_variant_maker_or_kind_is_never_found():
     assert lib.series_lands("TL3342F160QG/TR", "E-Switch", RELAY) == []
     assert lib.series_lands("TL3342F160QG/TR", "E-Switch", "") == []
     assert lib.series_lands("TL33421F160", "E-Switch", SWITCH) == []
-    # the whole first word: the J type (PTS645SJ43SMTR92) is not KiCad's G type land, nor the angled THT ones
-    assert lib.series_lands("PTS645SJ43SMTR93 LFS", "C&K", SWITCH) == []
+    # the whole first word: KiCad's x is C&K's force letter (PTS645SJ43SMTR92: another force, the same land); the
+    # J-lead type (PTS645SM43JSMTR92) and another number (...SMTR93, ...SMTR921) are not that land
+    assert lib.series_lands("PTS645SJ43SMTR92 LFS", "C&K", SWITCH) == ["Button_Switch_SMD:SW_SPST_PTS645Sx43SMTR92"]
+    for mpn in ("PTS645SM43JSMTR92 LFS", "PTS645SJ43SMTR93 LFS", "PTS645SM43SMTR921 LFS"):
+        assert lib.series_lands(mpn, "C&K", SWITCH) == [], mpn
     # a lower-case name is no part number (Lattice_iCE40_csBGA-132 for an iCE40 QFN), nor a size ('1x02')
     assert lib.series_lands("ICE40UP5K-SG48I", "Lattice", "IC FPGA") == []
     assert lib.series_lands("1X02-HEADER", "Molex", "CONN HEADER") == []
+
+
+def test_only_the_longest_series_name_and_at_most_three_lands_are_found():
+    lib = _lib()
+    more = lambda *names: dict(lib.footprints, **{n: ["Button_Switch_SMD"] for n in names})
+    lib.footprints = more("SW_SPST_Omron_B3FS-10xxP")                         # a shorter name of the same series
+    assert lib.series_lands("B3FS-1000P", "Omron", SWITCH) == ["Button_Switch_SMD:SW_SPST_Omron_B3FS-100xP"]
+    lib.footprints = more("SW_SPST_Omron_B3FS-100xP_Vertical", "SW_SPST_Omron_B3FS-100xP_Angled")
+    assert len(lib.series_lands("B3FS-1000P", "Omron", SWITCH)) == 3          # three lands named alike: all three
+    lib.footprints = more("SW_SPST_Omron_B3FS-100xP_Short")                   # four: too many to say which is the part's
+    assert lib.series_lands("B3FS-1000P", "Omron", SWITCH) == []
 
 
 def test_the_nr_type_letter_needs_both_sides_to_print_the_series_word():
@@ -171,10 +185,14 @@ def test_the_reads_land_is_confirmed_by_kicads_land_for_its_series(tmp_path, mon
 
 @lite
 def test_a_read_land_that_is_not_kicads_is_not_confirmed(tmp_path, monkeypatch):
-    moved = [("1", -0.85 - 0.3, 0.65, 1.1, 0.9)] + SG210[1:]                        # one pad 0.3 mm out
+    near = [("1", -0.85 - 0.05, 0.65, 1.1 + 0.05, 0.9)] + SG210[1:]                 # 0.05 mm: within 0.15 (the control)
+    res, st = _run(tmp_path, monkeypatch, _pads(*near), {OSC_LAND: _pads(*SG210)})
+    assert res["cross_check"]["status"] == "agreed", st["tried"]
+    moved = [("1", -0.85 - 0.5, 0.65, 1.1, 0.9)] + SG210[1:]                        # one pad 0.5 mm out
+    bigger = [("1", -0.85, 0.65, 1.1 + 0.4, 0.9)] + SG210[1:]                       # one pad 0.4 mm bigger
     swapped = [("2",) + SG210[0][1:], ("1",) + SG210[1][1:]] + SG210[2:]          # pads 1 and 2 swapped
     smaller = [(n, x * 0.8, y * 0.8, w, h) for n, x, y, w, h in SG210]              # the series' smaller size
-    for built in (moved, swapped, smaller):
+    for built in (moved, bigger, swapped, smaller):
         res, st = _run(tmp_path, monkeypatch, _pads(*built), {OSC_LAND: _pads(*SG210)})
         assert res["cross_check"]["status"] == "self-checked", (built, st["tried"])
 
@@ -463,11 +481,13 @@ def test_kicads_repeated_numbers_must_join_the_reads_joined_pads():
     # groups naming a pad the land lacks, or one pad twice
     assert not L.grouped_lands_agree(built, kicad, [["1", "2"], ["3", "5"]])[0]
     assert not L.grouped_lands_agree(built, kicad, [["1", "2"], ["2", "3"]])[0]
-    # one pad moved 0.3 mm, one pad bigger, one pad missing
-    moved = [("1", -4.3, -2.25, 1.6, 1.4)] + B3FS_READ[1:]
-    bigger = [("1", -4.0, -2.25, 1.9, 1.4)] + B3FS_READ[1:]
+    # one pad moved 0.5 mm, one pad 0.4 mm bigger, one pad missing; 0.05 mm is within the tolerance
+    moved = [("1", -4.5, -2.25, 1.6, 1.4)] + B3FS_READ[1:]
+    bigger = [("1", -4.0, -2.25, 2.0, 1.4)] + B3FS_READ[1:]
     for read in (moved, bigger, B3FS_READ[:3]):
         assert not L.grouped_lands_agree(_pads(*read), kicad, [["1", "2"], ["3", "4"]])[0], read
+    near = [("1", -4.05, -2.25, 1.65, 1.4)] + B3FS_READ[1:]
+    assert L.grouped_lands_agree(_pads(*near), kicad, [["1", "2"], ["3", "4"]])[0]
     # a KiCad land with no repeated number is lands_agree's alone
     assert not L.grouped_lands_agree(built, _pads(*B3FS_READ), [["1", "2"], ["3", "4"]])[0]
     # the read numbering two pads alike is not a read numbered pad by pad
@@ -497,7 +517,7 @@ def test_unnumbered_holes_must_match_holes():
     assert ok, how
     assert not L.grouped_lands_agree(with_holes, kicad, [["1", "2"], ["3", "4"]])[0]
     assert not L.grouped_lands_agree(read, kicad, [["1", "3"], ["2", "4"]])[0]                    # holes left out
-    moved = read[:-2] + _holes((0, -1.375, 0.75), (0.3, 1.375, 0.75)) + ")\n"
+    moved = read[:-2] + _holes((0, -1.375, 0.75), (0.5, 1.375, 0.75)) + ")\n"
     assert not L.grouped_lands_agree(moved, kicad, [["1", "3"], ["2", "4"]])[0]
 
 
@@ -511,9 +531,9 @@ def test_a_tact_switch_read_is_confirmed_by_kicads_series_land_with_its_joined_p
     res, st = _run(tmp_path, monkeypatch, _pads(*B3FS_READ), {B3FS: _pads(*B3FS_KICAD)},
                    spec={"same_net": [["1", "2"], ["3", "4"]]}, **kw)
     assert res["cross_check"]["status"] == "agreed", st["tried"]
-    # the wrong pairs, no pairs, or a pad 0.3 mm out: not confirmed
+    # the wrong pairs, no pairs, or a pad 0.5 mm out: not confirmed
     for review, read in (([JOINED.format("1,3; 2,4")], B3FS_READ), ([], B3FS_READ),
-                         ([JOINED.format("1,2; 3,4")], [("1", -4.3, -2.25, 1.6, 1.4)] + B3FS_READ[1:])):
+                         ([JOINED.format("1,2; 3,4")], [("1", -4.5, -2.25, 1.6, 1.4)] + B3FS_READ[1:])):
         res, st = _run(tmp_path, monkeypatch, _pads(*read), {B3FS: _pads(*B3FS_KICAD)}, review=review, **kw)
         assert res["cross_check"]["status"] == "self-checked", (review, read, st["tried"])
 
@@ -559,6 +579,18 @@ def _usbc(numbers=None, sh=("SH",) * 4, drill=0.7):
     rename = numbers or {}
     return _mod([(rename.get(n, n),) + tuple(p) for n, *p in USBC_SMD],
                 [(s, x, y, 1.1, 1.1, drill) for s, (x, y) in zip(sh, USBC_SH)], USBC_HOLES)
+
+
+def test_a_numbered_pad_never_pairs_with_an_unnumbered_hole():
+    """KiCad's 1, 1, 2, 2 and a hole in the middle; the read puts its pad 2 where KiCad's hole is and a hole where
+    KiCad's pad 1 is (copper and holes alike): the copper fits, but a numbered pad is no unnumbered hole."""
+    at = {"A": (0, 0), "B": (4, 0), "C": (0, 3), "D": (4, 3), "H": (2, 1.5)}
+    kicad = _mod(tht=[(n, *at[k], 1.2, 1.2, 1.2) for n, k in (("1", "A"), ("1", "B"), ("2", "C"), ("2", "D"))]) \
+        .replace(")\n)\n", ")\n  " + '(pad "" np_thru_hole circle (at 2 1.5) (size 1.2 1.2) (drill 1.2) (layers "*.Cu"))\n)\n')
+    read = _mod(tht=[(n, *at[k], 1.2, 1.2, 1.2) for n, k in (("1", "A"), ("2", "H"), ("3", "C"), ("4", "D"))]) \
+        .replace(")\n)\n", ")\n  " + '(pad "" np_thru_hole circle (at 4 0) (size 1.2 1.2) (drill 1.2) (layers "*.Cu"))\n)\n')
+    ok, why = L.grouped_lands_agree(read, kicad, [["3", "4"]])
+    assert not ok, why
 
 
 def test_kicads_once_numbered_pads_keep_their_numbers_beside_a_repeated_one():
@@ -733,16 +765,26 @@ def test_a_khz_crystal_is_named_after_its_series_land_as_an_mhz_one_is():
 
 
 # A memory card socket on KiCad's own Connector_Card land (S5 CARD-CONTACTS): the one KiCad card symbol whose
-# footprint filter names the land and whose pins are exactly the land's pads.
+# footprint filter names the land and whose pins are exactly the land's pads; only a symbol with the card's own
+# contacts and the shield: a card detect, write protect or switch pin waits for the part's own PDF (the makers number
+# those contacts their own ways).
 CARD = "kicad:Connector_Card:microSD_HC_Molex_47219-2001"
-CARD_PADS = {"1", "2", "3", "4", "5", "6", "7", "8", "SH"}
-CARD_SYMS = {  # name -> (footprint filter, pins), as KiCad's Connector library has them
-    "Micro_SD_Card": ("microSD*", CARD_PADS),
-    "Micro_SD_Card_Det1": ("microSD*", CARD_PADS | {"9"}),
-    "Micro_SD_Card_Det2": ("microSD*", CARD_PADS | {"9", "10"}),
-    "Micro_SD_Card_Det_Hirose_DM3AT": ("Hirose*DM3AT*", CARD_PADS | {"9", "10"}),
-    "SD_Card": ("SD*", {str(i) for i in range(1, 12)}),
-    "USB_A": ("USB*", {"1", "2", "3", "4", "5"}),
+MICROSD = {"1": "DAT2", "2": "DAT3/CD", "3": "CMD", "4": "VDD", "5": "CLK", "6": "VSS", "7": "DAT0", "8": "DAT1",
+           "SH": "SHIELD"}
+CARD_PADS = set(MICROSD)
+SD = {"1": "CD/DAT3", "2": "CMD", "3": "VSS", "4": "VDD", "5": "CLK", "6": "VSS", "7": "DAT0", "8": "DAT1", "9": "DAT2",
+      "SH": "SHELL"}
+SIM = {"C1": "VCC", "C2": "RST", "C3": "CLK", "C5": "GND", "C6": "VPP/SWP", "C7": "I/O", "SH": "SH"}
+CARD_SYMS = {  # name -> (footprint filter, {pin: name}), as KiCad's Connector library has them
+    "Micro_SD_Card": ("microSD*", MICROSD),
+    "Micro_SD_Card_Det1": ("microSD*", dict(MICROSD, **{"9": "DET"})),
+    "Micro_SD_Card_Det2": ("microSD*", dict(MICROSD, **{"9": "DET_B", "10": "DET_A"})),
+    "Micro_SD_Card_Det_Hirose_DM3AT": ("Hirose*DM3AT*", dict(MICROSD, **{"9": "DET_B", "10": "DET_A"})),
+    "SD_Card_Receptacle": ("SD*", dict(SD, **{"10": "CARD_DETECT", "11": "WRITE_PROTECT"})),
+    "SD_Card_Device": ("SD*Device*", SD),
+    "JAE_SIM_Card_SF72S006": ("JAE*SIM*Card*SF72S006*", dict(SIM, CSW="CSW", DSW="DSW")),
+    "SIM_Card_Shielded": ("*SIM*Card*Holder*", SIM),
+    "USB_A": ("USB*", {"1": "VBUS", "2": "D-", "3": "D+", "4": "GND", "5": "Shield"}),
 }
 
 
@@ -762,7 +804,7 @@ def _card_kicad(monkeypatch, syms=CARD_SYMS, asked=None):
     monkeypatch.setattr(L.K, "load_symbol", lambda ref, http: (asked.append(ref) if asked is not None else None,
                                                                 ([ref.split(":")[1]], None))[1])
     monkeypatch.setattr(L.K, "convert_symbol", lambda chain, *a, **k: {
-        "prims": [("pin", {"num": p}) for p in sorted(syms[chain[0]][1])]})
+        "prims": [("pin", {"num": p, "name": nm}) for p, nm in sorted(syms[chain[0]][1].items())]})
     monkeypatch.setattr(L.K, "_props", lambda chain: {"ki_fp_filters": syms[chain[0]][0]})
 
 
@@ -773,21 +815,108 @@ def test_a_card_socket_on_kicads_card_land_gets_the_one_card_symbol_drawn_for_it
     got = L.Run.land_symbol(CardStub(), {}, CARD, set(CARD_PADS), "J73", "MICRO SD CARD CONN")
     assert got and got[0] == "Connector:Micro_SD_Card", got
     assert "USB_A" not in " ".join(asked)                          # only the card symbols are looked at
+    # the card's own contacts and its shield only: a full-size SD land, a shielded SIM holder
+    got = L.Run.land_symbol(CardStub(), {}, "kicad:Connector_Card:SD_Card_Device_Wide", set(SD), "J2", "")
+    assert got and got[0] == "Connector:SD_Card_Device", got
+    got = L.Run.land_symbol(CardStub(), {}, "kicad:Connector_Card:SIM_Card_Holder_X", set(SIM), "J3", "")
+    assert got and got[0] == "Connector:SIM_Card_Shielded", got
+
+
+@lite
+def test_a_card_symbol_with_detect_protect_or_switch_pins_waits_for_the_parts_own_pdf(monkeypatch):
+    """KiCad's SD_Card_Receptacle (10 CARD_DETECT, 11 WRITE_PROTECT, drawn after one maker's part) fits several makers'
+    lands by its pad set; whether a maker numbers its switch contacts so is in that maker's PDF, not in KiCad."""
+    _card_kicad(monkeypatch)
+    S = lambda land, pads: L.Run.land_symbol(CardStub(), {}, land, set(pads), "J73", "")
+    assert S(CARD, CARD_PADS | {"9"}) is None                                     # Micro_SD_Card_Det1: DET
+    assert S(CARD, CARD_PADS | {"9", "10"}) is None                               # Det2: DET_A, DET_B
+    assert S("kicad:Connector_Card:SD_Kyocera_145638009211859+", set(SD) | {"10", "11"}) is None   # CD, WP
+    assert S("kicad:Connector_Card:JAE_SIM_Card_SF72S006", set(SIM) | {"CSW", "DSW"}) is None       # switch pins
+    assert L.card_extra_pin("DET") and L.card_extra_pin("CARD_DETECT") and L.card_extra_pin("WRITE_PROTECT")
+    assert L.card_extra_pin("CSW") and L.card_extra_pin("~{CD}") and L.card_extra_pin("WP")
+    for name in ("DAT3/CD", "CD/DAT3", "VPP/SWP", "SHIELD", "SH", "VSS", "CLK"):
+        assert not L.card_extra_pin(name), name
 
 
 @lite
 def test_a_card_symbol_needs_a_connector_designator_the_exact_pads_and_no_rival(monkeypatch):
     _card_kicad(monkeypatch)
     S = lambda pads, ref="J73", land=CARD, stub=None: L.Run.land_symbol(stub or CardStub(), {}, land, pads, ref, "")
+    assert S(set(CARD_PADS))[0] == "Connector:Micro_SD_Card"                     # the control
     assert S(set(CARD_PADS), "U7") is None                                        # not a connector designator
-    assert S(CARD_PADS | {"9"})[0] == "Connector:Micro_SD_Card_Det1"            # the detect switch's own pad set
     assert S(CARD_PADS - {"SH"}) is None                                          # no symbol has exactly these
     assert S(set(CARD_PADS), land="standard:Connector_Card:microSD_HC_Molex_47219-2001") is None
     # two card symbols drawn for this land with these pads: nothing to choose by
-    twin = dict(CARD_SYMS, Micro_SD_Card_Twin=("microSD*", CARD_PADS))
+    twin = dict(CARD_SYMS, Micro_SD_Card_Twin=("microSD*", MICROSD))
     _card_kicad(monkeypatch, syms=twin)
     assert S(set(CARD_PADS), stub=CardStub(twin)) is None
     # the filter must name the land
-    other = dict(CARD_SYMS, Micro_SD_Card=("SDcard*", CARD_PADS))
+    other = dict(CARD_SYMS, Micro_SD_Card=("SDcard*", MICROSD))
     _card_kicad(monkeypatch, syms=other)
     assert S(set(CARD_PADS), stub=CardStub(other)) is None
+
+
+# The wiring of this topic's checks into the release gates (review C finding 4: none had a test).
+@lite
+def test_read_confirmed_takes_a_plain_symbol_only_after_its_own_holds(monkeypatch):
+    from ecadlib import pin_text as PT
+    res = {"needs_review": [], "symbol": {"pins": [{"num": "1", "name": "1"}, {"num": "2", "name": "2"}]}, "spec": {}}
+    job = {"data": b"%PDF stand-in"}
+    monkeypatch.setattr(PT, "check_pdf", lambda *a, **k: {"status": "unchecked", "why": "no pin table found"})
+    assert L.read_confirmed(res, job, ["symbol"], plain="PLAIN") == "PLAIN"
+    assert L.read_confirmed(res, job, ["symbol"], plain=None) is None             # it is the plain reason that releases
+    # a review item that says the PDF may not be this part's comes first
+    unsure = dict(res, needs_review=["datasheet from your folder: x.pdf (check it is this part's)"])
+    assert L.read_confirmed(unsure, job, ["symbol"], plain="PLAIN") is None
+    # the pin table disagrees: never released on the plain reason
+    monkeypatch.setattr(PT, "check_pdf", lambda *a, **k: {"status": "disagreed", "page": 2, "why": "page 2 prints 1"})
+    assert L.read_confirmed(res, job, ["symbol"], plain="PLAIN") is None
+
+
+def test_put_datasheet_hands_the_plain_symbol_to_the_release_check():
+    import inspect
+    src = inspect.getsource(L.Run.put_datasheet)
+    call = "plain=self.plain_symbol(st, res, job, got)"
+    assert call in src and src.index("self.series_land_agrees(st, res, job)") < src.index(call), \
+        "put_datasheet must pass plain_symbol to read_confirmed, after the series land check"
+
+
+class _VRun(L.Run):
+    """Only what variant_agrees needs: the PDF given, a drawing check that agrees, KiCad's DFN lands."""
+    def __init__(self, data):
+        self.data, self.asked = data, []
+
+    def datasheet_pdf(self, item, ln, row, st, mpn):
+        return self.data, "https://maker.example/sht4x.pdf"
+
+    def drawn_kicad_pins(self, st, item, row, mpn, pins, data, packages, logic=None):
+        self.asked.append(mpn)
+        return {"status": "agreed", "why": "4 pins agree with the pinout drawing", "pages": [3]}
+
+    def kicad(self):
+        k = L.KiCadLibrary.__new__(L.KiCadLibrary)
+        k.footprints = {n: ["Sensor_Humidity"] for n in DFN_NAMES}
+        return k
+
+
+SHT_TABLE = ("Pin Name Comments", "1 SDA Serial data", "2 SCL Serial clock", "3 VDD Supply voltage", "4 VSS Ground")
+
+
+def _sht(lines, case="4-WDFN Exposed Pad", pins=SHT_PINS):
+    from tests.test_name_match_autocheck import _chain
+    run = _VRun(_pdf(*lines))
+    st = {"hint_fp": SHT4X, "tried": []}
+    row = {"src_package": case, "src_package_device": "4-DFN (1.5x1.5)", "src_package_from": "digikey",
+           "src_several": "", "src_mpn": "SHT40-AD1B-R2"}
+    ok = run.variant_agrees(st, {"footprint": {"kicad": ""}, "description": "", "name": "SHT40-AD1B-R2"},
+                            {"footprint": "", "description": "", "value": ""}, row, None, "SHT40-AD1B-R2",
+                            "Sensor_Humidity:SHT4x", _chain("SHT4x", pins, SHT4X))
+    return ok, st["tried"], run.asked
+
+
+@lite
+def test_variant_agrees_takes_the_series_land_with_no_centre_pad_for_the_exposed_pad_case():
+    ok, tried, _ = _sht(SHT_TABLE)
+    assert ok and "confirmed" in tried[-1] and "NoCentralPad" in tried[-1], tried
+    ok, tried, _ = _sht(SHT_TABLE, pins=SHT_PINS + [("5", "EP")])                # a symbol with a pad pin: held
+    assert not ok, tried

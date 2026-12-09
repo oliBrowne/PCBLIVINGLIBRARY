@@ -3023,10 +3023,11 @@ class Run:
         B12, S1): the one symbol named like the land whose footprint filter names it and whose pins are exactly those
         pads; a memory card socket on a Connector_Card land (microSD_HC_Molex_47219-2001): the one card symbol of
         KiCad's Connector library (CARD_SYMBOL) whose footprint filter names the land and whose pins are exactly its
-        pads (Micro_SD_Card, not the detect-switch variants with pads 9 and 10); a coaxial connector (U.FL, SMA, MMCX)
-        on a land with pads 1 and 2: KiCad's Conn_Coaxial when its filter names the land (KiCad numbers the centre
-        conductor 1 and the shield 2 on both); and a one-contact (SPST) switch on a land with pads 1 and 2: KiCad's
-        SW_Push, either way round."""
+        pads (Micro_SD_Card, not the detect-switch variants with pads 9 and 10), and only one with the card's own
+        contacts and the shield (card_extra_pin: a detect, protect or switch pin waits for the part's PDF); a coaxial
+        connector (U.FL, SMA, MMCX) on a land with pads 1 and 2: KiCad's Conn_Coaxial when its filter names the land
+        (KiCad numbers the centre conductor 1 and the shield 2 on both); and a one-contact (SPST) switch on a land with
+        pads 1 and 2: KiCad's SW_Push, either way round."""
         parts = str(fp_src or "").split(":")
         if len(parts) != 3 or parts[0] != "kicad" or not pads:
             return None
@@ -3043,7 +3044,7 @@ class Run:
             cands = [f"Connector:{n}" for n, libs in sorted(self.kicad().symbols.items())
                      if "Connector" in libs and CARD_SYMBOL.search(n)]
             why = "KiCad's card socket symbol for this land: its footprint filter names it and its pins are exactly " \
-                  "the land's pads, the only card symbol that is so"
+                  "the land's pads, the only card symbol that is so, with the card's contacts and the shield only"
         elif parts[1].startswith("Button_Switch") and set(pads) == {"1", "2"} and refs and refs <= {"SW", "S", "BTN", "K"} \
                 and one_contact(desc, parts[2]):
             cands, why = ["Switch:SW_Push"], "one contact between pads 1 and 2, either way round"
@@ -3058,8 +3059,11 @@ class Run:
             pins = {pr[1]["num"] for pr in sym["prims"] if pr[0] == "pin"}
             if ref == "Switch:SW_Push" and pins == {"1", "2"} or ref != "Switch:SW_Push" and land_symbol_fits(
                     K._props(chain).get("ki_fp_filters", ""), pins, pads, f"{parts[1]}:{parts[2]}"):
-                hits.append((ref, chain, why))
-        return hits[0] if len(hits) == 1 else None
+                hits.append((ref, chain, why, parts[1] == "Connector_Card" and any(
+                    card_extra_pin(pr[1].get("name")) for pr in sym["prims"] if pr[0] == "pin")))
+        # a card symbol with a detect / protect / switch pin (SD_Card_Receptacle's CARD_DETECT, WRITE_PROTECT): KiCad
+        # drew it after one maker's part, and whether this maker numbers those contacts so is in its own PDF
+        return hits[0][:3] if len(hits) == 1 and not hits[0][3] else None
 
     def pin_order(self, st, item, ln, row, mpn, what):
         """The order of a plain transistor's terminals on pins 1, 2, 3 ('GSD', 'BEC') as this MPN's own datasheet
@@ -4703,6 +4707,15 @@ def search_case(row):
 
 STANDARD_CONTACTS = ("Connector_USB", "Connector_HDMI")   # lands whose pads carry the interface standard's contact names
 CARD_SYMBOL = re.compile(r"(?i)card|\bSIM\b|_SIM")              # KiCad's memory card / SIM socket symbols (Micro_SD_Card)
+CARD_EXTRA = re.compile(r"(?i)DET|PROTECT|SWITCH|^(?:~\{)?(?:CD|WP|SW|[CD]SW|COM)\}?$")
+
+
+def card_extra_pin(name):
+    """A card socket symbol's pin that is none of the card's own contacts nor the shield: a card detect, write protect
+    or switch contact (DET, CARD_DETECT, WRITE_PROTECT, CSW, ~{CD}); a card contact that also detects (DAT3/CD) is the
+    card's own."""
+    parts = [p.strip() for p in str(name or "").split("/")]
+    return not any(re.match(r"(?i)DAT", p) for p in parts) and any(CARD_EXTRA.search(p) for p in parts)
 
 
 def one_contact(desc, land):
