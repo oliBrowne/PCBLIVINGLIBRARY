@@ -398,7 +398,7 @@ def _one_table(texts, v, pins, part):
     for p in _pages(v):
         line = _repeated_heading(texts.get(p))
         if line:
-            return {"status": "unchecked", "page": p,
+            return {"status": "unchecked", "page": p, "refused": True,
                     "why": f"page {p} prints a table heading twice on one line ('{line[:60]}'): two tables side by side, "
                            "or a pair of columns per package, which a reader of one number column per line cannot tell apart"}
     for p in _pages(v):
@@ -420,7 +420,7 @@ def _visual(pdf_bytes, pins, kw):
     v = PT.check(texts, pins, bars=lambda pages: visual_bars(pdf_bytes, pages), **kw)
     if v.get("status") == "agreed":
         v["via"] = "the page's printed lines"
-        v = _one_table(texts, v, pins, kw.get("part")) or v
+        v = _one_table(texts, v, pins, kw.get("part")) or _held(pdf_bytes, v, pins, kw.get("part")) or v
     return v
 
 
@@ -546,8 +546,8 @@ def _own_column(lines, part):
 
 
 def _device_column(pdf_bytes, pins, kw):
-    """Reader 2: the same check on the printed lines with the other devices' columns taken out (_own_column). Only
-    an agreement on such a page counts."""
+    """Reader 2: the same check on the printed lines with the other devices' columns taken out (_own_column). Its
+    verdict is about such a page only: an agreement there, or what this part's own column says otherwise."""
     if not kw.get("part"):
         return None
     texts = visual_texts(pdf_bytes)
@@ -563,10 +563,12 @@ def _device_column(pdf_bytes, pins, kw):
     if not cut:
         return None
     v = PT.check(texts, pins, bars=lambda pages: visual_bars(pdf_bytes, pages), **kw)
-    if v.get("status") != "agreed" or v.get("page") not in cut:
-        return None
+    if v.get("page") not in cut:                       # about a page read as the printed-lines reader reads it: that
+        return None                                    # reader's own matter
+    if v.get("status") != "agreed":                    # this part's own column says otherwise, or leaves a doubt
+        return v if v.get("status") == "disagreed" or v.get("doubt") else None
     v["via"] = f"the page's printed lines, the {cut[v['page']]} column of its pin table (the header names one device per column)"
-    return _one_table(texts, v, pins, kw.get("part")) or v
+    return _one_table(texts, v, pins, kw.get("part")) or _held(pdf_bytes, v, pins, kw.get("part")) or v
 
 
 _DASH = "–—−-"
@@ -627,9 +629,11 @@ def _listed_pins(text, numbers, part=None):
 
 
 def _pin_lists(pdf_bytes, pins, kw):
-    """Reader 3: the same check with a page's pin list (_listed_pins) read as its table. The text as pypdf gives it
-    first (a two-column page keeps its paragraphs there), then the page's printed lines."""
+    """Reader 3: the same check with a page's pin list (_listed_pins) read as its table: in the text as pypdf gives
+    it (a two-column page keeps its paragraphs there) and in the page's printed lines. Both are asked: a list that
+    says otherwise in either is a disagreement, an agreement is the first one that agrees."""
     numbers = [str(n).strip() for n, _ in pins if str(n).strip()]
+    best = None
     for texts, bars in ((PT.page_texts(pdf_bytes), lambda pages: PT.bar_rows(pdf_bytes, pages)),
                         (visual_texts(pdf_bytes), lambda pages: visual_bars(pdf_bytes, pages))):
         said = {}
@@ -639,11 +643,18 @@ def _pin_lists(pdf_bytes, pins, kw):
                 texts[p], said[p] = got
         if not said:
             continue
-        v = PT.check(texts, pins, bars=bars, **kw)
-        if v.get("status") == "agreed" and v.get("page") in said:
+        own = PT.check({p: texts[p] for p in said}, pins, bars=bars, **kw)     # what the lists say by themselves
+        if own.get("status") == "disagreed" or own.get("doubt"):
+            return own                                 # a list that gives a pin another number, or leaves a doubt
+        v = PT.check(texts, pins, bars=bars, **kw)     # ... and with the rest of the PDF's text
+        if v.get("page") not in said:                  # about a page that is no pin list: the reader of that page's
+            continue                                   # own matter (the plain check's, the printed-lines reader's)
+        if v.get("status") == "disagreed" or v.get("doubt"):
+            return v                                   # the list agrees, another page prints other numbers
+        if v.get("status") == "agreed" and best is None:
             v["where"], v["via"] = said[v["page"]], "the page's text"
-            return v
-    return None
+            best = _held(pdf_bytes, v, pins, kw.get("part")) or v
+    return best
 
 
 # ---------------------------------------------------------------- crystals and resonators: the pads' roles in the text
@@ -818,8 +829,9 @@ def crystal_pads(pdf_bytes, n):
 def _crystal(pdf_bytes, pins, description):
     """The symbol of a crystal or resonator (the part search's description says so: pin_drawing.kind_of; never an
     oscillator) against crystal_pads: every pad's ROLE must be the text's (crystal terminal, ground / case, not
-    connected). A read that names any pin something else (VCC, OE, a name that says nothing) is not compared, nor
-    one whose crystal is not on the standard pads."""
+    connected), else 'disagreed' (the text gives a pad another role). A read that names any pin something else (VCC,
+    OE, a name that says nothing) is not compared; one whose crystal is not on the standard pads is never agreed
+    with."""
     from . import pin_drawing as PD
     n = len(pins or ())
     if PD.kind_of(description) != "crystal" or n not in (3, 4) \
@@ -831,13 +843,18 @@ def _crystal(pdf_bytes, pins, description):
         if role is None or "~{" in str(name or ""):            # (a barred name: no crystal's pad)
             return None
         mine[int(num)] = "x" if role == "x" else "nc" if _NC_NAME.search(str(name or "")) else "gnd"
+    got = crystal_pads(pdf_bytes, n)
+    if not got:
+        return None
+    if got[0] != mine:                                 # the text says which pads are the crystal's, and not as the read
+        role = {"x": "the crystal's", "gnd": "ground / case", "nc": "not connected"}
+        diff = [f"pad {k} is {role[got[0][k]]}" for k in sorted(mine) if got[0][k] != mine[k]]
+        return {"status": "disagreed", "page": got[1],
+                "why": f"page {got[1]}'s {got[2]} gives the pads other roles than the symbol ({', '.join(diff)})"}
     # only the standard pattern (pin_drawing.XTAL_PADS: the crystal on pads 1 and 3), the one KiCad's generic crystal
     # lands and symbols are numbered for. A sheet that puts the crystal on other pads (1 and 4, two pads of one side)
     # may well be right, but then how the land numbers its pads decides the board, and nothing here compares that
     if sorted(k for k, r in mine.items() if r == "x") != sorted(int(k) for k in PD.XTAL_PADS.get(n) or ()):
-        return None
-    got = crystal_pads(pdf_bytes, n)
-    if not got or got[0] != mine:
         return None
     return {"status": "agreed", "pins": n, "page": got[1], "where": got[2], "via": "the page's text"}
 
@@ -961,9 +978,6 @@ def _bars_agree(pdf_bytes, v, pins):
     return out
 
 
-READERS = (_visual, _device_column, _pin_lists)
-
-
 def _part_read(figure, pins):
     """Is this pinout drawing (pin_text.figure_lines' text, 'NAME NUMBER' a line) one the figure reader read only
     in part, and nothing against the symbol: fewer lines than the symbol has pins, and every number it pairs is paired
@@ -993,26 +1007,61 @@ def _plain(pdf_bytes, pins, kw):
         return v
 
 
+LINES, COLUMN, LISTS, PADS = ("the page's printed lines", "this part's column of a device-per-column pin table",
+                              "a pin list in the text", "the text on the crystal's pads")
+
+
+def _held(pdf_bytes, v, pins, part):
+    """The guards every agreement of a reader of the printed text passes -> None when it stands, else the verdict in
+    its place ('unchecked'): a table titled for another device (_another_devices), the bars over part of a name
+    (_bars_agree)."""
+    if _another_devices(v, pins, part):
+        return {"status": "unchecked", "page": v.get("page"), "refused": True,
+                "why": f"page {v.get('page')}'s table agrees, but its title names other devices than {part}"}
+    held = _bars_agree(pdf_bytes, v, pins)
+    return dict(held, refused=True) if held else None
+
+
+def _together(said):
+    """The further readers' verdicts [(which reader, verdict or None)] as one, or None when none of them agreed or
+    said otherwise. An agreement counts only when no reader disagrees or doubts (review 2026-12-09, HIGH 4: one PDF
+    confirmed two different pin maps, each by another reader): then the verdict is 'unchecked' with a doubt, never
+    'disagreed' (these readers are newer than the plain check: what they see alone holds a part, it does not call
+    the read wrong). The one disagreement that is explained: the printed-lines reader's about a page whose table has
+    one number column per device, when the device-column reader agrees on that same page (it read all the devices'
+    columns as one table's)."""
+    agreed = [(how, w) for how, w in said if w and w.get("status") == "agreed"]
+    against = [(how, w) for how, w in said if w and (w.get("status") == "disagreed" or w.get("doubt"))]
+    column = [w for how, w in agreed if how == COLUMN]
+    if column:
+        against = [(how, w) for how, w in against if not (how == LINES and w.get("page") in _pages(column[0]))]
+    if against:
+        how, w = against[0]
+        first = f"{agreed[0][0]} agrees (page {agreed[0][1].get('page')}), but " if agreed else ""
+        return {"status": "unchecked", "doubt": True, "page": w.get("page"),
+                "why": f"{first}{how} says otherwise: {w.get('why')}"}
+    if agreed:
+        return agreed[0][1]
+    refused = [w for _, w in said if w and w.get("refused")]
+    return {k: x for k, x in refused[0].items() if k != "refused"} if refused else None
+
+
 def check_pdf(pdf_bytes, pins, pin_count=None, part=None, package=(), blank=False, description=None):
     """pin_text.check_pdf, then the further readers of this module where it found no pin table (see the module doc).
-    The verdict is pin_text's own unless a further reader agreed: then that reader's, with 'via' saying how the text
-    was read. A further reader's agreement with a table titled for another device (_another_devices) is none."""
+    The verdict is pin_text's own unless a further reader agreed and none said otherwise (_together): then that
+    reader's, with 'via' saying how the text was read. A further reader that says otherwise makes it 'unchecked'
+    with a doubt. Every reader is asked; one that breaks was not heard, and then nothing is confirmed (the plain
+    verdict stands as it was)."""
     kw = dict(pin_count=pin_count, part=part, package=package, blank=blank)
     v = _plain(pdf_bytes, pins, kw)
     if not pdf_bytes or v.get("status") != "unchecked" or v.get("doubt"):
         return v
-    for reader in READERS + (lambda data, pins, kw: _crystal(data, pins, description),):
-        try:
-            w = reader(pdf_bytes, pins, kw)
-        except Exception:                              # a reader that breaks confirms nothing
-            continue
-        if w and w.get("status") == "agreed" and not _another_devices(w, pins, part):
-            held = _bars_agree(pdf_bytes, w, pins) if reader in READERS else None
-            if held is None:
-                return w
-            if held.get("doubt"):                      # the page draws a bar the symbol lacks: no reader may settle it
-                return held
-    return v
+    try:
+        said = [(LINES, _visual(pdf_bytes, pins, dict(kw))), (COLUMN, _device_column(pdf_bytes, pins, dict(kw))),
+                (LISTS, _pin_lists(pdf_bytes, pins, dict(kw))), (PADS, _crystal(pdf_bytes, pins, description))]
+        return _together(said) or v
+    except Exception:
+        return v
 
 
 def _another_devices(v, pins, part):
