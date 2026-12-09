@@ -4855,9 +4855,9 @@ def table_names_contacts(texts, nums):
             while cells is not None and lead < len(cells) and cells[lead].isdigit():
                 lead += 1                                         # the leading number cells ('1', or '1 3' per package)
             if cells is not None and 0 < lead < len(cells):
-                row = (cells[0], cells[lead])                     # '1 VBUS Power', '1 3 VBUS', '5 CC1'
+                row = (str(int(cells[0])), cells[lead])           # '1 VBUS Power', '01 VBUS', '1 3 VBUS', '5 CC1'
             elif cells is not None and lead == 0 and len(cells) > 1 and cells[1].isdigit():
-                row = (cells[1], cells[0])                        # 'VBUS 1', 'CC1 5'
+                row = (str(int(cells[1])), cells[0])              # 'VBUS 1', 'CC1 5'
             if row and not (row[0] in want and PT._NAME.match(row[1]) and CONTACT_NAME.fullmatch(row[1])
                             and row[1].upper() not in _UNIT_WORDS):
                 row = None

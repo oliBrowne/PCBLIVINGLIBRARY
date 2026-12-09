@@ -434,6 +434,7 @@ def test_a_pdf_that_names_the_contacts_is_not_one_a_numbers_only_symbol_can_stan
     assert _plain("CONN HEADER VERT 4POS 2.54MM", texts={1: "1 CC1\n2 SBU1\n3 DAT0\n4 DAT1"}) is None
     assert _plain("CONN HEADER VERT 4POS 2.54MM", texts={1: "CC1 1\nSBU1 2\nDAT0 3\nDAT1 4"}) is None
     assert _plain("CONN HEADER VERT 4POS 2.54MM", texts={1: "1 4 VBUS\n2 3 D-\n3 2 D+\n4 1 GND"}) is None
+    assert _plain("CONN HEADER VERT 4POS 2.54MM", texts={1: "01 VBUS\n02 D-\n03 D+\n04 GND"}) is None
     # a sheet with only an ordering table, dimensions or a single named row: nothing named
     assert _plain("CONN HEADER VERT 4POS 2.54MM", texts=SHEET)
     assert _plain("CONN HEADER VERT 4POS 2.54MM", texts={1: "Dimensions\nA 10.16 B 7.62\n1 Housing PA66"})
