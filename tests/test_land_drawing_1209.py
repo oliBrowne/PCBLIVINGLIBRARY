@@ -725,3 +725,39 @@ def test_dimensioned_lists_the_pairs_a_printed_dimension_measures():
     assert sorted(round(p[1][0]) for p in got) == [120, 380], got
     assert [round(p[1][0]) for p in LD.dimensioned(s.paths, nums, lambda pair: pair[1][0] > 300)] == [380]
     assert LD.dimensioned(s.paths, []) == []             # no number on any dimension: nothing is measured
+
+
+# ================================================================== 11: 'mm' that is not the drawing's unit
+def test_mm_in_a_note_about_the_tape_or_the_reel_is_not_the_drawings_unit():
+    notes = ("Tape width (mm)", "Reel dimensions (mm)", "Packing unit: 3000 pcs per reel on 8 mm tape",
+             "Dimensions of reel: 180 mm", "Embossed tape [mm]", "Carrier tape dimensions (unit: mm)",
+             "Taping dimensions in mm", "Packaging dimensions: mm", "Tape and reel: all dimensions in mm", "L (mm)",
+             "8 mm tape", "Dimensions of the carton box in mm", "Reel size: unit mm")
+    for labels in (BARE, ZERO):
+        for note in notes:
+            s, _, _ = land_sheet(1.4, 2.2, 3.0, labels=labels, unit=None)
+            s.text(300, 150, note, 7.0)                  # far under the land drawing, as over a tape table
+            v = s.check(AS_MM)
+            assert held(v, "does not state that its dimensions are in mm"), (labels, note, v)
+            assert held(LT.check_pdf(s.pdf(), AS_MM, "X")), (labels, note)
+            first = [(60.0, 700.0, "PACKAGE DIMENSIONS: INCHES", 8.0, False)]
+            v = LT.check({1: first, 2: list(s.runs)}, AS_MM, "X", {2: list(s.paths)})
+            assert held(v, "inches"), (labels, note, v)
+    # a true mm drawing whose page says mm only in such a note waits too: the note is not about it
+    s, _, _ = land_sheet(L, W, G, unit=None)
+    s.text(300, 150, "Reel dimensions (mm)", 7.0)
+    assert held(s.check(TRUE), "does not state that its dimensions are in mm")
+    # a statement in two runs ('Dimensions' here, 'mm' there) is none: each run is read by itself
+    s, _, _ = land_sheet(L, W, G, unit=None)
+    s.text(300, 150, "Tape dimensions", 7.0).text(380, 150, "(mm)", 7.0)
+    assert held(s.check(TRUE), "does not state that its dimensions are in mm")
+
+
+def test_the_unit_legends_of_real_land_pages_still_say_mm():
+    for legend in ("DIMENSIONS in millimeters", "Dimensions: [mm]", "Dimensions in mm", "unit: mm", "(Unit : mm)",
+                   "Dimension [mm]", "ALL DIMENSIONS ARE IN MILLIMETERS", "Dimensions (mm)", "Package dimensions (mm)",
+                   "Dimensions are shown in millimeters", "All dimensions in mm unless otherwise specified",
+                   "Outline dimensions (Unit: mm)", "Units: mm", "Dimensions = mm"):
+        s, _, _ = land_sheet(L, W, G, unit=legend)
+        assert s.check(TRUE)["status"] == "agreed", legend
+        assert LT.check_pdf(s.pdf(), TRUE, "X")["status"] == "agreed", legend

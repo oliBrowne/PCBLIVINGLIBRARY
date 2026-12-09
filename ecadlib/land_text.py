@@ -92,7 +92,16 @@ PICTURE = 20.0                 # points: an image or shading at least this wide 
 # a page that states the unit of its dimensions: 'Dimensions are in inches', 'DIMENSIONS: MM (INCHES)', 'Unit: mm'
 _INCH_UNIT = re.compile(r"(?i)\b(?:dimensions?|units?)\b[^.;]{0,30}?\binch|[\[(]\s*inch(?:es)?\s*[\])]|"
                         r"\binch(?:es)?\s*[\[(/]\s*(?:mm\b|millimet)|(?:\bmm|millimet\w*)\s*[\[(/]\s*inch")
-_MM_UNIT = re.compile(r"(?i)\b(?:dimensions?|units?)\b[^.;]{0,30}?(?:\bmm\b|millimet)|[\[(]\s*(?:mm|millimet\w*)\s*[\])]")
+# ... and mm: 'Dimensions in mm', 'Unit: mm', 'DIMENSIONS: MM', 'All dimensions are in millimeters', 'Dimension [mm]'.
+# 2026-12-09 (second review): 'mm' anywhere within 30 characters after 'dimension' or 'unit', or any '(mm)' on the
+# page, used to count, read over the page's text as one string. A tape table's 'Tape width (mm)', 'Dimensions of
+# reel: 180 mm' or 'Packing unit: 3000 pcs per reel on 8 mm tape' so made the page of an inch drawing an mm page.
+# Now mm must follow the word directly, within one run of text (states_mm), and a run that names the tape, the reel
+# or the packing states THEIR unit, not the drawing's.
+_MM_UNIT = re.compile(r"(?i)\b(?:dimensions?|units?)\s*(?:[:=：]\s*)?(?:(?:are\s+)?(?:(?:shown|given|stated|expressed)\s+)?"
+                      r"in\s+)?[\[(]?\s*(?:mm\b|millimet)")
+_PACKING = re.compile(r"(?i)\b(?:reels?|tapes?|taping|packing|packaging|packed|carrier|cartons?|box(?:es)?|pockets?|"
+                      r"emboss\w*|trays?|tubes?|bags?|labels?|spools?)\b")
 _NUM = re.compile(r"(?<![\w.,±/])(\d+\.\d+|\.\d+|\d{1,2},\d{1,2}(?!\d)|0,\d{3}|\d+)(?![\w.,]|\s*%)")
 # a number followed by MAX / MIN / TYP (after its other unit, if any) or by its own tolerance is a body's size: a
 # maker prints the land's sizes plain ('3.0 Max.', '5.0 TYP.(.197)', '0.8 +0.2/-0.3', '6,36 ±0,2')
@@ -904,6 +913,12 @@ def _pads(drawing):
     return [(a1, c, b1, d), (a2, c, b2, d)] if drawing["axis"] == 0 else [(c, a1, d, b1), (c, a2, d, b2)]
 
 
+def states_mm(runs):
+    """True when one run of the page's text states mm as the unit of its dimensions (_MM_UNIT) and names no tape,
+    reel or packing (_PACKING: that statement is about them)."""
+    return any(_MM_UNIT.search(r[2]) and not _PACKING.search(r[2]) for r in runs)
+
+
 def in_mm(pages, pg, title, drawing):
     """The drawing as read (_drawing), or {"why": ...} when the PDF leaves open that its sizes are millimetres.
     The numbers are compared as mm, so a drawing in inches whose read took them for mm (the body too) would agree
@@ -916,7 +931,9 @@ def in_mm(pages, pg, title, drawing):
     2026-12-09 (review): inches are also named by 'Dimensions: in.', 'UNITS: IN', mils or an inch mark
     (names_inches), and the same holds wherever the land drawing's own page does not state mm as the unit of its
     dimensions: an inch drawing with no legend at all, read as mm, agreed with itself. (Every land page read so
-    far states its unit or prints both; a legend on another page only is not taken for this page's.)"""
+    far states its unit or prints both; a legend on another page only is not taken for this page's.)
+    Second review: what states mm is one run of text that says so of the dimensions (states_mm), not any 'mm'
+    near the word 'unit' or in brackets (a tape table's, a reel's)."""
     if not drawing.get("sizes"):
         return drawing
     runs = pages[pg]
@@ -924,7 +941,7 @@ def in_mm(pages, pg, title, drawing):
     where = None
     if names_inches(text):
         where = "the page names inches"
-    elif not _MM_UNIT.search(text):
+    elif not states_mm(runs):
         texts = {p: " ".join(r[2] for r in pages[p]) for p in sorted(pages) if p != pg}
         other = next((p for p, t in texts.items() if _INCH_UNIT.search(t)), None)
         where = (f"page {other} gives dimensions in inches and the land drawing's page states no unit"
