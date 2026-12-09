@@ -202,6 +202,10 @@ From the 2026-11-23 code review. None of these was seen being used.
   now go with the request, and TI's "Generic package view" page of another package (RGE-24 for an RHB-32 part) is
   no longer sent as this one's. An answer already saved is kept (also one your assistant wrote), and the cross-check
   does not count the description as a check of its own.
+- **A long pin table goes whole when its "(continued)" caption sits at the foot of the page.** ST's text layer puts
+  "Table 12. Pin assignment and description (continued)" after the rows, so only the table's first page was sent and
+  the STM32G071RBT6 read stopped at pin 17 with nothing built. Now the table's pages go together, as a table marked
+  at the top of its pages already did.
 - **A librarian run with no API key uses the datasheet answers already saved.** Parts read earlier, by a paid
   read or by your assistant over MCP, said "needs datasheet reader (no API key)" on `librarian --refresh` without a
   key and lost the symbol and footprint the saved answer had built. They are built from the saved answer again, and
