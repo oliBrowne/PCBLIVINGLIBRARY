@@ -48,6 +48,10 @@ _COUNT_FAM_RX = re.compile(r"(?<![A-Z0-9.])(\d{1,3})[ \t]?-?[ \t]?(?:PIN|LEAD|BA
                            rf"(?:(?:{_PKG_WORDS})[ \t]+){{0,3}}(" +    # Micro FineLine BGA" (Altera), "14 LEAD PLASTIC SOIC"
                            "|".join(sorted(FAMILY, key=len, reverse=True)) + r")(?![A-Z])")
 _COUNT_RX = re.compile(r"(?<![\d.])(\d{1,3})\s?-?\s?(?:pin|lead|ball|terminal)s?\b", re.I)
+# what follows a number after a family word when the number is a body size, not a pin count (upper-cased text):
+# "QFN 3x3", "LQFP 10.0 x 10.0", and a width with its unit: "SOIC 208-mil", "SOIC 300mil", "QFN 4mm x 4mm" (W25Q64JV's
+# "10.1 8-Pin SOIC 208-mil" read as SO208, so the part's own drawing page counted as another package's: 2026-12-06)
+_BODY_SIZE = re.compile(r"\s?(?:[.,]\d|[xX×]\s?\d|-?\s?(?:MILS?\b(?!\s?-?\s?STD)|MM\b))")
 _DWG_ID = re.compile(r"(?<![A-Z0-9-])([A-Z]{1,4})(0\d{3})[A-Z](?![A-Za-z0-9])")   # TI drawing numbers: D0014A, RGE0024B
                                                                                 # (pins padded to 4 digits: never UCC1895J)
 # TI's "GENERIC PACKAGE VIEW" page names its package by designator and pin count only ("RGE 24 VQFN - 1 mm max height"),
@@ -73,6 +77,9 @@ CATS = {
                        r"soldering footprint|solder lands|\bfootprint\b|pad layout|soldering pad|焊盘|"
                        r"recommended\s+(?:pcb\s+)?mounting\s+pads?", re.I),   # Panasonic (AQY282GS)
     "pinout": re.compile(r"pin (configurations?|functions?|descriptions?|assignments?|definitions?)|pinning information|"
+                         # Microchip's headings: "Pin Diagrams", "Pin Allocation Tables", "TABLE 3-1: 36-QFN PIN LIST"
+                         # (PIC16F18446 p6-9 and USB2514B p9-11 were never sent: 1000-part review 2026-12-06)
+                         r"pin (diagrams?|allocation tables?|lists?|layouts?)|"
                          r"\bpinouts?\b|terminal functions?|terminal configuration|signal descriptions?|"   # TI MSP430:
                          r"\(top view\)|top view|引脚", re.I),     # "Table 7-1. Signal Descriptions", the ball-name table
     "ordering": re.compile(r"ordering information|order(ing)? code|orderable|package option addendum|device comparison|"
@@ -189,7 +196,7 @@ def package_tokens(text):
         if fam[-1].isdigit() and n1:                  # DPAK -> TO252 already names the outline: "DPAK - 5 Leads"
             counted.pop(m.start(1), None)             # is TO252, not "TO2525"
             n1, sep = None, ""
-        if n1 and re.match(r"\s?(?:[.,]\d|[xX×]\s?\d)", up[m.end(3):]):   # "QFN 3x3", "LQFP 10.0 x 10.0": a body size
+        if n1 and _BODY_SIZE.match(up[m.end(3):]):    # "QFN 3x3", "LQFP 10.0 x 10.0", "SOIC 208-mil": a body size
             n1, sep = None, ""
         if fam in OUTLINE_FAMS:                       # SOT's number names the outline, not the pin count
             counted.pop(m.start(1), None)
@@ -201,6 +208,32 @@ def package_tokens(text):
         n1 = n1 or counted.get(m.start(1))
         out.add(fam + (n1 or ""))
     return {t for t in out if re.search(r"\d$", t) or not any(o != t and re.sub(r"\d+$", "", o) == t for o in out)}
+
+
+_FAM_MIL = re.compile(r"(?<![A-Z0-9])(" + "|".join(sorted(FAMILY, key=len, reverse=True)) +
+                      r")(?:\s?-\s?|\s)?(\d{3})\s?-?\s?MILS?\b(?!\s?-?\s?STD)")
+MIL_TOL = 5                                           # "150-mil" and "154 mil", "208-mil" and "209 mil": one body
+
+
+def body_mils(text):
+    """The body widths in mil printed right after a package family word -> {family: {widths}}: "8-Pin SOIC 208-mil"
+    -> {'SO': {208}}, "SOP 150mil" -> {'SO': {150}}. Serial flash and EEPROM datasheets tell a family's packages
+    apart by width: an 8-pin SOIC of 150 mil and one of 208 mil are two footprints."""
+    out = {}
+    for m in _FAM_MIL.finditer(norm_text(text).upper()):
+        out.setdefault(FAMILY[m.group(1)], set()).add(int(m.group(2)))
+    return out
+
+
+def _other_width(own_mils, text):
+    """The text names one of the part's package families with body widths, none of them the part's (own_mils: the
+    width its ordering key prints): "3.4 Pin Configuration SOIC 300-mil" for a part ordered as "SS = 8-pin SOIC
+    208-mil". Such a page is another package's. No width known for the part, or none on the page: False."""
+    if not own_mils:
+        return False
+    got = body_mils(text)
+    named = [f for f in own_mils if got.get(f)]
+    return bool(named) and not any(abs(a - b) <= MIL_TOL for f in named for a in got[f] for b in own_mils[f])
 
 
 def _tok_match(own, page_toks):
@@ -359,7 +392,10 @@ def ordering_key(texts, part, families=()):
             spans = [i for i in range(len(p) - len(code) + 1) if p.startswith(code, i)]
             if not any(vary & set(range(i, i + len(code))) for i in spans):
                 continue
-            n = fm and (fm.group(1) or fm.group(3)) or pm and pm.group(1)
+            after = fm.group(3) if fm else None       # "S = SOIC 8"; never the 208 of "S = SOIC 208mil" (a body width)
+            if after and _BODY_SIZE.match(desc[fm.end(3):].upper()):
+                after = None
+            n = fm and (fm.group(1) or after) or pm and pm.group(1)
             fam = fm and FAMILY[fm.group(2)]
             if fam and not n:                         # Altera's EPM1270M256: M = Micro FineLine BGA, then the pin
                 for i in spans:                       # count printed in the MPN right after it (where siblings differ)
@@ -368,7 +404,7 @@ def ordering_key(texts, part, families=()):
                             re.search(rf"(?<![\d.]){d.group(0)}\s?-?\s?(?:pin|ball|lead)s?\b", x, re.I) for x in texts):
                         n = d.group(0)            # (printed as a count: Cyclone's F17 is a 17 mm body, not 17 pins)
                         break
-            if fam in NEEDS_NUM and not (fm.group(1) or fm.group(3)):   # "SO" / "TO" alone is a word, not a package
+            if fam in NEEDS_NUM and not (fm.group(1) or after):   # "SO" / "TO" alone is a word, not a package
                 fam = None
                 if not pm:
                     continue
@@ -729,6 +765,10 @@ def page_scores(texts, part=None, package=None, marks=None):
     otoks = _agree(hint, otoks, set(re.findall(r"\d+", package or "")))   # ("SOIC-14-16": 14 pins, 16 body; the
     own = hint | otoks | ktoks                        # ordering key is decoded from the MPN itself: it stays)
     own_counts = {int(n_) for t in own for _, n_ in [_fam_n(t)] if n_}   # pin counts (SOT23's 23 is its name)
+    # the body width the ordering key prints for this part's package ("SS = 8-pin SOIC 208-mil" -> {'SO': {208}}): a
+    # page that names the family at another width only is another package's (W25Q64JV's "Pin Configuration SOIC
+    # 300-mil" is the 16-pin part's; W25Q16JV's "8-Pin SOIC 208-mil" drawing is not the 150-mil part's)
+    own_mils = {f: w for f, w in body_mils(" ; ".join(key)).items() if any(_fam_n(t)[0] == f for t in ktoks)}
     sec_n = {}
     for x in marks or ():
         for sec in (x or "").split(" | "):
@@ -758,6 +798,8 @@ def page_scores(texts, part=None, package=None, marks=None):
             s["drawing"] += 5
         has_code = any(re.search(rf"(?<![A-Z0-9]){re.escape(c)}(?![A-Z]|\d(?![\dA-Z]))", t.upper()) for c in codes)
         s["own"] = bool((own and _tok_match(own, ptoks)) or has_code)
+        if s["own"] and not has_code and _other_width(own_mils, t):   # this family at another body width only
+            s["own"] = False
         s["other"] = bool(ptoks) and not s["own"] and bool(own or codes)
         s["solo"] = s["own"] and len(ptoks) <= 1      # names this package and no other
         dwg = {m_.group(1): int(m_.group(2)) for m_ in _DWG_ID.finditer(t)}   # (as printed: "heightD0014A")
@@ -808,11 +850,18 @@ def page_scores(texts, part=None, package=None, marks=None):
         if first_mech is None and (s["drawing"] or s["land"] or addendum) and i >= n // 3:   # (TI: drawings follow it)
             first_mech = i
         s["blank"] = len(t.strip()) < 40 and not addendum   # (a short "Addendum-Page 2" is not an image drawing)
-        if s["solo"] and not any(s[c] for c in CATS) and CAPTION.search(t) and any(re.search(r"\d", x) for x in ptoks):
+        numbered = any(re.search(r"\d", x) for x in ptoks)
+        if s["solo"] and not any(s[c] for c in CATS) and CAPTION.search(t) and (numbered or own_counts):
             if boiler is None:
                 boiler = _boilerplate(texts)
             body = "\n".join(ln for ln in t.splitlines() if _line_key(ln) not in boiler).strip()
-            if len(body) < 120 and CAPTION.search(body) and not MARK_NOISE.search(body):
+            if not numbered:                          # the pin count printed apart from the family word: "10.5 8-PIN
+                # JEDEC 208MIL BROAD SMALL OUTLINE INTEGRATED CIRCUIT (SOIC) PACKAGE (B)" over a picture (ISSI
+                # IS25LP128F p176, 2026-12-06: drawing 0, so the part's only drawing was never sent). Every count in
+                # the title must be this package's: a 14-pin SOIC's page is not an 8-pin SOIC's drawing
+                counts = {int(m_.group(1)) for m_ in _COUNT_RX.finditer(body)}
+                numbered = bool(counts) and counts <= own_counts
+            if numbered and len(body) < 120 and CAPTION.search(body) and not MARK_NOISE.search(body):
                 s["drawing"] = max(s["drawing"], 5)   # the running header and footer aside, an image drawing captioned
                                                       # only "Package Name TO252-3" (ROHM BD33FC0FP p35)
         s["mark"] = ""
@@ -832,11 +881,12 @@ def page_scores(texts, part=None, package=None, marks=None):
                     if rx.search(leaf) or named and any(rx.search(x) for x in chain[:-1]):   # and notice pages: it
                         hit.append(c)                 # counts only when it names a package ("62.5 LQFP100")
                 hits |= set(hit)
-                mtoks = next((tk for tk in (package_tokens(x) for x in reversed(chain)) if tk), set())
+                titled = next((x for x in reversed(chain) if package_tokens(x)), "")   # the title naming a package
+                mtoks = package_tokens(titled) if titled else set()
                 count = next((int(m_.group(1)) for x in reversed(chain) for m_ in [_COUNT_RX.search(_SEC_NO.sub("", x))]
                               if m_), None)   # ("6 Pin Configuration": the 6 is the chapter's number, not a pin count)
                 if hit and mtoks and (own or codes):
-                    if own and _tok_match(own, mtoks):
+                    if own and _tok_match(own, mtoks) and not _other_width(own_mils, titled):
                         mine += 1
                         sure = sure or len(mtoks) <= 1
                     else:

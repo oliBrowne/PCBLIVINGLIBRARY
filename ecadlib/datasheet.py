@@ -3118,6 +3118,15 @@ def name_facts(name):
         count = int(nums[1]) if len(nums) > 1 else None
     else:
         count = int(nums[0]) if nums else None
+        # a number after a word that is no package family is a product's variant, not a pin count: the read named
+        # ESP32-C3-MINI-1's land "ESP32-C3-MINI-1_13.2x16.6mm" and was failed for "says 1 pins, pin_count is 53"
+        # (2026-12-06; footprint_rules.parse_name has the same rule for a footprint's name). A number right after
+        # the first word (SOIC-8, PowerDI3333-8, CP-16-23) and one after a family word (PowerPAK-SO-8) still count
+        at = next(i for i, t in enumerate(toks) if i and t.isdecimal()) if nums else 0
+        if at > 1:
+            from .footprint_rules import PKG_FAMILY
+            if not any(PKG_FAMILY.search(w) for w in toks[:at]):
+                count = None
     num = r"(\d+(?:\.\d+)?)"
     pm = re.search(rf"_P{num}mm", name)
     bm = re.search(rf"_{num}x{num}(?:x{num})?mm", name)
@@ -6358,12 +6367,32 @@ class Reader:
                 "facts": facts, "tables": tables, "more_urls": more, "maker": maker, "links": [u for u, _ in urls],
                 "route": {"route": self.router.route, "ladder": self.router.ladder, "start": reason, "picked": why,
                           "attempts": []}}
-        first = self._at(base, rung, 0)
+        first = self._or_whole(self._at(base, rung, 0))
         if len(lv) > 1 and self.results.get(first["key"]) is None:
             whole = self._at(base, rung, len(lv) - 1)  # read whole before page picking existed: keep that answer
             if self.results.get(whole["key"]):
                 first = whole
         return self._walk(first)
+
+    def _or_whole(self, first):
+        """A PDF within [datasheet] page_budget whose first request was still cut (it is over auto_pages: page_budget
+        60 with auto_pages 40 cuts a 41-60 page PDF to the pages select_pages finds by keyword) gets the whole PDF as
+        the wider step of its route -> the first step, with that step added. The first request stays the cut it was
+        (the same pages, the same key: an answer already saved for it is kept), so the whole PDF is read only after an
+        answer that left something out. Before, the cut was the route's only step: USB2514B's pin pages (9-11 of 57),
+        ESP32-C3-MINI-1's drawing (35-37 of 48) and L7805's order codes were never sent, whatever the answer missed
+        (1000-part review 2026-12-06). Unchanged: a PDF sent whole, one over the page budget (its pages are picked,
+        ds_route.levels), pages a person chose, and a PDF too big to send whole."""
+        n = first.get("n_pages")
+        if first["levels"] != [None] or first.get("pages") or not isinstance(first["offset"], list) or not n \
+                or n > (self.page_budget or 0):
+            return first
+        wide = dict(first, levels=[None, None])
+        try:
+            whole = self._at(wide, first["rung"], 1)
+        except DatasheetError:                        # over the request's size limit: the cut is all there is
+            return first
+        return wide if whole["key"] != first["key"] else first
 
     def _next_link(self, job, error):
         """A part sent as a URL the API could not fetch (API_FETCH_FAILED; not billed): the same step of its route with
@@ -6832,7 +6861,10 @@ class Reader:
                              f"{'first try' if level == 0 else 'widened'})", picked_why=why)
         else:
             earlier = [p for L in base["levels"][:level] if isinstance(L, list) for p in L]
-            sent, offset, hint, note = prepare(base["data"], base["pages"], self.auto_pages, page_limit(model), earlier)
+            auto = self.auto_pages
+            if auto and level and lv is None and base["levels"][level - 1] is None:   # the whole PDF after its cut
+                auto = max(auto, self.page_budget or 0)                               # (_or_whole)
+            sent, offset, hint, note = prepare(base["data"], base["pages"], auto, page_limit(model), earlier)
             src = ("base64", sent)
             prov["note"] = note + (" (the picked pages could not be cut from this PDF)" if isinstance(lv, list) else "")
         if src[0] == "base64":
@@ -6994,7 +7026,7 @@ class Reader:
                     package_doc=prov["outline"][-1]["from"], earlier_keys=job.get("earlier_keys", []) + [job["key"]],
                     route=dict(job["route"], picked=why, attempts=done, best=None,
                                package_doc=prov["outline"][-1]["from"]))
-        return self._at(base, job["rung"], 0)
+        return self._or_whole(self._at(base, job["rung"], 0))
 
     def _result(self, job, rec):
         ext = parse_message(rec["message"])
@@ -7365,6 +7397,28 @@ class Reader:
         cl.sampling = inf.get("sampling") or {}      # temperature / seed where the model takes them (ecadlib.llm.sampling)
         return (lambda body: cl.messages(body, {})), cl
 
+    def _copied_answer(self, job, msg):
+        """reader = "assistant": is this step's answer the answer an earlier step of the part's route got, sent again
+        (the same JSON, however it is laid out)? -> that step's key, or None. A wider step is asked only because the
+        narrower read left something out, so its answer given again reads none of the pages added for it: W25Q64JVSSIQ
+        (1000-part review 2026-12-06), whose 28-page read's answer.json was its 6-page answer word for word, drawing
+        page and all unread, and the part was held on the first read's gaps. Five wider reads of that run were such
+        copies. Nothing is changed here (_ask sets the file aside and asks again)."""
+        try:
+            got = json.loads(msg["content"][0]["text"])
+        except (KeyError, IndexError, TypeError, ValueError):
+            return None
+        for k in job.get("earlier_keys") or ():
+            rec = self.results.get(k)
+            if not rec or (rec.get("page_offset") == job.get("offset") and str(k)[:16] == str(job["key"])[:16]):
+                continue                              # the same pages of the same PDF asked again (a ladder's next
+            try:                                      # model): not a read of more pages
+                if json.loads(rec["message"]["content"][0]["text"]) == got:
+                    return k
+            except (KeyError, IndexError, TypeError, ValueError):
+                continue
+        return None
+
     def _ask(self, job):
         """One answer for this step of the part's route, with the support rails (feedback_retry) and, for a guided
         or non-PDF model, the rails its plan names (ecadlib.llm.rails). reader = "assistant": answer.json from the
@@ -7372,10 +7426,22 @@ class Reader:
         if self.assistant is not None:
             from . import ds_assistant as DA
             msg = DA.answer(self.assistant, job)
-            self.assistant_asked.add(DA.folder(self.assistant, job).name)
+            here = DA.folder(self.assistant, job)
+            self.assistant_asked.add(here.name)
+            copied = msg is not None and self._copied_answer(job, msg)
+            if copied:                                # an earlier step's answer sent again for this step's pages: not
+                try:                                  # an answer to it. Set aside, so the folder waits again
+                    (here / "answer.json").replace(here / DA.COPIED)
+                except OSError:
+                    pass
+                msg = None
             if msg is None:
                 d = DA.request(self.assistant, job)
-                raise AssistantPending(DA.pending_line(self.assistant, job, d), rid=d.name)
+                line = DA.pending_line(self.assistant, job, d)
+                if copied:                            # (no "; " in it: a review line splits there)
+                    line += (" (the answer.json it had was this part's earlier read of fewer pages sent again, set "
+                             f"aside as {DA.COPIED}: read these pages afresh)")
+                raise AssistantPending(line, rid=d.name)
             return msg
         from .llm import run as LR
         inf = self.info(job.get("model") or self.model)
