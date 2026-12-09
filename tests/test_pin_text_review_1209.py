@@ -5,11 +5,14 @@ The review made up pages on which the new rules of 2026-12-07 confirmed a pin li
 finding has its pages here, and they must stay held:
   2  a numbered legend ('1.Gate 2.Source 3.Drain') confirmed another package's order, an applications list, a note.
      No part of the 998-part replay was released through a legend, so legends are not read any more.
+  3  a table's ball column whose balls are not rows A, B, C ... from A on (a WCSP's corner balls, a continuation
+     page's rows D and E) was read as the pins' names. A cell that looks like a ball is a name only when its own row
+     spells out the terminal it stands for ('A1 anode', 'E1 emitter').
   7  any 'a-b' first on a line became a run of pins ('1-4 Gbps', '10-20 mA'). A run is read only in a no-connect row.
   8  a no-connect row that orders its pins tied ('N.C. Must be connected to ground') read like an agreement.
 """
 from ecadlib import pin_text as PT
-from tests.test_pin_text_reading_1207 import RTC, RTC_PINS
+from tests.test_pin_text_reading_1207 import BAS16, BCM847, BCM847_PINS, PUMH11, PUMH11_PINS, RTC, RTC_PINS, _all_held
 
 
 def _status(text, pins, **k):
@@ -76,6 +79,72 @@ def test_a_table_beside_a_legend_is_still_read():
     assert _status(page, GSD, pin_count=3, blank=True) != "agreed"
     assert _status(page, [(1, "S"), (2, "G"), (3, "D")], pin_count=3, blank=True) == "agreed"
     assert not hasattr(PT, "_legends") and not hasattr(PT, "_legend_items")
+
+
+# ---- 3: a ball column is never a column of names -----------------------------------------------------------------------
+
+CORNERS = """Pin Functions
+PIN
+NO. BALL NAME I/O DESCRIPTION
+1 A1 VIN I Input
+2 A3 GND G Ground
+3 C1 EN I Enable
+4 C3 OUT O Output
+"""
+CONTINUED = "Pin Functions (continued)\nNO. BALL NAME\n13 D1 VDD\n14 D2 GND\n15 E1 SDA\n16 E2 SCL\n"
+
+
+def _ball_named(text):
+    """The read that took a 'NO. BALL ...' table's ball column for the pins' names."""
+    return [(c[0], c[1]) for c, _ in PT._rows(text) if c[0].isdigit()]
+
+
+def test_balls_that_are_not_rows_from_a_on_are_still_balls():
+    # a WCSP's corner balls (rows A and C), a continuation page (rows D and E), one row of balls (a 1 x 4 strip)
+    for text in (CORNERS, CONTINUED, "Pin Functions\nNO. BALL NAME\n1 A1 VIN\n2 A2 GND\n3 A3 EN\n4 A4 OUT\n",
+                 "Pin Functions\nNO. BALL NAME\n1 K1 VIN\n2 K2 GND\n3 L1 EN\n4 L2 OUT\n"):
+        balls = _ball_named(text)
+        assert len(balls) == 4 and all(PT._CELL_NUM.match(b) for _, b in balls), balls
+        assert _status(text, balls, pin_count=4, blank=True) != "agreed", text
+        assert _status(text, balls, blank=True) != "agreed", text
+        assert all(len(nums) == 2 for _, nums in PT._rows(text)), PT._rows(text)       # two number cells a row, as read
+    right = [(1, "VIN"), (2, "GND"), (3, "EN"), (4, "OUT")]
+    assert _status(CORNERS, right, pin_count=4, blank=True) == "agreed"
+    assert _status(CONTINUED, [(13, "VDD"), (14, "GND"), (15, "SDA"), (16, "SCL")], blank=True) == "agreed"
+
+
+def test_a_ball_table_with_no_name_column_or_lower_case_names_gives_no_names():
+    # the ball and then the function in words: no word there is the terminal the 'symbol' would stand for
+    words = "Pin Functions\nNO. BALL DESCRIPTION\n1 A1 input voltage\n2 A3 ground\n3 C1 enable input\n4 C3 output\n"
+    assert _status(words, _ball_named(words), pin_count=4, blank=True) != "agreed"
+    # names that begin with their ball's row letter, in capitals as names are printed
+    caps = "Pin Functions\nNO. BALL NAME\n1 A1 AIN Analog input\n2 C1 CLK Clock\n3 D1 DGND Ground\n4 E1 EN Enable\n"
+    assert _status(caps, _ball_named(caps), pin_count=4, blank=True) != "agreed"
+    # words that do begin with the row letter, but the balls are a grid's rows from A on: balls
+    grid = "Pin Functions\nNO. BALL DESCRIPTION\n1 A1 analog supply\n2 A2 analog ground\n3 B1 bias input\n4 B2 bypass\n"
+    assert _status(grid, _ball_named(grid), pin_count=4, blank=True) != "agreed"
+    # one ball row on a page of terminal symbols: every such cell of the page is left a ball
+    mixed = "Pinning\n1 A1 anode\n2 K1 cathode\nPin Functions (WCSP)\nNO. BALL NAME\n3 A1 VCC\n4 B1 GND\n"
+    assert _status(mixed, [(1, "A1"), (2, "K1")], pin_count=2) != "agreed"
+    # two ball-like cells after the number are two columns, whatever follows
+    two = "Pin Functions\n1 A1 B1 anode\n2 K1 C1 cathode\n"
+    assert _status(two, [(1, "A1"), (2, "K1")], pin_count=2) != "agreed"
+
+
+def test_a_terminal_symbol_with_its_word_is_still_the_rows_name():
+    # the three parts the rule was written for (Nexperia's 'Pin | Symbol | Description'), and a diode array's K1 / A2
+    assert _status(BAS16, [(1, "A1"), (2, "n.c."), (3, "K")], pin_count=3, blank=True) == "agreed"
+    assert _status(BCM847, BCM847_PINS, pin_count=6, blank=True) == "agreed"
+    assert _status(PUMH11, PUMH11_PINS, pin_count=6, blank=True) == "agreed"
+    array = "Pinning information\nPin Symbol Description\n1 K1 cathode 1\n2 A2 anode 2\n3 K2 cathode 2\n4 A1 anode 1\n"
+    pins = [(1, "K1"), (2, "A2"), (3, "K2"), (4, "A1")]
+    assert _status(array, pins, pin_count=4) == "agreed"
+    _all_held(array, pins, pin_count=4)
+    assert PT._terminal_symbol(["1", "A1", "anode", "(diode", "1)"], 1) and PT._terminal_symbol(["2", "I1", "input"], 1)
+    assert PT._terminal_symbol(["2", "K2", "cathode"], 1) and PT._terminal_symbol(["6", "C1", "collector", "TR1"], 1)
+    for cells in (["1", "A1", "VIN"], ["1", "A1"], ["1", "A1", "Anode"], ["1", "A1", "input"], ["1", "A1", "an"],
+                  ["1", "AA1", "anode"], ["1", "A123", "anode"], ["1", "A1", "AIN"], ["1", "A1", "a1"]):
+        assert not PT._terminal_symbol(cells, 1), cells
 
 
 # ---- 7: a run of pins is read only in a no-connect row -----------------------------------------------------------------

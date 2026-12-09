@@ -226,8 +226,7 @@ _BALL_ROWS = "ABCDEFGHJKLMNPRTUVWY"                  # the letters JEDEC gives a
 
 def _ball_grid(tokens):
     """Are these cells ('A1', 'B2', 'C1') the balls of a grid, as a table's BGA column prints them: two or more row
-    letters, running on from A with none left out? A1 / K1 (anodes and cathodes), E1 / B1 / C1, I1 / O1 or a lone A1
-    are pin NAMES that only look like balls."""
+    letters, running on from A with none left out? Such cells are balls whatever stands beside them."""
     letters = {re.sub(r"\d+$", "", t) for t in tokens}
     if any(len(x) != 1 for x in letters):
         return True                                    # 'AA12': a big grid's row
@@ -235,6 +234,23 @@ def _ball_grid(tokens):
         return False
     at = sorted(_BALL_ROWS.index(x) for x in letters)
     return len(at) >= 2 and at == list(range(len(at)))
+
+
+_SYMBOL_WORD = re.compile(r"^[a-z]{3,}$")
+
+
+def _terminal_symbol(cells, i):
+    """Is cells[i] ('A1', 'E2', 'I1') a terminal's symbol, a pin NAME that only looks like a ball? Only when the row
+    itself says so: the cell right after it is the word the symbol stands for, written out in lower case and
+    beginning with the symbol's letter ('A1 anode (diode 1)', 'E1 emitter TR1', 'I1 input (base) TR1'; K is the
+    cathode), as a discrete part's 'Pin | Symbol | Description' table prints it. A ball table prints the pin's name
+    there ('1 A1 VIN I Input'), in whatever rows of the grid its balls stand (review 2026-12-09, 3: the corner balls
+    A1 A3 C1 C3, a continuation page's rows D and E, were taken for names)."""
+    c = cells[i]
+    word = cells[i + 1].strip("(),;:.") if i + 1 < len(cells) else ""
+    if not re.fullmatch(r"[A-Z]\d{1,2}", c) or not _SYMBOL_WORD.match(word):
+        return False
+    return word[0] == c[0].lower() or c[0] == "K" and word.startswith("cathode")
 
 
 def _rows(text, at=None):
@@ -281,7 +297,11 @@ def _rows(text, at=None):
         if more and len(words) == 3:                   # a name of four words or more ('/HOLD or /RESET (IO3)'): the
             rows.append((cells[:nums[-1][0] + 1] + ["".join(words)] + more, nums))   # first line's words as one
             where.append(li)
-    if named and not _ball_grid({c for r, k in named for _, c in rows[r][1][k:]}):
+    # The cells after the pin numbers that look like balls are names only when every such row of the page says so
+    # itself (_terminal_symbol): one cell, with the word it stands for after it. One row that does not (a ball
+    # table's), or cells that are a grid's rows from A on, and they are all a column of balls, as they were read.
+    if named and all(k == len(rows[r][1]) - 1 and _terminal_symbol(rows[r][0], rows[r][1][k][0]) for r, k in named) \
+            and not _ball_grid({c for r, k in named for _, c in rows[r][1][k:]}):
         for r, k in reversed(named):                   # names, not a second column of balls: the row read that way too
             rows.insert(r + 1, (rows[r][0], rows[r][1][:k]))
             where.insert(r + 1, where[r])
