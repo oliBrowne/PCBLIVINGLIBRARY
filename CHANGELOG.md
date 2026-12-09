@@ -787,6 +787,10 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   (1 to 8 down one column) is no 8-pin drawing, and 1 to 48 of a 64-pin outline are no 48-pin drawing: the check
   dropped the numbers above the part's pin count before it looked for a drawing. A part in a four-sided package is
   never checked against a two-row outline on the same page, as a two-row part never was against a four-sided one.
+- A pin named with a minus sign that stands alone on its line in a drawing ("D-" on the ATmega32U4's outline, "V-")
+  is found by its pin. The PDF library gives a line-ending "-" as a special character, so the name read "D" plus an
+  unreadable sign and the drawing was held with "43 of 44 names placed". The sign is read as "-" only where the
+  library itself says it is a hyphen.
 
 ### Changed
 

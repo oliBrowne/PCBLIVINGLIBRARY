@@ -771,6 +771,8 @@ def page_words(data, page):
     words, cur = [], None
     for i in range(n):
         c = tp.get_text_range(i, 1)
+        if c == "\ufffe" and _line_end_hyphen(tp, i):   # 'D-' alone on its line (ATmega32U4), 'V-' (MAX3232): the
+            c = "-"                                     # name was read as 'D\ufffe' and never found by its pin
         if not c.strip():
             cur = None
             continue
@@ -786,6 +788,17 @@ def page_words(data, page):
             cur = [c, l, b, r, t]
             words.append(cur)
     return [(x[0], (x[1] + x[3]) / 2, (x[2] + x[4]) / 2, x[1], x[3], x[4] - x[2]) for x in words]
+
+
+def _line_end_hyphen(tp, i):
+    """pdfium gives U+FFFE for a hyphen or minus sign that ends a line of text (it takes it for a word broken over
+    two lines) and says so itself (FPDFText_IsHyphen): that character is the '-' the page prints. Anything else it
+    gives as U+FFFE stays unread."""
+    try:
+        import pypdfium2.raw as R
+        return bool(R.FPDFText_IsHyphen(tp.raw, i))
+    except Exception:
+        return False
 
 
 def phrases(words, most=4):

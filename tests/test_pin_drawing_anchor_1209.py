@@ -270,3 +270,39 @@ def test_a_pin_tables_number_column_still_places_the_names_beside_it():
     table = [W(s, 70.0, 655.0 - 14.0 * k) for k, s in enumerate(["LIN", "HIN", "VB", "HO", "VS", "VCC", "LO", "COM"])]
     drawn = outline(names, x=225.0, y=448.0, pitch=27.2, wide=167.0, gap=26.0)
     assert PD.placed_names(b"", [7], {str(k + 1): s for k, s in enumerate(names)}, page(table + drawn), dual=True) is None
+
+
+# ---------------------------------------------------------------- a minus sign that ends its line
+def _pdf(lines):
+    """A one-page PDF with each (x, y, text) set on its own, in a standard font."""
+    import io
+    content = b" ".join(b"BT /F1 9 Tf %d %d Td (%s) Tj ET" % (x, y, t.encode()) for x, y, t in lines)
+    objs = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+            b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream",
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    out, offs = io.BytesIO(), []
+    out.write(b"%PDF-1.4\n")
+    for i, o in enumerate(objs, 1):
+        offs.append(out.tell())
+        out.write(b"%d 0 obj\n" % i + o + b"\nendobj\n")
+    x = out.tell()
+    out.write(b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1) + b"".join(b"%010d 00000 n \n" % o for o in offs))
+    out.write(b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, x))
+    return out.getvalue()
+
+
+def test_a_minus_sign_that_ends_its_line_is_read_as_printed():
+    """ATmega32U4's outline labels pin 3 'D-' and pin 4 'D+', each alone on its line. pdfium takes a '-' that ends a
+    line for a word broken in two and gives U+FFFE for it: the name read 'D\\ufffe' and 43 of 44 names were placed."""
+    try:
+        import pypdfium2  # noqa: F401
+    except ImportError:
+        return
+    names = ["PE6", "UVcc", "D-", "D+", "UGnd", "UCap"]
+    data = _pdf([(100, 700 - 20 * k, s) for k, s in enumerate(names)] + [(150, 700 - 20 * k, str(k + 1)) for k in range(6)])
+    words = [w[0] for w in PD.page_words(data, 1)]
+    assert "D-" in words and "D+" in words and not any("￾" in w for w in words), words
+    read = {str(k + 1): s for k, s in enumerate(names)}
+    assert PD.placed_names(data, [1], read) is None
+    assert PD.placed_names(data, [1], dict(read, **{"3": "D+", "4": "D-"}))        # the pair swapped is not placed
