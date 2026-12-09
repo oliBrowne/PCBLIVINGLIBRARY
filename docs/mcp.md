@@ -228,6 +228,8 @@ A tunnel puts the server on the internet even though it listens on 127.0.0.1, so
   (the `OPTIONS` preflight and `Access-Control-Allow-Origin`), so only a page there can read the replies, and its
   requests need the token like any other (none with `--no-auth`).
 - File arguments must be inside the workspace or a `--lib` folder. `--any-path` lifts that.
+- Each request gets one JSON reply; nothing is streamed (no server-sent events), so there are no progress
+  notifications over HTTP. A slow tool answers with a job, as over stdio (see "Slow tools").
 - Offer fewer tools to a remote agent: `--tools read-only` changes nothing but its own reports in the workspace
   (parity, project BOM, where-used, the Altium 365 plan file when there is no librarian plan), and `--tools core`
   keeps only the BOM-to-library flow and leaves out the export tools.
@@ -263,8 +265,20 @@ A full librarian run on a big BOM takes minutes, longer than some clients wait. 
 
 The agent calls `job_status` with that id until it gets the result. `job_status` with `cancel: true` stops the job at
 its next part, and finished parts are kept. While a job changes a BOM's library, other changes to that BOM are refused
-until it is done. Reading is still allowed. Clients that ask for progress get progress notifications while they wait.
-Jobs live in the server's memory, so restarting the server forgets them, but the work they finished is saved.
+until it is done. Reading is still allowed. Jobs live in the server's memory, so restarting the server forgets them,
+but the work they finished is saved.
+
+Progress notifications work over stdio only. A client that asks for progress (a `progressToken`) gets them while it
+waits. Over HTTP (`--http`) there are none: the server answers each
+request with one JSON reply and does not stream, so an HTTP client sees the job's progress in the job answer and in
+`job_status` instead.
+
+When the client gives up on a call (its own timeout, or you stop it) and sends `notifications/cancelled`, over stdio or
+HTTP, the call answers nothing and its job is asked to stop, as with `job_status` `cancel: true`. The tools that
+report progress (`librarian_run`, `assistant_reads`, `ai_read`, `learn_house_style`, `house_style_guide`) stop at
+their next part and keep the finished ones; any other tool cannot be stopped halfway, so it finishes in the background
+and `job_status` lists it. Cancelling a `job_status` call only stops that wait, not the job it watches. Over HTTP a
+cancel reaches only calls sent with the same `Mcp-Session-Id`.
 
 ## Money
 
