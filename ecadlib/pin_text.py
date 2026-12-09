@@ -631,7 +631,7 @@ def _own_title(text, pins, col, loose=()):
     return own, set().union(*[d for t, (_, d) in enumerate(titles) if t not in full])
 
 
-def _other_device(page_texts, pages, pins, col, loose=(), part=None):
+def _other_device(page_texts, pages, pins, col, loose=(), part=None, titles=None):
     """Why the pin table these pins agree with (on `pages`, in column `col`) may be another device's, or None. Its own
     title names devices (_own_title), and
     - the part number is known, and another pin table of the page or of the document is titled for this part while
@@ -639,6 +639,8 @@ def _other_device(page_texts, pages, pins, col, loose=(), part=None):
       it more exactly (TLV9001S's table for TLV9001SIDBVR, when the list agrees with TLV9001's);
     - or no part number was given, and the page has another table titled for another device: which of the two this
       part is, the check was not told.
+    titles: {page: text} of the pages in another reading; their titles are the document's too (round 2: the page
+    laid out keeps a title that pypdf's text of the same page lost).
     Review 2026-12-09 (A2): the table agreed whatever its title said."""
     text = "\n".join(str((page_texts or {}).get(pg) or "") for pg in pages)
     own, others = _own_title(text, pins, col, loose)
@@ -652,7 +654,7 @@ def _other_device(page_texts, pages, pins, col, loose=(), part=None):
         return None
     p = re.sub(r"[^A-Z0-9]", "", str(part).upper())
     exact = lambda devices: max([len(d) for d in devices if p.startswith(d)], default=0)   # how exactly a title names it
-    for pg, t in (page_texts or {}).items():
+    for pg, t in list((page_texts or {}).items()) + list((titles or {}).items()):
         if pg not in pages:
             others = others | _titled_for(t)
     if exact(others) > exact(own):
@@ -1024,12 +1026,15 @@ def _ep_printed(ep, texts):
     return False
 
 
-def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), bars=None, blank=False, _ep=True):
+def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), bars=None, blank=False, _ep=True,
+          titles=None):
     """page_texts: {page number: text}; pins: [(num, name)]; figures: [(page, text)] of pinout drawings
     (figure_lines), each read as a table of its own; bars: bar_rows for these pages, when there is a PDF (the bars
     drawn over active-low names: _marks); pin_count: the package's, when known; part: the part number,
     when known (a table on another page titled only for other devices of the family is then not a doubt about the
-    agreeing table titled for this part) -> verdict dict (see the
+    agreeing table titled for this part); titles: {page: text} of the PDF's pages in another reading, whose pin
+    table titles count too when a table titled for this part is looked for (check_pdf's second reading: the page
+    of the part's own table may be one it did not read again) -> verdict dict (see the
     module doc). A table elsewhere that names these pins otherwise but prints a pin number above this part's highest
     (TL074's 20-pin LCCC table after its 14-pin SOIC one) is another package's: it is not a doubt about this one."""
     pins = [(str(n).strip(), str(nm or "").strip()) for n, nm in pins or [] if str(n).strip()]
@@ -1046,7 +1051,7 @@ def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), b
     if not any(str(t or "").strip() for _, t in units):
         return {"status": "unchecked", "why": "the PDF has no text layer (scanned?)"}
     if ep:                                             # the exposed pad, printed by name with no number: matched
-        v = check(page_texts, every, figures, pin_count, part, package, bars, blank, _ep=False)
+        v = check(page_texts, every, figures, pin_count, part, package, bars, blank, _ep=False, titles=titles)
         if v["status"] in ("agreed", "disagreed") or v.get("doubt") or "page" in v:
             return v                                   # (only when the plain check finds no table at all: one that
             #                                            prints every pin with its number and leaves a no-connect pin
@@ -1119,7 +1124,7 @@ def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), b
                 cut = _breaks(ta) | {k + len(_rows(ta)) for k in _breaks(tb)}     # the page break itself is none
                 break
     if agreed is not None and agreed["where"] != "pin drawing":
-        why = _other_device(page_texts, at[2], pins, at[1], loose, part)      # a table titled for a sibling device
+        why = _other_device(page_texts, at[2], pins, at[1], loose, part, titles)   # a table titled for a sibling device
         if why:
             return {"status": "unchecked", "page": agreed["page"], "doubt": True, "why": why}
     if agreed is not None and conflicts and part and _is_part(_titled_for((page_texts or {}).get(agreed["page"])), part):
@@ -2042,13 +2047,14 @@ def check_pdf(pdf_bytes, pins, pin_count=None, part=None, package=(), blank=Fals
     The text is read as the PDF hands it over (page_texts). When that reading finds no table that names every pin
     (pypdf gives a table's cells in the order the file wrote them: 'VCC 2 8' as '82', a row's number on one line
     and its name on another), the pages that hold a pin table (_table_pages) are read once more as they are laid
-    out (layout_texts), every other page as before, with the same rules. A doubt, a disagreement or an unconfirmed
-    no-connect pin of the first reading is never set aside by the second. An agreement of the second is taken only
-    when no page that holds a pin table gives these pins other numbers, or these numbers other names, anywhere
-    (_rival_pages): a page laid out shows a sibling's table under or beside the part's own, and which of the two is
-    this part's is not in the rows. A doubt or a disagreement of the second reading, and an agreement set aside for
-    a rival, is a doubt that says what the page prints (review 2026-12-09, round 2: a rival came back as 'no pin
-    table found', and the pinout drawing was checked next as if no table had been read)."""
+    out (layout_texts), every other page as before, with the same rules; the titles of every page laid out count
+    (check's `titles`). A doubt, a disagreement or an unconfirmed no-connect pin of the first reading is never set
+    aside by the second. An agreement of the second is taken only when no page that holds a pin table gives these
+    pins other numbers, or these numbers other names, anywhere (_rival_pages): a page laid out shows a sibling's
+    table under or beside the part's own, and which of the two is this part's is not in the rows. A doubt or a
+    disagreement of the second reading, and an agreement set aside for a rival, is a doubt that says what the page
+    prints (review 2026-12-09, round 2: a rival came back as 'no pin table found', and the pinout drawing was
+    checked next as if no table had been read)."""
     if not pdf_bytes:
         return {"status": "unchecked", "why": "none of the part's datasheet links gave a PDF to check it against"}
     figures = page_figures(pdf_bytes)
@@ -2064,7 +2070,8 @@ def check_pdf(pdf_bytes, pins, pin_count=None, part=None, package=(), blank=Fals
     if not tables:
         return first
     both = {**texts, **{pg: laid[pg] for pg in tables}}
-    again = check(both, pins, figures=figures, pin_count=pin_count, part=part, package=package, bars=bars, blank=blank)
+    again = check(both, pins, figures=figures, pin_count=pin_count, part=part, package=package, bars=bars, blank=blank,
+                  titles=laid)
     if again.get("status") == "disagreed" or again.get("doubt"):
         return {**first, "doubt": True, **({"page": again["page"]} if again.get("page") else {}),
                 "why": f"read as the page is laid out: {again.get('why')}"}

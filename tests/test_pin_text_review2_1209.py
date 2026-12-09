@@ -13,6 +13,9 @@ pin list that may not be the part's. Each finding has its pages here, and they m
   C   a footnote's mark glued to every name of the sibling's table ('IN+(1)') hid its rows from the guard.
   -   a page set aside for a rival said 'no pin table found' and the drawing check went on as if no table had been
       read. It is a doubt now, and it says which row.
+  F2  a pin table titled for another device of the family ('Pin Functions: TL072x' for TL071CDR) is refused only when
+      the check is told the part number; its laid-out reading now looks for the part's own title on every page, not
+      only on the pages it read again.
 What must still agree stands beside each: one table alone, a drawing's labels, a second table that only shortens the
 names, a page footer, a heading."""
 from ecadlib import pin_text as PT
@@ -306,6 +309,59 @@ def test_a_footnotes_mark_glued_to_the_siblings_names_does_not_hide_them():
     assert _two_readings(first, {1: "x", 2: table}, io, pin_count=4, blank=True)["status"] == "agreed"
     swapped = table + "Pin Functions - other\nNO. NAME\n1 IO(2)\n2 IO(1)\n3 GND\n4 VCC\n"
     assert _two_readings(first, {1: "x", 2: swapped}, io, pin_count=4, blank=True)["status"] != "agreed"
+
+
+# ---- F2: the part number, and a table titled for another device of the family ----------------------------------------------
+
+# TI's TL07x: one page for each device's table, titled 'Table 4-1. Pin Functions: TL071x', '... TL072x'
+SINGLE = ("Table 4-1. Pin Functions: TL071x\nPIN\nNAME NO. I/O DESCRIPTION\nIN- 2 I Inverting input\nIN+ 3 I Noninverting input\n"
+          "NC 8 - Do not connect\nNULL1 1 - Input offset adjustment\nNULL2 5 - Input offset adjustment\nOUT 6 O Output\n"
+          "VCC- 4 - Power supply\nVCC+ 7 - Power supply\n")
+DUAL = ("Table 4-3. Pin Functions: TL072x\nPIN\nNAME NO. I/O DESCRIPTION\n1IN- 2 I Inverting input\n1IN+ 3 I Noninverting input\n"
+        "1OUT 1 O Output\n2IN- 6 I Inverting input\n2IN+ 5 I Noninverting input\n2OUT 7 O Output\nVCC- 4 - Power supply\n"
+        "VCC+ 8 - Power supply\n")
+TL072 = [(1, "1OUT"), (2, "1IN-"), (3, "1IN+"), (4, "VCC-"), (5, "2IN+"), (6, "2IN-"), (7, "2OUT"), (8, "VCC+")]
+TL071 = [(1, "NULL1"), (2, "IN-"), (3, "IN+"), (4, "VCC-"), (5, "NULL2"), (6, "OUT"), (7, "VCC+"), (8, "NC")]
+FAMILY = {1: "TL07xx Low-Noise FET-Input Operational Amplifiers\n", 3: SINGLE, 5: DUAL}
+LOST = {1: FAMILY[1], 3: "Pin Functions\nIN-\nIN+\nNC\nOUT\nVCC-\nVCC+\n", 5: "Pin Functions\n1IN-\n1IN+\n1OUT\n2IN-\n2IN+\n2OUT\nVCC-\nVCC+\n"}
+
+
+def _read_pdf(texts, pins, laid=None, **k):
+    return _two_readings(texts, laid or texts, pins, **k)
+
+
+def test_the_duals_table_does_not_confirm_the_single_when_the_part_is_given():
+    """A read of the single op-amp TL071CDR that took the dual's table ('Pin Functions: TL072x'): the list agrees with
+    that table. Told the part number, the check refuses it, for the family titles another table for TL071 (review
+    2, F2: read_confirmed did not pass the part number). The dual's own list for the dual agrees."""
+    for texts, laid in ((FAMILY, None), (LOST, FAMILY)):               # read plainly, and as the pages are laid out
+        v = _read_pdf(texts, TL072, laid, pin_count=8, blank=True, part="TL071CDR")
+        assert v["status"] == "unchecked" and v.get("doubt") and "TL071" in v["why"] and v.get("page") == 5, (laid is None, v)
+        v = _read_pdf(texts, TL072, laid, pin_count=8, blank=True, part="TL072CDR")
+        assert v["status"] == "agreed" and v["page"] == 5 and v["pins"] == 8, (laid is None, v)
+        v = _read_pdf(texts, TL071, laid, pin_count=8, blank=True, part="TL071CDR")
+        assert v["status"] == "agreed" and v["page"] == 3, (laid is None, v)
+        v = _read_pdf(texts, TL071, laid, pin_count=8, blank=True, part="TL072CDR")
+        assert v["status"] != "agreed" and v.get("doubt"), (laid is None, v)
+    # with no part number the check cannot tell (each page titles one device): what read_confirmed's call got
+    assert _read_pdf(FAMILY, TL072, pin_count=8, blank=True)["status"] == "agreed"
+
+
+def test_the_parts_own_title_is_looked_for_on_every_page_laid_out():
+    """The laid-out reading read again only the pages that name half of the read's pins. The sibling's list names few
+    of the part's own page, so that page stayed as pypdf gave it, its title lost, and 'Pin Functions: UCC27512'
+    confirmed UCC27511DBVR. The titles of every page laid out count now."""
+    titled = _pages("Pin Functions: UCC27512", "Pin Functions: UCC27511")
+    for part, pins in (("UCC27511DBVR", R512), ("UCC27512DRSR", L511)):
+        v = _two_readings(GARBLED, titled, pins, pin_count=6, blank=True, part=part)
+        assert v["status"] != "agreed" and v.get("doubt"), (part, v)
+    # the rule by itself: check() is given the other pages' texts to look for titles in
+    one = {4: titled[4]}
+    assert PT.check(one, R512, pin_count=6, blank=True, part="UCC27511DBVR")["status"] == "agreed"
+    v = PT.check(one, R512, pin_count=6, blank=True, part="UCC27511DBVR", titles=titled)
+    assert v["status"] == "unchecked" and v.get("doubt") and "UCC27511" in v["why"], v
+    assert PT.check(one, R512, pin_count=6, blank=True, part="UCC27512DRSR", titles=titled)["status"] == "agreed"
+    assert PT.check(one, R512, pin_count=6, blank=True, titles=titled)["status"] == "agreed"      # (no part: titles of other pages say nothing)
 
 
 # ---- the same on PDF bytes -------------------------------------------------------------------------------------------------
