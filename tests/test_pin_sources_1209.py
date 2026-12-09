@@ -14,12 +14,14 @@ def _has_pdfium():
         return False
 
 
-def _pdf(*pages):
+def _pdf(*pages, latin1=False):
     """A PDF, one list of items a page: (x, y, size, text) in Helvetica, or (x, y, size, text, 'up') for text turned
     a quarter turn (reading upwards), (x, y, size, text, 'slant') for text set 30 degrees up, or ('bar', x0, x1, y) /
-    ('vbar', x, y0, y1) for a thin line (an active-low bar)."""
+    ('vbar', x, y0, y1) for a thin line (an active-low bar). latin1: the text is written in Latin-1 (WinAnsi), so
+    that a macron can be printed."""
     import io
-    objs = [b"<< /Type /Catalog /Pages 2 0 R >>", None, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    objs = [b"<< /Type /Catalog /Pages 2 0 R >>", None, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica"
+            + (b" /Encoding /WinAnsiEncoding >>" if latin1 else b" >>")]
     kids = []
     for items in pages:
         parts = []
@@ -32,6 +34,9 @@ def _pdf(*pages):
                 parts.append(b"BT /F1 %g Tf 0 1 -1 0 %g %g Tm (%s) Tj ET" % (it[2], it[0], it[1], it[3].encode()))
             elif len(it) > 4 and it[4] == "slant":     # text set 30 degrees up (a watermark, a slanted label)
                 parts.append(b"BT /F1 %g Tf 0.866 0.5 -0.5 0.866 %g %g Tm (%s) Tj ET" % (it[2], it[0], it[1], it[3].encode()))
+            elif latin1:
+                text = it[3].encode("latin-1").replace(b"\\", b"\\\\").replace(b"(", b"\\(").replace(b")", b"\\)")
+                parts.append(b"BT /F1 %g Tf %g %g Td (%s) Tj ET" % (it[2], it[0], it[1], text))
             else:
                 parts.append(b"BT /F1 %g Tf %g %g Td (%s) Tj ET" % (it[2], it[0], it[1], it[3].encode()))
         content = b" ".join(parts)
@@ -220,9 +225,10 @@ def test_cells_come_apart_at_gaps_and_letters_stay_together():
 @lite
 def test_only_an_agreement_of_a_further_reader_counts(monkeypatch):
     """The plain check's doubt or disagreement always stands (no further reader is asked). A further reader's own
-    disagreement or doubt is never a 'disagreed' and never lets another reader confirm: the verdict is 'unchecked'
-    with a doubt, which no other check may settle (review 2026-12-09, HIGH 4: it used to leave the verdict as it was,
-    and the next reader could still agree)."""
+    disagreement or doubt is never a 'disagreed'; by itself it changes nothing: the plain verdict stands word for
+    word, as main gives it (second review 2026-12-09, MEDIUM 6: the printed lines read pinout drawings as tables and
+    'doubted' right reads). It holds with a doubt when another reader agreed, or when the plain check's own
+    objection had been set aside (test_the_further_readers_verdicts_taken_together and the tests after it)."""
     table = "PIN NAME\n1 VDD Supply\n2 DP Anode\n3 DN Cathode"
     pins = [("1", "VDD"), ("2", "DP"), ("3", "DN")]
     asked = []
@@ -243,19 +249,18 @@ def test_only_an_agreement_of_a_further_reader_counts(monkeypatch):
     monkeypatch.setattr(PS, "bar_words", NO_BARS)
     monkeypatch.setattr(PT, "page_texts", lambda data, limit=80: {})
     assert PS.check_pdf(b"%PDF", pins)["status"] == "agreed" and asked
-    # the printed lines say otherwise (pins 2 and 3 the other way round): held with a doubt, and the reader's reason
+    # the printed lines say otherwise (pins 2 and 3 the other way round), and no reader agrees: never an agreement,
+    # never a 'disagreed', and no doubt that main does not have: the plain verdict, word for word
     six = pins + [("4", "FAN"), ("5", "GND"), ("6", "ALERT")]
     other = "PIN NAME\n1 VDD Supply\n3 DP Anode\n2 DN Cathode\n4 FAN Fan\n5 GND Ground\n6 ALERT Interrupt"
     monkeypatch.setattr(PS, "visual_texts", visual({1: other}))
     assert PT.check({1: other}, six)["status"] == "disagreed"
-    v = PS.check_pdf(b"%PDF", six)
-    assert v["status"] == "unchecked" and v["doubt"] is True and v["page"] == 1, v
-    assert "the page's printed lines" in v["why"] and "page 1 prints DP=2, DN=3 with other numbers" in v["why"], v
+    assert PS._visual(b"%PDF", six, {})["status"] == "disagreed"
+    assert PS.check_pdf(b"%PDF", six) == gap
     # a doubt on the printed lines (two columns): the same
     monkeypatch.setattr(PS, "visual_texts", visual({1: "1 3 VDD\n2 2 DP\n3 1 DN"}))
     assert PT.check({1: "1 3 VDD\n2 2 DP\n3 1 DN"}, pins).get("doubt")
-    v = PS.check_pdf(b"%PDF", pins)
-    assert v["status"] == "unchecked" and v["doubt"] is True and "another column" in v["why"], v
+    assert PS.check_pdf(b"%PDF", pins) == gap
     # printed lines that name only some of the pins say nothing either way: the plain verdict, word for word
     monkeypatch.setattr(PS, "visual_texts", visual({1: "PIN NAME\n1 VDD Supply\n7 OUT Output"}))
     assert PS.check_pdf(b"%PDF", pins) == gap
@@ -329,23 +334,44 @@ def test_the_further_readers_verdicts_taken_together():
     assert PS._together([(L, yes(4)), (C, None), (T, gap), (X, None)]) == yes(4)
     assert PS._together([(L, gap), (C, None), (T, yes(12)), (X, None)]) == yes(12)
     assert PS._together([(L, yes(4)), (C, None), (T, yes(12)), (X, None)]) == yes(4)          # both agree: the first
+    # (a) one reader agrees and another says otherwise: one PDF, two pin maps
     for said in ([(L, yes(4)), (T, no(12))], [(L, no(4)), (T, yes(12))], [(L, yes(4)), (T, doubt(12))],
                  [(L, doubt(4)), (T, yes(12))], [(L, yes(4)), (X, no(1))], [(T, yes(4)), (X, no(1))],
-                 [(L, no(4))], [(T, doubt(2))], [(X, no(1))], [(C, no(11))], [(L, yes(4)), (C, no(11))]):
+                 [(L, yes(4)), (C, no(11))]):
         v = PS._together(said)
         assert v["status"] == "unchecked" and v["doubt"] is True and "says otherwise" in v["why"], said
+    # an objection by itself, or several with no agreement beside them: the plain verdict stands as main gives it
+    for said in ([(L, no(4))], [(T, doubt(2))], [(X, no(1))], [(C, no(11))], [(L, no(4)), (T, doubt(2)), (X, no(1))],
+                 [(L, doubt(4)), (C, None), (T, gap), (X, None)]):
+        assert PS._together(said) is None, said
+    # (b) ... unless the plain check's own objection had been set aside for a part-read drawing: then it is a doubt
+    for said in ([(L, no(4))], [(T, doubt(2))], [(X, no(1))], [(C, no(11))]):
+        v = PS._together(said, True)
+        assert v["status"] == "unchecked" and v["doubt"] is True and "says otherwise" in v["why"], said
+    assert PS._together([(L, gap), (T, None)], True) is None and PS._together([(L, yes(4)), (T, gap)], True) == yes(4)
     # the one that is explained: the printed lines' own reading of the page whose device column agrees
     assert PS._together([(L, no(11)), (C, yes(11))]) == yes(11)
     assert PS._together([(L, doubt(11)), (C, yes(11)), (T, yes(12))]) == yes(11)
+    assert PS._together([(L, no(11)), (C, yes(11))], True) == yes(11)
     for said in ([(L, no(12)), (C, yes(11))],                       # the printed lines disagree on another page
                  [(L, no(11)), (C, yes(11)), (T, no(3))],             # ... and a pin list disagrees too
                  [(T, no(11)), (C, yes(11))],                         # only the printed-lines reader's is explained
-                 [(L, no(11)), (C, gap)], [(L, no(11)), (T, yes(11))]):   # the device column did not agree
+                 [(L, no(11)), (T, yes(11))]):                        # the device column did not agree
         assert PS._together(said)["doubt"] is True, said
+    assert PS._together([(L, no(11)), (C, gap)]) is None            # the device column did not agree, nor anyone
     # an agreement a guard refused without a doubt: its reason, and it does not stop another reader's agreement
     refused = {"status": "unchecked", "page": 4, "refused": True, "why": "page 4 prints a table heading twice"}
     assert PS._together([(L, refused), (T, None)]) == {"status": "unchecked", "page": 4, "why": "page 4 prints a table heading twice"}
     assert PS._together([(L, refused), (T, yes(12))]) == yes(12)
+    assert PS._together([(L, refused), (T, no(12))]) == PS._together([(L, refused), (T, None)])   # no agreement stands:
+    #                                                                 the objection is by itself, and adds no doubt
+    # an agreement a guard refused WITH a doubt (the bars on one function, a second table, another page's numbers)
+    # keeps its doubt, by itself and whatever another reader agrees with
+    barred = dict(refused, doubt=True, why="a bar is drawn over part of 'ALERT/TACH'")
+    for said in ([(L, barred)], [(L, barred), (T, yes(12))], [(L, gap), (C, barred)], [(T, barred), (L, no(4))]):
+        v = PS._together(said)
+        assert v["status"] == "unchecked" and v["doubt"] is True and "ALERT/TACH" in v["why"] and "refused" not in v, said
+    assert PS._together([(L, barred), (C, yes(4))])["doubt"] is True     # ... not explained by the device column either
 
 
 @lite
@@ -394,11 +420,12 @@ def test_the_printed_lines_doubt_about_a_device_table_is_settled_by_its_own_colu
     assert PS._device_column(two, BASE, dict(kw)).get("doubt")       # 'page 1 agrees, but page 2 prints ... other numbers'
     v = PS.check_pdf(two, BASE, **kw)
     assert v["status"] == "unchecked" and v["doubt"] is True, v
-    # this part's own column says otherwise than the read (the sibling's pins): a doubt, never an agreement
+    # this part's own column says otherwise than the read (the sibling's pins): the reader objects, and with no
+    # agreement beside it the verdict is the plain check's (never an agreement)
     own = PS._device_column(data, R_PINS, dict(kw))
     assert own["status"] == "unchecked" and own["doubt"] is True and "VDD=2, VSS=5" in own["why"], own
-    v = PS.check_pdf(data, R_PINS, **kw)
-    assert v["status"] == "unchecked" and v["doubt"] is True, v
+    assert PS.check_pdf(data, R_PINS, **kw) == PT.check_pdf(data, R_PINS, **kw)
+    assert PS.check_pdf(data, R_PINS, **kw)["status"] == "unchecked"
 
 
 # ---------------------------------------------------------------- a bar over ONE function of a name (ALERT/TACH)
@@ -1184,11 +1211,13 @@ def test_a_crystals_text_and_another_reader_that_say_different_things_confirm_no
     for pins in (XTAL12, XTAL13):
         v = check(pins)
         assert v["status"] == "unchecked" and v["doubt"] is True, (pins, v)
-    # without the list the note alone confirms its own read, and holds the other with a doubt (the text says otherwise)
+    # without the list the note alone confirms its own read; the other read it does not confirm: the reader says
+    # otherwise, and with no agreement beside it that is the plain verdict (unchecked, no doubt main does not have)
     check = _crystal_on(monkeypatch, {1: COVER})
     assert check(XTAL13)["status"] == "agreed"
+    assert PS._crystal(b"%PDF", XTAL12, "CRYSTAL 16.0000MHZ 9PF SMD")["status"] == "disagreed"
     v = check(XTAL12)
-    assert v["status"] == "unchecked" and v["doubt"] is True and "pads" in v["why"], v
+    assert v["status"] == "unchecked" and not v.get("doubt"), v
 
 
 @lite
@@ -1300,3 +1329,122 @@ def test_the_caption_under_a_package_outline_is_not_its_third_leads_label():
     assert PT.diode_orders({1: "BAS16L"}, [(1, SOT_DIODE + [(442.3, 648.9, "NC", 7.0)])]) == ["ANK"]
     # the caption changes nothing else: a second anode drawn, or the words swapped against the style table
     assert PT.diode_orders({1: "x"}, [(1, SOT_DIODE + CAPTION + [(574, 579, "ANODE", 8.0), (586, 589, "2", 8.0)])]) == []
+
+
+# =====================================================================================================================
+# Second review, 2026-12-09: guards only. Every test below shows a wrong read that was confirmed and is now held; the
+# right read beside it shows what still is confirmed.
+def _wide(text, size=10.0):
+    """How wide Helvetica sets `text` (pt), to place a bar over some of its letters."""
+    afm = {"A": 667, "L": 556, "E": 667, "R": 722, "T": 611, "C": 722, "H": 722, "/": 278, " ": 278, "#": 556, "6": 556,
+           "¯": 333}
+    return sum(afm[c] for c in text) * size / 1000.0
+
+
+def _bar_over(printed, start, length, x=330, y=608.5):
+    """A bar over printed[start:start + length] of a name printed at x (on the row of pin 6 of _by_column)."""
+    return ("bar", round(x + _wide(printed[:start]), 2), round(x + _wide(printed[:start + length]), 2), y)
+
+
+def _named6(printed, extra=(), latin1=False):
+    """_by_column's page with pin 6's name printed as `printed` (the name column stands at x = 330, the descriptions
+    far enough right for a name printed with a mark on every letter)."""
+    rows = [(n, printed if n == "6" else nm, d) for n, nm, d in ROWS]
+    return _pdf(_by_column(rows, x=(100, 330, 490), extra=extra), latin1=latin1)
+
+
+def _gate(data, pins, drawn=None, **job):
+    """The release gate itself: librarian.read_confirmed on a symbol-only read (None: held)."""
+    from ecadlib import librarian as L
+    res = {"needs_review": [], "spec": {"pin_count": len(pins)}, "symbol": {"pins": [{"num": n, "name": nm} for n, nm in pins]}}
+    return L.read_confirmed(res, dict({"data": data, "part": "XYZ2101-ACZL"}, **job), ["symbol"], drawn=drawn)
+
+
+DRAWN = lambda: {"status": "agreed", "why": "8 pins agree with the pinout drawing", "pages": [1]}      # noqa: E731
+
+
+# ---------------------------------------------------------------- the plain check's own agreement passes the guards too
+def _by_row(rows=ROWS, extra=(), head=("PIN NAME FUNCTION",)):
+    """A pin table the stream writes row by row, one text item a row: pypdf's text has the table, so pin_text's own
+    check (the one main runs) reads it and agrees."""
+    items = [(72, 740 - 14 * k, 10, line) for k, line in enumerate(head)]
+    return items + [(72, 700 - 20 * k, 10, " ".join(r)) for k, r in enumerate(rows)] + list(extra)
+
+
+def test_the_plain_checks_agreement_is_compared_function_by_function_too():
+    """The old hole on main: pin_text compares a bar with the whole name, so 'ALERT/TACH' with the bar over ALERT
+    shows it 'no bar', and its agreement with a read that lost the bar was returned unchanged. Now its agreement
+    passes the same guard a further reader's does."""
+    if not _has_pdfium():
+        return
+    bar = ("bar", round(72 + _wide("6 "), 2), round(72 + _wide("6 ALERT"), 2), 608.5)
+    page = _pdf(_by_row(MULTI, extra=[bar]))
+    lost, right = _pin6("ALERT/TACH"), _pin6("~{ALERT}/TACH")
+    main = PT.check_pdf(page, lost, pin_count=8, blank=True)
+    assert main["status"] == "agreed" and main["where"] == "pin table", main            # what main's check says
+    v = PS.check_pdf(page, lost, pin_count=8, blank=True)
+    assert v["status"] == "unchecked" and v["doubt"] is True and "ALERT/TACH" in v["why"] and "refused" not in v, v
+    assert PS.check_pdf(page, right, pin_count=8, blank=True) == PT.check_pdf(page, right, pin_count=8, blank=True)
+    assert _status(page, right) == "agreed"
+    assert _status(page, _pin6("ALERT/~{TACH}")) == "unchecked" and _status(page, _pin6("~{ALERT/TACH}")) == "unchecked"
+    # no bar on the page: the plain read is confirmed as before, a read that marks one function is not
+    plain = _pdf(_by_row(MULTI))
+    assert _status(plain, lost) == "agreed" and _status(plain, right) == "unchecked"
+    # a table of one-function names is what it was
+    assert PS.check_pdf(_pdf(_by_row()), PINS, pin_count=8, blank=True)["status"] == "agreed"
+    # the release gate: held without the bar (a doubt: no drawing is asked either), released with it
+    assert _gate(page, lost) is None and _gate(page, lost, drawn=DRAWN) is None
+    why = _gate(page, right)
+    assert why and "8 pins agree with the pin table on PDF page 1 (text layer)" in why, why
+
+
+def test_the_plain_checks_agreement_with_a_table_titled_for_another_device_is_refused():
+    """The UCC27511 / UCC27512 sheet: both devices' tables on one page, in pypdf's own text. A UCC27511 read that
+    copied the UCC27512 table agreed with pin_text's check (main releases it); the table's title says whose it is."""
+    if not _has_pdfium():
+        return
+    data = _pdf([(72, 740 - 14 * k, 10, line) for k, line in enumerate(TWO_TABLES.splitlines())])
+    kw = dict(pin_count=6, blank=True)
+    assert PT.check_pdf(data, UCC12, part="UCC27511DBVR", **kw)["status"] == "agreed"      # what main's check says
+    v = PS.check_pdf(data, UCC12, part="UCC27511DBVR", **kw)
+    assert v["status"] == "unchecked" and not v.get("doubt") and "other devices than UCC27511DBVR" in v["why"], v
+    assert PS.check_pdf(data, UCC11, part="UCC27512DRSR", **kw)["status"] == "unchecked"
+    assert PS.check_pdf(data, UCC11, part="UCC27511DBVR", **kw)["status"] == "agreed"
+    assert PS.check_pdf(data, UCC12, part="UCC27512DRSR", **kw)["status"] == "agreed"
+    assert PS.check_pdf(data, UCC12, **kw)["status"] == "agreed"            # no part number: no title can be told apart
+    assert _gate(data, UCC12, part="UCC27511DBVR", search_package="SOT-23-6") is None
+    assert _gate(data, UCC11, part="UCC27511DBVR", search_package="SOT-23-6")
+
+
+@lite
+def test_the_plain_agreement_when_its_guards_cannot_look(monkeypatch):
+    """pin_text compared each whole name's bar with what it could read; where the page's bars cannot be read here
+    (stand-in bytes, a reader that breaks) its agreement on one-function names stands as main gives it. A name of
+    two functions is then not confirmed: its marks are not known function by function. A guard that breaks confirms
+    nothing."""
+    agreed = {"status": "agreed", "page": 4, "column": 0, "pins": 3, "where": "pin table", "above": "PIN NAME\n1 VDD\n2 DP\n3 DN"}
+    monkeypatch.setattr(PT, "check_pdf", lambda *a, **k: dict(agreed))
+    pins, multi = [("1", "VDD"), ("2", "DP"), ("3", "DN")], [("1", "VDD"), ("2", "DP/SDA"), ("3", "DN")]
+    for words in (PS.bar_words, lambda data, pages: {}, lambda data, pages: 1 / 0):
+        monkeypatch.setattr(PS, "bar_words", words)
+        assert PS.check_pdf(b"%PDF", pins) == agreed
+        v = PS.check_pdf(b"%PDF", multi)
+        assert v["status"] == "unchecked" and not v.get("doubt") and "DP/SDA" in v["why"], v
+    row = lambda over: {4: [[(0, "2", False, (False,)), (20, "DP/SDA", False, tuple(c == "^" for c in over))]]}
+    monkeypatch.setattr(PS, "bar_words", lambda data, pages: row("______"))
+    assert PS.check_pdf(b"%PDF", multi) == agreed                      # the row is found and prints no mark
+    monkeypatch.setattr(PS, "bar_words", lambda data, pages: row("^^____"))
+    v = PS.check_pdf(b"%PDF", multi)
+    assert v["status"] == "unchecked" and v["doubt"] is True, v        # a bar over DP the read does not have
+    v = PS.check_pdf(b"%PDF", pins)                                    # ... nor does the read that names pin 2 DP alone
+    assert v["status"] == "unchecked" and v["doubt"] is True and "DP/SDA" in v["why"], v
+    assert PS.check_pdf(b"%PDF", [("1", "VDD"), ("2", "AN"), ("3", "DN")]) == agreed       # no name of this read is under it
+    monkeypatch.setattr(PS, "bar_words", lambda data, pages: {})
+    for name in ("_another_devices", "_bars_agree", "_held"):          # a guard that breaks: never an agreement
+        real = getattr(PS, name)
+        monkeypatch.setattr(PS, name, lambda *a, **k: 1 / 0)
+        v = PS.check_pdf(b"%PDF", pins, part="X1")
+        assert v["status"] == "unchecked" and not v.get("doubt"), (name, v)
+        monkeypatch.setattr(PS, name, real)
+    monkeypatch.setattr(PS, "_part_bars", lambda *a: 1 / 0)
+    assert PS.check_pdf(b"%PDF", pins)["status"] == "unchecked"
