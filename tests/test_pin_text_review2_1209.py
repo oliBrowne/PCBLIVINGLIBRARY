@@ -6,8 +6,10 @@ pin list that may not be the part's. Each finding has its pages here, and they m
   F1  two devices whose tables differ only by a NAME on one number (the fixed regulator's '4 BYP' and the adjustable
       one's '4 ADJ', '4 PG' and '4 FB'): the guard looked only for a name printed with another number, so either
       list agreed, whatever the part. A row that gives one of the read's numbers another name is a rival's row now:
-      under a version heading, under a device line, in a table titled 'X Pin Functions', beside the table, or in
-      the same table's other number column when that column prints the same pin numbers.
+      under a version heading, under a device line, in a table titled 'X Pin Functions', beside the table, on another
+      page, or in the same table's other number column when that column prints the same pin numbers.
+  D2  the sibling's table on the page before the part's own: only the agreeing page was looked at. Every page that
+      holds a pin table is read with the same rules now.
   C   a footnote's mark glued to every name of the sibling's table ('IN+(1)') hid its rows from the guard.
   -   a page set aside for a rival said 'no pin table found' and the drawing check went on as if no table had been
       read. It is a doubt now, and it says which row.
@@ -218,6 +220,66 @@ def test_what_looks_like_a_pins_name():
     for word in ("Pin", "pin", "October", "page", "DocID8784", "2022", "3/14", "V", "A", "5", "to", "of", "Output", "kV", "MHz",
                  "mA", "", "-", "—", "(1)", "see", "Rev", "3.3V", "2.5"):
         assert not PT._pin_like(word), word
+
+
+# ---- D2: the other pages that hold a pin table ---------------------------------------------------------------------------
+
+GARBLED = {1: "title", 4: "Pin Functions\nIN+ GND\n", 5: "Pin Functions\nVDD OUTH\n", 6: "Pin Functions (continued)\nGND IN-\n"}
+
+
+def _pages(t4, t5):
+    """UCC27512's table on page 4, UCC27511's own over pages 5 and 6."""
+    sibling = f"{t4}\nNO. NAME I/O DESCRIPTION\n" + "".join(f"{n} {nm} {IO[nm]} x\n" for n, nm in R512)
+    one = f"{t5}\nNO. NAME I/O DESCRIPTION\n1 VDD P supply\n2 OUTH O source\n3 OUTL O sink\n"
+    two = "Pin Functions (continued)\nNO. NAME I/O DESCRIPTION\n4 GND G ground\n5 IN- I inverting\n6 IN+ I noninverting\n"
+    return {1: "title", 4: sibling, 5: one, 6: two}
+
+
+def test_a_siblings_table_on_another_page_is_seen():
+    """The sibling's table on the page BEFORE the part's own, which runs over two pages: the sibling's page names
+    only some of the part's pins, so it was no conflict, and the guard read the agreeing pages only (review 2, D2).
+    Either list agreed, whatever the part. Every page that holds a pin table is read now."""
+    for t4, t5 in (("Pin Functions - DRS package", "Pin Functions"), ("Pin Functions", "Pin Functions"),
+                   ("UCC27512 Pin Functions", "UCC27511 Pin Functions")):
+        for pins in (L511, R512):
+            for part in (None, "UCC27511DBVR", "UCC27512DRSR"):
+                v = _two_readings(GARBLED, _pages(t4, t5), pins, pin_count=6, blank=True, part=part)
+                assert v["status"] != "agreed" and v.get("doubt"), (t4, pins, part, v)
+    v = _two_readings(GARBLED, _pages("Pin Functions", "Pin Functions"), L511, pin_count=6, blank=True)
+    assert "page 4 holds a pin table too" in v["why"] and v["page"] == 5, v
+    # the part's own two pages alone agree
+    alone = {pg: t for pg, t in _pages("Pin Functions", "Pin Functions").items() if pg != 4}
+    v = _two_readings({pg: t for pg, t in GARBLED.items() if pg != 4}, alone, L511, pin_count=6, blank=True)
+    assert v["status"] == "agreed" and "pages 5 and 6" in v["where"], v
+    # Titles that name the devices ('Pin Functions: UCC27512'): another page titled for other devices only is left
+    # out when the part number is given and the agreeing table is titled for this part, as check() leaves such a
+    # page out of its conflicts (TI's TL07x: a page for each device). With no part number, or the other device's,
+    # nothing is settled.
+    titled = _pages("Pin Functions: UCC27512", "Pin Functions: UCC27511")
+    v = _two_readings(GARBLED, titled, L511, pin_count=6, blank=True, part="UCC27511DBVR")
+    assert v["status"] == "agreed" and "pages 5 and 6" in v["where"], v
+    for pins, part in ((L511, None), (L511, "UCC27512DRSR"), (R512, None), (R512, "UCC27511DBVR")):
+        v = _two_readings(GARBLED, titled, pins, pin_count=6, blank=True, part=part)
+        assert v["status"] != "agreed" and v.get("doubt"), (pins, part, v)
+
+
+def test_a_version_with_another_name_on_another_page_is_seen():
+    """F1 over two pages: the fixed version's table on one page, the adjustable one's on the next."""
+    head = "Pin Functions\nNO. NAME DESCRIPTION\n"
+    first = {1: "x\n", 2: FIRST[2], 3: FIRST[2]}
+    for a, b in (("BYP", "ADJ"), ("ADJ", "BYP"), ("PG", "FB")):
+        for four in (a, b):
+            v = _two_readings(first, {1: "x", 2: head + _rows(a), 3: head + _rows(b)}, _ldo(four), pin_count=5, blank=True)
+            assert v["status"] != "agreed" and v.get("doubt"), (a, b, four, v)
+    # the same table printed again on the next page is the same table, and a page that only has the heading is none
+    for other in (head + _rows("BYP"), "Pin Functions\nsee the table on the page before\n", "x\n"):
+        v = _two_readings(first, {1: "x", 2: head + _rows("BYP"), 3: other}, _ldo("BYP"), pin_count=5, blank=True)
+        assert v["status"] == "agreed", (other, v)
+    # another package's table on the next page, these names on other numbers: a bigger one's too
+    for other in ("".join(f"{6 - n} {nm} x\n" for n, nm in _ldo("BYP")), "".join(f"{n + 3} {nm} x\n" for n, nm in _ldo("BYP"))):
+        for count in (5, None):
+            v = _two_readings(first, {1: "x", 2: head + _rows("BYP"), 3: head + other}, _ldo("BYP"), pin_count=count, blank=True)
+            assert v["status"] != "agreed", (other, count, v)
 
 
 # ---- C: a footnote's mark glued to the sibling's names ---------------------------------------------------------------------

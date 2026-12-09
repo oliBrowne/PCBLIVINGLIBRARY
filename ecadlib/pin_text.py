@@ -1817,7 +1817,8 @@ def _rival_table(rows, cut, pins, col, most=0, loose=(), count=0, quiet=()):
     None. rows: the page's (_rows; of both pages when the table runs over two), cut: the rows before which another
     table starts (_breaks), pins: the named ones, quiet: the numbers of the pins the read calls not connected (or
     leaves without a name), most: the part's highest pin number, count: its pin count when the caller knows it. col
-    None: a page the pins do NOT agree on: it has no table of theirs, every line is read by all its numbers.
+    None: a page the pins do NOT agree on (another page that holds a pin table): it has no table of theirs, every
+    line is read by all its numbers.
     A name is matched here exactly as it is matched to agree (_named_rows: any one to three words before the
     numbers or of the three after them, a loose name by its class), so whatever lets a row agree lets a row be seen
     as a rival: a type column before the name ('1 P VDD'), a footnote's mark ('IN+ (1) 1'), a dash column, the rows
@@ -1992,17 +1993,46 @@ def _rival_rows(rows, cut, pins, col, most=0, loose=(), count=0, quiet=()):
     return None
 
 
-def _rival_pages(texts, pages, col, pins, most=0, count=0, quiet=()):
-    """Why the page read as it is laid out may hold another table for these pins beside the one they agree with (on
-    `pages`: one page, or the two a table runs over; in column `col`), or None: the pages' rows read together
-    (_rival_table). A title settles nothing here."""
+def _own_column(rows, pins, loose=()):
+    """The number column of a page's rows in which every pin is printed with its number, as check() finds a table
+    the pins agree with; None when there is none."""
+    index, cols = _index(rows), None
+    for n, nm in pins:
+        got, _ = _find(rows, nm, n, loose=norm_name(nm) in loose, index=index)
+        cols = got if cols is None else cols & got
+        if not cols:
+            return None
+    return min(cols)
+
+
+def _rival_pages(texts, tables, pages, col, pins, most=0, count=0, quiet=(), part=None):
+    """Why the pages read as they are laid out may hold another table for these pins beside the one they agree with
+    (on `pages`: one page, or the two a table runs over; in column `col`), or None. The agreeing pages' rows are
+    read together (_rival_table), then every other page of `tables` (the pages that hold a pin table: each was read
+    as it is laid out) by itself: a sibling's table may stand on the page before the part's (review 2026-12-09,
+    round 2, D2: a page that names only some of the pins was never looked at). Such a page is read as one with no
+    table of the pins' own, or in the column every pin agrees in when it has one (the same table printed again).
+    The rules are the agreeing page's: a bigger package's table is a rival here too. One kind of page is left out,
+    as check() leaves it out of its conflicts: with the part number given and the agreeing table titled for this
+    part ('Pin Functions: TL071x' for TL071CDR), a page whose pin tables are titled for other devices only ('Pin
+    Functions: TL072x'). On the agreeing page itself a title settles nothing."""
     loose = loose_names(pins)
     rows, cut = [], set()
     for pg in pages:
         mine = _rows(texts.get(pg))
         cut |= {k + len(rows) for k in _breaks(texts.get(pg), mine)}                  # (the page break itself is none)
         rows += mine
-    return _rival_table(rows, cut, pins, col, most, loose, count, quiet)
+    why = _rival_table(rows, cut, pins, col, most, loose, count, quiet)
+    own = _own_title("\n".join(str(texts.get(pg) or "") for pg in pages), pins, col, loose)[0] if part else set()
+    for pg in sorted(set(tables) - set(pages)):
+        rows, titled = _rows(texts.get(pg)), _titled_for(texts.get(pg))
+        if why:
+            break
+        if titled and not _is_part(titled, part) and _is_part(own, part):
+            continue
+        why = _rival_table(rows, _breaks(texts.get(pg), rows), pins, _own_column(rows, pins, loose), most, loose, count, quiet)
+        why = why and f"page {pg} holds a pin table too, and {why}"
+    return why
 
 
 def check_pdf(pdf_bytes, pins, pin_count=None, part=None, package=(), blank=False):
@@ -2014,11 +2044,11 @@ def check_pdf(pdf_bytes, pins, pin_count=None, part=None, package=(), blank=Fals
     and its name on another), the pages that hold a pin table (_table_pages) are read once more as they are laid
     out (layout_texts), every other page as before, with the same rules. A doubt, a disagreement or an unconfirmed
     no-connect pin of the first reading is never set aside by the second. An agreement of the second is taken only
-    when its page gives these pins no other numbers, and these numbers no other names, anywhere (_rival_pages): a
-    page laid out shows a sibling's table under or beside the part's own, and which of the two is this part's is
-    not in the rows. A doubt or a disagreement of the second reading, and an agreement set aside for a rival, is a
-    doubt that says what the page prints (review 2026-12-09, round 2: a rival came back as 'no pin table found',
-    and the pinout drawing was checked next as if no table had been read)."""
+    when no page that holds a pin table gives these pins other numbers, or these numbers other names, anywhere
+    (_rival_pages): a page laid out shows a sibling's table under or beside the part's own, and which of the two is
+    this part's is not in the rows. A doubt or a disagreement of the second reading, and an agreement set aside for
+    a rival, is a doubt that says what the page prints (review 2026-12-09, round 2: a rival came back as 'no pin
+    table found', and the pinout drawing was checked next as if no table had been read)."""
     if not pdf_bytes:
         return {"status": "unchecked", "why": "none of the part's datasheet links gave a PDF to check it against"}
     figures = page_figures(pdf_bytes)
@@ -2045,7 +2075,7 @@ def check_pdf(pdf_bytes, pins, pin_count=None, part=None, package=(), blank=Fals
     count = pin_count if isinstance(pin_count, int) else 0
     most = max([int(n) for n, _ in every if n.isdigit()] + [count])
     quiet = [n for n, nm in every if NC.match(nm) or blank and not nm]      # (as check() takes them: _quiet)
-    why = _rival_pages(both, pages, again.get("column") or 0, named, most, count, quiet)
+    why = _rival_pages(both, tables, pages, again.get("column") or 0, named, most, count, quiet, part)
     if why:
         return {**first, "doubt": True, "page": again["page"],
                 "why": f"read as the page is laid out: page {again['page']}'s table agrees, but {why}: which table is "
