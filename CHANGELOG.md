@@ -191,6 +191,10 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **A long pin table goes whole when its "(continued)" caption sits at the foot of the page.** ST's text layer puts
+  "Table 12. Pin assignment and description (continued)" after the rows, so only the table's first page was sent and
+  the STM32G071RBT6 read stopped at pin 17 with nothing built. Now the table's pages go together, as a table marked
+  at the top of its pages already did.
 - **The BOM's package picks the datasheet pages.** With no Footprint column, a read was asked for the part number's
   package with no package named, so a long datasheet could send another package's drawing (STM32G071RBT6, "LQFP-64"
   in the description: its WLCSP25 and UFQFPN48 pages). The description's package words ("LQFP-64", "VQFN-32 (RHB)")
