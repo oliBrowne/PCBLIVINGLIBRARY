@@ -794,6 +794,12 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   search's description (never an oscillator), and the text must settle every pad: one statement of a supply, enable,
   output or thermistor pad, two statements that differ, or pads nobody names confirm nothing. A sheet whose pad
   drawing is only a picture stays held as before. A DigiKey "CERAMIC RES" is now known as a resonator.
+- A single diode in a three-lead package whose datasheet draws ANODE and CATHODE beside their pin numbers gets its
+  pin order from those words again when the package outline beside them has its caption underneath ("SOT-23",
+  "CASE 318", "STYLE 8"). The caption stood close to the outline's third pin and was taken for that lead's label,
+  which is only allowed to say "not connected", so the order was refused. A caption that is nothing but package
+  names, a CASE number and a STYLE number labels no lead; any other wording by the third lead ("COMMON", "K1, A2")
+  still refuses as before.
 
 ### Changed
 

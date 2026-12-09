@@ -997,6 +997,20 @@ _STYLE_BLOCK = r"\bSTYLE\s+{n}\s*:\s*PIN\s+1\s*\.\s*(.+?)\s+2\s*\.\s*(.+?)\s+3\s
 _NC_WORDS = re.compile(r"(?i)^(?:N\.?\s*C\.?|NO\s+CONNECT(?:ION)?|NOT\s+CONNECTED)$")
 
 
+_CAPTION_WORDS = re.compile(r"(?i)\bCASE\s+\d{2,4}[A-Z]{0,2}(?:-\d{2})?\b|\bSTYLE\s+\d{1,2}\b")
+
+
+def _outline_caption(text):
+    """Is a text run the caption under a package outline and nothing else: the package's name(s), 'CASE 318',
+    'STYLE 8' ('SOT-23', 'SOT-23 (TO-236)', 'CASE 318-08 STYLE 8')? It says which outline is drawn, not what a lead
+    is. A run with any other word in it ('SOT-23 COMMON') is none."""
+    t = re.sub("[−–—‐‑‒]", "-", " ".join(str(text or "").split()))
+    rest = _CAPTION_WORDS.sub(" ", t)
+    for a, b, _, _ in sorted(_package_spans(rest), reverse=True):
+        rest = rest[:a] + " " + rest[b:]
+    return rest != t and not re.sub(r"[\s(),;.]", "", rest)
+
+
 def _diode_role(word):
     w = " ".join(str(word or "").split()).strip(" .,;").upper()
     return "A" if w == "ANODE" else "K" if w == "CATHODE" else "N" if _NC_WORDS.match(w) else None
@@ -1050,8 +1064,11 @@ def diode_orders(page_texts, page_runs=(), package=None, doubts=None, part=None)
             for r in runs:                                                # must say not connected: any other wording
                 if r[3] and r[3] > 0 and not _INT.match(r[2]) and not _PIN_WORD.match(r[2]) and mid(r) not in taken \
                         and ((mid(r)[0] - mid((x, y, t, sz))[0]) ** 2 + (r[1] - y) ** 2) ** 0.5 <= 3 * (sz or r[3]) \
-                        and not _NC_WORDS.match(" ".join(r[2].split()).strip(" .,;")):
-                    return []                                             # ('COMMON', 'K1, A2') is a second diode's
+                        and not _NC_WORDS.match(" ".join(r[2].split()).strip(" .,;")) and not _outline_caption(r[2]):
+                    return []                                             # ('COMMON', 'K1, A2') is a second diode's.
+        #                                                                   (the outline's own caption, 'SOT-23' /
+        #                                                                   'CASE 318' / 'STYLE 8' under the picture
+        #                                                                   whose pin 2 this is, labels no lead)
         if max(abs(a[0] - b[0]) + abs(a[1] - b[1]) for a in pairs for b in pairs) <= 110 and thirds:
             order = ["N", "N", "N"]
             for q in pairs:

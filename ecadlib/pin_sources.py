@@ -665,7 +665,7 @@ def _crystal(pdf_bytes, pins, description):
     mine = {}
     for num, name in pins:
         role = PD.xtal_role(num, name)
-        if role is None:
+        if role is None or "~{" in str(name or ""):            # (a barred name: no crystal's pad)
             return None
         mine[int(num)] = "x" if role == "x" else "nc" if _NC_NAME.search(str(name or "")) else "gnd"
     got = crystal_pads(pdf_bytes, n)

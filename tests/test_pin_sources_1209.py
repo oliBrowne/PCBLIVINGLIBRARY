@@ -604,6 +604,7 @@ def test_what_a_crystals_text_does_not_settle_confirms_nothing(monkeypatch):
     check = _crystal_on(monkeypatch, {1: COVER})
     assert check([("1", "OE"), ("2", "GND"), ("3", "OUT"), ("4", "VCC")])["status"] == "unchecked"
     assert check([("1", "XTAL1"), ("2", "GND"), ("3", "XTAL2"), ("4", "VCC")])["status"] == "unchecked"
+    assert check([("1", "XTAL1"), ("2", "~{GND}"), ("3", "XTAL2"), ("4", "GND")])["status"] == "unchecked"   # a barred name
 
 
 RESONATOR = "端子番号\nTerminal \nNumber\n: （１）入力   Input  \n（２）アース  GND \n（３）出力   Output \n(1) (3)\n(2)"
@@ -663,3 +664,28 @@ def test_a_ceramic_resonator_is_a_crystal_by_its_description_and_an_oscillator_i
     assert PD.kind_of("MEMS OSC XO 32.7680KHZ LVCMOS") == "other"
     assert PD.kind_of("RES 10K OHM 1% 1/10W 0603") == "other"
     assert PD.kind_of("CERAMIC RESISTOR ARRAY") != "crystal"
+
+
+
+# ---------------------------------------------------------------- a single diode's order: the outline's caption
+# onsemi BAS16LT1G page 1: the symbol's words beside their numbers, the package outline with its pins 1 2 3, and the
+# caption under the outline, 13.6 pt from the outline's pin 2
+SOT_DIODE = [(413, 589, "3", 8.0), (396, 579, "CATHODE", 8.0), (495, 589, "1", 8.0), (480, 579, "ANODE", 8.0),
+             (434, 673, "1", 7.0), (453.1, 662.5, "2", 7.0), (474, 696, "3", 7.0)]
+CAPTION = [(442.3, 648.9, "SOT-23", 7.0), (438, 641, "CASE 318", 7.0), (440, 633, "STYLE 8", 7.0)]
+
+
+def test_the_caption_under_a_package_outline_is_not_its_third_leads_label():
+    assert PT.diode_orders({1: "BAS16L"}, [(1, SOT_DIODE)]) == ["ANK"]
+    assert PT.diode_orders({1: "BAS16L"}, [(1, SOT_DIODE + CAPTION)]) == ["ANK"]
+    for caption in ("SOT-23 (TO-236)", "SOT−23", "CASE 318−08", "CASE 318 STYLE 8", "SC-70", "SOT-23 CASE 318, STYLE 8"):
+        assert PT._outline_caption(caption), caption
+        assert PT.diode_orders({1: "BAS16L"}, [(1, SOT_DIODE + [(442.3, 648.9, caption, 7.0)])]) == ["ANK"], caption
+    # a real label on the third lead still says this is not one plain diode
+    for label in ("COMMON", "K1, A2", "COMMON CATHODE", "SOT-23 COMMON", "GATE", "CASE", "STYLE", "TAB", "K", "A2"):
+        assert not PT._outline_caption(label), label
+        assert PT.diode_orders({1: "BAS16L"}, [(1, SOT_DIODE + [(442.3, 648.9, label, 7.0)])]) == [], label
+    # and a no-connect label is still one
+    assert PT.diode_orders({1: "BAS16L"}, [(1, SOT_DIODE + [(442.3, 648.9, "NC", 7.0)])]) == ["ANK"]
+    # the caption changes nothing else: a second anode drawn, or the words swapped against the style table
+    assert PT.diode_orders({1: "x"}, [(1, SOT_DIODE + CAPTION + [(574, 579, "ANODE", 8.0), (586, 589, "2", 8.0)])]) == []
