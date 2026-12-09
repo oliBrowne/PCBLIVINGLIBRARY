@@ -1214,7 +1214,10 @@ def pdf_bars(job, pins):
     return [(p["num"], p["name"]) for p in marked]
 
 
-def second_read(reader, job, first, first_pins, model):
+def second_read(reader, job, first, first_pins, model, own_only=False):
+    """own_only: the symbol's pins are the maker's pin-out file's, and first_pins the balls the datasheet itself names
+    (read_pins): the reads are compared only on the balls both give a name that is not the ball's own number
+    (datasheet._named_as_ball), ball by ball, as a second read may name a ball so that the first did not."""
     from . import datasheet as D
     cm = (reader.cfg.get("cross_check_model") or "").strip() or model
     rec = {"source": "second read", "against": f"second read ({cm})", "model": cm}
@@ -1235,6 +1238,9 @@ def second_read(reader, job, first, first_pins, model):
     except Unavailable as e:
         rec.update(status="unchecked", why=str(e), compared=[], agreed=[], disagreed=[], not_compared=[])
         return rec
+    if own_only:                                      # (before pdf_bars, which may put a bar over a ball's number)
+        pins = [(n, s) for n, s in pins or () if not D._named_as_ball(n, s)]
+        first_pins = [(n, s) for n, s in first_pins or () if not D._named_as_ball(n, s)]
     pins = pdf_bars(job, pins)
     if via == "assistant":                            # reader = "assistant": no model was asked
         rec.update(against="second read (your assistant)", model="assistant")
@@ -1300,7 +1306,8 @@ def land_second(reader, job, res, text, model):
                 "compared": [], "agreed": [], "disagreed": [], "not_compared": ["pads"]}
     first = dict(critical(res["spec"]), pads_read=True, pad_layout=layout)
     pins = read_pins(job, res)
-    return second_read(reader, job, first, pins, model)
+    return second_read(reader, job, first, pins, model,
+                       **({"own_only": True} if (res.get("sidecar") or {}).get("pinout_file") else {}))
 
 
 def land_printed(job, res):
@@ -1423,7 +1430,7 @@ def run(reader, job, res, model):
         checks.append(land)
     # a table has the package's common numbering, not the maker's: a read that placed its pins is always read again
     if mode == "always" or not strong and not (land and land["status"] == "agreed") or first.get("sides"):
-        checks.append(second_read(reader, job, first, first_pins, model))
+        checks.append(second_read(reader, job, first, first_pins, model, **({"own_only": True} if filed else {})))
     # a table check too weak to stand alone (one field, e.g. only the pin count of a pad-table entry) can hold a part
     # but cannot accept it: when the second read could not be made, the part stays unchecked
     standard = _settle_turn(checks) or _settle_tab(checks, res["spec"], first_pins, job.get("package"))
