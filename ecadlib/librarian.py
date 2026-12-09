@@ -2943,15 +2943,19 @@ class Run:
             return True
         data, link = self.datasheet_pdf(item, ln, row, st, mpn)
         v = few_named(PT.check_pdf(data, pins, part=mpn, package=(land, case, device)), pins)
+        nocentre = bool(fits and NO_CENTRE_PAD.fullmatch(land))
+        if nocentre:                                      # the series' land with no centre pad: no pad row in the table
+            v = no_centre_pad_table(v, data)
         # rules 6 and 7 read each pin once: a De Morgan body style gives every pin of a NAND / NOR symbol twice
         # (convert_symbol). The checks of main above and below keep the symbol's own list. A check that breaks is
         # unchecked: the drawing route below still runs
         once = list(dict.fromkeys((str(n).strip(), str(nm or "").strip()) for n, nm in pins))
         gates = ""
         try:
-            gates = self.text_gate_pins(st, sym_ref, mpn, once, chain, data, v) if sym_lib in LOGIC_LIBS else ""
-            if not gates and v["status"] == "unchecked" and not v.get("doubt") and data:
-                gates = self.eliminated_pin(st, sym_ref, mpn, once, chain, data, (land, case, device), v)
+            if not nocentre:                          # (that land is confirmed only by a whole agreeing table)
+                gates = self.text_gate_pins(st, sym_ref, mpn, once, chain, data, v) if sym_lib in LOGIC_LIBS else ""
+                if not gates and v["status"] == "unchecked" and not v.get("doubt") and data:
+                    gates = self.eliminated_pin(st, sym_ref, mpn, once, chain, data, (land, case, device), v)
         except Exception as e:
             gates = ""
             st["tried"].append(f"kicad: {sym_ref} for {mpn}: the text table's gate pin / elimination check failed "
@@ -3236,17 +3240,23 @@ class Run:
         return True
 
     def plain_symbol(self, st, res, job, got):
-        """numbered_only for the symbol this read built, on the land the part was given -> the reason, or None (no
-        symbol built, no land file, or not a plain connector's numbers-only symbol)."""
+        """numbered_only for the symbol this read built, on the land the part was given, with the text layer of the PDF
+        read -> the reason, or None (no symbol built, no land file, not a plain connector's numbers-only symbol, a PDF
+        that names the contacts or has no text layer, or the check broke)."""
         if "symbol" not in (got or ()) or not st.get("footprint"):
             return None
-        pads = self.pad_numbers(st)
-        if pads is None:
+        from . import pin_text as PT
+        try:
+            pads = self.pad_numbers(st)
+            if pads is None:
+                return None
+            pins = [(q.get("num"), q.get("name")) for q in (res.get("symbol") or {}).get("pins") or ()]
+            desc = " ".join(str(x or "") for x in (job.get("search_description"),
+                                                   (st.get("found", {}).get("description") or ("",))[0]))
+            texts = PT.page_texts(job.get("data")) if job.get("data") else None
+            return numbered_only(pins, pads, desc, st.get("folder"), (st.get("footprint") or {}).get("source"), texts)
+        except Exception:                             # a check that breaks confirms nothing
             return None
-        pins = [(q.get("num"), q.get("name")) for q in (res.get("symbol") or {}).get("pins") or ()]
-        desc = " ".join(str(x or "") for x in (job.get("search_description"),
-                                               (st.get("found", {}).get("description") or ("",))[0]))
-        return numbered_only(pins, pads, desc, st.get("folder"), (st.get("footprint") or {}).get("source"))
 
     def land_symbol(self, st, fp_src, pads, designator, desc):
         """KiCad's own generic symbol for one of KiCad's own lands -> ('Lib:Name', chain, why) or None. Four cases, all
@@ -3254,10 +3264,11 @@ class Run:
         B12, S1): the one symbol named like the land whose footprint filter names it and whose pins are exactly those
         pads; a memory card socket on a Connector_Card land (microSD_HC_Molex_47219-2001): the one card symbol of
         KiCad's Connector library (CARD_SYMBOL) whose footprint filter names the land and whose pins are exactly its
-        pads (Micro_SD_Card, not the detect-switch variants with pads 9 and 10); a coaxial connector (U.FL, SMA, MMCX)
-        on a land with pads 1 and 2: KiCad's Conn_Coaxial when its filter names the land (KiCad numbers the centre
-        conductor 1 and the shield 2 on both); and a one-contact (SPST) switch on a land with pads 1 and 2: KiCad's
-        SW_Push, either way round."""
+        pads (Micro_SD_Card, not the detect-switch variants with pads 9 and 10), and only one with the card's own
+        contacts and the shield (card_extra_pin: a detect, protect or switch pin waits for the part's PDF); a coaxial
+        connector (U.FL, SMA, MMCX) on a land with pads 1 and 2: KiCad's Conn_Coaxial when its filter names the land
+        (KiCad numbers the centre conductor 1 and the shield 2 on both); and a one-contact (SPST) switch on a land with
+        pads 1 and 2: KiCad's SW_Push, either way round."""
         parts = str(fp_src or "").split(":")
         if len(parts) != 3 or parts[0] != "kicad" or not pads:
             return None
@@ -3274,7 +3285,7 @@ class Run:
             cands = [f"Connector:{n}" for n, libs in sorted(self.kicad().symbols.items())
                      if "Connector" in libs and CARD_SYMBOL.search(n)]
             why = "KiCad's card socket symbol for this land: its footprint filter names it and its pins are exactly " \
-                  "the land's pads, the only card symbol that is so"
+                  "the land's pads, the only card symbol that is so, with the card's contacts and the shield only"
         elif parts[1].startswith("Button_Switch") and set(pads) == {"1", "2"} and refs and refs <= {"SW", "S", "BTN", "K"} \
                 and one_contact(desc, parts[2]):
             cands, why = ["Switch:SW_Push"], "one contact between pads 1 and 2, either way round"
@@ -3289,8 +3300,11 @@ class Run:
             pins = {pr[1]["num"] for pr in sym["prims"] if pr[0] == "pin"}
             if ref == "Switch:SW_Push" and pins == {"1", "2"} or ref != "Switch:SW_Push" and land_symbol_fits(
                     K._props(chain).get("ki_fp_filters", ""), pins, pads, f"{parts[1]}:{parts[2]}"):
-                hits.append((ref, chain, why))
-        return hits[0] if len(hits) == 1 else None
+                hits.append((ref, chain, why, parts[1] == "Connector_Card" and any(
+                    card_extra_pin(pr[1].get("name")) for pr in sym["prims"] if pr[0] == "pin")))
+        # a card symbol with a detect / protect / switch pin (SD_Card_Receptacle's CARD_DETECT, WRITE_PROTECT): KiCad
+        # drew it after one maker's part, and whether this maker numbers those contacts so is in its own PDF
+        return hits[0][:3] if len(hits) == 1 and not hits[0][3] else None
 
     def pin_order(self, st, item, ln, row, mpn, what):
         """The order of a plain transistor's terminals on pins 1, 2, 3 ('GSD', 'BEC') as this MPN's own datasheet
@@ -4546,6 +4560,52 @@ def no_centre_pad_land(mpn, case, device, land, pins, names):
     return not any(PAD_PIN.search(str(p[1] or "")) for p in pins)
 
 
+PAD_CELL = re.compile(r"E-?PAD|EP|PAD|DAP|TAB|SLUG|PADDLE|THERMAL|EXPOSED")   # a pad's cell, in capitals as tables print it
+
+
+def pad_row_printed(text):
+    """A page of a pin table prints a row for an exposed / thermal pad: a line that starts with a pad's cell (EP, EPAD,
+    PAD, DAP, TAB, THERMAL ... in capitals) and goes on ('EP PAD Thermal pad ...'), or a table row whose name is one
+    ('5 EP Exposed pad', '5 Exposed pad ...'). Prose about the pad ('The die pad is not directly connected', a heading's
+    'pad soldered') is none."""
+    from . import pin_text as PT
+    for line in str(text or "").splitlines():
+        cells = line.split()
+        if len(cells) >= 2 and PAD_CELL.fullmatch(cells[0].strip(",:;")):
+            return True
+    for cells, cols in PT._rows(str(text or "")):
+        if cols[0][0] == 0 and cols[-1][0] + 1 < len(cells):
+            after = cells[cols[-1][0] + 1:]
+        elif cols[0][0] == 1:
+            after = cells[:1]
+        else:
+            continue
+        if PAD_CELL.fullmatch(after[0].strip(",:;")) or \
+                re.match(r"(?i)(?:exposed|thermal|die)[ _-]?pad\b", " ".join(after[:2])):
+            return True
+    return False
+
+
+def no_centre_pad_table(v, data):
+    """The pin-table verdict v (pin_text.check_pdf on data, the part's PDF) for a part on KiCad's land of its series
+    drawn with no centre pad (no_centre_pad_land): 'agreed' stands only when the agreeing table's page(s) print no pad
+    row (pad_row_printed; review 2026-12-09, LOW 5); with no agreeing table no pinout drawing may confirm it (doubt:
+    whether the drawing has a pad is not checked) -> the verdict to go on with."""
+    from . import pin_text as PT
+    if v.get("status") != "agreed":
+        return dict(v, doubt=True)
+    try:
+        texts = PT.page_texts(data)
+        pages = [v["page"]] + ([v["page"] + 1] if "pages" in str(v.get("where") or "") else [])
+        hit = next((pg for pg in pages if pad_row_printed(texts.get(pg))), None)
+    except Exception as e:                            # a check that breaks confirms nothing
+        return {"status": "unchecked", "doubt": True, "why": f"the pad row check could not run ({type(e).__name__})"}
+    if hit is None:
+        return v
+    return {"status": "unchecked", "doubt": True, "page": hit,
+            "why": f"page {hit}'s pin table prints a pad row, and KiCad's land for the series has no centre pad"}
+
+
 def chain_pins(chain, sym_ref):
     """A KiCad symbol's [(number, name)] from its extends chain, [] when it cannot be read."""
     try:
@@ -4575,14 +4635,16 @@ def searched_land(case, device):
 def grouped_lands_agree(read, kicad, groups):
     """A KiCad land that numbers several pads alike (a tact switch's 1, 1, 2, 2: the pads one contact joins) against a
     read's land numbered pad by pad (1 to 4) -> (True, how) or (False, why). The same land when the copper is the same
-    with the numbers left aside: every pad (holes too) at the other's place and of its size within LAND_POS_TOL /
-    LAND_SIZE_TOL, centred, turned 0 / 90 / 180 / 270 degrees, one pad for one; and under EVERY turn that fits the read
-    pads that fall on one KiCad number are exactly one of the read's own groups (groups: its same_net, the pads it says
-    are joined), each read pad in no group standing alone. A KiCad land with no number twice, an ambiguous fit (two
-    pads in one place) or a turn that pairs other pads: no agreement."""
-    from . import footprint_bench as B
+    with the repeated numbers left aside: every pad (holes too) at the other's place and of its size within
+    LAND_POS_TOL / LAND_SIZE_TOL, centred, turned 0 / 90 / 180 / 270 degrees, one pad for one; a pad KiCad numbers
+    once keeps its number (a connector's contacts beside its MP, MP or SH x4: a read counted from the other end or
+    mirrored is another land, review 2026-12-09); and under EVERY turn that fits so the read pads that fall on one
+    KiCad number are exactly one of the read's own groups (groups: its same_net, the pads it says are joined), each
+    read pad in no group standing alone. Each pad's hole is compared as lands_agree(holes=True) does (on both or on
+    neither, within LAND_DRILL_TOL). A KiCad land with no number twice, an ambiguous fit (two pads in one place) or a
+    turn that pairs other pads: no agreement."""
     try:
-        pa, pb = B.numbers(read)["pads"], B.numbers(kicad)["pads"]
+        pa, pb = land_holes(read), land_holes(kicad)
     except Exception as e:
         return False, f"not readable ({type(e).__name__})"
     nums_b = [str(p[0]) for p in pb if p[0]]
@@ -4599,39 +4661,51 @@ def grouped_lands_agree(read, kicad, groups):
     def centred(ps):
         cx = (min(p[1] for p in ps) + max(p[1] for p in ps)) / 2
         cy = (min(p[2] for p in ps) + max(p[2] for p in ps)) / 2
-        return [(str(p[0]), p[1] - cx, p[2] - cy, p[3], p[4]) for p in ps]
+        return [(str(p[0]), p[1] - cx, p[2] - cy, p[3], p[4], p[6], p[7]) for p in ps]
+    once = {n for n in nums_b if nums_b.count(n) == 1}
     A, Bc = centred(pa), centred(pb)
-    fits, worst = [], 0.0
+    fits, renumbered, worst, other_hole = [], [], 0.0, None
     for turn in range(4):
         rot = []
-        for n, x, y, w, h in A:
+        for n, x, y, w, h, hw, hh in A:
             for _ in range(turn):
-                x, y, w, h = -y, x, h, w
-            rot.append((n, x, y, w, h))
-        pairs, used, worst_t = {}, set(), 0.0
-        for n, x, y, w, h in rot:
+                x, y, w, h, hw, hh = -y, x, h, w, hh, hw
+            rot.append((n, x, y, w, h, hw, hh))
+        pairs, used, worst_t, other = {}, set(), 0.0, False
+        for n, x, y, w, h, hw, hh in rot:
             near = [i for i, q in enumerate(Bc) if max(abs(q[1] - x), abs(q[2] - y)) <= LAND_POS_TOL
                     and max(abs(q[3] - w), abs(q[4] - h)) <= LAND_SIZE_TOL and bool(q[0]) == bool(n)]
             if len(near) != 1 or near[0] in used:
                 break
             used.add(near[0])
             q = Bc[near[0]]
+            if not same_hole(q[5:7], (hw, hh)):
+                other_hole = other_hole or f"pad {n or '(hole)'}'s hole is not KiCad's ({_hole_text(hw, hh)} " \
+                                           f"against {_hole_text(*q[5:7])})"
+                break
             worst_t = max(worst_t, abs(q[1] - x), abs(q[2] - y), abs(q[3] - w), abs(q[4] - h))
+            other = other or (q[0] in once and q[0] != n)          # a contact KiCad numbers once, numbered otherwise
             if n:
                 pairs.setdefault(q[0], set()).add(n)
         else:
+            if other:
+                renumbered.append(turn)
+                continue
             fits.append((turn, {frozenset(g) for g in pairs.values()}))
             worst = max(worst, worst_t)
+    if not fits and renumbered:
+        return False, (f"other pad numbers: a pad KiCad numbers once has another number in the read (turned "
+                       f"{renumbered[0] * 90} degrees)")
     if not fits:
-        return False, "pads differ by more than 0.15 mm"
+        return False, other_hole or "pads differ by more than 0.15 mm"
     bad = [t for t, got in fits if got != want]
     if bad:
         return False, (f"KiCad's pad numbers join other pads than the read's joined pads (turned {bad[0] * 90} "
                        "degrees)")
     joined = "; ".join(",".join(sorted(g, key=lambda n: (len(n), n))) for g in sorted(want, key=lambda g: sorted(g))
                        if len(g) > 1)
-    return True, (f"{len(A)} pads within {worst:.2f} mm, numbers aside; KiCad's pad numbers join the read's joined "
-                  f"pads {joined}")
+    return True, (f"{len(A)} pads within {worst:.2f} mm, " + (f"{len(once)} of them by their own numbers, the others' "
+                  if once else "") + f"numbers aside; KiCad's pad numbers join the read's joined pads {joined}")
 
 
 def read_joins(res):
@@ -4654,9 +4728,10 @@ def printed_series(text, word):
 
 
 def read_land_agrees(built, text, groups=None):
-    """lands_agree, and for a KiCad land that numbers the pads one contact joins alike (1, 1, 2, 2) grouped_lands_agree
-    with the read's joined pads (groups: read_joins) -> (True, how) or (False, why)."""
-    same, how = lands_agree(built, text)
+    """lands_agree with the holes compared too (a read's through-hole land is KiCad's only with KiCad's holes), and for
+    a KiCad land that numbers the pads one contact joins alike (1, 1, 2, 2) grouped_lands_agree with the read's joined
+    pads (groups: read_joins) -> (True, how) or (False, why)."""
+    same, how = lands_agree(built, text, holes=True)
     if not same and how == "other pad numbers" and groups:
         got = grouped_lands_agree(built, text, groups)
         if got[0]:
@@ -4709,13 +4784,46 @@ def logic_pins(chain):
     return out
 
 
-def lands_agree(a, b):
+LAND_DRILL_TOL = 0.2        # mm: a hole read from the datasheet against KiCad's hole for the same pad (2026-12-09)
+
+
+def land_holes(text):
+    """footprint_bench.numbers' pads of a .kicad_mod text, each with its hole's width and height on the board (a slot
+    turned with its pad; 0, 0 for none) -> [[num, x, y, w, h, drill, hole w, hole h]]. ValueError when a hole cannot
+    be told (a slot at an odd angle) or the pads do not line up with numbers()' own."""
+    from . import footprint_bench as B, footprint_check as FC
+    t = sexpr.parse(text)
+    out = []
+    for p, r in zip(sexpr.find(t, "pad"), FC._pad_rects(t)):
+        if not any(str(lay).startswith(("F.", "*.", "F&B.")) for lay in r["layers"]):
+            continue                                  # (as numbers(): a B.Cu-only copy is not compared)
+        d = sexpr.first(p, "drill") or ["drill"]
+        sizes = [float(v) for v in d[1:] if isinstance(v, str) and v != "oval"]
+        hw, hh = (sizes[0], sizes[1] if "oval" in d[1:] and len(sizes) > 1 else sizes[0]) if sizes else (0.0, 0.0)
+        turned = round(r["rot"] / 90)
+        if hw != hh and abs(r["rot"] / 90 - turned) > 1e-6:
+            raise ValueError("a slot at an odd angle")
+        if turned % 2:
+            hw, hh = hh, hw
+        if r["num"] or max(hw, hh):
+            out.append((r["num"], r["x"], r["y"], hw, hh))
+    pads = B.numbers(text)["pads"]
+    if len(pads) != len(out) or any(str(p[0]) != str(o[0]) or abs(p[1] - o[1]) > 1e-3 or abs(p[2] - o[2]) > 1e-3
+                                    for p, o in zip(pads, out)):
+        raise ValueError("the pads' holes do not line up")
+    return [list(p) + [o[3], o[4]] for p, o in zip(pads, out)]
+
+
+def lands_agree(a, b, holes=False):
     """Two .kicad_mod texts give the same land: the same pad numbers, each pad's centre and size within LAND_POS_TOL /
     LAND_SIZE_TOL of the other's, after centring both on their pads and turning one by 0 / 90 / 180 / 270 degrees (a
-    whole footprint turned is the same land) -> (True, how) or (False, why)."""
+    whole footprint turned is the same land) -> (True, how) or (False, why). holes (the series check of a read's land,
+    read_land_agrees; 2026-12-09): each pad's hole too, on both or on neither, its width and height (a slot's both
+    sizes, turned with the land) within LAND_DRILL_TOL. The other callers (same_copper, measured_land,
+    kicad_land_confirmed) compare the copper only, as before."""
     from . import footprint_bench as B
     try:
-        pa, pb = B.numbers(a)["pads"], B.numbers(b)["pads"]
+        pa, pb = (land_holes(a), land_holes(b)) if holes else (B.numbers(a)["pads"], B.numbers(b)["pads"])
     except Exception as e:
         return False, f"not readable ({type(e).__name__})"
     if not pa or sorted(str(p[0]) for p in pa) != sorted(str(p[0]) for p in pb):
@@ -4724,17 +4832,19 @@ def lands_agree(a, b):
     def centred(ps):
         cx = (min(p[1] for p in ps) + max(p[1] for p in ps)) / 2
         cy = (min(p[2] for p in ps) + max(p[2] for p in ps)) / 2
-        return [(str(p[0]), p[1] - cx, p[2] - cy, p[3], p[4]) for p in ps]
+        return [(str(p[0]), p[1] - cx, p[2] - cy, p[3], p[4], p[6] if holes else 0.0, p[7] if holes else 0.0)
+                for p in ps]
     A, Bc = centred(pa), centred(pb)
+    other_hole = None
     for turn in range(4):
         rot = []
-        for n, x, y, w, h in A:
+        for n, x, y, w, h, hw, hh in A:
             for _ in range(turn):
-                x, y, w, h = -y, x, h, w
-            rot.append((n, x, y, w, h))
+                x, y, w, h, hw, hh = -y, x, h, w, hh, hw
+            rot.append((n, x, y, w, h, hw, hh))
         worst = 0.0
         ok = True
-        for n, x, y, w, h in rot:
+        for n, x, y, w, h, hw, hh in rot:
             cand = [q for q in Bc if q[0] == n]
             q = min(cand, key=lambda q: abs(q[1] - x) + abs(q[2] - y))
             d = max(abs(q[1] - x), abs(q[2] - y))
@@ -4742,10 +4852,26 @@ def lands_agree(a, b):
             if d > LAND_POS_TOL or s > LAND_SIZE_TOL:
                 ok = False
                 break
+            if holes and not same_hole(q[5:7], (hw, hh)):
+                other_hole = other_hole or f"pad {n or '(hole)'}'s hole is not KiCad's ({_hole_text(hw, hh)} " \
+                                           f"against {_hole_text(*q[5:7])})"
+                ok = False
+                break
             worst = max(worst, d, s)
         if ok:
-            return True, f"{len(A)} pads within {worst:.2f} mm" + (f", turned {turn * 90} degrees" if turn else "")
-    return False, "pads differ by more than 0.15 mm"
+            return True, f"{len(A)} pads within {worst:.2f} mm" + (" with their holes" if holes and any(
+                p[5] for p in A) else "") + (f", turned {turn * 90} degrees" if turn else "")
+    return False, other_hole or "pads differ by more than 0.15 mm"
+
+
+def same_hole(a, b):
+    """Two pads' holes (width, height; 0, 0 for none) are the same: on both or on neither, and both sizes within
+    LAND_DRILL_TOL."""
+    return (max(a) > 0) == (max(b) > 0) and abs(a[0] - b[0]) <= LAND_DRILL_TOL and abs(a[1] - b[1]) <= LAND_DRILL_TOL
+
+
+def _hole_text(w, h):
+    return "no hole" if not max(w, h) else f"a {w:g} mm hole" if w == h else f"a {w:g} x {h:g} mm slot"
 
 
 def rest_after_name(mpn, name):
@@ -5044,6 +5170,15 @@ def search_case(row):
 
 STANDARD_CONTACTS = ("Connector_USB", "Connector_HDMI")   # lands whose pads carry the interface standard's contact names
 CARD_SYMBOL = re.compile(r"(?i)card|\bSIM\b|_SIM")              # KiCad's memory card / SIM socket symbols (Micro_SD_Card)
+CARD_EXTRA = re.compile(r"(?i)DET|PROTECT|SWITCH|^(?:~\{)?(?:CD|WP|SW|[CD]SW|COM)\}?$")
+
+
+def card_extra_pin(name):
+    """A card socket symbol's pin that is none of the card's own contacts nor the shield: a card detect, write protect
+    or switch contact (DET, CARD_DETECT, WRITE_PROTECT, CSW, ~{CD}); a card contact that also detects (DAT3/CD) is the
+    card's own."""
+    parts = [p.strip() for p in str(name or "").split("/")]
+    return not any(re.match(r"(?i)DAT", p) for p in parts) and any(CARD_EXTRA.search(p) for p in parts)
 
 
 def one_contact(desc, land):
@@ -5087,32 +5222,87 @@ def land_symbol_fits(filters, pins, pads, land_ref):
     return bool(pins) and set(pins) == set(pads) and _filter_hit(filters, land_ref)
 
 
-# A part the part search calls a plain connector: a header, socket, receptacle or plug of contacts that are only
-# positions (wire-to-board, board-to-board, FPC, terminal block) ...
-PLAIN_CONNECTOR = re.compile(r"(?i)\bCONN\b|\bCONNECTORS?\b|\bHEADERS?\b|\bRCPT\b|\bRECEPTACLE|\bSOCKET|WIRE HOUSING|"
-                             r"\bPLUG\b|TERMINAL BLOCK")
-# ... and not a part whose contacts have roles the symbol would have to name: a polarised or powered part, a switch,
-# relay or other component, or an interface connector whose contacts the standard names (USB, card, jack, RJ45 ...)
-NAMED_CONTACTS = re.compile(r"(?i)BATTER|\bCELL\b|SWITCH|RELAY|\bLEDS?\b|DIODE|FUSE|BUZZER|TRANSDUCER|SPEAKER|MOTOR|"
-                            r"CRYSTAL|OSCILLATOR|TRANSISTOR|MOSFET|SENSOR|\bIC\b|REGULATOR|INDUCTOR|CAPACITOR|RESISTOR|"
-                            r"POTENTIOMETER|TRIMMER|POLARI[SZ]ED|\bPOWER\b|\bPWR\b|\bJACK\b|BARREL|\bUSB\b|HDMI|\bCARD\b|"
-                            r"\bSIM\b|MEMORY|\bSD\b|MICROSD|\bRJ\d*|MODULAR|ETHERNET|AUDIO|COAX|\bRF\b|\bSMA\b|U\.FL|"
-                            r"\bD-?SUB\b|\bDVI\b|DISPLAYPORT|\bSATA\b|\bPCIE?\b|\bM\.2\b|\bDIMM\b|\bLAMP\b")
+# An ALLOW-list (2026-12-09, review C finding 3): the part search's description must itself call the part a plain
+# strip of numbered contacts: a header, a socket strip, a terminal block, an FFC / FPC connector, a wire-to-board
+# housing, a DIP / SIP socket, or a receptacle / socket / plug strip of so many positions at a pitch. A receptacle, socket
+# or plug with no pitch ('CONN RCPT 19POS SMD R/A': an HDMI socket listed without its name) is not one.
+PLAIN_WORDS = (r"\bHEADERS?\b", r"\bHDR\b", r"\bHOUSINGS?\b", r"\bHSG\b", r"WIRE[ -]TO[ -]BOARD", r"TERMINAL BLOCKS?",
+               r"\bTERM BLK\b", r"\bFFC\b", r"\bFPC\b", r"SOCKET STRIPS?", r"\b[DS]IP SOCKETS?\b", r"\bSOCKETS? [DS]IP\b",
+               r"\b(?:RCPT|RECEPTACLES?|SOCKETS?|SKT|PLUG)\b(?=.*\b\d+\s?POS\b)"
+               r"(?=.*(?:(?<![\w.])0?\.\d{1,3}(?![\w.])|\b\d+(?:\.\d+)?\s?MM\b))")
+PLAIN_CONNECTOR = re.compile("(?i)" + "|".join(PLAIN_WORDS))
+# ... and never a part whose contacts have roles the symbol would have to name: a contact family with named signals
+# (USB in any spelling, Type-C, jacks, RJ / modular, audio and phone, power and DC, coax families and their impedance,
+# card / SIM / memory sockets, HDMI, D-Sub ...), a polarised or powered part, a switch, relay or other component.
+NAMED_WORDS = (r"USB", r"TYPE[ -]?C\b", r"\bTYP C\b", r"JACK", r"\bRJ\d*", r"MODULAR", r"ETHERNET", r"PHONE", r"AUDIO",
+               r"STEREO", r"\bDC\b", r"POWER", r"\bPWR\b", r"BARREL", r"\bXT\d{2}\b", r"ANDERSON", r"COAX", r"\bRF\b",
+               r"\bSMA\b", r"\bSMB\b", r"\bSMP\b", r"\bM?MCX\b", r"\bBNC\b", r"\bTNC\b", r"U\.FL", r"W\.FL", r"\bMHF",
+               r"\bUMCC?\b", r"IPEX", r"\d+\s?OHM", r"ANTENNA", r"CARD", r"\bSIM\b", r"DIMM", r"MEMORY", r"\bSD\b",
+               r"MICRO ?SD", r"TRANSFLASH", r"COMPACT ?FLASH", r"HDMI", r"DISPLAY ?PORT", r"\bDVI\b", r"THUNDERBOLT",
+               r"FIREWIRE|IEEE ?1394", r"SATA", r"\bPCIE?\b", r"\bM\.2\b", r"\bDIN\b(?! ?RAIL)", r"\bXLR\b", r"\bMIDI\b",
+               r"SPEAKON", r"\bD-?SUB\b", r"\bD[A-E]-?\d{1,2}\b", r"QWIIC", r"STEMMA", r"\bFAN\b", r"\bCAM(?:ERA)?\b",
+               r"\bLGA", r"\bBGA", r"\bPGA", r"PLCC", r"\bCPU\b", r"BATT", r"\bCELL\b", r"\bCOIN\b", r"\bCR\d{4}\b",
+               r"SWITCH", r"RELAY", r"\bLEDS?\b", r"DIODE", r"FUSE", r"BUZZER", r"TRANSDUCER", r"SPEAKER", r"MOTOR",
+               r"CRYSTAL", r"OSCILLATOR", r"TRANSIST", r"MOSFET", r"SENSOR", r"\bIC\b(?!\s+[DS]IP\s+SOCKET)",
+               r"REGULATOR", r"INDUCTOR", r"CAPACITOR", r"RESISTOR", r"POTENTIOMETER", r"TRIMMER", r"POLARI[SZ]ED",
+               r"\bLAMP\b")
+NAMED_CONTACTS = re.compile("(?i)" + "|".join(NAMED_WORDS))
+_UNIT_WORDS = {"A", "V", "W", "MA", "MV", "MM", "CM", "IN", "N", "G", "KG", "PCS", "OHM", "MOHM", "%"}
+# a contact's name as a pin table prints it: capitals ('VBUS', 'GND', 'D-', 'CC1', 'SHIELD'), or a word with a digit or a
+# sign ('Data+', 'Vcc1'); not a word of a sentence or an address ('End', 'Pins', 'Str.', 'max.')
+CONTACT_NAME = re.compile(r"(?=.*[A-Za-z])[A-Z0-9+\-_/#~()]+|[A-Za-z]+\d+[A-Za-z0-9]*[+\-]?|[A-Za-z]+[+\-]")
 
 
-def numbered_only(pins, pads, desc, folder, land_src=""):
+def table_names_contacts(texts, nums):
+    """The PDF's text layer prints a table that names this connector's contacts (texts: {page: text}; nums: the
+    contact numbers) -> the first page of it, or None. A table's rows: one after another, each a contact number and a
+    name for it (digits in it too: '5 CC1', 'DAT0 7'), number first ('1 VBUS Power', or one number per package before
+    it: '1 3 VBUS') or the name alone before it ('VBUS 1'), the numbers going up one by one
+    with two names at least ('1 VBUS', '2 D-'; not a drawing's '4 PLACES', '3 PLACES' or 'FIG 1' ... 'FIG 2'); such
+    rows over the whole PDF must name two contacts at least and at least half of them. A numbers-only symbol is then
+    poorer than the datasheet (numbered_only refuses)."""
+    from . import pin_text as PT
+    want, named, first = {str(n) for n in nums}, set(), None
+    for page, text in sorted((texts or {}).items()):
+        run = []                                                  # [(number, name)] of the rows one after another
+        for cells, _ in PT._rows(str(text or "")) + [(None, None)]:
+            row, lead = None, 0
+            while cells is not None and lead < len(cells) and cells[lead].isdigit():
+                lead += 1                                         # the leading number cells ('1', or '1 3' per package)
+            if cells is not None and 0 < lead < len(cells):
+                row = (str(int(cells[0])), cells[lead])           # '1 VBUS Power', '01 VBUS', '1 3 VBUS', '5 CC1'
+            elif cells is not None and lead == 0 and len(cells) > 1 and cells[1].isdigit():
+                row = (str(int(cells[1])), cells[0])              # 'VBUS 1', 'CC1 5'
+            if row and not (row[0] in want and PT._NAME.match(row[1]) and CONTACT_NAME.fullmatch(row[1])
+                            and row[1].upper() not in _UNIT_WORDS):
+                row = None
+            if row and run and row[0].isdigit() and run[-1][0].isdigit() and int(row[0]) == int(run[-1][0]) + 1:
+                run.append(row)
+                continue
+            if len(run) >= 2 and len({nm.upper() for _, nm in run}) >= 2:
+                named |= {n for n, _ in run}
+                first = first or page
+            run = [row] if row else []
+    return first if len(named) >= max(2, (len(want) + 1) // 2) else None
+
+
+def numbered_only(pins, pads, desc, folder, land_src="", texts=None):
     """A datasheet read's symbol that names every pin only by its own number, for a plain connector, says nothing a
     datasheet could contradict: when its pin numbers are exactly the numbered pads of the part's land, its symbol half
     is confirmed once the footprint half is (S5 NUMONLY, 2026-12-09). It lets through a symbol poorer than the
     datasheet (no contact functions), never a wrong one -> the reason, or None. pins: [(number, name)]; pads: the
     land's pad numbers (pad_numbers); desc: the part search's description; folder: the plan folder; land_src: the
-    footprint's source ('kicad:Lib:Name', 'datasheet:...'). Refused unless every one holds:
+    footprint's source ('kicad:Lib:Name', 'datasheet:...'); texts: the part's PDF's text layer, {page: text}. Refused
+    unless every one holds:
       - every pin's name is its own number (or blank), no number twice;
       - the land's numbered pads are exactly those numbers, and its other pads are mounting pads ('MP') only;
-      - the part is a connector: the plan's Connectors folder (the BOM line's designator / category), the part
-        search's description names a header, socket, receptacle, plug or terminal block (PLAIN_CONNECTOR) and nothing
-        with named or polarised contacts (NAMED_CONTACTS: a battery holder, a switch, a relay, a power or audio jack,
-        a USB or card socket ...), and a KiCad land is in a Connector / TerminalBlock library."""
+      - the part is a plain connector: the plan's Connectors folder (the BOM line's designator / category), the part
+        search's description calls it a plain strip of numbered contacts (PLAIN_CONNECTOR, an allow-list) and names
+        no contact family with named signals and no part with roles (NAMED_CONTACTS: USB, Type-C, a jack, RJ45, a
+        coax or card socket, a battery holder, a switch ...), and a KiCad land is in a Connector / TerminalBlock
+        library;
+      - the PDF has a text layer, and it prints no table that names the contacts (table_names_contacts): a scan
+        cannot show that it names none."""
     nums = [str(n or "").strip() for n, _ in pins or ()]
     if not nums or len(set(nums)) != len(nums) or not all(nums):
         return None
@@ -5128,6 +5318,8 @@ def numbered_only(pins, pads, desc, folder, land_src=""):
     if src[0] == "kicad" and not (len(src) == 3 and src[1].startswith(("Connector", "TerminalBlock"))):
         return None
     if src[0] not in ("kicad", "datasheet"):
+        return None
+    if not any(str(t or "").strip() for t in (texts or {}).values()) or table_names_contacts(texts, nums):
         return None
     return (f"the symbol names each of its {len(nums)} pins only by its own number, and those are exactly the land's "
             "numbered pads: a plain connector's symbol, which claims nothing the datasheet could contradict")
@@ -5367,8 +5559,8 @@ def read_confirmed(res, job, got, drawn=None, plain=None):
         if v["status"] == "agreed":
             why.append(f"{v['pins']} pins agree with the {v.get('where', 'pin table')} on PDF page {v['page']} (text layer"
                        + (f", read from {v['via']}" if v.get("via") else "") + ")")
-        elif plain and v["status"] != "disagreed":         # a plain connector's numbers-only symbol (numbered_only)
-            why.append(plain)
+        elif plain and v["status"] == "unchecked" and not v.get("doubt"):   # a plain connector's numbers-only symbol
+            why.append(plain)                              # (numbered_only): never beside a difference or a doubt
         elif v["status"] == "unchecked" and not v.get("doubt") and drawn is not None:   # no pin table in the text: the pinout DRAWING, read
             d = drawn() or {}                                   # again from pictures and checked in code (pin_drawing)
             # the read's own symbol confirmed by your assistant's look at the drawing is the same assistant twice:
