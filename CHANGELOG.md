@@ -191,6 +191,11 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **A free datasheet read is told why its earlier answer was refused.** When your assistant's answer failed the checks
+  (a land that would not solder the lead it read, say), ecadlib asked for more pages and never said why, so the same
+  misread came back. STM32G071RBT6 was read twice with the land's 10.30 mm taken as centre to centre, then asked for
+  40 pages, and the assistant gave up. The next read's request now lists the checks' reasons, as a paid read's
+  feedback turn does, and `assistant_reads` shows them as `earlier_answer_refused`.
 - **A long pin table goes whole when its "(continued)" caption sits at the foot of the page.** ST's text layer puts
   "Table 12. Pin assignment and description (continued)" after the rows, so only the table's first page was sent and
   the STM32G071RBT6 read stopped at pin 17 with nothing built. Now the table's pages go together, as a table marked
