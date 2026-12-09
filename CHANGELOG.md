@@ -9,6 +9,7 @@ a minor release may change command-line options and file formats.
 
 ### Added
 
+- **Add ecadlib to Claude Desktop, Claude Code or Codex in one click.** The setup page has three new buttons next to Add to Altium and Add to KiCad: each shows what it would add to that assistant's settings and writes only when you press Write it (the old file kept as `.ecadlib-bak`, your other servers and comments untouched). There is also a Claude Desktop extension: `python3 scripts/build_mcpb.py` builds `ecadlib-<version>.mcpb`. See [docs/mcp.md](docs/mcp.md#installing-it-in-one-click).
 - **Your assistant can put the library into KiCad and your Altium DbLib folder.** Over MCP the library stopped in the
   workspace: KiCad's tables and a DbLib folder needed `ecadlib kicad-install` or `ecadlib dblib-sync` at a terminal. The
   new tools `kicad_install` and `altium_dblib_sync` first show what they would change (the KiCad versions found, the
