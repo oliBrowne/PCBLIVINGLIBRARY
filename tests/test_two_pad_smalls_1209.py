@@ -183,6 +183,20 @@ def test_a_plain_number_in_a_column_of_a_dimension_table_never_names_the_part():
                            "DF12(4.0)-30DP-0.5V(86)") == ("DF12 (3.0) - 30 DP - 0.5 V (86)", "(4.0)")
 
 
+def test_a_code_on_thousands_of_lines_is_searched_in_one_pass():
+    # review 2026-12-09 (review2_smalls item 5): each line holding the code was compared with every other line, so a
+    # code on 6000 lines with no other code beside it took seconds, and a minute with the key on every 10th line
+    import time
+    key = "0451 001. M R L"
+    for text, want in (("\n".join([key] + ["X 002."] * 6000), None),
+                       ("\n".join(([key] + ["X 002."] * 9) * 600), None),
+                       ("\n".join([key] * 3000 + ["X 002."] * 3000), None),
+                       ("\n".join([key] + ["X 002."] * 6000 + ["X 003."]), (key, "002."))):
+        t = time.time()
+        assert D.numbering_key([text], "0451002.MRL") == want
+        assert time.time() - t < 3, time.time() - t
+
+
 # ================================================================= a fuse land read from its datasheet and #349's codes
 
 DS = "datasheet:https://www.example.com/fuse-datasheet.pdf"

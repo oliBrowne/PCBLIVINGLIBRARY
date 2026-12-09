@@ -4832,6 +4832,7 @@ def numbering_key(texts, mpn):
         return None
     lines = [ln.split() for t in texts or [] for ln in (t or "").upper().splitlines()]
     form = lambda s: re.sub(r"[A-Z]", "A", re.sub(r"\d", "9", s))
+    index, live = None, {}
     for i, toks in enumerate(lines):
         if not 3 <= len(toks) <= 10 or sum(map(len, toks)) != len(main) or "".join(toks) == main:
             continue
@@ -4849,13 +4850,34 @@ def numbering_key(texts, mpn):
         if form(code) != form(sample) or len(code) < 3 or PLAIN_NUMBER.fullmatch(code) or \
                 not (re.search(r"[^A-Z0-9]", code) or (re.search(r"\d", code) and re.search(r"[A-Z]", code))):
             continue
-        shape = lambda words, n: [form(w) for w in words[:n]]
-        for j, words in enumerate(lines):
-            for p in (p for p, w in enumerate(words) if w == code and j != i):
-                if any(k not in (i, j) and len(row) > p and row[p] != code and shape(row, p + 1) == shape(words, p + 1)
-                       for k, row in enumerate(lines)):
-                    return " ".join(toks), code
+        if index is None:                              # (built once, and only for a text with a key-like line)
+            index = _code_places(lines, form)
+        ids, places, where = index
+        if code not in live:                           # the places where the code stands beside another word
+            live[code] = [(j, ids[j][p]) for j, p in where.get(code, ()) if any(w != code for w in places[ids[j][p]])]
+        for j, place in live[code]:                    # ... on a third line: neither the key's nor the code's own
+            if j != i and any(w != code and (len(on) > 1 or i not in on) for w, on in places[place].items()):
+                return " ".join(toks), code
     return None
+
+
+def _code_places(lines, form):
+    """numbering_key's index of a text's words, so that its search for a column of codes takes one pass however many
+    lines hold the code (review 2026-12-09: a code on 6000 lines with no other code beside it took 5 s, each line
+    compared with every other): a place for each word of each line, shared by the words of lines of one shape as far
+    as that word (form: digit for digit, letter for letter) -> (each line's places, each place's words with the lines
+    they stand on, each word's (line, position) list)."""
+    tree, ids, places, where, forms = {}, [], {}, {}, {}
+    for j, words in enumerate(lines):
+        place, row = 0, []
+        for p, w in enumerate(words):
+            f = forms[w] if w in forms else forms.setdefault(w, form(w))
+            place = tree.setdefault((place, f), len(tree) + 1)
+            row.append(place)
+            places.setdefault(place, {}).setdefault(w, set()).add(j)
+            where.setdefault(w, []).append((j, p))
+        ids.append(row)
+    return ids, places, where
 
 
 # a status banner on a datasheet ("END OF LIFE", "Last Time Buy: 2027-03-31") or a drawing's title-block field
