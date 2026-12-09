@@ -9,6 +9,11 @@ a minor release may change command-line options and file formats.
 
 ### Added
 
+- **Your assistant can put the library into KiCad and your Altium DbLib folder.** Over MCP the library stopped in the
+  workspace: KiCad's tables and a DbLib folder needed `ecadlib kicad-install` or `ecadlib dblib-sync` at a terminal. The
+  new tools `kicad_install` and `altium_dblib_sync` first show what they would change (the KiCad versions found, the
+  library table rows and path variable, every file written, the parts left out and why), and change it only after
+  your yes on the ecadlib page, writing nothing but the files that list named. Both are in `--tools core`.
 - **MCP `altium_put_in`: an assistant hands parts to the Altium open on the same PC.** It goes through the ecadlib
   menu your own setup installed (Add to Altium, or `altium-menu install-menu`, which now notes its folder): `mpn`
   builds one part as *Add part from MPN* does, `bom` fills the library from a BOM in the workspace as *Fill the
