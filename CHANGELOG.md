@@ -834,25 +834,30 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   which is only allowed to say "not connected", so the order was refused. A caption that is nothing but package
   names, a CASE number and a STYLE number labels no lead; any other wording by the third lead ("COMMON", "K1, A2")
   still refuses as before.
-- A BOM line that names no maker is no longer taken for the maker of the KiCad symbol it matched. KiCad's SS34 is
-  drawn on the SMA land, while onsemi's and Taiwan Semiconductor's SS34 (and Vishay's SS34-E3) are SMC; a line "SS34"
-  with no maker, whose part search listed several makers with a clone's SMA listing first, or found no listing at all,
-  was released on the SMA land. Such a line's KiCad land is now held for a look unless one listing of the exact part
-  number names that land.
+- A BOM line that names no maker, whose part number the part search lists under several makers none of which is the
+  maker KiCad drew the symbol for, is no longer built on KiCad's land unchecked. KiCad's SS34 (Vishay's sheet) is drawn
+  on the SMA land, while onsemi's and Taiwan Semiconductor's SS34 are SMC; a line "SS34" with no maker, listed under
+  Slkor, onsemi and Taiwan Semiconductor with a clone's SMA case first, was released on the SMA land. It is now held
+  for a look. A line with no maker and no listing, or listed under several makers that include KiCad's, is still taken
+  as KiCad's maker's part (its Manufacturer filled from the symbol's datasheet link), as before.
 - A datasheet names a part only where its part number stands as a token of its own. "74HC595D" was found inside TI's
   "SN74HC595D", so Nexperia's 74HC595D,118, 74LVC1G04GW,125 and 74HC4051D,653 were checked against TI's datasheets
   (the KiCad symbol's link); 74HC4051D,653 was released on TI's pin drawing. Another maker's longer part number no
   longer counts, nor does a number that goes on in digits (BAS16 inside BAS160); a part number of digits only may still
-  stand glued to a drawing's title-block label ("SIZE1050281001").
+  stand glued to a drawing's title-block label ("SIZE1050281001") or be printed with leading zeros (Molex's
+  0532610471 for 53261-0471).
 - KiCad symbols named after the part number and its package (Regulator_Linear:LD1117S33TR_SOT223) are found for that
   part number. One counts as the part's exact name, so the part is built on KiCad's symbol and land with no hold,
   only when the tag names the symbol's own land, the part search's case for the exact part number names that land
-  too, and the BOM names no other package; anything else stays held for a look.
+  too, and nothing on the BOM line (footprint, description or value) names another package; anything else stays held
+  for a look.
 - A KiCad land drawn for another maker's part of the same number is confirmed by the part number's own ordering code
   when no listing gives a case: PCA9685PW, whose BOM names Texas Instruments while KiCad drew NXP's part, is built on
   KiCad's TSSOP-28 4.4 mm land because TI's and NXP's code "PW" is that 4.4 mm TSSOP. Only a code in ecadlib's
   maker tables that names that very land counts (PCA9685BS, a "PWP" HTSSOP or an unknown code still hold the part),
-  and a listing's case that names another package still holds it.
+  and a listing's case that names another package still holds it. The longest code is read (TI's "NT" and "PT" are
+  not "N" or "P" with a reel letter), and a DIP code confirms a DIP land only by its row spacing (a count-only
+  "24-DIP" confirms nothing).
 - A two-pin diode whose KiCad symbol carries another maker's land is built on the land the BOM maker's own listing
   names: onsemi's SS34 is listed "DO-214AB, SMC" while KiCad's SS34 carries D_SMA, so it was held as built on the
   wrong land; it is now built on D_SMC with KiCad's cathode-first symbol. Only when the BOM names the maker, the
@@ -861,14 +866,16 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
 - KiCad logic symbols (74xx, 74xGxx, 4xxx) draw their gate pins without names, so a datasheet's pin table agreed on
   VCC and GND only and the part was held (SN74HC14DR, SN74LVC1G08DBVR). The unnamed pins are now read from the same
   table's own rows and number column and fitted gate by gate (each output its gate's Y, each input an A / B of that
-  gate). It is refused when the table's rows are not one table, a number is printed twice or left out, a row cannot
+  gate; a NAND / NOR symbol's De Morgan body style, which repeats every pin, is read once, and an error inside this
+  check leaves the part to the checks that follow). It is refused when the table's rows are not one table, a number is printed twice or left out, a row cannot
   be placed in the columns, the labels do not fit the gates, or another column of the same size moves anything but an
   input to the other input of its own gate.
 - A pin table that names every pin of a KiCad symbol but one supply pin, printed with a dash where its number goes
-  (TI's SN74HC595 table: "VCC — 20 —", the SOIC column's 16 lost from the text layer), now confirms that pin by
-  elimination: the other pins agree in one table and column, the column prints every other pin number once and
-  leaves out only the supply's, the supply's own row has the dash in that column, and nothing on the page gives it
-  another number of this part. Only a supply pin (a package never leaves its supply out); two pins left stay held.
+  (TI's SN74HC595 table prints "VCC — 20 —": the dash in the SOIC column is in TI's table itself), now confirms that
+  pin by elimination: the other pins agree in one table and column, the column prints every other pin number once and
+  leaves out only the supply's, no other row of that table prints the number left, the supply's own row has the dash
+  in that column, and nothing on the page gives it another number of this part. Only a supply pin (a package never
+  leaves its supply out); two pins left stay held.
 - A footprint built from a datasheet read is now checked against KiCad's own land for the part's series in every
   KiCad library, not only the inductors': a switch, relay, trimmer, crystal or oscillator land named after the maker
   and the series (SW_SPST_Omron_B3FS-100xP, Potentiometer_Bourns_TC33X_Vertical, Oscillator_SMD_SeikoEpson_SG210-4Pin),

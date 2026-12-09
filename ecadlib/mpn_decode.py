@@ -267,7 +267,7 @@ for _c in ("DBQ", "DCN", "DCY", "DCT", "DDA", "DGN", "DGQ", "DGV", "DQE", "DRB",
            "RUC", "RVA", "YZP", "YZF", "YFF", "KTT", "KCS", "KVU", "LP", "DQN", "DPW", "DSF", "DBT", "DGG", "DL", "PM",
            "PN", "PAG", "PFB", "PZ", "RHA", "RHH", "RGZ", "RTV", "RTJ", "RSN", "DRG", "DRN", "DRT", "DPN", "DMT", "DNT",
            "DSE", "DQK", "DTB", "DRK", "DKD", "DGQ", "DAP", "DCQ", "DWP", "DPR", "DPF", "YKA", "DEF", "DSS", "NE",
-           "NT", "DBQR"):
+           "NT", "DBQR", "PT"):
     TI_CODES.setdefault(_c, None)
 # the letters after a TI part number's last digit are its option letters (A, B, I, Q ...: grade, temperature) and then
 # its package code, then R / T (reel); every split must name a code of the table exactly, so a code the table lacks
