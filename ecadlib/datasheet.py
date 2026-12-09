@@ -6737,7 +6737,9 @@ class Reader:
         try:
             ext = parse_message(rec["message"])
             res = process(ext, job["part"], job["url"], rec.get("model") or job["model"], job["offset"], rec["message"],
-                          facts=job.get("facts"), tables=job.get("tables"), package=job.get("package"))
+                          facts=job.get("facts"), tables=job.get("tables"),
+                          package=job.get("bom_package", job.get("package")))
+            # the BOM's footprint only: a BOM description's package words pick the pages, never evidence a check trusts
         except DatasheetError as e:
             return "failed", [str(e)], None
         kind, why = DR.assess(res)
@@ -6834,7 +6836,8 @@ class Reader:
         # the job's pages, as _judge reads them: its cache key holds them, while a record's page_offset can be 0 (a batch
         # answer collected by a run without this part, from a state file with no 'sent', or adopted after a lost create)
         res = process(ext, job["part"], job["url"], rec.get("model") or self.model, job["offset"], rec["message"],
-                      facts=job.get("facts"), tables=job.get("tables"), package=job.get("package"))
+                      facts=job.get("facts"), tables=job.get("tables"),
+                      package=job.get("bom_package", job.get("package")))   # (the BOM's footprint only, as above)
         active_low_from_pdf(res, job)
         res["needs_review"] += pin_lines
         fig = str((ext.get("pin_table") or {}).get("figure") or "")

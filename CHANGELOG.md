@@ -196,6 +196,12 @@ From the 2026-11-23 code review. None of these was seen being used.
   pins from the free text-layer check, so a datasheet-read symbol waited for you: a description that wraps onto the
   row and glues to the pin name ("ground terminal forGND 1"), a pin named like a BGA ball with two numbers ("L1 8,
   9"), and the exposed pad printed by name only ("PGND PowerPAD"). TPS563201 and TPS63020 now confirm all their pins.
+- **The BOM's package picks the datasheet pages.** With no Footprint column, a read was asked for the part number's
+  package with no package named, so a long datasheet could send another package's drawing (STM32G071RBT6, "LQFP-64"
+  in the description: its WLCSP25 and UFQFPN48 pages). The description's package words ("LQFP-64", "VQFN-32 (RHB)")
+  now go with the request, and TI's "Generic package view" page of another package (RGE-24 for an RHB-32 part) is
+  no longer sent as this one's. An answer already saved is kept (also one your assistant wrote), and the cross-check
+  does not count the description as a check of its own.
 - **A librarian run with no API key uses the datasheet answers already saved.** Parts read earlier, by a paid
   read or by your assistant over MCP, said "needs datasheet reader (no API key)" on `librarian --refresh` without a
   key and lost the symbol and footprint the saved answer had built. They are built from the saved answer again, and
