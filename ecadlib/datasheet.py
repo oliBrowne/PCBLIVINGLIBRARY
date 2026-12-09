@@ -239,7 +239,13 @@ class DatasheetError(Exception):
 
 
 class AssistantPending(DatasheetError):
-    """[datasheet] reader = "assistant": the read's pages are in their folder and no answer.json is there yet."""
+    """[datasheet] reader = "assistant": the read's pages are in their folder and no answer.json is there yet. Its
+    text is the plain sentence a person and the assistant see (ds_assistant.pending_line); rid: the read's id (its
+    folder's name)."""
+
+    def __init__(self, msg, rid=None):
+        super().__init__(msg)
+        self.rid = rid
 
 
 class APIError(DatasheetError):
@@ -714,8 +720,12 @@ def _lean(s):
 def wire_schema():
     full, pk, other = _wire_parts()
     txt = lambda d: {"type": "string", "description": d}
-    names = "; ".join(f"{k}: {(pk[k]['anyOf'][0].get('description') or '').split('. ')[0]}" for k in DIMS + NUM_DIMS) \
-        + "; exposed_pad.length / exposed_pad.width: the exposed / thermal pad (leave both out if there is none)"
+    # each name's whole package_schema.json text: what a dimension means differs by package type (gullwing body_length
+    # is D along the pin rows, qfn's is X), and a first sentence only lost it (TO-252's length vs width, e2e 2026-12-07)
+    ep = SCHEMA["properties"]["exposed_pad"]["properties"]
+    names = "\n".join([f"- {k}: {SCHEMA['properties'][k]['description'].rstrip('. ')}" for k in DIMS + NUM_DIMS] + [
+        f"- exposed_pad.{d}: the exposed / thermal pad's {ep[d]['description']} (leave both out if there is none)"
+        for d in ("length", "width")])
     dim = _obj({"name": {"enum": WIRE_DIMS},
                 "label": txt("the drawing's symbol for it, e.g. D, E1, b, e, L, D2"),
                 "min": txt('min exactly as printed, digits only (e.g. "0.40"); "" where the drawing leaves it blank'),
@@ -731,7 +741,7 @@ def wire_schema():
                                           "out of dims); empty if none"}
     props["dims"] = {"type": "array", "items": dim,
                      "description": "every dimension below that the drawing gives, once each; leave out the ones it "
-                                    "does not give. " + names}
+                                    "does not give.\n" + names}
     props["other_json"] = txt("A JSON object (as text) with the fields of this schema that apply to this package, "
                               "each as described there; leave the others out: "
                               + json.dumps(_lean({"type": "object", "properties": {k: v["anyOf"][0] for k, v in other.items()}}),
@@ -1181,6 +1191,19 @@ def message_text(msg):
                    if isinstance(b, dict) and b.get("type") == "text")
 
 
+def _schema_error(e):
+    """A jsonschema error -> "$.a.b: message", from the deepest error under it (e.context, skipping the bare type
+    errors of the other branches). A pad_table body given as x/y/w/h was refused as "{...the whole table...} is not
+    valid under any of the given schemas", cut at 200 characters before the field was named (MCP test 2026-12-04)."""
+    while e.context:
+        subs = [c for c in e.context if c.validator != "type"] or list(e.context)
+        e = max(subs, key=lambda c: len(c.absolute_path))
+    msg = e.message
+    if len(msg) > 160 and e.validator in ("anyOf", "oneOf", "additionalProperties", "type"):
+        r = repr(e.instance)                          # the message starts with the whole value: keep what it says of it
+        msg = (r[:60] + "..." + msg[len(r):]) if msg.startswith(r) else msg[:157] + "..."
+    return "$" + "".join(f"[{p}]" if isinstance(p, int) else f".{p}" for p in e.absolute_path) + ": " + msg
+
 # the feedback turn's line for an answer whose package.other_json came back empty ("x", "{}"): pin_count, the land, the
 # pins' places and a tab go there, so nothing of them was given (BCV61, C3D08060G, KBU4A, GBU4A, SM13B-GHS-TB: 12-07
 # benchmark run, each with the facts in its notes or on its pages). It asks for what is printed and lets the answer
@@ -1242,11 +1265,11 @@ def parse_message(msg):
         raise DatasheetError(f"response {bad} is not a finite number; rejected")
     try:
         import jsonschema
-        errs = [e.message for e in jsonschema.Draft202012Validator(output_schema()).iter_errors(ext)]
+        errs = [_schema_error(e) for e in jsonschema.Draft202012Validator(output_schema()).iter_errors(ext)]
     except ImportError:                               # same contract by hand: a missing field is an error, not a KeyError
         errs = [e for e in [check_shape(ext, output_schema())] if e]
     if errs:
-        raise DatasheetError(f"response does not match the output schema; rejected: {errs[0][:200]}")
+        raise DatasheetError(f"response does not match the output schema; rejected: {errs[0][:300]}")
     pkg = ext.get("package") if isinstance(ext.get("package"), dict) else {}
     for k in COUNT_FIELDS:                            # the schema has no maximum (a change to it re-keys the cache):
         v = pkg.get(k)                                # pin_count 100000000 ran for a minute and ran out of memory
@@ -1342,6 +1365,20 @@ def _pg(page, offset):
     return page + (offset or 0) if isinstance(page, int) else None   # (pins from a pin-out file: no page)
 
 
+def _as_sent(pages, offset):
+    """Datasheet pages -> "page 6 of the attached PDF (datasheet page 93)", the words for a model that was sent only
+    some pages (its PDF counts from 1); "page 3" when the numbers are the same. The feedback turn said "page 93" to a
+    model sent 6 pages (e2e 2026-12-07)."""
+    pages = list(pages)
+    if isinstance(offset, list):
+        idx = [offset.index(p) + 1 if p in offset else None for p in pages]
+    else:
+        idx = [p - offset if isinstance(p, int) and isinstance(offset, int) else p for p in pages]
+    if not pages or any(not isinstance(i, int) or i < 1 for i in idx) or idx == pages:
+        return f"page {', '.join(map(str, pages))}"
+    return f"page {', '.join(map(str, idx))} of the attached PDF (datasheet page {', '.join(map(str, pages))})"
+
+
 def _cited_pages(ext):
     """Every page number the model cited (dimensions, exposed pad, pins, pin table)."""
     pkg, out = ext.get("package") or {}, []
@@ -1413,6 +1450,9 @@ def to_spec(pkg, part, datasheet, model, offset, review):
     review += [r for r in hrev if not r.endswith(": no value printed")]
     if h and "max" in h:
         spec["height_max"] = h["max"]
+    elif h and "nom" in h:                            # SK6812-EC20 0.65 mm got a 1.10 mm body (2026-12-05)
+        spec["height_max"] = h["nom"]
+        review.append(f"height_max: only a nominal height ({h['nom']:g} mm) is printed; the 3D body uses it")
     elif h:
         unres.append("height_max")
     if "height_max" not in spec:                      # TLP2361 (2026-10-19) was held "left height_max unresolved"
@@ -5691,7 +5731,16 @@ def read_hold(res, fp_from_read=True):
     own numbers, so only the symbol's checks count."""
     from . import ds_route as DR
     hold = DR.hold_reasons(res, fp_from_read)
-    return f"{HELD_FAILED}: {'; '.join(hold[:3])[:400]}" if hold else None
+    if not hold:
+        return None
+    said = "; ".join(hold[:3])
+    stop = (((res.get("sidecar") or {}).get("route") or {}).get("stopped")) if isinstance(res, dict) else None
+    if isinstance(stop, dict) and stop.get("why") and (not stop.get("land") or
+                                                       any(str(h).startswith("land pattern:") for h in hold)):
+        # the route ended here because more pages could not help (Reader._wider_futile): say so, and where to look
+        said = said if len(said) <= 300 else said[:300].rsplit(" ", 1)[0] + " ..."
+        return f"{HELD_FAILED}: {said}. {stop['why']}"
+    return f"{HELD_FAILED}: {said[:400]}"
 
 
 def cross_check_review(cc):
@@ -6855,7 +6904,9 @@ class Reader:
         try:
             ext = parse_message(rec["message"])
             res = process(ext, job["part"], job["url"], rec.get("model") or job["model"], job["offset"], rec["message"],
-                          facts=job.get("facts"), tables=job.get("tables"), package=job.get("package"))
+                          facts=job.get("facts"), tables=job.get("tables"),
+                          package=job.get("bom_package", job.get("package")))
+            # the BOM's footprint only: a BOM description's package words pick the pages, never evidence a check trusts
         except DatasheetError as e:
             return "failed", [str(e)], None
         kind, why = DR.assess(res)
@@ -6876,6 +6927,9 @@ class Reader:
                                                 "served": (rec.get("message") or {}).get("model"),
                                                 "usage": (rec.get("message") or {}).get("usage") or rec.get("usage")}]
             nxt = self.router.next_step(job["rung"], job["level"], len(job["levels"]), kind, len(done))
+            stop = self._wider_futile(job, nxt, kind, why, res, done) if "message" in rec else None
+            if stop:                                  # more pages could not fix it: held on this answer, saying why
+                nxt = None
             best = job["route"].get("best")           # [rank, rung, level, answer no.] of the best answer so far
             more = self._package_retry(job, res, done) if nxt is None and "message" in rec else None
             if more is not None:                      # the read left the footprint's dimensions blank and the
@@ -6884,16 +6938,49 @@ class Reader:
             if nxt is None:
                 if best and tuple(best[0]) > rank:    # CY14U256LA-BA: the whole-PDF read came back with no pins and no
                     job = self._at(job, best[1], best[2])  # grid ("x"), after a 5-page read that had them: keep that one
-                    job["route"] = dict(job["route"], attempts=done, kept=f"answer {best[3]} (a later one was worse)")
+                    job["route"] = dict(job["route"], attempts=done, kept=f"answer {best[3]} (a later one was worse)",
+                                        **({"stopped": stop} if stop else {}))
                     job["final"] = True
                     return job
                 job["route"]["attempts"] = done
+                if stop:
+                    job["route"]["stopped"] = stop
                 job["final"] = "message" in rec
                 return job
             if best is None or rank > tuple(best[0]):
                 best = [list(rank), job["rung"], job["level"], len(done)]
             job = self._at(dict(job, route=dict(job["route"], attempts=done, best=best),
                                 earlier_keys=job.get("earlier_keys", []) + [job["key"]]), *nxt)   # (Reader.answered)
+
+    def _wider_futile(self, job, nxt, kind, why, res, done):
+        """Free reads ([datasheet] reader = "assistant"): when the route's next step, the same reader with more pages,
+        could not help -> {"why": what to tell, "land": whether it is about the maker's land}; else None. More pages
+        help an answer that left something out, not one whose values fail a check on a page it already read
+        (DRV8316CRRGFR, MCP end-to-end test 2026-12-07: TI's land read as outer ends when the drawing dimensions pad
+        centres was asked again with 6, 12 and then 26 pages, the same failure each time). So no wider read when:
+          - the answer before this one, with fewer pages, fell short with the same verdict and reasons: the wider read
+            changed nothing, so the next one would not either;
+          - every check that holds this answer is on the maker's land and its page was among the pages read: the
+            land's values are on that page and nowhere else.
+        The part is then held on this answer, and read_hold says why and where to look. Another model (a rung up)
+        is never stopped here, nor a paid route: its last answer gets the feedback turn with the checks' errors."""
+        if self.assistant is None or not nxt or nxt[0] != job.get("rung") or nxt[1] <= job.get("level", 0) or not why:
+            return None
+        prev = done[-2] if len(done) >= 2 else None
+        if isinstance(prev, dict) and prev.get("verdict") == kind and list(prev.get("why") or []) == list(why[:4]):
+            return {"why": f"no read with more pages was asked for: the read before this one ({prev.get('pages')} pages) "
+                           "fell short the same way, so more pages would not change it", "land": False}
+        from . import ds_route as DR
+        hard = DR.hard_failures(why, (res or {}).get("spec"))
+        if kind != "failed" or not hard or not all(str(w).startswith("land pattern:") for w in hard):
+            return None
+        lp = self._land_pages(job)
+        if not lp:                                    # the land's page was not sent (or can't be told): more may help
+            return None
+        return {"why": f"no read with more pages was asked for: the maker's land is on page{'s' if len(lp) > 1 else ''} "
+                       f"{', '.join(map(str, lp[:4]))} of the datasheet, which this read already had, so more pages "
+                       "would not change it. Look at that land again (are its spans measured between pad centres or "
+                       "across the pads' outer ends?) and fix the read", "land": True}
 
     def _package_retry(self, job, res, done):
         """The route ended on an answer that leaves a dimension the footprint needs blank (build_blockers, or a
@@ -6953,7 +7040,8 @@ class Reader:
         # the job's pages, as _judge reads them: its cache key holds them, while a record's page_offset can be 0 (a batch
         # answer collected by a run without this part, from a state file with no 'sent', or adopted after a lost create)
         res = process(ext, job["part"], job["url"], rec.get("model") or self.model, job["offset"], rec["message"],
-                      facts=job.get("facts"), tables=job.get("tables"), package=job.get("package"))
+                      facts=job.get("facts"), tables=job.get("tables"),
+                      package=job.get("bom_package", job.get("package")))   # (the BOM's footprint only, as above)
         active_low_from_pdf(res, job)
         res["needs_review"] += pin_lines
         fig = str((ext.get("pin_table") or {}).get("figure") or "")
@@ -7037,7 +7125,7 @@ class Reader:
             self.assistant_asked.add(here.name)
             if msg is None:
                 d = DA.request(self.assistant, ajob)
-                raise CC.Unavailable(f"waiting for your assistant's second read: {d.name} (see READ_ME.md there)")
+                raise CC.Unavailable(f"waiting for your assistant's second read: {d.name} (in datasheet/assistant/)")
             _own_second_read(msg, body, self.assistant, here, job)
             CC.parse(msg)                             # (kept only once it reads: a fixed answer.json is read again)
             self.results.put(key, {"key": key, "part": job["part"], "url": job.get("url", ""), "model": "assistant",
@@ -7222,9 +7310,13 @@ class Reader:
             raise
         rec = dict(base, message=msg)
         self.results.put(job["key"], rec)
-        kind = self._judge(job, rec)[0] if "rung" in job else "ok"
+        kind, why, res = self._judge(job, rec) if "rung" in job else ("ok", [], None)
+        nx = step(kind)
+        if nx and self._wider_futile(job, nx, kind, why, res, list((job.get("route") or {}).get("attempts") or [])
+                                     + [{"verdict": kind, "why": why[:4], "pages": self._pages_sent(job)}]):
+            nx = None                                 # (as _walk: the route ends here)
         self.ledger.add(DR.attempt_record(job["part"], job.get("name"), model, msg, via, self._pages_sent(job),
-                                          job.get("n_pages"), kind, label(step(kind))))
+                                          job.get("n_pages"), kind, label(nx)))
         return rec
 
     def read_now(self, job, _guarded=False):
@@ -7319,7 +7411,7 @@ class Reader:
             self.assistant_asked.add(DA.folder(self.assistant, job).name)
             if msg is None:
                 d = DA.request(self.assistant, job)
-                raise AssistantPending(f"waiting for your assistant to read it: {d} (see {DA.README} there)")
+                raise AssistantPending(DA.pending_line(self.assistant, job, d), rid=d.name)
             return msg
         from .llm import run as LR
         inf = self.info(job.get("model") or self.model)
@@ -7464,7 +7556,7 @@ class Reader:
         thermal = thermal_land_missing(spec, job.get("maker"), job.get("url"))
         if not (unread or thermal):
             return []
-        where = f"page {', '.join(map(str, pages[:4]))}" if pages else "the land pattern page"
+        where = _as_sent(pages[:4], job.get("offset")) if pages else "the land pattern page"   # (sent to the model)
         out = []
         if unread:
             out.append(f"land pattern: {where} prints the maker's recommended land for this package, but the answer did "
@@ -8134,6 +8226,8 @@ def fill_plan(plan, reader, rules=None, log=print, parts=None):
         try:
             r.src_datasheet(st, it, ln, {}, L.passive_kind(it), mpn, it["footprint"].get("ref") or AL.lib_name(it["name"]),
                             it["symbol"].get("ref") or it["name"])
+        except AssistantPending as e:                 # waiting, not failed: said plainly (as the librarian says it)
+            st["tried"].append(f"datasheet: {e}")
         except Exception as e:
             st["tried"].append(f"datasheet: failed ({type(e).__name__}: {e})")
             L.checks_cut_short(st, had, "datasheet", e)       # review 2026-12-06 (R1): as Run.resolve does

@@ -117,6 +117,9 @@ def critical(spec):
     from . import datasheet as D
     tab = spec.get("tab") if isinstance(spec.get("tab"), dict) else {}   # SOT-223-3_TabPin2: the tab is pin 2 again
     out["tab_repeats_lead"] = bool(tab) and str(tab.get("number")) in {str(p.get("number")) for p in D._listed(spec)}
+    # a tab under a number of its own (BD33KA5WFP's TO-252-5: leads 1-5, fin 6) is in pin_count: the build counts it
+    out["own_tab"] = str(tab["number"]) if tab and tab.get("number") not in (None, "") and \
+        not out["tab_repeats_lead"] else None
     # whether this read is held for no body (body_unread) under each drawn type: a type word that flips it is no word only
     out["unread_as"] = {t: bool(D.body_unread(dict(spec, package_type=t))) for t in DRAWN}
     out["land_axes"] = land_axes(spec)
@@ -648,10 +651,12 @@ def _turned(c):
     return f", {' and '.join(c['turned'])} with length and width swapped" if c.get("turned") else ""
 
 
-def compare(first, second, kind="read"):
+def compare(first, second, kind="read", tab_left_out=False):
     """first: the read's critical numbers; second: the table's (kind="table") or a second read's. ->
     {status: agreed | disagreed | unchecked, compared, agreed, disagreed: [{field, first, second, note?}], not_compared,
-    turned?: ["body", "exposed pad"] where the other side gives length and width the other way round}."""
+    turned?: ["body", "exposed pad"] where the other side gives length and width the other way round}.
+    tab_left_out: the second read's pin count is the first's without its own-numbered tab, and the pin lists show
+    both reads have the same pins, the tab's included (_tab_left_out)."""
     rec = {"compared": [], "agreed": [], "disagreed": [], "not_compared": []}
     table = kind == "table"
     turned = _turn(first, second, table)
@@ -675,7 +680,11 @@ def compare(first, second, kind="read"):
         # pin_count counts each pad number once, so a tab that is a lead's pin again is not in it; the second read is
         # asked for "terminals" and may count it (that text is in every cached answer's key, so it stays)
         tab_one_more = (first.get("tab_repeats_lead") and b == a + 1) or (second.get("tab_repeats_lead") and a == b + 1)
-        put("pin_count", a == b or ep_one_more or tab_one_more, a, b)
+        put("pin_count", a == b or ep_one_more or tab_one_more or tab_left_out, a, b)
+        if tab_left_out and a != b:
+            rec.setdefault("tie_breaks", []).append(
+                f"pin count read {a}, second read {b}: the second read left the tab (pin {first['own_tab']}) out of its "
+                "count, and both reads list the same pin numbers, the tab's included")
     else:
         rec["not_compared"].append("pin_count")
     if not custom and first.get("pin_count") is not None and second.get("pin_count") is not None:
@@ -1177,12 +1186,26 @@ def _source(job):
     return ("base64", data), None, "page order unchanged (the PDF could not be re-ordered here)"
 
 
+def _tab_left_out(first, second, first_pins, pins, extra):
+    """The second read is asked for "terminals, not counting an exposed pad" (its key, so the text stays), and a tab
+    with a number of its own reads as either; the first read counts it, since the build lays a pad for every number
+    1..pin_count (BD33KA5WFP-E2, e2e 2026-12-07: TO-252-5 with the fin as pin 6, held for 6 vs 5). The counts compare
+    alike only where the pin lists say so: the second read lists the tab's number and no pin either side lacks. A lead
+    one read misses, or an exposed pad (no tab), still holds."""
+    tab, a, b = first.get("own_tab"), first.get("pin_count"), second.get("pin_count")
+    if not tab or not isinstance(a, int) or not isinstance(b, int) or b != a - 1 or not (first_pins and pins):
+        return False
+    if any(d["field"] == "pins" for d in extra):
+        return False
+    return tab in {str(n) for n, _ in first_pins} and tab in {str(n) for n, _ in pins}
+
+
 def against_read(first, second, first_pins, pins):
     """compare() with the second read's numbers, then its pin list -> the check record (no source fields)."""
-    c = compare(first, second, "read")
+    ep = ep_numbers(first, second, first_pins, pins) if first_pins and pins else None
+    extra = compare_pins(first_pins, pins, ep) if first_pins and pins else []
+    c = compare(first, second, "read", _tab_left_out(first, second, first_pins, pins, extra))
     if first_pins and pins:
-        ep = ep_numbers(first, second, first_pins, pins)
-        extra = compare_pins(first_pins, pins, ep)
         fields = ["pins", "pin_names"]
         if "pin_names" not in {d["field"] for d in extra} and not names_compared(first_pins, pins, ep):
             fields = ["pins"]                         # empty names on one side: not compared, never agreed (R-RT-3)
@@ -1229,7 +1252,8 @@ def second_read(reader, job, first, first_pins, model, own_only=False):
         src_hash = hashlib.sha256(source[1] if source[0] == "base64" else ("url" + source[1]).encode()).hexdigest()
         key = "check-" + D.ResultCache.key(src_hash, cm, job["part"], job.get("package"), order or [0, None],
                                            f"{reader.effort}|check:{version(positions, pads)}")
-        msg, via = reader.check_message(job, cm, headers, body, key, len(order) if order else None)
+        msg, via = reader.check_message(dict(job, sent_pages=order) if order else job, cm, headers, body, key,
+                                        len(order) if order else None)   # (sent_pages: which datasheet page is which)
         other = other_part(_text_of(msg), job["part"])
         if other:                                     # D1 (2026-12-06): another part's answer filed for this one
             raise Unavailable(f"the second read's answer names {other}, not {job['part']}: it is another part's "
@@ -1419,7 +1443,8 @@ def run(reader, job, res, model):
         return out
     first = critical(res["spec"])
     checks = [against_table(first, n, where) for where, n in
-              standard_matches(job.get("package"), res["spec"].get("name"), job.get("search_package"))]
+              standard_matches(job.get("bom_package", job.get("package")), res["spec"].get("name"),
+                                               job.get("search_package"))]
     strong = [c for c in checks if len(c["compared"]) >= 2]
     held = None if checks else held_anyway(reader, job, res)
     if held:                                          # the librarian holds it whatever a second read says: not paid for

@@ -9,6 +9,15 @@ a minor release may change command-line options and file formats.
 
 ### Added
 
+- **Stopping a slow call from the assistant.** When Claude Code, Codex or another client gives up on an ecadlib call
+  (its timeout, or you pressed Esc), ecadlib now stops the work too: a librarian run or the free datasheet reads stop
+  at the next part and keep the finished ones, instead of running on unseen. The MCP guide now says plainly that
+  progress updates come over stdio only, not over `--http`.
+- **Ready-made prompts over MCP.** Claude Code now shows ecadlib's `bom_to_library`, `read_waiting_datasheets` and
+  `why_held` as slash commands: the assistant walks a BOM through triage, the librarian, the free datasheet reads
+  and the release check, or explains why parts are held. Each tells the assistant never to approve or release a part
+  for you and to stop and ask wherever ecadlib asks you; it ends by sending you to ecadlib's page for the sign-off.
+- **Add ecadlib to Claude Desktop, Claude Code or Codex in one click.** The setup page has three new buttons next to Add to Altium and Add to KiCad: each shows what it would add to that assistant's settings and writes only when you press Write it (the old file kept as `.ecadlib-bak`, your other servers and comments untouched). There is also a Claude Desktop extension: `python3 scripts/build_mcpb.py` builds `ecadlib-<version>.mcpb`. See [docs/mcp.md](docs/mcp.md#installing-it-in-one-click).
 - **Your assistant can put the library into KiCad and your Altium DbLib folder.** Over MCP the library stopped in the
   workspace: KiCad's tables and a DbLib folder needed `ecadlib kicad-install` or `ecadlib dblib-sync` at a terminal. The
   new tools `kicad_install` and `altium_dblib_sync` first show what they would change (the KiCad versions found, the
@@ -191,6 +200,63 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **Datasheet reads see what each dimension means for each package type.** The read's schema kept only the first
+  sentence of each dimension's description, so a gull-wing part (DPAK, SOIC) was told only the chip meaning of
+  body length; it now carries the whole description (gull-wing body length runs along the pin rows).
+- **A part with a numbered tab (DPAK / TO-252-5, its fin as pin 6) is no longer held for "pin count 6 vs 5"** when
+  the check read leaves the tab out of its count but lists the same pins, the tab's included. A check read that
+  lists a different set of pins, or is two short, still holds the part.
+- **Page numbers in a free read match what your assistant was shown.** A held part said "page 93" for a read of 6
+  pages: messages name the datasheet's own pages while the read's pictures counted from 1. Each picture is now
+  labelled with its datasheet page, and the feedback to a paid read names the page as that model was sent it.
+- **A part waiting for your assistant's read says so plainly.** `not_built`, review.md and "what was tried" showed
+  the raw "AssistantPending: ... (see READ_ME.md there)", pointing at the wrong folder. They now say which read it
+  waits for, and when a wider read was asked for, what the earlier answer fell short on.
+- **Free datasheet reads no longer loop on more pages that cannot help.** A maker's land that failed the land check
+  on a page the read already had was asked again with more and more pages (6, then 12, then 26 for one part), the same
+  failure each time. The part is now held at once, saying which page holds the land and what to check there, and a
+  read with more pages is never asked again for the same reasons. Such a read is listed as kind `wider`, not `first`.
+- **A missing olefile says what to install.** Without the olefile package, reading an Altium `.SchLib`, `.PcbLib`
+  or `.SchDoc` stopped with a bare "No module named 'olefile'": `ecadlib project` printed it as a warning and the MCP
+  server reported it as an internal error to send as a bug report. It now says plainly that olefile is missing and
+  to run `pip install olefile`; a missing package over MCP is no longer treated as a bug.
+- **A free datasheet read is no longer billed to the paid model in the cost table.** A read your own assistant made
+  over MCP was written to `cost.jsonl` and the review's cost table under the configured model's name (for example
+  `claude-opus-5-5`) with its price "n/a", so `--max-total-usd` refused the folder as unpriced. It now reads
+  "your assistant (free)", $0, and the table's total says how many reads were free.
+- **A broken datasheet PDF is no longer handed out as a read.** A PDF that does not open, or whose pages cannot be
+  drawn, was handed to your assistant as "read the pictures below" with no pictures, and an answer written from
+  nothing was accepted. It is now marked broken_pdf, the assistant is told to fetch it again, and no answer is taken.
+  `assistant_read` also keeps its page pictures under about 4 MB: pages left out are named, to ask for next.
+- **`assistant_answer` refuses what the build would refuse, naming the field.** A first read's answer is checked against the full output schema (a `pad_table` body as x/y/w/h is refused at `$.package.pad_table.body`), and a pad's own w/h or d now beats the pad table's default_pad, so shield slots are no longer drawn as the default's round pad.
+- **A footprint turned so pin 1 is upper left keeps its origin at the package centre.** The half turn was made about the middle of the pin centres, so an LED with 1.0 and 2.1 mm pads ended up with its origin 0.55 mm off the body.
+- **A drawing page whose only text is its dimension remark is sent** ("All dimensions are in mm, tolerance is ±0.1mm unless otherwise noted": XINGLIGHT XL-2835WWC-02 p7); a tape, reel or reliability page with the same remark is not.
+- **A ROHM drawing page headed "Physical Dimension Tape and Reel Information" is sent to the datasheet read**; it
+  was taken for a tape-and-reel page, so parts like BD33KA5WF were read without their package drawing.
+- **A height printed only as a nominal sets the 3D body's height**, with a note, instead of the family's default.
+- **A coaxial connector on KiCad's own land gets a symbol.** A U.FL, SMA or MMCX receptacle (designator J, P, X, CN or
+  CON) whose footprint came from KiCad's Connector_Coaxial library now gets KiCad's own Conn_Coaxial symbol, when that
+  symbol's footprint filter names the land and its pins 1 and 2 are exactly the land's pads, as a USB connector already
+  gets KiCad's USB symbol. Before, U.FL-R-SMT-1(01) built its footprint and was held with "no symbol model".
+- **A free datasheet read is told why its earlier answer was refused.** When your assistant's answer failed the checks
+  (a land that would not solder the lead it read, say), ecadlib asked for more pages and never said why, so the same
+  misread came back. STM32G071RBT6 was read twice with the land's 10.30 mm taken as centre to centre, then asked for
+  40 pages, and the assistant gave up. The next read's request now lists the checks' reasons, as a paid read's
+  feedback turn does, and `assistant_reads` shows them as `earlier_answer_refused`.
+- **A long pin table goes whole when its "(continued)" caption sits at the foot of the page.** ST's text layer puts
+  "Table 12. Pin assignment and description (continued)" after the rows, so only the table's first page was sent and
+  the STM32G071RBT6 read stopped at pin 17 with nothing built. Now the table's pages go together, as a table marked
+  at the top of its pages already did.
+- **The BOM's package picks the datasheet pages.** With no Footprint column, a read was asked for the part number's
+  package with no package named, so a long datasheet could send another package's drawing (STM32G071RBT6, "LQFP-64"
+  in the description: its WLCSP25 and UFQFPN48 pages). The description's package words ("LQFP-64", "VQFN-32 (RHB)")
+  now go with the request, and TI's "Generic package view" page of another package (RGE-24 for an RHB-32 part) is
+  no longer sent as this one's. An answer already saved is kept (also one your assistant wrote), and the cross-check
+  does not count the description as a check of its own.
+- **More symbols confirmed against the datasheet's own pin table.** Three things in TI's "Pin Functions" tables hid
+  pins from the free text-layer check, so a datasheet-read symbol waited for you: a description that wraps onto the
+  row and glues to the pin name ("ground terminal forGND 1"), a pin named like a BGA ball with two numbers ("L1 8,
+  9"), and the exposed pad printed by name only ("PGND PowerPAD"). TPS563201 and TPS63020 now confirm all their pins.
 - **Fuses built at the wrong size from the BOM's land.** Littelfuse 466, 468 and 469 chip fuses (1206) are now read from the part number like the 467 (0603), and Bourns MF-R / MF-RX / MF-RG / MF-RHT radial PolyFuses are held on a chip land. Found on real BOMs: 0468003.NR on an 0603 land and MF-R300 on an 1812 land were released.
 - **A librarian run with no API key uses the datasheet answers already saved.** Parts read earlier, by a paid
   read or by your assistant over MCP, said "needs datasheet reader (no API key)" on `librarian --refresh` without a
