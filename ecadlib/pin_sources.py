@@ -323,6 +323,93 @@ def visual_bars(pdf_bytes, pages):
     return {p: [[w[:3] for w in ln] for ln in lines] for p, lines in bar_words(pdf_bytes, pages).items()}
 
 
+# ---------------------------------------------------------------- one table, or two that the lines run together?
+# pin_text's row reader takes ONE run of number cells per line and the words by it. On the page's printed lines that
+# is not enough to know whose numbers a row gives (review 2026-12-09, HIGH 2 and 3):
+#   - two packages' tables side by side come out as one line a row, '2 IN- 2 OUT': both names are 'by' the number 2;
+#   - a table with a Pin / Name pair of columns per package ('Pin Name Pin Name Description', Cypress): only the
+#     first pair's numbers are ever the row's;
+#   - side by side with rows on other baselines, or one below the other, the two tables' rows come in turn ('1 OUT',
+#     '1 VDD', '2 IN-', '2 OUT'): each name is printed with either package's number somewhere.
+# The heading tells the first two (_repeated_heading), the rows the third (_second_names).
+_HEADING = re.compile(r"(?i)^(?:pin|terminal|lead|ball|pad|no|n[°º]|num|number|name|symbol|signal|function|description|"
+                      r"type|configuration|assignment|designation|mnemonic)$")
+
+
+def _repeated_heading(text):
+    """The first printed line of a page's text that says a table heading twice: the same two heading words, one after
+    the other, twice on the line ('PIN NAME PIN NAME', 'Pin No. Symbol Pin No. Symbol', '... Pin Functions ... Pin
+    Functions'); None when no line does. 'Pin Name Pin Type Description' (the pin's name, the pin's type) repeats no
+    pair."""
+    for line in str(text or "").splitlines():
+        words = []
+        for w in line.split():
+            w = w.strip(".:;,()|*").lower().rstrip("#")
+            words.append(w[:-1] if len(w) > 3 and w.endswith("s") else w)
+        pairs = [(a, b) for a, b in zip(words, words[1:]) if _HEADING.match(a) and _HEADING.match(b)]
+        if len(set(pairs)) < len(pairs):
+            return line
+    return None
+
+
+def _other_titles(lines, part):
+    """{line index: does this pin-table title name only OTHER devices than `part`} for the lines that are such a
+    title ('Pin Functions - UCC27512'); a title that names a package ('Pin Functions: SOT23-5') names no device."""
+    out = {}
+    for k, line in enumerate(lines):
+        devices = {d for d in PT._titled_for(line) if not PT._family(d) and not PT.package_words(d)}
+        if devices:
+            out[k] = not PT._is_part(devices, part)
+    return out
+
+
+def _second_names(text, col, pins, part=None):
+    """The rows of a page's text (pin_text._rows) that give one of this symbol's pin numbers, in number column `col`,
+    the name of ANOTHER of the symbol's pins as the row's own name (its leading words), as ['N NAME']: the rows of a
+    second table (another package's, another device's) that the page prints beside or below the one the pins agreed
+    with. Rows under a pin-table title that names only other devices are that device's (_other_titles), told apart
+    by the title. A number in a sentence ('3 V VDD supply') names no row."""
+    at, own = [], {}
+    rows, lines = PT._rows(text, at), PT._joined_lines(text)
+    for n, nm in pins:
+        if PT.norm_name(nm) and not PT.NC.match(str(nm or "").strip()):
+            own.setdefault(PT.norm_name(nm), set()).add(str(n).strip())
+    numbers = {str(n).strip() for n, _ in pins}
+    other = _other_titles(lines, part) if part else {}
+    out = []
+    for (cells, nums), li in zip(rows, at):
+        if col >= len(nums) or not nums[col][1]:
+            continue
+        words = cells[:nums[0][0]] or cells[nums[-1][0] + 1:][:3]
+        lead = {PT.norm_name("".join(words[:j])) for j in range(1, min(len(words), 3) + 1)} & set(own)
+        if not lead or other.get(max((t for t in other if t < li), default=-1)):
+            continue
+        out += [f"{n} {sorted(lead)[0]}" for n in PT._numbers(nums[col][1])
+                if n in numbers and not any(n in own[nm] for nm in lead)]
+    return out
+
+
+def _one_table(texts, v, pins, part):
+    """A further reader's agreement `v` with rows of the printed lines `texts` -> None when it stands, else the
+    verdict in its place: 'unchecked' when a line of its page says a table heading twice (which numbers are this
+    part's the row reader cannot tell), and with a doubt when its rows give a pin number another of the symbol's
+    names as well (a second table: which is this part's is not in the text)."""
+    pins = [(str(n).strip(), str(nm or "").strip()) for n, nm in pins or ()]
+    for p in _pages(v):
+        line = _repeated_heading(texts.get(p))
+        if line:
+            return {"status": "unchecked", "page": p,
+                    "why": f"page {p} prints a table heading twice on one line ('{line[:60]}'): two tables side by side, "
+                           "or a pair of columns per package, which a reader of one number column per line cannot tell apart"}
+    for p in _pages(v):
+        twice = _second_names(texts.get(p), v.get("column") or 0, pins, part)
+        if twice:
+            return {"status": "unchecked", "page": p, "doubt": True,
+                    "why": f"page {p}'s table agrees, but the page also prints {', '.join(twice[:4])} (a second table: "
+                           "another package or device?): which table is this part's is not in the text"}
+    return None
+
+
 def _visual(pdf_bytes, pins, kw):
     """Reader 1: the same check on the page's printed lines, the bars over active-low names read on those lines too.
     The pinout drawings (page_figures) are not read again: the plain check has read them, and one that agreed or
@@ -333,6 +420,7 @@ def _visual(pdf_bytes, pins, kw):
     v = PT.check(texts, pins, bars=lambda pages: visual_bars(pdf_bytes, pages), **kw)
     if v.get("status") == "agreed":
         v["via"] = "the page's printed lines"
+        v = _one_table(texts, v, pins, kw.get("part")) or v
     return v
 
 
@@ -478,7 +566,7 @@ def _device_column(pdf_bytes, pins, kw):
     if v.get("status") != "agreed" or v.get("page") not in cut:
         return None
     v["via"] = f"the page's printed lines, the {cut[v['page']]} column of its pin table (the header names one device per column)"
-    return v
+    return _one_table(texts, v, pins, kw.get("part")) or v
 
 
 _DASH = "–—−-"
@@ -937,11 +1025,7 @@ def _another_devices(v, pins, part):
     if not part:
         return False
     lines = str(v.get("above") or "").splitlines()
-    other = {}                                         # line index of a title -> does it name only other devices
-    for k, line in enumerate(lines):
-        devices = {d for d in PT._titled_for(line) if not PT._family(d) and not PT.package_words(d)}
-        if devices:
-            other[k] = not PT._is_part(devices, part)
+    other = _other_titles(lines, part)                 # line index of a title -> does it name only other devices
     if not any(other.values()):
         return False
     heads = [[PT.norm_name(t.strip(",;:()")) for t in line.split()[:4]] for line in lines]

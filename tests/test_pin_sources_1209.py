@@ -339,6 +339,110 @@ def test_a_read_that_lost_the_bar_over_one_function_is_not_released():
     assert why and "8 pins agree with the pin table on PDF page 1" in why, why
 
 
+# ---------------------------------------------------------------- two tables that one printed line holds
+# Review 2026-12-09, HIGH 2 and 3: the row reader takes ONE run of number cells per line and the words after it, so
+# two packages' tables side by side ('2 IN- 2 OUT') confirm either package's pins, and a table with a Pin / Name pair
+# of columns per package confirms the first package's numbers for every package.
+SOIC = [("1", "OUT"), ("2", "IN-"), ("3", "IN+"), ("4", "VSS"), ("5", "EN"), ("6", "PG"), ("7", "FB"), ("8", "VDD")]
+DFN = [("1", "VDD"), ("2", "OUT"), ("3", "IN-"), ("4", "IN+"), ("5", "VSS"), ("6", "EN"), ("7", "PG"), ("8", "FB")]
+
+
+def _side_by_side(heads=True, titles=False, lower=0):
+    """SOIC's pin table on the left, DFN's on the right (set `lower` pt lower), each written column by column."""
+    items = [(72, 740, 12, "XYZ1234 Low-noise amplifier")]
+    if titles:
+        items += [(72, 700, 10, "SOIC-8 (D) Pin Functions"), (330, 700 - lower, 10, "DFN-8 (DRB) Pin Functions")]
+    if heads:
+        items += [(72, 680, 10, "PIN"), (150, 680, 10, "NAME"), (330, 680 - lower, 10, "PIN"), (408, 680 - lower, 10, "NAME")]
+    for col, x in ((0, 72), (1, 150)):
+        items += [(x, 660 - 20 * k, 10, row[col]) for k, row in enumerate(SOIC)]
+    for col, x in ((0, 330), (1, 408)):
+        items += [(x, 660 - lower - 20 * k, 10, row[col]) for k, row in enumerate(DFN)]
+    return _pdf(items)
+
+
+def test_two_tables_side_by_side_on_one_printed_line_confirm_neither():
+    if not _has_pdfium():
+        return
+    kw = dict(part="XYZ1234DR", package=("SOIC-8_3.9x4.9mm_P1.27mm", '8-SOIC (0.154", 3.90mm Width)'))
+    for data in (_side_by_side(), _side_by_side(heads=False, titles=True), _side_by_side(titles=True)):
+        lines = PS.visual_texts(data)[1].splitlines()
+        assert "2 IN- 2 OUT" in lines, lines
+        assert PT.check({1: "\n".join(lines)}, DFN, pin_count=8, blank=True)["status"] == "agreed"   # what the lines say
+        for pins in (SOIC, DFN):                       # the wrong package's pins, and so the right one's too
+            assert _status(data, pins, **kw) == "unchecked", pins
+    # the left table alone is read as before
+    alone = _pdf([(72, 680, 10, "PIN"), (150, 680, 10, "NAME")] + [(x, 660 - 20 * k, 10, row[col])
+                                                                 for col, x in ((0, 72), (1, 150)) for k, row in enumerate(SOIC)])
+    assert _status(alone, SOIC, **kw) == "agreed" and _status(alone, DFN, **kw) == "unchecked"
+
+
+def test_a_pin_name_pair_of_columns_per_package_confirms_no_package():
+    """Cypress PSoC's layout: 'Pin Name | Pin Name | Description', one pair per package. Only the first pair's numbers
+    are read as the row's: the other package's part must not be confirmed with them."""
+    if not _has_pdfium():
+        return
+    rows = [("1", "OUT", "3", "OUT", "Output"), ("2", "IN-", "4", "IN-", "Inverting input"), ("3", "IN+", "5", "IN+", "Noninverting input"),
+            ("4", "VSS", "6", "VSS", "Ground"), ("5", "EN", "7", "EN", "Enable"), ("6", "PG", "8", "PG", "Power good"),
+            ("7", "FB", "1", "FB", "Feedback"), ("8", "VDD", "2", "VDD", "Supply")]
+    xs = (72, 110, 190, 228, 330)
+    items = [(72, 700, 10, "SOIC-8"), (190, 700, 10, "DFN-8"), (72, 685, 10, "Pin"), (110, 685, 10, "Name"),
+             (190, 685, 10, "Pin"), (228, 685, 10, "Name"), (330, 685, 10, "Description")]
+    for col, x in enumerate(xs):
+        items += [(x, 665 - 20 * k, 10, r[col]) for k, r in enumerate(rows)]
+    data = _pdf(items)
+    assert "Pin Name Pin Name Description" in PS.visual_texts(data)[1].splitlines()
+    first, second = [(r[0], r[1]) for r in rows], [(r[2], r[3]) for r in rows]
+    assert PT.check(PS.visual_texts(data), first, pin_count=8, blank=True)["status"] == "agreed"
+    kw = dict(part="XYZ1234DRBR", package=("DFN-8-1EP_3x3mm_P0.65mm", "8-VDFN Exposed Pad"))
+    assert _status(data, first, **kw) == "unchecked" and _status(data, second, **kw) == "unchecked"
+
+
+def test_a_heading_said_twice_on_one_line():
+    for line in ("PIN NAME PIN NAME", "Pin Name Pin Name Pin Name Pin Name Analog Alt 1 Alt 2", "Pin No. Symbol Pin No. Symbol",
+                 "No. Name Function No. Name Function", "Pin# Name Pin# Name", "Terminal Function Terminal Function",
+                 "NO. NAME I/O DESCRIPTION NO. NAME I/O DESCRIPTION", "Pin Symbol Description Pin Symbol Description",
+                 "SOIC-8 (D) Pin Functions DFN-8 (DRB) Pin Functions", "Pin Description: SOT-23 Pin Descriptions: SC-70",
+                 "Signal Name Signal Name", "Ball Name Ball Name", "Lead Designation Lead Designation",
+                 "Pin Configuration (top view) Pin Configuration (bottom view)", "Pad Assignment Pad Assignments",
+                 "Pin Type Pin Type", "Pin Mnemonic Pin Mnemonic", "Pin n° Symbol Pin n° Symbol", "Pin Num Pin Num", "Pin Number Pin Number"):
+        assert PS._repeated_heading("Title\n" + line + "\n1 VDD") == line, line
+    for line in ("Pin Name Pin Type Description",                    # EMC2101: the pin's name, the pin's type
+                 "Pin No. Symbol Function", "Name SOIC 5-Pin SOT-23 6-Pin SOT-23 Description", "Pin n° Symbol Name and function",
+                 "5-Lead 8-Lead 8-Lead 8-Lead Symbol Description", "TABLE 3-1: PIN FUNCTION TABLE",
+                 "Connect this pin to the supply; tie that pin to ground", "1 VDD Supply 3 V", ""):
+        assert PS._repeated_heading(line) is None, line
+
+
+def test_a_second_table_that_gives_the_numbers_other_names_of_the_symbol():
+    """Two packages' tables side by side whose rows do not share a baseline come out as lines in turn ('1 OUT',
+    '1 VDD', '2 IN-', '2 OUT' ...), and one below the other they read the same: each name is printed with the read's
+    number somewhere, whichever table the read took. A page whose rows give a pin number the name of another of the
+    symbol's pins has a second table: which is this part's is not in the text."""
+    if not _has_pdfium():
+        return
+    kw = dict(part="XYZ1234DR", package=("SOIC-8_3.9x4.9mm_P1.27mm", '8-SOIC (0.154", 3.90mm Width)'))
+    for lower in (7, 10):
+        data = _side_by_side(heads=False, lower=lower)
+        lines = PS.visual_texts(data)[1].splitlines()
+        assert lines[1:5] == ["1 OUT", "1 VDD", "2 IN-", "2 OUT"], lines
+        assert PT.check({1: "\n".join(lines)}, DFN, pin_count=8, blank=True)["status"] == "agreed"
+        for pins in (SOIC, DFN):
+            v = PS.check_pdf(data, pins, pin_count=8, blank=True, **kw)
+            assert v["status"] == "unchecked", v
+    text = "PIN NAME\n" + "\n".join(f"{n} {nm} Text" for n, nm in SOIC)
+    assert PS._second_names(text, 0, SOIC, None) == []
+    assert PS._second_names(text + "\n5 EN pin of the other package", 0, SOIC, None) == []      # its own name again
+    assert PS._second_names(text + "\n3 V VDD supply", 0, SOIC, None) == []                      # not the row's name
+    assert PS._second_names(text + "\n2 OUT Output", 0, SOIC, None) == ["2 OUT"]                 # one row is enough
+    assert PS._second_names(text + "\nOUT 2 Output", 0, SOIC, None) == ["2 OUT"]
+    assert PS._second_names(text + "\n9 OUT Output", 0, SOIC, None) == []                        # no pin of this part
+    # the second table titled for another device of the family is not this part's (and is told apart by its title)
+    assert PS._second_names(TWO_TABLES, 0, UCC11, "UCC27511DBVR") == []
+    assert PS._second_names(TWO_TABLES, 0, UCC11, None) == ["1 IN+", "2 GND", "3 VDD", "5 GND", "6 IN-"]   # no part number:
+    #                                                                                         no title tells them apart
+
+
 # ---------------------------------------------------------------- rule 2: one number column per device of a family
 def test_the_longest_printed_device_name_that_begins_the_part_number():
     family = ["MCP6001", "MCP6001R", "MCP6001U", "MCP6002", "MCP6004"]
