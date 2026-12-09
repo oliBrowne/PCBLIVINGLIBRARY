@@ -464,8 +464,12 @@ class Workspace:
             return round(float(v), 3) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
         homes = self._footprint_homes(name)
         std = "ecadlib's standard package table" in homes
-        return {"pads": len(rep.get("pads") or []), "pitch": nom(spec.get("pitch")), "type": str(rep.get("type") or ""),
-                "span": [x for x in (nom(rep.get("Z")), nom(rep.get("Zy"))) if x is not None],
+        ep = rep.get("EP")                       # (L, W, paste note): the exposed pad, not listed in rep["pads"]
+        ep = [nom(ep[0]), nom(ep[1])] if isinstance(ep, (tuple, list)) and len(ep) >= 2 else []
+        two_sided = spec.get("pins_top_bottom") == 0     # a DFN's rows left and right: no toe-to-toe span top to bottom
+        return {"pads": len(rep.get("pads") or []) + bool(ep), "exposed_pad": ep,
+                "pitch": nom(spec.get("pitch")), "type": str(rep.get("type") or ""),
+                "span": [x for x in (nom(rep.get("Z")), None if two_sided else nom(rep.get("Zy"))) if x is not None],
                 "body": [x for x in (nom(spec.get("body_length")), nom(spec.get("body_width"))) if x is not None],
                 "in_workspace": (self.gen_dir / f"{name}.kicad_mod").exists(), "in_standard": std,
                 "in_kicad": any(h != "ecadlib's standard package table" for h in homes),
