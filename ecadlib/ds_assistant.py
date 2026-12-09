@@ -601,15 +601,21 @@ def save_answer(base, rid, answer, replace=False):
     if isinstance(pkg, dict) and ("dims" in pkg or "other_json" in pkg):   # the parser a run uses, now: an answer it
         from . import datasheet as D                                      # would refuse is refused here, while the
         try:                                                              # assistant still has the pages open
-            bad = D._non_finite(D.from_wire(answer))
+            if kind_of(d.name) == "first":            # all of it, output schema too: a pad_table body as x/y/w/h was
+                D.parse_message({"stop_reason": "end_turn", "content": [{"type": "text", "text": json.dumps(answer)}]})
+                bad = None                            # saved, then refused at build (MCP test 2026-12-04)
+            else:
+                bad = D._non_finite(D.from_wire(answer))
         except D.DatasheetError as e:
             bad = str(e)
         except Exception:                             # (anything else is for the run to say, as for a paid read)
             bad = None
         if bad:
             bad = bad if " " in bad else f"response {bad} is not a finite number"
-            raise ValueError(f"ecadlib's datasheet parser refuses this answer, nothing saved: {bad}. Fix it (a "
-                             "dimension is one number, like 0.95, with BSC/TYP left out) and send the whole answer again.")
+            fix = ("Give that field the shape the output schema gives it" if "output schema" in bad else
+                   "Fix it (a dimension is one number, like 0.95, with BSC/TYP left out)")
+            raise ValueError(f"ecadlib's datasheet parser refuses this answer, nothing saved: {bad}. {fix} and send "
+                             "the whole answer again.")
     f = d / "answer.json"
     had = f.is_file()
     if had and not replace:

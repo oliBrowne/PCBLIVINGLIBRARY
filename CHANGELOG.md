@@ -220,6 +220,7 @@ From the 2026-11-23 code review. None of these was seen being used.
   was taken for a tape-and-reel page, so parts like BD33KA5WF were read without their package drawing.
 - **A drawing page whose only text is its dimension remark is sent** ("All dimensions are in mm, tolerance is ±0.1mm unless otherwise noted": XINGLIGHT XL-2835WWC-02 p7); a tape, reel or reliability page with the same remark is not.
 - **A footprint turned so pin 1 is upper left keeps its origin at the package centre.** The half turn was made about the middle of the pin centres, so an LED with 1.0 and 2.1 mm pads ended up with its origin 0.55 mm off the body.
+- **`assistant_answer` refuses what the build would refuse, naming the field.** A first read's answer is checked against the full output schema (a `pad_table` body as x/y/w/h is refused at `$.package.pad_table.body`), and a pad's own w/h or d now beats the pad table's default_pad, so shield slots are no longer drawn as the default's round pad.
 - **A librarian run with no API key uses the datasheet answers already saved.** Parts read earlier, by a paid
   read or by your assistant over MCP, said "needs datasheet reader (no API key)" on `librarian --refresh` without a
   key and lost the symbol and footprint the saved answer had built. They are built from the saved answer again, and
