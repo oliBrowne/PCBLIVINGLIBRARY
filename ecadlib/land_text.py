@@ -85,6 +85,10 @@ _INCH_MARK = re.compile(r"(?i)\s*(?:[\"″”]|''|′′|in\.|inch(?:es)?\b|mils
 _OTHER_DRAWING = re.compile(OTHER_TITLE.pattern.replace("|reflow", ""))
 _VIEW = re.compile(r"(?i)\b(?:views?|bottom|top|side|front|rear|back|terminals?|electrodes?)\b")
 _FLOW = re.compile(r"(?i)\b(?:flow|wave)\b")
+# a caption that names the solder paste or the stencil titles a drawing of THEIR openings, not of the land (second
+# review, 2026-12-09). Not 'solder resist' / 'solder mask': Wurth labels the resist band between the pads of the true
+# land so, nearer to the pads than the land title is
+_PASTE = re.compile(r"(?i)\b(?:paste|stencil)\b")
 # a drawing's legend ('solder lands' beside 'solder paste', 'solder resist', 'occupied area': NXP, Nexperia) is no title
 _KEY = re.compile(r"(?i)\s*solder(?:ing)?\s*(?:lands?|pads?)\s*")
 _KEY_MATE = re.compile(r"(?i)\s*(?:solder(?:ing)?\s*(?:paste|resist|mask)|occupied\s+area)\s*")
@@ -92,7 +96,16 @@ PICTURE = 20.0                 # points: an image or shading at least this wide 
 # a page that states the unit of its dimensions: 'Dimensions are in inches', 'DIMENSIONS: MM (INCHES)', 'Unit: mm'
 _INCH_UNIT = re.compile(r"(?i)\b(?:dimensions?|units?)\b[^.;]{0,30}?\binch|[\[(]\s*inch(?:es)?\s*[\])]|"
                         r"\binch(?:es)?\s*[\[(/]\s*(?:mm\b|millimet)|(?:\bmm|millimet\w*)\s*[\[(/]\s*inch")
-_MM_UNIT = re.compile(r"(?i)\b(?:dimensions?|units?)\b[^.;]{0,30}?(?:\bmm\b|millimet)|[\[(]\s*(?:mm|millimet\w*)\s*[\])]")
+# ... and mm: 'Dimensions in mm', 'Unit: mm', 'DIMENSIONS: MM', 'All dimensions are in millimeters', 'Dimension [mm]'.
+# 2026-12-09 (second review): 'mm' anywhere within 30 characters after 'dimension' or 'unit', or any '(mm)' on the
+# page, used to count, read over the page's text as one string. A tape table's 'Tape width (mm)', 'Dimensions of
+# reel: 180 mm' or 'Packing unit: 3000 pcs per reel on 8 mm tape' so made the page of an inch drawing an mm page.
+# Now mm must follow the word directly, within one run of text (states_mm), and a run that names the tape, the reel
+# or the packing states THEIR unit, not the drawing's.
+_MM_UNIT = re.compile(r"(?i)\b(?:dimensions?|units?)\b\s*(?:[:=：]\s*)?(?:(?:are\s+)?(?:(?:shown|given|stated|expressed)\s+)?"
+                      r"in\s+)?[\[(]?\s*(?:mm\b|millimet)")
+_PACKING = re.compile(r"(?i)\b(?:reels?|tapes?|taping|packing|packaging|packed|carrier|cartons?|box(?:es)?|pockets?|"
+                      r"emboss\w*|trays?|tubes?|bags?|labels?|spools?)\b")
 _NUM = re.compile(r"(?<![\w.,±/])(\d+\.\d+|\.\d+|\d{1,2},\d{1,2}(?!\d)|0,\d{3}|\d+)(?![\w.,]|\s*%)")
 # a number followed by MAX / MIN / TYP (after its other unit, if any) or by its own tolerance is a body's size: a
 # maker prints the land's sizes plain ('3.0 Max.', '5.0 TYP.(.197)', '0.8 +0.2/-0.3', '6,36 ±0,2')
@@ -161,20 +174,36 @@ def number_box(n, size=7.0):
     return _glyph_box(mine, size, n[4])
 
 
+def legend(runs):
+    """The runs of a page that are the 'solder lands' entry of a drawing's legend: a run that says only that ('solder
+    lands', 'Solder pads') with another of the legend's entries ('solder paste', 'solder resist', 'solder mask',
+    'occupied area') in line with it as a legend prints them: starting at the same left edge (within 1 pt) or on the
+    same line (within 2 pt), and no farther off than 110 pt (NXP and Nexperia print theirs in one column, the
+    farthest 73 pt down it, or on one line 104 pt apart).
+    2026-12-09 (second review): any 'Solder paste' run anywhere on the page used to make 'Solder pads' a legend's
+    entry. A copper land captioned 'Solder pads' so lost its title, and the paste drawing beside it, under the
+    page's other land title, agreed as the land. A PDF with a page that prints both, in line or not, gives no
+    verdict at all (check)."""
+    mates = [r for r in runs if _KEY_MATE.fullmatch(r[2])]
+    return [r for r in runs if mates and _KEY.fullmatch(r[2]) and any(
+        (abs(m[0] - r[0]) <= 1.0 or abs(m[1] - r[1]) <= 2.0) and math.hypot(m[0] - r[0], m[1] - r[1]) <= 110.0
+        for m in mates)]
+
+
 def titles(runs, other=None):
     """[(x, y, is_land)]: the drawing titles on a page, short runs only (a sentence that mentions a land pattern is
-    no title). other: what titles another drawing (OTHER_TITLE). A legend's entry 'solder lands' is no title when
-    the page prints the legend's other entries too ('solder paste', 'solder resist', 'occupied area')."""
+    no title). other: what titles another drawing (OTHER_TITLE). A legend's entry 'solder lands' is no title: one
+    that stands in line with the legend's other entries ('solder paste', 'solder resist', 'occupied area': legend)."""
     out = []
     other = other or OTHER_TITLE
-    key = any(_KEY_MATE.fullmatch(r[2]) for r in runs)
+    key = {(r[0], r[1], r[2]) for r in legend(runs)}
     for x, y, t, size, vertical, *_ in runs:
         if len(t) > 60 or len(t.split()) > 8:
             continue
         cx = x + 0.25 * (size or 1) * len(t)
         if _LEGEND.search(t) and not LAND_TITLE.search(t):
             continue
-        if key and _KEY.fullmatch(t):
+        if (x, y, t) in key:
             continue
         if LAND_TITLE.search(t):
             out.append((cx, y, not _NOT_LAND.search(t)))   # 'Land pattern to avoid': a drawing, but not the land
@@ -786,9 +815,12 @@ def _to_box(x, y, box):
 
 
 def _no_bullets(runs, paths):
-    """The paths without the bullets of the page's titles: a square mark no larger than the title's text, on its
-    line and right before it (TDK prints a filled square before 'RECOMMENDED LAND PATTERN', 14 pt over the left
-    pad: it is no pad of the land)."""
+    """The paths without the marks of the page's titles: a title's bullet, a square mark no larger than the title's
+    text, on its line and right before it (TDK prints a filled square before 'RECOMMENDED LAND PATTERN', 14 pt over
+    the left pad: it is no pad of the land); and the bar a title is printed on, when that bar is one wide stroke
+    (land_drawing._bands) no higher than 2.5 x the title's text with the title's start on it (Bourns draws the bar
+    behind each heading, 'Recommended Layout' too, as one stroke 12 pt wide, right over the pads). Any other shape
+    a title stands on (a filled rectangle) is a shape like any other, as it was before wide strokes were read."""
     heads = [(r[0], r[1], r[3] or 1.0) for r in runs
              if not r[4] and len(r[2]) <= 60 and (LAND_TITLE.search(r[2]) or OTHER_TITLE.search(r[2]))]
     if not heads:
@@ -802,6 +834,9 @@ def _no_bullets(runs, paths):
         if max(w, h) >= 2.0 and abs(w - h) <= 0.25 * max(w, h) and \
                 any(max(w, h) <= 1.3 * size and 0.0 <= x - x1 <= 1.5 * size and y0 >= y - 0.35 * size
                     and y1 <= y + 1.1 * size for x, y, size in heads):
+            continue
+        if len(p) > 4 and p[4] and any(h <= 2.5 * size and x0 - 1.0 <= x <= x1 and y0 - 1.0 <= y <= y1
+                                       for x, y, size in heads):
             continue
         out.append(p)
     return out
@@ -820,10 +855,23 @@ def _drawing(runs, paths, title, pictures=None):
         part's bottom view ("unread": no other drawing's agreement counts either);
         when a caption near the title, or the title itself, names flow or wave soldering: the page then draws the
         land for that process too, and which drawing is which is not read;
-        when the two dimensioned pads stand nearer to a view's caption ('Bottom view', 'Terminal layout') or to a
-        caption that says only 'Reflow soldering' than to the land title (land_drawing.read's mine).
+        when the two dimensioned pads stand nearer to a view's caption ('Bottom view', 'Terminal layout'), to a
+        caption that says only 'Reflow soldering', or (second review) to one that names the solder paste or the
+        stencil ('Solder paste', 'Stencil aperture': a drawing of the paste openings, alone under the land title,
+        agreed as the land) than to the land title (land_drawing.read's mine).
     Pads under such a 'Reflow ...' caption still count as a second pair of pads beside the land title's own (they
-    used to be left out, and the flow drawing beside them was then the one land)."""
+    used to be left out, and the flow drawing beside them was then the one land).
+    2026-12-09 (second review): a drawing that reads as a plain two-pad land is still not this title's one land
+    ("unread": no other drawing's agreement counts either)
+        when two or more sizes that are none of the pads' own are dimensioned nearer to the title than the pads
+        (land_drawing.read's title: the land itself may be drawn in lines this does not join);
+        when anywhere else on the page a second pair of equal shapes is dimensioned (land_drawing.dimensioned) and
+        stands nearer to this title than to any other title, however far off: one land title over the drawings of
+        two sizes, the second one beyond REACH, let a read of the first agree for a part of the second. A pair that
+        shares a pad with the land's own two is no second drawing; a view under its own title ('Dimensions',
+        'Outline') is that title's. A view's caption alone ('Bottom view') is no title here, as it is none for a
+        pair within REACH;
+        when the page has more lines than are looked through for that second pair."""
     tx, ty = title
     at = lambda r: (r[0] + 0.25 * (r[3] or 1) * len(r[2]), r[1])              # a run's place, as titles() gives it
     every = [(x, y) for x, y, _ in titles(runs) if (x, y) != (tx, ty)]
@@ -844,17 +892,44 @@ def _drawing(runs, paths, title, pictures=None):
             return {"why": f"the page captions a land for flow or wave soldering near the land title ('{r[2].strip()}'): "
                            "which drawing is the land for reflow is not read"}
     others = [(x, y) for x, y, _ in titles(runs, _OTHER_DRAWING) if (x, y) != (tx, ty)]
-    views = every + [at(r) for r in runs if len(r[2]) <= 40 and len(r[2].split()) <= 5 and _VIEW.search(r[2])
-                     and not LAND_TITLE.search(r[2])]
+    views = every + [at(r) for r in runs if len(r[2]) <= 40 and len(r[2].split()) <= 5
+                     and (_VIEW.search(r[2]) or _PASTE.search(r[2])) and not LAND_TITLE.search(r[2])]
 
-    def under(pair, than):
+    def under(pair, than, reach=REACH):
         mx, my = LD.middle(pair)
         d = math.hypot(mx - tx, my - ty)
-        return d <= REACH and all(d <= math.hypot(mx - ox, my - oy) for ox, oy in than)
+        return d <= reach and all(d <= math.hypot(mx - ox, my - oy) for ox, oy in than)
     reach = REACH + 45.0
-    nums = [n for n in drawn_numbers(runs, whole=True) if abs(n[2] - tx) <= reach and abs(n[3] - ty) <= reach]
-    return LD.read(_no_bullets(runs, LD.in_box(paths, (tx, ty, tx, ty), reach)), nums,
-                   lambda pair: under(pair, others), lambda pair: under(pair, views))
+    every_number = drawn_numbers(runs, whole=True)
+    nums = [n for n in every_number if abs(n[2] - tx) <= reach and abs(n[3] - ty) <= reach]
+    drawing = LD.read(_no_bullets(runs, LD.in_box(paths, (tx, ty, tx, ty), reach)), nums,
+                      lambda pair: under(pair, others), lambda pair: under(pair, views), title=(tx, ty))
+    if not drawing.get("sizes"):
+        return drawing
+    # the drawing reads as a plain two-pad land: is it the only one under this title on the whole page?
+    far = LD.dimensioned(_no_bullets(runs, paths), every_number, lambda pair: under(pair, others, math.inf))
+    if far is None:
+        return {"why": "the page draws more lines than are looked through for a second land drawing under the same "
+                       "land title", "unread": True}
+    mine = _pads(drawing)
+    same = lambda r, s: all(abs(r[k] - s[k]) <= LD.EDGE for k in range(4))
+    if any(not any(same(r, m) for r in pair[3] for m in mine) for pair in far):
+        return {"why": "a second pair of dimensioned pads stands on the page under no title of its own (a second "
+                       "size's land under the same land title, or a view with no caption): which pads are this "
+                       "part's land is not told", "unread": True}
+    return drawing
+
+
+def _pads(drawing):
+    """The two pads of a drawing as read (land_drawing.read), each as its box (x0, y0, x1, y1)."""
+    (a1, b1, a2, b2), (c, d) = drawing["pads"], drawing["across"]
+    return [(a1, c, b1, d), (a2, c, b2, d)] if drawing["axis"] == 0 else [(c, a1, d, b1), (c, a2, d, b2)]
+
+
+def states_mm(runs):
+    """True when one run of the page's text states mm as the unit of its dimensions (_MM_UNIT) and names no tape,
+    reel or packing (_PACKING: that statement is about them)."""
+    return any(_MM_UNIT.search(r[2]) and not _PACKING.search(r[2]) for r in runs)
 
 
 def in_mm(pages, pg, title, drawing):
@@ -869,7 +944,9 @@ def in_mm(pages, pg, title, drawing):
     2026-12-09 (review): inches are also named by 'Dimensions: in.', 'UNITS: IN', mils or an inch mark
     (names_inches), and the same holds wherever the land drawing's own page does not state mm as the unit of its
     dimensions: an inch drawing with no legend at all, read as mm, agreed with itself. (Every land page read so
-    far states its unit or prints both; a legend on another page only is not taken for this page's.)"""
+    far states its unit or prints both; a legend on another page only is not taken for this page's.)
+    Second review: what states mm is one run of text that says so of the dimensions (states_mm), not any 'mm'
+    near the word 'unit' or in brackets (a tape table's, a reel's)."""
     if not drawing.get("sizes"):
         return drawing
     runs = pages[pg]
@@ -877,7 +954,7 @@ def in_mm(pages, pg, title, drawing):
     where = None
     if names_inches(text):
         where = "the page names inches"
-    elif not _MM_UNIT.search(text):
+    elif not states_mm(runs):
         texts = {p: " ".join(r[2] for r in pages[p]) for p in sorted(pages) if p != pg}
         other = next((p for p, t in texts.items() if _INCH_UNIT.search(t)), None)
         where = (f"page {other} gives dimensions in inches and the land drawing's page states no unit"
@@ -993,6 +1070,17 @@ def check(pages, spec, part=None, shapes=None, values=(), pictures=None):
     found = [(pg, title, region) for pg in sorted(pages) for title, region in regions(pages[pg])]
     if not found:
         return {"status": "unchecked", "why": "no land drawing title in the PDF's text"}
+    # 2026-12-09 (second review): a page that prints 'solder lands' and 'solder paste' (or 'solder resist', 'solder
+    # mask', 'occupied area'), each as a run of its own, shows the land together with its paste and resist openings
+    # (a legend's entries) or the land beside a drawing of those (two captions). Which outline or drawing a
+    # dimension measures there is not read: no drawing of such a PDF agrees, wherever the two runs stand (none of
+    # the real sheets that print both, NXP's and Nexperia's legends, ever did)
+    for pg in sorted(pages):
+        if any(_KEY.fullmatch(r[2]) for r in pages[pg]) and any(_KEY_MATE.fullmatch(r[2]) for r in pages[pg]):
+            return {"status": "unchecked",
+                    "why": f"page {pg} prints solder lands beside solder paste or solder resist, as a legend's entries "
+                           "or as the captions of two drawings: which outline or drawing the dimensions measure is "
+                           "not read"}
     two = "the PDF prints {} land drawings with different numbers, so the text cannot show which one is this part's"
     drawn = {tuple(sorted(n[1] for n in r)) for _, _, r in found if len(r) >= 3}
     one = by_value(pages, found, values) if len(found) > 1 else None

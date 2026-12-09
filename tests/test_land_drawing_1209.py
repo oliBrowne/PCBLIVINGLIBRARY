@@ -12,6 +12,18 @@ found ways a WRONG land agreed with the PDF's own text, one of them on real shee
     6  a land drawing that was not read, beside two drawings told apart by their inductance captions
     7  the legend's entry 'solder lands' taken for a land title
 
+A second review (of that fix) found five more, all on made-up pages built from real ones (sections 8 to 12):
+
+    8   a 'Solder pads' caption dropped as a legend's entry because the page also captions a 'Solder paste' drawing:
+        the paste drawing under the land title agreed
+    9   the land drawn in dashes, hatching or thick strokes, the part's bottom view in rectangles beside it
+    10  one land title over the drawings of two sizes, the second one farther off than a drawing's numbers stand
+    11  'mm' in a note about the tape or the reel taken for the unit of the land drawing
+    12  a third pad drawn as one thick stroke
+    13  a solder paste or stencil drawing, captioned so, alone under the land title
+    14  (found while closing 10) a second land title over a land that is dimensioned in full but is no plain
+        two-pad land, printed in whole numbers: the first title's land agreed as the PDF's one land
+
 Every wrong or unsure case here must stay "unchecked": only "agreed" lets a part release with no person's look. The
 drawings are made by tests.land_draw. Plain functions: python3 -m tests.run_all test_land_drawing_1209"""
 from ecadlib import land_drawing as LD, land_text as LT
@@ -433,3 +445,433 @@ def test_a_sub_path_the_page_clips_away_is_not_read_and_its_neighbour_is():
     s._ops.append("q 0 0 5 5 re W n 400 400 m 440 400 l 440 440 l 400 440 l h S Q")
     paths = LD.page_paths(s.pdf(), [1])[1]
     assert LD.rectangles(paths) == [(110.0, 110.0, 140.0, 140.0)], paths
+
+
+# ================================================================== 8: a legend's entry stands in line with its mates
+PASTE_READ, COPPER_READ = spec(1.4, 2.2, 4.4, BODY), spec(1.6, 2.4, 4.2, BODY)
+
+
+def footprint(cap_a="Solder pads", cap_b="Solder paste", copper_x=60.0, title=(329, 582), copper=True):
+    """One 'Recommended footprint' title over the solder PASTE, drawn as two rectangles 1.4 x 2.2, 3.0 apart and
+    captioned cap_b; beside it (its left edge at copper_x) the copper land 1.6 x 2.4, 2.6 apart, captioned cap_a."""
+    s = Sheet()
+    if copper:
+        land_sheet(1.6, 2.4, 2.6, at=(copper_x, 500.0), title=False, sheet=s)
+    land_sheet(1.4, 2.2, 3.0, at=(300.0, 500.0), title=False, sheet=s)
+    if cap_a:
+        s.text(copper_x + 29, 470, cap_a, 7.0)
+    if cap_b:
+        s.text(329, 470, cap_b, 7.0)
+    return s.title(*title, "Recommended footprint")
+
+
+def test_solder_pads_is_a_legends_entry_only_in_line_with_its_mates():
+    run = lambda x, y, t: (x, y, t, 5.5, False)
+    caption = run(89.7, 524.3, "Reflow soldering footprint for DFN1006-2 (SOD882)")
+    lands = lambda *runs: sum(1 for t in LT.titles(list(runs) + [caption]) if t[2])
+    # a legend prints its entries in one column (NXP, Nexperia: the farthest mate 73 pt down it) or on one line
+    assert lands(run(417.7, 671.3, "solder lands"), run(417.7, 598.0, "occupied area")) == 1
+    assert lands(run(300.0, 671.3, "solder lands"), run(404.1, 670.0, "solder paste")) == 1
+    assert LT.legend([run(300.0, 671.3, "solder lands"), run(404.1, 670.0, "solder paste")]) == [run(300.0, 671.3, "solder lands")]
+    # a caption that only shares the page with a 'Solder paste' caption is a land title like any other: on one line
+    # but far off, in one column but far down, or in line with nothing
+    for mate in (run(289.0, 671.3, "Solder paste"), run(417.7, 540.0, "solder resist"), run(430.0, 660.0, "Solder mask")):
+        assert lands(run(417.7, 671.3, "Solder pads"), mate) == 2, mate
+        assert LT.legend([run(417.7, 671.3, "Solder pads"), mate]) == []
+    assert LT.legend([run(417.7, 671.3, "solder paste"), run(417.7, 660.0, "solder resist")]) == []    # no 'solder lands'
+
+
+def test_a_paste_drawing_beside_a_captioned_copper_land_is_not_the_land():
+    # the paste drawing alone under the land title is a plain two-pad drawing (so the cases below are live)
+    assert footprint(None, None, copper=False).check(PASTE_READ)["status"] == "agreed"
+    # the review's page: the copper land captioned 'Solder pads' 240 pt left of the paste drawing's 'Solder paste'.
+    # 'Solder pads' is that drawing's land title again, and a page that captions both gives no verdict
+    for cap_a, cap_b in (("Solder pads", "Solder paste"), ("Solder land", "Solder mask"), ("Soldering lands", "Solder resist"),
+                         ("solder lands", "occupied area")):
+        s = footprint(cap_a, cap_b)
+        assert sum(1 for t in LT.titles(s.runs) if t[2]) == 2, (cap_a, cap_b)
+        for read in (PASTE_READ, COPPER_READ):
+            assert held(s.check(read), "solder lands beside solder paste"), (cap_a, cap_b, read, s.check(read))
+            assert held(LT.check_pdf(s.pdf(), read, "X"), "solder lands beside solder paste"), (cap_a, cap_b, read)
+    # the copper land captioned so and the paste drawing not captioned at all: two land drawings, two sets of numbers
+    s = footprint("Solder pads", None)
+    for read in (PASTE_READ, COPPER_READ):
+        assert held(s.check(read), "2 land drawings"), (read, s.check(read))
+        assert held(LT.check_pdf(s.pdf(), read, "X"), "2 land drawings"), read
+    # the two captions anywhere on one page, in line or not, however far apart
+    s = footprint(None, None)
+    s.text(100, 700, "Solder pads", 7.0).text(480, 120, "Solder paste", 7.0)
+    assert held(s.check(PASTE_READ), "solder lands beside solder paste")
+
+
+def test_a_page_with_a_legend_of_solder_lands_and_paste_gives_no_verdict():
+    # the two captions as a legend prints its entries: on one line no farther apart than a legend's are (the land
+    # title off to the right, the copper land out of its reach)
+    for dx in (100.0, 105.0, 108.0):
+        s = footprint(copper_x=300.0 - dx, title=(420, 582))
+        for read in (PASTE_READ, COPPER_READ):
+            assert held(s.check(read), "solder lands beside solder paste"), (dx, read, s.check(read))
+            assert held(LT.check_pdf(s.pdf(), read, "X"), "solder lands beside solder paste"), (dx, read)
+    # ... in one column beside the paste drawing, the copper land far off or not drawn in lines at all
+    for copper in (True, False):
+        s = footprint(None, None, copper=copper)
+        s.text(420, 520, "Solder pads", 7.0).text(421.75, 508, "Solder paste", 7.0)
+        assert held(s.check(PASTE_READ), "solder lands beside solder paste"), s.check(PASTE_READ)
+        assert held(LT.check_pdf(s.pdf(), PASTE_READ, "X"), "solder lands beside solder paste")
+    # ... or with the copper land a picture out of the title's reach
+    s = footprint(copper_x=190.0, title=(420, 582), copper=False).picture(170, 495, 250, 560)
+    assert held(s.check(PASTE_READ), "solder lands beside solder paste")
+    assert held(LT.check_pdf(s.pdf(), PASTE_READ, "X"), "solder lands beside solder paste")
+    # a legend on another page of the PDF: that page draws a footprint this did not read
+    s, _, _ = land_sheet(L, W, G)
+    assert s.check(TRUE)["status"] == "agreed"
+    other = [(417.7, 671.3, "solder lands", 5.5, False), (417.7, 660.0, "solder paste", 5.5, False)]
+    v = LT.check({1: list(s.runs), 2: other}, TRUE, "X", {1: list(s.paths)})
+    assert held(v, "solder lands beside solder paste", "page 2"), v
+
+
+# ================================================================== 9: the land in lines this does not read
+def loose(s, x0, y0, x1, y1, on=3.0, off=2.0):
+    """A pad's outline in dashes, every dash a stroke of its own."""
+    for e in ((x0, y0, x1, y0), (x1, y0, x1, y1), (x1, y1, x0, y1), (x0, y1, x0, y0)):
+        dashes(s, *e, on=on, off=off)
+    return s
+
+
+def hatch(s, x0, y0, x1, y1, step=3.0):
+    """A pad as hatching only, no outline: 45 degree lines cut at the pad's box."""
+    w, h = x1 - x0, y1 - y0
+    t = step
+    while t < w + h:
+        ax, ay = (x0 + t, y0) if t <= w else (x1, y0 + t - w)
+        bx, by = (x0, y0 + t) if t <= h else (x0 + t - h, y1)
+        s.line(ax, ay, bx, by)
+        t += step
+    return s
+
+
+def thick(s, x0, y0, x1, y1, cap=0):
+    """A pad drawn as ONE stroke along its longer side, as wide as the pad (a CAD plot's line aperture). Only the PDF
+    carries the stroke's width: as plain lists (Sheet.check) it is a thin line."""
+    if (x1 - x0) >= (y1 - y0):
+        ym = (y0 + y1) / 2
+        s.paths.append(([(x0, ym), (x1, ym)], False, False, True))
+        s._ops.append(f"q {y1 - y0:.2f} w {cap} J {x0:.2f} {ym:.2f} m {x1:.2f} {ym:.2f} l S Q")
+    else:
+        xm = (x0 + x1) / 2
+        s.paths.append(([(xm, y0), (xm, y1)], False, False, True))
+        s._ops.append(f"q {x1 - x0:.2f} w {cap} J {xm:.2f} {y0:.2f} m {xm:.2f} {y1:.2f} l S Q")
+    return s
+
+
+def unread_land(draw, x=180.0, caption=None):
+    """bottom_view() with the land (1.4 x 2.2, 3.0 apart) drawn under its title after all and dimensioned, its two
+    pads drawn by draw(sheet, x0, y0, x1, y1) instead of as rectangles."""
+    s = bottom_view(x, caption)
+    t, (a1, b1, a2, b2), (c, d) = land_sheet(L, W, G, at=(300.0, 500.0), title=False)
+    t.paths = [p for p in t.paths if not (len(p[0]) == 4 and p[1] and not p[2])]
+    t._ops = [o for o in t._ops if not o.endswith("re S")]
+    for x0, x1 in ((a1, b1), (a2, b2)):
+        draw(t, x0, c, x1, d)
+    s.runs += [r for r in t.runs if r not in s.runs]
+    s.paths += t.paths
+    s._ops += t._ops
+    return s
+
+
+def test_a_land_in_dashes_or_hatching_beside_the_bottom_views_rectangles():
+    # nothing of the land's pads is drawn in lines this joins, but its three sizes are dimensioned right under the
+    # land title, nearer to it than the terminals that were read
+    for name, draw in (("dashes", loose), ("dashes that nearly meet", lambda t, *box: loose(t, *box, on=4.0, off=1.0)),
+                       ("hatching", hatch)):
+        for x in (180.0, 220.0):
+            s = unread_land(draw, x)
+            for read in (TERMINALS, TRUE):
+                assert held(s.check(read), "nearer to the land title"), (name, x, read, s.check(read))
+        for x in (150.0, 180.0):
+            v = LT.check_pdf(unread_land(draw, x).pdf(), TERMINALS, "X")
+            assert held(v, "nearer to the land title"), (name, x, v)
+    # ... and no other land drawing's agreement counts beside it: the drawing under that title was not read
+    s = unread_land(loose)
+    d = LT._drawing(s.runs, s.paths, (329.0, 582.0))
+    assert d.get("unread") and "nearer to the land title" in d["why"], d
+
+
+def test_one_size_of_another_drawing_near_the_land_title_takes_nothing_away():
+    # Schurter's OMF 125 (3404.0010.11): 'Soldering pads' stands between the land and the fuse's own drawing, and
+    # one of that drawing's sizes is nearer to it than the pads are
+    s, _, _ = land_sheet(L, W, G, title=False)
+    s.title(329, 640)
+    s.dim(0, 610.0, 240.0, 290.0, "7.4")
+    assert s.check(TRUE)["status"] == "agreed", s.check(TRUE)
+    assert LT.check_pdf(s.pdf(), TRUE, "X")["status"] == "agreed"
+    s.dim(0, 625.0, 240.0, 290.0, "5.8")                 # a second one: a drawing of its own under the title
+    assert held(s.check(TRUE), "nearer to the land title", "7.4", "5.8"), s.check(TRUE)
+    # two sizes of another drawing that stand farther from the title than the pads do
+    s, _, _ = land_sheet(L, W, G)
+    s.dim(0, 560.0, 200.0, 250.0, "7.4").dim(0, 545.0, 200.0, 250.0, "5.8")
+    assert s.check(TRUE)["status"] == "agreed", s.check(TRUE)
+    # numbers near the title that are on no dimension's line (a table, a note) are no drawing
+    s, _, _ = land_sheet(L, W, G, title=False)
+    s.title(329, 640).text(300, 610, "7.4").text(300, 600, "5.8").text(330, 610, "2.6")
+    assert s.check(TRUE)["status"] == "agreed", s.check(TRUE)
+
+
+def test_a_thick_stroke_is_a_shape_as_wide_as_it_is_drawn():
+    s = Sheet()
+    thick(s, 100, 100, 114, 122)                         # upright: 14 wide, 22 long
+    thick(s, 200, 100, 240, 110)                         # level: 40 long, 10 wide
+    s.line(300, 100, 340, 100)                           # an ordinary line (0.5 pt)
+    s._ops.append("q 4 w 400 100 m 440 100 l S Q")       # 4 pt wide: narrower than any pad that is read
+    s._ops.append("q 1 1 1 RG 12 w 500 100 m 540 100 l S Q")      # white: paints nothing
+    paths = LD.page_paths(s.pdf(), [1])[1]
+    assert [tuple(round(v) for v in b) for b in LD.outlines(paths)] == [(100, 100, 114, 122), (200, 100, 240, 110)]
+    assert LD.rectangles(paths) == []
+    assert len(LD.axis_lines(paths)) == 4                # the strokes' own centre lines only: the shape adds none
+    # the stroke's ends: cut off square, or half its width longer with a round or a projecting cap
+    for cap, box in ((0, (100, 100, 140, 110)), (1, (95, 100, 145, 110)), (2, (95, 100, 145, 110))):
+        t = thick(Sheet(), 100, 100, 140, 110, cap=cap)
+        assert [tuple(round(v) for v in b) for b in LD.outlines(LD.page_paths(t.pdf(), [1])[1])] == [box], cap
+    # the width is the page's: a stroke drawn at twice the size is twice as wide
+    t = Sheet()
+    t._ops.append("q 2 0 0 2 0 0 cm 5 w 0 J 50 50 m 70 50 l S Q")
+    assert [tuple(round(v) for v in b) for b in LD.outlines(LD.page_paths(t.pdf(), [1])[1])] == [(100, 95, 140, 105)]
+    # every side of a thick outline is a band of its own
+    t = Sheet()
+    t._ops.append("q 6 w 0 J 100 100 m 160 100 l 160 150 l S Q")
+    assert [tuple(round(v) for v in b) for b in LD.outlines(LD.page_paths(t.pdf(), [1])[1])] == [(100, 97, 160, 103), (157, 100, 163, 150)]
+
+
+def test_the_bar_a_title_is_printed_on_is_no_pad():
+    # Bourns (SRR0604, SRP4020: 'Recommended Layout') draws the bar behind each heading as one stroke 12 pt wide,
+    # right over the pads
+    def sheet(bar=(250.0, 410.0, 541.0), wide=12.0, title=(329, 540), heading=None):
+        s, _, _ = land_sheet(L, W, G, title=False)
+        s.title(*title)
+        if heading:
+            s.text(329, 540, heading, 8.0)
+        s._ops.append(f"q 0.6 g 0.6 G {wide:g} w 0 J {bar[0]:.2f} {bar[2]:.2f} m {bar[1]:.2f} {bar[2]:.2f} l S Q")
+        return s
+    assert LT.check_pdf(sheet().pdf(), TRUE, "X")["status"] == "agreed"
+    # the same stroke with no title on it (higher up; starting after the title does; under a heading that titles
+    # no drawing), or far higher than a line of text: a shape beside the pads like any other
+    for name, s in (("higher up", sheet(bar=(250.0, 410.0, 552.0))), ("to the right", sheet(bar=(290.0, 450.0, 541.0))),
+                    ("another heading's", sheet(title=(329, 600), heading="Materials")),
+                    ("24 pt wide", sheet(bar=(250.0, 410.0, 547.0), wide=24.0))):
+        v = LT.check_pdf(s.pdf(), TRUE, "X")
+        assert held(v, "another rectangle or outline"), (name, v)
+    # a filled rectangle behind the title was a shape beside the pads before wide strokes were read, and still is
+    s, _, _ = land_sheet(L, W, G, title=False)
+    s.title(329, 540).paths.append(([(250.0, 535.0), (410.0, 535.0), (410.0, 547.0), (250.0, 547.0)], True, True, False))
+    assert held(s.check(TRUE), "another rectangle or outline")
+
+
+def test_a_land_in_thick_strokes_beside_the_bottom_view_is_seen():
+    # the land's pads drawn as thick strokes are a second dimensioned pair, under whatever caption the view has
+    for x in (150.0, 180.0):
+        for caption in (None, "Pad configuration", "Mechanical", "Underside", "As seen from below", "Mounting surface",
+                        "Dimensional drawing", "Pin out"):
+            data = unread_land(thick, x, caption).pdf()
+            for read in (TERMINALS, TRUE):
+                v = LT.check_pdf(data, read, "X")
+                assert held(v), (x, caption, read, v)
+    assert held(LT.check_pdf(unread_land(thick).pdf(), TERMINALS, "X"), "more than one pair")
+    # the land alone, in thick strokes: seen, and no plain rectangles
+    alone = Sheet()
+    u, (a1, b1, a2, b2), (c, d) = land_sheet(L, W, G)
+    alone.runs = u.runs
+    alone._ops = [o for o in u._ops if not o.endswith("re S")]
+    for x0, x1 in ((a1, b1), (a2, b2)):
+        thick(alone, x0, c, x1, d)
+    assert held(LT.check_pdf(alone.pdf(), TRUE, "X"), "not plain rectangles")
+
+
+# ================================================================== 10: one land title over the drawings of two sizes
+SIZE_A, SIZE_B = spec(1.4, 2.2, 4.4, BODY), spec(1.8, 2.6, 5.2, BODY)
+
+
+def two_sizes(dx, down=0.0):
+    """One land title over size A's land (1.4 x 2.2, 3.0 apart) and, dx pt right of its end and `down` pt lower,
+    size B's (1.8 x 2.6, 3.4 apart): each dimensioned, each over a caption that is no title."""
+    s = Sheet()
+    land_sheet(1.4, 2.2, 3.0, at=(120.0, 500.0), title=False, sheet=s)
+    land_sheet(1.8, 2.6, 3.4, at=(180.0 + dx, 500.0 - down), title=False, sheet=s)
+    s.title(150, 590)
+    return s.text(150, 470, "Type A", 7.0).text(210 + dx, 470 - down, "Type B", 7.0)
+
+
+def test_one_land_title_over_two_sizes_gives_no_verdict():
+    # size A alone agrees (so the cases below are live)
+    s, _, _ = land_sheet(1.4, 2.2, 3.0, at=(120.0, 500.0), title=False)
+    assert s.title(150, 590).check(SIZE_A)["status"] == "agreed"
+    # size B's drawing however far to the right, or in a second row: a read of A may be a part of size B
+    for dx, down in ((100.0, 0.0), (150.0, 0.0), (175.0, 0.0), (200.0, 0.0), (320.0, 0.0), (-60.0, 300.0), (200.0, 300.0)):
+        s = two_sizes(dx, down)
+        for read in (SIZE_A, SIZE_B):
+            assert held(s.check(read), "second pair of dimensioned pads"), (dx, down, read, s.check(read))
+            assert held(LT.check_pdf(s.pdf(), read, "X"), "second pair of dimensioned pads"), (dx, down, read)
+    # ... and no other land title's agreement counts beside it (which size is the part's is not told)
+    s = two_sizes(200.0)
+    t, _, _ = land_sheet(1.4, 2.2, 3.0)
+    v = LT.check({1: list(s.runs), 2: list(t.runs)}, SIZE_A, "X", {1: list(s.paths), 2: list(t.paths)})
+    assert held(v, "second pair of dimensioned pads"), v
+    # a far pair under a view's caption only: a view's caption is no title (as for a pair within the title's reach)
+    s = two_sizes(200.0)
+    s.text(415, 560, "Bottom view", 8.0)
+    assert held(s.check(SIZE_A), "second pair of dimensioned pads")
+
+
+def test_a_far_drawing_under_its_own_title_or_without_dimensions_is_no_second_land():
+    # the part's own drawing with its two terminals, dimensioned, under its own title (as within the title's reach)
+    s = two_sizes(200.0)
+    s.text(415, 560, "Dimensions", 8.0)
+    assert s.check(SIZE_A)["status"] == "agreed", s.check(SIZE_A)
+    assert LT.check_pdf(s.pdf(), SIZE_A, "X")["status"] == "agreed"
+    # a table's equal cells, two equal boxes, a second pair of pads with no dimension on it: nothing is measured there
+    s, _, _ = land_sheet(L, W, G)
+    s.rect(60, 100, 100, 120).rect(110, 100, 150, 120).rect(160, 100, 200, 120)
+    s.rect(60, 300, 74, 322).rect(104, 300, 118, 322)
+    assert s.check(TRUE)["status"] == "agreed", s.check(TRUE)
+    assert LT.check_pdf(s.pdf(), TRUE, "X")["status"] == "agreed"
+    # a dimension far off that measures no pair of equal shapes
+    s.dim(0, 250.0, 60.0, 200.0, "14.0").dim(1, 40.0, 100.0, 120.0, "2.0")
+    assert s.check(TRUE)["status"] == "agreed", s.check(TRUE)
+
+
+def test_a_page_too_busy_to_look_for_a_second_land_drawing_gives_no_verdict():
+    s, _, _ = land_sheet(L, W, G)
+    assert s.check(TRUE)["status"] == "agreed"
+    # the land drawing itself reads, but the rest of the page (far from the title) has more lines than are looked
+    # through for a second dimensioned pair
+    far = [(100.0 + (i % 400), 40.0 + (i % 7)) for i in range(3 * LD.MOST + 1)]
+    s.paths.append((far, False, False, True))
+    v = s.check(TRUE)
+    assert held(v, "more lines") and "second" in v["why"], v
+    # ... nor is another land drawing's agreement taken beside it
+    t, _, _ = land_sheet(L, W, G)
+    v = LT.check({1: list(s.runs), 2: list(t.runs)}, TRUE, "X", {1: list(s.paths), 2: list(t.paths)})
+    assert held(v, "more lines"), v
+    assert LD.dimensioned(s.paths, []) is None and LD.dimensioned(t.paths, []) == []
+
+
+def test_dimensioned_lists_the_pairs_a_printed_dimension_measures():
+    s = two_sizes(200.0)
+    nums = LT.drawn_numbers(s.runs, whole=True)
+    got = LD.dimensioned(s.paths, nums)
+    assert sorted(round(p[1][0]) for p in got) == [120, 380], got
+    assert [round(p[1][0]) for p in LD.dimensioned(s.paths, nums, lambda pair: pair[1][0] > 300)] == [380]
+    assert LD.dimensioned(s.paths, []) == []             # no number on any dimension: nothing is measured
+
+
+# ================================================================== 11: 'mm' that is not the drawing's unit
+def test_mm_in_a_note_about_the_tape_or_the_reel_is_not_the_drawings_unit():
+    notes = ("Tape width (mm)", "Reel dimensions (mm)", "Packing unit: 3000 pcs per reel on 8 mm tape",
+             "Dimensions of reel: 180 mm", "Embossed tape [mm]", "Carrier tape dimensions (unit: mm)",
+             "Taping dimensions in mm", "Packaging dimensions: mm", "Tape and reel: all dimensions in mm", "L (mm)",
+             "8 mm tape", "Dimensions of the carton box in mm", "Reel size: unit mm")
+    for labels in (BARE, ZERO):
+        for note in notes:
+            s, _, _ = land_sheet(1.4, 2.2, 3.0, labels=labels, unit=None)
+            s.text(300, 150, note, 7.0)                  # far under the land drawing, as over a tape table
+            v = s.check(AS_MM)
+            assert held(v, "does not state that its dimensions are in mm"), (labels, note, v)
+            assert held(LT.check_pdf(s.pdf(), AS_MM, "X")), (labels, note)
+            first = [(60.0, 700.0, "PACKAGE DIMENSIONS: INCHES", 8.0, False)]
+            v = LT.check({1: first, 2: list(s.runs)}, AS_MM, "X", {2: list(s.paths)})
+            assert held(v, "inches"), (labels, note, v)
+    # a true mm drawing whose page says mm only in such a note waits too: the note is not about it
+    s, _, _ = land_sheet(L, W, G, unit=None)
+    s.text(300, 150, "Reel dimensions (mm)", 7.0)
+    assert held(s.check(TRUE), "does not state that its dimensions are in mm")
+    # a statement in two runs ('Dimensions' here, 'mm' there) is none: each run is read by itself
+    s, _, _ = land_sheet(L, W, G, unit=None)
+    s.text(300, 150, "Tape dimensions", 7.0).text(380, 150, "(mm)", 7.0)
+    assert held(s.check(TRUE), "does not state that its dimensions are in mm")
+
+
+def test_the_unit_legends_of_real_land_pages_still_say_mm():
+    for legend in ("DIMENSIONS in millimeters", "Dimensions: [mm]", "Dimensions in mm", "unit: mm", "(Unit : mm)",
+                   "Dimension [mm]", "ALL DIMENSIONS ARE IN MILLIMETERS", "Dimensions (mm)", "Package dimensions (mm)",
+                   "Dimensions are shown in millimeters", "All dimensions in mm unless otherwise specified",
+                   "Outline dimensions (Unit: mm)", "Units: mm", "Dimensions = mm"):
+        s, _, _ = land_sheet(L, W, G, unit=legend)
+        assert s.check(TRUE)["status"] == "agreed", legend
+        assert LT.check_pdf(s.pdf(), TRUE, "X")["status"] == "agreed", legend
+
+
+# ================================================================== 12: a third pad drawn as one thick stroke
+def test_a_third_pad_drawn_as_one_thick_stroke_is_seen():
+    for name, add in (("over the gap", lambda s, a1, b1, a2, b2, c, d: thick(s, (a1 + b2) / 2 - 7, d + 10, (a1 + b2) / 2 + 7, d + 30)),
+                      ("in the gap", lambda s, a1, b1, a2, b2, c, d: thick(s, b1 + 8, c + 2, a2 - 8, d - 2)),
+                      ("in line, a round dot", lambda s, a1, b1, a2, b2, c, d: s._ops.append(
+                          f"q 12 w 1 J {b2 + 20:.2f} {(c + d) / 2:.2f} m {b2 + 20:.2f} {(c + d) / 2:.2f} l S Q"))):
+        v = LT.check_pdf(extra(add).pdf(), TRUE, "X")
+        assert held(v, "another rectangle or outline"), (name, v)
+    # the same strokes thin are lines like any other: a leader, an underline
+    s = extra(lambda s, a1, b1, a2, b2, c, d: s.line((a1 + b2) / 2, d + 10, (a1 + b2) / 2, d + 30))
+    assert LT.check_pdf(s.pdf(), TRUE, "X")["status"] == "agreed"
+
+
+# ================================================================== 13: a drawing captioned as the solder paste
+def test_a_drawing_captioned_solder_paste_is_not_the_land_titles_own():
+    # a paste or stencil drawing under the land title, captioned so and nothing else: its pads stand under that
+    # caption (as under a view's)
+    for cap in ("Solder paste", "Solder paste pattern", "Stencil", "Stencil aperture", "STENCIL DESIGN"):
+        s = footprint(None, cap, copper=False)
+        assert held(s.check(PASTE_READ), "under another caption"), (cap, s.check(PASTE_READ))
+        assert held(LT.check_pdf(s.pdf(), PASTE_READ, "X"), "under another caption"), cap
+    # Wurth WE-LHMI 74437346100 labels the resist band between the pads of the true land 'Solder Resist', nearer to
+    # the pads than the land title is: no such caption
+    s = wurth_lhmi()
+    s.text(342.5 + 0.25 * 6.0 * 13, 398.5, "Solder Resist", 6.0)
+    assert s.check(spec(2.95, 3.5, 5.45, (7.3, 6.6)))["status"] == "agreed"
+
+
+# ================================================================== 14: a second land title over a land that is not read
+WHOLE = {"pad length": "2", "gap": "4", "pad width": "3"}
+
+
+def second_title(kind, labels=WHOLE):
+    """Size A's land (1.4 x 2.2, 3.0 apart) under its land title and, under a second land title beside it, size B's
+    (2 x 3, 4 apart), dimensioned in full (labels: what its dimensions print; whole numbers by default, so the page's
+    text shows no second set of sizes). kind: "plain", "rounded" (B's pads have rounded corners), "three pads" (a
+    third pad in B's gap), "two pairs" (a second dimensioned pair under B's title), "bare" (nothing under it)."""
+    s = Sheet()
+    land_sheet(1.4, 2.2, 3.0, at=(100.0, 500.0), sheet=s)
+    if kind == "bare":
+        return s.title(409, 590)
+    t, (a1, b1, a2, b2), (c, d) = land_sheet(2.0, 3.0, 4.0, at=(380.0, 500.0), labels=labels)
+    if kind == "rounded":
+        t.paths = [p for p in t.paths if not (len(p[0]) == 4 and p[1] and not p[2])]
+        t._ops = [o for o in t._ops if not o.endswith("re S")]
+        for x0, x1 in ((a1, b1), (a2, b2)):
+            t.rounded(x0, c, x1, d)
+    elif kind == "three pads":
+        t.rect(b1 + 12, c - 4, a2 - 12, d + 4)
+    elif kind == "two pairs":
+        land_sheet(1.0, 1.0, 1.0, at=(400.0, 440.0), title=False, sheet=t, labels={"pad length": "1", "gap": "1", "pad width": "1"})
+    s.runs += [r for r in t.runs if r not in s.runs]
+    s.paths += t.paths
+    s._ops += t._ops
+    return s
+
+
+def test_a_second_land_title_over_a_land_that_is_no_plain_two_pad_land_gives_no_verdict():
+    # size A alone, and beside a second land title with nothing drawn under it: A's drawing is the PDF's one land
+    assert second_title("bare").check(SIZE_A)["status"] == "agreed"
+    # two plain lands: two land drawings (also when the second prints whole numbers only)
+    for labels in (None, WHOLE):
+        assert held(second_title("plain", labels).check(SIZE_A), "2 land drawings")
+    # the second land dimensioned in full, but no plain two-pad land, and printed in whole numbers: it is a second
+    # land drawing all the same, one that was not read, so a read of A may be a part of the other size
+    for kind, word in (("rounded", "not plain rectangles"), ("three pads", "another rectangle or outline"),
+                       ("two pairs", "more than one pair")):
+        s = second_title(kind)
+        v = s.check(SIZE_A)
+        assert held(v, word), (kind, v)
+        assert held(LT.check_pdf(s.pdf(), SIZE_A, "X"), word), kind
+        assert held(second_title(kind, None).check(SIZE_A)), kind              # (with decimal numbers: as before)
+    # what read() says of such a drawing: it is there, and not read
+    s = second_title("rounded")
+    d = LT._drawing(s.runs, s.paths, max((t[0], t[1]) for t in LT.titles(s.runs) if t[2]))
+    assert d.get("unread") and "not plain rectangles" in d["why"], d
