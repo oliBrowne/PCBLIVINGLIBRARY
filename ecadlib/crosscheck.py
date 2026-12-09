@@ -1419,7 +1419,8 @@ def run(reader, job, res, model):
         return out
     first = critical(res["spec"])
     checks = [against_table(first, n, where) for where, n in
-              standard_matches(job.get("package"), res["spec"].get("name"), job.get("search_package"))]
+              standard_matches(job.get("bom_package", job.get("package")), res["spec"].get("name"),
+                                               job.get("search_package"))]
     strong = [c for c in checks if len(c["compared"]) >= 2]
     held = None if checks else held_anyway(reader, job, res)
     if held:                                          # the librarian holds it whatever a second read says: not paid for
