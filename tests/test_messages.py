@@ -174,6 +174,9 @@ EXAMPLES = {
     "librarian.symbol_match": "symbol Q_NMOS_GSD matched by the BOM's value",
     "librarian.other_makers_land": "footprint Diode_SMD:D_SMA: KiCad's symbol is Vishay's part, and digikey gives onsemi's "
                                    "SS34 as 'DO-214AB, SMC': compare with the datasheet",
+    "librarian.diode_series_land": "footprint Diode_SMD:D_SMA: KiCad draws Diode:SS35 and its whole series on this one "
+                                   "land; makers put such diodes in SMA, SMB or SMC packages, and no part search case "
+                                   "for SS35 confirms it: compare with the datasheet",
     "librarian.bom_vs_symbol_footprint": "footprint: the BOM names QFN-48-1EP_7x7mm but the symbol's Footprint property is "
                                          "LQFP-48_7x7mm: check which package the part has",
     "librarian.chip_size_clash": "footprint: the land built is 0402 (C_0402_1005Metric) but the BOM description says 0603 "

@@ -805,3 +805,90 @@ def test_gate_row_with_two_pins_refused_on_its_own(monkeypatch):
     assert _gates(_G1_TABLE)[0] is not None
     out, why = _gates(_G1_TABLE.replace("A 1 1 2 Input\nB 2 2 1 Input", "A 1,2 1,2 1,2 Input"))
     assert out is None and "more than one pin" in why
+
+
+# ================================================================ second review (2026-12-09, round 2)
+# ---------------------------------------------------------------- a Diode library series' one DO-214 land
+def _series(case="", src_mpn="SS35", mpn="SS35", several="", sym="Diode:SS35", land="Diode_SMD:D_SMA", easyeda=False):
+    st = {"tried": []}
+    row = {"src_package": case, "src_package_from": "easyeda" if easyeda else "digikey", "src_several": several,
+           "src_mpn": src_mpn, "src_description": ""}
+    return L.Run.diode_series_land(st, row, mpn, sym, land), st["tried"]
+
+
+def test_diode_series_land_needs_the_case_for_this_part():
+    """KiCad's Diode library draws the whole SS22 .. SS36 series on D_SMA (with Vishay's sheets), but Vishay's SS3x are
+    SMC and its SS2x SMB; makers put such numbers in SMA, SMB or SMC. The symbol's own land of that family is taken only
+    when the part search's case for this exact number (one maker) names it; else it is held for a look."""
+    from ecadlib import messages as M
+    why, _ = _series()                                                    # 'SS35, Vishay': no listing, no case
+    assert why.startswith("footprint Diode_SMD:D_SMA: KiCad draws Diode:SS35 and its whole series on this one land")
+    assert "no part search case for SS35 confirms it" in why and why.endswith("compare with the datasheet"), why
+    e = M.explain("verify: " + why)
+    assert e["code"] == "librarian.diode_series_land" and "SMA, SMB or SMC" in e["text"], e
+    why, tried = _series("DO-214AC, SMA")                                 # the case names D_SMA: taken, said
+    assert why == "" and "D_SMA" in tried[-1] and "DO-214AC, SMA" in tried[-1], tried
+    assert _series("DO-214AB, SMC", land="Diode_SMD:D_SMC", sym="Diode:MBRS340", mpn="MBRS340T3G",
+                   src_mpn="MBRS340T3G")[0] == ""
+    held = _series("DO-214AB, SMC")[0]                                    # the case names another land
+    assert "the part search's case for SS35 ('DO-214AB, SMC') does not name it" in held, held
+    assert _series("DO-214AC, SMA", several="yes")[0]                     # several makers: no case is this part's
+    assert _series("DO-214AC, SMA", src_mpn="SS35-E3/57T")[0]             # another part number's listing
+    assert _series("DO-214AC, SMA", easyeda=True)[0]                      # EasyEDA's CAD label is no listing
+    assert _series("SMA")[0]                                              # a case text with no case in it
+    for land in ("Diode_SMD:D_SMB", "Diode_SMD:D_SMC", "Diode_SMD:D_SMA_Handsoldering",
+                 "Diode_SMD:D_SMB-SMC_Universal_Handsoldering", "Diode_SMD:D_SMB_Modified"):
+        assert _series(land=land)[0], land                                # every DO-214 land of the family
+    assert _series("DO-214AC, SMA", land="Diode_SMD:D_SMA_Handsoldering")[0]   # a variant the case does not name
+    # the part number's own series letters are not read as a case (stdparts.series_package only ever holds a land)
+    assert _series(sym="Diode:SMAJ5.0A", mpn="SMAJ5.0A", src_mpn="")[0]
+    assert _series("DO-214AC, SMA", sym="Diode:SMAJ5.0A", mpn="SMAJ5.0A", src_mpn="SMAJ5.0A")[0] == ""
+    # not this guard's: another land, a symbol of another library
+    assert _series(land="Diode_SMD:D_SOD-123")[0] == ""
+    assert _series(land="Diode_SMD:D_SMF")[0] == ""
+    assert _series(sym="Device:D_Schottky")[0] == ""
+    assert _series(sym=None)[0] == ""
+
+
+@lite
+def test_diode_series_land_broken_case_reader_holds(monkeypatch):
+    """A case the standard table cannot read (an error inside it) confirms nothing: held, no exception."""
+    from ecadlib import stdparts as SP
+
+    def broken(*a, **k):
+        raise ValueError("a broken case")
+    monkeypatch.setattr(SP, "footprint_for", broken)
+    assert _series("DO-214AC, SMA")[0]
+
+
+def _diode_run(d, bom, syms):
+    from unittest import mock
+    from ecadlib import kicad_import as K, stdparts as SP
+    from tests import test_librarian as TL
+    with mock.patch.dict(TL.FOOTS, {"Diode_SMD:D_SMA": SP.build("D_SMA")[0], "Diode_SMD:D_SMC": SP.build("D_SMC")[0]}):
+        http = TL.FakeHTTP({}, syms=syms)
+    return TL.run(d, http=http, bom=bom)[0]
+
+
+def _diode_sym(name, footprint="Diode_SMD:D_SMA", sheet="https://www.vishay.com/docs/88751/ss32.pdf"):
+    from tests import test_librarian as TL
+    return TL.ksym(name, ["1", "2"], "D", footprint=footprint, datasheet=sheet, desc="Schottky diode") \
+        .replace('(name "P1"', '(name "K"').replace('(name "P2"', '(name "A"')
+
+
+def test_a_diode_series_land_is_held_with_no_case_at_the_gate():
+    """The hole reproduced at the release gate (review 2026-12-09, mini/bom4.csv): 'SS35, Vishay' and 'SS34' with no
+    maker, and no part search listing (a user with no distributor keys), were released on KiCad's D_SMA; Vishay's own
+    SS35 is SMC. Held now, with the plain reason."""
+    import tempfile
+    bom = ("Designator,Qty,Value,Footprint,Manufacturer,Mfr. Part #,LCSC Part Number,Description,Datasheet\n"
+           "D1,1,,,Vishay,SS35,,,\nD2,1,,,,SS34,,,\n")
+    syms = {"Diode:SS35": _diode_sym("SS35"), "Diode:SS34": _diode_sym("SS34")}
+    with tempfile.TemporaryDirectory() as d:
+        items = _diode_run(d, bom, syms)
+    for name in ("SS35", "SS34"):
+        it = items[name]
+        assert it["source"]["footprint"] == "kicad:Diode_SMD:D_SMA", it["source"]
+        assert it["status"] == "held", (name, it["hold_reasons"])
+        assert any("KiCad draws Diode:" + name + " and its whole series on this one land" in h
+                   for h in it["hold_reasons"]), it["hold_reasons"]

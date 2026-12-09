@@ -2390,7 +2390,8 @@ class Run:
                 elif why.startswith(("shortest", "footprint named")):   # a guess by name or text: held until a person looks
                     st["verify"].append(f"footprint {cand} chosen by {why}: compare with the datasheet land pattern")
                 elif why == "symbol's Footprint property":
-                    other = self.other_makers_land(st, ln, row, kind, mpn, cand)
+                    other = self.other_makers_land(st, ln, row, kind, mpn, cand) or \
+                        self.diode_series_land(st, row, mpn, sym_ref, cand)      # (a Diode library series' one land)
                     if other:
                         st["verify"].append(other)
                     if str((st.get("symbol") or {}).get("source") or "").startswith("kicad:"):
@@ -2778,6 +2779,34 @@ class Run:
             return ""
         return (f"footprint {land_ref}: KiCad's symbol is {theirs}'s part; {ours}'s {mpn} may be in another package "
                 f"(no case text confirms it): compare with the datasheet")
+
+    @staticmethod
+    def diode_series_land(st, row, mpn, sym_ref, land_ref):
+        """KiCad's Diode library draws whole series on one DO-214 land (Diode:SS22 .. SS36 all on D_SMA with Vishay's
+        sheets, while Vishay's SS3x are SMC and its SS2x SMB), and makers put such numbers in SMA, SMB or SMC packages.
+        So a Diode-library symbol's own land of that family (DO214_LAND: D_SMA, D_SMB, D_SMC and their variants), when
+        it comes only from the symbol's Footprint property, is taken only when the part search's case text for this
+        exact part number (one maker: search_case) names that very land as the standard table reads a case
+        (stdparts.footprint_for); otherwise the land is held for a look -> why, or ''. Whoever the maker is, named or
+        not, and whatever the BOM's other cells say (other_makers_land and package_clash ask those). The part number's
+        own series letters (SMAJ, SMBJ) are not read as a case: stdparts.series_package only ever holds a land."""
+        from . import stdparts as SP
+        land = str(land_ref or "").split(":")[-1]
+        if not str(sym_ref or "").startswith("Diode:") or not DO214_LAND.fullmatch(land):
+            return ""
+        case = search_case(row) if norm_mpn(row.get("src_mpn") or "") == norm_mpn(mpn or "") else ""
+        try:
+            named = SP.footprint_for(["", case], "D", mpn)[0] if case else None
+        except Exception:                          # a case that cannot be read confirms nothing
+            named = None
+        if named == land:
+            st["tried"].append(f"kicad: {land} ({sym_ref}'s own land) is the land {row.get('src_package_from') or 'the part search'}'s "
+                               f"case {case!r} for {mpn} names")
+            return ""
+        return (f"footprint {land_ref}: KiCad draws {sym_ref} and its whole series on this one land; makers put such "
+                f"diodes in SMA, SMB or SMC packages, and " +
+                (f"the part search's case for {mpn} ({case!r}) does not name it" if case else
+                 f"no part search case for {mpn} confirms it") + ": compare with the datasheet")
 
     def listed_diode_land(self, st, item, ln, row, mpn, sym_ref, chain):
         """KiCad's two-pin diode symbol for this part number carries one maker's land in its Footprint property (SS34:
@@ -5157,6 +5186,9 @@ def table_gate_pins(text, pins, logic, col):
         return None, f"the table's labels ({', '.join(f'{mapping[n]}={n}' for n in blank)}) do not fit the " \
                      "symbol's gates (each output its gate's Y, each input an A / B)"
     return out, ""
+
+
+DO214_LAND = re.compile(r"D_SM[ABC](?:[-_].*)?")   # KiCad's DO-214 lands (SMA / SMB / SMC, hand-soldering and other variants)
 
 
 def search_case(row):
