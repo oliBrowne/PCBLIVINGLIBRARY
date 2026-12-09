@@ -65,6 +65,7 @@ CATS = {
     "drawing": re.compile(r"package (outline|drawing|dimensions?|information|details)|outline dimensions?|dimensions shown in|mechanical (data|drawing|"
                           r"dimensions?)|physical dimensions?|shape (&|and) dimensions|case outline|packaging information|"
                           r"dimensions\s*(-|in)\s*(mm|millimet)|chip resistor outlines|package profile|外形尺寸|封装尺寸|"
+                          r"appearance (?:drawing|dimensions?)|外[觀观]尺寸|"
                           + DIM_REMARK.pattern, re.I),
     "land": re.compile(r"land pattern|board layout|etch and via\s+pattern|"
                        r"thermal (?:pad areas?|lands?)\b(?=[\s\S]{0,80}?\d\s*(?:mm|mils?)?\s*[x×]\s*\d)|"   # PowerPAD lands in
