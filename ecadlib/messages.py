@@ -118,6 +118,11 @@ CODES = {
     "files.missing": ("The {kind} file is missing.",
                       "Fill the library again so the file is written.",
                       [r"^files: (?P<kind>symbol|footprint) file missing"]),
+    "files.missing_package": ("The {kind} file could not be checked: the Python package {package} is not installed.",
+                              "Install it with pip install {package} (it comes with ecadlib; `ecadlib doctor` checks "
+                              "every package), then check the parts again.",
+                              [r"^files: (?P<kind>symbol|footprint) file not checked: the Python package "
+                               r"(?P<package>[\w.-]+) is not installed"]),
     "files.unreadable": ("The {kind} file is damaged and does not open.",
                          "Fill the library again; if it happens again, report it with the file attached.",
                          [r"^files: (?P<kind>symbol|footprint) file does not read back"]),
@@ -208,6 +213,12 @@ CODES = {
     "footprint.not_a_number": ("The footprint has a position or size that is not a number (nan / inf).",
                                "Read the land pattern again from the datasheet, or pick another footprint.",
                                [r"is not a number \(nan / inf\)"]),
+    "librarian.read_lead_no_pad": ("The footprint built has no pad for {lead}, which the datasheet's read lists; it "
+                                   "was built from the package the BOM or the part search names.",
+                                   "Check the package against the datasheet, then fix the BOM's footprint or release "
+                                   "the part anyway if it is right.",
+                                   [r"^(?:verify: )?footprint: the land built has no pads? (?P<lead>.+?), (?:a lead|leads) "
+                                    r"the datasheet's read lists"]),
     "librarian.bom_vs_symbol_footprint": ("The BOM names the footprint {bom}, but the symbol's Footprint property says {sym}.",
                                           "Check which package the part comes in, and fix the BOM or pick the right footprint.",
                                           [r"^(?:verify: )?footprint: the BOM names (?P<bom>\S+) but the symbol's Footprint "
@@ -410,6 +421,17 @@ CODES = {
     "datasheet.outline_doc": ("The package drawing came from a separate document, {doc} ({src}), added to the datasheet.",
                               "Check the drawing in {doc} is this part's package.",
                               [r"the package drawing came from (?P<doc>.+?) \((?P<src>.+)\), appended from page"]),
+    "datasheet.pinout_file": ("The symbol's pins came from the maker's pin-out file ({where}), because the datasheet "
+                              "has no ball map.",
+                              "Open {url}, check it is this exact device and package and that every pin of the symbol "
+                              "is the one its column gives, then release it anyway.",
+                              [r"^(?:verify: )?(?:datasheet(?: read)?: )?the pins came from the maker's pin-out file (?P<url>\S+) "
+                               r"\((?P<where>.+)\): check it"]),
+    "datasheet.pinout_missing": ("The datasheet names few of the package's balls, and no pin-out file of the maker's "
+                                 "could be used ({why}).",
+                                 "Download the device's pin-out file from the maker's site and check the pins by hand.",
+                                 [r"^(?:verify: )?(?:datasheet(?: read)?: )?no pin-out file: the datasheet names few of "
+                                  r"the package's balls, and (?P<why>.+)"]),
     "datasheet.outline_missing": ("The datasheet has no drawing of this package, only its document number: {doc}.",
                                   "Download that document, save it under its number (.pdf) in your datasheet folder and run again.",
                                   [r"the datasheet has no drawing of this package, only its document number: (?P<doc>\S+)"]),
@@ -470,6 +492,11 @@ CODES = {
                                 "passive, which KiCad's ERC and Altium's checks treat as anything goes.",
                                 "Set each listed pin's electrical type in the symbol (input, output, power ...) from the datasheet.",
                                 [r"symbol: pin type not known, drawn passive: (?P<pins>.+)"]),
+    "symbol.ball_placeholders": ("The datasheet read gives {n} of the balls only their own ball number as a name (ball {ball} "
+                                 "is called '{name}'), which is no pin name, so the symbol has no real names for them.",
+                                 "Name those pins from the maker's ball map or pin-out file for this exact package.",
+                                 [r"symbol: pins missing .*; (?P<n>\d+) of them named only with their own ball number, as "
+                                  r"ball (?P<ball>\S+) '(?P<name>[^']*)'"]),
     "datasheet.dip_holes": ("The datasheet prints no hole size for this DIP, so KiCad's DIP hole and pad (0.8 mm / 1.6 mm) "
                             "were used in place of the sizes the read chose.",
                             "Check the maker's recommended hole if the leads are unusually wide.",
@@ -603,7 +630,10 @@ CODES = {
 NOTES = {"cannot be overridden": "This one cannot be released anyway.",
          "not covered by --allow": "It is new since the part was released anyway."}
 OVERRIDE = re.compile(r"\s*\((cannot be overridden|not covered by --allow)\)\s*$")
-_COMPILED = [(code, re.compile(p)) for code, (_, _, ps) in CODES.items() for p in ps]
+# lines that quote a downloaded file's own words (a cell, a sheet's name): their own pattern first, so no other code's
+# pattern can match those words (second review of the pin-out finder, 2026-12-08)
+FIRST = ("datasheet.pinout_file", "datasheet.pinout_missing")
+_COMPILED = [(code, re.compile(p)) for code in sorted(CODES, key=lambda c: c not in FIRST) for p in CODES[code][2]]
 
 
 def _num(v):
@@ -743,6 +773,8 @@ ERRORS = {
     "permission": ("ecadlib is not allowed to write {name}.", "Pick a folder you can write to, or fix its permissions."),
     "locked": ("Someone else is changing this library right now.", "Wait a moment and try again."),
     "bad_value": ("{what} is not valid[: {why}].", "Fix it and try again."),
+    "missing_package": ("The Python package {name} is not installed.",
+                        "Install it with pip install {name} and try again; `ecadlib doctor` checks every package."),
     "unexpected": ("Something went wrong[ ({what})].", "Run `ecadlib report-bug` to report it (you see the text before anything is sent); --debug shows the traceback."),
 }
 
@@ -765,6 +797,9 @@ def friendly_error(exc):
         return error("network", host=host)
     if isinstance(exc, OSError) and exc.errno == errno.ENOSPC:
         return error("unexpected", what="the disk is full")
+    if isinstance(exc, ModuleNotFoundError) and exc.name and not exc.name.startswith("ecadlib"):   # not installed:
+        top = exc.name.split(".")[0]                                                       # the fix, not a bug report
+        return error("missing_package", name={"PIL": "pillow", "yaml": "pyyaml", "fitz": "pymupdf"}.get(top, top))
     if isinstance(exc, ValueError):
         return error("bad_value", what="A value", why=clean(str(exc))[:160])
     return error("unexpected", what=clean(f"{type(exc).__name__}: {exc}")[:160])

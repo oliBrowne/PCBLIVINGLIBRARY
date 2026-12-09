@@ -1366,7 +1366,10 @@ def _mpn_rules():
         ("lite-on", c(r"LTST-C(19|17|15)[0-4][A-Z0-9-]{2,10}"), "LED", {"19": "0603", "17": "0805", "15": "1206"}),
         ("wurth", c(r"150(040|060|080|120)[A-Z]{2}\d{5}"), "LED", {"040": "0402", "060": "0603", "080": "0805",
                                                                     "120": "1206"}),
-        ("littelfuse", c(r"(0467)(?:\.\d{3}|\d{3}\.|\.\d{2}\d?)[A-Z]{2}"), "F", {"0467": "0603"}),
+        # Littelfuse thin-film chip fuses (real BOM sweep 2026-12-06: 0468003.NR, a 1206, released on a BOM's 0603
+        # land): 466 very fast 1206, 467 very fast 0603, 468 SlimLine Slo-Blo 1206, 469 Slo-Blo 1206
+        ("littelfuse", c(r"(046[6-9])(?:\.\d{3}|\d{3}\.|\.\d{2}\d?)[A-Z]{2}[A-Z0-9]{0,3}"), "F",
+         {"0466": "1206", "0467": "0603", "0468": "1206", "0469": "1206"}),
     ]
 
 
@@ -1419,6 +1422,24 @@ def mpn_size(mpn, maker=""):
                 return kind, size
             return None, None
     return None, None
+
+
+# series whose part number says the part is leaded (through-hole): its land is never a chip / SMD land. Real BOM sweep
+# 2026-12-06: Bourns MF-R300 (radial PTC) released on a BOM's 1812 land. Bourns MF-R / MF-RX / MF-RG / MF-RHT are the
+# radial-leaded PolyFuse series (the SMD ones are MF-SM, MF-MSMF, MF-NSMF, MF-PSMF, MF-USMF, MF-LSMF ...)
+THT_RULES = [
+    ("bourns", re.compile(r"MF-R(?:X|G|HT)?\d{3}(?:[-/][0-9A-Z-]{1,8})?")),
+]
+
+
+def mpn_mount(mpn, maker=""):
+    """'THT' when the part number is one of a leaded-only series (THT_RULES) of the line's maker (or no maker named),
+    else None."""
+    s = re.sub(r"\s+", "", str(mpn or "").upper())
+    for who, rx in THT_RULES:
+        if rx.fullmatch(s) and maker_is(who, maker):
+            return "THT"
+    return None
 
 
 def mpn_maker_doubt(mpn, maker=""):
@@ -2517,6 +2538,23 @@ PNP_RE = re.compile(r"^(2N3906|2N2907|2N4403|2N5401|BC3[2]7|BC55[6-9]|BC560)")
 # onsemi, ST all number SMAJ/SMBJ/SMCJ/P6KE/1.5KE this way): SMBJ5.0A is unidirectional, SMBJ5.0CA bidirectional
 TVS_SERIES = re.compile(r"^(?:SMAJ|SMBJ|SMCJ|SMDJ|SMLJ|P4SMA|P6SMB|1SMB|SMF|P4KE|P6KE|1\.5KE|1\.5SMC|5KP|3KP|15KP)"
                         r"(\d{1,3}(?:\.\d)?)(C?)A(?:[-_].*|\b.*)?$", re.I)
+
+
+# The package these series' own names carry (Littelfuse / Vishay / Bourns / onsemi / ST datasheets: SMAJ = DO-214AC
+# (SMA), SMBJ and P6SMB = DO-214AA (SMB), SMCJ and 1.5SMC = DO-214AB (SMC), P4SMA = SMA; onsemi 1SMA / 1SMB / 1SMC
+# zeners and TVS). Review 2026-12-06 (B2): 'SMBJ5.0A' on a footprint cell 'SMA' was released on the SMA land.
+SERIES_PACKAGE = re.compile(r"^(?:(?:SM|P4SM|1SM)(A)J?|(?:SM|P6SM|1SM)(B)J?|(?:SM|1\.5SM|1SM)(C)J?)(?=\d)", re.I)
+
+
+def series_package(mpn):
+    """'SMA' / 'SMB' / 'SMC' when a diode's part number starts with a series name that carries its package (SMAJ5.0A,
+    SMBJ24CA, SMCJ33A, P4SMA6.8A, P6SMB15CA, 1.5SMC33A, 1SMA5918BT3G, 1SMB5.0AT3G), else None. Used only to hold a
+    land another source names (librarian.package_clash): never to pick one."""
+    s = re.sub(r"\s+", "", str(mpn or "")).upper()
+    m = SERIES_PACKAGE.match(s)
+    if not m or re.match(r"^SM[ABC]\d", s):              # 'SMA6J5.0A' / 'SMB10...' are other makers' forms: not read
+        return None
+    return "SM" + next(g for g in m.groups() if g).upper()
 
 
 def tvs_bidirectional(mpn, description=""):

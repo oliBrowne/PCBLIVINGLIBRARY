@@ -1214,7 +1214,10 @@ def pdf_bars(job, pins):
     return [(p["num"], p["name"]) for p in marked]
 
 
-def second_read(reader, job, first, first_pins, model):
+def second_read(reader, job, first, first_pins, model, own_only=False):
+    """own_only: the symbol's pins are the maker's pin-out file's, and first_pins the balls the datasheet itself names
+    (read_pins): each read's pins named only with the ball's own number (datasheet._named_as_ball) are left out of both
+    lists before they are compared. A ball the one read names and the other does not is still a disagreement."""
     from . import datasheet as D
     cm = (reader.cfg.get("cross_check_model") or "").strip() or model
     rec = {"source": "second read", "against": f"second read ({cm})", "model": cm}
@@ -1235,6 +1238,9 @@ def second_read(reader, job, first, first_pins, model):
     except Unavailable as e:
         rec.update(status="unchecked", why=str(e), compared=[], agreed=[], disagreed=[], not_compared=[])
         return rec
+    if own_only:                                      # (before pdf_bars, which may put a bar over a ball's number)
+        pins = [(n, s) for n, s in pins or () if not D._named_as_ball(n, s)]
+        first_pins = [(n, s) for n, s in first_pins or () if not D._named_as_ball(n, s)]
     pins = pdf_bars(job, pins)
     if via == "assistant":                            # reader = "assistant": no model was asked
         rec.update(against="second read (your assistant)", model="assistant")
@@ -1299,9 +1305,9 @@ def land_second(reader, job, res, text, model):
         return {"source": "second read", "status": "unchecked", "why": "the built land is not numbered SMD pads only",
                 "compared": [], "agreed": [], "disagreed": [], "not_compared": ["pads"]}
     first = dict(critical(res["spec"]), pads_read=True, pad_layout=layout)
-    read = (res.get("sidecar") or {}).get("pins") if (res.get("sidecar") or {}).get("merged_pins") else None
-    pins = pdf_bars(job, [(p["num"], p["name"]) for p in (read or (res.get("symbol") or {}).get("pins") or [])])
-    return second_read(reader, job, first, pins, model)
+    pins = read_pins(job, res)
+    return second_read(reader, job, first, pins, model,
+                       **({"own_only": True} if (res.get("sidecar") or {}).get("pinout_file") else {}))
 
 
 def land_printed(job, res):
@@ -1404,9 +1410,8 @@ def run(reader, job, res, model):
     mode = mode_of(reader.cfg)
     if mode == "off":
         return None
-    # the pin table as read (a merged pad's symbol has one pin for the leads joined to the pad: datasheet.merge_pins)
-    read = (res.get("sidecar") or {}).get("pins") if (res.get("sidecar") or {}).get("merged_pins") else None
-    first_pins = pdf_bars(job, [(p["num"], p["name"]) for p in (read or (res.get("symbol") or {}).get("pins") or [])])
+    first_pins = read_pins(job, res)
+    filed = (res.get("sidecar") or {}).get("pinout_file")   # the symbol's pins are the maker's pin-out file's
     if mode == "auto" and job.get("fp_needed") is False:
         out = {"mode": mode, "status": "skipped", "why": "the footprint comes from another source", "checks": []}
         if first_pins:                                # the symbol is still the read's own: its names are unchecked
@@ -1414,7 +1419,8 @@ def run(reader, job, res, model):
         return out
     first = critical(res["spec"])
     checks = [against_table(first, n, where) for where, n in
-              standard_matches(job.get("package"), res["spec"].get("name"), job.get("search_package"))]
+              standard_matches(job.get("bom_package", job.get("package")), res["spec"].get("name"),
+                                               job.get("search_package"))]
     strong = [c for c in checks if len(c["compared"]) >= 2]
     held = None if checks else held_anyway(reader, job, res)
     if held:                                          # the librarian holds it whatever a second read says: not paid for
@@ -1425,7 +1431,7 @@ def run(reader, job, res, model):
         checks.append(land)
     # a table has the package's common numbering, not the maker's: a read that placed its pins is always read again
     if mode == "always" or not strong and not (land and land["status"] == "agreed") or first.get("sides"):
-        checks.append(second_read(reader, job, first, first_pins, model))
+        checks.append(second_read(reader, job, first, first_pins, model, **({"own_only": True} if filed else {})))
     # a table check too weak to stand alone (one field, e.g. only the pin count of a pad-table entry) can hold a part
     # but cannot accept it: when the second read could not be made, the part stays unchecked
     standard = _settle_turn(checks) or _settle_tab(checks, res["spec"], first_pins, job.get("package"))
@@ -1486,9 +1492,24 @@ def run(reader, job, res, model):
         out["pads"] = PADS_UNCHECKED
     if first_pins:
         out["pins"] = pins_status(checks)
+    if filed:                                         # a second read compares only the balls the datasheet names: the
+        out["pins"] = "file"                          # file's names wait for a person (datasheet.pinout_file)
+        out["pins_file"] = filed
     if standard:
         out["standard"] = standard
     return out
+
+
+def read_pins(job, res):
+    """The read's pin table as [(num, name)], to compare with a second read: the pins the datasheet itself names. A
+    merged pad's symbol has one pin for the leads joined to the pad (datasheet.merge_pins): the table as read; a
+    symbol whose pins came from the maker's pin-out file (datasheet.Reader._pinout_pins): the few the datasheet
+    named, never the file's (a second read of the same datasheet names only those)."""
+    side = res.get("sidecar") or {}
+    if side.get("pinout_file"):
+        return pdf_bars(job, [(str(n), str(s or "")) for n, s in side.get("pins_own") or []])
+    read = side.get("pins") if side.get("merged_pins") else None
+    return pdf_bars(job, [(p["num"], p["name"]) for p in (read or (res.get("symbol") or {}).get("pins") or [])])
 
 
 def uncompared(first, checks):
@@ -1565,6 +1586,7 @@ def pins_status(checks):
 
 
 PINS_UNCHECKED = "pin names not compared with any second source (only the package was checked)"
+PINS_FILE = "pin names from the maker's pin-out file (a second read compares only the balls the datasheet names)"
 
 
 SWAPPED = "the same with length and width swapped"
@@ -1693,7 +1715,8 @@ def summary_line(rec):
     """One line for review lists: what was compared with what, and every value on both sides."""
     if not rec:
         return "not cross-checked"
-    tail = (f"; {PINS_UNCHECKED}" if rec.get("pins") == "unchecked" else "") + \
+    tail = (f"; {PINS_UNCHECKED}" if rec.get("pins") == "unchecked" else f"; {PINS_FILE}" if rec.get("pins") == "file"
+            else "") + \
         (f"; held: {rec['pads']}" if rec.get("pads") else "") + \
         (f"; {uncompared_line(rec)}" if rec.get("uncompared") or rec.get("unresolved") else "")
     if rec["status"] == "skipped":
@@ -1731,7 +1754,8 @@ def report_md(rec):
             "self-checked": "self-checked only (no independent second source)", "skipped": "not needed"}.get(rec["status"], rec["status"])
     out = ["", f"## Cross-check: {word}", "", f"Setting: [datasheet] cross_check = {rec['mode']}", ""]
     pins = ["", f"Symbol pin names: {PINS_UNCHECKED}. **Check them against the datasheet's pin table.**"] \
-        if rec.get("pins") == "unchecked" else []
+        if rec.get("pins") == "unchecked" else ["", f"Symbol pin names: {PINS_FILE}. **Check them against the file.**"] \
+        if rec.get("pins") == "file" else []
     if rec["status"] == "skipped":
         return out + [rec.get("why") or ""] + pins
     for c in rec.get("checks") or []:
