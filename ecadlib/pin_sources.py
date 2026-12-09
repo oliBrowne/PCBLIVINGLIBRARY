@@ -226,23 +226,39 @@ class _Turned:
         return type("Placed", (), {"get": staticmethod(lambda: m)})()
 
 
-def visual_bars(pdf_bytes, pages):
-    """pin_text.bar_rows for the page's printed lines: {page: lines}, each line its words left to right, [(x, word,
-    barred)], the words as visual_texts splits them (bar_rows takes pdfium's own words, which follow the content
-    stream: a column of pin numbers written in one go is one word there, '12345678', and the bar over a name on the
-    row of pin 6 is then not found). barred as bar_rows says it: a thin line drawn over the word (over its own letters
-    when a smaller subscript follows), a font that draws the bar, or overline characters in the text. {} when the
-    PDF cannot be read."""
+_BARS = {}                # (sha256 of a PDF, page) -> bar_words' lines of that page (the last pages asked for)
+
+
+def bar_words(pdf_bytes, pages):
+    """{page: lines} for the 1-based pages: each printed line its words left to right, [(x, word, barred, over)], the
+    words as visual_texts splits them (pin_text.bar_rows takes pdfium's own words, which follow the content stream: a
+    column of pin numbers written in one go is one word there, '12345678', and the bar over a name on the row of pin 6
+    is then not found).
+    barred: as bar_rows says it of the whole word: a thin line drawn over it (over its own letters when a smaller
+    subscript follows), a font that draws the bar, or overline characters in the text.
+    over: for each character of the word, does a drawn line run over its middle (a line just above the word and no
+    longer than the word allows: a table's rule runs far past)? A bar over ONE function of a name ('ALERT/TACH' with
+    the bar over ALERT) is in `over` only: `barred` is about the whole word.
+    A page that cannot be read is left out, {} when the PDF cannot be opened: its bars are then not known, which is
+    not the same as 'no bar drawn'."""
+    import hashlib
+    try:
+        sha = hashlib.sha256(bytes(pdf_bytes)).hexdigest()
+    except Exception:
+        return {}
+    want = [p for p in pages if isinstance(p, int)]
+    out = {p: _BARS[(sha, p)] for p in want if (sha, p) in _BARS}
+    if len(out) == len(want):
+        return out
     try:
         import ctypes
         from . import pdf_overline as OV
         doc, raw = _open(pdf_bytes)
     except Exception:
-        return {}
-    out = {}
+        return out
     try:
-        for p in pages:
-            if not isinstance(p, int) or not 1 <= p <= len(doc):
+        for p in want:
+            if p in out or not 1 <= p <= len(doc):
                 continue
             try:
                 page = doc[p - 1]
@@ -255,10 +271,22 @@ def visual_bars(pdf_bytes, pages):
                     raw.FPDFText_GetFontInfo(tp.raw, k, buf, 256, ctypes.byref(flags))
                     return bool(OV.FONT_BAR.search(buf.value.decode("latin-1", "replace")))
 
+                def boxes(word):
+                    return [_framed(tp.get_charbox(ch[5]), frame) for ch in word]
+
                 def under(word):
-                    box = [_framed(tp.get_charbox(ch[5]), frame) for ch in word]
+                    box = boxes(word)
                     held = type("Boxes", (), {"get_charbox": staticmethod(lambda i: box[i])})
                     return bool(box) and OV._under_bar(held, drawn, 0, len(box))
+
+                def over(word):
+                    box = boxes(word)
+                    left, right = min(b[0] for b in box), max(b[2] for b in box)
+                    top, bot = max(b[3] for b in box), min(b[1] for b in box)
+                    high = max(top - bot, 1.0)
+                    near = [q for q in drawn if q[2] - q[0] <= 1.2 * (right - left) + 4.0
+                            and top - 0.3 * high <= q[1] <= top + 0.8 * high]
+                    return tuple(any(q[0] <= (b[0] + b[2]) / 2 <= q[2] for q in near) for b in box)
                 lines = []
                 for ln in _lines(chars):
                     row = []
@@ -266,22 +294,33 @@ def visual_bars(pdf_bytes, pages):
                         text = "".join(ch[4] for ch in word)
                         core = [ch for ch in word if ch[4] not in "̅¯"]
                         if not re.search(r"[A-Za-z0-9]", text) or not core:
-                            row.append((word[0][0], text, False))
+                            row.append((word[0][0], text, False, (False,) * len(text)))
                             continue
                         head = next((k for k, ch in enumerate(core) if ch[3] < 0.9 * core[0][3]), len(core))
                         barred = bool(re.search("[̅¯]", text)) or all(font_bar(ch[5]) for ch in core) \
                             or bool(drawn) and under(core) \
                             or bool(drawn) and 0 < head < len(core) and all(ch[3] < 0.9 * core[0][3] for ch in core[head:]) \
                             and under(core[:head])
-                        row.append((word[0][0], re.sub("[̅¯]", "", text) if barred else text, barred))
+                        if barred or len(core) != len(word):
+                            text = "".join(ch[4] for ch in core)
+                        row.append((word[0][0], text, barred, over(core) if drawn else (False,) * len(core)))
                     if row:
                         lines.append(row)
                 out[p] = lines
+                if len(_BARS) > 24:
+                    _BARS.clear()
+                _BARS[(sha, p)] = lines
             except Exception:
                 continue
     finally:
         doc.close()
     return out
+
+
+def visual_bars(pdf_bytes, pages):
+    """pin_text.bar_rows for the page's printed lines: {page: lines}, each line its words left to right, [(x, word,
+    barred)] (bar_words without the character-by-character part). {} when the PDF cannot be read."""
+    return {p: [[w[:3] for w in ln] for ln in lines] for p, lines in bar_words(pdf_bytes, pages).items()}
 
 
 def _visual(pdf_bytes, pins, kw):
@@ -715,6 +754,125 @@ def _crystal(pdf_bytes, pins, description):
     return {"status": "agreed", "pins": n, "page": got[1], "where": got[2], "via": "the page's text"}
 
 
+# ---------------------------------------------------------------- a bar over ONE function of a name
+# pin_text compares a name's active-low mark as a whole (_marks: 'the word has a bar or it has none'). A pin with two
+# functions is printed 'ALERT/TACH' with the bar over ALERT only (EMC2101, review 2026-12-09 CRITICAL 1): no bar over
+# the WORD, so a read that lost the bar agreed. What a further reader agreed with is therefore compared once more,
+# function by function ('/' separates them), against the bars its page draws (bar_words).
+def _name_parts(name, names=()):
+    """A symbol pin name's functions as [(name to compare, marked active low?)]: '~{ALERT}/TACH' is ALERT (marked)
+    and TACH (not); one mark over the whole name (~{CS/SS}, /EN, RESET#) marks every function."""
+    from .eval.score import active_low
+    from .house_style import pin_low
+    s = str(name or "").strip()
+    if active_low(s, names):
+        return [(PT.norm_name(p), True) for p in pin_low(s)[0].split("/") if PT.norm_name(p)]
+    pieces, depth = [""], 0
+    for c in s:
+        if c == "/" and not depth:
+            pieces.append("")
+            continue
+        depth += (c == "{") - (c == "}" and depth > 0)
+        pieces[-1] += c
+    out = []
+    for piece in pieces:
+        low = active_low(piece)
+        out += [(PT.norm_name(p), low) for p in (pin_low(piece)[0] if low else piece).split("/") if PT.norm_name(p)]
+    return out
+
+
+def _word_parts(text, barred, over):
+    """A printed word's functions (bar_words: its text, is the whole word barred, each character under a line?) as
+    [(name to compare, state)]: True when a bar is over every letter and digit of that function (or it is printed
+    with a mark of its own: EN#, nCS), False when over none, None when over some of them (what that marks is not
+    known)."""
+    from .eval.score import active_low
+    out, at = [], 0
+    for part in str(text).split("/"):
+        hit = [barred or bool(over[k]) for k in range(at, min(at + len(part), len(over))) if text[k].isalnum()]
+        at += len(part) + 1
+        name = PT.norm_name(part.strip(",;:()"))
+        if name:
+            out.append((name, True if hit and all(hit) or active_low(part.strip(",;:()")) else False if not any(hit) else None))
+    return out
+
+
+def _row_parts(lines, name, num):
+    """The states (_word_parts) of each copy of `name` printed by pin `num`'s number: on a line of bar_words, the
+    copies nearest the number, within three words of it (as pin_text._drawn_low finds a pin's row)."""
+    target, out = PT.norm_name(name), []
+    for line in lines:
+        at = [i for i, w in enumerate(line) if str(num) in PT._numbers(PT._bar_num(w[1]))]
+        mine = [(min(abs(i - k) for k in at), w) for i, w in enumerate(line)
+                if at and i not in at and PT.norm_name(w[1].strip(",;:()")) == target]
+        near = min((d for d, _ in mine), default=9)
+        if near <= 3:
+            out += [[state for _, state in _word_parts(*w[1:])] for d, w in mine if d == near]
+    return out
+
+
+def _part_bars(pins, lines):
+    """The bars a page draws over PART of a word (bar_words' lines) against the symbol's pins -> None when nothing is
+    in doubt, else (is it a doubt about the read?, why):
+      - a word a line covers only in part, which is a pin's name or holds one as a function (or one of a pin's
+        functions): unless it is that pin's whole name and the bar is over exactly the functions the symbol marks,
+        the page draws a mark the symbol does not have (a doubt), whichever line of the page prints it;
+      - a symbol pin with a mark on one function only ('~{ALERT}/TACH'): the row of its number must print the name
+        with the bar over exactly those functions, every copy the same; else its mark is not confirmed (no doubt:
+        as pin_text._marks leaves a barred name the page shows no bar for)."""
+    from .eval.score import active_low
+    names = [nm for _, nm in pins]
+    mine = [(str(n).strip(), nm, _name_parts(nm, names)) for n, nm in pins if PT.norm_name(nm)]
+    for line in lines:
+        for _, text, barred, over in line:
+            if barred or not any(o for o, c in zip(over, text) if c.isalnum()):
+                continue
+            parts = _word_parts(text, barred, over)
+            forms = {nm for nm, _ in parts} | {"".join(nm for nm, _ in parts)}
+            for n, name, want in mine:
+                if not forms & ({nm for nm, _ in want} | {PT.norm_name(name)}) or parts == want:
+                    continue
+                marked = "".join(c if o else "_" for c, o in zip(text, over))
+                return True, f"a bar is drawn over part of '{text}' ({marked}), and the symbol's pin {n} {name} " \
+                             "does not mark that part active low"
+    for n, name, want in mine:
+        if len(want) < 2 or not any(low for _, low in want) or active_low(name, names):
+            continue
+        seen = _row_parts(lines, name, n)
+        if not seen or any(got != [low for _, low in want] for got in seen):
+            return False, f"the symbol marks one function of pin {n} {name} active low, and the row of pin {n} does " \
+                          "not print the name with a bar over just that function"
+    return None
+
+
+def _pages(v):
+    """The page(s) of a further reader's agreement: a table read over two pages names both in its 'where'."""
+    m = re.search(r"\(pages (\d+) and (\d+)\)", str(v.get("where") or ""))
+    return [int(m.group(1)), int(m.group(2))] if m else [v.get("page")]
+
+
+def _bars_agree(pdf_bytes, v, pins):
+    """A further reader's agreement `v` against the bars drawn over part of a name on its page(s) (_part_bars) ->
+    None when it stands, else the verdict in its place: 'unchecked', with a doubt when the page draws a bar the
+    symbol lacks. A page whose bars cannot be read confirms nothing."""
+    pages = _pages(v)
+    try:
+        seen = bar_words(pdf_bytes, pages)
+        if any(p not in seen for p in pages):
+            return {"status": "unchecked", "page": pages[0],
+                    "why": f"the bars drawn on PDF page {pages[0]} could not be read, so its active-low marks are not known"}
+        got = _part_bars([(str(n).strip(), str(nm or "").strip()) for n, nm in pins or ()], [ln for p in pages for ln in seen[p]])
+    except Exception:
+        return {"status": "unchecked", "page": pages[0],
+                "why": f"the bars drawn on PDF page {pages[0]} could not be read, so its active-low marks are not known"}
+    if not got:
+        return None
+    out = {"status": "unchecked", "page": pages[0], "why": f"the pin numbers agree with page {pages[0]}, but {got[1]}"}
+    if got[0]:
+        out["doubt"] = True
+    return out
+
+
 READERS = (_visual, _device_column, _pin_lists)
 
 
@@ -761,7 +919,11 @@ def check_pdf(pdf_bytes, pins, pin_count=None, part=None, package=(), blank=Fals
         except Exception:                              # a reader that breaks confirms nothing
             continue
         if w and w.get("status") == "agreed" and not _another_devices(w, pins, part):
-            return w
+            held = _bars_agree(pdf_bytes, w, pins) if reader in READERS else None
+            if held is None:
+                return w
+            if held.get("doubt"):                      # the page draws a bar the symbol lacks: no reader may settle it
+                return held
     return v
 
 

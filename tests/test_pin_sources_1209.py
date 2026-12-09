@@ -167,6 +167,11 @@ def test_a_table_set_landscape_is_read_in_its_own_direction():
     assert "1 VDD Supply" in text and "PA0" not in text
 
 
+def NO_BARS(data, pages):
+    """bar_words of a page that is read and draws no bar (for the tests that give the page's text, not a PDF)."""
+    return {p: [] for p in pages}
+
+
 def _chars(text, x, y, size=10.0, wide=0.5):
     """Characters of a run of text as _page_chars gives them: advance boxes that touch, `wide` of the size each."""
     return [(x + k * wide * size, x + (k + 1) * wide * size, y, size, c) for k, c in enumerate(text)]
@@ -216,7 +221,7 @@ def test_only_an_agreement_of_a_further_reader_counts(monkeypatch):
         assert PS.check_pdf(b"%PDF", pins) == plain and not asked
     gap = {"status": "unchecked", "why": "page 3 names 1 of 3 pins"}
     monkeypatch.setattr(PT, "check_pdf", lambda *a, **k: dict(gap))
-    monkeypatch.setattr(PS, "visual_bars", lambda data, pages: {})
+    monkeypatch.setattr(PS, "bar_words", NO_BARS)
     assert PS.check_pdf(b"%PDF", pins)["status"] == "agreed" and asked
     # the printed lines say otherwise (pins 2 and 3 the other way round): the plain verdict, word for word
     six = pins + [("4", "FAN"), ("5", "GND"), ("6", "ALERT")]
@@ -232,6 +237,106 @@ def test_only_an_agreement_of_a_further_reader_counts(monkeypatch):
     monkeypatch.setattr(PS, "visual_texts", lambda data, limit=PS.PAGES: 1 / 0)
     assert PS.check_pdf(b"%PDF", pins) == gap
     assert PS.check_pdf(b"", pins)["status"] == "unchecked"
+
+
+# ---------------------------------------------------------------- a bar over ONE function of a name (ALERT/TACH)
+# Review 2026-12-09, CRITICAL 1: EMC2101's page 11 prints pin 6 as ALERT/TACH with a bar over ALERT only. A bar is
+# looked for over the whole word, so the page showed 'no bar' and a read that lost the bar was released.
+MULTI = [(n, "ALERT/TACH" if nm == "ALERT" else nm, d) for n, nm, d in ROWS]
+OVER_ALERT, OVER_TACH, OVER_BOTH = ("bar", 330, 362.2, 608.5), ("bar", 365.2, 392.2, 608.5), ("bar", 330, 392.2, 608.5)
+
+
+def _pin6(name, rows=MULTI):
+    return [(n, name if n == "6" else nm) for n, nm, _ in rows]
+
+
+def _status(data, pins, **kw):
+    return PS.check_pdf(data, pins, pin_count=len(pins), blank=True, **kw)["status"]
+
+
+def test_a_bar_over_one_function_of_a_name_is_compared_function_by_function():
+    if not _has_pdfium():
+        return
+    page = _pdf(_by_column(MULTI, extra=[OVER_ALERT]))
+    row = [w for ln in PS.bar_words(page, [1])[1] for w in ln if w[1] == "ALERT/TACH"]
+    assert [(w[2], "".join("^" if o else "_" for o in w[3])) for w in row] == [(False, "^^^^^_____")], row
+    assert [(w, b) for _, w, b in PS.visual_bars(page, [1])[1][6]][:2] == [("6", False), ("ALERT/TACH", False)]
+    assert _status(page, _pin6("ALERT/TACH")) == "unchecked"          # the read that lost the bar: not confirmed
+    assert _status(page, _pin6("~{ALERT}/TACH")) == "agreed"          # the bar where the page draws it
+    assert _status(page, _pin6("ALERT/~{TACH}")) == "unchecked"       # over the other function
+    assert _status(page, _pin6("~{ALERT/TACH}")) == "unchecked"       # over both
+    # no bar on the page: a read that marks one function is not confirmed either
+    plain = _pdf(_by_column(MULTI))
+    assert _status(plain, _pin6("ALERT/TACH")) == "agreed"
+    assert _status(plain, _pin6("~{ALERT}/TACH")) == "unchecked"
+    assert _status(plain, _pin6("ALERT/~{TACH}")) == "unchecked"
+    # the bar over the second function, and over the whole name
+    second = _pdf(_by_column(MULTI, extra=[OVER_TACH]))
+    assert _status(second, _pin6("ALERT/~{TACH}")) == "agreed"
+    assert _status(second, _pin6("ALERT/TACH")) == "unchecked" and _status(second, _pin6("~{ALERT}/TACH")) == "unchecked"
+    whole = _pdf(_by_column(MULTI, extra=[OVER_BOTH]))
+    assert _status(whole, _pin6("~{ALERT/TACH}")) == "agreed"
+    assert _status(whole, _pin6("ALERT/TACH")) == "unchecked" and _status(whole, _pin6("~{ALERT}/TACH")) == "unchecked"
+
+
+def test_a_bar_over_some_letters_of_a_name_confirms_nothing():
+    """A stroke over part of a one-function name (ALE of ALERT), or over one function of a name the read gives only
+    in part: what it marks is not known. A stroke over part of a word that is no pin's name changes nothing."""
+    if not _has_pdfium():
+        return
+    some = _pdf(_by_column(extra=[("bar", 330, 349, 608.5)]))
+    assert _status(some, PINS) == "unchecked" and _status(some, _pin6("~{ALERT}", ROWS)) == "unchecked"
+    # the read names pin 4 FAN; the page prints FAN/PWM on the row of pin 4 ... and TACH/FAN with a bar over TACH on
+    # another line: a bar over part of a word that holds this pin's name
+    other = _pdf(_by_column(extra=[(72, 300, 10, "TACH/FAN"), ("bar", 72, 99, 308.5)]))
+    assert _status(_pdf(_by_column(extra=[(72, 300, 10, "TACH/FAN")])), PINS) == "agreed"
+    assert _status(other, PINS) == "unchecked"
+    # a word that is none of the read's names: nothing to do with its pins
+    assert _status(_pdf(_by_column(extra=[(72, 300, 10, "RD/WR"), ("bar", 72, 87, 308.5)])), PINS) == "agreed"
+
+
+@lite
+def test_bars_that_cannot_be_read_confirm_nothing(monkeypatch):
+    """The page's drawn bars are part of what a further reader compares: when they cannot be read (the reader breaks,
+    or gives nothing for the page), its agreement is not taken."""
+    if not _has_pdfium():
+        return
+    page = _pdf(_by_column())
+    assert _status(page, PINS) == "agreed"
+    real = PS.bar_words
+    monkeypatch.setattr(PS, "bar_words", lambda data, pages: {})
+    assert _status(page, PINS) == "unchecked"
+    monkeypatch.setattr(PS, "bar_words", lambda data, pages: 1 / 0)
+    assert _status(page, PINS) == "unchecked"
+    monkeypatch.setattr(PS, "bar_words", real)
+    assert _status(page, PINS) == "agreed"
+
+
+def test_pin_paragraphs_a_bar_over_one_function_is_compared_too():
+    if not _has_pdfium():
+        return
+    paras = [("ALERT/TACH (Pin 1): Interrupt or tachometer", 700), ("VIN (Pin 2): Supply", 680),
+             ("GND (Pin 3): Ground", 660), ("OUT (Pin 4): Output", 640)]
+    items = [(72, 720, 10, "PIN FUNCTIONS")] + [(72, y, 10, t) for t, y in paras]
+    pins = [("1", "ALERT/TACH"), ("2", "VIN"), ("3", "GND"), ("4", "OUT")]
+    low = [("1", "~{ALERT}/TACH")] + pins[1:]
+    plain, barred = _pdf(items), _pdf(items + [("bar", 72, 104.2, 708.5)])
+    assert _status(plain, pins) == "agreed" and _status(plain, low) == "unchecked"
+    assert _status(barred, low) == "agreed" and _status(barred, pins) == "unchecked"
+
+
+def test_a_read_that_lost_the_bar_over_one_function_is_not_released():
+    """The release gate itself (librarian.read_confirmed) on the EMC2101 shape: held without the bar, released with."""
+    if not _has_pdfium():
+        return
+    from ecadlib import librarian as L
+    page = _pdf(_by_column(MULTI, extra=[OVER_ALERT]))
+    res = lambda pins: {"needs_review": [], "spec": {"pin_count": 8}, "symbol": {"pins": [{"num": n, "name": nm} for n, nm in pins]}}
+    job = {"data": page, "part": "EMC2101-R-ACZL-TR", "search_description": "IC FAN CTRLR I2C/SMBUS 8MSOP"}
+    assert L.read_confirmed(res(_pin6("ALERT/TACH")), job, ["symbol"]) is None
+    assert L.read_confirmed(res(_pin6("ALERT/TACH")), job, ["symbol"], drawn=lambda: {"status": "agreed", "why": "x", "pages": [1]}) is None
+    why = L.read_confirmed(res(_pin6("~{ALERT}/TACH")), job, ["symbol"])
+    assert why and "8 pins agree with the pin table on PDF page 1" in why, why
 
 
 # ---------------------------------------------------------------- rule 2: one number column per device of a family
@@ -459,6 +564,7 @@ def test_a_part_read_drawing_does_not_hide_the_pin_list(monkeypatch):
     monkeypatch.setattr(PT, "check_pdf", lambda *a, **k: dict(false))
     monkeypatch.setattr(PT, "page_texts", lambda data, limit=80: {12: LTC})
     monkeypatch.setattr(PT, "bar_rows", lambda data, pages: {})
+    monkeypatch.setattr(PS, "bar_words", NO_BARS)
     monkeypatch.setattr(PS, "visual_texts", lambda data, limit=PS.PAGES: {})
     monkeypatch.setattr(PT, "page_figures", lambda data, limit=80: [(2, PART_READ)])
     v = PS.check_pdf(b"%PDF", LTC_PINS, pin_count=8, part="LTC6655BHMS8-2.5#PBF", blank=True)
@@ -517,7 +623,7 @@ def test_a_further_readers_table_titled_for_another_device_is_not_confirmed(monk
     name for name. The table's own title says whose it is."""
     monkeypatch.setattr(PT, "check_pdf", lambda *a, **k: {"status": "unchecked", "why": "page 6 names 4 of 6 pins"})
     monkeypatch.setattr(PS, "visual_texts", lambda data, limit=PS.PAGES: {6: TWO_TABLES})
-    monkeypatch.setattr(PS, "visual_bars", lambda data, pages: {})
+    monkeypatch.setattr(PS, "bar_words", NO_BARS)
     monkeypatch.setattr(PS, "visual_lines", lambda data, pages: {})
     monkeypatch.setattr(PT, "page_texts", lambda data, limit=80: {})
     assert PT.check({6: TWO_TABLES}, UCC12, part="UCC27511DBVR")["status"] == "agreed"     # what the text check says
@@ -554,7 +660,7 @@ def _crystal_on(monkeypatch, texts, runs=None):
     monkeypatch.setattr(PT, "page_texts", lambda data, limit=80: dict(texts))
     monkeypatch.setattr(PT, "glyph_runs", lambda data, *a: [(page, list(runs)) for page in texts] if runs else [])
     monkeypatch.setattr(PS, "visual_texts", lambda data, limit=PS.PAGES: {})
-    monkeypatch.setattr(PS, "visual_bars", lambda data, pages: {})
+    monkeypatch.setattr(PS, "bar_words", NO_BARS)
     monkeypatch.setattr(PS, "visual_lines", lambda data, pages: {})
     return lambda pins, description="CRYSTAL 16.0000MHZ 9PF SMD": PS.check_pdf(
         b"%PDF", pins, pin_count=len(pins), blank=True, description=description)
