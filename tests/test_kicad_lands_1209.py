@@ -212,3 +212,72 @@ def test_the_nr_type_is_checked_with_kicads_nr_land_when_both_print_the_series(t
     res, st = _run(tmp_path, monkeypatch, built, {"Inductor_SMD:L_Taiyo-Yuden_NR-40xx": NR40.replace("NR series", "")},
                    pdf=_pdf("SMD Power Inductors (NR series S type)"), **kw)
     assert res["cross_check"]["status"] == "self-checked", st["tried"]
+
+
+# 2. A connector's symbol that names its pins only by their own numbers (S5 NUMONLY): when those are exactly the land's
+#    numbered pads it claims nothing a datasheet could contradict, so its symbol half is confirmed once the footprint
+#    half is. It lets through a symbol poorer than the datasheet, never a wrong one.
+CONN = "Components/Connectors"
+KK = "Headers & Wire Housings KK 254 Solid Header, Vert., w/ Friction Lock, 4 Pos., 2.54 m Matte Tin (Sn) Pltg"
+NUM4 = [(str(i), str(i)) for i in range(1, 5)]
+
+
+def test_a_numbers_only_header_symbol_on_its_own_pads_makes_no_claim():
+    assert L.numbered_only(NUM4, {"1", "2", "3", "4"}, KK, CONN, "datasheet:https://x/22-23-2041.pdf")
+    dual = [(str(i), str(i)) for i in range(1, 7)]
+    assert L.numbered_only(dual, set("123456"), "CONN HEADER VERT 6POS 2.54MM", CONN, "datasheet:x.pdf")
+    df40 = [(str(i), str(i)) for i in range(1, 31)]
+    assert L.numbered_only(df40, {str(i) for i in range(1, 31)}, "CONN RCPT 30POS SMD GOLD", CONN,
+                           "kicad:Connector_Hirose_DF40:Hirose_DF40C-30DS-0.4V_2x15_P0.4mm")
+    # KiCad's mounting pads ('MP') are no contacts; a blank name is no claim either
+    assert L.numbered_only([("1", ""), ("2", "")], {"1", "2", "MP"}, "CONN HEADER SMD 2POS 1MM", CONN,
+                           "kicad:Connector_JST:JST_SH_SM02B-SRSS-TB_1x02-1MP_P1.00mm_Horizontal")
+
+
+def test_a_symbol_that_names_a_pin_or_misses_a_pad_is_not_confirmed_so():
+    named = [("1", "VCC"), ("2", "2"), ("3", "3"), ("4", "GND")]
+    assert L.numbered_only(named, set("1234"), KK, CONN, "datasheet:x.pdf") is None      # for the pin table
+    swapped = [("1", "2"), ("2", "1"), ("3", "3"), ("4", "4")]                               # a number named as another
+    assert L.numbered_only(swapped, set("1234"), KK, CONN, "datasheet:x.pdf") is None
+    assert L.numbered_only(NUM4, set("12345"), KK, CONN, "datasheet:x.pdf") is None        # one pad more than pins
+    assert L.numbered_only(NUM4, set("123"), KK, CONN, "datasheet:x.pdf") is None          # one pin more than pads
+    assert L.numbered_only(NUM4, {"1", "2", "3", "4", "SH"}, KK, CONN, "datasheet:x.pdf") is None   # a shield pad
+    assert L.numbered_only(NUM4 + [("4", "4")], set("1234"), KK, CONN, "datasheet:x.pdf") is None   # a number twice
+    assert L.numbered_only([], set(), KK, CONN, "datasheet:x.pdf") is None
+
+
+def test_only_a_plain_connector_symbol_makes_no_claim():
+    two = [("1", "1"), ("2", "2")]
+    # a two-terminal polarised part (a battery holder filed with the connectors, J68 at the BOM), a relay, a switch
+    assert L.numbered_only(two, {"1", "2"}, "BATTERY HOLDER 18650 SMD", CONN,
+                           "kicad:Battery:BatteryHolder_Keystone_1042_1x18650") is None
+    assert L.numbered_only(two, {"1", "2"}, "CONN HEADER BATTERY 2POS", CONN, "datasheet:x.pdf") is None
+    six = [(str(i), str(i)) for i in (1, 2, 5, 6, 9, 10)]
+    assert L.numbered_only(six, {"1", "2", "5", "6", "9", "10"}, "Low Signal Relays - PCB ThruHole SPDT",
+                           "Components/Misc", "datasheet:x.pdf") is None
+    assert L.numbered_only(NUM4, set("1234"), "SWITCH TACTILE SPST-NO 0.05A 24V", "Components/Misc",
+                           "datasheet:x.pdf") is None
+    # a connector whose contacts have roles: a power jack, a USB or card socket
+    assert L.numbered_only([("1", "1"), ("2", "2"), ("3", "3")], set("123"), "CONN PWR JACK 2X5.5MM SOLDER", CONN,
+                           "datasheet:x.pdf") is None
+    assert L.numbered_only(NUM4, set("1234"), "Memory Card Connectors microSD", CONN, "datasheet:x.pdf") is None
+    # not filed as a connector, or the description names none, or KiCad's land is no connector's
+    assert L.numbered_only(NUM4, set("1234"), KK, "Components/ICs", "datasheet:x.pdf") is None
+    assert L.numbered_only(NUM4, set("1234"), "", CONN, "datasheet:x.pdf") is None
+    assert L.numbered_only(NUM4, set("1234"), KK, CONN, "kicad:Package_SO:SOIC-4_4.55x2.6mm_P1.27mm") is None
+    assert L.numbered_only(NUM4, set("1234"), KK, CONN, "easyeda:C12345") is None
+
+
+@lite
+def test_plain_symbol_reads_the_parts_own_land(tmp_path):
+    r = L.Run.__new__(L.Run)
+    r.out = tmp_path
+    (tmp_path / "x.kicad_mod").write_text(_pads(*[(str(i), i * 2.54, 0, 1.7, 2.0) for i in range(1, 5)]),
+                                          encoding="utf-8")
+    st = {"footprint": {"source": "datasheet:x.pdf", "kicad_mod": "x.kicad_mod"}, "folder": CONN,
+          "found": {"description": (KK, "mouser")}}
+    res = {"symbol": {"pins": [{"num": n, "name": nm} for n, nm in NUM4]}}
+    assert r.plain_symbol(st, res, {"search_description": ""}, ["footprint", "symbol"])
+    assert r.plain_symbol(st, res, {"search_description": ""}, ["footprint"]) is None       # no symbol built
+    res3 = {"symbol": {"pins": [{"num": n, "name": nm} for n, nm in NUM4[:3]]}}
+    assert r.plain_symbol(st, res3, {"search_description": ""}, ["footprint", "symbol"]) is None

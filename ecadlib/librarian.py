@@ -2996,6 +2996,19 @@ class Run:
                            f"{v.get('where', 'pin table')} on page {v['page']} of {link}")
         return True
 
+    def plain_symbol(self, st, res, job, got):
+        """numbered_only for the symbol this read built, on the land the part was given -> the reason, or None (no
+        symbol built, no land file, or not a plain connector's numbers-only symbol)."""
+        if "symbol" not in (got or ()) or not st.get("footprint"):
+            return None
+        pads = self.pad_numbers(st)
+        if pads is None:
+            return None
+        pins = [(q.get("num"), q.get("name")) for q in (res.get("symbol") or {}).get("pins") or ()]
+        desc = " ".join(str(x or "") for x in (job.get("search_description"),
+                                               (st.get("found", {}).get("description") or ("",))[0]))
+        return numbered_only(pins, pads, desc, st.get("folder"), (st.get("footprint") or {}).get("source"))
+
     def land_symbol(self, st, fp_src, pads, designator, desc):
         """KiCad's own generic symbol for one of KiCad's own lands -> ('Lib:Name', chain, why) or None. Three cases, all
         with nothing left to choose: a USB / HDMI connector, whose land's pads carry the standard's contact names (A1 ..
@@ -4520,6 +4533,52 @@ def land_symbol_fits(filters, pins, pads, land_ref):
     exactly the land's pads."""
     from .resolve import _filter_hit
     return bool(pins) and set(pins) == set(pads) and _filter_hit(filters, land_ref)
+
+
+# A part the part search calls a plain connector: a header, socket, receptacle or plug of contacts that are only
+# positions (wire-to-board, board-to-board, FPC, terminal block) ...
+PLAIN_CONNECTOR = re.compile(r"(?i)\bCONN\b|\bCONNECTORS?\b|\bHEADERS?\b|\bRCPT\b|\bRECEPTACLE|\bSOCKET|WIRE HOUSING|"
+                             r"\bPLUG\b|TERMINAL BLOCK")
+# ... and not a part whose contacts have roles the symbol would have to name: a polarised or powered part, a switch,
+# relay or other component, or an interface connector whose contacts the standard names (USB, card, jack, RJ45 ...)
+NAMED_CONTACTS = re.compile(r"(?i)BATTER|\bCELL\b|SWITCH|RELAY|\bLEDS?\b|DIODE|FUSE|BUZZER|TRANSDUCER|SPEAKER|MOTOR|"
+                            r"CRYSTAL|OSCILLATOR|TRANSISTOR|MOSFET|SENSOR|\bIC\b|REGULATOR|INDUCTOR|CAPACITOR|RESISTOR|"
+                            r"POTENTIOMETER|TRIMMER|POLARI[SZ]ED|\bPOWER\b|\bPWR\b|\bJACK\b|BARREL|\bUSB\b|HDMI|\bCARD\b|"
+                            r"\bSIM\b|MEMORY|\bSD\b|MICROSD|\bRJ\d*|MODULAR|ETHERNET|AUDIO|COAX|\bRF\b|\bSMA\b|U\.FL|"
+                            r"\bD-?SUB\b|\bDVI\b|DISPLAYPORT|\bSATA\b|\bPCIE?\b|\bM\.2\b|\bDIMM\b|\bLAMP\b")
+
+
+def numbered_only(pins, pads, desc, folder, land_src=""):
+    """A datasheet read's symbol that names every pin only by its own number, for a plain connector, says nothing a
+    datasheet could contradict: when its pin numbers are exactly the numbered pads of the part's land, its symbol half
+    is confirmed once the footprint half is (S5 NUMONLY, 2026-12-09). It lets through a symbol poorer than the
+    datasheet (no contact functions), never a wrong one -> the reason, or None. pins: [(number, name)]; pads: the
+    land's pad numbers (pad_numbers); desc: the part search's description; folder: the plan folder; land_src: the
+    footprint's source ('kicad:Lib:Name', 'datasheet:...'). Refused unless every one holds:
+      - every pin's name is its own number (or blank), no number twice;
+      - the land's numbered pads are exactly those numbers, and its other pads are mounting pads ('MP') only;
+      - the part is a connector: the plan's Connectors folder (the BOM line's designator / category), the part
+        search's description names a header, socket, receptacle, plug or terminal block (PLAIN_CONNECTOR) and nothing
+        with named or polarised contacts (NAMED_CONTACTS: a battery holder, a switch, a relay, a power or audio jack,
+        a USB or card socket ...), and a KiCad land is in a Connector / TerminalBlock library."""
+    nums = [str(n or "").strip() for n, _ in pins or ()]
+    if not nums or len(set(nums)) != len(nums) or not all(nums):
+        return None
+    if any(str(nm or "").strip() not in ("", "~", n) for n, (_, nm) in zip(nums, pins)):
+        return None                                   # a pin named by function: for the pin table to check
+    pads = {str(p) for p in pads or ()}
+    if {p for p in pads if p != "MP"} != set(nums):
+        return None
+    if not str(folder or "").rstrip("/").endswith("Connectors") or not PLAIN_CONNECTOR.search(str(desc or "")) or \
+            NAMED_CONTACTS.search(str(desc or "")):
+        return None
+    src = str(land_src or "").split(":")
+    if src[0] == "kicad" and not (len(src) == 3 and src[1].startswith(("Connector", "TerminalBlock"))):
+        return None
+    if src[0] not in ("kicad", "datasheet"):
+        return None
+    return (f"the symbol names each of its {len(nums)} pins only by its own number, and those are exactly the land's "
+            "numbered pads: a plain connector's symbol, which claims nothing the datasheet could contradict")
 
 
 def resolve_standard(texts, case, device, kind, mpn, desc, **line):
