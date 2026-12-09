@@ -324,3 +324,56 @@ def test_a_lead_assignments_page_is_sent_to_the_drawing_read():
     pinout = ["Pin configuration (top view)", "1 VCC 8 VB"]
     data = pdf_lines([front, contents, filler, pinout, pinout, pinout])
     assert PD.pages(data, "IRS2186SPBF", packages=["SOIC-8_3.9x4.9mm_P1.27mm"]) == [4, 5, 6]
+
+
+# ---------------------------------------------------------------- the whole verdict (judge)
+def reading(labels, title="", notes=""):
+    """A drawing read of a two-row outline as pin_drawing.parse gives it: labels[0] is pin 1."""
+    n = len(labels)
+    terms = [{"number": str(k + 1), "label": labels[k], "side": "left", "position": k + 1} for k in range(n // 2)] + \
+            [{"number": str(n - k), "label": labels[n - 1 - k], "side": "right", "position": k + 1} for k in range(n // 2)]
+    return {"found": True, "title": title, "view": "top", "printed": True, "terminals": terms, "connections": {},
+            "notes": notes, "instructions": []}
+
+
+def verdict(read_labels, symbol, printed, packages=("SOIC-8_3.9x4.9mm_P1.27mm", "8-SOIC"), words=None, **kw):
+    """judge() of a symbol [(num, name)] against a read, on a page whose text layer prints the outline `printed`."""
+    words = outline(printed) if words is None else words
+    text = "\n".join(w[0] for w in words)
+    return PD.judge(reading(read_labels, **kw), symbol, "other", list(packages), data=b"%PDF", page_list=[1],
+                    texts={1: text}, placed=lambda m: PD.placed_names(b"", [1], m, words_of=page(words), dual=True))
+
+
+TINY16 = ["VDD", "PA4", "PA5", "PA6", "PA1", "PA2", "PA3", "GND"]
+
+
+def test_a_rail_matched_by_its_class_is_looked_for_as_the_drawing_spells_it():
+    """ATtiny1616: KiCad's symbol names the supply VCC, the outline prints VDD. The comparison already takes the two
+    for one pin (the symbol's only supply rail, the drawing's only one); the text check then asked the page for the
+    word 'VCC'. It now asks for the drawing's VDD, and that must stand by the pin."""
+    symbol = [(str(k + 1), s) for k, s in enumerate(["VCC"] + TINY16[1:])]
+    v = verdict(TINY16, symbol, TINY16)
+    assert v["status"] == "agreed", v
+    # the read and the symbol both have the rails the other way round: the page's own text refuses
+    turned = ["GND"] + TINY16[1:7] + ["VDD"]
+    v = verdict(turned, [(str(k + 1), s) for k, s in enumerate(["GND"] + TINY16[1:7] + ["VCC"])], TINY16)
+    assert v["status"] == "unchecked" and " by " in v["why"], v
+    # a page that prints neither spelling by the pin (the label is a curve): held
+    v = verdict(TINY16, symbol, ["SUPPLY"] + TINY16[1:])
+    assert v["status"] == "unchecked" and "VDD" in v["why"], v
+    # a symbol with two supply rails keeps them apart by their exact names: nothing is matched by class
+    two = [("1", "VCC"), ("2", "VDD")] + [(str(k + 1), s) for k, s in enumerate(TINY16) if k > 1]
+    v = verdict(["VDD", "VCC"] + TINY16[2:], two, ["VDD", "VCC"] + TINY16[2:])
+    assert v["status"] == "disagreed", v
+
+
+def test_a_symbol_without_the_bar_the_drawing_shows_disagrees():
+    drawn = ["RO", "/RE", "DE", "DI", "GND", "A", "B", "VCC"]            # the read writes a drawn bar as '/'
+    printed = ["RO", "RE", "DE", "DI", "GND", "A", "B", "VCC"]           # the text layer has the letters only
+    with_bar = [(str(k + 1), s) for k, s in enumerate(["RO", "~{RE}", "DE", "DI", "GND", "A", "B", "VCC"])]
+    assert verdict(drawn, with_bar, printed)["status"] == "agreed"
+    without = [(n, s.replace("~{RE}", "RE")) for n, s in with_bar]
+    v = verdict(drawn, without, printed)
+    assert v["status"] == "disagreed" and "pin 2" in v["why"], v
+    v = verdict(printed, with_bar, printed)                              # the bar the symbol has is not drawn
+    assert v["status"] == "disagreed" and "pin 2" in v["why"], v

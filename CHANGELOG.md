@@ -791,6 +791,12 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   is found by its pin. The PDF library gives a line-ending "-" as a special character, so the name read "D" plus an
   unreadable sign and the drawing was held with "43 of 44 names placed". The sign is read as "-" only where the
   library itself says it is a hyphen.
+- International Rectifier's "Lead Assignments" page is sent to the pinout drawing read (IR2104: the page was never
+  picked, and the read saw the package outline with no names).
+- Where a library symbol names its one supply rail VCC and the drawing prints VDD (ATtiny1616), the PDF's text is
+  asked for the drawing's spelling, and that word must stand by the pin. The comparison already took the two for one
+  pin; the text check then looked for a word the page does not print. With the rails the other way round the text
+  still refuses.
 
 ### Changed
 

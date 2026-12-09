@@ -460,6 +460,15 @@ def _same_class(a, b, names):
     return True
 
 
+def _by_class(kind, a, b, pins, mapping):
+    """The symbol's name a and the drawing's label b are one pin only by their class (same_pin's last resort,
+    _same_class: the symbol's one supply rail VCC is the drawing's VDD), not by their spelling."""
+    from .eval.score import active_low
+    names = ([str(s or "") for _, s in pins], list(mapping.values()))
+    return kind in ("other", "dual") and len(_alternates(a)) <= 1 and len(_alternates(b)) <= 1 \
+        and active_low(a, names[0]) == active_low(b, names[1]) and not names_agree(a, b) and _same_class(a, b, names)
+
+
 PAD_PIN = re.compile(r"[PADS]?GND|[PADS]?VSS|GNDPAD|EP|EPAD|PAD|EXPOSEDPAD|THERMALPAD")
 
 
@@ -1259,7 +1268,10 @@ def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=
         if texts is None and data is not None:
             from .pin_text import page_texts
             texts = page_texts(data)
-        miss = text_names(texts, page_list, pins, None if placed else data) if data is not None else \
+        # a rail the comparison took for the drawing's by its class (KiCad's VCC, the drawing's VDD: _same_class) is
+        # printed as the drawing spells it: that spelling is looked for, and placed by its pin below
+        spelt = [(n, mapping[n] if n in mapping and _by_class(kind, s, mapping[n], pins, mapping) else s) for n, s in pins]
+        miss = text_names(texts, page_list, spelt, None if placed else data) if data is not None else \
             "no PDF to check the names in"
         if not miss:
             miss = placed_names(data, page_list, mapping, dual=dual_row(packages) and len(mapping) % 2 == 0,
