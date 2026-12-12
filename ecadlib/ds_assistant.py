@@ -703,7 +703,11 @@ def handout(base, rid, pages=None, max_pages=6, text=True, schema=True, pictures
     n = len(page_pics)
     want = page_list(pages, n) if n else []
     if n and pages not in (None, "", []) and not want:
-        raise ValueError(f"pages {pages!r}: this read has pages 1-{n}")
+        dp = info.get("datasheet_pages")         # (a host asked for datasheet page 19 of a 6-page read, 2026-12-12)
+        held = f" (datasheet pages {', '.join(map(str, dp))})" if dp else ""
+        raise ValueError(f"pages {pages!r}: this read has pages 1-{n}{held}; ask for them by those numbers. "
+                         "A page outside this read can't be sent here: answer from these pages and leave out what "
+                         "they don't print; ecadlib asks a wider read with more pages when it needs one")
     send = want[:max_pages] if max_pages else want   # (asked-for pages too: the rest are offered, never all at once)
     rest = [p for p in want if p not in send]
     chosen = [f"page-{p:02d}.png" for p in send if f"page-{p:02d}.png" in page_pics]
