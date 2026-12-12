@@ -934,6 +934,7 @@ measurements on those sets, not a promise for your BOM: check parts before you b
 ### Fixed
 
 - A footprint whose datasheet read gives an unplated hole only as its diameter ("2x Ø0.65", USB4105's two pegs) is built with that hole: it failed with "a npth pad needs a drill" (free MCP batch).
+- A datasheet read that says a keep-out area ("No conductive traces in this area") is drawn without its size no longer sends the read back as a wider read of every page, which can only say the same (MCP test 2026-12-12: U.FL-R-SMT-1 got a 34-page read for it). The note places no pad, so it does not hold the copper; the part still waits for a person, who draws the area, and a note that names a copper field is still that field's.
 - A molded power inductor's printed body (Bourns SRP1265A, 13.5 x 12.5 mm) is no longer called a reading error. The molded family check allowed 1.0 to 9.0 mm, sized for tantalums and diodes, so the honest read was refused and sent back for every page (MCP test 2026-12-12). A coil now gets up to 25 mm; any other molded body keeps the old range.
 - **A free read that asks for a page it doesn't hold is told what to do.** A read holds a few picked pages,
   numbered 1-N. When your assistant asked for datasheet page 19 of a 6-page read, ecadlib said only "this read has
