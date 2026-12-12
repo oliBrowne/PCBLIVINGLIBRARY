@@ -58,7 +58,7 @@ def test_an_unsure_land_stays_held_under_the_makers_land():
 
 # ---------------------------------------------------------------- B: "pad" is not the exposed pad
 PAD_NOTES = ("pad (annular ring) diameter not printed", "pad numbering (pads not numbered on the drawing)",
-             "pad 4 X position not dimensioned", "body outline in the pad frame (housing position not dimensioned)",
+             "pad 4 X position not dimensioned",
              "pad 1 slot width not dimensioned", "Pad Y position relative to the holes",
              "pin 1 not marked; pad numbering taken from the top view")
 EP_NOTES = ("EP size not printed", "thermal pad dimensions (D2, E2) not legible", "exposed pad", "EPAD size",
@@ -72,6 +72,8 @@ def test_a_bare_pad_names_the_pads_and_only_exposed_pad_words_name_the_exposed_p
     for u in EP_NOTES:
         assert DR.named_field(u) == "exposed_pad", (u, DR.named_field(u))
     assert DR.named_field("no table found") == "" and DR.named_field("lead span blurred") == "lead_span"
+    # the outline placed in the pad frame is the outline's, not the pads' (MCP test 2026-12-12, test_outline_note_1212)
+    assert DR.named_field("body outline in the pad frame (housing position not dimensioned)") == "body_outline"
     # a pin NAME still says the exposed pad by "PAD" (crosscheck.names_differ excuses the EP pin's name)
     assert CC.ep_named("PAD") and CC.ep_named("GND PAD") and CC.ep_named("Exposed Pad") and not CC.ep_named("GND")
 
