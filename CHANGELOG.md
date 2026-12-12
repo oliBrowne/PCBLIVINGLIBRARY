@@ -933,6 +933,10 @@ measurements on those sets, not a promise for your BOM: check parts before you b
 
 ### Fixed
 
+- **A free read that asks for a page it doesn't hold is told what to do.** A read holds a few picked pages,
+  numbered 1-N. When your assistant asked for datasheet page 19 of a 6-page read, ecadlib said only "this read has
+  pages 1-6". It now names the datasheet pages the read holds and says to answer from them: ecadlib asks a wider read
+  with more pages when it needs one.
 - **A DPAK's 2.28 mm pitch counts as standard.** ST prints the DPAK lead pitch as 2.28 mm (STD25NF20). ecadlib's
   list of usual pitches had 2.29 mm, just past its tolerance, so a correct datasheet read was questioned as a unit or
   reading error and sent back for a wider read.
