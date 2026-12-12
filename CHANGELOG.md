@@ -933,6 +933,7 @@ measurements on those sets, not a promise for your BOM: check parts before you b
 
 ### Fixed
 
+- A molded power inductor's printed body (Bourns SRP1265A, 13.5 x 12.5 mm) is no longer called a reading error. The molded family check allowed 1.0 to 9.0 mm, sized for tantalums and diodes, so the honest read was refused and sent back for every page (MCP test 2026-12-12). A coil now gets up to 25 mm; any other molded body keeps the old range.
 - Datasheets: a custom or connector footprint whose pads the read placed itself (a pad table copied from the maker's land) is no longer released because a second read agreed on the body, pin count, pin names or pin sides: that check never looks at the pads. It now needs the land drawing's printed numbers to agree (or, for an exposed-pad table, a second read agreeing on every number the table was checked against); otherwise it is held for a look, and the review says why. Footprints built from a standard table instead, and land blocks (three numbers sizing a row of pads, already checked by the copper check), are unchanged. Found on Haiku 5.5 through Bedrock: SiT1533's pad 3 was read 0.2 mm wide at 0.9 where the drawing has 0.4 at 0.8, and the part was released.
 
 ### Added
