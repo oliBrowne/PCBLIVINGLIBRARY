@@ -2379,6 +2379,7 @@
 "key",
 "label",
 "labelled_datasheet",
+"land_spans",
 "land_unread",
 "lcsc_number",
 "legacy_schema_version",

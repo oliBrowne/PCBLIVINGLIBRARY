@@ -44,14 +44,17 @@ def h(o):
 # 2026-11-13: re-taken for the task text's connector line (datasheet.CONNECTOR_TASK), on purpose
 # 2026-12-07: re-taken for wire_schema()'s dims text, each name's whole package_schema.json description; with the
 # earlier first-sentence text put back, every request hashed to the earlier hashes, so nothing else changed.
-GOLDEN = {"build_sync": "f056d6de465f0623989c61ef8cd218ed3e618008472e2e639597a71ed3e24d0d",
-          "build_batch": "4619d4dfa9b242dd1940da0a9c69a2bb0fcb705ad27f45d379a0e25d86f6110b",
-          "build_url_haiku": "58d8a2c0c3f79009e84246042c5a709ab007e65d43958c53abce5c0775c1df51",
-          "reader_sync_calls": ["6d29406120f02920ccd9dbe50568c7109dec87c9e4b3334edd2d596ebb5ece36",
-                                "22d2246569a654fb329943322ddc65944e383e857ce3b2cdd91cd1acd4987aa1"],
+# 2026-12-12: land gains pad_outer_span / pad_inner_gap (_y), a span printed in place of C (datasheet.land_spans),
+# and the land description says when to give them; with the earlier package_schema.json put back, every request
+# hashed to the earlier hashes, so nothing else changed.
+GOLDEN = {"build_sync": "f819a17c989c887ad3f97ee7b56a69f09bdbd07728e5a647b4c48cadc72b8e53",
+          "build_batch": "846f8deaf6bc6aee21ded7b6eabd349a0d7312162537020f9f6cbb608b2c8832",
+          "build_url_haiku": "9b69555e3f758b420f88276501c09c889cf9080044c3a77e4e7e6f404af1c606",
+          "reader_sync_calls": ["1af29adcfaf5d8b31b9e15375d51e790b5ffbd81dd78f99ec866accca468d529",
+                                "f33067e10604c849d8649053c176452b3ab52bbe46c080a9956646ad414c987b"],
           "visual": "2617a48dcb947471108561ff7f8eabce190b1cb553e2d2c4cbf4ff3974a03181",
-          "batch_posts": ["5d8aded1d8f8fe47f3deece4785e0c0f696c845cd2cf6f3c3cd9324d53f0c37e",
-                          "6777ed6631f5e365ad8284c067c60f1f7386d9eb135d15a24cddf351b963fe9f"]}
+          "batch_posts": ["941def22c92e3684774a82d20fa5cfcd63eccc8474c67074e3508d653f5d5a72",
+                          "a33e3ed27d72611c211313c65e02175fc7c5e7928ce2fb47881013039af555f8"]}
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
 
 
