@@ -63,6 +63,11 @@ read the datasheets yourself through ecadlib." The assistant then works through 
 It repeats until `assistant_reads` says nothing is waiting. Some parts ask for a second read: the cross-check, which
 must be read afresh rather than copied from the first answer (a copied answer agrees with any mistake). Claude Code
 and Codex can hand that read to a sub-agent; in Claude Desktop, answering it in a new chat is the honest equivalent.
+When the second read agrees with the first, the part is built and released without waiting for you, but it is
+flagged in its review as "released on two agreeing reads by your assistant, not checked by a person", because both
+reads came from the same assistant and the same PDF. Compare it with the datasheet when you can. To have such parts
+wait for your look instead, set `agreeing_reads = "hold"` under `[datasheet]`. A second read that disagrees always
+holds the part.
 A third kind of read, `pins`, asks what the pinout drawing shows, to confirm the symbol.
 A read of kind `wider` is a part asked again with more pages, because its answer left something out or failed a
 check. It is not asked when more pages cannot help: a maker's land that fails the land check on a page already read,

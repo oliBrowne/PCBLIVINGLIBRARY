@@ -72,6 +72,7 @@ SETTINGS = {"model": MODEL, "effort": "high", "api_key_env": "ANTHROPIC_API_KEY"
             "escalate": True, "max_attempts": 4,            # pages / model per part: ecadlib.ds_route
             "zoom_drawings": False,                         # close-ups of the drawing pages: zoom_blocks()
             "cross_check": "auto", "cross_check_model": "",  # second source before a footprint is accepted: ecadlib.crosscheck
+            "agreeing_reads": "release",          # your assistant's two agreeing reads: release, flagged | hold (crosscheck)
             "pin_drawing_check": "auto",          # a pinout drawn as a picture: ecadlib.pin_drawing
             "folder": "",                                   # PDFs a person downloaded, <MPN>.pdf: tried before any link
             "archive": True,                                # no link gave a PDF: the Internet Archive's copy (ecadlib.ds_archive)

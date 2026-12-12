@@ -3827,6 +3827,10 @@ class Run:
                 st["review"].append(line)
         if checked:                                   # an independent source agrees: released with no person's look
             st["tried"].append(f"datasheet reader output ({', '.join(got)}) confirmed: {checked}")
+            if AGREEING in checked:                   # or your assistant's two agreeing reads: released, flagged
+                st["review"].append(f"datasheet read: {AGREEING_FLAG}")
+                if st.get("cross_check"):             # and the plan records it: item["cross_check"]["released_on"]
+                    st["cross_check"]["released_on"] = "agreeing reads"
             st["review"].extend(f"datasheet read: {r}" for r in res["needs_review"])
         else:
             st["verify"].append(f"datasheet reader output ({', '.join(got)}): compare with {url or where}; "
@@ -4583,6 +4587,13 @@ def polarity_unmarked(symbol, res, got):
             "(the read did not say the part is polarized)")
 
 
+# a release on your assistant's own two agreeing reads (Oliver 2026-12-12: "yes they can skip i think but flag it but
+# pass it"): what read_confirmed says, and the flag the part carries so a person can look at it later
+AGREEING = "your assistant's own second read"
+AGREEING_FLAG = ("released on two agreeing reads by your assistant, not checked by a person: compare it with the "
+                 "datasheet when you can ([datasheet] agreeing_reads = \"hold\" waits for your look instead)")
+
+
 def read_confirmed(res, job, got, drawn=None):
     """Why a datasheet read may be released with no person's look, or None (it waits for one). Every half the read
     built must be confirmed by a source independent of the read itself (never a confidence score):
@@ -4597,12 +4608,16 @@ def read_confirmed(res, job, got, drawn=None):
     if "footprint" in got or any(g.startswith("footprint") for g in got):
         cc = res.get("cross_check") or {}
         if cc.get("status") != "agreed":
-            return None
-        src = [c for c in cc.get("checks") or () if c.get("status") == "agreed" and c.get("via") != "the read's package name"
-               and not c.get("same_pages")]                # (your assistant's own second read is not what agreed)
-        how = src and (src[0].get("via") or src[0].get("source"))
-        why.append("footprint agrees with " + ((f"{src[0].get('against')}" + (f" ({how})" if how and how not in
-                                                str(src[0].get("against")) else "")) if src else "the cross-check"))
+            if not cc.get("agreeing_reads"):
+                return None
+            why.append(f"footprint agrees with {AGREEING} ({cc['agreeing_reads']})")
+        else:
+            src = [c for c in cc.get("checks") or () if c.get("status") == "agreed"
+                   and c.get("via") != "the read's package name" and not c.get("same_pages")]
+            # (your assistant's own second read is not what agreed)
+            how = src and (src[0].get("via") or src[0].get("source"))
+            why.append("footprint agrees with " + ((f"{src[0].get('against')}" + (f" ({how})" if how and how not in
+                                                    str(src[0].get("against")) else "")) if src else "the cross-check"))
     if "symbol" in got:
         from . import pin_text as PT
         pins = [(q.get("num"), q.get("name")) for q in (res.get("symbol") or {}).get("pins") or ()]
@@ -4612,14 +4627,20 @@ def read_confirmed(res, job, got, drawn=None):
         v = few_named(PT.check_pdf(data, pins, pin_count=(res.get("spec") or {}).get("pin_count"), blank=True), pins)
         if v["status"] == "agreed":
             why.append(f"{v['pins']} pins agree with the {v.get('where', 'pin table')} on PDF page {v['page']} (text layer)")
+        elif v["status"] == "unchecked" and not v.get("doubt") and (res.get("cross_check") or {}).get("pins_reads") \
+                == "agreed":
+            why.append(f"pin names agree with {AGREEING}")    # Oliver 2026-12-12: released, flagged
         elif v["status"] == "unchecked" and not v.get("doubt") and drawn is not None:   # no pin table in the text: the pinout DRAWING, read
             d = drawn() or {}                                   # again from pictures and checked in code (pin_drawing)
             # the read's own symbol confirmed by your assistant's look at the drawing is the same assistant twice:
             # not independent (decision 2026-12-01, review 2026-11-25 D4); a KiCad symbol's check is another matter
-            if d.get("status") != "agreed" or d.get("via") == "assistant":
+            # Oliver 2026-12-12: released all the same when [datasheet] agreeing_reads = "release", flagged
+            cc = res.get("cross_check") or {}
+            if d.get("status") != "agreed" or d.get("via") == "assistant" and not cc.get("reads_release"):
                 return None
             why.append(f"{d['why']}, read again from pictures of PDF page{'s' if len(d.get('pages') or ()) > 1 else ''} "
-                       f"{', '.join(map(str, d.get('pages') or ()))}")
+                       f"{', '.join(map(str, d.get('pages') or ()))}" +
+                       (f" by {AGREEING}" if d.get("via") == "assistant" else ""))
         else:
             return None
     return "; ".join(why) or None
