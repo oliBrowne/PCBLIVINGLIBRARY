@@ -553,6 +553,10 @@ def table_layout(spec):
                 q["shape"] = "oval"
         if kind != "smd":
             dr = p.get("drill")
+            if not dr and kind == "np_thru_hole" and p.get("d") and not p.get("polygon"):
+                # a plain hole printed only as its diameter (USB4105's two pegs, "2x Ø0.65", free MCP batch 2026-12-12):
+                # an NPTH has no copper, so its size is its hole, as a drill with no size gives the size above
+                dr = p["d"]
             if not dr:
                 raise ValueError(f"{p['_src']} (pad {p.get('number')}): a {p.get('type')} pad needs a drill")
             q["drill"] = (_r4(dr * f), _r4((p.get("drill_h") or dr) * f))
