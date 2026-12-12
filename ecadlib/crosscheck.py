@@ -597,11 +597,17 @@ def _label_only(first, second, agreed=()):
     so the second read's word changes nothing built (TC2030), and nor does a second read's pin_header for a read's own
     pad table with its body (AM26LS31CN). Every other pair still holds: a read's pin_header vs connector (a header is
     built from pitch and rows, and a connector word may mean mounting pads it would leave out: S13B-EH), and gullwing
-    or qfn vs custom (BD33FC0FP, BCV61)."""
+    or qfn vs custom (BD33FC0FP, BCV61) unless the second read placed every pad of the read's table the same way."""
     a, b, u = first.get("package_type"), second.get("package_type"), first.get("unread_as") or {}
     # a read's pad table with its body, called a pin header by the other source (AM26LS31CN DIP-16, default run
     # 2026-10-22): the pads and the outline are built as the read lists them; the header builder is never used
     if a in DRAWN and b == "pin_header" and u and not u.get(a):
+        return True
+    # a read's own pad table, which the second read placed pad for pad the same way, called gullwing, qfn or anything
+    # else there (PTS645SM43, a 4-pad SMT switch: custom vs gullwing, free MCP batch 2026-12-12): the read's pads are
+    # built as listed, and each one's place and size is what the second read confirmed, so its word builds nothing.
+    # BD33FC0FP and BCV61 still hold: their second read gave no pads to compare
+    if a in DRAWN and {"pads", "pin_count"} <= set(agreed) and not u.get(a):
         return True
     # the maker's land copied as a table that fits the numbers the other read agrees on, called a QFN or gullwing
     # there (FDMT800100DC, zoom run 2026-10-23): the table is built, and its pitch, pads and thermal pad were checked
