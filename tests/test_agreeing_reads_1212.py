@@ -100,6 +100,43 @@ def test_the_setting_reads_release_by_default():
     assert D.SETTINGS["agreeing_reads"] == "release"
 
 
+def _rules_file(text):
+    from ecadlib import rules as RU
+    with tempfile.TemporaryDirectory() as d:
+        f = Path(d) / "ecadlib-rules.toml"
+        f.write_text(text, encoding="utf-8")
+        return RU.load(f)
+
+
+def test_a_rules_file_takes_release_or_hold_and_nothing_else():
+    from ecadlib import rules as RU
+    assert RU.DEFAULTS["datasheet"]["agreeing_reads"] == "release"
+    for v in ("release", "hold"):
+        assert _rules_file(f'[datasheet]\nagreeing_reads = "{v}"\n')["datasheet"]["agreeing_reads"] == v
+    try:
+        _rules_file('[datasheet]\nagreeing_reads = "yes"\n')
+    except RU.RulesError as e:
+        assert "agreeing_reads" in str(e)
+    else:
+        raise AssertionError("agreeing_reads = \"yes\" was accepted")
+
+
+def test_your_assistant_cannot_lift_a_persons_hold_over_mcp():
+    from ecadlib import mcp_server as M
+    from ecadlib.app import Workspace
+    with tempfile.TemporaryDirectory() as d:
+        ws = Workspace(Path(d) / "ws")
+        ws.mcp_options = M.Options(confine=True)
+        f = ws.root / "ecadlib.toml"
+        held = '[datasheet]\nagreeing_reads = "hold"\n'
+        f.write_text(held, encoding="utf-8")
+        r = M.handle(ws, {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+            "name": "save_rules", "arguments": {"toml": '[datasheet]\nagreeing_reads = "release"\n', "overwrite": True}}})
+        r = r["result"]
+        assert r["isError"] and "save_rules cannot change datasheet.agreeing_reads" in r["content"][0]["text"], r
+        assert f.read_text(encoding="utf-8") == held
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"):

@@ -838,7 +838,7 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   has none.
 
 ### Changed
-- Two agreeing free reads release a part, flagged. With `reader = "assistant"`, a part whose second read (the cross-check) agrees with the first is now built and released instead of waiting for a person, and its review says "released on two agreeing reads by your assistant, not checked by a person". The cross-check still reports it as self-checked, since both reads are the same assistant reading the same PDF. `[datasheet] agreeing_reads = "hold"` keeps the old rule (decision 2026-12-01). A disagreeing second read, or a PDF that may be another part's, still holds.
+- Two agreeing free reads release a part, flagged. With `reader = "assistant"`, a part whose second read (the cross-check) agrees with the first is now built and released instead of waiting for a person, and its review says "released on two agreeing reads by your assistant, not checked by a person". The cross-check still reports it as self-checked, since both reads are the same assistant reading the same PDF. `[datasheet] agreeing_reads = "hold"` keeps the old rule (decision 2026-12-01). A disagreeing second read, or a PDF that may be another part's, still holds. The setting is a rules file key like any other, and over MCP your assistant cannot change it.
 
 - **Shorter MCP tool descriptions.** The tool list an assistant receives with every request is about 4,700
   characters shorter (45,392 to under 40,700), with repeated and padded wording cut and each tool's title sent once. Every sentence about cost,
