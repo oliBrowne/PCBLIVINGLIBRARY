@@ -215,6 +215,7 @@ From the 2026-11-23 code review. None of these was seen being used.
   datasheet hosts and the crash-report store; the address hash is keyed.
 
 ### Fixed
+- A connector's mounting pads are no longer cross-checked as a two-pad part's land. 1.0K-FX-10PWB-RL (10 pins in an array, 2 mounting pads) got "could not be cross-checked (a pad 2.3 mm long is too short for a 17.1 mm body)", a reason that fits a resistor. land_text.two_pads now skips a pad table with arrays, with mounting or shield pads, or on a part with more than 2 pins. MCP test 2026-12-12.
 
 - **A part number typed onto the datasheet counts.** A reseller's copy of a datasheet often writes the part number
   as a typed note over an older one: BOOMELE's PJ-307C sheet (an LCSC copy) shows "PJ-307C/3.5mm" that way over a
