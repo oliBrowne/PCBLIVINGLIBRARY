@@ -161,6 +161,13 @@ def two_pads(spec):
         return None
     if table.get("pads"):
         pads = [p for p in table["pads"] if isinstance(p, dict)]
+        # a connector's pins in "arrays" beside two mounting pads is no two-pad part (MCP test 2026-12-12:
+        # 1.0K-FX-10PWB-RL, 10 pins in an array and 2 mount pads, was judged as "a pad 2.3 mm long is too short for a
+        # 17.1 mm body"); nor is a pad table of mounting or shield pads, or a part that says it has more than 2 pins
+        if table.get("arrays") or isinstance(spec.get("pin_count"), int) and spec["pin_count"] not in (0, 2) or \
+                any(str(p.get("role") or "pin").lower() != "pin" or re.fullmatch(r"(?i)M[PH]\d*", str(p.get("number") or ""))
+                    for p in pads):
+            return None
         if len(pads) != 2 or not all(num(p.get("w")) and num(p.get("h")) for p in pads) or \
                 str(table.get("unit") or "mm").lower() != "mm" or \
                 any(str(p.get("shape") or "").lower() in ("circle", "round") and p.get("drill") for p in pads):
