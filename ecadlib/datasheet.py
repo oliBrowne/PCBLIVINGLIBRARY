@@ -3261,6 +3261,9 @@ FAMILY_CODES = re.compile(r"(T?SOT|SSOT|SuperSOT|SOD|TO|DO|SC|SMA|SMB|SMC|D?PAK|
 FAMILY_NORMS = {"chip": (None, (0.25, 7.5), (2, 2)), "molded": (None, (1.0, 9.0), (2, 3)),
                 "gullwing": ((0.4, 2.54), (0.8, 32.0), (3, 100)), "qfp": ((0.3, 1.0), (4.0, 40.0), (16, 304)),
                 "qfn": ((0.35, 1.27), (0.8, 12.0), (4, 160))}
+# a molded power inductor's body: shielded SMD coils run to about 22.5 mm (Bourns SRP1265A 13.5 x 12.5, Coilcraft
+# XAL1510 15.4, Wurth WE-HCI 2212 22.5); 9.0 mm held SRP1265A's honest read as a reading error (MCP test 2026-12-12)
+COIL_MOLDED_BODY = (1.0, 25.0)
 
 
 def name_facts(name):
@@ -3618,6 +3621,8 @@ def self_check(spec, ext, review, package=None):
         info.append(f"no family norms for package_type {t!r}: only the name and generic checks ran")
         return info
     (prange, brange, nrange), side = norm, max(body) if body else None
+    if t == "molded" and coil:
+        brange = COIL_MOLDED_BODY
     if prange and e is not None and not prange[0] <= e <= prange[1]:
         add(f"pitch {e} mm is outside the usual {prange[0]}-{prange[1]} mm for {t}")
     if side is not None and not brange[0] <= side <= brange[1]:
