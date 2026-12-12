@@ -1479,12 +1479,15 @@ def named_field(u):
     from .datasheet import SCHEMA
     from .crosscheck import EP_TEXT
     known = (set(SCHEMA["properties"]) | set(ADVISORY)) - {"unresolved"}
+    outline = unresolved_field(u).lower() == "pad_table.body"
     top = unresolved_field(u).split(".")[0].lower()
-    if top in known:
+    if top in known and not outline:
         return top
     text = "_" + re.sub(r"[^a-z0-9]+", "_", str(u).lower()).strip("_") + "_"
     found = sorted((text.find(f"_{f}_"), -len(f), f) for f in known if f"_{f}_" in text)
     copper = [f for _, _, f in found if f not in NOT_COPPER + ADVISORY]
+    if (outline or BODY_ONLY.match(str(u))) and not [f for f in copper if f != "pad_table"]:
+        return "body_outline"                         # the outline only: no copper (BODY_ONLY)
     if copper or found:
         return copper[0] if copper else found[0][2]
     if EP_TEXT.search(str(u)) or re.search(r"\bEP\b", str(u)):
@@ -1495,6 +1498,14 @@ def named_field(u):
 # an entry about some pad that names no field ("pad numbering", "pad 4 X position", "pad (annular ring) diameter"):
 # the pads (named_field: pad_table), never the exposed pad unless EP_TEXT says so
 PAD_WORD = re.compile(r"\bpads?\b", re.I)
+
+# an entry about the part's outline that names the pads only as where the outline sits ("housing outline position
+# relative to the pads (not dimensioned)", "pad_table.body position not dimensioned"): the body outline is drawn on
+# silkscreen and courtyard, never copper (MCP test 2026-12-12: 1.0K-FX-10PWB-RL's honest note held the whole part as
+# "the pads would be built as the read guessed them"). Not built on, but still not released without a person
+# (open_unresolved: body_outline is no field it lets pass). A note that names a copper field first is that field's.
+BODY_ONLY = re.compile(r"\W*(?:the\s+)?(?:component\s+|plastic\s+|connector\s+)?(?:housing|body|outline|case|"
+                       r"silkscreen|courtyard)\b(?!_)", re.I)
 
 
 # an unresolved entry that says the thing does not apply to this part: nothing was guessed

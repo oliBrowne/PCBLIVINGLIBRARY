@@ -215,6 +215,7 @@ From the 2026-11-23 code review. None of these was seen being used.
   datasheet hosts and the crash-report store; the address hash is keyed.
 
 ### Fixed
+- A read's note about the part's outline no longer holds its copper. "housing outline position relative to the pads (not dimensioned)" held 1.0K-FX-10PWB-RL unbuilt as "the pads would be built as the read guessed them", only because the note says "pads". The outline places silkscreen and courtyard, not copper; the note still keeps the part for a person's look. MCP test 2026-12-12.
 
 - **A part number typed onto the datasheet counts.** A reseller's copy of a datasheet often writes the part number
   as a typed note over an older one: BOOMELE's PJ-307C sheet (an LCSC copy) shows "PJ-307C/3.5mm" that way over a
