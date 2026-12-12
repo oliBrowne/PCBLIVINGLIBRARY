@@ -1428,6 +1428,46 @@ def _drop_nulls(v):
     return [_drop_nulls(x) for x in v] if isinstance(v, list) else v
 
 
+# A land drawn with its outer span (Z, Y1) or inner gap (G) across the pad rows and no centre-to-centre C (2026-12-12,
+# free batch: FUSB302 MLP-14 span 2.43 with 0.58 pads, AP63205 TSOT-26 Y1 3.199, M24512 TSSOP8 7.0): the read copies
+# it as printed and pad_center is worked out here, so a read that did the sum and one that left the land out agree.
+LAND_SPANS = (("pad_center", "pad_outer_span", "pad_inner_gap"), ("pad_center_y", "pad_outer_span_y", "pad_inner_gap_y"))
+SPAN_TOL = 0.05                                       # mm: C/2 and a span's (Z - L)/2 as printed to 0.01 .. 0.05
+
+
+def land_spans(land, review):
+    """land with pad_center (pad_center_y) worked out from pad_outer_span (_y) or pad_inner_gap (_y) and pad_length
+    when the read gave no pad_center: (span - pad_length) / 2, (gap + pad_length) / 2. A pad_center given is kept;
+    a span that puts the pads elsewhere is a review line. Nothing is worked out without pad_length."""
+    num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
+    if not isinstance(land, dict) or not num(land.get("pad_length")):
+        return land
+    ll, land = land["pad_length"], dict(land)
+    for ck, span, gap in LAND_SPANS:
+        got = [(k, land[k], round((land[k] - ll) / 2 if k == span else (land[k] + ll) / 2, 4))
+               for k in (span, gap) if num(land.get(k))]
+        bad = [g for g in got if g[0] == span and g[2] <= ll / 2]
+        for k, v, _ in bad:                           # 2 x pad_length or less: the rows would meet (C read as Z?)
+            review.append(f"land pattern: {k} {v:g} mm with pad_length {ll:g} mm leaves no room between the pad rows; "
+                          f"is {v:g} the centre-to-centre distance (C), not the outer edge to outer edge?")
+        got = [g for g in got if g not in bad]
+        if not got:
+            continue
+        if num(land.get(ck)):
+            ref, what = land[ck], f"{ck} {land[ck]:g} mm"
+        else:
+            land[ck] = ref = got[0][2]
+            what = f"{ck} {ref:g} mm (from {got[0][0]})"
+            sign = "-" if got[0][0] == span else "+"
+            review.append(f"land: {ck} {ref:g} mm worked out from {got[0][0]} {got[0][1]:g} mm and pad_length {ll:g} mm "
+                          f"(({got[0][0]} {sign} pad_length) / 2)")
+        for k, v, c in got:
+            if abs(c - ref) > SPAN_TOL + 1e-9:
+                review.append(f"land pattern: {what} but {k} {v:g} mm with pad_length {ll:g} mm puts the pad centres at "
+                              f"{c:g} mm; {ck} kept: check which the land drawing prints")
+    return land
+
+
 def to_spec(pkg, part, datasheet, model, offset, review):
     spec, prov, unres = {"name": pkg["name"], "description": pkg["description"] or f"{part} package",
                          "package_type": pkg["package_type"]}, {}, list(pkg.get("unresolved") or [])
@@ -1469,6 +1509,8 @@ def to_spec(pkg, part, datasheet, model, offset, review):
         if pkg.get(k) is not None:
             spec[k] = _one_sided(_drop_nulls(pkg[k]), k, review)
             review.append(f"{k}: values were asked for in mm with no per-value unit or page; check them against the drawing")
+    if isinstance(spec.get("land"), dict):           # pad_center from a span printed in its place, before any check
+        spec["land"] = land_spans(spec["land"], review)
     numeric = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) if not isinstance(v, (dict, list)) else \
         any(numeric(x) for x in (v.values() if isinstance(v, dict) else v))
     for k in SCHEMA["properties"]:
@@ -1725,7 +1767,8 @@ def thermal_land_body_sized(spec):
 
 
 IPC_LAND = ("chip", "molded", "gullwing", "qfp", "qfn")      # builders that size the pads by IPC-7351B when no land is read
-LAND_KEYS = ("pad_length", "pad_width", "pad_center", "ep_across", "ep_along")
+LAND_KEYS = ("pad_length", "pad_width", "pad_center", "ep_across", "ep_along",
+             "pad_outer_span", "pad_inner_gap")      # a span printed in place of C is a land read too (2026-12-12)
 
 
 READ_PIN = re.compile(r"^(?:[0-9]{1,4}|[A-Z]{1,2}[0-9]{1,3})$", re.I)   # a lead's or a ball's number: 9, A1, AB12
@@ -2561,8 +2604,12 @@ def sanity(spec, review, evidence=""):
                       f"centre-to-centre distance across the rows (C/2 = {lc / 2:g} if {lc:g} is C)")
     given = [k for k in ("pad_length", "pad_width", "pad_center") if isinstance(land.get(k), (int, float))]
     given_land = isinstance(spec.get("land"), dict)   # an empty land ({}, every field null) is an answer too
-    if given_land and 0 < len(given) < 3:             # signal pads: all three or none (IPC-7351B then)
-        review.append(f"land pattern: land gives {', '.join(given)} but not {', '.join(k for k in ('pad_length', 'pad_width', 'pad_center') if k not in given)}: "
+    # a span or gap printed for pad_center (land_spans) that had no pad_length to work it out with (2026-12-12)
+    spans = [k for k in ("pad_outer_span", "pad_inner_gap") if "pad_center" not in given
+             and isinstance(land.get(k), (int, float))]
+    if given_land and (0 < len(given) < 3 or spans):  # signal pads: all three or none (IPC-7351B then)
+        why = f" ({' / '.join(spans)} gives pad_center only with pad_length)" if spans and "pad_length" not in given else ""
+        review.append(f"land pattern: land gives {', '.join(given + spans)} but not {', '.join(k for k in ('pad_length', 'pad_width', 'pad_center') if k not in given)}{why}: "
                       "the signal pads need all three, or none for IPC-7351B pads")
     elif given_land and not given and not (land.get("ep_across") and land.get("ep_along")):
         review.append("land pattern: land gives neither the signal pads (pad_length, pad_width, pad_center) nor the "
@@ -5621,7 +5668,13 @@ def _ranges(pages):
 # Optional fields added to package_schema.json after answers were cached (2026-10-29: pin_sides, joined_pins,
 # land.ep_center). An answer read before them never had them to give and is still a whole answer, built as it was
 # then, so the result cache replays it instead of buying the read again (a paid re-read gives the new fields).
-ADDED_FIELDS = (("pin_sides",), ("joined_pins",), ("land", "ep_center"))
+# 2026-12-12: land.pad_outer_span / pad_inner_gap (_y), a span printed in place of C (land_spans), with the land's
+# description as it was before them (LEGACY_TEXT), which said only how to give pad_center.
+ADDED_FIELDS = (("pin_sides",), ("joined_pins",), ("land", "ep_center"), ("land", "pad_outer_span"),
+                ("land", "pad_inner_gap"), ("land", "pad_outer_span_y"), ("land", "pad_inner_gap_y"))
+LEGACY_TEXT = {("land",): " Give pad_center when C is printed; when the land prints no C, copy its outer span (Z, Y1: "
+                          "pad_outer_span) or inner gap (G: pad_inner_gap) as printed, with pad_length, and ecadlib "
+                          "works out pad_center; do not work it out yourself."}
 
 
 def _legacy_schema():
@@ -5631,6 +5684,12 @@ def _legacy_schema():
         for k in path[:-1]:
             props = props[k]["properties"]
         props.pop(path[-1], None)
+    for path, added in LEGACY_TEXT.items():          # a description's added sentences taken out again
+        obj = s["properties"]
+        for k in path[:-1]:
+            obj = obj[k]["properties"]
+        obj = obj[path[-1]]
+        obj["description"] = obj["description"].replace(added, "")
     return s
 
 
@@ -7637,7 +7696,8 @@ class Reader:
         out = []
         if unread:
             out.append(f"land pattern: {where} prints the maker's recommended land for this package, but the answer did "
-                       "not give it: give it in other_json land (pad_length, pad_width, pad_center as printed there), "
+                       "not give it: give it in other_json land (pad_length, pad_width, pad_center as printed there; "
+                       "pad_outer_span or pad_inner_gap as printed when it gives no centre-to-centre distance), "
                        "not only in notes; leave it out only if that page does not dimension it")
         if thermal:
             out.append(f"land pattern: the land pattern page{f' ({where})' if pages else ''} gives the board's thermal pad under the exposed "
