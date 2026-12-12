@@ -1480,14 +1480,17 @@ def named_field(u):
     from .crosscheck import EP_TEXT
     known = (set(SCHEMA["properties"]) | set(ADVISORY)) - {"unresolved"}
     outline = unresolved_field(u).lower() == "pad_table.body"
+    keepout = unresolved_field(u).lower() == "pad_table.keepouts"
     top = unresolved_field(u).split(".")[0].lower()
-    if top in known and not outline:
+    if top in known and not outline and not keepout:
         return top
     text = "_" + re.sub(r"[^a-z0-9]+", "_", str(u).lower()).strip("_") + "_"
     found = sorted((text.find(f"_{f}_"), -len(f), f) for f in known if f"_{f}_" in text)
     copper = [f for _, _, f in found if f not in NOT_COPPER + ADVISORY]
     if (outline or BODY_ONLY.match(str(u))) and not [f for f in copper if f != "pad_table"]:
         return "body_outline"                         # the outline only: no copper (BODY_ONLY)
+    if (keepout or KEEPOUT.search(str(u))) and not [f for f in copper if f != "pad_table"]:
+        return "keepout"                              # an area kept clear of traces: no pad (KEEPOUT)
     if copper or found:
         return copper[0] if copper else found[0][2]
     if EP_TEXT.search(str(u)) or re.search(r"\bEP\b", str(u)):
@@ -1506,6 +1509,16 @@ PAD_WORD = re.compile(r"\bpads?\b", re.I)
 # (open_unresolved: body_outline is no field it lets pass). A note that names a copper field first is that field's.
 BODY_ONLY = re.compile(r"\W*(?:the\s+)?(?:component\s+|plastic\s+|connector\s+)?(?:housing|body|outline|case|"
                        r"silkscreen|courtyard)\b(?!_)", re.I)
+
+
+# an entry about an area the board keeps clear ("keep-out extent of 'No conductive traces in this area' (not
+# dimensioned)", "pad_table.keepouts not dimensioned"): no pad stands on it, and a datasheet that draws such an area
+# without its size draws it so on every page (MCP test 2026-12-12: U.FL-R-SMT-1's honest note sent its read back as a
+# 34-page wider read and held it again). Not built on (the footprint has no keep-out), not a reason to read more
+# pages (assess), and still not released without a person (open_unresolved: keepout is no field it lets pass), who
+# draws the area. A note that names a copper field first is that field's.
+KEEPOUT = re.compile(r"\bkeep[\s_-]*outs?\b|\bno[\s_-]+(?:conductive[\s_-]+)?(?:traces?|tracks?|routing|vias?|copper)\b"
+                     r"|\b(?:traces?|tracks?|routing)[\s_-]+(?:prohibited|not\s+allowed|forbidden)\b", re.I)
 
 
 # an unresolved entry that says the thing does not apply to this part: nothing was guessed
@@ -1566,7 +1579,8 @@ def assess(res):
     printed" must not hold a right part or buy more reads."""
     from .datasheet import INJECTION
     rev = [r for r in res.get("needs_review") or [] if not str(r).startswith(INJECTION)]
-    unres = [u for u in (res.get("spec") or {}).get("unresolved") or [] if unresolved_field(u) not in ADVISORY]
+    unres = [u for u in (res.get("spec") or {}).get("unresolved") or [] if unresolved_field(u) not in ADVISORY
+             and named_field(u) != "keepout"]         # a keep-out area: more pages give it no size (KEEPOUT)
     inc = [f"unresolved: {', '.join(unres)}"] if unres else []
     inc += [r for r in rev if INCOMPLETE.search(r)]
     bad = [r for r in rev if FAILED.search(r) and r not in inc]
