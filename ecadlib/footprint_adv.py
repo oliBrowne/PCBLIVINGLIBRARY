@@ -47,6 +47,31 @@ ALL_LETTERS = list("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
 # edge-connector fingers (H), all of them pins.
 MOUNT = re.compile(r"^((MP|MH|SH|MTG|MOUNT|MECH|NPTH)\d*)?$", re.I)
 PIN_ROLES = ("pin", "thermal")                                                    # numbered pads that are pins
+
+
+LETTERED = re.compile(r"([A-Za-z]+)0*(\d+)")
+
+
+def pin_one(nums):
+    """The number pin 1 goes by: "1", "A1" (a ball grid, a USB-C row), or the first contact of a connector whose
+    contacts are lettered as printed, when most of the pins share one letter prefix and it starts at 1: a SIM socket's
+    C1, C2, C3, C5, C6, C7 beside its card-detect CD1, CD2 (Molex 47553-2001, MCP test 2026-12-12: an honest read that
+    kept the printed names was refused as "no pad numbered 1", and one renumbered to pass disagreed with the check
+    read). A jack's G, R1, S1, T1 shares no prefix and still has no pin 1. None when there is none."""
+    nums = [str(n) for n in nums if n]
+    for n in ("1", "A1"):
+        if n in nums:
+            return n
+    seen = set(nums)
+    split = {n: LETTERED.fullmatch(n) for n in seen}
+    pre = Counter(m.group(1).upper() for m in split.values() if m)
+    if not pre:
+        return None
+    p, k = pre.most_common(1)[0]
+    if k < 2 or 2 * k <= len(seen):
+        return None
+    return next((n for n in sorted(seen) if split[n] and split[n].group(1).upper() == p and int(split[n].group(2)) == 1),
+                None)
 BGA_EXCESS = {"A": 2.0, "B": 1.0, "C": 0.5}
 CONN_EXCESS = {"A": 0.5, "B": 0.5, "C": 0.5}                                      # KLC F5.3: connectors 0.5 mm
 CUSTOM_EXCESS = {"A": 0.5, "B": 0.25, "C": 0.1}
@@ -746,7 +771,7 @@ def check_pad_table(spec, pads=None):
             # a copy of the same pad (place and size): a misread row. Same number, same place, another size (an
             # exposed pad drawn twice for its thermal vias) is one net and is fine.
             add("error", "numbers", f"pad {n} is listed twice at the same place")
-    if not ({"1", "A1"} & set(nums)):
+    if pin_one(nums) is None:                          # 1, A1, or a lettered connector's first contact (C1)
         add("error", "pin1", "no pad numbered 1 (or A1)")
     # overlaps between different pads
     cu = [p for p in pads if p["kind"] != "np_thru_hole"]
@@ -837,7 +862,8 @@ def check_pad_table(spec, pads=None):
             add("info", "symmetry", "the pad pattern is not symmetric about the package centre (normal for many connectors; "
                                     "if this part is symmetric, check center_at / origin)")
     # pin 1 location
-    p1 = next((p for p in pins if p["num"] in ("1", "A1")), None)
+    one = pin_one([p["num"] for p in pins])
+    p1 = next((p for p in pins if one and p["num"] == one), None)
     if p1 is not None:
         row = [p for p in pins if abs(p["y"] - p1["y"]) < 0.01]
         col = [p for p in pins if abs(p["x"] - p1["x"]) < 0.01]
@@ -1008,7 +1034,8 @@ def _emit(spec, pads, body, rep, excess, extra_rects=(), keepouts=(), corner_mar
     courtyard (union outline or rectangle), pads, keep-out zones. Returns kicad_mod text; fills rep."""
     F = _F()
     copper = pads
-    p1 = next((p for p in pads if p["num"] in ("1", "A1") and p["role"] in PIN_ROLES), None) or \
+    one = pin_one([p["num"] for p in pads if p["role"] in PIN_ROLES])
+    p1 = next((p for p in pads if one and p["num"] == one and p["role"] in PIN_ROLES), None) or \
         next((p for p in pads if p["role"] in PIN_ROLES), pads[0])
     # ---- courtyard
     rects = [pad_bbox(p) for p in pads] + ([body] if body else []) + list(extra_rects)
@@ -1304,7 +1331,8 @@ def table_geometry(spec):
     turned, body = _pin1_upper_left(pads, body, keepouts)
     has_th = any(p["kind"] == "thru_hole" and p["role"] in PIN_ROLES for p in pads)
     if t.get("footprint_origin", "pin1" if has_th else "center") == "pin1":
-        p1 = next((p for p in pads if p["num"] in ("1", "A1") and p["role"] in PIN_ROLES), None)
+        one = pin_one([p["num"] for p in pads if p["role"] in PIN_ROLES])
+        p1 = next((p for p in pads if one and p["num"] == one and p["role"] in PIN_ROLES), None)
         if p1 is None:
             raise ValueError("footprint_origin pin1 but there is no pad 1")
         ox, oy = p1["x"], p1["y"]

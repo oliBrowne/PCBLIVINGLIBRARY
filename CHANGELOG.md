@@ -215,6 +215,7 @@ From the 2026-11-23 code review. None of these was seen being used.
   datasheet hosts and the crash-report store; the address hash is keyed.
 
 ### Fixed
+- A connector whose contacts are lettered as printed has a pin 1. A SIM socket (Molex 47553-2001: C1, C2, C3, C5, C6, C7 and card-detect CD1, CD2) read with the printed names was refused as "no pad numbered 1 (or A1)", and a read renumbered to get past that disagreed with the check read, so no honest pair of reads could build it. When most pins share one letter prefix that starts at 1, that first contact is pin 1 (footprint_adv.pin_one), in the pad-table check, the footprint check and the release check. MCP test 2026-12-12.
 - A connector's mounting pads are no longer cross-checked as a two-pad part's land. 1.0K-FX-10PWB-RL (10 pins in an array, 2 mounting pads) got "could not be cross-checked (a pad 2.3 mm long is too short for a 17.1 mm body)", a reason that fits a resistor. land_text.two_pads now skips a pad table with arrays, with mounting or shield pads, or on a part with more than 2 pins. MCP test 2026-12-12.
 - A read's note about the part's outline no longer holds its copper. "housing outline position relative to the pads (not dimensioned)" held 1.0K-FX-10PWB-RL unbuilt as "the pads would be built as the read guessed them", only because the note says "pads". The outline places silkscreen and courtyard, not copper; the note still keeps the part for a person's look. MCP test 2026-12-12.
 

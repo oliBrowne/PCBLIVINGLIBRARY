@@ -314,7 +314,12 @@ def _pcblib_minimal(fp, pin_names=None, courtyard=AL.MECH15, pin1=None):
 
 
 def _has_pin1(nums, pin1=None):
-    return bool(set(pin1 or ("1", "A1")) & set(nums))
+    """A pad named as pin 1 by the rules ([footprint] pin1), or, with the default names, a connector's first lettered
+    contact (C1 of a SIM socket: footprint_adv.pin_one)."""
+    from .footprint_adv import pin_one
+    if set(pin1 or ("1", "A1")) & set(nums):
+        return True
+    return list(pin1 or ("1", "A1")) == ["1", "A1"] and pin_one(nums) is not None
 
 
 EMPTY_VALUE = re.compile(r"~|-+|\?+|n/?a|none|null|tbd|tba|tbc", re.I)
