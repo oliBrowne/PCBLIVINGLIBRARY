@@ -215,6 +215,7 @@ From the 2026-11-23 code review. None of these was seen being used.
   datasheet hosts and the crash-report store; the address hash is keyed.
 
 ### Fixed
+- A connector whose contacts are lettered as printed has a pin 1. A SIM socket (Molex 47553-2001: C1, C2, C3, C5, C6, C7 and card-detect CD1, CD2) read with the printed names was refused as "no pad numbered 1 (or A1)", and a read renumbered to get past that disagreed with the check read, so no honest pair of reads could build it. When most pins share one letter prefix that starts at 1, that first contact is pin 1 (footprint_adv.pin_one), in the pad-table check, the footprint check and the release check. MCP test 2026-12-12.
 
 - **No pointless second read of the maker's land.** With your assistant reading datasheets, a part whose datasheet
   prints its own land no longer waits for the assistant to read that land a second time: the same reader on the same

@@ -3387,6 +3387,7 @@
 "ipc_bga_land",
 "pad_bbox",
 "pad_sexpr",
+"pin_one",
 "rect",
 "row_name",
 "table_geometry",
