@@ -114,7 +114,10 @@ def test_free_reads_over_mcp_end_to_end(tmp_path, monkeypatch):
         it = next(i for i in (plan if isinstance(plan, list) else plan["items"]) if i["name"] == "DSPART1")
         tried = " ".join(it["librarian"]["tried"])
         assert "waiting for your assistant" not in tried and "cross-check" in tried and "agrees" in tried, tried
-        assert "self-checked" in tried and it["status"] == "held", (it["status"], tried)   # never an independent source
+        assert "self-checked" in tried, tried                # never an independent source, but (Oliver 2026-12-12)
+        # two agreeing reads release the part, flagged as not checked by a person (only a missing olefile, here, holds)
+        assert not [h for h in it.get("hold_reasons") or () if "olefile" not in h], it.get("hold_reasons")
+        assert any("released on two agreeing reads" in r for r in it["librarian"]["review"]), it["librarian"]["review"]
         assert str(it["source"]["footprint"] or "").startswith("datasheet:"), it["source"]
     assert api.calls == []
 

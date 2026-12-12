@@ -72,6 +72,7 @@ SETTINGS = {"model": MODEL, "effort": "high", "api_key_env": "ANTHROPIC_API_KEY"
             "escalate": True, "max_attempts": 4,            # pages / model per part: ecadlib.ds_route
             "zoom_drawings": False,                         # close-ups of the drawing pages: zoom_blocks()
             "cross_check": "auto", "cross_check_model": "",  # second source before a footprint is accepted: ecadlib.crosscheck
+            "agreeing_reads": "release",          # your assistant's two agreeing reads: release, flagged | hold (crosscheck)
             "pin_drawing_check": "auto",          # a pinout drawn as a picture: ecadlib.pin_drawing
             "folder": "",                                   # PDFs a person downloaded, <MPN>.pdf: tried before any link
             "archive": True,                                # no link gave a PDF: the Internet Archive's copy (ecadlib.ds_archive)
@@ -2454,10 +2455,16 @@ def sanity(spec, review, evidence=""):
     spec = F.qfp_frame(spec)[0]                       # a QFP's body in footprint_gen's frame, however the read named it
     t, n, e = spec.get("package_type"), spec.get("pin_count"), spec.get("pitch")
     g = lambda k: _dim(spec.get(k))
-    for k in DIMS:                                    # unit plausibility after conversion
+    # unit plausibility after conversion. A connector, header or custom part can be long: an 18650 battery holder is
+    # 77.8 mm, a 2x40 header 101 mm, a DIMM socket 140 mm (MCP test 2026-12-09: BH-18650-A5BJ001-2D's right read was
+    # held as "implausible for an SMD package", its pads all through-hole). A mil value labelled mm is still far past
+    # 200 (3062 "mm" for that holder).
+    big = 200 if t in NO_BODY else 60
+    for k in DIMS:
         d = g(k)
-        if d and d[2] > 60:
-            review.append(f"{k}: {d[2]} mm is implausible for an SMD package (unit mislabelled?)")
+        if d and d[2] > big:
+            review.append(f"{k}: {d[2]} mm is implausible for " +
+                          ("a part's body (unit mislabelled?)" if t in NO_BODY else "an SMD package (unit mislabelled?)"))
     for k in DIMS + NUM_DIMS + ["exposed_pad.length", "exposed_pad.width"]:   # sizes are > 0 (a min may be 0)
         v = (spec.get("exposed_pad") or {}).get(k.split(".")[1]) if k.startswith("exposed_pad.") else spec.get(k)
         vals = [v] if isinstance(v, (int, float)) and not isinstance(v, bool) else \

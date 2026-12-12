@@ -409,6 +409,10 @@ CODES = {
     "datasheet.not_downloaded": ("The datasheet PDF was not downloaded here, so its content was not checked locally.",
                                  "Open the datasheet and compare the footprint with it.",
                                  [r"PDF was not downloaded here"]),
+    "crosscheck.agreeing_reads": ("Released on two agreeing reads by your assistant; no person has checked it yet.",
+                                  "Compare the footprint and symbol with the datasheet when you can. To have such parts wait "
+                                  "for your look instead, set agreeing_reads = \"hold\" in the datasheet section.",
+                                  [r"released on two agreeing reads by your assistant"]),
     "crosscheck.tie_break": ("The cross-check agreed once a difference that changes nothing built was set aside.",
                              "Glance at the drawing for the difference named; the footprint is built from the first read.",
                              [r"cross-check agreed once a difference was set aside"]),

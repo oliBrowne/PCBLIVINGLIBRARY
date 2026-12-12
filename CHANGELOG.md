@@ -216,6 +216,7 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 - A connector whose contacts are lettered as printed has a pin 1. A SIM socket (Molex 47553-2001: C1, C2, C3, C5, C6, C7 and card-detect CD1, CD2) read with the printed names was refused as "no pad numbered 1 (or A1)", and a read renumbered to get past that disagreed with the check read, so no honest pair of reads could build it. When most pins share one letter prefix that starts at 1, that first contact is pin 1 (footprint_adv.pin_one), in the pad-table check, the footprint check and the release check. MCP test 2026-12-12.
+- A connector's mounting pads are no longer cross-checked as a two-pad part's land. 1.0K-FX-10PWB-RL (10 pins in an array, 2 mounting pads) got "could not be cross-checked (a pad 2.3 mm long is too short for a 17.1 mm body)", a reason that fits a resistor. land_text.two_pads now skips a pad table with arrays, with mounting or shield pads, or on a part with more than 2 pins. MCP test 2026-12-12.
 - A read's note about the part's outline no longer holds its copper. "housing outline position relative to the pads (not dimensioned)" held 1.0K-FX-10PWB-RL unbuilt as "the pads would be built as the read guessed them", only because the note says "pads". The outline places silkscreen and courtyard, not copper; the note still keeps the part for a person's look. MCP test 2026-12-12.
 
 - **A part number typed onto the datasheet counts.** A reseller's copy of a datasheet often writes the part number
@@ -223,6 +224,11 @@ From the 2026-11-23 code review. None of these was seen being used.
   covered "PJ305C". ecadlib's text reader left such notes out, so `put_datasheet` (and a PDF dropped in the pdfs
   folder) refused the part's own datasheet as not naming it. Notes drawn on the page now count; sticky notes and
   hidden notes still don't. Found by the daily MCP test on 2026-12-11.
+- **A long connector is not a unit mix-up.** Any size over 60 mm was held as "implausible for an SMD package (unit
+  mislabelled?)", also for connectors, headers and custom parts. The Myoung BH-18650-A5BJ001-2D battery holder (77.8 mm,
+  two through-hole terminals) was held on that line and never reached the check that says what really holds it. Those
+  families now allow 200 mm (a DIMM socket is 140 mm); a mil value labelled mm is still caught. Found by the daily MCP
+  test on 2026-12-09.
 
 - **No pointless second read of the maker's land.** With your assistant reading datasheets, a part whose datasheet
   prints its own land no longer waits for the assistant to read that land a second time: the same reader on the same
@@ -846,6 +852,7 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   has none.
 
 ### Changed
+- Two agreeing free reads release a part, flagged. With `reader = "assistant"`, a part whose second read (the cross-check) agrees with the first is now built and released instead of waiting for a person, and its review says "released on two agreeing reads by your assistant, not checked by a person". The cross-check still reports it as self-checked, since both reads are the same assistant reading the same PDF. `[datasheet] agreeing_reads = "hold"` keeps the old rule (decision 2026-12-01). A disagreeing second read, or a PDF that may be another part's, still holds. The setting is a rules file key like any other, and over MCP your assistant cannot change it.
 
 - **Shorter MCP tool descriptions.** The tool list an assistant receives with every request is about 4,700
   characters shorter (45,392 to under 40,700), with repeated and padded wording cut and each tool's title sent once. Every sentence about cost,

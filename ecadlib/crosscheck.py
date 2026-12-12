@@ -1362,6 +1362,17 @@ def land_printed(job, res):
 
 
 # ---------------------------------------------------------------- the whole check
+READS_MODES = ("release", "hold")
+AGREEING_READS = "two agreeing reads by your assistant, not checked by a person"
+
+
+def reads_mode(cfg):
+    """[datasheet] agreeing_reads: release (the default, Oliver 2026-12-12) = a part whose read your assistant's own
+    second read agrees with is released, flagged for a person's later look; hold = it waits for a person."""
+    m = str((cfg or {}).get("agreeing_reads") or "release").strip().lower()
+    return m if m in READS_MODES else "release"
+
+
 def mode_of(cfg):
     m = str((cfg or {}).get("cross_check") or "auto").strip().lower()
     return m if m in MODES else "auto"
@@ -1471,51 +1482,74 @@ def run(reader, job, res, model):
     for c in checks:
         if _assistant(c) and not c.get("same_pages"):
             c["same_pages"] = ASSISTANT_SAME
-    st = [c["status"] for c in checks]
-    ok = [c["status"] for c in checks if (c.get("source") != "standard table" or c in strong and not _self(c))
-          and not c.get("same_pages")]
-    if first.get("sides"):                  # only a second read that compared the pins on each side checks them
-        # (the land text says nothing about which pad is which: a diode's or a tantalum's polarity is not checked)
-        ok = [c["status"] for c in checks if "pin_positions" in c.get("compared", []) and not c.get("same_pages")]
-    # pads the read placed one by one need a check of the pads as well (whatever else checked the sides or the body),
-    # unless the footprint is built from a standard table instead (_settle_turn / _settle_tab). A read with blanks
-    # (unresolved) is still held: librarian.standard_land builds the table's land only when a standard package fits
-    # the read, and otherwise the read's own pads (VEML7700-TR on Haiku 5.5, 2026-11-20: height and lead span left
-    # blank, no standard package, its pad table built as read)
-    # A bridge whose case gets KiCad's land (bridge_possible) builds none of the read's pads either: its guessed table
-    # goes (librarian.bridge_land). The waiver is marked: were the read's own pads built after all, the record is no
-    # agreement for them (built_from_read)
-    pads_unchecked = first.get("pads_read") and not standard and "agreed" in ok and \
-        not any(c["status"] == "agreed" for c in pad_checks(checks, first))
-    waived = bool(pads_unchecked) and bridge_possible(reader, job, res)
-    pads_unchecked = pads_unchecked and not waived
-    if pads_unchecked:
-        ok = [s for s in ok if s != "agreed"]
-    status = "disagreed" if "disagreed" in st else "agreed" if "agreed" in ok \
-        else "self-checked" if not first.get("sides") and any(c["status"] == "agreed" for c in strong) or \
-        any(c["status"] == "agreed" and c.get("same_pages") for c in checks) else "unchecked"
-    out = {"mode": mode, "status": status, "checks": checks}
-    if waived:
-        out["pads_waived"] = "bridge"
-    # a footprint built from the read's own numbers is confirmed only when every number that places or sizes a pad
-    # was compared (review 2026-11-23, 1.7 / 1.8). What no agreeing source gave is listed; the status stays "agreed"
-    # only while a checked standard land may be built in place of the read's pads (the librarian then decides:
-    # built_from_read), and is "self-checked" (it waits for a person) when the read's own pads are all there is
-    missing = [] if status != "agreed" or standard else uncompared(first, checks)
-    # the same for what the read itself lists as unresolved and is not clearly advisory: a second read can make the
-    # same guess, so the read's own pads wait for a person (review 2026-11-23; a standard land needs none of it)
-    from . import ds_route as DR
-    unsure = [] if status != "agreed" or standard else DR.open_unresolved(res["spec"])
-    if missing:
-        out["uncompared"] = missing
-    if unsure:
-        out["unresolved"] = unsure
-    if (missing or unsure) and not standard_possible(job, res, first_pins, reader):
-        out["status"] = status = "self-checked"
+    def settle():
+        st = [c["status"] for c in checks]
+        ok = [c["status"] for c in checks if (c.get("source") != "standard table" or c in strong and not _self(c))
+              and not c.get("same_pages")]
+        if first.get("sides"):                  # only a second read that compared the pins on each side checks them
+            # (the land text says nothing about which pad is which: a diode's or a tantalum's polarity is not checked)
+            ok = [c["status"] for c in checks if "pin_positions" in c.get("compared", []) and not c.get("same_pages")]
+        # pads the read placed one by one need a check of the pads as well (whatever else checked the sides or the body),
+        # unless the footprint is built from a standard table instead (_settle_turn / _settle_tab). A read with blanks
+        # (unresolved) is still held: librarian.standard_land builds the table's land only when a standard package fits
+        # the read, and otherwise the read's own pads (VEML7700-TR on Haiku 5.5, 2026-11-20: height and lead span left
+        # blank, no standard package, its pad table built as read)
+        # A bridge whose case gets KiCad's land (bridge_possible) builds none of the read's pads either: its guessed table
+        # goes (librarian.bridge_land). The waiver is marked: were the read's own pads built after all, the record is no
+        # agreement for them (built_from_read)
+        pads_unchecked = first.get("pads_read") and not standard and "agreed" in ok and \
+            not any(c["status"] == "agreed" for c in pad_checks(checks, first))
+        waived = bool(pads_unchecked) and bridge_possible(reader, job, res)
+        pads_unchecked = pads_unchecked and not waived
+        if pads_unchecked:
+            ok = [s for s in ok if s != "agreed"]
+        status = "disagreed" if "disagreed" in st else "agreed" if "agreed" in ok \
+            else "self-checked" if not first.get("sides") and any(c["status"] == "agreed" for c in strong) or \
+            any(c["status"] == "agreed" and c.get("same_pages") for c in checks) else "unchecked"
+        out = {"mode": mode, "status": status, "checks": checks}
+        if waived:
+            out["pads_waived"] = "bridge"
+        # a footprint built from the read's own numbers is confirmed only when every number that places or sizes a pad
+        # was compared (review 2026-11-23, 1.7 / 1.8). What no agreeing source gave is listed; the status stays "agreed"
+        # only while a checked standard land may be built in place of the read's pads (the librarian then decides:
+        # built_from_read), and is "self-checked" (it waits for a person) when the read's own pads are all there is
+        missing = [] if status != "agreed" or standard else uncompared(first, checks)
+        # the same for what the read itself lists as unresolved and is not clearly advisory: a second read can make the
+        # same guess, so the read's own pads wait for a person (review 2026-11-23; a standard land needs none of it)
+        from . import ds_route as DR
+        unsure = [] if status != "agreed" or standard else DR.open_unresolved(res["spec"])
+        if missing:
+            out["uncompared"] = missing
+        if unsure:
+            out["unresolved"] = unsure
+        if (missing or unsure) and not standard_possible(job, res, first_pins, reader):
+            out["status"] = status = "self-checked"
+        return out, status, pads_unchecked
+
+    out, status, pads_unchecked = settle()
+    # Oliver 2026-12-12 ("yes they can skip i think but flag it but pass it"): when the only thing short of an
+    # agreement is that the agreeing second read was your assistant again, the part may be released on the two
+    # agreeing reads, flagged as not checked by a person ([datasheet] agreeing_reads = "release", the default;
+    # "hold" keeps the decision of 2026-12-01). The status stays what it was: the record says why it is released.
+    mine = [c for c in checks if c.get("same_pages") == ASSISTANT_SAME]
+    if mine and status in ("self-checked", "unchecked") and reads_mode(reader.cfg) == "release":
+        for c in mine:
+            c.pop("same_pages")
+        try:
+            alt, alt_status, _ = settle()
+        finally:
+            for c in mine:
+                c["same_pages"] = ASSISTANT_SAME
+        if alt_status == "agreed" and not alt.get("uncompared") and not alt.get("unresolved"):
+            out["agreeing_reads"] = AGREEING_READS
+    if mine:
+        out["reads_release"] = reads_mode(reader.cfg) == "release"
     if pads_unchecked and status != "disagreed":
         out["pads"] = PADS_UNCHECKED
     if first_pins:
         out["pins"] = pins_status(checks)
+        if out["pins"] == "unchecked" and out.get("reads_release") and pins_status(checks, assistant=True) == "agreed":
+            out["pins_reads"] = "agreed"                # your assistant's second read named the same pins
     if filed:                                         # a second read compares only the balls the datasheet names: the
         out["pins"] = "file"                          # file's names wait for a person (datasheet.pinout_file)
         out["pins_file"] = filed
@@ -1597,7 +1631,7 @@ def uncompared_line(rec):
     return f"the pads are built from the read's own numbers and {said}: compare them with the drawing"
 
 
-def pins_status(checks):
+def pins_status(checks, assistant=False):
     """agreed | disagreed | unchecked for the symbol's pin names. Only a second read that named the pins compares
     them: a standard table compares the package's dimensions, never its pin names, so a part accepted on the table
     alone (or a symbol-only read, which auto does not read again) has its pin names unchecked, whatever the status of
@@ -1606,7 +1640,9 @@ def pins_status(checks):
     if any(d["field"] in ("pins", "pin_names") for c in reads for d in c.get("disagreed") or []):
         return "disagreed"
     # your assistant's second read can hold a part but confirms nothing (decision 2026-12-01)
-    return "agreed" if any("pin_names" in (c.get("agreed") or []) for c in reads if not _assistant(c)) else "unchecked"
+    # (assistant=True: counted all the same, for a release on two agreeing reads, flagged: Oliver 2026-12-12)
+    return "agreed" if any("pin_names" in (c.get("agreed") or []) for c in reads if assistant or not _assistant(c)) \
+        else "unchecked"
 
 
 PINS_UNCHECKED = "pin names not compared with any second source (only the package was checked)"

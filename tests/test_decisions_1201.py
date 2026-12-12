@@ -35,7 +35,9 @@ def test_an_agreeing_assistant_second_read_is_self_checked_not_agreed():
         assert "same assistant" in line and "no independent" in line, line
         md = "\n".join(CC.report_md(cc))
         assert "same assistant" in md, md
-        assert not L.read_confirmed({"cross_check": cc, "needs_review": []}, {}, ["footprint"])
+        # Oliver 2026-12-12: two agreeing reads release the part, flagged as not checked by a person
+        # ([datasheet] agreeing_reads = "hold" keeps it waiting: tests/test_agreeing_reads_1212.py)
+        assert L.AGREEING in (L.read_confirmed({"cross_check": cc, "needs_review": []}, {}, ["footprint"]) or "")
     assert api.calls == []
 
 
