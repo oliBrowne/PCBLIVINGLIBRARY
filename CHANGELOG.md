@@ -933,6 +933,7 @@ measurements on those sets, not a promise for your BOM: check parts before you b
 
 ### Fixed
 
+- A footprint whose datasheet read gives an unplated hole only as its diameter ("2x Ø0.65", USB4105's two pegs) is built with that hole: it failed with "a npth pad needs a drill" (free MCP batch).
 - **A DPAK's 2.28 mm pitch counts as standard.** ST prints the DPAK lead pitch as 2.28 mm (STD25NF20). ecadlib's
   list of usual pitches had 2.29 mm, just past its tolerance, so a correct datasheet read was questioned as a unit or
   reading error and sent back for a wider read.
