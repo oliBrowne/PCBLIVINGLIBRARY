@@ -216,6 +216,12 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **A part number typed onto the datasheet counts.** A reseller's copy of a datasheet often writes the part number
+  as a typed note over an older one: BOOMELE's PJ-307C sheet (an LCSC copy) shows "PJ-307C/3.5mm" that way over a
+  covered "PJ305C". ecadlib's text reader left such notes out, so `put_datasheet` (and a PDF dropped in the pdfs
+  folder) refused the part's own datasheet as not naming it. Notes drawn on the page now count; sticky notes and
+  hidden notes still don't. Found by the daily MCP test on 2026-12-11.
+
 - **No pointless second read of the maker's land.** With your assistant reading datasheets, a part whose datasheet
   prints its own land no longer waits for the assistant to read that land a second time: the same reader on the same
   PDF is no independent check, so the standard land is kept and the review says why. Part numbers whose only digits
