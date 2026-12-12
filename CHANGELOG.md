@@ -222,6 +222,11 @@ From the 2026-11-23 code review. None of these was seen being used.
   covered "PJ305C". ecadlib's text reader left such notes out, so `put_datasheet` (and a PDF dropped in the pdfs
   folder) refused the part's own datasheet as not naming it. Notes drawn on the page now count; sticky notes and
   hidden notes still don't. Found by the daily MCP test on 2026-12-11.
+- **A long connector is not a unit mix-up.** Any size over 60 mm was held as "implausible for an SMD package (unit
+  mislabelled?)", also for connectors, headers and custom parts. The Myoung BH-18650-A5BJ001-2D battery holder (77.8 mm,
+  two through-hole terminals) was held on that line and never reached the check that says what really holds it. Those
+  families now allow 200 mm (a DIMM socket is 140 mm); a mil value labelled mm is still caught. Found by the daily MCP
+  test on 2026-12-09.
 
 - **No pointless second read of the maker's land.** With your assistant reading datasheets, a part whose datasheet
   prints its own land no longer waits for the assistant to read that land a second time: the same reader on the same
