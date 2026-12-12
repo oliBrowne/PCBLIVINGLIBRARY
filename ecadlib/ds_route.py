@@ -1772,10 +1772,29 @@ def page_texts(data, limit=None):
     out = []
     for pg in pages:
         try:
-            out.append(_glyph_names(pg.extract_text() or ""))
+            out.append(_glyph_names(pg.extract_text() or "") + _typed_on(pg))
         except Exception:
             out.append("")
     return out
+
+
+def _typed_on(page):
+    """Text typed onto a page as a FreeText note, which a reader sees as part of the page but pypdf's extract_text
+    leaves out. A reseller's copy of a datasheet often writes the part number that way over an older one: BOOMELE's
+    PJ-307C sheet (LCSC copy, MCP test 2026-12-11) shows "PJ-307C/3.5mm" in a FreeText note over a covered "PJ305C",
+    so put_datasheet refused the part's own datasheet as "its first pages do not mention PJ-307C". Only FreeText,
+    which is drawn on the page: a sticky note or a pop-up is hidden until opened, never the page's words."""
+    words = []
+    try:
+        for a in page.get("/Annots") or []:
+            a = a.get_object()
+            if a.get("/Subtype") == "/FreeText" and not (int(a.get("/F", 0) or 0) & 2):    # flag 2: hidden
+                c = a.get("/Contents")
+                if c and str(c).strip():
+                    words.append(" ".join(str(c).split()))
+    except Exception:
+        return ""
+    return "".join("\n" + w for w in words)
 
 
 # a TrueType subset font with no character map comes out of pypdf as its glyph names, "/g47/g72/g68/g71" for "Lead":
