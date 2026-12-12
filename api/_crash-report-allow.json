@@ -2428,6 +2428,7 @@
 "put",
 "put_rejected",
 "quad_rows",
+"range_pitch",
 "rank",
 "read_capped",
 "read_hold",
