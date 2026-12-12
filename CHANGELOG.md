@@ -937,6 +937,9 @@ measurements on those sets, not a promise for your BOM: check parts before you b
   numbered 1-N. When your assistant asked for datasheet page 19 of a 6-page read, ecadlib said only "this read has
   pages 1-6". It now names the datasheet pages the read holds and says to answer from them: ecadlib asks a wider read
   with more pages when it needs one.
+- **A DPAK's 2.28 mm pitch counts as standard.** ST prints the DPAK lead pitch as 2.28 mm (STD25NF20). ecadlib's
+  list of usual pitches had 2.29 mm, just past its tolerance, so a correct datasheet read was questioned as a unit or
+  reading error and sent back for a wider read.
 - Datasheets: a custom or connector footprint whose pads the read placed itself (a pad table copied from the maker's land) is no longer released because a second read agreed on the body, pin count, pin names or pin sides: that check never looks at the pads. It now needs the land drawing's printed numbers to agree (or, for an exposed-pad table, a second read agreeing on every number the table was checked against); otherwise it is held for a look, and the review says why. Footprints built from a standard table instead, and land blocks (three numbers sizing a row of pads, already checked by the copper check), are unchanged. Found on Haiku 5.5 through Bedrock: SiT1533's pad 3 was read 0.2 mm wide at 0.9 where the drawing has 0.4 at 0.8, and the part was released.
 
 ### Added
