@@ -1479,12 +1479,15 @@ def named_field(u):
     from .datasheet import SCHEMA
     from .crosscheck import EP_TEXT
     known = (set(SCHEMA["properties"]) | set(ADVISORY)) - {"unresolved"}
+    outline = unresolved_field(u).lower() == "pad_table.body"
     top = unresolved_field(u).split(".")[0].lower()
-    if top in known:
+    if top in known and not outline:
         return top
     text = "_" + re.sub(r"[^a-z0-9]+", "_", str(u).lower()).strip("_") + "_"
     found = sorted((text.find(f"_{f}_"), -len(f), f) for f in known if f"_{f}_" in text)
     copper = [f for _, _, f in found if f not in NOT_COPPER + ADVISORY]
+    if (outline or BODY_ONLY.match(str(u))) and not [f for f in copper if f != "pad_table"]:
+        return "body_outline"                         # the outline only: no copper (BODY_ONLY)
     if copper or found:
         return copper[0] if copper else found[0][2]
     if EP_TEXT.search(str(u)) or re.search(r"\bEP\b", str(u)):
@@ -1495,6 +1498,14 @@ def named_field(u):
 # an entry about some pad that names no field ("pad numbering", "pad 4 X position", "pad (annular ring) diameter"):
 # the pads (named_field: pad_table), never the exposed pad unless EP_TEXT says so
 PAD_WORD = re.compile(r"\bpads?\b", re.I)
+
+# an entry about the part's outline that names the pads only as where the outline sits ("housing outline position
+# relative to the pads (not dimensioned)", "pad_table.body position not dimensioned"): the body outline is drawn on
+# silkscreen and courtyard, never copper (MCP test 2026-12-12: 1.0K-FX-10PWB-RL's honest note held the whole part as
+# "the pads would be built as the read guessed them"). Not built on, but still not released without a person
+# (open_unresolved: body_outline is no field it lets pass). A note that names a copper field first is that field's.
+BODY_ONLY = re.compile(r"\W*(?:the\s+)?(?:component\s+|plastic\s+|connector\s+)?(?:housing|body|outline|case|"
+                       r"silkscreen|courtyard)\b(?!_)", re.I)
 
 
 # an unresolved entry that says the thing does not apply to this part: nothing was guessed
@@ -1772,10 +1783,29 @@ def page_texts(data, limit=None):
     out = []
     for pg in pages:
         try:
-            out.append(_glyph_names(pg.extract_text() or ""))
+            out.append(_glyph_names(pg.extract_text() or "") + _typed_on(pg))
         except Exception:
             out.append("")
     return out
+
+
+def _typed_on(page):
+    """Text typed onto a page as a FreeText note, which a reader sees as part of the page but pypdf's extract_text
+    leaves out. A reseller's copy of a datasheet often writes the part number that way over an older one: BOOMELE's
+    PJ-307C sheet (LCSC copy, MCP test 2026-12-11) shows "PJ-307C/3.5mm" in a FreeText note over a covered "PJ305C",
+    so put_datasheet refused the part's own datasheet as "its first pages do not mention PJ-307C". Only FreeText,
+    which is drawn on the page: a sticky note or a pop-up is hidden until opened, never the page's words."""
+    words = []
+    try:
+        for a in page.get("/Annots") or []:
+            a = a.get_object()
+            if a.get("/Subtype") == "/FreeText" and not (int(a.get("/F", 0) or 0) & 2):    # flag 2: hidden
+                c = a.get("/Contents")
+                if c and str(c).strip():
+                    words.append(" ".join(str(c).split()))
+    except Exception:
+        return ""
+    return "".join("\n" + w for w in words)
 
 
 # a TrueType subset font with no character map comes out of pypdf as its glyph names, "/g47/g72/g68/g71" for "Lead":
