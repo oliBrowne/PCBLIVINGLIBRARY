@@ -1422,6 +1422,21 @@ def _one_sided(v, where, review):
     return v
 
 
+def range_pitch(k, p):
+    """A pitch printed as a range alone, whose middle is a standard pitch -> that pitch (mm), else None. An old case
+    outline prints the lead spacing as min and max with no nominal (onsemi CASE 221AB, TO-220: G 2.42-2.66 mm,
+    0.095-0.105 in), and the read was refused as "no nominal value printed" and asked for every page, which can only
+    print the same range (MCP test 2026-12-12: MC78M05CTG). The middle of such a range is the grid the pins are on."""
+    if k not in ("pitch", "pitch_y") or not isinstance(p, dict) or "nom" in p:
+        return None
+    lo, hi = p.get("min"), p.get("max")
+    if not all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in (lo, hi)) or not 0 < lo < hi:
+        return None
+    mid = (lo + hi) / 2
+    std = min(STD_PITCH, key=lambda s: abs(s - mid))
+    return std if abs(std - mid) < 0.006 and hi - lo <= 0.25 * std else None
+
+
 def _drop_nulls(v):
     if isinstance(v, dict):
         return {k: _drop_nulls(x) for k, x in v.items() if x is not None}
@@ -1480,6 +1495,10 @@ def to_spec(pkg, part, datasheet, model, offset, review):
         p = to_mm(k, pkg.get(k), offset, prov, review)
         if p and "nom" in p:
             spec[k] = p["nom"]
+        elif p and range_pitch(k, p) is not None:
+            spec[k] = range_pitch(k, p)
+            review.append(f"{k}: printed only as {p['min']:g}-{p['max']:g} mm; its middle, {spec[k]:g} mm, is a "
+                          "standard pitch and is used as the nominal")
         elif p:
             review.append(f"{k}: no nominal value printed")
     for k in DIMS:

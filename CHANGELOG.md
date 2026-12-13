@@ -934,6 +934,7 @@ measurements on those sets, not a promise for your BOM: check parts before you b
 
 ### Fixed
 
+- A pitch printed only as a range (onsemi's TO-220 outline: G 2.42-2.66 mm, no nominal) is built on the standard pitch at the range's middle, with a note. The read used to be refused as "no nominal value printed" and asked for every page, which can only print the same range (MCP test 2026-12-12: MC78M05CTG). A range whose middle is no standard pitch, or one wider than a quarter of it, still holds.
 - A footprint whose datasheet read gives an unplated hole only as its diameter ("2x Ø0.65", USB4105's two pegs) is built with that hole: it failed with "a npth pad needs a drill" (free MCP batch).
 - A part whose datasheet read lists its own pads no longer waits for a person only because the second read gave the package another type name (custom vs gullwing) while placing every pad the same way (PTS645SM43, free MCP batch).
 - A datasheet read that says a keep-out area ("No conductive traces in this area") is drawn without its size no longer sends the read back as a wider read of every page, which can only say the same (MCP test 2026-12-12: U.FL-R-SMT-1 got a 34-page read for it). The note places no pad, so it does not hold the copper; the part still waits for a person, who draws the area, and a note that names a copper field is still that field's.
