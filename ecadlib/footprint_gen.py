@@ -691,7 +691,10 @@ def sanity(spec):
     # (datasheet._review); a hand-written spec, the UI and MCP previews come here only (fuzz 2026-12-06)
     lc, ll = sub("land").get("pad_center"), sub("land").get("pad_length")
     ok = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
-    span = "lead_span" if spec.get("lead_span") is not None else "body_width"
+    # a two-terminal part's pads sit at its ends, along body_length (Quectel's YC0010AA chip antenna, 5.2 x 2.0 mm, MCP
+    # test 2026-12-14: its printed land, pads 2.6 mm from the centre, was refused against the 2.2 mm body_width)
+    span = "lead_span" if spec.get("lead_span") is not None else \
+        "body_length" if spec.get("package_type") in ("chip", "molded") else "body_width"
     if ok(lc) and ok(ll) and spec.get(span) is not None and lc > dim(spec[span])[2] / 2 + ll:
         errs.append(f"land.pad_center {lc:g} mm puts the pads past the leads ({span} max {dim(spec[span])[2]:g} mm): "
                     "pad_center is from the part centre to each pad centre, half the centre-to-centre distance "
