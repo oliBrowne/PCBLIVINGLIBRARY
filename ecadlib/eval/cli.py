@@ -9,6 +9,7 @@
     ecadlib eval build-set --symbols DIR --footprints DIR [-o FILE]   rebuild a set from KiCad library checkouts
     ecadlib eval gate [--update]      CI accuracy gate: the whole set offline vs a committed baseline (gate.py)
     ecadlib eval golden [--update]    golden snapshots of the KiCad / Altium files we write (golden.py)
+    ecadlib eval scoreboard [--update]   real recorded datasheet reads replayed and scored part by part (scoreboard.py)
 
 See ecadlib/eval/runner.py (run, modes), score.py (fields, tolerances) and build_set.py (where the cases come from)."""
 import argparse, json, sys
@@ -26,9 +27,9 @@ def main(argv=None):
     if argv and argv[0] == "build-set":
         from . import build_set
         return build_set.main(argv[1:])
-    if argv and argv[0] in ("gate", "golden"):
-        from . import gate, golden
-        return {"gate": gate, "golden": golden}[argv[0]].main(argv[1:])
+    if argv and argv[0] in ("gate", "golden", "scoreboard"):
+        from . import gate, golden, scoreboard
+        return {"gate": gate, "golden": golden, "scoreboard": scoreboard}[argv[0]].main(argv[1:])
     ap = argparse.ArgumentParser(prog="ecadlib eval", description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run", help="run the pipeline on a test set and score every part")

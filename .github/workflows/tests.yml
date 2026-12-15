@@ -55,6 +55,27 @@ jobs:
           name: eval-gate-report-${{ matrix.python }}
           path: out/eval/gate/report.md
 
+  scoreboard:
+    # ecadlib eval scoreboard: REAL recorded datasheet reads (your assistant's, the 12 December 30-part BOM) replayed
+    # offline through the real checks and build, scored part by part against KiCad's libraries; prints the table and the
+    # totals. Fails when a part released and right in ecadlib/eval/baselines/realparts-e2e-1212.json is now wrong, or a
+    # part is newly released and wrong. A deliberate change: `python -m ecadlib eval scoreboard --update`, commit the diff.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: python -m pip install -e ".[dev]"
+      - name: Real-part scoreboard (offline, no PDFs, no keys)
+        run: python -m ecadlib eval scoreboard -o out/eval/scoreboard
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: scoreboard-report
+          path: out/eval/scoreboard/scoreboard.json
+
   kicad:
     # Optional: the tests that need real KiCad (tests/test_kicad_real.py, and kicad_export's kicad-cli check). They skip
     # in the job above. Ubuntu's kicad package is KiCad 7; the PPA rows run them on KiCad 8 (the export's own format)
@@ -78,7 +99,7 @@ jobs:
           sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends kicad
           kicad-cli version && /usr/bin/python3 -c "import pcbnew; print(pcbnew.Version())"
       - name: Run the real-KiCad tests
-        run: python -m tests.run_all test_kicad_real test_kicad_export test_kicad_install test_tool_packages test_e2e test_testpack test_kicad_api_plugin
+        run: python -m tests.run_all test_kicad_real test_kicad_export test_kicad_install test_tool_packages test_e2e test_testpack test_kicad_api_plugin test_scoreboard
 
   package:
     # Build the sdist and wheel the release workflow would publish, then install each into a
