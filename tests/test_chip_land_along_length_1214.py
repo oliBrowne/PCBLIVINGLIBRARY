@@ -30,3 +30,32 @@ def test_a_land_past_the_chips_ends_still_is():
     review = []
     D.sanity(bad, review)
     assert past(review)
+
+
+def r0603(pad_center):
+    return {"name": "R0603", "package_type": "chip", "pin_count": 2,
+            "body_length": {"min": 1.5, "nom": 1.6, "max": 1.7}, "body_width": {"min": 0.7, "nom": 0.8, "max": 0.9},
+            "terminal_length": {"min": 0.2, "nom": 0.3, "max": 0.4}, "height_max": 0.55,
+            "land": {"pad_length": 0.9, "pad_width": 0.95, "pad_center": pad_center}}
+
+
+def ends(msgs):
+    return [m for m in msgs if "puts the pads past the part's ends" in m]
+
+
+def test_a_chips_land_read_as_the_full_centre_distance_is_held():
+    # review 2026-12-15: an 0603 read with its 1.6 mm centre-to-centre as pad_center (0.8 belongs) puts both pads
+    # clear of the part; checked against body_width (main) it was caught, against body_length alone it was not
+    bad = r0603(1.6)
+    assert ends(F.sanity(bad))
+    review = []
+    D.sanity(bad, review)
+    assert ends(review), review
+
+
+def test_a_normal_0603_land_and_the_antenna_pass_the_ends_check():
+    for s in (r0603(0.78), antenna()):
+        assert not ends(F.sanity(s)) and not past(F.sanity(s))
+        review = []
+        D.sanity(s, review)
+        assert not ends(review) and not past(review), review

@@ -2623,6 +2623,13 @@ def sanity(spec, review, evidence=""):
         review.append(f"land.pad_center {lc:g} mm puts the pads past the leads ({across} "
                       f"max {outer[2]:g} mm): pad_center is from the part centre to each pad centre, half the "
                       f"centre-to-centre distance across the rows (C/2 = {lc / 2:g} if {lc:g} is C)")
+    # ... and a chip's pads must reach its ends: an 0603 (1.6 mm long) read with its centre-to-centre 1.6 as
+    # pad_center puts both pads clear of the part, inside the check above (review 2026-12-15)
+    elif isinstance(lc, (int, float)) and isinstance(ll, (int, float)) and outer and lc - ll / 2 > outer[2] / 2 \
+            and spec.get("package_type") in ("chip", "molded"):
+        review.append(f"land.pad_center {lc:g} mm puts the pads past the part's ends (inner edge {lc - ll / 2:g} mm "
+                      f"from the centre, {across} max {outer[2]:g} mm): pad_center is from the part centre to each pad "
+                      f"centre, half the centre-to-centre distance (C/2 = {lc / 2:g} if {lc:g} is C)")
     given = [k for k in ("pad_length", "pad_width", "pad_center") if isinstance(land.get(k), (int, float))]
     given_land = isinstance(spec.get("land"), dict)   # an empty land ({}, every field null) is an answer too
     # a span or gap printed for pad_center (land_spans) that had no pad_length to work it out with (2026-12-12)
