@@ -20,6 +20,8 @@ and the Haiku 5.5 long-prompt tier listed here."""
 import argparse, datetime, io, json, math, re, sys
 from pathlib import Path
 
+from .holds import HARD, NO_EP, TOO_FAR, code_of
+
 # Cache reads where the model table gives a price that is not 0.1x input; Haiku 5.5 is dearer above 100K prompt tokens.
 CACHE_READ = {"claude-opus-5-5": 0.20, "claude-sonnet-5-5": 0.20, "claude-fable-5-1": 0.25}
 LONG_PROMPT = {"claude-haiku-5-5": (100_000, (0.50, 2.50))}
@@ -1160,8 +1162,10 @@ FAILED = re.compile(r"^(schema:|self-check:|symbol:|footprint_gen\.build failed|
 #     tab numbered 4, a BGA's unconnected balls left out of the pin table, a pin with no usable name: eval gate
 #     answers scored right), and the release check holds them for a person anyway. Only a channel put on another
 #     channel's pin (the numbered-bank check) is held here: it builds a symbol wired to the wrong channel.
-SOFT_FAILED = re.compile(r"^(schema:|self-check:(?!.*(?:too far apart to build from|would be built without its exposed pad))|footprint_gen\.build failed|altium_lib\.symbol_from_json failed|"
-                         r"symbol:(?!.* bank has no ))", re.I)
+# The two self-check phrases are named from ecadlib.holds, never copied: reworded there, the writer (datasheet.self_check)
+# and this match change together, and a hard hold can't quietly become advice (tests/test_holds.py)
+SOFT_FAILED = re.compile(r"^(schema:|self-check:(?!.*(?:" + re.escape(TOO_FAR) + "|" + re.escape(NO_EP) + r"))|"
+                         r"footprint_gen\.build failed|altium_lib\.symbol_from_json failed|symbol:(?!.* bank has no ))", re.I)
 # One build line is not soft (review 2026-11-23, 1.7): a build that succeeds with pads that touch, when the pads were
 # placed from the read's dimensions (an SMA's terminal read twice was written with its two pads 0 mm apart, and the
 # librarian builds that read as it is). A pad table is the maker's land copied pad by pad, where pads that meet can be
@@ -1178,6 +1182,8 @@ _EP_SMALL = re.compile(r"^exposed_pad\.\w+: ([\d.]+) mm is implausibly small for
 
 
 def _soft(line, spec=None):
+    if code_of(line) in HARD:                         # coded a hold where it was raised (ecadlib.holds): whatever its words
+        return False
     if SHORTS.match(line) and not (spec or {}).get("pad_table"):
         return False
     if SOFT_FAILED.match(line):
