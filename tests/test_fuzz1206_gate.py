@@ -123,7 +123,7 @@ def test_release_check_holds_a_broken_plan_entry_instead_of_stopping(tmp_path):
     for n in ("BAD1", "BAD2", "BAD4"):
         assert got[n]["status"] == "held" and got[n]["hold_reasons"][0].startswith("files: "), (n, got[n]["hold_reasons"])
         assert "could not be checked" in got[n]["hold_reasons"][0], got[n]["hold_reasons"]
-        assert RC.publish_problems(dict(got[n], status="ready"), tmp_path, writes_files=True), n   # nor does a publisher pass it
+        assert RC.publish_problems(dict(got[n], status="ready"), tmp_path), n   # nor does a publisher pass it
     assert got["BAD3"]["status"] == "ready", got["BAD3"]                # a null list is an empty list
     RC.apply(items, tmp_path, allow=["BAD1"])                           # and no --allow covers an unchecked part
     assert items[1]["status"] == "held" and "cannot be overridden" in items[1]["hold_reasons"][0], items[1]

@@ -238,24 +238,21 @@ def test_gate05_publish_problems_by_status():
     from tests.test_release_check import make
     with tempfile.TemporaryDirectory() as d:
         it = make(d)
-        for st in ("ready", "existing"):
-            assert RC.publish_problems(dict(it, status=st), d) == [], st
+        assert RC.publish_problems(dict(it, status="ready"), d) == []
         no_status = dict(it); no_status.pop("status")
         assert RC.publish_problems(no_status, d) == []                     # no status reads as ready everywhere
         from ecadlib import altium365 as A                                  # push: was KeyError 'status' (an error row)
         assert A.push([no_status], None, "https://ws", dry_run=True, folder=Path(d))[0]["action"] == "release"
-        for st in ("draft", "Ready", "READY", "Held", "", None, "released", "approved"):
+        for st in ("draft", "Ready", "READY", "Held", "", None, "released", "approved", "existing", "deleted_in_workspace"):
             why = RC.publish_problems(dict(it, status=st), d)
             assert why and why[0].startswith("status: "), (st, why)
         assert RC.publish_problems(dict(it, status="duplicate", duplicate_of="K1"), d) == ["duplicate of K1 (dedupe)"]
-        gone = dict(it, status="deleted_in_workspace", a365={"id": "x"})
-        assert RC.publish_problems(gone, d)[0].startswith("status: deleted in the Altium 365 workspace")
-        assert RC.publish_problems(dict(it, status="existing", a365={"id": "x"}), d) == []   # released there: as before
 
 
 def test_gate05_every_route_ships_only_released_statuses():
     """kicad-export took every status but held / awaiting_approval (a 'draft', a 'Ready' typo, a duplicate and a part
-    deleted in the workspace went out), and export-parts listed a broken 'existing' part without checking it."""
+    deleted in the workspace went out), and export-parts listed a broken 'existing' part without checking it. The
+    statuses only the parked Altium 365 pull wrote (existing, deleted_in_workspace) now go nowhere: such a part is held."""
     import json
     from ecadlib import kicad_dblib as KD, kicad_export as KX, parts_export as PE
     from tests.test_release_check import make
@@ -274,10 +271,10 @@ def test_gate05_every_route_ships_only_released_statuses():
         items[6]["description"] = ""                       # P6: 'existing' but fails the check
         (d / "plan.json").write_text(json.dumps(items))
         quiet = lambda *a, **k: None
-        assert sorted(p["part"] for p in KX.export(d / "plan.json", d / "kicad", "mylib", log=quiet)["parts"]) == ["P0", "P5"]
+        assert sorted(p["part"] for p in KX.export(d / "plan.json", d / "kicad", "mylib", log=quiet)["parts"]) == ["P0"]
         tables, _ = KD.part_rows(d / "plan.json", "mylib")
-        assert sorted(r["Part ID"] for rs in tables.values() for r in rs) == ["P0", "P5"]
-        assert sorted(r["Part ID"] for r in PE.rows(d / "plan.json")) == ["P0", "P5"]
+        assert sorted(r["Part ID"] for rs in tables.values() for r in rs) == ["P0"]
+        assert sorted(r["Part ID"] for r in PE.rows(d / "plan.json")) == ["P0"]
 
 
 if __name__ == "__main__":

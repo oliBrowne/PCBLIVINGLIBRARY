@@ -32,7 +32,6 @@ dialog and tool result follows these rules. The sentences for held parts and err
 | `held` | **held** | Failed a check. Always shown with the reason and the fix. |
 | `awaiting_approval` | **waiting for sign-off** | Ready, but the sign-off policy needs a reviewer's approval first. |
 | `duplicate` | **duplicate** | Same part as another one in the library; the other one is used. |
-| `existing` | **already in Altium 365** | Pulled from the workspace; nothing to do. |
 | result `allowed` | **released anyway** | A person released it despite a held reason; recorded with their name. |
 
 Actions use the same words in every front end: **Pick…** (a symbol or footprint candidate), **Release anyway**,
@@ -87,7 +86,8 @@ M.error("no_api_key")                                   # (what went wrong, how 
 | `crosscheck.disagree`, `crosscheck.unchecked` | The datasheet read and its second source disagree / could not be compared. |
 | `datasheet.*` | No datasheet link, no API key, PDF not downloaded, only some pages read, the read failed. |
 | `librarian.*` | How a part was found and what to double-check (LCSC mismatch, footprint chosen by name, EasyEDA conversion, family pinout). |
-| `approval.waiting`, `approval.changed`, `dedupe.duplicate`, `a365.deleted` | Sign-off, duplicates, Altium 365 workspace state. |
+| `approval.waiting`, `approval.changed`, `dedupe.duplicate` | Sign-off, duplicates. |
+| `plan.old_status` | A plan status only a removed feature wrote (Altium 365 pull, the library agent): build the part again. |
 | `change.held` | A change to a released part waits for `ecadlib part approve` (release anyway cannot release it). |
 | `proof.doubt`, `proof.finding` | The independent visual check. |
 | `other` | Anything not in the table: shown as written (cleaned), with a generic next step. |

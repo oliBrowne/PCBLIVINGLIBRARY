@@ -8340,11 +8340,11 @@ def format_estimate(est):
 
 # ---------------------------------------------------------------- whole BOM / plan in one batch
 def open_parts(plan_f, items, state, parts=None):
-    """Plan items that still lack a symbol or footprint file (Altium 365 parts and other names skipped)."""
+    """Plan items that still lack a symbol or footprint file (other names skipped)."""
     from . import release_check as RC
     out = Path(plan_f).parent
     for it in items:
-        if (it.get("a365") and it.get("status") in ("existing", "deleted_in_workspace")) or (parts and it["name"] not in parts):
+        if parts and it["name"] not in parts:
             continue
         if all((it.get(k) or {}).get("file") and RC._path(out, it[k]["file"]).exists() for k in ("symbol", "footprint")):
             continue

@@ -1087,7 +1087,13 @@ class Workspace:
         plan_f = self.inside(self.rel(self._librarian_dir(bom_path) / "plan.json"))
         if not plan_f.exists():
             raise ValueError("no librarian plan for this BOM yet: run the librarian (Fill missing parts) first")
-        return bom_path, plan_f, json.loads(plan_f.read_text(encoding="utf-8"))
+        items = json.loads(plan_f.read_text(encoding="utf-8"))
+        if isinstance(items, list):                # a part on a status only a removed feature wrote: held
+            from .kicad_export import held_if_old
+            for it in items:
+                if isinstance(it, dict):
+                    held_if_old(it)
+        return bom_path, plan_f, items
 
     @staticmethod
     def _part(items, part):
