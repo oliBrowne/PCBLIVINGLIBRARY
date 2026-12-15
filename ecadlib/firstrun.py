@@ -422,7 +422,7 @@ def _settings_libs(start=".", environ=None, argv=(), used=None):
 # ------------------------------------------------------------------ checks before a command runs
 LIB_CHECKED = {"triage", "librarian", "resolve", "kicad-export", "mcp", "ui", "dedupe", "where-used"}
 LIB_FILE_OK = {"dedupe", "where-used"}        # these also read one library file (.DbLib .SchLib .PcbLib .kicad_mod ...)
-OUT_CHECKED = {"init", "demo", "triage", "librarian", "kicad-export", "kicad-dblib", "dblib",
+OUT_CHECKED = {"init", "demo", "triage", "librarian", "kicad-export", "kicad-dblib",
                "export-parts", "dblib-sync"}
 # commands that take the plan.json `ecadlib librarian` writes, never the BOM itself (a first-time user's usual slip:
 # the BOM goes in, and the command answered "not valid JSON: Expecting value")

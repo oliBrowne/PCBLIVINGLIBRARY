@@ -163,7 +163,7 @@ command to run.
      my_board --install` puts the library into KiCad itself, so every project sees it. Close KiCad first, and start
      KiCad once beforehand if it is a new install. Without `--install` the files are for one project
      ([kicad.md](kicad.md)).
-   - **Altium:** `ecadlib dblib ecadlib_workspace/librarian/my_board/plan.json -o altium-lib` writes the ready parts
+   - **Altium:** `ecadlib dblib-sync ecadlib_workspace/librarian/my_board/plan.json --to altium-lib` writes the ready parts
      as a database library to open in Altium, or `ecadlib altium-pkg ecadlib_workspace/librarian/my_board/plan.json
      --out altium_pkg` a package with an install script. For Altium 365, sign in once (`ecadlib nexar signin`,
      section 3b) and use `ecadlib altium365` ([altium.md](altium.md)).

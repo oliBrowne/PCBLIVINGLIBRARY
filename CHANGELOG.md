@@ -920,6 +920,12 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   cost without use. Bugs are still saved on your computer, and `ecadlib report-bug` still opens a pre-filled GitHub
   issue you read before sending. ecadlib now sends nothing to this project at all; the privacy texts say so.
 
+- **The `ecadlib dblib` command.** With a plan it only ran `ecadlib dblib-sync`; with a BOM and `--draft` it wrote an
+  unchecked table skeleton whose rows named .SchLib / .PcbLib files it never wrote. Use `ecadlib dblib-sync plan.json
+  --to DIR`, which writes the DbLib, its table and the parts' model files, release-checked parts only. Calling
+  `ecadlib dblib` now says so and writes nothing. The web UI's and MCP's DbLib export already went through dblib-sync
+  and are unchanged.
+
 ## [0.4.1] - 2026-11-22
 
 The first release since 0.4.0, with four weeks of work from `main`. Nothing in it needs a new setting, but a few
