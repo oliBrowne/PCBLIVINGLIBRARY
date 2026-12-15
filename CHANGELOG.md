@@ -215,6 +215,7 @@ From the 2026-11-23 code review. None of these was seen being used.
   datasheet hosts and the crash-report store; the address hash is keyed.
 
 ### Fixed
+- A part whose two assistant reads disagree now says why it was not built. `assistant_reads` listed an answered read that built nothing under not_built, but not one held because the check read disagreed, so the assistant saw SIMCom's A7670E and Silicon Labs' MGM240PB32VNA3 only as "no symbol or footprint yet" and could not tell you why. Such a part is now listed with the disagreement (both values). MCP test 2026-12-14.
 - A maker's land drawn with its outer span instead of a centre distance is kept. Many land drawings print the span across the pad rows (Z, Y1) and the pad length but no centre-to-centre C; a read had to work out the pad centre itself or leave the land out, so two reads of one part could disagree only on the sum (FUSB302 MLP-14: span 2.43, pads 0.58). A read now copies the span (land.pad_outer_span) or the inner gap (land.pad_inner_gap, a G) as printed and ecadlib works out pad_center; a span and a centre that disagree hold the part for a look. Free 30-part batch 2026-12-12.
 - A connector whose contacts are lettered as printed has a pin 1. A SIM socket (Molex 47553-2001: C1, C2, C3, C5, C6, C7 and card-detect CD1, CD2) read with the printed names was refused as "no pad numbered 1 (or A1)", and a read renumbered to get past that disagreed with the check read, so no honest pair of reads could build it. When most pins share one letter prefix that starts at 1, that first contact is pin 1 (footprint_adv.pin_one), in the pad-table check, the footprint check and the release check. MCP test 2026-12-12.
 - A connector's mounting pads are no longer cross-checked as a two-pad part's land. 1.0K-FX-10PWB-RL (10 pins in an array, 2 mounting pads) got "could not be cross-checked (a pad 2.3 mm long is too short for a 17.1 mm body)", a reason that fits a resistor. land_text.two_pads now skips a pad table with arrays, with mounting or shield pads, or on a part with more than 2 pins. MCP test 2026-12-12.
@@ -894,6 +895,13 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   `ecadlib rebuild` reports that the library rules changed.
 
 ### Removed
+
+- **Automatic crash reports.** ecadlib no longer offers to send crash reports by itself: the one-time question after
+  a crash, the setup page's switch, `ecadlib report-bug --auto` and the site's `api/crash-report.js` endpoint are gone,
+  with `api/_crash-report-allow.json` (an 8,000-line generated list that most commits had to rebuild, and a steady
+  source of merge clashes) and `scripts/build_crash_report_allow.py`. There are no outside users yet, so it was carrying
+  cost without use. Bugs are still saved on your computer, and `ecadlib report-bug` still opens a pre-filled GitHub
+  issue you read before sending. ecadlib now sends nothing to this project at all; the privacy texts say so.
 
 - **Leftovers of parked and cut features.** Altium 365 pull and the library agent were parked on 2026-10-19 (branch
   `parked/agent-and-a365-pull`) and price and stock tracking was cut, but code for them stayed on main: the plan
