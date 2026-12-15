@@ -47,6 +47,8 @@ def describe(parser):
             for name, sub in act.choices.items():
                 out["subcommands"][name] = describe(sub)
         elif act.option_strings:
+            if act.help == argparse.SUPPRESS:         # hidden: a removed option kept only to refuse it with a message
+                continue
             names = [o for o in act.option_strings if o.startswith("--") or len(o) == 2]
             out["options"] += names
             if act.nargs != 0:

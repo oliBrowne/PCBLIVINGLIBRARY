@@ -259,6 +259,9 @@ def test_removed_publishing_options_are_refused_with_a_message():
             except SystemExit:
                 pass
         assert "--apply" in h.getvalue() and not any(f in h.getvalue() for f in UK.REMOVED_FLAGS + ("--no-notify",)), h.getvalue()
+        from ecadlib import completion
+        offered = completion.tree()["upkeep"]["options"]                  # nor does shell completion
+        assert "--apply" in offered and not any(f in offered for f in UK.REMOVED_FLAGS + ("--no-notify",)), offered
 
 
 OLD_PUBLISHING = '''[upkeep]
