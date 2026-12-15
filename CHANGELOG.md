@@ -215,6 +215,7 @@ From the 2026-11-23 code review. None of these was seen being used.
   datasheet hosts and the crash-report store; the address hash is keyed.
 
 ### Fixed
+- A two-row DFN whose second read gives D and E as lettered, the other way round from the build's frame, is no longer held when the turned way is no part. MCP1725 (DFN-8 2 x 3): the first read gave E 3.00 across the pad rows, the second D 2.00 as lettered; turned, the 1.3-1.75 mm pad and two 0.3 mm terminals are longer than the 2.00 mm body, but the builder said so with its size check ("the exposed pad would overlap the terminals") and only its clearance message counted, so the part was held as "disagree on body length (3 mm vs 2 mm)". MCP test 2026-12-15.
 - Pins from a maker's pin-out file are no longer released on two agreeing reads by your assistant. Such a symbol's second read compares only the balls the datasheet itself names, so the file's pin names wait for a person. Since two agreeing assistant reads release a part (#397), they released these names too: the same part waited for a person with an independent second read and was released with your assistant's. The footprint can still be released on the two agreeing reads; the file's names wait as before.
 - A part whose two assistant reads disagree now says why it was not built. `assistant_reads` listed an answered read that built nothing under not_built, but not one held because the check read disagreed, so the assistant saw SIMCom's A7670E and Silicon Labs' MGM240PB32VNA3 only as "no symbol or footprint yet" and could not tell you why. Such a part is now listed with the disagreement (both values). MCP test 2026-12-14.
 - A maker's land drawn with its outer span instead of a centre distance is kept. Many land drawings print the span across the pad rows (Z, Y1) and the pad length but no centre-to-centre C; a read had to work out the pad centre itself or leave the land out, so two reads of one part could disagree only on the sum (FUSB302 MLP-14: span 2.43, pads 0.58). A read now copies the span (land.pad_outer_span) or the inner gap (land.pad_inner_gap, a G) as printed and ecadlib works out pad_center; a span and a centre that disagree hold the part for a look. Free 30-part batch 2026-12-12.
@@ -904,13 +905,6 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   cost without use. Bugs are still saved on your computer, and `ecadlib report-bug` still opens a pre-filled GitHub
   issue you read before sending. ecadlib now sends nothing to this project at all; the privacy texts say so.
 
-- **Leftovers of parked and cut features.** Altium 365 pull and the library agent were parked on 2026-10-19 (branch
-  `parked/agent-and-a365-pull`) and price and stock tracking was cut, but code for them stayed on main: the plan
-  statuses `existing` and `deleted_in_workspace`, the "Already in Altium 365" report section, the release check's
-  special case for pulled parts, the agent queue's statuses and migration kinds, the review-queue item shape in the
-  visual check, and the price, stock and order-size fields read from distributor answers (only the LCSC number is still
-  read from them). A plan written by those features still loads: a part with one of their statuses is held, with the
-  reason "the plan gives this part the status ..., which only a removed feature wrote", until it is built again.
 - **The `ecadlib dblib` command.** With a plan it only ran `ecadlib dblib-sync`; with a BOM and `--draft` it wrote an
   unchecked table skeleton whose rows named .SchLib / .PcbLib files it never wrote. Use `ecadlib dblib-sync plan.json
   --to DIR`, which writes the DbLib, its table and the parts' model files, release-checked parts only. Calling
