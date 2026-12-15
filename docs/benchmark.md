@@ -34,7 +34,9 @@ Released on two agreeing reads of your assistant: 5 parts, none wrong. Second re
 (26 parts with reads): the 9 second reads that agreed all agreed with a right first read; of the 8 that disagreed, 5
 were with a first read that was right (the part was then not built), 1 with a wrong one (FH34SRJ: no mounting pin in
 the symbol), 2 where the first read alone builds nothing either. A run with the PDFs (`--pdfs DIR` or `--fetch-pdfs`,
-matched by SHA-256) takes about 3.5 minutes and differs in one part (AP63205WU-7 is not built); it is a report only.
+matched by SHA-256) takes about 6 minutes here and differs in two parts: AP63205WU-7 is not built (the land-page check
+reads the PDF), and ABM8-16.000MHZ-B2-T is released and right (its pin drawing read runs only with the PDF). It is a
+report only.
 
 ## Result of 2026-10-25: 87 of 110 parts right (79 %) on the parts it was tuned on
 
