@@ -3731,6 +3731,14 @@
 "write_bytes_atomic",
 "write_text_atomic"
 ],
+"ecadlib/holds.py":[
+"<dictcomp>",
+"<genexpr>",
+"<lambda>",
+"<listcomp>",
+"<module>",
+"<setcomp>"
+],
 "ecadlib/house_style.py":[
 "<dictcomp>",
 "<genexpr>",

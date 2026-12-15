@@ -28,6 +28,7 @@ from .fsutil import plain_stem as _plain_stem, write_text_atomic
 from .kicad_index import norm_mpn
 from .pdf_fetch import looks_html
 from . import userconfig as UC
+from .holds import NO_EP, TOO_FAR    # hold words ds_route matches by name (ecadlib.holds)
 
 API_BASE = "https://api.anthropic.com"
 API_URL = API_BASE + "/v1/messages"
@@ -3361,10 +3362,8 @@ def _ep_name_fits(size, spec):
 
 
 # a self-check line that is no longer advice (ds_route.SOFT_FAILED): the read's body is not the body its own name
-# states, by more than a rounded name explains (over a quarter of the side and 0.5 mm): the pads are placed from it
-TOO_FAR = "too far apart to build from"
-# ... and one more: the name and the pin table both give an exposed pad the read left out
-NO_EP = "the part would be built without its exposed pad"
+# states (TOO_FAR), or the name and the pin table both give an exposed pad the read left out (NO_EP). The words live in
+# ecadlib.holds (imported above), which ds_route matches them by: reword them there, never here
 EP_PIN_NAME = re.compile(r"(?<![A-Za-z])(?:EP|E-?PAD|PAD|EPAD|PWRPAD|POWERPAD|THERMAL|TAB|DAP|EXP)(?![A-Za-z])|exposed|thermal", re.I)
 PITCH_SHIFT = 0.1                                      # mm a row's end lead may move for a pitch that is not the name's
 
