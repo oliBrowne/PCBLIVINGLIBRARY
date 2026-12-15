@@ -4646,7 +4646,16 @@ def read_confirmed(res, job, got, drawn=None):
             why.append(f"{v['pins']} pins agree with the {v.get('where', 'pin table')} on PDF page {v['page']} (text layer)")
         elif v["status"] == "unchecked" and not v.get("doubt") and (res.get("cross_check") or {}).get("pins_reads") \
                 == "agreed":
-            why.append(f"pin names agree with {AGREEING}")    # Oliver 2026-12-12: released, flagged
+            # Oliver 2026-12-12: released, flagged. Oliver 2026-12-15: but only once the pinout drawing, read again from
+            # pictures and checked in code (pin_drawing), agrees too, as for any part with no pin table in its text: two
+            # agreeing reads by the same assistant were let past that check, and a drawing that disagrees, a check
+            # still waiting or one that could not run holds the part as it would hold any other
+            d = (drawn() or {}) if drawn is not None else {}
+            if d.get("status") != "agreed":
+                return None
+            pages = d.get("pages") or ()
+            why.append(f"pin names agree with {AGREEING}, and {d.get('why') or 'the pinout drawing agrees'}"
+                       + (f" (PDF page{'s' if len(pages) > 1 else ''} {', '.join(map(str, pages))})" if pages else ""))
         elif v["status"] == "unchecked" and not v.get("doubt") and drawn is not None:   # no pin table in the text: the pinout DRAWING, read
             d = drawn() or {}                                   # again from pictures and checked in code (pin_drawing)
             # the read's own symbol confirmed by your assistant's look at the drawing is the same assistant twice:
