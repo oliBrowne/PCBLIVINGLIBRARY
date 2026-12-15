@@ -69,3 +69,31 @@ def test_a_full_dip_is_still_one():
     D.check_pins(spec, {"pins": [{"num": str(k), "name": f"P{k}", "type": "passive"} for k in range(1, 9)],
                         "pin_table": {"rows": 8}}, review)
     assert not review, review
+
+
+def test_a_plain_dip_8_read_that_drops_a_pin_is_still_held():
+    # independent review 2026-12-15: a DIP-8 read that drops pin 6 from both tables, pin_count 7, said nothing that
+    # leaves the place out, yet passed every check that held it before
+    spec = dict(viper(), name="DIP-8_W7.62mm")
+    assert axis(spec) is None
+    ext = {"pins": copy.deepcopy(PINS), "pin_table": {"rows": 7}}
+    review = []
+    D.check_pins(spec, ext, review)
+    assert "symbol: pins missing ['6'] (expected 1..7)" in review, review
+    assert "symbol: pins not on the footprint ['8']" in review, review
+    review = []
+    D.self_check(spec, ext, review)
+    assert "self-check: name DIP-8_W7.62mm says 8 pins, pin_count is 7" in review, review
+
+
+def test_the_part_saying_the_place_is_left_out_passes():
+    for kw in ({"name": "DIP-7"}, {"name": "DIP-8_W7.62mm", "description": "DIP-8 with pin 6 removed"},
+               {"name": "DIP-8_W7.62mm", "description": "PDIP-8, pin 6 omitted (creepage)"}):
+        spec = dict(viper(), **kw)
+        assert axis(spec) == "x", kw
+        ext, review = {"pins": copy.deepcopy(PINS), "pin_table": {"rows": 7}}, []
+        D.check_pins(spec, ext, review)
+        D.self_check(spec, ext, review)
+        assert not [r for r in review if "missing" in r or "not on the footprint" in r or "says 8" in r], (kw, review)
+    wrong = dict(viper(), name="DIP-8_W7.62mm", description="pin 3 removed")    # names another place
+    assert axis(wrong) is None
