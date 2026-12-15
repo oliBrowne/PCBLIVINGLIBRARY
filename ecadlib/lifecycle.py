@@ -3,11 +3,11 @@
 Checks every part against lifecycle sources, maps each source's wording to one status, diffs the result
 against the last snapshot and reports what changed (.md + .csv). Exit 1 when any part got worse, for CI.
 
-    python -m ecadlib.lifecycle examples/sample_bom.csv out/altium/parts.sqlite out/altium365/plan.json \
+    python -m ecadlib.lifecycle examples/sample_bom.csv libs/parts.sqlite out/altium365/plan.json \
         [--a365 WORKSPACE_URL] [--providers nexar,digikey,mouser,jlcpcb_search] \
         [--state out/lifecycle_state.json] [-o out/lifecycle_report] [--update-a365 [--apply]]
 
-Inputs (auto-detected): a BOM (.csv/.xlsx, via bom_triage.read_bom), the DbLib parts.sqlite (altium_export),
+Inputs (auto-detected): a BOM (.csv/.xlsx, via bom_triage.read_bom), a DbLib's SQLite database (parts.sqlite),
 an Altium 365 plan.json (altium365 plan), and with --a365 the managed components of a workspace (Nexar desLibrary).
 
 Statuses by severity: active < nrnd < ltb < obsolete (EOL counts as obsolete); unknown is unranked.
