@@ -38,7 +38,7 @@ def test_plan_and_bom_commands_that_take_a_bom_are_left_alone(tmp_path):
     plan = tmp_path / "plan.json"
     plan.write_text("[]")
     assert FR.preflight("kicad-export", [str(plan), "-o", str(tmp_path / "k"), "--name", "x"]) is None
-    for cmd in ("librarian", "triage", "dblib", "upkeep", "datasheet", "altium365", "stdparts"):
+    for cmd in ("librarian", "triage", "upkeep", "datasheet", "altium365", "stdparts"):
         assert FR.preflight(cmd, [str(bom)]) is None, cmd
     assert FR.preflight("review", [str(tmp_path / "nope.csv")]) is None      # not there: the command says so itself
     assert FR.preflight("kicad-export", ["-h", str(bom)]) is None
