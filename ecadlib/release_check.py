@@ -29,7 +29,7 @@ plan.json by hand does not count). altium365 push releases only `ready` items, a
 altium-pkg, kicad-export) runs this check again on the files it sends (publish_problems), so a plan that says
 `ready` without a check, or a file changed after one, is held there too. Items `ecadlib a365 pull` brought in from the workspace
 (status `existing`) are already released there and are not checked. Exit code 0 when nothing is held, 2 otherwise."""
-import argparse, csv, datetime, re, sys, unicodedata
+import argparse, csv, datetime, json, re, sys, unicodedata
 from pathlib import Path
 
 from . import altium_lib as AL, footprint_check as FC, footprint_rules as FR
@@ -1220,6 +1220,40 @@ def allow_missing_3d(rules):
     return (rules.get("release") or {}).get("allow_missing_3d") is True
 
 
+def reader_said(plan):
+    """{part: [the librarian's own lines on why the datasheet reader built nothing]} from the plan file: a cross-check
+    that disagreed, or a read that failed (its checks, a size the datasheet does not print). {} when there is none."""
+    try:
+        items = json.loads(Path(str(plan)).read_text(encoding="utf-8")) if plan else []
+    except (OSError, ValueError):
+        return {}
+    out = {}
+    for it in items if isinstance(items, list) else []:
+        lib = it.get("librarian") if isinstance(it, dict) and isinstance(it.get("librarian"), dict) else {}
+        lines = [str(x) for x in lib.get("review") or [] if str(x).startswith("cross-check disagree")]
+        lines += [str(x) for x in lib.get("tried") or [] if re.match(r"datasheet(?: reader)?: failed \(", str(x))]
+        if lines:
+            out[it.get("name")] = lines
+    return out
+
+
+def with_reader(reasons, said):
+    """A held part's explained reasons, with what the datasheet reader said first when the part has no symbol or no
+    footprint and the reader already tried: "let the datasheet reader draw one" is no next step then. MCP1725 (the two
+    reads disagreed), ESP32-S3-MINI-1 (its read failed a count check) and R-78E (no pad size printed) said only that
+    (MCP test 2026-12-15); the reason was in review.md alone."""
+    from . import messages as M
+    if not said or not any(e["code"] in M.TRIED for e in reasons):
+        return reasons
+    out = M.explain_all(said)
+    for e in reasons:
+        if e["code"] in M.TRIED:
+            text, fix = M.TRIED[e["code"]]
+            e = dict(e, text=text, fix=fix)
+        out.append(e)
+    return out
+
+
 def write_report(rows, stem, plan=""):
     stem = Path(stem)
     stem.parent.mkdir(parents=True, exist_ok=True)
@@ -1238,9 +1272,10 @@ def write_report(rows, stem, plan=""):
            else "Nothing is held."), ""]
     if held:
         md += [f"## Held ({len(held)})", ""]
+        said = reader_said(plan)
         for r in held:
             md += [f"### {r['name']}", ""]
-            for e in M.explain_all(_split(r["failures"])):
+            for e in with_reader(M.explain_all(_split(r["failures"])), said.get(r["name"])):
                 md.append(f"- {e['text']}" + (f" {e['note']}" if e["note"] else "") + f"  \n  **Next:** {e['fix']}")
             md.append("")
     rest = [r for r in rows if r["status"] != "held"]
