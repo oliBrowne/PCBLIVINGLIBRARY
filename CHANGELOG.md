@@ -9,6 +9,19 @@ a minor release may change command-line options and file formats.
 
 ### Added
 
+- **Real-part scoreboard, run on every PR.** `ecadlib eval scoreboard` replays real recorded datasheet reads (your
+  assistant's reads of the 12 December 30-part BOM: first read, second read, pin drawing read) offline through the
+  real checks and build, scores each part against KiCad's library footprint and symbol (pinned commits; truth written
+  from the datasheet where KiCad has none, marked unverified) and prints a table: released and right, released and
+  wrong, held with a right read, held with a wrong read, not built, plus whether the second read agreed and whether
+  the first read alone was right. The new `scoreboard` CI job fails when a part released and right in
+  `ecadlib/eval/baselines/realparts-e2e-1212.json` turns wrong or a part is newly released and wrong (`--update` locks a
+  deliberate change in). No PDF or PDF text is committed. The optional KiCad job loads every footprint and symbol it
+  builds in kicad-cli and pcbnew. Baseline: 7 released and right, 0 released and wrong, 11 held with a right read,
+  12 not built; see [docs/benchmark.md](docs/benchmark.md#real-part-scoreboard-every-pr-offline-free).
+- **A replayed second read of your assistant counts as your assistant's.** `eval run --replay` of a recording marked
+  `reader: assistant` gives its second read and pin drawing read to the cross-check as your assistant's (self-checked,
+  released only as two agreeing reads), never as an independent source; a replay never sends a pin drawing read.
 - **Every MCP tool in the guide.** [docs/mcp.md](docs/mcp.md#every-tool) now has a table of all 58 tools: what each
   does, whether it changes nothing, writes in the workspace or may overwrite something, and whether `--tools core`
   keeps it. 21 tools (`doctor`, `part_candidates`, `preview_footprint` and others) were named nowhere in the docs, and

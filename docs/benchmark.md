@@ -6,6 +6,36 @@ counterpart of the accuracy gate (`ecadlib eval gate`, 328/331 on a committed sy
 The gate is a check of the generator and the pipeline: it says the footprint is right *when the reader's answer is
 right*. This page measures the whole thing, reading included: how often ecadlib reads a real datasheet correctly.
 
+## Real-part scoreboard (every PR, offline, free)
+
+`ecadlib eval scoreboard` sits between the two: it replays **real** recorded reads, not synthetic ones, but needs no
+key and no network, so CI runs it on every PR (the `scoreboard` job). The reads are the ones your assistant (Claude
+sub-agents on the free MCP route) made for the 30-part BOM of the 12 December 2026 end-to-end batch: first read, the
+wider read that replaced it when it asked for more pages, the cross-check's second read and the pin drawing read, with
+the pages each was given. The set (`ecadlib/eval/realparts/e2e-1212/`) holds those answers, the BOM and each PDF's
+link, SHA-256, size and page count, never a PDF or its text. Each part is scored against KiCad's library footprint
+and symbol of the same part or package (pinned commits); where KiCad has none the truth was written from the datasheet
+and is marked unverified, and where the datasheet recommends its own land and KiCad's differs, matching the maker's
+land also counts as right (listed apart). Right: same pad numbers, pad centres within 0.05 mm, sizes within 10 %,
+drills within 0.05 mm, pitch within 0.01 mm, pin 1 in place (a mirror image fails), the same symbol pin numbers and
+80 % of the pin names with none on the wrong pin; the courtyard and a turn of the whole footprint are not scored.
+
+Baseline on main (2026-12-15, no PDFs given, the run CI makes):
+
+| Outcome | Parts |
+|---|---|
+| released, right | 7 (1 by the maker's own land: TPS54560DDAR) |
+| released, wrong | 0 |
+| held, the read was right (a false hold) | 11 (3 by the maker's own land) |
+| held, the read was wrong | 0 |
+| not built | 12 |
+
+Released on two agreeing reads of your assistant: 5 parts, none wrong. Second read against the first read alone
+(26 parts with reads): the 9 second reads that agreed all agreed with a right first read; of the 8 that disagreed, 5
+were with a first read that was right (the part was then not built), 1 with a wrong one (FH34SRJ: no mounting pin in
+the symbol), 2 where the first read alone builds nothing either. A run with the PDFs (`--pdfs DIR` or `--fetch-pdfs`,
+matched by SHA-256) takes about 3.5 minutes and differs in one part (AP63205WU-7 is not built); it is a report only.
+
 ## Result of 2026-10-25: 87 of 110 parts right (79 %) on the parts it was tuned on
 
 | | 2026-10-25 reads, re-scored on 10-25 (PR #194 code) |

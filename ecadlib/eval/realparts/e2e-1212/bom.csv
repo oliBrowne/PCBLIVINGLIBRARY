@@ -1,0 +1,31 @@
+Designator,Qty,Value,Footprint,Manufacturer,Mfr. Part #,LCSC Part Number,Description,Datasheet
+U1,1,TPS54560DDAR,,Texas Instruments,TPS54560DDAR,,"buck converter, SO-8 PowerPAD (DDA)",https://raw.githubusercontent.com/atopile/packages/main/packages/ti-tps54560x/parts/Texas_Instruments_TPS54560DDAR/Texas-Instruments-TPS54560DDAR_C31966.pdf
+U2,1,MAX3221EEUE+,,Maxim Integrated (Analog Devices),MAX3221EEUE+,,"RS-232 transceiver, TSSOP-16",https://gitlab.com/mosimpa/mosimpa-datasheets/-/raw/master/U/MAX3221E-MAX3243E.pdf
+U3,1,MCP73213-A6SI/MF,,Microchip Technology,MCP73213-A6SI/MF,,"dual-cell Li-ion charger, DFN-10 3x3 exposed pad",https://gitlab.com/mosimpa/mosimpa-datasheets/-/raw/master/U/MCP73213-A6SI_MF.pdf
+U4,1,PCA9685PW,,NXP Semiconductors,PCA9685PW,,"16-channel PWM LED driver, TSSOP-28",https://media.githubusercontent.com/media/thepinkmile/Enigma-NG/HEAD/design/Datasheets/PCA9685-datasheet.pdf
+U5,1,FUSB302BMPX,,onsemi (Fairchild),FUSB302BMPX,,"USB Type-C/PD controller, MLP-14 (2.5x2.5 WQFN)",https://media.githubusercontent.com/media/jasonhouang/rk3588-reference/HEAD/power/FUSB302B.pdf
+U6,1,74HC157PW-Q100,,Nexperia,74HC157PW-Q100,,"quad 2-input multiplexer, TSSOP-16",https://media.githubusercontent.com/media/thepinkmile/Enigma-NG/HEAD/design/Datasheets/74HC_HCT157_Q100-datasheet.pdf
+U7,1,M24512-RDW6TP,,STMicroelectronics,M24512-RDW6TP,,"512-Kbit I2C EEPROM, TSSOP-8",https://media.githubusercontent.com/media/thepinkmile/Enigma-NG/HEAD/design/Datasheets/STM-M24512-RDW6TP-datasheet.pdf
+U8,1,AP63205WU-7,,Diodes Incorporated,AP63205WU-7,,"2 A synchronous buck, fixed 5 V, TSOT-26",https://gitlab.com/mosimpa/mosimpa-datasheets/-/raw/master/U/AP63205WU-7.pdf
+U9,1,RP2040,,Raspberry Pi,RP2040,,"dual-core Cortex-M0+ MCU, QFN-56 7x7 exposed pad",https://media.githubusercontent.com/media/vvuk/babelfish/HEAD/hardware/datasheets/rp2040-datasheet.pdf
+U10,1,STM32G071RBT6,,STMicroelectronics,STM32G071RBT6,,"Cortex-M0+ MCU, LQFP-64",https://media.githubusercontent.com/media/thepinkmile/Enigma-NG/HEAD/design/Datasheets/stm32g071.pdf
+U11,1,MSP430FR2633IRHBR,,Texas Instruments,MSP430FR2633IRHBR,,"FRAM MCU with CapTIvate, VQFN-32 (RHB)",https://media.githubusercontent.com/media/jazari-akuna/kicad-shared-libs/HEAD/datasheets/MSP430FR2633IRHBR.pdf
+Q1,1,STD25NF20,,STMicroelectronics,STD25NF20,,"N-channel MOSFET 200 V 18 A, DPAK",https://media.githubusercontent.com/media/thepinkmile/Enigma-NG/HEAD/design/Datasheets/STM-STD25NF20-datasheet.pdf
+D1,1,BZT52H-C5V1,,Nexperia,BZT52H-C5V1,,"Zener diode 5.1 V, SOD-123F",https://media.githubusercontent.com/media/dfnr2/terra-eda-library/HEAD/datasheets/nexperia/bzt52h.pdf
+Q2,1,MMBT4401,,onsemi (Fairchild),MMBT4401,,"NPN general-purpose transistor, SOT-23",https://media.githubusercontent.com/media/dfnr2/terra-eda-library/HEAD/datasheets/onsemi/mmbt4401-d.pdf
+D2,1,TPD2E2U06DCKR,,Texas Instruments,TPD2E2U06DCKR,,"2-channel ESD/TVS protection, SC-70-3 (DCK)",https://media.githubusercontent.com/media/thepinkmile/Enigma-NG/HEAD/design/Datasheets/tpd2e2u06-datasheet.pdf
+U12,1,MC78M05CTG,,onsemi,MC78M05CTG,,"5 V 500 mA linear regulator, TO-220 through-hole",https://media.githubusercontent.com/media/dfnr2/terra-eda-library/HEAD/datasheets/onsemi/mc78m00-d.pdf
+C1,1,ECA-1EM101,,Panasonic,ECA-1EM101,,"aluminum electrolytic 100 uF 25 V, radial 6.3x11.2 mm through-hole",https://media.githubusercontent.com/media/dfnr2/terra-eda-library/HEAD/datasheets/panasonic/panasonic-m-a-series-radial-aluminum-electrolytic.pdf
+J1,1,26-60-5040,,Molex,26-60-5040,,"KK 396 3.96 mm right-angle header, 4-pos through-hole",https://media.githubusercontent.com/media/dfnr2/terra-eda-library/HEAD/datasheets/molex/kk-396-41792-right-angle-header-sd.pdf
+J2,1,DF13-6P-1.25H(75),,Hirose Electric,DF13-6P-1.25H(75),,"DF13 1.25 mm vertical header, 6-pos through-hole",https://gitlab.com/mosimpa/mosimpa-datasheets/-/raw/master/N/DF13-6P-1.25H(75).pdf
+J3,1,USB4105-GF-A,,GCT (Global Connector Technology),USB4105-GF-A,,"USB Type-C receptacle, USB 2.0, SMT",https://media.githubusercontent.com/media/burbschat/hmkb65alps/HEAD/lib/datasheets/usb4105.pdf
+J4,1,FH34SRJ-8S-0.5SH(50),,Hirose Electric,FH34SRJ-8S-0.5SH(50),,"FPC/FFC connector 0.5 mm, 8-pos, back-flip SMT",https://media.githubusercontent.com/media/jazari-akuna/kicad-shared-libs/HEAD/datasheets/FH34SRJ-8S-0.5SH_50.pdf
+J5,1,TF PUSH,,Shenzhen SHOU HAN Technology,TF PUSH,,"microSD (TF) push-push card socket, SMT",https://media.githubusercontent.com/media/jazari-akuna/kicad-shared-libs/HEAD/datasheets/TF_PUSH.pdf
+J6,1,U.FL-R-SMT-1(01),,Hirose Electric,U.FL-R-SMT-1(01),,"U.FL micro coaxial receptacle, SMT",https://media.githubusercontent.com/media/jazari-akuna/kicad-shared-libs/HEAD/datasheets/U.FL-R-SMT-1.pdf
+Y1,1,ABM8-16.000MHZ-B2-T,,Abracon,ABM8-16.000MHZ-B2-T,,"16 MHz crystal, 3.2x2.5 mm SMD 4-pad",https://media.githubusercontent.com/media/thepinkmile/Enigma-NG/HEAD/design/Datasheets/ABM8-Datasheet.pdf
+L1,1,SRP1265A-100M,,Bourns,SRP1265A-100M,,"shielded power inductor 10 uH, 12.5x12.5 mm SMD",https://media.githubusercontent.com/media/thepinkmile/Enigma-NG/HEAD/design/Datasheets/Bourns-srp1265a-datasheet.pdf
+FB1,1,BLM18KG221SN1D,,Murata,BLM18KG221SN1D,,"ferrite bead 220 ohm @ 100 MHz, 0603 (1608M)",https://media.githubusercontent.com/media/jazari-akuna/kicad-shared-libs/HEAD/datasheets/BLM18KG221SN1D.pdf
+D3,1,LTST-C191KRKT,,Lite-On,LTST-C191KRKT,,"red LED, 0603 SMD",https://gitlab.com/mosimpa/mosimpa-datasheets/-/raw/master/D/LTST-C191KRKT.PDF
+SW1,1,PTS645SM43SMTR92 LFS,,C&K,PTS645SM43SMTR92 LFS,,"6x6 mm tactile switch, SMT G-type",https://gitlab.com/mosimpa/mosimpa-datasheets/-/raw/master/S/PTS645SM43SMTR92LFS.pdf
+U13,1,MAX30208CLB+T,,Maxim Integrated (Analog Devices),MAX30208CLB+T,,"digital temperature sensor, 10-pin thin LGA 2x2",https://gitlab.com/mosimpa/mosimpa-datasheets/-/raw/master/U/MAX30208CLB+T.pdf
+U14,1,ESP32-C6-MINI-1-N4,,Espressif Systems,ESP32-C6-MINI-1-N4,,"Wi-Fi 6 / BLE / 802.15.4 module, SMD castellated LGA",https://media.githubusercontent.com/media/jazari-akuna/kicad-shared-libs/HEAD/datasheets/ESP32-C6-MINI-1-N4.pdf
