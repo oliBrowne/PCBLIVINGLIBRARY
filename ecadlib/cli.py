@@ -20,7 +20,6 @@ Every other command:
     ecadlib fp-edit   PLAN --part P show|rename OLD=NEW|same-net A,B|hole [MM]|undo   fix a held part's pad table by hand
     ecadlib footprint-bench [--offline]           compare generated footprints with KiCad's official ones, pad by pad
     ecadlib eval      run|compare|sets|show ...   accuracy test set: run the pipeline on known parts, pass rate and cost
-    ecadlib dblib     plan.json -o out/altium     Altium DbLib, release-checked parts only (BOM: --draft)
     ecadlib altium-lib pcblib|schlib|dump ...     write/read Altium .PcbLib/.SchLib files
     ecadlib altium-native write|compare DIR       let Altium build the .PcbLib/.SchLib files itself; compare the result
     ecadlib altium365 plan|workspaces|push ...    Altium 365 release via Nexar
@@ -88,7 +87,6 @@ COMMANDS = {
     "fp-edit": ("ecadlib.fp_edit", "edit a held part's datasheet footprint: rename pads (pad 1), join pads on one net, confirm a hole"),
     "footprint-bench": ("ecadlib.footprint_bench", "compare generated footprints (BGA, connectors, ...) with KiCad's official ones"),
     "eval": ("ecadlib.eval.cli", "accuracy test set: run the pipeline on parts with a known answer, score, compare runs"),
-    "dblib": ("ecadlib.altium_export", "Altium DbLib export"),
     "altium-lib": ("ecadlib.altium_lib", "Altium .PcbLib/.SchLib writer"),
     "altium-native": ("ecadlib.altium_native", "let Altium build the .PcbLib/.SchLib files with its own API; compare the result"),
     "altium365": ("ecadlib.altium365", "Altium 365 release via Nexar"),
@@ -141,6 +139,8 @@ REMOVED = {
                     "The last version with it is 0.3.1: pip install \"ecadlib==0.3.1\"",
     "easyeda-export": "the EasyEDA Pro export was removed after 0.3.1 (see CHANGELOG.md). "
                       "The last version with it is 0.3.1: pip install \"ecadlib==0.3.1\"",
+    "dblib": "this command was removed (see CHANGELOG.md): `ecadlib dblib-sync plan.json --to DIR` writes the Altium "
+             "DbLib from a librarian plan, release-checked parts only",
 }
 # Cut from main on 2026-10-19 to keep ecadlib on the BOM -> Altium 365 path (see CHANGELOG.md). The last code with
 # them is the archive/before-trim branch; the library agent and two-way Altium 365 sync are parked on a branch.

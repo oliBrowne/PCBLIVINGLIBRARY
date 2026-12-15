@@ -216,6 +216,7 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 - release_check.md says why the datasheet reader built nothing when it tried. MCP1725 (its two reads disagreed), ESP32-S3-MINI-1 (its read failed a count check) and R-78E (the datasheet prints no pad size) said only "There is no symbol for this part yet. Next: ... let the datasheet reader draw one"; the reason was in review.md alone. The reader's own reason now comes first, the no-symbol / no-footprint lines no longer send you to the reader, and a read that built nothing is no longer told to "try again later". MCP test 2026-12-15.
+- Pins from a maker's pin-out file are no longer released on two agreeing reads by your assistant. Such a symbol's second read compares only the balls the datasheet itself names, so the file's pin names wait for a person. Since two agreeing assistant reads release a part (#397), they released these names too: the same part waited for a person with an independent second read and was released with your assistant's. The footprint can still be released on the two agreeing reads; the file's names wait as before.
 - A part whose two assistant reads disagree now says why it was not built. `assistant_reads` listed an answered read that built nothing under not_built, but not one held because the check read disagreed, so the assistant saw SIMCom's A7670E and Silicon Labs' MGM240PB32VNA3 only as "no symbol or footprint yet" and could not tell you why. Such a part is now listed with the disagreement (both values). MCP test 2026-12-14.
 - A maker's land drawn with its outer span instead of a centre distance is kept. Many land drawings print the span across the pad rows (Z, Y1) and the pad length but no centre-to-centre C; a read had to work out the pad centre itself or leave the land out, so two reads of one part could disagree only on the sum (FUSB302 MLP-14: span 2.43, pads 0.58). A read now copies the span (land.pad_outer_span) or the inner gap (land.pad_inner_gap, a G) as printed and ecadlib works out pad_center; a span and a centre that disagree hold the part for a look. Free 30-part batch 2026-12-12.
 - A connector whose contacts are lettered as printed has a pin 1. A SIM socket (Molex 47553-2001: C1, C2, C3, C5, C6, C7 and card-detect CD1, CD2) read with the printed names was refused as "no pad numbered 1 (or A1)", and a read renumbered to get past that disagreed with the check read, so no honest pair of reads could build it. When most pins share one letter prefix that starts at 1, that first contact is pin 1 (footprint_adv.pin_one), in the pad-table check, the footprint check and the release check. MCP test 2026-12-12.
@@ -903,6 +904,12 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   source of merge clashes) and `scripts/build_crash_report_allow.py`. There are no outside users yet, so it was carrying
   cost without use. Bugs are still saved on your computer, and `ecadlib report-bug` still opens a pre-filled GitHub
   issue you read before sending. ecadlib now sends nothing to this project at all; the privacy texts say so.
+
+- **The `ecadlib dblib` command.** With a plan it only ran `ecadlib dblib-sync`; with a BOM and `--draft` it wrote an
+  unchecked table skeleton whose rows named .SchLib / .PcbLib files it never wrote. Use `ecadlib dblib-sync plan.json
+  --to DIR`, which writes the DbLib, its table and the parts' model files, release-checked parts only. Calling
+  `ecadlib dblib` now says so and writes nothing. The web UI's and MCP's DbLib export already went through dblib-sync
+  and are unchanged.
 
 ## [0.4.1] - 2026-11-22
 
