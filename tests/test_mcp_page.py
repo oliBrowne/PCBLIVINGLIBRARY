@@ -104,7 +104,9 @@ def test_open_page_starts_once_and_reuses_it(tmp_path, monkeypatch):
     assert got["opened"][0] != got["opened"][1]               # a new one-time link each time
     for r in (a, b):
         assert r["opened"] and r["can_answer"] and r["url"] == "http://127.0.0.1:8765/", r
-        assert "key" not in json.dumps(r) and "secret" not in json.dumps(r), r   # the key never reaches the assistant
+        # the key never reaches the assistant. "key=" and the key's value, not the bare word: the reply names the
+        # workspace, and a temp folder can be called tmp0keyrmet (macOS CI on #424, 2026-12-15)
+        assert "key=" not in json.dumps(r) and "secret" not in json.dumps(r), r
     assert a["started"] and not b["started"], (a, b)
 
 
