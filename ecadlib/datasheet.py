@@ -2167,42 +2167,78 @@ def dip_table(spec):
     return dip_axis(spec) is not None
 
 
+_DIP_N = re.compile(r"(?i)\b[PC]?DIP-?(\d+)((?:-N\d+)*)")
+_LEFT_OUT = re.compile(r"(?i)\bpins?\s*#?\s*(\d+(?:\s*(?:,|and|&)\s*\d+)*)\s*(?:is\s+|are\s+)?(?:removed|omitted|"
+                       r"left\s+out|not\s+(?:present|fitted|populated)|depopulated|absent)")
+
+
+def _dip_left_out(spec, places, have):
+    """True when the part's own words say a DIP's missing places are left out: KiCad's -N<k> suffix (DIP-8-N6), an odd
+    DIP count that is the pins present (DIP-7), or a note naming them ("pin 6 removed", "pin 6 omitted") in its name,
+    description or unresolved list. A read that drops a pin from a plain DIP-8 says none of these (independent review
+    2026-12-15: a DIP-8 read missing pin 6 from both tables, pin_count 7, passed every check that held it)."""
+    missing = {str(k) for k in range(1, places + 1)} - {str(x) for x in have}
+    if not missing:
+        return False
+    words = [spec.get("name"), spec.get("description")] + list(spec.get("unresolved") or [])
+    words = [str(w) for w in words if isinstance(w, str)]
+    for w in words:
+        for count, ns in _DIP_N.findall(w):
+            told = set(re.findall(r"\d+", ns))
+            if told and int(count) == places and told == missing or not told and int(count) % 2 \
+                    and int(count) == places - len(missing):
+                return True
+        if any(set(re.findall(r"\d+", m)) >= missing for m in _LEFT_OUT.findall(w)):
+            return True
+    return False
+
+
 def dip_axis(spec):
-    """"x" or "y", the axis across a plain DIP's two columns (dip_table), or None for any other pad table."""
+    """"x" or "y", the axis across a plain DIP's two columns (dip_table), or None for any other pad table. A DIP with a
+    pin place left out (KiCad's DIP-8-N6: pins 1-5, 7 and 8, an offline converter's high-voltage gap; VIPER06XN
+    2026-12-12) is one too: each pin at its own place, numbered as the full DIP would be."""
     got = _tht_layout(spec)
     if not got or got[2]:                             # a mounting hole or shield beside the pins: not a plain DIP
         return None
     pins = got[0]
-    n = len(pins)
-    if n < 4 or n % 2:
+    nums = [str(p["num"]) for p in pins]
+    if not all(x.isdecimal() for x in nums) or len(set(nums)) != len(nums) or "1" not in nums:
         return None
+    n = max(map(int, nums))                           # the places: the full DIP's pin count
+    if n < 4 or n % 2 or 2 * len(pins) <= n:          # at most a quarter of the places, less one, left out
+        return None
+    if len(pins) < n and (str(n) not in nums or len(pins) < n - max(1, n // 4) or not _dip_left_out(spec, n, nums)):
+        return None                                   # (pin n stays: it sits across from pin 1 and gives the turn;
+    #                                                   and the part says the place is left out: DIP-8-N6, DIP-7)
+    half = n // 2
     for axis, xy in (("x", (lambda p: p["x"], lambda p: p["y"])), ("y", (lambda p: p["y"], lambda p: p["x"]))):
         across, along = xy
         cols = sorted({round(across(p), 2) for p in pins})
         if len(cols) != 2 or not any(abs(cols[1] - cols[0] - w) <= 0.1 for w in DIP_ROWS):
             continue
-        by = {c: sorted((p for p in pins if round(across(p), 2) == c), key=along) for c in cols}
-        if any(len(v) != n // 2 for v in by.values()):
-            continue
-        if any(abs(along(b) - along(a) - 2.54) > 0.03 for v in by.values() for a, b in zip(v, v[1:])):
-            continue
-        nums = [str(p["num"]) for p in pins]
-        if sorted(nums, key=lambda v: (len(v), v)) != [str(i) for i in range(1, n + 1)]:
-            continue
         one = next(p for p in pins if str(p["num"]) == "1")
-        col = by[round(across(one), 2)]
-        down = [str(p["num"]) for p in (col if col[0] is one else col[::-1])]
-        other = by[cols[1] if col is by[cols[0]] else cols[0]]
-        back = [str(p["num"]) for p in (other[::-1] if col[0] is one else other)]
-        if down != [str(i) for i in range(1, n // 2 + 1)] or back != [str(i) for i in range(n // 2 + 1, n + 1)]:
+        mine = round(across(one), 2)
+        if any((round(across(p), 2) == mine) != (int(p["num"]) <= half) for p in pins):
+            continue                                  # numbered down one column and back up the other
+        # each pin at its place: k (k <= n/2) k - 1 pitches from pin 1 along its column, and k > n/2 across from n + 1 - k
+        place = lambda k: k - 1 if k <= half else n - k
+        far = max(pins, key=lambda p: place(int(p["num"])))
+        if place(int(far["num"])) == 0:
+            continue
+        sgn = 1 if along(far) > along(one) else -1
+        if any(abs(along(p) - along(one) - sgn * 2.54 * place(int(p["num"]))) > 0.03 * max(1, place(int(p["num"])))
+               for p in pins):
             continue
         # the columns face each other, pin k across from pin n + 1 - k, and pin 1 -> 2 -> n turns counter-clockwise in
         # KiCad's top view (y down): a second column read a pitch or half a pitch off, or a bottom view copied
         # unmirrored (pin 1 top right, or a y axis the wrong way round), puts pads where the part has none, and a blank
-        # read of it would be built with KiCad's DIP pads at those places (independent review 2026-12-09)
-        if any(abs(along(a) - along(b)) > 0.03 for a, b in zip(by[cols[0]], by[cols[1]])):
+        # read of it would be built with KiCad's DIP pads at those places (independent review 2026-12-09). Pin 2's
+        # place stands in for it where the part has none.
+        last = next((p for p in pins if str(p["num"]) == str(n)), None)
+        if last is None:
             continue
-        two, last = (next(p for p in pins if str(p["num"]) == k) for k in ("2", str(n)))
+        two = {"x": one["x"], "y": one["y"]}
+        two["y" if axis == "x" else "x"] += sgn * 2.54
         if (two["x"] - one["x"]) * (last["y"] - one["y"]) - (two["y"] - one["y"]) * (last["x"] - one["x"]) >= 0:
             continue
         return axis
@@ -3298,6 +3334,11 @@ def check_pins(spec, ext, review):
     if rows != n:
         review.append(f"pin count: drawing says {n}, pin table has {rows}")
     listed = _lead_numbers(spec)                      # a depopulated row: its pads' own numbers
+    if not listed and spec.get("pad_table"):          # or the read's own pad table's: a DIP-7 (a DIP-8 with pin 6 left
+        table = _pad_table_pins(spec)                 # out, VIPER06XN 2026-12-12) has pins 1-5, 7 and 8, not 1..7
+        listed = {x for x, _ in table} if table and all(x.isdecimal() for x, _ in table) else set()
+        if listed and not _dip_left_out(spec, max(map(int, listed)), listed):
+            listed = set()                            # only where the part says so (DIP-8-N6, DIP-7, "pin 6 removed")
     ep = spec.get("exposed_pad")
     epn = str(ep["number"]) if isinstance(ep, dict) and ep.get("number") not in (None, "") else None
     want = listed if len(listed) == n and not ep and not spec.get("tab") else \
@@ -3629,6 +3670,11 @@ def self_check(spec, ext, review, package=None):
         offs = [[p["offset"] for p in _listed(spec) if p.get("side") == sd and isinstance(p.get("offset"), (int, float))]
                 for sd in "LR"]
         places = 2 * max(round((max(o) - min(o)) / e) + 1 if o else 0 for o in offs)
+    if places is None and spec.get("pad_table") and isinstance(n, int):
+        table = [x for x, _ in (_pad_table_pins(spec) or [])]   # the read's own pad table numbers the places: a DIP-7
+        if len(table) == n and all(x.isdecimal() for x in table) \
+                and _dip_left_out(spec, max(map(int, table)), table):   # is KiCad's DIP-8-N6, pins 1-5, 7, 8 (VIPER06XN)
+            places = max(map(int, table))
     if f["count"] is not None and n is not None and f["count"] not in (n, n + tab, places) and not (tab and f["count"] == leads):
         add(f"name {spec['name']} says {f['count']} pins, pin_count is {n}")
     pins = [p["num"] for p in ext.get("pins", [])]
