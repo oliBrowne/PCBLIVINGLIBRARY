@@ -194,5 +194,23 @@ def test_scoreboard_symbols_load_in_kicad():
         r = cli("sym", "upgrade", src, "-o", Path(d) / "up.kicad_sym", "--force")
         assert r.returncode == 0, r.stdout + r.stderr
         ours, back = _sym_facts(src.read_text()), _sym_facts((Path(d) / "up.kicad_sym").read_text())
-        assert ours == back and len(ours) == rep["symbols"] >= 15, set(ours) ^ set(back)
+        assert set(ours) == set(back) and len(ours) == rep["symbols"] >= 15, (len(ours), rep["symbols"], set(ours) ^ set(back))
+        assert ours == back, _differences(ours, back)
         print(f"      KiCad loaded the {len(ours)} symbols the scoreboard built")
+
+
+def _differences(ours, back):
+    """What KiCad read differently, symbol by symbol (pins, graphics, fields), for the failure message."""
+    out = {}
+    for name in sorted(ours):
+        a, b = ours[name], back[name]
+        if a == b:
+            continue
+        d = {}
+        for i, what in enumerate(("pins", "graphics")):
+            if a[i] != b[i]:
+                d[what] = {"ours only": sorted(set(a[i]) - set(b[i]))[:4], "kicad only": sorted(set(b[i]) - set(a[i]))[:4]}
+        if a[2] != b[2]:
+            d["fields"] = {k: (a[2].get(k), b[2].get(k)) for k in sorted(set(a[2]) | set(b[2])) if a[2].get(k) != b[2].get(k)}
+        out[name] = d
+    return out
