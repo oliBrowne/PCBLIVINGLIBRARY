@@ -9,19 +9,6 @@ a minor release may change command-line options and file formats.
 
 ### Added
 
-- **Real-part scoreboard, run on every PR.** `ecadlib eval scoreboard` replays real recorded datasheet reads (your
-  assistant's reads of the 12 December 30-part BOM: first read, second read, pin drawing read) offline through the
-  real checks and build, scores each part against KiCad's library footprint and symbol (pinned commits; truth written
-  from the datasheet where KiCad has none, marked unverified) and prints a table: released and right, released and
-  wrong, held with a right read, held with a wrong read, not built, plus whether the second read agreed and whether
-  the first read alone was right. The new `scoreboard` CI job fails when a part released and right in
-  `ecadlib/eval/baselines/realparts-e2e-1212.json` turns wrong or a part is newly released and wrong (`--update` locks a
-  deliberate change in). No PDF or PDF text is committed. The optional KiCad job loads every footprint and symbol it
-  builds in kicad-cli and pcbnew. Baseline: 7 released and right, 0 released and wrong, 11 held with a right read,
-  12 not built; see [docs/benchmark.md](docs/benchmark.md#real-part-scoreboard-every-pr-offline-free).
-- **A replayed second read of your assistant counts as your assistant's.** `eval run --replay` of a recording marked
-  `reader: assistant` gives its second read and pin drawing read to the cross-check as your assistant's (self-checked,
-  released only as two agreeing reads), never as an independent source; a replay never sends a pin drawing read.
 - **Every MCP tool in the guide.** [docs/mcp.md](docs/mcp.md#every-tool) now has a table of all 58 tools: what each
   does, whether it changes nothing, writes in the workspace or may overwrite something, and whether `--tools core`
   keeps it. 21 tools (`doctor`, `part_candidates`, `preview_footprint` and others) were named nowhere in the docs, and
@@ -228,9 +215,7 @@ From the 2026-11-23 code review. None of these was seen being used.
   datasheet hosts and the crash-report store; the address hash is keyed.
 
 ### Fixed
-- **A pin name with a space is written the way KiCad reads it.** KiCad pin names take no spaces: it read the
-  STM32G071's `PA11 [PA9]` as `PA11_[PA9]`, so the exported library was not what KiCad loaded (the scoreboard's
-  symbol-load check failed on KiCad 7, 8, 9 and 10). The KiCad export now writes the `_` itself and notes it.
+- A two-row DFN whose second read gives D and E as lettered, the other way round from the build's frame, is no longer held when the turned way is no part. MCP1725 (DFN-8 2 x 3): the first read gave E 3.00 across the pad rows, the second D 2.00 as lettered; turned, the 1.3-1.75 mm pad and two 0.3 mm terminals are longer than the 2.00 mm body, but the builder said so with its size check ("the exposed pad would overlap the terminals") and only its clearance message counted, so the part was held as "disagree on body length (3 mm vs 2 mm)". MCP test 2026-12-15.
 - Pins from a maker's pin-out file are no longer released on two agreeing reads by your assistant. Such a symbol's second read compares only the balls the datasheet itself names, so the file's pin names wait for a person. Since two agreeing assistant reads release a part (#397), they released these names too: the same part waited for a person with an independent second read and was released with your assistant's. The footprint can still be released on the two agreeing reads; the file's names wait as before.
 - A part whose two assistant reads disagree now says why it was not built. `assistant_reads` listed an answered read that built nothing under not_built, but not one held because the check read disagreed, so the assistant saw SIMCom's A7670E and Silicon Labs' MGM240PB32VNA3 only as "no symbol or footprint yet" and could not tell you why. Such a part is now listed with the disagreement (both values). MCP test 2026-12-14.
 - A maker's land drawn with its outer span instead of a centre distance is kept. Many land drawings print the span across the pad rows (Z, Y1) and the pad length but no centre-to-centre C; a read had to work out the pad centre itself or leave the land out, so two reads of one part could disagree only on the sum (FUSB302 MLP-14: span 2.43, pads 0.58). A read now copies the span (land.pad_outer_span) or the inner gap (land.pad_inner_gap, a G) as printed and ecadlib works out pad_center; a span and a centre that disagree hold the part for a look. Free 30-part batch 2026-12-12.
