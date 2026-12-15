@@ -6,7 +6,7 @@ Run:  python3 -m tests.test_security1123_local_page"""
 import contextlib, http.client, io, json, re, shutil, socket, subprocess, tempfile, threading, time
 from pathlib import Path
 
-from ecadlib import altium_menu as AM, easy_setup as ES, launcher as LA, userconfig as UC
+from ecadlib import altium_menu as AM, confirm as CF, easy_setup as ES, launcher as LA, userconfig as UC
 from ecadlib.app import Workspace
 from ecadlib.ui import access as AC, server as S
 from tests.fixtures_lite import lite
@@ -71,7 +71,7 @@ def test_a_program_without_the_key_is_refused(tmp_path):
         (Path(app.workspace) / "uploads" / "x.csv").write_text("Designator,MPN\nR1,X\n")
         for cookie in (None, "guess", "", "A" * 43):
             for method, path, body in (
-                    ("POST", "/api/setup/crash-reports", {"on": True}),
+                    ("POST", "/api/setup/mcp-cap", {"usd": 50}),
                     ("POST", "/api/setup/key", {"name": "ANTHROPIC_API_KEY", "value": THEIRS}),
                     ("POST", "/api/setup/key/forget", {"name": "ANTHROPIC_API_KEY"}),
                     ("POST", "/api/ai/read", {"bom": "uploads/x.csv", "approved_usd": 50, "over_limit_ok": True, "price_unknown_ok": True}),
@@ -85,7 +85,7 @@ def test_a_program_without_the_key_is_refused(tmp_path):
                 assert st == 401 and "error" in j, (method, path, st, j)
                 assert "workspace" not in j and "config_dir" not in j, j           # not even where things are
         assert UC.get_key("ANTHROPIC_API_KEY") == FAKE                               # not swapped, not forgotten
-        assert not ES.crash_reports_state()["on"] and not app.srv.jobs.jobs         # not switched on, nothing started
+        assert not CF.own_cap() and not app.srv.jobs.jobs                         # no cap set, nothing started
         time.sleep(0.6)
         assert app.workspace == str(tmp_path / "ws")                                 # not moved
         for path in ("/", "/index.html", "/setup"):        # the pages are ecadlib's own files: they hold nothing of
@@ -110,8 +110,8 @@ def test_the_launchers_link_lets_the_page_in_once(tmp_path):
         assert cookie and app.access.key != cookie
         for path in ("/", "/setup", "/api/info", "/api/setup", "/hairline.js"):      # the page, a reload, its calls
             assert _call(port, "GET", path, cookie=cookie)[0] == 200, path
-        st, j, _ = _call(port, "POST", "/api/setup/crash-reports", {"on": False}, cookie)
-        assert st == 200 and j["on"] is False
+        st, j, _ = _call(port, "POST", "/api/setup/mcp-cap", {"usd": 0}, cookie)
+        assert st == 200 and j["cap_usd"] == 0
         st, j, _ = _call(port, "POST", "/api/access/ticket", {}, cookie)           # a page cannot hand itself on
         assert st == 403 and "ticket" not in j
         # the key as a cookie is no key (another local server gets every 127.0.0.1 cookie): second review, I1
@@ -136,10 +136,10 @@ def test_website_checks_are_kept_for_a_page_that_has_the_key(tmp_path):
     with _app(tmp_path / "ws") as app:
         port = app.port
         cookie = _enter(port, app.link())
-        st, j, _ = _call(port, "POST", "/api/setup/crash-reports", {"on": True}, cookie, {"Origin": "https://evil.example"})
-        assert st == 403 and "cross-origin" in j["error"] and not ES.crash_reports_state()["on"]
+        st, j, _ = _call(port, "POST", "/api/setup/mcp-cap", {"usd": 50}, cookie, {"Origin": "https://evil.example"})
+        assert st == 403 and "cross-origin" in j["error"] and not CF.own_cap()
         assert _call(port, "GET", "/api/info", None, cookie, {"Host": "evil.example"})[0] == 403
-        assert _call(port, "POST", "/api/setup/crash-reports", {"on": False}, cookie,
+        assert _call(port, "POST", "/api/setup/mcp-cap", {"usd": 0}, cookie,
                      {"Origin": f"http://127.0.0.1:{port}"})[0] == 200
 
 

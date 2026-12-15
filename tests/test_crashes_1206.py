@@ -35,7 +35,6 @@ def _odd_folder(tmp_path, monkeypatch):
         monkeypatch.setenv(v, "")
         os.environ.pop(v, None)
     monkeypatch.setenv("ECADLIB_NO_STORED_KEYS", "1")
-    monkeypatch.setenv("DO_NOT_TRACK", "1")
     return d
 
 
@@ -92,7 +91,6 @@ def _quiet_env(tmp_path, monkeypatch):
         monkeypatch.setenv(v, "")
         os.environ.pop(v, None)
     monkeypatch.setenv("ECADLIB_NO_STORED_KEYS", "1")
-    monkeypatch.setenv("DO_NOT_TRACK", "1")
     monkeypatch.setattr(sys, "stdin", io.StringIO(""))
 
 
