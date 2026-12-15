@@ -22,6 +22,7 @@ def test_pin_3_of_a_three_terminal_part_is_no_exposed_pad():
     assert PT._ep_pin(PINS) is None
     v = PT.check({1: "8L SOIC\nGND/ADJ 1\nVOUT 2\n"}, PINS)
     assert v["status"] != "agreed" and "exposed pad" not in v["why"], v
-    # a pin count still lets the pad above it be one, and so does a longer list
+    # a pin count still lets the pad above it be one, and a pad by a pad's name stays one
     assert PT._ep_pin(PINS, pin_count=2) == ("3", "VI")
+    assert PT._ep_pin([("1", "A"), ("2", "B"), ("3", "EP")]) == ("3", "EP")
     assert PT._ep_pin([("1", "A"), ("2", "B"), ("3", "C"), ("4", "PAD")]) == ("4", "PAD")

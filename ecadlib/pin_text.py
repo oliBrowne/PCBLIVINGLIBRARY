@@ -708,9 +708,9 @@ def _ep_pin(pins, pin_count=None):
         return None                                                        # the table leaves out stays unconfirmed)
     if isinstance(pin_count, int) and nums[-1][0] != pin_count + 1:
         return None
-    # with no pin count, three pins 1, 2, 3 are a three-terminal part's (SOT-223, DPAK, TO-220: a tab is one of them),
-    # not two pins and a pad: AMS1117's VI=3 was called "the exposed pad" (MCP test 2026-12-15)
-    if not isinstance(pin_count, int) and len(nums) < 4:
+    # with no pin count, a three-terminal part's pin 3 named as its input or output is a lead (a regulator's VI=3 on
+    # SOT-223 / DPAK, where the tab is another pin), not an exposed pad: AMS1117, MCP test 2026-12-15
+    if not isinstance(pin_count, int) and len(nums) == 3 and loose_class(nums[-1][1][1]) in IO:
         return None
     if [k for k, _ in nums[:-1]] != list(range(1, nums[-1][0])):   # the others must be 1..N, each once
         return None
