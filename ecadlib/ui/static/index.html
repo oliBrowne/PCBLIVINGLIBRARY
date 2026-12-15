@@ -993,7 +993,7 @@ async function pollJob(id, view) {
 // ---- librarian: fill the library, then the parts as cards with a side panel per part
 let libbusy = false, parts = null, pfilter = "", popen = null;
 const pending = new Map();                 // part -> {what, timer, commit}: decisions still inside their Undo window
-const WORD = { ready: "ready", held: "held", awaiting_approval: "waiting for sign-off", duplicate: "duplicate", existing: "already in Altium 365" };
+const WORD = { ready: "ready", held: "held", awaiting_approval: "waiting for sign-off", duplicate: "duplicate" };
 const PILL = { ready: "s-ok", held: "s-warn", awaiting_approval: "s-info", duplicate: "s-off", existing: "s-off" };
 const counts = c => [c.ready && `${c.ready} ready`, c.held && `${c.held} held`, c.waiting && `${c.waiting} waiting for sign-off`].filter(Boolean).join(", ") || "no parts";
 const usd = v => "$" + (v >= 1 ? v.toFixed(2) : v >= 0.01 ? v.toFixed(3) : v.toFixed(4));

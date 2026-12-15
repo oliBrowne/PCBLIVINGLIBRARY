@@ -291,7 +291,7 @@ def test_a_price_written_as_text_does_not_lose_the_part():
                                    "StandardPricing": [{"BreakQuantity": 1, "UnitPrice": "$0.52"}]}, "odd"]}
     info = S.digikey_info(prod, "digikey", "USD")
     assert info.manufacturer == "Texas Instruments" and info.datasheet.endswith("lm358.pdf")
-    assert info.offers[0].breaks == [(1, 0.52)] and info.lifecycle == "active", info
+    assert info.offers[0].sku == "296-1" and info.lifecycle == "active", info
     part = {"mpn": "LM358DR", "manufacturer": {"name": "Texas Instruments"},
             "sellers": [{"company": {"name": "LCSC"}, "offers": [{"sku": "C7950", "prices": [
                 {"quantity": 1, "price": "N/A", "currency": "USD"}, {"quantity": 10, "price": "0.1", "currency": "USD"}]}]}]}

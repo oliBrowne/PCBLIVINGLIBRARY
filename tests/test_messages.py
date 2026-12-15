@@ -234,7 +234,7 @@ EXAMPLES = {
     "change.held": "change control: new part with the MPN of released RES-0603-10k r1 (pad 1 moved 0.2 mm in x); a person "
                    "approves it: ecadlib part show",
     "dedupe.duplicate": "duplicate of R_10k_0603 (dedupe)",
-    "a365.deleted": "deleted in the Altium 365 workspace",
+    "plan.old_status": "old status: existing",
     "proof.doubt": "proof doubt: the pin 1 mark is on the other side",
     "proof.skipped": "proof skipped: ANTHROPIC_API_KEY is not set",
     "proof.finding": "proof: pad 1 width",

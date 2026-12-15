@@ -65,9 +65,6 @@ KINDS = {k.name: k for k in (
          note="what the librarian found per part; v2: footprint name + geometry hash recorded, `inputs` for the lock; "
               "v3: the hash covers pad shapes and holes (#97)"),
     Kind("approvals_audit", 1, ["approvals_audit.jsonl"], note="append-only sign-off log"),
-    Kind("agent", 1, ["status.json", "agent_state.json", "watch_state.json", "watch_pending.json", "library_bom.json"],
-         note="library agent state (<workspace>/agent/)"),
-    Kind("queue", 1, ["items", "batches"], note="review queue (<workspace>/agent/queue/: one JSON file per item)"),
     Kind("http_cache", 1, ["kicad_library_index.json"], note="HTTP cache folder (--cache)"),
     Kind("rules", 1, ["ecadlib.toml", "ecadlib_rules.json"], where="key", note="library rules"),
     Kind("approvals_policy", 1, ["approvals.json"], where="key", note="sign-off policy next to a plan"),
@@ -214,10 +211,6 @@ def kinds_in(folder):
     """The stamp kinds whose files are in this folder."""
     folder = Path(folder)
     out = [k for k, d in KINDS.items() if d.where == "stamp" and any((folder / n).exists() for n in d.files)]
-    if "queue" in out and folder.name != "queue":
-        out.remove("queue")                    # items/ and batches/ only mean a queue in agent/queue
-    if "agent" in out and folder.name != "agent":
-        out.remove("agent")
     return out
 
 
