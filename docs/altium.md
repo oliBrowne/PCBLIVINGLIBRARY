@@ -97,16 +97,18 @@ first live sign-in needs a real Nexar app.
 ## `altium_export.py`: Altium Database Library
 
 ```
-python3 -m ecadlib.altium_export examples/sample_bom.csv --triage out/triage_sample_bom.csv -o out/altium --draft [--win-dir C:\ecadlib\altium]
-# from a librarian plan (no --draft): only the parts that pass the release check, via dblib-sync
-python3 -m ecadlib.altium_export out/lib/plan.json -o out/altium
+ecadlib dblib-sync out/lib/plan.json --to out/altium [--win-dir C:\libs\ecadlib]
 ```
 
-This writes one table per category (Capacitors, Connectors, Crystals, Diodes, ICs, Resistors, Transistors) to `parts.sqlite`, and the same tables as sheets to `parts.xlsx`. It also writes two `.DbLib` files.
+`altium_export.py` builds the DbLib rows and the `.DbLib` INI text; `ecadlib dblib-sync` writes them from a librarian
+plan, only the parts that pass the release check. There is one table per category (Capacitors, Connectors, Crystals,
+Diodes, ICs, Resistors, Transistors), as sheets of the `.xlsx` the `.DbLib` names. (The `ecadlib dblib` command,
+which with a plan only ran dblib-sync and with a BOM wrote an unchecked `parts.sqlite` / `parts.xlsx` draft, was
+removed on 2026-12-15.)
 
 * **Columns:** `Part Number` (key), `Library Ref`, `Library Path`, `Footprint Ref`, `Footprint Path`, `Description`, `Value`, `Comment`, `Manufacturer`, `Manufacturer Part Number`, `Supplier 1`, `Supplier Part Number 1`, `Supplier 2`, `Supplier Part Number 2`, `ComponentLink1Description/URL` (LCSC page) and `ComponentLink2Description/URL` (datasheet).
 * **Generic symbols:** passives use a generic symbol (`Resistor`, `Capacitor`) with `Comment = "=Value"`, and their Part Number is synthesised (`RES-0603-10k`).
-* **Footprints:** footprint refs reuse the KiCad footprint names. `Footprint Path` points at `PcbLib\<footprint>.PcbLib` and `Library Path` at `SchLib\<symbol>.SchLib` (one file each, relative to the DbLib). This export does not write those files; `ecadlib dblib-sync` on a librarian plan writes the DbLib with the files beside it, and leaves held parts out.
+* **Footprints:** footprint refs reuse the KiCad footprint names. `Footprint Path` points at `PcbLib\<footprint>.PcbLib` and `Library Path` at `SchLib\<symbol>.SchLib` (one file each, relative to the DbLib). `ecadlib dblib-sync` writes those files beside the DbLib, and leaves held parts out.
 
 **Verified**, from Altium's online docs and two real `.DbLib` files fetched from GitHub (`ximtech/altium-library`, a PostgreSQL/ODBC library, and `ttrinidad/altium-library`, the Celestial MSSQL/UDL library):
 * A `.DbLib` is an INI file. It has an `[OutputDatabaseLinkFile] Version=1.1` section, and a `[DatabaseLinks]` section holding `ConnectionString=`, `AddMode=3`, `RemoveMode=1`, `UpdateMode=2`, `LeftQuote`/`RightQuote`, `QuoteTableNames`, `UseTableSchemaName`, `DefaultColumnType=VARCHAR(255)`, `SchemaName` and `LastFocusedTable`. The quote characters are `"` for Postgres and `[`/`]` for MSSQL.
@@ -117,10 +119,9 @@ This writes one table per category (Capacitors, Connectors, Crystals, Diodes, IC
 
 **Assumed (not tested, since there is no Windows or Altium here):**
 * That `FieldType=0` means "key". It was observed, not documented.
-* The SQLite connection string, which relies on Christian Werner's *SQLite3 ODBC Driver* being installed. Altium's docs do not mention SQLite.
 * The ACE OLE DB Excel string, which needs the *Microsoft Access Database Engine* redistributable with matching bitness (Altium is 64-bit).
 * That unlisted columns auto-map by name. I also wrote explicit FieldMaps for every column.
-* The absolute `C:\ecadlib\altium\…` path: set it with `--win-dir`, or edit it in Altium's DbLib editor ("Connect").
+* The Windows folder in the connection string (`C:\ecadlib\library` unless `dblib-sync --win-dir` names one): the Excel DbLib also says `DatabasePathRelative=1`, or edit it in Altium's DbLib editor ("Connect").
 * An Access `.mdb` file is Altium's most-trodden path, but it cannot be written portably from Python, so it was skipped.
 
 ### Getting footprints and symbols into Altium (options researched before the library writer was built)
@@ -266,8 +267,7 @@ with `GetRunningScriptProjectName`), `ALTIUM_README.txt`, and from a plan the Db
 
 **Paths.** Nothing written holds an absolute path: KiCad tables use `${KIPRJMOD}`, the `.kicad_dbl` `${CWD}`, PCM
 packages `${KICADn_3RD_PARTY}`; the LibPkg, the DbLib rows (`[Library Path]`) and the script use relative Windows
-paths, and the Excel DbLibs (`dblib-sync` and now `ecadlib dblib`) say `DatabasePathRelative=1`. The SQLite DbLib of
-`ecadlib dblib` keeps `--win-dir` (an ODBC string has no relative form).
+paths, and the Excel DbLib of `dblib-sync` says `DatabasePathRelative=1`.
 
 **Checked here** (2026-10-16, KiCad 7.0.11, 17 tests in `tests/test_tool_packages.py`):
 * metadata, packages.json and repository.json validate against KiCad's `pcm.v1.schema.json` (the copy KiCad 7.0.11
