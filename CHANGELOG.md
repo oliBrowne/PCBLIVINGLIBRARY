@@ -896,6 +896,15 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   released such parts with no second source. Changing the default order changes the rules' fingerprint, so
   `ecadlib rebuild` reports that the library rules changed.
 
+### Removed
+
+- **Automatic crash reports.** ecadlib no longer offers to send crash reports by itself: the one-time question after
+  a crash, the setup page's switch, `ecadlib report-bug --auto` and the site's `api/crash-report.js` endpoint are gone,
+  with `api/_crash-report-allow.json` (an 8,000-line generated list that most commits had to rebuild, and a steady
+  source of merge clashes) and `scripts/build_crash_report_allow.py`. There are no outside users yet, so it was carrying
+  cost without use. Bugs are still saved on your computer, and `ecadlib report-bug` still opens a pre-filled GitHub
+  issue you read before sending. ecadlib now sends nothing to this project at all; the privacy texts say so.
+
 ## [0.4.1] - 2026-11-22
 
 The first release since 0.4.0, with four weeks of work from `main`. Nothing in it needs a new setting, but a few
