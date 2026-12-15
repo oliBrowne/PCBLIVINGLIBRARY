@@ -374,12 +374,21 @@ LINK = "https://example.com/ds.pdf"
 class NoURLFetch(TC.API):
     """The model API, whose own fetcher cannot download the refused link either (its words in the #42 run)."""
 
+    fetched = False                                   # True: the link fetched after all (the batch read it), so the
+    #                                                   cross-check's second read of the same link is fetched too
+
     def post(self, url, headers=None, json=None, timeout=None):
-        if url.endswith("/v1/messages") and (json["messages"][0]["content"][0].get("source") or {}).get("type") == "url":
+        if url.endswith("/v1/messages") and (json["messages"][0]["content"][0].get("source") or {}).get("type") == "url" \
+                and not self.fetched:
             self.calls.append(("POST", url, headers, json))
             return TB.R(400, {"type": "error", "error": {"type": "invalid_request_error",
                                                          "message": "Unable to download the file. Please verify the URL"}})
         return super().post(url, headers, json, timeout)
+
+
+# the batch answers TD.GOOD (TB.FakeAPI); the cross-check's second read, always a synchronous request, gives the same
+# answer so the two reads agree (2026-12-15: a table entry picked by the read's own package name no longer stops it)
+BATCHED = lambda k, m, b: TR.on_page(TD.GOOD if k == "check" else TD.INCH)
 
 
 def refused_run(d, rules, mpn="DSPART1"):
@@ -490,7 +499,7 @@ def test_a_run_again_shows_the_advice_for_the_folder_as_it_is_now():
         assert shown[0]["fix"].startswith(f"Download the PDF in a browser ({LINK}), save it as DSPART1.pdf in your "
                                           "datasheet folder (pdfs) and run again"), shown[0]["fix"]
         (f / "DSPART1.pdf").write_bytes(TC.pdf3())             # the advice followed; the read sent in a batch
-        api = NoURLFetch(lambda k, m, b: TR.on_page(TD.INCH))
+        api = NoURLFetch(BATCHED)
         it, lines, shown, bad = run(d, rules, api=api, batch=True, wait=False)
         assert lines == shown == bad == [] and any("queued for the batch" in t for t in it["librarian"]["tried"]), \
             (lines, shown, it["librarian"]["tried"])
@@ -525,12 +534,13 @@ def test_a_run_again_that_learns_nothing_new_keeps_the_advice():
         assert len(fix) == 1 and fix.pop().startswith("Your datasheet folder (pdfs) does not exist"), fix
         f.mkdir()                                              # made since: said as it is now
         now = f"Download the PDF in a browser ({LINK}), save it as DSPART1.pdf in your datasheet folder (pdfs) and run again"
-        api = NoURLFetch(answer)
+        api = NoURLFetch(BATCHED)
         for kw in ({"api": Overloaded(answer)}, {"cap": 0.0001}, {"cap": 5, "model": "claude-unpriced-9"}, {"offline": True},
                    {"api": api, "batch": True, "wait": False}):
             it, fix = advice(**kw)
             assert len(fix) == 1 and fix.pop().startswith(now), (kw, fix, it["librarian"]["tried"][-1])
             assert len([r for r in it["librarian"]["review"] if r.startswith("datasheet download refused")]) == 1
+        api.fetched = True                                     # (the batch's fake fetched the link)
         it, fix = advice(api=api, batch=True)                  # the batch back, read
         assert it["footprint"].get("file") and not fix, (fix, it["librarian"]["tried"])
         assert not [r for r in it["librarian"]["review"] if r.startswith("datasheet download refused")]

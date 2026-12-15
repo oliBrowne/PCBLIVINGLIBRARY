@@ -1467,6 +1467,10 @@ def run(reader, job, res, model):
               standard_matches(job.get("bom_package", job.get("package")), res["spec"].get("name"),
                                                job.get("search_package"))]
     strong = [c for c in checks if len(c["compared"]) >= 2]
+    # what can stand in for the second read: a table entry the BOM's or the part search's package picked. The entry the
+    # read's own package name picked only shows the read fits its own name (_self), and settle() never accepts it, so
+    # it must not stop the second read either: without one the part could never be confirmed (U4, U6, U7, U10)
+    independent = [c for c in strong if not _self(c)]
     held = None if checks else held_anyway(reader, job, res)
     if held:                                          # the librarian holds it whatever a second read says: not paid for
         return {"mode": mode, "status": "skipped", "why": f"the read is held ({held[:200]}); nothing can stand in for "
@@ -1475,7 +1479,7 @@ def run(reader, job, res, model):
     if land:
         checks.append(land)
     # a table has the package's common numbering, not the maker's: a read that placed its pins is always read again
-    if mode == "always" or not strong and not (land and land["status"] == "agreed") or first.get("sides"):
+    if mode == "always" or not independent and not (land and land["status"] == "agreed") or first.get("sides"):
         checks.append(second_read(reader, job, first, first_pins, model, **({"own_only": True} if filed else {})))
     # a table check too weak to stand alone (one field, e.g. only the pin count of a pad-table entry) can hold a part
     # but cannot accept it: when the second read could not be made, the part stays unchecked

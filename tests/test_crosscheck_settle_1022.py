@@ -121,4 +121,6 @@ def test_the_librarian_builds_a_turned_read_from_the_table_with_standard_land_of
         tried = [t for t in a["tried"] if t.startswith("datasheet reader")]
         assert tried[0].startswith("datasheet reader (BOM): footprint Package_SO:SOIC-8_3.9x4.9mm_P1.27mm"), tried
         assert any("other way round" in r and r.startswith("standard land:") for r in a["review"]), a["review"]
-        assert any(t.startswith("cross-check (auto): self-checked") for t in a["tried"]), a["tried"]
+        # the table entry was picked by the read's own package name: no independent source, so the second read is made
+        # (2026-12-15) and, agreeing here, is what confirms the read
+        assert any(t.startswith("cross-check (auto): agreed") and "second read" in t for t in a["tried"]), a["tried"]

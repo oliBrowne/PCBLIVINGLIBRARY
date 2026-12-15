@@ -560,10 +560,12 @@ def test_ds13_table_match_by_the_reads_own_name_is_self_checked_not_cross_checke
     from ecadlib import crosscheck as CC
     from tests import test_crosscheck as TC
     soic = TC.TR.on_page(TC.TD.INCH)                 # the read names SOIC-8; the BOM says 'DGK' (TI's MSOP-8 code)
-    api = TC.API(lambda k, m, b: soic)
+    # the entry the read's own name picked stands in for nothing, so the second read is asked for (2026-12-15: it
+    # used to stop it, and the part waited with nothing that could confirm it); here it cannot be made (refused)
+    api = TC.API(lambda k, m, b: soic if k == "read" else "refusal")
     with tempfile.TemporaryDirectory() as d:
         res = TC.read(d, api, package="DGK")
-        assert api.sent == [("read", "claude-opus-5-5")]                  # no extra paid read in auto mode
+        assert api.sent == [("read", "claude-opus-5-5"), ("check", "claude-opus-5-5")], api.sent
         cc = res["sidecar"]["cross_check"]
         assert cc["status"] == "self-checked", cc
         line = CC.summary_line(cc)
@@ -573,9 +575,13 @@ def test_ds13_table_match_by_the_reads_own_name_is_self_checked_not_cross_checke
         assert "## Cross-check: self-checked only (no independent second source)" in md, md
     rows = [{"part": "A", "cross_check": "self-checked"}, {"part": "B", "cross_check": "agreed"}]
     assert "1 agreed with a second source, 1 self-checked only" in "\n".join(CC.review_lines(rows))
+    api = TC.API(lambda k, m, b: soic)                # the second read made and agreeing: an independent agreement
+    with tempfile.TemporaryDirectory() as d:
+        assert TC.read(d, api, package="DGK")["sidecar"]["cross_check"]["status"] == "agreed"
     api = TC.API(lambda k, m, b: soic)                # the BOM names the package itself: an independent agreement
     with tempfile.TemporaryDirectory() as d:
         assert TC.read(d, api, package="SOIC-8_3.9x4.9mm_P1.27mm")["sidecar"]["cross_check"]["status"] == "agreed"
+        assert api.sent == [("read", "claude-opus-5-5")], api.sent      # and no second read is paid for
 
 
 # ---------------------------------------------------------------- DS-37: a URL PDF of unknown size

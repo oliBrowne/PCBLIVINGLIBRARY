@@ -82,8 +82,13 @@ def _claude_calls(rules):
             rd.read_now(rd.job("TESTLDO-H33TRG1", [("https://example.com/ldo.pdf", "BOM")], "SOT-223-3_TabPin2"))
             raise AssertionError("the VQFN-16 answer for a SOT-223 part was accepted")
         except CC.Held as e:                          # [datasheet] cross_check = "auto": the standard SOT-223 has 3 pins;
-            assert "pin count read 16, table 3" in str(e)   # an offline check, so no request is added
-    return calls
+            assert "pin count read 16, table 3" in str(e)   # an offline check
+    # the VQFN-16 table entry the read's own package name picks stands in for no second read (2026-12-15), so the
+    # cross-check's second read is the one request added after the reads; its bytes are pinned elsewhere
+    # (test_crosscheck.test_frontier_claude_check_request_is_plain_and_has_no_sampling)
+    checks = [c for c in calls if c["body"]["system"][0]["text"].startswith("You check the package")]
+    assert len(checks) == 1 and calls[-1] is checks[0], [c["body"]["system"][0]["text"][:40] for c in calls]
+    return calls[:-1]
 
 
 def test_claude_requests_are_byte_identical_to_before():
@@ -113,7 +118,10 @@ def test_claude_requests_are_byte_identical_to_before():
         assert rd.batch                               # plain Claude keeps the Message Batch
         rd.submit(rd.job("TESTLDO-H33TRG1", [("https://example.com/ldo.pdf", "BOM")], "SOT-223-3_TabPin2"))
         rd.flush()
-    assert [h(c[3]) for c in api.calls if c[0] == "POST"] == GOLDEN["batch_posts"]
+    posts = [c[3] for c in api.calls if c[0] == "POST"]
+    checks = [b for b in posts if "You check the package" in str((b or {}).get("system"))]
+    assert len(checks) == 1, len(checks)              # the cross-check's second read, as in _claude_calls (2026-12-15)
+    assert [h(b) for b in posts if b is not checks[0]] == GOLDEN["batch_posts"]
 
 
 def test_claude_plan_is_support_only_and_assist_full_does_not_restrict_it():

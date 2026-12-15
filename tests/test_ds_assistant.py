@@ -63,7 +63,10 @@ def test_the_answer_is_read_like_a_models_and_cached():
         (f,) = [p for p in DA.root(Path(d) / "out").iterdir() if p.is_dir()]
         (f / "answer.json").write_text(json.dumps(TD.GOOD), encoding="utf-8")
         rd, got = _read(d, api)
-        assert DA.waiting(rd.assistant) == []
+        # the first read is answered; TD.GOOD's own package name picks the only table entry, which stands in for no
+        # second read (2026-12-15), so only the cross-check's second read waits now
+        left = DA.waiting(rd.assistant)
+        assert f.name not in left and all("-check-" in n for n in left), left
         for k in ("spec", "pins"):
             assert got.get(k) == want.get(k), (k, got.get(k), want.get(k))
         (f / "answer.json").unlink()                # cached like a paid answer: not asked again
@@ -128,6 +131,12 @@ def test_librarian_holds_the_part_then_builds_it_from_the_answer():
         assert not it.get("footprint", {}).get("kicad_mod")
         (f,) = [p for p in rd.assistant.iterdir() if p.is_dir() and p.name.startswith("DSPART1")]
         (f / "answer.json").write_text(json.dumps(TD.GOOD), encoding="utf-8")
+        items, _, _ = TB.run2(d, api, reader_kw={"batch": False, "rules": ASSIST})
+        # then the cross-check's second read is asked of the assistant too (the only table entry is the one the read's
+        # own package name picked, which confirms nothing: 2026-12-15); answered, the part is built
+        (c,) = [p for p in rd.assistant.iterdir() if p.is_dir() and p.name.startswith("DSPART1-check-")]
+        assert "waiting for your assistant's second read" in " ".join(items["DSPART1"]["librarian"]["tried"])
+        (c / "answer.json").write_text(json.dumps(TD.GOOD), encoding="utf-8")
         items, _, _ = TB.run2(d, api, reader_kw={"batch": False, "rules": ASSIST})
         it = items["DSPART1"]
         assert "waiting for your assistant" not in " ".join(it["librarian"]["tried"]), it["librarian"]["tried"]
