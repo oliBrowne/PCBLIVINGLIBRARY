@@ -216,6 +216,7 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 - A read's own pads that no read compared are no longer released on two agreeing reads by your assistant. For an in-line bridge whose case gets KiCad's land, the check of the read's guessed pads is waived, since those pads are not built; when the librarian builds them after all (the symbol came from another source), the part waits for a person. The release on two agreeing assistant reads (#397) lost that waiver and released those pads, flagged only as not checked by a person. With KiCad's bridge land built it is still released, flagged.
+- Pins from a maker's pin-out file are no longer released on two agreeing reads by your assistant. Such a symbol's second read compares only the balls the datasheet itself names, so the file's pin names wait for a person. Since two agreeing assistant reads release a part (#397), they released these names too: the same part waited for a person with an independent second read and was released with your assistant's. The footprint can still be released on the two agreeing reads; the file's names wait as before.
 - A part whose two assistant reads disagree now says why it was not built. `assistant_reads` listed an answered read that built nothing under not_built, but not one held because the check read disagreed, so the assistant saw SIMCom's A7670E and Silicon Labs' MGM240PB32VNA3 only as "no symbol or footprint yet" and could not tell you why. Such a part is now listed with the disagreement (both values). MCP test 2026-12-14.
 - A maker's land drawn with its outer span instead of a centre distance is kept. Many land drawings print the span across the pad rows (Z, Y1) and the pad length but no centre-to-centre C; a read had to work out the pad centre itself or leave the land out, so two reads of one part could disagree only on the sum (FUSB302 MLP-14: span 2.43, pads 0.58). A read now copies the span (land.pad_outer_span) or the inner gap (land.pad_inner_gap, a G) as printed and ecadlib works out pad_center; a span and a centre that disagree hold the part for a look. Free 30-part batch 2026-12-12.
 - A connector whose contacts are lettered as printed has a pin 1. A SIM socket (Molex 47553-2001: C1, C2, C3, C5, C6, C7 and card-detect CD1, CD2) read with the printed names was refused as "no pad numbered 1 (or A1)", and a read renumbered to get past that disagreed with the check read, so no honest pair of reads could build it. When most pins share one letter prefix that starts at 1, that first contact is pin 1 (footprint_adv.pin_one), in the pad-table check, the footprint check and the release check. MCP test 2026-12-12.
@@ -894,6 +895,15 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   it is a CAD label, not a distributor's listing, and with EasyEDA last the standard table would otherwise have
   released such parts with no second source. Changing the default order changes the rules' fingerprint, so
   `ecadlib rebuild` reports that the library rules changed.
+
+### Removed
+
+- **Automatic crash reports.** ecadlib no longer offers to send crash reports by itself: the one-time question after
+  a crash, the setup page's switch, `ecadlib report-bug --auto` and the site's `api/crash-report.js` endpoint are gone,
+  with `api/_crash-report-allow.json` (an 8,000-line generated list that most commits had to rebuild, and a steady
+  source of merge clashes) and `scripts/build_crash_report_allow.py`. There are no outside users yet, so it was carrying
+  cost without use. Bugs are still saved on your computer, and `ecadlib report-bug` still opens a pre-filled GitHub
+  issue you read before sending. ecadlib now sends nothing to this project at all; the privacy texts say so.
 
 ## [0.4.1] - 2026-11-22
 
