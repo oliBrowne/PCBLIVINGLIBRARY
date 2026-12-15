@@ -3737,7 +3737,13 @@
 "<lambda>",
 "<listcomp>",
 "<module>",
-"<setcomp>"
+"<setcomp>",
+"Reason.__new__",
+"Reason.__reduce__",
+"__new__",
+"__reduce__",
+"code_of",
+"coded"
 ],
 "ecadlib/house_style.py":[
 "<dictcomp>",
@@ -4607,6 +4613,7 @@
 "near_standard.<locals>.centred",
 "need_pins",
 "no_listing",
+"not_this_part",
 "note_read_pins",
 "one_contact",
 "other_makers_land",
@@ -4625,6 +4632,7 @@
 "pin_order",
 "pinout",
 "pinout_agrees",
+"pinout_file",
 "polarity_unmarked",
 "print_result",
 "put_datasheet",
@@ -4678,6 +4686,7 @@
 "tvs_direction",
 "unconfirmed",
 "unpad",
+"unsure_read",
 "val",
 "value_clash",
 "variant_agrees",

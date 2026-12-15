@@ -20,7 +20,7 @@ and the Haiku 5.5 long-prompt tier listed here."""
 import argparse, datetime, io, json, math, re, sys
 from pathlib import Path
 
-from .holds import NO_EP, TOO_FAR
+from .holds import HARD, NO_EP, TOO_FAR, code_of
 
 # Cache reads where the model table gives a price that is not 0.1x input; Haiku 5.5 is dearer above 100K prompt tokens.
 CACHE_READ = {"claude-opus-5-5": 0.20, "claude-sonnet-5-5": 0.20, "claude-fable-5-1": 0.25}
@@ -1182,6 +1182,8 @@ _EP_SMALL = re.compile(r"^exposed_pad\.\w+: ([\d.]+) mm is implausibly small for
 
 
 def _soft(line, spec=None):
+    if code_of(line) in HARD:                         # coded a hold where it was raised (ecadlib.holds): whatever its words
+        return False
     if SHORTS.match(line) and not (spec or {}).get("pad_table"):
         return False
     if SOFT_FAILED.match(line):
