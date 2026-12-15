@@ -175,7 +175,11 @@ def other_way_unbuildable(spec):
     try:
         FG.build(turned)
     except ValueError as e:
-        return "no room on the terminals" in str(e)
+        # the builder's clearance (no room on the terminals), or its plain size check, which refuses earlier: the pad
+        # and the two shortest terminals longer than the largest body across (MCP1725 DFN-8 2 x 3, pad 1.3-1.75 x
+        # 1.5-1.9, terminals 0.3-0.5: the first read gave E 3.00 across the rows, the second D 2.00 as lettered, and the
+        # part was held though the turned way is no part; MCP test 2026-12-15)
+        return "no room on the terminals" in str(e) or "the exposed pad would overlap the terminals" in str(e)
     except Exception:
         return False
     return False
