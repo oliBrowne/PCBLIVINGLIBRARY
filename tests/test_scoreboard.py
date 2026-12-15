@@ -76,6 +76,10 @@ def test_exported_symbols_and_footprints_parse_with_ecadlibs_own_reader():
     t = sexpr.parse((out / "lib.kicad_sym").read_text(encoding="utf-8"))
     syms = [s for s in sexpr.find(t, "symbol") if isinstance(s[1], str) and ":" not in s[1] and not s[1].endswith(("_0_1", "_1_1"))]
     assert t[0] == "kicad_symbol_lib" and len(syms) >= 15, len(syms)
+    # KiCad reads a space in a pin name as _ (STM32G071's 'PA11 [PA9]' came back 'PA11_[PA9]': the symbol-load check
+    # failed on every KiCad), so the library is written that way
+    names = {str(sexpr.first(p, "name")[1]) for s in syms for u in sexpr.find(s, "symbol") for p in sexpr.find(u, "pin")}
+    assert "PA11_[PA9]" in names and not [n for n in names if " " in n], sorted(n for n in names if " " in n)
     for f in (out / "lib.pretty").glob("*.kicad_mod"):
         assert FB.numbers(f.read_text(encoding="utf-8"))["pads"], f.name
 
