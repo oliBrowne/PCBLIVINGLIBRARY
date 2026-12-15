@@ -357,11 +357,15 @@ def test_doctor_on_a_fresh_install_warns_only_about_what_matters():
     assert set(warn) <= {"key anthropic", "tool kicad-cli"} | lacking, warn
     hints = " ".join(c["hint"] for c in rep["checks"])
     assert "export " not in hints and "ecadlib keys set ANTHROPIC_API_KEY" in hints
-    rules = {"agent": {"github_repo": "me/lib"}, "altium365": {"workspace": "https://x.365.altium.com"}, "setup": {"tool": "altium"}}
+    rules = {"altium365": {"workspace": "https://x.365.altium.com"}, "setup": {"tool": "altium"}}
     by = {c["check"]: c for c in DR.check_keys(rules, {})}
-    assert by["key altium365"]["level"] == "WARN" and by["key github"]["level"] == "WARN"
+    assert by["key altium365"]["level"] == "WARN" and "key github" not in by    # upkeep's GitHub publishing: removed
     pk = {c["check"]: c for c in DR.check_packages(which=lambda t: None, rules=rules)}
-    assert pk["tool git"]["level"] == "WARN" and pk["tool kicad-cli"]["level"] == "OK"     # Altium only: no kicad-cli
+    assert pk["tool git"]["level"] == "OK" and pk["tool kicad-cli"]["level"] == "OK"     # Altium only: no kicad-cli
+    # an old file's [agent] github_repo (removed 2026-12-15) no longer asks for git or a GitHub token
+    old = dict(rules, agent={"github_repo": "me/lib"})
+    assert "key github" not in {c["check"] for c in DR.check_keys(old, {})}
+    assert {c["check"]: c for c in DR.check_packages(which=lambda t: None, rules=old)}["tool git"]["level"] == "OK"
 
 
 if __name__ == "__main__":

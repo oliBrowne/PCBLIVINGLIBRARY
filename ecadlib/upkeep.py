@@ -1,8 +1,8 @@
 """Weekly upkeep: run the lifecycle, upstream, Altium 365 drift and change-control checks in one go, report only what is
-NEW since the last run, and open (or update) one GitHub issue or pull request listing it.
+NEW since the last run, in one report (Markdown and JSON).
 
     python -m ecadlib upkeep PLAN|BOM [--checks lifecycle,upstream,a365,changes] [--state DIR] [-o REPORT]
-        [--manifest models/manifest.json] [--bom BOM] [--workspace URL] [--apply] [--github issue|pr] [--repo OWNER/NAME]
+        [--manifest models/manifest.json] [--bom BOM] [--workspace URL] [--apply]
 
 Checks (each runs in-process; a check whose credentials are missing is skipped with a line saying so, never failed):
   lifecycle  lifecycle.py against Nexar / DigiKey / Mouser (needs at least one of NEXAR_CLIENT_ID+NEXAR_CLIENT_SECRET or
@@ -11,7 +11,7 @@ Checks (each runs in-process; a check whose credentials are missing is skipped w
   upstream   upstream.check_kicad on the KiCad provenance manifest (kicad_import writes <out>/manifest.json; found next to
              the plan, in <plan dir>/models/, or given with --manifest). GITLAB_TOKEN optional. New: a KiCad source
              changed, was renamed or deleted since the last report. --apply reconverts parts whose sources *changed*
-             (not renamed/deleted: those need a person) so a PR carries the real library diff.
+             (not renamed/deleted: those need a person); the report lists the library files it changed.
   a365       upstream.check_a365 against an Altium 365 workspace (NEXAR_TOKEN and --workspace, or [altium365] workspace
              in the rules). New: a drift row (missing, parameter, folder, symbol/footprint, revision) not reported before.
   changes    change control (#105), on a plan's library folder: changes to released parts held for approval, released
@@ -27,25 +27,17 @@ Checks (each runs in-process; a check whose credentials are missing is skipped w
 
 State (--state DIR, default out/upkeep_state): one JSON file per check; what each run saw, so the next run reports only
 transitions. Report: <REPORT>.md and <REPORT>.json (default out/upkeep). Exit codes: 0 nothing new, 1 new changes,
-2 error (a check failed, bad input, or the GitHub step failed; the report is still written, state is not saved, so the
-next run reports the same changes again).
+2 error (a check failed or bad input; the report is still written, state is not saved, so the next run reports the
+same changes again).
 
-GitHub (--github issue|pr; only when something is new): GITHUB_TOKEN + GITHUB_REPOSITORY (or --repo) uses the REST API,
-otherwise the `gh` CLI (`gh api`). issue: one rolling issue labelled `ecadlib-upkeep`; it is found by the label and its
-body replaced (plus a short comment so watchers are notified), never duplicated. pr: needs --apply with real changes;
-commits the changed library files to branch `ecadlib/upkeep-YYYY-MM-DD`, pushes it and opens (or updates) the PR; with
-nothing to commit it falls back to the issue.
-
-GitLab (--gitlab issue|pr): the same rolling issue or a merge request through GitLab REST v4 (ecadlib/forge.py); token
-from $GITLAB_TOKEN (or [agent] gitlab_token_env), project from --gitlab-project / CI_PROJECT_PATH / [agent]
-gitlab_project / the origin remote, API from --gitlab-api / CI_API_V4_URL / [agent] gitlab_api (self-hosted works).
-
-Notifications: with [notify] targets in the rules, a run that found new changes (and saved its state) posts an
-upkeep_changes event, and a lifecycle event for parts that went EOL / NRND / last time buy (ecadlib/notify.py).
+Publishing was removed on 2026-12-15: upkeep no longer opens GitHub / GitLab issues or pull / merge requests
+(--github, --gitlab and their --repo, --base, --gitlab-project, --gitlab-api are refused with a message saying so)
+and no longer posts [notify] webhooks (--no-notify is still accepted and does nothing). The report is the output; a
+CI job can put <REPORT>.md in its summary, as examples/upkeep.yml does.
 
 Rules (ecadlib.toml, optional): [upkeep] checks = [...], schedule = "weekly"; [altium365] workspace = "https://...".
 The price and stock check was cut on 2026-10-19: a "sourcing" in --checks or [upkeep] checks is skipped with a note."""
-import argparse, hashlib, json, os, shutil, subprocess, sys
+import argparse, hashlib, json, os, shutil, sys
 from datetime import datetime, timezone
 from pathlib import Path
 from . import userconfig as UC
@@ -53,10 +45,8 @@ from . import userconfig as UC
 CHECKS = ("lifecycle", "upstream", "a365", "changes")        # the default list ([upkeep] checks)
 STORE_CHECKS = ("store",)                                     # run by itself when [store] url is set; may be named
 CUT_CHECKS = ("sourcing",)                          # removed on 2026-10-19; an old list that names one still runs
-LABEL = "ecadlib-upkeep"
 DEFAULTS = {"schedule": "weekly", "checks": list(CHECKS)}
 LIFECYCLE_ENV = "NEXAR_CLIENT_ID+NEXAR_CLIENT_SECRET (or NEXAR_SUPPLY_TOKEN), DIGIKEY_CLIENT_ID+DIGIKEY_CLIENT_SECRET, MOUSER_API_KEY"
-BODY_MAX = 60000                                    # GitHub issue/PR bodies stop at 65536 characters
 
 
 def _now():
@@ -581,157 +571,16 @@ def write_report(rep, out):
     out.with_suffix(".json").write_text(json.dumps(clean, indent=2), encoding="utf-8")
 
 
-# ------------------------------------------------------------------ GitHub
-class GitHubError(Exception):
-    pass
-
-
-def default_runner(cmd, input=None, cwd=None):
-    """(returncode, stdout, stderr) of a command; tests pass a fake."""
-    from .progpath import resolved                   # git / gh from PATH, never a copy in the current folder or in
-    try:                                             # the folder it works in (review 2026-11-23, 2.6)
-        cmd = resolved(cmd, avoid=[cwd])
-    except FileNotFoundError:
-        return 127, "", f"{cmd[0]}: command not found"
-    p = subprocess.run(cmd, input=input, capture_output=True, text=True, cwd=cwd)
-    return p.returncode, p.stdout, p.stderr
-
-
-class GitHub:
-    """GitHub REST, sent with requests + GITHUB_TOKEN (session=) or through `gh api` (runner=). Paths are relative to
-    repos/<repo>; with gh and no repo, gh fills {owner}/{repo} from the checkout."""
-    API = "https://api.github.com"
-
-    def __init__(self, repo=None, token=None, session=None, runner=None):
-        self.repo, self.token, self.session, self.runner = repo, token, session, runner or default_runner
-        if token and not repo:
-            raise GitHubError("GITHUB_TOKEN is set but the repository is unknown: pass --repo OWNER/NAME or set GITHUB_REPOSITORY")
-        self.mode = "rest" if token else "gh"
-
-    def api(self, method, path, body=None):
-        path = f"repos/{self.repo or '{owner}/{repo}'}/{path}"
-        if self.mode == "rest":
-            if self.session is None:
-                import requests
-                self.session = requests.Session()
-            r = self.session.request(method, f"{self.API}/{path}", json=body, timeout=60, headers={
-                "Authorization": f"Bearer {self.token}", "Accept": "application/vnd.github+json",
-                "X-GitHub-Api-Version": "2022-11-28"})
-            if not 200 <= r.status_code < 300:
-                raise GitHubError(f"GitHub {method} /{path}: HTTP {r.status_code} {str(getattr(r, 'text', ''))[:200]}")
-            return r.json() if r.status_code != 204 and getattr(r, "content", b"") else None
-        code, out, err = self.runner(["gh", "api", "-X", method, path] + (["--input", "-"] if body is not None else []),
-                                     input=json.dumps(body) if body is not None else None)
-        if code:
-            raise GitHubError(f"gh api {method} {path}: {(err or out).strip()[:300]}")
-        return json.loads(out) if out.strip() else None
-
-    def ensure_label(self):
-        try:
-            self.api("POST", "labels", {"name": LABEL, "color": "0e8a16", "description": "ecadlib weekly library upkeep"})
-        except GitHubError:
-            pass                                          # 422: it exists already
-
-    def rolling_issue(self):
-        issues = self.api("GET", f"issues?labels={LABEL}&state=open&per_page=100") or []
-        issues = [i for i in issues if "pull_request" not in i]
-        return min(issues, key=lambda i: i["number"]) if issues else None
-
-
-def _title(rep):
-    return f"Library upkeep: {rep['new_changes']} new change(s) ({rep['date'][:10]})"
-
-
-def _body(rep):
-    md = markdown(rep)
-    return md if len(md) <= BODY_MAX else markdown(rep, limit=40)[:BODY_MAX]
-
-
-def publish_issue(rep, gh):
-    """Update the open issue labelled ecadlib-upkeep (body replaced, a comment added) or open it."""
-    title, body = _title(rep), _body(rep)
-    if getattr(gh, "kind", "") == "gitlab":           # forge.GitLab: the same rolling issue on GitLab
-        from .forge import upkeep_issue
-        return upkeep_issue(gh, LABEL, title, body, rep["new_changes"], rep["date"][:10])
-    iss = gh.rolling_issue()
-    if iss:
-        gh.api("PATCH", f"issues/{iss['number']}", {"title": title, "body": body})
-        gh.api("POST", f"issues/{iss['number']}/comments",
-               {"body": f"{rep['new_changes']} new change(s) on {rep['date'][:10]}: the description now has this week's report."})
-        return {"kind": "issue", "action": "updated", "number": iss["number"], "url": iss.get("html_url")}
-    gh.ensure_label()
-    new = gh.api("POST", "issues", {"title": title, "body": body, "labels": [LABEL]})
-    return {"kind": "issue", "action": "opened", "number": new["number"], "url": new.get("html_url")}
-
-
-def publish_pr(rep, gh, runner=None, base=None, cwd=None):
-    """Commit the applied library files to ecadlib/upkeep-YYYY-MM-DD, push, open or update the PR. None when there is
-    nothing to commit (the caller falls back to the issue)."""
-    run = runner or default_runner
-    paths = rep["applied_paths"]
-    if not paths:
-        return None
-
-    def git(*args, ok=(0,)):
-        code, out, err = run(["git", *args], cwd=cwd)
-        if code not in ok:
-            raise GitHubError(f"git {' '.join(args[:3])}: {(err or out).strip()[:300]}")
-        return out.strip()
-    if not git("status", "--porcelain", "--", *paths):
-        return None
-    base = base or git("rev-parse", "--abbrev-ref", "HEAD")
-    branch = f"ecadlib/upkeep-{rep['date'][:10]}"
-    ident = [] if git("config", "user.email", ok=(0, 1)) else ["-c", "user.name=ecadlib-upkeep",
-                                                                 "-c", "user.email=ecadlib-upkeep@users.noreply.github.com"]
-    # a same-day re-run replaces the branch: only ever overwrite what upkeep itself pushed there, never a person's
-    # commits (a fix pushed to the PR), and only if the remote is still where we looked (lease)
-    remote = git("ls-remote", "origin", f"refs/heads/{branch}")
-    remote_sha = remote.split()[0] if remote else ""
-    if remote_sha:
-        git("fetch", "--no-tags", "origin", f"refs/heads/{branch}")
-        theirs = [s for s in git("log", "--no-merges", "--format=%s", remote_sha, "--not", "HEAD").splitlines()
-                  if s.strip() and not s.startswith("ecadlib upkeep ")]
-        if theirs:
-            raise GitHubError(f"origin/{branch} has commits not made by upkeep ({theirs[0][:80]!r}): not overwriting "
-                              "them; merge or close that PR and delete the branch")
-    git("switch", "-C", branch)
-    try:
-        git("add", "--", *paths)
-        git(*ident, "commit", "-m", f"ecadlib upkeep {rep['date'][:10]}: reconvert KiCad parts changed upstream")
-        git("push", f"--force-with-lease=refs/heads/{branch}:{remote_sha}", "-u", "origin", branch)
-    finally:
-        git("switch", base, ok=(0, 1, 128))
-    title, body = _title(rep), _body(rep)
-    if getattr(gh, "kind", "") == "gitlab":
-        from .forge import upkeep_mr
-        return upkeep_mr(gh, LABEL, branch, base, title, body)
-    owner = (getattr(gh, "repo", None) or "{owner}").split("/")[0]       # by head: not just the newest 100 open PRs
-    prs = [p for p in gh.api("GET", f"pulls?state=open&head={owner}:{branch}&per_page=100") or []
-           if (p.get("head") or {}).get("ref") == branch
-           and ((p["head"].get("repo") or {}).get("full_name") or "") == (((p.get("base") or {}).get("repo") or {}).get("full_name") or "")]
-    if prs:
-        gh.api("PATCH", f"pulls/{prs[0]['number']}", {"title": title, "body": body})
-        return {"kind": "pr", "action": "updated", "number": prs[0]["number"], "url": prs[0].get("html_url"), "branch": branch}
-    pr = gh.api("POST", "pulls", {"title": title, "head": branch, "base": base, "body": body})
-    gh.ensure_label()
-    gh.api("POST", f"issues/{pr['number']}/labels", {"labels": [LABEL]})
-    return {"kind": "pr", "action": "opened", "number": pr["number"], "url": pr.get("html_url"), "branch": branch}
-
-
-def publish(rep, mode, gh, runner=None, base=None, cwd=None):
-    if not rep["new_changes"] and not rep["applied_paths"]:
-        return {"kind": mode, "action": "none", "detail": f"nothing new: {'GitLab' if getattr(gh, 'kind', '') == 'gitlab' else 'GitHub'} not touched"}
-    if mode == "pr":
-        res = publish_pr(rep, gh, runner, base, cwd)
-        if res:
-            return res
-    return publish_issue(rep, gh)
-
-
 # ------------------------------------------------------------------ CLI
-def main(argv=None, ctx=None, gh=None, runner=None, notifier=None):
+# Publishing to GitHub / GitLab and the [notify] webhooks were removed on 2026-12-15; these options are still read so
+# an old job gets a message saying so instead of argparse's "unrecognized arguments".
+REMOVED_FLAGS = ("--github", "--gitlab", "--repo", "--base", "--gitlab-project", "--gitlab-api")
+REMOVED_LAST = "git+https://github.com/oliBrowne/PCBLIVINGLIBRARY@a1123a0d"   # the last code that had them
+
+
+def main(argv=None, ctx=None):
     ap = argparse.ArgumentParser(description="Weekly library upkeep: lifecycle, KiCad upstream, Altium 365 drift "
-                                             "and change control; report what is new; one GitHub issue or PR")
+                                             "and change control; one report of what is new")
     ap.add_argument("input", help="altium365 plan.json (all checks) or a BOM .csv/.xlsx (lifecycle)")
     ap.add_argument("--checks", help=f"comma list from {','.join(CHECKS + STORE_CHECKS)} (default: [upkeep] checks, else "
                                      "all; store runs by itself when [store] url is set)")
@@ -741,22 +590,22 @@ def main(argv=None, ctx=None, gh=None, runner=None, notifier=None):
     ap.add_argument("--bom", help="BOM whose lines the lifecycle check adds when the input is a plan")
     ap.add_argument("--workspace", help="Altium 365 workspace URL for the a365 check")
     ap.add_argument("--apply", action="store_true", help="reconvert KiCad parts whose sources changed (safe fixes only)")
-    ap.add_argument("--github", choices=("issue", "pr"), help="open/update one rolling issue, or a PR with applied changes")
-    ap.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY"), help="OWNER/NAME (default GITHUB_REPOSITORY)")
-    ap.add_argument("--base", help="PR base branch (default: the current branch)")
-    ap.add_argument("--gitlab", choices=("issue", "pr"), help="the same on GitLab: one rolling issue, or a merge request "
-                    "(token from [agent] gitlab_token_env, default GITLAB_TOKEN)")
-    ap.add_argument("--gitlab-project", default=os.environ.get("CI_PROJECT_PATH"),
-                    help="group/name or id (default CI_PROJECT_PATH, else [agent] gitlab_project, else the origin remote)")
-    ap.add_argument("--gitlab-api", default=os.environ.get("CI_API_V4_URL"),
-                    help="https://host/api/v4 (default CI_API_V4_URL, else [agent] gitlab_api)")
-    ap.add_argument("--no-notify", action="store_true", help="do not send [notify] webhooks for this run")
+    for flag in REMOVED_FLAGS:                       # removed 2026-12-15: refused with a message (below)
+        ap.add_argument(flag, dest="removed_" + flag[2:].replace("-", "_"), help=argparse.SUPPRESS)
+    ap.add_argument("--no-notify", action="store_true", help=argparse.SUPPRESS)   # nothing is posted any more
     ap.add_argument("--rules", help="ecadlib.toml (default: searched from the input's folder)")
     from .firstrun import default_cache    # <workspace>/http_cache when a workspace is set up
     ap.add_argument("--cache", default=default_cache())
     ap.add_argument("--offline", action="store_true", help="HTTP cache only")
     ap.add_argument("--no-save", action="store_true", help="do not update the state (dry run)")
     a = ap.parse_args(argv)
+    gone = [f for f in REMOVED_FLAGS if getattr(a, "removed_" + f[2:].replace("-", "_")) is not None]
+    if gone:
+        print(f"upkeep: {', '.join(gone)}: publishing was removed on 2026-12-15 (upkeep no longer opens GitHub / GitLab "
+              f"issues or pull / merge requests). Run it without {'that option' if len(gone) == 1 else 'those options'}: "
+              f"the report ({Path(a.out).with_suffix('.md')} and .json) is the output. Nothing was checked or saved. "
+              f"The last code with it: pip install \"{REMOVED_LAST}\"", file=sys.stderr)
+        return 2
     try:
         rules = load_rules(a.rules, start=str(Path(a.input).resolve().parent))
         checks = [c.strip() for c in a.checks.split(",") if c.strip()] if a.checks else None
@@ -770,64 +619,9 @@ def main(argv=None, ctx=None, gh=None, runner=None, notifier=None):
         for c in s["changes"]:
             print(f"    {c['kind']:<16} {str(c['item'])[:32]:<32} {str(c['was'])[:28]} -> {str(c['now'])[:28]}")
     print(f"{rep['new_changes']} new change(s) -> {Path(a.out).with_suffix('.md')} and .json")
-    code = rep["exit_code"]
-    if a.gitlab:
-        try:
-            res = publish(rep, a.gitlab, gh or _gitlab_client(rules, a, runner), runner, a.base)
-            rep["gitlab"] = res
-            print(f"gitlab: {res['kind']} {res['action']}" + (f" !{res['number']}" if res.get("number") and res["kind"] == "pr"
-                  else f" #{res['number']}" if res.get("number") else "") + (f" {res['url']}" if res.get("url") else ""))
-        except Exception as e:
-            print(f"gitlab: {type(e).__name__}: {e} (state not saved: next run reports these changes again)", file=sys.stderr)
-            rep["gitlab"] = {"error": f"{type(e).__name__}: {e}"}
-            write_report(rep, a.out)
-            return 2
-        write_report(rep, a.out)
-    if a.github:
-        try:
-            token = UC.secret("GITHUB_TOKEN")             # REST when token and repo are known, else `gh api`
-            g = gh or GitHub(a.repo, token if token and a.repo else None, runner=runner)
-            res = publish(rep, a.github, g, runner, a.base)
-            rep["github"] = res
-            print(f"github: {res['kind']} {res['action']}" + (f" #{res['number']}" if res.get("number") else "")
-                  + (f" {res['url']}" if res.get("url") else ""))
-        except Exception as e:
-            print(f"github: {type(e).__name__}: {e} (state not saved: next run reports these changes again)", file=sys.stderr)
-            rep["github"] = {"error": f"{type(e).__name__}: {e}"}
-            write_report(rep, a.out)
-            return 2
-        write_report(rep, a.out)
     if not a.no_save:
         save_state(rep, a.state)
-        if not a.no_notify and rep["new_changes"]:      # only once per change: a dry run (--no-save) repeats them
-            from . import notify as N
-            for r in N.send(rules, N.upkeep_events(rep), sender=notifier, log=lambda m: print(m, file=sys.stderr)):
-                print(f"notify: {r['target']} {r['event']} {r['result']}")
-    return code
-
-
-def _gitlab_client(rules, a, runner=None):
-    """forge.GitLab for --gitlab: project from --gitlab-project / [agent] gitlab_project / the origin remote."""
-    from . import forge
-    ag = dict((rules or {}).get("agent") or {})
-    api = a.gitlab_api or ag.get("gitlab_api") or forge.GITLAB_API
-    proj = a.gitlab_project or ag.get("gitlab_project")
-    if not proj:
-        code, out, _ = (runner or default_runner)(["git", "remote", "get-url", "origin"])
-        proj = forge.project_from_remote(out.strip(), api) if code == 0 else None
-        bad = forge.wrong_api_host(api, out.strip()) if proj else None
-        if bad:
-            raise forge.GitLabError(bad + "; or pass --gitlab-api")
-    tok_env = ag.get("gitlab_token_env") or "GITLAB_TOKEN"
-    token = UC.secret(tok_env)
-    if not token:
-        raise forge.GitLabError(f"no GitLab token: set ${tok_env} (a project or personal access token with api scope)")
-    # review 2026-11-23 (2.2): a rules file names the token and the server; --gitlab-api on the command line with the
-    # default token name is the person's own word
-    why = None if a.gitlab_api and tok_env == "GITLAB_TOKEN" else forge.token_refused(tok_env, api)
-    if why:
-        raise forge.GitLabError(why)
-    return forge.GitLab(proj, token, api=api)
+    return rep["exit_code"]
 
 
 if __name__ == "__main__":

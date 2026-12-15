@@ -150,56 +150,25 @@ For people who are used to installers, not terminals. The guide for them is `doc
   See [docs/api-keys.md](api-keys.md). `ecadlib keys set NAME` asks for the value without echoing it; `--stdin`
   reads it from standard input instead (scripts: `... | ecadlib keys set NAME --stdin`), so it never lands in the
   shell history.
-  `ecadlib keys allow NAME HOST` lets a key go to a server of your own (a model gateway, a self-hosted GitLab);
+  `ecadlib keys allow NAME HOST` lets a key go to a server of your own (a model gateway, for example);
   without it a key is sent only to the service it is for, whatever an `ecadlib.toml` says
   ([docs/models.md](models.md), "Where a key may go"). `--remove` takes it back; `keys list` shows what is allowed.
 * **The doctor on a fresh install** now shows only what matters. A key or tool for a feature you have not turned on
-  is OK ("only needed for ..."): pdftoppm for visual-check, git and GITHUB_TOKEN without an `[agent] github_repo`
-  (upkeep pull requests), NEXAR_TOKEN without an `[altium365]` workspace, kicad-cli when you only make Altium
+  is OK ("only needed for ..."): pdftoppm for visual-check, git (your name on sign-offs), NEXAR_TOKEN without an
+  `[altium365]` workspace, kicad-cli when you only make Altium
   libraries. The optional part-lookup services share one line. kicad-cli is also found in KiCad's install folder when it is not on PATH. The hints say
   `ecadlib keys set NAME` or the setup page instead of a Unix `export`.
 
 Code signing: the build signs the app and the installer with Azure Artifact Signing once the repository has the
 secrets and variables in `docs/code-signing.md`; until then it is unsigned. Still to do: macOS (a `.dmg` or `.pkg`).
 
-## Connections to other tools: notifications, GitLab, plugins
+## Connections to other tools: plugins
 
-**Notifications** (`ecadlib/notify.py`). With `[notify]` targets in `ecadlib.toml`, `ecadlib upkeep` posts when it finds new
-changes (`upkeep_changes`) and when a part goes EOL, NRND or last time buy (`lifecycle`), after a run that saved its
-state. Nothing is sent without targets.
-
-```toml
-[notify]
-retries = 3          # retried on 429, 5xx and network errors: backoff_s, then 2x, 4x; 60 s budget for all retries
-[[notify.targets]]
-name = "library-channel"
-type = "slack"                      # slack (incoming webhook) | teams (Teams workflow webhook) | json (generic POST)
-url_env = "SLACK_WEBHOOK_URL"       # the NAME of the environment variable; the URL itself never goes in the file
-events = ["upkeep_changes"]         # default: both
-[[notify.targets]]
-type = "json"
-url_env = "ERP_HOOK_URL"
-token_env = "ERP_HOOK_TOKEN"        # json only: Authorization: Bearer <value>
-events = ["lifecycle"]
-```
-
-Slack gets a `text` message, Teams an Adaptive Card message, and `json` gets
-`{source, event, title, text, lines, more, url, data, time}`. A failed post goes into the upkeep report
-(`rep["notify"]`) and the log, and the run carries on. Error messages name the target and host, never the URL.
-`ecadlib notify show` lists the targets and whether their variables are set. `ecadlib notify test [--event E]
-[--target NAME]` sends a test message.
-
-**GitLab** (`ecadlib/forge.py`). `ecadlib upkeep --gitlab issue|pr` opens the rolling issue or a merge request. It
-follows the GitHub path step for step: it finds the open MR by source branch (MRs from forks are ignored), updates it
-in place, opens a new MR when the old one was merged or closed, adds outcome notes and closes with `state_event=close`. The host is chosen by `[agent] git_host = "auto"`:
-GitLab when origin is on a `gitlab*` host or on the host of `gitlab_api`, otherwise GitHub, so nothing changes for
-GitHub users. Settings: `gitlab_api` (default `https://gitlab.com/api/v4`; for a self-hosted server, e.g.
-`https://git.example.com/api/v4`, including servers under a path), `gitlab_project` (`group/sub/name` or a numeric id;
-empty = taken from the origin remote) and `gitlab_token_env` (default `GITLAB_TOKEN`, needs api scope). In GitLab CI,
-`upkeep` reads `CI_PROJECT_PATH` and `CI_API_V4_URL` by default. Checked live against gitlab.com, read-only: the merge
-request list and get, issue list and project lookup, with the field names used (`iid`, `web_url`, `state`,
-`source_project_id`, `target_project_id`). Opening, editing and closing MRs and issues is only tested against a fake
-server, because there is no token in this sandbox.
+Upkeep's publishing (one rolling GitHub / GitLab issue, or a pull / merge request with `--apply`'s changes) and the
+`[notify]` webhooks (Slack, Teams, JSON) were removed on 2026-12-15. `ecadlib upkeep` writes its report
+(`.md` and `.json`) and posts nothing; `--github` and `--gitlab` are refused with a message saying so, and
+`ecadlib notify` says it was removed. An `ecadlib.toml` that still has `[notify]` or the old `[agent]` GitHub /
+GitLab keys loads: they are ignored, with a one-line note.
 
 **Plugins** (`ecadlib/plugins.py`). Part sources and exporters can be shipped as separate Python packages:
 
@@ -234,7 +203,7 @@ names or server paths.
   colours, light and dark, readable at phone width): held parts first with each reason and its next step, then parts
   waiting for sign-off, ready parts a person should double-check, duplicates, the ready table and the details.
 * Rewritten in the same voice: `release_check.md`, the datasheet reader's `<part>.review.md`, the parity report, the
-  eval `report.md`, the test pack's `CHECKLIST.md`, the upkeep notifications, `ecadlib doctor` (outcome,
+  eval `report.md`, the test pack's `CHECKLIST.md`, `ecadlib doctor` (outcome,
   then what to fix, what is optional, what is fine), the Altium menu and KiCad plugin dialogs, the `init` questions and
   MCP errors. Workspace `librarian_run` rows carry `word` and `says`, `held_parts` carries `reasons`.
 * Checked by `tests/test_messages.py` (every code has a sentence; a new release-check rule, footprint-check error,
