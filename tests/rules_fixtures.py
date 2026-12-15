@@ -222,3 +222,34 @@ def score(prop, expect):
         else:
             misses.append(f"{k}: expected {v!r}, got {have!r}")
     return hits, len(expect), misses
+
+
+def bom_dblib(bom, out, rules=None):
+    """An unchecked DbLib of every line of a BOM (parts.sqlite, parts.xlsx, parts.DbLib), for tests of the tools that
+    read a DbLib folder (dedupe, lifecycle). The `ecadlib dblib BOM --draft` command that wrote it was removed on
+    2026-12-15; a library for Altium comes from `ecadlib dblib-sync` with a plan."""
+    import sqlite3
+    from contextlib import closing
+    import pandas as pd
+    from ecadlib import altium_export as AX, bom_triage as T
+    rules = RU.load(rules, start=out)
+    lines, _ = T.read_bom(bom, RU.bom_columns(rules), rules)
+    tables = AX.to_rows(lines, None, rules)
+    tables = {k: df.rename(columns=lambda c: RU.house_row({c: 0}, rules).popitem()[0]) for k, df in tables.items()}
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(out / "parts.sqlite")) as con, con:
+        for name, df in tables.items():
+            con.execute(f'CREATE TABLE "{name}" ({", ".join(chr(34) + c + chr(34) + " TEXT" for c in df.columns)})')
+            con.executemany(f'INSERT INTO "{name}" VALUES ({",".join("?" * len(df.columns))})', df.values.tolist())
+    with pd.ExcelWriter(out / "parts.xlsx", engine="openpyxl") as w:
+        for name, df in tables.items():
+            df.to_excel(w, sheet_name=name, index=False)
+            for row in w.sheets[name].iter_rows(min_row=2):    # Comment "=Value" is text, not an Excel formula
+                for c in row:
+                    if isinstance(c.value, str):
+                        c.data_type = "s"
+    (out / "parts.DbLib").write_text(AX.dblib_text(AX.excel_connection("parts.xlsx"), {k: list(df.columns) for k, df in tables.items()},
+                                                   excel=True, db_type="Microsoft Excel", db_path="parts.xlsx", relative=True),
+                                     newline="")
+    return tables

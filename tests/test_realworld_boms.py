@@ -136,7 +136,7 @@ def test_unreadable_bom_is_a_message_not_a_traceback():
         bad = _write("bom.csv", "Pos;Kennung;Farbe\n1;R1;rot\n", d)      # (German Bezeichner / Wert are read now)
         header_only = _write("empty.csv", "Designator,Value,MPN\n", d)
         for argv in (["triage", str(bad), "-o", f"{d}/t", "--offline", "--cache", f"{d}/c"],
-                     ["dblib", str(bad), "-o", f"{d}/x", "--draft"], ["dblib", str(header_only), "-o", f"{d}/y", "--draft"],
+                     ["triage", str(header_only), "-o", f"{d}/y", "--offline", "--cache", f"{d}/c"],
                      ["librarian", str(bad), "-o", f"{d}/l", "--offline", "--cache", f"{d}/c"]):
             rc, text = _cli(*argv)
             assert rc == 2 and "Traceback" not in text and ("BOM" in text or "header" in text), (argv, rc, text)
@@ -229,19 +229,6 @@ def test_european_decimal_values():
     assert [parse_value(l["value"]) for l in lines][0] == 4700 and T.part_numbers(lines[1]) == [], lines
 
 
-def test_dblib_xlsx_keeps_altium_parameter_references_as_text():
-    """parts.xlsx (the Excel DbLib) wrote Comment '=Value' as an Excel formula: Excel shows #NAME?, a reader gets None."""
-    with tempfile.TemporaryDirectory() as d:
-        bom = _write("bom.csv", "Designator,Qty,Value,Footprint,MPN\nR1,1,10k,R_0603_1608Metric,RC0603FR-0710KL\n"
-                                "X1,1,,,=HYPERLINK(\"http://x\")\n", d)
-        rc, text = _cli("dblib", str(bom), "-o", f"{d}/out", "--draft")
-        assert rc in (0, None), text
-        wb = openpyxl.load_workbook(f"{d}/out/parts.xlsx")
-        cells = [c for ws in wb for row in ws.iter_rows() for c in row]
-        assert not [c.coordinate for c in cells if c.data_type == "f"], "formulas in parts.xlsx"
-        assert "=Value" in [c.value for c in cells]
-
-
 EVIL = ('Designator,Qty,Value,Footprint,Manufacturer,MPN,Description\n'
         'U1,1,=1+1,SOT-23,@SUM(A1),"=HYPERLINK(""http://x"",""y"")","=cmd|\' /C calc\'!A0"\n'
         'R1,1,-5V,R_0603_1608Metric,+ACME,RC0603FR-0710KL,-40 to 85 C\n'
@@ -275,7 +262,6 @@ def test_reports_neutralise_spreadsheet_formulas():
                 ["release-check", f"{out}/lib/plan.json", "-o", f"{out}/rc"],
                 ["dedupe", f"{out}/lib/plan.json", "-o", f"{out}/dd", "--bom", str(bom)],
                 ["dblib-sync", f"{out}/lib/plan.json", "--to", f"{out}/dbs"],
-                ["dblib", str(bom), "-o", f"{out}/dblib", "--draft"],
                 ["where-used", "--projects", d, "-o", f"{out}/wu"]]
         for argv in runs:
             rc, text = _cli(*argv)
@@ -289,9 +275,6 @@ def test_reports_neutralise_spreadsheet_formulas():
         mapped = next(Path(out).rglob("*bom*.csv"))                    # dedupe's mapped copy of the BOM
         lines, _ = T.read_bom(mapped)
         assert lines[0]["mpn"].startswith("=HYPERLINK") and lines[0]["value"] == "=1+1", lines[0]   # read back unquoted
-        wb = openpyxl.load_workbook(f"{out}/dblib/parts.xlsx")
-        vals = [c for ws in wb for row in ws.iter_rows() for c in row]
-        assert not [c for c in vals if c.data_type == "f"]
 
 
 def test_excel_numbers_never_in_exponent_notation():
