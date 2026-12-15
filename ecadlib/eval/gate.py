@@ -100,7 +100,7 @@ def _pin_count(pt):
         pads = FA.table_layout({"name": "x", "package_type": "custom", "pad_table": copy.deepcopy(pt)})[0]
     except Exception:                                # a table the layout rejects: no count (the reader's run reports why)
         return None
-    return len({p["num"] for p in pads if p["role"] in FA.PIN_ROLES}) or None
+    return len({p["num"] for p in pads if p["role"] in FA.PIN_ROLES and p["num"].strip()}) or None
 
 
 def _table(name, ref):

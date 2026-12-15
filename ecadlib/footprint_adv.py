@@ -744,7 +744,10 @@ def check_pad_table(spec, pads=None):
             add("error", "size", f"pad {p['num'] or '(hole)'} ({p['_src']}): size {p['w']:g} x {p['h']:g} mm: no pad or "
                                  f"hole is under {MIN_TABLE_PAD:g} mm (check w / h / d / drill and the table's unit)")
             break
-    pins = [p for p in pads if p["role"] in PIN_ROLES]
+    # a pad with no number is not a numbered pin, whatever its role: the check read is told to give "number": "" to a
+    # pad the pages do not number (crosscheck.SYSTEM_PADS), and ESP32-S3-MINI-1's 8 unnumbered centre GND pads, sent
+    # so as thermal (MCP test 2026-12-15), made "pin_count is 65 but the table has 66 numbered pins"
+    pins = [p for p in pads if p["role"] in PIN_ROLES and p["num"].strip()]
     nums = [p["num"] for p in pins]
     distinct = sorted(set(nums), key=lambda s: (len(s), s))
     # the exposed pad numbered pin_count + 1, as the read is asked to number it (datasheet prompt), is not one pin too
@@ -1389,7 +1392,7 @@ def _table(spec, density):
     pads, body, keepouts, info, problems, notes = table_geometry(spec)
     t_ = spec["package_type"]
     exc = spec.get("courtyard_excess", (CONN_EXCESS if t_ == "connector" else CUSTOM_EXCESS)[density])
-    pins = len({p["num"] for p in pads if p["role"] in PIN_ROLES})
+    pins = len({p["num"] for p in pads if p["role"] in PIN_ROLES and p["num"].strip()})
     rep = {"name": spec["name"], "type": t_, "density": density, "ipc_family": t_, "land_source": "datasheet",
            "table_checks": [p for p in problems if p["level"] != "error"],
            "units": f"{info['unit']} (x{info['factor']:g} to mm)", "notes": notes}
