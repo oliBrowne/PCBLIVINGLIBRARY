@@ -94,13 +94,6 @@ CODES = {
     "files.no_footprint": ("There is no footprint for this part yet.",
                            "Pick a footprint from the candidates, or let the datasheet reader build one.",
                            [r"^files: no footprint model", r"^no footprint found"]),
-    # the same, when the datasheet reader already tried and built nothing (release_check.with_reader puts why first)
-    "files.no_symbol_tried": ("There is no symbol for this part yet: the datasheet reader tried and built none (why is "
-                              "above).",
-                              "Fix what held the datasheet read (above), or pick a symbol from the candidates.", []),
-    "files.no_footprint_tried": ("There is no footprint for this part yet: the datasheet reader tried and built none "
-                                 "(why is above).",
-                                 "Fix what held the datasheet read (above), or pick a footprint from the candidates.", []),
     # the maker's site refused the PDF here (403 web page, reset connection, timeouts) and the API's fetcher failed too
     # (datasheet.refused_line); first: the part's own file in the datasheet folder is a web page saved as .pdf
     "files.datasheet_not_pdf": ("{bad} in your datasheet folder {problem}, and {host} would not let ecadlib download the "
@@ -679,6 +672,15 @@ def fill(template, values):
         return m.group(1) if all(n in have for n in names) else ""
     t = re.sub(r"\[([^\[\]]*)\]", opt, template)
     return re.sub(r"{(\w+)}", lambda m: have.get(m.group(1), "?"), t)
+
+
+# files.no_symbol / files.no_footprint when the datasheet reader already tried and built nothing: release_check.with_reader
+# puts the reader's reason first and words these two after it (no raw text maps here, so they are not in CODES)
+TRIED = {"files.no_symbol": ("There is no symbol for this part yet: the datasheet reader tried and built none (why is "
+                             "above).", "Fix what held the datasheet read (above), or pick a symbol from the candidates."),
+         "files.no_footprint": ("There is no footprint for this part yet: the datasheet reader tried and built none (why "
+                                "is above).",
+                                "Fix what held the datasheet read (above), or pick a footprint from the candidates.")}
 
 
 def held(code, **values):

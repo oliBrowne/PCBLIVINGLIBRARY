@@ -1222,9 +1222,6 @@ def allow_missing_3d(rules):
     return (rules.get("release") or {}).get("allow_missing_3d") is True
 
 
-NO_MODEL = {"files.no_symbol": "files.no_symbol_tried", "files.no_footprint": "files.no_footprint_tried"}
-
-
 def reader_said(plan):
     """{part: [the librarian's own lines on why the datasheet reader built nothing]} from the plan file: a cross-check
     that disagreed, or a read that failed (its checks, a size the datasheet does not print). {} when there is none."""
@@ -1248,12 +1245,12 @@ def with_reader(reasons, said):
     reads disagreed), ESP32-S3-MINI-1 (its read failed a count check) and R-78E (no pad size printed) said only that
     (MCP test 2026-12-15); the reason was in review.md alone."""
     from . import messages as M
-    if not said or not any(e["code"] in NO_MODEL for e in reasons):
+    if not said or not any(e["code"] in M.TRIED for e in reasons):
         return reasons
     out = M.explain_all(said)
     for e in reasons:
-        if e["code"] in NO_MODEL:
-            text, fix = M.held(NO_MODEL[e["code"]])
+        if e["code"] in M.TRIED:
+            text, fix = M.TRIED[e["code"]]
             e = dict(e, text=text, fix=fix)
         out.append(e)
     return out
