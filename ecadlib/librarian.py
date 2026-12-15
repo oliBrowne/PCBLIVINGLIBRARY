@@ -47,7 +47,7 @@ from . import (altium365 as A365, altium_export as AX, altium_lib as AL, bom_tri
                footprint_gen as F, fp_share as FS, kicad_import as K, providers as P, release_check as RC, rules as RU, sexpr)
 from .fsutil import write_text_atomic
 from .httpcache import CachedHTTP
-from . import crosscheck as CC, messages as M, sheetsafe as SS
+from . import crosscheck as CC, holds as HL, messages as M, sheetsafe as SS
 from . import fp_tidy as FT, symbol_layout as SL
 from .kicad_index import KiCadIndex, METRIC_TO_IMPERIAL, norm_mpn, package_of, two_readings
 
@@ -2813,7 +2813,7 @@ class Run:
         spec = res.get("spec") or {}
         if not (spec.get("land") or spec.get("pad_table")):
             return False                               # pads from the body by IPC: not the maker's land, no check
-        if any(UNSURE_READ.search(str(r)) for r in res.get("needs_review") or ()):
+        if any(unsure_read(r) for r in res.get("needs_review") or ()):
             return False                               # the PDF or its drawing may not be this part's: no check
         try:
             mine, _ = F.build(spec, RU.density_for(spec, self.rules))
@@ -3313,7 +3313,7 @@ class Run:
         self.note_read_pins(st, getattr(e, "read_pins", None) or [], getattr(e, "read_groups", None) or [])   # (easyeda_land:
         #                                                         the read's leads; the read itself is not built)
         st["tried"].append("datasheet reader: held, the cross-check disagrees (see datasheet/*.review.md)")
-        st["review"].append(f"cross-check disagrees, nothing written: {CC.summary_line(e.record)}")
+        st["review"].append(HL.coded("xcheck.disagreed", f"cross-check disagrees, nothing written: {CC.summary_line(e.record)}"))
 
     def flush_datasheets(self, log=print, record=None):
         """Send the parts queued for the datasheet batch and build what came back; then EasyEDA, asked last, for a half
@@ -3459,7 +3459,7 @@ class Run:
         owed = lambda why: st["verify"].append(f"maker land: {why}; the maker's land replaces the standard land "
                                                f"{fp['source'].split(':', 1)[1]} when that read agrees with it pad by "
                                                "pad") and None
-        if any(UNSURE_READ.search(str(r)) for r in res.get("needs_review") or ()):
+        if any(unsure_read(r) for r in res.get("needs_review") or ()):
             return stay("the PDF or its drawing may not be this part's")
         if getattr(rd, "assistant", None) is not None:  # daily test 12-08: its second read would be the same reader on
             #   the same PDF, and an assistant's land never replaces the standard one (12-01, D4): nothing to ask it
@@ -3836,9 +3836,9 @@ class Run:
             st["verify"].append(f"datasheet reader output ({', '.join(got)}): compare with {url or where}; "
                                 "see datasheet/*.review.md"
                                 + (f" ({len(res['needs_review'])} items flagged)" if res["needs_review"] else ""))
-            filed = [str(r) for r in res.get("needs_review") or () if PINOUT_FILE.match(str(r))]
+            filed = [str(r) for r in res.get("needs_review") or () if pinout_file(r)]
             unsure = [str(r) for r in res.get("needs_review") or ()
-                      if NOT_THIS_PART.search(str(r)) and not WORD_ONLY.search(str(r)) and str(r) not in filed]
+                      if not_this_part(r) and not WORD_ONLY.search(str(r)) and str(r) not in filed]
             if unsure:                                # review 2026-11-25 (r1 F2): a PDF that may be another part's is a
                 st["verify"].append(f"datasheet: a person confirms the PDF read is this part's ({unsure[0][:160]})")
                 # person's to confirm, never the opt-in AI hold reviewer's (its LOOKS reads the line above only)
@@ -4553,6 +4553,23 @@ WORD_ONLY = re.compile(r"cross-check agreed once a difference was set aside: pac
                        r"drawing")
 
 
+# A review line the reader coded (ecadlib.holds) is sorted by its code whatever its words say; an uncoded one (read
+# back from a file) by its words, as above. A code only adds: the words still count too.
+def unsure_read(line):
+    """The line says the PDF or its drawing may not be this part's (UNSURE_READ)."""
+    return HL.code_of(line) in HL.UNSURE or bool(UNSURE_READ.search(str(line)))
+
+
+def not_this_part(line):
+    """...and a person, not the AI hold reviewer, confirms it (NOT_THIS_PART)."""
+    return HL.code_of(line) in HL.THIS_PART or bool(NOT_THIS_PART.search(str(line)))
+
+
+def pinout_file(line):
+    """The pins came from the maker's pin-out file (PINOUT_FILE)."""
+    return HL.code_of(line) in HL.PINOUT or bool(PINOUT_FILE.match(str(line)))
+
+
 def description_package(item, ln, fp_name):
     """The BOM description's words that name the package ("LQFP-64", "VQFN-32 (RHB)", "SO-8 PowerPAD (DDA)"), when the
     footprint name names none -> text or ''. One comma-separated phrase of the description, as written."""
@@ -4602,7 +4619,7 @@ def read_confirmed(res, job, got, drawn=None):
                  name picked, which only shows the read fits its own name)
       symbol     every named pin agrees, in one column of one table, with the PDF's own text layer (ecadlib.pin_text)
     and no review item says the PDF or its drawing may not be this part's (UNSURE_READ)."""
-    if not got or any(UNSURE_READ.search(str(r)) and not WORD_ONLY.fullmatch(str(r)) for r in res.get("needs_review") or ()):
+    if not got or any(unsure_read(r) and not WORD_ONLY.fullmatch(str(r)) for r in res.get("needs_review") or ()):
         return None
     why = []
     if "footprint" in got or any(g.startswith("footprint") for g in got):
