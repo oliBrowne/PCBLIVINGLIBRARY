@@ -1487,9 +1487,10 @@ def named_field(u):
     text = "_" + re.sub(r"[^a-z0-9]+", "_", str(u).lower()).strip("_") + "_"
     found = sorted((text.find(f"_{f}_"), -len(f), f) for f in known if f"_{f}_" in text)
     copper = [f for _, _, f in found if f not in NOT_COPPER + ADVISORY]
-    if (outline or BODY_ONLY.match(str(u))) and not [f for f in copper if f != "pad_table"]:
+    sized = PAD_SIZE.search(str(u))                  # a pad's own size or place unread: the pads' (PAD_SIZE)
+    if (outline or BODY_ONLY.match(str(u))) and not sized and not [f for f in copper if f != "pad_table"]:
         return "body_outline"                         # the outline only: no copper (BODY_ONLY)
-    if (keepout or KEEPOUT.search(str(u))) and not [f for f in copper if f != "pad_table"]:
+    if (keepout or KEEPOUT.search(str(u))) and not sized and not [f for f in copper if f != "pad_table"]:
         return "keepout"                              # an area kept clear of traces: no pad (KEEPOUT)
     if copper or found:
         return copper[0] if copper else found[0][2]
@@ -1519,6 +1520,13 @@ BODY_ONLY = re.compile(r"\W*(?:the\s+)?(?:component\s+|plastic\s+|connector\s+)?
 # draws the area. A note that names a copper field first is that field's.
 KEEPOUT = re.compile(r"\bkeep[\s_-]*outs?\b|\bno[\s_-]+(?:conductive[\s_-]+)?(?:traces?|tracks?|routing|vias?|copper)\b"
                      r"|\b(?:traces?|tracks?|routing)[\s_-]+(?:prohibited|not\s+allowed|forbidden)\b", re.I)
+# ...but a note that says a pad's own size or place was not read is the pads', whatever else it names: "mounting pads:
+# no copper dimension given", "pad 5: no copper extent given", "body outline and pad 3 width not dimensioned" (review
+# 2026-12-15: BODY_ONLY and KEEPOUT took them for the outline or a keep-out, so the pads were built as the read guessed
+# them and no wider read was asked). "housing outline position relative to the pads" names the outline's place, not a pad's
+# (a pad, its number if any, then the size word within two words: "the pad frame (housing position ...)" is not one)
+PAD_SIZE = re.compile(r"\bpads?(?:\s+[A-Z]{0,3}\d+(?:\s*(?:,|-|/|to|and)\s*[A-Z]{0,3}\d+)*)?[\s:]+(?:[\w-]+\s+){0,2}?"
+                      r"(?:sizes?|width|length|dimensions?|extents?|positions?|place|location|shape)\b", re.I)
 
 
 # an unresolved entry that says the thing does not apply to this part: nothing was guessed
