@@ -57,12 +57,14 @@ def pin_one(nums):
     contacts are lettered as printed, when most of the pins share one letter prefix and it starts at 1: a SIM socket's
     C1, C2, C3, C5, C6, C7 beside its card-detect CD1, CD2 (Molex 47553-2001, MCP test 2026-12-12: an honest read that
     kept the printed names was refused as "no pad numbered 1", and one renumbered to pass disagreed with the check
-    read). A jack's G, R1, S1, T1 shares no prefix and still has no pin 1. None when there is none."""
+    read). A jack's G, R1, S1, T1 shares no prefix and still has no pin 1. None when there is none. Mounting and
+    shield pads (MOUNT: MP1, MH2, SH3 ...) are no pins: never pin 1, and not counted (review 2026-12-15: a footprint
+    with pins 2 and 3 beside MP1, MP2, MP3 passed the "no pad numbered 1" check on MP1)."""
     nums = [str(n) for n in nums if n]
     for n in ("1", "A1"):
         if n in nums:
             return n
-    seen = set(nums)
+    seen = {n for n in nums if not MOUNT.fullmatch(n)}
     split = {n: LETTERED.fullmatch(n) for n in seen}
     pre = Counter(m.group(1).upper() for m in split.values() if m)
     if not pre:
