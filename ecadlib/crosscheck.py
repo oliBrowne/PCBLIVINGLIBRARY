@@ -1552,6 +1552,8 @@ def run(reader, job, res, model):
                 c["same_pages"] = ASSISTANT_SAME
         if alt_status == "agreed" and not alt.get("uncompared") and not alt.get("unresolved"):
             out["agreeing_reads"] = AGREEING_READS
+            if alt.get("pads_waived"):                # agreed only because KiCad's bridge land stands in for the
+                out["pads_waived"] = alt["pads_waived"]   # read's unchecked pads: none if those are built (built_from_read)
     if mine:
         out["reads_release"] = reads_mode(reader.cfg) == "release"
     if pads_unchecked and status != "disagreed":
@@ -1626,7 +1628,10 @@ def built_from_read(rec):
     land, no settle): an agreement that left a number the pads stand on uncompared (rec["uncompared"]) is no
     agreement for that footprint, so it is "self-checked" and waits for a person (review 2026-11-23, 1.7). So is one
     whose unchecked pads were waived for KiCad's bridge land (pads_waived), when the read's own pads are built
-    instead."""
+    instead. The same for a release on your assistant's two agreeing reads (agreeing_reads) whose pads were waived so:
+    the read's own pads are then what no read checked, and the part waits for a person (review 2026-12-15)."""
+    if rec and rec.get("agreeing_reads") and rec.get("pads_waived"):
+        return dict({k: v for k, v in rec.items() if k != "agreeing_reads"}, built="read")
     if rec and rec.get("status") == "agreed" and (rec.get("uncompared") or rec.get("unresolved") or
                                                   rec.get("pads_waived")):
         return dict(rec, status="self-checked", built="read")

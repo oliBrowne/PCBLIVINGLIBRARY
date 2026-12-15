@@ -391,6 +391,9 @@ def symbol_from_schlib(path, name, notes, pick=None, pinless=False):
                 nm = _kicad_pin_name(hidden_net[ri])               # KiCad ties a hidden power pin to the net of its name
                 #                                                  (an Altium overbar is KiCad's ~{...}, as on a pin name)
                 K._note(notes, "hidden pins named after their Altium HiddenNetName (KiCad connects them by name)")
+            if " " in nm:                         # KiCad's pin names take no spaces: it reads 'PA11 [PA9]' as
+                nm = nm.replace(" ", "_")         # 'PA11_[PA9]' (SCH_PIN::SetName), so the library says what KiCad loads
+                K._note(notes, "spaces in pin names written as _ (KiCad pin names take no spaces)")
             spot = (r["part"], r["mode"], r["x"], r["y"], r["orient"])
             lead = spots.get(spot) if not r["conglomerate"] & 0x04 else None
             lead = None if lead is r else lead
