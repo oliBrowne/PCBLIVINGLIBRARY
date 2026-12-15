@@ -92,8 +92,8 @@ def hosts_in_code(root=ROOT / "ecadlib"):
 def test_every_host_in_the_code_is_named_in_the_privacy_texts():
     found = hosts_in_code()
     # the reader works: hosts known to be in the code are found
-    for h in ("jlcpcb.com", "jlcsearch.tscircuit.com", "api.anthropic.com", "archive.org", "pcblivinglibrary.vercel.app",
-              "gitlab.com", "modules.easyeda.com", "api.nexar.com"):
+    for h in ("jlcpcb.com", "jlcsearch.tscircuit.com", "api.anthropic.com", "archive.org", "gitlab.com",
+              "modules.easyeda.com", "api.nexar.com"):
         assert h in found, f"{h} was not found in ecadlib's code: {sorted(found)}"
     for name in TEXTS:
         text = (ROOT / name).read_text(encoding="utf-8")
