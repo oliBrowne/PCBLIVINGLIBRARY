@@ -39,6 +39,7 @@ import json, os, re
 from pathlib import Path
 
 from . import change_diff as CD, fingerprint as FP, ledger as LG
+from .holds import CHANGE_HOLD
 from . import __version__
 from .cliutil import shell_word
 
@@ -1004,9 +1005,9 @@ class Guard:
         prop = self._propose(t)
         it["change"] = held_block(prop, self.ledger)
         it["status"] = "held"                  # not released (no revision yet): publishers leave it out
-        why = (f"change control: new part with the MPN of released {twin['part']} r{twin['revision']} "
+        why = (f"{CHANGE_HOLD} new part with the MPN of released {twin['part']} r{twin['revision']} "
                f"({CD.summary(changes)}); a person approves it: ecadlib part show")
-        it["hold_reasons"] = [h for h in it.get("hold_reasons") or [] if not h.startswith("change control:")] + [why]
+        it["hold_reasons"] = [h for h in it.get("hold_reasons") or [] if not h.startswith(CHANGE_HOLD)] + [why]
         return {"part": it["name"], "action": "hold", "revision": None, "twin": twin,
                 "summary": f"new part with the MPN of released {twin['part']} r{twin['revision']}: {CD.summary(changes)}",
                 "changes": [{"class": c["class"], "text": c["text"]} for c in changes], "rejected": bool(t["rejected"]),
@@ -1372,7 +1373,7 @@ def preview_unsettled(folder, items, rules=None):
             out[it["name"]] = CD.summary(changes)
             it["status"] = "held"
             it["hold_reasons"] = list(it.get("hold_reasons") or []) + [
-                f"change control: an edit not yet settled ({out[it['name']]}) will be held for approval; the released "
+                f"{CHANGE_HOLD} an edit not yet settled ({out[it['name']]}) will be held for approval; the released "
                 f"revision r{head['revision']} is what a publish sends"]
     return out
 

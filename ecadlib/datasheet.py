@@ -28,6 +28,7 @@ from .fsutil import plain_stem as _plain_stem, write_text_atomic
 from .kicad_index import norm_mpn
 from .pdf_fetch import looks_html
 from . import userconfig as UC
+from .holds import NO_EP, TOO_FAR, coded   # hold words ds_route matches by name, and reason codes (ecadlib.holds)
 
 API_BASE = "https://api.anthropic.com"
 API_URL = API_BASE + "/v1/messages"
@@ -191,8 +192,9 @@ def check_shape(v, s, path="$"):
 
 
 # the review line of a part whose datasheet a billed web search found (messages.py: datasheet.searched)
-SEARCHED = ("datasheet found by a web search, billed to your API key (cost.jsonl: web search), because no link gave a "
-            "PDF: check it is this part's current datasheet; [datasheet] web_search = false turns the search off")
+SEARCHED = coded("ds.web_search", "datasheet found by a web search, billed to your API key (cost.jsonl: web search), "
+                "because no link gave a PDF: check it is this part's current datasheet; [datasheet] web_search = false "
+                "turns the search off")
 
 
 NO_LINK = "the search found no PDF link"
@@ -3373,10 +3375,8 @@ def _ep_name_fits(size, spec):
 
 
 # a self-check line that is no longer advice (ds_route.SOFT_FAILED): the read's body is not the body its own name
-# states, by more than a rounded name explains (over a quarter of the side and 0.5 mm): the pads are placed from it
-TOO_FAR = "too far apart to build from"
-# ... and one more: the name and the pin table both give an exposed pad the read left out
-NO_EP = "the part would be built without its exposed pad"
+# states (TOO_FAR), or the name and the pin table both give an exposed pad the read left out (NO_EP). The words live in
+# ecadlib.holds (imported above), which ds_route matches them by: reword them there, never here
 EP_PIN_NAME = re.compile(r"(?<![A-Za-z])(?:EP|E-?PAD|PAD|EPAD|PWRPAD|POWERPAD|THERMAL|TAB|DAP|EXP)(?![A-Za-z])|exposed|thermal", re.I)
 PITCH_SHIFT = 0.1                                      # mm a row's end lead may move for a pitch that is not the name's
 
@@ -3582,7 +3582,7 @@ def self_check(spec, ext, review, package=None):
     """Compare what the model read with what its own package name says and with the family's usual range.
     Disagreements go to review (prefixed 'self-check:'); returns info lines (what was and was not checked).
     package: the BOM's package for the part, compared with a two-terminal read's body."""
-    info, add = [], lambda m: review.append(f"self-check: {m}")
+    info, add = [], lambda m, code=None: review.append(coded(code, f"self-check: {m}"))   # code: ecadlib.holds.CODES
     t, n, e = spec.get("package_type"), spec.get("pin_count"), spec.get("pitch")
     f = name_facts(spec.get("name") or "")
     tab = 1 if spec.get("tab") else 0
@@ -3607,44 +3607,47 @@ def self_check(spec, ext, review, package=None):
         pad_pin = [p["num"] for p in ext.get("pins", []) if mine and str(p["num"]) not in mine and
                    (str(p["num"]) == str((n or 0) + 1) or EP_PIN_NAME.search(str(p.get("name") or "")))]
         add(f"name {spec['name']} says exposed pad, none was read"
-            + (f", and the pin table lists pin {pad_pin[0]} for it: {NO_EP}" if pad_pin else ""))
+            + (f", and the pin table lists pin {pad_pin[0]} for it: {NO_EP}" if pad_pin else ""),
+            "ds.no_exposed_pad" if pad_pin else None)
     if spec.get("exposed_pad") and spec.get("name") and not f["ep"] and t in LINEAR_TYPES:
         add(f"an exposed pad was read but the name {spec['name']} has no EP")
     if f["pitch"] is not None and e is not None and abs(f["pitch"] - e) > 0.005:
         shift = 0.0 if _same_pitch(f["pitch"], e) else _pitch_shift(spec, f["pitch"])        # a rounded name (P0.65 for 0.635) moves no lead; a row at 0.4
         add(f"name says pitch {f['pitch']:g} mm, the drawing value is {e:g} mm"   # for 0.5 puts its end leads off
             + (f": the row's end leads would sit {shift:.2f} mm from where the name's pitch puts them: {TOO_FAR} "
-               "(the pitch of another package variant, or the wrong name?)" if shift > PITCH_SHIFT else ""))
+               "(the pitch of another package variant, or the wrong name?)" if shift > PITCH_SHIFT else ""),
+            "ds.too_far" if shift > PITCH_SHIFT else None)
     body = tuple(x for x in (_nom(spec.get("body_width")), _nom(spec.get("body_length"))) if x)
     if f["body"] and len(body) == 2 and not _pair_close(f["body"], body):
         far = any(abs(x - y) > max(0.5, 0.25 * max(x, y)) for x, y in zip(sorted(f["body"]), sorted(body)))
         add(f"name says body {f['body'][0]:g}x{f['body'][1]:g} mm, the drawing gives {body[0]:g}x{body[1]:g} mm"
-            + (f": {TOO_FAR} (another row of the table, or a unit?)" if far else ""))
+            + (f": {TOO_FAR} (another row of the table, or a unit?)" if far else ""), "ds.too_far" if far else None)
     coil = bool(INDUCTOR.search(f"{spec.get('name') or ''} {spec.get('description') or ''} "
                                 f"{ext.get('symbol_description') or ''}"))
     if f["code_body"] and len(body) == 2 and all(f["code_body"]) and _far_body(f["code_body"], body, coil):
         add(f"name {spec['name']} carries the size code of a {f['code_body'][0]:g}x{f['code_body'][1]:g} mm body, the "   # a code
-            f"drawing gives {body[1]:g}x{body[0]:g} mm: {TOO_FAR} (another case size's row, or a unit?)")   # rounds: only far
+            f"drawing gives {body[1]:g}x{body[0]:g} mm: {TOO_FAR} (another case size's row, or a unit?)", "ds.too_far")   # rounds: only far
     if t in ("chip", "molded") and len(body) == 2:
         for what, bodies in _chip_code_bodies(spec.get("name"), package):
             if all(_far_body(c, body, coil) for c in bodies):
                 add(f"{what} carries the size code of a {' or '.join(f'{c[0]:g}x{c[1]:g}' for c in bodies)} mm body, the "
-                    f"drawing gives {body[1]:g}x{body[0]:g} mm: {TOO_FAR} (another case size's row, or a unit?)")
+                    f"drawing gives {body[1]:g}x{body[0]:g} mm: {TOO_FAR} (another case size's row, or a unit?)", "ds.too_far")
     off = std_dims(spec)
     if off:
         add(f"name {spec['name']} is a standard package whose {off[0]} is {off[2]:g} mm, the drawing gives "
             f"{off[1]:g} mm: {TOO_FAR} (a size read half or twice, length and width the other way round, or "
-            "another dimension's row?)")
+            "another dimension's row?)", "ds.too_far")
     std = _std_span(spec)
     if std:
         add(f"name {spec['name']} is a standard package with a {std[0]:g} mm lead span, the drawing gives "
-            f"{std[1]:g} mm: {TOO_FAR} (another row of the table, or another body?)")
+            f"{std[1]:g} mm: {TOO_FAR} (another row of the table, or another body?)", "ds.too_far")
     ep = spec.get("exposed_pad") or {}
     eps = tuple(x for x in (_nom(ep.get("length")), _nom(ep.get("width"))) if x)
     if f["ep_size"] and len(eps) == 2 and not _pair_close(f["ep_size"], eps) and not _ep_name_fits(f["ep_size"], spec):
         far = any(abs(x - y) > max(0.4, 0.25 * max(x, y)) for x, y in zip(sorted(f["ep_size"]), sorted(eps)))
         add(f"name says EP {f['ep_size'][0]:g}x{f['ep_size'][1]:g} mm, the drawing gives {eps[0]:g}x{eps[1]:g} mm"
-            + (f": {TOO_FAR} (another package variant's pad, a size read half or twice, or a unit?)" if far else ""))
+            + (f": {TOO_FAR} (another package variant's pad, a size read half or twice, or a unit?)" if far else ""),
+            "ds.too_far" if far else None)
     if e is not None and not any(abs(e - s) < 0.006 for s in STD_PITCH):
         add(f"pitch {e} mm is not a standard pitch ({', '.join(map(str, STD_PITCH[:12]))} ...): unit or reading error?")
     norm = FAMILY_NORMS.get(t)
@@ -4040,7 +4043,7 @@ def process(ext, part, datasheet, model=MODEL, offset=0, msg=None, n_sent=None, 
     n_sent: how many pages were sent when offset is an int (--pages A-B), so citations past them are caught too.
     facts / tables: the ordering table and dimension tables read in code (ds_route), checked against the read.
     package: the BOM's footprint / package for the part (never the model's words): evidence a check may trust."""
-    review = [f"{INJECTION}: {q[:200]!r}" for q in ext["embedded_instructions"]]
+    review = [coded("ds.injection", f"{INJECTION}: {q[:200]!r}") for q in ext["embedded_instructions"]]
     n = len(offset) if isinstance(offset, list) else n_sent   # auto page selection: page k sent is offset[k - 1]
     if n:
         bad = sorted({p for p in _cited_pages(ext) if isinstance(p, int) and not 1 <= p <= n})
@@ -4125,14 +4128,15 @@ def process(ext, part, datasheet, model=MODEL, offset=0, msg=None, n_sent=None, 
             far = std_copper(spec, rep)
             if far:                                   # the name is the one fact a person reads first: hold, not advice
                 (a, b), (c, d) = far
-                review.append(f"self-check: name {spec['name']} is a standard package whose lead pads span "
-                              f"{a:.2f} x {b:.2f} mm, this read's span {c:.2f} x {d:.2f} mm: {TOO_FAR} (another "
-                              "package's row of the table, a unit, or the wrong name?)")
+                review.append(coded("ds.too_far", f"self-check: name {spec['name']} is a standard package whose lead "
+                                    f"pads span {a:.2f} x {b:.2f} mm, this read's span {c:.2f} x {d:.2f} mm: {TOO_FAR} "
+                                    "(another package's row of the table, a unit, or the wrong name?)"))
             off = None if far else std_pads(spec, rep)
             if off:
-                review.append(f"self-check: name {spec['name']} is a standard package, but pad {off[0]} built from this "
-                              f"read is far from that package's pad: {off[1]}: {TOO_FAR} (a terminal or pad size read "
-                              "twice or half, length and width the other way round, or the wrong name?)")
+                review.append(coded("ds.too_far", f"self-check: name {spec['name']} is a standard package, but pad "
+                                    f"{off[0]} built from this read is far from that package's pad: {off[1]}: {TOO_FAR} (a "
+                                    "terminal or pad size read twice or half, length and width the other way round, or "
+                                    "the wrong name?)"))
             if not any(r.startswith(("symbol: pins missing", "symbol: pins not on the footprint")) for r in review):
                 review.extend(pads_vs_pins(rep, ext["pins"]))   # (check_pins already said it when it did)
             if rep.get("warning"):
@@ -6713,8 +6717,8 @@ class Reader:
             ext = dict(ext, pins=pins, pin_table=dict(ext.get("pin_table") or {}, rows=len(pins), page=None,
                                                       figure=f"pin-out file {url}"))
             self._pinout_remember(st, url)
-            return ext, [f"the pins came from the maker's pin-out file {_shown(url)} ({_flat(got['where'])}, "
-                         f"{_flat(got['column'])}): check it is this part's pin-out"]
+            return ext, [coded("ds.pinout_file", f"the pins came from the maker's pin-out file {_shown(url)} "
+                               f"({_flat(got['where'])}, {_flat(got['column'])}): check it is this part's pin-out")]
         self._pinout_remember(st, None, refused - {o for _, _, o in read})
         if pins:                                      # two of the maker's files for the device that differ: neither
             return ext, [f"no pin-out file: the datasheet names few of the package's balls, and its pin-out files "
@@ -7234,7 +7238,8 @@ class Reader:
         if pb:                                        # terminals pulled back from the edge (librarian holds a no-lead
             res["sidecar"]["pullback_pages"] = pb     # read with no land of its own)
         if job["prov"].get("sent_as") == "url":
-            res["needs_review"].append("the PDF was not downloaded here (sent as a URL): its content was not validated locally")
+            res["needs_review"].append(coded("ds.sent_as_url", "the PDF was not downloaded here (sent as a URL): its "
+                                             "content was not validated locally"))
         from . import ds_archive as AR
         archived = AR.review_line(job["prov"])
         if archived:
@@ -7242,17 +7247,19 @@ class Reader:
         if job["prov"].get("found_by") == "web search":
             res["needs_review"].append(SEARCHED)
         if job["prov"].get("unnamed"):
-            res["needs_review"].append(f"{job['prov']['unnamed']} ("
-                                       + ("it was taken on its file name" if job["prov"].get("local") else "no other link gave a PDF")
-                                       + "): check it is this part's datasheet")
+            res["needs_review"].append(coded("ds.unnamed", f"{job['prov']['unnamed']} ("
+                                             + ("it was taken on its file name" if job["prov"].get("local") else
+                                                "no other link gave a PDF") + "): check it is this part's datasheet"))
         if job["prov"].get("local") and re.search(r"\((?:a family datasheet|named for another part number)", str(job["prov"].get("where"))):
-            res["needs_review"].append(f"datasheet from your folder: {job['prov']['where']}; check it covers this part")
+            res["needs_review"].append(coded("ds.from_folder", f"datasheet from your folder: {job['prov']['where']}; "
+                                             "check it covers this part"))
         for o in job["prov"].get("outline") or ():
-            res["needs_review"].append(f"the package drawing came from {o['code']} ({o['from']}), appended from page "
-                                       f"{o['first_page']}: check it is this part's package")
+            res["needs_review"].append(coded("ds.drawing_elsewhere", f"the package drawing came from {o['code']} "
+                                             f"({o['from']}), appended from page {o['first_page']}: check it is this "
+                                             "part's package"))
         for m in job["prov"].get("outline_missing") or ():
-            res["needs_review"].append(m if m.startswith("no package drawing") else
-                                       f"the datasheet has no drawing of this package, only its document number: {m}")
+            res["needs_review"].append(m if m.startswith("no package drawing") else coded("ds.no_drawing",
+                                       f"the datasheet has no drawing of this package, only its document number: {m}"))
         if job["prov"].get("pages_sent"):
             res["needs_review"].append(f"only some pages were sent ({job['prov']['note']}): check nothing was missed")
         self._ai_record(job, rec, res)
@@ -7265,10 +7272,11 @@ class Reader:
                 res["needs_review"].append(f"cross-check: {CC.summary_line(cc)}")
             else:
                 res["needs_review"] += cross_check_review(cc)
-            res["needs_review"] += [f"cross-check agreed once a difference was set aside: {t}; check it on the drawing"
+            res["needs_review"] += [coded("xcheck.set_aside", f"cross-check agreed once a difference was set aside: "
+                                          f"{t}; check it on the drawing")
                                     for c in cc.get("checks") or [] for t in c.get("tie_breaks") or []]
-            res["needs_review"] += [f"{INJECTION} (cross-check read): {q[:200]!r}" for c in cc.get("checks") or []
-                                    for q in c.get("embedded_instructions") or []]
+            res["needs_review"] += [coded("ds.injection", f"{INJECTION} (cross-check read): {q[:200]!r}")
+                                    for c in cc.get("checks") or [] for q in c.get("embedded_instructions") or []]
         write(res, self.dir)
         if cc and cc["status"] == "disagreed":
             e = CC.held(cc)

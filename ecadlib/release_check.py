@@ -34,6 +34,7 @@ from pathlib import Path
 from . import altium_lib as AL, footprint_check as FC, footprint_rules as FR
 from . import sheetsafe as SS
 from .fsutil import write_text_atomic
+from .holds import CHANGE_HOLD     # "change control:": a held change no release check or --allow clears (`part approve`)
 
 # plausible overall height (mm) per package family: first regex (on footprint name) that matches wins
 HEIGHTS = [
@@ -945,9 +946,6 @@ def publish_problems(item, base=".", rules=None, policy=None, store=None):
 
 
 PUBLISHABLE = ("ready",)                      # change_gate.RELEASED_STATUSES: what a publisher may send (re-checked)
-
-
-CHANGE_HOLD = "change control:"            # a held change no release check or --allow clears (`ecadlib part approve`)
 
 
 def change_hold(it, base=".", ledger=None):

@@ -34,6 +34,7 @@ import argparse, json, sys
 from pathlib import Path
 
 from . import change_diff as CD, change_gate as CG, fingerprint as FP, ledger as LG, term as TM
+from .holds import CHANGE_HOLD
 from .cliutil import shell_word as q             # a folder with a space, SM04B-SRSS-TB(LF)(SN): one word each
 
 CLASS_MARK = {"identity": "ID", "electrical": "EL", "geometry-major": "G+", "geometry-minor": "g-", "cosmetic": "c "}
@@ -842,8 +843,8 @@ def _adopt_held(g, plan, items, it, old, compared, rev, who, comment):
     g.ledger.save_proposal(prop)
     it["change"] = CG.held_block(prop, g.ledger)
     it["status"] = "held"                      # not released (no revision yet): publishers leave it out
-    it["hold_reasons"] = [x for x in it.get("hold_reasons") or [] if not x.startswith("change control:")] + [
-        f"change control: adopted files wait for approval (ecadlib part show {plan} {name})"]
+    it["hold_reasons"] = [x for x in it.get("hold_reasons") or [] if not x.startswith(CHANGE_HOLD)] + [
+        f"{CHANGE_HOLD} adopted files wait for approval (ecadlib part show {plan} {name})"]
     return [{"part": name, "result": "held for approval", "revision": None, "held": True}]
 
 
