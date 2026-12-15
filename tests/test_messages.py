@@ -175,6 +175,7 @@ EXAMPLES = {
     "symbol.ball_placeholders": "symbol: pins missing ['A1', 'A2', 'A3'] ... (balls of the 10 x 10 grid with no symbol "
                                 "pin; 100 of them named only with their own ball number, as ball A1 'A1': a placeholder, "
                                 "not a name)",
+    "datasheet.read_held": "datasheet: failed (DatasheetError: no footprint: the datasheet read left drill unresolved)",
     "datasheet.failed": "datasheet reader: failed (HTTP 500)",
     "librarian.lcsc_mismatch": "LCSC C123 is BSS84, not BSS138: fix the BOM's LCSC number",
     "librarian.footprint_guess": "footprint SOT-23 chosen by name: compare with the datasheet land pattern",

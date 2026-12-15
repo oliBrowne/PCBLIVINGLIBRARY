@@ -516,6 +516,12 @@ CODES = {
                                  "(the read had copied the letters without the bar).",
                                  "Check those pins are active low in the datasheet's pin table.",
                                  [r"pin names the datasheet prints with a bar over them, marked active low: (?P<pins>.+)"]),
+    # a read that came back but built nothing: it failed its own checks, or left a size the datasheet does not print
+    # (ESP32-S3-MINI-1's pad count, R-78E's pads with no size: MCP test 2026-12-15); trying again later changes nothing
+    "datasheet.read_held": ("The datasheet read built nothing: {why}.",
+                            "Check that against the datasheet: fix the read where the datasheet shows what is missing, "
+                            "or pick a footprint by hand where it does not.",
+                            [r"datasheet(?: reader)?: failed \(DatasheetError: (?P<why>(?:held|no footprint): .+)\)"]),
     "datasheet.failed": ("Reading the datasheet failed[ ({why})].",
                          "Try again later, or pick a footprint by hand.",
                          [r"datasheet(?: reader)?: failed \((?P<why>.+)\)"]),
@@ -665,6 +671,15 @@ def fill(template, values):
         return m.group(1) if all(n in have for n in names) else ""
     t = re.sub(r"\[([^\[\]]*)\]", opt, template)
     return re.sub(r"{(\w+)}", lambda m: have.get(m.group(1), "?"), t)
+
+
+# files.no_symbol / files.no_footprint when the datasheet reader already tried and built nothing: release_check.with_reader
+# puts the reader's reason first and words these two after it (no raw text maps here, so they are not in CODES)
+TRIED = {"files.no_symbol": ("There is no symbol for this part yet: the datasheet reader tried and built none (why is "
+                             "above).", "Fix what held the datasheet read (above), or pick a symbol from the candidates."),
+         "files.no_footprint": ("There is no footprint for this part yet: the datasheet reader tried and built none (why "
+                                "is above).",
+                                "Fix what held the datasheet read (above), or pick a footprint from the candidates.")}
 
 
 def held(code, **values):
