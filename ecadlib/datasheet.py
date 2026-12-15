@@ -2615,12 +2615,21 @@ def sanity(spec, review, evidence=""):
         small = max(0.2, b[1] if b else 0)            # an inch value labelled mm (0.057 "mm" for 1.45 mm): narrower
         if v and 0 < v[1] < small:                    # than a lead (the smallest real ones: 0.4 mm beside 0.2 leads)
             review.append(f"exposed_pad.{d}: {v[1]:g} mm is implausibly small for an exposed pad (unit mislabelled?)")
-    land, outer = spec.get("land") or {}, g("lead_span") or g("body_width")
+    across = "lead_span" if g("lead_span") else \
+        "body_length" if spec.get("package_type") in ("chip", "molded") else "body_width"   # (a chip's pads: its ends,
+    land, outer = spec.get("land") or {}, g(across)                                     # YC0010AA 2026-12-14)
     lc, ll = land.get("pad_center"), land.get("pad_length")
     if isinstance(lc, (int, float)) and isinstance(ll, (int, float)) and outer and lc > outer[2] / 2 + ll:
-        review.append(f"land.pad_center {lc:g} mm puts the pads past the leads ({'lead_span' if g('lead_span') else 'body_width'} "
+        review.append(f"land.pad_center {lc:g} mm puts the pads past the leads ({across} "
                       f"max {outer[2]:g} mm): pad_center is from the part centre to each pad centre, half the "
                       f"centre-to-centre distance across the rows (C/2 = {lc / 2:g} if {lc:g} is C)")
+    # ... and a chip's pads must reach its ends: an 0603 (1.6 mm long) read with its centre-to-centre 1.6 as
+    # pad_center puts both pads clear of the part, inside the check above (review 2026-12-15)
+    elif isinstance(lc, (int, float)) and isinstance(ll, (int, float)) and outer and lc - ll / 2 > outer[2] / 2 \
+            and spec.get("package_type") in ("chip", "molded"):
+        review.append(f"land.pad_center {lc:g} mm puts the pads past the part's ends (inner edge {lc - ll / 2:g} mm "
+                      f"from the centre, {across} max {outer[2]:g} mm): pad_center is from the part centre to each pad "
+                      f"centre, half the centre-to-centre distance (C/2 = {lc / 2:g} if {lc:g} is C)")
     given = [k for k in ("pad_length", "pad_width", "pad_center") if isinstance(land.get(k), (int, float))]
     given_land = isinstance(spec.get("land"), dict)   # an empty land ({}, every field null) is an answer too
     # a span or gap printed for pad_center (land_spans) that had no pad_length to work it out with (2026-12-12)
