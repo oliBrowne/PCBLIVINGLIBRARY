@@ -6069,6 +6069,7 @@
 "parity_holds",
 "print_result",
 "publish_problems",
+"reader_said",
 "record_allow",
 "record_releases",
 "record_unallow",
@@ -6079,6 +6080,7 @@
 "value_kind_problem",
 "value_link_empty",
 "value_number_problem",
+"with_reader",
 "write_report"
 ],
 "ecadlib/reports.py":[
