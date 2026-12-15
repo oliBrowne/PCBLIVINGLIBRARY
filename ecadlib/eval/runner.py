@@ -489,7 +489,9 @@ class EvalReader(D.Reader):
             got = (rec or {}).get("check")
             if not got:
                 raise CC.Unavailable("no recorded second read")
-            msg, via = got["message"], "replay"
+            # a recording of your assistant's reads (reader = "assistant", the real-part scoreboard) replays its second
+            # read as your assistant's: the same assistant twice is no independent source (crosscheck._assistant)
+            msg, via = got["message"], ("assistant" if (rec or {}).get("reader") == "assistant" else "replay")
         elif self.cached_only and "message" not in (self.results.get_check(key) or {}):
             # never "unchecked": unchecked passes, so a part the live run held could pass for free (review 2026-10-20 #5)
             raise D.DatasheetError("not sent (--cached-only: saved answers only): the cross-check's second read was not "
@@ -507,6 +509,21 @@ class EvalReader(D.Reader):
                 r["check"] = {"model": model, "message": msg}
                 f.write_text(json.dumps(r, indent=1, default=str), encoding="utf-8")
         return msg, via
+
+    def pin_drawing_message(self, job, model, headers, body, key, pages_sent=None):
+        """A pin drawing read (ecadlib.pin_drawing) in a replay: the recording's own ("pins"), never sent. A recording
+        of your assistant's reads marks it as your assistant's, as reader = "assistant" does."""
+        if not self.replay:
+            return super().pin_drawing_message(job, model, headers, body, key, pages_sent)
+        from .. import crosscheck as CC
+        rec = job.get("recording") or {}
+        got = rec.get("pins")
+        if not got:
+            raise CC.Unavailable("no recorded pin drawing read")
+        self.results.put(key, {"key": key, "part": job["part"], "url": job.get("url", ""), "model": got.get("model"),
+                               "via": "assistant" if rec.get("reader") == "assistant" else "replay",
+                               "purpose": "pin_drawing", "message": got["message"]})
+        return got["message"]
 
     def recollect(self, jobs=()):
         return 0 if self.replay else super().recollect(jobs)

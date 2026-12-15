@@ -3335,7 +3335,10 @@ def name_facts(name):
     if FAMILY_CODES.fullmatch(fam):
         count = int(nums[1]) if len(nums) > 1 else None
     else:
-        count = int(nums[0]) if nums else None
+        # a package name puts its count straight after the family (SOIC-8, QFN-32-1EP, DIP-8-N6, DFN1006-2); a number
+        # further on is a part number's suffix, not a count: ESP32-S3-MINI-1 said 1 pin and ESP32-WROOM-32 32 (the
+        # module has 38) (MCP test 2026-12-15)
+        count = int(toks[1]) if len(toks) > 1 and toks[1].isdecimal() else None
     num = r"(\d+(?:\.\d+)?)"
     pm = re.search(rf"_P{num}mm", name)
     bm = re.search(rf"_{num}x{num}(?:x{num})?mm", name)
