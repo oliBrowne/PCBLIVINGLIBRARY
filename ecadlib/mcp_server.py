@@ -108,9 +108,8 @@ TOOLS = [
                     "to show the user; `code` is for logic.",
      "inputSchema": {"type": "object", "required": ["bom"],
                      "properties": {"bom": {"type": "string"},
-                                    "sources": {"type": "array", "items": {"type": "string", "enum": ["store", "kicad", "easyeda", "standard", "datasheet"]},
-                                                "description": "sources to try, in order (default [sources]; the shared store, "
-                                                               "when [store] url is set, is always asked first)"},
+                                    "sources": {"type": "array", "items": {"type": "string", "enum": ["kicad", "easyeda", "standard", "datasheet"]},
+                                                "description": "sources to try, in order (default [sources])"},
                                     "refresh": {"type": "array", "items": {"type": "string"},
                                                 "description": "part names to redo"},
                                     "refresh_all": {"type": "boolean", "description": "redo every part"}}}},
@@ -258,7 +257,7 @@ TOOLS = [
      "inputSchema": {"type": "object", "required": ["bom"],
                      "properties": {"bom": {"type": "string"},
                                     "checks": {"type": "array", "items": {"type": "string",
-                                               "enum": ["lifecycle", "upstream", "a365", "changes", "store"]},
+                                               "enum": ["lifecycle", "upstream", "a365", "changes"]},
                                                "description": "checks to run (default all, or [upkeep] checks)"},
                                     "apply": {"type": "boolean", "default": False},
                                     "workspace": {"type": "string", "description": "Altium 365 workspace URL for the a365 check"}}}},
@@ -311,7 +310,7 @@ TOOLS = [
                     "required parameter), the assembly / 3D body / silkscreen / designator layers, footprint density, "
                     "[style] apply; and release gates may be made stricter (parameters required may grow, [release] / "
                     "[change] warn -> hold). Every other setting (prices and model profiles, the datasheet checks and "
-                    "folder, sources, providers, the store, where requests and keys go, spending limits) is refused: "
+                    "folder, sources, providers, where requests and keys go, spending limits) is refused: "
                     "the user edits those themselves.",
      "inputSchema": {"type": "object", "required": ["toml"],
                      "properties": {"toml": {"type": "string"}, "overwrite": {"type": "boolean", "default": False}}}},
@@ -1659,7 +1658,7 @@ def _check_allowed(ws, f, text, keep):
                          "MCP only naming, folders, BOM columns, symbol style, parameter names and defaults (not of "
                          "a required parameter), supplier slots, the assembly / 3D body / silkscreen / designator "
                          "layers, the footprint density and [style] apply may change. Prices and model profiles, "
-                         "the datasheet checks and folder, sources, providers, the store and anything that says "
+                         "the datasheet checks and folder, sources, providers and anything that says "
                          f"where requests or keys go are the person's: ask the user to edit {ws._label(f)} themselves "
                          "or use the rules page of the ecadlib web UI" + keep)
 
