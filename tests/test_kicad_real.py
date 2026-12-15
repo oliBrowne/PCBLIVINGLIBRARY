@@ -251,12 +251,18 @@ def test_exported_fp_lib_table_resolves_in_a_kicad_project():
         assert "lib_footprint_issues" in got.get("not_a_lib:X", {}) and "lib_footprint_issues" in got.get("lib:NOT_IN_LIB", {}), got
 
 
+def _no_name(v):
+    """A pin with no name: "~" in the files we (and KiCad up to 9) write, "" in KiCad 10's (scoreboard 2026-12-15:
+    a ferrite bead's two pins came back from KiCad 10 as "" after we wrote "~"); both mean the same to KiCad."""
+    return "" if v == "~" else v
+
+
 def _sym_facts(text):
     t = sexpr.parse(text)
     out = {}
     for s in sexpr.find(t, "symbol"):
         pins = sorted((str(u[1]), p[1], p[2], tuple(float(v) for v in sexpr.first(p, "at")[1:]), float(sexpr.first(p, "length")[1]),
-                       sexpr.first(p, "name")[1], sexpr.first(p, "number")[1], "hide" in p or bool(sexpr.first(p, "hide")))
+                       _no_name(sexpr.first(p, "name")[1]), sexpr.first(p, "number")[1], "hide" in p or bool(sexpr.first(p, "hide")))
                       for u in sexpr.find(s, "symbol") for p in sexpr.find(u, "pin"))
         gfx = sorted((str(u[1]), c[0]) for u in sexpr.find(s, "symbol") for c in u[2:] if isinstance(c, list) and c[0] != "pin")
         out[s[1]] = (pins, gfx, {p[1]: p[2] for p in sexpr.find(s, "property")})
