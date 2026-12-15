@@ -527,6 +527,15 @@ def rejected(base, state):
         if name not in by_part or not isinstance(st, dict) or st.get("footprint"):
             continue
         why = [t for t in st.get("tried") or [] if isinstance(t, str) and t.startswith(("datasheet: failed (", WAITING))]
+        cc = st.get("cross_check") if isinstance(st.get("cross_check"), dict) else {}
+        if not why and cc.get("status") == "disagreed" and any(isinstance(t, str) and t.startswith(DISAGREED)
+                                                                 for t in st.get("tried") or []):
+            # both reads answered and they differ: nothing is built and the part waits for a person. Without this the
+            # assistant saw the part held as "no symbol or footprint yet" with no reason (MCP test 2026-12-14: SIMCom
+            # A7670E, the check read left out pins 77-88; MGM240PB32VNA3, the bottom pads placed 0.1 mm apart)
+            out.append({"part": name, "id": by_part[name][1], "why": "the second read disagrees with the first, so "
+                        "nothing was built: " + str(cc.get("summary") or "see the part's review")})
+            continue
         if why:
             w = why[-1]
             if w.startswith(WAITING):                 # the read was asked again: why, and what it waits for
@@ -540,6 +549,7 @@ def rejected(base, state):
 
 
 WAITING = "datasheet: waiting for your assistant"
+DISAGREED = "datasheet reader: held, the cross-check disagrees"   # (librarian.cross_check_held)
 
 
 def pending_line(base, job, d):
