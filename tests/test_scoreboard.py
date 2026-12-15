@@ -48,9 +48,15 @@ def test_scoreboard_matches_its_baseline_offline():
 def test_a_second_read_by_the_same_assistant_is_not_an_independent_source():
     rep, _ = _run()
     by = {r["ref"]: r for r in rep["parts"]}
-    # TPS54560: both reads agree; it is released on the two agreeing reads, flagged so, never as cross-checked "agreed"
+    # SRP1265A-100M: both reads agree; its footprint is released on the two agreeing reads, flagged so, never as
+    # cross-checked "agreed"
+    l1 = by["L1"]
+    assert l1["second_read"] == "agreed" and l1["cross_check"] == "self-checked" and l1["released_on"] == "agreeing reads"
+    # TPS54560: both reads agree too, but its symbol also waits for the pinout drawing check (Oliver 2026-12-15), and
+    # with no PDF there is no drawing to check: held, never cross-checked "agreed"
     u1 = by["U1"]
-    assert u1["second_read"] == "agreed" and u1["cross_check"] == "self-checked" and u1["released_on"] == "agreeing reads"
+    assert u1["second_read"] == "agreed" and u1["cross_check"] == "self-checked" and not u1["released_on"]
+    assert u1["outcome"] == "held_right"
     # a part with no second read recorded says so
     assert by["J1"]["second_read"] == "none"
 
