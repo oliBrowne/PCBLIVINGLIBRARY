@@ -523,9 +523,9 @@ class Workspace:
 
     def export_dblib(self, bom):
         """Write the Altium DbLib for a BOM from the librarian's plan through dblib-sync, into altium/<BOM>/ (ready
-        parts only, their .SchLib/.PcbLib copied beside the DbLib), as `ecadlib dblib` does. A BOM the librarian has
-        not run for is refused: its rows would name .SchLib / .PcbLib files that are not built and no part in it was
-        release-checked (the CLI writes that unchecked draft only with --draft, a person's explicit choice)."""
+        parts only, their .SchLib/.PcbLib copied beside the DbLib), as `ecadlib dblib-sync` does. A BOM the librarian
+        has not run for is refused: its rows would name .SchLib / .PcbLib files that are not built and no part in it was
+        release-checked."""
         bom_path = self._bom_path(bom)
         self._read_bom(bom_path)                      # same friendly error as triage for unreadable files
         plan = self._librarian_dir(bom_path) / "plan.json"

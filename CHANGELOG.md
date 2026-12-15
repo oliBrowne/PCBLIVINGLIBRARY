@@ -911,6 +911,11 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   visual check, and the price, stock and order-size fields read from distributor answers (only the LCSC number is still
   read from them). A plan written by those features still loads: a part with one of their statuses is held, with the
   reason "the plan gives this part the status ..., which only a removed feature wrote", until it is built again.
+- **The `ecadlib dblib` command.** With a plan it only ran `ecadlib dblib-sync`; with a BOM and `--draft` it wrote an
+  unchecked table skeleton whose rows named .SchLib / .PcbLib files it never wrote. Use `ecadlib dblib-sync plan.json
+  --to DIR`, which writes the DbLib, its table and the parts' model files, release-checked parts only. Calling
+  `ecadlib dblib` now says so and writes nothing. The web UI's and MCP's DbLib export already went through dblib-sync
+  and are unchanged.
 
 ## [0.4.1] - 2026-11-22
 

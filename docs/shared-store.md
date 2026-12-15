@@ -126,7 +126,7 @@ is set, or while the plan has a part that depends on the store.
   No BOM is sent and no account is used. `mode = "snapshot"` downloads the whole store as one file and looks every
   part up on your computer: the host then learns nothing about which parts you look up. No store request follows a
   redirect to another address (the snapshot download only GitHub's own, over https).
-* **Publishing and upkeep** (`ecadlib kicad-export`, `ecadlib altium365 push`, `ecadlib dblib sync`,
+* **Publishing and upkeep** (`ecadlib kicad-export`, `ecadlib altium365 push`, `ecadlib dblib-sync`,
   `ecadlib export`, the KiCad / Altium plugins, `ecadlib upkeep`) also contact the store, for the parts that depend on
   it only, to check that their record was not withdrawn: the same requests as a lookup (store description, withdrawn
   list, that part's index slice). To avoid it, use `--offline` where the command has it (the saved copy is used), or

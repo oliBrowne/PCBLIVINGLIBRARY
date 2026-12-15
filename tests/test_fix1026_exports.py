@@ -108,7 +108,7 @@ def test_a_plan_with_statuses_of_removed_features_loads_with_those_parts_held(tm
     assert kx == kd == pe == {"OK"}, (kx, kd, pe)
 
 
-# ------------------------------------------------------------------ item 2 (I05): CLI `ecadlib dblib` is gated
+# ------------------------------------------------------------------ item 2 (I05): the CLI DbLib export is gated
 def _cli(*argv):
     import contextlib, io
     from ecadlib import cli
@@ -123,24 +123,18 @@ def _cli(*argv):
 
 
 @lite
-def test_cli_dblib_from_a_bom_writes_no_unchecked_rows(tmp_path, monkeypatch):
-    """`ecadlib dblib BOM` wrote a DbLib row for every BOM line, held parts too, pointing at .SchLib/.PcbLib files it
-    never wrote, while the MCP export (the plan through dblib-sync) left held parts out. A BOM has no checked parts:
-    refused, unless --draft asks for the old unchecked table skeleton."""
+def test_the_removed_dblib_command_points_at_dblib_sync(tmp_path, monkeypatch):
+    """`ecadlib dblib` was removed on 2026-12-15 (with a plan it only ran dblib-sync; with a BOM it wrote an unchecked
+    draft). An old script that still calls it is told which command writes the DbLib now, and nothing is written."""
     monkeypatch.setenv("ECADLIB_CONFIG", "")
     monkeypatch.chdir(tmp_path)
-    bom = tmp_path / "bom.csv"
-    bom.write_text("Designator,Qty,Value,Footprint,MPN\nR1,1,10k,R_0603_1608Metric,RC0603FR-0710KL\n", encoding="utf-8")
-    rc, text = _cli("dblib", str(bom), "-o", str(tmp_path / "out"))
-    assert rc == 2 and "release check" in text and "librarian" in text and "--draft" in text, (rc, text)
-    assert not (tmp_path / "out").exists() or not any((tmp_path / "out").iterdir())
-    rc, text = _cli("dblib", str(bom), "-o", str(tmp_path / "draft"), "--draft")
-    assert rc in (0, None) and (tmp_path / "draft" / "ecadlib_excel.DbLib").is_file(), text
-    assert "draft" in text.lower(), text
+    rc, text = _cli("dblib", "plan.json", "-o", str(tmp_path / "out"))
+    assert rc == 2 and "ecadlib dblib-sync plan.json --to DIR" in text, (rc, text)
+    assert not (tmp_path / "out").exists()
 
 
 @lite
-def test_cli_dblib_from_a_plan_ships_only_parts_that_pass_the_release_check(tmp_path, monkeypatch):
+def test_cli_dblib_sync_from_a_plan_ships_only_parts_that_pass_the_release_check(tmp_path, monkeypatch):
     import json
     from tests.test_release_check import make
     monkeypatch.setenv("ECADLIB_CONFIG", "")
@@ -152,7 +146,7 @@ def test_cli_dblib_from_a_plan_ships_only_parts_that_pass_the_release_check(tmp_
     held.update(status="held", hold_reasons=["fields: no datasheet link"])
     plan = tmp_path / "plan.json"
     plan.write_text(json.dumps([ok, bad, held]))
-    rc, text = _cli("dblib", str(plan), "-o", str(tmp_path / "out"))
+    rc, text = _cli("dblib-sync", str(plan), "--to", str(tmp_path / "out"))
     assert rc in (0, None), text
     csvs = "".join(p.read_text(encoding="utf-8") for p in (tmp_path / "out").glob("*.csv"))
     assert "OKPART" in csvs and "BADPART" not in csvs and "HELDPART" not in csvs, csvs
