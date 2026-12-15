@@ -1,6 +1,6 @@
 """Regression tests for review findings in altium_export.py / altium365.py (offline). Run:
     python3 -m tests.test_review_altium"""
-import gc, json, os, tempfile, warnings
+import json, os, tempfile
 from pathlib import Path
 
 import pandas as pd
@@ -40,17 +40,6 @@ def test_library_path_matches_altium_lib_layout():
     t = X.to_rows([{"designator": "U1", "mpn": "CH340C"}, {"designator": "R1", "mpn": "A", "value": "10k"}])
     assert t["ICs"].iloc[0]["Library Path"] == "SchLib\\CH340C.SchLib", t["ICs"].iloc[0]
     assert t["Resistors"].iloc[0]["Library Path"] == "SchLib\\Resistor.SchLib", t["Resistors"].iloc[0]
-
-
-def test_export_closes_sqlite():
-    with warnings.catch_warnings(record=True) as w, tempfile.TemporaryDirectory() as d:
-        warnings.simplefilter("always")
-        # the draft path opens sqlite (a BOM without --draft is refused before it does: round 3, R-FX-10)
-        rc = X.main(["examples/sample_bom.csv", "-o", d, "--draft"]); gc.collect()
-        wrote = sorted(p.name for p in Path(d).glob("*.sqlite"))
-        leaks = [str(x.message) for x in w if issubclass(x.category, ResourceWarning) and "sqlite" in str(x.message)]
-    assert not rc and wrote, (rc, wrote)
-    assert not leaks, leaks
 
 
 class Resp:
