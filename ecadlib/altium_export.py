@@ -1,27 +1,19 @@
-"""Altium Database Library (DbLib) export prototype.
+"""Altium Database Library (DbLib) rows and INI text.
 
-Altium .SchLib/.PcbLib are binary OLE compound files, so instead of writing them we emit
-the parts *database* Altium reads through a .DbLib file (OLE DB / ODBC):
-
-    out/altium/parts.sqlite      one table per category (SQLite; needs the SQLite3 ODBC driver on Windows)
-    out/altium/parts.xlsx        same tables as sheets (Excel via the ACE OLE DB provider; tables are 'Sheet$')
-    out/altium/ecadlib_sqlite.DbLib, ecadlib_excel.DbLib   INI files pointing Altium at the above
-
-    python -m ecadlib.altium_export examples/sample_bom.csv -o out/altium --draft [--triage out/triage_sample_bom.csv]
-    python -m ecadlib.altium_export out/lib/plan.json -o out/altium   # release-checked parts only (dblib-sync)
+Altium .SchLib/.PcbLib are binary OLE compound files; the parts *database* Altium reads through a .DbLib file
+(OLE DB / ODBC) is built from the rows here. `ecadlib dblib-sync` (altium_dblib_sync) writes the library from a
+librarian plan.json: the .xlsx tables, the .DbLib next to them and the parts' model files.
 
 Column names use Altium's reserved DbLib names ([Library Ref], [Library Path], [Footprint Ref],
 [Footprint Path], [Description]) plus parameters (Part Number = key, Value, Comment, Manufacturer,
 Manufacturer Part Number, Supplier 1/Supplier Part Number 1, ComponentLink1URL/Description).
 See docs/altium.md for what is verified vs assumed about the .DbLib INI keys."""
-import argparse, re, sqlite3, sys
-from contextlib import closing
-from pathlib import Path, PureWindowsPath
+import re, sys
 
 import pandas as pd
 
 from .altium_lib import file_stem, lib_name, not_cp1252, storable
-from .bom_triage import placeholder_mpn, read_bom, ref_keys
+from .bom_triage import placeholder_mpn, ref_keys
 from .kicad_index import norm_mpn, package_of, parse_value, two_readings
 
 PLAIN_VALUE = re.compile(r"(\d+(?:[.,]\d+)?\s*[pnuµμmkKMGR]?|\d+[pnuµμmkKMGR]\d+)\s*(?:F|H|Ω|R|ohms?)?", re.I)   # '4k7',
@@ -647,11 +639,6 @@ def columns(rules=None):
     return COLUMNS[:10] + sup + COLUMNS[14:] if n != 2 else list(COLUMNS)
 
 
-def sqlite_connection(db_path):
-    return ('Provider=MSDASQL.1;Persist Security Info=False;'
-            f'Extended Properties="DRIVER=SQLite3 ODBC Driver;Database={db_path};LongNames=0;Timeout=1000;NoTXN=0;SyncPragma=NORMAL;StepAPI=0;"')
-
-
 def excel_connection(xlsx_path):
     return (f'Provider=Microsoft.ACE.OLEDB.12.0;Data Source={xlsx_path};'
             'Extended Properties="Excel 12.0 Xml;HDR=YES;IMEX=1";Persist Security Info=False')
@@ -697,96 +684,3 @@ def dblib_text(conn_str, tables, left_quote="[", right_quote="]", excel=False, c
             fm += 1
             L += fieldmap_section(fm, tn, c)
     return "\r\n".join(L) + "\r\n"
-
-
-def main(argv=None):
-    ap = argparse.ArgumentParser(description="Write an Altium DbLib from a librarian plan.json: only the parts that pass "
-                                             "the release check go in (dblib-sync), the others are listed with the reason. "
-                                             "From a BOM only with --draft: an unchecked table skeleton.")
-    ap.add_argument("bom", help="plan.json from `ecadlib librarian` (a BOM needs --draft)")
-    ap.add_argument("-o", "--out", default="out/altium")
-    ap.add_argument("--draft", action="store_true",
-                    help="from a BOM: write a row for every BOM line, release-checked or not (Library Path / Footprint "
-                         "Path name files this command does not write)")
-    ap.add_argument("--name", default="ecadlib", help="from a plan: base name of the .DbLib, .xlsx and .csv")
-    ap.add_argument("--triage", help="triage CSV from bom_triage (to pick up resolved local footprints)")
-    ap.add_argument("--win-dir", default=WIN_DIR, help="Windows folder the DB will live in (for the connection string)")
-    ap.add_argument("--rules", help="library rules file (default: ecadlib.toml in the output folder, the current folder or a parent)")
-    a = ap.parse_args(argv)
-
-    if _is_plan(a.bom):                       # the release gate, as every other export route: dblib-sync ships only
-        from . import altium_dblib_sync as DS  # the parts that pass the check now and lists the others with the reason
-        return DS.main([a.bom, "--to", a.out, "--name", a.name] + (["--win-dir", a.win_dir] if a.win_dir != WIN_DIR else [])
-                       + (["--rules", a.rules] if a.rules else []))
-    if not a.draft:
-        print(f"ecadlib dblib: {a.bom} is a BOM, and no BOM line has been through the release check, so nothing was "
-              "written (the rows would name .SchLib / .PcbLib files that are not built).\n"
-              f"  hint: `ecadlib librarian {a.bom} -o out/lib` builds and checks the parts, then "
-              "`ecadlib dblib out/lib/plan.json -o OUT` writes the DbLib with the parts that pass.\n"
-              "  --draft writes the old unchecked table skeleton (every BOM line) anyway.", file=sys.stderr)
-        return 2
-    from . import rules as RU
-    rules = RU.load(a.rules, start=a.out)
-    try:
-        lines, _ = read_bom(a.bom, RU.bom_columns(rules), rules)
-    except (ValueError, OSError) as e:                   # unreadable / headerless BOM: a message, not a traceback
-        from .cliutil import plain
-        print(f"ecadlib dblib: cannot read BOM: {plain(e)}", file=sys.stderr)
-        return 2
-    if not lines:
-        print(f"ecadlib dblib: cannot read BOM: {a.bom} has a header but no part lines", file=sys.stderr)
-        return 2
-    tri = pd.read_csv(a.triage, dtype=str).fillna("") if a.triage else None
-    tables = to_rows(lines, tri, rules)
-    tables = {k: df.rename(columns=lambda c: RU.house_row({c: 0}, rules).popitem()[0]) for k, df in tables.items()}
-    out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
-
-    db = out / "parts.sqlite"
-    db.unlink(missing_ok=True)
-    with closing(sqlite3.connect(db)) as con, con:      # `with con` alone commits but never closes
-        for name, df in tables.items():
-            cols = ", ".join(f'"{c}" TEXT' + (" PRIMARY KEY" if c == "Part Number" else "") for c in df.columns)
-            con.execute(f'CREATE TABLE "{name}" ({cols})')
-            con.executemany(f'INSERT INTO "{name}" VALUES ({",".join("?" * len(df.columns))})', df.values.tolist())
-    with pd.ExcelWriter(out / "parts.xlsx", engine="openpyxl") as w:   # a declared dependency
-        for name, df in tables.items():
-            df.to_excel(w, sheet_name=name, index=False)
-            for row in w.sheets[name].iter_rows(min_row=2):    # all text: Comment "=Value" is Altium's parameter
-                for c in row:                                     # reference, not an Excel formula (#NAME?)
-                    if isinstance(c.value, str):
-                        c.data_type = "s"
-
-    win = PureWindowsPath(a.win_dir)
-    sqlite_cs, excel_cs = sqlite_connection(win / "parts.sqlite"), excel_connection(win / "parts.xlsx")
-    names = {k: list(df.columns) for k, df in tables.items()}
-    (out / "ecadlib_sqlite.DbLib").write_text(dblib_text(sqlite_cs, names, '"', '"'), newline="")
-    # the Excel one names its workbook relative to itself (DatabasePathRelative=1, as Altium's DbLib editor writes it),
-    # so the folder can move; the SQLite ODBC string has no relative form and keeps --win-dir
-    (out / "ecadlib_excel.DbLib").write_text(dblib_text(excel_cs, names, "[", "]", excel=True, db_type="Microsoft Excel",
-                                                        db_path="parts.xlsx", relative=True), newline="")
-    for n_, df in tables.items():
-        print(f"{n_:<12} {len(df):>2} parts  e.g. {df.iloc[0]['Part Number']} -> {df.iloc[0]['Footprint Ref']}")
-    print(f"wrote {db}, {out/'parts.xlsx'}, {out/'ecadlib_sqlite.DbLib'}, {out/'ecadlib_excel.DbLib'}")
-    print("draft: no part in it was release-checked, and its Library Path / Footprint Path name files this command "
-          "does not write")
-
-
-WIN_DIR = r"C:\ecadlib\altium"
-
-
-def _is_plan(path):
-    """A librarian / altium365 plan.json (a JSON list of parts), not a BOM."""
-    import json
-    p = Path(path)
-    try:
-        with open(p, "rb") as f:
-            head = f.read(64).lstrip(b"\xef\xbb\xbf \t\r\n")
-        if not head.startswith(b"["):
-            return False
-        return isinstance(json.loads(p.read_text(encoding="utf-8-sig")), list)
-    except (OSError, ValueError):
-        return False
-
-
-if __name__ == "__main__":
-    sys.exit(main())
