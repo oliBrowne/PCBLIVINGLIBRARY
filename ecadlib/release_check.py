@@ -27,8 +27,7 @@ item (`allow.failures` = the failures it covers) and, with who / when / why, in 
 is `ready` while its failures stay within that list and the ledger has that record (an `allow` block written into
 plan.json by hand does not count). altium365 push releases only `ready` items, and every publisher (altium365 push, dblib-sync /
 altium-pkg, kicad-export) runs this check again on the files it sends (publish_problems), so a plan that says
-`ready` without a check, or a file changed after one, is held there too. Items `ecadlib a365 pull` brought in from the workspace
-(status `existing`) are already released there and are not checked. Exit code 0 when nothing is held, 2 otherwise."""
+`ready` without a check, or a file changed after one, is held there too. Exit code 0 when nothing is held, 2 otherwise."""
 import argparse, csv, datetime, re, sys, unicodedata
 from pathlib import Path
 
@@ -869,9 +868,6 @@ def generic_passive(item):
     #   (a value read, a name with no gap, every word of the line understood)
 
 
-PULLED_NOT_CHECKED = ("fields",)            # a pulled part's fields are what its workspace released (no datasheet here)
-
-
 def store_problems(item, store, covered=()):
     """Why a part that owes the shared store must not go out now (store_client.problems): built from a record the
     store has since withdrawn, disputes, no longer lists or rates below [store] accept, or released by a record's
@@ -916,27 +912,16 @@ def store_for(item, base=".", rules=None):
     return _STORES[k]
 
 
-def publish_problems(item, base=".", rules=None, writes_files=False, policy=None, store=None):
+def publish_problems(item, base=".", rules=None, policy=None, store=None):
     """Why a publisher (altium365 push, dblib-sync / altium-pkg, kicad-export) must not send this part's files: the
     release check run again now, on the files as they are, less the failures the item's --allow covers. [] = it may
     go. A plan's `status` alone is never enough: `altium365 plan --models`, a triage plan or a hand edit can say
     `ready` for a part nothing checked, and a file can change after its check. rules: loaded (RU.resolve) once by
-    the caller. Parts `ecadlib a365 pull` brought in (already released there) are not checked by the Altium 365 push,
-    as in apply: it sends them no files. writes_files=True (kicad-export, kicad-dblib, export-parts: routes that put
-    the part's own files in a library) checks them too: their files must be there and pass every check that applies.
-    The field rules (PULLED_NOT_CHECKED: datasheet link, Description, required parameters) do not: the workspace
-    released those fields and ecadlib holds no datasheet for the part. store: a store_client.Store, when the caller
+    the caller. store: a store_client.Store, when the caller
     has one; None = the one [store] names (store_for: only for a part that owes the store something): a part from a
     record the store has since withdrawn or disputes, or one a withdrawn record's agreement released, does not go
     (store_problems)."""
     st = item.get("status", "ready")
-    if item.get("a365") and st == "deleted_in_workspace":
-        return ["status: deleted in the Altium 365 workspace: not published again"]
-    if item.get("a365") and st == "existing":
-        if not writes_files:
-            return []
-        fails, _, _ = check_item(item, base, rules)
-        return [f"{r}: {m}" for r, m in fails if r not in PULLED_NOT_CHECKED]
     if st not in PUBLISHABLE:                  # a status no writer gives a releasable part ('draft', 'Ready', 'duplicate')
         if st == "duplicate":
             return [f"duplicate of {item.get('duplicate_of') or '?'} (dedupe)"]
@@ -959,7 +944,7 @@ def publish_problems(item, base=".", rules=None, writes_files=False, policy=None
     return out + ([f"sign-off: {block}"] if block else []) + store_problems(item, store, covered)
 
 
-PUBLISHABLE = ("ready", "existing")           # change_gate.RELEASED_STATUSES: what a publisher may send (re-checked)
+PUBLISHABLE = ("ready",)                      # change_gate.RELEASED_STATUSES: what a publisher may send (re-checked)
 
 
 CHANGE_HOLD = "change control:"            # a held change no release check or --allow clears (`ecadlib part approve`)
@@ -1142,12 +1127,6 @@ def apply(items, base=".", allow=(), unallow=(), who="--allow", rules=None, chan
         else:
             first[k] = it.get("name")
     for it in items:
-        if it.get("a365") and it.get("status") in ("existing", "deleted_in_workspace"):
-            # pulled from Altium 365 (ecadlib a365 pull): already released there, nothing to release or hold back
-            it["hold_reasons"], it["release_check"] = [], {"result": it["status"], "failures": [], "warnings": []}
-            rows.append({"name": it["name"], "status": it["status"], "result": it["status"], "symbol_source": "a365",
-                         "footprint_source": "a365", "height_mm": "", "failures": "", "warnings": "", "allowed": ""})
-            continue
         fails, warns, info = check_item(it, base, rules)
         if id(it) in clash:
             same = "the same name" if clash[id(it)] == it["name"] else "a name that differs only in case"

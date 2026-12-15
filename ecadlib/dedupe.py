@@ -658,8 +658,6 @@ def merge(items, groups, base, kinds=("mpn", "footprint", "symbol"), who="ecadli
         if g["kind"] == "mpn":
             for m in g["members"][1:]:
                 it = by.get(m["name"])                       # the plan item of that name, whatever origin ranked first
-                if it and it.get("a365") and it.get("status") == "existing":
-                    it = None                                # a workspace component: reported, never rewritten
                 mapping.append({"kind": "part", "from": m["name"], "to": keeper["name"], "file": "",
                                 "parts": m["name"] if it else "", "note": "" if it else f"{m['origin']} entry: not changed"})
                 if it and it["name"] != keeper["name"]:

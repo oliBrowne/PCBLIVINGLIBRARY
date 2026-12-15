@@ -40,7 +40,7 @@ STATUS = {
 ALIASES = {"pass": "ready", "allowed": "ready", "match": "ready", "done": "ready", "added": "ready", "updated": "ready",
            "awaiting_approval": "signoff", "sign-off": "signoff", "waiting": "signoff", "review": "signoff",
            "mismatch": "held", "fail": "failed", "error": "failed", "skip": "skipped", "unchanged": "skipped",
-           "warning": "warn", "WARN": "warn", "OK": "ok", "FAIL": "failed", "open": "held", "building": "working"}
+           "warning": "warn", "WARN": "warn", "OK": "ok", "FAIL": "failed", "open": "held"}
 COLORS = {"green": "32", "yellow": "33", "red": "31", "blue": "34", "cyan": "36", "dim": "2", "bold": "1"}
 _ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 

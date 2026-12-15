@@ -893,6 +893,16 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   released such parts with no second source. Changing the default order changes the rules' fingerprint, so
   `ecadlib rebuild` reports that the library rules changed.
 
+### Removed
+
+- **Leftovers of parked and cut features.** Altium 365 pull and the library agent were parked on 2026-10-19 (branch
+  `parked/agent-and-a365-pull`) and price and stock tracking was cut, but code for them stayed on main: the plan
+  statuses `existing` and `deleted_in_workspace`, the "Already in Altium 365" report section, the release check's
+  special case for pulled parts, the agent queue's statuses and migration kinds, the review-queue item shape in the
+  visual check, and the price, stock and order-size fields read from distributor answers (only the LCSC number is still
+  read from them). A plan written by those features still loads: a part with one of their statuses is held, with the
+  reason "the plan gives this part the status ..., which only a removed feature wrote", until it is built again.
+
 ## [0.4.1] - 2026-11-22
 
 The first release since 0.4.0, with four weeks of work from `main`. Nothing in it needs a new setting, but a few

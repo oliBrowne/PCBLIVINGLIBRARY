@@ -29,11 +29,11 @@ shared with a held part (two resistors on one Resistor.SchLib) is held with it, 
 recorded release. A proposal rejected before is held again without asking.
 
 Writers (WRITERS) have a mode: `gate` (the rules above), `restyle` (style apply: may only produce cosmetic changes;
-anything else is held as a bug), `observe` (a365 pull: the workspace released it; recorded, never held) and `publish`.
+anything else is held as a bug), `observe` (the parked a365 pull: the workspace released it; recorded, never held; no writer uses it now) and `publish`.
 tests/test_change_control.py fails when a module that writes library files is not in WRITERS or does not use the gate.
 
 Released means: a ledger head exists. The first revision is recorded when a part passes the release check (status
-ready) or comes from the workspace (status existing); a part released before change control existed is adopted as it
+ready); a part released before change control existed is adopted as it
 is on disk when a writer first opens the folder (begin), before anything is rewritten."""
 import json, os, re
 from pathlib import Path
@@ -47,7 +47,7 @@ POLICY = {"identity": "hold", "electrical": "hold", "geometry_major": "hold", "g
           "approvers": 1, "a365_transition": "", "unlisted": "hold"}
 ALLOWED = {"identity": ("hold", "warn"), "electrical": ("hold", "warn")}
 CLASS_KEY = {c: c.replace("-", "_") for c in CD.CLASSES}
-RELEASED_STATUSES = ("ready", "existing")
+RELEASED_STATUSES = ("ready",)
 REBUILDERS = ("librarian",)                 # writers that build parts from their sources again
 # what a librarian run says of a part whose datasheet it did not read this time (librarian.Run): no key, --offline, a
 # read queued or priced and not sent. Only then is a lost symbol / footprint "not built again" rather than "built and

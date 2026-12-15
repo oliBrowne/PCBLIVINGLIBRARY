@@ -97,18 +97,36 @@ def load_plan(plan):
     return items
 
 
+# statuses only removed features wrote: Altium 365 pull (`existing`, `deleted_in_workspace`) and the library agent's
+# queue, both parked on 2026-10-19. A plan written then still loads; such a part is held until it is built again.
+OLD_STATUSES = ("existing", "deleted_in_workspace", "queued", "building", "review", "approved", "pushed")
+
+
+def held_if_old(it):
+    """A plan item with one of OLD_STATUSES -> held, its old status in hold_reasons (messages: plan.old_status), in
+    place. Never released, published or counted as ready on a status nothing writes any more."""
+    st = it.get("status")
+    if st in OLD_STATUSES:
+        reasons = it.get("hold_reasons") if isinstance(it.get("hold_reasons"), list) else []
+        it.update(status="held", hold_reasons=[f"old status: {st}"] + reasons)
+        it.pop("a365", None)
+    return it
+
+
 def check_plan(items, plan, names_only=False):
     """A librarian plan: a list of part entries, each with a name and symbol / footprint / parameters of the right
     shape. Raises PlanError naming the entry and field at fault (a hand edit gone wrong), before anything is written.
     names_only: only that it is a list of parts, each with a "name" (load_plan). A blank name is taken there: the
     librarian and `altium365 plan` have written held parts named "" (a BOM row that names nothing), and the commands
-    that read a plan back (the re-run, approve status, parity, resolve list) must read what was written."""
+    that read a plan back (the re-run, approve status, parity, resolve list) must read what was written. A part with
+    a status only a removed feature wrote is held (held_if_old)."""
     if not isinstance(items, list):
         raise PlanError(f"{plan}: not a librarian plan (expected a list of parts, got a JSON {type(items).__name__})")
     for k, it in enumerate(items, 1):
         named = isinstance(it, dict) and isinstance(it.get("name"), (str, int, float)) and not isinstance(it["name"], bool)
         if not named or not names_only and not str(it["name"]).strip():
             raise PlanError(f"{plan}: entry #{k} is not a part (a part needs a \"name\")")
+        held_if_old(it)
         if names_only:
             continue
         for f in ("symbol", "footprint", "source", "change", "allow", "librarian", "release_check"):
@@ -1420,7 +1438,7 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
                                              "fix": f"ecadlib approve {plan} status"}]})
             held.append((it, ["waiting for sign-off"]))
             continue
-        why = [] if status == "held" else RC.publish_problems(it, plan_dir, rules, writes_files=True)   # checked again: `ready` is not
+        why = [] if status == "held" else RC.publish_problems(it, plan_dir, rules)   # checked again: `ready` is not
         if why and not include_held:                                                  # taken on trust
             from . import messages as M
             rep["skipped"].append({"part": it["name"], "why": "held: " + "; ".join(why), "recheck": why,

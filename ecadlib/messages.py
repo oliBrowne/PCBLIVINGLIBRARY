@@ -21,15 +21,13 @@ import re
 
 # ---------------------------------------------------------------- the words
 STATUS = {"ready": "ready", "held": "held", "awaiting_approval": "waiting for sign-off", "duplicate": "duplicate",
-          "existing": "already in Altium 365", "deleted_in_workspace": "deleted in Altium 365", "pass": "ready",
-          "allowed": "released anyway", "rejected": "rejected", "failed": "failed", "pending": "waiting",
-          "queued": "waiting", "building": "working", "review": "in the review queue", "approved": "approved",
-          "pushed": "released", "match": "KiCad and Altium match", "mismatch": "KiCad and Altium differ"}
-ORDER = ("ready", "released anyway", "held", "waiting for sign-off", "duplicate", "already in Altium 365")
+          "pass": "ready", "allowed": "released anyway", "rejected": "rejected", "failed": "failed", "pending": "waiting",
+          "match": "KiCad and Altium match", "mismatch": "KiCad and Altium differ"}
+ORDER = ("ready", "released anyway", "held", "waiting for sign-off", "duplicate")
 
 
 def status_word(status):
-    """A plan / queue status -> the word people see (unknown statuses: underscores become spaces)."""
+    """A plan status -> the word people see (unknown statuses: underscores become spaces)."""
     s = str(status or "").strip()
     return STATUS.get(s, s.replace("_", " "))
 
@@ -48,7 +46,7 @@ def counts(statuses, order=ORDER):
 
 SOURCES = {"store": "shared store", "kicad": "KiCad library", "local": "your library", "easyeda": "EasyEDA", "standard": "standard parts",
            "datasheet": "datasheet reader", "resolve": "picked by a person", "spec": "package spec",
-           "a365": "Altium 365", "generated": "footprint generator"}
+           "generated": "footprint generator"}
 
 
 def source_word(src):
@@ -61,7 +59,7 @@ def source_word(src):
     word = SOURCES.get(kind)
     if not word:
         return clean(s)
-    name = "" if kind in ("datasheet", "a365") or "://" in rest else rest.split(":")[-1]
+    name = "" if kind == "datasheet" or "://" in rest else rest.split(":")[-1]
     return f"{word} ({name})" if name else word
 
 
@@ -623,9 +621,10 @@ CODES = {
                     [r"^change control: (?P<detail>.+?); a person approves it"]),
     "dedupe.duplicate": ("This part is a duplicate of {of}.", "Use {of} instead, or keep both on purpose.",
                          [r"duplicate of (?P<of>\S+)"]),
-    "a365.deleted": ("The part was deleted in the Altium 365 workspace.",
-                     "Restore it there, or take it off the BOM.",
-                     [r"deleted in the Altium 365 workspace"]),
+    "plan.old_status": ("The plan gives this part the status {status}, which only a removed feature (Altium 365 "
+                        "pull, the library agent) wrote.",
+                        "Build the part again: ecadlib librarian BOM --refresh PART.",
+                        [r"^old status: (?P<status>\S+)"]),
     # the independent visual proof (ecadlib visual-check)
     "proof.doubt": ("The independent check is not sure about this part[: {reason}].",
                     "Compare the part with the datasheet before you approve it.",
