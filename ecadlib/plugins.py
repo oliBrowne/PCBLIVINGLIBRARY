@@ -204,6 +204,9 @@ def run_exporter(name, plan, out_dir, rules=None, eps=None):
     with CG.publishing(Path(plan).parent):
         items = CG.settled_plan(plan, f"plugin:{name}", rules=rules)
         items = [it for it in items if not RC.change_hold(it, Path(plan).parent)]
+        from .kicad_export import held_if_old
+        for it in items:                       # a status only a removed feature wrote: held, saying so (plan.old_status)
+            held_if_old(it)
         for it in items:                       # the release check again, on the files as they are, as on every route:
             # `ready` parts are re-checked, and any other
             # status ('draft', a 'Ready' typo, a duplicate) reaches the plugin held with publish_problems' reason
