@@ -28,6 +28,7 @@ NC = re.compile(r"(?i)^(?:N\.?C\.?|DNC|NO\s*CONNECT(?:ION)?|RESERVED|RSVD)$")
 _OVER = re.compile(r"[~{}̅/#*_]|\\")
 _LIST = re.compile(r"(?<=\d)\s*,\s*(?=\d)")          # "2, 3" (one cell listing two pins) -> "2,3"
 _RANGE = re.compile(r"\b(\d{1,3})\s*[–-]\s*(\d{1,3})\b")   # "5–12" -> 5..12
+_LEAD_NUM = re.compile(r"^\d{1,3}[-:]$")              # "1-": a pin number that leads a list line
 _CELL_NUM = re.compile(r"^(?:\d{1,3}|[A-Z]{1,2}\d{1,2})(?:,(?:\d{1,3}|[A-Z]{1,2}\d{1,2}))*$")
 
 
@@ -57,7 +58,8 @@ def name_class(name):
 
 
 IO = {"vin": {"IN", "VIN", "VI", "INPUT"}, "vout": {"OUT", "VOUT", "VO", "OUTPUT"}}
-GROUND_ADJ = {"ADJGND", "GNDADJ"}                   # a fixed regulator's ground pin, printed 'ADJ/GND' or 'GND/ADJ'
+GROUND_ADJ = {"ADJGND", "GNDADJ",                   # a fixed regulator's ground pin, printed 'ADJ/GND' or 'GND/ADJ',
+              "GROUNDADJUST", "ADJUSTGROUND", "GROUNDADJ", "ADJGROUND"}   # or spelt out ('1- Ground/Adjust': AMS1117)
 
 
 def loose_class(name):
@@ -100,7 +102,12 @@ def _cells(line):
     """A text line -> its tokens, with "2, 3" kept as one cell and ranges written out."""
     line = _TAB.sub("", line)                           # 'OUT 2, Tab': pin 2 (the tab is that pin too)
     line = _LIST.sub(",", line.replace("–", "-").replace("–", "-"))
-    return line.split()
+    cells = line.split()
+    # a pin list written "1- Ground/Adjust" / "2- VOUT" / "3- VIN" (AMS1117 p1, MCP test 2026-12-15): the number with
+    # the dash glued on is the row's number cell
+    if len(cells) >= 2 and _LEAD_NUM.match(cells[0]):
+        cells[0] = cells[0][:-1]
+    return cells
 
 
 def _numbers(cell):
@@ -700,6 +707,10 @@ def _ep_pin(pins, pin_count=None):
     if re.fullmatch(r"N\.?C\.?|DNC|NIC|-+|", norm_name(nums[-1][1][1]), re.I):   # a no-connect is no exposed pad (an NC
         return None                                                        # the table leaves out stays unconfirmed)
     if isinstance(pin_count, int) and nums[-1][0] != pin_count + 1:
+        return None
+    # with no pin count, three pins 1, 2, 3 are a three-terminal part's (SOT-223, DPAK, TO-220: a tab is one of them),
+    # not two pins and a pad: AMS1117's VI=3 was called "the exposed pad" (MCP test 2026-12-15)
+    if not isinstance(pin_count, int) and len(nums) < 4:
         return None
     if [k for k, _ in nums[:-1]] != list(range(1, nums[-1][0])):   # the others must be 1..N, each once
         return None
