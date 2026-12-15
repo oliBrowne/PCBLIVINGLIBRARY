@@ -12,6 +12,7 @@ import pandas as pd
 from ecadlib import (altium365 as A, altium_dblib_sync as S, altium_export as X, altium_lib as AL, approvals as AP,
                      bom_triage as T, kicad_export as KE, release_check as RC, rules as RU, upstream as U)
 from tests import test_librarian as TL
+from tests.rules_fixtures import bom_dblib
 
 ROOT = Path(__file__).parent.parent
 SAMPLE = ROOT / "examples" / "sample_bom.csv"
@@ -246,12 +247,12 @@ def test_tools_use_house_names_at_the_boundaries():
     # DbLib export with house names and 3 supplier slots
     with tempfile.TemporaryDirectory() as d:
         (Path(d) / "ecadlib.toml").write_text(HOUSE.replace("required = [", "supplier_slots = 3\nrequired = ["))
-        quiet(X.main, [str(SAMPLE), "--draft", "-o", str(Path(d) / "alt"), "--rules", str(Path(d) / "ecadlib.toml")])
+        quiet(bom_dblib, SAMPLE, Path(d) / "alt", str(Path(d) / "ecadlib.toml"))
         xl = pd.read_excel(Path(d) / "alt" / "parts.xlsx", sheet_name=None, dtype=str)
         cols = list(next(iter(xl.values())).columns)
         assert "MPN" in cols and "Supplier 3" in cols and "Manufacturer Part Number" not in cols, cols
         assert any(str(n).startswith("RES_0603_10K") for df in xl.values() for n in df["Part Number"]), [list(df["Part Number"]) for df in xl.values()]
-        txt = (Path(d) / "alt" / "ecadlib_sqlite.DbLib").read_text()
+        txt = (Path(d) / "alt" / "parts.DbLib").read_text()
         assert "FieldNameOnly=MPN|" in txt
 
 

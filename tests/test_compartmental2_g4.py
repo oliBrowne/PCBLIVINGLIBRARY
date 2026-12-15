@@ -159,8 +159,7 @@ def test_missing_files_are_named_in_plain_words_with_the_command(tmp_path, monke
     `ecadlib triage:`, a raw errno); `ecadlib project nope.PrjPcb` showed the raw [Errno 2] too."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("ECADLIB_HOME", str(tmp_path / "home"))
-    for argv, cmd in ((("triage", "nope.csv", "-o", "t"), "triage"), (("project", "nope.PrjPcb"), "project"),
-                      (("dblib", "nope.csv", "-o", "d", "--draft"), "dblib")):
+    for argv, cmd in ((("triage", "nope.csv", "-o", "t"), "triage"), (("project", "nope.PrjPcb"), "project")):
         code, out, err = _cli(*argv)
         assert code == 2, (argv, code, err)
         assert err.startswith(f"ecadlib {cmd}: ") and "[Errno" not in err and "nope." in err, (argv, err)
