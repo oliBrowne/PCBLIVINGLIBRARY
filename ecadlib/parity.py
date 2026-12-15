@@ -1085,8 +1085,6 @@ def check_item(item, base=".", rules=None, kicad=None, altium_rows=None, second_
     name = item["name"]
     res = {"part": name, "result": "match", "diffs": [], "checked": []}
     diffs = res["diffs"]
-    if item.get("a365") and item.get("status") in ("existing", "deleted_in_workspace"):
-        return dict(res, result="skipped", why="in the Altium 365 workspace (no files here)")
     fp_f, sym_f = _rel(base, (item.get("footprint") or {}).get("file")), _rel(base, (item.get("symbol") or {}).get("file"))
     fps = AL.read_pcblib(fp_f) if fp_f and fp_f.is_file() else None
     syms = AL.read_schlib(sym_f)[1] if sym_f and sym_f.is_file() else None

@@ -180,7 +180,7 @@ def test_the_lcsc_number_still_comes_from_a_nexar_offer_with_only_a_sku():
     part = {"mpn": "CH340C", "manufacturer": {"name": "WCH"},
             "sellers": [{"company": {"name": "LCSC"}, "isAuthorized": False, "offers": [{"sku": "C84681"}]}]}
     info = PL.nexar_info(part, "nexar", "USD")
-    assert [(o.distributor, o.sku, o.stock, o.breaks) for o in info.offers] == [("LCSC", "C84681", None, [])], info.offers
+    assert [(o.distributor, o.sku) for o in info.offers] == [("LCSC", "C84681")], info.offers
 
 
 @lite

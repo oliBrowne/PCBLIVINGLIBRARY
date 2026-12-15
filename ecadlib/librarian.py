@@ -5175,12 +5175,6 @@ def apply_state(item, st, ln):
 def review_rows(items):
     rows = []
     for it in items:
-        if it.get("a365") and it.get("status") in ("existing", "deleted_in_workspace"):
-            rows.append({"part": it["name"], "status": it["status"], "symbol_from": (it.get("source") or {}).get("symbol") or "",
-                         "footprint_from": (it.get("source") or {}).get("footprint") or "",
-                         "needs_human": "yes" if it["status"] != "existing" else "",
-                         "why": "deleted in the Altium 365 workspace" if it["status"] != "existing" else "", "tried": ""})
-            continue
         why = [f"no {k} found" for k in ("symbol", "footprint") if not it[k].get("file")]
         if why:
             why += it["librarian"]["tried"]

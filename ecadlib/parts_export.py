@@ -25,7 +25,7 @@ PARAM_COLUMNS = {"Value": "Value", "Manufacturer": "Manufacturer", "Manufacturer
                  "Supplier Part Number 1": "Supplier Part Number 1", "Supplier 2": "Supplier 2",
                  "Supplier Part Number 2": "Supplier Part Number 2", "Lifecycle": "Lifecycle", "Lifecycle Status": "Lifecycle"}
 SKIP_PARAMS = {"ComponentLink2Description"}
-LIBRARY_STATUS = ("ready", "existing")
+LIBRARY_STATUS = ("ready",)
 
 
 def kicad_ids(item, lib):
@@ -110,7 +110,7 @@ def rows(plan, lib="ecadlib", include_held=False, rules=None, previous=None, war
         from . import release_check as RC, rules as RU      # runs it): a part that fails it is held, not a library part
         checked = RU.resolve(rules, base)
         for it in items:
-            why = RC.publish_problems(it, base, checked, writes_files=True) if isinstance(it, dict) and it.get("name") \
+            why = RC.publish_problems(it, base, checked) if isinstance(it, dict) and it.get("name") \
                 and it.get("status", "ready") in LIBRARY_STATUS else []
             if why:
                 it.update(status="held", hold_reasons=why, release_check=dict(it.get("release_check") or {}, result="held"))

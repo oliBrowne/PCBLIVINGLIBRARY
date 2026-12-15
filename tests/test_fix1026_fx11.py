@@ -132,9 +132,9 @@ def test_fx11_4_policy_added_after_release_check_holds_kicad_export(tmp_path):
     RC.apply([it], d)
     assert it["status"] == "ready"
     (d / "approvals.json").write_text(json.dumps({"required": 1}))
-    why = RC.publish_problems(it, d, writes_files=True)
+    why = RC.publish_problems(it, d)
     assert any(w.startswith("sign-off: awaiting approval") for w in why), why
-    assert RC.publish_problems(it, d, writes_files=True, policy={}) == []      # an explicit "no policy" still wins
+    assert RC.publish_problems(it, d, policy={}) == []      # an explicit "no policy" still wins
     (d / "plan.json").write_text(json.dumps([it], indent=2))
     with contextlib.redirect_stdout(io.StringIO()):
         rep = KE.export(str(d / "plan.json"), str(d / "kicad"), "lib", log=lambda *a, **k: None)
@@ -148,7 +148,7 @@ def test_fx11_4_unreadable_policy_holds(tmp_path):
     it = make(tmp_path)
     RC.apply([it], tmp_path)
     (tmp_path / "approvals.json").write_text("{not json")
-    why = RC.publish_problems(it, tmp_path, writes_files=True)
+    why = RC.publish_problems(it, tmp_path)
     assert any(w.startswith("sign-off:") and "approvals.json" in w for w in why), why
 
 

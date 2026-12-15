@@ -15,7 +15,7 @@ from pathlib import Path
 
 from . import messages as M
 
-CHIP = {"ready": "ok", "held": "bad", "awaiting_approval": "info", "duplicate": "off", "existing": "off"}
+CHIP = {"ready": "ok", "held": "bad", "awaiting_approval": "info", "duplicate": "off"}
 
 
 def tried_line(t):
@@ -42,8 +42,6 @@ def part_view(it):
         reasons.append(M.explain("awaiting approval" + (f": {miss}" if miss else "")))
     if st == "duplicate" or it.get("duplicate_of"):
         reasons.append(M.explain(f"duplicate of {it.get('duplicate_of') or '?'}"))
-    if st == "deleted_in_workspace":
-        reasons.append(M.explain("deleted in the Altium 365 workspace"))
     have = {(r["text"], r["fix"]) for r in reasons}
     checks = [c for c in M.explain_all(lib.get("review") or []) if (c["text"], c["fix"]) not in have]
     if st == "held":                          # a disagreeing cross-check is why nothing was written: say it first
@@ -85,7 +83,6 @@ def review_doc(items, bom=""):
     views = [part_view(it) for it in items]
     by = lambda *s: [v for v in views if v["status"] in s]
     held, waiting, dup = by("held"), by("awaiting_approval"), by("duplicate")
-    pulled = by("existing", "deleted_in_workspace")
     ready = by("ready")
     check = [v for v in ready if v["checks"]]
     name = Path(str(bom)).name if bom else ""
@@ -131,9 +128,6 @@ def review_doc(items, bom=""):
                 for v in ready]
         sections.append({"id": "ready", "title": f"Ready ({len(ready)})",
                          "table": (["Part", "Status", "Symbol from", "Footprint from", "Cross-check", "KiCad and Altium"], rows)})
-    if pulled:
-        sections.append({"id": "a365", "title": f"Already in Altium 365 ({len(pulled)})",
-                         "table": (["Part", "Status"], [[v["name"], v["word"]] for v in pulled])})
     return {"title": f"Library review{': ' + name if name else ''}", "lead": lead, "next": nxt, "sections": sections,
             "details": []}
 
