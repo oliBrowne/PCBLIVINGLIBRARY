@@ -1297,6 +1297,28 @@ def parse_pages(s):
     return int(m.group(1)), int(m.group(2) or m.group(1))
 
 
+def _drop_links(pages):
+    """Take the link annotations off a reader's pages before they are copied (trim's retry); True when any was."""
+    gone = False
+    for pg in pages:
+        try:
+            annots = pg.get("/Annots")
+            if annots is None:
+                continue
+            annots = annots.get_object()
+            keep = [a for a in annots if a.get_object().get("/Subtype") != "/Link"]
+            if len(keep) != len(annots):
+                gone = True
+                from pypdf.generic import ArrayObject, NameObject
+                if keep:
+                    pg[NameObject("/Annots")] = ArrayObject(keep)
+                else:
+                    del pg["/Annots"]
+        except Exception:
+            continue
+    return gone
+
+
 def trim(data, pages):
     """Keep only pages a..b (a tuple, 1-based) or the listed 1-based pages (a list) (needs pypdf).
     Returns bytes, or None when pypdf is missing."""
@@ -1315,7 +1337,21 @@ def trim(data, pages):
         for i in keep:
             w.add_page(rd.pages[i - 1])
         buf = io.BytesIO()
-        w.write(buf)
+        try:
+            w.write(buf)
+        except Exception:
+            # a link inside the PDF that pypdf can't carry over: Espressif's ESP32-H2 datasheet (MCP test 2026-12-14)
+            # names a page whose box is an indirect object, and pypdf 7.4's link step fails on it ("object of type
+            # 'IndirectObject' has no len()"). The cut was refused, so all 68 pages went and the free read was shown
+            # the first six (cover, contents), not the package drawing on page 64. Links only jump between pages:
+            # the cut keeps the pages without them (a FreeText note, which is the page's own words, stays).
+            rd, w = pypdf.PdfReader(io.BytesIO(data)), pypdf.PdfWriter()
+            if not _drop_links([rd.pages[i - 1] for i in keep]):
+                raise
+            for i in keep:
+                w.add_page(rd.pages[i - 1])
+            buf = io.BytesIO()
+            w.write(buf)
     except DatasheetError:
         raise
     except Exception as e:                            # encrypted (password), truncated or damaged PDF
