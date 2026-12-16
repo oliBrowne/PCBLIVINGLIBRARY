@@ -480,7 +480,7 @@ it. If releases must be a person's, do not give the agent a shell on the account
 `save_rules` takes only harmless settings from an agent: naming, folders, BOM columns, symbol style, parameter
 names and defaults (not of a required parameter), supplier slots, the assembly / 3D body / silkscreen / designator
 layers, footprint density and `[style] apply`. A release gate may be made stricter. Everything else (model prices
-and profiles, the datasheet checks and folder, sources, providers, the shared store, where requests and keys go,
+and profiles, the datasheet checks and folder, sources, providers, where requests and keys go,
 spending limits) is refused: edit `ecadlib.toml` yourself, or use the rules page.
 
 ## Putting the library into KiCad or an Altium DbLib folder

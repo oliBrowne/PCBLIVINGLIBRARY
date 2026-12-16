@@ -5114,7 +5114,7 @@ def unsafe_download(url, public=False, resolve=True):
     resolves to is one of those (169.254.169.254.nip.io, localtest.me ...); names under .example / .test / .invalid
     are not looked up. public: a link a web search gave (no person chose it): a private network's address is refused
     too. resolve=False: the link's text only, no name lookup (a check that must not reach the network, e.g. of a
-    shared-store record a stranger wrote: a lookup would tell their DNS server who reads it).
+    link someone else wrote: a lookup would tell their DNS server who reads it).
     Limits (the best a check before the request can do): the lookup here is not the one the HTTP stack makes when it
     connects, so a name whose answer changes between the two (DNS rebinding) is not caught; and behind an HTTP proxy
     (HTTPS_PROXY) the proxy resolves the name itself, from its own network, so the answer here is only a guess at

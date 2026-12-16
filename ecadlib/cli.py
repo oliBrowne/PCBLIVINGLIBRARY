@@ -60,8 +60,6 @@ Every other command:
     ecadlib rebuild   LIB_DIR [--check]           rebuild a library from library.lock.json offline; report drift
     ecadlib testpack  --out DIR                   small Altium + KiCad test pack (6 parts) + CHECKLIST.md for a person to open
     ecadlib parity    plan.json [--kicad DIR] [--altium DIR] | pair A B | survey   KiCad and Altium files of every part match
-    ecadlib store     status|get|share|report ... shared parts store: look parts up, write records to share (sends nothing)
-    ecadlib store-repo ...                        for the people who run a shared store: check and merge record files
 
 `ecadlib <command> -h` shows that command's options. -q / --quiet prints only the outcome, -v / --verbose every
 detail; colour only on a terminal (NO_COLOR=1 or ECADLIB_COLOR=never turns it off). --debug (or ECADLIB_DEBUG=1) shows tracebacks instead of a
@@ -126,8 +124,6 @@ COMMANDS = {
     "rebuild": ("ecadlib.rebuild", "rebuild a library from its library.lock.json offline; --check reports any drift"),
     "parity": ("ecadlib.parity", "read back the KiCad and the Altium library and compare every part (pads, drills, 3D, pins, fields)"),
     "stdparts": ("ecadlib.stdparts", "standard packages and pinouts without Claude: resolve, list, bench vs KiCad, BOM coverage"),
-    "store": ("ecadlib.store_cli", "shared parts store: status, look a part up, write your parts to share (sends nothing), report one"),
-    "store-repo": ("ecadlib.store_cli:store_repo_main", "for the people who run a shared store: check and merge record files"),
 }
 
 
@@ -151,6 +147,10 @@ for _cmd, _what in (("assembly", "the JLCPCB assembly check and BOM / CPL export
 for _cmd, _what in (("agent", "the library agent"), ("agent-watch", "the library agent"), ("queue", "the library agent's queue"),
                     ("a365", "two-way Altium 365 sync (pull / status / reconcile; `ecadlib altium365 push` stays)")):
     REMOVED[_cmd] = f"{_what} is {_PARKED} (see CHANGELOG.md). The last code with it: {_ARCHIVE}"
+for _cmd in ("store", "store-repo"):                    # cut on 2026-12-15
+    REMOVED[_cmd] = ("the shared store of checked parts was removed from ecadlib on 2026-12-15 (see CHANGELOG.md); "
+                     "parts an older ecadlib built from it are held until you release them or build them again "
+                     "(`ecadlib librarian BOM --refresh PART`)")
 # Cut on 2026-12-15: upkeep's publishing (GitHub / GitLab issues and pull requests) and the [notify] webhooks.
 REMOVED["notify"] = ("the [notify] webhook notifications (Slack, Teams, JSON) were removed on 2026-12-15 (see CHANGELOG.md); "
                      "`ecadlib upkeep` writes its report (.md and .json) and posts nothing. The last code with it: "

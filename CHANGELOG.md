@@ -81,29 +81,6 @@ a minor release may change command-line options and file formats.
   house column names, hidden sheets and columns left out, merged cells filled down, numbers as typed. `xlrd` (BSD-3,
   pure Python) is a new dependency for this; an older install says `pip install xlrd`. `ecadlib init` also learns
   from `.xls` BOMs and from an Altium DbLib's `.xls` table.
-- **Shared store of checked parts** (not switched on: there is no public store yet and no default address). With
-  `[store] url` set, the librarian looks each part up in the store first (by itself: it is never in `[sources] order`,
-  and with the url empty nothing changes, not even the rules hash). A
-  `confirmed` record (`[store] accept`, default `"confirmed"`; `"checked"` takes single-build records too, `"off"` never
-  asks) is drawn into the library and goes through the same release check as any part; its source reads
-  `store:<id>@r<rev>`, and a record made from the KiCad libraries keeps the KiCad licence, Library Credit and
-  NOTICE.txt. "Confirmed" means two builders drew the same whole part (pads, pins with their types, and the record's
-  `text_hash`: silk, fab, courtyard, text and symbol graphics), or a person signed that drawing off. A record not used
-  directly is a second opinion: different pads or pins hold the part and name both; the same pads and pins release
-  your own build only when the record is confirmed (reached through an `also` code or with no maker) and the two were
-  made independently (another kind of source, or a datasheet read by another AI model): a `checked` record's
-  agreement is only noted and releases nothing. A record is refused unless its footprint is plain (no zones, no BOM /
-  DNP / board-only flags, nothing but pads on copper, mask or paste, only the reference, value and one
-  `${REFERENCE}` text) and its symbol has no hidden or alternate pins; KiCad-library parts are cleaned to that shape.
-  A part that depends on the store (built from it, or released by its agreement) is held when the store withdraws,
-  disputes or drops the record, and also when the store cannot vouch for it: switched off ("release it yourself or
-  switch the store on"), or its withdrawn list unreadable with no copy younger than 30 days saved; a person's
-  `--allow` keeps it released, and parts that owe the store nothing never change. The librarian, every publisher and
-  `ecadlib upkeep` (a `store` check that runs by itself while a url is set or the plan has such a part) all check
-  this; a broken store file holds, never crashes. Store requests follow no redirect (the snapshot download only
-  GitHub's own, over https). New commands: `ecadlib store
-  status|get|share|report` (share writes record files and sends nothing; report builds a GitHub issue link) and
-  `ecadlib store-repo` for the people who run a store. Guide: [docs/shared-store.md](docs/shared-store.md).
 - **A datasheet with no package drawing gets the drawing its product page lists** (Neutrik's connectors in the
   110-part benchmark: the product sheet the BOM's page link gives has photos only, and the drawing is a PDF of its own
   on the same page). When the BOM links a maker's product page and the PDF it gave holds no drawing of the part's
@@ -395,12 +372,6 @@ From the 2026-11-23 code review. None of these was seen being used.
   line ("ID drain current VGS = 5 V" had confirmed D on pin 5). A pin's active-low bar is taken from its own row in
   the PDF (bars printed letter by letter, "#1" pin numbers, a bar over a name with a small subscript after it), and
   is only ever added.
-- **Shared store (still switched off): a snapshot is dated by when the store made it**, not by its download. One
-  made more than 9 days ago, or with no date, builds no part.
-- **Shared store: only two datasheet reads by two different AI models, from two contributors, confirm a part**, and
-  only when both builds attest the same sources, spec and package with an ecadlib new enough. Standard-table and
-  KiCad parts are always built on your computer and only compared with the store. A new store counts its
-  maintainers' evidence only, and its workflows pin actions by commit.
 
 - **Symbol checks, from a property-based fuzz hunt (2026-12-06).** With `[symbols] stack_power` on, a supply's side
   letter was dropped: an isolator's GND_B was hidden onto the net GND and VCC_B stacked on VCC. They are now kept
@@ -926,6 +897,13 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   `ecadlib rebuild` reports that the library rules changed.
 
 ### Removed
+
+- **The shared store of checked parts** (it was never switched on: there was no public store). `ecadlib store`,
+  `ecadlib store-repo`, the `[store]` settings, the store as a source, its upkeep check and the MCP `store` source are
+  gone. An old `ecadlib.toml` with a `[store]` section or `"store"` in `[sources] order` still loads, with a one-line
+  note that they are ignored (an order that named only the store builds with the usual sources). A part an older
+  ecadlib built from the store, or released because a store record agreed with it, is held until you release it
+  yourself or build it again (`ecadlib librarian BOM --refresh PART`).
 
 - **Leftovers of parked and cut features.** Altium 365 pull and the library agent were parked on 2026-10-19 (branch
   `parked/agent-and-a365-pull`) and price and stock tracking was cut, but code for them stayed on main: the plan

@@ -1,4 +1,5 @@
-"""Findings of the 2026-11-25 full code review, datasheet checks and shared store. Plain functions, no pytest needed:
+"""Findings of the 2026-11-25 full code review, datasheet checks (the shared store's finding went with the store on
+2026-12-15). Plain functions, no pytest needed:
 python3 -m tests.run_all test_review1125_checks"""
 from ecadlib import pin_drawing as PD
 from tests.fixtures_lite import lite
@@ -29,50 +30,6 @@ def test_a_blank_drawing_label_does_not_confirm_a_symbol_nc():
     sym = [("1", "VIN"), ("2", "GND"), ("3", "NC"), ("4", "OUT")]
     assert PD.compare("other", sym, {"1": "VIN", "2": "GND", "3": "", "4": "OUT"})
     assert PD.compare("other", sym, {"1": "VIN", "2": "GND", "3": "NC", "4": "OUT"}) == []
-
-
-def test_a_lift_is_taken_back_when_its_record_is_no_longer_confirmed():
-    # review 2026-11-25 (r5 M1): a hold lifted by a confirmed record stayed lifted after the maintainers narrowed who
-    # may confirm and the record dropped to checked; a part built from it was held
-    import json
-    import tempfile
-    from pathlib import Path
-    from ecadlib import datasheet as D, librarian as L, store_client as SC, store_record as SR, store_repo as SRP
-    quiet = lambda *a, **k: None
-    resolve, D._resolve = D._resolve, (lambda host: [])
-    try:
-        d = Path(tempfile.mkdtemp(prefix="r1125-store-"))
-        (d / "bom.csv").write_text("Designator,Qty,Value,Footprint,Manufacturer,Mfr. Part #,Description\n"
-                                   "R1,1,10k,0603,Yageo,RC0603FR-0710KL,RES 10k 1% 0603\n", encoding="utf-8")
-        items = {i["name"]: i for i in L.run(d / "bom.csv", out=d / "out", sources=["standard"], offline=True,
-                                             cache=d / "cache", rules={}, log=quiet)}
-        it = items["RES-0603-10k"]
-        from tests.test_store_record import as_read              # (two datasheet reads by two reader models: the
-        rec = SR.merge(as_read(SR.from_item(it, d / "out", by="alice", at="2026-11-23T10:00:00Z"), "model-a"),   # only
-                       as_read(SR.from_item(it, d / "out", by="mallory", at="2026-11-24T10:00:00Z"), "model-b"))
-        root = d / "store"                                        # builds that confirm; a new store trusts only its
-        SRP.init(root, maintainers=("maint",), log=quiet)         # maintainers, so both names are added first)
-        meta = json.loads((root / "store.json").read_text())
-        (root / "store.json").write_text(json.dumps(dict(meta, trusted=["alice", "mallory"])))
-        (d / "rec.json").write_text(json.dumps(rec))
-        SRP.add(root, [d / "rec.json"], maintainer=True, log=quiet)
-        h = SC.Store(str(root)).lookup("Yageo", "RC0603FR-0710KL")
-        assert h.level == "confirmed"
-        lifted = {"name": "B", "source": {"symbol": "datasheet:https://x.example/a.pdf",
-                                          "footprint": "datasheet:https://x.example/a.pdf"},
-                  "store_check": {"result": "agreed", "key": h.key, "key_id": h.key_id, "rev": h.rev,
-                                  "lifted": ["datasheet reader output (unconfirmed): check pads"]}}
-        assert not SC.problems(lifted, SC.Store(str(root)))
-        meta = json.loads((root / "store.json").read_text())
-        meta["trusted"] = ["alice"]                                   # mallory no longer counts: only checked
-        (root / "store.json").write_text(json.dumps(meta))
-        got = [w for _, w in SC.problems(lifted, SC.Store(str(root)))]   # before the index is made again: the
-        assert got and "only a confirmed record lifts" in got[0], got     # record's own level, as lookup reads it
-        SRP.index(root, log=quiet)
-        got = [w for _, w in SC.problems(lifted, SC.Store(str(root)))]
-        assert got and "only a confirmed record lifts" in got[0], got
-    finally:
-        D._resolve = resolve
 
 
 def test_a_service_url_is_read_as_the_http_client_reads_it():
