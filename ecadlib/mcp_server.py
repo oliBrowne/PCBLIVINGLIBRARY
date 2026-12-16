@@ -466,8 +466,7 @@ TOOLS = [
                     "and the library folders exist. Each check is OK / WARN / FAIL with a fix hint.",
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "list_plugins",
-     "description": "Installed part-source and exporter plugins, the part-source order ([providers] order) and the "
-                    "[notify] webhook targets (their environment variable names and whether set; never the URLs).",
+     "description": "Installed part-source and exporter plugins and the part-source order ([providers] order).",
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "plugin_export",
      "description": "Run an exporter plugin on the librarian plan of a BOM; files go to <workspace>/exports/<name>/.",
@@ -1494,8 +1493,10 @@ def _rule_paths(text, name="ecadlib.toml"):
 
 
 ENDPOINT_KEYS = {"provider", "base_url", "api_key_env", "endpoints",
-                 "git_host", "github_repo", "gitlab_project",          # where `ecadlib upkeep --github` / forge send a token
-                 "targets",                                            # [notify] webhooks (url_env / token_env)
+                 # upkeep's GitHub / GitLab publishing and the [notify] webhooks were removed on 2026-12-15 and this
+                 # ecadlib ignores these keys, but an older ecadlib reading the same file would still send a token
+                 # or post where they say: an agent still may not write them
+                 "git_host", "github_repo", "gitlab_project", "targets",
                  "max_cost_usd", "ask_above_usd"}                      # the money limits the person set
 
 
@@ -1541,8 +1542,9 @@ def _rules_text(f):
 
 def _check_endpoints(ws, text):
     """save_rules from an agent may not change where requests go: the stored API key or token would follow the
-    request to any URL (also a later `ecadlib upkeep --github` run by the person). The person edits base_url, provider,
-    the *_env / *_api / *_url settings, [notify] targets and the cost limits themselves."""
+    request to any URL (also a later run of an older ecadlib that still publishes upkeep to GitHub / GitLab or posts
+    [notify] webhooks). The person edits base_url, provider, the *_env / *_api / *_url settings, the old [agent] git
+    host and [notify] targets and the cost limits themselves."""
     from .rules import DEFAULTS, RulesError
     f = ws.rules_in_use() or ws.rules_file()        # the settings in force: `ecadlib init` puts ecadlib.toml beside
     try:                                             # the workspace, and a new workspace file would hide all of it

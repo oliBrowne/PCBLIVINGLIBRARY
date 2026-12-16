@@ -66,10 +66,10 @@ descriptions, value formats and parameters. `ecadlib dedupe` finds the same part
 
 **6. Keep it alive.** Once a part is released, no library update can change it behind your back: a change to pins,
 pads or the part's identity waits for a person, who sees it in plain words ("pad 5 removed; pad SH added"). `ecadlib
-upkeep` runs as a weekly job in your library's repo and reports only what is new, as one GitHub issue or a pull
-request: parts going NRND, last-time-buy or obsolete, stock running out, KiCad sources that changed upstream, and
-drift between your plan and the Altium 365 workspace. `library.lock.json` lets a later version of ecadlib rebuild the
-same library and report any drift.
+upkeep` runs as a weekly job in your library's repo and reports only what is new, in one report: parts going NRND,
+last-time-buy or obsolete, stock running out, KiCad sources that changed upstream, and drift between your plan and
+the Altium 365 workspace. `library.lock.json` lets a later version of ecadlib rebuild the same library and report any
+drift.
 
 <p align="center">
   <img alt="A held part in the web UI: the datasheet read and the standard package table disagree on pin pitch, so nothing was written; the panel says why and what to do next" src="docs/ui-held-part.png" width="100%">
@@ -300,13 +300,13 @@ every part before you build a board with it, released or not.
 
 ```
 ecadlib part status ecadlib_workspace/librarian/my_bom/plan.json   # released parts with a change waiting for a person
-ecadlib upkeep ecadlib_workspace/librarian/my_bom/plan.json --github issue   # lifecycle, KiCad upstream, A365 drift
+ecadlib upkeep ecadlib_workspace/librarian/my_bom/plan.json                  # lifecycle, KiCad upstream, A365 drift
 ecadlib style check ecadlib_workspace/librarian/my_bom/plan.json             # how far new parts are from your style (after `ecadlib style learn`)
 ```
 
 [`examples/upkeep.yml`](examples/upkeep.yml) is a ready-to-copy weekly GitHub Actions job for your library repo. See
 [change control](docs/change-control.md) and
-[keeping the library current](docs/librarian.md#upkeeppy-weekly-upkeep-one-issue-or-pr).
+[keeping the library current](docs/librarian.md#upkeeppy-weekly-upkeep-one-report).
 
 ## How far to trust it
 
@@ -321,7 +321,7 @@ What has been measured so far:
 | **Public BOMs in bulk**, no keys and no AI | 1,552 BOM files from 1,301 open-source hardware projects on GitHub, 2026-11-22: no crashes (one run stopped on a footprint name, now fixed) | A stress test of BOM reading, not an accuracy number. With fake BOMs in the same formats, it found three ways a part could be built wrong (a resistor value that disagreed with its part number, a chip size read as a value, a part number's size under a footprint name of another size); all three are held now (PR #285). With the KiCad source on 150 of the BOMs, the 68 ready ICs, connectors and switches were checked by hand and none was wrong. |
 | Footprint generator (replay check) | 328 / 331 on every pull request | Given a correct package description, the generator draws the right pads. It does not test datasheet reading. |
 | Altium Designer 26 | Tried | The generated libraries, the ecadlib menu and parts released to Altium 365. Older Altium versions are untested. |
-| Keeping it current (lifecycle, KiCad upstream, Altium 365 drift, upkeep) | Offline tests; the KiCad upstream check run live | The distributor, Nexar and GitHub calls are tested against their documented responses, not yet on a real library over months. |
+| Keeping it current (lifecycle, KiCad upstream, Altium 365 drift, upkeep) | Offline tests; the KiCad upstream check run live | The distributor and Nexar calls are tested against their documented responses, not yet on a real library over months. |
 
 ## Where it's going
 

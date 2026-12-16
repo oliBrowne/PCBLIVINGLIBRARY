@@ -38,7 +38,7 @@ Every other command:
     ecadlib where-used --projects DIR... [--part X] [--plan plan.json]   which projects use which library part
     ecadlib part      status|show|diff|history|approve|reject|revert [LIBRARY]   change control for released parts
     ecadlib step-gen  SPEC.json|FOOTPRINT -o x.step   package-shaped 3D model (STEP); --check FILE.step validates
-    ecadlib upkeep    PLAN|BOM [--checks ...] [--apply] [--github issue|pr]   weekly checks, only what is new, one issue/PR
+    ecadlib upkeep    PLAN|BOM [--checks ...] [--apply]   weekly checks, only what is new, one report
     ecadlib symbol    PINS.csv|PART -o x.SchLib [--preview x.svg]   big-chip symbol with pins grouped by function
     ecadlib visual-check PART|x.kicad_mod --datasheet DS.pdf [--pages 3,7-8]   Claude compares our drawings with the datasheet
     ecadlib doctor    [--workspace W] [--lib DIR] [--json]   check Python, packages, API keys, ecadlib.toml, folders
@@ -46,7 +46,6 @@ Every other command:
     ecadlib status    [--workspace W] [--json]    one-screen summary of a workspace: parts, held, sign-off, last runs
     ecadlib completion bash|zsh|fish              shell completion script (e.g. ecadlib completion bash > ~/.ecadlib.bash)
     ecadlib plugins   list|export NAME PLAN -o DIR   installed part-source / exporter plugins (Python entry points)
-    ecadlib notify    show|test [--event E]       [notify] webhooks (Slack, Teams, JSON): targets, send a test message
     ecadlib kicad-dblib plan.json -o DIR --name LIB [--export]   KiCad database library (.kicad_dbl + SQLite)
     ecadlib kicad-install DIR [--name LIB] [--uninstall]   put a kicad-export library into KiCad itself (every project sees it)
     ecadlib export-parts plan.json --format csv|json|xlsx [-o F]   parts table with stable columns (PLM / ERP)
@@ -101,7 +100,7 @@ COMMANDS = {
     "confirm": ("ecadlib.confirm", "answer what your assistant asked for over MCP and only you can grant: a release anyway, a sign-off, a paid run"),
     "dedupe": ("ecadlib.dedupe", "find and merge duplicate parts, footprints and symbols"),
     "step-gen": ("ecadlib.step_gen", "package-shaped STEP 3D models from a package spec or footprint name"),
-    "upkeep": ("ecadlib.upkeep", "weekly lifecycle / upstream / A365 checks; new changes as one issue or PR"),
+    "upkeep": ("ecadlib.upkeep", "weekly lifecycle / upstream / A365 checks; new changes in one report"),
     "project": ("ecadlib.altium_project", "BOM straight from an Altium project (.PrjPcb / .SchDoc / ActiveBOM)"),
     "where-used": ("ecadlib.altium_project:where_used_main", "which projects use which library part, and flags"),
     "part": ("ecadlib.change_cli", "change control: held changes to released parts, diff, history, approve / reject / revert"),
@@ -112,7 +111,6 @@ COMMANDS = {
     "status": ("ecadlib.ws_status", "one-screen summary of a workspace: parts, held, waiting for sign-off, last runs"),
     "completion": ("ecadlib.completion", "shell completion script for bash, zsh or fish"),
     "plugins": ("ecadlib.plugins", "installed part-source and exporter plugins; run an exporter on a plan"),
-    "notify": ("ecadlib.notify", "webhook notifications ([notify]): show targets, send a test message"),
     "kicad-install": ("ecadlib.kicad_install", "install a kicad-export library into KiCad's own symbol / footprint tables and path variables"),
     "kicad-dblib": ("ecadlib.kicad_dblib", "KiCad database library: .kicad_dbl (ODBC) + SQLite parts table from a plan"),
     "export-parts": ("ecadlib.parts_export", "parts table with stable columns as CSV / JSON / XLSX for PLM / ERP imports"),
@@ -153,6 +151,10 @@ for _cmd in ("store", "store-repo"):                    # cut on 2026-12-15
     REMOVED[_cmd] = ("the shared store of checked parts was removed from ecadlib on 2026-12-15 (see CHANGELOG.md); "
                      "parts an older ecadlib built from it are held until you release them or build them again "
                      "(`ecadlib librarian BOM --refresh PART`)")
+# Cut on 2026-12-15: upkeep's publishing (GitHub / GitLab issues and pull requests) and the [notify] webhooks.
+REMOVED["notify"] = ("the [notify] webhook notifications (Slack, Teams, JSON) were removed on 2026-12-15 (see CHANGELOG.md); "
+                     "`ecadlib upkeep` writes its report (.md and .json) and posts nothing. The last code with it: "
+                     "pip install \"git+https://github.com/oliBrowne/PCBLIVINGLIBRARY@a1123a0d\"")
 
 
 def _pipe_gone(e):

@@ -22,7 +22,7 @@ class Reader:
     out = "/nonexistent"
 
 
-def _run(monkeypatch, via, filed):
+def _run(monkeypatch, via, filed, drawn=lambda: {}):
     second = {"source": "second read", "against": "a second read", "status": "agreed", "compared": list(AGREED),
               "agreed": list(AGREED), "disagreed": [], "not_compared": []}
     if via:
@@ -36,7 +36,7 @@ def _run(monkeypatch, via, filed):
     res = {"spec": dict(SOIC), "symbol": {"pins": PINS}, "sidecar": side}
     cc = CC.run(Reader(), {"part": "X", "data": None}, res, "m")
     res = dict(res, cross_check=cc, needs_review=[FILED] if filed else [])
-    return cc, L.read_confirmed(res, {"data": None}, ["footprint", "symbol"], drawn=lambda: {})
+    return cc, L.read_confirmed(res, {"data": None}, ["footprint", "symbol"], drawn=drawn)
 
 
 @lite
@@ -53,11 +53,28 @@ def test_as_it_does_with_an_independent_second_read(monkeypatch):
     assert why is None, why
 
 
+DRAWING = {"status": "agreed", "why": "8 pin names agree with the pinout drawing", "pages": [3], "via": "assistant"}
+
+
 @lite
 def test_pins_the_datasheet_names_are_still_released_flagged(monkeypatch):
-    cc, why = _run(monkeypatch, "assistant", filed=False)
+    cc, why = _run(monkeypatch, "assistant", filed=False, drawn=lambda: dict(DRAWING))
     assert cc.get("pins_reads") == "agreed", cc
     assert why and "pin names agree with " + L.AGREEING in why, why
+    assert "8 pin names agree with the pinout drawing (PDF page 3)" in why, why
+
+
+@lite
+def test_but_only_once_the_pinout_drawing_agrees_too(monkeypatch):
+    # Oliver 2026-12-15: two agreeing reads go back through the pinout drawing check, as any part with no pin table does
+    for d in ({}, {"status": "disagreed", "why": "pin 3 is VCC in the drawing"}, {"status": "waiting", "why": "asked"},
+              {"status": "unchecked", "why": "no pinout drawing found"}, None):
+        cc, why = _run(monkeypatch, "assistant", filed=False, drawn=lambda: d)
+        assert cc.get("pins_reads") == "agreed", cc
+        assert why is None, (d, why)
+    cc = _run(monkeypatch, "assistant", filed=False)[0]
+    res = {"spec": dict(SOIC), "symbol": {"pins": PINS}, "cross_check": cc, "needs_review": []}
+    assert L.read_confirmed(res, {"data": None}, ["footprint", "symbol"]) is None   # no drawing check at all: held
 
 
 if __name__ == "__main__":

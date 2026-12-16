@@ -133,20 +133,13 @@ DEFAULTS = {
                   "spi", "can", "eth", "ports", "other_out", "nc", "ground", "ep"],
         "sides": {},                           # group -> left | right | top | bottom (overrides)
     },
-    "agent": {                                 # the library agent is parked on a branch; what stays here is used by
-        "github_repo": "",                     # `upkeep --github` (owner/name; "" = from the origin remote)
-        "github_token_env": "GITHUB_TOKEN", "github_api": "https://api.github.com",
-    },
+    "agent": {},                               # the library agent is parked on a branch; [agent.proof] stays (below)
 }
 # [agent.proof]: ecadlib.visual_check (`ecadlib visual-check`). Empty model / effort / api_key_env = use [datasheet].
 DEFAULTS.setdefault("agent", {})["proof"] = {"model": "", "effort": "", "api_key_env": "", "max_cost_usd": 0.0,
                                              "fail_on": ["error"], "max_pages": 6, "dpi": 200}
 SUB_RANGE = {("agent", "proof", "max_pages"): (1, 100), ("agent", "proof", "dpi"): (50, 400)}
-# GitLab merge requests instead of GitHub PRs for `upkeep` (ecadlib.forge); "auto" picks by the origin remote
-DEFAULTS["agent"].update({"git_host": "auto", "gitlab_project": "", "gitlab_token_env": "GITLAB_TOKEN",
-                          "gitlab_api": "https://gitlab.com/api/v4"})
-# [notify]: webhooks (ecadlib.notify); [providers]: order and choice of part sources incl. plugins (ecadlib.plugins)
-DEFAULTS["notify"] = {"targets": [], "retries": 3, "timeout_s": 10, "backoff_s": 2.0}
+# [providers]: order and choice of part sources incl. plugins (ecadlib.plugins)
 # [ai]: bring your own model (ecadlib.llm): provider, model, endpoint, key variable, guide rails. Defaults = Claude as before.
 from . import llm as _LL
 DEFAULTS["ai"] = {k: (dict(v) if isinstance(v, dict) else v) for k, v in _LL.DEFAULTS.items()}
@@ -174,7 +167,7 @@ INT_RANGE = {("parameters", "supplier_slots"): (0, 9),
              ("symbols", "layout_pins"): (0, 100_000), ("symbols", "split_pins"): (0, 100_000), ("symbols", "unit_pins"): (8, 10_000),
              ("symbols", "pin_length"): (50, 1000), ("symbols", "grid"): (50, 100), ("datasheet", "auto_pages"): (0, 600), ("datasheet", "page_budget"): (0, 600),
              ("datasheet", "max_attempts"): (1, 10), ("datasheet", "web_search_max_uses"): (0, 10), ("datasheet", "handoff_wait_s"): (10, 3600),
-             ("notify", "retries"): (0, 10), ("change", "approvers"): (1, 9), ("notify", "timeout_s"): (1, 120)}
+             ("change", "approvers"): (1, 9)}
 BOM_FIELDS = ("mpn", "manufacturer", "lcsc", "qty", "designator", "value", "footprint", "description", "libref", "dnp", "datasheet")
 
 
@@ -301,6 +294,7 @@ def load(path=None, start="."):
         except MG.SchemaTooNew as e:
             raise RulesError(str(e)) from None
     validate(raw, where)
+    raw = _drop_publishing(raw, where)          # removed 2026-12-15: ignored, with a note
     out = merge(DEFAULTS, {k: v for k, v in raw.items() if not k.startswith("_") and k != "store"})
     out["_file"] = "" if isinstance(path, dict) else where
     out["_set"] = sorted(f"{s}.{k}" for s, v in raw.items() if isinstance(v, dict) and not s.startswith("_") for k in v)
@@ -352,6 +346,31 @@ REMOVED_KEYS = {("release", "eagle"), ("release", "easyeda"),
                                          "datasheet_batch", "manufacturer_aliases"))}
 REMOVED_SECTIONS = {"sim", "hub", "assembly",         # cut on 2026-10-19: an old file with them loads, they are ignored
                     "store"}                            # the shared store, cut on 2026-12-15 (ignored with a note)
+# Cut on 2026-12-15: upkeep's publishing to GitHub / GitLab ([agent] keys) and the [notify] webhooks. An old file with
+# them loads; they are left out of the loaded rules, with a one-line note (once per file) on stderr.
+PUBLISHING_KEYS = {("agent", k) for k in ("github_repo", "github_token_env", "github_api", "git_host", "gitlab_project",
+                                          "gitlab_token_env", "gitlab_api")}
+PUBLISHING_SECTIONS = {"notify"}
+REMOVED_KEYS |= PUBLISHING_KEYS
+REMOVED_SECTIONS |= PUBLISHING_SECTIONS
+_NOTED = set()
+
+
+def _drop_publishing(raw, where):
+    """raw without the 2026-12-15 publishing settings; says once per file (on stderr) which it ignored."""
+    gone = [f"[{s}]" for s in sorted(PUBLISHING_SECTIONS) if s in raw]
+    ag = raw.get("agent") if isinstance(raw.get("agent"), dict) else {}
+    gone += [f"agent.{k}" for s, k in sorted(PUBLISHING_KEYS) if k in ag]
+    if not gone:
+        return raw
+    if where not in _NOTED:
+        _NOTED.add(where)
+        print(f"note: {where}: {', '.join(gone)} ignored: upkeep's GitHub / GitLab publishing and the [notify] webhooks "
+              "were removed on 2026-12-15 (you can delete these lines)", file=sys.stderr)
+    out = {k: v for k, v in raw.items() if k not in PUBLISHING_SECTIONS}
+    if ag:
+        out["agent"] = {k: v for k, v in ag.items() if ("agent", k) not in PUBLISHING_KEYS}
+    return out
 
 
 def _check_param_names(where, names):
@@ -395,10 +414,6 @@ def validate(raw, where="ecadlib.toml"):
             if sec == "ai" and k in DEFAULTS["ai"]:      # checked by ecadlib.llm.validate below
                 continue
             if (sec, k) in REMOVED_KEYS:                # left from an older ecadlib; ignored
-                continue
-            if (sec, k) == ("notify", "targets"):
-                from .notify import check_targets
-                check_targets(where, v, _err)
                 continue
             if (sec, k) == ("datasheet", "download"):     # "auto", "plain" or a list of ways; checked below
                 continue
@@ -547,24 +562,6 @@ def validate(raw, where="ecadlib.toml"):
         except ValueError as e:
             raise RulesError(str(e)) from None
     _check_symbols(where, raw.get("symbols") or {})
-    ag = raw.get("agent") or {}
-    if ag.get("github_token_env") and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", ag["github_token_env"]):
-        _err(where, "agent.github_token_env", "must be the NAME of an environment variable (never the token itself)")
-    if ag.get("github_repo") and not re.fullmatch(r"[\w.-]+/[\w.-]+", ag["github_repo"]):
-        _err(where, "agent.github_repo", f"= {ag['github_repo']!r}: must be owner/name")
-    if "github_api" in ag and not str(ag["github_api"]).startswith("https://"):
-        _err(where, "agent.github_api", "must be an https:// URL")
-    if "git_host" in ag and ag["git_host"] not in ("auto", "github", "gitlab"):
-        _err(where, "agent.git_host", f"= {ag['git_host']!r}: must be auto, github or gitlab")
-    if ag.get("gitlab_token_env") and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", ag["gitlab_token_env"]):
-        _err(where, "agent.gitlab_token_env", "must be the NAME of an environment variable (never the token itself)")
-    if ag.get("gitlab_project") and not re.fullmatch(r"\d+|[\w.-]+(/[\w.-]+)+", ag["gitlab_project"]):
-        _err(where, "agent.gitlab_project", f"= {ag['gitlab_project']!r}: must be group/name (subgroups allowed) or a numeric id")
-    if "gitlab_api" in ag and not re.fullmatch(r"https://[^\s/]+(/[^\s]*)?/api/v4/?", str(ag["gitlab_api"])):
-        _err(where, "agent.gitlab_api", "must be an https:// URL ending in /api/v4 (e.g. https://gitlab.example.com/api/v4)")
-    nf = raw.get("notify") or {}
-    if "backoff_s" in nf and nf["backoff_s"] > 60:
-        _err(where, "notify.backoff_s", "must be 60 seconds or less")
     for x in (raw.get("providers") or {}).get("order", []):
         if not re.fullmatch(r"[A-Za-z0-9_.-]+", x):
             _err(where, "providers.order", f"has {x!r}: provider names are letters, digits, _ . -")
@@ -1076,16 +1073,7 @@ HELP = {
     "symbols.resistor": "us: zigzag resistor symbol (ANSI, default) | iec: box resistor symbol (IEC 60617)",
     "symbols.split_pins": "more pins than this: a multi-part symbol (power part + signal parts); 0 = one part always",
     "symbols.stack_power": "none (default: every pin its own end) | stack (one pin shown, the rest on top of it) | hide (the rest hidden, tied by name)",
-    "agent": "GitHub / GitLab settings for `ecadlib upkeep --github | --gitlab` (the library agent that also used them is "
-             "parked on a branch); [agent.proof] is the visual check's model",
-    "agent.github_token_env": "name of the environment variable with the GitHub token; the token itself never goes in this file",
-    "agent.git_host": "auto (GitLab when origin is on a gitlab* host or the gitlab_api host, else GitHub) | github | gitlab",
-    "agent.gitlab_api": "GitLab REST v4 base URL; self-hosted: https://gitlab.example.com/api/v4",
-    "agent.gitlab_project": "group/name or numeric id (\"\" = from the origin remote)",
-    "agent.gitlab_token_env": "name of the environment variable with the GitLab token (api scope); never the token itself",
-    "notify": "Webhooks when upkeep has news: [[notify.targets]] name, type = slack|teams|json, url_env = NAME "
-              "of the env var holding the URL, events = upkeep_changes|lifecycle (default all), "
-              "token_env (json only); retries with backoff, never stops the run",
+    "agent": "[agent.proof] is the visual check's model (the library agent is parked on a branch)",
     "providers": "Part sources for triage / librarian / UI, in order, including plugins (ecadlib.providers entry points); "
                  "[] = each command's built-in default (the official Nexar / DigiKey / Mouser APIs first, then EasyEDA); "
                  "unofficial = true lets in the undocumented EasyEDA and JLCPCB search endpoints (default true, always after the official APIs; false keeps them out; `ecadlib init` asks); "

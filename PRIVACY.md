@@ -14,8 +14,6 @@ ecadlib.
 | The Internet Archive (archive.org, web.archive.org) | A part's datasheet link, when it is a public web link | Only when none of the part's datasheet links gave a PDF (a dead link, or a site that refused the download). Never a link to your own network, an intranet name, or a link holding a user name, key or signature | Set `archive = false` under `[datasheet]` |
 | DigiKey (api.digikey.com), Mouser (api.mouser.com), Nexar (api.nexar.com, with its sign-in at identity.nexar.com), SnapMagic, SamacSys | Part numbers, with your key | Only if you set that service's key: when a part search runs, and one test search for a well-known part when you check the key on the setup page | Do not set the key |
 | Altium 365 (through Nexar: api.nexar.com, files.nexar.com, and the sign-in at identity.nexar.com) | The parts you push, with your token. Other Altium 365 commands send your token with a request for your workspaces or their components | Only when you push to Altium 365 or run another Altium 365 command (`ecadlib nexar signin`, `ecadlib altium365 workspaces`, `ecadlib lifecycle --a365`) | Do not set `NEXAR_TOKEN` and do not sign in |
-| GitHub (api.github.com), or GitLab (gitlab.com or the GitLab server you name) | Upkeep issues or pull / merge requests, with your token | Only if you run `ecadlib upkeep --github` or `--gitlab` | Leave out `--github` and `--gitlab` |
-| A webhook you configure | Short notifications | Only if you set `[notify]` | Leave `[notify]` empty |
 
 Bug reports are never sent by ecadlib. When ecadlib hits an error it did not expect (a bug, not a wrong path or a bad
 setting), it saves the error on your computer, in the `crashes` folder next to your stored keys (`%APPDATA%\ecadlib`
