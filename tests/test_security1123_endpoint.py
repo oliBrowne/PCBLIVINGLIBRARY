@@ -124,7 +124,7 @@ def test_26_kicad_window_never_takes_a_program_from_the_project_folder(tmp_path,
 @lite
 def test_26_ecadlib_never_starts_a_git_that_lies_in_the_current_folder(tmp_path, monkeypatch):
     import os
-    from ecadlib import approvals, progpath as PP, upkeep, altium_dblib_sync as DS, pdf_render
+    from ecadlib import approvals, progpath as PP, store_repo as SR, altium_dblib_sync as DS, pdf_render
     proj = _received_project(tmp_path)
     _program_file(proj, "svn", "gh", "pdftoppm", "tasklist", "powershell")
     marker = tmp_path / "ran.txt"
@@ -143,7 +143,8 @@ def test_26_ecadlib_never_starts_a_git_that_lies_in_the_current_folder(tmp_path,
         assert "git" in str(e)
     assert PP.resolved([str(proj / "git"), "x"]) == [str(proj / "git"), "x"]      # a path someone gave is theirs
     assert approvals._git("user.name") == ""
-    assert upkeep.default_runner(["git", "--version"])[0] == 127 and upkeep.default_runner(["gh", "--version"])[0] == 127
+    # upkeep's git / gh runner went with its GitHub publishing (2026-12-15); store-repo's git is the one that runs git now
+    assert SR._git(proj, "--version") is None
     assert DS.run_cmd(["svn", "info"]).returncode == 127
     assert pdf_render._pdftoppm() is None
     assert not marker.exists(), marker.read_text()
@@ -152,8 +153,8 @@ def test_26_ecadlib_never_starts_a_git_that_lies_in_the_current_folder(tmp_path,
     got = PP.find("git")
     if got:
         assert os.path.isabs(got) and os.path.dirname(os.path.realpath(got)) != os.path.realpath(str(proj)), got
-        code, out, _ = upkeep.default_runner(["git", "--version"])
-        assert code == 0 and "planted" not in out, out
+        out = SR._git(proj, "--version")
+        assert out and "planted" not in out and out.startswith("git version"), out
     assert not marker.exists(), marker.read_text()
 
 

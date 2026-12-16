@@ -24,19 +24,24 @@ Baseline on main (2026-12-15, no PDFs given, the run CI makes):
 
 | Outcome | Parts |
 |---|---|
-| released, right | 7 (1 by the maker's own land: TPS54560DDAR) |
+| released, right | 3 |
 | released, wrong | 0 |
-| held, the read was right (a false hold) | 11 (3 by the maker's own land) |
+| held, the read was right (a false hold) | 15 (4 by the maker's own land) |
 | held, the read was wrong | 0 |
 | not built | 12 |
 
-Released on two agreeing reads of your assistant: 5 parts, none wrong. Second read against the first read alone
+Released on two agreeing reads of your assistant: 1 part (SRP1265A-100M, a footprint only), none wrong. Until
+2026-12-15 evening it was 5: TPS54560DDAR, FUSB302BMPX, AP63205WU-7 and RP2040 had their symbols released on the two
+agreeing reads alone. Their symbols now also wait for the pinout drawing check, as any symbol with no pin table in
+the PDF's text does, and with no PDF there is no drawing to check. Second read against the first read alone
 (26 parts with reads): the 9 second reads that agreed all agreed with a right first read; of the 8 that disagreed, 5
 were with a first read that was right (the part was then not built), 1 with a wrong one (FH34SRJ: no mounting pin in
 the symbol), 2 where the first read alone builds nothing either. A run with the PDFs (`--pdfs DIR` or `--fetch-pdfs`,
-matched by SHA-256) takes about 6 minutes here and differs in two parts: AP63205WU-7 is not built (the land-page check
-reads the PDF), and ABM8-16.000MHZ-B2-T is released and right (its pin drawing read runs only with the PDF). It is a
-report only.
+matched by SHA-256) takes about 11 minutes here and is a report only: 5 released and right, 0 wrong, 12 held on a
+right read, 13 not built. There TPS54560DDAR's pins agree with the PDF's own pin table, ABM8-16.000MHZ-B2-T's
+recorded drawing read agrees, and AP63205WU-7 is not built (the land-page check reads the PDF). FUSB302BMPX and
+RP2040 are held because the set has no recorded drawing read for them; with your assistant connected, it is asked
+for one.
 
 ## Result of 2026-10-25: 87 of 110 parts right (79 %) on the parts it was tuned on
 

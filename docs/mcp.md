@@ -68,7 +68,9 @@ flagged in its review as "released on two agreeing reads by your assistant, not 
 reads came from the same assistant and the same PDF. Compare it with the datasheet when you can. To have such parts
 wait for your look instead, set `agreeing_reads = "hold"` under `[datasheet]`. A second read that disagrees always
 holds the part.
-A third kind of read, `pins`, asks what the pinout drawing shows, to confirm the symbol.
+A third kind of read, `pins`, asks what the pinout drawing shows, to confirm the symbol. When the PDF's text has no
+pin table that names the pins, a symbol is released on two agreeing reads only once that drawing read agrees too; a
+drawing that disagrees, or a drawing read not yet answered, holds it as it would hold any other part.
 A read of kind `wider` is a part asked again with more pages, because its answer left something out or failed a
 check. It is not asked when more pages cannot help: a maker's land that fails the land check on a page already read,
 or a read with more pages that fell short the same way. The part is then held with the reason and the page to look

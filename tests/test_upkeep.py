@@ -1,5 +1,5 @@
-"""Weekly upkeep (offline: every distributor, GitLab, Altium 365 and GitHub answer here is a FAKE; nothing real is
-called). Run:  python3 -m tests.test_upkeep"""
+"""Weekly upkeep (offline: every distributor, GitLab and Altium 365 answer here is a FAKE; nothing real is called).
+Run:  python3 -m tests.test_upkeep"""
 import copy, json, os, tempfile
 from pathlib import Path
 
@@ -178,211 +178,176 @@ def test_a365_drift_new_only():
         assert section(r3, "a365")["changes"][0]["was"] == "r1"
 
 
-# ------------------------------------------------------------------ GitHub (fake REST session, fake gh / git runner)
-class FakeResp:
-    def __init__(self, status, body=None):
-        self.status_code, self._body = status, body
-        self.content = b"" if body is None else json.dumps(body).encode()
-        self.text = self.content.decode()
+# ------------------------------------------------------------------ publishing (GitHub / GitLab, [notify]): removed 2026-12-15
+class NoNet:
+    """Every way out of the process shut: urllib, requests and the upkeep context's own HTTP. Records what was tried."""
+    def __init__(self):
+        self.tried = []
 
-    def json(self):
-        return self._body
+    def __enter__(self):
+        from unittest import mock
+        import requests, urllib.request
 
+        def stop(*a, **k):
+            self.tried.append(repr(a[:2])[:200])
+            raise OSError("no network in this test")
+        self._p = [mock.patch.object(urllib.request, "urlopen", stop), mock.patch.object(requests.Session, "request", stop)]
+        for p in self._p:
+            p.start()
+        return self
 
-class FakeSession:
-    def __init__(self, issues=()):
-        self.issues, self.calls = list(issues), []
-
-    def request(self, method, url, json=None, headers=None, timeout=None):
-        assert url.startswith("https://api.github.com/repos/me/lib/"), url
-        assert headers["Authorization"] == "Bearer ghs_x"
-        path = url.split("/repos/me/lib/", 1)[1]
-        self.calls.append((method, path, json))
-        if method == "GET" and path.startswith("issues?labels=ecadlib-upkeep"):
-            return FakeResp(200, self.issues)
-        if method == "POST" and path == "labels":
-            return FakeResp(422, {"message": "already_exists"})
-        if method == "POST" and path == "issues":
-            return FakeResp(201, {"number": 41, "html_url": "https://github.com/me/lib/issues/41"})
-        return FakeResp(200, {})
+    def __exit__(self, *exc):
+        for p in self._p:
+            p.stop()
 
 
-def _rep(new=2, applied=()):
-    return {"date": NOW2, "previous_run": NOW1, "input": "plan.json", "input_kind": "plan", "schedule": "weekly",
-            "new_changes": new, "applied_paths": list(applied), "state_dir": "s", "exit_code": 1 if new else 0,
-            "checks": [{"check": "lifecycle", "status": "ok", "reason": "", "notes": [], "resolved": [], "applied": [],
-                        "changes": [UK._change("EOL", f"P{i}", "Active", "Obsolete") for i in range(new)]}]}
+def _bom(d):
+    bom = Path(d) / "bom.csv"
+    bom.write_text(TS.BOM)
+    return bom
 
 
-def test_github_rolling_issue_rest():
-    s = FakeSession()
-    gh = UK.GitHub("me/lib", "ghs_x", session=s)
-    res = UK.publish(_rep(), "issue", gh)
-    assert res == {"kind": "issue", "action": "opened", "number": 41, "url": "https://github.com/me/lib/issues/41"}
-    posts = [(m, p) for m, p, _ in s.calls if m != "GET"]
-    assert posts == [("POST", "labels"), ("POST", "issues")], s.calls
-    body = s.calls[-1][2]
-    assert body["labels"] == ["ecadlib-upkeep"] and "| EOL | P0 |" in body["body"] and "2 new change(s)" in body["title"]
-
-    s = FakeSession([{"number": 9, "pull_request": {}}, {"number": 12, "html_url": "u12"}, {"number": 7, "html_url": "u7"}])
-    res = UK.publish(_rep(), "issue", UK.GitHub("me/lib", "ghs_x", session=s))
-    assert (res["action"], res["number"]) == ("updated", 7)                # oldest open issue, never the PR
-    assert [(m, p) for m, p, _ in s.calls] == [("GET", "issues?labels=ecadlib-upkeep&state=open&per_page=100"),
-                                               ("PATCH", "issues/7"), ("POST", "issues/7/comments")], s.calls
-    s = FakeSession()
-    assert UK.publish(_rep(0), "issue", UK.GitHub("me/lib", "ghs_x", session=s))["action"] == "none" and not s.calls
-    big = _rep(3000)
-    assert len(UK._body(big)) <= UK.BODY_MAX and "more in the JSON report" in UK._body(big)
-    try:
-        UK.GitHub(None, "ghs_x")
-        raise AssertionError("token without repo accepted")
-    except UK.GitHubError:
-        pass
-
-
-class FakeRunner:
-    """git and `gh api` stand-in: records argv, answers from a small script."""
-    def __init__(self, dirty=True, prs=(), email=False):
-        self.calls, self.dirty, self.prs, self.email = [], dirty, list(prs), email
-
-    def __call__(self, cmd, input=None, cwd=None):
-        self.calls.append((cmd, input))
-        if cmd[0] == "git":
-            a = cmd[1:]
-            if a[0] == "status":
-                return 0, " M lib/PcbLib/USB_C_16P.PcbLib\n" if self.dirty else "", ""
-            if a[0] == "rev-parse":
-                return 0, "main\n", ""
-            if a[:2] == ["config", "user.email"]:
-                return (0, "me@x\n", "") if self.email else (1, "", "")
-            return 0, "", ""
-        assert cmd[:3] == ["gh", "api", "-X"], cmd
-        method, path = cmd[3], cmd[4]
-        assert path.startswith("repos/{owner}/{repo}/"), path          # gh resolves the repo from the checkout
-        path = path.split("/", 3)[3]
-        if method == "GET" and path.startswith("pulls"):
-            return 0, json.dumps(self.prs), ""
-        if method == "GET" and path.startswith("issues"):
-            return 0, "[]", ""
-        if method == "POST" and path == "pulls":
-            return 0, json.dumps({"number": 5, "html_url": "https://github.com/me/lib/pull/5"}), ""
-        if method == "POST" and path == "labels":
-            return 1, "", "HTTP 422: already_exists"
-        if method == "POST" and path == "issues":
-            return 0, json.dumps({"number": 6}), ""
-        return 0, "{}", ""
-
-
-def test_github_pr_branch_with_gh_cli():
-    run = FakeRunner()
-    gh = UK.GitHub(runner=run)
-    assert gh.mode == "gh"
-    res = UK.publish(_rep(1, ["lib/PcbLib/USB_C_16P.PcbLib", "lib/manifest.json"]), "pr", gh, run)
-    assert res == {"kind": "pr", "action": "opened", "number": 5, "url": "https://github.com/me/lib/pull/5",
-                   "branch": "ecadlib/upkeep-2026-10-12"}, res
-    git = [c[1:] for c, _ in run.calls if c[0] == "git"]
-    assert ["switch", "-C", "ecadlib/upkeep-2026-10-12"] in git and ["switch", "main"] == git[-1], git
-    assert ["add", "--", "lib/PcbLib/USB_C_16P.PcbLib", "lib/manifest.json"] in git
-    commit = next(g for g in git if "commit" in g)
-    assert "user.name=ecadlib-upkeep" in commit                          # no git identity configured: a bot one
-    assert ["push", "--force-with-lease=refs/heads/ecadlib/upkeep-2026-10-12:", "-u", "origin", "ecadlib/upkeep-2026-10-12"] in git
-    assert not any(g[:1] == ["push"] and "--force" in g for g in git)    # never a blind force push
-    gha = [(c[3], c[4].split("/", 3)[3], json.loads(i) if i else None) for c, i in run.calls if c[0] == "gh"]
-    pr = next(x for x in gha if x[:2] == ("POST", "pulls"))[2]
-    assert (pr["head"], pr["base"]) == ("ecadlib/upkeep-2026-10-12", "main") and "## Applied" in pr["body"]
-    assert ("POST", "issues/5/labels", {"labels": ["ecadlib-upkeep"]}) in gha
-
-    run = FakeRunner(prs=[{"number": 3, "head": {"ref": "ecadlib/upkeep-2026-10-12"}, "html_url": "u3"}], email=True)
-    res = UK.publish(_rep(1, ["lib/x.PcbLib"]), "pr", UK.GitHub(runner=run), run)
-    assert (res["action"], res["number"]) == ("updated", 3)
-    assert not any("user.name=ecadlib-upkeep" in c for c, _ in run.calls)
-    assert ("PATCH", "pulls/3") in [(c[3], c[4].split("/", 3)[3]) for c, _ in run.calls if c[0] == "gh"]
-
-    run = FakeRunner(dirty=False)                                         # nothing to commit: the issue instead
-    res = UK.publish(_rep(1, ["lib/x.PcbLib"]), "pr", UK.GitHub(runner=run), run)
-    assert (res["kind"], res["action"], res["number"]) == ("issue", "opened", 6)
-    assert not any(c[1] == "switch" for c, _ in run.calls if c[0] == "git")
-    run = FakeRunner()
-    assert UK.publish(_rep(1), "pr", UK.GitHub(runner=run), run)["kind"] == "issue"   # report-only run
-
-
-def test_pr_rerun_never_overwrites_a_persons_commits():
-    """Real git against a local bare remote: a same-day re-run replaces upkeep's own branch, but refuses when a person
-    pushed a fix to it (the old blind --force push deleted that commit)."""
-    import subprocess
-    if not __import__("shutil").which("git"):
-        return
+def test_cli_exit_codes_and_state():
     with tempfile.TemporaryDirectory() as d:
-        d = Path(d)
-        sh = lambda *a, cwd: subprocess.run(a, cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
-        remote, work, human = d / "remote.git", d / "work", d / "human"
-        sh("git", "init", "-q", "--bare", str(remote), cwd=d)
-        sh("git", "clone", "-q", str(remote), str(work), cwd=d)
-        for c in (work,):
-            sh("git", "config", "user.email", "a@b", cwd=c), sh("git", "config", "user.name", "a", cwd=c)
-        (work / "lib.txt").write_text("v1\n")
-        sh("git", "add", ".", cwd=work), sh("git", "commit", "-qm", "init", cwd=work)
-        sh("git", "push", "-q", "origin", "HEAD", cwd=work)
-
-        class GH:
-            def api(self, m, p, body=None):
-                return [] if m == "GET" else {"number": 1}
-
-            def ensure_label(self):
-                pass
-        rep, br = _rep(1, [str(work / "lib.txt")]), "ecadlib/upkeep-2026-10-12"
-        (work / "lib.txt").write_text("v2\n")
-        assert UK.publish_pr(rep, GH(), cwd=work)["branch"] == br
-        (work / "lib.txt").write_text("v3\n")
-        assert UK.publish_pr(rep, GH(), cwd=work)["branch"] == br             # upkeep's own branch: replaced
-        assert sh("git", "log", "--format=%s", br, cwd=remote).splitlines()[0].startswith("ecadlib upkeep ")
-        assert len(sh("git", "log", "--format=%s", br, cwd=remote).splitlines()) == 2
-        sh("git", "clone", "-q", "-b", br, str(remote), str(human), cwd=d)
-        sh("git", "config", "user.email", "h@b", cwd=human), sh("git", "config", "user.name", "h", cwd=human)
-        (human / "fix.txt").write_text("hand fix\n")
-        sh("git", "add", ".", cwd=human), sh("git", "commit", "-qm", "hand fix", cwd=human), sh("git", "push", "-q", cwd=human)
-        (work / "lib.txt").write_text("v4\n")
-        try:
-            UK.publish_pr(rep, GH(), cwd=work)
-            raise AssertionError("overwrote a person's commit")
-        except UK.GitHubError as e:
-            assert "hand fix" in str(e)
-        assert sh("git", "log", "-1", "--format=%s", br, cwd=remote) == "hand fix"
-
-
-def test_pr_lookup_ignores_fork_prs_with_the_same_branch_name():
-    fork = {"number": 8, "head": {"ref": "ecadlib/upkeep-2026-10-12", "repo": {"full_name": "someone/fork"}},
-            "base": {"repo": {"full_name": "me/lib"}}}
-    run = FakeRunner(prs=[fork])
-    res = UK.publish(_rep(1, ["lib/x.PcbLib"]), "pr", UK.GitHub(runner=run), run)
-    assert (res["action"], res["number"]) == ("opened", 5), res
-    assert ("PATCH", "pulls/8") not in [(c[3], c[4].split("/", 3)[3]) for c, _ in run.calls if c[0] == "gh"]
-
-
-def test_cli_exit_codes_and_failed_github_keeps_state():
-    with tempfile.TemporaryDirectory() as d:
-        bom = Path(d) / "bom.csv"
-        bom.write_text(TS.BOM)
+        bom = _bom(d)
         w, st = World(), Path(d) / "s"
         args = [str(bom), "--checks", "lifecycle,sourcing", "--state", str(st), "-o", str(Path(d) / "r")]
-
-        class Denied(FakeSession):
-            def request(self, method, url, **kw):
-                self.calls.append((method, url, None))
-                return FakeResp(401, {"message": "Bad credentials"})
-        assert UK.main(args + ["--github", "issue"], ctx=w.ctx(), gh=UK.GitHub("me/lib", "ghs_x", session=Denied())) == 2
-        assert not st.exists() or not (st / "lifecycle_state.json").exists()      # changes will be reported again
-        assert "HTTP 401" in json.loads((Path(d) / "r.json").read_text())["github"]["error"]
-        s = FakeSession()
-        assert UK.main(args + ["--github", "issue"], ctx=w.ctx(), gh=UK.GitHub("me/lib", "ghs_x", session=s)) == 1
-        assert (st / "lifecycle_state.json").exists() and ("POST", "issues") in [(m, p) for m, p, _ in s.calls]
-        s = FakeSession()
-        assert UK.main(args + ["--github", "issue"], ctx=w.ctx(), gh=UK.GitHub("me/lib", "ghs_x", session=s)) == 0
-        assert not s.calls                                                       # nothing new: GitHub untouched
+        assert UK.main(args + ["--no-save"], ctx=w.ctx()) == 1                # new changes; a dry run saves nothing
+        assert not (st / "lifecycle_state.json").exists()
+        assert UK.main(args, ctx=w.ctx()) == 1 and (st / "lifecycle_state.json").exists()
+        assert "## Price and stock" not in (Path(d) / "r.md").read_text()
+        assert UK.main(args, ctx=w.ctx()) == 0                                # reported once
+        assert UK.main(args + ["--no-notify"], ctx=w.ctx()) == 0              # still accepted: nothing is posted anyway
         assert UK.main(args + ["--no-save"], ctx=w.ctx()) == 0
         assert UK.main([str(bom), "--checks", "bogus", "--state", str(st), "-o", str(Path(d) / "r")]) == 2
         assert UK.main([str(Path(d) / "missing.csv"), "-o", str(Path(d) / "r")]) == 2
         assert cli.COMMANDS["upkeep"][0] == "ecadlib.upkeep"
+
+
+def test_removed_publishing_options_are_refused_with_a_message():
+    import io
+    from contextlib import redirect_stderr, redirect_stdout
+    from unittest import mock
+    with tempfile.TemporaryDirectory() as d:
+        bom, st, out = _bom(d), Path(d) / "s", Path(d) / "r"
+        args = [str(bom), "--checks", "lifecycle", "--state", str(st), "-o", str(out)]
+        w = World()
+        with NoNet() as net:
+            for extra in (["--github", "issue"], ["--github", "pr", "--apply"], ["--gitlab", "issue"],
+                          ["--gitlab", "pr", "--gitlab-project", "acme/lib"], ["--repo", "me/lib"], ["--base", "main"],
+                          ["--gitlab-api", "https://gitlab.example.com/api/v4"], ["--no-notify", "--github", "issue"]):
+                with redirect_stderr(io.StringIO()) as err, redirect_stdout(io.StringIO()):
+                    assert UK.main(args + extra, ctx=w.ctx()) == 2, extra
+                msg = err.getvalue()
+                flag = next(x for x in extra if x != "--no-notify" and x.startswith("--"))
+                assert "removed on 2026-12-15" in msg and flag in msg and "unrecognized" not in msg, msg
+                assert msg.count("\n") == 1 and "Nothing was checked or saved" in msg, msg
+            # the same through `ecadlib upkeep`
+            with redirect_stderr(io.StringIO()) as err, redirect_stdout(io.StringIO()):
+                assert cli.main(["upkeep"] + args + ["--github", "issue"]) == 2
+            assert "removed on 2026-12-15" in err.getvalue(), err.getvalue()
+        assert not net.tried and not st.exists() and not out.with_suffix(".md").exists()   # refused before any check
+        # the environment that used to fill --repo / --gitlab-project / --gitlab-api (Actions, GitLab CI) changes nothing
+        env = {"GITHUB_REPOSITORY": "me/lib", "CI_PROJECT_PATH": "g/lib", "CI_API_V4_URL": "https://gitlab.example.com/api/v4",
+               "GITHUB_TOKEN": "ghs_x", "GITLAB_TOKEN": "glpat-x", "SLACK_WEBHOOK_URL": "https://hooks.slack.com/services/T/B/x"}
+        with mock.patch.dict(os.environ, env), NoNet() as net, redirect_stdout(io.StringIO()):
+            assert UK.main(args, ctx=w.ctx()) == 1 and (st / "lifecycle_state.json").exists()
+        assert not net.tried, net.tried
+        with redirect_stdout(io.StringIO()) as h:                             # the help no longer offers them
+            try:
+                UK.main(["-h"])
+            except SystemExit:
+                pass
+        assert "--apply" in h.getvalue() and not any(f in h.getvalue() for f in UK.REMOVED_FLAGS + ("--no-notify",)), h.getvalue()
+        from ecadlib import completion
+        offered = completion.tree()["upkeep"]["options"]                  # nor does shell completion
+        assert "--apply" in offered and not any(f in offered for f in UK.REMOVED_FLAGS + ("--no-notify",)), offered
+
+
+OLD_PUBLISHING = '''[upkeep]
+checks = ["lifecycle"]
+
+[agent]
+github_repo = "me/lib"
+github_token_env = "GITHUB_TOKEN"
+github_api = "https://api.github.com"
+git_host = "gitlab"
+gitlab_project = "group/lib"
+gitlab_token_env = "GITLAB_TOKEN"
+gitlab_api = "https://gitlab.example.com/api/v4"
+
+[agent.proof]
+max_pages = 4
+
+[notify]
+retries = 5
+timeout_s = 20
+backoff_s = 1.0
+
+[[notify.targets]]
+name = "chan"
+type = "slack"
+url_env = "SLACK_WEBHOOK_URL"
+events = ["upkeep_changes"]
+'''
+SAME_WITHOUT = '''[upkeep]
+checks = ["lifecycle"]
+
+[agent.proof]
+max_pages = 4
+'''
+
+
+def test_old_settings_with_notify_or_git_host_keys_still_load_with_a_note():
+    import io
+    from contextlib import redirect_stderr, redirect_stdout
+    from unittest import mock
+    from ecadlib import doctor as DR, rules as RU
+    with tempfile.TemporaryDirectory() as d:
+        old, same = Path(d) / "old" / "ecadlib.toml", Path(d) / "same" / "ecadlib.toml"
+        for f, t in ((old, OLD_PUBLISHING), (same, SAME_WITHOUT)):
+            f.parent.mkdir()
+            f.write_text(t)
+        with redirect_stderr(io.StringIO()) as err:
+            r = RU.load(old)
+            again = RU.load(old)                                              # the note once per file, not per load
+        lines = err.getvalue().splitlines()
+        assert len(lines) == 1, lines
+        assert lines[0].startswith(f"note: {old}: [notify], agent.git_host") and "removed on 2026-12-15" in lines[0], lines
+        assert all(f"agent.{k}" in lines[0] for s, k in RU.PUBLISHING_KEYS), lines
+        with redirect_stderr(io.StringIO()) as err2:
+            b = RU.load(same)
+        assert err2.getvalue() == ""                                          # a file without them: no note
+        # nothing else changes: the same rules as the file without those lines
+        plain = lambda x: {k: v for k, v in x.items() if k != "_file"}
+        assert plain(r) == plain(b) == plain(again), (r["_set"], b["_set"])
+        assert "notify" not in r and r["agent"] == b["agent"] and r["agent"]["proof"]["max_pages"] == 4
+        assert r["upkeep"]["checks"] == ["lifecycle"]
+        # values the old checks refused are ignored too, never a crash; JSON files as well
+        bad = Path(d) / "bad" / "ecadlib_rules.json"
+        bad.parent.mkdir()
+        bad.write_text(json.dumps({"notify": {"targets": "garbage", "backoff_s": 999}, "agent": {"git_host": "svn",
+                                   "gitlab_api": "http://x", "github_repo": "not a repo"}}))
+        with redirect_stderr(io.StringIO()):
+            assert "notify" not in RU.load(bad) and set(RU.load(bad)["agent"]) == {"proof"}
+            assert "notify" not in RU.load({"notify": {"targets": []}})        # a dict, as tools pass it
+            with redirect_stdout(io.StringIO()) as shown:
+                assert RU.main(["check", str(old)]) == 0
+        assert '"notify"' not in shown.getvalue() and "gitlab" not in shown.getvalue()
+        assert "notify" not in RU.DEFAULTS and set(RU.DEFAULTS["agent"]) == {"proof"}
+        # the doctor reads it without a GitHub key line or a git warning
+        checks = {c["check"]: c for c in DR.check_keys(r, {}) + DR.check_packages(which=lambda t: None, rules=r)}
+        assert "key github" not in checks and checks["tool git"]["level"] == "OK", checks
+        # an upkeep run with it reports as before and posts nothing (the old code posted to the Slack target here)
+        bom = _bom(d)
+        args = [str(bom), "--rules", str(old), "--state", str(Path(d) / "s"), "-o", str(Path(d) / "r")]
+        with mock.patch.dict(os.environ, {"SLACK_WEBHOOK_URL": "https://hooks.slack.com/services/T/B/x"}), NoNet() as net, \
+                redirect_stdout(io.StringIO()) as printed, redirect_stderr(io.StringIO()):
+            assert UK.main(args, ctx=World().ctx()) == 1
+        assert not net.tried and "notify:" not in printed.getvalue(), (net.tried, printed.getvalue())
+        rep = json.loads((Path(d) / "r.json").read_text())
+        assert [s["check"] for s in rep["checks"]] == ["lifecycle"] and rep["new_changes"] > 0
+        assert not {"github", "gitlab", "notify"} & set(rep)
 
 
 def test_rules_defaults_and_checks():
@@ -414,9 +379,11 @@ def test_example_workflow_is_an_example_only():
     root = Path(__file__).resolve().parents[1]
     y = (root / "examples" / "upkeep.yml").read_text()
     for s in ("cron:", "workflow_dispatch", "NEXAR_CLIENT_ID", "NEXAR_CLIENT_SECRET", "DIGIKEY_CLIENT_ID",
-              "DIGIKEY_CLIENT_SECRET", "MOUSER_API_KEY", "NEXAR_TOKEN", "issues: write", "--github issue", "--github pr",
-              "python -m ecadlib upkeep", "out/upkeep_state"):
+              "DIGIKEY_CLIENT_SECRET", "MOUSER_API_KEY", "NEXAR_TOKEN", "contents: read", "GITHUB_STEP_SUMMARY",
+              "upload-artifact", "python -m ecadlib upkeep", "out/upkeep_state"):
         assert s in y, s
+    for s in ("--github", "--gitlab", "issues: write", "pull-requests", "contents: write", "GITHUB_TOKEN"):   # removed 2026-12-15
+        assert s not in y, s
     assert not any("ecadlib upkeep" in f.read_text() for f in (root / ".github" / "workflows").glob("*.yml"))
     try:
         import yaml

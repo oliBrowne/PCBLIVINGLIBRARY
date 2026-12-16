@@ -2245,7 +2245,9 @@ def dip_axis(spec):
     return None
 
 
-HOLES_UNREAD = re.compile(r"\s*(drill|holes?|land(\s+pattern)?|pad[ _]table)\b", re.I)
+# "pad_table.body" (the housing outline around the pins, RM51 relay 2026-12-15) is not the holes: only the pad
+# table itself, or a part of it other than its body, counts as the holes left unread.
+HOLES_UNREAD = re.compile(r"\s*(drill|holes?|land(\s+pattern)?|pad[ _]table(?![ _.]*(body|outline|housing)))\b", re.I)
 
 
 def holes_unread(spec):
