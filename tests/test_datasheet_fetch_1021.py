@@ -67,7 +67,10 @@ def test_a_link_the_api_could_not_fetch_moves_on_to_the_next_one():
         j = rd.job("TESTPART", [(A, "BOM"), (B, "mouser datasheet link")], "RGT")
         assert j["prov"]["sent_as"] == "url" and j["url"] == A
         res = rd.read_now(j)
-        assert sources(api) == [A, B], sources(api)                           # one request per link, each once
+        # one request per link, each once; then the cross-check's second read, sent to the link that worked (the only
+        # table entry is the one the read's own package name picks, which stands in for none: 2026-12-15)
+        assert sources(api) == [A, B, B], sources(api)
+        assert api.of("/v1/messages")[-1][3]["system"][0]["text"].startswith("You check the package")
         assert res["sidecar"]["pdf"]["url"] == B and res["sidecar"]["pdf"]["where"] == "mouser datasheet link"
         tried = res["sidecar"]["pdf"]["attempts"]
         assert tried[-1]["url"] == A and "the API could not fetch it" in tried[-1]["error"], tried
