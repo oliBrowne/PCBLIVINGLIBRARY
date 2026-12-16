@@ -1964,7 +1964,7 @@ class Workspace:
         rf = self.rules_in_use()
         return doctor.run(self.root, self.libs, str(rf) if rf else None)
 
-    # ------------------------------------------------------------------ plugins (ecadlib.plugins), notifications
+    # ------------------------------------------------------------------ plugins (ecadlib.plugins)
     def _provider_classes(self):
         """Triage sources: --providers when given, else [providers] order, else every built-in (today's default)."""
         from . import plugins as PL
@@ -1980,13 +1980,10 @@ class Workspace:
         return ",".join(p for p in self.provider_names if p in lib) or None
 
     def plugins(self):
-        """Installed provider / exporter plugins, the [providers] order in use and the [notify] targets (no secrets)."""
-        from . import notify as N, plugins as PL
+        """Installed provider / exporter plugins and the [providers] order in use."""
+        from . import plugins as PL
         d = PL.describe()
-        r = self.rules()
         d["order"] = [c.name for c in self._provider_classes()]
-        d["notify"] = [{"name": t["name"], "type": t["type"], "events": sorted(t["events"]), "url_env": t["url_env"],
-                        "url_set": bool(UC.secret(t["url_env"]))} for t in N.settings(r)["targets"]]
         return d
 
     def plugin_export(self, name, bom):

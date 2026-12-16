@@ -89,7 +89,7 @@ CASES = [
     (["costs", "--all"], (0,)),
     (["plugins", "list"], (0,)),
     (["plugins", "export", "nosuch", "{out}/lib/plan.json", "-o", "{out}/px"], (2,)),
-    (["notify", "show", "--rules", "{in}/ecadlib.toml"], (0,)),
+    (["notify", "show", "--rules", "{in}/ecadlib.toml"], (2,)),   # removed 2026-12-15: says so, writes nothing
     (["kicad-dblib", "{out}/lib/plan.json", "-o", "{out}/kicad", "--name", "ecadlib"], (0,)),
     (["kicad-install", "{out}/kicad", "--name", "ecadlib", "--dry-run"], (0, 1)),   # dry run: KiCad's files untouched
     (["export-parts", "{out}/lib/plan.json", "--format", "xlsx", "-o", "{out}/parts.xlsx"], (0,)),

