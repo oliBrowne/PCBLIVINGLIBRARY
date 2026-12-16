@@ -5018,6 +5018,9 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
     if REMOVED_SOURCE in sources:                      # the shared store, removed on 2026-12-15: an older order or
         sources = [s for s in sources if s != REMOVED_SOURCE]   # --sources that names it runs as without it
         log(f"  store: {RU.STORE_GONE}; \"store\" in the sources is ignored")
+        if not sources:                                # it was the only one: the usual sources, not none (review 12-15)
+            sources = list(RU.DEFAULT_SOURCES)
+            log(f"  store: it was the only source, so the usual ones are used ({','.join(sources)})")
     if not P.unofficial_allowed(rules) and "easyeda" in sources:
         sources.remove("easyeda")                      # [providers] unofficial = false: no undocumented endpoints
         log("  easyeda source skipped: [providers] unofficial = false")

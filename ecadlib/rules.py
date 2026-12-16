@@ -304,6 +304,10 @@ def load(path=None, start="."):
     if REMOVED_SOURCE in (out["sources"].get("order") or []):
         out["sources"]["order"] = [s for s in out["sources"]["order"] if s != REMOVED_SOURCE]
         gone.append(f"{STORE_GONE}: \"store\" in [sources] order of {where} is ignored")
+        if not out["sources"]["order"]:      # it was the whole order: build with the usual sources, not with none
+            out["sources"]["order"] = list(DEFAULT_SOURCES)
+            gone.append(f"{STORE_GONE}: it was the only source in [sources] order of {where}, so the usual sources "
+                        f"({', '.join(DEFAULT_SOURCES)}) are used")
     if gone:
         out["_removed"] = gone
     _normalise(out)

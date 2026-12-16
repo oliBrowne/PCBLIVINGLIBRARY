@@ -33,6 +33,27 @@ def test_an_old_rules_file_with_a_store_section_loads_and_says_so_once():
     assert rules_hash(r) == rules_hash(plain) == rules_hash(RU.load({}))
 
 
+def test_an_order_that_named_only_the_store_builds_with_the_usual_sources(tmp_path=None):
+    """[sources] order = ["store"] (or --sources store) was the whole list: without the store it would build nothing and
+    hold every part as "no symbol model / no footprint model". It gets the usual sources instead, and says so."""
+    r = RU.load(RU.parse_text('[sources]\norder = ["store"]\n'))
+    assert r["sources"]["order"] == list(RU.DEFAULT_SOURCES)
+    notes = RU.removed_notes(r)
+    assert len(notes) == 2 and "only source" in notes[1] and "kicad" in notes[1], notes
+
+
+@lite
+def test_a_librarian_run_asked_for_the_store_alone_uses_the_usual_sources(tmp_path):
+    from ecadlib import librarian as L
+    bom = tmp_path / "bom.csv"
+    bom.write_text("Designator,Qty,Value,Footprint,Manufacturer,Mfr. Part #,Description\n"
+                   "R1,1,10k,0603,Yageo,RC0603FR-0710KL,RES 10k 1% 0603\n", encoding="utf-8")
+    logged = []
+    (it,) = L.run(bom, out=tmp_path / "out", offline=True, cache=tmp_path / "cache", log=logged.append, sources=["store"])
+    assert any("only source" in str(m) for m in logged), logged
+    assert it["source"]["footprint"], it["source"]                       # something was built
+
+
 def test_an_unknown_source_is_still_refused():
     for bad in ({"sources": {"order": ["shop"]}}, {"sources": {"order": ["kicad", "stores"]}}):
         try:
