@@ -4122,6 +4122,26 @@ def basic_span(spec, review):
                           "taken for the land; check the drawing's lead tip tolerance")
 
 
+DNC_PAD = re.compile(r"\b(?:do\s*not\s*connect|not\s+connected|no\s+connect(?:ion)?|d\.?n\.?c\.?|n/?c)\b", re.I)
+
+
+def dnc_pad(spec, pins, review):
+    """The exposed pad the datasheet marks Do Not Connect is a pad of the footprint, not a pin of the symbol (LTC2942-1:
+    "Exposed Pad (Pin 7): Do Not Connect"; KiCad's symbol has the 6 leads). Only the pad's own row, and only when the
+    read types it no-connect or names it so; a pad on a net (GND, thermal) stays. -> the pins, or None: nothing to drop."""
+    epn = _ep_pin(spec)
+    if not epn:
+        return None
+    row = next((p for p in pins if str(p.get("num")) == epn), None)
+    if row is None or not (str(row.get("type") or "").lower() in ("nc", "no_connect")
+                           or DNC_PAD.search(str(row.get("name") or ""))
+                           and not re.search(r"gnd|vss|vee|vcc|vdd|v[+-]", str(row.get("name")), re.I)):
+        return None
+    review.append(f"symbol: the exposed pad (pin {epn}, {row.get('name')}) is marked do not connect, so the symbol has "
+                  "no pin for it; the footprint keeps the pad")
+    return [p for p in pins if p is not row]
+
+
 def process(ext, part, datasheet, model=MODEL, offset=0, msg=None, n_sent=None, facts=None, tables=None, package=None):
     """Extraction -> {spec, symbol, sidecar, needs_review}. Never alters a value to make a check pass.
     n_sent: how many pages were sent when offset is an int (--pages A-B), so citations past them are caught too.
@@ -4160,6 +4180,10 @@ def process(ext, part, datasheet, model=MODEL, offset=0, msg=None, n_sent=None, 
     merged = merge_pins(spec, ext["pins"], review)
     if merged is not None:                            # leads joined to the pad: one pad, so one pin (KiCad's symbols)
         ext = dict(ext, pins=merged)
+    else:
+        dropped = dnc_pad(spec, ext["pins"], review)
+        if dropped is not None:
+            ext = dict(ext, pins=dropped)
     if spec.get("same_net"):                          # the read's word alone never lets pads overlap
         kept, dropped = supported_nets(ext["pins"], spec["same_net"])
         if dropped:
