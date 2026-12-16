@@ -1,6 +1,6 @@
 # Weekly library upkeep (ecadlib/upkeep.py): lifecycle, KiCad upstream and Altium 365 drift in one job,
-# reporting only what is new since last week as ONE rolling GitHub issue (label `ecadlib-upkeep`), or a pull request
-# when safe fixes (KiCad reconversion) were applied.
+# reporting only what is new since last week. The report goes into the job summary and is kept as the
+# `upkeep-report` artifact; upkeep itself posts nothing (its GitHub / GitLab publishing was removed on 2026-12-15).
 # It lives in examples/ so it never runs in this repo: copy it to .github/workflows/upkeep.yml in YOUR library repo
 # and point the env block below at your files.
 #
@@ -12,9 +12,6 @@
 #   MOUSER_API_KEY                           Mouser Search API key (lifecycle)
 #   NEXAR_TOKEN                              Nexar user token (design.domain, user.access, openid) for Altium 365 drift
 #   GITLAB_TOKEN                             optional: raises the gitlab.com API rate limit for the KiCad upstream check
-# GITHUB_TOKEN is provided by Actions; the permissions block below lets it write the issue / PR. For the PR mode also
-# enable Settings > Actions > General > "Allow GitHub Actions to create and approve pull requests". PRs opened with
-# GITHUB_TOKEN do not trigger other workflows (use a GitHub App or PAT token if your CI must run on them).
 #
 # The last run's state (what was already reported) is carried between runs in the Actions cache; delete the
 # `upkeep-state-*` caches to start from a fresh baseline. Exit codes: 0 nothing new, 1 new changes, 2 error.
@@ -24,16 +21,9 @@ on:
   schedule:
     - cron: "23 6 * * 1"          # Mondays 06:23 UTC (the default [upkeep] schedule = "weekly")
   workflow_dispatch:
-    inputs:
-      apply:
-        description: "Reconvert KiCad parts whose upstream sources changed and open a PR with the diff"
-        type: boolean
-        default: false
 
 permissions:
-  contents: write                 # push the ecadlib/upkeep-YYYY-MM-DD branch (PR mode)
-  issues: write                   # the rolling ecadlib-upkeep issue
-  pull-requests: write
+  contents: read                  # check out the library; nothing is written back
 
 concurrency:
   group: library-upkeep
@@ -73,15 +63,13 @@ jobs:
           MOUSER_API_KEY: ${{ secrets.MOUSER_API_KEY }}
           NEXAR_TOKEN: ${{ secrets.NEXAR_TOKEN }}
           GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
-          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set +e
           args=(--state out/upkeep_state -o out/upkeep)
           [ -f "$BOM" ] && args+=(--bom "$BOM")
           [ -f "$MANIFEST" ] && args+=(--manifest "$MANIFEST")
           [ -n "$WORKSPACE" ] && args+=(--workspace "$WORKSPACE")
-          python -m ecadlib upkeep "$PLAN" "${args[@]}" \
-              ${{ inputs.apply && '--apply --github pr' || '--github issue' }}
+          python -m ecadlib upkeep "$PLAN" "${args[@]}"
           code=$?
           echo "code=$code" >> "$GITHUB_OUTPUT"
           cat out/upkeep.md >> "$GITHUB_STEP_SUMMARY"
@@ -107,5 +95,5 @@ jobs:
       - name: Fail on errors
         if: steps.upkeep.outputs.code == '2'
         run: |
-          echo "upkeep exit 2: a check or the GitHub step failed (see the report); new changes are reported again next run"
+          echo "upkeep exit 2: a check failed (see the report); new changes are reported again next run"
           exit 1

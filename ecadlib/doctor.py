@@ -3,10 +3,10 @@
     ecadlib doctor [--workspace W] [--lib DIR ...] [--rules FILE] [--altium-menu ecadlib_menu.ini] [--json]
 
 Checks: the Python version; the packages ecadlib needs (FAIL when missing) and the optional ones (pillow, pypdf) and
-tools (pdftoppm, kicad-cli, git) (WARN only when a feature you turned on needs them: git for `upkeep --github`,
-kicad-cli unless you only make Altium libraries; kicad-cli is also found in KiCad's install folder when it is
-not on PATH); which API keys are set (names only, never the values; Altium 365 and GitHub warn only when configured,
-the optional part-lookup services are one line); the rules file
+tools (pdftoppm, kicad-cli, git) (WARN only when a feature you turned on needs them: kicad-cli unless you only make
+Altium libraries; kicad-cli is also found in KiCad's install folder when it is not on PATH); which API keys are set
+(names only, never the values; Altium 365 warns only when configured, the optional part-lookup services are one
+line); the rules file
 (ecadlib.toml: which one is used and whether it is valid - errors name file:line where the line can be found); the
 workspace (exists, writable); the library folders (--lib / $ECADLIB_LIB); [datasheet] folder, when set (WARN when it is
 not a folder); the Altium menu's command= (--altium-menu, else an ecadlib_menu.ini in the current folder or
@@ -27,7 +27,7 @@ OPTIONAL = (("PIL", "pillow", "visual-check pictures"), ("pypdf", "pypdf", "data
             ("playwright", "playwright", "datasheet links a site refuses to scripts: a headless Edge / Chrome"))
 TOOLS = (("pdftoppm", "datasheet page pictures when pypdfium2 is missing", "pip install pypdfium2, or install poppler-utils"),
          ("kicad-cli", "KiCad checks and SVG previews", "install KiCad 7 or newer"),
-         ("git", "upkeep pull requests", "install git"))
+         ("git", "your name on sign-offs (git config user.name)", "install git"))
 
 
 def _c(check, level, detail, hint=""):
@@ -56,9 +56,7 @@ def check_python(v=None):
 def _needs(tool, rules):
     """Does a feature that is turned on need this tool? (so a fresh install is not a page of warnings)"""
     r = rules if isinstance(rules, dict) else {}
-    if tool == "git":
-        return bool((r.get("agent") or {}).get("github_repo"))
-    if tool == "pdftoppm":
+    if tool in ("git", "pdftoppm"):
         return False
     if tool == "kicad-cli":
         return ((r.get("setup") or {}).get("tool") or "both") != "altium"
@@ -102,7 +100,6 @@ def check_packages(find_spec=importlib.util.find_spec, which=shutil.which, rules
 def key_services(rules=None):
     """[(service, [env var names], what it unlocks)] - the names come from the rules where the rules name them."""
     ds = _ai_key_env(rules)
-    gh = ((rules or {}).get("agent") or {}).get("github_token_env") or "GITHUB_TOKEN"
     out = [("anthropic", [ds], "datasheet reader and visual check")] \
         if _ai_provider(rules) == "anthropic" and not _bedrock(rules) else []
     out += [("altium365", ["NEXAR_TOKEN"], "Altium 365 push")]
@@ -111,7 +108,6 @@ def key_services(rules=None):
         out += [(c.name, list(c.env), f"{c.name} part lookups") for c in P.ALL if c.env]
     except Exception:                                  # a missing package is reported by check_packages
         pass
-    out.append(("github", [gh], "upkeep issues and PRs"))
     return out
 
 
@@ -220,9 +216,6 @@ def _configured(name, rules):
     r = rules if isinstance(rules, dict) else {}
     if name == "altium365":
         return bool((r.get("altium365") or {}).get("workspace"))
-    if name == "github":
-        ag = r.get("agent") or {}
-        return bool(ag.get("github_repo"))
     return True
 
 
