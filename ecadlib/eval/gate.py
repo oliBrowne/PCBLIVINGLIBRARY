@@ -149,8 +149,21 @@ def synth_check(ext):
     from the same drawing as the first answer: same dimensions, same pin count (a pad table's own convention), same pins."""
     from .. import crosscheck as CC
     p = ext["package"]
-    pkg = {k: copy.deepcopy(p.get(k)) for k in ("name", "package_type", "pin_count", "pitch", "body_length", "body_width",
-                                                 "lead_span", "exposed_pad")}
+    pkg = {k: copy.deepcopy(p.get(k)) for k in ("name", "package_type", "pin_count")}
+    # the check read gives its numbers as a list of named dimensions (crosscheck.output_schema "dims", strings as
+    # printed). Without them the replay's second read had no numbers and no exposed pad: every part with one disagreed
+    # once a self-picked table entry stopped skipping the second read (2026-12-15)
+    dims = []
+    for name in CC.CHECK_DIMS:
+        top, _, sub = name.partition(".")
+        v = p.get(top)
+        v = v.get(sub) if sub and isinstance(v, dict) else (None if sub else v)
+        if not isinstance(v, dict) or all(v.get(k) is None for k in ("min", "nom", "max")):
+            continue
+        txt = lambda x: "" if x is None else f"{x:g}" if isinstance(x, (int, float)) else str(x)
+        dims.append({"name": name, "label": str(v.get("label") or name), "min": txt(v.get("min")), "nom": txt(v.get("nom")),
+                     "max": txt(v.get("max")), "unit": v.get("unit") if v.get("unit") in ("mm", "in", "mil") else "mm"})
+    pkg["dims"] = dims
     pkg["unresolved"] = []
     chk = {"package": pkg, "pins": [{"num": q["num"], "name": q["name"]} for q in ext["pins"]], "embedded_instructions": []}
     return _complete(chk, CC.output_schema())

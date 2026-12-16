@@ -72,3 +72,18 @@ def test_a_table_entry_picked_by_the_bom_package_still_skips_the_second_read(mon
     assert calls == [], (calls, rec)                      # an independent table entry stands in for it: not paid for
     assert any(c.get("via") == "BOM package" and c["status"] == "agreed" for c in rec["checks"]), rec
     assert rec["status"] == "agreed", rec
+
+
+def test_the_gate_replays_second_read_agrees_with_its_first_read():
+    """The accuracy gate's replayed second read (eval/gate.synth_check, the 'perfect' check answer) must carry the check
+    schema's numbers (its dims list): without them it had no exposed pad, and 25 parts of the set were held as
+    disagreeing once a self-picked table entry stopped skipping the second read. The committed pack is the same."""
+    from ecadlib import crosscheck as CC
+    from ecadlib.eval import gate as G
+    pack = G.load_replay(G.replay_path("kicad-v1"))
+    for part, ext in pack["answers"].items():
+        assert pack["checks"][part] == G.synth_check(ext), f"{part}: the committed pack is stale (run make_replay)"
+        f, fp, _ = CC.parse(G._message("m", ext))
+        s, sp, _ = CC.parse(G._message("m", pack["checks"][part]))
+        c = CC.against_read(f, s, fp, sp)
+        assert c["status"] != "disagreed", (part, c.get("disagreed"))
