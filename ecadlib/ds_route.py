@@ -136,6 +136,21 @@ def _boilerplate(texts):
     return {k for k, v in seen.items() if v >= max(3, len(texts) // 2)}
 
 
+def _words(t):
+    return [re.sub(r"\d+", "#", w) for w in norm_text(t).split()]
+
+
+def _running_words(texts):
+    """The words (numbers aside) printed on at least half the pages: the running header's and footer's."""
+    if len(texts) < 6:
+        return set()
+    seen = {}
+    for t in texts:
+        for w in set(_words(t)):
+            seen[w] = seen.get(w, 0) + 1
+    return {w for w, v in seen.items() if v >= max(3, len(texts) // 2)}
+
+
 def norm_text(t):
     return (t or "").translate(_DASH)
 
@@ -741,7 +756,8 @@ def page_scores(texts, part=None, package=None, marks=None):
     vs = mpn_variants(part)
     n, rows = len(texts), []
     first_mech = None
-    boiler = None
+    boiler = running = None
+    median_len = sorted(len((x or "").strip()) for x in texts)[len(texts) // 2] if texts else 0
     for i, raw in enumerate(texts):
         t = norm_text(raw)
         one = _SPACES.sub(" ", t)                     # "OUTLINE  DIMENSIONS": a heading set in spaced type (LTV-352T)
@@ -811,6 +827,16 @@ def page_scores(texts, part=None, package=None, marks=None):
         if first_mech is None and (s["drawing"] or s["land"] or addendum) and i >= n // 3:   # (TI: drawings follow it)
             first_mech = i
         s["blank"] = len(t.strip()) < 40 and not addendum   # (a short "Addendum-Page 2" is not an image drawing)
+        if not s["blank"] and not addendum and len(t.strip()) < 400 and 3 * len(t.strip()) < median_len:
+            # an image-only page whose only text is the running header and footer (TPS2120YFPR p35, MCP test
+            # 2026-12-18: TI's YFP0020 DSBGA outline, a picture under "TPS2120, TPS2121 ... Product Folder Links",
+            # was never sent, so the read had the land pattern but no body size or ball diameter). Word by word:
+            # the header's lines are joined differently on odd and even pages ("... 2020 www.ti.com"). Only a page
+            # far shorter than the document's usual page: one whose body repeats on every page is not an image
+            if running is None:
+                running = _running_words(texts)
+            left = [w for w in _words(t) if w not in running]
+            s["blank"] = bool(running) and len("".join(left)) < 30
         if s["solo"] and not any(s[c] for c in CATS) and CAPTION.search(t) and any(re.search(r"\d", x) for x in ptoks):
             if boiler is None:
                 boiler = _boilerplate(texts)
