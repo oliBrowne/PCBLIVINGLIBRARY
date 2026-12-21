@@ -20,3 +20,8 @@ def test_other_order_or_names_still_differ():
 
 def test_a_second_read_with_some_numbers_is_compared_as_before():
     assert CC.compare_pins(FIRST, [("1", "-"), ("", "~"), ("3", "~"), ("4", "+")])
+
+
+def test_function_names_are_not_marks():
+    # a G D S list in function order says nothing of which pin is which (review of #447)
+    assert CC.compare_pins([("1", "G"), ("2", "D"), ("3", "S")], [("", "G"), ("", "D"), ("", "S")])

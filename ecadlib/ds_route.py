@@ -1438,6 +1438,9 @@ def table_drill(spec):
         if not isinstance(d, (int, float)) or isinstance(d, bool) or d <= 0 or \
                 not any(abs(float(m) - d) < 0.005 for m in re.findall(r"\d+(?:\.\d+)?", label)):
             return None
+        # a label that also prints another diameter ("\u03c60.7 hole, \u03c61.4 land") prints a pad size too: the maker's, not KiCad's rule
+        if any(abs(float(m) - d) > 0.005 for m in re.findall(r"[\u03c6\u00d8\u2300\u00f8]\s*(\d+(?:\.\d+)?)", label)):
+            return None
         holes.add(round(float(d), 3))
     return {"nom": holes.pop()} if len(holes) == 1 else None
 

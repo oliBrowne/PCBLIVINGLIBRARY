@@ -7844,12 +7844,6 @@ class Reader:
             kind = "failed" if why else kind
         elif kind in ("incomplete", "failed") and empty_other_json(msg):   # (an ok answer is never asked again for
             kind, why = "failed", [OTHER_JSON_EMPTY] + list(why or [])       # it: a part built right stays so)
-        if kind in ("incomplete", "failed") and isinstance(res, dict):
-            # an answer that fails on a blank foot (terminal_length) with the maker's land only in its notes is asked for
-            # the land in the same turn: the land sizes the pads and needs no foot (LTV-352T, paid run 2026-12-08: land
-            # in notes, terminal_length blank, so the read failed and EasyEDA's land, 0.7 mm off, was built)
-            asked = self._land_left_out(job, res)
-            why = list(why or []) + [w for w in asked if w not in (why or [])]
         return kind, why
 
     def _land_left_out(self, job, res):

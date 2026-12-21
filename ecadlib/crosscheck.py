@@ -893,7 +893,9 @@ def compare_pins(a, b, ep=()):
     out = []
     # a datasheet that prints no pin numbers (a bridge rectifier's marks ~ ~ + -: GBU4A, KBU4A) gives a second read whose
     # pins carry no number: the same names in the same order as the first read's numbered list agree with it
-    if b and a and all(not str(n or "").strip() for n, _ in b) and all(str(n or "").strip() for n, _ in a):
+    marks = re.compile(r"^[~+\-\u2212\u223c]$")            # only marks: a function-ordered list (G D S) says nothing of which pin is which
+    if b and a and all(not str(n or "").strip() for n, _ in b) and all(str(n or "").strip() for n, _ in a) and \
+            all(marks.match(str(s or "").strip()) for _, s in a) and all(marks.match(str(s or "").strip()) for _, s in b):
         raw = lambda s: str(s or "").strip().lower()     # (norm_pin_name drops the marks - and ~, the names here)
         order = [raw(s) for _, s in sorted(a, key=lambda p: (not str(p[0]).isdecimal(),
                                                                        int(p[0]) if str(p[0]).isdecimal() else 0, str(p[0])))]

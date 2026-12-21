@@ -41,3 +41,8 @@ def test_the_hole_may_be_the_tables_default_pad():
     del arr["drill"]
     s["pad_table"]["default_pad"] = {"type": "tht", "drill": 0.7}
     assert DR.table_drill(s) == {"nom": 0.7}
+
+
+def test_a_label_that_prints_a_pad_diameter_too_is_no_rule_sized_hole():
+    assert DR.table_drill(spec(label="\u03c60.7 hole, \u03c61.4 land")) is None      # the maker printed a pad size (review of #447)
+    assert DR.table_drill(spec(label="No. 2 ... No. N circuit, \u03c60.7 +0.1/0")) == {"nom": 0.7}
