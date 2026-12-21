@@ -30,6 +30,8 @@ import re
 from pathlib import Path
 
 README = "READ_ME.md"
+COPIED = "answer.copied.json"                         # a wider read's answer.json that was the narrower read's answer
+#                                                       sent again (datasheet.Reader._ask): set aside under this name
 
 
 def root(out):
@@ -231,6 +233,16 @@ def request(base, job):
                "earlier answer. If you answered this part's first read in this conversation, have a fresh session "
                "or sub-agent answer this one. A disagreement holds the part for a person, which is safe; a copied "
                "answer agrees with any mistake.", ""]
+    elif job.get("earlier_keys") and not str(job.get("key") or "").startswith(KINDS) and isinstance(
+            prev := ((job.get("route") or {}).get("attempts") or [None])[-1], dict) and prev.get("pages") != (
+            len(job["offset"]) if isinstance(job.get("offset"), list) else "all"):   # a wider step of the part's
+        #   route (more pages), never a pin drawing read, nor the next model of a ladder on the same pages (2026-12-09)
+        md += ["## A read of more pages", "",
+               "This part was read before from fewer pages, and that answer fell short of ecadlib's checks, so more "
+               "pages are sent here. Read these pages afresh and cite every value by its page number in this sent.pdf. "
+               "The earlier answer written here again, citing a page number that is another page here, is not taken "
+               f"(it is set aside as {COPIED} and this read is asked for again). A value these pages do not print "
+               "either still stays out: that answer is taken.", ""]
     refused = refused_before(job)
     if refused:                                              # the checks' reasons, as a paid read's feedback turn gets them
         md += ["## Your earlier answer was refused", "",
@@ -504,7 +516,9 @@ def rejected(base, state):
     parser and checks as a paid read and was refused or held (a dimension that is not a number, a missing body outline,
     a pin count the package cannot have). -> [{"part", "id", "why"}], the newest answered read of each such part. The
     assistant was never told before: it saw the part held as "no symbol or footprint yet" and could not say why
-    (MCP test 2026-12-01: LMV321ILT and TP4057, both answered, both left unbuilt)."""
+    (MCP test 2026-12-01: LMV321ILT and TP4057, both answered, both left unbuilt). A part whose footprint another
+    source built is listed when its read failed (no symbol from it, or a copied answer that could not be set aside:
+    second review 2026-12-09, listed nowhere else); one that only waits for a read is waiting()'s."""
     b = Path(base)
     try:
         dirs = [p for p in b.iterdir() if p.is_dir() and (p / "answer.json").is_file() and kind_of(p.name) == "first"]
@@ -524,11 +538,11 @@ def rejected(base, state):
                 by_part[part] = (t, d.name)                            # differ from its MPN (review 2026-12-01)
     out = []
     for name, st in sorted((state or {}).items()):
-        if name not in by_part or not isinstance(st, dict) or st.get("footprint"):
+        if name not in by_part or not isinstance(st, dict):
             continue
         why = [t for t in st.get("tried") or [] if isinstance(t, str) and t.startswith(("datasheet: failed (", WAITING))]
         cc = st.get("cross_check") if isinstance(st.get("cross_check"), dict) else {}
-        if not why and cc.get("status") == "disagreed" and any(isinstance(t, str) and t.startswith(DISAGREED)
+        if not why and not st.get("footprint") and cc.get("status") == "disagreed" and any(isinstance(t, str) and t.startswith(DISAGREED)
                                                                  for t in st.get("tried") or []):
             # both reads answered and they differ: nothing is built and the part waits for a person. Without this the
             # assistant saw the part held as "no symbol or footprint yet" with no reason (MCP test 2026-12-14: SIMCom
@@ -536,7 +550,7 @@ def rejected(base, state):
             out.append({"part": name, "id": by_part[name][1], "why": "the second read disagrees with the first, so "
                         "nothing was built: " + str(cc.get("summary") or "see the part's review")})
             continue
-        if why:
+        if why and (not st.get("footprint") or why[-1].startswith("datasheet: failed (")):
             w = why[-1]
             if w.startswith(WAITING):                 # the read was asked again: why, and what it waits for
                 w = w[len("datasheet: "):]

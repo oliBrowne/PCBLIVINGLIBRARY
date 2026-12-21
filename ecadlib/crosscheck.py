@@ -1355,7 +1355,8 @@ def land_printed(job, res):
     spec = res.get("spec") or {}
     if job.get("data") is None or not LT.two_pads(spec):
         return None
-    v = LT.check_pdf(job["data"], spec, job.get("part"))
+    # the distributor's description chooses between drawings captioned by inductance (never the read)
+    v = LT.check_pdf(job["data"], spec, job.get("part"), values=(job.get("search_description"),))
     rec = {"source": "pdf land text", "against": "the land drawing's printed numbers"
            + (f" (land table row {v['row']})" if v.get("row") else "")
            + (f" (PDF page {v['page']})" if v.get("page") else ""), "status": v["status"],
@@ -1467,7 +1468,10 @@ def run(reader, job, res, model):
               standard_matches(job.get("bom_package", job.get("package")), res["spec"].get("name"),
                                                job.get("search_package"))]
     strong = [c for c in checks if len(c["compared"]) >= 2]
-    held = None if checks else held_anyway(reader, job, res)
+    # a table check of the pin count alone (a pad-table entry) neither settles a read (_settle_turn needs the pin count,
+    # pitch and exposed pad) nor accepts it, so it does not stop held_anyway: a read held anyway is not read again for
+    # it (review 2026-12-09, F4). One that disagrees runs as before: its disagreement holds the part before any rescue
+    held = None if strong or any(c["status"] == "disagreed" for c in checks) else held_anyway(reader, job, res)
     if held:                                          # the librarian holds it whatever a second read says: not paid for
         return {"mode": mode, "status": "skipped", "why": f"the read is held ({held[:200]}); nothing can stand in for "
                 "it, so no second read was made", "checks": []}
