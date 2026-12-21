@@ -4157,6 +4157,34 @@ def dnc_pad(spec, pins, review):
     return [p for p in pins if p is not row]
 
 
+COPPER_ADMITTED = re.compile(
+    r"(?:\b(?:pad|copper|annular)\b(?:[^.;]|(?<=\d)\.(?=\d)){0,90}\b(?:(?:is|are|was|were)?\s*not\s+(?:printed|given|dimensioned|shown|specified|listed|"
+    r"stated)|chosen|my\s+(?:own\s+)?choice|design\s+choice|assumed|guess\w*|estimated|picked|selected)\b|"
+    r"\b(?:datasheet|drawing|layout)\s+(?:gives|prints|shows)\s+only\s+(?:the\s+)?hole)", re.I)
+
+
+def DR_rule_sized(spec):
+    """A header whose copper KiCad's connector rule sizes (ds_route.rule_sized_pads): the note that says so is no admission."""
+    from . import ds_route as DR
+    return bool(DR.rule_sized_pads(spec))
+
+
+def copper_invented(spec, notes):
+    """The unresolved entry for a through-hole pad table whose pad sizes the read gave itself and says in its notes it
+    chose (Neutrik NC3FAAV1-0, NC3FBH2-DA, NC3MBV-1, paid Sonnet 5.6 run 2026-12-21: "Pad copper diameters (2.6 mm for the
+    1.6 mm holes) are chosen here; the datasheet gives only hole sizes"). The pads carry a number, so tht_copper_unread
+    (pads with no size) saw nothing and the read passed its checks; the read's own admission holds it like an unresolved
+    pad size. None otherwise (no through-hole pins in a table, or no such note)."""
+    pt = spec.get("pad_table") if isinstance(spec.get("pad_table"), dict) else None
+    if not pt or not any(COPPER_ADMITTED.search(str(n or "")) for n in notes or []):
+        return None
+    holes = [a.get("drill") for a in (pt.get("arrays") or []) if isinstance(a, dict)] + \
+        [p.get("drill") for p in (pt.get("pads") or []) if isinstance(p, dict)] + [(pt.get("default_pad") or {}).get("drill")]
+    if not any(isinstance(h, (int, float)) and not isinstance(h, bool) and h > 0 for h in holes):
+        return None
+    return "pad copper diameter (not printed; the read chose the sizes, see its notes)"
+
+
 def process(ext, part, datasheet, model=MODEL, offset=0, msg=None, n_sent=None, facts=None, tables=None, package=None):
     """Extraction -> {spec, symbol, sidecar, needs_review}. Never alters a value to make a check pass.
     n_sent: how many pages were sent when offset is an int (--pages A-B), so citations past them are caught too.
@@ -4191,6 +4219,9 @@ def process(ext, part, datasheet, model=MODEL, offset=0, msg=None, n_sent=None, 
     rows_unread(spec, review)
     grid_from_balls(spec, ext, review)
     ep_number(spec, ext, review)
+    invented = copper_invented(spec, ext.get("notes"))
+    if invented and not DR_rule_sized(spec) and not standard_dip_holes(spec) and invented not in (spec.get("unresolved") or []):
+        spec["unresolved"] = list(spec.get("unresolved") or []) + [invented]
     read_ext, read_pins = ext, ext["pins"]            # as read: the review and the cross-check compare these
     merged = merge_pins(spec, ext["pins"], review)
     if merged is not None:                            # leads joined to the pad: one pad, so one pin (KiCad's symbols)
