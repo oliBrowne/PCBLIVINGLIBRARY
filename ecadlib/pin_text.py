@@ -28,7 +28,8 @@ NC = re.compile(r"(?i)^(?:N\.?C\.?|DNC|NO\s*CONNECT(?:ION)?|RESERVED|RSVD)$")
 _OVER = re.compile(r"[~{}̅/#*_]|\\")
 _LIST = re.compile(r"(?<=\d)\s*,\s*(?=\d)")          # "2, 3" (one cell listing two pins) -> "2,3"
 _RANGE = re.compile(r"\b(\d{1,3})\s*[–-]\s*(\d{1,3})\b")   # "5–12" -> 5..12
-_LEAD_NUM = re.compile(r"^\d{1,3}[-:]$")              # "1-": a pin number that leads a list line
+_LEAD_NUM = re.compile(r"^\d{1,3}-$")                 # "1-": a pin number that leads a list line. Not "1:": a test
+# circuit's terminals, a connector's legend and an outline's list are printed so too ("1: VIN 2: GND 3: VOUT")
 _CELL_NUM = re.compile(r"^(?:\d{1,3}|[A-Z]{1,2}\d{1,2})(?:,(?:\d{1,3}|[A-Z]{1,2}\d{1,2}))*$")
 
 
