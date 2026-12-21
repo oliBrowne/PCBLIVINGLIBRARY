@@ -798,7 +798,7 @@ class Workspace:
         if (url is None) == (content is None):
             raise ValueError("put_datasheet needs url (a link to the PDF) or content_base64 (the PDF itself), one of them")
         base = self._assistant_base(bom, rid)
-        mpn = None
+        mpn = item = None
         if rid:
             try:
                 job = json.loads((DA.find(base, rid, exact=True) / "job.json").read_text(encoding="utf-8"))
@@ -815,13 +815,15 @@ class Workspace:
             except (OSError, ValueError):
                 raise ValueError("no librarian plan for this BOM yet: call assistant_reads first")
             items = items if isinstance(items, list) else items.get("items") or []
-            have = {}
+            have, line = {}, {}
             for it in items:
                 if isinstance(it, dict) and it.get("name"):
                     own = D._plan_line(it)[1] or it["name"]
                     for k in (it["name"], own):
                         have.setdefault(D._mpn_key(k), own)
+                        line.setdefault(D._mpn_key(k), it)
             mpn = have.get(D._mpn_key(part))
+            item = line.get(D._mpn_key(part))
             if not mpn:
                 raise ValueError(f"{str(part)[:80]!r} is not a part of this BOM's plan (nothing saved): pass its part "
                                  "number as assistant_reads or held_parts names it")
@@ -885,6 +887,21 @@ class Workspace:
              "next": (f"call assistant_reads with this bom: {', '.join(reads)} (no pages) is then asked for again "
                       f"with this PDF's {n} page(s) under a new id; answer that one" if reads else
                       f"call assistant_reads with this bom: it reads {mpn} from this PDF and lists the read it needs")}
+        if not reads and item is not None and not any(
+                str(t).startswith("datasheet:") for t in (item.get("librarian") or {}).get("tried") or ()):
+            # found without a datasheet (a KiCad or standard-package land, say): the librarian asks no read for it, so
+            # none is ever listed and the next run does not use this PDF. Said, with what holds it, rather than a read
+            # that never comes (MCP test 2026-12-15/16: MMPC0402-1R0MT, a 0402 chip inductor built from the BOM's
+            # "0402", was told "it reads ... and lists the read it needs" and no read ever appeared)
+            src = ((item.get("source") or {}).get("footprint") or "").strip()
+            why = [str(h) for h in item.get("hold_reasons") or () if str(h).strip()]
+            r["read"] = False
+            r["next"] = (f"{mpn} was found without a datasheet read{f' (its footprint is {src})' if src else ''}, so "
+                         "no read is asked for it and assistant_reads will not list one: the PDF is saved for the user "
+                         "to compare with. "
+                         + (f"It is held for: {why[0].rstrip('. ')}. " if item.get("status") == "held" and why else "")
+                         + "Tell the user to compare the part's footprint with this datasheet on ecadlib's page; "
+                         "releasing it is theirs")
         if unsure:
             r["note"] = unsure
             r["next"] = f"{unsure}. Then {r['next']}"
