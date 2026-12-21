@@ -2623,7 +2623,7 @@ def sanity(spec, review, evidence=""):
     bl = g("body_length")
     if bl and bl[2] < 0.35:
         review.append(f"body_length: {bl[2]} mm is implausibly small (inch values labelled mm?)")
-    if e is not None and not 0.2 <= e <= 5:
+    if e is not None and not 0.2 <= e <= (25 if t in NO_BODY else 5):   # (KBU4A 5.08, terminal blocks to 10.16)
         review.append(f"pitch: {e} mm is implausible (unit mislabelled?)")
     b = g("terminal_width")
     review.extend(_body_and_lead(spec, t, bl, g("body_width"), b))
@@ -3657,6 +3657,16 @@ def _pitch_shift(spec, name_pitch):
     return abs(name_pitch - e) * max(per - 1, 1) / 2
 
 
+def _placed_pitch(spec, e):
+    """True when two leads of the read's own places (pin_positions, one side) are one pitch e apart: the drawing gives
+    the pitch twice, so an unusual one (1.14, BTS6143D) is no unit slip."""
+    by = {}
+    for p in _listed(spec):
+        if isinstance(p.get("offset"), (int, float)) and not isinstance(p.get("offset"), bool):
+            by.setdefault(p.get("side"), []).append(float(p["offset"]))
+    return any(abs(abs(a - b) - e) < 0.02 for v in by.values() for a in v for b in v if a != b)
+
+
 def self_check(spec, ext, review, package=None):
     """Compare what the model read with what its own package name says and with the family's usual range.
     Disagreements go to review (prefixed 'self-check:'); returns info lines (what was and was not checked).
@@ -3732,7 +3742,7 @@ def self_check(spec, ext, review, package=None):
         add(f"name says EP {f['ep_size'][0]:g}x{f['ep_size'][1]:g} mm, the drawing gives {eps[0]:g}x{eps[1]:g} mm"
             + (f": {TOO_FAR} (another package variant's pad, a size read half or twice, or a unit?)" if far else ""),
             "ds.too_far" if far else None)
-    if e is not None and not any(abs(e - s) < 0.006 for s in STD_PITCH):
+    if e is not None and not any(abs(e - s) < 0.006 for s in STD_PITCH) and not _placed_pitch(spec, e):
         add(f"pitch {e} mm is not a standard pitch ({', '.join(map(str, STD_PITCH[:12]))} ...): unit or reading error?")
     norm = FAMILY_NORMS.get(t)
     if not norm:
@@ -7829,6 +7839,12 @@ class Reader:
             kind = "failed" if why else kind
         elif kind in ("incomplete", "failed") and empty_other_json(msg):   # (an ok answer is never asked again for
             kind, why = "failed", [OTHER_JSON_EMPTY] + list(why or [])       # it: a part built right stays so)
+        if kind in ("incomplete", "failed") and isinstance(res, dict):
+            # an answer that fails on a blank foot (terminal_length) with the maker's land only in its notes is asked for
+            # the land in the same turn: the land sizes the pads and needs no foot (LTV-352T, paid run 2026-12-08: land
+            # in notes, terminal_length blank, so the read failed and EasyEDA's land, 0.7 mm off, was built)
+            asked = self._land_left_out(job, res)
+            why = list(why or []) + [w for w in asked if w not in (why or [])]
         return kind, why
 
     def _land_left_out(self, job, res):
