@@ -850,6 +850,12 @@ class Workspace:
         except ImportError:
             n = D.pdf_pages(data)
         except Exception as e:
+            if type(e).__name__ in ("FileNotDecryptedError", "DependencyError") or "decrypt" in str(e).lower():
+                # a PDF that opens only with a password (MCP test 2026-12-20: "FileNotDecryptedError: File has not been
+                # decrypted" said nothing a person could act on)
+                raise ValueError("the PDF is password-protected (it opens only with a password), so ecadlib cannot "
+                                 "read it: nothing saved. Pass the maker's own copy, or ask the user for one saved "
+                                 "without the password")
             raise ValueError(f"the PDF does not open ({type(e).__name__}: {str(e)[:120]}): nothing saved")
         if not n:
             raise ValueError("the PDF opens but has no pages: nothing saved")
