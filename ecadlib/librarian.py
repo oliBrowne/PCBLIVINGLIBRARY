@@ -1731,8 +1731,16 @@ class Run:
         if both:                                             # '4,700pF': 4.7 pF or 4.7 nF, so a person says which
             st["verify"].append(f"value {ln['value'].strip()} reads two ways: {both[0]} or {both[1]}; write it without the comma")
         dnp = (row.get("status") or "").startswith("dnp")   # not assembled, but still on the schematic and the PCB:
-        if dnp:                                              # built from the free sources, no paid datasheet read
-            st["tried"].append("DNP line: built for the schematic/PCB (not assembled), from the free sources only")
+        # built from the free sources, no paid datasheet read. A read by the calling assistant ([datasheet] reader =
+        # "assistant", MCP) is free, so a DNP line is read too: else its symbol and footprint never come and nothing
+        # says why (MCP test 2026-12-20: ESP32-C3FH4 at Qty 0 got its PDF through put_datasheet, was told "it reads
+        # ESP32-C3FH4 from this PDF and lists the read it needs", and no read was ever listed)
+        rd = getattr(self, "reader", None)
+        free_read = (getattr(rd, "assistant", None) is not None if rd is not None else
+                     str(((getattr(self, "rules", None) or {}).get("datasheet") or {}).get("reader") or "") == "assistant")
+        if dnp:
+            st["tried"].append("DNP line: built for the schematic/PCB (not assembled), from the free sources only"
+                               + (" (your assistant's datasheet read is free, so it is asked)" if free_read else ""))
         search = str(row.get("src_description") or "")       # what the part search calls the part ('CAP TANT ...')
         own_symbol_ref(item, ln, search)
         kind, fp_name, sym_name = passive_kind(item, ln, search), item["footprint"]["ref"], item["symbol"]["ref"]
@@ -1755,7 +1763,7 @@ class Run:
                     st["tried"].append(f"easyeda {st['easyeda_lcsc']}: not needed (the other sources built the part; "
                                        "EasyEDA, held for a person's look whenever it is used, is asked last)")
                 break
-            if dnp and s == "datasheet":
+            if dnp and s == "datasheet" and not free_read:
                 continue
             if s == "easyeda" and getattr(getattr(self, "reader", None), "defer_easyeda", False):
                 # `ecadlib datasheet estimate`: built now, the part was done, so the run that reads the datasheets
