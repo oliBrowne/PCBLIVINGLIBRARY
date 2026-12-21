@@ -1,17 +1,23 @@
 # Roadmap
 
-Last updated 2026-10-29. What ecadlib is for, who it is for and how success is measured are in
+Last updated 2026-12-21. What ecadlib is for, who it is for and how success is measured are in
 [docs/PRODUCT_SPEC.md](docs/PRODUCT_SPEC.md). Every planned item below has an issue, and every milestone is a
 [GitHub milestone](https://github.com/oliBrowne/PCBLIVINGLIBRARY/milestones) with the same due date.
 
-Milestones follow the package version (v0.4.0, v0.5.0, v0.6.0), not v1 / v1.1: ecadlib is at 0.4.1 on PyPI, and
+Milestones follow the package version (v0.4.0, v0.5.0, v0.6.0), not v1 / v1.1: ecadlib is at 0.4.2, and
 the changelog keeps 0.x minor releases free to change command-line options and file formats until 1.0.0.
 
 **Focus until v0.5.0:** a proven BOM-to-Altium 365 flow with a published accuracy benchmark, and real-BOM trials
 with 3 to 5 Altium users (from the 2026-10-17 market-fit review). Altium (Altium 365 first) and KiCad are the
 supported targets. The Fusion Electronics / EAGLE and EasyEDA Pro exports were removed on 2026-10-18 (P13, below).
 On 2026-10-19 five more features were cut and three parked for the same reason
-([Cut on 2026-10-19](#cut-on-2026-10-19), [Parked](#parked)).
+([Cut on 2026-10-19](#cut-on-2026-10-19), [Parked](#parked)), and four more on 2026-12-15
+([Cut on 2026-12-15](#cut-on-2026-12-15)).
+
+**Since 0.4.1 the work went to free datasheet reads.** From late November most changes made the datasheet reads work
+through the AI assistant a user already has (Claude Code, Claude Desktop, Codex) over MCP, at no cost, and built a
+real-part scoreboard that runs on every pull request. The v0.5.0 goals below were not reached by 2026-11-30: there are
+still no outside users (P6) and no full BOM released to a real Altium 365 workspace (P10).
 
 ## Shipped
 
@@ -34,6 +40,8 @@ table is kept as the record of what was merged.
 | 2026-10-17 | #61-#80 (issues #36-#40) | **v0.3.1** released: Build libraries in the Altium menu, fab-layer designator in Altium, multi-part symbols, keep-outs and bottom-side pads checked in AD26, and the fixes from the overnight system test |
 | 2026-10-17 to 19 | #81-#125 | Released in v0.4.0: change control ([#105](https://github.com/oliBrowne/PCBLIVINGLIBRARY/issues/105), `ecadlib part`), time from BOM to library and the review rate in `ecadlib status` (P7, P8), the cost shown before every AI step (P12), docs/START_HERE.md (P14), the first live benchmark run (docs/benchmark.md), `ecadlib mcp --http`, and the 2026-10-19 cut and park |
 | 2026-10-19 to 28 | #126-#204 | **v0.4.0** (dated 2026-10-27 in the changelog, published on GitHub on 2026-10-29): the release gate, Nexar sign-in, the live benchmark at 87 of 110 parts fully right on the parts the code was tuned on, and the scope cut to Altium and KiCad. The milestones below were renumbered: the BOM-to-Altium 365 flow is now v0.5.0 |
+| 2026-10-29 to 11-22 | #205-#286 | **v0.4.1** (2026-11-22): datasheet reads with no API key through `--read-with-assistant`, Claude through Amazon Bedrock, the KiCad schematic-editor button, more datasheets found by themselves, many more safety holds |
+| 2026-11-23 to 12-21 | #281-#441 | **v0.4.2** (2026-12-21): free datasheet reads over MCP in Claude Code, Claude Desktop and Codex (`put_datasheet`, one-click install, `.mcpb`), two agreeing free reads release a flagged part, the person approves over MCP, the real-part scoreboard on every PR, `.xls` and HTML BOMs, about 160 fixes, and the 2026-12-15 cuts |
 
 ## Next milestones
 
@@ -91,6 +99,17 @@ These are deleted from `main`. The last version with them is on the branch
 | Library hub (`ecadlib hub`, the "Your library" page across tools, copying parts between tools) | Sharing across tools needs a community, and a stranger's footprint is what the review hold exists to stop. |
 | Team server (`ecadlib team`, `ecadlib ui --team`, sign-in, roles, users, audit log, the Docker and Caddy HTTPS setup) | A login system with no users is pure liability. Trials run as one local user, and the web UI is for one local user. |
 
+## Cut on 2026-12-15
+
+From the architecture review of 2026-12-12. Each had cost and no user.
+
+| Cut | Why |
+|---|---|
+| The shared store of checked parts (`ecadlib store`, `ecadlib store-repo`, `[store]`) | Never switched on: there was no public store. It was the cut library hub in another form. |
+| Automatic crash reports and their 8,000-line generated list | No outside users to send them, and the list caused merge clashes. `ecadlib report-bug` stays. |
+| Upkeep's GitHub / GitLab publishing and the `[notify]` webhooks | Agent-style automation the roadmap no longer needs. The weekly checks and their report stay. |
+| The `ecadlib dblib` command | It only ran `ecadlib dblib-sync`, or wrote an unchecked skeleton. |
+
 ## Parked
 
 Removed from `main`, kept on the branch
@@ -135,6 +154,11 @@ gantt
     Fab-layer designator in Altium                      :done, p2, 2026-10-17, 1d
     Check multi-part, keep-outs, bottom pads in AD26    :done, p3, 2026-10-17, 1d
     v0.3.1 release                                     :milestone, done, r1, 2026-10-17, 0d
+
+    section v0.4.x
+    v0.4.1 release                                     :milestone, done, r4, 2026-11-22, 0d
+    Free datasheet reads over MCP, scoreboard           :done, s8, 2026-11-23, 28d
+    v0.4.2 release                                     :milestone, done, r5, 2026-12-21, 0d
 
     section v0.5.0 Proven BOM to Altium 365
     Real Altium 365 release of a full BOM               :p10, 2026-11-01, 10d
