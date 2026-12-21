@@ -541,6 +541,15 @@ def rejected(base, state):
         if name not in by_part or not isinstance(st, dict):
             continue
         why = [t for t in st.get("tried") or [] if isinstance(t, str) and t.startswith(("datasheet: failed (", WAITING))]
+        cc = st.get("cross_check") if isinstance(st.get("cross_check"), dict) else {}
+        if not why and not st.get("footprint") and cc.get("status") == "disagreed" and any(isinstance(t, str) and t.startswith(DISAGREED)
+                                                                 for t in st.get("tried") or []):
+            # both reads answered and they differ: nothing is built and the part waits for a person. Without this the
+            # assistant saw the part held as "no symbol or footprint yet" with no reason (MCP test 2026-12-14: SIMCom
+            # A7670E, the check read left out pins 77-88; MGM240PB32VNA3, the bottom pads placed 0.1 mm apart)
+            out.append({"part": name, "id": by_part[name][1], "why": "the second read disagrees with the first, so "
+                        "nothing was built: " + str(cc.get("summary") or "see the part's review")})
+            continue
         if why and (not st.get("footprint") or why[-1].startswith("datasheet: failed (")):
             w = why[-1]
             if w.startswith(WAITING):                 # the read was asked again: why, and what it waits for
@@ -554,6 +563,7 @@ def rejected(base, state):
 
 
 WAITING = "datasheet: waiting for your assistant"
+DISAGREED = "datasheet reader: held, the cross-check disagrees"   # (librarian.cross_check_held)
 
 
 def pending_line(base, job, d):
@@ -717,7 +727,11 @@ def handout(base, rid, pages=None, max_pages=6, text=True, schema=True, pictures
     n = len(page_pics)
     want = page_list(pages, n) if n else []
     if n and pages not in (None, "", []) and not want:
-        raise ValueError(f"pages {pages!r}: this read has pages 1-{n}")
+        dp = info.get("datasheet_pages")         # (a host asked for datasheet page 19 of a 6-page read, 2026-12-12)
+        held = f" (datasheet pages {', '.join(map(str, dp))})" if dp else ""
+        raise ValueError(f"pages {pages!r}: this read has pages 1-{n}{held}; ask for them by those numbers. "
+                         "A page outside this read can't be sent here: answer from these pages and leave out what "
+                         "they don't print; ecadlib asks a wider read with more pages when it needs one")
     send = want[:max_pages] if max_pages else want   # (asked-for pages too: the rest are offered, never all at once)
     rest = [p for p in want if p not in send]
     chosen = [f"page-{p:02d}.png" for p in send if f"page-{p:02d}.png" in page_pics]

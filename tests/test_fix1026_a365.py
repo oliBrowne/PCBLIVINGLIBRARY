@@ -276,7 +276,7 @@ def test_part_edited_after_sign_off_is_not_shipped_by_kicad_export(tmp_path):
     from tests.test_release_check import SOIC
     d = tmp_path
     it, pol = _signed_off(d)
-    assert RC.publish_problems(it, d, writes_files=True) == []
+    assert RC.publish_problems(it, d) == []
     (d / "plan.json").write_text(json.dumps([it], indent=2))
     edited = SOIC.replace("(size 1.965 0.58)", "(size 1.965 0.45)")
     assert edited != SOIC
@@ -284,7 +284,7 @@ def test_part_edited_after_sign_off_is_not_shipped_by_kicad_export(tmp_path):
     fp, t = K.convert_footprint(edited, it["footprint"]["ref"])
     K.add_body(fp, t, None, None)
     AL.write_pcblib(d / it["footprint"]["file"], [fp])
-    why = RC.publish_problems(it, d, writes_files=True)
+    why = RC.publish_problems(it, d)
     assert any("sign-off" in w and "changed since the release check" in w for w in why), why
     with contextlib.redirect_stdout(io.StringIO()):
         rep = KE.export(str(d / "plan.json"), str(d / "kicad"), "lib", log=lambda *a, **k: None)

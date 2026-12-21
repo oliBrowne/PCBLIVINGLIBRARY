@@ -63,11 +63,11 @@ def test_mcp_real_push_goes_through_the_guard(tmp_path, monkeypatch):
     assert seen == []
 
 
-# ------------------------------------------------------------------ item 3: pulled Altium 365 parts are checked
-def _pulled(d, name, fp_name):
+# ------------------------------------------------------------------ item 3: a plan from the parked Altium 365 pull
+def _pulled(d, name, fp_name, status="existing"):
     from tests.test_release_check import make
     it = make(d, name=name, fp_name=fp_name)
-    it.update(status="existing", a365={"id": f"c-{name}", "revision": 1},
+    it.update(status=status, a365={"id": f"c-{name}", "revision": 1},
               source={"component": "a365", "symbol": f"a365:{name}", "footprint": f"a365:{fp_name}"})
     return it
 
@@ -82,47 +82,33 @@ def _three_routes(plan):
 
 
 @lite
-def test_a_broken_pulled_part_is_skipped_with_its_reason_a_good_one_exports(tmp_path, monkeypatch):
-    """Parts pulled from Altium 365 (status existing, a365 source) went out on kicad-export, kicad-dblib and
-    export-parts with no release check: a pulled part whose footprint file is gone, or whose pins and pads disagree,
-    was exported. Now they get the checks that apply to them; the field rules (datasheet, Description) do not: the
-    workspace released those fields, so a good pulled part with none still exports."""
+def test_a_plan_with_statuses_of_removed_features_loads_with_those_parts_held(tmp_path, monkeypatch):
+    """Altium 365 pull (existing, deleted_in_workspace) and the library agent's queue (queued, review, ...) were parked
+    on 2026-10-19 and their leftovers removed on 2026-12-15. A plan written by them still loads on every route; such a
+    part is held with the reason in words and goes nowhere, while the plan's ready parts still export."""
     import json
+    from ecadlib import kicad_export as KX, messages as M, reports as R
     from tests.test_release_check import make
     monkeypatch.setenv("ECADLIB_CONFIG", "")
-    good = _pulled(tmp_path, "GOOD", "SOIC-8_good")
-    good["description"] = ""
-    good["parameters"] = [p for p in good["parameters"] if "Datasheet" not in p["name"] and "Link" not in p["name"]]
-    gone = _pulled(tmp_path, "GONE", "SOIC-8_gone")
-    (tmp_path / gone["footprint"]["file"]).unlink()
-    pins = _pulled(tmp_path, "PINS", "SOIC-8_pins")
-    other = make(tmp_path, name="PINS_SYM", fp_name="SOIC-8_pins_sym", pins=range(1, 7))   # a 6-pin symbol on 8 pads
-    pins["symbol"] = dict(other["symbol"])
+    ok = make(tmp_path, name="OK", fp_name="SOIC-8_ok")
+    old = [_pulled(tmp_path, "PULLED", "SOIC-8_pulled"), _pulled(tmp_path, "GONE", "SOIC-8_gone", "deleted_in_workspace"),
+           dict(make(tmp_path, name="QUEUED", fp_name="SOIC-8_q"), status="queued")]
     plan = tmp_path / "plan.json"
-    plan.write_text(json.dumps([good, gone, pins]))
+    plan.write_text(json.dumps([ok] + old))
+    items = {i["name"]: i for i in KX.load_plan(plan)}
+    for name, st in (("PULLED", "existing"), ("GONE", "deleted_in_workspace"), ("QUEUED", "queued")):
+        it = items[name]
+        assert it["status"] == "held" and it["hold_reasons"][0] == f"old status: {st}" and "a365" not in it, it
+        e = M.explain(it["hold_reasons"][0])
+        assert e["code"] == "plan.old_status" and st in e["text"] and "--refresh" in e["fix"], e
+    assert items["OK"]["status"] == "ready"
+    view = R.part_view(items["PULLED"])
+    assert view["word"] == "held" and view["reasons"][0]["code"] == "plan.old_status", view
     kx, kx_skip, kd, kd_skip, pe = _three_routes(plan)
-    assert kx == kd == pe == {"GOOD"}, (kx, kd, pe)
-    assert "files: footprint file missing" in kx_skip["GONE"] and "files: footprint file missing" in kd_skip["GONE"], kx_skip
-    assert "pins:" in kx_skip["PINS"] and "pins:" in kd_skip["PINS"], kx_skip
+    assert kx == kd == pe == {"OK"}, (kx, kd, pe)
 
 
-def test_pulled_part_check_leaves_out_only_the_field_rules():
-    import tempfile
-    from pathlib import Path
-    from ecadlib import release_check as RC
-    with tempfile.TemporaryDirectory() as d:
-        it = _pulled(d, "P1", "SOIC-8_p1")
-        it["description"] = ""
-        assert RC.publish_problems(it, d) == []                       # the Altium 365 push: as before (no files sent)
-        assert RC.publish_problems(it, d, writes_files=True) == []    # fields: not ecadlib's to check on a pulled part
-        Path(d, it["symbol"]["file"]).unlink()
-        assert RC.publish_problems(it, d) == []
-        assert RC.publish_problems(it, d, writes_files=True)[0].startswith("files: symbol file missing")
-        none = dict(it, symbol={"ref": "P1", "file": None}, footprint={"ref": "X", "file": None})   # pulled, no files
-        assert RC.publish_problems(none, d, writes_files=True)[0].startswith("files: no symbol model")
-
-
-# ------------------------------------------------------------------ item 2 (I05): CLI `ecadlib dblib` is gated
+# ------------------------------------------------------------------ item 2 (I05): the CLI DbLib export is gated
 def _cli(*argv):
     import contextlib, io
     from ecadlib import cli
@@ -137,24 +123,18 @@ def _cli(*argv):
 
 
 @lite
-def test_cli_dblib_from_a_bom_writes_no_unchecked_rows(tmp_path, monkeypatch):
-    """`ecadlib dblib BOM` wrote a DbLib row for every BOM line, held parts too, pointing at .SchLib/.PcbLib files it
-    never wrote, while the MCP export (the plan through dblib-sync) left held parts out. A BOM has no checked parts:
-    refused, unless --draft asks for the old unchecked table skeleton."""
+def test_the_removed_dblib_command_points_at_dblib_sync(tmp_path, monkeypatch):
+    """`ecadlib dblib` was removed on 2026-12-15 (with a plan it only ran dblib-sync; with a BOM it wrote an unchecked
+    draft). An old script that still calls it is told which command writes the DbLib now, and nothing is written."""
     monkeypatch.setenv("ECADLIB_CONFIG", "")
     monkeypatch.chdir(tmp_path)
-    bom = tmp_path / "bom.csv"
-    bom.write_text("Designator,Qty,Value,Footprint,MPN\nR1,1,10k,R_0603_1608Metric,RC0603FR-0710KL\n", encoding="utf-8")
-    rc, text = _cli("dblib", str(bom), "-o", str(tmp_path / "out"))
-    assert rc == 2 and "release check" in text and "librarian" in text and "--draft" in text, (rc, text)
-    assert not (tmp_path / "out").exists() or not any((tmp_path / "out").iterdir())
-    rc, text = _cli("dblib", str(bom), "-o", str(tmp_path / "draft"), "--draft")
-    assert rc in (0, None) and (tmp_path / "draft" / "ecadlib_excel.DbLib").is_file(), text
-    assert "draft" in text.lower(), text
+    rc, text = _cli("dblib", "plan.json", "-o", str(tmp_path / "out"))
+    assert rc == 2 and "ecadlib dblib-sync plan.json --to DIR" in text, (rc, text)
+    assert not (tmp_path / "out").exists()
 
 
 @lite
-def test_cli_dblib_from_a_plan_ships_only_parts_that_pass_the_release_check(tmp_path, monkeypatch):
+def test_cli_dblib_sync_from_a_plan_ships_only_parts_that_pass_the_release_check(tmp_path, monkeypatch):
     import json
     from tests.test_release_check import make
     monkeypatch.setenv("ECADLIB_CONFIG", "")
@@ -166,7 +146,7 @@ def test_cli_dblib_from_a_plan_ships_only_parts_that_pass_the_release_check(tmp_
     held.update(status="held", hold_reasons=["fields: no datasheet link"])
     plan = tmp_path / "plan.json"
     plan.write_text(json.dumps([ok, bad, held]))
-    rc, text = _cli("dblib", str(plan), "-o", str(tmp_path / "out"))
+    rc, text = _cli("dblib-sync", str(plan), "--to", str(tmp_path / "out"))
     assert rc in (0, None), text
     csvs = "".join(p.read_text(encoding="utf-8") for p in (tmp_path / "out").glob("*.csv"))
     assert "OKPART" in csvs and "BADPART" not in csvs and "HELDPART" not in csvs, csvs
@@ -176,36 +156,35 @@ def test_cli_dblib_from_a_plan_ships_only_parts_that_pass_the_release_check(tmp_
 # ------------------------------------------------------------------ R-PUB-6: exporter plugins get the same gate
 @lite
 def test_exporter_plugin_gets_only_parts_that_pass_the_gate(tmp_path, monkeypatch):
-    """plugins.run_exporter re-checked only `ready` parts: a broken `existing` part, a 'draft', a 'Ready' typo and a
-    duplicate reached the plugin unchecked and not held. They reach it held with the reason now, as on every route."""
+    """plugins.run_exporter re-checked only `ready` parts: a broken one, a 'draft', a 'Ready' typo and a duplicate
+    reached the plugin unchecked and not held. They reach it held with the reason now, as on every route; so does a
+    part with a status only the parked Altium 365 pull wrote (existing)."""
     import json
     from ecadlib import plugins as PL
     from tests.test_change_control_round4 import _EP
     from tests.test_release_check import make
     monkeypatch.setenv("ECADLIB_CONFIG", "")
     items = []
-    for i, st in enumerate(["ready", "existing", "existing", "draft", "Ready", "duplicate", "held"]):
+    for i, st in enumerate(["ready", "ready", "ready", "draft", "Ready", "duplicate", "held"]):
         it = make(tmp_path, name=f"P{i}", fp_name=f"SOIC-8_v{i}")
         it["status"] = st
         items.append(it)
-    items[2]["description"] = ""                       # P2: existing, fails the check
+    items[2]["description"] = ""                       # P2: ready, fails the check
     items[5]["duplicate_of"] = "P0"
     items[6]["hold_reasons"] = ["verify: by hand"]
-    pulled = _pulled(tmp_path, "PULLED", "SOIC-8_pulled")
-    (tmp_path / pulled["footprint"]["file"]).unlink()   # a pulled part whose footprint file is gone
-    items.append(pulled)
+    items.append(_pulled(tmp_path, "PULLED", "SOIC-8_pulled"))   # a part an old Altium 365 pull wrote
     plan = tmp_path / "plan.json"
     plan.write_text(json.dumps(items))
     seen = {}
     PL.run_exporter("t", plan, tmp_path / "px", eps=[_EP("t", lambda items, out, rules: seen.update(
         {i["name"]: (i["status"], i.get("hold_reasons")) for i in items}) or [])])
-    assert seen["P0"][0] == "ready" and seen["P1"][0] == "existing", seen
+    assert seen["P0"][0] == "ready" and seen["P1"][0] == "ready", seen
     assert seen["P2"] == ("held", ["fields: Description is empty"]), seen
     for n in ("P3", "P4"):
         assert seen[n][0] == "held" and seen[n][1][0].startswith("status: "), seen[n]
     assert seen["P5"] == ("held", ["duplicate of P0 (dedupe)"]), seen["P5"]
     assert seen["P6"] == ("held", ["verify: by hand"]), seen["P6"]
-    assert seen["PULLED"][0] == "held" and "files: footprint file missing" in seen["PULLED"][1][0], seen["PULLED"]
+    assert seen["PULLED"] == ("held", ["old status: existing"]), seen["PULLED"]
 
 
 # ------------------------------------------------------------------ R-PUB-3: a changed shared model links NAME-r<n>

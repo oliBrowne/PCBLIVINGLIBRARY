@@ -585,8 +585,7 @@ def pick_listing(items, mpn, res, code="", maker="", package=""):
             if m:
                 makers.setdefault(maker_key(m) or m.upper(), m)
         res.package = best.get("componentSpecificationEn", "")
-        res.extra = {"stock": best.get("stockCount"), "library_type": best.get("componentLibraryType"),
-                     "makers": sorted(makers.values())}
+        res.extra = {"library_type": best.get("componentLibraryType"), "makers": sorted(makers.values())}
         desc = describe(best.get("describe") or best.get("description"))
         if desc:                           # JLCPCB/LCSC's description of the part (a category + package says too little)
             res.extra["description"] = desc

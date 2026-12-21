@@ -3,8 +3,9 @@
 import csv, json, os, tempfile
 from pathlib import Path
 
-from ecadlib import altium365 as A, altium_export as X, bom_triage as T, lifecycle as L
+from ecadlib import altium365 as A, bom_triage as T, lifecycle as L
 from ecadlib.httpcache import CachedHTTP, Response
+from tests.rules_fixtures import bom_dblib
 
 
 def test_normalisation_table():
@@ -261,7 +262,7 @@ def test_parts_from_each_input():
     assert by["STM32F103C8T6"]["lcsc"] == "C8734" and by["STM32F103C8T6"]["manufacturer"] == "STMicroelectronics"
     assert by["0603WAF1002T5E"]["name"] == "RES-0603-10k" and by["FTSH-105-01-L-DV-K"]["lcsc"] == ""
     with tempfile.TemporaryDirectory() as d:
-        X.main(["examples/sample_bom.csv", "--draft", "-o", d])
+        bom_dblib("examples/sample_bom.csv", d)
         db = L.parts_from_dblib(f"{d}/parts.sqlite")
         assert {p["mpn"] for p in db} == set(by), {p["mpn"] for p in db} ^ set(by)
         assert any(p["sources"] == ["dblib:ICs"] for p in db)

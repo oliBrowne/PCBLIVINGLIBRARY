@@ -8,6 +8,7 @@ from pathlib import Path
 
 from ecadlib import mcp_server as M, mcp_http as H
 from ecadlib.app import Workspace
+from tests.fixtures_lite import lite
 
 REPO = Path(__file__).resolve().parent.parent
 BOM = str(REPO / "examples" / "sample_bom.csv")
@@ -197,6 +198,7 @@ def test_librarian_run_never_pays_without_a_yes():
         assert style.get("ask_first") is True, style
 
 
+@lite                                       # its own settings: an earlier test's setup-page folder adds a note
 def test_long_answers_are_cut_with_a_hint():
     with tempfile.TemporaryDirectory() as d:
         ws = Workspace(d)

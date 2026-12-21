@@ -108,9 +108,8 @@ TOOLS = [
                     "to show the user; `code` is for logic.",
      "inputSchema": {"type": "object", "required": ["bom"],
                      "properties": {"bom": {"type": "string"},
-                                    "sources": {"type": "array", "items": {"type": "string", "enum": ["store", "kicad", "easyeda", "standard", "datasheet"]},
-                                                "description": "sources to try, in order (default [sources]; the shared store, "
-                                                               "when [store] url is set, is always asked first)"},
+                                    "sources": {"type": "array", "items": {"type": "string", "enum": ["kicad", "easyeda", "standard", "datasheet"]},
+                                                "description": "sources to try, in order (default [sources])"},
                                     "refresh": {"type": "array", "items": {"type": "string"},
                                                 "description": "part names to redo"},
                                     "refresh_all": {"type": "boolean", "description": "redo every part"}}}},
@@ -165,6 +164,17 @@ TOOLS = [
                                     "decision": {"type": "string", "enum": ["approve", "reject"]},
                                     "user": {"type": "string"}, "role": {"type": "string"},
                                     "comment": {"type": "string"}}}},
+    {"name": "open_ecadlib_page",
+     "description": "Open ecadlib's own page for this workspace in the person's browser, so they can answer a request "
+                    "(a sign-off, a release anyway, a paid run, a footprint edit) under Waiting for your answer. "
+                    "Starts the page on this computer (127.0.0.1 only) or reuses the one already running, and returns "
+                    "its plain address. It approves nothing and you cannot answer on the page: the person does. "
+                    "request_id (or part) opens the page at that request; bom at that BOM's parts. Without a desktop "
+                    "(SSH, a remote container) nothing starts and the answer says how the person opens it.",
+     "inputSchema": {"type": "object",
+                     "properties": {"request_id": {"type": "string", "description": "the request a refusal named"},
+                                    "part": {"type": "string", "description": "a part a waiting request is about"},
+                                    "bom": {"type": "string", "description": "show this BOM's parts"}}}},
     {"name": "edit_footprint",
      "description": "A held part's datasheet footprint, as `ecadlib fp-edit` edits it. show (default) lists the pad table and its"
                     " check, changing nothing. hole (mm; default the hold line's IPC-2222 suggestion), rename and same_net ask "
@@ -247,7 +257,7 @@ TOOLS = [
      "inputSchema": {"type": "object", "required": ["bom"],
                      "properties": {"bom": {"type": "string"},
                                     "checks": {"type": "array", "items": {"type": "string",
-                                               "enum": ["lifecycle", "upstream", "a365", "changes", "store"]},
+                                               "enum": ["lifecycle", "upstream", "a365", "changes"]},
                                                "description": "checks to run (default all, or [upkeep] checks)"},
                                     "apply": {"type": "boolean", "default": False},
                                     "workspace": {"type": "string", "description": "Altium 365 workspace URL for the a365 check"}}}},
@@ -300,7 +310,7 @@ TOOLS = [
                     "required parameter), the assembly / 3D body / silkscreen / designator layers, footprint density, "
                     "[style] apply; and release gates may be made stricter (parameters required may grow, [release] / "
                     "[change] warn -> hold). Every other setting (prices and model profiles, the datasheet checks and "
-                    "folder, sources, providers, the store, where requests and keys go, spending limits) is refused: "
+                    "folder, sources, providers, where requests and keys go, spending limits) is refused: "
                     "the user edits those themselves.",
      "inputSchema": {"type": "object", "required": ["toml"],
                      "properties": {"toml": {"type": "string"}, "overwrite": {"type": "boolean", "default": False}}}},
@@ -456,8 +466,7 @@ TOOLS = [
                     "and the library folders exist. Each check is OK / WARN / FAIL with a fix hint.",
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "list_plugins",
-     "description": "Installed part-source and exporter plugins, the part-source order ([providers] order) and the "
-                    "[notify] webhook targets (their environment variable names and whether set; never the URLs).",
+     "description": "Installed part-source and exporter plugins and the part-source order ([providers] order).",
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "plugin_export",
      "description": "Run an exporter plugin on the librarian plan of a BOM; files go to <workspace>/exports/<name>/.",
@@ -862,7 +871,7 @@ def _preview_symbol(ws, args):
 def call_tool(ws, name, args, progress=None):
     with contextlib.redirect_stdout(sys.stderr):          # library code prints progress; keep stdout for JSON-RPC
         if name == "workspace_info":
-            return ws.info()
+            return dict(ws.info(), **_workspace_from(ws))
         if name == "upload_bom":
             import base64, binascii
             if args.get("content_base64"):
@@ -952,6 +961,9 @@ def call_tool(ws, name, args, progress=None):
             return _edit_footprint(ws, args)
         if name == "approval_status":
             return ws.approval_status(args["bom"])
+        if name == "open_ecadlib_page":                  # the person's page; nothing on it is pressed from here
+            from . import mcp_page
+            return mcp_page.open_page(ws.root, args.get("request_id"), args.get("part"), args.get("bom"))
         if name == "approve_part":                       # review 2026-11-23 (2.3): asked of the person, never recorded
             plan_f, done = _decided(ws, args["bom"], args["part"], args["decision"])   # under a name the call passes
             if not done:
@@ -1177,6 +1189,7 @@ Rules:
   ai, visual_check render_only, apply_house_style ai without approved_usd), wait for the user's yes, pass that amount.
   The amount you pass is not the approval: unless the user set their own cap on their setup page, the call answers
   with a request for the user to answer on the ecadlib page (`ecadlib confirm ID` shows it); call again once they have.
+- open_ecadlib_page opens that page in the user's browser (request_id: the request); it approves nothing.
 - You cannot approve, reject or release parts anyway: release_check allow and approve_part answer with
   a request for the user to answer on the ecadlib page (it records their name and reason; `ecadlib confirm ID` shows
   it). You cannot answer it yourself; call again afterwards.
@@ -1480,8 +1493,10 @@ def _rule_paths(text, name="ecadlib.toml"):
 
 
 ENDPOINT_KEYS = {"provider", "base_url", "api_key_env", "endpoints",
-                 "git_host", "github_repo", "gitlab_project",          # where `ecadlib upkeep --github` / forge send a token
-                 "targets",                                            # [notify] webhooks (url_env / token_env)
+                 # upkeep's GitHub / GitLab publishing and the [notify] webhooks were removed on 2026-12-15 and this
+                 # ecadlib ignores these keys, but an older ecadlib reading the same file would still send a token
+                 # or post where they say: an agent still may not write them
+                 "git_host", "github_repo", "gitlab_project", "targets",
                  "max_cost_usd", "ask_above_usd"}                      # the money limits the person set
 
 
@@ -1527,8 +1542,9 @@ def _rules_text(f):
 
 def _check_endpoints(ws, text):
     """save_rules from an agent may not change where requests go: the stored API key or token would follow the
-    request to any URL (also a later `ecadlib upkeep --github` run by the person). The person edits base_url, provider,
-    the *_env / *_api / *_url settings, [notify] targets and the cost limits themselves."""
+    request to any URL (also a later run of an older ecadlib that still publishes upkeep to GitHub / GitLab or posts
+    [notify] webhooks). The person edits base_url, provider, the *_env / *_api / *_url settings, the old [agent] git
+    host and [notify] targets and the cost limits themselves."""
     from .rules import DEFAULTS, RulesError
     f = ws.rules_in_use() or ws.rules_file()        # the settings in force: `ecadlib init` puts ecadlib.toml beside
     try:                                             # the workspace, and a new workspace file would hide all of it
@@ -1644,7 +1660,7 @@ def _check_allowed(ws, f, text, keep):
                          "MCP only naming, folders, BOM columns, symbol style, parameter names and defaults (not of "
                          "a required parameter), supplier slots, the assembly / 3D body / silkscreen / designator "
                          "layers, the footprint density and [style] apply may change. Prices and model profiles, "
-                         "the datasheet checks and folder, sources, providers, the store and anything that says "
+                         "the datasheet checks and folder, sources, providers and anything that says "
                          f"where requests or keys go are the person's: ask the user to edit {ws._label(f)} themselves "
                          "or use the rules page of the ecadlib web UI" + keep)
 
@@ -1946,6 +1962,36 @@ def _bom_key(ws, bom):
         return str(bom)
 
 
+def _page_hint(ws, e):
+    """A request for the person (confirm.NeedsPerson): name the tool that opens the page for them, when offered."""
+    r = getattr(e, "request", None)
+    if not isinstance(e, CF.NeedsPerson) or not isinstance(r, dict) or not r.get("id") or \
+            "open_ecadlib_page" not in {t["name"] for t in _offered(ws)}:
+        return ""
+    return (f" To show it to them, call open_ecadlib_page with request_id {r['id']!r}: it opens the ecadlib page in "
+            "their browser (you cannot answer it there).")
+
+
+def _workspace_from(ws):
+    """workspace_info: where the folder came from (ecadlib mcp's --workspace, $ECADLIB_WORKSPACE, [setup], the setup
+    page, or the old ./ecadlib_workspace), and the setup page's folder when that is another one."""
+    from pathlib import Path
+    src = getattr(ws, "mcp_workspace_from", None)
+    out = {"workspace_from": src} if src else {}
+    try:
+        from . import userconfig
+        page = userconfig.load_settings().get("workspace")
+    except Exception:
+        page = None
+    if isinstance(page, str) and page.strip():
+        p = Path(page).expanduser().resolve()
+        if p != ws.root:
+            out["setup_page_workspace"] = str(p)
+            out["note"] = ("this is not the workspace the ecadlib page uses (the setup page's); open_ecadlib_page "
+                           "shows this one")
+    return out
+
+
 def _call(ws, tool, args, notify=None, token=None):
     """Run a tool as a job and wait for it up to the server's wait: a quick tool answers at once, a slow one answers
     with a job id instead of running into the client's timeout (Codex stops waiting after 60 s by default)."""
@@ -1971,7 +2017,7 @@ def _call(ws, tool, args, notify=None, token=None):
             from .ui.server import Cancelled
             if isinstance(e, Cancelled):
                 raise
-            return ("error", _error_text(e))
+            return ("error", _error_text(e) + _page_hint(ws, e))
     jid = jobs.start(run, label=name, key=key, tool=name)["job"]
     req = getattr(_REQ, "req", None)
     if req is not None:                       # job_status never gets here: cancelling it leaves the job it watches
@@ -2084,11 +2130,13 @@ def main(argv=None):
     import os
     ap = argparse.ArgumentParser(prog="ecadlib mcp", description="ecadlib MCP server: stdio (default) or HTTP (--http)")
     ap.add_argument("--lib", action="append", default=[])
-    ap.add_argument("--workspace", default="ecadlib_workspace")
+    ap.add_argument("--workspace", help="workspace folder (default: $ECADLIB_WORKSPACE, else [setup] workspace in "
+                    "ecadlib.toml, else the one picked on the setup page, else ./ecadlib_workspace)")
     ap.add_argument("--providers")
     ap.add_argument("--offline", action="store_true")
     ap.add_argument("--tools", default=os.environ.get("ECADLIB_MCP_TOOLS", "all"),
-                    help="tools to offer: all (default), core (24, for small models), read-only, or tool names; comma separated")
+                    help=f"tools to offer: all (default, {len(TOOLS)}), core ({len(CORE)}, for small models), read-only, "
+                         "or tool names; comma separated")
     ap.add_argument("--wait", type=float, default=os.environ.get("ECADLIB_MCP_WAIT") or 45.0,
                     help="seconds a tool call may take before it answers with a job id for job_status (default 45)")
     ap.add_argument("--max-chars", type=int, default=os.environ.get("ECADLIB_MCP_MAX_CHARS") or 80000,
@@ -2116,7 +2164,10 @@ def main(argv=None):
         ap.error(str(e))
     from . import userconfig
     userconfig.apply_env()                         # kicad-cli on PATH; stored keys are read when needed, never exported
-    ws = Workspace(a.workspace, a.lib, a.providers.split(",") if a.providers else None, a.offline)
+    from . import firstrun
+    where, source = (a.workspace, "--workspace") if a.workspace else firstrun.mcp_workspace()
+    ws = Workspace(where, a.lib, a.providers.split(",") if a.providers else None, a.offline)
+    ws.mcp_workspace_from = source
     ws.mcp_options = Options(None if tools == {t["name"] for t in TOOLS} else tools, a.wait, a.max_chars,
                              confine=(a.http and not a.any_path) or a.confine,
                              lift=("start it without --confine" + (" and with --any-path" if a.http else "")) if a.confine

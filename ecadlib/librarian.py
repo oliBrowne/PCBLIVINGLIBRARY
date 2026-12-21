@@ -6,12 +6,6 @@ models and the altium365 plan, run the release check, and stop with a review lis
 
 Per plan item (one per unique part), parts the triage found in a --lib library are converted from there; for
 anything still missing, the sources are tried in --sources order, each filling only what is still missing:
-  store      the shared store of checked parts (ecadlib/store_client.py, docs/shared-store.md), by maker + MPN, first
-             and by itself whenever [store] url is set (empty by default: nothing is asked, and it is never in the
-             default order). A record [store] accept trusts is drawn through the same writers and release check
-             (source store:<key_id>@r<rev>); one it does not is a second opinion: other pads or pins hold the part;
-             the same pads and pins lift this run's own independent build's unconfirmed-build hold only when the
-             record is confirmed (taken back if it is withdrawn), and a checked record's agreement is only noted
   kicad      the official KiCad libraries on gitlab.com. A name index of kicad-symbols (KiCad 9 <Lib>.kicad_symdir/
              <Name>.kicad_sym, so derived symbols/aliases are names too) and kicad-footprints is built once from the
              GitLab tree API and cached (<cache>/kicad_library_index.json, 30 days; a build stopped by a timeout or
@@ -36,7 +30,9 @@ Everything is converted through kicad_import into <out>/models/{SchLib,PcbLib} (
 and the release-check result), <out>/review.{md,csv}, <out>/release_check.{md,csv}, <out>/triage.{md,csv}.
 Resumable: <out>/librarian_state.json remembers finished parts (saved as the run goes, so a stopped or killed run
 keeps them too); a re-run skips them unless --refresh (all, or the named parts) or their BOM line changed. --allow
-PART is recorded in plan.json and survives re-runs, and so does a symbol or footprint chosen with `ecadlib resolve` (held parts: see ecadlib/resolve.py)."""
+PART is recorded in plan.json and survives re-runs, and so does a symbol or footprint chosen with `ecadlib resolve` (held parts: see ecadlib/resolve.py).
+The shared store of checked parts was removed on 2026-12-15: "store" in an order is left out with a note, and a part an
+older ecadlib built from a store record, or released because one agreed with it, is held (ecadlib/legacy_store.py)."""
 import argparse, csv, json, os, re, sys, time, unicodedata
 from pathlib import Path
 
@@ -47,12 +43,13 @@ from . import (altium365 as A365, altium_export as AX, altium_lib as AL, bom_tri
                footprint_gen as F, fp_share as FS, kicad_import as K, providers as P, release_check as RC, rules as RU, sexpr)
 from .fsutil import write_text_atomic
 from .httpcache import CachedHTTP
-from . import crosscheck as CC, messages as M, sheetsafe as SS
+from . import crosscheck as CC, holds as HL, messages as M, sheetsafe as SS
 from . import fp_tidy as FT, symbol_layout as SL
 from .kicad_index import KiCadIndex, METRIC_TO_IMPERIAL, norm_mpn, package_of, two_readings
 
 TREE = "https://gitlab.com/api/v4/projects/kicad%2Flibraries%2F{repo}/repository/tree?ref=master&recursive=true&per_page=100&page={page}"
-SOURCES = RU.SOURCES                             # store, kicad, standard, datasheet, easyeda
+SOURCES = RU.SOURCES                             # kicad, standard, datasheet, easyeda
+REMOVED_SOURCE = RU.REMOVED_SOURCE               # "store": the shared store, removed on 2026-12-15 (left out, noted)
 
 
 def build_order(sources, facts=False):
@@ -1176,7 +1173,7 @@ def chip_size_clash(st, item, ln, row=None):
     printed land numbers stands behind such a land; second review 2026-12-09: the description was never read)."""
     from . import stdparts as SP
     fp = st.get("footprint") or {}
-    src = str(fp.get("origin") or fp.get("source") or "")   # origin: what a shared-store record was made from
+    src = str(fp.get("origin") or fp.get("source") or "")   # origin: what an old shared-store record was made from
     built = src.split(":")[-1] if src.startswith(("kicad:", "standard:")) else ""
     have = SP.chip_size(built, strict=True) if built else None
     sym = st.get("symbol") or {}
@@ -1649,7 +1646,7 @@ def package_unconfirmed(st, item, ln, row, kind):
     after this very part, or a bridge case the datasheet's own words name (KiCad's land for it, built from the read:
     stdparts.bridge_rescue checks the BOM names no other case and the read's body is the case's). Not asked: a line
     with no part number, or whose part number cell holds none (_no_part_number: the BOM is all there is), another
-    source's land (EasyEDA, a datasheet read, the user's library, the shared store: their own checks), a line that
+    source's land (EasyEDA, a datasheet read, the user's library: their own checks), a line that
     names no package itself (the land came from the part search, the part number or KiCad), a part already held for
     its footprint. The note says which case it is: no part search ran
     (a key helps), the listing names another or no comparable package, several makers list the number, no listing
@@ -1906,9 +1903,8 @@ def checks_cut_short(st, had, src, e):
 
 class Run:
     def __init__(self, out, http, index, libs, sources, api_key=None, kicad_cache=None, refresh_index=False, gen_step=True,
-                 rules=None, reader=None, store=None):
+                 rules=None, reader=None):
         self.out, self.http, self.index, self.libs, self.sources = Path(out), http, index, libs, sources
-        self.store, self.second = store, {}             # shared store (store_client.Store); its second opinions
         self.rules = rules or RU.DEFAULTS
         self.models = self.out / "models"
         for d in ("PcbLib", "SchLib", "KiCad"):
@@ -1934,14 +1930,11 @@ class Run:
         return os.path.relpath(p, self.out).replace(os.sep, "/")
 
     # ---- writers: everything goes through kicad_import's converters
-    def put_fp(self, st, text, name, source, http=None, height=None, height_src="", spec=None, model=None, meta=None):
+    def put_fp(self, st, text, name, source, http=None, height=None, height_src="", spec=None, model=None):
         """One file per footprint, shared only by parts whose pads are the same (ecadlib/fp_share.py).
-        model: a downloaded 3D model already placed on the footprint (easyeda_model), the part's body and height.
-        meta: {"origin", "store_key"} of a footprint built from a shared-store record (src_store): the record's own
-        source decides the sharing by library name and the KiCad licence, as for a part built from that source."""
+        model: a downloaded 3D model already placed on the footprint (easyeda_model), the part's body and height."""
         bom_name = name
-        meta = dict(meta or {})
-        share = meta.get("origin") or source              # what the footprint really is (a store record: its source)
+        share = source                                    # what the footprint is: decides sharing and the KiCad licence
         own_h = model["info"].get("height") if model else height    # the part's own body: shared only with one as high
         name, pcb, same, h = FS.pick(self.written, self.models, name, text, share, st["name"], self.out, self.hashes,
                                      own_h)
@@ -1986,7 +1979,6 @@ class Run:
         st["footprint"] = {"source": source, "file": self.rel(pcb), "kicad_mod": self.rel(kmod), "notes": notes, "by": st["name"],
                            "name": name, "hash": h, "hash_v": FS.HASH_V, "height": fp.get("height_mm") or None, **renamed,
                            **({"mount_pads": explicit_mount_pads(spec)} if explicit_mount_pads(spec) else {}),
-                           **{k: v for k, v in meta.items() if k in ("origin", "store_key") and v},
                            **({"model": {"source": f"easyeda:{model['ref']['uuid']}", "url": model["ref"]["url"],
                                          "title": model["ref"]["title"], "credit": EC.CREDIT}} if model else {})}
         self.written[str(pcb)] = st["footprint"]
@@ -2003,9 +1995,9 @@ class Run:
         AL.write_schlib(path, [sym])
         rec.setdefault("notes", []).append(f"footprint link {name} (the BOM's {bom_name} is another footprint)")
 
-    def put_sym(self, st, sym, source, notes=(), kicad_types=None, meta=None):
+    def put_sym(self, st, sym, source, notes=(), kicad_types=None):
         """kicad_types: {pin number: KiCad type} the .SchLib cannot hold (kicad_only_types), kept with the plan's
-        symbol so the KiCad export puts them back. meta: {"origin", "store_key"} of a symbol from a store record."""
+        symbol so the KiCad export puts them back."""
         path = self.models / "SchLib" / f"{AL.file_stem(sym['name'])}.SchLib"
         if st.get("kind") in SHARED_KINDS:      # one Resistor / Capacitor / Inductor symbol for every value and size,
             sym = shared_symbol(sym)            # whichever source drew it: no footprint, no one part's MPN
@@ -2020,13 +2012,12 @@ class Run:
             return
         AL.write_schlib(path, [sym])
         self.syms[str(path)] = sym
-        st["symbol"] = {"source": source, "file": self.rel(path), "notes": list(notes), "by": st["name"],
-                        **{k: v for k, v in (meta or {}).items() if k in ("origin", "store_key") and v}}
+        st["symbol"] = {"source": source, "file": self.rel(path), "notes": list(notes), "by": st["name"]}
         if kicad_types:
             st["symbol"]["kicad_types"] = dict(kicad_types)
         self.written[str(path)] = st["symbol"]
 
-    def put_kicad_sym(self, st, chain, name, fp_name, source, extra=(), layout=False, meta=None):
+    def put_kicad_sym(self, st, chain, name, fp_name, source, extra=(), layout=False):
         """layout: re-lay plain IC symbols out by the house pin rule (EasyEDA symbols). KiCad library symbols are curated
         and kept as drawn, unless their pin text would overlap in Altium (symbol_layout.text_problems)."""
         notes = []
@@ -2043,8 +2034,8 @@ class Run:
             notes.append(f"pin text overlaps ({'; '.join(clash[:3])}); not a plain IC box, so kept as drawn: check it")
         elif stacked:
             notes.append(f"pins {', '.join(stacked[:3])} share one pin end; not a plain IC box, so kept as drawn: check it")
-        self.put_sym(st, sym, source, notes, **({"meta": meta} if meta else {}),
-                     kicad_types=kicad_chain_types(chain) if source.startswith(("kicad:", "local:", "store:")) else None)
+        self.put_sym(st, sym, source, notes,
+                     kicad_types=kicad_chain_types(chain) if source.startswith(("kicad:", "local:")) else None)
 
     # ---- per part
     def resolve(self, item, ln, row, keep=None):
@@ -2063,8 +2054,16 @@ class Run:
         if both:                                             # '4,700pF': 4.7 pF or 4.7 nF, so a person says which
             st["verify"].append(f"value {ln['value'].strip()} reads two ways: {both[0]} or {both[1]}; write it without the comma")
         dnp = (row.get("status") or "").startswith("dnp")   # not assembled, but still on the schematic and the PCB:
-        if dnp:                                              # built from the free sources, no paid datasheet read
-            st["tried"].append("DNP line: built for the schematic/PCB (not assembled), from the free sources only")
+        # built from the free sources, no paid datasheet read. A read by the calling assistant ([datasheet] reader =
+        # "assistant", MCP) is free, so a DNP line is read too: else its symbol and footprint never come and nothing
+        # says why (MCP test 2026-12-20: ESP32-C3FH4 at Qty 0 got its PDF through put_datasheet, was told "it reads
+        # ESP32-C3FH4 from this PDF and lists the read it needs", and no read was ever listed)
+        rd = getattr(self, "reader", None)
+        free_read = (getattr(rd, "assistant", None) is not None if rd is not None else
+                     str(((getattr(self, "rules", None) or {}).get("datasheet") or {}).get("reader") or "") == "assistant")
+        if dnp:
+            st["tried"].append("DNP line: built for the schematic/PCB (not assembled), from the free sources only"
+                               + (" (your assistant's datasheet read is free, so it is asked)" if free_read else ""))
         search = str(row.get("src_description") or "")       # what the part search calls the part ('CAP TANT ...')
         own_symbol_ref(item, ln, search)
         kind, fp_name, sym_name = passive_kind(item, ln, search), item["footprint"]["ref"], item["symbol"]["ref"]
@@ -2087,7 +2086,7 @@ class Run:
                     st["tried"].append(f"easyeda {st['easyeda_lcsc']}: not needed (the other sources built the part; "
                                        "EasyEDA, held for a person's look whenever it is used, is asked last)")
                 break
-            if dnp and s == "datasheet":
+            if dnp and s == "datasheet" and not free_read:
                 continue
             if s == "easyeda" and getattr(getattr(self, "reader", None), "defer_easyeda", False):
                 # `ecadlib datasheet estimate`: built now, the part was done, so the run that reads the datasheets
@@ -2198,190 +2197,6 @@ class Run:
         if ls or lf:
             st["tried"].append(f"local library: symbol {'from ' + ls if st['symbol'] else 'not used' if ls else 'none'}, "
                                f"footprint {'from ' + lf if st['footprint'] else 'none'}")
-
-    # ---- the shared store of checked parts (docs/shared-store.md; store_client reads it, store_record owns a record)
-    def src_store(self, st, item, ln, row, kind, mpn, fp_name, sym_name):
-        """The shared store, by maker + MPN. A record the [store] accept policy lets in (store_client.decide "use": the
-        exact maker + MPN, not a code the record also covers, not a lookup without a maker) is drawn through the same
-        writers as every source (footprint sharing, house style, layers, notes) and goes through the same release check;
-        its source is store:<key_id>@r<rev>, and the record's own source (kicad / standard / datasheet) is kept as the
-        half's `origin`, so a KiCad record keeps the KiCad licence and credit. A record not trusted on its own (one
-        build under accept = "confirmed", a disputed record, a match through `also` or without a maker) builds nothing:
-        it is kept as a second opinion on what the other sources build (second_opinion). An EasyEDA pointer record is
-        only noted. The record is checked again here (store_record.validate: its hashes against its own drawing, its
-        KiCad text against its fields) and the BOM's footprint name against the record's package (store_land_clash).
-        A record never fills the Manufacturer field. No store set ([store] url ""): nothing is asked, nothing is said."""
-        store = self.store
-        if store is None or not getattr(store, "enabled", False):
-            return
-        from . import store_client as SC, store_record as SR
-        hit = store.lookup(st.get("maker") or "", mpn)
-        if hit is None:
-            if mpn and store.usable() and not getattr(store, "_stale_said", False):
-                st["tried"].append(f"store: {mpn} is not in the shared store")
-            return
-        rec, label = hit.record, SC.safe(f"{hit.key} r{hit.rev}")
-        if hit.note:
-            note = SC.safe(hit.note)
-            st["tried"].append(f"store: {note}")
-            st["review"].append(f"shared store: {note}")
-        bad = SR.validate(rec)
-        if bad:
-            st["tried"].append(SC.safe(f"store: record {label} refused: {bad[0]}"
-                                       + (f" (+{len(bad) - 1} more)" if len(bad) > 1 else "")))
-            return
-        if SR.footprint_text(rec) is None or SR.symbol_chain(rec) is None:
-            st["tried"].append(f"store: record {label} is a pointer to {SC.safe(rec['footprint']['source'])}: recorded "
-                               "for later; this version neither builds from it nor compares with it")
-            return
-        how = SC.decide(hit, store.accept)
-        what = f"{hit.level}{', disputed' if hit.status == 'disputed' else ''}"
-        if how == "skip":
-            st["tried"].append(f"store: record {label} ({what}) not used ([store] accept = \"{store.accept}\")")
-            return
-        if how == "second-opinion":
-            self.second[st["name"]] = (st, hit, sym_name)
-            why = {"also": "it was found through another code it covers", "no-maker": "it was found without a maker"}
-            st["tried"].append(f"store: record {label} ({what}) is not used on its own"
-                               + (f" ({why[hit.via]})" if hit.via in why else "")
-                               + "; kept as a second opinion on this part's own build")
-            return
-        meta = lambda half: {"origin": rec[half]["source"], "store_key": hit.key}
-        got = []
-        if not st["footprint"]:
-            body = rec.get("body") or {}
-            hs = f"shared store record {label}" + (f": {SC.safe(body['height_src'])}" if body.get("height_src") else "")
-            self.put_fp(st, SR.footprint_text(rec), fp_name, hit.source, None, SR.height(rec), hs, SR.spec(rec),
-                        meta=meta("footprint"))
-            mount = (rec.get("footprint") or {}).get("mount_pads")
-            if mount and st["footprint"].get("source") == hit.source and not st["footprint"].get("mount_pads"):
-                st["footprint"]["mount_pads"] = int(mount)
-            got.append("footprint")
-            clash = store_land_clash(rec, [ln.get("footprint"), item["footprint"].get("kicad")], label)
-            if clash:
-                st["verify"].append(clash)
-            extras = store_extras(SR.footprint_text(rec))   # strangers' text, not ecadlib's generator: what the pad
-            if extras:                                       # hash leaves out (bottom-side pads, custom copper, paste
-                st["verify"].append(f"shared store: the store's footprint has {extras}: compare with the datasheet")
-        if not st["symbol"]:
-            shared = kind in SHARED_KINDS
-            self.put_kicad_sym(st, SR.symbol_chain(rec), sym_name, None if shared else fp_name, hit.source,
-                               kicad_params(mpn, shared, is_kicad_source(rec["symbol"]["source"])), meta=meta("symbol"))
-            got.append("symbol")
-        st["store"] = {"key": hit.key, "key_id": hit.key_id, "rev": hit.rev, "level": hit.level, "sha256": hit.sha256}
-        st["tried"].append(f"store: {' and '.join(got) or 'nothing needed'} from the shared store's record {label} "
-                           f"({hit.level}" + (", taken alone as [store] accept = \"checked\"" if hit.level != "confirmed"
-                                              else "") + f"; made from {SC.safe(rec['footprint']['source'])})")
-        part, src = rec.get("part") or {}, f"shared store record {hit.key_id} r{hit.rev}"
-        if str(part.get("description") or "").strip():
-            st["found"].setdefault("description", (part["description"], src))
-        url = str((part.get("datasheet") or {}).get("url") or "")
-        if url.startswith(("http://", "https://")):
-            st["found"].setdefault("datasheet", (url, src))
-
-    def _independent(self, st, rec, mine):
-        """(True, "") when the store's record and this part's own build were made independently, so that their
-        agreement confirms the build: for each half, another kind of source (a KiCad / standard entry against a
-        datasheet read), or two datasheet reads by different readers (the record holds an agreeing `build` entry whose
-        reader, provider and model, is not this read's). (False, why) otherwise: the same KiCad or standard entry kind
-        (a KiCad alias is not resolved here, so two KiCad entries never count), the same reader model, a reader not
-        known on either side, or a half from a source the store does not take (a --lib library, a person's pick)."""
-        from . import rebuild as LK, store_record as SR
-        trusted = self.store.trusted() if hasattr(self.store, "trusted") else None
-        for h in ("symbol", "footprint"):
-            lk, rk = SR.kind_of(mine[h]), SR.kind_of((rec.get(h) or {}).get("source"))
-            if lk is None:
-                return False, f"this build's {h} ({mine[h] or 'none'}) is not a source the store compares with"
-            if lk != rk:
-                continue
-            if lk != "datasheet":
-                return False, f"the {h} came from the same kind of source ({lk}) as the store's record, so it is no " \
-                              "second build"
-            ds = LK._datasheet(self.out, mine[h][len("datasheet:"):]) if mine[h].startswith("datasheet:") else {}
-            ours = (str(ds.get("provider") or ""), str(ds.get("model") or "")) if ds.get("model") else None
-            theirs = {(str(e["reader"].get("provider") or ""), str(e["reader"].get("model") or ""))
-                      for e in rec.get("evidence") or [] if isinstance(e, dict) and e.get("kind") == "build"
-                      and SR._agrees(rec, e) and isinstance(e.get("reader"), dict) and e["reader"].get("model")
-                      and (trusted is None or e.get("by") in trusted)}
-            if ours is None or not theirs:
-                return False, "it agrees, but not an independent read (the datasheet reader of " + \
-                    ("this build" if ours is None else "the store's record") + " is not known)"
-            if not theirs - {ours}:
-                return False, f"it agrees, but not an independent read (both read by {ours[1]})"
-        return True, ""
-
-    def second_opinion(self, st, hit, sym_name):
-        """A store record kept aside (src_store) against what the other sources built for the part: the pads (both
-        drawings hashed by fp_share.digest at this ecadlib's digest version, never the record's stored hash) and the
-        pins (store_record.pins_hash: number, name with its active-low bar, pad, and the mounting-pad count). Other pads
-        or pins: held, naming both. The same: noted, and the holds that wait only for someone to confirm an unconfirmed
-        build (a datasheet read, a KiCad symbol or footprint matched by a near name, an EasyEDA conversion, a family
-        pinout: unconfirmed()) are lifted, when the agreement is evidence: the record is active (not disputed) and the
-        two builds are independent (_independent). A lifted datasheet read's flagged items go to the review list, as a
-        cross-check's do. The lift is recorded (store_check: key_id, rev, lifted) and taken back on a later run or by
-        upkeep when that record is withdrawn, disputed or gone (store_holds). Every other hold stays."""
-        from . import store_client as SC, store_record as SR
-        rec, label = hit.record, SC.safe(f"{hit.key} r{hit.rev}")
-        review = st.pop("read_review", None) or []
-        mine = {h: str((st.get(h) or {}).get("source") or "") for h in ("symbol", "footprint")}
-        if any(SC.parse_source(s) for s in mine.values()):
-            return                                     # (a store part is never its own second opinion)
-        fp = st.get("footprint") or {}
-        if not fp.get("kicad_mod") or not (st.get("symbol") or {}).get("file"):
-            st["tried"].append(f"store: record {label} not compared: no symbol and footprint were built to compare it with")
-            return
-        try:
-            text = (self.out / fp["kicad_mod"]).read_text(encoding="utf-8")
-            pads = FS.digest(text) == FS.digest(SR.footprint_text(rec))
-            sym = st["symbol"]
-            mine_pins = SR.schlib_pins(self.out / sym["file"], "x", AL.lib_name(sym_name) if sym_name else None,
-                                       sym.get("kicad_types"), sym.get("source") or "")   # (types too: as a record)
-            pins = SR.pins_hash(mine_pins, mount_pads=fp.get("mount_pads")) == SR.pins_hash(rec)
-        except Exception as e:                         # a comparison that did not run lifts nothing
-            st["tried"].append(f"store: record {label} not compared ({type(e).__name__}: {SC.safe(e)[:120]})")
-            return
-        check = {"key": hit.key, "key_id": hit.key_id, "rev": hit.rev, "level": hit.level, "status": hit.status}
-        differ = [w for w, same in (("pads", pads), ("pins", pins)) if not same]
-        if differ:
-            dens = str((self.rules.get("footprint") or {}).get("density") or "N")
-            st["verify"].append(
-                f"shared store: the store's record {label} ({hit.level}) has other {' and '.join(differ)} than this build "
-                f"(symbol {M.source_word(mine['symbol'])}, footprint {M.source_word(mine['footprint'])}): compare both "
-                f"with the datasheet (`ecadlib store get` shows the record)"
-                + (f"; your [footprint] density is {dens}, the store's parts are usually N" if "pads" in differ
-                   and dens != "N" else ""))
-            st["store_check"] = dict(check, result="disagreed", differ=differ)
-            return
-        ok, why = self._independent(st, rec, mine)
-        if hit.status == "active" and hit.level != "confirmed":
-            st["tried"].append(f"store: this build agrees with one unconfirmed build in the shared store ({label}, "
-                               f"{hit.level}); not enough to release: no hold is lifted")
-            st["store_check"] = dict(check, result="agreed, unconfirmed",
-                                     why="agrees with one unconfirmed build in the shared store; not enough to release")
-            return
-        if hit.status != "active" or not ok:
-            why = "it is disputed" if hit.status != "active" else why
-            st["tried"].append(f"store: this build matches the shared store's record {label}, but {why}: no hold is "
-                               "lifted")
-            st["store_check"] = dict(check, result="agreed, not independent", why=why)
-            return
-        lift = [v for v in st["verify"] if unconfirmed(v)]
-        st["verify"] = [v for v in st["verify"] if v not in lift]
-        if any(str(v).startswith("datasheet reader output (") for v in lift):   # the read's flagged items: to review,
-            st["review"].extend(f"datasheet read: {r}" for r in review)          # as a cross-check that agrees does
-        st["tried"].append(f"store: matches an independent build in the shared store ({hit.key_id} r{hit.rev}, "
-                           f"{hit.level})" + (f"; that confirms: {'; '.join(lift)}" if lift else ""))
-        st["store_check"] = dict(check, result="agreed", lifted=lift)
-
-    def second_opinions(self):
-        """second_opinion() for every part that kept a record aside, once its own build is finished (after the
-        datasheet batch)."""
-        for st, hit, sym_name in self.second.values():
-            try:
-                self.second_opinion(st, hit, sym_name)
-            except Exception as e:                     # never stops the run; nothing is lifted
-                st["tried"].append(f"store: second opinion failed ({type(e).__name__}: {e})")
-        self.second = {}
 
     def _wild_other_pinout(self, lib, mpn, sym_ref, chain):
         """Another x-wildcard name the MPN fits whose pin number -> name map differs from sym_ref's (MCP6L01x-xOT
@@ -3136,7 +2951,7 @@ class Run:
         spec = res.get("spec") or {}
         if not (spec.get("land") or spec.get("pad_table")):
             return False                               # pads from the body by IPC: not the maker's land, no check
-        if any(UNSURE_READ.search(str(r)) for r in res.get("needs_review") or ()):
+        if any(unsure_read(r) for r in res.get("needs_review") or ()):
             return False                               # the PDF or its drawing may not be this part's: no check
         try:
             mine, _ = F.build(spec, RU.density_for(spec, self.rules))
@@ -3754,7 +3569,7 @@ class Run:
         self.note_read_pins(st, getattr(e, "read_pins", None) or [], getattr(e, "read_groups", None) or [])   # (easyeda_land:
         #                                                         the read's leads; the read itself is not built)
         st["tried"].append("datasheet reader: held, the cross-check disagrees (see datasheet/*.review.md)")
-        st["review"].append(f"cross-check disagrees, nothing written: {CC.summary_line(e.record)}")
+        st["review"].append(HL.coded("xcheck.disagreed", f"cross-check disagrees, nothing written: {CC.summary_line(e.record)}"))
 
     def flush_datasheets(self, log=print, record=None):
         """Send the parts queued for the datasheet batch and build what came back; then EasyEDA, asked last, for a half
@@ -3900,15 +3715,20 @@ class Run:
         owed = lambda why: st["verify"].append(f"maker land: {why}; the maker's land replaces the standard land "
                                                f"{fp['source'].split(':', 1)[1]} when that read agrees with it pad by "
                                                "pad") and None
-        if any(UNSURE_READ.search(str(r)) for r in res.get("needs_review") or ()):
+        if any(unsure_read(r) for r in res.get("needs_review") or ()):
             return stay("the PDF or its drawing may not be this part's")
+        if getattr(rd, "assistant", None) is not None:  # daily test 12-08: its second read would be the same reader on
+            #   the same PDF, and an assistant's land never replaces the standard one (12-01, D4): nothing to ask it
+            return stay("its second read would be your assistant reading the same PDF again, which is not an "
+                        "independent check")
         try:
             hard = DR.hold_reasons(res, True) or DR.open_unresolved(spec) or pad_table_problems(spec)
             maker = st.get("maker") or (st.get("found", {}).get("manufacturer") or ("",))[0]
             hard = hard or [h for h in (D.joined_to_pad(spec, (res.get("symbol") or {}).get("pins")),
                                         D.thermal_land_missing(spec, maker, url), D.thermal_land_body_sized(spec),
                                         D.body_unread(spec), D.tab_land_unread(spec), D.tht_holes_unread(spec),
-                                        D.body_on_holes(spec), D.read_hold(res), D.F.joined(spec) and "leads joined") if h]
+                                        D.tht_copper_unread(spec), D.body_on_holes(spec), D.read_hold(res),
+                                        D.F.joined(spec) and "leads joined") if h]
             if hard:
                 return stay(f"the read of it fails a check ({str(hard[0])[:120]})")
             pkg = fp["source"].rsplit(":", 1)[-1]
@@ -4018,7 +3838,8 @@ class Run:
             why = f"check: {e}"
             st["verify"].append(why)
             st["review"].append(why)
-        res, edited = FE.apply(FE.for_part(saved, st.get("name"), job.get("name"), job["part"]), res)
+        edit = FE.for_part(saved, st.get("name"), job.get("name"), job["part"])
+        res, edited = FE.apply(edit, res)
         if edited:
             st["tried"].extend(edited)
             st["review"].extend(edited)
@@ -4115,14 +3936,18 @@ class Run:
             raise D.DatasheetError(held)
         if not st["footprint"]:                       # before any land choice: a table land never replaces these holds
             maker = st.get("maker") or (st.get("found", {}).get("manufacturer") or ("",))[0]
+            # a DIP whose holes the datasheet doesn't print gets KiCad's (below): the body is checked against those
+            # pads, as a read that gives no size at all cannot be laid out (independent review 2026-12-09)
+            dip = D.standard_dip_holes(res["spec"])
             joined = D.joined_to_pad(res["spec"], (res.get("symbol") or {}).get("pins")) or \
                 D.thermal_land_missing(res["spec"], maker, url) or D.thermal_land_body_sized(res["spec"]) or \
                 D.body_unread(res["spec"]) or \
                 (None if std else D.tab_land_unread(res["spec"])) or D.tht_holes_unread(res["spec"]) or \
-                D.body_on_holes(res["spec"])                  # (a checked standard land carries its own tab land)
-            if joined:                                # leads merged with the pad, a TI thermal land not read or too
-                raise D.DatasheetError(joined)        # small, no housing to draw, half a maker's land, guessed holes
-            dip = D.standard_dip_holes(res["spec"])
+                D.body_on_holes(dip or res["spec"]) or \
+                D.dip_land_unread(res["spec"], res["sidecar"].get("land_pages"))   # (a checked standard land carries
+            if joined:                                # its own tab land) leads merged with the pad, a TI thermal land not
+                raise D.DatasheetError(joined)        # read or too small, no housing to draw, half a maker's land, guessed
+            #                                           holes, a land printed that a blank DIP read missed
             if dip:                                   # a DIP whose holes the datasheet doesn't print: KiCad's, not a guess
                 res = dict(res, spec=dip)
                 st["review"].append("DIP holes: the datasheet prints no hole size, so KiCad's DIP hole and pad (0.8 mm / "
@@ -4193,9 +4018,16 @@ class Run:
             held = None if edited else D.read_hold(res)   # built from the read's own numbers: after every rescue (no
             if held:                                  # checked land, no settle), a read that still fails a check
                 raise D.DatasheetError(held)          # that can build it wrong is held, nothing written
+            # holes with no printed copper, on no header the rule sizes: KiCad's connector rule would guess the pads
+            # (NC3FAAV1-0, 2026-12-09). Only a hole a person confirms (fp-edit hole: KiCad's ring round it, said in
+            # its note) settles it; a rename or same-net edit says nothing about the copper (review 2026-12-09)
+            copper = None if (edit or {}).get("hole") else D.tht_copper_unread(res["spec"])
+            if copper:
+                raise D.DatasheetError(copper)
             st["review"].extend(pad_table_problems(res["spec"]))
             from . import ds_route as DR
-            if DR.rule_sized_copper(res["spec"]):     # a header's holes printed, its pad copper not: KiCad's rule sized
+            if DR.rule_sized_copper(res["spec"]) or DR.rule_sized_pads(res["spec"]):   # a header's holes printed, its
+                # pad copper not, whether or not the read said so (review 2026-12-09): KiCad's rule sized
                 st["review"].append("footprint: the datasheet prints the holes but no pad size, so the pads were "   # it,
                                     # released like any read, with this note (Oliver 2026-12-08: "Yes, and release them")
                                     "sized by KiCad's connector rule (the hole plus 0.5 mm of copper around it, "
@@ -4272,6 +4104,10 @@ class Run:
                 st["review"].append(line)
         if checked:                                   # an independent source agrees: released with no person's look
             st["tried"].append(f"datasheet reader output ({', '.join(got)}) confirmed: {checked}")
+            if AGREEING in checked:                   # or your assistant's two agreeing reads: released, flagged
+                st["review"].append(f"datasheet read: {AGREEING_FLAG}")
+                if st.get("cross_check"):             # and the plan records it: item["cross_check"]["released_on"]
+                    st["cross_check"]["released_on"] = "agreeing reads"
             st["review"].extend(f"datasheet read: {r}" for r in res["needs_review"])
         elif adopted and not got:                     # KiCad's own land and its generic symbol: nothing of the read
             # was written, so nothing of it is left to compare; its notes stay for a person to see (they hold nothing;
@@ -4281,9 +4117,9 @@ class Run:
             st["verify"].append(f"datasheet reader output ({', '.join(got)}): compare with {url or where}; "
                                 "see datasheet/*.review.md"
                                 + (f" ({len(res['needs_review'])} items flagged)" if res["needs_review"] else ""))
-            filed = [str(r) for r in res.get("needs_review") or () if PINOUT_FILE.match(str(r))]
+            filed = [str(r) for r in res.get("needs_review") or () if pinout_file(r)]
             unsure = [str(r) for r in res.get("needs_review") or ()
-                      if NOT_THIS_PART.search(str(r)) and not WORD_ONLY.search(str(r)) and str(r) not in filed]
+                      if not_this_part(r) and not WORD_ONLY.search(str(r)) and str(r) not in filed]
             if unsure:                                # review 2026-11-25 (r1 F2): a PDF that may be another part's is a
                 st["verify"].append(f"datasheet: a person confirms the PDF read is this part's ({unsure[0][:160]})")
                 # person's to confirm, never the opt-in AI hold reviewer's (its LOOKS reads the line above only)
@@ -4296,9 +4132,6 @@ class Run:
                 # its own second look, is not its to pass a third time (decision 2026-12-01: not independent of itself)
                 st["verify"].append(ASSISTANT_READ + " (your assistant read it, so its own review is not an "
                                     "independent check)")
-            if self.store is not None and getattr(self.store, "enabled", False) and res["needs_review"]:
-                st["read_review"] = [str(r) for r in res["needs_review"]]   # (a store agreement lifting the hold
-                #                                                           moves them to the review list)
 
     def drawn_pins(self, st, res, job):
         """The pinout drawing's verdict on the read's symbol (ecadlib.pin_drawing), for a PDF whose text layer has no pin
@@ -5419,6 +5252,23 @@ WORD_ONLY = re.compile(r"cross-check agreed once a difference was set aside: pac
                        r"drawing")
 
 
+# A review line the reader coded (ecadlib.holds) is sorted by its code whatever its words say; an uncoded one (read
+# back from a file) by its words, as above. A code only adds: the words still count too.
+def unsure_read(line):
+    """The line says the PDF or its drawing may not be this part's (UNSURE_READ)."""
+    return HL.code_of(line) in HL.UNSURE or bool(UNSURE_READ.search(str(line)))
+
+
+def not_this_part(line):
+    """...and a person, not the AI hold reviewer, confirms it (NOT_THIS_PART)."""
+    return HL.code_of(line) in HL.THIS_PART or bool(NOT_THIS_PART.search(str(line)))
+
+
+def pinout_file(line):
+    """The pins came from the maker's pin-out file (PINOUT_FILE)."""
+    return HL.code_of(line) in HL.PINOUT or bool(PINOUT_FILE.match(str(line)))
+
+
 def description_package(item, ln, fp_name):
     """The BOM description's words that name the package ("LQFP-64", "VQFN-32 (RHB)", "SO-8 PowerPAD (DDA)"), when the
     footprint name names none -> text or ''. One comma-separated phrase of the description, as written."""
@@ -5453,6 +5303,13 @@ def polarity_unmarked(symbol, res, got):
             "(the read did not say the part is polarized)")
 
 
+# a release on your assistant's own two agreeing reads (Oliver 2026-12-12: "yes they can skip i think but flag it but
+# pass it"): what read_confirmed says, and the flag the part carries so a person can look at it later
+AGREEING = "your assistant's own second read"
+AGREEING_FLAG = ("released on two agreeing reads by your assistant, not checked by a person: compare it with the "
+                 "datasheet when you can ([datasheet] agreeing_reads = \"hold\" waits for your look instead)")
+
+
 def read_confirmed(res, job, got, drawn=None):
     """Why a datasheet read may be released with no person's look, or None (it waits for one). Every half the read
     built must be confirmed by a source independent of the read itself (never a confidence score):
@@ -5461,18 +5318,22 @@ def read_confirmed(res, job, got, drawn=None):
                  name picked, which only shows the read fits its own name)
       symbol     every named pin agrees, in one column of one table, with the PDF's own text layer (ecadlib.pin_text)
     and no review item says the PDF or its drawing may not be this part's (UNSURE_READ)."""
-    if not got or any(UNSURE_READ.search(str(r)) and not WORD_ONLY.fullmatch(str(r)) for r in res.get("needs_review") or ()):
+    if not got or any(unsure_read(r) and not WORD_ONLY.fullmatch(str(r)) for r in res.get("needs_review") or ()):
         return None
     why = []
     if "footprint" in got or any(g.startswith("footprint") for g in got):
         cc = res.get("cross_check") or {}
         if cc.get("status") != "agreed":
-            return None
-        src = [c for c in cc.get("checks") or () if c.get("status") == "agreed" and c.get("via") != "the read's package name"
-               and not c.get("same_pages")]                # (your assistant's own second read is not what agreed)
-        how = src and (src[0].get("via") or src[0].get("source"))
-        why.append("footprint agrees with " + ((f"{src[0].get('against')}" + (f" ({how})" if how and how not in
-                                                str(src[0].get("against")) else "")) if src else "the cross-check"))
+            if not cc.get("agreeing_reads"):
+                return None
+            why.append(f"footprint agrees with {AGREEING} ({cc['agreeing_reads']})")
+        else:
+            src = [c for c in cc.get("checks") or () if c.get("status") == "agreed"
+                   and c.get("via") != "the read's package name" and not c.get("same_pages")]
+            # (your assistant's own second read is not what agreed)
+            how = src and (src[0].get("via") or src[0].get("source"))
+            why.append("footprint agrees with " + ((f"{src[0].get('against')}" + (f" ({how})" if how and how not in
+                                                    str(src[0].get("against")) else "")) if src else "the cross-check"))
     if "symbol" in got:
         from . import pin_text as PT
         pins = [(q.get("num"), q.get("name")) for q in (res.get("symbol") or {}).get("pins") or ()]
@@ -5482,14 +5343,29 @@ def read_confirmed(res, job, got, drawn=None):
         v = few_named(PT.check_pdf(data, pins, pin_count=(res.get("spec") or {}).get("pin_count"), blank=True), pins)
         if v["status"] == "agreed":
             why.append(f"{v['pins']} pins agree with the {v.get('where', 'pin table')} on PDF page {v['page']} (text layer)")
+        elif v["status"] == "unchecked" and not v.get("doubt") and (res.get("cross_check") or {}).get("pins_reads") \
+                == "agreed":
+            # Oliver 2026-12-12: released, flagged. Oliver 2026-12-15: but only once the pinout drawing, read again from
+            # pictures and checked in code (pin_drawing), agrees too, as for any part with no pin table in its text: two
+            # agreeing reads by the same assistant were let past that check, and a drawing that disagrees, a check
+            # still waiting or one that could not run holds the part as it would hold any other
+            d = (drawn() or {}) if drawn is not None else {}
+            if d.get("status") != "agreed":
+                return None
+            pages = d.get("pages") or ()
+            why.append(f"pin names agree with {AGREEING}, and {d.get('why') or 'the pinout drawing agrees'}"
+                       + (f" (PDF page{'s' if len(pages) > 1 else ''} {', '.join(map(str, pages))})" if pages else ""))
         elif v["status"] == "unchecked" and not v.get("doubt") and drawn is not None:   # no pin table in the text: the pinout DRAWING, read
             d = drawn() or {}                                   # again from pictures and checked in code (pin_drawing)
             # the read's own symbol confirmed by your assistant's look at the drawing is the same assistant twice:
             # not independent (decision 2026-12-01, review 2026-11-25 D4); a KiCad symbol's check is another matter
-            if d.get("status") != "agreed" or d.get("via") == "assistant":
+            # Oliver 2026-12-12: released all the same when [datasheet] agreeing_reads = "release", flagged
+            cc = res.get("cross_check") or {}
+            if d.get("status") != "agreed" or d.get("via") == "assistant" and not cc.get("reads_release"):
                 return None
             why.append(f"{d['why']}, read again from pictures of PDF page{'s' if len(d.get('pages') or ()) > 1 else ''} "
-                       f"{', '.join(map(str, d.get('pages') or ()))}")
+                       f"{', '.join(map(str, d.get('pages') or ()))}" +
+                       (f" by {AGREEING}" if d.get("via") == "assistant" else ""))
         else:
             return None
     return "; ".join(why) or None
@@ -5713,9 +5589,9 @@ def is_kicad_source(source):
 
 
 def kicad_origin(item, half):
-    """The half of a plan item came from the KiCad libraries, directly or through a shared-store record made from them
-    (store_client.item_origin): either way it keeps the KiCad licence, credit and NOTICE."""
-    from .store_client import item_origin
+    """The half of a plan item came from the KiCad libraries, directly or (an older ecadlib) through a shared-store
+    record made from them (legacy_store.item_origin): either way it keeps the KiCad licence, credit and NOTICE."""
+    from .legacy_store import item_origin
     return is_kicad_source(item_origin(item, half))
 
 
@@ -5730,105 +5606,23 @@ def built_pins(out, st, sym_name):
 ASSISTANT_READ = "datasheet: a person compares this read with the PDF"    # the hold on a read your assistant made
 
 
-def unconfirmed(note):
-    """A `verify` hold that waits only for someone to confirm an unconfirmed build (a datasheet read nothing
-    independent confirmed, the line beside it that says your assistant made that read (ASSISTANT_READ), a near-name
-    KiCad match, an EasyEDA conversion, a family pinout: release_check.DOUBTS), which
-    an independent build with the same pads and pins answers (Run.second_opinion). Never a BOM clash, a field, a
-    datasheet that may be another part's, or any other hold."""
-    return str(note).startswith(("datasheet reader output (", ASSISTANT_READ)) or RC._doubt(note) is not None
-
-
-def _record_lands(rec):
-    """The land names a store record's footprint is: the KiCad / standard footprint it was made from, and the checked
-    standard package its datasheet read identifies (stdparts.identify on the record's spec)."""
-    from . import stdparts as SP
-    fp = rec.get("footprint") or {}
-    out = [str(fp.get("source")).rsplit(":", 1)[-1]] if str(fp.get("source") or "").startswith(("kicad:", "standard:")) else []
-    if isinstance(fp.get("spec"), dict) and fp["spec"]:
-        try:
-            name = SP.identify(fp["spec"])[0]
-        except Exception:                              # a spec stdparts cannot judge names nothing
-            name = None
-        if name:
-            out.append(str(name).rsplit(":", 1)[-1])
-    return list(dict.fromkeys(out))
-
-
-def store_land_clash(rec, bom_names, label):
-    """'footprint: ...' when the BOM's footprint field names another land than the store record's (R-BF-5 for a store
-    part): a land name of the record (_record_lands) none of which is the BOM's land (altium_export.lands_differ); with
-    no land name to compare (a datasheet read of a package no table has), the pin count an IC land name in the BOM gives
-    against the record's numbered pads. None when they agree, or the BOM names no land."""
-    lands = _record_lands(rec)
-    text = (rec.get("footprint") or {}).get("kicad_mod") or ""
-    pads = {str(p[1]) for p in sexpr.find(sexpr.parse(text), "pad") if len(p) > 1 and str(p[1])} if text else set()
-    for b in dict.fromkeys(str(x or "").strip() for x in bom_names):
-        if not b:
-            continue
-        if lands:
-            if all(AX.lands_differ(b, l) for l in lands):
-                return (f"footprint: the BOM names {b} but the shared store's record {label} is {lands[0]}: check which "
-                        "package the part has")
-            continue
-        ia = AX._ic_land(AX._land_canon(AX._distributor_alias(b.split(":")[-1])))
-        if ia and ia.get("pins") and pads and len(pads) not in (ia["pins"], ia["pins"] + 1):
-            return (f"footprint: the BOM names {b} ({ia['pins']} pins) but the shared store's record {label} has "
-                    f"{len(pads)} numbered pads: check which package the part has")
-    return None
-
-
-STORE_EXTRAS = {"side": "SMD pads on the bottom copper side", "custom": "custom-shape pads",
-                "aperture": "paste- or mask-only apertures", "openings": "pads without the usual paste / mask opening",
-                "margin": "pad paste / mask margins", "fp": "footprint-wide paste / mask margins",
-                "graphic": "copper, paste or mask graphics"}
-
-
-def store_extras(text):
-    """fp_share.extra in words ("" for a plain footprint; an unreadable one is said so): what a shared-store
-    footprint holds beyond its pads (src_store holds the part for it)."""
-    try:
-        kinds = list(dict.fromkeys(str(e[0]) for e in FS.extra(text)))
-    except Exception as e:                     # a footprint extra() cannot read is not a plain one
-        return f"parts the check cannot read ({type(e).__name__})"
-    return ", ".join(STORE_EXTRAS.get(k, k) for k in kinds)
-
-
-STORE_HOLD = "shared store record "
-
-
-def store_holds(st, store, name, bom=""):
-    """What a part owes the shared store, checked again on every run, whatever the store's settings (skipped parts
-    too: their state carries the hold, so the release check and every publisher hold them; a part that owes the store
-    nothing is left exactly as it is). A part built from a record that the store has since withdrawn, disputes, no
-    longer lists or rates below [store] accept is held with the reason; a part whose own build a record's agreement
-    released (store_check, Run.second_opinion) gets the holds that agreement lifted back, with the reason
-    (store_client.problems). Such a hold stays once given (a withdrawal is for good; a settled dispute is released by a
-    person, or by building the part again with --refresh). store: the run's Store, or None when the store is off.
-    When the store cannot vouch for the part (switched off, its withdrawn list unreadable and no copy younger than
-    store_client.HOLD_MAX_AGE_S saved here) the part is held too, but only for as long as that lasts: those notes
-    (and any lifted holds put back for them) are kept in st["store_unchecked"] and taken out again first on the next
-    run. Their text never changes, so a person's --allow keeps covering them."""
-    from . import store_client as SC
+def store_holds(st):
+    """A part an older ecadlib built from a shared-store record, or released because a record agreed with it, is held
+    on every run (skipped parts too: their state carries the hold, so the release check and every publisher hold
+    them): ecadlib no longer has the shared store (removed on 2026-12-15), so nothing can check whether that record
+    was withdrawn (legacy_store.holds; a lifted hold comes back). A part that never used the store is left exactly as
+    it is. The notes are kept in st["store_unchecked"] and taken out again first on the next run (so the older
+    wording an earlier ecadlib wrote there is replaced); their text never changes, so a person's --allow keeps
+    covering them, and building the part again (--refresh) ends them."""
+    from . import legacy_store as LS
     prev = st.pop("store_unchecked", None)
     if isinstance(prev, list) and prev:
         st["verify"] = [v for v in st.get("verify") or [] if v not in prev]
-    if not SC.depends(st):
-        return
-    store = store if store is not None and getattr(store, "enabled", False) else None
-    redo = f"build it again (`ecadlib librarian {bom or 'BOM'} --refresh {name}`) or check it against the datasheet"
-    have, new, unchecked = list(st.get("verify") or []), [], []
-    for d, why in SC.problems(st, store):
-        back = list(d.get("lifted") or []) if d["kind"] == "lifted" else []
-        note = SC.note_for(d, why, redo)
-        if d.get("unchecked"):
-            unchecked += [v for v in back + [note] if v not in have]
-        elif d["kind"] == "lifted":
-            st["store_check"] = dict(st.get("store_check") or {}, revoked=why)
-        new += back + [note]
-    st["verify"] = list(dict.fromkeys(have + new))
-    if unchecked:
-        st["store_unchecked"] = list(dict.fromkeys(unchecked))
+    have = list(st.get("verify") or [])
+    new = [v for v in LS.holds(st) if v not in have]
+    if new:
+        st["verify"] = have + new
+        st["store_unchecked"] = new
 
 
 def write_notice(out, items):
@@ -5836,7 +5630,7 @@ def write_notice(out, items):
     removed again when nothing from those sources is left. Returns the path written, else None."""
     from . import easyeda_convert as EC, kicad_export as KX
     srcs = [str(s or "") for it in items for s in (it.get("source") or {}).values()]
-    kicad = any(kicad_origin(it, h) for it in items for h in ("symbol", "footprint"))   # a store record of KiCad's too
+    kicad = any(kicad_origin(it, h) for it in items for h in ("symbol", "footprint"))   # an old store record of KiCad's too
     text = (KX.KICAD_NOTICE if kicad else "") + \
            (f"Parts converted from EasyEDA: {EC.CREDIT}. Keep this credit if you share the library.\n"
             if any(s.startswith("easyeda:") for s in srcs) else "")
@@ -5906,10 +5700,12 @@ def explicit_mount_pads(spec):
 
 
 def store_block(item, st):
-    """item["store"]: where the halves built from shared-store records really came from ({"symbol", "footprint": the
-    record's own source}, {"keys": {key_id: key}}, and the record the part was looked up with: key, key_id, rev, level);
-    item["store_check"]: a second opinion's result (Run.second_opinion). Removed when the part has neither."""
-    from .store_client import parse_source
+    """item["store"]: for a part an older ecadlib built from shared-store records (the store was removed on
+    2026-12-15), where its halves really came from ({"symbol", "footprint": the record's own source}, {"keys": {key_id:
+    key}}, and the record: key, key_id, rev, level); item["store_check"]: a record's agreement with its own build. Kept
+    from its state, so the plan still says where the part came from (licence, legacy_store.holds); removed when the
+    part has neither."""
+    from .legacy_store import parse_source
     out = {k: v for k, v in (st.get("store") or {}).items() if k in ("key", "key_id", "rev", "level")}
     for h in ("symbol", "footprint"):
         r = st.get(h) or {}
@@ -5968,7 +5764,7 @@ def apply_state(item, st, ln):
         v, w = st["found"]["manufacturer"]
         _set_par(item, "Manufacturer", v); fields["Manufacturer"] = w
     credits = [st["found"]["credit"]] if "credit" in st.get("found", {}) else []   # EasyEDA asks for credit on every reuse
-    kicad = [k for k in ("symbol", "footprint") if kicad_origin(item, k)]   # (a store record made from KiCad's too)
+    kicad = [k for k in ("symbol", "footprint") if kicad_origin(item, k)]   # (an old store record of KiCad's too)
     if kicad:                                    # so does KiCad's CC-BY-SA library
         credits.append((K.KICAD_CREDIT, f"KiCad library {' and '.join(kicad)}"))
     if credits:
@@ -6007,12 +5803,6 @@ def apply_state(item, st, ln):
 def review_rows(items):
     rows = []
     for it in items:
-        if it.get("a365") and it.get("status") in ("existing", "deleted_in_workspace"):
-            rows.append({"part": it["name"], "status": it["status"], "symbol_from": (it.get("source") or {}).get("symbol") or "",
-                         "footprint_from": (it.get("source") or {}).get("footprint") or "",
-                         "needs_human": "yes" if it["status"] != "existing" else "",
-                         "why": "deleted in the Altium 365 workspace" if it["status"] != "existing" else "", "tried": ""})
-            continue
         why = [f"no {k} found" for k in ("symbol", "footprint") if not it[k].get("file")]
         if why:
             why += it["librarian"]["tried"]
@@ -6096,7 +5886,7 @@ def handoff_says(reader, progress):
 
 def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_index=False, allow=(), offline=False,
         cache="out/http_cache", rate=0.5, providers=None, http=None, api_key=None, log=print, gen_step=True,
-        rules=None, user=None, datasheet_batch=False, reader=None, progress=None, store=None, reason="",
+        rules=None, user=None, datasheet_batch=False, reader=None, progress=None, reason="",
         generated=()):
     """Whole pipeline; returns the plan items. datasheet_batch: parts that reach the datasheet source are read as one
     Message Batch after every other source ran (reader: a ready datasheet.Reader, e.g. for --no-wait / --estimate). refresh: None = resume, [] = redo all, [names] = redo those.
@@ -6104,8 +5894,8 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
     sources: None = the rules' [sources] order. user: who gives the --allow (default: approvals.identity()); reason:
     why (recorded with the user in the ledger: release_check.record_allow).
     progress: a term.Progress-like object (start(name) / done(name, status, detail)) for the per-part line.
-    store: a ready store_client.Store (tests); None = the one [store] names (off while its url is empty). A store that
-    is set is always tried first, whatever `sources` says, and what parts owe it is checked again (store_holds)."""
+    "store" in `sources` (the shared store, removed on 2026-12-15) is left out with a note; a part an older ecadlib
+    built from it is held (store_holds)."""
     out = Path(out)
     rules = RU.resolve(rules, out)
     lines, mapping = T.read_bom(bom, RU.bom_columns(rules))       # first: an unreadable BOM writes nothing
@@ -6118,6 +5908,14 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
     from . import migrate as MG, rebuild as LK           # versioned files (backed up, migrated) and library.lock.json
     MG.open_folder(out, log=log)
     sources = list(sources) if sources is not None else list(rules["sources"]["order"])
+    for note in RU.removed_notes(rules):               # an older ecadlib.toml's [store] section: ignored, said once
+        log(f"  store: {note}")
+    if REMOVED_SOURCE in sources:                      # the shared store, removed on 2026-12-15: an older order or
+        sources = [s for s in sources if s != REMOVED_SOURCE]   # --sources that names it runs as without it
+        log(f"  store: {RU.STORE_GONE}; \"store\" in the sources is ignored")
+        if not sources:                                # it was the only one: the usual sources, not none (review 12-15)
+            sources = list(RU.DEFAULT_SOURCES)
+            log(f"  store: it was the only source, so the usual ones are used ({','.join(sources)})")
     if not P.unofficial_allowed(rules) and "easyeda" in sources:
         sources.remove("easyeda")                      # [providers] unofficial = false: no undocumented endpoints
         log("  easyeda source skipped: [providers] unofficial = false")
@@ -6127,13 +5925,6 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
         raise ValueError(f"unknown sources {sorted(bad)}; use {','.join(SOURCES)}")
     from .approvals import load_policy
     load_policy(out)                                   # a broken approval policy stops the run before anything is written
-    from . import store_client as SC                   # the shared store, whenever one is set ([store] url, accept not
-    if store is None and SC.configured(rules):         # "off"; or a ready Store a caller passed), is asked first,
-        store = SC.from_rules(rules, cache_dir=cache, offline=offline)   # whatever the order or --sources says: a record
-    store = store if store is not None and getattr(store, "enabled", False) else None   # it trusts is used as is, one
-    sources = [s for s in sources if s != "store"]     # it does not is a second opinion on what the others build. No
-    if store is not None:                              # store: "store" in an order is left out (the order, the lock
-        sources.insert(0, "store")                     # file and the log are as without it)
     if "standard" in sources and "kicad" in sources and sources.index("standard") < sources.index("kicad"):
         sources.remove("standard")                     # never ahead of the KiCad library
         sources.insert(sources.index("kicad") + 1, "standard")
@@ -6169,7 +5960,7 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
     if reader is not None and offline and not getattr(reader, "replay", None):   # --offline: nothing goes to the model
         reader.offline, reader.key = True, None                                # (a replay of recorded answers sends nothing)
     r = Run(out, http, index, libs, list(sources), api_key, Path(cache) / "kicad_library_index.json", refresh_index, gen_step, rules,
-            reader, store)
+            reader)
     owed = set()                                 # reader = "assistant": parts that waited on a read now answered are
     if getattr(reader, "assistant", None) is not None:   # built again, though otherwise finished (a second read's
         from . import ds_assistant as DA         # answer was never used: the part was skipped as done, 2026-12-01)
@@ -6245,8 +6036,7 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
             save_state()
         raise
     r.flush_datasheets(log, record=rec)        # --datasheet-batch: one batch for every part that got this far
-    r.second_opinions()                        # shared-store records kept aside, against each part's own build
-    for st in state.values():                  # (a read's flagged items kept for a store agreement: not kept after it)
+    for st in state.values():                  # (a read's flagged items an older ecadlib kept for a store agreement)
         if isinstance(st, dict):
             st.pop("read_review", None)
     if getattr(r.reader, "assistant", None) is not None:   # [datasheet] reader = "assistant": what waits for it
@@ -6255,9 +6045,9 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
         if wait:
             log(f"  {len(wait)} datasheet read(s) wait for your assistant: {r.reader.assistant / DA.README} says how "
                 "to answer them; then run this again")
-    for it in items:                           # what parts owe the store, checked again (withdrawn, disputed, gone, or a
-        if state.get(it["name"]):              # store that is off or cannot vouch for them): held. Parts that owe it
-            store_holds(state[it["name"]], r.store, it["name"], Path(bom).name)   # nothing are left as they are
+    for it in items:                           # parts an older ecadlib built from the shared store (removed): held.
+        if state.get(it["name"]):              # Parts that never used it are left as they are
+            store_holds(state[it["name"]])
     if todo:
         save_state()                           # a stop while the summary is logged keeps them too
     from . import ledger as LG                 # the library lock across the whole block, then plan.lock (fsutil's order):
@@ -6312,8 +6102,6 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
     RC.write_report(checks, out / "release_check", plan_f)
     write_review(review_rows(items), out, bom, items)
     TI.record(out, "release_check", t_check, held=sum(i.get("status") == "held" for i in items))
-    for t in getattr(r.store, "trouble", None) or []:   # a store that could not be read: said once, held nothing
-        log(f"  store: {t}")
     return items
 
 
@@ -6384,7 +6172,7 @@ def main(argv=None):
     ap.add_argument("-o", "--out", help="plan folder (default: <[setup] workspace>/librarian/<BOM name> after "
                     "`ecadlib init`, else out/librarian)")
     ap.add_argument("--sources", help="order of sources to try (default: the rules' [sources] order, else " +
-                    ",".join(RU.DEFAULT_SOURCES) + "; the shared store, when [store] url is set, is always asked first)")
+                    ",".join(RU.DEFAULT_SOURCES) + ")")
     ap.add_argument("--refresh", nargs="*", metavar="PART", help="redo finished parts: all, or the named ones")
     ap.add_argument("--refresh-index", action="store_true", help="rebuild the KiCad library name index")
     ap.add_argument("--allow", action="append", default=[], metavar="PART", help="release PART despite its release-check failures")

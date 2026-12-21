@@ -52,6 +52,7 @@ EXAMPLES = {
     "footprint.pad_outside": "footprint: courtyard: pad 7 sticks out of the courtyard outline",
     "footprint.courtyard_open": "footprint: courtyard: courtyard is not a closed outline",
     "footprint.not_a_number": "footprint: geometry: pad 3 has a position or size that is not a number (nan / inf)",
+    "footprint.too_far": "footprint: geometry: pad 3 has a position or size over 1000 mm: no footprint is that big (a unit or a slipped digit?)",
     "footprint.other": "footprint: fab: something new",
     "height.missing": "height: no 3D height (no 3D body and no HEIGHT)",
     "height.out_of_range": "height: 3D height 2.10 mm outside 0.8-1.45 mm for ^SOT-23",
@@ -69,29 +70,8 @@ EXAMPLES = {
     "verify.datasheet_read": "verify: datasheet reader output (footprint, symbol): compare with https://x.example/a.pdf; "
                              "see datasheet/*.review.md (3 items flagged)",
     "verify.sim_pin_map": "verify: sim model BSS138: pin map not verified (by position)",
-    "store.disagree": "verify: shared store: the store's record ACME|DSPART1 r1 (checked) has other pads than this build "
-                      "(symbol datasheet, footprint datasheet): compare both with the datasheet",
-    "store.withdrawn": "verify: shared store record ACME|RC0603-10K r1 was withdrawn from the store (pad 1 too small): "
-                       "this part was built from it; build it again",
-    "store.disputed": "verify: shared store record ACME|RC0603-10K r2 is disputed (someone reported a difference)",
-    "store.lift_back": "verify: shared store record ACME|DSPART1 r1 was withdrawn from the store (pin 3 wrong): this "
-                       "part's own build was released because that record agreed with it; the holds it lifted are back",
-    "store.unknown": "verify: shared store record ACME|RC0603-10K r1: cannot tell whether the store withdrew it (its "
-                     "withdrawn list is missing or unreadable): this part was built from it",
-    "store.unchecked": "verify: shared store record ACME|RC0603-10K r1: withdrawals could not be checked for more than "
-                       "30 days (the store could not be read, and the copy of its withdrawn list saved on this computer "
-                       "is older than that): this part was built from it",
-    "store.off": "verify: this part came from the shared store, which is switched off, so withdrawals cannot be "
-                 "checked: release it yourself or switch the store on",
-    "store.gone": "verify: shared store record ACME|RC0603-10K r1 is no longer in the store's index: this part was built "
-                  "from it",
-    "store.level": "verify: shared store record ACME|RC0603-10K r1 is now only checked (below [store] accept = "
-                   "\"confirmed\"): this part was built from it",
-    "store.extras": "verify: shared store: the store's footprint has SMD pads on the bottom copper side: compare with "
-                    "the datasheet",
-    "store.package_clash": "verify: footprint: the BOM names R_1206_3216Metric but the shared store's record "
-                           "ACME|RC0603-10K r1 is R_0603_1608Metric: check which package the part has",
-    "store.note": "shared store: matched NE555DR without a maker: only TEXASINSTRUMENTS has it in the shared store",
+    "store.removed": "verify: this part came from the shared store, which ecadlib no longer has (removed on "
+                     "2026-12-15), so nothing can check whether its record was withdrawn: build it again",
     "verify.other": "verify: something a person must look at",
     "crosscheck.disagree": "cross-check disagrees, nothing written: second read: pitch read 0.5, second read 0.65",
     "crosscheck.unchecked": "cross-check unchecked: second read: not checked (refused)",
@@ -100,6 +80,7 @@ EXAMPLES = {
     "datasheet.no_key": "needs datasheet reader (no API key): https://x.example/a.pdf (BOM)",
     "datasheet.awaiting_ok": "datasheet: waiting for your OK to read it with AI (https://x.example/a.pdf)",
     "datasheet.not_downloaded": "the PDF was not downloaded here (sent as a URL): its content was not validated locally",
+    "crosscheck.agreeing_reads": "datasheet read: released on two agreeing reads by your assistant, not checked by a person: compare it with the datasheet when you can ([datasheet] agreeing_reads = \"hold\" waits for your look instead)",
     "crosscheck.tie_break": "cross-check agreed once a difference was set aside: package type read custom, other source connector: a word only, the pads are built as the read lists them; check it on the drawing",
     "datasheet.unnamed": "the PDF at https://x/a.pdf doesn't mention LTC4060EDHC (no other link gave a PDF): check it is this part's datasheet",
     "datasheet.searched": "datasheet found by a web search, billed to your API key (cost.jsonl: web search), because no "
@@ -153,6 +134,11 @@ EXAMPLES = {
     "datasheet.rule_sized_pads": "footprint: the datasheet prints the holes but no pad size, so the pads were "
                                  "sized by KiCad's connector rule (the hole plus 0.5 mm of copper around it, narrower "
                                  "where the pins are close); check them against the maker's recommended land",
+    "datasheet.tht_copper_unread": "footprint: the datasheet prints the hole but no pad size for pin pads 1, 2, 3; "
+                                   "KiCad's connector rule (the hole plus 0.5 mm of copper) is KiCad's own land only for "
+                                   "the pins of a pin header in rows at 2.5 mm or less whose holes are the drill the read "
+                                   "gives, so these pads would be a guess at the maker's land: draw them from the maker's "
+                                   "recommended land, or pick a footprint",
     "datasheet.joined_land": "joined_pins: pins 5,6,7,8 and the exposed pad are one pad on the maker's land; that merged "
                              "pad is built, not the standard table's separate pads, so the footprint matches the symbol's "
                              "one pin for it",
@@ -174,6 +160,7 @@ EXAMPLES = {
     "symbol.ball_placeholders": "symbol: pins missing ['A1', 'A2', 'A3'] ... (balls of the 10 x 10 grid with no symbol "
                                 "pin; 100 of them named only with their own ball number, as ball A1 'A1': a placeholder, "
                                 "not a name)",
+    "datasheet.read_held": "datasheet: failed (DatasheetError: no footprint: the datasheet read left drill unresolved)",
     "datasheet.failed": "datasheet reader: failed (HTTP 500)",
     "librarian.lcsc_mismatch": "LCSC C123 is BSS84, not BSS138: fix the BOM's LCSC number",
     "librarian.footprint_guess": "footprint SOT-23 chosen by name: compare with the datasheet land pattern",
@@ -232,7 +219,7 @@ EXAMPLES = {
     "change.held": "change control: new part with the MPN of released RES-0603-10k r1 (pad 1 moved 0.2 mm in x); a person "
                    "approves it: ecadlib part show",
     "dedupe.duplicate": "duplicate of R_10k_0603 (dedupe)",
-    "a365.deleted": "deleted in the Altium 365 workspace",
+    "plan.old_status": "old status: existing",
     "proof.doubt": "proof doubt: the pin 1 mark is on the other side",
     "proof.skipped": "proof skipped: ANTHROPIC_API_KEY is not set",
     "proof.finding": "proof: pad 1 width",

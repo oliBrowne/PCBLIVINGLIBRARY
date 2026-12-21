@@ -48,7 +48,6 @@ CASES = [
       "--json", "{out}/bench.json"], (0, 1)),
     (["eval", "run", "--limit", "3", "--offline", "--cache", "{out}/cache", "-o", "{out}/eval"], (0,)),
     (["eval", "sets"], (0,)),
-    (["dblib", "{in}/bom.csv", "-o", "{out}/dblib", "--draft"], (0,)),
     (["altium-lib", "pcblib", "{pkg}/package_specs/R_0603_1608Metric.json", "-o", "{out}/al"], (0,)),
     (["altium-lib", "dump", "{out}/al/R_0603_1608Metric.PcbLib"], (0,)),
     (["altium-native", "write", "{out}/al"], (0,)),
@@ -90,7 +89,7 @@ CASES = [
     (["costs", "--all"], (0,)),
     (["plugins", "list"], (0,)),
     (["plugins", "export", "nosuch", "{out}/lib/plan.json", "-o", "{out}/px"], (2,)),
-    (["notify", "show", "--rules", "{in}/ecadlib.toml"], (0,)),
+    (["notify", "show", "--rules", "{in}/ecadlib.toml"], (2,)),   # removed 2026-12-15: says so, writes nothing
     (["kicad-dblib", "{out}/lib/plan.json", "-o", "{out}/kicad", "--name", "ecadlib"], (0,)),
     (["kicad-install", "{out}/kicad", "--name", "ecadlib", "--dry-run"], (0, 1)),   # dry run: KiCad's files untouched
     (["export-parts", "{out}/lib/plan.json", "--format", "xlsx", "-o", "{out}/parts.xlsx"], (0,)),
@@ -105,12 +104,9 @@ CASES = [
     (["stdparts", "bench", "--fixture", "{tests}/fixtures/stdparts_kicad_numbers.json.gz"], (0,)),
     (["testpack", "--out", "{out}/testpack"], (0,)),
     (["parity", "{out}/lib/plan.json", "-o", "{out}/parity"], (0, 1)),
-    (["store", "status", "--rules", "{in}/ecadlib.toml"], (0,)),          # store off: says so, contacts nothing
-    (["store", "share", "{out}/lib/plan.json", "-o", "{out}/share"], (0, 1)),   # 1: nothing shareable (all held)
-    (["store", "report", "ACME", "X1", "--print"], (0,)),
     (["parity", "{out}/lib/plan.json", "--kicad", "{out}/kicad", "--name", "ecadlib", "-o", "{out}/parity_k"], (0, 1)),
 ]
-HELP_ONLY = {"ui", "mcp", "project", "setup", "start", "sources-check", "store-repo"}   # need a server / network / an Altium project: -h (and mcp below)
+HELP_ONLY = {"ui", "mcp", "project", "setup", "start", "sources-check"}   # need a server / network / an Altium project: -h (and mcp below)
 
 
 def _snapshot(root, skip):

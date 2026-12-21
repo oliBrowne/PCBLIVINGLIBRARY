@@ -28,6 +28,7 @@ from .fsutil import plain_stem as _plain_stem, write_text_atomic
 from .kicad_index import norm_mpn
 from .pdf_fetch import looks_html
 from . import userconfig as UC
+from .holds import NO_EP, TOO_FAR, coded   # hold words ds_route matches by name, and reason codes (ecadlib.holds)
 
 API_BASE = "https://api.anthropic.com"
 API_URL = API_BASE + "/v1/messages"
@@ -72,6 +73,7 @@ SETTINGS = {"model": MODEL, "effort": "high", "api_key_env": "ANTHROPIC_API_KEY"
             "escalate": True, "max_attempts": 4,            # pages / model per part: ecadlib.ds_route
             "zoom_drawings": False,                         # close-ups of the drawing pages: zoom_blocks()
             "cross_check": "auto", "cross_check_model": "",  # second source before a footprint is accepted: ecadlib.crosscheck
+            "agreeing_reads": "release",          # your assistant's two agreeing reads: release, flagged | hold (crosscheck)
             "pin_drawing_check": "auto",          # a pinout drawn as a picture: ecadlib.pin_drawing
             "folder": "",                                   # PDFs a person downloaded, <MPN>.pdf: tried before any link
             "archive": True,                                # no link gave a PDF: the Internet Archive's copy (ecadlib.ds_archive)
@@ -190,8 +192,9 @@ def check_shape(v, s, path="$"):
 
 
 # the review line of a part whose datasheet a billed web search found (messages.py: datasheet.searched)
-SEARCHED = ("datasheet found by a web search, billed to your API key (cost.jsonl: web search), because no link gave a "
-            "PDF: check it is this part's current datasheet; [datasheet] web_search = false turns the search off")
+SEARCHED = coded("ds.web_search", "datasheet found by a web search, billed to your API key (cost.jsonl: web search), "
+                "because no link gave a PDF: check it is this part's current datasheet; [datasheet] web_search = false "
+                "turns the search off")
 
 
 NO_LINK = "the search found no PDF link"
@@ -1294,6 +1297,28 @@ def parse_pages(s):
     return int(m.group(1)), int(m.group(2) or m.group(1))
 
 
+def _drop_links(pages):
+    """Take the link annotations off a reader's pages before they are copied (trim's retry); True when any was."""
+    gone = False
+    for pg in pages:
+        try:
+            annots = pg.get("/Annots")
+            if annots is None:
+                continue
+            annots = annots.get_object()
+            keep = [a for a in annots if a.get_object().get("/Subtype") != "/Link"]
+            if len(keep) != len(annots):
+                gone = True
+                from pypdf.generic import ArrayObject, NameObject
+                if keep:
+                    pg[NameObject("/Annots")] = ArrayObject(keep)
+                else:
+                    del pg["/Annots"]
+        except Exception:
+            continue
+    return gone
+
+
 def trim(data, pages):
     """Keep only pages a..b (a tuple, 1-based) or the listed 1-based pages (a list) (needs pypdf).
     Returns bytes, or None when pypdf is missing."""
@@ -1312,7 +1337,21 @@ def trim(data, pages):
         for i in keep:
             w.add_page(rd.pages[i - 1])
         buf = io.BytesIO()
-        w.write(buf)
+        try:
+            w.write(buf)
+        except Exception:
+            # a link inside the PDF that pypdf can't carry over: Espressif's ESP32-H2 datasheet (MCP test 2026-12-14)
+            # names a page whose box is an indirect object, and pypdf 7.4's link step fails on it ("object of type
+            # 'IndirectObject' has no len()"). The cut was refused, so all 68 pages went and the free read was shown
+            # the first six (cover, contents), not the package drawing on page 64. Links only jump between pages:
+            # the cut keeps the pages without them (a FreeText note, which is the page's own words, stays).
+            rd, w = pypdf.PdfReader(io.BytesIO(data)), pypdf.PdfWriter()
+            if not _drop_links([rd.pages[i - 1] for i in keep]):
+                raise
+            for i in keep:
+                w.add_page(rd.pages[i - 1])
+            buf = io.BytesIO()
+            w.write(buf)
     except DatasheetError:
         raise
     except Exception as e:                            # encrypted (password), truncated or damaged PDF
@@ -1421,10 +1460,65 @@ def _one_sided(v, where, review):
     return v
 
 
+def range_pitch(k, p):
+    """A pitch printed as a range alone, whose middle is a standard pitch -> that pitch (mm), else None. An old case
+    outline prints the lead spacing as min and max with no nominal (onsemi CASE 221AB, TO-220: G 2.42-2.66 mm,
+    0.095-0.105 in), and the read was refused as "no nominal value printed" and asked for every page, which can only
+    print the same range (MCP test 2026-12-12: MC78M05CTG). The middle of such a range is the grid the pins are on."""
+    if k not in ("pitch", "pitch_y") or not isinstance(p, dict) or "nom" in p:
+        return None
+    lo, hi = p.get("min"), p.get("max")
+    if not all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in (lo, hi)) or not 0 < lo < hi:
+        return None
+    mid = (lo + hi) / 2
+    std = min(STD_PITCH, key=lambda s: abs(s - mid))
+    return std if abs(std - mid) < 0.006 and hi - lo <= 0.25 * std else None
+
+
 def _drop_nulls(v):
     if isinstance(v, dict):
         return {k: _drop_nulls(x) for k, x in v.items() if x is not None}
     return [_drop_nulls(x) for x in v] if isinstance(v, list) else v
+
+
+# A land drawn with its outer span (Z, Y1) or inner gap (G) across the pad rows and no centre-to-centre C (2026-12-12,
+# free batch: FUSB302 MLP-14 span 2.43 with 0.58 pads, AP63205 TSOT-26 Y1 3.199, M24512 TSSOP8 7.0): the read copies
+# it as printed and pad_center is worked out here, so a read that did the sum and one that left the land out agree.
+LAND_SPANS = (("pad_center", "pad_outer_span", "pad_inner_gap"), ("pad_center_y", "pad_outer_span_y", "pad_inner_gap_y"))
+SPAN_TOL = 0.05                                       # mm: C/2 and a span's (Z - L)/2 as printed to 0.01 .. 0.05
+
+
+def land_spans(land, review):
+    """land with pad_center (pad_center_y) worked out from pad_outer_span (_y) or pad_inner_gap (_y) and pad_length
+    when the read gave no pad_center: (span - pad_length) / 2, (gap + pad_length) / 2. A pad_center given is kept;
+    a span that puts the pads elsewhere is a review line. Nothing is worked out without pad_length."""
+    num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
+    if not isinstance(land, dict) or not num(land.get("pad_length")):
+        return land
+    ll, land = land["pad_length"], dict(land)
+    for ck, span, gap in LAND_SPANS:
+        got = [(k, land[k], round((land[k] - ll) / 2 if k == span else (land[k] + ll) / 2, 4))
+               for k in (span, gap) if num(land.get(k))]
+        bad = [g for g in got if g[0] == span and g[2] <= ll / 2]
+        for k, v, _ in bad:                           # 2 x pad_length or less: the rows would meet (C read as Z?)
+            review.append(f"land pattern: {k} {v:g} mm with pad_length {ll:g} mm leaves no room between the pad rows; "
+                          f"is {v:g} the centre-to-centre distance (C), not the outer edge to outer edge?")
+        got = [g for g in got if g not in bad]
+        if not got:
+            continue
+        if num(land.get(ck)):
+            ref, what = land[ck], f"{ck} {land[ck]:g} mm"
+        else:
+            land[ck] = ref = got[0][2]
+            what = f"{ck} {ref:g} mm (from {got[0][0]})"
+            sign = "-" if got[0][0] == span else "+"
+            review.append(f"land: {ck} {ref:g} mm worked out from {got[0][0]} {got[0][1]:g} mm and pad_length {ll:g} mm "
+                          f"(({got[0][0]} {sign} pad_length) / 2)")
+        for k, v, c in got:
+            if abs(c - ref) > SPAN_TOL + 1e-9:
+                review.append(f"land pattern: {what} but {k} {v:g} mm with pad_length {ll:g} mm puts the pad centres at "
+                              f"{c:g} mm; {ck} kept: check which the land drawing prints")
+    return land
 
 
 def to_spec(pkg, part, datasheet, model, offset, review):
@@ -1439,6 +1533,10 @@ def to_spec(pkg, part, datasheet, model, offset, review):
         p = to_mm(k, pkg.get(k), offset, prov, review)
         if p and "nom" in p:
             spec[k] = p["nom"]
+        elif p and range_pitch(k, p) is not None:
+            spec[k] = range_pitch(k, p)
+            review.append(f"{k}: printed only as {p['min']:g}-{p['max']:g} mm; its middle, {spec[k]:g} mm, is a "
+                          "standard pitch and is used as the nominal")
         elif p:
             review.append(f"{k}: no nominal value printed")
     for k in DIMS:
@@ -1468,6 +1566,8 @@ def to_spec(pkg, part, datasheet, model, offset, review):
         if pkg.get(k) is not None:
             spec[k] = _one_sided(_drop_nulls(pkg[k]), k, review)
             review.append(f"{k}: values were asked for in mm with no per-value unit or page; check them against the drawing")
+    if isinstance(spec.get("land"), dict):           # pad_center from a span printed in its place, before any check
+        spec["land"] = land_spans(spec["land"], review)
     numeric = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) if not isinstance(v, (dict, list)) else \
         any(numeric(x) for x in (v.values() if isinstance(v, dict) else v))
     for k in SCHEMA["properties"]:
@@ -1724,7 +1824,8 @@ def thermal_land_body_sized(spec):
 
 
 IPC_LAND = ("chip", "molded", "gullwing", "qfp", "qfn")      # builders that size the pads by IPC-7351B when no land is read
-LAND_KEYS = ("pad_length", "pad_width", "pad_center", "ep_across", "ep_along")
+LAND_KEYS = ("pad_length", "pad_width", "pad_center", "ep_across", "ep_along",
+             "pad_outer_span", "pad_inner_gap")      # a span printed in place of C is a land read too (2026-12-12)
 
 
 READ_PIN = re.compile(r"^(?:[0-9]{1,4}|[A-Z]{1,2}[0-9]{1,3})$", re.I)   # a lead's or a ball's number: 9, A1, AB12
@@ -2061,43 +2162,92 @@ def _tht_layout(spec):
 
 def dip_table(spec):
     """True when a pad table is a plain DIP: two columns of N/2 through-hole pins 2.54 mm apart, the columns 300, 400,
-    600 or 900 mil apart, numbered down one column and back up the other (counter-clockwise from pin 1)."""
+    600 or 900 mil apart and facing each other, numbered down one column and back up the other (counter-clockwise from
+    pin 1, seen from the top)."""
     return dip_axis(spec) is not None
 
 
+_DIP_N = re.compile(r"(?i)\b[PC]?DIP-?(\d+)((?:-N\d+)*)")
+_LEFT_OUT = re.compile(r"(?i)\bpins?\s*#?\s*(\d+(?:\s*(?:,|and|&)\s*\d+)*)\s*(?:is\s+|are\s+)?(?:removed|omitted|"
+                       r"left\s+out|not\s+(?:present|fitted|populated)|depopulated|absent)")
+
+
+def _dip_left_out(spec, places, have):
+    """True when the part's own words say a DIP's missing places are left out: KiCad's -N<k> suffix (DIP-8-N6), an odd
+    DIP count that is the pins present (DIP-7), or a note naming them ("pin 6 removed", "pin 6 omitted") in its name,
+    description or unresolved list. A read that drops a pin from a plain DIP-8 says none of these (independent review
+    2026-12-15: a DIP-8 read missing pin 6 from both tables, pin_count 7, passed every check that held it)."""
+    missing = {str(k) for k in range(1, places + 1)} - {str(x) for x in have}
+    if not missing:
+        return False
+    words = [spec.get("name"), spec.get("description")] + list(spec.get("unresolved") or [])
+    words = [str(w) for w in words if isinstance(w, str)]
+    for w in words:
+        for count, ns in _DIP_N.findall(w):
+            told = set(re.findall(r"\d+", ns))
+            if told and int(count) == places and told == missing or not told and int(count) % 2 \
+                    and int(count) == places - len(missing):
+                return True
+        if any(set(re.findall(r"\d+", m)) >= missing for m in _LEFT_OUT.findall(w)):
+            return True
+    return False
+
+
 def dip_axis(spec):
-    """"x" or "y", the axis across a plain DIP's two columns (dip_table), or None for any other pad table."""
+    """"x" or "y", the axis across a plain DIP's two columns (dip_table), or None for any other pad table. A DIP with a
+    pin place left out (KiCad's DIP-8-N6: pins 1-5, 7 and 8, an offline converter's high-voltage gap; VIPER06XN
+    2026-12-12) is one too: each pin at its own place, numbered as the full DIP would be."""
     got = _tht_layout(spec)
     if not got or got[2]:                             # a mounting hole or shield beside the pins: not a plain DIP
         return None
     pins = got[0]
-    n = len(pins)
-    if n < 4 or n % 2:
+    nums = [str(p["num"]) for p in pins]
+    if not all(x.isdecimal() for x in nums) or len(set(nums)) != len(nums) or "1" not in nums:
         return None
+    n = max(map(int, nums))                           # the places: the full DIP's pin count
+    if n < 4 or n % 2 or 2 * len(pins) <= n:          # at most a quarter of the places, less one, left out
+        return None
+    if len(pins) < n and (str(n) not in nums or len(pins) < n - max(1, n // 4) or not _dip_left_out(spec, n, nums)):
+        return None                                   # (pin n stays: it sits across from pin 1 and gives the turn;
+    #                                                   and the part says the place is left out: DIP-8-N6, DIP-7)
+    half = n // 2
     for axis, xy in (("x", (lambda p: p["x"], lambda p: p["y"])), ("y", (lambda p: p["y"], lambda p: p["x"]))):
         across, along = xy
         cols = sorted({round(across(p), 2) for p in pins})
         if len(cols) != 2 or not any(abs(cols[1] - cols[0] - w) <= 0.1 for w in DIP_ROWS):
             continue
-        by = {c: sorted((p for p in pins if round(across(p), 2) == c), key=along) for c in cols}
-        if any(len(v) != n // 2 for v in by.values()):
-            continue
-        if any(abs(along(b) - along(a) - 2.54) > 0.03 for v in by.values() for a, b in zip(v, v[1:])):
-            continue
-        nums = [str(p["num"]) for p in pins]
-        if sorted(nums, key=lambda v: (len(v), v)) != [str(i) for i in range(1, n + 1)]:
-            continue
         one = next(p for p in pins if str(p["num"]) == "1")
-        col = by[round(across(one), 2)]
-        down = [str(p["num"]) for p in (col if col[0] is one else col[::-1])]
-        other = by[cols[1] if col is by[cols[0]] else cols[0]]
-        back = [str(p["num"]) for p in (other[::-1] if col[0] is one else other)]
-        if down == [str(i) for i in range(1, n // 2 + 1)] and back == [str(i) for i in range(n // 2 + 1, n + 1)]:
-            return axis
+        mine = round(across(one), 2)
+        if any((round(across(p), 2) == mine) != (int(p["num"]) <= half) for p in pins):
+            continue                                  # numbered down one column and back up the other
+        # each pin at its place: k (k <= n/2) k - 1 pitches from pin 1 along its column, and k > n/2 across from n + 1 - k
+        place = lambda k: k - 1 if k <= half else n - k
+        far = max(pins, key=lambda p: place(int(p["num"])))
+        if place(int(far["num"])) == 0:
+            continue
+        sgn = 1 if along(far) > along(one) else -1
+        if any(abs(along(p) - along(one) - sgn * 2.54 * place(int(p["num"]))) > 0.03 * max(1, place(int(p["num"])))
+               for p in pins):
+            continue
+        # the columns face each other, pin k across from pin n + 1 - k, and pin 1 -> 2 -> n turns counter-clockwise in
+        # KiCad's top view (y down): a second column read a pitch or half a pitch off, or a bottom view copied
+        # unmirrored (pin 1 top right, or a y axis the wrong way round), puts pads where the part has none, and a blank
+        # read of it would be built with KiCad's DIP pads at those places (independent review 2026-12-09). Pin 2's
+        # place stands in for it where the part has none.
+        last = next((p for p in pins if str(p["num"]) == str(n)), None)
+        if last is None:
+            continue
+        two = {"x": one["x"], "y": one["y"]}
+        two["y" if axis == "x" else "x"] += sgn * 2.54
+        if (two["x"] - one["x"]) * (last["y"] - one["y"]) - (two["y"] - one["y"]) * (last["x"] - one["x"]) >= 0:
+            continue
+        return axis
     return None
 
 
-HOLES_UNREAD = re.compile(r"\s*(drill|holes?|land(\s+pattern)?|pad[ _]table)\b", re.I)
+# "pad_table.body" (the housing outline around the pins, RM51 relay 2026-12-15) is not the holes: only the pad
+# table itself, or a part of it other than its body, counts as the holes left unread.
+HOLES_UNREAD = re.compile(r"\s*(drill|holes?|land(\s+pattern)?|pad[ _]table(?![ _.]*(body|outline|housing)))\b", re.I)
 
 
 def holes_unread(spec):
@@ -2114,7 +2264,7 @@ def holes_unread(spec):
     return _tht_layout(spec) is not None
 
 
-SIZE_KEYS = ("d", "w", "h", "drill")
+SIZE_KEYS = ("d", "w", "h", "drill", "drill_h", "polygon")     # a pad's copper or hole: the read's own (a slot, an octagon)
 
 
 def _unsized_dip(spec):
@@ -2127,8 +2277,11 @@ def _unsized_dip(spec):
     entries = [t.get("default_pad") or {}] + list(t.get("arrays") or []) + list(t.get("pads") or [])
     if not t.get("arrays") and not t.get("pads") or any(e.get(k) is not None for e in entries for k in SIZE_KEYS):
         return None
-    if any(e.get("type") not in (None, "tht") for e in entries) or not any(e.get("type") == "tht" for e in entries):
-        return None                                   # (typeless pads may be an SMD gull-wing DIP: never guessed THT)
+    dt = entries[0].get("type")
+    if dt not in (None, "tht") or any((e.get("type") or dt) != "tht" for e in entries[1:]):
+        return None                                   # every row through-hole, said or the default's: typeless pads may
+    #                                                   be an SMD gull-wing DIP, never guessed THT (one row typed THT
+    #                                                   made the other one THT too: independent review 2026-12-09)
     out = copy.deepcopy(spec)
     f = FA.UNIT[out["pad_table"].get("unit", "mm")]
     out["pad_table"]["default_pad"] = dict(out["pad_table"].get("default_pad") or {}, type="tht", shape="circle",
@@ -2137,23 +2290,66 @@ def _unsized_dip(spec):
 
 
 def standard_dip_holes(spec):
-    """A plain DIP pad table whose holes the datasheet does not print (holes_unread) -> the spec with KiCad's DIP holes
-    and pads (0.8 mm / 1.6 mm, every DIP in Package_DIP) in place of the model's choice, or None when it is not one.
-    The pad positions and the body stay the read's."""
+    """A plain DIP pad table whose holes the datasheet does not print -> the spec with KiCad's DIP holes and pads
+    (0.8 mm / 1.6 mm, every DIP in Package_DIP) in place of the model's choice, or None when it is not one. Not
+    printed: the read lists the holes among what it could not find (holes_unread), or a custom table gives no hole or
+    pad size anywhere, in the table or as its drill (AM26LS31CN, UCC1895J, 110-part stand-in 2026-12-09: TI's drawings
+    print the body and the leads but no hole, and the reads left every size blank with nothing unresolved, since
+    nothing printed was unreadable). A table with any size of its own is the read's, and so is a connector's (its
+    datasheet prints the holes: a connector read with none is a misread). The pad positions and the body stay the
+    read's. dip_land_unread holds a blank one whose pages print a land."""
+    got = _dip_holes(spec)
+    return got[0] if got else None
+
+
+def dip_blank(spec):
+    """True when standard_dip_holes fills a table that gives no hole or pad size at all and does not say they are
+    unread (the read's silence is all that says the datasheet prints none)."""
+    got = _dip_holes(spec)
+    return bool(got and got[1])
+
+
+def dip_land_unread(spec, pages):
+    """The hold line when the pages read print a recommended land (ds_route.land_pages, the reader's sidecar) but the
+    read gives a plain DIP's pads no hole or pad size and does not say they are unread (dip_blank): KiCad's DIP pads
+    stand in only for a land the datasheet does not print, and a read that missed the land on a page it was sent is
+    held, as land_unread holds an IPC package's (independent review 2026-12-09). None otherwise."""
+    pages = [q for q in pages or () if isinstance(q, int) and not isinstance(q, bool)]
+    if not pages or not dip_blank(spec):
+        return None
+    where = ", ".join(str(q) for q in pages[:4])
+    return (f"no footprint: the datasheet prints a recommended land (page {where}) but the read gives this DIP's pads "
+            "no hole or pad size, so KiCad's DIP pads would stand in for the maker's land; read the land from that page")
+
+
+def _wide_leads(spec, limit=0.7):
+    """True when a lead width the read gives is over limit (KiCad's 0.8 mm DIP hole takes leads up to 0.7 mm): its
+    min, nom, max or nom + tol, one-sided too, a list's values or a bare number (independent review 2026-12-09: a
+    one-sided "max" or a list slipped past footprint_gen.dim)."""
+    w = spec.get("terminal_width")
+    num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
+    if isinstance(w, dict):
+        vals = [w.get(k) for k in ("min", "nom", "max")]
+        if num(w.get("nom")) and num(w.get("tol")):
+            vals.append(w["nom"] + w["tol"])
+    else:
+        vals = w if isinstance(w, list) else [w]
+    return any(num(v) and v > limit for v in vals)
+
+
+def _dip_holes(spec):
+    """standard_dip_holes -> (the spec with KiCad's DIP pads, blank: the table gave no size and named none unread), or
+    None."""
     import copy
-    from . import footprint_adv as FA, footprint_gen as F
+    from . import footprint_adv as FA
+    blank = False
     if _tht_layout(spec) is None:                     # no pad or hole size at all (LTV-814, 23AA02M-IP: "land pattern
         spec = _unsized_dip(spec)                     # (pad size not given)"): laid out with KiCad's to see if it is a DIP
         if spec is None:
             return None
-    if not (holes_unread(spec) and dip_table(spec)):
-        return None
-    try:
-        lead = F.dim(spec.get("terminal_width"))
-    except (KeyError, TypeError):
-        lead = None
-    if lead and isinstance(lead[2], (int, float)) and lead[2] > 0.7:
-        return None                                   # leads too wide for the 0.8 mm hole
+        blank = spec.get("package_type") == "custom" and not spec.get("drill") and not holes_unread(spec)
+    if not ((blank or holes_unread(spec)) and dip_table(spec)) or _wide_leads(spec):
+        return None                                   # (leads too wide for the 0.8 mm hole)
     out = copy.deepcopy(spec)
     t = out["pad_table"]
     f = FA.UNIT[t.get("unit", "mm")]
@@ -2167,7 +2363,12 @@ def standard_dip_holes(spec):
             for k in ("d", "w", "h"):
                 if e.get(k) is not None or (e is t["default_pad"] and k != "d"):
                     e[k] = pad
-    return out
+    return out, blank
+
+
+DIP_CLI = ("DIP holes: the datasheet prints no hole size and the read gives none, so the library builds this DIP with "
+           "KiCad's DIP hole and pad (0.8 mm / 1.6 mm); put them in the pad table before running footprint gen on this "
+           "file, and check the maker's recommended hole")
 
 
 IPC_HOLE_B = 0.20                          # IPC-2222 level B: hole = largest lead dimension + 0.20 mm (A 0.25, C 0.15)
@@ -2221,6 +2422,43 @@ def tht_holes_unread(spec):
         return None
     return ("no footprint: the datasheet prints no hole size for these through-hole pins, so the hole and pad sizes in "
             "the read are a guess; check the maker's recommended hole on the drawing" + ipc_hole_hint(spec))
+
+
+def tht_copper_unread(spec):
+    """The hold line for a pad table built from the read whose through-hole pads have a hole and no copper size
+    (footprint_adv.tht_pad_size would size them by KiCad's connector rule: the hole plus 0.5 mm of copper, narrower
+    where pins are close), unless that rule is KiCad's own land for the part: a pin header the rule sizes
+    (ds_route.rule_sized_pads, Oliver 2026-12-08: rows at 2.5 mm or less, the read's own drill, nothing else in the
+    table) or a plain DIP whose holes are unread (standard_dip_holes: KiCad's DIP pads). Elsewhere the rule's pads
+    are neither the maker's (the datasheet prints none) nor KiCad's: 110-part stand-in 2026-12-09 with Neutrik's
+    drawings, NC3FAAV1-0 and NC3FBH2-DA were built with 2.6 mm pads on 1.6 mm holes where KiCad's are 3.4 mm. Three
+    of the five Neutrik reads said the copper was missing (held by ds_route.unread_copper); these two said so only in
+    a note, so the hold does not wait for the read's word, and a read that says nothing is held as one that says so
+    would be. A plated peg or lug with a hole alone holds too (KiCad sizes those by hand). Only the package types the
+    builder draws from the table (DRAWN_TABLE); None otherwise, and for a table the layout rejects (footprint_gen.build
+    raises on it, so it is never built)."""
+    from . import ds_route as DR, footprint_adv as FA
+    if not isinstance(spec, dict) or spec.get("package_type") not in DRAWN_TABLE or \
+            not isinstance(spec.get("pad_table"), dict):
+        return None
+    try:
+        pads = FA.table_layout(spec)[0]
+    except Exception:                                 # noqa: BLE001 -- a table the layout rejects: not this check
+        return None
+    bare = [p for p in pads if p["kind"] == "thru_hole" and p.get("auto_size")]
+    if not bare or DR.rule_sized_pads(spec) or standard_dip_holes(spec):
+        return None                                   # a header's or a DIP's pads: KiCad's own (above)
+    named = lambda ps: sorted({str(p["num"]) or "(unnumbered)" for p in ps},
+                              key=lambda n: [int(t) if t.isdecimal() else t for t in re.split(r"(\d+)", n)])
+    def say(kind, ns):
+        return f"{kind} {ns[0]}" if len(ns) == 1 else f"{kind}s " + ", ".join(ns[:12]) + (" ..." if len(ns) > 12 else "")
+    pins = named(p for p in bare if p["role"] in FA.PIN_ROLES)
+    other = named(p for p in bare if p["role"] not in FA.PIN_ROLES)
+    which = " and ".join(say(k, ns) for k, ns in (("pin pad", pins), ("mounting pad", other)) if ns)
+    return (f"no footprint: the datasheet prints the hole but no pad size for {which}; KiCad's connector rule (the "
+            "hole plus 0.5 mm of copper) is KiCad's own land only for the pins of a pin header in rows at 2.5 mm or "
+            "less whose holes are the drill the read gives, so these pads would be a guess at the maker's land: draw "
+            "them from the maker's recommended land, or pick a footprint")
 
 
 def body_on_holes(spec):
@@ -2355,10 +2593,16 @@ def sanity(spec, review, evidence=""):
     spec = F.qfp_frame(spec)[0]                       # a QFP's body in footprint_gen's frame, however the read named it
     t, n, e = spec.get("package_type"), spec.get("pin_count"), spec.get("pitch")
     g = lambda k: _dim(spec.get(k))
-    for k in DIMS:                                    # unit plausibility after conversion
+    # unit plausibility after conversion. A connector, header or custom part can be long: an 18650 battery holder is
+    # 77.8 mm, a 2x40 header 101 mm, a DIMM socket 140 mm (MCP test 2026-12-09: BH-18650-A5BJ001-2D's right read was
+    # held as "implausible for an SMD package", its pads all through-hole). A mil value labelled mm is still far past
+    # 200 (3062 "mm" for that holder).
+    big = 200 if t in NO_BODY else 60
+    for k in DIMS:
         d = g(k)
-        if d and d[2] > 60:
-            review.append(f"{k}: {d[2]} mm is implausible for an SMD package (unit mislabelled?)")
+        if d and d[2] > big:
+            review.append(f"{k}: {d[2]} mm is implausible for " +
+                          ("a part's body (unit mislabelled?)" if t in NO_BODY else "an SMD package (unit mislabelled?)"))
     for k in DIMS + NUM_DIMS + ["exposed_pad.length", "exposed_pad.width"]:   # sizes are > 0 (a min may be 0)
         v = (spec.get("exposed_pad") or {}).get(k.split(".")[1]) if k.startswith("exposed_pad.") else spec.get(k)
         vals = [v] if isinstance(v, (int, float)) and not isinstance(v, bool) else \
@@ -2447,16 +2691,29 @@ def sanity(spec, review, evidence=""):
         small = max(0.2, b[1] if b else 0)            # an inch value labelled mm (0.057 "mm" for 1.45 mm): narrower
         if v and 0 < v[1] < small:                    # than a lead (the smallest real ones: 0.4 mm beside 0.2 leads)
             review.append(f"exposed_pad.{d}: {v[1]:g} mm is implausibly small for an exposed pad (unit mislabelled?)")
-    land, outer = spec.get("land") or {}, g("lead_span") or g("body_width")
+    across = "lead_span" if g("lead_span") else \
+        "body_length" if spec.get("package_type") in ("chip", "molded") else "body_width"   # (a chip's pads: its ends,
+    land, outer = spec.get("land") or {}, g(across)                                     # YC0010AA 2026-12-14)
     lc, ll = land.get("pad_center"), land.get("pad_length")
     if isinstance(lc, (int, float)) and isinstance(ll, (int, float)) and outer and lc > outer[2] / 2 + ll:
-        review.append(f"land.pad_center {lc:g} mm puts the pads past the leads ({'lead_span' if g('lead_span') else 'body_width'} "
+        review.append(f"land.pad_center {lc:g} mm puts the pads past the leads ({across} "
                       f"max {outer[2]:g} mm): pad_center is from the part centre to each pad centre, half the "
                       f"centre-to-centre distance across the rows (C/2 = {lc / 2:g} if {lc:g} is C)")
+    # ... and a chip's pads must reach its ends: an 0603 (1.6 mm long) read with its centre-to-centre 1.6 as
+    # pad_center puts both pads clear of the part, inside the check above (review 2026-12-15)
+    elif isinstance(lc, (int, float)) and isinstance(ll, (int, float)) and outer and lc - ll / 2 > outer[2] / 2 \
+            and spec.get("package_type") in ("chip", "molded"):
+        review.append(f"land.pad_center {lc:g} mm puts the pads past the part's ends (inner edge {lc - ll / 2:g} mm "
+                      f"from the centre, {across} max {outer[2]:g} mm): pad_center is from the part centre to each pad "
+                      f"centre, half the centre-to-centre distance (C/2 = {lc / 2:g} if {lc:g} is C)")
     given = [k for k in ("pad_length", "pad_width", "pad_center") if isinstance(land.get(k), (int, float))]
     given_land = isinstance(spec.get("land"), dict)   # an empty land ({}, every field null) is an answer too
-    if given_land and 0 < len(given) < 3:             # signal pads: all three or none (IPC-7351B then)
-        review.append(f"land pattern: land gives {', '.join(given)} but not {', '.join(k for k in ('pad_length', 'pad_width', 'pad_center') if k not in given)}: "
+    # a span or gap printed for pad_center (land_spans) that had no pad_length to work it out with (2026-12-12)
+    spans = [k for k in ("pad_outer_span", "pad_inner_gap") if "pad_center" not in given
+             and isinstance(land.get(k), (int, float))]
+    if given_land and (0 < len(given) < 3 or spans):  # signal pads: all three or none (IPC-7351B then)
+        why = f" ({' / '.join(spans)} gives pad_center only with pad_length)" if spans and "pad_length" not in given else ""
+        review.append(f"land pattern: land gives {', '.join(given + spans)} but not {', '.join(k for k in ('pad_length', 'pad_width', 'pad_center') if k not in given)}{why}: "
                       "the signal pads need all three, or none for IPC-7351B pads")
     elif given_land and not given and not (land.get("ep_across") and land.get("ep_along")):
         review.append("land pattern: land gives neither the signal pads (pad_length, pad_width, pad_center) nor the "
@@ -3079,6 +3336,11 @@ def check_pins(spec, ext, review):
     if rows != n:
         review.append(f"pin count: drawing says {n}, pin table has {rows}")
     listed = _lead_numbers(spec)                      # a depopulated row: its pads' own numbers
+    if not listed and spec.get("pad_table"):          # or the read's own pad table's: a DIP-7 (a DIP-8 with pin 6 left
+        table = _pad_table_pins(spec)                 # out, VIPER06XN 2026-12-12) has pins 1-5, 7 and 8, not 1..7
+        listed = {x for x, _ in table} if table and all(x.isdecimal() for x, _ in table) else set()
+        if listed and not _dip_left_out(spec, max(map(int, listed)), listed):
+            listed = set()                            # only where the part says so (DIP-8-N6, DIP-7, "pin 6 removed")
     ep = spec.get("exposed_pad")
     epn = str(ep["number"]) if isinstance(ep, dict) and ep.get("number") not in (None, "") else None
     want = listed if len(listed) == n and not ep and not spec.get("tab") else \
@@ -3097,15 +3359,20 @@ def check_pins(spec, ext, review):
 
 # ---------------------------------------------------------------- self-check: the extraction against itself and family norms
 # 2.6: TI's TO-92 formed leads (LP0003A, 2.6 +-0.2); 4.5 and 6.5: a 6 x 6 mm tact switch's holes (Omron B3F). Each
-# real pitch failed the self-check, and a route then kept an earlier read that had no body (MCP test 2026-12-01)
-STD_PITCH = (0.3, 0.35, 0.4, 0.5, 0.635, 0.65, 0.75, 0.8, 0.95, 1.0, 1.1, 1.25, 1.27, 1.5, 1.7, 1.778, 1.9, 2.0, 2.29, 2.3, 2.5, 2.54,
-             2.6, 3.0, 3.5, 3.81, 3.96, 4.5, 5.0, 5.08, 6.5)
+# real pitch failed the self-check, and a route then kept an earlier read that had no body (MCP test 2026-12-01).
+# 2.28: the DPAK / D2PAK lead pitch as ST prints it (STD25NF20, e 2.28 typ); 2.29 sits 0.01 away, past the tolerance,
+# so a correct read was sent back for a wider one (free 30-part batch 2026-12-12)
+STD_PITCH = (0.3, 0.35, 0.4, 0.5, 0.635, 0.65, 0.75, 0.8, 0.95, 1.0, 1.1, 1.25, 1.27, 1.5, 1.7, 1.778, 1.9, 2.0, 2.28, 2.29, 2.3,
+             2.5, 2.54, 2.6, 3.0, 3.5, 3.81, 3.96, 4.5, 5.0, 5.08, 6.5)
 FAMILY_CODES = re.compile(r"(T?SOT|SSOT|SuperSOT|SOD|TO|DO|SC|SMA|SMB|SMC|D?PAK|DO-?\d+)\d*", re.I)   # first number is the outline, not pins
 # package_type -> (pitch mm range or None, longest body side mm range, pin_count range). A family the schema gains
 # later (BGA, connectors, ...) has no entry: it gets the generic checks and an info line saying so.
 FAMILY_NORMS = {"chip": (None, (0.25, 7.5), (2, 2)), "molded": (None, (1.0, 9.0), (2, 3)),
                 "gullwing": ((0.4, 2.54), (0.8, 32.0), (3, 100)), "qfp": ((0.3, 1.0), (4.0, 40.0), (16, 304)),
                 "qfn": ((0.35, 1.27), (0.8, 12.0), (4, 160))}
+# a molded power inductor's body: shielded SMD coils run to about 22.5 mm (Bourns SRP1265A 13.5 x 12.5, Coilcraft
+# XAL1510 15.4, Wurth WE-HCI 2212 22.5); 9.0 mm held SRP1265A's honest read as a reading error (MCP test 2026-12-12)
+COIL_MOLDED_BODY = (1.0, 25.0)
 
 
 def name_facts(name):
@@ -3196,10 +3463,8 @@ def _ep_name_fits(size, spec):
 
 
 # a self-check line that is no longer advice (ds_route.SOFT_FAILED): the read's body is not the body its own name
-# states, by more than a rounded name explains (over a quarter of the side and 0.5 mm): the pads are placed from it
-TOO_FAR = "too far apart to build from"
-# ... and one more: the name and the pin table both give an exposed pad the read left out
-NO_EP = "the part would be built without its exposed pad"
+# states (TOO_FAR), or the name and the pin table both give an exposed pad the read left out (NO_EP). The words live in
+# ecadlib.holds (imported above), which ds_route matches them by: reword them there, never here
 EP_PIN_NAME = re.compile(r"(?<![A-Za-z])(?:EP|E-?PAD|PAD|EPAD|PWRPAD|POWERPAD|THERMAL|TAB|DAP|EXP)(?![A-Za-z])|exposed|thermal", re.I)
 PITCH_SHIFT = 0.1                                      # mm a row's end lead may move for a pitch that is not the name's
 
@@ -3423,7 +3688,7 @@ def self_check(spec, ext, review, package=None):
     """Compare what the model read with what its own package name says and with the family's usual range.
     Disagreements go to review (prefixed 'self-check:'); returns info lines (what was and was not checked).
     package: the BOM's package for the part, compared with a two-terminal read's body."""
-    info, add = [], lambda m: review.append(f"self-check: {m}")
+    info, add = [], lambda m, code=None: review.append(coded(code, f"self-check: {m}"))   # code: ecadlib.holds.CODES
     t, n, e = spec.get("package_type"), spec.get("pin_count"), spec.get("pitch")
     f = name_facts(spec.get("name") or "")
     tab = 1 if spec.get("tab") else 0
@@ -3434,6 +3699,11 @@ def self_check(spec, ext, review, package=None):
         offs = [[p["offset"] for p in _listed(spec) if p.get("side") == sd and isinstance(p.get("offset"), (int, float))]
                 for sd in "LR"]
         places = 2 * max(round((max(o) - min(o)) / e) + 1 if o else 0 for o in offs)
+    if places is None and spec.get("pad_table") and isinstance(n, int):
+        table = [x for x, _ in (_pad_table_pins(spec) or [])]   # the read's own pad table numbers the places: a DIP-7
+        if len(table) == n and all(x.isdecimal() for x in table) \
+                and _dip_left_out(spec, max(map(int, table)), table):   # is KiCad's DIP-8-N6, pins 1-5, 7, 8 (VIPER06XN)
+            places = max(map(int, table))
     if f["count"] is not None and n is not None and f["count"] not in (n, n + tab, places) and not (tab and f["count"] == leads):
         add(f"name {spec['name']} says {f['count']} pins, pin_count is {n}")
     pins = [p["num"] for p in ext.get("pins", [])]
@@ -3448,44 +3718,47 @@ def self_check(spec, ext, review, package=None):
         pad_pin = [p["num"] for p in ext.get("pins", []) if mine and str(p["num"]) not in mine and
                    (str(p["num"]) == str((n or 0) + 1) or EP_PIN_NAME.search(str(p.get("name") or "")))]
         add(f"name {spec['name']} says exposed pad, none was read"
-            + (f", and the pin table lists pin {pad_pin[0]} for it: {NO_EP}" if pad_pin else ""))
+            + (f", and the pin table lists pin {pad_pin[0]} for it: {NO_EP}" if pad_pin else ""),
+            "ds.no_exposed_pad" if pad_pin else None)
     if spec.get("exposed_pad") and spec.get("name") and not f["ep"] and t in LINEAR_TYPES:
         add(f"an exposed pad was read but the name {spec['name']} has no EP")
     if f["pitch"] is not None and e is not None and abs(f["pitch"] - e) > 0.005:
         shift = 0.0 if _same_pitch(f["pitch"], e) else _pitch_shift(spec, f["pitch"])        # a rounded name (P0.65 for 0.635) moves no lead; a row at 0.4
         add(f"name says pitch {f['pitch']:g} mm, the drawing value is {e:g} mm"   # for 0.5 puts its end leads off
             + (f": the row's end leads would sit {shift:.2f} mm from where the name's pitch puts them: {TOO_FAR} "
-               "(the pitch of another package variant, or the wrong name?)" if shift > PITCH_SHIFT else ""))
+               "(the pitch of another package variant, or the wrong name?)" if shift > PITCH_SHIFT else ""),
+            "ds.too_far" if shift > PITCH_SHIFT else None)
     body = tuple(x for x in (_nom(spec.get("body_width")), _nom(spec.get("body_length"))) if x)
     if f["body"] and len(body) == 2 and not _pair_close(f["body"], body):
         far = any(abs(x - y) > max(0.5, 0.25 * max(x, y)) for x, y in zip(sorted(f["body"]), sorted(body)))
         add(f"name says body {f['body'][0]:g}x{f['body'][1]:g} mm, the drawing gives {body[0]:g}x{body[1]:g} mm"
-            + (f": {TOO_FAR} (another row of the table, or a unit?)" if far else ""))
+            + (f": {TOO_FAR} (another row of the table, or a unit?)" if far else ""), "ds.too_far" if far else None)
     coil = bool(INDUCTOR.search(f"{spec.get('name') or ''} {spec.get('description') or ''} "
                                 f"{ext.get('symbol_description') or ''}"))
     if f["code_body"] and len(body) == 2 and all(f["code_body"]) and _far_body(f["code_body"], body, coil):
         add(f"name {spec['name']} carries the size code of a {f['code_body'][0]:g}x{f['code_body'][1]:g} mm body, the "   # a code
-            f"drawing gives {body[1]:g}x{body[0]:g} mm: {TOO_FAR} (another case size's row, or a unit?)")   # rounds: only far
+            f"drawing gives {body[1]:g}x{body[0]:g} mm: {TOO_FAR} (another case size's row, or a unit?)", "ds.too_far")   # rounds: only far
     if t in ("chip", "molded") and len(body) == 2:
         for what, bodies in _chip_code_bodies(spec.get("name"), package):
             if all(_far_body(c, body, coil) for c in bodies):
                 add(f"{what} carries the size code of a {' or '.join(f'{c[0]:g}x{c[1]:g}' for c in bodies)} mm body, the "
-                    f"drawing gives {body[1]:g}x{body[0]:g} mm: {TOO_FAR} (another case size's row, or a unit?)")
+                    f"drawing gives {body[1]:g}x{body[0]:g} mm: {TOO_FAR} (another case size's row, or a unit?)", "ds.too_far")
     off = std_dims(spec)
     if off:
         add(f"name {spec['name']} is a standard package whose {off[0]} is {off[2]:g} mm, the drawing gives "
             f"{off[1]:g} mm: {TOO_FAR} (a size read half or twice, length and width the other way round, or "
-            "another dimension's row?)")
+            "another dimension's row?)", "ds.too_far")
     std = _std_span(spec)
     if std:
         add(f"name {spec['name']} is a standard package with a {std[0]:g} mm lead span, the drawing gives "
-            f"{std[1]:g} mm: {TOO_FAR} (another row of the table, or another body?)")
+            f"{std[1]:g} mm: {TOO_FAR} (another row of the table, or another body?)", "ds.too_far")
     ep = spec.get("exposed_pad") or {}
     eps = tuple(x for x in (_nom(ep.get("length")), _nom(ep.get("width"))) if x)
     if f["ep_size"] and len(eps) == 2 and not _pair_close(f["ep_size"], eps) and not _ep_name_fits(f["ep_size"], spec):
         far = any(abs(x - y) > max(0.4, 0.25 * max(x, y)) for x, y in zip(sorted(f["ep_size"]), sorted(eps)))
         add(f"name says EP {f['ep_size'][0]:g}x{f['ep_size'][1]:g} mm, the drawing gives {eps[0]:g}x{eps[1]:g} mm"
-            + (f": {TOO_FAR} (another package variant's pad, a size read half or twice, or a unit?)" if far else ""))
+            + (f": {TOO_FAR} (another package variant's pad, a size read half or twice, or a unit?)" if far else ""),
+            "ds.too_far" if far else None)
     if e is not None and not any(abs(e - s) < 0.006 for s in STD_PITCH):
         add(f"pitch {e} mm is not a standard pitch ({', '.join(map(str, STD_PITCH[:12]))} ...): unit or reading error?")
     norm = FAMILY_NORMS.get(t)
@@ -3493,6 +3766,8 @@ def self_check(spec, ext, review, package=None):
         info.append(f"no family norms for package_type {t!r}: only the name and generic checks ran")
         return info
     (prange, brange, nrange), side = norm, max(body) if body else None
+    if t == "molded" and coil:
+        brange = COIL_MOLDED_BODY
     if prange and e is not None and not prange[0] <= e <= prange[1]:
         add(f"pitch {e} mm is outside the usual {prange[0]}-{prange[1]} mm for {t}")
     if side is not None and not brange[0] <= side <= brange[1]:
@@ -4059,6 +4334,26 @@ def number_two_pads(spec, ext, kind, review):
                   f"{'left' if dy <= eps else 'lower y'}; either way round is the same part")
 
 
+DNC_PAD = re.compile(r"\b(?:do\s*not\s*connect|not\s+connected|no\s+connect(?:ion)?|d\.?n\.?c\.?|n/?c)\b", re.I)
+
+
+def dnc_pad(spec, pins, review):
+    """The exposed pad the datasheet marks Do Not Connect is a pad of the footprint, not a pin of the symbol (LTC2942-1:
+    "Exposed Pad (Pin 7): Do Not Connect"; KiCad's symbol has the 6 leads). Only the pad's own row, and only when the
+    read types it no-connect or names it so; a pad on a net (GND, thermal) stays. -> the pins, or None: nothing to drop."""
+    epn = _ep_pin(spec)
+    if not epn:
+        return None
+    row = next((p for p in pins if str(p.get("num")) == epn), None)
+    if row is None or not (str(row.get("type") or "").lower() in ("nc", "no_connect")
+                           or DNC_PAD.search(str(row.get("name") or ""))
+                           and not re.search(r"gnd|vss|vee|vcc|vdd|v[+-]", str(row.get("name")), re.I)):
+        return None
+    review.append(f"symbol: the exposed pad (pin {epn}, {row.get('name')}) is marked do not connect, so the symbol has "
+                  "no pin for it; the footprint keeps the pad")
+    return [p for p in pins if p is not row]
+
+
 def process(ext, part, datasheet, model=MODEL, offset=0, msg=None, n_sent=None, facts=None, tables=None, package=None,
             two_pad=None):
     """Extraction -> {spec, symbol, sidecar, needs_review}. Never alters a value to make a check pass.
@@ -4067,7 +4362,7 @@ def process(ext, part, datasheet, model=MODEL, offset=0, msg=None, n_sent=None, 
     package: the BOM's footprint / package for the part (never the model's words): evidence a check may trust.
     two_pad: 'Fuse' / 'Polyfuse' when the BOM's designator and the part search both call the part a fuse
     (stdparts.fuse_part, never the model's words): its two unnumbered pads are numbered (number_two_pads)."""
-    review = [f"{INJECTION}: {q[:200]!r}" for q in ext["embedded_instructions"]]
+    review = [coded("ds.injection", f"{INJECTION}: {q[:200]!r}") for q in ext["embedded_instructions"]]
     n = len(offset) if isinstance(offset, list) else n_sent   # auto page selection: page k sent is offset[k - 1]
     if n:
         bad = sorted({p for p in _cited_pages(ext) if isinstance(p, int) and not 1 <= p <= n})
@@ -4101,6 +4396,10 @@ def process(ext, part, datasheet, model=MODEL, offset=0, msg=None, n_sent=None, 
     merged = merge_pins(spec, ext["pins"], review)
     if merged is not None:                            # leads joined to the pad: one pad, so one pin (KiCad's symbols)
         ext = dict(ext, pins=merged)
+    else:
+        dropped = dnc_pad(spec, ext["pins"], review)
+        if dropped is not None:
+            ext = dict(ext, pins=dropped)
     if spec.get("same_net"):                          # the read's word alone never lets pads overlap
         kept, dropped = supported_nets(ext["pins"], spec["same_net"])
         if dropped:
@@ -4119,10 +4418,17 @@ def process(ext, part, datasheet, model=MODEL, offset=0, msg=None, n_sent=None, 
     sanity(spec, review, f"{package or ''} {part or ''}")
     check_pins(spec, ext, review)
     info = self_check(spec, ext, review, package)
+    # a plain DIP whose holes the datasheet does not print is built with KiCad's DIP pads (the librarian's
+    # standard_dip_holes), so the pad-table and build checks run on that: a read that left every size blank as the
+    # drawing does no longer fails to build here (AM26LS31CN, UCC1895J 2026-12-09). The read's spec stays as read
+    try:
+        chk = (standard_dip_holes(spec) if spec.get("pad_table") else None) or spec
+    except Exception:                                 # noqa: BLE001 -- an odd table: checked as read, below
+        chk = spec
     if spec.get("pad_table"):
         try:
             from . import footprint_adv as FA                 # pad-table checks (added with the new families)
-            for m in FA.check_pad_table(spec) or []:      # [{level, rule, message}]; only errors fail the read
+            for m in FA.check_pad_table(chk) or []:       # [{level, rule, message}]; only errors fail the read
                 m = m if isinstance(m, dict) else {"level": "error", "message": str(m)}
                 review.append(f"pad_table{'' if m.get('level') == 'error' else ' (warning)'}: {m.get('message')}")
         except ImportError:
@@ -4134,7 +4440,7 @@ def process(ext, part, datasheet, model=MODEL, offset=0, msg=None, n_sent=None, 
     # and "schema:" alone holds nothing). A read that fails the schema and does not build has its schema lines
     built = None
     try:
-        built = F.build(spec)
+        built = F.build(chk)
     except Exception as e:
         if ok:
             review.append(f"footprint_gen.build failed: {e!r}")
@@ -4146,14 +4452,15 @@ def process(ext, part, datasheet, model=MODEL, offset=0, msg=None, n_sent=None, 
             far = std_copper(spec, rep)
             if far:                                   # the name is the one fact a person reads first: hold, not advice
                 (a, b), (c, d) = far
-                review.append(f"self-check: name {spec['name']} is a standard package whose lead pads span "
-                              f"{a:.2f} x {b:.2f} mm, this read's span {c:.2f} x {d:.2f} mm: {TOO_FAR} (another "
-                              "package's row of the table, a unit, or the wrong name?)")
+                review.append(coded("ds.too_far", f"self-check: name {spec['name']} is a standard package whose lead "
+                                    f"pads span {a:.2f} x {b:.2f} mm, this read's span {c:.2f} x {d:.2f} mm: {TOO_FAR} "
+                                    "(another package's row of the table, a unit, or the wrong name?)"))
             off = None if far else std_pads(spec, rep)
             if off:
-                review.append(f"self-check: name {spec['name']} is a standard package, but pad {off[0]} built from this "
-                              f"read is far from that package's pad: {off[1]}: {TOO_FAR} (a terminal or pad size read "
-                              "twice or half, length and width the other way round, or the wrong name?)")
+                review.append(coded("ds.too_far", f"self-check: name {spec['name']} is a standard package, but pad "
+                                    f"{off[0]} built from this read is far from that package's pad: {off[1]}: {TOO_FAR} (a "
+                                    "terminal or pad size read twice or half, length and width the other way round, or "
+                                    "the wrong name?)"))
             if not any(r.startswith(("symbol: pins missing", "symbol: pins not on the footprint")) for r in review):
                 review.extend(pads_vs_pins(rep, ext["pins"]))   # (check_pins already said it when it did)
             if rep.get("warning"):
@@ -4717,7 +5024,8 @@ def _numeric_core(main, key):
     segs = [s for s in re.split(r"[^A-Z0-9]+", main) if s]
     if len(segs) > 1 and re.fullmatch(r"\d+[A-Z][A-Z0-9]*", segs[-1]) or \
             len(segs) > 2 and re.search(r"[A-Z]", segs[-1]) and re.search(r"\d", segs[-1]):
-        segs = segs[:-1]                              # (ESP32-S3-WROOM-1-N8R8: flash/PSRAM code, not the name)
+        if any(re.search(r"\d", s) for s in segs[:-1]):   # (ESP32-S3-WROOM-1-N8R8: flash/PSRAM code, not the name)
+            segs = segs[:-1]                          # never the only digits (SS-13D07VG4, MSK-12C02: that is the name)
     at, runs = 0, []
     for s in segs:
         runs += [(len(m.group()), at + m.end()) for m in re.finditer(r"\d+", s)]
@@ -5141,7 +5449,7 @@ def unsafe_download(url, public=False, resolve=True):
     resolves to is one of those (169.254.169.254.nip.io, localtest.me ...); names under .example / .test / .invalid
     are not looked up. public: a link a web search gave (no person chose it): a private network's address is refused
     too. resolve=False: the link's text only, no name lookup (a check that must not reach the network, e.g. of a
-    shared-store record a stranger wrote: a lookup would tell their DNS server who reads it).
+    link someone else wrote: a lookup would tell their DNS server who reads it).
     Limits (the best a check before the request can do): the lookup here is not the one the HTTP stack makes when it
     connects, so a name whose answer changes between the two (DNS rebinding) is not caught; and behind an HTTP proxy
     (HTTPS_PROXY) the proxy resolves the name itself, from its own network, so the answer here is only a guess at
@@ -5821,7 +6129,13 @@ def _ranges(pages):
 # Optional fields added to package_schema.json after answers were cached (2026-10-29: pin_sides, joined_pins,
 # land.ep_center). An answer read before them never had them to give and is still a whole answer, built as it was
 # then, so the result cache replays it instead of buying the read again (a paid re-read gives the new fields).
-ADDED_FIELDS = (("pin_sides",), ("joined_pins",), ("land", "ep_center"))
+# 2026-12-12: land.pad_outer_span / pad_inner_gap (_y), a span printed in place of C (land_spans), with the land's
+# description as it was before them (LEGACY_TEXT), which said only how to give pad_center.
+ADDED_FIELDS = (("pin_sides",), ("joined_pins",), ("land", "ep_center"), ("land", "pad_outer_span"),
+                ("land", "pad_inner_gap"), ("land", "pad_outer_span_y"), ("land", "pad_inner_gap_y"))
+LEGACY_TEXT = {("land",): " Give pad_center when C is printed; when the land prints no C, copy its outer span (Z, Y1: "
+                          "pad_outer_span) or inner gap (G: pad_inner_gap) as printed, with pad_length, and ecadlib "
+                          "works out pad_center; do not work it out yourself."}
 
 
 def _legacy_schema():
@@ -5831,6 +6145,12 @@ def _legacy_schema():
         for k in path[:-1]:
             props = props[k]["properties"]
         props.pop(path[-1], None)
+    for path, added in LEGACY_TEXT.items():          # a description's added sentences taken out again
+        obj = s["properties"]
+        for k in path[:-1]:
+            obj = obj[k]["properties"]
+        obj = obj[path[-1]]
+        obj["description"] = obj["description"].replace(added, "")
     return s
 
 
@@ -6839,8 +7159,8 @@ class Reader:
             ext = dict(ext, pins=pins, pin_table=dict(ext.get("pin_table") or {}, rows=len(pins), page=None,
                                                       figure=f"pin-out file {url}"))
             self._pinout_remember(st, url)
-            return ext, [f"the pins came from the maker's pin-out file {_shown(url)} ({_flat(got['where'])}, "
-                         f"{_flat(got['column'])}): check it is this part's pin-out"]
+            return ext, [coded("ds.pinout_file", f"the pins came from the maker's pin-out file {_shown(url)} "
+                               f"({_flat(got['where'])}, {_flat(got['column'])}): check it is this part's pin-out")]
         self._pinout_remember(st, None, refused - {o for _, _, o in read})
         if pins:                                      # two of the maker's files for the device that differ: neither
             return ext, [f"no pin-out file: the datasheet names few of the package's balls, and its pin-out files "
@@ -7364,7 +7684,8 @@ class Reader:
         if pb:                                        # terminals pulled back from the edge (librarian holds a no-lead
             res["sidecar"]["pullback_pages"] = pb     # read with no land of its own)
         if job["prov"].get("sent_as") == "url":
-            res["needs_review"].append("the PDF was not downloaded here (sent as a URL): its content was not validated locally")
+            res["needs_review"].append(coded("ds.sent_as_url", "the PDF was not downloaded here (sent as a URL): its "
+                                             "content was not validated locally"))
         from . import ds_archive as AR
         archived = AR.review_line(job["prov"])
         if archived:
@@ -7372,17 +7693,19 @@ class Reader:
         if job["prov"].get("found_by") == "web search":
             res["needs_review"].append(SEARCHED)
         if job["prov"].get("unnamed"):
-            res["needs_review"].append(f"{job['prov']['unnamed']} ("
-                                       + ("it was taken on its file name" if job["prov"].get("local") else "no other link gave a PDF")
-                                       + "): check it is this part's datasheet")
+            res["needs_review"].append(coded("ds.unnamed", f"{job['prov']['unnamed']} ("
+                                             + ("it was taken on its file name" if job["prov"].get("local") else
+                                                "no other link gave a PDF") + "): check it is this part's datasheet"))
         if job["prov"].get("local") and re.search(r"\((?:a family datasheet|named for another part number)", str(job["prov"].get("where"))):
-            res["needs_review"].append(f"datasheet from your folder: {job['prov']['where']}; check it covers this part")
+            res["needs_review"].append(coded("ds.from_folder", f"datasheet from your folder: {job['prov']['where']}; "
+                                             "check it covers this part"))
         for o in job["prov"].get("outline") or ():
-            res["needs_review"].append(f"the package drawing came from {o['code']} ({o['from']}), appended from page "
-                                       f"{o['first_page']}: check it is this part's package")
+            res["needs_review"].append(coded("ds.drawing_elsewhere", f"the package drawing came from {o['code']} "
+                                             f"({o['from']}), appended from page {o['first_page']}: check it is this "
+                                             "part's package"))
         for m in job["prov"].get("outline_missing") or ():
-            res["needs_review"].append(m if m.startswith("no package drawing") else
-                                       f"the datasheet has no drawing of this package, only its document number: {m}")
+            res["needs_review"].append(m if m.startswith("no package drawing") else coded("ds.no_drawing",
+                                       f"the datasheet has no drawing of this package, only its document number: {m}"))
         if job["prov"].get("pages_sent"):
             res["needs_review"].append(f"only some pages were sent ({job['prov']['note']}): check nothing was missed")
         self._ai_record(job, rec, res)
@@ -7395,10 +7718,11 @@ class Reader:
                 res["needs_review"].append(f"cross-check: {CC.summary_line(cc)}")
             else:
                 res["needs_review"] += cross_check_review(cc)
-            res["needs_review"] += [f"cross-check agreed once a difference was set aside: {t}; check it on the drawing"
+            res["needs_review"] += [coded("xcheck.set_aside", f"cross-check agreed once a difference was set aside: "
+                                          f"{t}; check it on the drawing")
                                     for c in cc.get("checks") or [] for t in c.get("tie_breaks") or []]
-            res["needs_review"] += [f"{INJECTION} (cross-check read): {q[:200]!r}" for c in cc.get("checks") or []
-                                    for q in c.get("embedded_instructions") or []]
+            res["needs_review"] += [coded("ds.injection", f"{INJECTION} (cross-check read): {q[:200]!r}")
+                                    for c in cc.get("checks") or [] for q in c.get("embedded_instructions") or []]
         write(res, self.dir)
         if cc and cc["status"] == "disagreed":
             e = CC.held(cc)
@@ -7913,7 +8237,8 @@ class Reader:
         out = []
         if unread:
             out.append(f"land pattern: {where} prints the maker's recommended land for this package, but the answer did "
-                       "not give it: give it in other_json land (pad_length, pad_width, pad_center as printed there), "
+                       "not give it: give it in other_json land (pad_length, pad_width, pad_center as printed there; "
+                       "pad_outer_span or pad_inner_gap as printed when it gives no centre-to-centre distance), "
                        "not only in notes; leave it out only if that page does not dimension it")
         if thermal:
             out.append(f"land pattern: the land pattern page{f' ({where})' if pages else ''} gives the board's thermal pad under the exposed "
@@ -8510,11 +8835,11 @@ def format_estimate(est):
 
 # ---------------------------------------------------------------- whole BOM / plan in one batch
 def open_parts(plan_f, items, state, parts=None):
-    """Plan items that still lack a symbol or footprint file (Altium 365 parts and other names skipped)."""
+    """Plan items that still lack a symbol or footprint file (other names skipped)."""
     from . import release_check as RC
     out = Path(plan_f).parent
     for it in items:
-        if (it.get("a365") and it.get("status") in ("existing", "deleted_in_workspace")) or (parts and it["name"] not in parts):
+        if parts and it["name"] not in parts:
             continue
         if all((it.get(k) or {}).get("file") and RC._path(out, it[k]["file"]).exists() for k in ("symbol", "footprint")):
             continue
@@ -8834,8 +9159,17 @@ def main(argv=None):
                 raise DatasheetError(f"{e} (the answer is saved in {f})")
         held = read_hold(res)                         # as the librarian: a read that can build wrong is not written
         from . import ds_route as DR
-        if not held and DR.rule_sized_copper(res["spec"]):   # a header's pads sized by KiCad's connector rule
-            res["needs_review"].append("footprint: the datasheet prints the holes but no pad size, so the pads were "
+        # a header's pads sized by KiCad's connector rule, said or not by the read; any other hole with no printed
+        # copper: the spec is written (a person runs footprint gen on it), saying its pads would be a guess, as the
+        # librarian holds it (tht_copper_unread; review 2026-12-09)
+        rule = not held and (DR.rule_sized_copper(res["spec"]) or DR.rule_sized_pads(res["spec"]))
+        guess = None if held or rule else tht_copper_unread(res["spec"])
+        # a plain DIP read with no hole or pad size: the library builds it with KiCad's DIP pads, the file written here
+        # has none, and footprint gen on it stops with no size (independent review 2026-12-09)
+        dip = not (held or rule or guess) and dip_blank(res["spec"])
+        if rule or guess or dip:
+            res["needs_review"].append(DIP_CLI if dip else guess[len("no "):] if guess else
+                                       "footprint: the datasheet prints the holes but no pad size, so the pads were "
                                        "sized by KiCad's connector rule (the hole plus 0.5 mm of copper around it, "
                                        "narrower where the pins are close); check them against the maker's recommended "
                                        "land")

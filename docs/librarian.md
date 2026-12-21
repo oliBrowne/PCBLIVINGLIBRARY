@@ -11,7 +11,7 @@ On this page:
 * [Updates never break a library: `migrate.py`, `library.lock.json` and `ecadlib rebuild`](#updates-never-break-a-library-migratepy-librarylockjson-and-ecadlib-rebuild)
 * [`lifecycle.py`: lifecycle watcher (keep the library current)](#lifecyclepy-lifecycle-watcher-keep-the-library-current)
 * [`upstream.py`: upstream change alerts](#upstreampy-upstream-change-alerts)
-* [`upkeep.py`: weekly upkeep (one issue or PR)](#upkeeppy-weekly-upkeep-one-issue-or-pr)
+* [`upkeep.py`: weekly upkeep (one report)](#upkeeppy-weekly-upkeep-one-report)
 
 ## `librarian.py` and `release_check.py`: one command from BOM to library
 
@@ -66,7 +66,7 @@ Live run on a copy of the 14-part plan (2026-10-14):
 ecadlib approve out/librarian/plan.json status
 ecadlib approve out/librarian/plan.json approve --part CH340C [--role librarian] [-m "pinout checked"] [--user "Ann <ann@x.com>"]
 ecadlib approve out/librarian/plan.json reject  --part AO3401A -m "pin 3 is the drain"
-ecadlib dedupe  out/librarian/plan.json [--lib out/altium_models --lib out/altium/ecadlib_sqlite.DbLib ...] [--merge] [--bom BOM.csv]
+ecadlib dedupe  out/librarian/plan.json [--lib out/altium_models --lib out/altium/ecadlib.DbLib ...] [--merge] [--bom BOM.csv]
 python3 -m tests.test_approvals; python3 -m tests.test_dedupe
 ```
 
@@ -426,14 +426,14 @@ reported; a datasheet part rebuilds from its cached answer while a fake API serv
 ## `lifecycle.py`: lifecycle watcher (keep the library current)
 
 ```
-python3 -m ecadlib.lifecycle examples/sample_bom.csv out/altium/parts.sqlite out/altium365/plan.json \
+python3 -m ecadlib.lifecycle examples/sample_bom.csv libs/parts.sqlite out/altium365/plan.json \
         [--a365 https://<ws>.365.altium.com] [--providers nexar,digikey,mouser,jlcpcb_search] \
         [--state out/lifecycle_state.json] [-o out/lifecycle_report] [--strict] [--offline]
 python3 -m ecadlib.lifecycle out/altium365/plan.json --update-a365 --workspace <url> [--apply]
 python3 -m tests.test_lifecycle
 ```
 
-Reads parts from BOMs, the DbLib `parts.sqlite`, a `plan.json` or (with `--a365`) the released components of a workspace, and checks them against Nexar Supply (Octopart), DigiKey v4, Mouser and JLC stock. Statuses are normalised to `active < nrnd < ltb < obsolete` or `unknown`; a part takes the worst status and the highest stock its sources report. Each run is compared with the `--state` snapshot and written to `.md` and `.csv`. Exit codes: 0 nothing got worse, 1 a part got worse, 2 bad input, 3 no source answered (missing secrets or blocked network). `--update-a365` writes a `Lifecycle` parameter to released components (dry run unless `--apply`; it sends the full parameter set with `replaceExisting: true` so nothing is duplicated). `examples/lifecycle-watch.yml` is a sample weekly GitHub Actions job. Credentials: `NEXAR_CLIENT_ID`/`NEXAR_CLIENT_SECRET` (lifecycle needs a Nexar plan with Tech Specs), `DIGIKEY_CLIENT_ID`/`DIGIKEY_CLIENT_SECRET`, `MOUSER_API_KEY`, `NEXAR_TOKEN` for workspace access. Secrets are never written to the HTTP cache. **Not tested live:** every vendor host is blocked from this sandbox; the parsers are tested against the documented response shapes.
+Reads parts from BOMs, a DbLib's SQLite database (`parts.sqlite`), a `plan.json` or (with `--a365`) the released components of a workspace, and checks them against Nexar Supply (Octopart), DigiKey v4, Mouser and JLC stock. Statuses are normalised to `active < nrnd < ltb < obsolete` or `unknown`; a part takes the worst status and the highest stock its sources report. Each run is compared with the `--state` snapshot and written to `.md` and `.csv`. Exit codes: 0 nothing got worse, 1 a part got worse, 2 bad input, 3 no source answered (missing secrets or blocked network). `--update-a365` writes a `Lifecycle` parameter to released components (dry run unless `--apply`; it sends the full parameter set with `replaceExisting: true` so nothing is duplicated). `examples/lifecycle-watch.yml` is a sample weekly GitHub Actions job. Credentials: `NEXAR_CLIENT_ID`/`NEXAR_CLIENT_SECRET` (lifecycle needs a Nexar plan with Tech Specs), `DIGIKEY_CLIENT_ID`/`DIGIKEY_CLIENT_SECRET`, `MOUSER_API_KEY`, `NEXAR_TOKEN` for workspace access. Secrets are never written to the HTTP cache. **Not tested live:** every vendor host is blocked from this sandbox; the parsers are tested against the documented response shapes.
 
 ## `upstream.py`: upstream change alerts
 
@@ -446,11 +446,11 @@ python3 -m tests.test_upstream
 
 Every `kicad_import` conversion records in `<out>/manifest.json` where each output came from: source URLs (footprint, STEP, symbol and its `extends` parents), sha256 and git blob id, the last GitLab commit, a pad/courtyard/pin summary, the output hash and the converter version. `check-kicad` asks the GitLab API for each source's blob id without downloading, then fetches and diffs only changed files: pads added, removed, moved or resized, courtyard changes, pins added, removed or renamed, and files deleted or renamed upstream. `--update` reconverts the changed parts. `check-a365` compares a release plan with the workspace: missing components, parameter, comment, description, folder and model-name differences (parameters added by hand in Altium 365 are not drift), and workspace components the plan doesn't list. Nexar exposes no symbol or footprint revision, so `--state` records component revisions and model GUIDs and flags changes since the last run. Exit codes: 0 no changes, 1 changes, 2 error. `examples/upstream-watch.yml` is a sample weekly job. **Tested live** against gitlab.com; `check-a365` only against a mock (Nexar is blocked here).
 
-## `upkeep.py`: weekly upkeep (one issue or PR)
+## `upkeep.py`: weekly upkeep (one report)
 
 ```
 ecadlib upkeep library/altium365/plan.json [--bom bom.csv] [--manifest models/manifest.json] [--workspace URL] \
-        [--checks lifecycle,upstream,a365,changes] [--state out/upkeep_state] [-o out/upkeep] [--apply] [--github issue|pr]
+        [--checks lifecycle,upstream,a365,changes] [--state out/upkeep_state] [-o out/upkeep] [--apply]
 python3 -m tests.test_upkeep
 ```
 
@@ -458,7 +458,7 @@ This runs the lifecycle watcher, the KiCad upstream check, the Altium 365 drift 
 
 A check without credentials is **skipped**, not failed, and the report says what to set. Lifecycle needs Nexar, DigiKey or Mouser keys. A365 needs `NEXAR_TOKEN` and a workspace, from `--workspace` or `[altium365] workspace`. Upstream needs the provenance `manifest.json` that `kicad_import` writes. It is found next to the plan or in `<plan dir>/models/`.
 
-`--apply` only reconverts KiCad parts whose upstream source *changed*. Renamed and deleted sources are left for a person. This gives a pull request a real library diff. `--github issue` updates **one** rolling issue labelled `ecadlib-upkeep`: it replaces the body and adds a short comment, so it never opens duplicates. `--github pr` commits the applied files to `ecadlib/upkeep-YYYY-MM-DD`, pushes the branch and opens or updates the PR. With nothing to commit, it falls back to the issue. When nothing is new, GitHub is not touched. The GitHub calls use the REST API when `GITHUB_TOKEN` and `GITHUB_REPOSITORY` (or `--repo`) are set, and `gh api` otherwise. If the GitHub step fails, no state is saved, so nothing is lost. [`examples/upkeep.yml`](../examples/upkeep.yml) is a ready-to-copy weekly workflow (cron plus a manual run with an `apply` switch) for **your** library repo, with the secrets it reads listed at the top. It is not active in this repo. The same checks are available from the web/MCP side as the `upkeep_run` tool (`Workspace.upkeep_run`), which never calls GitHub. **Not tested live:** GitHub, GitLab, Nexar and the distributors are fakes in the tests.
+`--apply` only reconverts KiCad parts whose upstream source *changed*. Renamed and deleted sources are left for a person. The report lists the library files it changed, for you to review and commit. Upkeep posts nothing anywhere: opening a GitHub / GitLab issue or pull request (`--github`, `--gitlab`) and the `[notify]` webhooks were removed on 2026-12-15, and those options are refused with a message saying so. [`examples/upkeep.yml`](../examples/upkeep.yml) is a ready-to-copy weekly workflow for **your** library repo that puts the report in the job summary and keeps it as a build artifact, with the secrets it reads listed at the top. It is not active in this repo. The same checks are available from the web/MCP side as the `upkeep_run` tool (`Workspace.upkeep_run`). **Not tested live:** GitLab (the KiCad upstream check's reads), Nexar and the distributors are fakes in the tests.
 
 
 ## Parts released with no person's look (independent agreement only)

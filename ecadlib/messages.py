@@ -21,15 +21,13 @@ import re
 
 # ---------------------------------------------------------------- the words
 STATUS = {"ready": "ready", "held": "held", "awaiting_approval": "waiting for sign-off", "duplicate": "duplicate",
-          "existing": "already in Altium 365", "deleted_in_workspace": "deleted in Altium 365", "pass": "ready",
-          "allowed": "released anyway", "rejected": "rejected", "failed": "failed", "pending": "waiting",
-          "queued": "waiting", "building": "working", "review": "in the review queue", "approved": "approved",
-          "pushed": "released", "match": "KiCad and Altium match", "mismatch": "KiCad and Altium differ"}
-ORDER = ("ready", "released anyway", "held", "waiting for sign-off", "duplicate", "already in Altium 365")
+          "pass": "ready", "allowed": "released anyway", "rejected": "rejected", "failed": "failed", "pending": "waiting",
+          "match": "KiCad and Altium match", "mismatch": "KiCad and Altium differ"}
+ORDER = ("ready", "released anyway", "held", "waiting for sign-off", "duplicate")
 
 
 def status_word(status):
-    """A plan / queue status -> the word people see (unknown statuses: underscores become spaces)."""
+    """A plan status -> the word people see (unknown statuses: underscores become spaces)."""
     s = str(status or "").strip()
     return STATUS.get(s, s.replace("_", " "))
 
@@ -46,9 +44,9 @@ def counts(statuses, order=ORDER):
     return ", ".join(f"{n[w]} {w}" for w in keys) or "nothing yet"
 
 
-SOURCES = {"store": "shared store", "kicad": "KiCad library", "local": "your library", "easyeda": "EasyEDA", "standard": "standard parts",
+SOURCES = {"store": "shared store (removed)", "kicad": "KiCad library", "local": "your library", "easyeda": "EasyEDA", "standard": "standard parts",
            "datasheet": "datasheet reader", "resolve": "picked by a person", "spec": "package spec",
-           "a365": "Altium 365", "generated": "footprint generator"}
+           "generated": "footprint generator"}
 
 
 def source_word(src):
@@ -61,7 +59,7 @@ def source_word(src):
     word = SOURCES.get(kind)
     if not word:
         return clean(s)
-    name = "" if kind in ("datasheet", "a365") or "://" in rest else rest.split(":")[-1]
+    name = "" if kind == "datasheet" or "://" in rest else rest.split(":")[-1]
     return f"{word} ({name})" if name else word
 
 
@@ -213,6 +211,9 @@ CODES = {
     "footprint.not_a_number": ("The footprint has a position or size that is not a number (nan / inf).",
                                "Read the land pattern again from the datasheet, or pick another footprint.",
                                [r"is not a number \(nan / inf\)"]),
+    "footprint.too_far": ("The footprint has a position or size over a metre: no footprint is that big.",
+                          "Check the unit of the land pattern (mils read as mm?), or pick another footprint.",
+                          [r"over \S+ mm: no footprint is that"]),
     "librarian.read_lead_no_pad": ("The footprint built has no pad for {lead}, which the datasheet's read lists; it "
                                    "was built from the package the BOM or the part search names.",
                                    "Check the package against the datasheet, then fix the BOM's footprint or release "
@@ -289,6 +290,12 @@ CODES = {
                                   "If the maker recommends other pads, change them with ecadlib fp-edit.",
                                   [r"^(?:verify: )?footprint: the datasheet prints the holes but no pad size, so the "
                                    r"pads were sized by KiCad's connector rule"]),
+    "datasheet.tht_copper_unread": ("The datasheet prints the hole but no pad size for {pads}. KiCad's connector rule "
+                                    "(the hole plus 0.5 mm of copper) is KiCad's own land only for a pin header's pins, "
+                                    "so these pads would be a guess.",
+                                    "Draw the pads from the maker's recommended land, or pick a footprint.",
+                                    [r"^(?:verify: )?(?:no )?footprint: the datasheet prints the hole but no pad size "
+                                     r"for (?P<pads>[^;]+);"]),
     "librarian.value_prefix": ("The Value {value} is spelled like another kind of part, but the part is filed under {cat}.",
                                "Check which part the BOM line is, then fix its value or description.",
                                [r"^(?:verify: )?value: Value (?P<value>.+?) is spelled with a \w+ prefix but the part "
@@ -400,6 +407,10 @@ CODES = {
     "datasheet.not_downloaded": ("The datasheet PDF was not downloaded here, so its content was not checked locally.",
                                  "Open the datasheet and compare the footprint with it.",
                                  [r"PDF was not downloaded here"]),
+    "crosscheck.agreeing_reads": ("Released on two agreeing reads by your assistant; no person has checked it yet.",
+                                  "Compare the footprint and symbol with the datasheet when you can. To have such parts wait "
+                                  "for your look instead, set agreeing_reads = \"hold\" in the datasheet section.",
+                                  [r"released on two agreeing reads by your assistant"]),
     "crosscheck.tie_break": ("The cross-check agreed once a difference that changes nothing built was set aside.",
                              "Glance at the drawing for the difference named; the footprint is built from the first read.",
                              [r"cross-check agreed once a difference was set aside"]),
@@ -516,6 +527,12 @@ CODES = {
                                  "(the read had copied the letters without the bar).",
                                  "Check those pins are active low in the datasheet's pin table.",
                                  [r"pin names the datasheet prints with a bar over them, marked active low: (?P<pins>.+)"]),
+    # a read that came back but built nothing: it failed its own checks, or left a size the datasheet does not print
+    # (ESP32-S3-MINI-1's pad count, R-78E's pads with no size: MCP test 2026-12-15); trying again later changes nothing
+    "datasheet.read_held": ("The datasheet read built nothing: {why}.",
+                            "Check that against the datasheet: fix the read where the datasheet shows what is missing, "
+                            "or pick a footprint by hand where it does not.",
+                            [r"datasheet(?: reader)?: failed \(DatasheetError: (?P<why>(?:held|no footprint): .+)\)"]),
     "datasheet.failed": ("Reading the datasheet failed[ ({why})].",
                          "Try again later, or pick a footprint by hand.",
                          [r"datasheet(?: reader)?: failed \((?P<why>.+)\)"]),
@@ -551,62 +568,15 @@ CODES = {
                                  "Write the value without the comma on the BOM line, or release it anyway if the part is right.",
                                  [r"^(?:verify: )?value (?P<value>.+?) reads two ways: (?P<first>.+?) or (?P<second>.+?)"
                                   r"(?:; write it without the comma| \(a decimal or a thousands comma\))"]),
-    # the shared store (librarian src_store / second_opinion / store_holds, release_check.store_problems)
-    "store.disagree": ("An independent build of this part in the shared store ({record}) has other {what} than this one.",
-                       "Compare both with the datasheet (`ecadlib store get` shows the store's record), then fix this "
-                       "part or release it anyway.",
-                       [r"^(?:verify: )?shared store: the store's record (?P<record>\S+ r\d+) \(\w+\) has other "
-                        r"(?P<what>.+?) than this build"]),
-    "store.lift_back": ("This part's own build was released because the shared store's record {record} agreed with it; "
-                        "that no longer stands ({why}), so the holds it lifted are back.",
-                        "Check the part against the datasheet, or build it again with `--refresh`.",
-                        [r"^(?:verify: )?shared store record (?P<record>\S+ r\d+):? (?P<why>.+?): this part's own build "
-                         r"was released because that record agreed with it"]),
-    "store.withdrawn": ("This part was built from the shared store's record {record}, which the store has withdrawn "
-                        "({why}).",
-                        "Build it again (`ecadlib librarian BOM --refresh PART`) or check it against the datasheet.",
-                        [r"^(?:verify: )?shared store record (?P<record>\S+ r\d+) was withdrawn from the store "
-                         r"\((?P<why>.+?)\)(?::|$)"]),
-    "store.disputed": ("This part was built from the shared store's record {record}, which someone reported as wrong.",
-                       "Check it against the datasheet (`ecadlib store get` shows the record), or build it again with "
-                       "`--refresh`.",
-                       [r"^(?:verify: )?shared store record (?P<record>\S+ r\d+) is disputed"]),
-    "store.unknown": ("This part depends on the shared store's record {record}, and the store cannot tell whether it "
-                      "still stands ({why}).",
-                      "Ask the store's maintainers, or build the part again without the store (`--refresh`).",
-                      [r"^(?:verify: )?shared store record (?P<record>\S+ r\d+): cannot tell whether the store "
-                       r"(?P<why>.+?)(?::|$)"]),
-    "store.unchecked": ("This part depends on the shared store's record {record}, and the store could not be read to "
-                        "check whether that record was withdrawn ({why}).",
-                        "Let the store be read again (go online), or check the part against the datasheet and "
-                        "release it yourself.",
-                        [r"^(?:verify: )?shared store record (?P<record>\S+ r\d+): withdrawals could not be checked "
-                         r"(?P<why>.+?)(?::|$)"]),
-    "store.off": ("This part came from the shared store, or was released because a store record agreed with it, and "
-                  "the store is switched off, so nobody can tell this computer if that record is withdrawn.",
-                  "Check the part against the datasheet and release it yourself, or switch the store on again "
-                  "(the store's url in ecadlib.toml).",
-                  [r"^(?:verify: )?this part (?:came from the shared store|was released because a shared store record "
-                   r"agreed with it).*switched off"]),
-    "store.gone": ("This part was built from the shared store's record {record}, which the store no longer lists.",
-                   "Build it again (`ecadlib librarian BOM --refresh PART`) or check it against the datasheet.",
-                   [r"^(?:verify: )?shared store record (?P<record>\S+ r\d+) is no longer (?:in the store's index|"
-                    r"the store's)"]),
-    "store.level": ("This part was built from the shared store's record {record}, which is now only {level}: below "
-                    "what your store accept setting takes.",
-                    "Check it against the datasheet, or build it again with `--refresh`.",
-                    [r"^(?:verify: )?shared store record (?P<record>\S+ r\d+) is now only (?P<level>\S+)"]),
-    "store.extras": ("The shared store's footprint for this part has {what}, which ecadlib's own check of a drawing "
-                     "does not cover.",
-                     "Compare the footprint with the datasheet, then release it anyway if it is right.",
-                     [r"^(?:verify: )?shared store: the store's footprint has (?P<what>.+?): compare"]),
-    "store.package_clash": ("The BOM names the footprint {bom}, but the shared store's record {record} is another "
-                            "package.",
-                            "Check which package the part has; fix the BOM line or pick the footprint by hand.",
-                            [r"^(?:verify: )?footprint: the BOM names (?P<bom>\S+)(?: \(\d+ pins\))? but the shared "
-                             r"store's record (?P<record>\S+ r\d+)"]),
-    "store.note": ("Shared store: {detail}.", "Check that the store's part is this part before you release it.",
-                   [r"^shared store: (?P<detail>.+)"]),
+    # the shared store, removed on 2026-12-15 (legacy_store.holds; and any note an older ecadlib wrote about it)
+    "store.removed": ("This part came from the shared store of checked parts, or was released because a store record "
+                      "agreed with it, and ecadlib no longer has the store, so nobody can tell whether that record was "
+                      "withdrawn.",
+                      "Build the part again (`ecadlib librarian BOM --refresh PART`), or check it against the datasheet "
+                      "and release it yourself.",
+                      [r"^(?:verify: )?(?:this part (?:came from the shared store|was released because a shared store "
+                       r"record agreed with it)|shared store\b|footprint: the BOM names \S+(?: \(\d+ pins\))? but the "
+                       r"shared store's record)"]),
     # any other `verify` note, after the specific ones above (some of them come as verify notes too)
     "verify.other": ("A person has to check this part first: {detail}.", "Check it, then release it anyway if it is right.",
                      [r"^verify: (?P<detail>.+)"]),
@@ -621,9 +591,10 @@ CODES = {
                     [r"^change control: (?P<detail>.+?); a person approves it"]),
     "dedupe.duplicate": ("This part is a duplicate of {of}.", "Use {of} instead, or keep both on purpose.",
                          [r"duplicate of (?P<of>\S+)"]),
-    "a365.deleted": ("The part was deleted in the Altium 365 workspace.",
-                     "Restore it there, or take it off the BOM.",
-                     [r"deleted in the Altium 365 workspace"]),
+    "plan.old_status": ("The plan gives this part the status {status}, which only a removed feature (Altium 365 "
+                        "pull, the library agent) wrote.",
+                        "Build the part again: ecadlib librarian BOM --refresh PART.",
+                        [r"^old status: (?P<status>\S+)"]),
     # the independent visual proof (ecadlib visual-check)
     "proof.doubt": ("The independent check is not sure about this part[: {reason}].",
                     "Compare the part with the datasheet before you approve it.",
@@ -664,6 +635,15 @@ def fill(template, values):
         return m.group(1) if all(n in have for n in names) else ""
     t = re.sub(r"\[([^\[\]]*)\]", opt, template)
     return re.sub(r"{(\w+)}", lambda m: have.get(m.group(1), "?"), t)
+
+
+# files.no_symbol / files.no_footprint when the datasheet reader already tried and built nothing: release_check.with_reader
+# puts the reader's reason first and words these two after it (no raw text maps here, so they are not in CODES)
+TRIED = {"files.no_symbol": ("There is no symbol for this part yet: the datasheet reader tried and built none (why is "
+                             "above).", "Fix what held the datasheet read (above), or pick a symbol from the candidates."),
+         "files.no_footprint": ("There is no footprint for this part yet: the datasheet reader tried and built none (why "
+                                "is above).",
+                                "Fix what held the datasheet read (above), or pick a footprint from the candidates.")}
 
 
 def held(code, **values):

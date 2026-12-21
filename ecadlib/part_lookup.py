@@ -113,21 +113,12 @@ def specs_from_pairs(pairs):
     return out
 
 
-# ------------------------------------------------------------------ offers and buying
+# ------------------------------------------------------------------ offers: only for the LCSC number
 @dataclass
 class Offer:
     source: str                        # provider that reported it
     distributor: str
-    sku: str = ""
-    stock: int | None = None
-    moq: int = 1
-    mult: int = 1
-    breaks: list = field(default_factory=list)      # [(qty, unit price)] ascending
-    currency: str = ""
-    lead_days: int | None = None
-    packaging: str = ""
-    url: str = ""
-    authorized: bool | None = None
+    sku: str = ""                      # an LCSC offer's SKU is the LCSC number; price and stock are not kept (cut 2026-10-19)
 
 
 @dataclass
@@ -256,19 +247,8 @@ def nexar_info(part, provider, currency):
     for seller in part.get("sellers") or []:
         name = (seller.get("company") or {}).get("name") or "?"
         for o in seller.get("offers") or []:
-            byq = {}
-            for pp in o.get("prices") or []:
-                q = _int(pp.get("quantity"))
-                if q is None:
-                    continue
-                native = str(pp.get("currency") or "").upper() == currency.upper()
-                price = money(pp.get("price") if native else pp.get("convertedPrice"))   # 'N/A' is no price, not
-                if price is not None and (q not in byq or native):                     # a lost part
-                    byq[q] = price
-            info.offers.append(Offer(provider, name, o.get("sku") or "", _int(o.get("inventoryLevel")),
-                                     _int(o.get("moq")) or 1, _int(o.get("orderMultiple")) or 1, sorted(byq.items()),
-                                     currency.upper(), _int(o.get("factoryLeadDays")) or info.lead_days,
-                                     o.get("packaging") or "", o.get("clickUrl") or "", seller.get("isAuthorized")))
+            if isinstance(o, dict):
+                info.offers.append(Offer(provider, name, o.get("sku") or ""))
     info.similar = [nexar_info(s, provider, currency) for s in part.get("similarParts") or [] if isinstance(s, dict)]
     return info
 
@@ -622,13 +602,7 @@ def digikey_info(prod, provider, currency):
         pkg = (v.get("PackageType") or {}).get("Name") or ""
         if "digi-reel" in pkg.lower():
             continue
-        info.offers.append(Offer(provider, "Digi-Key", v.get("DigiKeyProductNumber") or "",
-                                 _int(v.get("QuantityAvailableforPackageType")) if v.get("QuantityAvailableforPackageType") is not None
-                                 else _int(prod.get("QuantityAvailable")),
-                                 _int(v.get("MinimumOrderQuantity")) or 1, 1,
-                                 sorted((_int(b.get("BreakQuantity")), money(b.get("UnitPrice"))) for b in v.get("StandardPricing") or []
-                                        if isinstance(b, dict) and money(b.get("UnitPrice")) is not None and _int(b.get("BreakQuantity"))),
-                                 str(currency).upper(), info.lead_days, pkg, info.url, True))
+        info.offers.append(Offer(provider, "Digi-Key", v.get("DigiKeyProductNumber") or ""))
     return info
 
 
@@ -712,24 +686,6 @@ def _mouser_parts(d):
     return [x for x in (d.get("SearchResults") or {}).get("Parts") or [] if isinstance(x, dict)], ""
 
 
-def money(s):
-    """'$0.10' / '0,10 €' / '1.234,50 €' / '1,234.50' / 0.1 -> float."""
-    if isinstance(s, (int, float)):
-        return float(s)
-    t = re.sub(r"[^\d.,]", "", str(s or ""))
-    if not t:
-        return None
-    if "," in t and "." in t:
-        t = t.replace(",", "") if t.rfind(".") > t.rfind(",") else t.replace(".", "").replace(",", ".")
-    elif "," in t:
-        t = t.replace(",", ".") if len(t.split(",")[-1]) != 3 or re.match(r"0?,", t) else t.replace(",", "")
-        # ("0,125 €" is 0.125: a thousands separator never follows a leading 0)
-    try:
-        return float(t)
-    except ValueError:
-        return None
-
-
 def lead_days(s):
     """'84 Days' / '18 Weeks' / 12 -> days."""
     n = _int(s)
@@ -740,9 +696,6 @@ def lead_days(s):
 
 def mouser_info(x, provider):
     status = x.get("LifecycleStatus") or ""
-    stock = _int(x.get("AvailabilityInStock"))
-    if stock is None and re.search(r"in stock", str(x.get("Availability")), re.I):
-        stock = _int(x.get("Availability"))
     info = PartInfo(provider, True, x.get("ManufacturerPartNumber") or "", x.get("Manufacturer") or "",
                     x.get("Description") or "", L.normalise(status) if status else "active", status,
                     url=x.get("ProductDetailUrl") or "", lead_days=lead_days(x.get("LeadTime")),
@@ -750,23 +703,16 @@ def mouser_info(x, provider):
     info.datasheets = _links([info.datasheet])
     info.specs = specs_from_pairs([(a.get("AttributeName"), a.get("AttributeValue")) for a in x.get("ProductAttributes") or []
                                    if isinstance(a, dict)])
-    breaks, cur = [], ""
-    for b in x.get("PriceBreaks") or []:
-        if isinstance(b, dict) and _int(b.get("Quantity")) and (pr := money(b.get("Price"))) is not None:
-            breaks.append((_int(b.get("Quantity")), pr))
-            cur = cur or str(b.get("Currency") or "")
-    info.offers.append(Offer(provider, "Mouser", x.get("MouserPartNumber") or "", stock, _int(x.get("Min")) or 1,
-                             _int(x.get("Mult")) or 1, sorted(breaks), cur.upper(), info.lead_days, "", info.url, True))
+    info.offers.append(Offer(provider, "Mouser", x.get("MouserPartNumber") or ""))
     return info
 
 
 class JLCSourcing(L.JLCLifecycle):
     shapes = ("ASSUMED (undocumented JLCPCB parts endpoint; field paths from easyeda2kicad and public scrapers): "
               "data.componentPageInfo.list[] {componentCode, componentModelEn, componentBrandEn, stockCount, "
-              "componentSpecificationEn (package), describe, componentPrices[{startNumber, endNumber, productPrice}] in USD, "
-              "leastNumber (MOQ, if present)}. Stock and price are JLCPCB assembly stock, written as Supplier 'LCSC' "
-              "with the C-number. No lifecycle data. A line with an LCSC number the search refuses or misses is looked up "
-              "directly (EasyEDA product endpoint, result.lcsc {number, price, min, step, stock}, ASSUMED USD).")
+              "componentSpecificationEn (package), describe}. The C-number is kept as an LCSC offer's SKU (its price and "
+              "stock are not read). No lifecycle data. A line with an LCSC number the search refuses or misses is looked "
+              "up directly (EasyEDA product endpoint, result.lcsc {number}).")
 
     def part(self, p, alternates=False):
         res = PartInfo(self.name, mpn=p["mpn"])
@@ -797,8 +743,8 @@ class JLCSourcing(L.JLCLifecycle):
         return res
 
     def _lcsc_direct(self, lcsc):
-        """Price and stock for one LCSC number from the product endpoint EasyEDA serves (result.lcsc {number, price,
-        min, step, stock}, USD; the same lookup providers.EasyEDA makes), so a refused JLCPCB search hides nothing."""
+        """One LCSC number from the product endpoint EasyEDA serves (result.lcsc {number}; the same lookup
+        providers.EasyEDA makes), so a refused JLCPCB search hides nothing."""
         res = PartInfo(self.name)
         r = self.http.get(P.EasyEDA.URL.format(quote(lcsc, safe="")), headers=P.EasyEDA.HEADERS)
         if not r.ok:
@@ -815,12 +761,7 @@ class JLCSourcing(L.JLCLifecycle):
             info = PartInfo(self.name, True, src.mpn, src.manufacturer, src.extra.get("description", ""), url=url,
                             note=f"LCSC {lcsc} looked up directly")
             info.specs = {k: v for k, v in {"package": package_of(src.package)}.items() if v}
-            moq = _int(o.get("min")) or 1
-            price = o.get("price")
-            breaks = sorted((_int(q), float(v)) for q, v in price if _int(q)) if isinstance(price, list) \
-                else [(moq, float(price))] if price is not None else []
-            info.offers.append(Offer(self.name, "LCSC", lcsc, _int(o.get("stock")), moq, _int(o.get("step")) or 1,
-                                     breaks, "USD", None, "", url, True))
+            info.offers.append(Offer(self.name, "LCSC", lcsc))
             return info
         except (ValueError, AttributeError, TypeError) as e:
             res.error = f"unparseable response: {e}"
@@ -843,10 +784,7 @@ def jlc_info(i, provider):
     info = PartInfo(provider, True, i.get("componentModelEn") or "", i.get("componentBrandEn") or "", desc,
                     url=f"https://jlcpcb.com/partdetail/{code}" if code else "")
     info.specs = {k: v for k, v in {"package": package_of(i.get("componentSpecificationEn"))}.items() if v}
-    breaks = sorted((_int(b.get("startNumber")), float(b["productPrice"])) for b in i.get("componentPrices") or []
-                    if isinstance(b, dict) and b.get("productPrice") is not None and _int(b.get("startNumber")))
-    info.offers.append(Offer(provider, "LCSC", code, _int(i.get("stockCount")), _int(i.get("leastNumber")) or 1, 1,
-                             breaks, "USD", None, "", info.url, True))
+    info.offers.append(Offer(provider, "LCSC", code))
     return info
 
 

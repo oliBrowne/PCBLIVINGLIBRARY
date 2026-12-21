@@ -279,16 +279,18 @@ def test_an_idle_connection_does_not_stall_the_nexar_signin():
 
 # ------------------------------------------------------------------ independent review of this branch (2026-12-01)
 @lite
-def test_a_gitlab_token_on_this_computer_is_checked_with_its_port(tmp_path, monkeypatch):
+def test_a_token_on_this_computer_is_checked_with_its_port(tmp_path, monkeypatch):
+    """Written for upkeep's GitLab client (ecadlib/forge.py, removed 2026-12-15), whose token check was exactly
+    keyhosts.ok on the whole URL; the same check is kept on keyhosts itself."""
     import os, sys
-    from ecadlib import forge as F, keyhosts as KH
+    from ecadlib import keyhosts as KH
     if not sys.platform.startswith("linux") or not hasattr(os, "getuid"):
         print("  (Linux only: skipped)")
         return
     monkeypatch.setenv("ECADLIB_HOME", str(tmp_path / "home"))
     monkeypatch.setattr(KH, "PROC_NET", _proc(tmp_path, [("0100007F:1F90", "0A", os.getuid() + 1000)]))   # :8080
-    assert F.token_refused("MY_TOKEN", "http://127.0.0.1:8080/api/v4", {})
-    assert F.token_refused("MY_TOKEN", "http://127.0.0.1:9090/api/v4", {}) is None
+    assert not KH.ok("MY_TOKEN", "http://127.0.0.1:8080/api/v4", {})  # another account's program listens there
+    assert KH.ok("MY_TOKEN", "http://127.0.0.1:9090/api/v4", {})
     assert not KH.ok("MY_TOKEN", "127.0.0.1")                      # no port to check: not trusted
 
 

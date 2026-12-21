@@ -1072,7 +1072,7 @@
     "land": {
       "type": "object",
       "additionalProperties": false,
-      "description": "The manufacturer's recommended land pattern, when the datasheet gives one. pad_length, pad_width and pad_center (all three) replace the IPC-7351B pads for the signal pins (a tab keeps its IPC size unless tab_length, tab_width and tab_center give its land pad; an exposed pad takes ep_across x ep_along when given, else the package's exposed_pad). A land page that sizes only the thermal land (the signal pads not dimensioned) is still the maker's: give just its ep_across / ep_along (and ep_mask_*), and the signal pads come from IPC-7351B. pad_center = distance from the part centre to each pad centre: half the centre-to-centre distance across the rows (a datasheet's C / 2).",
+      "description": "The manufacturer's recommended land pattern, when the datasheet gives one. pad_length, pad_width and pad_center (all three) replace the IPC-7351B pads for the signal pins (a tab keeps its IPC size unless tab_length, tab_width and tab_center give its land pad; an exposed pad takes ep_across x ep_along when given, else the package's exposed_pad). A land page that sizes only the thermal land (the signal pads not dimensioned) is still the maker's: give just its ep_across / ep_along (and ep_mask_*), and the signal pads come from IPC-7351B. pad_center = distance from the part centre to each pad centre: half the centre-to-centre distance across the rows (a datasheet's C / 2). Give pad_center when C is printed; when the land prints no C, copy its outer span (Z, Y1: pad_outer_span) or inner gap (G: pad_inner_gap) as printed, with pad_length, and ecadlib works out pad_center; do not work it out yourself.",
       "properties": {
         "pad_length": {
           "type": "number",
@@ -1090,6 +1090,26 @@
           "type": "number",
           "exclusiveMinimum": 0,
           "description": "QFN/QFP top and bottom rows, when different from pad_center"
+        },
+        "pad_outer_span": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "When the land prints no C: the outer edge of one pad row to the outer edge of the opposite row, across the rows, as printed (a datasheet's Z or Y1; FUSB302 MLP-14 2.43). With pad_length, pad_center = (pad_outer_span - pad_length) / 2. Given with pad_center too, the two are checked against each other."
+        },
+        "pad_inner_gap": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "When the land prints no C: the inner edge of one pad row to the inner edge of the opposite row, as printed (a datasheet's G). With pad_length, pad_center = (pad_inner_gap + pad_length) / 2."
+        },
+        "pad_outer_span_y": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "QFN/QFP top and bottom rows: their pad_outer_span, when different from pad_outer_span (gives pad_center_y)"
+        },
+        "pad_inner_gap_y": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "QFN/QFP top and bottom rows: their pad_inner_gap, when different from pad_inner_gap (gives pad_center_y)"
         },
         "ep_across": {
           "type": "number",

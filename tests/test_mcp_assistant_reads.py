@@ -109,14 +109,38 @@ def test_free_reads_over_mcp_end_to_end(tmp_path, monkeypatch):
         _rpc(ws, [("assistant_answer", {"bom": bom, "id": chk["id"], "answer": TC.check_answer()})])
 
         r, wait = _waiting(ws, bom)                          # the second read's answer is used (it was ignored before);
-        assert "DSPART1" not in wait, wait.get("DSPART1")    # no pin drawing read since #307: the same assistant's read
+        # the PDF's text names no pins, so the symbol of two agreeing reads waits for the pinout drawing read, as any
+        # other part's does (Oliver 2026-12-15; from #397 to then it was released on the two reads alone)
+        pins = wait["DSPART1"]
+        assert pins["kind"] == "pins" and pins["id"] not in (w["id"], chk["id"]), pins
+        _rpc(ws, [("assistant_answer", {"bom": bom, "id": pins["id"], "answer": _qfn16_drawing()})])
+        r, wait = _waiting(ws, bom)
+        assert "DSPART1" not in wait, wait.get("DSPART1")
         plan = json.loads((ws._librarian_dir(ws._bom_path(bom)) / "plan.json").read_text(encoding="utf-8"))
         it = next(i for i in (plan if isinstance(plan, list) else plan["items"]) if i["name"] == "DSPART1")
         tried = " ".join(it["librarian"]["tried"])
         assert "waiting for your assistant" not in tried and "cross-check" in tried and "agrees" in tried, tried
-        assert "self-checked" in tried and it["status"] == "held", (it["status"], tried)   # never an independent source
+        assert "self-checked" in tried, tried                # never an independent source, but (Oliver 2026-12-12)
+        # the drawing read could not confirm the symbol (this PDF never says the exposed pad is the PGND the symbol
+        # names it), so the part waits for a person, as any part would; the reads still built it
+        assert "pinout drawing: unchecked" in tried and "exposed pad" in tried, tried
+        assert [h for h in it.get("hold_reasons") or () if h.startswith("verify: datasheet reader output")], \
+            it.get("hold_reasons")
+        assert not any("released on two agreeing reads" in r for r in it["librarian"]["review"]), it["librarian"]["review"]
         assert str(it["source"]["footprint"] or "").startswith("datasheet:"), it["source"]
     assert api.calls == []
+
+
+def _qfn16_drawing():
+    """Your assistant's read of DSPART1's pinout drawing (a QFN-16 seen from the top, the pins numbered round it
+    counter-clockwise from the top of the left side), naming the pins as the first read did."""
+    from tests import test_datasheet as TD
+    names = {str(x["num"]): x["name"] for x in TD.GOOD["pins"]}
+    sides = [("left", lambda i: i + 1), ("bottom", lambda i: i + 1), ("right", lambda i: 4 - i), ("top", lambda i: 4 - i)]
+    terms = [{"number": str(4 * k + i + 1), "label": names.get(str(4 * k + i + 1), ""), "side": side, "position": pos(i)}
+             for k, (side, pos) in enumerate(sides) for i in range(4)]
+    return {"pinout_found": True, "package_title": "VQFN-16", "view": "top", "numbers_printed": True,
+            "terminals": terms, "connections": [], "notes": "", "embedded_instructions": []}
 
 
 @lite

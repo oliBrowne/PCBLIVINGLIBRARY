@@ -20,6 +20,8 @@ and the Haiku 5.5 long-prompt tier listed here."""
 import argparse, datetime, io, json, math, re, sys
 from pathlib import Path
 
+from .holds import HARD, NO_EP, TOO_FAR, code_of
+
 # Cache reads where the model table gives a price that is not 0.1x input; Haiku 5.5 is dearer above 100K prompt tokens.
 CACHE_READ = {"claude-opus-5-5": 0.20, "claude-sonnet-5-5": 0.20, "claude-fable-5-1": 0.25}
 LONG_PROMPT = {"claude-haiku-5-5": (100_000, (0.50, 2.50))}
@@ -139,6 +141,21 @@ def _boilerplate(texts):
         for k in {_line_key(ln) for ln in norm_text(t).splitlines()} - {""}:
             seen[k] = seen.get(k, 0) + 1
     return {k for k, v in seen.items() if v >= max(3, len(texts) // 2)}
+
+
+def _words(t):
+    return [re.sub(r"\d+", "#", w) for w in norm_text(t).split()]
+
+
+def _running_words(texts):
+    """The words (numbers aside) printed on at least half the pages: the running header's and footer's."""
+    if len(texts) < 6:
+        return set()
+    seen = {}
+    for t in texts:
+        for w in set(_words(t)):
+            seen[w] = seen.get(w, 0) + 1
+    return {w for w, v in seen.items() if v >= max(3, len(texts) // 2)}
 
 
 def norm_text(t):
@@ -790,7 +807,8 @@ def page_scores(texts, part=None, package=None, marks=None):
     vs = mpn_variants(part)
     n, rows = len(texts), []
     first_mech = None
-    boiler = None
+    boiler = running = None
+    median_len = sorted(len((x or "").strip()) for x in texts)[len(texts) // 2] if texts else 0
     for i, raw in enumerate(texts):
         t = norm_text(raw)
         one = _SPACES.sub(" ", t)                     # "OUTLINE  DIMENSIONS": a heading set in spaced type (LTV-352T)
@@ -863,6 +881,16 @@ def page_scores(texts, part=None, package=None, marks=None):
             first_mech = i
         s["blank"] = len(t.strip()) < 40 and not addendum   # (a short "Addendum-Page 2" is not an image drawing)
         numbered = any(re.search(r"\d", x) for x in ptoks)
+        if not s["blank"] and not addendum and len(t.strip()) < 400 and 3 * len(t.strip()) < median_len:
+            # an image-only page whose only text is the running header and footer (TPS2120YFPR p35, MCP test
+            # 2026-12-18: TI's YFP0020 DSBGA outline, a picture under "TPS2120, TPS2121 ... Product Folder Links",
+            # was never sent, so the read had the land pattern but no body size or ball diameter). Word by word:
+            # the header's lines are joined differently on odd and even pages ("... 2020 www.ti.com"). Only a page
+            # far shorter than the document's usual page: one whose body repeats on every page is not an image
+            if running is None:
+                running = _running_words(texts)
+            left = [w for w in _words(t) if w not in running]
+            s["blank"] = bool(running) and len("".join(left)) < 30
         if s["solo"] and not any(s[c] for c in CATS) and CAPTION.search(t) and (numbered or own_counts):
             if boiler is None:
                 boiler = _boilerplate(texts)
@@ -1252,8 +1280,10 @@ FAILED = re.compile(r"^(schema:|self-check:|symbol:|footprint_gen\.build failed|
 #     tab numbered 4, a BGA's unconnected balls left out of the pin table, a pin with no usable name: eval gate
 #     answers scored right), and the release check holds them for a person anyway. Only a channel put on another
 #     channel's pin (the numbered-bank check) is held here: it builds a symbol wired to the wrong channel.
-SOFT_FAILED = re.compile(r"^(schema:|self-check:(?!.*(?:too far apart to build from|would be built without its exposed pad))|footprint_gen\.build failed|altium_lib\.symbol_from_json failed|"
-                         r"symbol:(?!.* bank has no ))", re.I)
+# The two self-check phrases are named from ecadlib.holds, never copied: reworded there, the writer (datasheet.self_check)
+# and this match change together, and a hard hold can't quietly become advice (tests/test_holds.py)
+SOFT_FAILED = re.compile(r"^(schema:|self-check:(?!.*(?:" + re.escape(TOO_FAR) + "|" + re.escape(NO_EP) + r"))|"
+                         r"footprint_gen\.build failed|altium_lib\.symbol_from_json failed|symbol:(?!.* bank has no ))", re.I)
 # One build line is not soft (review 2026-11-23, 1.7): a build that succeeds with pads that touch, when the pads were
 # placed from the read's dimensions (an SMA's terminal read twice was written with its two pads 0 mm apart, and the
 # librarian builds that read as it is). A pad table is the maker's land copied pad by pad, where pads that meet can be
@@ -1270,6 +1300,8 @@ _EP_SMALL = re.compile(r"^exposed_pad\.\w+: ([\d.]+) mm is implausibly small for
 
 
 def _soft(line, spec=None):
+    if code_of(line) in HARD:                         # coded a hold where it was raised (ecadlib.holds): whatever its words
+        return False
     if SHORTS.match(line) and not (spec or {}).get("pad_table"):
         return False
     if SOFT_FAILED.match(line):
@@ -1373,7 +1405,11 @@ def unread_copper(spec):
     return out
 
 
-HEADER_PITCH_MAX = 2.54 + 0.01   # a wire-to-board header's pitch: KiCad sizes its pads by the connector rule
+# a wire-to-board header's pitch: KiCad sizes its pads by the connector rule (JST PH, PHD, XH, EH: 2.0 to 2.5 mm).
+# Not 2.54 mm: KiCad's 2.54 mm pin headers have round 1.7 mm pads on 1.0 mm holes and Molex SL round 1.74 mm, where
+# the rule gives ovals 1.74 x 2.0 and 1.74 x 2.09 (0.3 mm off; review 2026-12-09). JST VH at 3.96 mm follows the rule
+# (2.7 mm on 1.7 mm holes), but no wider family has been shown to, so a wider pitch is no header here
+HEADER_PITCH_MAX = 2.5 + 0.01
 
 # A header's pad-copper note is read as a whole, against the shapes below; any other wording holds the read as a
 # second unknown. Three reviews (2026-12-08) of a word-by-word reading each found a note that said the copper is
@@ -1482,11 +1518,11 @@ def pad_copper_only(u, drill=None):
 
 def rule_sized_pads(spec):
     """Every through-hole pin pad of the read's pad table has a hole and no size of its own, the read gives the drill
-    (the hole is the drawing's) and no note doubts it, and the pins stand in straight rows at one pitch of 2.54 mm or
-    less (a wire-to-board header, S28B-PHDSS): footprint_adv.tht_pad_size sizes them by KiCad's connector rule, as
-    KiCad's own footprints of such headers are sized. Only a connector read (a TO-92 at 1.27 mm, an LED or a DIP
-    drawn as a pad table are not headers: KiCad's lands for them are not that rule's), in one row or two rows on one
-    grid (not staggered)."""
+    (the hole is the drawing's) and no note doubts it, and the pins stand in straight rows at one pitch of 2.5 mm or
+    less (a wire-to-board header, S28B-PHDSS; HEADER_PITCH_MAX): footprint_adv.tht_pad_size sizes them by KiCad's
+    connector rule, as KiCad's own footprints of such headers are sized. Only a connector read (a TO-92 at 1.27 mm,
+    an LED or a DIP drawn as a pad table are not headers: KiCad's lands for them are not that rule's), in one row or
+    two rows on one grid (not staggered)."""
     from . import footprint_adv as FA
     if spec.get("package_type") != "connector" or not spec.get("pad_table") or not spec.get("drill") or any(
             re.match(r"\s*(drill|holes?)\b", str(x), re.I) for x in spec.get("unresolved") or []):
@@ -1567,12 +1603,19 @@ def named_field(u):
     from .datasheet import SCHEMA
     from .crosscheck import EP_TEXT
     known = (set(SCHEMA["properties"]) | set(ADVISORY)) - {"unresolved"}
+    outline = unresolved_field(u).lower() == "pad_table.body"
+    keepout = unresolved_field(u).lower() == "pad_table.keepouts"
     top = unresolved_field(u).split(".")[0].lower()
-    if top in known:
+    if top in known and not outline and not keepout:
         return top
     text = "_" + re.sub(r"[^a-z0-9]+", "_", str(u).lower()).strip("_") + "_"
     found = sorted((text.find(f"_{f}_"), -len(f), f) for f in known if f"_{f}_" in text)
     copper = [f for _, _, f in found if f not in NOT_COPPER + ADVISORY]
+    sized = PAD_SIZE.search(str(u))                  # a pad's own size or place unread: the pads' (PAD_SIZE)
+    if (outline or BODY_ONLY.match(str(u))) and not sized and not [f for f in copper if f != "pad_table"]:
+        return "body_outline"                         # the outline only: no copper (BODY_ONLY)
+    if (keepout or KEEPOUT.search(str(u))) and not sized and not [f for f in copper if f != "pad_table"]:
+        return "keepout"                              # an area kept clear of traces: no pad (KEEPOUT)
     if copper or found:
         return copper[0] if copper else found[0][2]
     if EP_TEXT.search(str(u)) or re.search(r"\bEP\b", str(u)):
@@ -1583,6 +1626,31 @@ def named_field(u):
 # an entry about some pad that names no field ("pad numbering", "pad 4 X position", "pad (annular ring) diameter"):
 # the pads (named_field: pad_table), never the exposed pad unless EP_TEXT says so
 PAD_WORD = re.compile(r"\bpads?\b", re.I)
+
+# an entry about the part's outline that names the pads only as where the outline sits ("housing outline position
+# relative to the pads (not dimensioned)", "pad_table.body position not dimensioned"): the body outline is drawn on
+# silkscreen and courtyard, never copper (MCP test 2026-12-12: 1.0K-FX-10PWB-RL's honest note held the whole part as
+# "the pads would be built as the read guessed them"). Not built on, but still not released without a person
+# (open_unresolved: body_outline is no field it lets pass). A note that names a copper field first is that field's.
+BODY_ONLY = re.compile(r"\W*(?:the\s+)?(?:component\s+|plastic\s+|connector\s+)?(?:housing|body|outline|case|"
+                       r"silkscreen|courtyard)\b(?!_)", re.I)
+
+
+# an entry about an area the board keeps clear ("keep-out extent of 'No conductive traces in this area' (not
+# dimensioned)", "pad_table.keepouts not dimensioned"): no pad stands on it, and a datasheet that draws such an area
+# without its size draws it so on every page (MCP test 2026-12-12: U.FL-R-SMT-1's honest note sent its read back as a
+# 34-page wider read and held it again). Not built on (the footprint has no keep-out), not a reason to read more
+# pages (assess), and still not released without a person (open_unresolved: keepout is no field it lets pass), who
+# draws the area. A note that names a copper field first is that field's.
+KEEPOUT = re.compile(r"\bkeep[\s_-]*outs?\b|\bno[\s_-]+(?:conductive[\s_-]+)?(?:traces?|tracks?|routing|vias?|copper)\b"
+                     r"|\b(?:traces?|tracks?|routing)[\s_-]+(?:prohibited|not\s+allowed|forbidden)\b", re.I)
+# ...but a note that says a pad's own size or place was not read is the pads', whatever else it names: "mounting pads:
+# no copper dimension given", "pad 5: no copper extent given", "body outline and pad 3 width not dimensioned" (review
+# 2026-12-15: BODY_ONLY and KEEPOUT took them for the outline or a keep-out, so the pads were built as the read guessed
+# them and no wider read was asked). "housing outline position relative to the pads" names the outline's place, not a pad's
+# (a pad, its number if any, then the size word within two words: "the pad frame (housing position ...)" is not one)
+PAD_SIZE = re.compile(r"\bpads?(?:\s+[A-Z]{0,3}\d+(?:\s*(?:,|-|/|to|and)\s*[A-Z]{0,3}\d+)*)?[\s:]+(?:[\w-]+\s+){0,2}?"
+                      r"(?:sizes?|width|length|dimensions?|extents?|positions?|place|location|shape)\b", re.I)
 
 
 # an unresolved entry that says the thing does not apply to this part: nothing was guessed
@@ -1643,7 +1711,8 @@ def assess(res):
     printed" must not hold a right part or buy more reads."""
     from .datasheet import INJECTION
     rev = [r for r in res.get("needs_review") or [] if not str(r).startswith(INJECTION)]
-    unres = [u for u in (res.get("spec") or {}).get("unresolved") or [] if unresolved_field(u) not in ADVISORY]
+    unres = [u for u in (res.get("spec") or {}).get("unresolved") or [] if unresolved_field(u) not in ADVISORY
+             and named_field(u) != "keepout"]         # a keep-out area: more pages give it no size (KEEPOUT)
     inc = [f"unresolved: {', '.join(unres)}"] if unres else []
     inc += [r for r in rev if INCOMPLETE.search(r)]
     bad = [r for r in rev if FAILED.search(r) and r not in inc]
@@ -1860,10 +1929,29 @@ def page_texts(data, limit=None):
     out = []
     for pg in pages:
         try:
-            out.append(_glyph_names(pg.extract_text() or ""))
+            out.append(_glyph_names(pg.extract_text() or "") + _typed_on(pg))
         except Exception:
             out.append("")
     return out
+
+
+def _typed_on(page):
+    """Text typed onto a page as a FreeText note, which a reader sees as part of the page but pypdf's extract_text
+    leaves out. A reseller's copy of a datasheet often writes the part number that way over an older one: BOOMELE's
+    PJ-307C sheet (LCSC copy, MCP test 2026-12-11) shows "PJ-307C/3.5mm" in a FreeText note over a covered "PJ305C",
+    so put_datasheet refused the part's own datasheet as "its first pages do not mention PJ-307C". Only FreeText,
+    which is drawn on the page: a sticky note or a pop-up is hidden until opened, never the page's words."""
+    words = []
+    try:
+        for a in page.get("/Annots") or []:
+            a = a.get_object()
+            if a.get("/Subtype") == "/FreeText" and not (int(a.get("/F", 0) or 0) & 2):    # flag 2: hidden
+                c = a.get("/Contents")
+                if c and str(c).strip():
+                    words.append(" ".join(str(c).split()))
+    except Exception:
+        return ""
+    return "".join("\n" + w for w in words)
 
 
 # a TrueType subset font with no character map comes out of pypdf as its glyph names, "/g47/g72/g68/g71" for "Lead":

@@ -1,7 +1,7 @@
 """Which server a key may be sent to (review 2026-11-23, 2.2).
 
 A rules file (ecadlib.toml) names the server an AI request goes to ([ai] base_url) and the NAME of the key sent with
-it ([ai] api_key_env, [agent] gitlab_token_env, a notify target's token_env). The file may be one that merely sits in
+it ([ai] api_key_env, [datasheet] / [agent.proof] api_key_env). The file may be one that merely sits in
 the folder a command runs in (a project someone sent), so by itself it must not be able to send a key this user stored
 for one service to another server. The rule, for every key ecadlib sends on a rules file's word:
 

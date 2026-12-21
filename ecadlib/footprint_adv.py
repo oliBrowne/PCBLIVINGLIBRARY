@@ -47,6 +47,33 @@ ALL_LETTERS = list("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
 # edge-connector fingers (H), all of them pins.
 MOUNT = re.compile(r"^((MP|MH|SH|MTG|MOUNT|MECH|NPTH)\d*)?$", re.I)
 PIN_ROLES = ("pin", "thermal")                                                    # numbered pads that are pins
+
+
+LETTERED = re.compile(r"([A-Za-z]+)0*(\d+)")
+
+
+def pin_one(nums):
+    """The number pin 1 goes by: "1", "A1" (a ball grid, a USB-C row), or the first contact of a connector whose
+    contacts are lettered as printed, when most of the pins share one letter prefix and it starts at 1: a SIM socket's
+    C1, C2, C3, C5, C6, C7 beside its card-detect CD1, CD2 (Molex 47553-2001, MCP test 2026-12-12: an honest read that
+    kept the printed names was refused as "no pad numbered 1", and one renumbered to pass disagreed with the check
+    read). A jack's G, R1, S1, T1 shares no prefix and still has no pin 1. None when there is none. Mounting and
+    shield pads (MOUNT: MP1, MH2, SH3 ...) are no pins: never pin 1, and not counted (review 2026-12-15: a footprint
+    with pins 2 and 3 beside MP1, MP2, MP3 passed the "no pad numbered 1" check on MP1)."""
+    nums = [str(n) for n in nums if n]
+    for n in ("1", "A1"):
+        if n in nums:
+            return n
+    seen = {n for n in nums if not MOUNT.fullmatch(n)}
+    split = {n: LETTERED.fullmatch(n) for n in seen}
+    pre = Counter(m.group(1).upper() for m in split.values() if m)
+    if not pre:
+        return None
+    p, k = pre.most_common(1)[0]
+    if k < 2 or 2 * k <= len(seen):
+        return None
+    return next((n for n in sorted(seen) if split[n] and split[n].group(1).upper() == p and int(split[n].group(2)) == 1),
+                None)
 BGA_EXCESS = {"A": 2.0, "B": 1.0, "C": 0.5}
 CONN_EXCESS = {"A": 0.5, "B": 0.5, "C": 0.5}                                      # KLC F5.3: connectors 0.5 mm
 CUSTOM_EXCESS = {"A": 0.5, "B": 0.25, "C": 0.1}
@@ -58,6 +85,15 @@ HEADER_TH = {2.54: (1.0, 1.7), 2.0: (0.8, 1.35), 1.27: (0.65, 1.0), 1.0: (0.5, 0
 HEADER_SMD = {2.54: (3.15, 1.0, 2.525), 2.0: (2.58, 1.0, 2.085), 1.27: (2.4, 0.74, 1.95), 1.0: (2.0, 0.5, 1.65)}
 HEADER_SMD1 = {2.54: (2.51, 1.0, 1.655), 2.0: (2.35, 0.85, 1.175), 1.27: (3.0, 0.65, 1.5), 1.0: (1.75, 0.6, 0.875)}  # 1 row
 GRID = 0.01
+# What no footprint is (fuzz 2026-12-06: none of these had a limit, and a slipped digit or a unit hung the generator or
+# was written as it stood). The pad table's own unit check takes 200 mm of pads as mils; a 1 x 40 header is 102 mm.
+MAX_EXTENT = 300.0                                   # pads, body and courtyard across, mm
+MAX_EXCESS = 10.0                                    # courtyard_excess, mm (density A's ball grid is 2.0)
+MAX_HEADER_PITCH = 20.0                              # a header pitch in mm; the mil pitches start at 39
+MAX_HEADER_ROWS = 200                                # as a ball grid's rows / cols
+MAX_TABLE_PADS = 5000                                # pad_table pads + arrays (the checks compare pads in pairs)
+MIN_TABLE_PAD = 0.05                                 # a pad_table pad or hole, mm (the smallest lands are 0.1 mm or so)
+MAX_VIAS = 2500                                      # thermal_vias nx x ny on one pad
 # IPC-7351B land approximation for collapsing BGA balls (nominal ball -> nominal land, mm): 25 % smaller from 0.55 mm,
 # 20 % from 0.25 mm, 15 % below. Source: IPC-7351B section 14 (BGA), table "Collapsing ball land approximation", as
 # reproduced in maker app notes; not re-checked online (ipc.org and the usual mirrors are blocked here). KiCad's
@@ -390,6 +426,9 @@ def _expand_table(t):
     """pad_table rows + arrays -> list of raw pad dicts (drawing units, drawing frame)."""
     base = dict(t.get("default_pad") or {})
     rows = []
+    total = len(t.get("pads") or []) + sum(a["count"] for a in t.get("arrays") or [] if isinstance(a.get("count"), int))
+    if total > MAX_TABLE_PADS:
+        raise ValueError(f"pad_table lists {total} pads, over {MAX_TABLE_PADS}: check the arrays' count")
     for i, p in enumerate(t.get("pads") or []):
         rows.append(dict(_over(base, p), _src=f"pads[{i}]"))
     for i, a in enumerate(t.get("arrays") or []):
@@ -516,6 +555,10 @@ def table_layout(spec):
                 q["shape"] = "oval"
         if kind != "smd":
             dr = p.get("drill")
+            if not dr and kind == "np_thru_hole" and p.get("d") and not p.get("polygon"):
+                # a plain hole printed only as its diameter (USB4105's two pegs, "2x Ø0.65", free MCP batch 2026-12-12):
+                # an NPTH has no copper, so its size is its hole, as a drill with no size gives the size above
+                dr = p["d"]
             if not dr:
                 raise ValueError(f"{p['_src']} (pad {p.get('number')}): a {p.get('type')} pad needs a drill")
             q["drill"] = (_r4(dr * f), _r4((p.get("drill_h") or dr) * f))
@@ -696,7 +739,15 @@ def check_pad_table(spec, pads=None):
     if raw and unit == "mil" and sizes and max(sizes) < 4 and not wrong:
         add("warning", "units", f"pad_table unit is mil but no pad or hole is bigger than {max(sizes):g} mil "
                                 f"({max(sizes) * 0.0254:.3f} mm): is the table in mm?")
-    pins = [p for p in pads if p["role"] in PIN_ROLES]
+    for p in pads:                                         # a size is only above 0 by the schema: under 0.00005 mm it
+        if not p.get("poly") and not min(p["w"], p["h"]) >= MIN_TABLE_PAD:    # rounds to 0 and cannot be written
+            add("error", "size", f"pad {p['num'] or '(hole)'} ({p['_src']}): size {p['w']:g} x {p['h']:g} mm: no pad or "
+                                 f"hole is under {MIN_TABLE_PAD:g} mm (check w / h / d / drill and the table's unit)")
+            break
+    # a pad with no number is not a numbered pin, whatever its role: the check read is told to give "number": "" to a
+    # pad the pages do not number (crosscheck.SYSTEM_PADS), and ESP32-S3-MINI-1's 8 unnumbered centre GND pads, sent
+    # so as thermal (MCP test 2026-12-15), made "pin_count is 65 but the table has 66 numbered pins"
+    pins = [p for p in pads if p["role"] in PIN_ROLES and p["num"].strip()]
     nums = [p["num"] for p in pins]
     distinct = sorted(set(nums), key=lambda s: (len(s), s))
     # the exposed pad numbered pin_count + 1, as the read is asked to number it (datasheet prompt), is not one pin too
@@ -713,7 +764,12 @@ def check_pad_table(spec, pads=None):
                               f"(mounting pads, shield tabs and holes not counted)")
     ints = sorted(int(n) for n in distinct if n.isdigit())
     if ints and len(ints) == len(distinct) and ints[0] >= 1:
-        missing = sorted(set(range(1, ints[-1] + 1)) - set(ints))
+        have, missing = set(ints), []                      # the first 11 only: a pad numbered 9999999999999999
+        for i in range(1, ints[-1] + 1):                   # (a date or part code read as a number) is not a set
+            if i not in have:                              # of 10^16 numbers
+                missing.append(i)
+                if len(missing) > 10:
+                    break
         if missing:
             add("warning", "numbers", f"pin numbers skip {', '.join(map(str, missing[:10]))}{' ...' if len(missing) > 10 else ''}")
     same = [set(map(str, g)) for g in spec.get("same_net") or []]
@@ -724,7 +780,7 @@ def check_pad_table(spec, pads=None):
             # a copy of the same pad (place and size): a misread row. Same number, same place, another size (an
             # exposed pad drawn twice for its thermal vias) is one net and is fine.
             add("error", "numbers", f"pad {n} is listed twice at the same place")
-    if not ({"1", "A1"} & set(nums)):
+    if pin_one(nums) is None:                          # 1, A1, or a lettered connector's first contact (C1)
         add("error", "pin1", "no pad numbered 1 (or A1)")
     # overlaps between different pads
     cu = [p for p in pads if p["kind"] != "np_thru_hole"]
@@ -779,8 +835,8 @@ def check_pad_table(spec, pads=None):
                 base = sp                                  # the spec's pitch, when this row uses it
             else:
                 base, cnt = max(counts.items(), key=lambda kv: (kv[1], -kv[0]))
-                if cnt < 2:
-                    continue                               # no clear pitch in this row
+                if cnt < 2 or base <= 0:
+                    continue                               # no clear pitch in this row (pads microns apart: overlap)
             off = lambda st: abs(st - round(st / base) * base)
             bad = [(a, b, st) for (a, b), st in zip(zip(g, g[1:]), steps)
                    if (st < 1.5 * base and abs(st - base) > 0.011) or (st >= 1.5 * base and 0.011 < off(st) < 0.1 * base)]
@@ -815,7 +871,8 @@ def check_pad_table(spec, pads=None):
             add("info", "symmetry", "the pad pattern is not symmetric about the package centre (normal for many connectors; "
                                     "if this part is symmetric, check center_at / origin)")
     # pin 1 location
-    p1 = next((p for p in pins if p["num"] in ("1", "A1")), None)
+    one = pin_one([p["num"] for p in pins])
+    p1 = next((p for p in pins if one and p["num"] == one), None)
     if p1 is not None:
         row = [p for p in pins if abs(p["y"] - p1["y"]) < 0.01]
         col = [p for p in pins if abs(p["x"] - p1["x"]) < 0.01]
@@ -905,6 +962,9 @@ def _thermal_vias(p, tv, notes=None):
     skipped = []
     x1, y1, x2, y2 = pad_bbox(p)
     nx, ny = tv.get("nx", 2), tv.get("ny", 2)
+    if nx * ny > MAX_VIAS:
+        raise ValueError(f"pad {p['num']} ({p['_src']}): thermal_vias {nx} x {ny} is over {MAX_VIAS} vias on one pad: "
+                         "check nx / ny")
     pitch = tv.get("pitch")
     dx = pitch or (x2 - x1) / nx
     dy = tv.get("pitch_y") or pitch or (y2 - y1) / ny
@@ -983,10 +1043,22 @@ def _emit(spec, pads, body, rep, excess, extra_rects=(), keepouts=(), corner_mar
     courtyard (union outline or rectangle), pads, keep-out zones. Returns kicad_mod text; fills rep."""
     F = _F()
     copper = pads
-    p1 = next((p for p in pads if p["num"] in ("1", "A1") and p["role"] in PIN_ROLES), None) or \
+    one = pin_one([p["num"] for p in pads if p["role"] in PIN_ROLES])
+    p1 = next((p for p in pads if one and p["num"] == one and p["role"] in PIN_ROLES), None) or \
         next((p for p in pads if p["role"] in PIN_ROLES), pads[0])
     # ---- courtyard
     rects = [pad_bbox(p) for p in pads] + ([body] if body else []) + list(extra_rects)
+    if not (isinstance(excess, (int, float)) and 0 <= excess <= MAX_EXCESS):       # (nan fails every comparison)
+        raise ValueError(f"courtyard_excess {excess!r}: the courtyard's margin is in mm, 0 to {MAX_EXCESS:g}")
+    xs = [v for r in rects for v in (r[0], r[2])] + [pt[0] for k in keepouts for pt in k["pts"]]
+    ys = [v for r in rects for v in (r[1], r[3])] + [pt[1] for k in keepouts for pt in k["pts"]]
+    across = max(max(xs) - min(xs), max(ys) - min(ys)) if all(math.isfinite(v) for v in xs + ys) else math.inf
+    if across > MAX_EXTENT:
+        raise ValueError(f"the pads, body and keep-outs would be {across:.6g} mm across, over {MAX_EXTENT:g} mm: that "
+                         "looks like mils or 0.01 mm units (or a slipped digit); the spec is in millimetres")
+    if max(abs(v) for v in xs + ys) > MAX_EXTENT:          # a small part a metre from its own origin (center_at)
+        raise ValueError(f"the pads, body and keep-outs reach {max(abs(v) for v in xs + ys):.6g} mm from the origin, "
+                         f"over {MAX_EXTENT:g} mm: check center_at and the table's unit")
     grown = [(_rdn(r[0] - excess), _rdn(r[1] - excess), _rup(r[2] + excess), _rup(r[3] + excess)) for r in rects]
     bb = (min(r[0] for r in grown), min(r[1] for r in grown), max(r[2] for r in grown), max(r[3] for r in grown))
     outline = union_outline(grown) if courtyard_union and len(grown) > 1 else None
@@ -1194,6 +1266,11 @@ def _header(spec, density):
     cols, rows, e = spec.get("cols", 1), spec["rows"], spec["pitch"]
     if cols not in (1, 2):
         raise ValueError("pin_header: cols is 1 or 2 (use connector with a pad_table for anything else)")
+    if not (isinstance(rows, int) and not isinstance(rows, bool) and 1 <= rows <= MAX_HEADER_ROWS):
+        raise ValueError(f"pin_header: rows must be a whole number from 1 to {MAX_HEADER_ROWS} (got {rows!r})")
+    if not 0 < e <= MAX_HEADER_PITCH:
+        raise ValueError(f"pin_header: pitch {e:g} mm: that looks like mils or 0.01 mm units; the spec is in "
+                         "millimetres (2.54 for a 100 mil header)")
     n = rows * cols
     if spec.get("pin_count") and spec["pin_count"] != n:
         raise ValueError(f"pin_count is {spec['pin_count']} but {cols} x {rows} = {n}")
@@ -1263,7 +1340,8 @@ def table_geometry(spec):
     turned, body = _pin1_upper_left(pads, body, keepouts)
     has_th = any(p["kind"] == "thru_hole" and p["role"] in PIN_ROLES for p in pads)
     if t.get("footprint_origin", "pin1" if has_th else "center") == "pin1":
-        p1 = next((p for p in pads if p["num"] in ("1", "A1") and p["role"] in PIN_ROLES), None)
+        one = pin_one([p["num"] for p in pads if p["role"] in PIN_ROLES])
+        p1 = next((p for p in pads if one and p["num"] == one and p["role"] in PIN_ROLES), None)
         if p1 is None:
             raise ValueError("footprint_origin pin1 but there is no pad 1")
         ox, oy = p1["x"], p1["y"]
@@ -1314,7 +1392,7 @@ def _table(spec, density):
     pads, body, keepouts, info, problems, notes = table_geometry(spec)
     t_ = spec["package_type"]
     exc = spec.get("courtyard_excess", (CONN_EXCESS if t_ == "connector" else CUSTOM_EXCESS)[density])
-    pins = len({p["num"] for p in pads if p["role"] in PIN_ROLES})
+    pins = len({p["num"] for p in pads if p["role"] in PIN_ROLES and p["num"].strip()})
     rep = {"name": spec["name"], "type": t_, "density": density, "ipc_family": t_, "land_source": "datasheet",
            "table_checks": [p for p in problems if p["level"] != "error"],
            "units": f"{info['unit']} (x{info['factor']:g} to mm)", "notes": notes}
