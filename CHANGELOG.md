@@ -9,7 +9,7 @@ a minor release may change command-line options and file formats.
 
 ## [0.4.2] - 2026-12-21
 
-The first release since 0.4.1, with four weeks of work from `main` (145 changes merged, PRs #281 to #436). It is
+The first release since 0.4.1, with four weeks of work from `main` (149 changes merged, PRs #281 to #441). It is
 patch-numbered like 0.4.1, because 0.5.0 is kept for the proven BOM-to-Altium 365 flow; it does remove a few
 commands and change a few defaults, listed under *Changed defaults* and *Removed* below.
 
