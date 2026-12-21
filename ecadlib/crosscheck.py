@@ -891,6 +891,14 @@ def compare_pins(a, b, ep=()):
     (OPA569DWP: "V-" vs "PowerPAD", PCA9557BS: "VSS" vs "exposed center pad"). Its copper is compared as the exposed
     pad's size; a number inside the leads (SOT-223's tab, pin 2 again) is never one."""
     out = []
+    # a datasheet that prints no pin numbers (a bridge rectifier's marks ~ ~ + -: GBU4A, KBU4A) gives a second read whose
+    # pins carry no number: the same names in the same order as the first read's numbered list agree with it
+    if b and a and all(not str(n or "").strip() for n, _ in b) and all(str(n or "").strip() for n, _ in a):
+        raw = lambda s: str(s or "").strip().lower()     # (norm_pin_name drops the marks - and ~, the names here)
+        order = [raw(s) for _, s in sorted(a, key=lambda p: (not str(p[0]).isdecimal(),
+                                                                       int(p[0]) if str(p[0]).isdecimal() else 0, str(p[0])))]
+        if len(order) == len(b) and order == [raw(s) for _, s in b] and all(order):
+            return []
     # a place one read lists only to say no pin is there (UCC256301's SOIC-14-16: 2 and 13 "Missing") is no pin
     # only the second read's: the first read's list is the symbol built, where such a place is still a pin
     gone = [str(n) for n, s in a if NO_PIN.search(str(s or ""))]

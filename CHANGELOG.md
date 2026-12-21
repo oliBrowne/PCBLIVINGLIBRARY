@@ -240,6 +240,15 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **110-part benchmark: six parts of the Opus 5.6 stand-in read now come out right (all still held for a person).** BTS6143D
+  was built wrong: the table land with a pad under the cut middle lead replaced the maker's complete land (leads and tab,
+  no pad there); a read that carries the whole land and places no lead where the table has one is now built as read.
+  JST headers whose hole the layout prints only in the pad table (S10B-PH-K, S13B-EH, S28B-PHDSS) are sized by KiCad's
+  connector rule like the ones with a drill of their own. A second read of pins the datasheet prints no numbers for
+  (bridge rectifiers GBU4A and KBU4A: marks ~ ~ + -) agrees with a first read that numbered the same names in the same
+  order. A pitch the read's own lead places confirm (1.14) is no longer sent back as "not a standard pitch", 5.08 mm
+  (0.2 in) is a plausible through-hole pitch, and a failed read that left the maker's land only in its notes is asked for
+  the land in the same follow-up turn.
 - **A do-not-fit line gets a free read from your assistant** (#440). A line at quantity 0 skipped the datasheet read so
   no paid read was spent on it, which also skipped your assistant's free read: the ESP32-C3FH4 at quantity 0 was told
   a read would be listed and none ever was. A paid reader still skips it. A password-protected PDF handed to

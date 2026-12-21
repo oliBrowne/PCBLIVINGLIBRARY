@@ -16,7 +16,8 @@ def lines(t, pitch):
 def test_a_5_08_pitch_is_fine_for_a_through_hole_family():
     for t in ("pin_header", "connector", "custom"):
         assert not lines(t, 5.08), t
-        assert not lines(t, 10.16), t
+        assert lines(t, 10.16), t                     # (others stay flagged: tests/test_unresolved_notes_1206)
+        assert lines(t, 6.0), t                       # no real pitch: still a unit slip
 
 
 def test_a_mislabelled_pitch_is_still_caught():

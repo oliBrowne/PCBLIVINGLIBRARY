@@ -2589,6 +2589,11 @@ def _lead_numbers(spec):
     return {str(p.get("number")) for p in _listed(spec)}
 
 
+# 5.08 mm = 0.2 in, a real through-hole pitch (bridge rectifiers KBU / GBU, terminal blocks): the only one past 5 mm that
+# passes: a 6.0 header, a 6.5 buzzer, a 7.5 terminal block or 12.7 (0.5 in as mm) stay flagged for a person to check the unit
+WIDE_PITCH = (5.08,)
+
+
 def sanity(spec, review, evidence=""):
     spec = F.qfp_frame(spec)[0]                       # a QFP's body in footprint_gen's frame, however the read named it
     t, n, e = spec.get("package_type"), spec.get("pin_count"), spec.get("pitch")
@@ -2623,7 +2628,7 @@ def sanity(spec, review, evidence=""):
     bl = g("body_length")
     if bl and bl[2] < 0.35:
         review.append(f"body_length: {bl[2]} mm is implausibly small (inch values labelled mm?)")
-    if e is not None and not 0.2 <= e <= (25 if t in NO_BODY else 5):   # (KBU4A 5.08, terminal blocks to 10.16)
+    if e is not None and not 0.2 <= e <= 5 and not (t in NO_BODY and any(abs(e - b) < 0.006 for b in WIDE_PITCH)):
         review.append(f"pitch: {e} mm is implausible (unit mislabelled?)")
     b = g("terminal_width")
     review.extend(_body_and_lead(spec, t, bl, g("body_width"), b))
