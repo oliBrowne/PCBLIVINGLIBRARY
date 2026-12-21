@@ -7,6 +7,21 @@ a minor release may change command-line options and file formats.
 
 ## [Unreleased]
 
+### Changed
+
+- **The website shows what really happens.** The front page now has the numbers of the 8 December live run (72 of 110
+  parts right, 4 built wrong and held, nearly every part waiting for a person), what a datasheet read cost in it (44
+  cents a part, not 27) and the order ecadlib looks for parts in; the Altium and KiCad walkthrough shows the price, the
+  hold and the release by a person. [docs/benchmark.md](docs/benchmark.md) lists every miss of that run. The privacy
+  page and PRIVACY.md (version 1.7) name the web search used for the pin-out file of a ball-grid part, and the opt-in
+  crash reports that only version 0.4.1 has.
+
+### Fixed
+
+- **The website keeps its text.** With JavaScript off, when one script did not load, and on paper, most of the front
+  page was blank. All of its text is now in the page itself. A saved light or dark choice is there from the first
+  moment, a phone gets a menu of the sections, and the faint grey text of the first screen can be read.
+
 ## [0.4.2] - 2026-12-21
 
 The first release since 0.4.1, with four weeks of work from `main` (150 changes merged, PRs #281 to #441). It is

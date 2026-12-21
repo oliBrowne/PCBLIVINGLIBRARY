@@ -11,8 +11,15 @@ python3 -m http.server -d site 8000      # then http://localhost:8000
 
 ## Files
 
-* `index.html`, `site.css`, `site.js`: the page. Same look as the web UI (Hairline: one ground colour, 1px lines, mono
-  labels, ease-out motion), light and dark, and it holds still under `prefers-reduced-motion`.
+* `index.html`, `site.css`, `site.js`: the front page. Same look as the web UI (Hairline: one ground colour, 1px lines,
+  mono labels, ease-out motion), light and dark, and it holds still under `prefers-reduced-motion`. All of its text is
+  in `index.html`: with no JavaScript, with a script that fails to load, and on paper, every section can be read.
+* `keys.html`, `privacy.html`, `terms.html`, `404.html`: plain pages on the same style sheet. `privacy.html` says the
+  same as `PRIVACY.md` (a test checks that both name the same services).
+* `theme.js`: the light or dark choice, for every page. It loads in `<head>`, before the style sheet, so a saved choice
+  is there before anything is drawn.
+* `walk.js`, `walk.css`: the Altium and KiCad windows in the Workflow section. The words, the prices and the hold in
+  them are what ecadlib shows for TLC5951DAP when it is set to read the datasheet. Everything is prefixed `wk-`.
 * `hero.js`, `hero.css`: the first screen. Scrolling opens one BOM line (TLC5951DAP) into the six things ecadlib
   builds from it (BOM and search, datasheet, symbol, footprint, 3D model, library record), then turns it into the
   Altium panel. Light or dark with the site's theme: each colour in `hero.css` is a `light-dark()` pair, with the dark
@@ -24,18 +31,18 @@ python3 -m http.server -d site 8000      # then http://localhost:8000
 * `hero-data.js`: the TLC5951DAP footprint and symbol the hero draws, made by ecadlib's own `footprint_gen` and
   `symbol_layout`. Rebuild after changing either: `python3 scripts/build_site_hero.py` (a test fails while it is stale).
   The BOM, the source lines and the Altium panel in the hero are an example run, and the page says so.
-* `hairline.js`: the line figures. Six come from [Hairline](https://github.com/lucasmarkes/hairline) (MIT,
-  `hairline.LICENSE.txt`); the old hero's board (`scripts/hairline-site/board.js`, ecadlib's own) is still bundled
-  but no longer on the page. Rebuild after changing a figure: `sh scripts/build_site_figures.sh`.
+* `hairline.js`: the line figure in "Your model", from [Hairline](https://github.com/lucasmarkes/hairline) (MIT,
+  `hairline.LICENSE.txt`). Only the figures the page uses are in it. Rebuild to change them:
+  `sh scripts/build_site_figures.sh`.
 * `footprints.json`: six land patterns made by ecadlib's own IPC-7351B generator from `ecadlib/package_specs`, which
-  the page draws like Altium's PCB editor. Rebuild after changing the generator: `python3 scripts/build_site_footprints.py`.
+  the page draws like Altium's PCB editor. Rebuild after changing the generator: `python3 scripts/build_site_footprints.py`
+  (a test fails while it is stale).
+* `og.jpg`: the picture a link to the site shows in chat. Rebuild after changing the hero: `node scripts/build_site_og.cjs`.
+* `robots.txt`, `sitemap.xml`: for search engines. A new page goes in the sitemap.
 
 ## Publishing
 
-`.github/workflows/pages.yml` publishes this folder to GitHub Pages, but only when it is run by hand: set
-Settings > Pages > Source to "GitHub Actions", then Actions > pages > Run workflow. Any other static host works too
-(the folder is the whole site).
-
-Vercel: `vercel.json` at the repository root tells Vercel to serve `site/` as plain static files (no install, no
-build), so importing the repository at vercel.com/new needs no settings changed. Once the project is linked, every
-push to `main` updates the live page and every pull request gets its own preview link.
+`vercel.json` at the repository root tells Vercel to serve `site/` as plain static files (no install, no build). Every
+push to `main` updates https://pcblivinglibrary.vercel.app and every pull request gets its own preview link. The same
+file sets a Content-Security-Policy that lets a page load scripts, pictures and data from this site only, as the privacy
+page promises: something added from another host will not load until it is named there.

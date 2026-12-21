@@ -43,6 +43,52 @@ recorded drawing read agrees, and AP63205WU-7 is not built (the land-page check 
 RP2040 are held because the set has no recorded drawing read for them; with your assistant connected, it is asked
 for one.
 
+## Live run of 2026-12-08: 72 of 110 parts right (65 %)
+
+The newest live run, and the one the front page quotes. Claude Opus 5.5 read the datasheets of the 110 parts below
+as they were that day, with the code of 8 December, sources `standard,datasheet,easyeda` and a spending limit.
+
+| Outcome | Parts |
+|---|---|
+| Right, every part | **72 (65 %)**: 61 match KiCad exactly, 11 follow the maker's datasheet where KiCad differs |
+| Built wrong, all held for a person | 4: EPM240F100 and LTC2942-1 (the symbol), FDMT800100DC and LTV-352T (EasyEDA's footprint) |
+| Built, could not be checked | 1: UCC256301 (its land comes from the read alone and KiCad's differs) |
+| Not built | 33, of which 11 were not read, or not to the end, because the run reached its spending limit |
+
+**Nearly every part waited for a person.** 97 of the 110 were held and 13 were ready. Ten of those 13 are chip
+capacitors from the standard-package table. Of the 52 parts with a footprint or a symbol from a datasheet read, 49 are
+right, but only 3 were ready with nobody looking: CD4066BNS and AD5274BRM (right) and UCC256301 (not checked). So plan
+to compare what the AI draws with the drawing before you use it.
+
+**The misses.**
+
+* 11 stopped by the spending limit: MAX22201, IRFS4115, 27C256, LP38693MP-1.8, HCPL-314J, AL8860MP, NCP4308AMT,
+  AD7616, TXB0101YZP, C3D08060G, 16550.
+* 6 where the read left a needed size blank: five Neutrik connectors with no body outline (NSJ12HF-1, NC3FAAV1-0,
+  NC3FBH2-DA, NC3MBV-1, NLJ2MDXX-V) and M2GL090T-FG484.
+* 6 whose last read still failed a check: EPM1270M256, GBU4A, MC33063MNTXG, IR4301, S28B-PHDSS, S10B-PH-K.
+* 6 whose read did not add up to a footprint (a land or a hole size missing, or a size that cannot be right):
+  OPA569DWP, BSC026N08NS5, DNA40U2200GU, C3D02065E, BTS6143D, S13B-EH.
+* 3 where the second read disagreed: AH1806-W, BCV61, KBU4A. 1 with no PDF: ICE40HX8K-BG121.
+* The 4 built wrong and the 1 not checked, in the table above.
+
+| Family | Right | Family | Right |
+|---|---|---|---|
+| chip | 10/10 | soic | 6/10 |
+| diode | 10/10 | bga | 5/10 |
+| qfp | 9/10 | qfn | 5/10 |
+| tssop | 9/10 | tht | 5/10 |
+| sot | 7/10 | power | 4/10 |
+| | | connector | 2/10 |
+
+**Cost.** The API's own usage comes to $33.20 over 174 calls. 76 parts had their datasheet read, for 44 cents each on
+average and $1.66 for the dearest; 2 more were only searched for one, for 2 cents each. The report's own total is lower
+($30.41 over 74 parts) because it leaves out some of the follow-up calls.
+
+This is the same tuned set as below, so expect less on parts of your own. Do not compare the 72 with the 87 below: that
+one scored saved answers again with code written after the run; this one asked the model afresh, under stricter rules
+for holding a part, and stopped at its limit.
+
 ## Result of 2026-10-25: 87 of 110 parts right (79 %) on the parts it was tuned on
 
 | | 2026-10-25 reads, re-scored on 10-25 (PR #194 code) |

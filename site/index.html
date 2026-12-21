@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ecadlib · a living component library for Altium and KiCad</title>
-<meta name="description" content="ecadlib reads your BOM, finds or draws every symbol and footprint you are missing, checks them, and releases them to Altium 365 or KiCad. Free and open source (MIT). Bring your own model.">
+<meta name="description" content="ecadlib reads your BOM, finds or draws the symbols and footprints you are missing, checks them, and releases them to Altium 365 or KiCad. Free and open source (MIT). Bring your own model.">
 <meta property="og:title" content="ecadlib · a living component library">
 <meta property="og:description" content="BOM in, library out. Free and open source, for Altium 365 and KiCad. Bring your own model.">
 <meta property="og:type" content="website">
@@ -17,6 +17,7 @@
 <link rel="canonical" href="https://pcblivinglibrary.vercel.app/">
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<script src="theme.js"></script>
 <link rel="stylesheet" href="site.css">
 <link rel="stylesheet" href="hero.css">
 <link rel="stylesheet" href="walk.css">
@@ -30,16 +31,18 @@
 
 <header class="nav">
   <a class="brand" href="#top" aria-label="ecadlib, back to top"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round"><path d="M16 23.5L16 13.5"/><path d="M16 20L10 14"/><path d="M16 15L22 9"/><circle cx="16" cy="26.8" r="2.75" stroke-width="2.5"/></g><path fill="var(--copper, #c2622d)" d="M8.58 13.91 L7.32 13.64 L6.22 13.22 L5.26 12.66 L4.44 11.97 L3.76 11.18 L3.21 10.30 L2.78 9.34 L2.47 8.33 L2.28 7.28 L2.19 6.20 L2.20 5.12 L3.28 5.12 L4.34 5.23 L5.36 5.46 L6.33 5.82 L7.23 6.32 L8.03 6.95 L8.74 7.73 L9.31 8.66 L9.74 9.74 L10.01 10.99 L10.11 12.41 L10.00 14.00Z"/><path fill="var(--copper, #c2622d)" d="M22.02 7.74 L22.18 6.58 L22.48 5.54 L22.90 4.61 L23.45 3.79 L24.10 3.09 L24.85 2.50 L25.70 2.03 L26.62 1.68 L27.62 1.44 L28.68 1.32 L29.80 1.32 L29.80 2.49 L29.66 3.59 L29.41 4.61 L29.03 5.55 L28.54 6.40 L27.93 7.14 L27.20 7.77 L26.37 8.29 L25.43 8.68 L24.39 8.93 L23.24 9.04 L22.00 9.00Z"/></svg>ecadlib</a>
-  <nav aria-label="Sections">
+  <nav id="sections" aria-label="Sections" popover>
     <a href="#footprints">Footprints</a>
+    <a href="#accuracy">Accuracy</a>
     <a href="#style">House style</a>
     <a href="#workflow">Workflow</a>
     <a href="#models">Your model</a>
     <a href="#start">Start</a>
   </nav>
   <div class="navend">
+    <button class="ghost menubtn" type="button" popovertarget="sections">menu</button>
     <button id="themebtn" class="ghost" type="button" aria-label="Switch between light and dark">theme</button>
-    <a class="btn" href="https://github.com/oliBrowne/PCBLIVINGLIBRARY"><svg class="i"><use href="#gh"/></svg>GitHub</a>
+    <a class="btn" href="https://github.com/oliBrowne/PCBLIVINGLIBRARY" aria-label="ecadlib on GitHub"><svg class="i" aria-hidden="true"><use href="#gh"/></svg><span>GitHub</span></a>
   </div>
 </header>
 
@@ -51,7 +54,7 @@
       <div class="xh-shadow" id="xh-shadow"></div>
 
       <div class="xh-intro" id="xh-intro">
-        <p class="xh-eyebrow"><i></i>Open source · MIT · v0.4.2</p>
+        <p class="xh-eyebrow"><i></i>Open source · MIT · alpha</p>
         <h1>One line of your BOM, <span>built into a finished part.</span></h1>
         <p>ecadlib reads your BOM, finds or draws the symbol, footprint and 3D model from the maker's datasheet, checks them, and releases the part to Altium 365 or KiCad.</p>
         <div class="xh-ctas">
@@ -61,7 +64,7 @@
         </div>
       </div>
 
-      <p class="xh-sr">Scrolling on shows ecadlib's six steps for one part: it reads the BOM line and searches your sources, reads the maker's drawing, lays out the symbol, builds the footprint, makes the 3D model, then checks it and releases it to your library.</p>
+      <p class="xh-sr">Scrolling on shows ecadlib's six steps for one part: it reads the BOM line and searches your sources, reads the maker's drawing, lays out the symbol, builds the footprint, makes the 3D model, then checks it and, once you have compared it with the datasheet, releases it to your library.</p>
       <div class="xh-rig" id="xh-rig" aria-hidden="true"><div class="xh-stack" id="xh-stack"></div></div>
       <svg class="xh-leaders" id="xh-leaders" aria-hidden="true"></svg>
       <div id="xh-callouts" aria-hidden="true"></div>
@@ -73,7 +76,7 @@
           <div class="xh-prow"><span class="xh-v">Read</span> 24 lines<div class="xh-s">22 unique parts, 2 duplicates merged</div></div>
           <div class="xh-prow"><span class="xh-v">Found</span> 20 parts in your sources</div>
           <div class="xh-prow"><span class="xh-v">Drew</span> TLC5951DAP from the datasheet<div class="xh-s">HTSSOP-38 with PowerPAD · symbol, footprint, 3D</div></div>
-          <div class="xh-prow"><span class="xh-v">Checked</span> pads, pad 1, courtyard<div class="xh-s">0 problems</div></div>
+          <div class="xh-prow"><span class="xh-v">Checked</span> pads, pad 1, courtyard<div class="xh-s">0 problems · released with your OK</div></div>
           <div class="xh-prow"><span class="xh-v">Held</span> 1 part for you<div class="xh-s">DF13-6P-1.25DSA: package drawing unclear, nothing built</div></div>
           <div class="xh-prow xh-done"><span class="xh-v">Released</span> 21 parts to Altium 365</div>
         </div>
@@ -91,9 +94,9 @@
             <a class="xh-btn" href="#start">Quick start</a>
           </div>
           <ul class="xh-facts">
-            <li>free, no paid tier</li><li>your API key, any model</li><li>runs on your machine</li><li>about $2 a BOM, paid to your provider</li>
+            <li>free, no paid tier</li><li>your API key, any model</li><li>runs on your machine</li><li>about $4 for a 50-line BOM, paid to your provider</li>
           </ul>
-          <p class="xh-cap">The footprint and symbol above are ecadlib's own output for TLC5951DAP. The BOM, the sources and the Altium panel are an example run.</p>
+          <p class="xh-cap">The footprint and symbol above are ecadlib's own output for TLC5951DAP, drawn from TI's datasheet. The BOM, the sources and the Altium panel are an example. KiCad's library already has this part, so ecadlib normally takes it from there, free; here it is set to draw it.</p>
         </div>
       </div>
 
@@ -104,12 +107,16 @@
     </div>
   </section>
 
-  <!-- marquee of sources -->
-  <div class="rail mono" aria-label="Where parts come from">
-    <div class="railtrack">
-      <span>Nexar · Altium 365</span><i></i><span>DigiKey</span><i></i><span>Mouser</span><i></i><span>your own libraries</span><i></i><span>KiCad official libraries</span><i></i><span>datasheet reader</span><i></i><span>IPC-7351B generator</span><i></i><span>EasyEDA · LCSC, unofficial, asked last</span><i></i><span>STEP bodies</span><i></i>
-      <span aria-hidden="true">Nexar · Altium 365</span><i></i><span aria-hidden="true">DigiKey</span><i></i><span aria-hidden="true">Mouser</span><i></i><span aria-hidden="true">your own libraries</span><i></i><span aria-hidden="true">KiCad official libraries</span><i></i><span aria-hidden="true">datasheet reader</span><i></i><span aria-hidden="true">IPC-7351B generator</span><i></i><span aria-hidden="true">EasyEDA · LCSC, unofficial, asked last</span><i></i><span aria-hidden="true">STEP bodies</span><i></i>
-    </div>
+  <!-- where a part comes from: [sources] order in the rules, own libraries before it -->
+  <div class="rail mono">
+    <p>ecadlib looks for a part in this order:</p>
+    <ol>
+      <li>your own libraries</li>
+      <li>KiCad's official libraries</li>
+      <li>standard packages, built in</li>
+      <li>the maker's datasheet, read by AI</li>
+      <li>EasyEDA, unofficial, always last</li>
+    </ol>
   </div>
 
   <!-- 02 footprints -->
@@ -117,7 +124,7 @@
     <div class="head reveal">
       <p class="eyebrow"><span class="num">02</span>Footprints</p>
       <h2>Drawn from the datasheet,<br>to IPC-7351B.</h2>
-      <p class="sub">Land patterns from EasyEDA are checked against the datasheet before they are used, and built last. A ball-grid part with no ball map gets its pins from the maker's pin-out file. These land patterns are not illustrations. They are what <code>ecadlib footprint</code> makes from the package numbers on the left, drawn here the way Altium's PCB editor shows them.</p>
+      <p class="sub">These are not illustrations: <code>ecadlib footprint</code> made each one from the package numbers shown with it, drawn here the way Altium's PCB editor shows it. When the maker recommends its own pads, ecadlib uses those instead. A part from EasyEDA is the last resort: its pads are compared with the standard ones for that package, and it always waits for you to check it.</p>
     </div>
     <div class="fpwrap reveal">
       <div class="spec">
@@ -131,41 +138,51 @@
         <div class="layertabs" aria-hidden="true"><span>LS</span><span class="on" data-l="top"><i style="background:#ff0000"></i>Top Layer</span><span data-l="multi"><i style="background:#c0c0c0"></i>Multi-Layer</span><span data-l="overlay"><i style="background:#ffff00"></i>Top Overlay</span><span data-l="mech13"><i style="background:#ff00ff"></i>Mechanical 13</span><span data-l="mech15"><i style="background:#00d000"></i>Mechanical 15</span></div>
       </div>
     </div>
-    <div class="pkgs mono reveal" id="fppkgs" role="tablist" aria-label="Packages"></div>
-    <div class="grid3" id="benchmark">
-      <article class="card reveal"><p class="mono n">benchmark · 9 Dec 2026</p><h3>95 of 110 real parts right, in our own test</h3><p>An internal test with free stand-in reads, not a live paid run. The last paid live run, on older code, scored 72; a new one will say what the live number is. The code was tuned on these 110 parts, so this flatters it. In that test no part was built wrong, but that is a test result, not a promise: check every part.</p></article>
-      <article class="card reveal"><p class="mono n">replay · 6 Dec 2026</p><h3>705 of 998 parts ready</h3><p>A free offline replay of a 998-line BOM of real parts, with saved datasheets and saved reads. The other 293 wait for a person, each with its reason: a read that failed its own checks, two reads that disagree, or no datasheet found.</p></article>
-      <article class="card reveal"><p class="mono n">cost</p><h3>$25.80 in reads</h3><p>The 25 Oct live read of all 110 parts, plus two re-reads. The method and every miss are in <a href="https://github.com/oliBrowne/PCBLIVINGLIBRARY/blob/main/docs/benchmark.md">docs/benchmark.md</a>.</p></article>
+    <div class="pkgrow reveal">
+      <div class="pkgs" id="fppkgs" role="group" aria-label="Packages"></div>
+      <button class="ghost" id="fpplay" type="button">pause</button>
     </div>
   </section>
 
-  <!-- 03 house style -->
+  <!-- 03 accuracy: measured numbers only, each with its date; docs/benchmark.md has the misses -->
+  <section id="accuracy" class="block" data-traces="accuracy">
+    <div class="head reveal">
+      <p class="eyebrow"><span class="num">03</span>Accuracy</p>
+      <h2>How often is it right?</h2>
+      <p class="sub">Measured on real parts, against KiCad's own library and the maker's datasheet. Expect to check what the AI draws: in the live run it built 52 parts from their datasheets and got 49 right, yet all but 3 waited for a person. The method, the misses and the costs are in <a href="https://github.com/oliBrowne/PCBLIVINGLIBRARY/blob/main/docs/benchmark.md">docs/benchmark.md</a>.</p>
+    </div>
+    <div class="grid2" id="benchmark">
+      <article class="card reveal"><p class="mono n">live run · 8 Dec 2026</p><h3>72 of 110 parts right</h3><p>Ten parts from each of 11 package types, read by Claude Opus 5.5. 33 were not built, 11 of them because the run hit its spending limit; 4 were built wrong, all 4 held for a person; 1 could not be checked. We tuned ecadlib on these parts, so expect less on yours.</p></article>
+      <article class="card reveal"><p class="mono n">replay · 6 Dec 2026</p><h3>705 of 998 parts ready</h3><p>A 998-line BOM of real parts, run again offline with saved datasheets and saved AI reads. The other 293 wait for a person, each with its reason.</p></article>
+    </div>
+  </section>
+
+  <!-- 04 house style -->
   <section id="style" class="block" data-traces="style">
     <div class="head reveal">
-      <p class="eyebrow"><span class="num">03</span>House style</p>
+      <p class="eyebrow"><span class="num">04</span>House style</p>
       <h2>Parts that look like yours.</h2>
       <p class="sub">ecadlib learns how your library names, describes and draws parts, and every new part follows it.</p>
     </div>
-    <div class="grid3">
+    <div class="grid2">
       <article class="card reveal"><p class="mono n">learn</p><h3>Your conventions</h3><p><code>ecadlib style learn</code> reads your Altium, Altium 365 or KiCad library offline: names, descriptions, value formats, pin names. <a href="https://github.com/oliBrowne/PCBLIVINGLIBRARY/blob/main/docs/house-style.md">How it learns</a>.</p></article>
       <article class="card reveal"><p class="mono n">symbols</p><h3>One pin rule</h3><p>Inputs left, outputs right, power on top, ground at the bottom, on every IC symbol. One setting moves power and ground to the left.</p></article>
-      <article class="card reveal"><p class="mono n">review</p><h3>Held until it is right</h3><p>A part that fails the release check is held back with the reason and the fix. Releasing it anyway takes a written reason and records who and when.</p></article>
     </div>
   </section>
-  <!-- 04 workflow -->
+  <!-- 05 workflow: walk.js plays these steps in the window above them; without it they read on their own -->
   <section id="workflow" class="block wk" data-wk data-traces="wf">
     <div class="head reveal">
-      <p class="eyebrow"><span class="num">04</span>Workflow</p>
+      <p class="eyebrow"><span class="num">05</span>Workflow</p>
       <h2>Right inside Altium and KiCad.</h2>
-      <p class="sub">You never leave your design tool. ecadlib adds an ecadlib menu to Altium and a toolbar button to KiCad, each with its own window; the web page opens only for steps that need it. Ask for a part, and it comes back as a library part you can place.</p>
+      <p class="sub">ecadlib adds an ecadlib menu to Altium and a toolbar button to KiCad, each with its own window. Your browser opens only to set it up or to look closely at a part that is held for you.</p>
     </div>
     <div class="wk-top">
-      <div class="wk-tabs" role="tablist" aria-label="Design tool">
-        <button role="tab" aria-selected="true" data-scene="altium">Altium Designer</button>
-        <button role="tab" aria-selected="false" data-scene="kicad">KiCad</button>
+      <div class="wk-tabs" role="group" aria-label="Design tool">
+        <button type="button" aria-pressed="true" data-scene="altium">Altium Designer</button>
+        <button type="button" aria-pressed="false" data-scene="kicad">KiCad</button>
       </div>
-      <span class="wk-ex">TLC5951DAP · example run</span>
-      <button type="button" class="wk-play" aria-pressed="true">pause</button>
+      <span class="wk-ex">TLC5951DAP, set to be drawn · real words and prices, sped up</span>
+      <button type="button" class="wk-play">pause</button>
     </div>
     <div class="wk-stage">
       <div class="wk-fit">
@@ -176,50 +193,64 @@
           </div>
         </div>
       </div>
-      <div class="wk-cap" aria-live="polite"></div>
+      <div class="wk-cap" aria-hidden="true"></div>
     </div>
-    <ol class="wk-steps" aria-live="polite"></ol>
+    <ol class="wk-steps" data-scene="altium" aria-label="In Altium Designer">
+      <li><h3>Check the project's BOM</h3><p>ecadlib › Check this project BOM reads the open project and finds what your library is missing.</p></li>
+      <li><h3>See the price, then say yes</h3><p>Free sources go first, unless you put the datasheet first, as here. You see the model and the price, and nothing is sent until you click.</p></li>
+      <li><h3>Drawn, then held for you</h3><p>ecadlib draws the part from the datasheet and checks it. A part drawn by AI nearly always waits: compare it with the drawing, then release it with your reason.</p></li>
+      <li><h3>Place it like any part</h3><p>TLC5951DAP is in Components with its symbol and footprint. Its pins land on your wires, and Update PCB brings the land pattern.</p></li>
+    </ol>
+    <ol class="wk-steps" data-scene="kicad" aria-label="In KiCad">
+      <li><h3>Press the ecadlib button</h3><p>Added once with ecadlib kicad-install or the setup page, it sits on the PCB editor's toolbar.</p></li>
+      <li><h3>Type the part number</h3><p>Add part from MPN asks for the manufacturer part number, and the maker if you know it.</p></li>
+      <li><h3>See the price, then check the part</h3><p>Nothing is sent until you click. A part drawn by AI nearly always waits for you: the review page shows it next to its datasheet, and you release it there.</p></li>
+      <li><h3>Placed on your board</h3><p>Add it once more and the footprint lands in the middle of the board with its ratsnest. The project's library tables list the part.</p></li>
+    </ol>
   </section>
 
-  <!-- 05 models -->
+  <!-- 06 models -->
   <section id="models" class="block split" data-traces="models">
     <div class="head reveal">
-      <p class="eyebrow"><span class="num">05</span>Your model</p>
+      <p class="eyebrow"><span class="num">06</span>Your model</p>
       <h2>Bring your own key.<br>Use any model.</h2>
-      <p class="sub">No account and no hosted service. Each key goes only to the service it is for, and the model you set is the only AI it talks to. Claude is the default; OpenAI, OpenRouter, Gemini, Ollama and LM Studio work too. A small local model gets small checked steps, a frontier model one structured call.</p>
-      <div class="bill" aria-label="What it costs to run, estimated">
+      <p class="sub">No account and no hosted service. Each key goes only to the service it is for, and the model you set is the only AI it talks to. Claude is the default, and the only one our accuracy numbers cover. OpenAI, OpenRouter, Gemini, Ollama and LM Studio can be set instead, but we have not measured them.</p>
+      <div class="bill" role="group" aria-label="What it costs to run">
         <p class="billhead mono"><span>What it costs to run</span><span>you pay your provider · we take $0</span></p>
         <dl>
-          <div><dt>Passives, KiCad and EasyEDA parts</dt><dd>$0</dd></div>
-          <div><dt>A part read from its datasheet</dt><dd>≈ $0.27 <small>$0.13 batched</small></dd></div>
-          <div class="big"><dt>A 50-line BOM</dt><dd>$1.50–3</dd></div>
-          <div class="big"><dt>A 500-part library, from scratch</dt><dd>$15–30</dd></div>
+          <div><dt>Parts from a library, passives, EasyEDA</dt><dd>$0</dd></div>
+          <div><dt>A part read from its datasheet</dt><dd>≈ $0.40 <small>about half in a batch</small></dd></div>
+          <div class="big"><dt>A 50-line BOM</dt><dd>≈ $4</dd></div>
+          <div class="big"><dt>A 500-part library, from scratch</dt><dd>≈ $40</dd></div>
           <div><dt>Keeping it up to date</dt><dd>≈ $0</dd></div>
         </dl>
-        <p class="billfoot mono">Most parts never touch the model. <code>--estimate</code> shows the cost first and <code>max_cost_usd</code> caps it. Estimated on Claude Opus 5.5 at October 2026 prices. <a href="https://github.com/oliBrowne/PCBLIVINGLIBRARY/blob/main/docs/costs.md">Every model, side by side</a>.</p>
+        <p class="billfoot mono">Measured on 76 datasheets with Claude Opus 5.5, December 2026. The BOM and library lines assume one part in five needs its datasheet read. <code>--estimate</code> shows the cost first and <code>max_cost_usd</code> caps it. <a href="https://github.com/oliBrowne/PCBLIVINGLIBRARY/blob/main/docs/costs.md">Every model, side by side</a>.</p>
       </div>
     </div>
     <div class="reveal">
       <figure class="plate">
-        <figcaption class="tags mono"><span>fig. 5 · your key</span><span id="plugread">rest</span></figcaption>
+        <figcaption class="tags mono"><span>fig. 6 · your key</span><span id="plugread">rest</span></figcaption>
         <div class="fig" data-fig="plug" data-read="plugread"></div>
       </figure>
       <div class="code">
-        <div class="tabs mono" role="tablist" aria-label="Providers">
-          <button role="tab" aria-selected="true" data-p="claude">Claude</button>
-          <button role="tab" aria-selected="false" data-p="openai">OpenAI</button>
-          <button role="tab" aria-selected="false" data-p="openrouter">OpenRouter</button>
-          <button role="tab" aria-selected="false" data-p="ollama">Ollama</button>
+        <div class="tabs" role="group" aria-label="AI provider">
+          <button type="button" aria-pressed="true" data-p="claude">Claude</button>
+          <button type="button" aria-pressed="false" data-p="openai">OpenAI</button>
+          <button type="button" aria-pressed="false" data-p="openrouter">OpenRouter</button>
+          <button type="button" aria-pressed="false" data-p="ollama">Ollama</button>
         </div>
-        <pre class="mono" id="aiconf"></pre>
+        <pre class="mono" id="aiconf" tabindex="0" role="region" aria-label="The settings file for this provider"><span class="c"># ecadlib.toml: the default, nothing to change</span>
+[ai]
+provider = "anthropic"
+model = "claude-opus-5-5"</pre>
       </div>
     </div>
   </section>
 
-  <!-- 06 tools -->
+  <!-- 07 tools -->
   <section id="tools" class="block" data-traces="tools">
     <div class="head reveal">
-      <p class="eyebrow"><span class="num">06</span>Where it lands</p>
+      <p class="eyebrow"><span class="num">07</span>Where it lands</p>
       <h2>Altium 365 first. KiCad too.</h2>
     </div>
     <div class="grid2">
@@ -227,10 +258,9 @@
         <p class="mono n">altium</p>
         <h3>Altium Designer and Altium 365</h3>
         <ul class="lines">
-          <li>Released to Altium 365 through Nexar, with a dry run first</li>
+          <li>Released to Altium 365 through Nexar, with a dry run to preview it</li>
           <li><code>.SchLib</code>, <code>.PcbLib</code> and <code>.DbLib</code>, read back before release</li>
-          <li>Altium rebuilds each library itself and ecadlib compares pad by pad</li>
-          <li>An ecadlib menu inside Altium: add a part, fill the library, check the BOM</li>
+          <li>Altium can build each library itself, and ecadlib compares the two pad by pad</li>
         </ul>
       </article>
       <article class="card reveal">
@@ -246,14 +276,14 @@
     <div class="grid3">
       <article class="card reveal"><p class="mono n">web ui</p><h3>A local page</h3><p><code>ecadlib ui</code>: drop a BOM in (CSV, Excel <code>.xlsx</code> or <code>.xls</code>), sign parts off.</p></article>
       <article class="card reveal"><p class="mono n">mcp</p><h3>An agent's tools</h3><p><code>ecadlib mcp</code>: an agent checks a BOM in conversation, and can read the datasheets itself with no API key.</p></article>
-      <article class="card reveal"><p class="mono n">cli</p><h3>Scripts and CI</h3><p>Every step takes <code>--json</code>, for CI or a weekly job.</p></article>
+      <article class="card reveal"><p class="mono n">cli</p><h3>Scripts and CI</h3><p>The main commands take <code>--json</code>, for CI or a weekly job.</p></article>
     </div>
   </section>
 
-  <!-- 07 upkeep -->
+  <!-- 08 upkeep -->
   <section id="upkeep" class="block" data-traces="upkeep">
     <div class="head reveal">
-      <p class="eyebrow"><span class="num">07</span>Living</p>
+      <p class="eyebrow"><span class="num">08</span>Living</p>
       <h2>It keeps the library current.</h2>
       <p class="sub">A weekly run checks suppliers, the KiCad sources and your Altium 365 workspace, and reports only what changed, in one report.</p>
       <ul class="lines">
@@ -265,20 +295,21 @@
     </div>
   </section>
 
-  <!-- 08 start -->
+  <!-- 09 start -->
   <section id="start" class="block" data-traces="start">
     <div class="head reveal">
-      <p class="eyebrow"><span class="num">08</span>Quick start</p>
-      <h2>Two minutes, offline, no keys.</h2>
-      <p class="sub">The demo builds a small library from a bundled BOM with the built-in standard parts, so you can see the whole flow before you set anything up. On Windows and not a terminal person? Use the <a href="https://github.com/oliBrowne/PCBLIVINGLIBRARY/releases/latest">installer</a> instead.</p>
+      <p class="eyebrow"><span class="num">09</span>Quick start</p>
+      <h2>Try it in two minutes, no keys.</h2>
+      <p class="sub">On Windows, take the <a href="https://github.com/oliBrowne/PCBLIVINGLIBRARY/releases/latest">installer</a>: under Assets, the file that ends in <code>.exe</code>, 92 MB. It is not signed yet, so Windows warns you: click More info, then Run anyway. On a Mac or Linux, or if you like a terminal:</p>
     </div>
     <div class="term reveal">
       <div class="termbar mono"><span class="lights"><i></i><i></i><i></i></span><span>~/libraries</span><button class="ghost copy" type="button" data-copy="cmds">copy</button></div>
-<pre class="mono" id="cmds"><span class="c"># Python 3.10+</span>
+<pre class="mono" id="cmds" tabindex="0" role="region" aria-label="Commands to type"><span class="c"># Python 3.10 or newer, about 110 MB</span>
 pip install ecadlib
-ecadlib demo       <span class="c"># a 7-part library in ./ecadlib-demo, about a second</span>
-ecadlib init       <span class="c"># your tool, your libraries, your sources</span>
-ecadlib ui         <span class="c"># in your browser: Add to Altium or KiCad, drop in a BOM</span></pre>
+<span class="c"># a 7-part example, offline: some ready, some held</span>
+ecadlib demo
+<span class="c"># your own: opens the setup page in your browser</span>
+ecadlib start</pre>
     </div>
     <p class="sub reveal">Optional: free DigiKey, Mouser and Nexar keys let ecadlib identify more parts and find their datasheets. <a href="/keys">Get the keys, step by step</a>.</p>
     <p class="sub reveal">No AI key? <code>ecadlib librarian my_bom.csv --read-with-assistant</code> sends nothing to any AI service: each datasheet read waits for an AI assistant you already use (Claude Code, Claude Desktop or Codex can take them straight over MCP), then the same checks run. <a href="https://github.com/oliBrowne/PCBLIVINGLIBRARY#no-api-key">How it works</a>.</p>

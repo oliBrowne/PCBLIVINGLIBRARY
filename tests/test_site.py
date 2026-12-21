@@ -1,4 +1,5 @@
 """The landing page (site/): checks a browser test would miss on Chromium alone."""
+import json
 import re
 from pathlib import Path
 
@@ -26,6 +27,18 @@ def test_hero_data_matches_the_generators():
     spec.loader.exec_module(mod)
     have = (SITE / "hero-data.js").read_text(encoding="utf-8").replace("\r\n", "\n")
     assert have == mod.text(), "site/hero-data.js is stale: run python3 scripts/build_site_hero.py"
+
+
+def test_footprint_data_matches_the_generator():
+    """The footprint player draws site/footprints.json, made by ecadlib's own land pattern generator: it must be what
+    the generator makes today (SOT-223 kept an old pin count for weeks)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("build_site_footprints", SITE.parent / "scripts" / "build_site_footprints.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    have = json.loads((SITE / "footprints.json").read_text(encoding="utf-8"))
+    assert have == json.loads(json.dumps([mod.one(n) for n in mod.SPECS])), \
+        "site/footprints.json is stale: run python3 scripts/build_site_footprints.py"
 
 
 def test_hero_never_meets_the_site_stylesheet():
@@ -78,7 +91,7 @@ def test_hero_dark_fallback_matches_its_pairs():
 
 
 def test_walkthrough_never_meets_the_site_stylesheet():
-    """The 04 Workflow walkthrough (walk.css / walk.js) draws two whole design tools with short class names (.tbar, .mb,
+    """The Workflow walkthrough (walk.css / walk.js) draws two whole design tools with short class names (.tbar, .mb,
     .pn, .rows...). Every rule in walk.css is scoped under a .wk class, and the section's own markup uses only wk- classes
     besides the page's shared section ones, so site.css and the walkthrough can't restyle each other."""
     css = re.sub(r"/\*.*?\*/", "", (SITE / "walk.css").read_text(encoding="utf-8"), flags=re.S)
@@ -107,3 +120,61 @@ def test_old_workflow_code_is_gone():
     for name in ("index.html", "site.js", "site.css"):
         text = (SITE / name).read_text(encoding="utf-8")
         assert not re.search(r"wfsteps|wfcanvas|wfdlg|\.win\b|id=\"win\"", text), name
+
+
+def _pages():
+    return {p.name: p.read_text(encoding="utf-8") for p in sorted(SITE.glob("*.html"))}
+
+
+def test_every_page_sets_the_theme_before_it_draws():
+    """A visitor who picked dark on a light computer saw half a second of the light page on a phone connection, because
+    the choice was read by a script at the end. theme.js must come before the stylesheet, and not as a module (those
+    wait for the page)."""
+    for name, page in _pages().items():
+        head = page[:page.index("</head>")]
+        script = re.search(r'<script src="/?theme\.js"></script>', head)
+        assert script and script.start() < head.index('rel="stylesheet"'), name
+
+
+def test_front_page_text_needs_no_script():
+    """When hairline.js or site.js did not load, 91 of 95 blocks of text below the hero stayed invisible, and the
+    walkthrough's steps and the example settings were empty boxes. The text is in index.html, and only a page whose
+    site.js ran to its end hides anything to fade it in later."""
+    page = (SITE / "index.html").read_text(encoding="utf-8")
+    css = re.sub(r"/\*.*?\*/", "", (SITE / "site.css").read_text(encoding="utf-8"), flags=re.S)
+    hides = [s.strip() for s, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css) if ".reveal" in s and re.search(r"opacity:\s*0\b", body)]
+    assert hides and all(p.strip().startswith(".js ") for s in hides for p in s.split(",")), hides
+    js = (SITE / "site.js").read_text(encoding="utf-8")
+    assert 'import("./hairline.js")' in js and not re.search(r"^import .*hairline", js, flags=re.M)
+    assert js.rstrip().endswith('document.documentElement.classList.add("js");')
+    steps = re.findall(r'<ol class="wk-steps".*?</ol>', page, flags=re.S)
+    assert [len(re.findall(r"<li><h3>[^<]+</h3><p>.+?</p></li>", s)) for s in steps] == [4, 4]
+    assert "claude-" in page[page.index('id="aiconf"'):page.index("</pre>", page.index('id="aiconf"'))]
+
+
+def test_pages_keep_to_the_security_policy():
+    """vercel.json lets a page load scripts, pictures and data from this site only (the privacy page promises no
+    third-party scripts or fonts). An inline script, an onclick or a file from another host would be blocked on the live
+    site and still work in a local preview, so it is caught here."""
+    conf = json.loads((SITE.parent / "vercel.json").read_text(encoding="utf-8"))
+    policy = {h["key"]: h["value"] for h in conf["headers"][0]["headers"]}["Content-Security-Policy"]
+    rules = dict(r.strip().split(" ", 1) for r in policy.split(";"))
+    assert rules["default-src"] == "'none'" and rules["script-src"] == "'self'" and "http" not in policy, policy
+    for name, page in _pages().items():
+        assert not re.search(r"<script(?![^>]*\bsrc=)", page), f"{name}: inline script"
+        assert not re.search(r"<[a-z][^>]*\son[a-z]+=", page), f"{name}: inline handler"
+        loads = re.findall(r'<(?:script|img|iframe|source)\b[^>]*\bsrc="([^"]+)"', page)
+        loads += re.findall(r'<link rel="(?:stylesheet|icon|preload|modulepreload)"[^>]*href="([^"]+)"', page)
+        assert loads and not [u for u in loads if re.match(r"(?:https?:)?//", u)], name
+
+
+def test_sitemap_lists_every_page():
+    """Search engines find the pages through robots.txt and sitemap.xml: a new page has to be added to it."""
+    at = re.search(r"Sitemap: (\S+)", (SITE / "robots.txt").read_text(encoding="utf-8")).group(1)
+    home = at[:-len("/sitemap.xml")]
+    listed = set(re.findall(r"<loc>([^<]+)</loc>", (SITE / "sitemap.xml").read_text(encoding="utf-8")))
+    pages = _pages()
+    assert listed == {f"{home}/{'' if n == 'index.html' else n[:-5]}" for n in pages if n != "404.html"}
+    for name, page in pages.items():
+        if name != "404.html":
+            assert re.search(r'<link rel="canonical" href="([^"]+)"', page).group(1) in listed, name
