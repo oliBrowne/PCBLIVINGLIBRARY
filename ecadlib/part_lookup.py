@@ -383,7 +383,8 @@ class DigiKeySourcing(L.DigiKeyLifecycle):
             if not hits:
                 listed = [x for x in (d.get("ExactMatches") or []) + (d.get("Products") or []) if isinstance(x, dict)]
                 reel = PK.same_but_packing(p["mpn"], listed, lambda x: x.get("ManufacturerProductNumber"), maker,
-                                           _case_key, p.get("manufacturer"))
+                                           lambda x: next((v for _, v in _case_key(x) if v), "") and _case_key(x),
+                                           p.get("manufacturer"))
                 if reel:
                     return _as_the_bom_says(digikey_info(reel[0], self.name, (d.get("SearchLocaleUsed") or {}).get("Currency")
                                                          or self.currency), p)
@@ -662,7 +663,7 @@ class MouserSourcing(L.MouserLifecycle):
                            own_only=True)             # one other maker's listing is not this part (2026-11-23 review)
             if not best:
                 reel = PK.same_but_packing(p["mpn"], parts, lambda x: x.get("ManufacturerPartNumber"),
-                                           lambda x: x.get("Manufacturer"), lambda x: "", p.get("manufacturer"))
+                                           lambda x: x.get("Manufacturer"), _mouser_case, p.get("manufacturer"))
                 if reel:
                     return _as_the_bom_says(mouser_info(reel[0], self.name), p)
                 res.found = False
@@ -684,8 +685,7 @@ class MouserSourcing(L.MouserLifecycle):
 def _as_the_bom_says(info, p):
     """A listing that adds only a reel or lead-free code (ecadlib.packing), answered under the BOM's own number: every
     later check compares numbers exactly, and this one is known to be the same part."""
-    info.listed_as, info.mpn = info.mpn, p["mpn"]
-    info.makers = [info.manufacturer]
+    info.listed_as, info.mpn = info.mpn, p["mpn"]      # (makers stays empty: it never fills the BOM's maker)
     return info
 
 
@@ -693,6 +693,12 @@ def _nexar_case(part):
     """The package text a Nexar listing gives, for comparing two listings."""
     specs = nexar_info(part, "nexar", "").specs
     return specs.get("package_text") or specs.get("package") or specs.get("case/package") or ""
+
+
+def _mouser_case(part):
+    """The package a Mouser listing names in its attributes or description, else '' (then nothing is taken)."""
+    info = mouser_info(part, "mouser")
+    return info.specs.get("package_text") or info.specs.get("package") or package_of(info.description) or ""
 
 
 def _miss_note(source, p, items, mpn_of, mfr_of):

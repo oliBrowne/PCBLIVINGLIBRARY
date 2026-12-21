@@ -32,6 +32,8 @@ def test_letters_that_can_be_a_package_grade_or_value_are_never_packing():
             ("AD7606", "AD7606BSTZ", ADI), ("LT8610", "LT8610EMSE#TRPBF", ADI), ("ADM3202A", "ADM3202AR", ADI),
             ("LM317A", "LM317AT", TI), ("LM1117D", "LM1117DT", TI), ("LM358", "LM358R", TI), ("LM358", "LM358DR", TI),
             ("ENS210", "ENS210-LQFM", "ScioSense"), ("UCC25800", "UCC25800AQDGNRQ1", TI), ("BCV61", "BCV61B,215", "Nexperia"),
+            ("BAT54", "BAT54T1G", "onsemi"), ("ST3232C", "ST3232CTR", "STMicroelectronics"), ("ST232B", "ST232BTR", "ST"),
+            ("SN65LVDT388ADB", "SN65LVDT388ADBT", TI), ("TMS320F28035PN", "TMS320F28035PNT", TI),
             ("MMBT3904", "MMBT3904LT1G", "onsemi"), ("MMBT3904", "MMBT3904TT1G", "onsemi"), ("B120", "B120B-13-F", DIODES),
             ("HCPL-314J", "HCPL-314J-500E", "Broadcom"), ("NC3FAAV1-0", "NC3FAAV1", "Neutrik"),
             ("TPS26600PWP", "TPS26600PWPR", "Some Clone Co"), ("TPS26600PWP", "TPS26600PWPR", ""), ("LM35", "LM35/NOPB", TI),
@@ -51,18 +53,25 @@ def test_a_doubt_keeps_the_near_number_a_note():
             ([_prod("TPS26600PWPR", TI, HTSSOP), _prod("TPS26600PWPT", TI, "16-SOIC")], "TPS26600PWP", "TI"),    # two cases
             ([_prod("TPS26600PWPR", TI, HTSSOP)], "TPS26600PWP", "onsemi"),                                      # another maker
             ([_prod("MBRS340T3G", "onsemi", "SMC"), _prod("MBRS340TR", "Vishay", "SMB")], "MBRS340", ""),        # whose?
+            ([_prod("BAT54T1G", "onsemi", "SOD-123"), _prod("BAT54LT1G", "onsemi", "SOT-23")], "BAT54", "onsemi"),
+            ([_prod("ST3232CTR", "STMicroelectronics", "16-TSSOP"), _prod("ST3232CDR", "STMicroelectronics", "16-SOIC")], "ST3232C", ""),
+            ([_prod("MBRS340T3G", "onsemi", "SMC"), _prod("MBRS340PT3G", "onsemi", "SMB")], "MBRS340", "onsemi"),    # a sibling
+            ([_prod("TPS26600PWPR", TI, ""), _prod("TPS26600PWPT", TI, "")], "TPS26600PWP", "TI"),               # no package
             ([_prod("AD7606BSTZ", ADI, "64-LQFP")], "AD7606", "Analog Devices")):
         r = _ask(HTTP(exact), mpn, maker)
         assert not r.found and "check the BOM's part number" in r.note, (mpn, maker, r)
 
 
 def test_mouser_and_nexar():
-    item = {"ManufacturerPartNumber": "TPS26600PWPR", "Manufacturer": "Texas Instruments", "Description": "eFuse HTSSOP-16"}
+    item = {"ManufacturerPartNumber": "TPS26600PWPR", "Manufacturer": "Texas Instruments", "Description": "eFuse TSSOP-16"}
     m = S.MouserSourcing(None)
     m._post = lambda url, body: Response(200, json.dumps({"Errors": [], "SearchResults": {"Parts": [item]}}))
     r = m.part({"mpn": "TPS26600PWP", "manufacturer": "TI"})
-    assert r.found and r.mpn == "TPS26600PWP" and r.listed_as == "TPS26600PWPR" and r.makers == [TI], r
-    data = {"supSearchMpn": {"results": [{"part": {"mpn": "TPS26600PWPR", "manufacturer": {"name": TI}, "specs": []}}]}}
+    assert r.found and r.mpn == "TPS26600PWP" and r.listed_as == "TPS26600PWPR" and r.makers == [], r
+    item["Description"] = "eFuse"                                            # no package named: only a near number
+    assert not m.part({"mpn": "TPS26600PWP", "manufacturer": "TI"}).found
+    data = {"supSearchMpn": {"results": [{"part": {"mpn": "TPS26600PWPR", "manufacturer": {"name": TI}, "specs": [
+        {"attribute": {"name": "Case/Package", "shortname": "case_package"}, "displayValue": "HTSSOP"}]}}]}}
     r = S.parse_nexar_part(data, {"mpn": "TPS26600PWP", "manufacturer": ""}, S.PartInfo("nexar", mpn="TPS26600PWP"))
     assert r.found and r.mpn == "TPS26600PWP" and r.listed_as == "TPS26600PWPR", r
 
@@ -73,6 +82,8 @@ def test_lcsc_search_reads_the_makers_page_before_it_takes_a_reel():
     assert r.found and r.lcsc == "C485870" and r.package == "HTSSOP-16-EP" and r.extra["listed_as"] == "TPS26600PWPR", r
     http = Http({"TPS26600PWP": [row(485870, "TPS26600PWPR", "HTSSOP-16-EP")]}, {"C485870": page("C485870", "TPS26600PWPR", "Clone Co")})
     assert not P.LCSCSearch(http).lookup({"mpn": "TPS26600PWP"}).found
+    http = Http({"MBRS340": [row(1, "MBRS340T3G", "SMC"), row(2, "MBRS340PT3G", "SMB")]}, {"C1": page("C1", "MBRS340T3G", "onsemi", "SMC")})
+    assert not P.LCSCSearch(http).lookup({"mpn": "MBRS340", "manufacturer": "onsemi"}).found                  # a sibling
     http = Http({"TPS26600PWP": [row(485870, "TPS26600PWPR", "HTSSOP-16-EP")]}, refuse=("wmsc",))     # maker not known
     assert not P.LCSCSearch(http).lookup({"mpn": "TPS26600PWP"}).found
 

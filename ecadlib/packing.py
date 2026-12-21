@@ -8,7 +8,7 @@ The codes are per maker, as each maker's ordering table defines its own: TI's R 
 another maker's number can be a package or a grade. A listing counts only when
   - what follows the BOM's number is wholly such a code of the listing's own maker,
   - the BOM's maker, when it names one, is that maker; when it names none, nobody else lists a number that starts with it,
-  - every listing that counts gives the same package.
+  - every number that maker lists starting with the BOM's is in one and the same package.
 Anything else (a missing package or grade letter: AD7606 -> AD7606BSTZ, LM317A -> LM317AT) stays a near number, named
 for the person and never used."""
 import re
@@ -22,16 +22,19 @@ _TI_PKG = ("D|DW|PW|PWP|DB|DBV|DBZ|DCK|DCN|DCT|DCU|DDA|DDC|DGG|DGK|DGN|DGQ|DGS|D
 # maker -> (what the BOM's number must end in, the codes that may follow it), both on upper-case text as written
 _RULES = (
     ("Texas Instruments", rf"\d[A-Z]{{0,2}}(?:{_TI_PKG})", r"(?:R(?:G3|G4|E4)?|G4|E4)"),
-    ("Texas Instruments", rf"\d[A-Z]{{0,2}}(?!D$)(?:{_TI_PKG})", r"T(?:G3|G4|E4)?"),   # not D + T: DT is a TO-252
+    ("Texas Instruments", rf"\d[A-Z]{{0,2}}(?!(?:D|DB|PN)$)(?:{_TI_PKG})", r"T(?:G3|G4|E4)?"),   # DT is a
+    # TO-252 and DBT a TSSOP of its own; C2000 parts end in PNT for the temperature
     ("Texas Instruments", r"[A-Z0-9]", r"/NOPB"),                      # National's numbers: lead-free
     ("Analog Devices", r"[A-Z0-9]", r"(?:#(?:TR)?PBF|#TRM?PBF|-REEL7?|-RL7?|-R7|\+(?:T\d{0,2}|T&R)?)"),
     ("Linear Technology", r"[A-Z0-9]", r"#(?:TRM?)?PBF"),
     ("Maxim Integrated", r"[A-Z0-9]", r"\+(?:T\d{0,2}|T&R)?"),
-    ("STMicroelectronics", r"\d[A-Z]{1,3}\d?", r"TR"),
+    ("STMicroelectronics", r"^STM(?:32|8)[A-Z0-9]+[A-Z]\d", r"TR"),   # package and temperature written (C8T6), never
+    # a bare name: ST3232C + TR is ST3232 C, T = TSSOP, R = reel
     ("Nexperia", r"[A-Z0-9]", r",\d{3}"),
     ("NXP", r"[A-Z0-9]", r",\d{3}"),
     ("Diodes Incorporated", r"[A-Z0-9]", r"-(?:7|13)(?:-F)?"),
-    ("onsemi", r"\d[A-Z]{0,2}", r"(?:T[134]G|R2G)"),
+    ("onsemi", r"\d[A-Z]{0,2}(?:D|DW|DT|DTB)", r"R2G"),          # the letters before the reel are the package: BAT54 +
+    ("onsemi", r"^(?:MBR|MUR)[SA]\d+[A-Z]?", r"T3G"),            # T1G is SOD-123, BAT54LT1G is SOT-23
     ("Vishay", r"-[EM]3", r"/\d{1,3}[A-Z]{0,2}"),
     ("Vishay", r"\d[A-Z]{0,2}", r"-[EM]3/\d{1,3}[A-Z]{0,2}"),
     ("ROHM", r"[A-Z0-9]", r"-(?:E2|TR|TL)"),
@@ -57,20 +60,30 @@ def maybe_packing(mpn, listed):
     return any(packing_code(mpn, listed, name) for name in {r[0] for r in _RULES})
 
 
+def same_part(mpn, listed, maker, wanted=""):
+    """One listing on its own (EasyEDA's answer for an LCSC number): the BOM's part plus a packing code, by the BOM's
+    maker when it names one (wanted)."""
+    from .providers import maker_key, same_maker
+    return bool(packing_code(mpn, listed, maker)) and (not maker_key(wanted) or same_maker(wanted, maker))
+
+
 def same_but_packing(mpn, items, mpn_of, mfr_of, case_of, maker=""):
     """The listings that are the BOM's part with only a packing code added (see above), [] when none is or when they
-    leave any doubt. Called only when no listing has the exact number."""
+    leave any doubt. Called only when no listing has the exact number. Every other number of that stem the maker lists
+    must be in the same package: ST3232C is sold as ST3232CDR (SO-16) and ST3232CTR (TSSOP-16), so it names neither.
+    A package not given agrees with nothing."""
     from .providers import maker_key, same_maker
-    items = [i for i in items if isinstance(i, dict)]
-    out = [i for i in items if packing_code(mpn, mpn_of(i), mfr_of(i))]
-    if maker_key(maker):
-        out = [i for i in out if same_maker(maker, mfr_of(i))]
-    elif out:                              # no maker on the line: anybody else's number of that stem is a doubt
-        stem = norm_mpn(mpn)
-        if any(norm_mpn(mpn_of(i)).startswith(stem) and not same_maker(mfr_of(i), mfr_of(out[0])) for i in items):
-            return []
-    cases = {str(case_of(i) or "").strip().upper() for i in out}
-    return out if len(cases) == 1 else []
+    stem = norm_mpn(mpn)
+    items = [i for i in items if isinstance(i, dict) and stem and norm_mpn(mpn_of(i)).startswith(stem)]
+    out = [i for i in items if same_part(mpn, mpn_of(i), mfr_of(i), maker)]
+    if not out:
+        return []
+    ours = str(mfr_of(out[0]) or "")
+    kin = [i for i in items if not maker_key(mfr_of(i)) or same_maker(mfr_of(i), ours)]    # (maker not known: may be)
+    if len(kin) < len(items) and not maker_key(maker):     # no maker on the line, and somebody else lists that stem
+        return []
+    cases = {str(case_of(i) or "").strip().upper() for i in kin}
+    return out if len(cases) == 1 and "" not in cases else []
 
 
 def listed_note(source, mpn, listed):

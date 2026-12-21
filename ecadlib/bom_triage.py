@@ -14,7 +14,7 @@ from . import providers as P, sheetsafe as SS
 from .fsutil import report_file
 from .httpcache import CachedHTTP
 from .kicad_index import KiCadIndex, norm_mpn, package_of, parse_value, two_readings
-from .packing import listed_note, packing_code
+from .packing import listed_note, same_part
 
 FIELDS = {   # canonical field -> header synonyms (normalised: lowercase, punctuation -> space)
     "mpn": ["mpn", "manufacturer part number", "mfr part number", "mfr part", "mfg part number", "mfr pn",
@@ -2720,7 +2720,7 @@ def triage(lines, index, provs, http, shared=None):
                     r = P.SourceResult(getattr(prov, "name", "?"), error="plugin returned no SourceResult")
                 elif getattr(prov, "_plugin", False) and (bad := P.result_shape_problem(r)):
                     r = P.SourceResult(getattr(prov, "name", "?"), error=f"plugin returned a bad SourceResult ({bad})")
-                if r.found and not r.error and ln.get("mpn") and packing_code(ln["mpn"], r.mpn, r.manufacturer):
+                if r.found and not r.error and ln.get("mpn") and same_part(ln["mpn"], r.mpn, r.manufacturer, ln.get("manufacturer")):
                     # EasyEDA's answer for the LCSC number of the reel: the BOM's part (ecadlib.packing)
                     r.extra, r.mpn = {**(r.extra if isinstance(r.extra, dict) else {}), "listed_as": r.mpn}, ln["mpn"]
                 rdesc = (r.extra or {}).get("description") if isinstance(r.extra, dict) else ""

@@ -715,7 +715,7 @@ class LCSCSearch(Provider):
                     if maybe_packing(mpn, model):
                         rows[code] = c
                     else:
-                        others.append({"componentModelEn": model})
+                        others.append({"componentModelEn": model, "componentSpecificationEn": clean_text(c.get("package"), 80)})
         if not rows:
             res.found = False
             return res
