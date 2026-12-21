@@ -9,7 +9,7 @@ a minor release may change command-line options and file formats.
 
 ## [0.4.2] - 2026-12-21
 
-The first release since 0.4.1, with four weeks of work from `main` (149 changes merged, PRs #281 to #441). It is
+The first release since 0.4.1, with four weeks of work from `main` (150 changes merged, PRs #281 to #441). It is
 patch-numbered like 0.4.1, because 0.5.0 is kept for the proven BOM-to-Altium 365 flow; it does remove a few
 commands and change a few defaults, listed under *Changed defaults* and *Removed* below.
 
@@ -250,6 +250,10 @@ From the 2026-11-23 code review. None of these was seen being used.
 - **`put_datasheet` no longer promises a read that never comes** (#438). For a part already built from a standard or
   KiCad land (the MMPC0402-1R0MT 0402 inductor) it said a read would be listed; it now says no read is asked, why the
   part is held, and that comparing it with the datasheet is up to you.
+- **An exposed pad the datasheet marks Do Not Connect is no longer a symbol pin** (#437). The 12-08 paid read of LTC2942-1 gave
+  the pad as a 7th symbol pin "EP" typed no-connect; the datasheet says "Exposed Pad (Pin 7): Do Not Connect" and
+  KiCad's symbol has the 6 leads. A read's exposed-pad row typed no-connect, or named do-not-connect and not a net,
+  now leaves the symbol (with a review line) and stays a pad of the footprint. A pad on a net stays a pin.
 - The datasheet text check now reads a pin-table row that names a range of pins ("1I0 to 4I0  2, 5, 11, 14", only when the names and numbers match one for one and rise in order), a row glued to the end of the line above it ("...as possible.IO2 5 2"), and a table that runs onto the next page with one column per package when its header names this part's package; such parts can now be confirmed instead of held.
 - An unread housing outline is not an unread hole. A read of the RM51-3021-85-1012 relay listed its pad table's body (where the housing sits around the pins) as not clearly dimensioned, and that was taken to mean the hole sizes were unread, so the part was held as printing no hole size although its drawing prints 4 x 1.3 mm holes. Only the pad table itself, or a part of it other than its body, outline or housing, now counts as the holes left unread; the relay is still held, for the right reason (the drawing prints the hole but no pad size). MCP test 2026-12-15.
 - A DIP with a pin place left out is a plain DIP. ST's VIPER06XN (DIP-7: a DIP-8 with pin 6 left out for the high-voltage gap, KiCad's DIP-8-N6_W7.62mm) was held three times on a right read: "pins missing ['6']", "name DIP-8-N6_W7.62mm says 8 pins, pin_count is 7", and then a build failure because KiCad's DIP holes went only into a table numbered 1..N. The pin and name checks now take the read's own pad-table numbers, and each pin is placed by its number in the full DIP (pads 1-5, 7 and 8 at KiCad's places, 1.6/0.8 mm). This holds only when the part says the place is left out: KiCad's -N suffix (DIP-8-N6), an odd DIP count (DIP-7) or a note that the pin is removed or omitted; a plain DIP-8 read that drops a pin is still held. MCP test 2026-12-12.
