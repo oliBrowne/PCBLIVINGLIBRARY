@@ -46,6 +46,7 @@ from .httpcache import CachedHTTP
 from . import crosscheck as CC, holds as HL, messages as M, sheetsafe as SS
 from . import fp_tidy as FT, symbol_layout as SL
 from .kicad_index import KiCadIndex, METRIC_TO_IMPERIAL, norm_mpn, package_of, two_readings
+from .packing import packing_code
 
 TREE = "https://gitlab.com/api/v4/projects/kicad%2Flibraries%2F{repo}/repository/tree?ref=master&recursive=true&per_page=100&page={page}"
 SOURCES = RU.SOURCES                             # kicad, standard, datasheet, easyeda
@@ -2068,7 +2069,8 @@ class Run:
             return None
         st["easyeda_answer"] = None
         bare = norm_mpn(mpn) == norm_mpn(lcsc)      # the dialog's "type an LCSC number": the number is the MPN too
-        if mpn and res.mpn and not bare and norm_mpn(res.mpn) != norm_mpn(mpn):
+        if mpn and res.mpn and not bare and norm_mpn(res.mpn) != norm_mpn(mpn) \
+                and not packing_code(mpn, res.mpn, res.manufacturer):       # (the same part's reel number is no mismatch)
             st["easyeda_mismatch"] = f"easyeda {lcsc}: is {res.mpn}, BOM says {mpn}; not used"
             fix = f"LCSC {lcsc} is {res.mpn}, not {mpn}: fix the BOM's LCSC number"
             if fix not in st["review"]:

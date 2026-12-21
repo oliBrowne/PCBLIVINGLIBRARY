@@ -13,7 +13,7 @@ import json, os, re, time
 from dataclasses import dataclass, field
 from urllib.parse import quote
 
-from . import lifecycle as L, providers as P
+from . import lifecycle as L, packing as PK, providers as P
 from .kicad_index import norm_mpn, package_of, same_mpn
 from . import userconfig as UC
 
@@ -140,6 +140,8 @@ class PartInfo:
     datasheet: str = ""                # the source's datasheet link (official APIs: Nexar bestDatasheet, DigiKey, Mouser)
     datasheets: list = field(default_factory=list)   # every datasheet link the source gave, best first (Nexar's
                                        # documentCollections hold distributor-hosted copies too)
+    listed_as: str = ""                # the number the source sells it under, when that adds only a reel or lead-free
+                                       # code to the BOM's (ecadlib.packing); mpn is then the BOM's own number
     makers: list = field(default_factory=list)       # every maker the source lists this exact MPN under (one name per
                                        # company); [] = the source does not say (DigiKey's product details: one
                                        # product), so it never fills the Manufacturer alone (the triage fills a maker
@@ -259,6 +261,9 @@ def parse_nexar_part(data, p, res, currency="USD"):
     mpn_of, mfr_of = (lambda x: x.get("mpn")), (lambda x: ((x.get("manufacturer") or {}).get("name")))
     best = L._pick(parts, p, mpn_of, mfr_of, own_only=True)
     if not best:
+        reel = PK.same_but_packing(p["mpn"], parts, mpn_of, mfr_of, _nexar_case, p.get("manufacturer"))
+        if reel:
+            return _as_the_bom_says(nexar_info(reel[0], res.provider, currency), p)
         res.found = False
         res.note = _miss_note("Nexar", p, parts, mpn_of, mfr_of)   # only another maker's listing: said, never taken
         return res                                                 # (2026-11-23 review 1.11)
@@ -377,6 +382,11 @@ class DigiKeySourcing(L.DigiKeyLifecycle):
                     return res
             if not hits:
                 listed = [x for x in (d.get("ExactMatches") or []) + (d.get("Products") or []) if isinstance(x, dict)]
+                reel = PK.same_but_packing(p["mpn"], listed, lambda x: x.get("ManufacturerProductNumber"), maker,
+                                           _case_key, p.get("manufacturer"))
+                if reel:
+                    return _as_the_bom_says(digikey_info(reel[0], self.name, (d.get("SearchLocaleUsed") or {}).get("Currency")
+                                                         or self.currency), p)
                 near = near_numbers(p["mpn"], [x.get("ManufacturerProductNumber") for x in listed])
                 if near:                                   # named for the person to check, never used
                     res.note = f"DigiKey lists no {p['mpn']}, only {', '.join(near)}: check the BOM's part number"
@@ -651,6 +661,10 @@ class MouserSourcing(L.MouserLifecycle):
             best = L._pick(parts, p, lambda x: x.get("ManufacturerPartNumber"), lambda x: x.get("Manufacturer"),
                            own_only=True)             # one other maker's listing is not this part (2026-11-23 review)
             if not best:
+                reel = PK.same_but_packing(p["mpn"], parts, lambda x: x.get("ManufacturerPartNumber"),
+                                           lambda x: x.get("Manufacturer"), lambda x: "", p.get("manufacturer"))
+                if reel:
+                    return _as_the_bom_says(mouser_info(reel[0], self.name), p)
                 res.found = False
                 res.note = _miss_note("Mouser", p, parts, lambda x: x.get("ManufacturerPartNumber"),
                                       lambda x: x.get("Manufacturer"))
@@ -665,6 +679,20 @@ class MouserSourcing(L.MouserLifecycle):
         except (ValueError, AttributeError, TypeError) as e:
             res.error = f"unparseable response: {e}"
             return res
+
+
+def _as_the_bom_says(info, p):
+    """A listing that adds only a reel or lead-free code (ecadlib.packing), answered under the BOM's own number: every
+    later check compares numbers exactly, and this one is known to be the same part."""
+    info.listed_as, info.mpn = info.mpn, p["mpn"]
+    info.makers = [info.manufacturer]
+    return info
+
+
+def _nexar_case(part):
+    """The package text a Nexar listing gives, for comparing two listings."""
+    specs = nexar_info(part, "nexar", "").specs
+    return specs.get("package_text") or specs.get("package") or specs.get("case/package") or ""
 
 
 def _miss_note(source, p, items, mpn_of, mfr_of):

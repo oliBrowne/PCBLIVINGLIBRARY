@@ -7,6 +7,13 @@ a minor release may change command-line options and file formats.
 
 ## [Unreleased]
 
+### Fixed
+
+- A part number written without its reel or lead-free code (TPS26600PWP, sold as TPS26600PWPR) now gets its package,
+  description and datasheet link from DigiKey, Mouser, Nexar and LCSC, and the line says which number they list. Before,
+  that answer was only named as a near number and thrown away. Only the listing maker's own packing codes count: a
+  missing package or grade letter (AD7606, sold as AD7606BSTZ) is still never taken.
+
 ## [0.4.2] - 2026-12-21
 
 The first release since 0.4.1, with four weeks of work from `main` (150 changes merged, PRs #281 to #441). It is

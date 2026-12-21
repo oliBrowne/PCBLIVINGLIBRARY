@@ -547,6 +547,11 @@ def pick_listing(items, mpn, res, code="", maker="", package=""):
     except (ValueError, AttributeError, TypeError) as e:          # untrusted body of an unexpected shape
         res.error = f"unparseable: {e}"
         return res
+    reel = not exact and not code
+    if reel:                               # sold only under its reel / lead-free number: the same part (ecadlib.packing)
+        from .packing import same_but_packing
+        exact = same_but_packing(mpn, items, lambda i: i.get("componentModelEn"), lambda i: clean_maker(i.get("componentBrandEn", "")),
+                                 lambda i: i.get("componentSpecificationEn"), maker)
     from .altium_export import lands_differ
     land = str(package or "").strip()
 
@@ -586,6 +591,8 @@ def pick_listing(items, mpn, res, code="", maker="", package=""):
                 makers.setdefault(maker_key(m) or m.upper(), m)
         res.package = best.get("componentSpecificationEn", "")
         res.extra = {"library_type": best.get("componentLibraryType"), "makers": sorted(makers.values())}
+        if reel:
+            res.extra["listed_as"] = clean_text(best.get("componentModelEn"), 60)
         desc = describe(best.get("describe") or best.get("description"))
         if desc:                           # JLCPCB/LCSC's description of the part (a category + package says too little)
             res.extra["description"] = desc
@@ -699,13 +706,23 @@ class LCSCSearch(Provider):
             code = _lcsc_code(c.get("lcsc"))
             if code and want and norm_mpn(c.get("mfr")) == want and code not in rows:
                 rows[code] = c
+        others = []
+        if not rows:                       # sold only under its reel / lead-free number (ecadlib.packing)? Its LCSC page
+            from .packing import maybe_packing      # names the maker, whose codes decide (pick_listing)
+            for c in comps:
+                code, model = _lcsc_code(c.get("lcsc")), c.get("mfr")
+                if code and want and norm_mpn(model).startswith(want) and code not in rows:
+                    if maybe_packing(mpn, model):
+                        rows[code] = c
+                    else:
+                        others.append({"componentModelEn": model})
         if not rows:
             res.found = False
             return res
         items, unread, notes = [], 0, []
         for n, (code, c) in enumerate(rows.items()):
             d, err = self.detail(code) if n < self.DETAIL_CAP else (None, "")
-            if d and norm_mpn(d["componentModelEn"]) != want:     # LCSC's page names another part: not this listing
+            if d and norm_mpn(d["componentModelEn"]) != norm_mpn(c.get("mfr")):     # LCSC's page names another part: not this listing
                 notes.append(f"{code} is {d['componentModelEn'] or 'another part'} on LCSC, not {mpn}: not used")
                 continue
             if d and not d["componentBrandEn"]:                    # a page naming no maker: its maker is not known
@@ -722,7 +739,7 @@ class LCSCSearch(Provider):
             res.found = False
             res.extra = {"note": "; ".join(notes)[:300]} if notes else {}
             return res
-        pick_listing(items, mpn, res, maker=line.get("manufacturer") or "", package=bom_land(line))
+        pick_listing(items + others, mpn, res, maker=line.get("manufacturer") or "", package=bom_land(line))
         if res.found and unread:         # a listing whose maker is not known may be a clone's: the makers read are
             if len(items) > 1:           # not all of them (triage treats the part as sold by several, naming none)
                 res.extra["makers_partial"] = True
@@ -782,6 +799,8 @@ def from_part_info(info, res):
             res.extra["note"] = clean_text(info.note, 300)
         return res
     res.mpn, res.manufacturer, res.url = info.mpn, info.manufacturer, info.url
+    if getattr(info, "listed_as", ""):     # the same part under its reel number: said on the line (bom_triage)
+        res.extra["listed_as"] = clean_text(info.listed_as, 60)
     if getattr(info, "makers", None):      # every maker the source lists the exact MPN under (bom_triage's maker fill)
         res.extra["makers"] = [clean_maker(m) for m in info.makers]
     specs = getattr(info, "specs", {}) or {}
