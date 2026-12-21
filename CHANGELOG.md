@@ -7,6 +7,40 @@ a minor release may change command-line options and file formats.
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-21
+
+The first release since 0.4.1, with four weeks of work from `main` (145 changes merged, PRs #281 to #436). It is
+patch-numbered like 0.4.1, because 0.5.0 is kept for the proven BOM-to-Altium 365 flow; it does remove a few
+commands and change a few defaults, listed under *Changed defaults* and *Removed* below.
+
+**Why upgrade.** The datasheet reads no longer need an API key: Claude Code, Claude Desktop or Codex read them for
+free over MCP, with the same checks as a paid read. And there is now a real-part scoreboard on every pull request.
+On its 30 real parts (the reads your assistant made of a 12 December BOM, replayed offline) this release builds and
+releases 3 parts right, releases 0 wrong, holds 15 whose read was right for a person's look, and builds 12 not at
+all. That is a measurement on that set, not a promise for your BOM: check parts before you build a board with them.
+
+**Highlights.**
+
+- Free datasheet reads over MCP: your assistant reads the pages ecadlib picks, answers in a fixed format, and
+  ecadlib checks and builds the part. `put_datasheet` hands over a PDF ecadlib could not download.
+- Two agreeing free reads release a part, flagged as not checked by a person; where the PDF's text has no pin
+  table, the pin drawing check comes first.
+- Add ecadlib to Claude Desktop, Claude Code or Codex from the setup page in one click, or as a `.mcpb` extension.
+- Over MCP the person approves, never the assistant: sign-offs, release anyway and paid runs open ecadlib's page.
+- The real-part scoreboard (`ecadlib eval scoreboard`) runs on every pull request.
+- Old Excel `.xls` and HTML BOM pages are read.
+- About 160 fixes.
+
+**Changed defaults:**
+
+- EasyEDA is asked last (`kicad, standard, datasheet, easyeda`), so more parts are read from their datasheet first.
+- A package that only the BOM names is held until a part search or the part number confirms it: on a run with no
+  DigiKey or Mouser key, expect fewer ready parts.
+- With your assistant reading, two agreeing reads release a part instead of waiting for a person
+  (`[datasheet] agreeing_reads = "hold"` brings the old rule back).
+- Removed: the shared parts store, automatic crash reports, upkeep's GitHub / GitLab publishing and `[notify]`
+  webhooks, and the `ecadlib dblib` command (use `ecadlib dblib-sync`). Old settings files still load.
+
 ### Added
 
 - **Real-part scoreboard, run on every PR.** `ecadlib eval scoreboard` replays real recorded datasheet reads (your
@@ -205,6 +239,17 @@ From the 2026-11-23 code review. None of these was seen being used.
   datasheet hosts and the crash-report store; the address hash is keyed.
 
 ### Fixed
+
+- **A do-not-fit line gets a free read from your assistant** (#440). A line at quantity 0 skipped the datasheet read so
+  no paid read was spent on it, which also skipped your assistant's free read: the ESP32-C3FH4 at quantity 0 was told
+  a read would be listed and none ever was. A paid reader still skips it. A password-protected PDF handed to
+  `put_datasheet` is now refused with a plain message instead of "FileNotDecryptedError".
+- **An image-only drawing page under the running header is sent to the read** (#439). TI's TPS2120YFPR package
+  outline is a picture with only the page header and footer as text, so it was not taken as a drawing page and the
+  read had no body size or ball diameter.
+- **`put_datasheet` no longer promises a read that never comes** (#438). For a part already built from a standard or
+  KiCad land (the MMPC0402-1R0MT 0402 inductor) it said a read would be listed; it now says no read is asked, why the
+  part is held, and that comparing it with the datasheet is up to you.
 - The datasheet text check now reads a pin-table row that names a range of pins ("1I0 to 4I0  2, 5, 11, 14", only when the names and numbers match one for one and rise in order), a row glued to the end of the line above it ("...as possible.IO2 5 2"), and a table that runs onto the next page with one column per package when its header names this part's package; such parts can now be confirmed instead of held.
 - An unread housing outline is not an unread hole. A read of the RM51-3021-85-1012 relay listed its pad table's body (where the housing sits around the pins) as not clearly dimensioned, and that was taken to mean the hole sizes were unread, so the part was held as printing no hole size although its drawing prints 4 x 1.3 mm holes. Only the pad table itself, or a part of it other than its body, outline or housing, now counts as the holes left unread; the relay is still held, for the right reason (the drawing prints the hole but no pad size). MCP test 2026-12-15.
 - A DIP with a pin place left out is a plain DIP. ST's VIPER06XN (DIP-7: a DIP-8 with pin 6 left out for the high-voltage gap, KiCad's DIP-8-N6_W7.62mm) was held three times on a right read: "pins missing ['6']", "name DIP-8-N6_W7.62mm says 8 pins, pin_count is 7", and then a build failure because KiCad's DIP holes went only into a table numbered 1..N. The pin and name checks now take the read's own pad-table numbers, and each pin is placed by its number in the full DIP (pads 1-5, 7 and 8 at KiCad's places, 1.6/0.8 mm). This holds only when the part says the place is left out: KiCad's -N suffix (DIP-8-N6), an odd DIP count (DIP-7) or a note that the pin is removed or omitted; a plain DIP-8 read that drops a pin is still held. MCP test 2026-12-12.
@@ -1486,7 +1531,8 @@ The first release since 0.3.1. It writes files 0.3.1 cannot read (librarian_stat
 - Initial prototypes: IPC-7351B footprint generator driven by `package_schema.json`, BOM triage
   against local KiCad libraries and public part sources, and Altium Database Library (DbLib) export.
 
-[Unreleased]: https://github.com/oliBrowne/PCBLIVINGLIBRARY/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/oliBrowne/PCBLIVINGLIBRARY/compare/v0.4.2...HEAD
+[0.4.2]: https://github.com/oliBrowne/PCBLIVINGLIBRARY/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/oliBrowne/PCBLIVINGLIBRARY/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/oliBrowne/PCBLIVINGLIBRARY/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/oliBrowne/PCBLIVINGLIBRARY/compare/v0.3.0...v0.3.1
