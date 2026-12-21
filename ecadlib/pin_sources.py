@@ -404,17 +404,26 @@ def _other_titles(lines, part):
     return out
 
 
+_TYPE_CELL = re.compile(r"(?i)^(?:I|O|P|G|A|D|S|I/O|IO|AI|AO|DI|DO|DIO|PWR|GND|OD|[-\u2013\u2014])$")     # a pin table's type column
+
+
 def _second_names(text, col, pins, part=None):
     """The rows of a page's text (pin_text._rows) that give one of this symbol's pin numbers, in number column `col`,
     the name of ANOTHER of the symbol's pins as the row's own name (its leading words), as ['N NAME']: the rows of a
     second table (another package's, another device's) that the page prints beside or below the one the pins agreed
     with. Rows under a pin-table title that names only other devices are that device's (_other_titles), told apart
-    by the title. A number in a sentence ('3 V VDD supply') names no row."""
+    by the title. A number in a sentence ('3 V VDD supply') names no row.
+    The row's name is another pin's too when only its class is (VI / VO read from a table that prints IN / OUT: the
+    sibling's table prints them the other way round; pin_text.loose_names), after a type cell ('1 I IN+'), and when
+    the row calls a pin the symbol names not connected ('4 NC' of the fixed version over '4 FB' of the adjustable)."""
     at, own = [], {}
     rows, lines = PT._rows(text, at), PT._joined_lines(text)
     for n, nm in pins:
         if PT.norm_name(nm) and not PT.NC.match(str(nm or "").strip()):
             own.setdefault(PT.norm_name(nm), set()).add(str(n).strip())
+    loose = PT.loose_names([(n, nm) for n, nm in pins if PT.norm_name(nm) in own])
+    classes = {PT.loose_class(nm): PT.norm_name(nm) for _, nm in pins if PT.norm_name(nm) in loose and PT.loose_class(nm)}
+    named = {n for ns in own.values() for n in ns}
     numbers = {str(n).strip() for n, _ in pins}
     other = _other_titles(lines, part) if part else {}
     out = []
@@ -422,8 +431,15 @@ def _second_names(text, col, pins, part=None):
         if col >= len(nums) or not nums[col][1]:
             continue
         words = cells[:nums[0][0]] or cells[nums[-1][0] + 1:][:3]
-        lead = {PT.norm_name("".join(words[:j])) for j in range(1, min(len(words), 3) + 1)} & set(own)
-        if not lead or other.get(max((t for t in other if t < li), default=-1)):
+        if len(words) > 1 and _TYPE_CELL.match(words[0]) and PT.norm_name(words[0]) not in own:
+            words = words[1:]
+        spelt = ["".join(words[:j]) for j in range(1, min(len(words), 3) + 1)]
+        lead = {PT.norm_name(w) for w in spelt} & set(own) or {classes[c] for c in map(PT.loose_class, spelt) if c in classes}
+        if other.get(max((t for t in other if t < li), default=-1)):
+            continue
+        if not lead:
+            if any(PT.NC.match(w) for w in spelt):
+                out += [f"{n} NC" for n in PT._numbers(nums[col][1]) if n in named]
             continue
         out += [f"{n} {sorted(lead)[0]}" for n in PT._numbers(nums[col][1])
                 if n in numbers and not any(n in own[nm] for nm in lead)]
