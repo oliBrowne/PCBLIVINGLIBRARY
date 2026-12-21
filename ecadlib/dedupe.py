@@ -1,6 +1,6 @@
 """Find duplicate parts across a plan and the libraries you already have; optionally merge plan references.
 
-    python3 -m ecadlib.dedupe out/librarian/plan.json [--lib out/altium_models --lib out/altium/ecadlib_sqlite.DbLib ...]
+    python3 -m ecadlib.dedupe out/librarian/plan.json [--lib out/altium_models --lib out/altium/ecadlib.DbLib ...]
         [--a365 out/a365_state.json] [--config dedupe.json] [--keep NAME] [--merge [--kinds mpn,footprint,symbol]]
         [--bom BOM.csv] [-o out/librarian/dedupe]
     (or: ecadlib dedupe PLAN ...)
@@ -658,8 +658,6 @@ def merge(items, groups, base, kinds=("mpn", "footprint", "symbol"), who="ecadli
         if g["kind"] == "mpn":
             for m in g["members"][1:]:
                 it = by.get(m["name"])                       # the plan item of that name, whatever origin ranked first
-                if it and it.get("a365") and it.get("status") == "existing":
-                    it = None                                # a workspace component: reported, never rewritten
                 mapping.append({"kind": "part", "from": m["name"], "to": keeper["name"], "file": "",
                                 "parts": m["name"] if it else "", "note": "" if it else f"{m['origin']} entry: not changed"})
                 if it and it["name"] != keeper["name"]:

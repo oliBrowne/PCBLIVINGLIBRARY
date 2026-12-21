@@ -1,99 +1,14 @@
-"""Review 2026-11-23, Group 2 (security and privacy), items 2.5, 2.9 and 2.6:
-  2.5 the crash-report endpoint (api/crash-report.js): no word of the sender's choice in a public issue, one address
-      cannot use up everyone's allowance, a store failure locks no address out; the client sends what it accepts;
-  2.9 the privacy texts (PRIVACY.md, site/privacy.html) name every host ecadlib's code asks, and the address hash
-      is keyed;
+"""Review 2026-11-23, Group 2 (security and privacy), items 2.9 and 2.6:
+  2.9 the privacy texts (PRIVACY.md, site/privacy.html) name every host ecadlib's code asks;
   2.6 the KiCad window, the Altium runner and ecadlib itself never start a program found in the current / project
       folder.
-The endpoint checks need node (skipped without it)."""
-import importlib.util, json, shutil, subprocess
+(2.5, the automatic crash-report endpoint, was removed with that endpoint on 2026-12-15.)"""
+import json, subprocess
 from pathlib import Path
 
 from tests.fixtures_lite import lite
-from ecadlib import bugreport as B
 
 ROOT = Path(__file__).resolve().parent.parent
-ENDPOINT = ROOT / "api" / "crash-report.js"
-
-
-def _node():
-    node = shutil.which("node")
-    if not node:
-        print("      (node not installed: skipped)")
-    return node
-
-
-def _load(path, name):
-    spec = importlib.util.spec_from_file_location(name, path)
-    m = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(m)
-    return m
-
-
-# ------------------------------------------------------------------ 2.5 the endpoint
-def test_25_endpoint_free_text_limits_and_store_failure():
-    node = _node()
-    if not node:
-        return
-    r = subprocess.run([node, str(ROOT / "tests" / "security1123_endpoint_check.js")], capture_output=True, text=True,
-                       timeout=120)
-    assert r.returncode == 0, r.stdout + r.stderr
-
-
-def test_25_the_list_of_error_names_has_pythons_ecadlibs_and_the_libraries():
-    allow = json.loads((ROOT / "api" / "_crash-report-allow.json").read_text(encoding="utf-8"))
-    errors = set(allow["errors"])
-    for name in ("KeyError", "RulesError", "JSONDecodeError", "CalledProcessError", "TimeoutExpired", "BadZipFile", "URLError"):
-        assert name in errors, name
-    m = _load(ROOT / "scripts" / "build_crash_report_allow.py", "allow1123")
-    got = m.library_errors({"json", "subprocess", "no_such_module_1123"})
-    assert {"JSONDecodeError", "CalledProcessError"} <= got and all(m.ERROR_NAME.fullmatch(n) for n in got)
-
-
-def test_25_client_sends_the_system_in_a_fixed_form_and_the_endpoint_keeps_the_same():
-    forms = {"Linux-6.8.0-45-generic-x86_64-with-glibc2.39": "Linux-6.8", "Windows-11": "Windows-11",
-             "Windows-10-10.0.19045-SP0": "Windows-10", "Windows-2022Server": "Windows-2022Server",
-             "Windows-8.1": "Windows-8.1", "macOS-14.5-arm64-arm-64bit": "macOS-14.5", "macOS-15.1": "macOS-15.1",
-             "Linux-buildhost.acme-corp.example": "Linux", "Linux": "Linux", "Darwin-23.5.0": "Other-unknown",
-             "Call Jane 555": "Other-unknown", "": "Other-unknown", None: "Other-unknown"}
-    for text, want in forms.items():
-        assert B.payload({"os": text})["os"] == want, text
-    node = _node()
-    if not node:
-        return
-    js = ("const ep=require(process.argv[1]);let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{"
-          "console.log(JSON.stringify(JSON.parse(d).map(o=>[ep.validate({schema:1,version:'0.4.1',installed:'pip',"
-          "python:'3.12.1',where:'triage',error:'KeyError',frames:[],os:o}),ep.osForm(o)])))})")
-    sent = sorted(set(forms.values()))
-    r = subprocess.run([node, "-e", js, str(ENDPOINT)], input=json.dumps(sent), capture_output=True, text=True, timeout=60)
-    assert r.returncode == 0, r.stdout + r.stderr
-    for o, (bad, kept) in zip(sent, json.loads(r.stdout)):
-        assert bad is None and kept == ("Other" if o == "Other-unknown" else o), (o, bad, kept)
-
-
-@lite
-def test_25_a_crash_with_a_made_up_error_class_is_filed_as_other_error(tmp_path, monkeypatch):
-    """What the client sends for an error class of the user's own code or an unknown library passes the endpoint's
-    checks, and the public issue says OtherError."""
-    node = _node()
-    if not node:
-        return
-    monkeypatch.setenv("ECADLIB_HOME", tmp_path)
-
-    class AcmeRadarBoardSecretError(Exception):
-        pass
-    try:
-        raise AcmeRadarBoardSecretError("x")
-    except Exception as e:
-        B.record("triage", e)
-    p = B.payload(B.latest())
-    js = ("const ep=require(process.argv[1]);let d='';process.stdin.on('data',c=>d+=c).on('end',async()=>{"
-          "const made=[];const gh={search:async()=>({items:[]}),create:async(t,b)=>{made.push(t+b);return{number:1}},"
-          "released:async()=>true};const r=await ep.handle(JSON.parse(d),gh);console.log(JSON.stringify([r.status,made]))})")
-    r = subprocess.run([node, "-e", js, str(ENDPOINT)], input=json.dumps(p), capture_output=True, text=True, timeout=60)
-    assert r.returncode == 0, r.stdout + r.stderr
-    status, made = json.loads(r.stdout)
-    assert status == 201 and len(made) == 1 and "OtherError" in made[0] and "Acme" not in made[0], (status, made)
 
 
 # ------------------------------------------------------------------ 2.9 the privacy texts
@@ -130,15 +45,6 @@ def test_29_privacy_texts_name_every_host_the_part_searches_and_downloads_ask():
         gone = sorted(h for h in hosts if h not in t)
         assert not gone, f"{f} does not name {gone}"
         assert "third party" in t and "no key" in t, f     # whose server jlcsearch is; that it runs with no key set
-
-
-def test_29_privacy_texts_say_what_the_address_hash_is_and_where_it_is_kept():
-    for f, t in _privacy_texts().items():
-        assert "one-way hash" not in t, f                    # a plain hash of an IPv4 address can be reversed
-        assert "keyed hash" in t and "Upstash" in t and "IPv4" in t and "one day" in t, f
-        assert "OtherError" in t, f
-    js = ENDPOINT.read_text(encoding="utf-8")
-    assert "createHmac" in js and 'createHash("sha256").update(`crash-report|' not in js
 
 
 # ------------------------------------------------------------------ 2.6 nothing is started from the project folder
@@ -218,7 +124,8 @@ def test_26_kicad_window_never_takes_a_program_from_the_project_folder(tmp_path,
 @lite
 def test_26_ecadlib_never_starts_a_git_that_lies_in_the_current_folder(tmp_path, monkeypatch):
     import os
-    from ecadlib import approvals, progpath as PP, upkeep, altium_dblib_sync as DS, pdf_render
+    import subprocess
+    from ecadlib import approvals, progpath as PP, altium_dblib_sync as DS, pdf_render
     proj = _received_project(tmp_path)
     _program_file(proj, "svn", "gh", "pdftoppm", "tasklist", "powershell")
     marker = tmp_path / "ran.txt"
@@ -237,7 +144,7 @@ def test_26_ecadlib_never_starts_a_git_that_lies_in_the_current_folder(tmp_path,
         assert "git" in str(e)
     assert PP.resolved([str(proj / "git"), "x"]) == [str(proj / "git"), "x"]      # a path someone gave is theirs
     assert approvals._git("user.name") == ""
-    assert upkeep.default_runner(["git", "--version"])[0] == 127 and upkeep.default_runner(["gh", "--version"])[0] == 127
+    # upkeep's git / gh runner and store-repo's git both went on 2026-12-15: approvals' git (above) is the one left
     assert DS.run_cmd(["svn", "info"]).returncode == 127
     assert pdf_render._pdftoppm() is None
     assert not marker.exists(), marker.read_text()
@@ -246,8 +153,8 @@ def test_26_ecadlib_never_starts_a_git_that_lies_in_the_current_folder(tmp_path,
     got = PP.find("git")
     if got:
         assert os.path.isabs(got) and os.path.dirname(os.path.realpath(got)) != os.path.realpath(str(proj)), got
-        code, out, _ = upkeep.default_runner(["git", "--version"])
-        assert code == 0 and "planted" not in out, out
+        out = subprocess.run(PP.resolved(["git", "--version"]), capture_output=True, text=True, timeout=10).stdout
+        assert "planted" not in out and out.startswith("git version"), out
     assert not marker.exists(), marker.read_text()
 
 

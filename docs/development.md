@@ -169,6 +169,15 @@ python -m ecadlib eval golden                   # rebuild testpack / demo / pack
 python -m ecadlib eval golden --update [--group specs]   # deliberate change: rewrite ecadlib/eval/golden/*.txt, commit
 ```
 
+**Scoreboard** (CI job `scoreboard`, `ecadlib/eval/scoreboard.py`): `python -m ecadlib eval scoreboard [--update]`
+replays REAL recorded reads (your assistant's, the 12 December 30-part BOM, `ecadlib/eval/realparts/e2e-1212/`: the
+BOM, every recorded answer with its pages, each PDF's link and SHA-256; no PDF) offline in two passes (as shipped, and
+the first read alone with the cross-check off), scores every part against KiCad's library (`truth.json`, pinned
+commits; unverified truth where KiCad has none) and fails only when a part released and right in
+`ecadlib/eval/baselines/realparts-e2e-1212.json` is now wrong or a part is newly released and wrong. About 6 s.
+`--pdfs DIR` / `--fetch-pdfs` give it the PDFs (matched by SHA-256; report only, minutes). Results:
+[docs/benchmark.md](benchmark.md#real-part-scoreboard-every-pr-offline-free).
+
 **Gate** (CI job `accuracy-gate`, Python 3.11 and 3.13): `eval run` on all 331 cases with sources `standard,datasheet`,
 no network (every request refused and counted) and no keys, the datasheet step answered from the committed replay pack
 `ecadlib/eval/replay/kicad-v1.json.gz` (154 KB, one gzip JSON). The pack is **synthetic**, not a model's reading: the
@@ -240,7 +249,6 @@ python3 -m tests.test_offline                               # 11/11 ok (incl. Al
 python3 -m ecadlib.bom_triage examples/sample_bom.csv --lib examples/kicad_lib --lib out/footprints -o out/triage_sample_bom
 python3 -m ecadlib.bom_triage examples/sample_bom.csv --lib examples/kicad_lib --lib out/footprints \
         --providers digikey,mouser,nexar,snapmagic,samacsys -o out/triage_sample_bom_stub_providers_only
-python3 -m ecadlib.altium_export examples/sample_bom.csv --triage out/triage_sample_bom.csv -o out/altium --draft   # unchecked skeleton; a plan.json ships only release-checked parts
 export SOURCE_DATE_EPOCH=1791936000                         # reproducible PcbLib dates
 python3 -m ecadlib.altium_lib pcblib ecadlib/package_specs/*.json -o out/altium_models/PcbLib
 python3 -m ecadlib.altium_lib schlib examples/symbols/*.json -o out/altium_models/SchLib

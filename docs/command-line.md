@@ -7,7 +7,7 @@ On this page:
 * [First run: `ecadlib init` setup, `ecadlib demo`, and a consistent CLI (`firstrun.py`, `clihelp.py`)](#first-run-ecadlib-init-setup-ecadlib-demo-and-a-consistent-cli-firstrunpy-clihelppy)
 * [Command-line conveniences: `doctor`, `status`, `completion`, `--json`, environment defaults](#command-line-conveniences-doctor-status-completion---json-environment-defaults)
 * [Easy setup: the Windows installer, the setup page and stored keys](#easy-setup-the-windows-installer-the-setup-page-and-stored-keys)
-* [Connections to other tools: notifications, GitLab, plugins](#connections-to-other-tools-notifications-gitlab-plugins)
+* [Connections to other tools: plugins](#connections-to-other-tools-plugins)
 * [One voice: `messages.py`, `reports.py` and `docs/ui-voice.md`](#one-voice-messagespy-reportspy-and-docsui-voicemd)
 
 ## First run: `ecadlib init` setup, `ecadlib demo`, and a consistent CLI (`firstrun.py`, `clihelp.py`)
@@ -61,12 +61,11 @@ ecadlib status [--workspace W] [--json]                           one screen abo
 ecadlib completion bash|zsh|fish                                  shell completion script
 ```
 
-* **doctor** prints one line per check, each OK / WARN / FAIL with a fix: Python version (3.10 warns when neither tomllib nor tomli can read TOML), the core packages (FAIL when missing), the optional packages (WARN; when several are missing the first hint adds `pip install "ecadlib[all]"`, which installs them all), `pdftoppm`, `kicad-cli` and `git` (WARN), which API keys are set (variable **names** only, never values; the names follow `[datasheet] api_key_env` and `[agent] github_token_env`), the rules file in use and whether it is valid (an error names `file:line`), the workspace (exists, writable: a temporary probe file is created and removed) and the `--lib` folders, and the Altium menu's `command=` (`--altium-menu INI`, the menu's `ecadlib_menu.ini` or its folder: the program it names must run `ecadlib --version`; the workspace checked is then the ini's `workspace=`). Also `Workspace.doctor()` and the MCP tool `doctor`.
+* **doctor** prints one line per check, each OK / WARN / FAIL with a fix: Python version (3.10 warns when neither tomllib nor tomli can read TOML), the core packages (FAIL when missing), the optional packages (WARN; when several are missing the first hint adds `pip install "ecadlib[all]"`, which installs them all), `pdftoppm` and `kicad-cli` (WARN), which API keys are set (variable **names** only, never values; the names follow `[datasheet] api_key_env`), the rules file in use and whether it is valid (an error names `file:line`), the workspace (exists, writable: a temporary probe file is created and removed) and the `--lib` folders, and the Altium menu's `command=` (`--altium-menu INI`, the menu's `ecadlib_menu.ini` or its folder: the program it names must run `ecadlib --version`; the workspace checked is then the ini's `workspace=`). Also `Workspace.doctor()` and the MCP tool `doctor`.
 * **status** summarises a workspace without creating or changing anything: parts per librarian plan (ready, held, waiting for sign-off, duplicates), uploaded BOMs, the last triage, the last upkeep run, how parts fared in review, and what to run next. A damaged file is named under WARN and skipped. Exit 1 when the workspace does not exist. Also `Workspace.status()` and the MCP tool `workspace_status`.
 * **completion** builds the script from each command's own argparse parser (commands, subcommands, options, fixed choices), so it always matches the installed version: `mkdir -p ~/.local/share/bash-completion/completions && ecadlib completion bash > ~/.local/share/bash-completion/completions/ecadlib` (a new account has no such folder yet, and a shell redirect does not make one), `source <(ecadlib completion zsh)` (uses zsh's `bashcompinit`), `mkdir -p ~/.config/fish/completions && ecadlib completion fish > ~/.config/fish/completions/ecadlib.fish`.
 * **Errors:** a missing file, bad JSON, an unreadable table, a missing package, no permission or a bad `ecadlib.toml` print one line and a hint (exit 2) instead of a traceback; anything else prints `internal error (...)` (exit 1). `--debug` anywhere on the line, or `ECADLIB_DEBUG=1`, shows the full traceback.
-* **Bug reports:** an `internal error` (and an unexpected error in the web UI, the MCP server or the Altium / KiCad menu) is saved in `crashes/` in ecadlib's config folder (`%APPDATA%\ecadlib` on Windows, `~/.config/ecadlib` on Linux, `~/Library/Application Support/ecadlib` on macOS; the newest 20), with API keys, tokens, e-mail addresses, the user name, the company in an Altium 365 address and the home folder blanked out. `ecadlib report-bug` prints the newest one and offers to open a GitHub issue filled in with it plus the ecadlib, OS and Python versions; nothing is sent until you open that link (the text travels to GitHub inside it, so GitHub can show it to you) and it becomes a public issue only when you press Submit. `--print` only prints the text and the link, `--yes` opens GitHub without asking, `--list` lists the saved errors, `--clear` deletes them. The web UI's **Report a bug** button does the same.
-* **Automatic crash reports (opt-in):** after the first `internal error`, a terminal asks once whether to send reports automatically; the setup page has the same switch, and `ecadlib report-bug --auto on|off|status` sets or shows it. With it on, each bug (at most 10 a day) sends only the error's type, the lines of ecadlib's own code it went through, where in ecadlib it happened and the versions (never the message) to the project's endpoint (`api/crash-report.js` on the site), which files one public GitHub issue per distinct crash, labelled `auto-report`. `ECADLIB_NO_CRASH_REPORTS=1` or `DO_NOT_TRACK=1` turns it off whatever the setting; `ECADLIB_REPORT_URL` points it at another endpoint.
+* **Bug reports:** ecadlib never sends a report on its own. An `internal error` (and an unexpected error in the web UI, the MCP server or the Altium / KiCad menu) is saved in `crashes/` in ecadlib's config folder (`%APPDATA%\ecadlib` on Windows, `~/.config/ecadlib` on Linux, `~/Library/Application Support/ecadlib` on macOS; the newest 20), with API keys, tokens, e-mail addresses, the user name, the company in an Altium 365 address and the home folder blanked out. `ecadlib report-bug` prints the newest one and offers to open a GitHub issue filled in with it plus the ecadlib, OS and Python versions; nothing is sent until you open that link (the text travels to GitHub inside it, so GitHub can show it to you) and it becomes a public issue only when you press Submit. `--print` only prints the text and the link, `--yes` opens GitHub without asking, `--list` lists the saved errors, `--clear` deletes them. The web UI's **Report a bug** button does the same.
 * **Environment defaults** (a flag on the command line always wins): `ECADLIB_LIB` = `--lib` (several folders separated by `:`, `;` on Windows) for `triage`, `librarian`, `resolve`, `kicad-export`, `mcp`, `ui` and `doctor`; `ECADLIB_WORKSPACE` = `--workspace` for `mcp`, `ui`, `visual-check`, `doctor`, `status` and `review` (with neither set nor [setup] workspace, the workspace chosen on the setup page is the default when there is no `./ecadlib_workspace`; for `mcp` it is the default even when there is one, and `./ecadlib_workspace` is used only when the setup page was never saved, so what an assistant asks waits on the page the desktop app shows, and `workspace_info` says where the workspace came from (see [mcp.md](mcp.md#which-workspace-and-opening-the-page)); `librarian` and `triage` without `-o` write into that same workspace, under `librarian/<BOM name>` and `reports/triage_<BOM name>`, so `status` and the web UI see the result, and into `out/librarian` / `out/triage` only when there is none) (not for `upkeep` / `upstream`, where `--workspace` is an Altium 365 URL); `ECADLIB_CONFIG` = the rules file wherever ecadlib searches for `ecadlib.toml` (an explicit `--rules` and a workspace's own `ecadlib.toml` still come first). Without it `ecadlib.toml` is found by walking up from the working folder (unchanged).
 * **Machine-readable output (`--json`)**, one JSON object on stdout, nothing else; the keys below are stable (new keys may be added):
   * `triage --json`: `{"bom", "lines", "mapping", "counts": {status: n}, "rows": [{"line", "designator", "qty", "mpn", "manufacturer", "lcsc", "value", "package", "status", "local_symbol", "local_footprint", "src", "src_symbol", "src_footprint", "src_3d", "src_mpn", "notes"}], "reports": [md, csv]}`
@@ -151,56 +150,25 @@ For people who are used to installers, not terminals. The guide for them is `doc
   See [docs/api-keys.md](api-keys.md). `ecadlib keys set NAME` asks for the value without echoing it; `--stdin`
   reads it from standard input instead (scripts: `... | ecadlib keys set NAME --stdin`), so it never lands in the
   shell history.
-  `ecadlib keys allow NAME HOST` lets a key go to a server of your own (a model gateway, a self-hosted GitLab);
+  `ecadlib keys allow NAME HOST` lets a key go to a server of your own (a model gateway, for example);
   without it a key is sent only to the service it is for, whatever an `ecadlib.toml` says
   ([docs/models.md](models.md), "Where a key may go"). `--remove` takes it back; `keys list` shows what is allowed.
 * **The doctor on a fresh install** now shows only what matters. A key or tool for a feature you have not turned on
-  is OK ("only needed for ..."): pdftoppm for visual-check, git and GITHUB_TOKEN without an `[agent] github_repo`
-  (upkeep pull requests), NEXAR_TOKEN without an `[altium365]` workspace, kicad-cli when you only make Altium
+  is OK ("only needed for ..."): pdftoppm for visual-check, git (your name on sign-offs), NEXAR_TOKEN without an
+  `[altium365]` workspace, kicad-cli when you only make Altium
   libraries. The optional part-lookup services share one line. kicad-cli is also found in KiCad's install folder when it is not on PATH. The hints say
   `ecadlib keys set NAME` or the setup page instead of a Unix `export`.
 
 Code signing: the build signs the app and the installer with Azure Artifact Signing once the repository has the
 secrets and variables in `docs/code-signing.md`; until then it is unsigned. Still to do: macOS (a `.dmg` or `.pkg`).
 
-## Connections to other tools: notifications, GitLab, plugins
+## Connections to other tools: plugins
 
-**Notifications** (`ecadlib/notify.py`). With `[notify]` targets in `ecadlib.toml`, `ecadlib upkeep` posts when it finds new
-changes (`upkeep_changes`) and when a part goes EOL, NRND or last time buy (`lifecycle`), after a run that saved its
-state. Nothing is sent without targets.
-
-```toml
-[notify]
-retries = 3          # retried on 429, 5xx and network errors: backoff_s, then 2x, 4x; 60 s budget for all retries
-[[notify.targets]]
-name = "library-channel"
-type = "slack"                      # slack (incoming webhook) | teams (Teams workflow webhook) | json (generic POST)
-url_env = "SLACK_WEBHOOK_URL"       # the NAME of the environment variable; the URL itself never goes in the file
-events = ["upkeep_changes"]         # default: both
-[[notify.targets]]
-type = "json"
-url_env = "ERP_HOOK_URL"
-token_env = "ERP_HOOK_TOKEN"        # json only: Authorization: Bearer <value>
-events = ["lifecycle"]
-```
-
-Slack gets a `text` message, Teams an Adaptive Card message, and `json` gets
-`{source, event, title, text, lines, more, url, data, time}`. A failed post goes into the upkeep report
-(`rep["notify"]`) and the log, and the run carries on. Error messages name the target and host, never the URL.
-`ecadlib notify show` lists the targets and whether their variables are set. `ecadlib notify test [--event E]
-[--target NAME]` sends a test message.
-
-**GitLab** (`ecadlib/forge.py`). `ecadlib upkeep --gitlab issue|pr` opens the rolling issue or a merge request. It
-follows the GitHub path step for step: it finds the open MR by source branch (MRs from forks are ignored), updates it
-in place, opens a new MR when the old one was merged or closed, adds outcome notes and closes with `state_event=close`. The host is chosen by `[agent] git_host = "auto"`:
-GitLab when origin is on a `gitlab*` host or on the host of `gitlab_api`, otherwise GitHub, so nothing changes for
-GitHub users. Settings: `gitlab_api` (default `https://gitlab.com/api/v4`; for a self-hosted server, e.g.
-`https://git.example.com/api/v4`, including servers under a path), `gitlab_project` (`group/sub/name` or a numeric id;
-empty = taken from the origin remote) and `gitlab_token_env` (default `GITLAB_TOKEN`, needs api scope). In GitLab CI,
-`upkeep` reads `CI_PROJECT_PATH` and `CI_API_V4_URL` by default. Checked live against gitlab.com, read-only: the merge
-request list and get, issue list and project lookup, with the field names used (`iid`, `web_url`, `state`,
-`source_project_id`, `target_project_id`). Opening, editing and closing MRs and issues is only tested against a fake
-server, because there is no token in this sandbox.
+Upkeep's publishing (one rolling GitHub / GitLab issue, or a pull / merge request with `--apply`'s changes) and the
+`[notify]` webhooks (Slack, Teams, JSON) were removed on 2026-12-15. `ecadlib upkeep` writes its report
+(`.md` and `.json`) and posts nothing; `--github` and `--gitlab` are refused with a message saying so, and
+`ecadlib notify` says it was removed. An `ecadlib.toml` that still has `[notify]` or the old `[agent]` GitHub /
+GitLab keys loads: they are ignored, with a one-line note.
 
 **Plugins** (`ecadlib/plugins.py`). Part sources and exporters can be shipped as separate Python packages:
 
@@ -235,7 +203,7 @@ names or server paths.
   colours, light and dark, readable at phone width): held parts first with each reason and its next step, then parts
   waiting for sign-off, ready parts a person should double-check, duplicates, the ready table and the details.
 * Rewritten in the same voice: `release_check.md`, the datasheet reader's `<part>.review.md`, the parity report, the
-  eval `report.md`, the test pack's `CHECKLIST.md`, the upkeep notifications, `ecadlib doctor` (outcome,
+  eval `report.md`, the test pack's `CHECKLIST.md`, `ecadlib doctor` (outcome,
   then what to fix, what is optional, what is fine), the Altium menu and KiCad plugin dialogs, the `init` questions and
   MCP errors. Workspace `librarian_run` rows carry `word` and `says`, `held_parts` carries `reasons`.
 * Checked by `tests/test_messages.py` (every code has a sentence; a new release-check rule, footprint-check error,

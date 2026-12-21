@@ -29,16 +29,17 @@ shared with a held part (two resistors on one Resistor.SchLib) is held with it, 
 recorded release. A proposal rejected before is held again without asking.
 
 Writers (WRITERS) have a mode: `gate` (the rules above), `restyle` (style apply: may only produce cosmetic changes;
-anything else is held as a bug), `observe` (a365 pull: the workspace released it; recorded, never held) and `publish`.
+anything else is held as a bug), `observe` (the parked a365 pull: the workspace released it; recorded, never held; no writer uses it now) and `publish`.
 tests/test_change_control.py fails when a module that writes library files is not in WRITERS or does not use the gate.
 
 Released means: a ledger head exists. The first revision is recorded when a part passes the release check (status
-ready) or comes from the workspace (status existing); a part released before change control existed is adopted as it
+ready); a part released before change control existed is adopted as it
 is on disk when a writer first opens the folder (begin), before anything is rewritten."""
 import json, os, re
 from pathlib import Path
 
 from . import change_diff as CD, fingerprint as FP, ledger as LG
+from .holds import CHANGE_HOLD
 from . import __version__
 from .cliutil import shell_word
 
@@ -47,7 +48,7 @@ POLICY = {"identity": "hold", "electrical": "hold", "geometry_major": "hold", "g
           "approvers": 1, "a365_transition": "", "unlisted": "hold"}
 ALLOWED = {"identity": ("hold", "warn"), "electrical": ("hold", "warn")}
 CLASS_KEY = {c: c.replace("-", "_") for c in CD.CLASSES}
-RELEASED_STATUSES = ("ready", "existing")
+RELEASED_STATUSES = ("ready",)
 REBUILDERS = ("librarian",)                 # writers that build parts from their sources again
 # what a librarian run says of a part whose datasheet it did not read this time (librarian.Run): no key, --offline, a
 # read queued or priced and not sent. Only then is a lost symbol / footprint "not built again" rather than "built and
@@ -111,10 +112,6 @@ NOT_LIBRARY_WRITERS = {
     "ecadlib.review_cli": "release anyway (status only); its choices go through ecadlib.resolve (gated)",
     "ecadlib.change_cli": "ecadlib part: the gate's own approve / reject / revert",
     "ecadlib.change_gate": "the gate itself",
-    "ecadlib.store_record": "shared store record files (JSON) in the folder a person names; library files go through the "
-                            "librarian (gated)",
-    "ecadlib.store_cli": "ecadlib store share / get: record files in the folder a person names, never library files",
-    "ecadlib.store_repo": "the shared store's own repository (record files), not a library",
     "ecadlib.upkeep": "upkeep --apply reconverts through change_gate.guarded_rewrite (writer upstream-update)",
 }
 
@@ -1004,9 +1001,9 @@ class Guard:
         prop = self._propose(t)
         it["change"] = held_block(prop, self.ledger)
         it["status"] = "held"                  # not released (no revision yet): publishers leave it out
-        why = (f"change control: new part with the MPN of released {twin['part']} r{twin['revision']} "
+        why = (f"{CHANGE_HOLD} new part with the MPN of released {twin['part']} r{twin['revision']} "
                f"({CD.summary(changes)}); a person approves it: ecadlib part show")
-        it["hold_reasons"] = [h for h in it.get("hold_reasons") or [] if not h.startswith("change control:")] + [why]
+        it["hold_reasons"] = [h for h in it.get("hold_reasons") or [] if not h.startswith(CHANGE_HOLD)] + [why]
         return {"part": it["name"], "action": "hold", "revision": None, "twin": twin,
                 "summary": f"new part with the MPN of released {twin['part']} r{twin['revision']}: {CD.summary(changes)}",
                 "changes": [{"class": c["class"], "text": c["text"]} for c in changes], "rejected": bool(t["rejected"]),
@@ -1372,7 +1369,7 @@ def preview_unsettled(folder, items, rules=None):
             out[it["name"]] = CD.summary(changes)
             it["status"] = "held"
             it["hold_reasons"] = list(it.get("hold_reasons") or []) + [
-                f"change control: an edit not yet settled ({out[it['name']]}) will be held for approval; the released "
+                f"{CHANGE_HOLD} an edit not yet settled ({out[it['name']]}) will be held for approval; the released "
                 f"revision r{head['revision']} is what a publish sends"]
     return out
 

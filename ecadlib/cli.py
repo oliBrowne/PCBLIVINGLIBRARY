@@ -20,7 +20,6 @@ Every other command:
     ecadlib fp-edit   PLAN --part P show|rename OLD=NEW|same-net A,B|hole [MM]|undo   fix a held part's pad table by hand
     ecadlib footprint-bench [--offline]           compare generated footprints with KiCad's official ones, pad by pad
     ecadlib eval      run|compare|sets|show ...   accuracy test set: run the pipeline on known parts, pass rate and cost
-    ecadlib dblib     plan.json -o out/altium     Altium DbLib, release-checked parts only (BOM: --draft)
     ecadlib altium-lib pcblib|schlib|dump ...     write/read Altium .PcbLib/.SchLib files
     ecadlib altium-native write|compare DIR       let Altium build the .PcbLib/.SchLib files itself; compare the result
     ecadlib altium365 plan|workspaces|push ...    Altium 365 release via Nexar
@@ -39,7 +38,7 @@ Every other command:
     ecadlib where-used --projects DIR... [--part X] [--plan plan.json]   which projects use which library part
     ecadlib part      status|show|diff|history|approve|reject|revert [LIBRARY]   change control for released parts
     ecadlib step-gen  SPEC.json|FOOTPRINT -o x.step   package-shaped 3D model (STEP); --check FILE.step validates
-    ecadlib upkeep    PLAN|BOM [--checks ...] [--apply] [--github issue|pr]   weekly checks, only what is new, one issue/PR
+    ecadlib upkeep    PLAN|BOM [--checks ...] [--apply]   weekly checks, only what is new, one report
     ecadlib symbol    PINS.csv|PART -o x.SchLib [--preview x.svg]   big-chip symbol with pins grouped by function
     ecadlib visual-check PART|x.kicad_mod --datasheet DS.pdf [--pages 3,7-8]   Claude compares our drawings with the datasheet
     ecadlib doctor    [--workspace W] [--lib DIR] [--json]   check Python, packages, API keys, ecadlib.toml, folders
@@ -47,7 +46,6 @@ Every other command:
     ecadlib status    [--workspace W] [--json]    one-screen summary of a workspace: parts, held, sign-off, last runs
     ecadlib completion bash|zsh|fish              shell completion script (e.g. ecadlib completion bash > ~/.ecadlib.bash)
     ecadlib plugins   list|export NAME PLAN -o DIR   installed part-source / exporter plugins (Python entry points)
-    ecadlib notify    show|test [--event E]       [notify] webhooks (Slack, Teams, JSON): targets, send a test message
     ecadlib kicad-dblib plan.json -o DIR --name LIB [--export]   KiCad database library (.kicad_dbl + SQLite)
     ecadlib kicad-install DIR [--name LIB] [--uninstall]   put a kicad-export library into KiCad itself (every project sees it)
     ecadlib export-parts plan.json --format csv|json|xlsx [-o F]   parts table with stable columns (PLM / ERP)
@@ -62,8 +60,6 @@ Every other command:
     ecadlib rebuild   LIB_DIR [--check]           rebuild a library from library.lock.json offline; report drift
     ecadlib testpack  --out DIR                   small Altium + KiCad test pack (6 parts) + CHECKLIST.md for a person to open
     ecadlib parity    plan.json [--kicad DIR] [--altium DIR] | pair A B | survey   KiCad and Altium files of every part match
-    ecadlib store     status|get|share|report ... shared parts store: look parts up, write records to share (sends nothing)
-    ecadlib store-repo ...                        for the people who run a shared store: check and merge record files
 
 `ecadlib <command> -h` shows that command's options. -q / --quiet prints only the outcome, -v / --verbose every
 detail; colour only on a terminal (NO_COLOR=1 or ECADLIB_COLOR=never turns it off). --debug (or ECADLIB_DEBUG=1) shows tracebacks instead of a
@@ -88,7 +84,6 @@ COMMANDS = {
     "fp-edit": ("ecadlib.fp_edit", "edit a held part's datasheet footprint: rename pads (pad 1), join pads on one net, confirm a hole"),
     "footprint-bench": ("ecadlib.footprint_bench", "compare generated footprints (BGA, connectors, ...) with KiCad's official ones"),
     "eval": ("ecadlib.eval.cli", "accuracy test set: run the pipeline on parts with a known answer, score, compare runs"),
-    "dblib": ("ecadlib.altium_export", "Altium DbLib export"),
     "altium-lib": ("ecadlib.altium_lib", "Altium .PcbLib/.SchLib writer"),
     "altium-native": ("ecadlib.altium_native", "let Altium build the .PcbLib/.SchLib files with its own API; compare the result"),
     "altium365": ("ecadlib.altium365", "Altium 365 release via Nexar"),
@@ -105,7 +100,7 @@ COMMANDS = {
     "confirm": ("ecadlib.confirm", "answer what your assistant asked for over MCP and only you can grant: a release anyway, a sign-off, a paid run"),
     "dedupe": ("ecadlib.dedupe", "find and merge duplicate parts, footprints and symbols"),
     "step-gen": ("ecadlib.step_gen", "package-shaped STEP 3D models from a package spec or footprint name"),
-    "upkeep": ("ecadlib.upkeep", "weekly lifecycle / upstream / A365 checks; new changes as one issue or PR"),
+    "upkeep": ("ecadlib.upkeep", "weekly lifecycle / upstream / A365 checks; new changes in one report"),
     "project": ("ecadlib.altium_project", "BOM straight from an Altium project (.PrjPcb / .SchDoc / ActiveBOM)"),
     "where-used": ("ecadlib.altium_project:where_used_main", "which projects use which library part, and flags"),
     "part": ("ecadlib.change_cli", "change control: held changes to released parts, diff, history, approve / reject / revert"),
@@ -116,7 +111,6 @@ COMMANDS = {
     "status": ("ecadlib.ws_status", "one-screen summary of a workspace: parts, held, waiting for sign-off, last runs"),
     "completion": ("ecadlib.completion", "shell completion script for bash, zsh or fish"),
     "plugins": ("ecadlib.plugins", "installed part-source and exporter plugins; run an exporter on a plan"),
-    "notify": ("ecadlib.notify", "webhook notifications ([notify]): show targets, send a test message"),
     "kicad-install": ("ecadlib.kicad_install", "install a kicad-export library into KiCad's own symbol / footprint tables and path variables"),
     "kicad-dblib": ("ecadlib.kicad_dblib", "KiCad database library: .kicad_dbl (ODBC) + SQLite parts table from a plan"),
     "export-parts": ("ecadlib.parts_export", "parts table with stable columns as CSV / JSON / XLSX for PLM / ERP imports"),
@@ -130,8 +124,6 @@ COMMANDS = {
     "rebuild": ("ecadlib.rebuild", "rebuild a library from its library.lock.json offline; --check reports any drift"),
     "parity": ("ecadlib.parity", "read back the KiCad and the Altium library and compare every part (pads, drills, 3D, pins, fields)"),
     "stdparts": ("ecadlib.stdparts", "standard packages and pinouts without Claude: resolve, list, bench vs KiCad, BOM coverage"),
-    "store": ("ecadlib.store_cli", "shared parts store: status, look a part up, write your parts to share (sends nothing), report one"),
-    "store-repo": ("ecadlib.store_cli:store_repo_main", "for the people who run a shared store: check and merge record files"),
 }
 
 
@@ -141,6 +133,8 @@ REMOVED = {
                     "The last version with it is 0.3.1: pip install \"ecadlib==0.3.1\"",
     "easyeda-export": "the EasyEDA Pro export was removed after 0.3.1 (see CHANGELOG.md). "
                       "The last version with it is 0.3.1: pip install \"ecadlib==0.3.1\"",
+    "dblib": "this command was removed (see CHANGELOG.md): `ecadlib dblib-sync plan.json --to DIR` writes the Altium "
+             "DbLib from a librarian plan, release-checked parts only",
 }
 # Cut from main on 2026-10-19 to keep ecadlib on the BOM -> Altium 365 path (see CHANGELOG.md). The last code with
 # them is the archive/before-trim branch; the library agent and two-way Altium 365 sync are parked on a branch.
@@ -153,6 +147,14 @@ for _cmd, _what in (("assembly", "the JLCPCB assembly check and BOM / CPL export
 for _cmd, _what in (("agent", "the library agent"), ("agent-watch", "the library agent"), ("queue", "the library agent's queue"),
                     ("a365", "two-way Altium 365 sync (pull / status / reconcile; `ecadlib altium365 push` stays)")):
     REMOVED[_cmd] = f"{_what} is {_PARKED} (see CHANGELOG.md). The last code with it: {_ARCHIVE}"
+for _cmd in ("store", "store-repo"):                    # cut on 2026-12-15
+    REMOVED[_cmd] = ("the shared store of checked parts was removed from ecadlib on 2026-12-15 (see CHANGELOG.md); "
+                     "parts an older ecadlib built from it are held until you release them or build them again "
+                     "(`ecadlib librarian BOM --refresh PART`)")
+# Cut on 2026-12-15: upkeep's publishing (GitHub / GitLab issues and pull requests) and the [notify] webhooks.
+REMOVED["notify"] = ("the [notify] webhook notifications (Slack, Teams, JSON) were removed on 2026-12-15 (see CHANGELOG.md); "
+                     "`ecadlib upkeep` writes its report (.md and .json) and posts nothing. The last code with it: "
+                     "pip install \"git+https://github.com/oliBrowne/PCBLIVINGLIBRARY@a1123a0d\"")
 
 
 def _pipe_gone(e):

@@ -26,6 +26,9 @@ NOT_ASKED = {
     "schemas.openxmlformats.org": "the name of an XML format (xlsx), never asked",
     "adaptivecards.io": "the name of a card format in a Teams notification, never asked",
     "go.kicad.org": "the name of a KiCad file format, never asked",
+    # the project's own page: the issue link in a saved error report, the install line for older code, the contact in
+    # ecadlib's User-Agent. Nothing asks it since the shared store and upkeep's GitHub publishing went (2026-12-15)
+    "github.com": "the project's page, shown as a link or in text; never asked",
     "git-lfs.github.com": "the first line of a Git LFS pointer file, which the BOM reader looks for; never asked",
     "lceda.cn": "part of the credit line written into converted EasyEDA parts; never asked",
     "acme.365.altium.com": "an example address in help text",
@@ -92,8 +95,8 @@ def hosts_in_code(root=ROOT / "ecadlib"):
 def test_every_host_in_the_code_is_named_in_the_privacy_texts():
     found = hosts_in_code()
     # the reader works: hosts known to be in the code are found
-    for h in ("jlcpcb.com", "jlcsearch.tscircuit.com", "api.anthropic.com", "archive.org", "pcblivinglibrary.vercel.app",
-              "gitlab.com", "modules.easyeda.com", "api.nexar.com"):
+    for h in ("jlcpcb.com", "jlcsearch.tscircuit.com", "api.anthropic.com", "archive.org", "gitlab.com",
+              "modules.easyeda.com", "api.nexar.com"):
         assert h in found, f"{h} was not found in ecadlib's code: {sorted(found)}"
     for name in TEXTS:
         text = (ROOT / name).read_text(encoding="utf-8")

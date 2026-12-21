@@ -141,10 +141,11 @@ def test_files_cannot_be_signed_off():
         assert RC.publish_problems(it, d, None)[0].startswith("files: footprint file does not read back")
 
 
-def test_parts_pulled_from_altium_365_are_not_rechecked():
+def test_a_part_with_the_old_pulled_status_is_not_published():
+    """`existing` was written only by the parked Altium 365 pull: a plan item that still has it is never sent."""
     it = {"name": "X", "a365": {"id": "c1"}, "status": "existing", "symbol": {"ref": "X", "file": None},
           "footprint": {"ref": "X", "file": None}}
-    assert RC.publish_problems(it) == []
+    assert RC.publish_problems(it)[0].startswith("status: 'existing' is not ready"), RC.publish_problems(it)
 
 
 def test_a_doubt_an_older_ecadlib_only_noted_still_holds():

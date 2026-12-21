@@ -178,13 +178,6 @@ def test_resolve_choose_rechecks_parts_sharing_the_file():
 
 
 # ---------------------------------------------------------------- sourcing / rules / dedupe / lifecycle
-def test_money_decimal_comma_below_one():
-    from ecadlib.part_lookup import money
-    assert money("0,125 €") == 0.125 and money("0,010 €") == 0.01          # was 125.0 and 10.0: a 1000x cost rollup
-    assert money("1.234,50 €") == 1234.5 and money("1,234.50") == 1234.5 and money("12,345") == 12345.0
-    assert money("0,10 €") == 0.1
-
-
 def test_rkm_values_in_base_units_and_milli():
     from ecadlib import rules as RU
     assert RU.fmt_value("1.5F", "Capacitors", "rkm") == "1F5"               # was '15': a 15 F part

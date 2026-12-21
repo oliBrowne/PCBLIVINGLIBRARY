@@ -42,11 +42,11 @@ schematics, or a hand-made CSV, XLSX or old XLS, with whatever column names it h
 library, available from a source, needs a footprint, or DNP. `ecadlib where-used` shows which projects use which part.
 
 **2. Fill the library.** Your own libraries first, then the official KiCad libraries, then EasyEDA/LCSC (an unofficial
-source; `[providers] unofficial = false` turns it off), then ecadlib's checked table of standard packages. The order
+source, checked against the datasheet and used last; `[providers] unofficial = false` turns it off), then ecadlib's checked table of standard packages. The order
 is `[sources] order` in `ecadlib.toml`. Nexar, DigiKey and Mouser identify the part. When nobody has it, a datasheet
 reader (Claude by default, or any model you choose, local ones included) reads the package drawing and a
 deterministic IPC-7351B generator draws the land: chips, gull-wing and no-lead ICs, QFPs, BGAs, connectors and pad
-tables. Symbols follow one pin rule (inputs left,
+tables. A ball-grid part whose datasheet has no ball map gets its pins from the maker's pin-out file (held as a draft for a person). Symbols follow one pin rule (inputs left,
 outputs right, power top, ground bottom), and parts get a 3D model (KiCad's, EasyEDA's, or a package-shaped STEP that
 ecadlib makes).
 
@@ -66,10 +66,10 @@ descriptions, value formats and parameters. `ecadlib dedupe` finds the same part
 
 **6. Keep it alive.** Once a part is released, no library update can change it behind your back: a change to pins,
 pads or the part's identity waits for a person, who sees it in plain words ("pad 5 removed; pad SH added"). `ecadlib
-upkeep` runs as a weekly job in your library's repo and reports only what is new, as one GitHub issue or a pull
-request: parts going NRND, last-time-buy or obsolete, stock running out, KiCad sources that changed upstream, and
-drift between your plan and the Altium 365 workspace. `library.lock.json` lets a later version of ecadlib rebuild the
-same library and report any drift.
+upkeep` runs as a weekly job in your library's repo and reports only what is new, in one report: parts going NRND,
+last-time-buy or obsolete, stock running out, KiCad sources that changed upstream, and drift between your plan and
+the Altium 365 workspace. `library.lock.json` lets a later version of ecadlib rebuild the same library and report any
+drift.
 
 <p align="center">
   <img alt="A held part in the web UI: the datasheet read and the standard package table disagree on pin pitch, so nothing was written; the panel says why and what to do next" src="docs/ui-held-part.png" width="100%">
@@ -300,13 +300,13 @@ every part before you build a board with it, released or not.
 
 ```
 ecadlib part status ecadlib_workspace/librarian/my_bom/plan.json   # released parts with a change waiting for a person
-ecadlib upkeep ecadlib_workspace/librarian/my_bom/plan.json --github issue   # lifecycle, KiCad upstream, A365 drift
+ecadlib upkeep ecadlib_workspace/librarian/my_bom/plan.json                  # lifecycle, KiCad upstream, A365 drift
 ecadlib style check ecadlib_workspace/librarian/my_bom/plan.json             # how far new parts are from your style (after `ecadlib style learn`)
 ```
 
 [`examples/upkeep.yml`](examples/upkeep.yml) is a ready-to-copy weekly GitHub Actions job for your library repo. See
 [change control](docs/change-control.md) and
-[keeping the library current](docs/librarian.md#upkeeppy-weekly-upkeep-one-issue-or-pr).
+[keeping the library current](docs/librarian.md#upkeeppy-weekly-upkeep-one-report).
 
 ## How far to trust it
 
@@ -315,19 +315,20 @@ What has been measured so far:
 
 | What | Result | What it tells you |
 |---|---|---|
-| **Reading real datasheets** (the number that matters) | 86 of 110 real parts built fully right (78 %), measured 2026-10-29 | Claude Opus 5.5's live datasheet reads of 2026-10-25 plus two targeted re-reads, re-scored free on the code of that week. The live run itself scored 77. The code was tuned on these same parts, so this flatters it. On 40 parts it had not seen, a first pass in November built some parts wrong; those causes are fixed, but they were fixed while looking at those 40 too. A fresh set is the real test and is still to come. Check every part before you build a board with it. Method, every miss and earlier runs: [docs/benchmark.md](docs/benchmark.md). |
+| **Reading real datasheets** (the number that matters) | Internal test, 2026-12-09: 95 of 110 real parts fully right with 0 built wrong. **Not a live paid run.** The last paid live run (2026-12-08, older code, 11 parts never read after it hit its cost cap) re-scores at 72 on today's code. | The internal test uses Claude Opus sub-agents as free stand-ins for the API reads, with the same prompts, checks and scorer. The code was tuned on these same 110 parts, so this flatters it, and "0 built wrong" is a test result, not a guarantee. A fresh set and a new paid run are the real tests. Check every part before you build a board with it. Method, every miss and earlier runs: [docs/benchmark.md](docs/benchmark.md), [CHANGELOG](CHANGELOG.md). |
 | **A 1000-part BOM** (998 lines of real parts, many makers) | 709 of 998 ready with no person's look, measured 2026-11-20 on the code of that day | An offline replay of the whole pipeline with saved datasheets, the datasheet reads made by Claude Haiku 5.5 (on Amazon Bedrock, about half a cent a part). The rest were held, mostly for a missing symbol, footprint or datasheet, not for a bad read. The first run released one part built wrong (an oscillator's pad misread); the check that missed it was fixed (PR #279) before the 709. None of the 709 was found built wrong. |
 | **Real open-source BOMs**, no keys and no AI | 95 of 323 lines ready across 9 BOMs from open-source boards, measured 2026-11-22 on main with PR #284 | A fresh install as a new user, with no API key, no DigiKey / Mouser / Nexar keys and no EasyEDA (the test machine could not reach it). The rest wait for a key, a datasheet read or a person. Version 0.4.0 from PyPI got 0 of 16 ready on the first of those BOMs, where main of the same day got 6. What the test found was fixed in PR #284. |
 | **Public BOMs in bulk**, no keys and no AI | 1,552 BOM files from 1,301 open-source hardware projects on GitHub, 2026-11-22: no crashes (one run stopped on a footprint name, now fixed) | A stress test of BOM reading, not an accuracy number. With fake BOMs in the same formats, it found three ways a part could be built wrong (a resistor value that disagreed with its part number, a chip size read as a value, a part number's size under a footprint name of another size); all three are held now (PR #285). With the KiCad source on 150 of the BOMs, the 68 ready ICs, connectors and switches were checked by hand and none was wrong. |
+| **Real-part scoreboard**, on every pull request | 30 real parts, 2026-12-16: 3 released and right, **0 released wrong**, 15 held although the read was right, 12 not built | Your assistant's real free reads of one 12 December BOM, replayed offline through the checks and the build and scored against KiCad's library. It shows whether a change makes ecadlib better or worse on real reads; 30 parts the code has since been tuned on is a small set, not an accuracy rate. [docs/benchmark.md](docs/benchmark.md#real-part-scoreboard-every-pr-offline-free) |
 | Footprint generator (replay check) | 328 / 331 on every pull request | Given a correct package description, the generator draws the right pads. It does not test datasheet reading. |
 | Altium Designer 26 | Tried | The generated libraries, the ecadlib menu and parts released to Altium 365. Older Altium versions are untested. |
-| Keeping it current (lifecycle, KiCad upstream, Altium 365 drift, upkeep) | Offline tests; the KiCad upstream check run live | The distributor, Nexar and GitHub calls are tested against their documented responses, not yet on a real library over months. |
+| Keeping it current (lifecycle, KiCad upstream, Altium 365 drift, upkeep) | Offline tests; the KiCad upstream check run live | The distributor and Nexar calls are tested against their documented responses, not yet on a real library over months. |
 
 ## Where it's going
 
 | When | What |
 |---|---|
-| Now: v0.5.0, due 2026-11-30 | A proven BOM-to-Altium 365 flow: a fresh benchmark on parts the code was not tuned on, a full BOM released to a real workspace and placed in Altium Designer, house style tried on a real company library |
+| Next: v0.5.0 (planned for 2026-11-30, not reached yet) | A proven BOM-to-Altium 365 flow: a fresh benchmark on parts the code was not tuned on, a full BOM released to a real workspace and placed in Altium Designer, house style tried on a real company library |
 | v0.6.0, due 2027-01-15 | Easy to adopt: a signed Windows installer and the cost shown before every AI step in Altium, KiCad and the browser |
 | Parked | A library agent that opens review pull requests, and two-way Altium 365 sync (kept on a branch until the core flow is proven) |
 | Out of scope | Assembly output for a fab house, SPICE models, pricing and stock, a hosted service |
