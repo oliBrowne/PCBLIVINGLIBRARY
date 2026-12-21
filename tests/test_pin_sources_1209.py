@@ -97,14 +97,12 @@ def test_printed_lines_two_names_swapped_are_not_confirmed():
 def test_printed_lines_a_missing_bar_is_not_confirmed():
     """The read marks pin 6 active low; the page draws no bar over it: unchecked, as the plain check holds it. With
     the bar drawn over that row's name, it agrees. And a bar the page draws over a name the read left plain is not
-    confirmed: the bars are looked for on the printed lines too (pdfium's own words follow the stream: the column of
-    pin numbers is one word there, '12345678', and no row has its number)."""
+    confirmed: the bars are looked for on the printed lines too."""
     if not _has_pdfium():
         return
     low = [(n, "~{ALERT}" if nm == "ALERT" else nm) for n, nm in PINS]
     assert PS.check_pdf(_pdf(_by_column()), low, pin_count=8, blank=True)["status"] == "unchecked"
     barred = _pdf(_by_column(extra=[("bar", 330, 366, 608.5)]))
-    assert any(w == "12345678" for ln in PT.bar_rows(barred, [1])[1] for _, w, _ in ln)
     assert [(w, b) for _, w, b in PS.visual_bars(barred, [1])[1][6]] == [("6", False), ("ALERT", True), ("Interrupt", False)]
     assert PS.check_pdf(barred, low, pin_count=8, blank=True)["status"] == "agreed"
     assert PT.check(PS.visual_texts(barred), PINS, bars=lambda pg: PS.visual_bars(barred, pg))["status"] == "disagreed"
@@ -1072,7 +1070,7 @@ def test_a_further_readers_table_titled_for_another_device_is_not_confirmed(monk
     monkeypatch.setattr(PS, "bar_words", NO_BARS)
     monkeypatch.setattr(PS, "visual_lines", lambda data, pages: {})
     monkeypatch.setattr(PT, "page_texts", lambda data, limit=80: {})
-    assert PT.check({6: TWO_TABLES}, UCC12, part="UCC27511DBVR")["status"] == "agreed"     # what the text check says
+    assert PT.check({6: TWO_TABLES}, UCC12, part="UCC27511DBVR")["status"] == "unchecked"  # the text check says so too
     assert PS.check_pdf(b"%PDF", UCC12, pin_count=6, part="UCC27511DBVR", blank=True)["status"] == "unchecked"
     assert PS.check_pdf(b"%PDF", UCC11, pin_count=6, part="UCC27512DRSR", blank=True)["status"] == "unchecked"
     assert PS.check_pdf(b"%PDF", UCC11, pin_count=6, part="UCC27511DBVR", blank=True)["status"] == "agreed"
@@ -1400,18 +1398,18 @@ def test_the_plain_checks_agreement_is_compared_function_by_function_too():
 
 def test_the_plain_checks_agreement_with_a_table_titled_for_another_device_is_refused():
     """The UCC27511 / UCC27512 sheet: both devices' tables on one page, in pypdf's own text. A UCC27511 read that
-    copied the UCC27512 table agreed with pin_text's check (main releases it); the table's title says whose it is."""
+    copied the UCC27512 table agreed with pin_text's check; the table's title says whose it is, and with no part number
+    given nothing says which of the two tables is the part's."""
     if not _has_pdfium():
         return
     data = _pdf([(72, 740 - 14 * k, 10, line) for k, line in enumerate(TWO_TABLES.splitlines())])
     kw = dict(pin_count=6, blank=True)
-    assert PT.check_pdf(data, UCC12, part="UCC27511DBVR", **kw)["status"] == "agreed"      # what main's check says
     v = PS.check_pdf(data, UCC12, part="UCC27511DBVR", **kw)
-    assert v["status"] == "unchecked" and not v.get("doubt") and "other devices than UCC27511DBVR" in v["why"], v
+    assert v["status"] == "unchecked" and "titled for UCC27511" in v["why"], v
     assert PS.check_pdf(data, UCC11, part="UCC27512DRSR", **kw)["status"] == "unchecked"
     assert PS.check_pdf(data, UCC11, part="UCC27511DBVR", **kw)["status"] == "agreed"
     assert PS.check_pdf(data, UCC12, part="UCC27512DRSR", **kw)["status"] == "agreed"
-    assert PS.check_pdf(data, UCC12, **kw)["status"] == "agreed"            # no part number: no title can be told apart
+    assert PS.check_pdf(data, UCC12, **kw)["status"] == "unchecked"
     assert _gate(data, UCC12, part="UCC27511DBVR", search_package="SOT-23-6") is None
     assert _gate(data, UCC11, part="UCC27511DBVR", search_package="SOT-23-6")
 

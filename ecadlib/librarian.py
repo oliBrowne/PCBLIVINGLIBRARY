@@ -681,7 +681,9 @@ class KiCadLibrary:
         mk, known, out = _maker_key(maker), {}, []
         if not str(maker or "").strip():
             return out
-        kept = self.__dict__.setdefault("_by_maker", {})     # one pass over the index for a maker, not for each part
+        if self.__dict__.get("_by_maker", (None,))[0] is not self.footprints:
+            self._by_maker = (self.footprints, {})     # one pass over the index for a maker, not for each part
+        kept = self._by_maker[1]
         if str(maker) in kept:
             return kept[str(maker)]
         plain = lambda s: re.sub(r"(?i)(u)e", r"\1", str(s))   # Wuerth / Würth (as _maker_key reads both)
@@ -5293,7 +5295,8 @@ def series_land_check(cc, built, lands, groups=None):
         return None
     for ref, text, *why in lands:
         same, how = read_land_agrees(built, text, groups)
-        if same and lands_agree(built, text)[0] and not str(ref).startswith("Inductor_SMD:") and "device package" not in str(why[0] if why else ""):
+        if same and not str(ref).startswith("Inductor_SMD:") and "device package" not in str(why[0] if why else "") \
+                and lands_agree(built, text)[0]:      # (not grouped_lands_agree's: other pad numbers, turns asked there)
             same = housed_alike(built, text)[0]
         if same:
             rec = {"source": "kicad land", "against": f"KiCad's {ref} ({why[0] if why else 'named after the MPN series'})",

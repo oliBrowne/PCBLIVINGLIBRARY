@@ -3,8 +3,8 @@ Run:  python3 -m tests.test_pin_text_reading_1207
 
 The check's rule is unchanged: every named pin on its own number, in one column of one table. These rules only read
 rows the text layer prints in a way the check did not follow: a name that looks like a ball ('1 A1 anode'), a cell
-that prints a run of no-connect pins ('5-12 N.C.'), a name cell wrapped onto a second line, and a page whose text the
-PDF wrote cell by cell (read again as it is laid out). Each rule has the wrong reads that must stay held beside it.
+that prints a run of no-connect pins ('5-12 N.C.'),
+and a name cell wrapped onto a second line. Each rule has the wrong reads that must stay held beside it.
 The review of 2026-12-09 narrowed them (tests/test_pin_text_review_1209.py): a numbered legend ('1.Gate 2.Source
 3.Drain') is no longer read at all."""
 from ecadlib import pin_text as PT
@@ -220,7 +220,7 @@ def test_only_a_name_that_goes_on_takes_the_next_line():
     assert _status(page, [(1, "IN"), (2, "GND"), (3, "NC"), (4, "OUT")], pin_count=4, blank=True) == "agreed"
 
 
-# ---- a page the PDF wrote cell by cell: read again as it is laid out ---------------------------------------------------
+# ---- a page the PDF wrote cell by cell: no list it does not print on one line agrees ----------------------------------
 
 def _pdf(items):
     """A one-page PDF: items (x, y, size, text) in Helvetica, written in the order given."""
@@ -266,18 +266,7 @@ def _by_column(rows=DRIVER, x0=100, top=700):
     return items
 
 
-def test_a_table_written_cell_by_cell_is_read_as_it_is_laid_out():
-    if not _has_pdfium():
-        return
-    pdf = _pdf(_by_column())
-    assert PT.check(PT.page_texts(pdf), DRIVER_PINS, pin_count=6, blank=True)["status"] == "unchecked"
-    lines = PT.layout_texts(pdf)[1].splitlines()
-    assert "VDD 1 I Bias supply input" in lines and "IN+ 6 I Noninverting input" in lines, lines
-    v = PT.check_pdf(pdf, DRIVER_PINS, pin_count=6, blank=True)
-    assert v["status"] == "agreed" and v["pins"] == 6 and "laid out" in v["where"], v
-
-
-def test_the_laid_out_page_still_has_to_give_each_pin_its_own_number():
+def test_a_page_written_column_by_column_agrees_with_no_wrong_list():
     if not _has_pdfium():
         return
     pdf = _pdf(_by_column())
@@ -289,26 +278,7 @@ def test_the_laid_out_page_still_has_to_give_each_pin_its_own_number():
     assert PT.check_pdf(pdf, short, pin_count=6, blank=True)["status"] != "agreed"
 
 
-def test_the_laid_out_page_puts_a_subscript_back_and_keeps_numbers_apart():
-    if not _has_pdfium():
-        return
-    # 'V' with a lowered, smaller 'DD' right after it is VDD; a raised footnote '1' after pin number 5 is not 51
-    items = [(100, 700, 10, "4"), (140, 700, 10, "V"), (146.7, 698, 6.5, "DD"), (230, 700, 10, "Supply"),
-             (100, 680, 10, "5"), (105.8, 684, 6, "1"), (140, 680, 10, "OUT"), (230, 680, 10, "Output"),
-             (230, 660, 10, "Enable"), (100, 660, 10, "6"), (140, 660, 10, "EN")]
-    lines = PT.layout_texts(_pdf(items))[1].splitlines()
-    assert "4 VDD Supply" in lines and "5 OUT Output" in lines and "6 EN Enable" in lines, lines
-    assert not any("51" in ln.split() for ln in lines), lines
-    # ST3232: 'T1' with a lowered 'IN'. The ink of a '1' ends well before the character does, and the subscript
-    # starts where the character ends; a raised footnote mark a space away from its word is not joined to it
-    items = [(100, 700, 10, "11"), (140, 700, 10, "T1"), (152.2, 698, 6.5, "IN"), (230, 700, 10, "First transmitter input"),
-             (100, 680, 10, "16"), (140, 680, 10, "VCC"), (163.5, 683, 6.5, "(1)"), (230, 680, 10, "Supply voltage")]
-    lines = PT.layout_texts(_pdf(items))[1].splitlines()
-    assert "11 T1IN First transmitter input" in lines, lines
-    assert any(ln.split()[:2] == ["16", "VCC"] for ln in lines), lines
-
-
-def test_a_drawings_labels_laid_out_do_not_agree_with_a_mirrored_read():
+def test_a_drawings_labels_do_not_agree_with_a_mirrored_read():
     if not _has_pdfium():
         return
     # an SO-8 drawn with its names outside and its numbers inside: 'VIN 1 8 VOUT' on one line of the page
@@ -320,123 +290,6 @@ def test_a_drawings_labels_laid_out_do_not_agree_with_a_mirrored_read():
     pdf = _pdf(items)
     mirrored = [(8 - k, left[k]) for k in range(4)] + [(k + 1, right[k]) for k in range(4)]
     assert PT.check_pdf(pdf, mirrored, pin_count=8, blank=True)["status"] != "agreed"
-
-
-def test_the_second_reading_never_sets_a_doubt_or_a_disagreement_aside():
-    """Only a first reading that found no table at all is read again: its doubt (another column, another table), its
-    disagreement and its unconfirmed no-connect pin stand whatever the laid-out page says."""
-    pins = [(1, "IN"), (2, "GND"), (3, "EN"), (4, "NC"), (5, "OUT")]
-    good = "PIN NAME FUNCTION\n1 IN Input\n2 GND Ground\n3 EN Enable\n4 NC No connection\n5 OUT Output\n"
-    firsts = {
-        "disagreed": "1 IN Input\n2 GND Ground\n5 EN Enable\n4 NC No connection\n3 OUT Output\n9 X\n8 Y\n",
-        "doubt": "IN 1 3\nGND 2 2\nEN 3 1\nOUT 5 5\n",                       # another column gives other numbers
-        "quiet": "1 IN Input\n2 GND Ground\n3 EN Enable\n5 OUT Output\n",    # no row for the pin called NC
-    }
-    saved = PT.page_texts, PT.layout_texts, PT.page_figures, PT.bar_rows
-    try:
-        PT.layout_texts = lambda data, limit=80: {1: good}
-        PT.page_figures = lambda data, limit=80: []
-        PT.bar_rows = lambda data, pages: {}
-        for what, text in firsts.items():
-            PT.page_texts = lambda data, limit=80, _t=text: {1: _t}
-            first = PT.check({1: text}, pins, pin_count=5, blank=True)
-            assert first["status"] != "agreed", (what, first)
-            assert PT.check_pdf(b"%PDF", pins, pin_count=5, blank=True) == first, what
-        PT.page_texts = lambda data, limit=80: {1: "IN\nGND\nEN\nNC\nOUT\n"}            # no table at all: read again
-        v = PT.check_pdf(b"%PDF", pins, pin_count=5, blank=True)
-        assert v["status"] == "agreed" and "laid out" in v["where"], v
-        PT.layout_texts = lambda data, limit=80: {1: "PIN NAME\n" + firsts["disagreed"]}   # the second reading's own
-        v = PT.check_pdf(b"%PDF", pins, pin_count=5, blank=True)                            # disagreement: a doubt
-        assert v["status"] == "unchecked" and v.get("doubt") and "laid out" in v["why"], v
-    finally:
-        PT.page_texts, PT.layout_texts, PT.page_figures, PT.bar_rows = saved
-
-
-def _two_readings(first, laid, pins, **k):
-    """check_pdf with the PDF's two readings given as texts: {page: text} as pypdf hands the pages over, and as they
-    are laid out."""
-    saved = PT.page_texts, PT.layout_texts, PT.page_figures, PT.bar_rows
-    try:
-        PT.page_texts = lambda data, limit=80: dict(first)
-        PT.layout_texts = lambda data, limit=80: dict(laid)
-        PT.page_figures = lambda data, limit=80: []
-        PT.bar_rows = lambda data, pages: {}
-        return PT.check_pdf(b"%PDF", pins, **k)
-    finally:
-        PT.page_texts, PT.layout_texts, PT.page_figures, PT.bar_rows = saved
-
-
-# TI UCC27511 / UCC27512: page 1 draws both drivers in their circuits, page 2 is the pin table. Laid out, the drawings'
-# labels run together into lines that are no table rows
-DRAWN = ("IN+ 6 IN+ VDD 1 VOUT IN+ 1 IN+ IN- 6 VOUT\n5 IN- OUTH 2 2 GND GND 5\n4 GND OUTL 3 V+ 3 VDD OUT 4\n"
-         "1 IN+ IN- 6 IN-\n6 IN+ VDD 1 VOUT\n2 GND GND 5\nIN- 5 IN- OUTH 2 4.5 V to 18 V\nV+ 3 VDD OUT 4\n4 GND OUTL 3\n")
-TABLE = ("Pin Functions - UCC27511\nPIN\nI/O DESCRIPTION\nNO. NAME\n1 VDD I Bias supply input.\n2 OUTH O\n3 OUTL O\n"
-         "4 GND - Ground: All signals referenced to this pin.\n5 IN- I\n6 IN+ I\n")
-AS_WRITTEN = {1: "IN+\n6\nVDD\n1\nVOUT\nIN-\nOUTH\nOUTL\nGND\n", 2: "Pin Functions - UCC27511\n1VDD I\nof2 OUTH O\n3 OUTL O\n"}
-UCC = [(1, "VDD"), (2, "OUTH"), (3, "OUTL"), (4, "GND"), (5, "IN-"), (6, "IN+")]
-
-
-def test_only_a_pin_tables_page_is_read_as_it_is_laid_out():
-    # the drawings' page has no table heading: it stays as the PDF handed it over, and the table's page agrees
-    v = _two_readings(AS_WRITTEN, {1: DRAWN, 2: TABLE}, UCC, pin_count=6, blank=True)
-    assert v["status"] == "agreed" and v["page"] == 2 and "laid out" in v["where"], v
-    assert PT._table_pages({1: DRAWN, 2: TABLE}, UCC) == {2}
-    # (laid out as well, the drawings' lines would name every pin, some with other numbers: a doubt about nothing)
-    assert PT.check({1: DRAWN, 2: TABLE}, UCC, pin_count=6, blank=True)["status"] != "agreed"
-    # a page that names the pins under no table heading is not laid out at all
-    v = _two_readings(AS_WRITTEN, {1: DRAWN, 2: TABLE.replace("Pin Functions - UCC27511\nPIN\nI/O DESCRIPTION\nNO. NAME\n", "")},
-                      UCC, pin_count=6, blank=True)
-    assert v["status"] == "unchecked", v
-    for what, wrong in _wrong_reads(UCC):
-        v = _two_readings(AS_WRITTEN, {1: DRAWN, 2: TABLE}, wrong, pin_count=6, blank=True)
-        assert v["status"] != "agreed", (what, wrong, v)
-
-
-SIBLING = ("Pin Functions - UCC27512\nPIN\nI/O DESCRIPTION\nNO. NAME\n1 IN+ I Noninverting input\n"
-           "2, 5 GND - Ground: All signals referenced to this pin.\n3 VDD I Bias supply input.\n"
-           "4 OUT O Sourcing/sinking current output of driver.\n6 IN- I Inverting input\n")
-UCC2 = [(1, "IN+"), (2, "GND"), (3, "VDD"), (4, "OUT"), (5, "GND"), (6, "IN-")]
-
-
-def test_a_siblings_table_on_the_laid_out_page_is_not_settled_by_its_title():
-    # UCC27511's table and UCC27512's on one page: both lists are printed there, so the page alone does not say which
-    # is this part's. Review 2026-12-09 (1): the tables' titles do not settle it either (a title is one line among
-    # many on a page laid out; no part of the replay was released through it)
-    laid = {1: DRAWN, 2: TABLE + SIBLING}
-    bare = {1: DRAWN, 2: (TABLE + SIBLING).replace(" - UCC27511", "").replace(" - UCC27512", "")}
-    for pages in (laid, bare):
-        for pins in (UCC, UCC2):
-            for part in (None, "UCC27511DBVR", "UCC27512DRSR"):
-                v = _two_readings(AS_WRITTEN, pages, pins, pin_count=6, blank=True, part=part)
-                assert v["status"] == "unchecked", (pins, part, v)
-    rows = lambda text: (PT._rows(text), PT._breaks(text))
-    assert PT._rival_table(*rows(TABLE), UCC, 0, 6) is None and PT._rival_table(*rows(TABLE + SIBLING), UCC, 0, 6)
-
-
-def test_a_laid_out_table_over_two_pages_is_checked_for_a_sibling_on_both():
-    pins = [(1, "VIN"), (2, "GND"), (3, "EN"), (4, "FB"), (5, "PG"), (6, "BST"), (7, "SW"), (8, "VOUT")]
-    one = "Pin Functions\nNO. NAME DESCRIPTION\n1 VIN Input supply\n2 GND Ground\n3 EN Enable input\n4 FB Feedback input\n"
-    two = "Pin Functions (continued)\nNO. NAME DESCRIPTION\n5 PG Power good output\n6 BST Bootstrap\n7 SW Switch node\n8 VOUT Output\n"
-    sibling = "Pin Functions - other device\nNO. NAME DESCRIPTION\n1 SW Switch node\n2 BST Bootstrap\n3 PG Power good\n4 VOUT Output\n"
-    first = {1: "x\n", 2: "VIN\nGND\nEN\nFB\n", 3: "PG\nBST\nSW\nVOUT\n"}
-    v = _two_readings(first, {1: "x", 2: one, 3: two}, pins, pin_count=8, blank=True)
-    assert v["status"] == "agreed" and "pages 2 and 3" in v["where"] and "laid out" in v["where"], v
-    for laid in ({1: "x", 2: one, 3: two + sibling}, {1: "x", 2: one + sibling, 3: two}):
-        v = _two_readings(first, laid, pins, pin_count=8, blank=True)
-        assert v["status"] == "unchecked", (laid, v)
-    for what, wrong in _wrong_reads(pins):
-        v = _two_readings(first, {1: "x", 2: one, 3: two}, wrong, pin_count=8, blank=True)
-        assert v["status"] != "agreed", (what, wrong, v)
-
-
-def test_another_packages_table_laid_out_is_still_a_doubt():
-    # a second pin table (another package of the family) prints the same names with other numbers: read as laid out
-    # too, and which table is this part's is not in the text
-    other = ("Pin Functions - UCC27511 (DRS package)\nNO. NAME\n1 IN+ I\n2 IN- I\n3 GND -\n4 OUTL O\n5 OUTH O\n6 VDD I\n")
-    first = {**AS_WRITTEN, 3: "Pin Functions\n1IN+ I\n"}
-    v = _two_readings(first, {1: DRAWN, 2: TABLE, 3: other}, UCC, pin_count=6, blank=True)
-    assert v["status"] == "unchecked", v
-    assert PT._table_pages({1: DRAWN, 2: TABLE, 3: other}, UCC) == {2, 3}
 
 
 if __name__ == "__main__":

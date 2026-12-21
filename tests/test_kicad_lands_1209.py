@@ -127,9 +127,16 @@ def test_the_series_word_is_printed_as_a_word():
     assert not L.printed_series("", "NR")
 
 
+def _yard(xy):
+    """A courtyard around the pads' places, 1 mm out: the housing's place, which a land named after its maker must share."""
+    xs, ys = [x for x, _ in xy], [y for _, y in xy]
+    return (f'  (fp_rect (start {min(xs) - 1} {min(ys) - 1}) (end {max(xs) + 1} {max(ys) + 1}) '
+            '(stroke (width 0.05) (type solid)) (fill none) (layer "F.CrtYd"))\n')
+
+
 def _pads(*pads):
     """A .kicad_mod with SMD pads (num, x, y, w, h)."""
-    return '(footprint "X" (layer "F.Cu")\n' + "".join(
+    return '(footprint "X" (layer "F.Cu")\n' + _yard([p[1:3] for p in pads]) + "".join(
         f'  (pad "{n}" smd rect (at {x} {y}) (size {w} {h}) (layers "F.Cu" "F.Paste" "F.Mask"))\n'
         for n, x, y, w, h in pads) + ")\n"
 
@@ -610,7 +617,7 @@ def _mod(pads=(), tht=(), holes=()):
     (round hole) or (w, h) (a slot), and unnumbered NPTH holes (x, y, d)."""
     def drill(d):
         return f"(drill oval {d[0]} {d[1]})" if isinstance(d, tuple) else f"(drill {d})"
-    return ('(footprint "X" (layer "F.Cu")\n' + "".join(
+    return ('(footprint "X" (layer "F.Cu")\n' + _yard([p[1:3] for p in [*pads, *tht]] or [(0, 0)]) + "".join(
         f'  (pad "{n}" smd rect (at {x} {y}) (size {w} {h}) (layers "F.Cu" "F.Paste" "F.Mask"))\n'
         for n, x, y, w, h in pads) + "".join(
         f'  (pad "{n}" thru_hole {"oval" if isinstance(d, tuple) else "circle"} (at {x} {y}) (size {w} {h}) '
