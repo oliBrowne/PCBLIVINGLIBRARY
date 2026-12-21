@@ -55,10 +55,11 @@ MAX_TOKENS = 16000                                    # non-streaming request; t
 MAX_PAGES = 600                                       # PDF page limit per request (1M-context models)
 GRID_PIN = re.compile(r"[A-HJ-NPR-Z]{1,2}\d{1,2}")      # BGA/LGA ball names (A1 .. AY32; no I, O, Q)
 LINEAR_TYPES = ("chip", "molded", "gullwing", "qfp", "qfn")   # families whose pads are numbered 1..N
-# $ per million tokens (input, output), first-party API, from the claude-api skill's model table (cached 2026-10-06).
+# $ per million tokens (input, output), first-party API, from the claude-api skill's model table (cached 2026-10-06;
+# Sonnet 5.6 from platform.claude.com/docs/en/models/sonnet-5-6/overview, 2026-12-21).
 # Batches are half price; a 5-minute cache write costs 1.25x input. Unknown models get no cost, only token counts.
 PRICES = {"claude-opus-5-5": (4.0, 20.0), "claude-opus-5": (5.0, 25.0), "claude-fable-5-1": (10.0, 50.0),
-          "claude-fable-5": (10.0, 50.0), "claude-sonnet-5-5": (2.0, 10.0), "claude-sonnet-5": (2.0, 10.0),
+          "claude-fable-5": (10.0, 50.0), "claude-sonnet-5-6": (2.0, 10.0), "claude-sonnet-5-5": (2.0, 10.0), "claude-sonnet-5": (2.0, 10.0),
           "claude-haiku-5-5": (0.10, 0.50), "claude-opus-4-8": (5.0, 25.0), "claude-opus-4-7": (5.0, 25.0),
           "claude-opus-4-6": (5.0, 25.0), "claude-sonnet-4-6": (3.0, 15.0),
           "claude-haiku-4-5": (1.0, 5.0)}
