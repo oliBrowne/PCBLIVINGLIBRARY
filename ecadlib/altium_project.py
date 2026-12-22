@@ -11,7 +11,8 @@ What is read
   .PrjPcb   UTF-8 INI text. [DocumentN] DocumentPath (Windows-relative; .SchDoc and .BomDoc are used),
             [DeviceSheetN] DocumentPath (device sheets: relative, absolute, or Managed\\Sheets\\<guid>\\X.SchDoc; looked
             for next to the project, as written, and in Altium's device-sheet / data folders and $ECADLIB_DEVICE_SHEETS;
-            one that is nowhere is a warning saying its components are not in the BOM),
+            one that is nowhere is a warning saying its components are not in the BOM); a path that names a server
+            (\\\\server\\share\\..., other than the project's own share) is not opened, with a warning (network_path),
             [ProjectVariantN] Description + VariationN=Designator=..|UniqueId=\\ABCDEFGH|Kind=0 fitted,1 not fitted,
             2 alternate|AlternatePart=..|AltLibLink_*=.. and ParamVariationN (ParameterName/VariantValue, paired with
             ParamDesignatorN; or ParameterCount + ParameterNameK/VariantValueK), [ParameterN] Name/Value.
@@ -324,10 +325,20 @@ def _fields(raw):
     return out
 
 
+def network_path(rel, base=""):
+    """True for a path written in a project file that names a server ('\\\\server\\share\\X.SchDoc', '//server/share/X',
+    '\\\\?\\UNC\\...'): the first look at it signs in to that server with the person's Windows account, so a project
+    somebody else made must not choose it (audit 2026-12-21, SEC-7). Not the share the project was itself opened from
+    (base: the folder the file is in, absolute)."""
+    rel = str(rel or "")
+    share = PureWindowsPath(rel).drive.casefold()
+    return rel.replace("/", "\\").startswith("\\\\") and not (share and share == PureWindowsPath(str(base)).drive.casefold())
+
+
 def _find_file(base, rel):
-    p = Path(base) / Path(*PureWindowsPath(rel).parts) if rel else None
-    if p is None:
+    if not rel or network_path(rel, Path(base).absolute()):
         return None
+    p = Path(base) / Path(*PureWindowsPath(rel).parts)
     # Windows paths are case-insensitive: match part by part, for the name as it is spelled on disk. Also where
     # p.exists() already: Windows and macOS file systems say yes to any case (IO.SchDoc for io.schdoc)
     cur = Path(base).absolute()                       # (absolute: '..' must go up from a relative base too)
@@ -448,7 +459,7 @@ def find_device_sheet(base, rel, dirs=None):
     if f is not None:
         return f
     w = PureWindowsPath(rel)
-    if w.is_absolute() and Path(rel).is_file():
+    if w.is_absolute() and not network_path(rel, Path(base).absolute()) and Path(rel).is_file():
         return Path(rel)
     dirs = device_sheet_dirs() if dirs is None else list(dirs)
     tail = PureWindowsPath(*w.parts[1:]) if w.is_absolute() else w          # the path without its drive
@@ -540,8 +551,12 @@ def load_project(path, rules=None, root=None):
                 "documents": [p.name], "design": {}}
     else:
         raise ValueError(f"{p.name}: not an Altium project, schematic or BomDoc")
-    warnings += [f"{Path(proj['path']).name}: document {m} not found" for m in proj["missing"]]
-    warnings += [f"{Path(proj['path']).name}: device sheet {m} not found (looked next to the project and in Altium's device "
+    away = lambda m: network_path(m, Path(proj["path"]).parent.absolute())
+    net = "is on a network path, which a project file may not choose: not opened"
+    warnings += [f"{Path(proj['path']).name}: document {m} " + (f"{net}, its components are NOT in this BOM. Fix: copy it "
+                 "next to the project" if away(m) else "not found") for m in proj["missing"]]
+    warnings += [f"{Path(proj['path']).name}: device sheet {m} " + (f"{net}, and " if away(m) else "") +
+                 "not found (looked next to the project and in Altium's device "
                  f"sheet folders; its components are NOT in this BOM). Fix: put the sheet there or add its folder to "
                  f"{DEVICE_SHEETS_ENV}" for m in proj.get("device_missing", [])]
     if not proj["schdocs"]:

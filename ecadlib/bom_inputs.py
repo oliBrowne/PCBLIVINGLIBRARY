@@ -234,9 +234,12 @@ def read_kicad_sch(path, columns=None, root=None):
             sub = props.get("Sheetfile") or props.get("Sheet file")
             if not sub:
                 continue
+            from .altium_project import _find_file, network_path
+            if network_path(sub, file.parent.absolute()):
+                raise ValueError(f"{path.name}: sub-sheet {sub!r} (sheet {props.get('Sheetname', '?')!r}) is on a network "
+                                 "path, which a schematic may not choose: not opened; copy it next to the schematic")
             target = (file.parent / sub)
             if not target.is_file():                           # drawn on Windows / macOS: the case may differ
-                from .altium_project import _find_file
                 target = _find_file(file.parent, sub) or target
             outside = fence is not None and fence != target.resolve() and fence not in target.resolve().parents
             if outside or not target.is_file():                # one message for both: no file-existence oracle

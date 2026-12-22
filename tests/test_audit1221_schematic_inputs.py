@@ -380,3 +380,66 @@ def test_ordinary_channels_are_all_counted(tmp_path):
     assert sorted((ln["value"], ln["qty"]) for ln in lines) == [("100nF", "512"), ("10k", "512")], lines
     write_schdoc(tmp_path / "top.SchDoc", [], symbols=[("REPEAT(CH,4,1)", "chan.SchDoc")])            # an empty range
     assert _load(_project(tmp_path, "top.SchDoc", "chan.SchDoc"))[1] == ""                          # as before
+
+
+# ---------------------------------------------------------------- SEC-7: a network path inside a project file
+
+NETWORK = [r"\\files.example\share\X.SchDoc", "//files.example/share/X.SchDoc", r"\\?\UNC\files.example\share\X.SchDoc",
+           r"\/files.example\share\X.SchDoc"]
+
+
+def _asked(monkeypatch):
+    """Every path a file call is made for (Windows signs in to the server a path names on the first such call)."""
+    seen = []
+    for name in ("exists", "is_file", "is_dir", "iterdir", "resolve", "open", "stat"):
+        old = getattr(Path, name)
+        monkeypatch.setattr(Path, name, lambda self, *a, _old=old, **k: (seen.append(str(self)), _old(self, *a, **k))[1])
+    return seen
+
+
+@lite
+def test_a_network_path_in_an_altium_project_is_not_opened(tmp_path, monkeypatch):
+    as_schdoc(tmp_path, [part("R1", "10k", R06)], "main.SchDoc")
+    monkeypatch.setenv(AP.DEVICE_SHEETS_ENV, "")
+    seen = _asked(monkeypatch)
+    for rel in NETWORK:
+        for p in (_project(tmp_path, "main.SchDoc", rel),
+                  _project(tmp_path, "main.SchDoc", extra=f"\n[DeviceSheet1]\nDocumentPath={rel}\n")):
+            seen.clear()
+            prj = AP.load_project(p)
+            assert not [x for x in seen if "files.example" in x], (rel, [x for x in seen if "files.example" in x])
+            assert [c["designator"] for c in prj["components"]] == ["R1"], prj["components"]
+            says = [w for w in prj["warnings"] if rel in w]
+            assert len(says) == 1 and "network" in says[0] and "not opened" in says[0], (rel, prj["warnings"])
+
+
+@lite
+def test_a_network_path_in_a_kicad_schematic_is_not_opened(tmp_path, monkeypatch):
+    from ecadlib import project_check as PC
+    seen = _asked(monkeypatch)
+    for rel in ("//files.example/share/x.kicad_sch", r"\\files.example\share\x.kicad_sch"):
+        p = tmp_path / "board.kicad_sch"
+        p.write_text('(kicad_sch (version 20230121) (uuid "root") (lib_symbols) (sheet (uuid "s1") (property "Sheetname" "x") '
+                     f'(property "Sheetfile" {json.dumps(rel)})))', encoding="utf-8")
+        for read in (BI.read_kicad_sch, PC.sheet_files):
+            seen.clear()
+            try:
+                read(p)
+                raise AssertionError("read")
+            except (ValueError, PC.ProjectError) as e:
+                assert "network" in str(e) and "files.example" in str(e), e
+            assert not [x for x in seen if "files.example" in x], seen
+
+
+@lite
+def test_local_and_own_share_paths_are_still_opened(tmp_path):
+    (tmp_path / "sub").mkdir()
+    as_schdoc(tmp_path / "sub", [part("R1", "10k", R06)], "main.SchDoc")
+    for rel in (r"sub\main.SchDoc", r".\sub\MAIN.schdoc", "sub/main.SchDoc"):
+        prj = AP.load_project(_project(tmp_path, rel))
+        assert [c["designator"] for c in prj["components"]] == ["R1"] and not prj["warnings"], (rel, prj["warnings"])
+    # a project opened from a share may name its own sheets by that share; any other server is refused
+    own = r"\\files.example\pcb\board"
+    assert not AP.network_path(r"\\FILES.example\pcb\board\X.SchDoc", own) and not AP.network_path(r"sub\X.SchDoc", own)
+    assert AP.network_path(r"\\other.example\pcb\X.SchDoc", own) and AP.network_path(r"\\files.example\pcb\X.SchDoc", "/home/me")
+    assert not AP.network_path("", own) and not AP.network_path(r"C:\work\X.SchDoc", r"C:\work")

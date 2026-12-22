@@ -72,9 +72,12 @@ def sheet_files(root):
             sub = props.get("Sheetfile") or props.get("Sheet file")
             if not sub:
                 continue
+            from .altium_project import _find_file, network_path
+            if network_path(sub, f.parent.absolute()):
+                raise ProjectError(f"{f.name}: sub-sheet {sub!r} is on a network path, which a schematic may not choose: "
+                                   "not opened; copy it next to the schematic")
             target = f.parent / sub
             if not target.is_file():           # drawn on Windows / macOS: the case may differ (as bom_inputs reads it)
-                from .altium_project import _find_file
                 target = _find_file(f.parent, sub) or target
             if target.is_file():
                 todo.append(target)
