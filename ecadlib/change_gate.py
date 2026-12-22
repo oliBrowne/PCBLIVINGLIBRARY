@@ -318,6 +318,9 @@ def _same_cell(name, a, b, own=False):
     a, b = str(a or "").strip(), str(b or "").strip()
     if name == "datasheet":                    # the same file opened at another page
         a, b = (re.sub(r"(?i)(?<=\.pdf)#.*$|#page=\d+$", "", u) for u in (a, b))
+    if name == "mpn":                         # empty, 'N/A', 'DNP', 'TBD': no part number, however it is written
+        from .bom_triage import placeholder_mpn
+        a, b = ("" if placeholder_mpn(x) else x for x in (a, b))
     if name == "footprint" and not own:
         from .librarian import same_land_cell
         return same_land_cell(a, b)

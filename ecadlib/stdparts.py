@@ -3079,7 +3079,7 @@ TAB_LEADS = re.compile(r"(?i)\s*\(\s*\d+\s*(?:straight\s*)?leads?\s*\+\s*tab\s*\
 # network, a dual, 4 RES, 2LN (a choke's two lines), a feed-through, 4-terminal / Kelvin, two colours in one LED, a bridge
 _MANY_COLOUR = r"(?:red|green|grn|blue|blu|yellow|yel|ylw|amber|orange|org|white|wht)"
 MORE_THAN_TWO_ENDS = re.compile(
-    r"(?i)\barr(?:ays?|\.)?\b|\bnetworks?\b|\bbussed\b|(?<!non-)\bisolated\b|\bquad\b|\bdual\b|\bbridge\b|(?<!\d\s)\bkelvin\b|"
+    r"(?i)(?<!beads, chips & )\barr(?:ays?|\.)?\b|\bnetworks?\b|\bbussed\b|(?<!non-)\bisolated\b|\bquad\b|\bdual\b|\bbridge\b|(?<!\d\s)\bkelvin\b|"
     r"\bfeed[\s-]*th(?:ru|rough)\b|\bcommon[\s-]*(?:mode|cathode|anode)\b|\bCMC\b|\brgbw?\b|\b(?:bi|tri|two|multi)-?colou?r\b|"
     r"\blong[\s-]*side\b|\bwide[\s-]*term|\bwide\s+\d{4}\b|\b\d{4}\s+wide\b|\b\d{4}\s*x\s*[2-9]\b|\b[2-9]\s*x\s*\d{4}\b|"
     r"(?<![\w./-])(?:[2-9]|1[0-6])\s*-?\s*(?:res|resistors?|caps?|capacitors?|elements?|lines?|ln|circuits?)\b|"
