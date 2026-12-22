@@ -300,3 +300,28 @@ def test_a_resized_moved_or_missing_paste_window_is_still_a_difference():
     assert _paste_diffs(k, _window([(x * .9, y * .9) for x, y in CUT]))
     assert _paste_diffs(k, _window([(x + .1, y) for x, y in CUT]))
     assert _paste_diffs(k, _window([(-.8, -.8), (.8, -.8), (.8, .8), (-.8, .8)]))                # the corner not cut
+
+
+# ------------------------------------------------------------ KiCad's crystal land of the size code in the part number
+def _xtal(order, w=.85, h=.75, x=.675, y=.525):
+    at = ((-x, y), (x, y), (x, -y), (-x, -y))                                  # bottom left, right, top right, left
+    return ('(footprint "X" (layer "F.Cu")' + "".join(
+        f'(pad "{n}" smd rect (at {a} {b}) (size {w} {h}) (layers "F.Cu" "F.Paste" "F.Mask"))' for n, (a, b) in zip(order, at)) + ")")
+
+
+def test_the_crystal_land_is_found_by_the_part_numbers_own_size_code():
+    assert L.crystal_size_land("NX2016SA-32M-EXS00A", 4) == "Crystal:Crystal_SMD_2016-4Pin_2.0x1.6mm"
+    assert L.crystal_size_land("CX3225SB16000D0FLJCC", 4).endswith("Crystal_SMD_3225-4Pin_3.2x2.5mm")
+    for mpn, pins in (("NX2016SA", 2), ("ABM8-20.16M", 4), ("ABC-12-32252016", 4), ("NX2016-3225", 4), ("", 4), ("NX20165", 4)):
+        assert L.crystal_size_land(mpn, pins) is None, mpn
+    assert L.CRYSTAL_SHEET.search("NX2016SA Crystal Units") and not L.CRYSTAL_SHEET.search("Crystal oscillator, TCXO")
+
+
+def test_a_crystal_numbered_from_the_next_corner_or_mirrored_is_not_its_land():
+    kicad = _xtal("1234", .9, .8, .7, .55)
+    assert L.upright_fit(_xtal("1234"), kicad) and L.upright_fit(_xtal("3412"), kicad)      # as drawn, half round
+    near = _xtal("1234", .8, .8, .65, .55)                                     # nearly a square: lands_agree takes the
+    assert L.lands_agree(_xtal("2341"), near)[0] and not L.upright_fit(_xtal("2341"), near)   # quarter turn, this not
+    for order in ("2341", "4123", "2143", "4321", "1324"):                     # ground pads and crystal pads change places
+        assert not L.upright_fit(_xtal(order), kicad), order
+    assert not L.upright_fit(_xtal("1234", x=1.1, y=.85), kicad)               # another size's land

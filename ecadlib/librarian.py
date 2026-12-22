@@ -3372,12 +3372,19 @@ class Run:
         try:
             series = self.kicad().series_lands(job.get("part"), maker, kind, series_word)
             named = searched_land(st.get("search_case"), st.get("search_device"))
-            refs = series + ([named] if named and named not in series else [])
+            size = None if series or named else crystal_size_land(job.get("part"), (res.get("spec") or {}).get("pin_count"))
+            if size:                                  # (the part's own PDF must call it a crystal, in its text)
+                from . import pin_text as PT
+                pdf = "\n".join(PT.page_texts(job.get("data")).values()) if job.get("data") else ""
+                size = size if CRYSTAL_SHEET.search(pdf) else None
+            refs = series + ([named] if named and named not in series else []) + ([size] if size else [])
             if not refs:
                 return res
             built = (self.out / fp["kicad_mod"]).read_text(encoding="utf-8")
-            lands = [(r, K.load_footprint(r, self.http)[0], "the part search's device package" if r == named
-                      else "named after the MPN's series") for r in refs]
+            lands = [(r, K.load_footprint(r, self.http)[0], "the part search's device package" if r == named else
+                      "the crystal size code in the part number" if r == size else "named after the MPN's series")
+                     for r in refs]
+            lands = [x for x in lands if x[0] != size or upright_fit(built, x[1])]
         except Exception as e:
             st["tried"].append(f"kicad: the series land check could not be made ({type(e).__name__})")
             return res
@@ -5196,6 +5203,42 @@ def searched_land(case, device):
     if listed and SP._norm(dev) not in listed:
         return None
     return f"{lib}:{dev}"
+
+
+CRYSTAL_SHEET = re.compile(r"(?i)\b(?:crystal\s+units?|quartz\s+crystals?|(?:SMD|SMT|ceramic\s+package)\s+crystals?)\b")
+CRYSTAL_CODE = re.compile(r"(?<![0-9])(1210|1612|2016|2520|3225|5032|6035|7050)(?![0-9])")
+
+
+def crystal_size_land(mpn, pins):
+    """KiCad's plain four-pad crystal land of the metric size code the part number itself prints right after its maker's
+    letters (NX2016SA -> Crystal_SMD_2016-4Pin_2.0x1.6mm) -> 'Lib:Name' or None. The size comes from the number that is
+    ordered, not from the read. Only to CHECK a read's land (Run.series_land_agrees), pad for pad and number for
+    number; one land of that code, or none."""
+    from . import stdparts as SP
+    m = re.match(r"[A-Za-z]{1,6}-?" + CRYSTAL_CODE.pattern, str(mpn or "").strip())
+    if not m or pins != 4 or len(CRYSTAL_CODE.findall(str(mpn))) != 1:
+        return None
+    got = [(n, lib) for n, lib in SP.kicad_names().items()
+           if re.fullmatch(rf"Crystal_SMD_{m.group(1)}-4Pin_[\d.]+x[\d.]+mm", n)]
+    return f"{got[0][1]}:{got[0][0]}" if len(got) == 1 else None
+
+
+def upright_fit(a, b):
+    """Every numbered pad of two lands in the same place and of the same size as drawn or turned half round, never a
+    quarter: a small crystal's pads stand nearly in a square (1.35 x 1.05 mm), so a read numbered from the next corner,
+    its crystal on the ground pads, fits KiCad's land turned 90 degrees within the tolerance (lands_agree)."""
+    from . import footprint_bench as B
+    try:
+        pa, pb = ({str(p[0]): p for p in B.numbers(t)["pads"]} for t in (a, b))
+    except Exception:                                 # noqa: BLE001 -- not readable: no fit
+        return False
+    if not pa or set(pa) != set(pb):
+        return False
+    mid = lambda ps, k: (min(p[k] for p in ps.values()) + max(p[k] for p in ps.values())) / 2
+    ca, cb = [(mid(ps, 1), mid(ps, 2)) for ps in (pa, pb)]
+    return any(all(max(abs(turn * (p[1] - ca[0]) - (pb[n][1] - cb[0])), abs(turn * (p[2] - ca[1]) - (pb[n][2] - cb[1])))
+                   <= LAND_POS_TOL and max(abs(p[3] - pb[n][3]), abs(p[4] - pb[n][4])) <= LAND_SIZE_TOL
+                   for n, p in pa.items()) for turn in (1, -1))
 
 
 def grouped_lands_agree(read, kicad, groups):
