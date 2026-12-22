@@ -19,6 +19,11 @@ a minor release may change command-line options and file formats.
   reports that only version 0.4.1 has.
 
 ### Fixed
+- Two wrong reads that could go out with nobody's look. A power package's tab read under an end lead's number (AP1117-18:
+  the VOUT tab numbered 1, the GND lead) is now held, unless that lead and the middle one carry the same name: the tab
+  is joined to the middle lead, and the second read was never asked for its number. And a pin header read at 5.08 mm
+  keeps the "implausible" line it had: its pads come from the pitch alone, so a 5.00 mm series read as its 5.08 mm
+  sister was released. Connectors with a pad table and bridge rectifiers still pass at 5.08 mm.
 - A bar drawn over a pin name (active low) is no longer lost when the page draws the same bar again further along
   the line. International Rectifier's IR2104 draws its 8-lead package twice side by side, a bar over each SD: the two
   bars were joined into one line across the gap between the drawings, over neither name, so the page read as
