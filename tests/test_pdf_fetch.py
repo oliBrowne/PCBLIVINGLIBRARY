@@ -1,11 +1,10 @@
 """Offline tests for ecadlib.pdf_fetch and PdfStore's [datasheet] download chain: a datasheet link the maker's site
-refuses to ecadlib's own request is tried again with a browser's headers, a Chrome TLS fingerprint (curl_cffi), a
-headless browser (Playwright), and last in the person's own browser (Downloads folder).
+refuses to ecadlib's own request is tried again with a browser's headers, a Chrome TLS fingerprint (curl_cffi), and
+last in the person's own browser (Downloads folder).
 
 Nothing leaves this machine: the chain's logic runs on fakes, and the real ways run against a small web server on
 127.0.0.1 that refuses scripts the way maker sites do (a 403 for a script's User-Agent, a cookie only a page script
-sets, a bot-check page that reloads itself). The real-way tests return early when curl_cffi / Playwright / a browser
-is missing (ECADLIB_BROWSER= a Chromium binary picks one).   python3 -m tests.test_pdf_fetch"""
+sets).   python3 -m tests.test_pdf_fetch"""
 import http.server, io, os, re, sys, threading, time
 from pathlib import Path
 
@@ -46,7 +45,7 @@ def test_refused_moves_on_for_a_refusal_never_for_a_missing_file():
 URL = "https://www.analog.com/media/en/technical-documentation/data-sheets/ltm4671.pdf"
 
 
-def store(d, plain, ways=("headers", "impersonate", "browser"), handoff=None, **answers):
+def store(d, plain, ways=("headers", "impersonate"), handoff=None, **answers):
     """A PdfStore whose own request answers from `plain` (TB.PdfHTTP) and each way from `answers`."""
     http = TB.PdfHTTP(plain)
     st = D.PdfStore(d, http, download=list(ways), handoff=handoff, sleep=lambda s: None)
@@ -58,7 +57,7 @@ def store(d, plain, ways=("headers", "impersonate", "browser"), handoff=None, **
             a = answers.get(name, (403, b"<html>Access Denied</html>", "text/html", url, None))
             return a(url) if callable(a) else a
         return get
-    st.fns = {w: way(w) for w in ("headers", "impersonate", "browser", "handoff")}
+    st.fns = {w: way(w) for w in ("headers", "impersonate", "handoff")}
     st.missing = {}
     return st, http, calls
 
@@ -91,16 +90,22 @@ def test_every_way_refused_says_what_each_got_and_stays_a_refusal():
     with __import__("tempfile").TemporaryDirectory() as d:
         st, _, calls = store(d, {URL: 403}, headers=(429, b"", "text/html", URL, None),
                              impersonate=(0, None, "", URL, "ConnectionError: Connection reset by peer"))
-        st.missing = {"browser": f"not installed ({PF.INSTALL})"}
         try:
             st.fetch(URL)
             raise AssertionError
         except D.DatasheetError as e:
             msg = str(e)
-        assert [c[0] for c in calls] == ["headers", "impersonate"]  # the browser is missing: not called
+        assert [c[0] for c in calls] == ["headers", "impersonate"]
         assert msg.startswith(f"{URL}: HTTP 403") and "also tried a browser's request headers: status 429" in msg, msg
-        assert "a Chrome TLS fingerprint (curl_cffi): ConnectionError" in msg and 'pip install "ecadlib[browser]"' in msg
+        assert "a Chrome TLS fingerprint (curl_cffi): ConnectionError" in msg, msg
         assert not re.search(D.BROKEN_LINK, msg), msg                 # refused, not broken: the link may still go to the API
+        st.missing, calls[:] = {"impersonate": f"not installed ({PF.INSTALL})"}, []
+        try:
+            st.fetch(URL)
+            raise AssertionError
+        except D.DatasheetError as e:
+            assert "(curl_cffi): not installed (pip install curl_cffi)" in str(e), e
+        assert [c[0] for c in calls] == ["headers"]                   # a way that is missing is not called
 
 
 def test_plain_never_tries_another_way_and_the_hand_off_comes_last():
@@ -119,7 +124,7 @@ def test_plain_never_tries_another_way_and_the_hand_off_comes_last():
         st, _, calls = store(d, {URL: 403}, handoff=Hand())
         st.fns["handoff"] = lambda url, part: Hand().get(url, part)
         data, meta = st.fetch(URL, part="LTM4671")
-        assert [c[0] for c in calls] == ["headers", "impersonate", "browser"] and meta["via"] == "handoff"
+        assert [c[0] for c in calls] == ["headers", "impersonate"] and meta["via"] == "handoff"
         assert meta["file"] == "ltm4671.pdf" and os.sep not in meta["file"]
 
 
@@ -128,10 +133,10 @@ def test_a_page_a_way_gets_is_followed_to_its_pdf():
     pdf_url = "https://www.analog.com/files/ltm4671-ds.pdf"
     with __import__("tempfile").TemporaryDirectory() as d:
         st, http, calls = store(d, {URL: 403, pdf_url: 403},
-                                browser=lambda u: (200, page, "text/html", u, None) if u == URL else (200, PDF, "application/pdf", u, None))
+                                impersonate=lambda u: (200, page, "text/html", u, None) if u == URL else (200, PDF, "application/pdf", u, None))
         data, meta = st.fetch(URL, part="LTM4671")
-        assert data == PDF and meta["page_url"] == URL and meta["page_via"] == "browser" and meta["via"] == "browser"
-        assert http.fetched == [URL], http.fetched                  # the PDF link went straight to the browser
+        assert data == PDF and meta["page_url"] == URL and meta["page_via"] == "impersonate" and meta["via"] == "impersonate"
+        assert http.fetched == [URL], http.fetched                  # the PDF link went straight to the way that got the page
 
 
 def test_a_later_way_that_finds_the_file_gone_ends_the_chain():
@@ -146,19 +151,19 @@ def test_a_later_way_that_finds_the_file_gone_ends_the_chain():
 
 
 def test_a_later_ways_own_network_error_is_a_note_and_the_site_still_refused():
-    """A headless browser that does not trust a TLS-inspecting proxy, a proxy only one way uses: the site's 403 is
-    what the link got, so the refusal (and the person's browser after it) still count."""
+    """A way that does not trust a TLS-inspecting proxy, a proxy only one way uses: the site's 403 is what the link got,
+    so the refusal (and the person's browser after it) still count."""
     for err in ("ProxyError: proxy CONNECT refused (403 Forbidden)",
-                "browser: Page.goto: net::ERR_CERT_AUTHORITY_INVALID at " + URL,
-                "browser: Page.goto: net::ERR_NAME_NOT_RESOLVED at " + URL):
+                "CertificateVerifyError: Failed to perform, curl: (60) SSL certificate problem: unable to get local issuer",
+                "DNSError: Failed to perform, curl: (6) Could not resolve host: www.analog.com"):
         with __import__("tempfile").TemporaryDirectory() as d:
-            st, _, calls = store(d, {URL: 403}, handoff=object(), browser=(0, None, "", URL, err))
+            st, _, calls = store(d, {URL: 403}, handoff=object(), impersonate=(0, None, "", URL, err))
             try:
                 st.fetch(URL, part="LTM4671", handoff=False)
                 raise AssertionError(err)
             except D.DatasheetError as e:
                 msg = str(e)
-            assert [c[0] for c in calls] == ["headers", "impersonate", "browser"], calls
+            assert [c[0] for c in calls] == ["headers", "impersonate"], calls
             assert msg.startswith(f"{URL}: HTTP 403") and err[:20] in msg and st.refusals == [(URL, "", None)], msg
 
 
@@ -181,18 +186,18 @@ def test_the_hand_off_is_never_remembered_and_a_404_never_reaches_it():
 
 def test_a_way_that_broke_or_answered_no_pdf_is_a_note_and_the_next_way_runs():
     def boom(url):
-        raise RuntimeError("the browser died")
+        raise RuntimeError("the session died")
     with __import__("tempfile").TemporaryDirectory() as d:
         st, _, calls = store(d, {URL: 403}, headers=(200, b'{"error":"forbidden"}', "application/json", URL, None),
-                             impersonate=(200, b"", "application/pdf", URL, None), browser=boom)
+                             impersonate=boom)
         try:
             st.fetch(URL)
             raise AssertionError
         except D.DatasheetError as e:
             msg = str(e)
-        assert [c[0] for c in calls] == ["headers", "impersonate", "browser"] and st.prefer == {}, calls
+        assert [c[0] for c in calls] == ["headers", "impersonate"] and st.prefer == {}, calls
         assert "a browser's request headers: no PDF in its answer (application/json, 21 bytes)" in msg, msg
-        assert "a headless browser: RuntimeError: the browser died" in msg, msg
+        assert "a Chrome TLS fingerprint (curl_cffi): RuntimeError: the session died" in msg, msg
         assert msg.startswith(f"{URL}: HTTP 403") and not re.search(D.BROKEN_LINK, msg), msg   # still a refusal
         assert st.refusals == [(URL, "", None)]
 
@@ -301,11 +306,11 @@ def test_the_hand_off_says_what_to_save_whatever_the_log_drops(tmp_path=None):
 
 @lite
 def test_a_single_way_or_none_from_the_environment_or_the_rules(tmp_path, monkeypatch):
-    monkeypatch.setenv("ECADLIB_DOWNLOAD", "browser")
-    assert TC.reader(tmp_path, None).store.ways == ["browser"]
+    monkeypatch.setenv("ECADLIB_DOWNLOAD", "impersonate")
+    assert TC.reader(tmp_path, None).store.ways == ["impersonate"]
     monkeypatch.setenv("ECADLIB_DOWNLOAD", " headers , impersonate ")
     assert TC.reader(tmp_path, None).store.ways == ["headers", "impersonate"]
-    for bad in ("curl", "headers,handoff", "off"):
+    for bad in ("curl", "headers,handoff", "off", "headers,browser"):      # (browser: a way until December 2026)
         monkeypatch.setenv("ECADLIB_DOWNLOAD", bad)
         try:
             TC.reader(tmp_path, None)
@@ -336,16 +341,8 @@ def test_interactive_is_false_off_the_main_thread():
     assert got == [False] and PF.interactive(T(), T(), {}, T()) is True
 
 
-def test_one_browser_and_one_session_per_process():
-    assert PF.shared("browser") is PF.shared("browser") and PF.shared("impersonate") is PF.shared("impersonate")
-    with __import__("tempfile").TemporaryDirectory() as d:
-        assert D.PdfStore(d)._tool("browser") is D.PdfStore(d)._tool("browser") is PF.shared("browser")
-
-
-def test_a_proxy_with_a_password_is_split_for_the_browser():
-    assert PF.pw_proxy("http://user:s%40cret@proxy.corp:8080", ".corp,localhost") == {
-        "server": "http://proxy.corp:8080", "username": "user", "password": "s@cret", "bypass": ".corp,localhost"}
-    assert PF.pw_proxy("proxy.corp:3128") == {"server": "http://proxy.corp:3128"}
+def test_one_session_per_process():
+    assert PF.shared() is PF.shared() and isinstance(PF.shared(), PF.Impersonate)
 
 
 # ---------------------------------------------------------------- settings
@@ -353,14 +350,29 @@ def test_settings_and_their_checks():
     assert RU.DEFAULTS["datasheet"]["download"] == D.SETTINGS["download"] == "auto"
     assert RU.DEFAULTS["datasheet"]["handoff"] == D.SETTINGS["handoff"] == "auto"
     RU.validate({"datasheet": {"download": "plain", "handoff": "off", "handoff_wait_s": 60, "downloads_folder": "~/dl"}}, "t")
-    RU.validate({"datasheet": {"download": ["headers", "browser"]}}, "t")
-    for bad in ({"download": "yes"}, {"download": ["headers", "curl"]}, {"handoff": "always"}, {"handoff_wait_s": 2},
+    RU.validate({"datasheet": {"download": ["headers", "impersonate"]}}, "t")
+    for bad in ({"download": "yes"}, {"download": ["headers", "chrome"]}, {"handoff": "always"}, {"handoff_wait_s": 2},
                 {"handoff_wait_s": True}, {"downloads_folder": 3}):
         try:
             RU.validate({"datasheet": bad}, "t")
             raise AssertionError(bad)
         except RU.RulesError as e:
             assert "datasheet." in str(e)
+
+
+@lite
+def test_a_settings_file_that_names_the_removed_browser_way_still_loads(tmp_path, monkeypatch):
+    """The remote-controlled browser is gone (2026-12-22): its word is ignored with one note, not an error at every run."""
+    for i, (said, want) in enumerate((('["headers", "browser"]', ["headers"]), ('["browser"]', "auto"),
+                                      ('["headers", "impersonate"]', ["headers", "impersonate"]))):
+        f = tmp_path / f"{i}.toml"
+        f.write_text(f'[datasheet]\ndownload = {said}\nhandoff = "off"\n', encoding="utf-8")
+        err = io.StringIO()
+        monkeypatch.setattr(sys, "stderr", err)
+        got = [RU.load(f)["datasheet"] for _ in range(2)]
+        monkeypatch.undo()
+        assert [g["download"] for g in got] == [want, want] and got[0]["handoff"] == "off", (said, got[0]["download"])
+        assert err.getvalue().count("no longer drives a browser") == ("browser" in said), (said, err.getvalue())
 
 
 @lite
@@ -374,8 +386,8 @@ def test_reader_uses_the_chain_and_never_hands_off_unwatched(tmp_path, monkeypat
     assert isinstance(rd.store.handoff, PF.Handoff) and rd.store.handoff.folder == tmp_path
     assert TC.reader(tmp_path, {"datasheet": {"handoff": "off", "download": "plain"}}).store.handoff is None
     assert TC.reader(tmp_path, {"datasheet": {"handoff": "off", "download": "plain"}}).store.ways == []
-    monkeypatch.setenv("ECADLIB_DOWNLOAD", "headers,browser")
-    assert TC.reader(tmp_path, None).store.ways == ["headers", "browser"]
+    monkeypatch.setenv("ECADLIB_DOWNLOAD", "impersonate,headers")
+    assert TC.reader(tmp_path, None).store.ways == ["impersonate", "headers"]
 
 
 def test_interactive_needs_a_terminal_on_every_end_and_no_ci():
@@ -596,128 +608,27 @@ def test_downloads_folder_setting():
 
 
 # ---------------------------------------------------------------- the real ways, against a local site that refuses scripts
-BIG = PDF + b"%" + bytes(range(256)) * 20000 + b"\n%%EOF\n"   # about 5 MB: read out of the page in pieces
-COOKIE_JS = b"""<!doctype html><html><head><title>Maker</title><script>document.cookie = "human=1; path=/";</script>
-</head><body>Maker home</body></html>"""
-CHALLENGE = b"""<!doctype html><html><head><title>Just a moment...</title><script>
-setTimeout(function(){ document.cookie = "cleared=1; path=/"; location.reload(); }, 600);</script></head>
-<body>Checking your browser</body></html>"""
-PRODUCT_JS = b"""<!doctype html><html><body><div id=d></div><script>
-document.getElementById('d').innerHTML = "<a href='/js/ds.pdf'>Datasheet</a>";</script></body></html>"""
-
-
 class Site(http.server.BaseHTTPRequestHandler):
-    """/ua/ds.pdf: 403 to a script's User-Agent. /js/ds.pdf: 403 without the cookie the home page's script sets.
-    /cf/ds.pdf: a bot-check page (503) whose script sets a cookie and reloads. /product: the PDF link is written by
-    a script. /inline/ds.pdf: served inline (a PDF viewer would show it)."""
+    """/ua/ds.pdf: 403 to a script's User-Agent. /js/ds.pdf: 403 without the cookie the home page's script sets."""
     def log_message(self, *a):
         pass
 
-    def _send(self, code, body, ctype="text/html", extra=()):
+    def _send(self, code, body, ctype="text/html"):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
-        for k, v in extra:
-            self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
 
     def do_GET(self):
-        ua, cookie, path = self.headers.get("User-Agent", ""), self.headers.get("Cookie", ""), self.path.split("?")[0]
-        pdf_hdr = (("Content-Disposition", "attachment; filename=ds.pdf"),)
-        host = self.headers.get("Host", "")
-        if path == "/" and host.startswith("localhost"):          # a file host whose home page sends you elsewhere
-            port = host.rsplit(":", 1)[-1]
-            return self._send(200, f"<script>location.replace('http://127.0.0.1:{port}/en/')</script>".encode())
-        if path == "/":
-            return self._send(200, COOKIE_JS)
-        if "Chrome/" not in ua or "ecad" in ua.lower():
+        ua, cookie = self.headers.get("User-Agent", ""), self.headers.get("Cookie", "")
+        if "Chrome/" not in ua or "ecad" in ua.lower() or self.path == "/js/ds.pdf" and "human=1" not in cookie:
             return self._send(403, b"<!doctype html><html><body>Access Denied</body></html>")
-        if path == "/ua/ds.pdf":
-            return self._send(200, PDF, "application/pdf", pdf_hdr)
-        if path == "/js/ds.pdf":
-            return self._send(200, PDF, "application/pdf", pdf_hdr) if "human=1" in cookie else \
-                self._send(403, b"<!doctype html><html><body>Access Denied</body></html>")
-        if path == "/cf/ds.pdf":
-            return self._send(200, PDF, "application/pdf", pdf_hdr) if "cleared=1" in cookie else self._send(503, CHALLENGE)
-        if path == "/product":
-            return self._send(200, PRODUCT_JS)
-        if path == "/redir/ds.pdf":                                # a link that redirects to that file host
-            self.send_response(302)
-            self.send_header("Location", f"http://localhost:{self.server.server_address[1]}/cdn/ds.pdf")
-            self.send_header("Content-Length", "0")
-            self.end_headers()
-            return
-        if path == "/cdn/ds.pdf":
-            return self._send(200, PDF, "application/octet-stream", pdf_hdr)
-        if path == "/big/ds.pdf":
-            return self._send(200, BIG, "application/pdf", pdf_hdr)
-        if path in ("/stall/ds.pdf", "/stallinline/ds.pdf"):     # headers and a little, then nothing: a stuck CDN edge
-            self.send_response(200)
-            self.send_header("Content-Type", "application/pdf")
-            self.send_header("Content-Length", str(len(PDF) * 50))
-            if path.startswith("/stall/"):
-                self.send_header("Content-Disposition", "attachment; filename=ds.pdf")
-            self.end_headers()
-            self.wfile.write(PDF[:200])
-            self.wfile.flush()
-            time.sleep(25)
-            return
-        if path == "/inline/ds.pdf":
-            return self._send(200, PDF, "application/pdf") if "human=1" in cookie else self._send(403, b"<html>no</html>")
-        if path in ("/slow/ds.pdf", "/slowinline/ds.pdf"):        # a piece at a time: which copy was stopped early
-            self.send_response(200)
-            self.send_header("Content-Type", "application/pdf")
-            self.send_header("Content-Length", str(len(BIG)))
-            if path.startswith("/slow/"):
-                self.send_header("Content-Disposition", "attachment; filename=ds.pdf")
-            self.end_headers()
-            sent = 0
-            try:
-                for i in range(0, len(BIG), 65536):
-                    self.wfile.write(BIG[i:i + 65536])
-                    self.wfile.flush()
-                    sent += len(BIG[i:i + 65536])
-                    time.sleep(0.03)
-            except OSError:
-                pass
-            self.server.sent.append((self.headers.get("Sec-Fetch-Mode", ""), sent))
-            return
-        return self._send(404, b"<html>Not found</html>")
+        return self._send(200, PDF, "application/pdf") if self.path.endswith("/ds.pdf") else self._send(404, b"<html>Not found</html>")
 
 
-SW_HOME = b"""<!doctype html><html><head><title>Maker</title><script>document.cookie = "human=1; path=/";
-navigator.serviceWorker && navigator.serviceWorker.register("/sw.js");</script></head><body>Maker home</body></html>"""
-SW_JS = b"""self.addEventListener("install", e => self.skipWaiting());
-self.addEventListener("activate", e => e.waitUntil(clients.claim()));
-self.addEventListener("fetch", e => e.respondWith(fetch(e.request)));"""
-
-
-class SwSite(Site):
-    """A maker site whose home page registers a service worker that answers every request (as many sites' do), and
-    whose 404 page sends you home at once."""
-    def do_GET(self):
-        path = self.path.split("?")[0]
-        self.server.paths.append(path)
-        if path == "/":
-            return self._send(200, SW_HOME)
-        if path == "/sw.js":
-            return self._send(200, SW_JS, "application/javascript")
-        if path.startswith("/files/"):
-            return self._send(200, PDF, "application/pdf", (("Content-Disposition", "attachment; filename=ds.pdf"),)) \
-                if "human=1" in self.headers.get("Cookie", "") else self._send(403, b"<html>Access Denied</html>")
-        return self._send(404, b'<!doctype html><html><head><meta http-equiv="refresh" content="0;url=/"></head></html>')
-
-
-class Server(http.server.ThreadingHTTPServer):
-    def handle_error(self, request, client_address):             # a browser stopped mid-request: not a failure
-        if not isinstance(sys.exc_info()[1], ConnectionError):
-            super().handle_error(request, client_address)
-
-
-def site(handler=Site):
-    srv = Server(("127.0.0.1", 0), handler)
-    srv.sent, srv.paths = [], []
+def site():
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv, f"http://127.0.0.1:{srv.server_address[1]}"
 
@@ -744,242 +655,23 @@ def test_impersonate_passes_a_user_agent_check():
         srv.shutdown()
 
 
-def _browser(**kw):
-    b = PF.Browser(**{"timeout": 20, "settle": 0.3, "challenge_s": 8, **kw})
-    r = b._worker.call(lambda: (b._start(b._s), b._s.why)[1], 120)
-    if r:
-        b.close()
-        skip(f"no browser: {r}")
-    return b
-
-
-def test_a_headless_browser_runs_the_site_scripts_and_keeps_the_pdf():
-    b = _browser(allow_local=True)
-    srv, base = site()
-    try:
-        assert PF.headers_get(f"{base}/js/ds.pdf")[0] == 403
-        r = b.get(f"{base}/js/ds.pdf")                              # home page first (sets the cookie), then the download
-        assert r[0] == 200 and r[1] == PDF and r[4] is None, r[:5] if r[4] else r[0]
-        r = b.get(f"{base}/cf/ds.pdf")                              # a bot-check page that reloads itself
-        assert r[0] == 200 and r[1] == PDF, (r[0], r[4], (r[1] or b"")[:80])
-        r = b.get(f"{base}/product")                                # a script writes the link: the page as rendered
-        assert r[0] == 200 and D.pdf_link(r[1], r[3]) == f"{base}/js/ds.pdf", r[:1]
-        r = b.get(f"{base}/inline/ds.pdf")                          # no attachment header: the PDF response itself
-        assert r[0] == 200 and D.is_pdf(r[1]), (r[0], r[4])
-        ua, driven = b._worker.call(lambda: (lambda pg: (pg.evaluate("[navigator.userAgent, navigator.webdriver]"),
-                                                         pg.close())[0])(b._s.ctx.new_page()), 30)
-        assert "HeadlessChrome" not in ua and "Chrome/" in ua and not driven, (ua, driven)   # Chrome, not a driven one
-    finally:
-        b.close()
-        srv.shutdown()
-
-
-def test_a_site_that_stops_sending_is_given_up_and_the_browser_carries_on():
-    b = _browser(allow_local=True, timeout=4)
-    srv, base = site()
-    try:
-        for path in ("/stall/ds.pdf", "/stallinline/ds.pdf"):        # a download, then a PDF shown inline
-            t0 = time.monotonic()
-            r = b.get(base + path)
-            assert r[1] is None and r[4] and time.monotonic() - t0 < 25, (path, r[0], r[4], time.monotonic() - t0)
-        assert b.get(base + "/ua/ds.pdf")[:2] == (200, PDF)
-    finally:
-        b.close()
-        srv.shutdown()
-
-
-def test_a_browser_that_died_is_started_again():
-    b = _browser(allow_local=True)
-    srv, base = site()
-    try:
-        assert b.get(base + "/ua/ds.pdf")[:2] == (200, PDF)
-        b._worker.call(lambda: b._s.browser.close(), 30)            # as if it crashed
-        r = b.get(base + "/ua/ds.pdf")
-        assert r[:2] == (200, PDF), r[4]
-    finally:
-        b.close()
-        srv.shutdown()
-
-
-def test_a_download_from_another_host_and_a_big_one():
-    b = _browser(allow_local=True)
-    srv, base = site()
-    try:
-        for _ in range(2):                                          # the second time on a fresh page of a warm site
-            r = b.get(f"{base}/redir/ds.pdf")
-            assert r[:2] == (200, PDF) and r[3].startswith("http://localhost:"), (r[0], r[4], r[3])
-        r = b.get(f"{base}/big/ds.pdf")
-        assert r[0] == 200 and r[1] == BIG, (r[0], r[4], len(r[1] or b""))
-    finally:
-        b.close()
-        srv.shutdown()
-
-
-def test_the_browser_stops_its_own_copy_while_the_page_fetches_the_pdf():
-    b = _browser(allow_local=True)
-    srv, base = site()
-    try:
-        for path in ("/slow/ds.pdf", "/slowinline/ds.pdf"):       # a download, then a PDF the viewer would show
-            srv.sent.clear()
-            r = b.get(base + path)
-            assert r[0] == 200 and r[1] == BIG, (path, r[0], r[4])
-            t0 = time.monotonic()
-            nav = full = []
-            while not (nav and full) and time.monotonic() - t0 < 10:
-                time.sleep(0.1)
-                nav = [n for mode, n in srv.sent if mode == "navigate"]
-                full = [n for _, n in srv.sent if n == len(BIG)]
-            # one full copy, not two: the browser's own copy is stopped early. Chrome on a loaded Windows runner may
-            # also start a request it drops after the first piece ([cors 65536, navigate 262144, cors <all>], CI
-            # 2026-10-25); a request stopped early is not a second copy
-            assert len(full) == 1 and nav and nav[0] < len(BIG), (path, srv.sent)
-    finally:
-        b.close()
-        srv.shutdown()
-
-
-def test_a_site_with_a_service_worker_never_answers_the_blank_page():
-    b = _browser(allow_local=True, settle=1.0)
-    srv, base = site(SwSite)
-    try:
-        for name in ("a", "b", "c"):                                # each a fresh page on a site with a worker
-            r = b.get(f"{base}/files/{name}.pdf")
-            assert r[:2] == (200, PDF), (name, r[0], r[4])
-            time.sleep(0.5)
-        assert not [p for p in srv.paths if "__ecadlib_blank__" in p], srv.paths   # the blank page is made here
-    finally:
-        b.close()
-        srv.shutdown()
-
-
-def test_a_dead_driver_is_started_again_and_an_abandoned_call_stops_its_browser():
-    b = _browser(allow_local=True, timeout=20)
-    srv, base = site()
-    try:
-        assert b.get(f"{base}/ua/ds.pdf")[:2] == (200, PDF)
-        import signal
-        os.kill(b._s.pid, getattr(signal, "SIGKILL", signal.SIGTERM))   # the driver (and its browser) gone between calls
-        time.sleep(1)
-        r = b.get(f"{base}/ua/ds.pdf")
-        assert r[:2] == (200, PDF), r[4]
-        b.limit, old = 3, b._s
-        t0 = time.monotonic()
-        r = b.get(f"{base}/stall/ds.pdf")                           # never finishes: given up, its browser stopped
-        assert "did not finish in 3 s" in (r[4] or "") and time.monotonic() - t0 < 10, r[4]
-        assert b._s is not old and old.pid
-        b.limit = 90
-        assert b.get(f"{base}/ua/ds.pdf")[:2] == (200, PDF)
-    finally:
-        b.close()
-        srv.shutdown()
-
-
-@lite
-def test_a_missing_driver_is_one_note(monkeypatch):
-    from playwright._impl import _driver
-    monkeypatch.setattr(_driver, "compute_driver_executable", lambda: ("/nonexistent/node", "/nonexistent/cli.js"))
-    b = PF.Browser(timeout=5)
-    try:
-        r = b.get(URL)
-        assert r[1] is None and "Playwright's driver is missing" in r[4], r[4]
-    finally:
-        b.close()
-
-
-@lite
-def test_a_driver_named_by_its_command_is_found_on_path(tmp_path, monkeypatch):
-    exe = tmp_path / ("mynode.exe" if sys.platform == "win32" else "mynode")
-    exe.write_bytes(b"")
-    exe.chmod(0o755)
-    monkeypatch.setenv("PATH", str(tmp_path))
-    assert PF._runs(exe.name) and PF._runs(str(exe))                 # PLAYWRIGHT_NODEJS_PATH=node, or a full path
-    assert not PF._runs("no-such-node") and not PF._runs(str(tmp_path / "missing"))
-
-
-def test_a_call_that_never_returns_is_left_behind_on_its_own_thread():
-    b = PF.Browser(timeout=1)
-    b.limit = 0.5
-    b._get = lambda url, s: time.sleep(3) or (200, PDF, "application/pdf", url, None)
-    t0, stuck = time.monotonic(), b._worker
-    r = b.get(URL)
-    assert r[4] == "the browser did not finish in 0.5 s" and time.monotonic() - t0 < 2, r
-    b._get = lambda url, s: (200, PDF, "application/pdf", url, None)
-    assert b.get(URL)[:2] == (200, PDF) and b._worker is not stuck   # a new worker, not queued behind the stuck one
-    b._get = lambda url, s: (_ for _ in ()).throw(RuntimeError("Target page, context or browser has been closed"))
-    assert b.get(URL)[4] == "browser: RuntimeError: Target page, context or browser has been closed"
-    b.close()
-
-
-def test_a_page_that_never_closes_does_not_hold_up_the_pdf_it_got():
-    """Edge 151+ on Windows sometimes never closes a page left on its error page: page.close() has no time limit, so
-    the PDF already in hand waited out the call's whole limit (90 s in CI). The page is closed after the answer goes
-    back, under a short limit of its own; a page that does not close then is left with its browser (a new one starts)."""
-    class Stuck:
-        closed = False
-
-        def close(self):
-            time.sleep(30)
-
-    class Fine:
-        closed = False
-
-        def close(self):
-            Fine.closed = True
-    b = PF.Browser(timeout=1)
-    b.close_s = 0.5
-    b._get = lambda url, s: (s.leftover.append(Stuck()), (200, PDF, "application/pdf", url, None))[1]
-    t0, stuck = time.monotonic(), b._worker
-    r = b.get(URL)
-    assert r[:2] == (200, PDF) and time.monotonic() - t0 < 3, (r[4], time.monotonic() - t0)
-    assert b._worker is not stuck                                    # that browser is given up; the next call starts afresh
-    b._get = lambda url, s: (s.leftover.append(Fine()), (200, PDF, "application/pdf", url, None))[1]
-    t0, w = time.monotonic(), b._worker
-    assert b.get(URL)[:2] == (200, PDF) and time.monotonic() - t0 < 2
-    assert Fine.closed and b._worker is w and not b._s.leftover       # a page that closes keeps its browser
-    b.close()
-
-
-def test_the_program_exits_at_once_even_with_a_call_left_behind():
-    import subprocess
-    code = ("import time; from ecadlib import pdf_fetch as PF; b = PF.Browser(timeout=1); b.limit = 0.2; "
-            "b._get = lambda url, s: time.sleep(120); print(b.get('https://www.maker.com/ds.pdf')[4]); "
-            "PF.shared('browser').get")
-    t0 = time.monotonic()
-    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=90,
-                       cwd=str(Path(__file__).resolve().parent.parent))
-    assert r.returncode == 0 and "did not finish" in r.stdout and time.monotonic() - t0 < 20, (r.stdout, r.stderr[-500:])
-
-
-def test_the_browser_never_opens_this_machine_from_a_link():
-    b = _browser()                                                  # the shipped setting: local addresses blocked
-    srv, base = site()
-    try:
-        t0 = time.monotonic()
-        r = b.get(f"{base}/ua/ds.pdf")                              # its home page and the link both blocked
-        assert r[1] in (None, b"") or not D.is_pdf(r[1]), r[:2]
-        assert time.monotonic() - t0 < 30, (r[4], time.monotonic() - t0)   # (Edge 151+ hung closing such a page)
-    finally:
-        b.close()
-        srv.shutdown()
-
-
 @lite
 def test_the_whole_chain_against_the_local_site(tmp_path, monkeypatch):
     """PdfStore with the shipped "auto" chain, its local-address guard lifted for the test site only."""
-    b = _browser(allow_local=True)
     srv, base = site()
     monkeypatch.setattr(D, "unsafe_download", lambda url, public=False: None)
     try:
         st = D.PdfStore(tmp_path, None, download="auto", sleep=lambda s: None)
-        st.fns["browser"] = lambda url, part: b.get(url)            # this test's browser, not the shared one
-        data, meta = st.fetch(f"{base}/js/ds.pdf", "BOM", part="TESTPART")
-        assert data == PDF and meta["via"] == "browser", meta
-        data, meta = st.fetch(f"{base}/ua/ds.pdf", "BOM")         # the same site: the browser first now
-        assert meta["via"] == "browser"
-        st2 = D.PdfStore(tmp_path / "2", None, download=["headers"], sleep=lambda s: None)
-        assert st2.fetch(f"{base}/ua/ds.pdf")[1]["via"] == "headers"
+        data, meta = st.fetch(f"{base}/ua/ds.pdf", "BOM", part="TESTPART")
+        assert data == PDF and meta["via"] == "headers", meta
+        try:                                          # only a page's own script opens this one: left to the person's browser
+            st.fetch(f"{base}/js/ds.pdf", "BOM", part="TESTPART")
+            raise AssertionError("taken")
+        except D.DatasheetError as e:
+            assert "HTTP 403" in str(e) and "a browser's request headers: status 403" in str(e) and \
+                "a Chrome TLS fingerprint (curl_cffi): " in str(e), e
+        assert [x[0] for x in st.refusals] == [f"{base}/js/ds.pdf"], st.refusals
     finally:
-        b.close()
         srv.shutdown()
 
 

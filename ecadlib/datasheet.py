@@ -5428,11 +5428,9 @@ class PdfStore:
         self.pages = {}                               # product page link -> (its HTML, where it was served from), as
                                                       # followed to the PDF this run (page_html)
         self.fns = {"headers": lambda url, part: PF.headers_get(url, timeout=self._headers_s()),
-                    "impersonate": lambda url, part: self._tool("impersonate").get(url),
-                    "browser": lambda url, part: self._tool("browser").get(url),
+                    "impersonate": lambda url, part: PF.shared().get(url),       # one session per process, not one per reader
                     "handoff": lambda url, part: self.handoff.get(url, part)}
-        self.missing = {"impersonate": None if PF.impersonate_available() else f"not installed ({PF.INSTALL})",
-                        "browser": None if PF.playwright_available() else f"not installed ({PF.INSTALL})"}
+        self.missing = {"impersonate": None if PF.impersonate_available() else f"not installed ({PF.INSTALL})"}
 
     def _headers_s(self):
         """The headers way's read timeout: short when a stronger way follows it (a site that stalls a script's TLS
@@ -5442,10 +5440,6 @@ class PdfStore:
         if later is None:
             later = self.ways[self.ways.index("headers") + 1:] if "headers" in self.ways else []
         return PF.HEADERS_S if any(w != "handoff" and not self.missing.get(w) for w in later) else 60
-
-    def _tool(self, name):
-        from . import pdf_fetch as PF
-        return PF.shared(name)                        # one headless browser per process, not one per reader
 
     def _pace(self, url):
         """The per-host rate limit of the CachedHTTP passed in, for a request that does not go through it."""
@@ -5476,7 +5470,7 @@ class PdfStore:
         link = lambda base: lambda h: (lambda u: u if u and u not in (url, base) else None)(pdf_link(h, base))
         # ecadlib's own request refused (a reset, a stall) is tried once, with a shorter wait, when another way follows:
         # that way gets the site's answer at once (analog.com, molex.com: 65-186 s of tries before curl_cffi got it in
-        # 2 s). A link that lands on a home page or a site search goes on too: a browser can still reach the file there
+        # 2 s). A link that lands on a home page or a site search goes on too: another way can still reach the file there
         # (Skyworks); it is said to be gone once every way failed (_fetch)
         move_on = any(w != "handoff" and not self.missing.get(w) for w in ways)
         if not ways:
