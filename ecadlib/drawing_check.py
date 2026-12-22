@@ -361,6 +361,9 @@ def check(pads, drawing, swapped=False):
         unsure = ["which way round the pads lie: with length and width swapped they fit the drawing too"]
     if not differ and _cut_out(pads, drawing):
         unsure = ["the maker's pads have a cut-out, these are plain ones"]
+    if not differ and not unsure and drawing.get("pad_shape", "plain") != "plain":   # (drawing_read.parse always sets it)
+        unsure = ["the maker's pads are not plain rectangles or circles" if drawing["pad_shape"] == "other" else
+                  "whether the maker's pads are plain rectangles or circles"]
     if differ:
         return {"status": "differs", "why": [_said(d, pads, turned) for d in differ], "off": _off(differ, pads)}
     if unsure or not n and not drawing.get("generic"):

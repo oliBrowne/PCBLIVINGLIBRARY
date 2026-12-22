@@ -16,6 +16,7 @@ from .crosscheck import Unavailable
 DPI, MAX_PAGES, WHOLE = 150, 5, 4       # pages sent as pictures; a PDF of at most WHOLE pages goes whole
 MAX_TOKENS = 12000
 UNITS = ("mm", "in", "mil")
+SHAPES = ("plain", "other", "unclear")
 KINDS = [*DC.LAND_KINDS, *(k for k in DC.LEAD_KINDS if k not in DC.LAND_KINDS), "mask", "paste", "other"]
 LAND_PAGE = re.compile(                 # words a page with a land drawing has, for one ds_route finds no caption on
     r"(?i)land[\s-]*(?:pattern|dimension|layout|size)|(?:pad|board|pcb|p\.?\s?c\.?\s?b\.?(?:\s*board)?|copper)[\s-]*(?:layout|pattern|dimension)"
@@ -35,6 +36,7 @@ For each drawing give:
 - pads_drawn: how many copper pads (outlines: leads or terminals) the drawing shows in all. Count them in the picture; for a row broken by dots or a break line use a printed count or the number printed at the last one, else 0. An exposed / thermal pad counts as one more, however it is hatched or divided. Solder paste openings, vias, solder mask openings and bare holes without copper are not pads.
 - generic: true when the drawing stands for a series of sizes: a row broken by a break line, a count or length given as a letter or formula ("N x 2.54", "(n-1) x P") with no value for this part
 - unit: "mm", "in" or "mil" as printed (both printed: give the mm numbers)
+- pad_shape (only for a land drawing): look at the outline of every pad in the picture, whether or not a number is printed for it. "plain" when each pad is a full rectangle (its corners may be rounded, its ends may be half circles) or a full circle. "other" when any pad has a notch, a cut-out, a cut corner, a curved or slanted side, an L shape or another odd outline, or when pads are joined into one piece of copper. "unclear" when the drawing is too small or too crowded to tell. A small cut at one corner of the thermal pad that marks pin 1 does not count, nor do vias, hatching, solder mask or paste openings drawn over a pad.
 - dims: one entry per printed dimension:
   - text: exactly as printed ("0.60", "28X (0.25)", "2.7 REF", "0.45 MIN")
   - value: its number, "" if only a range is printed (outlines: the nominal); min, max: only what the drawing prints as a range or as MIN / MAX (or as a tolerance, "2.5 +/-0.1": value 2.5, min 2.4, max 2.6), else ""
@@ -67,10 +69,11 @@ def schema():
     dim = _obj({"text": s("exactly as printed"), "value": s('number as printed, "" when only a range is'),
                 "min": s('"" when none is printed'), "max": s('"" when none is printed'),
                 "axis": {"enum": ["horizontal", "vertical", "both"]}, "kind": {"enum": KINDS}, "sure": {"type": "boolean"}})
-    one = _obj({"page": {"type": "integer"}, "title": s('"" when none'), "for_part": {"enum": ["yes", "no", "unclear"]},
+    fields = {"page": {"type": "integer"}, "title": s('"" when none'), "for_part": {"enum": ["yes", "no", "unclear"]},
                 "pads_drawn": {"type": "integer", "description": "0 when it cannot be counted"},
-                "generic": {"type": "boolean"}, "unit": {"enum": list(UNITS)}, "dims": {"type": "array", "items": dim}})
-    return _obj({"lands": {"type": "array", "items": one}, "outlines": {"type": "array", "items": one},
+                "generic": {"type": "boolean"}, "unit": {"enum": list(UNITS)}, "dims": {"type": "array", "items": dim}}
+    land = _obj({**fields, "pad_shape": {"enum": list(SHAPES)}})
+    return _obj({"lands": {"type": "array", "items": land}, "outlines": {"type": "array", "items": _obj(fields)},
                  "notes": s("anything that makes this reading doubtful")})
 
 
@@ -161,10 +164,11 @@ def parse(msg, page_list=()):
                 if any(q is not None for q in v.values()):
                     dims.append(dict(v, kind=x["kind"], axis=x.get("axis"), text=str(x.get("text") or "")))
             p, n = d.get("page"), d.get("pads_drawn")
+            shape = {"pad_shape": d["pad_shape"] if d.get("pad_shape") in SHAPES else "unclear"} if which == "lands" else {}
             out[which].append({"page": page_list[p - 1] if isinstance(p, int) and 0 < p <= len(page_list) else None,
                                "title": str(d.get("title") or "")[:120], "unit": d["unit"], "dims": dims,
                                "for_part": d.get("for_part") if d.get("for_part") in ("yes", "no") else "unclear",
-                               "generic": d.get("generic") is True,
+                               "generic": d.get("generic") is True, **shape,
                                "pads_drawn": n if isinstance(n, int) and not isinstance(n, bool) and n > 0 else None})
     return out
 

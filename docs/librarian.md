@@ -164,9 +164,9 @@ pad_drawing_check = "auto"  # "auto" (default) | "off"
 - Pads built from a read need a drawing that is surely this part's. The part is held when a page draws two packages, when
   the drawing does not say whose it is, when the maker's package drawing contradicts the maker's land, or when a printed
   number of the land was too hard to read. It is also held when pads with length and width swapped would fit as well.
-- Only the size, place and number of the pads are compared, not their shape. The one exception is a printed radius too large
-  for a rounded corner: the maker's pad then has a cut-out, and plain pads are not taken for it. A cut-out or a cut corner
-  that the look does not report as a radius is not noticed.
+- The look also says whether every pad in the maker's land is a plain rectangle or circle. If not, or if it cannot tell, the
+  land is not taken as proof for the pads built here, which are always plain. The same goes for a printed radius too large for
+  a rounded corner. A shape the look mistakes for a plain one is not noticed.
 - It does not cover chip resistor and capacitor sizes, footprints from the built-in tables of standard packages, or leads
   that go through the board. It does not compare which pin is on which pad: the pin checks do that.
 

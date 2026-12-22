@@ -88,6 +88,8 @@ a minor release may change command-line options and file formats.
   - A read whose pads were the only open question is released when the drawing says it is this part's and gives exactly
     those pads.
   - It costs one more AI look for each such part. `pad_drawing_check = "off"` under `[datasheet]` turns it off.
+  - The look also says whether every pad of the maker's land is a plain rectangle or circle. A land with a cut-out, a notch
+    or a cut corner is not taken as proof for plain pads of the same size.
   - Not covered: footprints from the built-in tables of standard packages, leads that go through the board, and which
     pin is on which pad.
 

@@ -193,7 +193,8 @@ def test_pads_of_a_built_footprint():
 def answer(**k):
     dims = [dict(x, text="x", sure=True, **{q: "" if x[q] is None else str(x[q]) for q in ("value", "min", "max")})
             for x in SOIC_LAND["dims"]]
-    land = {"page": 2, "title": "D0008A", "for_part": "yes", "pads_drawn": 8, "generic": False, "unit": "mm", "dims": dims}
+    land = {"page": 2, "title": "D0008A", "for_part": "yes", "pads_drawn": 8, "generic": False, "unit": "mm",
+            "pad_shape": "plain", "dims": dims}
     return dict({"lands": [land], "outlines": [], "notes": ""}, **k)
 
 
@@ -478,10 +479,11 @@ def test_uneven_rows_that_fit_only_turned_are_held_for_a_read():
     assert v["status"] == "maker" and v["turned"] is True and KL.judge_read(v)[0] == KL.HELD
 
 
-def cut_look(text="R 1,8", value="1.8", sure=True, unit="mm", kind="other"):
+def cut_look(text="R 1,8", value="1.8", sure=True, unit="mm", kind="other", shape="plain"):
     d = lambda kind, axis, value, text, sure=True: {"kind": kind, "axis": axis, "value": value, "min": "", "max": "", "text": text,
                                                     "sure": sure}
-    land = {"page": 1, "title": "land pattern", "unit": unit, "for_part": "yes", "generic": False, "pads_drawn": 2, "dims": [
+    land = {"page": 1, "title": "land pattern", "unit": unit, "for_part": "yes", "generic": False, "pads_drawn": 2,
+            **({"pad_shape": shape} if shape else {}), "dims": [
         d("pad_size", H, "2.0", "2,0"), d("pad_size", V, "5.3", "5,3"), d("centres", H, "4.0", "4,0"), d(kind, None, value, text, sure)]}
     msg = {"stop_reason": "end_turn", "content": [{"type": "text", "text": json.dumps({"lands": [land], "outlines": []})}]}
     return dict(DR.parse(msg, [1]), status="read")
@@ -497,6 +499,20 @@ def test_pads_with_a_round_cut_out_are_not_plain_rectangles():
         assert v["status"] == "unproven" and "cut-out" in v["why"][0] and KL.judge_read(v)[0] == KL.HELD, look
     for look in (cut_look("(R0.05) TYP", "0.05"), cut_look("R1.0", "1.0"), cut_look("4 x 1.8 REF", "1.8")):
         assert DC.verdict(two, look)["status"] == "maker", look                          # rounded corners, round ends, no radius
+
+
+def test_pads_the_look_does_not_call_plain_are_not_proved():
+    """A cut-out printed any other way, or not at all, is still seen in the picture (stress test of #488: 27 of 34 passed)."""
+    from ecadlib import kicad_land_check as KL
+    two, plain = [pad(x, 0, 2.0, 5.3) for x in (-2, 2)], ("0,8 x 45", "0.8")
+    assert DC.verdict(two, cut_look(*plain))["status"] == "maker"
+    for shape in ("other", "unclear", None, "no such word"):                             # None: an answer from before the question
+        v = DC.verdict(two, cut_look(*plain, shape=shape))
+        assert v["status"] == "unproven" and v["land"] == "unproven" and KL.judge_read(v)[0] == KL.HELD, shape
+    wrong = [pad(x, 0, 2.6, 5.3) for x in (-2, 2)]
+    assert DC.verdict(wrong, cut_look(*plain, shape="other"))["land"] == "differs"       # a wrong size is still said
+    assert "pad_shape" in DR.schema()["properties"]["lands"]["items"]["required"]
+    assert "pad_shape" not in DR.schema()["properties"]["outlines"]["items"]["properties"]
 
 
 if __name__ == "__main__":
