@@ -310,6 +310,9 @@ def main(argv=None, inp=input):
         t.err.error("review", f"There is no library plan in {a.workspace} yet.",
                 "Fill a library from a BOM first: ecadlib librarian BOM.csv -o <workspace>/librarian/board")
         return 2
+    if a.part:                                 # a name in no plan is a typo, not "every part is ready" (audit U13)
+        from . import resolve as R
+        R._item([i for p in plans for i in R._load_plan(p)], a.part)
     tty = inp is not input or (sys.stdin is not None and sys.stdin.isatty())   # tests pass their own inp
     interactive = tty and not a.yes
     total = still = 0

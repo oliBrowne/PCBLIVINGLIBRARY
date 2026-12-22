@@ -346,3 +346,21 @@ def test_u4_an_old_workspace_says_that_the_reads_are_off_when_one_is_asked_for(t
         new = _workspace(tmp_path / "new", "[ai]\npaid_reads = false\n")
         rc, so, se = _run(L.main, args(new) + ["--read-with-assistant"])
         assert "1 datasheet read(s) wait for your assistant" in so + se, so + se
+
+
+# ------------------------------------------------------------------ U13: a part name with a typo
+@lite
+def test_u13_review_of_a_part_that_is_not_in_the_plan_says_so(tmp_path):
+    from ecadlib import resolve as R, review_cli as RV
+    plan = Path(tmp_path) / "plan.json"
+    items = [_held("W25Q128JVSIQ", "ICs", "", "W25Q128JVSIQ"), dict(_held("RES-0603-10k", "Resistors"), status="ready", hold_reasons=[])]
+    plan.write_text(json.dumps(items))
+    try:
+        _run(RV.main, [str(plan), "--part", "W25Q128JVSQ", "--yes", "--limit", "0"])
+        raise AssertionError("a part that is not in the plan was reported as fine")
+    except R.NotInPlan as e:                                               # (ecadlib prints it as one line and the hint, exit 2)
+        assert "'W25Q128JVSQ' is not in the plan" in str(e) and "did you mean W25Q128JVSIQ?" in e.hint, (e, e.hint)
+    rc, out, err = _run(RV.main, [str(plan), "--part", "W25Q128JVSIQ", "--yes", "--limit", "0"])
+    assert rc == 2 and "1 part held" in out, out
+    rc, out, err = _run(RV.main, [str(plan), "--part", "RES-0603-10k", "--yes"])          # in the plan, and not held
+    assert rc == 0 and "Nothing is held for RES-0603-10k" in out, out
