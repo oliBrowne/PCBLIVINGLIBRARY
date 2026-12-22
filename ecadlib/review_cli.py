@@ -198,7 +198,7 @@ def run_again(plan):
     if not bom or not bom.is_file():
         return None
     try:
-        near = os.path.relpath(bom)
+        near = os.path.relpath(bom.resolve(), Path.cwd().resolve())      # both in full: a folder can have two names
     except ValueError:                               # another drive on Windows
         near = str(bom)
     here = Path(FR.default_out("librarian", bom)).resolve() == out.resolve()

@@ -17,6 +17,7 @@ def _run(argv):
 @lite
 def test_a_bom_given_to_a_plan_command_says_to_run_the_librarian_first(tmp_path):
     from ecadlib import firstrun as FR
+    from ecadlib.cliutil import shell_word
     bom = tmp_path / "my_board.csv"
     bom.write_text("Designator,MPN\nR1,RC0402FR-0710KL\n")
     for cmd, argv in [("kicad-export", [str(bom), "-o", str(tmp_path / "k"), "--name", "x"]),
@@ -27,7 +28,7 @@ def test_a_bom_given_to_a_plan_command_says_to_run_the_librarian_first(tmp_path)
         bad = FR.preflight(cmd, argv)
         assert bad, cmd
         assert "is a BOM" in bad[0] and "plan.json" in bad[0], (cmd, bad)
-        assert f"ecadlib librarian {bom}" in bad[1] and f"ecadlib {cmd}" in bad[1], (cmd, bad)
+        assert f"ecadlib librarian {shell_word(bom)} " in bad[1] and f"ecadlib {cmd}" in bad[1], (cmd, bad)
 
 
 @lite

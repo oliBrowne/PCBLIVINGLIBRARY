@@ -1,10 +1,10 @@
 """Audit 2026-12-21, usability: what a run, its review and its errors say to an engineer who does not know ecadlib (U6,
 U8, U9, U15, U18, U19). Words only: which parts are released is not touched by anything tested here.
 Plain functions, no pytest needed: python3 -m tests.run_all test_audit1221_usability"""
-import contextlib, io, re
+import contextlib, io, os, re
 
 from ecadlib import firstrun as F, messages as M
-from tests.fixtures_lite import lite
+from tests.fixtures_lite import lite, skip
 
 
 # ------------------------------------------------------------------ U8: the advice never switches the part number rule off
@@ -386,6 +386,24 @@ def test_u9_the_commands_of_a_review_run_as_printed(tmp_path, monkeypatch):
 
 
 @lite
+def test_u9_the_printed_bom_is_short_in_a_folder_with_two_names(tmp_path, monkeypatch):
+    """Windows gives a folder a short name too (C:\\Users\\RUNNER~1), and the current folder can carry it while the
+    plan's BOM is written in full."""
+    from ecadlib import firstrun as FR, review_cli as RV
+    real, other = tmp_path / "boards", tmp_path / "BOARDS~1"
+    (real / "out" / "librarian").mkdir(parents=True)
+    bom, plan = real / "my bom.csv", real / "out" / "librarian" / "plan.json"
+    bom.write_text("Designator,Value\n", encoding="utf-8")
+    try:
+        other.symlink_to(real, target_is_directory=True)
+    except OSError:
+        skip("no right to make a link here")
+    monkeypatch.setattr(FR, "_plan_bom_path", lambda out: bom.resolve())
+    monkeypatch.setattr(os, "getcwd", lambda: str(other))
+    assert RV.run_again(plan).split(" -o ")[0].replace("'", '"') == 'ecadlib librarian "my bom.csv"', RV.run_again(plan)
+
+
+@lite
 def test_u9_a_part_without_its_file_is_not_offered_a_release_anyway(tmp_path):
     import json
     from ecadlib import review_cli as RV
@@ -587,7 +605,8 @@ def test_u18_a_plan_that_is_cut_short_is_named_with_what_to_do(tmp_path, monkeyp
         assert cmd[0] == "parity" or "put back an earlier copy" in out and "`ecadlib librarian`" in out, (cmd, out)
         assert "Unterminated" not in out and "char " not in out, (cmd, out)
     for cmd in (["kicad-dblib", "cut/plan.json", "-o", "k"], ["export-parts", "cut/plan.json"]):
-        assert "cut/plan.json: not valid JSON: cut short or damaged at line 4 column 3" in _cli(*cmd)[1], cmd
+        out = _cli(*cmd)[1].replace("\\", "/")
+        assert "cut/plan.json: not valid JSON: cut short or damaged at line 4 column 3" in out, (cmd, out)
     (tmp_path / "cut" / "plan.json").rename(tmp_path / "cut" / "old.json")               # the next step it gives works
     _cli("librarian", "bom.csv", "-o", "cut", "--offline", "--sources", "standard")
     assert (tmp_path / "cut" / "plan.json").is_file()
