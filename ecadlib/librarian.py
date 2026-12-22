@@ -3654,7 +3654,8 @@ class Run:
         pads; a memory card socket on a Connector_Card land (microSD_HC_Molex_47219-2001): the one card symbol of
         KiCad's Connector library (CARD_SYMBOL) whose footprint filter names the land and whose pins are exactly its
         pads (Micro_SD_Card, not the detect-switch variants with pads 9 and 10), and only one with the card's own
-        contacts and the shield (card_extra_pin: a detect, protect or switch pin waits for the part's PDF); a coaxial
+        contacts and the shield (card_extra_pin: a detect, protect or switch pin waits for the part's PDF), and never for
+        a part listed as another card's socket (other_card: a SIM socket on a microSD land the BOM names wrongly); a coaxial
         connector (U.FL, SMA, MMCX) on a land with pads 1 and 2: KiCad's Conn_Coaxial when its filter names the land
         (KiCad numbers the centre conductor 1 and the shield 2 on both); and a one-contact (SPST) switch on a land with
         pads 1 and 2: KiCad's SW_Push, either way round."""
@@ -3672,7 +3673,7 @@ class Run:
                 "KiCad's coaxial connector symbol: its footprint filter names this land and its pins (1 centre conductor, 2 shield) are exactly the land's pads"
         elif parts[1] == "Connector_Card" and refs and refs <= {"J", "P", "X", "CN", "CON"}:
             cands = [f"Connector:{n}" for n, libs in sorted(self.kicad().symbols.items())
-                     if "Connector" in libs and CARD_SYMBOL.search(n)]
+                     if "Connector" in libs and CARD_SYMBOL.search(n) and not other_card(desc, n)]
             why = "KiCad's card socket symbol for this land: its footprint filter names it and its pins are exactly " \
                   "the land's pads, the only card symbol that is so, with the card's contacts and the shield only"
         elif parts[1].startswith("Button_Switch") and set(pads) == {"1", "2"} and refs and refs <= {"SW", "S", "BTN", "K"} \
@@ -6409,6 +6410,21 @@ def tvs_direction(row):
     if uni == "1" and not bi:
         return "unidirectional"
     return ""
+
+
+# the card a socket takes, as a listing or KiCad's symbol name says it ('CONN SIM CARD', 'MICRO SD CARD CONN', 'Micro_SD_Card')
+CARD_KINDS = (("sim", re.compile(r"(?i)(?<![A-Z])(?:NANO|MICRO|MINI|DUAL|[EU])?[ _-]?SIM(?![A-Z])|(?<![A-Z])[34]FF(?![A-Z])")),
+              ("microsd", re.compile(r"(?i)MICRO[ _-]?SD|(?<![A-Z])[UΜµ]SD|TRANS[ -]?FLASH|T-?FLASH|(?<![A-Z])TF(?![A-Z])")),
+              ("sd", re.compile(r"(?i)(?<!MICRO)(?<!MICRO[ _-])(?<![A-Z])SD(?:HC|XC|IO)?(?![A-Z])|SECURE DIGITAL|(?<![A-Z])MMC(?![A-Z])")),
+              ("cf", re.compile(r"(?i)COMPACT ?FLASH|CF[ _-]?(?:CARD|EXPRESS)")),
+              ("smart", re.compile(r"(?i)SMART[ _-]?CARD|CHIP[ _-]CARD")))
+
+
+def other_card(desc, symbol):
+    """Does the listing call the part a socket for another card than the one the KiCad symbol draws? False when either
+    names no card: the land and its pads then decide, as before."""
+    says, draws = ({k for k, rx in CARD_KINDS if rx.search(str(t or ""))} for t in (desc, symbol))
+    return bool(says and draws and not says & draws)
 
 
 def land_symbol_names(land, names):

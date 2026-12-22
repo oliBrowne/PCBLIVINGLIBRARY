@@ -941,8 +941,17 @@ def _titled(above):
     return next((ln.strip() + "\n" for ln in reversed(above) if PT._titled_for(ln)), "")
 
 
+def _list_heading(above):
+    """The heading over a pin list that names a package ('PIN FUNCTIONS (SC-70)', 'SC-70-5 Pin assignment'), or '': the
+    nearest short line above it that does, when it stands right over the list or speaks of pins."""
+    near = [ln.strip() for ln in reversed(above) if ln.strip()]
+    return next((ln for k, ln in enumerate(near) if len(ln.split()) <= 10 and _bodies(ln)
+                 and (k < HEADING_ABOVE or _PIN_HEADING.search(ln))), "")
+
+
 def _listed_pins(text, numbers, part=None):
-    """A page's text -> (its pin list written as a table, 'N NAME' a line; what kind of list), or None.
+    """A page's text -> (its pin list written as a table, 'N NAME' a line; what kind of list; the heading over it that
+    names a package, or ''), or None.
     numbers: this part's pin numbers; the list must give exactly these, each once, else None (a list of some of the
     pins, of another package's pins, a second list on the page: nothing).
     (a) paragraphs that begin 'NAME (Pin N):' / 'NAME (Pins 3, 5, 8):'. An entry may be for one device of the family
@@ -968,7 +977,8 @@ def _listed_pins(text, numbers, part=None):
         if sorted(n for n, _ in rows) != want:
             return None
         first = next(k for k, ln in enumerate(lines) if _PROSE.match(ln))
-        return _titled(lines[:first]) + "PIN NAME\n" + "\n".join(f"{n} {nm}" for n, nm in rows), "pin list ('NAME (Pin N): ...')"
+        return _titled(lines[:first]) + "PIN NAME\n" + "\n".join(f"{n} {nm}" for n, nm in rows), "pin list ('NAME (Pin N): ...')", \
+            _list_heading(lines[:first])
     got = [_LISTED.match(ln) for ln in lines]
     blocks, k = [], 0
     while k < len(lines):
@@ -987,7 +997,7 @@ def _listed_pins(text, numbers, part=None):
         return None
     a, b = full[0]
     return _titled(lines[:a]) + "PIN NAME\n" + "\n".join(f"{got[i].group('num')} {got[i].group('name')}" for i in range(a, b + 1)), \
-        "pin list ('N: Name' lines under a pin heading)"
+        "pin list ('N: Name' lines under a pin heading)", _list_heading(lines[:a])
 
 
 def _pin_lists(pdf_bytes, pins, kw):
@@ -1002,7 +1012,7 @@ def _pin_lists(pdf_bytes, pins, kw):
         for p, t in sorted(texts.items()):
             got = _listed_pins(t, numbers, kw.get("part"))
             if got:
-                texts[p], said[p] = got
+                texts[p], said[p] = got[0], got[1:]
         if not said:
             continue
         own = PT.check({p: texts[p] for p in said}, pins, bars=bars, **kw)     # what the lists say by themselves
@@ -1014,7 +1024,12 @@ def _pin_lists(pdf_bytes, pins, kw):
         if v.get("status") == "disagreed" or v.get("doubt"):
             return _contradicted(v)                    # the list agrees, another page prints other numbers
         if v.get("status") == "agreed" and best is None:
-            v["where"], v["via"] = said[v["page"]], "the page's text"
+            (v["where"], head), v["via"] = said[v["page"]], "the page's text"
+            mine = _own_bodies(kw.get("package"))
+            if head and mine and not _bodies(head) & mine:
+                return {"status": "unchecked", "page": v["page"], "doubt": True, "refused": True,
+                        "why": f"page {v['page']}'s pin list agrees, but it is headed for another package ('{head[:60]}'), "
+                               "not this part's"}
             best = _held(pdf_bytes, v, pins, kw.get("part"), package=kw.get("package")) or v
     return best
 

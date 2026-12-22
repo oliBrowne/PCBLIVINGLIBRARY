@@ -957,6 +957,19 @@ def test_a_card_socket_on_kicads_card_land_gets_the_one_card_symbol_drawn_for_it
 
 
 @lite
+def test_a_socket_listed_for_another_card_gets_no_card_symbol(monkeypatch):
+    """Stress test 2026-12-22: a SIM socket (Molex 475532001) whose BOM line named a microSD land was released as a
+    microSD socket."""
+    _card_kicad(monkeypatch)
+    S = lambda land, pads, desc: L.Run.land_symbol(CardStub(), {}, land, set(pads), "J73", desc)
+    for desc in ("CONN SIM CARD 6POS R/A SMD", "Nano-SIM socket", "CONN SD CARD PUSH-PUSH", "COMPACT FLASH HEADER"):
+        assert S(CARD, CARD_PADS, desc) is None, desc
+    for desc in ("CONN MICRO SD CARD R/A", "microSDHC socket", "TF card socket", "CONN SIM/MICRO SD COMBO", "CARD CONNECTOR 8POS"):
+        assert S(CARD, CARD_PADS, desc)[0] == "Connector:Micro_SD_Card", desc
+    assert S("kicad:Connector_Card:SD_Card_Device_Wide", SD, "MICRO SD CARD CONN") is None
+
+
+@lite
 def test_a_card_symbol_with_detect_protect_or_switch_pins_waits_for_the_parts_own_pdf(monkeypatch):
     """KiCad's SD_Card_Receptacle (10 CARD_DETECT, 11 WRITE_PROTECT, drawn after one maker's part) fits several makers'
     lands by its pad set; whether a maker numbers its switch contacts so is in that maker's PDF, not in KiCad."""

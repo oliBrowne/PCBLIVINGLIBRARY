@@ -854,7 +854,7 @@ def _listed(text, pins, part):
 
 def test_name_pin_n_paragraphs_are_a_pin_table():
     assert PT.check({12: LTC}, LTC_PINS, pin_count=8)["status"] != "agreed"          # not read today
-    text, what = PS._listed_pins(LTC, NUMS, "LTC6655BHMS8-2.5#PBF")
+    text, what = PS._listed_pins(LTC, NUMS, "LTC6655BHMS8-2.5#PBF")[:2]
     assert text.splitlines()[1:] == ["1 SHDN", "2 VIN", "4 GND", "6 VOUT_S", "7 VOUT_F", "3 GND", "5 GND", "8 GND"], text
     assert "NAME (Pin N)" in what
     assert _listed(LTC, LTC_PINS, "LTC6655BHMS8-2.5#PBF") == "agreed"
@@ -904,7 +904,7 @@ def test_a_pin_list_titled_for_another_device_is_not_confirmed(monkeypatch):
     """The pin-table title over a list ('Pin Descriptions: XYZ1234B') is carried into the table the list is read as,
     so that a list titled for other devices is refused as a table is (_another_devices)."""
     listed = "XYZ1234A, XYZ1234B\nPin Descriptions: XYZ1234B\n" + "\n".join(f"{nm} (Pin {n}): Text." for n, nm in BUCK)
-    text, _ = PS._listed_pins(listed, [n for n, _ in BUCK], "XYZ1234ADDCR")
+    text, _ = PS._listed_pins(listed, [n for n, _ in BUCK], "XYZ1234ADDCR")[:2]
     assert text.splitlines()[:3] == ["Pin Descriptions: XYZ1234B", "PIN NAME", "1 VIN"], text
     monkeypatch.setattr(PT, "check_pdf", lambda *a, **k: {"status": "unchecked", "why": "no pin table found in the text layer"})
     monkeypatch.setattr(PT, "page_texts", lambda data, limit=80: {3: listed})
@@ -938,7 +938,7 @@ COUPLER = [("1", "Anode"), ("2", "Cathode"), ("3", "Emitter"), ("4", "Collector"
 
 def test_numbered_names_under_a_pin_heading_are_a_pin_table():
     assert PT.check({1: TOSHIBA}, COUPLER, pin_count=4)["status"] != "agreed"        # not read today
-    text, what = PS._listed_pins(TOSHIBA, "1234")
+    text, what = PS._listed_pins(TOSHIBA, "1234")[:2]
     assert text.splitlines()[1:] == ["1 Anode", "2 Cathode", "3 Emitter", "4 Collector"] and "N: Name" in what
     assert _listed(TOSHIBA, COUPLER, "TLP291(GB-TP,SE") == "agreed"
     for sep in (". ", ") "):

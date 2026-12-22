@@ -378,7 +378,16 @@ a minor release may change command-line options and file formats.
     contradicts the symbol's pins, however the datasheet spells anode and cathode;
   - a listing that says formed or bent leads, long body or flat leads, or more leads beside the tab than the land has;
   - a read that mostly disagrees with its own PDF's dimension table says so, and a second read alone does not release it;
-  - a common-mode choke never gets the two-pin inductor symbol.
+  - a common-mode choke never gets the two-pin inductor symbol;
+  - a pin list or paragraphs headed for another package ("PIN FUNCTIONS (SC-70)" for a SOT-23 part), or written about a
+    sister device, confirm nothing; a table with several number columns confirms only through the column headed for this
+    package or device;
+  - one supply name on two pins the datasheet names differently, and a fixed regulator given the adjustable one's pins;
+  - a SIM or SD card socket never gets the microSD symbol because the BOM names a microSD land;
+  - a battery holder, buzzer or diode whose + and - (or P and N) are exchanged between its symbol and its footprint;
+  - a small no-lead part on a land it could also lie on turned a quarter, a two-row header whose numbering no drawing
+    shows, a crystal numbered from the wrong corner, and a terminal block or connector that fits its land either way;
+  - a read with a large dimension more than 0.25 mm off the PDF's own table, and a land from a PDF with no readable text.
 - A second read refused for its form is read again once its answer is corrected.
 - The paste opening of a pad is compared in the Altium and KiCad parity check.
 

@@ -2683,7 +2683,7 @@ def sanity(spec, review, evidence=""):
     if bl and bl[2] < 0.35:
         review.append(f"body_length: {bl[2]} mm is implausibly small (inch values labelled mm?)")
     if e is not None and not 0.2 <= e <= (THT_PITCH_MAX if _drilled_pitch(spec) else 5) \
-            and not (t in NO_BODY and any(abs(e - b) < 0.006 for b in WIDE_PITCH)):
+            and not (t in NO_BODY and not spec.get("pad_table") and any(abs(e - b) < 0.006 for b in WIDE_PITCH)):
         review.append(f"pitch: {e} mm is implausible (unit mislabelled?)")
     b = g("terminal_width")
     review.extend(_body_and_lead(spec, t, bl, g("body_width"), b))
