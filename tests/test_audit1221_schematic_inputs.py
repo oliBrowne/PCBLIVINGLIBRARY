@@ -180,8 +180,8 @@ def test_two_ratings_under_one_value_are_two_parts(tmp_path):
 @lite
 def test_a_part_number_field_that_holds_no_part_number_stays_held(tmp_path):
     # a distributor's order number, two numbers in one field: neither was released from a schematic before
-    for text in ("311-10.0KHRCT-ND", "RC0603FR-0710KL, RC0603FR-07100RL"):
-        _held(tmp_path, [part("R1", "10k", R06, {"MPN": text})], "the part number field holds", SCHEMATICS)
+    for text, says in (("311-10.0KHRCT-ND", "the part number field holds"), ("RC0603FR-0710KL, RC0603FR-07100RL", "RC0603FR-07100RL")):
+        _held(tmp_path, [part("R1", "10k", R06, {"MPN": text})], says, SCHEMATICS)
     _held(tmp_path, [part("C1", "1uF", C12, {"MPN": "10uF"})], "one of the two is wrong")
     for text in ("", "N/A", "TBD", "-"):                                  # no part number yet: the plain chip, as before
         _ready(tmp_path, [part("R1", "10k", R06, {"MPN": text})], ["RES-0603-10k"])
@@ -190,15 +190,15 @@ def test_a_part_number_field_that_holds_no_part_number_stays_held(tmp_path):
 @lite
 def test_a_part_that_is_not_fitted_is_held_for_its_part_number_field_too(tmp_path, monkeypatch):
     two = "GRM31CR61A106KA01L, T491A106K010AT"                           # a ceramic and a tantalum in one field
-    for text in (two, "399-3685-1-ND"):
-        _held(tmp_path, [part("C1", "10uF", C12, {"MPN": text}, dnp=True)], "the part number field holds", SCHEMATICS)
+    for text, says in ((two, "T491A106K010AT"), ("399-3685-1-ND", "the part number field holds")):
+        _held(tmp_path, [part("C1", "10uF", C12, {"MPN": text}, dnp=True)], says, SCHEMATICS)
     for text in ("", "N/A", "DNP", "(DNP)", "NF", "not fitted", "RC0603FR-0710KL", "RC0603FR-0710KL (DNP)", "RC0603FR-0710KL DNP"):
         _ready(tmp_path, [part("R1", "10k", R06, {"MPN": text}, dnp=True)], ["RES-0603-10k"], SCHEMATICS)
     as_schdoc(tmp_path, [part("C1", "10uF", C12, {"MPN": two}), part("R1", "10k", R06)], "main.SchDoc")
     p = _project(tmp_path, "main.SchDoc", extra="\n[ProjectVariant1]\nDescription=Lite\nVariationCount=2\n"
                  "Variation1=Designator=C1|UniqueId=\\UID00000|Kind=1\nVariation2=Designator=R1|UniqueId=\\UID00001|Kind=1\n")
     monkeypatch.setenv("ECADLIB_VARIANT", "Lite")                         # Altium's own way to say it
-    assert [(ln["designator"], ln["dnp"], "the part number field holds" in ln.get("bom_hold", "")) for ln in _read(p)] == [
+    assert [(ln["designator"], ln["dnp"], "T491A106K010AT" in ln.get("bom_hold", "")) for ln in _read(p)] == [
         ("C1", True, True), ("R1", True, False)]
 
 
