@@ -491,11 +491,11 @@ class Workspace:
         the librarian and `ecadlib kicad-import` do: a height and a body from the package tables, offline), and generic
         Resistor/Capacitor symbols are written as .SchLib. IC symbols are not generated here. After the librarian only,
         and a footprint no released part uses is left out (skipped says why). notes: per footprint, what to check (no
-        3D height known, approximations)."""
-        from . import altium_lib, held_out, kicad_import as K
+        3D height known, approximations). next: these are loose files, no parts: how the parts themselves go to Altium."""
+        from . import altium_lib, held_out as HO, kicad_import as K
         bom_path = self._bom_path(bom)
         self._read_bom(bom_path)
-        run = held_out.Run(self._checked_plan(bom_path, "no Altium files built", "build them"), rules=self.rules())
+        used = HO.used(self._checked_plan(bom_path, "no Altium files built", "build them"), self.rules())
         tri = self._triage_frame(bom_path)
         if tri is None:
             self.triage(bom)
@@ -504,9 +504,9 @@ class Workspace:
         for key in dict.fromkeys(k.split(" ")[0] for k in tri["local_footprint"] if k):
             ref = key.split(":")[-1]
             out = self.models / "PcbLib" / f"{ref}.PcbLib"
-            why = run.stays(out, whole=True)
-            if why:
-                skipped.append(f"{ref}: {why}")
+            stays = used.get(out.name.lower(), ("", HO.UNUSED))
+            if stays:
+                skipped.append(f"{ref}: {stays[1]}")
                 continue
             if out.exists():
                 done.append(ref)
@@ -536,7 +536,9 @@ class Workspace:
             if not out.exists():
                 altium_lib.write_schlib(out, [make()])
         return {"footprints": done, "skipped": skipped, "notes": notes,
-                "symbols": sorted(p.stem for p in (self.models / "SchLib").glob("*.SchLib"))}
+                "symbols": sorted(p.stem for p in (self.models / "SchLib").glob("*.SchLib")),
+                "next": "These are loose files to look at in Altium or to copy from. To place the released parts, export the "
+                        "DbLib or push to Altium 365: both use the files the librarian built and checked, not these."}
 
     def export_dblib(self, bom):
         """Write the Altium DbLib for a BOM from the librarian's plan through dblib-sync, into altium/<BOM>/ (ready

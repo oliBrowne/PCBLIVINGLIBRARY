@@ -578,6 +578,10 @@ def _check_item(item, base=".", rules=None):
     item = {**item, "symbol": item.get("symbol") or {}, "footprint": item.get("footprint") or {},   # publishers check a
             "parameters": [p for p in item.get("parameters") or [] if isinstance(p, dict) and p.get("name")]}  # plan as is
     sym_f, fp_f = _path(base, item["symbol"].get("file")), _path(base, item["footprint"].get("file"))
+    from .held_out import not_from_here
+    away = not_from_here(item, (sym_f, fp_f), base)
+    if away:                                           # a librarian run's files leave only through its own plan.json
+        add("verify", away)
     syms = fps = None
     pin_names = {}
     for kind, f, reader in (("symbol", sym_f, AL.read_schlib), ("footprint", fp_f, AL.read_pcblib)):
@@ -888,6 +892,8 @@ def publish_problems(item, base=".", rules=None, policy=None):
     if st not in PUBLISHABLE:                  # a status no writer gives a releasable part ('draft', 'Ready', 'duplicate')
         if st == "duplicate":
             return [f"duplicate of {item.get('duplicate_of') or '?'} (dedupe)"]
+        if st == "awaiting_approval":          # it passed: what it waits for is a person, not another check
+            return ["awaiting approval"]
         return [f"status: {st!r} is not ready: run ecadlib release-check on the plan"]
     fails, _, _ = check_item(item, base, rules)
     covered = set(allow_of(item, base).get("failures", []))   # only a release-anyway the ledger records (2026-11-23)

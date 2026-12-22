@@ -403,7 +403,7 @@ details summary { cursor: pointer; color: var(--muted); }
       </div>
       <div class="box">
         <h3>Altium library files</h3>
-        <p class="muted small">After step 2: converts the ready parts' footprints from your KiCad libraries to .PcbLib and writes generic Resistor and Capacitor .SchLib symbols; held parts stay out. Footprints you approve here get a .PcbLib automatically.</p>
+        <p class="muted small">After step 2: converts the ready parts' footprints from your KiCad libraries to .PcbLib and writes generic Resistor and Capacitor .SchLib symbols; held parts stay out. These are loose files to look at or to copy from: to place the parts, use Export DbLib or Altium 365, which take the files step 2 built. Footprints you approve here get a .PcbLib automatically.</p>
         <button id="models">Build .PcbLib / .SchLib</button>
         <div class="out" id="modelsout"></div>
       </div>
@@ -903,7 +903,7 @@ $("#models").addEventListener("click", e => action(e.target, $("#modelsout"), as
     (r.skipped.length ? `<div class="muted">Not converted: ${esc(r.skipped.join("; "))}</div>` : "") +
     ((r.notes || []).length ? `<div class="muted">Check: ${esc(r.notes.join("; "))}</div>` : "") +
     `<div class="muted">Files are in the <span class="mono">altium_models</span> folder of the workspace.</div>` +
-    (r.footprints.length ? "" : `<div class="next s-warn"><span>No footprint was converted: no ready part of this BOM uses one from your KiCad libraries. Export DbLib writes the ready parts with the files step 2 built.</span></div>`);
+    (r.footprints.length ? `<div class="next s-info"><span>${esc(r.next)}</span></div>` : `<div class="next s-warn"><span>No footprint was converted: no ready part of this BOM uses one from your KiCad libraries. Export DbLib writes the ready parts with the files step 2 built.</span></div>`);
 }));
 let planned = null;
 $("#plan").addEventListener("click", e => action(e.target, $("#planout"), async () => {

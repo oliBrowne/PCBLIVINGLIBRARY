@@ -77,15 +77,16 @@ def test_upkeep01_altium_pkg_never_packs_an_edited_recipe_or_step_of_a_released_
     assert "R_0603_1608Metric.PcbLib.ecadbuild" in r.stdout + r.stderr
 
 
-def test_upkeep01_altium_pkg_from_a_folder_refuses_an_edited_recipe_beside_a_released_file():
+def test_upkeep01_altium_pkg_from_a_folder_never_packs_an_edited_recipe_beside_a_released_file():
     w, lib = _demo()
     out = w / "copy"
     shutil.copytree(lib / "models", out)
     rp = out / "PcbLib/R_0603_1608Metric.PcbLib.ecadbuild"
     rp.write_text(rp.read_text(encoding="utf-8").replace(R_PAD1, "PAD\t1\t-424803\t0\t514961\t374016", 1), encoding="utf-8")
     r = _run(w, "altium-pkg", out, "--out", "apkg2", "--plan", lib / "plan.json")
-    assert r.returncode == 2 and "R_0603_1608Metric.PcbLib.ecadbuild: RES-0603-10k" in r.stdout + r.stderr, r.stdout + r.stderr
-    assert not (w / "apkg2/ecadlib_build.txt").is_file() or "-424803" not in (w / "apkg2/ecadlib_build.txt").read_text()
+    assert r.returncode == 0, r.stdout + r.stderr                       # the plan's own released recipe goes in instead
+    recipe = (w / "apkg2/ecadlib_build.txt").read_text(encoding="utf-8")
+    assert R_PAD1 in recipe and "-424803" not in recipe
 
 
 # ------------------------------------------------------------------ upkeep-02: rebuild --check said OK over hand edits

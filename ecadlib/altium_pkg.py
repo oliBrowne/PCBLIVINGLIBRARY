@@ -3,8 +3,9 @@
     ecadlib altium-pkg out/librarian/plan.json --out D:/libs/ecadlib [--name ecadlib] [--win-dir D:\\libs\\ecadlib]
     ecadlib altium-pkg out/altium_models --out out/altium_pkg      # any folder of .SchLib / .PcbLib (+ .DbLib)
 
-A librarian run's folder (or its models/) is packed by the run's plan.json: only the parts the release check let go,
-the others listed with why (ecadlib.held_out). A folder of your own libraries, with no plan, is packed whole.
+A librarian run's folder, its models/ or a package made from it means the run's plan.json, and that is what is packed:
+only the parts the release check let go, the others listed with why (ecadlib.held_out). A folder of your own libraries is
+packed whole.
 
 Writes into --out (a plan first goes through `ecadlib dblib-sync`, so the folder also holds the DbLib and its
 parts workbook):
@@ -28,11 +29,10 @@ document the LibPkg lists exists and reads back with ecadlib's reader; every foo
 of the package's PcbLibs (what the IntLib compiler looks for); every [Library Path] / [Footprint Path] in the DbLib's
 table resolves from the DbLib's folder. Not checked: that Altium compiles the package or runs the script (both
 written from Altium's documented scripting API and the examples above, never run)."""
-import argparse, contextlib, json, os, sys
+import argparse, json, os, sys
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from . import altium_lib as AL, held_out as HO
-from .held_out import library_of
 
 MODEL_EXT = {".schlib": "SchLib", ".pcblib": "PcbLib"}
 COPY_EXT = {".schlib", ".pcblib", ".dblib", ".svndblib", ".xlsx", ".xls", ".csv", ".intlib", ".ecadbuild", ".step", ".stp"}
@@ -302,20 +302,14 @@ None of this was opened in Altium when it was written: if a step fails, the Mess
 
 
 # ---------------------------------------------------------------- build
-def collect(src, out, kept=None, overwrite_edits=False, leave=()):
+def collect(src, out, kept=None, overwrite_edits=False):
     """Copy library files under `src` into `out` (same relative layout) unless they are the same folder.
     Returns the list of paths in `out`. A library someone changed in Altium since ecadlib's copy was built there is
-    left as it is, with its recipe, unless overwrite_edits; kept (a list) gets a note for each (altium_native).
-    leave: libraries that do not go (left_out), nor their recipes and the STEP files only they use."""
+    left as it is, with its recipe, unless overwrite_edits; kept (a list) gets a note for each (altium_native)."""
     from . import altium_native as AN
     src, out = Path(src).resolve(), Path(out).resolve()
     files = [p for p in sorted(src.rglob("*")) if p.is_file() and p.suffix.lower() in COPY_EXT
              and not (out != src and p.is_relative_to(out))]
-    if leave:
-        steps = lambda libs: {(p.parent / s).resolve() for p in libs for s in AN.recipe_steps(p)}
-        goes = {p for p in files if p.suffix.lower() in MODEL_EXT} - set(leave)
-        gone = set(leave) | {p.with_name(p.name + AN.EXT) for p in leave} | (steps(leave) - steps(goes))
-        files = [p for p in files if p not in gone]
     if src == out:
         return files
     got, leave = [], set()
@@ -353,70 +347,6 @@ def collect(src, out, kept=None, overwrite_edits=False, leave=()):
                         stale.unlink()
         got.append(dst)
     return got
-
-
-def check_released(src, plan, rules=None):
-    """Change control (#105) for a folder of Altium files: the library is settled first (a hand edit of a released
-    part is held and its released files put back, as every publisher does), then every .SchLib / .PcbLib in the folder
-    that is a copy of a released part's file must still be that part: same bytes, or a fingerprint with nothing more
-    than cosmetic changes (Altium's own rebuild writes other bytes). A file that differs is refused with the part and
-    what changed (ValueError). -> the plan's parts as settled; which of the files may go is left_out's answer."""
-    from . import change_diff as CD, change_gate as CG, fingerprint as FP, ledger as LG
-    src, plan = Path(src).resolve(), Path(plan)
-    lib = plan.parent.resolve()
-    items = CG.settled_plan(plan, "altium-pkg", rules=rules)
-    lg = LG.Ledger(lib)
-    by_name = {}
-    for it in items:
-        head = lg.head(it["name"])
-        for half in ("symbol", "footprint") if head else ():
-            f = (it.get(half) or {}).get("file")
-            if f:
-                by_name.setdefault(Path(f).name.lower(), []).append((it, half, head))
-    bad = []
-    for f in sorted(p for p in src.rglob("*") if p.is_file() and p.suffix.lower() in MODEL_EXT):
-        for it, half, head in by_name.get(f.name.lower(), []):
-            rec = (head.get("files") or {}).get(half) or {}
-            if f.with_name(f.name + ".ecadbuild").is_file():   # Altium's own rebuild makes the library from these
-                for side in sorted(LG.side_drift(rec, f)):
-                    bad.append(f"{Path(side).relative_to(src).as_posix()}: {it['name']} r{head['revision']} differs "
-                               f"from the released build recipe / 3D model")
-            mine = Path(it[half]["file"]) if Path(it[half]["file"]).is_absolute() else lib / it[half]["file"]
-            if mine.resolve() == f or (mine.is_file() and mine.read_bytes() == f.read_bytes()):
-                continue
-            probe = json.loads(json.dumps(it, default=str))
-            probe[half] = dict(probe[half], file=str(f))
-            kmod = FP.kicad_mod_path(it, lib)  # the library's .kicad_mod, not one looked for beside the copy
-            if half == "footprint" and kmod:
-                probe["footprint"]["kicad_mod"] = str(kmod.resolve())
-            try:
-                changes = [c for c in CD.diff(lg.fingerprint(head), FP.of_item(probe, lib)) if c["class"] != "cosmetic"]
-            except Exception as e:             # unreadable: not the released file
-                changes = [{"class": "electrical", "text": f"unreadable ({type(e).__name__})"}]
-            if changes:
-                bad.append(f"{f.relative_to(src).as_posix()}: {it['name']} r{head['revision']} {CD.summary(changes)}")
-    if bad:
-        raise ValueError(f"{src}: not packaged: files differ from the released revisions of {plan}: "
-                         + "; ".join(bad[:8]) + (f" and {len(bad) - 8} more" if len(bad) > 8 else "")
-                         + ". A change goes through the library (ecadlib part status / approve); package the plan.json "
-                           "to get the released files")
-    return items
-
-
-def left_out(run, src, out, whole=False):
-    """The libraries of a folder that may not go, by the plan of the run they come from (held_out.Run): a held part's,
-    and one no part of the plan uses (not a library of your own kept near the run, unless whole: the folder was named as
-    the run's). -> (their paths, [{"name", "why": [reasons]}]: the parts, then such files)."""
-    src, out = Path(src).resolve(), Path(out).resolve()
-    stay, parts, loose = [], {}, []
-    for f in sorted(src.rglob("*")):
-        if (f.suffix.lower() in MODEL_EXT and f.is_file() and not (out != src and f.is_relative_to(out))
-                and run.stays(f, whole)):
-            stay.append(f)
-            parts.update((it["name"], run.why(it)) for it in run.users(f))
-            if not run.users(f):
-                loose.append({"name": f.relative_to(src).as_posix(), "why": [HO.UNUSED]})
-    return stay, [{"name": n, "why": w} for n, w in parts.items()] + loose
 
 
 def table_files(out, dblibs):
@@ -532,23 +462,25 @@ def build(src, out, name="ecadlib", win_dir=None, rules=None, log=print, native=
           take_over=False):
     """Write the Altium hand-off folder; returns the report dict (also altium_pkg.json). native: write the build
     recipes as ecadlib_build.txt + ecadlib_build.pas so the install script lets Altium write the libraries itself.
-    plan: for a folder, the plan.json of the ecadlib library its files come from (else found beside the folder or in
-    an earlier altium_pkg.json). unchecked: package a folder of ecadlib-made files whose library is not known without
-    checking them against the released revisions (the report and the output say so). take_over: package a folder
-    into `out` although another plan folder's parts are there (R-FX15-4: its libraries would be overwritten)."""
+    plan: for a folder, the plan.json its ecadlib-made files come from; that plan is packed, not the files in the folder, as
+    for a folder that is a librarian run's (held_out.plan_of). unchecked: package a folder of ecadlib-made files whose
+    library is not known as they are (the report and the output say so). take_over: package into `out` although another
+    plan folder's parts are there (R-FX15-4: its libraries would be overwritten)."""
     src, out = Path(src), Path(out)
     check_name(name)
     if not src.exists():                       # before --out is made: a mistyped path leaves nothing behind
         raise FileNotFoundError(f"{src}: no such plan.json or folder")
-    out.mkdir(parents=True, exist_ok=True)
-    run_folder = src if src.is_dir() and not plan and HO.librarian_run([src / "plan.json"]) else None
-    if run_folder:                             # a librarian's run: its plan says what may go, the folder has it all
-        src = run_folder / "plan.json"
-    rep = {"source": str(src), "folder": str(out), "name": name, "sync": None, "left_out": []}
-    from . import change_gate as CG
+    if plan and not Path(plan).is_file():
+        raise FileNotFoundError(f"{plan}: no such plan.json")
+    folder, libs = None, lambda d: [p for p in sorted(d.rglob("*")) if p.suffix.lower() in MODEL_EXT and p.is_file()]
+    if src.is_dir() and (plan or HO.plan_of(src)):     # the plan says what may go, the folder has the held parts' files too
+        folder, src = src, Path(plan or HO.plan_of(src))
+    rep = {"source": str(src), "folder": str(out), "name": name, "sync": None, "left_out": [], "asked_for": folder and str(folder)}
     leave = []                                 # libraries in `out` that are not in the package
     if src.is_file():
-        from . import altium_dblib_sync as DS
+        from . import altium_dblib_sync as DS, change_gate as CG
+        from .kicad_export import load_plan
+        out.mkdir(parents=True, exist_ok=True)
         # several plans may share a plan package's DbLib folder (dblib-sync keeps their rows apart), but not one a
         # folder was copied into
         CG.claim_output(out, "altium-pkg:plan", src.parent, take_over, what="an Altium package", shared=True,
@@ -560,62 +492,51 @@ def build(src, out, name="ecadlib", win_dir=None, rules=None, log=print, native=
         rep["sync_errors"] = [f"{r['name']}: {r['detail']}" for r in bad]
         rep["recheck"] = {r["name"]: "held: " + r["detail"] for r in res["results"] if r.get("recheck")}   # held by the check again
         rep["kept_edits"] = res["kept_edits"]
-        run = HO.Run(src, rules=rules)
-        recorded = {it["name"]: it.get("hold_reasons") for it in run.items if it.get("status") == "held"}
-        rep["left_out"] = [{"name": r["name"], "why": r.get("recheck") or recorded.get(r["name"]) or [r["detail"]]}
-                           for r in res["results"] if r["action"] in ("held", "skipped") and r.get("kind", "part") == "part"]
-        held = [r["name"] for r in res["results"] if r["action"] == "held"]
-        if run_folder:                         # your own libraries put into the run's folder: said, not packed
-            rep["left_out"] += [x for x in left_out(run, run_folder, out, whole=True)[1]
-                                if x["why"] == [HO.UNUSED]]
+        items = load_plan(src)
+        recorded = {it["name"]: it.get("hold_reasons") for it in items if it.get("status") == "held"}
+        still = {x["name"] for x in rep["held_in_library"]}         # (those are packed: said in their own words)
+        rep["left_out"] = [{"name": r["name"], "status": "held" if r["action"] == "held" else r["detail"],
+                            "why": r.get("recheck") or recorded.get(r["name"]) or [r["detail"].replace("_", " ")]}
+                           for r in res["results"] if r["action"] in ("held", "skipped") and r.get("kind", "part") == "part"
+                           and r["name"] not in still]
+        if folder:                             # libraries of your own put into the run's folder: said, not packed
+            known = {Path(m["file"]).name.lower() for it in items for m in (it.get("symbol"), it.get("footprint"))
+                     if m and m.get("file")}
+            rep["left_out"] += [{"name": p.relative_to(folder).as_posix(), "why": [HO.UNUSED]} for p in libs(folder)
+                                if p.name.lower() not in known and not p.resolve().is_relative_to(out.resolve())]
         files = sorted(p for p in out.rglob("*") if p.is_file())
-        # `out` can hold more of this run than the sync put there (an older ecadlib copied the held parts' libraries
-        # too, or it is the run's own folder): of those only what a DbLib row names is in the package
+        # `out` can hold more than the sync put there (an older ecadlib copied the held parts' libraries too, or it is
+        # the run's own folder): of what ecadlib wrote only what a DbLib row names is in the package
         rows = table_files(out, [p for p in files if p.suffix.lower() in (".dblib", ".svndblib")])
-        leave = [p for p in files if p.suffix.lower() in MODEL_EXT and p.resolve() not in rows
-                 and (run.users(p) or p.resolve().is_relative_to(run.base.resolve() / "models"))]
+        leave = [p for p in libs(out) if p.resolve() not in rows and HO.ecadlib_wrote(p)]
         files = [p for p in files if p not in leave]
-    elif src.is_dir():
+    else:                                      # a folder of your own libraries, all of it
+        run = next(filter(None, map(HO.run_of, libs(src))), None)
+        if run:
+            raise HO.UseItsPlan(f"{src}: files of the librarian run {run} are in it, whose parts leave only through its own "
+                                f"plan.json", f"package that plan ({run / 'plan.json'}), and your own libraries from a "
+                                "folder without it")
+        marks = ", ".join(m.relative_to(src).as_posix() for m in ecadlib_made(src)[:3])
+        if marks and not unchecked:
+            raise ValueError(f"{src}: these are ecadlib-made libraries ({marks}) but their library is not known (no "
+                             "librarian's plan.json beside them, no altium_pkg.json naming it), so nothing says which of "
+                             "their parts are released: name it with --plan PLAN, package the plan.json itself, or pass "
+                             "--unchecked to package them as they are")
         kept = []
-        from . import change_gate as CG
-        if plan and not Path(plan).is_file():
-            raise FileNotFoundError(f"{plan}: no such plan.json")
-        lib = Path(plan).resolve() if plan else library_of(src)
-        run = held = None
-        with CG.publishing(lib.parent) if lib else contextlib.nullcontext():
-            if lib:                            # change control (#105): only the released revisions leave the library
-                run = HO.Run(lib, check_released(src, lib, rules), rules)
-                # a folder's files are copied over what is in `out`: only one plan folder's (R-FX15-4)
-                CG.claim_output(out, "altium-pkg:folder", lib.parent, take_over, what="an Altium package",
-                                check=["altium-pkg:folder", "altium-pkg:plan"])
-            elif ecadlib_made(src) and not unchecked:
-                marks = ", ".join(m.relative_to(src).as_posix() for m in ecadlib_made(src)[:3])
-                raise ValueError(f"{src}: these are ecadlib-made libraries ({marks}) but their library is not known (no "
-                                 f"plan.json beside them, no altium_pkg.json naming it), so they cannot be checked "
-                                 f"against the released revisions: name it with --plan PLAN, package the plan.json "
-                                 f"itself, or pass --unchecked to package them as they are")
-            if run:                            # and only the released parts'
-                leave, rep["left_out"] = left_out(run, src, out, whole=bool(plan))
-                held = [x["name"] for x in rep["left_out"] if x["why"] != [HO.UNUSED]]
-            files = collect(src, out, kept, leave=leave)
-            if run:                            # copied into `out` by an older ecadlib
-                leave += [p for p in sorted(out.rglob("*")) if p.suffix.lower() in MODEL_EXT and p.resolve() not in files
-                          and run.users(p) and run.stays(p)]
-            if lib:                            # the library's third-party terms go with its files (as from a plan)
-                from .librarian import write_notice
-                write_notice(out, json.loads(lib.read_text(encoding="utf-8")))
+        out.mkdir(parents=True, exist_ok=True)
+        files = collect(src, out, kept)
         rep["kept_edits"] = kept
-        rep["checked"] = str(lib) if lib else None
-        if not lib and unchecked:
+        if unchecked:
             rep["unchecked"] = True
-    else:
-        raise FileNotFoundError(f"{src}: no such plan.json or folder")
     models = sorted((p for p in files if p.suffix.lower() in MODEL_EXT and p.resolve().is_relative_to(out.resolve())),
                     key=lambda p: (MODEL_EXT[p.suffix.lower()] != "SchLib", win_rel(p, out).lower()))
-    if not models and held:                    # the librarian ran: nothing passed the release check yet
-        raise NothingReleased(f"{src}: nothing to package: all {len(held)} part(s) are held by the release check "
-                              f"({', '.join(held[:3])}{' ...' if len(held) > 3 else ''})",
-                              f"go through them with `ecadlib review {run.plan}`, then package again")
+    wait = HO.next_steps(src, [x.get("status") for x in rep["left_out"]])
+    if not models and wait:                    # the librarian ran: nothing passed the release check yet
+        from .messages import counts
+        names = [x["name"] for x in rep["left_out"] if x.get("status")]
+        raise NothingReleased(f"{src}: nothing to package: no part is released yet ({', '.join(names[:3])}"
+                              f"{' ...' if names[3:] else ''}: {counts(x['status'] for x in rep['left_out'] if x.get('status'))})",
+                              "; ".join(f"`{cmd}`: {what}" for cmd, what in wait) + "; then package again")
     if not models:
         raise ValueError(f"no .SchLib or .PcbLib under {src}: run the librarian (or `ecadlib altium-lib`) first")
     docs = [win_rel(p, out) for p in models]
@@ -666,7 +587,7 @@ def main(argv=None):
                "  ecadlib altium-pkg out/altium_models --out out/altium_pkg\n"
                "then in Altium: open <name>_Install.PrjScr and run InstallDatabaseLibrary, or open <name>.LibPkg and compile it")
     ap.add_argument("src", help="librarian plan.json or its folder (only the released parts are packed), or a folder "
-                                "with .SchLib / .PcbLib files (and a .DbLib)")
+                                "with your own .SchLib / .PcbLib files (and a .DbLib)")
     ap.add_argument("-o", "--out", default="out/altium_pkg", help="output folder (default %(default)s)")
     ap.add_argument("--name", default="ecadlib", help="library name (default %(default)s)")
     ap.add_argument("--win-dir", help="with a plan: Windows folder for the DbLib's connection string (Altium rewrites it "
@@ -674,12 +595,12 @@ def main(argv=None):
     ap.add_argument("--rules", help="library rules file (default: ecadlib.toml found from the plan)")
     ap.add_argument("--no-native-build", action="store_true", help="leave out the build recipes: Altium installs the "
                     ".SchLib / .PcbLib files ecadlib wrote instead of rebuilding them with its own API first")
-    ap.add_argument("--plan", help="with a folder: the plan.json of the ecadlib library its files come from (they are "
-                                   "checked against its released revisions, and held parts' files stay out)")
+    ap.add_argument("--plan", help="with a folder of ecadlib-made files: the plan.json they come from; its released "
+                                   "parts are packed, not the files in the folder")
     ap.add_argument("--unchecked", action="store_true", help="with a folder of ecadlib-made files whose library is "
                     "not known: package them without checking them against released revisions")
-    ap.add_argument("--take-over", action="store_true", help="with a folder: package it into --out although another "
-                    "plan folder's parts are there (they are overwritten)")
+    ap.add_argument("--take-over", action="store_true", help="package into --out although another plan folder's parts "
+                    "were copied there from a folder (they are overwritten)")
     ap.add_argument("--json", action="store_true", help="print the report as JSON")
     a = ap.parse_args(argv)
     try:
@@ -693,6 +614,8 @@ def main(argv=None):
         return 1 if rep["problems"] else 0
     from . import messages as M, term as TM
     t = TM.Term()
+    if rep["asked_for"]:
+        t.note(f"{rep['asked_for']}: a librarian run's parts leave through its plan, so that is what is packed: {rep['source']}")
     rows = []
     for x in rep["left_out"]:                  # as kicad-export lists the parts it skipped
         says = M.explain_all(x["why"])
@@ -713,12 +636,12 @@ def main(argv=None):
                if rep["dblibs"] else "install the .PcbLib files themselves (InstallFileLibraries in the install script)")
     if rep.get("unchecked"):
         t.note("--unchecked: these libraries were packaged as they are, not checked against any released revision",
-               "package the library's plan.json (or pass --plan) for a checked package")
+               "package the library's plan.json for a checked package")
     for n in rep.get("kept_edits") or []:
         t.note(n, None)
     if rep.get("held_in_library"):
         from .altium_dblib_sync import data_file_name, print_held
-        print_held(t, rep["held_in_library"], f"{a.name}.DbLib", f"{data_file_name(a.name)}.xlsx", a.src)
+        print_held(t, rep["held_in_library"], f"{a.name}.DbLib", f"{data_file_name(a.name)}.xlsx", rep["source"])
     if rep["sync"]:
         t.detail(f"  database library: {rep['sync']}")
     t.summary(f"{len(rep['documents'])} Altium libraries packed ({M.plural(rep['symbols'], 'symbol')}, "
@@ -728,7 +651,8 @@ def main(argv=None):
                        (f"{Path(a.out) / rep['script']}", "or open this script project and run InstallDatabaseLibrary")]
               + [(f"{Path(a.out) / d}", "database library") for d in rep["dblibs"]]
               + [(f"{Path(a.out) / 'ALTIUM_README.txt'}", "the steps to take in Altium")],
-              next=[("ecadlib altium-menu build --out altium_menu", "an 'ecadlib' menu inside Altium (add part, check BOM)")])
+              next=HO.next_steps(rep["source"], [x.get("status") for x in rep["left_out"]])
+              + [("ecadlib altium-menu build --out altium_menu", "an 'ecadlib' menu inside Altium (add part, check BOM)")])
     return 1 if rep["problems"] else 0
 
 

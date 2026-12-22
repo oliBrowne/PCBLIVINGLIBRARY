@@ -176,27 +176,87 @@ def test_u5_altium_pkg_of_a_run_folder_packs_what_its_plan_would(tmp_path):
     run = _folder(ws, bom)
     code, text = _cli("altium-pkg", run / "plan.json", "--out", tmp_path / "plan")
     _package_has_only_the_released(tmp_path / "plan", text, code)
-    code, text = _cli("altium-pkg", run, "--out", tmp_path / "folder")
-    _package_has_only_the_released(tmp_path / "folder", text, code)
     same = lambda d: sorted(p.relative_to(d).as_posix() for p in d.rglob("*") if p.is_file())
-    assert same(tmp_path / "folder") == same(tmp_path / "plan")                    # the DbLib too
+    shutil.copytree(run / "models", tmp_path / "copy")
+    # the run's folder, its models/, a folder in there, a package made from it, a copy whose plan is named: all the same
+    for n, (src, *more) in enumerate(((run,), (run / "models",), (run / "models/PcbLib",), (tmp_path / "plan",),
+                                      (tmp_path / "copy", "--plan", run / "plan.json"))):
+        out = tmp_path / f"folder{n}"
+        code, text = _cli("altium-pkg", src, "--out", out, *more)
+        _package_has_only_the_released(out, text, code)
+        assert same(out) == same(tmp_path / "plan"), (src, same(out))              # the DbLib too
+        assert "is what is packed" in text and str(run / "plan.json") in text.replace("\n", ""), text
 
 
 @lite
-def test_u5_altium_pkg_of_a_runs_models_or_a_copy_of_them_leaves_held_parts_out(tmp_path):
+def test_u5_an_altium365_plan_near_a_runs_files_does_not_make_them_your_own(tmp_path):
+    """A plan of another BOM in the run's models/, or in the project folder above the run, packed the held files too."""
     ws, bom = _workspace(tmp_path / "ws")
     run = _folder(ws, bom)
-    code, text = _cli("altium-pkg", run / "models", "--out", tmp_path / "models")
-    _package_has_only_the_released(tmp_path / "models", text, code)
-    shutil.copytree(run / "models", tmp_path / "copy")
-    code, text = _cli("altium-pkg", tmp_path / "copy", "--out", tmp_path / "pkg", "--plan", run / "plan.json")
-    _package_has_only_the_released(tmp_path / "pkg", text, code)
-    # packed again where they are: not listed, not rebuilt, and said (nothing of the person's is deleted)
-    code, text = _cli("altium-pkg", tmp_path / "copy", "--out", tmp_path / "copy", "--plan", run / "plan.json")
-    pkg = (tmp_path / "copy/ecadlib.LibPkg").read_text(encoding="cp1252")
-    build = (tmp_path / "copy/ecadlib_build.txt").read_text(encoding="utf-8-sig")
-    assert "Resistor.SchLib" in pkg and not any(w in pkg + build for w in HELD_FILES), pkg
-    assert "B130LAW" in text and _names(tmp_path / "copy", "B130LAW.SchLib"), text
+    other = [{"name": "X1", "symbol": {"ref": "X", "file": None}, "footprint": {"ref": "Y", "file": None}, "status": "ready"}]
+    for n, at in enumerate((run / "models/plan.json", run.parent / "plan.json", ws.root / "plan.json")):
+        at.write_text(json.dumps(other), encoding="utf-8")
+        code, text = _cli("altium-pkg", run / "models", "--out", tmp_path / f"p{n}")
+        _package_has_only_the_released(tmp_path / f"p{n}", text, code)
+
+
+@lite
+def test_u5_a_folder_with_a_runs_files_in_it_is_refused_and_the_plan_named(tmp_path):
+    from ecadlib import altium_lib as AL
+    ws, bom = _workspace(tmp_path / "ws")
+    run, mine = _folder(ws, bom), tmp_path / "mine"
+    (mine / "SchLib").mkdir(parents=True)
+    AL.write_schlib(mine / "SchLib/Mine.SchLib", [AL.resistor_symbol()])
+    (mine / "SchLib/Mine.SchLib.ecadbuild").unlink()
+    assert _cli("altium-pkg", mine, "--out", tmp_path / "ok")[0] == 0 and _libs(tmp_path / "ok") == ["Mine.SchLib"]
+    srcs = [run.parent, ws.root]                                      # a folder of runs, the workspace
+    try:
+        (mine / "PcbLib").symlink_to(run / "models/PcbLib", target_is_directory=True)
+        srcs += [mine] if any((mine / "PcbLib").glob("*.PcbLib")) and _libs(mine) != ["Mine.SchLib"] else []
+    except OSError:
+        pass                                                          # (Windows without the right to make links)
+    for src in srcs:
+        for more in ((), ("--unchecked",)):
+            code, text = _cli("altium-pkg", src, "--out", tmp_path / "no", *more)
+            assert code == 2 and "leave only through its own plan.json" in text and str(run / "plan.json") in text, text
+            assert not (tmp_path / "no").exists()
+
+
+@lite
+def test_u5_a_part_held_after_it_was_delivered_is_not_called_left_out(tmp_path):
+    """Its row and libraries stay in the package, as taking them out is the person's decision: said once, in those words."""
+    ws, bom = _workspace(tmp_path / "ws")
+    run = _folder(ws, bom)
+    out = tmp_path / "pkg"
+    _cli("altium-pkg", run, "--out", out)
+    r = _cli("approve", run / "plan.json", "reject", "--part", RELEASED, "-m", "wrong size", "--user", "Ann <a@x.com>")
+    assert {i["name"]: i["status"] for i in _items(run / "plan.json")} == {RELEASED: "awaiting_approval", HOLDS: "held"}, r
+    code, text = _cli("altium-pkg", run, "--out", out)
+    rep = json.loads((out / "altium_pkg.json").read_text(encoding="utf-8"))
+    assert [x["name"] for x in rep["held_in_library"]] == [RELEASED] and _libs(out) == GOOD_LIBS, rep["held_in_library"]
+    assert [x["name"] for x in rep["left_out"]] == [HOLDS], rep["left_out"]
+    assert "the version delivered before is still in" in text and f"left out  {RELEASED}" not in text, text
+
+
+@lite
+def test_u5_what_stays_has_its_next_step(tmp_path):
+    """A part waiting for sign-off passed the release check: another check is not what it waits for."""
+    ws, bom = _workspace(tmp_path / "ws", run=False)
+    (ws.root / "ecadlib.toml").write_text("[release.approvals]\nrequired = 1\n", encoding="utf-8")
+    _quiet(ws.librarian_run, bom, ["standard"])
+    run = _folder(ws, bom)
+    plan = run / "plan.json"
+    assert {i["name"]: i["status"] for i in _items(plan)} == {RELEASED: "awaiting_approval", HOLDS: "held"}
+    code, text = _cli("altium-pkg", run, "--out", tmp_path / "a")
+    assert code == 2 and "1 held, 1 waiting for sign-off" in text and "release-check" not in text, text
+    assert f"ecadlib approve {plan} status" in text and f"ecadlib review {plan}" in text, text
+    code, text = _cli("altium-native", "write", run / "models", "--out", tmp_path / "b")
+    assert f"{RELEASED} is held: Waiting for sign-off" in text and f"ecadlib approve {plan} status" in text, text
+    ws, bom = _workspace(tmp_path / "ws2")
+    plan = _folder(ws, bom) / "plan.json"
+    for cmd in (("altium-pkg", plan, "--out", tmp_path / "c"), ("altium-native", "write", plan.parent)):
+        code, text = _cli(*cmd)                                       # some parts go: the step for the others is named too
+        assert code == 0 and f"ecadlib review {plan}" in text and "ecadlib approve" not in text, (cmd, text)
 
 
 @lite
@@ -221,7 +281,7 @@ def test_u5_a_run_with_every_part_held_packs_nothing(tmp_path):
     _quiet(ws.librarian_run, bom, ["standard"])
     for src in (_folder(ws, bom), _folder(ws, bom) / "models"):
         code, text = _cli("altium-pkg", src, "--out", tmp_path / "pkg")
-        assert code == 2 and "all 1 part(s) are held" in text and "B130LAW" in text, (code, text)
+        assert code == 2 and "no part is released yet (B130LAW: 1 held)" in text, (code, text)
         assert not _names(tmp_path / "pkg", *HELD_FILES), _names(tmp_path / "pkg", *HELD_FILES)
 
 
@@ -263,9 +323,8 @@ def test_u5_a_plain_folder_of_your_own_libraries_is_packed_as_before(tmp_path):
     assert code == 0 and rep["documents"] == ["SchLib\\B130LAW.SchLib"] and not rep["left_out"], (code, text, rep)
 
 
-# ------------------------------------------------------------------ REL-12: an Altium 365 plan on a run's models
-# R2 is held (the BOM names two values) and uses the released R1's symbol and land: every file it needs may go, it may not
-SHARED = "R2,1,22k,R_0603_1608Metric,Yageo,RC0603FR-0722KL,RES 47K OHM 1% 1/10W 0603\n"
+# ------------------------------------------------------------------ REL-12: a run's files leave only through its own plan
+WS = "https://acme.365.altium.com"
 
 
 def _a365(tmp_path, ws, bom, *models):
@@ -275,90 +334,210 @@ def _a365(tmp_path, ws, bom, *models):
     return plan, {i["name"]: i for i in _items(plan)}, text
 
 
-def _pushed(plan, *extra):
-    rep = plan.parent / "push.json"
-    _cli("altium365", "push", plan, "--workspace", "https://acme.365.altium.com", "--dry-run", "-o", rep, *extra)
-    return {r["name"]: r["action"] for r in json.loads(rep.read_text(encoding="utf-8"))}
+def _pushed(plan):
+    """What a dry run and then a real push of the plan release: {part: action}, the same in both."""
+    import os
+    from ecadlib import altium365 as A
+    was, A.Nexar, token, got = A.Nexar, _Nexar, os.environ.get("NEXAR_TOKEN"), []
+    os.environ["NEXAR_TOKEN"] = "t"
+    try:
+        for more in (("--dry-run",), ()):
+            rep = Path(plan).parent / "push.json"
+            rep.unlink(missing_ok=True)
+            code, text = _cli("altium365", "push", plan, "--workspace", WS, "-o", rep, *more)
+            got.append({r["name"]: r["action"] for r in json.loads(rep.read_text(encoding="utf-8"))} if rep.is_file() else text)
+    finally:
+        A.Nexar = was
+        os.environ.pop("NEXAR_TOKEN") if token is None else os.environ.update(NEXAR_TOKEN=token)
+    assert got[0] == got[1], got
+    return got[0]
 
 
-def _move_pad(run, mm):
-    """Pad 1 of the released land moved by hand, in the Altium and the KiCad file alike."""
-    import re
-    from ecadlib import altium_lib as AL, stdparts as SP
-    land = AL.footprint_from_kicad(SP.build("R_0603_1608Metric")[0])
-    land["pads"][0]["x"] -= mm
-    AL.write_pcblib(run / "models/PcbLib/R_0603_1608Metric.PcbLib", [land])
-    for k in (run / "models").rglob("R_0603_1608Metric.kicad_mod"):
-        k.write_text(re.sub(r'(\(pad "1"[^(]*\(at )(-[\d.]+)', lambda m: f"{m[1]}{float(m[2]) - mm:.3f}",
-                            k.read_text(encoding="utf-8"), count=1), encoding="utf-8")
+def _old_plan(at, run, models, items=None):
+    """A plan as `altium365 plan` wrote it up to 0.4.1: `ready` as soon as the files are there, no word about a check."""
+    import os
+    keep = ("name", "folder", "description", "comment", "parameters", "cleared", "symbol", "footprint")
+    out = []
+    for it in items or _items(run / "plan.json"):
+        it = {k: it[k] for k in keep if k in it}
+        for half in ("symbol", "footprint"):
+            f = Path(models) / Path(it[half]["file"]).relative_to("models")
+            it[half] = {"ref": it[half]["ref"], "file": Path(os.path.relpath(f, Path(at).parent)).as_posix()}
+        out.append(dict(it, status="ready"))
+    Path(at).parent.mkdir(parents=True, exist_ok=True)
+    Path(at).write_text(json.dumps(out), encoding="utf-8")
+    return Path(at)
+
+
+def _ways_out(plan, to):
+    """Every command that hands a plan's parts on -> {command: (exit code, output, the names of what it wrote)}."""
+    import sqlite3
+    got = {}
+    for cmd, out in (("dblib-sync", "--to"), ("kicad-export", "-o"), ("altium-pkg", "--out"), ("kicad-dblib", "-o"),
+                     ("export-parts", "-o")):
+        d = Path(to) / (cmd + (".csv" if cmd == "export-parts" else ""))
+        code, text = _cli(cmd, plan, out, d, *(["--offline"] if cmd == "kicad-export" else []))
+        names = " ".join(_names(d, "0603", *HELD_FILES)) if d.is_dir() else d.read_text(encoding="utf-8") if d.is_file() else ""
+        for db in d.glob("*.sqlite") if d.is_dir() else ():
+            con = sqlite3.connect(db)
+            names += "\n".join(con.iterdump())
+            con.close()
+        got[cmd] = code, text, names
+    return got
+
+
+def _held_everywhere(plan, to, goes=()):
+    assert _pushed(plan) == {i["name"]: "release" if i["name"] in goes else "skip" for i in _items(plan)}
+    for cmd, (code, text, names) in _ways_out(plan, to).items():
+        went = any(w in names for w in HELD_FILES), "0603" in names
+        assert went == (HOLDS in goes, RELEASED in goes), (cmd, code, names, text)
 
 
 @lite
-def test_rel12_an_altium365_plan_on_a_runs_models_holds_what_the_run_holds(tmp_path):
+def test_rel12_altium365_plan_on_a_runs_files_names_the_runs_own_plan(tmp_path):
     ws, bom = _workspace(tmp_path / "ws")
-    plan, items, text = _a365(tmp_path, ws, bom, _folder(ws, bom) / "models")
-    assert {n: i["status"] for n, i in items.items()} == {RELEASED: "ready", HOLDS: "held"}, items
-    assert "1 with models, 1 held, 0 need Altium models" in text and "Only the BOM says which package" in text, text
-    why = items[HOLDS]["hold_reasons"]
-    assert len(why) == 1 and "the librarian run librarian/board@csv holds this part" in why[0], why
-    assert _pushed(plan) == {RELEASED: "release", HOLDS: "skip"}
-    # every other way out of that plan, and the release check run on it again
-    _cli("release-check", plan)
-    assert {i["name"]: i["status"] for i in _items(plan)} == {RELEASED: "ready", HOLDS: "held"}
-    for cmd, out in (("dblib-sync", "--to"), ("kicad-export", "-o"), ("altium-pkg", "--out")):
-        d = tmp_path / cmd
-        _cli(cmd, plan, out, d, *(["--offline"] if cmd == "kicad-export" else []))
-        assert _names(d, "0603") and not _names(d, *HELD_FILES), (cmd, _names(d, *HELD_FILES))
-    _cli("export-parts", plan, "-o", tmp_path / "parts.csv", "--format", "csv")
-    assert "RC0603FR" in (tmp_path / "parts.csv").read_text() and HOLDS not in (tmp_path / "parts.csv").read_text()
-    # a person can still say "release anyway", on the record
-    _cli("release-check", plan, "--allow", HOLDS, "--reason", "land compared with the datasheet", "--user", "Ann <a@x.com>")
-    assert _pushed(plan) == {RELEASED: "release", HOLDS: "release"}
+    run, out = _folder(ws, bom), tmp_path / "a365/plan.json"
+    _cli("altium-pkg", run, "--out", tmp_path / "pkg")
+    shutil.copytree(tmp_path / "pkg", tmp_path / "old")              # as an older ecadlib named what it packed
+    rep = json.loads((tmp_path / "pkg/altium_pkg.json").read_text(encoding="utf-8"))
+    (tmp_path / "old/altium_pkg.json").write_text(json.dumps(dict(rep, source=str(run / "models"))), encoding="utf-8")
+    for models in (run / "models", run, tmp_path / "pkg", tmp_path / "old"):
+        code, text = _cli("altium365", "plan", ws._bom_path(bom), "--models", models, "-o", out)
+        assert code == 2 and f"push that plan: ecadlib altium365 push {run / 'plan.json'}" in text, (models, text)
+        assert not out.exists()
+    assert _pushed(run / "plan.json") == {RELEASED: "release", HOLDS: "skip"}      # every released part is in that plan
 
 
 @lite
-def test_rel12_a_plan_written_before_this_fix_is_held_when_it_is_published(tmp_path):
+def test_rel12_a_plan_an_older_ecadlib_wrote_is_held_on_every_way_out(tmp_path):
+    """On a run's files, a package of it, a copy of its models/ (the plan beside or in it) or the web page's old
+    altium_models/: `ready` only said that the files are there. The held part and the released one alike."""
     ws, bom = _workspace(tmp_path / "ws")
-    plan, items, _ = _a365(tmp_path, ws, bom, _folder(ws, bom) / "models")
-    old = _items(plan)
-    for it in old:                                       # as `altium365 plan` wrote it: ready when the files are there
-        it["status"] = "ready"
-        it.pop("verify", None), it.pop("hold_reasons", None)
-    for cmd, out in (("push", None), ("dblib-sync", "--to"), ("kicad-export", "-o"), ("altium-pkg", "--out")):
-        plan.write_text(json.dumps(old), encoding="utf-8")
-        if cmd == "push":
-            assert _pushed(plan) == {RELEASED: "release", HOLDS: "skip"}
-            continue
-        d = tmp_path / cmd
-        _cli(cmd, plan, out, d, *(["--offline"] if cmd == "kicad-export" else []))
-        assert _names(d, "0603") and not _names(d, *HELD_FILES), (cmd, _names(d, *HELD_FILES))
+    run = _folder(ws, bom)
+    _cli("altium-pkg", run, "--out", tmp_path / "pkg")
+    shutil.copytree(run / "models", tmp_path / "copy")
+    shutil.copytree(run / "models", tmp_path / "p1/models")
+    shutil.copytree(run / "models", ws.models, dirs_exist_ok=True)
+    good = [i for i in _items(run / "plan.json") if i["name"] == RELEASED]
+    for n, (at, models, items) in enumerate((
+            (tmp_path / "a/plan.json", run / "models", None), (tmp_path / "b/plan.json", tmp_path / "pkg", good),
+            (tmp_path / "c/plan.json", tmp_path / "copy", None), (tmp_path / "copy/plan.json", tmp_path / "copy", None),
+            (tmp_path / "p1/plan.json", tmp_path / "p1/models", None), (ws.root / "altium365/plan_board.json", ws.models, None))):
+        _held_everywhere(_old_plan(at, run, models, items), tmp_path / f"out{n}")
+        code, text = _cli("release-check", at)                       # a check of the files does not say who released them
+        assert code == 2 and not [i for i in _items(at) if i["status"] == "ready"], (at, text)
+        _held_everywhere(at, tmp_path / f"again{n}")
 
 
 @lite
-def test_rel12_a_part_the_run_never_checked_is_held_on_its_files(tmp_path):
+def test_rel12_a_person_releases_such_a_part_by_name_and_on_record(tmp_path):
+    """With the command the refusal prints, typed as it stands."""
+    import shlex
     ws, bom = _workspace(tmp_path / "ws")
-    other = ws.save_upload("other.csv", (HEAD + GOOD + SHARED).encode())
-    plan, items, text = _a365(tmp_path, ws, other, _folder(ws, bom) / "models")
-    assert items[RELEASED]["status"] == "ready", items
-    [new] = [i for n, i in items.items() if n != RELEASED]
-    assert new["status"] == "held" and "has not checked this part" in new["hold_reasons"][0], new
-    assert _pushed(plan)[new["name"]] == "skip"
+    shutil.copytree(_folder(ws, bom) / "models", tmp_path / "copy")
+    plan, items, text = _a365(tmp_path, ws, bom, tmp_path / "copy")
+    assert {i["status"] for i in items.values()} == {"held"} and "0 with models, 2 held" in text, text
+    assert _pushed(plan) == {RELEASED: "skip", HOLDS: "skip"} and "--unchecked" not in text
+    [line] = [ln for ln in text.splitlines() if "ecadlib release-check " in ln]
+    cmd = shlex.split(line[line.index("ecadlib release-check "):line.rindex(")")])
+    assert cmd[:4] == ["ecadlib", "release-check", str(plan), f"--allow={HOLDS}"], cmd
+    code, said = _cli(*cmd[1:], "--user", "Ann <a@x.com>")
+    assert {i["name"]: i["status"] for i in _items(plan)} == {RELEASED: "held", HOLDS: "ready"}, said
+    _held_everywhere(plan, tmp_path / "out", goes=[HOLDS])           # that part alone, on every way out
+    line = [json.loads(ln) for ln in (plan.parent / "library.ledger.jsonl").read_text(encoding="utf-8").splitlines()
+            if "release_anyway" in ln]
+    assert [(e["part"], e["by"]) for e in line] == [(HOLDS, "Ann <a@x.com>")] and line[0]["reason"], line
+    # an older plan, never checked again: the same words release it the first time
+    old = _old_plan(tmp_path / "old/plan.json", _folder(ws, bom), tmp_path / "copy")
+    _cli("release-check", old, "--allow", RELEASED, "--reason", "compared with the datasheet", "--user", "Ann <a@x.com>")
+    assert _pushed(old) == {RELEASED: "release", HOLDS: "skip"}
 
 
 @lite
-def test_rel12_a_package_of_the_run_is_judged_by_the_run_too(tmp_path):
-    """altium-pkg's folder has only released files, but a held part can need nothing else (a generic resistor)."""
-    from ecadlib.app import Workspace
-    ws = Workspace(tmp_path / "ws", [str(LIBS)], providers=[], offline=True)
-    bom = ws.save_upload("board.csv", (HEAD + GOOD + SHARED).encode())
+def test_rel12_another_plan_kept_in_the_runs_folder_does_not_speak_for_the_run(tmp_path):
+    """A copy of plan.json, or an old `altium365 plan`: a person rejected the part since, and only plan.json knows."""
+    ws, bom = _workspace(tmp_path / "ws")
+    run = _folder(ws, bom)
+    shutil.copy(run / "plan.json", run / "plan_before.json")
+    _old_plan(run / "a365.json", run, run / "models")
+    _cli("approve", run / "plan.json", "reject", "--part", RELEASED, "-m", "wrong size", "--user", "Ann <a@x.com>")
+    for name in ("plan_before.json", "a365.json"):
+        assert "leave only through the run's own plan" in _pushed(run / name), name
+        for cmd, (code, text, names) in _ways_out(run / name, tmp_path / name).items():
+            assert code == 2 and str(run / "plan.json") in text and not names, (cmd, code, text, names)
+    assert _pushed(run / "plan.json") == {RELEASED: "skip", HOLDS: "skip"}
+    (run / "plan.json").unlink()                                      # renamed: the one plan the run has is its own
+    assert _pushed(run / "plan_before.json")[RELEASED] == "release"
+
+
+@lite
+def test_rel12_a_librarians_plan_is_not_written_over(tmp_path):
+    ws, bom = _workspace(tmp_path / "ws")
+    run = _folder(ws, bom)
+    _cli("release-check", run / "plan.json", "--allow", HOLDS, "--reason", "land measured", "--user", "Ann <a@x.com>")
+    shutil.copy(run / "plan.json", tmp_path / "mine.json")
+    before = (run / "plan.json").read_bytes()
+    for out in (run / "plan.json", run, tmp_path / "mine.json"):
+        code, text = _cli("altium365", "plan", ws._bom_path(bom), "-o", out)
+        assert code == 2 and "a librarian run's plan" in text and "-o" in text, (out, text)
+    code, text = _cli("altium365", "push", run / "plan.json", "--workspace", WS, "--dry-run", "-o", run / "plan.json")
+    assert code == 2 and "a librarian run's plan" in text, text
+    assert (run / "plan.json").read_bytes() == before == (tmp_path / "mine.json").read_bytes()
+    # an older ecadlib wrote over it: its parts are nobody's until the librarian runs again
+    old = _old_plan(run / "plan.json", run, run / "models")
+    assert _pushed(old) == {RELEASED: "skip", HOLDS: "skip"}
+    text = _cli("altium365", "push", old, "--workspace", WS, "--dry-run", "-o", tmp_path / "r.json")[1]
+    assert "run the librarian on the BOM again" in text, text
     _quiet(ws.librarian_run, bom, ["standard"])
-    st = {i["name"]: i["status"] for i in _items(_folder(ws, bom) / "plan.json")}
-    [held] = [n for n in st if n != RELEASED]
-    assert st == {RELEASED: "ready", held: "held"}, st
-    _cli("altium-pkg", _folder(ws, bom) / "plan.json", "--out", tmp_path / "pkg")
-    for models in (_folder(ws, bom) / "models", tmp_path / "pkg"):
-        plan, items, _ = _a365(tmp_path, ws, bom, models)
-        assert {n: i["status"] for n, i in items.items()} == st, (models, items)
+    assert _pushed(old)[RELEASED] == "release"
+
+
+@lite
+def test_rel12_plans_that_point_at_each_other_are_answered(tmp_path):
+    """Two old `altium365 plan` files, each on the folder the other lies in: "maximum recursion depth exceeded"."""
+    ws, bom = _workspace(tmp_path / "ws")
+    run = _folder(ws, bom)
+    for a, b in (("a", "b"), ("b", "a")):
+        shutil.copytree(run / "models", tmp_path / a / "models")
+        _old_plan(tmp_path / a / "plan.json", run, tmp_path / b / "models")
+    _held_everywhere(tmp_path / "a/plan.json", tmp_path / "out")
+    code, text = _cli("altium-pkg", tmp_path / "a", "--out", tmp_path / "pkg")
+    assert code == 2 and "their library is not known" in text and "recursion" not in text, text
+
+
+@lite
+def test_rel12_a_librarians_plan_goes_as_before_whatever_lies_beside_it(tmp_path):
+    """A library checked out from git without its librarian_state.json, a run folder that was moved, one behind a link."""
+    ws, bom = _workspace(tmp_path / "ws")
+    run = _folder(ws, bom)
+    assert all("librarian" in i for i in _items(run / "plan.json"))   # what tells the librarian's parts from others
+    shutil.copytree(run, tmp_path / "moved")
+    shutil.copytree(run, tmp_path / "clone")
+    (tmp_path / "clone/librarian_state.json").unlink()
+    dirs = [tmp_path / "moved", tmp_path / "clone"]
+    try:
+        (tmp_path / "link").symlink_to(run, target_is_directory=True)
+        dirs.append(tmp_path / "link")
+    except OSError:
+        pass                                                          # (Windows without the right to make links)
+    for n, d in enumerate(dirs):
+        assert _pushed(d / "plan.json") == {RELEASED: "release", HOLDS: "skip"}, d
+        code, text = _cli("altium-pkg", d / "models", "--out", tmp_path / f"pkg{n}")
+        _package_has_only_the_released(tmp_path / f"pkg{n}", text, code)
+        code, text = _cli("altium365", "plan", ws._bom_path(bom), "--models", d / "models", "-o", tmp_path / "x.json")
+        assert code == 2 and "push that plan" in text, text
+
+
+@lite
+def test_rel12_a_run_whose_plan_cannot_be_read_is_not_passed_over(tmp_path):
+    ws, bom = _workspace(tmp_path / "ws")
+    run = _folder(ws, bom)
+    (run / "plan.json").write_text("[{", encoding="utf-8")
+    out = tmp_path / "a365/plan.json"
+    code, text = _cli("altium365", "plan", ws._bom_path(bom), "--models", run / "models", "-o", out)
+    assert code == 2 and str(run / "plan.json") in text and not out.exists(), (code, text)
+    code, text = _cli("altium-pkg", run / "models", "--out", tmp_path / "pkg")
+    assert code == 2 and "not a librarian plan" in text and not _libs(tmp_path / "pkg"), (code, text)
 
 
 @lite
@@ -418,63 +597,6 @@ def test_rel12_a_plan_json_the_librarian_did_not_write_changes_nothing(tmp_path)
         assert code == 0 and _libs(out) == ["Mine.SchLib", *GOOD_LIBS], (theirs, _libs(out), said)
 
 
-@lite
-def test_rel12_an_edit_the_run_has_not_settled_is_held_on_its_files(tmp_path):
-    """A released land moved by hand in both tools' files passes the release check; the run's change control holds it."""
-    ws, bom = _workspace(tmp_path / "ws")
-    run = _folder(ws, bom)
-    for moved, says in ((0, "ready"), (0.07, "held")):                       # saved again as it was, then changed
-        _move_pad(run, moved)
-        plan, items, text = _a365(tmp_path, ws, bom, run / "models")
-        assert items[RELEASED]["status"] == says, (moved, items[RELEASED], text)
-    assert "change control: an edit not yet settled" in items[RELEASED]["hold_reasons"][0], items[RELEASED]
-    assert _pushed(plan) == {RELEASED: "skip", HOLDS: "skip"}
-
-
-@lite
-def test_rel12_one_run_does_not_release_another_runs_file_of_the_same_name(tmp_path):
-    """The symbol is found in one run, the land in the other: the part goes only on the land its release was for."""
-    ws, bom = _workspace(tmp_path / "ws")
-    run, other = _folder(ws, bom), tmp_path / "other"
-    shutil.copytree(run, other)
-    (other / "models/SchLib/Resistor.SchLib").unlink()
-    for moved, says in ((None, "ready"), (0.07, "held")):
-        if moved:
-            _move_pad(other, moved)
-        plan, items, text = _a365(tmp_path, ws, bom, other / "models", run / "models")
-        assert Path(items[RELEASED]["footprint"]["file"]).parts[1] == "other", items[RELEASED]
-        assert items[RELEASED]["status"] == says, (moved, items[RELEASED], text)
-
-
-@lite
-def test_rel12_a_run_whose_plan_cannot_be_read_is_not_passed_over(tmp_path):
-    ws, bom = _workspace(tmp_path / "ws")
-    run = _folder(ws, bom)
-    (run / "plan.json").write_text("[{", encoding="utf-8")
-    out = tmp_path / "a365/plan.json"
-    code, text = _cli("altium365", "plan", ws._bom_path(bom), "--models", run / "models", "-o", out)
-    assert code == 2 and "what this librarian run holds cannot be read" in text and not out.exists(), (code, text)
-
-
-@lite
-def test_rel12_a_copy_of_a_runs_models_needs_the_words_unchecked(tmp_path):
-    """Nothing says which run a copy is from, so what that run held is not known: as altium-pkg refuses such a folder."""
-    ws, bom = _workspace(tmp_path / "ws")
-    shutil.copytree(_folder(ws, bom) / "models", tmp_path / "copy")
-    _cli("dblib-sync", _folder(ws, bom) / "plan.json", "--to", tmp_path / "db")
-    for models in (tmp_path / "copy", tmp_path / "db"):
-        plan, items, text = _a365(tmp_path, ws, bom, models)
-        used = [i for i in items.values() if i["symbol"]["file"] or i["footprint"]["file"]]
-        assert used and not [i for i in items.values() if i["status"] == "ready"], items
-        assert "nothing says which librarian run" in used[0]["hold_reasons"][0] and "--unchecked" in text, (used, text)
-        assert "release" not in _pushed(plan).values()
-        shutil.copy(plan, models / "plan.json")                               # (an `altium365 plan` file is no run)
-        assert not [i for i in _a365(tmp_path, ws, bom, models)[1].values() if i["status"] == "ready"]
-        (models / "plan.json").unlink()
-    _cli("altium365", "plan", ws._bom_path(bom), "--models", tmp_path / "copy", "-o", plan, "--unchecked")
-    assert _pushed(plan) == {RELEASED: "release", HOLDS: "release"}           # said so: as they are
-
-
 # ------------------------------------------------------------------ other doors found in the same review
 @lite
 def test_altium_native_write_on_a_run_leaves_held_parts_out(tmp_path):
@@ -486,6 +608,26 @@ def test_altium_native_write_on_a_run_leaves_held_parts_out(tmp_path):
         build = (Path(out or folder) / "ecadlib_build.txt").read_text(encoding="utf-8-sig")
         assert code == 0 and "Resistor.SchLib" in build and not any(w in build for w in HELD_FILES), (text, build[:400])
         assert "B130LAW is held" in text, text
+    _cli("altium-pkg", run, "--out", tmp_path / "pkg")                       # a package of the run: as it was made
+    text = _cli("altium-native", "write", tmp_path / "pkg", "--rebuild-all")[1]
+    assert "left out" not in text and "2 libraries" in text, text
     shutil.copytree(run / "models", tmp_path / "copy")                       # a library folder that is no run: all of it
     _cli("altium-native", "write", tmp_path / "copy")
     assert "B130LAW" in (tmp_path / "copy/ecadlib_build.txt").read_text(encoding="utf-8-sig")
+
+
+@lite
+def test_altium_files_step_says_how_the_parts_themselves_go(tmp_path):
+    """altium-pkg and `altium365 plan` do not take altium_models/: the page and the tool's answer say what does. A land the
+    rules renamed in the plan (IPC-7351 names) is still the released part's."""
+    from ecadlib import mcp_server as M
+    ws, bom = _workspace(tmp_path / "ws", run=False)
+    (ws.root / "ecadlib.toml").write_text('[naming]\nfootprint = "ipc7351"\n', encoding="utf-8")
+    _quiet(ws.librarian_run, bom, ["standard"])
+    [land] = {i["footprint"]["ref"] for i in _items(_folder(ws, bom) / "plan.json") if i["status"] == "ready"}
+    assert land != "R_0603_1608Metric", land
+    r = M.call_tool(ws, "build_altium_models", {"bom": bom})
+    assert r["footprints"] == ["R_0603_1608Metric"] and "export the DbLib or push to Altium 365" in r["next"], r
+    page = (Path(M.__file__).parent / "ui/static/index.html").read_text(encoding="utf-8")
+    assert "esc(r.next)" in page and "to place the parts, use Export DbLib or Altium 365" in page
+    assert "exist" not in next(t for t in M.TOOLS if t["name"] == "altium365_plan")["description"]

@@ -10,12 +10,10 @@ ROOT = Path(__file__).resolve().parents[1] / "ecadlib"
 
 # one raw reason per code, written the way the producing module writes it
 EXAMPLES = {
-    "librarian.run_holds": "verify: the librarian run out/librarian holds this part: Only the BOM says which package B130LAW "
-                           "has (its footprint 'SOD-323'); no part search has confirmed it.",
-    "librarian.run_other_files": "verify: the librarian run out/librarian released this part on other library files",
-    "librarian.run_unchecked": "verify: the librarian run librarian/board@csv has not checked this part",
-    "librarian.run_unknown": "verify: ecadlib wrote B130LAW.SchLib and SOD-323.PcbLib, but nothing says which librarian run "
-                             "the file is from, so whether that run released the part cannot be checked",
+    "librarian.run_file": "verify: SOD-323.PcbLib is a file of the librarian run /srv/ws/librarian/board@csv, whose parts "
+                          "leave only through its own plan.json",
+    "librarian.run_unknown": "verify: ecadlib wrote B130LAW.SchLib and SOD-323.PcbLib, but no librarian run of this plan "
+                             "checked the part",
     "files.no_symbol": "files: no symbol model (.SchLib)",
     "files.no_footprint": "files: no footprint model (.PcbLib) (cannot be overridden)",
     "files.datasheet_not_pdf": "files: datasheet download refused by assets.nexperia.com (answered HTTP 403 with a web page): "

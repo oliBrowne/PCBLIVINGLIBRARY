@@ -85,20 +85,15 @@ def unquote_part(v):
     return v.strip('"')
 
 CODES = {
-    # a plan whose parts use a librarian run's files that the run did not release (held_out.hold_unreleased)
-    "librarian.run_holds": ("The librarian run {run} holds this part: {why}",
-                            "Go through it there (ecadlib review) and push that run's own plan, or release it anyway here.",
-                            [r"the librarian run (?P<run>.+?) holds this part: (?P<why>.+)$"]),
-    "librarian.run_other_files": ("The librarian run {run} released this part on other library files than these.",
-                                  "Push that run's own plan, which names the files it checked.",
-                                  [r"the librarian run (?P<run>.+?) released this part on other library files"]),
-    "librarian.run_unchecked": ("These library files are from the librarian run {run}, which has not checked this part.",
-                                "Run the librarian on this BOM and push the plan it writes.",
-                                [r"the librarian run (?P<run>.+?) has not checked this part"]),
-    "librarian.run_unknown": ("ecadlib wrote {files}, but nothing says which librarian run the file is from, so whether "
-                              "that run released this part cannot be checked.",
-                              "Push the run's own plan, or plan again with --unchecked to take the files as they are.",
-                              [r"ecadlib wrote (?P<files>.+?), but nothing says which librarian run"]),
+    # a plan whose parts use library files ecadlib wrote for another one, or for none that is known (held_out)
+    "librarian.run_file": ("{file} is from the librarian run in {run}, whose parts leave only through its own plan.",
+                           "Use the plan in that folder: its released parts go, and ecadlib review shows the held ones. "
+                           "If another command wrote over that plan, run the librarian on the BOM again.",
+                           [r"^verify: (?P<file>.+?) is a file of the librarian run (?P<run>.+), whose parts leave only"]),
+    "librarian.run_unknown": ("ecadlib wrote {files}, but no librarian run of this plan checked the part.",
+                              "Run the librarian on the BOM and use the plan it writes, or compare the part with its datasheet "
+                              "and release it by name (ecadlib release-check PLAN --allow PART --reason \"why\").",
+                              [r"^verify: ecadlib wrote (?P<files>.+?), but no librarian run of this plan"]),
     # files (release check rule `files`; cannot be released anyway)
     "files.no_symbol": ("There is no symbol for this part yet.",
                         "Pick a symbol from the candidates, or let the datasheet reader draw one.",
@@ -632,7 +627,7 @@ NOTES = {"cannot be overridden": "This one cannot be released anyway.",
 OVERRIDE = re.compile(r"\s*\((cannot be overridden|not covered by --allow)\)\s*$")
 # lines that quote a downloaded file's own words (a cell, a sheet's name): their own pattern first, so no other code's
 # pattern can match those words (second review of the pin-out finder, 2026-12-08)
-FIRST = ("librarian.run_holds", "datasheet.pinout_file", "datasheet.pinout_missing")   # (run_holds quotes another)
+FIRST = ("datasheet.pinout_file", "datasheet.pinout_missing")
 _COMPILED = [(code, re.compile(p)) for code in sorted(CODES, key=lambda c: c not in FIRST) for p in CODES[code][2]]
 
 
