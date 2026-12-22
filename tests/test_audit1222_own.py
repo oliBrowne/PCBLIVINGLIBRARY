@@ -5,8 +5,8 @@ import contextlib, io, json, re
 
 from ecadlib import altium_forms as AF, altium_lib as AL, altium_menu as AM, change_cli as CC, change_diff as CD, \
     change_gate as CG, cliutil as CU, fingerprint as FP, footprint_check as FC, footprint_rules as FR, fp_edit as FE, \
-    librarian as L, parity as PY, parts_export as PE, release_check as RC, rules as RU, stdparts as SP, term as TM
-from tests import test_hold_matrix as HM
+    librarian as L, parity as PY, parts_export as PE, release_check as RC, resolve as RS, rules as RU, stdparts as SP, term as TM
+from tests import test_datasheet_batch as TB, test_hold_matrix as HM, test_librarian as TL
 from tests.fixtures_lite import lite
 
 
@@ -408,6 +408,32 @@ def test_same_net_takes_only_pads_that_are_there(tmp_path, monkeypatch):
     FE.edit(tmp_path / "plan.json", "J1", "undo", got=got)
     do("rename", pairs=["2=1"])
     assert do("same-net", groups=["2,T"], renamed={})["same_net"] == [["2", "T"]]
+
+
+# ------------------------------------------------------------------ a pick, and the look at the maker's drawing (#488)
+
+@lite
+def test_a_pick_keeps_what_the_look_said_of_the_other_half(tmp_path, monkeypatch):
+    """A pick ends in the last step of a run, which now compares the pads with the maker's drawing, and it has no reader to
+    look with: a symbol picked for a released part was refused ("the datasheet source is off"). What was said of pads that
+    are replaced goes with them."""
+    monkeypatch.setenv("ECADLIB_NO_ARCHIVE", "1")
+    symbol, land = "Regulator_Switching:XBK4316", "Package_DFN_QFN:VQFN-16-1EP_3x3mm_P0.5mm_EP1.45x1.45mm"
+    wider = HM.drawn_sizes("outlines", 17, lead_span=4.0, lead_width=0.24, lead_length=0.4, lead_pitch=0.5, exposed_size=1.68)
+    monkeypatch.setattr(TL, "FOOTS", dict(TL.FOOTS, **{land: SP.build(land.split(":")[1])[0]}))
+    http = TB.PdfHTTP({}, syms={symbol: TL.ksym("XBK4316", [p["num"] for p in HM.READ["pins"]], "U")})
+    off = "footprint: the pads built from the read do not fit the maker's drawing"
+    for i, (look, kind, ref, status) in enumerate([(None, "symbol", symbol, "ready"), (wider, "symbol", symbol, "held"),
+                                                   (wider, "footprint", land, "ready")]):
+        d = tmp_path / str(i)
+        d.mkdir()
+        was = HM.run(HM.merge(HM.QFN, {"look": look} if look else {}), into=d)[0]
+        assert was["status"] == ("held" if look else "ready") and was["librarian"]["land_check"]["status"] == ("differs" if look else "leads")
+        got = RS.choose(d / "out" / "plan.json", was["name"], kind, f"kicad:{ref}", src=RS.Sources(http=http), user="pat")
+        assert got["status"] == status and got["source"] == f"kicad:{ref}", (look, kind, got)
+        assert [h.startswith(f"verify: {off}") for h in got["hold_reasons"]] == [True] * (status == "held"), got["hold_reasons"]
+        now = json.loads((d / "out" / "plan.json").read_text(encoding="utf-8"))[0]
+        assert ("land_check" in now["librarian"]) == (kind == "symbol"), now["librarian"]
 
 
 @lite

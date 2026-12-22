@@ -811,6 +811,8 @@ def choose(plan, part, kind, candidate_id, base=None, src=None, pin_map=None, us
         else:
             it[k].pop("pin_map", None)
         lib = it.setdefault("librarian", {"tried": [], "review": [], "notes": []})
+        for e in (lib, st) if k == "footprint" else ():         # what a look at the maker's drawing said of the pads replaced
+            e.pop("land_check", None)
         if pm or (it.get("source") or {}).get(k) != cid:       # no longer KiCad's own symbol on the land it names
             for e in (lib, st):
                 e.pop("kicad_pair", None)

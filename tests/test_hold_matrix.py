@@ -31,6 +31,7 @@ FIELDS = D.output_schema()["properties"]["package"]["properties"]
 BUG = ZeroDivisionError("a part nobody thought of")
 NO_DRAWING = {"pinout_found": False, "package_title": "", "view": "unstated", "numbers_printed": False, "terminals": [],
               "connections": [], "notes": "", "embedded_instructions": []}
+NO_LOOK = {"lands": [], "outlines": [], "notes": ""}
 GOOD, ROWS = [], []
 
 
@@ -55,20 +56,27 @@ def merge(a, b):
     return {**copy.deepcopy(a), **{k: merge(a.get(k), v) for k, v in b.items()}}
 
 
-def run(p):
-    """librarian.run on one part -> (its plan item, the lines of its datasheet read). p, all but the first two optional:
+def run(p, into=None):
+    """librarian.run on one part -> (its plan item, the lines of its datasheet read). into: the folder to do it in (none:
+    one of its own, gone afterwards). p, all but the first two optional:
     bom {cell: text}; sources [..]; search {column: text}: what the part search answers; kicad {ref: symbol}, lands
     {ref: footprint}: the KiCad library; easyeda {number: answer}; pdf [page, ..]: the datasheet's text, a page is lines
     and (x, y, word) (or the site's answer: an HTTP status, bytes); folder {name: pages}: the datasheet folder; files
     {name: content}: there before the run (out/ is the output folder, mylib/ the person's own library); rules; line {key: value}: set on the read BOM line;
     read: what the AI reads in the datasheet; second: how its second read differs, or "refusal"; drawing: its read of the
-    pinout drawing; check: your assistant reads, and this is its second read; reader {..}: arguments of datasheet.Reader;
+    pinout drawing; look: the sizes a separate look copies from the maker's land or package drawing (see `drawn_sizes`), or
+    "not yet"; check: your assistant reads, and this is its second read; reader {..}: arguments of datasheet.Reader;
     edit f(item, folder): changes the built files before the release check; crash (function, error): "module.function"
     made to raise it (one of librarian.py in the whole run, any other in the release check only)."""
     second, said, edited = p.get("second") or {}, [], []
     answers = {"read": p.get("read"), "check": p.get("check") or (second if isinstance(second, str) else merge(p.get("read"), second)),
-               "pins": p.get("drawing") or NO_DRAWING}
-    api = TCC.API(lambda kind, model, body: answers["pins" if "PINOUT DRAWING" in body["system"][0]["text"] else kind])
+               "pins": p.get("drawing") or NO_DRAWING, "pads": p.get("look") or NO_LOOK}
+
+    def answer(kind, model, body):
+        asks = body["system"][0]["text"]
+        return answers["pins" if "PINOUT DRAWING" in asks else "pads" if "RECOMMENDED LAND" in asks else kind]
+
+    api = TCC.API(answer)
     real_search, real_check, real_bom, real_put = L.T.triage, L.RC.apply, L.T.read_bom, L.Run.put_datasheet
 
     def search(*a, **k):
@@ -92,7 +100,7 @@ def run(p):
         where, error = p.get("crash") or ("", None)
         now = where and (when == "run") == where.startswith("librarian.")
         return mock.patch(f"ecadlib.{where}", side_effect=error) if now else contextlib.nullcontext()
-    with tempfile.TemporaryDirectory() as d, TB.patched(api), crash("run"), mock.patch.object(L.T, "triage", search), \
+    with contextlib.nullcontext(into) if into else tempfile.TemporaryDirectory() as d, TB.patched(api), crash("run"), mock.patch.object(L.T, "triage", search), \
             mock.patch.object(L.T, "read_bom", read_bom), mock.patch.object(L.RC, "apply", check), \
             mock.patch.object(L.Run, "put_datasheet", put_datasheet), mock.patch.dict(TL.FOOTS, p.get("lands") or {}):
         d, sheet_, rules = Path(d), p.get("pdf") or {}, p.get("rules") or {}
@@ -116,13 +124,14 @@ def run(p):
                               **{"key": TB.KEY, **(p.get("reader") or {})}) if p.get("read") else None
             item = L.run(d / "bom.csv", out=d / "out", sources=list(p["sources"]), cache=d / "cache", http=http, rules=rules,
                          reader=reader, log=lambda *a: None, libs=[d / "mylib"] if (d / "mylib").is_dir() else ())[0]
-            asked = [f.parent for f in (d / "out" / "datasheet" / "assistant").glob("*/request.md")
-                     if not (f.parent / "answer.json").exists()]
+            asked = {f.parent: next((k for k in ("check", "pins", "pads") if f"-{k}-" in f.parent.name), "read")
+                     for f in (d / "out" / "datasheet" / "assistant").glob("*/request.md")
+                     if not (f.parent / "answer.json").exists()}
+            asked = {folder: answers[kind] for folder, kind in asked.items() if answers[kind] != "not yet"}
             if not asked:
                 return item, said
-            for folder in asked:                                  # your assistant answers what this run asked it: run again
-                kind = next((k for k in ("check", "pins") if f"-{k}-" in folder.name), "read")
-                (folder / "answer.json").write_text(json.dumps(answers[kind]), encoding="utf-8")
+            for folder, said_there in asked.items():              # your assistant answers what this run asked it: run again
+                (folder / "answer.json").write_text(json.dumps(said_there), encoding="utf-8")
 
 
 def held_for(item, said):
@@ -131,6 +140,15 @@ def held_for(item, said):
     lines = [*item["librarian"]["tried"], *item["librarian"]["review"], *said]
     why = {c: str(h) for h in lines for c in (HL.code_of(h), M.explain(h)["code"]) if c}
     return holds, why
+
+
+def drawn_sizes(which, pads, **sizes):
+    """What a separate look copies from the maker's drawing of this part (ecadlib.drawing_read), in mm. which: "lands" (the
+    land it recommends) or "outlines" (the package with its leads). pads: how many it draws. sizes: {what is measured: the
+    number, or (along the page, up the page)}."""
+    dims = [dict(kind=kind, axis=axis, value=str(v), text=str(v), min="", max="", sure=True) for kind, size in sizes.items()
+            for axis, v in (zip(("horizontal", "vertical"), size) if isinstance(size, tuple) else [("both", size)]) if v]
+    return dict(NO_LOOK, **{which: [dict(page=1, title="", for_part="yes", pads_drawn=pads, generic=False, unit="mm", dims=dims)]})
 
 
 # ---------------------------------------------------------------- changes to a built file
@@ -455,9 +473,10 @@ READ = TCC.first()                               # 16 pins and an exposed pad; n
 # DigiKey's own cells for such a part: 'Package / Case' names the exposed pad, 'Supplier Device Package' the pins and body
 QFN_LISTED = {"src_description": "IC REG BUCK ADJ 3A 16VQFN", "src_package": "16-VFQFN Exposed Pad",
               "src_package_device": "16-VQFN (3x3)", "src_manufacturer": "ACME"}
+QFN_LEADS = drawn_sizes("outlines", 17, lead_span=3.0, lead_width=0.24, lead_length=0.4, lead_pitch=0.5, exposed_size=1.68)
 QFN = good("a QFN built from its datasheet", sources=["standard", "datasheet"], read=READ, pdf=sheet("XBK4316", READ, "RGT0016C"),
            bom={"Value": "XBK4316", "MPN": "XBK4316", "Manufacturer": "ACME", "Description": "Buck converter VQFN-16", "Datasheet": URL},
-           search=QFN_LISTED)
+           search=QFN_LISTED, look=QFN_LEADS)
 AMP = TR.on_page(dict(TR.on_page(TD.INCH), pins=[TD.pin(str(n), name, kind, side) for n, name, kind, side in (
     (1, "OUT1", "output", "left"), (2, "IN1-", "input", "left"), (3, "IN1+", "input", "left"), (4, "VSS", "power", "left"),
     (5, "IN2+", "input", "right"), (6, "IN2-", "input", "right"), (7, "OUT2", "output", "right"), (8, "VDD", "power", "right"))]))
@@ -549,14 +568,16 @@ def kicad_land(ref, pad, **package):
 
 IHLP = two_pins("IHLP-1616BZ-11", (4.45, 4.06), (1.8545, 2.286, 3.7845))   # the drawing prints span 5.639, gap 1.930, width 2.286
 PRINTED = good("an inductor whose datasheet prints the land that was read", sources=["kicad", "datasheet"], read=IHLP, second="refusal",
-               kicad={"Device:L": TL.ksym("L", ["1", "2"], "L")}, pdf=drawn_land("IHLP1616BZER2R2M11", LD.ihlp1616()), bom={
+               kicad={"Device:L": TL.ksym("L", ["1", "2"], "L")}, pdf=drawn_land("IHLP1616BZER2R2M11", LD.ihlp1616()),
+               look=drawn_sizes("lands", 2, pad_size=(1.8545, 2.286), centres=(3.7845, None)), bom={
     "Designator": "L1", "Value": "2.2uH", "MPN": "IHLP1616BZER2R2M11", "Manufacturer": "Vishay",
     "Description": "FIXED IND 2.2UH SHIELDED", "Datasheet": URL})
 SRP_PADS, SRP = (2.5, 3.5, 6.2), dict(package_type="molded", pin_count=2, body_length=7.3, body_width=6.6)
 SERIES = good("an inductor whose series KiCad has drawn", PRINTED, sources=["standard", "datasheet"], pdf=[["SRP7030-2R2M data sheet"]],
               read=two_pins("SRP7030", (7.3, 6.6), SRP_PADS), lands=kicad_land("Inductor_SMD:L_Bourns_SRP7030", SRP_PADS, **SRP),
+              look=drawn_sizes("lands", 2, pad_size=SRP_PADS[:2], centres=(SRP_PADS[2], None)),
               bom={"MPN": "SRP7030-2R2M", "Manufacturer": "Bourns"})
-POLAR = good("a polarized capacitor whose datasheet prints the land", PRINTED,
+POLAR = good("a polarized capacitor whose datasheet prints the land", PRINTED, look=SERIES["look"],
              pdf=drawn_land("XCA7030", LD.land_sheet(*SRP_PADS[:2], SRP_PADS[2] - SRP_PADS[0], show=("span", "gap", "pad width"))[0]),
              kicad={"Device:C_Polarized": TL.ksym("C_Polarized", ["1", "2"], "C")}, bom={
     "Designator": "C1", "Value": "100uF", "MPN": "XCA7030", "Manufacturer": "ACME", "Description": "CAP ALUM POLY 100UF 20% 6.3V SMD"},
@@ -566,7 +587,8 @@ SO8, SO8_PADS = dict(package_type="gullwing", pin_count=8, pitch=1.27, body_leng
                      terminal_length=0.8, terminal_width=0.4), (1.55, 0.6, 5.4)
 NAMED = good("an op amp on the KiCad land with its number, which its datasheet confirms", SOIC, sources=["kicad", "datasheet"],
              bom={"Footprint": "", "Description": "Op amp dual"}, lands=kicad_land("Package_SO:SOIC-8_ACME_XAM8002", SO8_PADS, **SO8),
-             read={"package": {"land": land_read(SO8_PADS)}})
+             read={"package": {"land": land_read(SO8_PADS)}},
+             look=drawn_sizes("lands", 8, pad_size=SO8_PADS[:2], centres=(SO8_PADS[2], None), pitch=(None, 1.27)))
 
 row("verify.datasheet_read", PRINTED, "a pad read 0.02 mm wider than the PDF prints", also=["datasheet.land_drawing"],
     read=two_pins("IHLP-1616BZ-11", (4.45, 4.06), (1.8545, 2.306, 3.7845)))
@@ -574,10 +596,16 @@ row("verify.datasheet_read", PRINTED, "the gap between the pads read as the pad 
     read=two_pins("IHLP-1616BZ-11", (4.45, 4.06), (1.930, 2.286, 3.709)))
 row("datasheet.land_drawing", PRINTED, "a pad read 30 % narrower than the PDF prints", also=["verify.datasheet_read"],
     read=two_pins("IHLP-1616BZ-11", (4.45, 4.06), (1.8545, 1.6, 3.7845)))
-row("verify.datasheet_read", SERIES, "KiCad's land for the series has shorter pads",
-    lands=kicad_land("Inductor_SMD:L_Bourns_SRP7030", (2.1, 3.5, 6.2), **SRP))
-row("verify.datasheet_read", PRINTED, "the PDF prints the numbers of the land, and no lines that say which is which",
-    pdf=printed("IHLP1616BZER2R2M11"))
+SHORTER = kicad_land("Inductor_SMD:L_Bourns_SRP7030", (2.1, 3.5, 6.2), **SRP)
+LOOKED = good("the same inductor, KiCad's land for the series has shorter pads: the look at the maker's drawing settles it", SERIES, lands=SHORTER)
+row("verify.datasheet_read", LOOKED, "the look finds no drawing", look=NO_LOOK)
+row("verify.datasheet_read", LOOKED, "the look copies the shorter pads",
+    look=drawn_sizes("lands", 2, pad_size=(2.1, 3.5), centres=(6.2, None)))
+UNLINED = good("an inductor whose PDF prints the numbers of its land without lines to say which is which: the look settles it",
+               PRINTED, pdf=printed("IHLP1616BZER2R2M11"))
+row("verify.datasheet_read", UNLINED, "the look finds no drawing", look=NO_LOOK)
+row("verify.datasheet_read", UNLINED, "the look copies pads 0.05 mm wider",
+    look=drawn_sizes("lands", 2, pad_size=(1.8545, 2.336), centres=(3.7845, None)))
 row("footprint.polarity", POLAR, "the read does not say that the part is polarized", read={"package": {"polarized": None}})
 row("footprint.polarity", POLAR, "the read does not say which pad is +",
     read={"pins": [TD.pin("1", "1", "passive"), TD.pin("2", "2", "passive", "right")]})
@@ -594,6 +622,13 @@ row("datasheet.read_doubted", QFN, "the read notes that it estimated the pads", 
     read={"notes": ["The terminal sizes are not readable in the drawing and were estimated from the body."]})
 row("librarian.footprint_guess", NAMED, "KiCad's pads stand 0.2 mm further out than the datasheet's",
     lands=kicad_land("Package_SO:SOIC-8_ACME_XAM8002", (1.55, 0.6, 5.8), **SO8))
+SO8_LEADS = dict(lead_width=0.4, lead_length=0.8, lead_pitch=1.27)
+row("librarian.kicad_land_differs", NAMED, "the leads in the maker's drawing end 1 mm outside KiCad's pads",
+    look=drawn_sizes("outlines", 8, lead_span=(8.95, None), **SO8_LEADS))
+row("librarian.kicad_land_waits", NAMED, "your assistant has not looked at the maker's drawing yet", check=AMP, look="not yet")
+row("verify.other", QFN, "both reads took the package 1 mm too small", says="do not fit the maker's drawing",
+    look=drawn_sizes("outlines", 17, lead_span=4.0, lead_width=0.24, lead_length=0.4, lead_pitch=0.5, exposed_size=1.68))
+row("verify.other", QFN, "its pages draw neither the land nor the leads", says="could not be shown to be the maker's", look=NO_LOOK)
 row("librarian.footprint_guess", NAMED, "the datasheet that confirms KiCad's land does not name the part",
     also=["datasheet.unnamed", "verify.datasheet_read"], pdf=sheet("The op amp", AMP, "D0008A"))
 
@@ -639,6 +674,7 @@ SIDE = lambda label: dict(TD.dim(label, None, 1.45, None, page=1))
 ASSISTED_LAND = good("a QFN your assistant read twice, on the standard land it names", READ_LAND,
                      check=TCC.check_answer(exposed_pad={"length": SIDE("D2"), "width": SIDE("E2")}))
 TWO_OUTLINES = {"package": {"unresolved": ["variant A or B: the sheet has two outlines"]}}
+row("verify.other", ASSISTED, "your assistant has not looked at the drawing of its leads yet", says="are not yet compared", look="not yet")
 for part in (ASSISTED, ASSISTED_LAND):
     row("datasheet.assistant_read", part, "the read says that the sheet has two outlines", read=TWO_OUTLINES,
         also=["verify.datasheet_read", "librarian.package_unconfirmed_searched"])
@@ -678,7 +714,8 @@ GRID = TR.on_page(dict(READ, pins=[TD.pin(b, f"IO_{b}") for b in BALLS], pin_tab
     pitch=TD.dim("e", None, 0.8, None), ball_diameter=TD.dim("b", 0.35, 0.4, 0.45), body_length=TD.dim("D", 5.9, 6.0, 6.1),
     body_width=TD.dim("E", 5.9, 6.0, 6.1), height_max=TD.dim("A", None, None, 1.2), unresolved=[], drawing="BGA36")))
 BGA = good("a ball grid built from its datasheet", QFN, read=GRID, pdf=sheet("XBK4316", GRID, "BGA36"), bom={"Description": "Buck converter BGA-36"},
-           search={"src_description": "IC REG BUCK 36BGA", "src_package": "36-VFBGA", "src_package_device": "36-BGA (6x6)"})
+           search={"src_description": "IC REG BUCK 36BGA", "src_package": "36-VFBGA", "src_package_device": "36-BGA (6x6)"},
+           look=drawn_sizes("lands", 36, pad_size=0.3, pitch=0.8))
 row("footprint.ball_rows", BGA, "the ball map is mirrored (drawn from below)", says="mirrored",
     edit=renumber({b: f"{b[0]}{7 - int(b[1])}" for b in BALLS}))
 row("footprint.ball_rows", BGA, "a ball in row C is named D7", says="disagree at balls D7", edit=renumber({"C3": "D7"}),

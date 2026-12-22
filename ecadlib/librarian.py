@@ -3433,9 +3433,15 @@ class Run:
         which ones and what an answer means; drawing_check compares). The drawing is copied from pictures of the
         datasheet by a read told nothing of the footprint, with the datasheet source's reader, cost cap and cache."""
         from . import kicad_land_check as KL, drawing_check as DC
-        st.pop("land_check", None)
+        was = st.pop("land_check", None)
         read, job = KL.from_read(st), self.__dict__.get("_read_job", {}).pop(st.get("name"), None)   # (the read's own PDF)
         if not read and not KL.applies(st) or self.drawing_check_off():
+            return
+        if not self.sources:                         # the last step of a pick (resolve._last_checks) has nothing to look
+            if was:                                  # with: what the run found of these very pads stands (a picked symbol
+                st["land_check"] = was               # was refused on a released part: "the datasheet source is off")
+                if was.get("result") == KL.HELD:
+                    st["verify"].append(was["why"])
             return
         fp = st["footprint"]
         land = str(fp["source"]).rpartition(":")[2]
