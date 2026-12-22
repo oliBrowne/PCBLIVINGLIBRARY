@@ -5283,7 +5283,7 @@ def main(argv=None):
     ap.add_argument("bom")
     ap.add_argument("--lib", action="append", default=[], help="local KiCad library dir (repeatable)")
     ap.add_argument("-o", "--out", help="plan folder (default: <[setup] workspace>/librarian/<BOM name> after "
-                    "`ecadlib init`, else out/librarian)")
+                    "`ecadlib init`, else out/librarian, or out/librarian-<BOM name> when that holds another BOM's)")
     ap.add_argument("--sources", help="order of sources to try (default: the rules' [sources] order, else " +
                     ",".join(RU.DEFAULT_SOURCES) + ")")
     ap.add_argument("--refresh", nargs="*", metavar="PART", help="redo finished parts: all, or the named ones")

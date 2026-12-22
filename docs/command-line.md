@@ -34,6 +34,9 @@ writes nothing.
 * **`[setup]` as defaults.** `libs` and `workspace` fill in `--lib` / `--workspace` for the same commands as
   `ECADLIB_LIB` / `ECADLIB_WORKSPACE` ([command-line conveniences](#command-line-conveniences-doctor-status-completion---json-environment-defaults)), after the command line and the environment. A rules file without
   `[setup]` changes nothing.
+* **Without a workspace** `librarian` writes to `out/librarian`. When that folder already holds the library of another
+  BOM, this one goes to `out/librarian-<BOM name>` and one sentence says so: the first board's library and its releases
+  stay. With `-o` you pick the folder yourself.
 * **`demo`** writes a real workspace (default `./ecadlib-demo`) with its own `ecadlib.toml` (`[sources] order =
   ["standard"]`, so a rules file in a parent folder cannot change it), the bundled BOM in `uploads/demo/`, the librarian
   plan and Altium models in `librarian/`, and for KiCad the `.kicad_sym`, `.pretty`, lib tables and database library in

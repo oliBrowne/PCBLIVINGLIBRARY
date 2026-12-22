@@ -409,3 +409,37 @@ def test_u12_a_key_is_never_printed_back(tmp_path):
         rc, out, err = _run(UC.main, ["set", "ANTHROPIC_API_KEY"], inp=lambda q: "export ANTHROPIC_API_KEY=sk-ant-SECRET", out=said.append)
         assert rc == 2 and "space" in err and "SECRET" not in err and not UC.stored_names(), err
         assert _run(UC.main, ["set", "ANTHROPIC_API_KEY"], inp=lambda q: " sk-ant-x \n", out=said.append)[0] == 0   # blanks around it go
+
+
+# ------------------------------------------------------------------ U10: two boards and no workspace
+@lite
+def test_u10_the_second_board_gets_its_own_folder_without_init(tmp_path):
+    import os
+    from ecadlib import firstrun as FR, librarian as L
+    row = "Designator,Value,Footprint,Quantity\n{},{},{},1\n"
+    here = os.getcwd()
+    with mock.patch.dict(os.environ, {"ECADLIB_HOME": str(tmp_path / "home"), "ECADLIB_WORKSPACE": "", "ECADLIB_CONFIG": ""}):
+        os.chdir(tmp_path)
+        try:
+            for name, r in (("boardA.csv", ("R1", "10k", "0603")), ("boardB.csv", ("C1", "100nF", "0402"))):
+                Path(name).write_text(row.format(*r))
+            run = lambda bom, *a: _run(L.main, [bom, "--sources", "standard", "--providers", "", "--offline", *a])
+            names = lambda d: [i["name"] for i in json.loads((Path(d) / "plan.json").read_text(encoding="utf-8"))]
+            rc, out, err = run("boardA.csv")
+            a = names("out/librarian")
+            assert "boardB" not in err and len(a) == 1, err
+            rc, out, err = run("boardB.csv")
+            assert names("out/librarian") == a, "board A's library was replaced"
+            assert names("out/librarian-boardB") != a and "out/librarian-boardB" in err.replace("\\", "/") and "boardA.csv" in err, err
+            rc, out, err = run("boardB.csv")                                # board B again: the same folder
+            assert not Path("out/librarian-boardB_2").exists() and len(list(Path("out").glob("librarian*"))) == 2, list(Path("out").iterdir())
+            rc, out, err = run("boardA.csv")
+            assert names("out/librarian") == a and "note:" not in err, err
+            rc, out, err = run("boardB.csv", "-o", "out/librarian")         # -o is the person's choice
+            assert names("out/librarian") != a, "an explicit -o was not followed"
+            Path("other").mkdir()
+            Path("other/boardB.csv").write_text(row.format("L1", "10uH", "0805"))
+            Path("out2").mkdir()
+            assert FR.default_out("librarian", "new.csv") == str(Path("out/librarian-new"))
+        finally:
+            os.chdir(here)
