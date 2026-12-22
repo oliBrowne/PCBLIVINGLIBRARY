@@ -8,6 +8,8 @@ from unittest import mock
 from tests.fixtures_lite import lite
 
 ROOT = Path(__file__).resolve().parent.parent
+OFFLINE = str(ROOT / "tests" / "offline")      # what keeps a Python that a test starts off the internet: on every PYTHONPATH here,
+                                               # last, so that a planted sitecustomize.py would still be found first
 
 
 def _free_port():
@@ -36,7 +38,7 @@ def _ran(marks):
 
 def _source_env(**more):
     """The environment of a person who runs ecadlib from this checkout."""
-    return {**{k: v for k, v in os.environ.items() if k != "PYTHONPATH"}, "PYTHONPATH": str(ROOT), **more}
+    return {**os.environ, "PYTHONPATH": os.pathsep.join([str(ROOT), OFFLINE]), **more}
 
 
 @contextlib.contextmanager
@@ -71,7 +73,7 @@ def test_the_page_a_menu_starts_runs_nothing_from_the_projects_folder(tmp_path):
     which Python reads as the current folder whatever -P says."""
     ws = _plant(tmp_path / "project" / "ecadlib-work", tmp_path / "marks")
     port = _free_port()
-    with _page(ws, port, PYTHONPATH=os.pathsep + str(ROOT) + os.pathsep + ".") as p:
+    with _page(ws, port, PYTHONPATH=os.pathsep.join(["", str(ROOT), ".", OFFLINE])) as p:
         assert _ran(tmp_path / "marks") == [] and p.poll() is None, (ws / "altium_menu_ui.log").read_text()
         assert _api(port, "/api/info")["workspace"] == str(ws.resolve())
 
@@ -153,7 +155,7 @@ def test_self_command_is_safe_on_every_python_ecadlib_takes(tmp_path):
         assert r.returncode == 0 and r.stdout.startswith("ecadlib ") and _ran(tmp_path / "marks") == [], (cmd, r.stderr[-800:])
     # started by its folder it finds its own package without PYTHONPATH, and the folder's modules are no top-level ones
     r = subprocess.run([sys.executable, str(ROOT / "ecadlib"), "--version"], cwd=here, text=True, capture_output=True,
-                       env={k: v for k, v in os.environ.items() if k != "PYTHONPATH"}, timeout=120)
+                       env=_source_env(PYTHONPATH=OFFLINE), timeout=120)
     assert r.returncode == 0 and r.stdout.startswith("ecadlib ") and _ran(tmp_path / "marks") == [], r.stderr[-800:]
 
 
@@ -222,7 +224,7 @@ def test_kicads_bom_command_runs_nothing_from_the_projects_folder(tmp_path):
     project = _plant(tmp_path / "project", tmp_path / "marks")
     (project / "x.xml").write_text("<export><components/></export>")
     r = subprocess.run([sys.executable, "-I", str(cfg / KI.HOOK_FILE), "check", "x.xml"], cwd=project, text=True,
-                       capture_output=True, timeout=120, stdin=subprocess.DEVNULL, env={**os.environ, "PYTHONPATH": "", "BROWSER": "true"})
+                       capture_output=True, timeout=120, stdin=subprocess.DEVNULL, env=_source_env(PYTHONPATH=OFFLINE, BROWSER="true"))
     assert _ran(tmp_path / "marks") == [] and "Traceback" not in r.stderr and "ecadlib" in r.stdout + r.stderr, (r.stdout, r.stderr[-1500:])
 
 
@@ -257,17 +259,21 @@ def test_the_pages_person_is_still_the_projects_git_name(tmp_path, monkeypatch):
     """Approvals name who gave them: the git name set for the project counts though the page runs in another folder."""
     from ecadlib import progpath
     from ecadlib.ui import server as S
-    git = progpath.find("git")
-    if not git:
-        return
-    ws = tmp_path / "project" / "ecadlib-work"
+    git, ws = progpath.find("git"), tmp_path / "project" / "ecadlib-work"
     ws.mkdir(parents=True)
-    for args in (["init", "-q"], ["config", "user.name", "Ann Lee"], ["config", "user.email", "ann@example.com"]):
-        subprocess.run([git, *args], cwd=ws.parent, check=True, capture_output=True)
-    monkeypatch.setattr(S, "_LOCAL_WHO", [])
     monkeypatch.setenv("ECADLIB_USER", "")
     monkeypatch.chdir(tmp_path)
-    assert S.local_who(ws) == "Ann Lee <ann@example.com>"
+
+    def who():
+        monkeypatch.setattr(S, "_LOCAL_WHO", [])
+        return S.local_who(ws)
+    # a stand-in for `git config KEY` on every computer: Python on a file "config" that only the project's folder has
+    (ws / "config").write_text("import sys\nprint({'user.name': 'Bob Ray', 'user.email': 'bob@example.com'}[sys.argv[1]])\n")
+    with mock.patch.object(progpath, "find", lambda name, **kw: sys.executable):
+        assert who() == "Bob Ray <bob@example.com>"
+    for args in (["init", "-q"], ["config", "user.name", "Ann Lee"], ["config", "user.email", "ann@example.com"]) if git else ():
+        subprocess.run([git, *args], cwd=ws.parent, check=True, capture_output=True)
+    assert who() == "Ann Lee <ann@example.com>" or not git             # and the real one, where there is one
 
 
 def test_no_other_place_starts_python_with_the_current_folder_on_its_path():
@@ -788,24 +794,42 @@ def _blank(w, h):
     return out.getvalue()
 
 
+class _Pdfium:
+    """pypdfium2 for a computer without it: an empty page, drawn as large as it is asked to."""
+
+    def __init__(self, pdf):
+        from ecadlib import pdf_render as PR
+        self.get_size, self.close = lambda: PR.page_size(pdf, 1), lambda: None
+
+    PdfDocument = classmethod(lambda cls, pdf: cls(pdf))
+    __len__, __getitem__ = lambda self: 1, lambda self, n: self
+
+    def render(self, scale, rev_byteorder):
+        w, h = (int(v * scale) for v in self.get_size())
+        assert w * h < 1e8, f"{w} x {h} pixels"
+        return mock.Mock(width=w, height=h, stride=3 * w, mode="RGB", buffer=bytes(3 * w * h))
+
+
 def test_a_huge_pdf_page_is_drawn_smaller_and_a_real_sheet_as_before():
     """A 2 KB PDF can name a page of 14,400 x 14,400 pt, which took over 6 GB to draw at 150 dpi. Every real sheet up to B0
-    is drawn as before; a 36 x 150 inch roll is drawn too, a little smaller."""
+    is drawn as before; a 36 x 150 inch roll is drawn too, a little smaller. With a stand-in for the PDF library on every
+    computer, and with the library where there is one."""
     from ecadlib import pdf_render as PR
     size = lambda png: (int.from_bytes(png[16:20], "big"), int.from_bytes(png[20:24], "big"))
-    if PR.renderer() is None:
-        return
     for w, h in ((612, 792), (842, 1191), (2448, 3168), (2384, 3370), (2835, 4008)):         # letter, A3, E size, A0, B0
         assert PR.shown_dpi(w, h, 150) == 150, (w, h)
-    w, h = size(PR.render_png(_blank(612, 792), 1, 150))
-    assert w == 1275 and h in (1650, 1651), (w, h)
     for w, h in ((2592, 10800), (14400, 14400), (3, 14400)):
         dpi = PR.shown_dpi(w, h, 150)
         assert dpi == 150 if w == 3 else 30 < dpi < 150, (w, h, dpi)
-    drawn = []
-    with mock.patch.object(PR, "_png", lambda w, h, rows: drawn.append((w, h, len(rows))) or b""):   # (not packed: quick)
-        PR.render_png(_blank(14400, 14400), 1, 150, band=(0.4, 0.42))
-        assert drawn[0][0] < 8000 and abs(drawn[0][1] - 0.02 * drawn[0][0]) < 5, drawn
+    real = [importlib.import_module("pypdfium2")] if importlib.util.find_spec("pypdfium2") else []
+    for library in (_Pdfium, *real):
+        drawn = []
+        with mock.patch.dict(sys.modules, {"pypdfium2": library}):
+            w, h = size(PR.render_png(_blank(612, 792), 1, 150))
+            assert w == 1275 and h in (1650, 1651), (w, h)
+            with mock.patch.object(PR, "_png", lambda w, h, rows: drawn.append((w, h, len(rows))) or b""):   # (not packed: quick)
+                PR.render_png(_blank(14400, 14400), 1, 150, band=(0.4, 0.42))
+        assert drawn[0][0] < 8000 and abs(drawn[0][1] - 0.02 * drawn[0][0]) < 5, (library, drawn)
 
 
 @lite
