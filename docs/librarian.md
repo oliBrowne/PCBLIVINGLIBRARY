@@ -470,7 +470,8 @@ a source independent of that guess agrees, never on a confidence score:
   case text for this exact MPN) names (`crosscheck`), or with a second read of the same pages; a table entry picked by
   the read's own package name does not count, so the second read is asked for such a part. Pads built from the maker's
   recommended land need that land compared as well: with the numbers its drawing prints, or by the second read copying
-  the drawing. The symbol must agree with the pin table printed in the same PDF, read from its text layer with no model
+  the drawing (every pad, the tab and the thermal pad, and the numbers printed at them). Two agreeing reads do not count
+  when the BOM, the part search or the ordering code names another package than they took. The symbol must agree with the pin table printed in the same PDF, read from its text layer with no model
   (`ecadlib.pin_text`): every named pin on one line with its number, all in one column of one table. A table whose other
   columns number the same pins differently (SOIC and SOT-23 columns, or a variant with swapped supplies) is not an
   agreement, because the text does not say which column is this part's. A scanned PDF never agrees.

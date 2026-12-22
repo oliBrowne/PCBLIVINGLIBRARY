@@ -289,6 +289,14 @@ a minor release may change command-line options and file formats.
   such a part, and for a part with the maker's land ([datasheet] cross_check = "off" makes none).
 - With your assistant as the reader, a part that needs only its symbol from the datasheet is released when the pinout
   drawing agrees with it, as a part that needs both already was. The agreement was thrown away before.
+- The second read's copy of the maker's land is compared with every pad built, a power package's tab and the thermal pad
+  too, and with the pad numbers the drawing prints. A thermal pad of another size than the one built, or a land that
+  fits only a quarter turn round where the body does not bear that out, waits for a person. A land that sizes only the
+  tab, or a thermal pad other than the exposed pad's own size, waits too.
+- Two agreeing reads no longer release a footprint when the BOM, the part search or the maker's ordering code names
+  another package than both took (a BOM that says DGK, TI's MSOP-8, with both reads on the SOIC-8 drawing).
+- A part built while the API failed on its second read is asked again on the next runs (five at most, then with
+  `--refresh`). It counted as finished before and waited for a person for good.
 
 ## [0.4.2] - 2026-12-21
 

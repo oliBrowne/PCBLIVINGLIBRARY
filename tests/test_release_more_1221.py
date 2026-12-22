@@ -17,7 +17,7 @@ HOLD = {"datasheet": {"agreeing_reads": "hold"}}
 
 
 def _soic():
-    return TC.TR.on_page(TC.TD.INCH)                  # the read names SOIC-8; the BOM's 'DGK' names no table entry
+    return TC.TR.on_page(TC.TD.INCH)                  # the read names SOIC-8; the BOM names no package (package=None)
 
 
 def _soic_check(body=None):
@@ -34,7 +34,7 @@ def _soic_check(body=None):
 def test_a_table_entry_the_read_picked_itself_gets_a_second_read():
     api = TC.API(lambda k, m, b: _soic() if k == "read" else _soic_check())
     with tempfile.TemporaryDirectory() as d:
-        cc = TC.read(d, api, package="DGK")["sidecar"]["cross_check"]
+        cc = TC.read(d, api, package=None)["sidecar"]["cross_check"]
     assert [k for k, _ in api.sent] == ["read", "check"], api.sent
     assert [c["source"] for c in cc["checks"]] == ["standard table", "second read"], cc
     assert cc["checks"][1]["status"] == "agreed" and cc["status"] == "agreed", cc
@@ -45,7 +45,7 @@ def test_the_second_read_can_still_hold_it():
     api = TC.API(lambda k, m, b: _soic() if k == "read" else wide)
     with tempfile.TemporaryDirectory() as d:
         try:
-            TC.read(d, api, package="DGK")
+            TC.read(d, api, package=None)
         except CC.Held as e:
             assert e.record["status"] == "disagreed"
         else:
@@ -55,7 +55,7 @@ def test_the_second_read_can_still_hold_it():
 def test_a_failed_second_read_leaves_it_waiting():
     api = TC.API(lambda k, m, b: _soic() if k == "read" else "refusal")
     with tempfile.TemporaryDirectory() as d:
-        cc = TC.read(d, api, package="DGK")["sidecar"]["cross_check"]
+        cc = TC.read(d, api, package=None)["sidecar"]["cross_check"]
     assert cc["status"] == "self-checked", cc
     assert not L.read_confirmed({"cross_check": cc, "needs_review": []}, {}, ["footprint"])
 
@@ -70,7 +70,7 @@ def test_a_second_read_the_api_never_answered_leaves_it_waiting():
     CC.second_read = down
     try:
         with tempfile.TemporaryDirectory() as d:
-            cc = TC.read(d, api, package="DGK")["sidecar"]["cross_check"]
+            cc = TC.read(d, api, package=None)["sidecar"]["cross_check"]
     finally:
         CC.second_read = real
     assert cc["status"] == "self-checked" and cc["checks"][-1]["status"] == "unchecked", cc
@@ -78,7 +78,7 @@ def test_a_second_read_the_api_never_answered_leaves_it_waiting():
 
 
 def test_no_second_read_when_the_bom_names_the_package_or_the_table_disagrees():
-    for soic, package in ((_soic(), "SOIC-8_3.9x4.9mm_P1.27mm"), (_wide_named_narrow(), "DGK")):
+    for soic, package in ((_soic(), "SOIC-8_3.9x4.9mm_P1.27mm"), (_wide_named_narrow(), None)):
         api = TC.API(lambda k, m, b: copy.deepcopy(soic))
         with tempfile.TemporaryDirectory() as d:
             try:
@@ -127,7 +127,7 @@ def _land_read(center, second, package="SOIC-8_3.9x4.9mm_P1.27mm"):
 def test_a_maker_land_is_released_only_when_a_second_read_copies_the_same_land():
     """Audit 2026-12-21 (DS1): the land sizes the pads and nothing compared it, so a pad centre read at twice its
     value (the printed centre-to-centre distance) was released on an agreement about the body."""
-    for package in ("SOIC-8_3.9x4.9mm_P1.27mm", "DGK"):
+    for package in ("SOIC-8_3.9x4.9mm_P1.27mm", None):
         cc, sent = _land_read(2.7, _land_copy(), package)
         assert sent == ["read", "check"] and cc["status"] == "agreed", (package, cc)
         cc, sent = _land_read(2.95, _land_copy(), package)

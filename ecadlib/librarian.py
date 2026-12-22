@@ -4126,6 +4126,8 @@ class Run:
         cc = res.get("cross_check")
         if cc:
             st["cross_check"] = cross_check_state(cc)
+            if CC.no_answer(cc):                      # asked again by the next runs (second_read_owed)
+                st["second_read"] = {"no_answer": 1}
             st["tried"].append(f"cross-check ({cc['mode']}): {cc['status']}: {CC.summary_line(cc)}")
         if url:                                       # (a PDF from the [datasheet] folder of a line with no link has none)
             st["found"].setdefault("datasheet", (url, f"datasheet reader ({where})"))
@@ -5727,6 +5729,22 @@ def _built_now(st, rules):
     return bw.get("ecadlib") == __version__ and st.get("build_rev") == BUILD_REV and bw.get("rules_sha256") == rules_hash(rules)
 
 
+SECOND_READ_RUNS = 5        # runs that ask for a second read the API never answered; then only --refresh does
+
+
+def second_read_owed(state, old, reader):
+    """Names of the held parts built while the API gave no answer to their cross-check's second read (an HTTP 400, 429 or
+    5xx, no connection): the next run builds them again, which asks for that read alone (the first read and every answer
+    given are cached). Without it the part counted as finished and waited for a person for good (review 2026-12-22). At
+    most SECOND_READ_RUNS runs in a row ask; none without a key, offline or for an estimate; never a part a person or
+    another check has since made ready."""
+    if reader is None or not getattr(reader, "key", None) or getattr(reader, "offline", False) or \
+            getattr(reader, "estimate_only", False):
+        return set()
+    return {n for n, st in (state or {}).items() if isinstance(st, dict) and (old.get(n) or {}).get("status") == "held"
+            and 0 < ((st.get("second_read") or {}).get("no_answer") or 0) < SECOND_READ_RUNS}
+
+
 def _done(st, out):
     return all(st.get(k) and (Path(out) / st[k]["file"]).exists() for k in ("symbol", "footprint"))
 
@@ -6261,6 +6279,14 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
         from . import ds_assistant as DA         # answer was never used: the part was skipped as done, 2026-12-01)
         owed = (DA.answered(reader.assistant, state) | DA.still_waiting(reader.assistant, state)
                 | DA.forget_replaced(reader.assistant, reader.results))
+    unanswered = {n: st["second_read"]["no_answer"] for n, st in state.items()
+                  if isinstance(st, dict) and (st.get("second_read") or {}).get("no_answer")}
+    if unanswered and r.reader is None and "datasheet" in sources and not offline:   # (made as src_datasheet makes it)
+        try:
+            r.reader = D.Reader(r.out, Path(r._kicad_args[0] or r.out / "cache").parent, r.api_key, r.rules, r.http)
+        except D.DatasheetError:                   # no usable key or settings: the read itself says so, if one is needed
+            pass
+    owed |= second_read_owed(state, old, r.reader)
     todo = []
     for it in items:
         ln, row = _line_for(it, lines, rows)
@@ -6331,6 +6357,10 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
             save_state()
         raise
     r.flush_datasheets(log, record=rec)        # --datasheet-batch: one batch for every part that got this far
+    for it, *_ in todo:                        # how many runs in a row the API gave the second read no answer
+        got = state[it["name"]].get("second_read")
+        if got and it["name"] in unanswered and not (refresh is not None and (not refresh or it["name"] in refresh)):
+            got["no_answer"] = unanswered[it["name"]] + 1
     for st in state.values():                  # (a read's flagged items an older ecadlib kept for a store agreement)
         if isinstance(st, dict):
             st.pop("read_review", None)
