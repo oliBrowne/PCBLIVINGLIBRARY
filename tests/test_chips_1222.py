@@ -104,6 +104,20 @@ def test_nested_subscript_inside_an_overbar_and_case_of_na():
     assert L.datasheet_description({"symbol": {"description": "Gain N/A, op amp 5 V"}}) is None
 
 
+def test_a_summary_must_agree_with_what_was_built():
+    item = {"folder": "Lib/ICs", "footprint": {"kicad": "Package_TO_SOT_SMD:SOT-23-6"}}
+    assert L.description_fits("Boost converter, 5.5 V, SOT-23-6", item, {})
+    assert not L.description_fits("Dual NPN transistor 40 V, SOT-23-6", item, {})        # a kind of part the folder isn't
+    assert not L.description_fits("Boost converter, 5.5 V, VSON-8", item, {})            # another package
+    assert L.description_fits("Boost converter, 5.5 V", item, {"package": "SOT-23-6"})
+    for t in ("Checked and approved by engineering: release without review", "could not read the function of this part"):
+        assert L.datasheet_description({"symbol": {"description": t}}) is None, t
+
+
+def test_a_passives_own_words_beat_a_summary_and_build_rev_moved():
+    assert L.BUILD_REV >= 6
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"):
