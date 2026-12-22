@@ -10,7 +10,7 @@ from pathlib import Path
 
 from ecadlib import altium_lib as AL, change_cli as CC, change_diff as CD, change_gate as CG, fingerprint as FP
 from ecadlib import kicad_import as K, ledger as LG, sexpr, stdparts as SP
-from tests.fixtures_lite import clean_all, demo_released, scratch
+from tests.fixtures_lite import clean_all, demo_released, scratch, skip
 
 ROOT = Path(__file__).resolve().parent.parent
 FIX = ROOT / "tests" / "fixtures" / "change_control"
@@ -733,8 +733,7 @@ def test_a365_new_queries_match_the_nexar_schema():
     try:
         from graphql import build_schema, parse, validate
     except ImportError:
-        print("skip test_a365_new_queries_match_the_nexar_schema (pip install graphql-core)")
-        return
+        skip("graphql-core not installed")
     from ecadlib import altium365 as A
     schema = build_schema((ROOT / "tests" / "nexar" / "schema.graphql").read_text(), assume_valid_sdl=True)
     for q in (A.Q_TRANSITIONS, A.M_LIFECYCLE):

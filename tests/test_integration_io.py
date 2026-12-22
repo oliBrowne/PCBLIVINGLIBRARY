@@ -11,7 +11,7 @@ from unittest import mock
 import pandas as pd
 
 from ecadlib import bom_inputs as BI, bom_triage as T, cli, kicad_dblib as KD, parts_export as PE, rules as RU, sexpr
-from tests.fixtures_lite import clean_all, scratch
+from tests.fixtures_lite import clean_all, scratch, skip
 
 FIX = Path(__file__).parent / "fixtures"
 SCH = FIX / "kicad_sch"
@@ -57,8 +57,7 @@ def test_kicad_netlists_from_kicad_cli_read_the_same():
 
 def test_kicad_cli_agrees_with_our_schematic_reader():
     if not shutil.which("kicad-cli"):
-        print("skip: kicad-cli not installed")
-        return
+        skip("kicad-cli not installed")
     d = _tmp()
     shutil.copytree(SCH, d / "p")
     r = subprocess.run(["kicad-cli", "sch", "export", "netlist", "--format", "kicadxml", "-o", str(d / "n.xml"),
@@ -298,8 +297,7 @@ def test_kicad_dblib_warns_without_kicad_files_and_dsn():
 def test_kicad_dbl_keys_are_the_ones_kicad_reads():
     """The settings keys we write appear in KiCad's own eeschema module (DATABASE_LIB_SETTINGS)."""
     if not EESCHEMA.is_file():
-        print("skip: KiCad's _eeschema.kiface not installed")
-        return
+        skip("KiCad's _eeschema.kiface not installed")
     data = EESCHEMA.read_bytes()
     missing = [k for k in KICAD_DBL_KEYS if k.encode() not in data]
     assert not missing, missing

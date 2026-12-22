@@ -22,7 +22,7 @@ Each part's built footprint and symbol are scored against its truth (realparts/<
   * unverified: no KiCad footprint of the part; written from the datasheet by the assistant and marked so;
   * none: not scored.
 Right means, with score.py's tolerances (score.TOL): the same pad count and numbering; every pad centre within 0.05 mm
-and size within 10 % (drill within 0.05 mm) after the best shift (and quarter turn) of the whole footprint; the pitch
+and size within 0.10 mm (drill within 0.05 mm) after the best shift (and quarter turn) of the whole footprint; the pitch
 within 0.01 mm; pin 1 where KiCad's is (a mirror image fails); the symbol's pin numbers the same and, where the truth
 names pins, 80 % of the names the same with none on the wrong pin. Courtyard, origin and a turn of the whole footprint
 are reported, not scored (a courtyard is house style; a turned footprint is placed turned).

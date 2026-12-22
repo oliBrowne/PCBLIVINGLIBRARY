@@ -135,11 +135,7 @@ def test_plan_lock_waits_on_windows_past_msvcrt_ten_seconds():
 
 def test_parts_export_xlsx_with_control_characters():
     """A description with a vertical tab (as PDF text extraction gives) made openpyxl refuse the whole workbook."""
-    try:
-        import openpyxl
-    except ImportError:
-        print("skip: openpyxl not installed")
-        return
+    import openpyxl
     with tempfile.TemporaryDirectory() as d:
         rs = PE.rows([_item("U1", "ICs", [("Note", "=1+1")], description="LDO\x0b3.3V\x1f")])
         out = PE.write(rs, Path(d) / "p.xlsx", "xlsx")

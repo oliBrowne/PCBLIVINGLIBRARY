@@ -817,6 +817,27 @@ def placeholder(num, a, b, na=None, nb=None):
     return False
 
 
+# what a drawing calls a power package's tab: where the pin is, not what it carries
+TAB_PLACE = re.compile(r"(?:METAL)?(?:CASE|TAB|FIN|FLANGE|HEATSINK|MOUNTINGBASE|MB)(?:TAB|CASE)?", re.I)
+
+
+def placed(num, na, nb, tab):
+    """The second read (nb) names the tab only by its place ("CASE", "TAB", "mounting base") and the first (na, the
+    symbol) by its net: C3D02065E and C3D08060G print PIN 1, PIN 2 and CASE on a diode drawing, and "K" against
+    "CASE" held both (benchmark 2026-12-21). A place is no name, as "PIN 1" is none (placeholder): nothing is compared,
+    so the names stay unchecked and never agree. Only for the tab under its own number (critical's own_tab): on a
+    lead's number it is a numbering difference, and any word more ("ANODE (CASE)") is a name. Not where the second read
+    puts the tab's name on a lead the first does not name so (the name moved), nor the other way round (the symbol
+    would say CASE where the second read found the net)."""
+    if tab is None or str(num) != str(tab) or numbered(num, na[num]) or names_agree(na[num], nb[num]):
+        return False
+    bare = lambda s: re.sub(r"[\s()_-]+", "", str(s or ""))
+    if not TAB_PLACE.fullmatch(bare(nb[num])) or not bare(na[num]) or TAB_PLACE.fullmatch(bare(na[num])):
+        return False
+    return not any(m != num and _names(na[num]) & _names(x) and not _names(na[num]) & _names(na.get(m))
+                   for m, x in nb.items())
+
+
 _ITEMS = r"[A-Za-z]{0,4}\d+(?:\s*(?:,|&|\band\b)\s*[A-Za-z]{0,4}\d+)+"     # "TR1 and TR2", "Q1, Q2 & Q3"
 _LISTED = re.compile(rf"(?P<head>[A-Za-z][A-Za-z\s-]*?)\s+(?P<items>{_ITEMS})", re.I)
 _WORDY = re.compile(r"[A-Za-z]{3,}\s+\S")          # a name in words ("collector TR2"), not a short form
@@ -910,12 +931,13 @@ def stems(num, na, nb):
     return False
 
 
-def compare_pins(a, b, ep=()):
+def compare_pins(a, b, ep=(), tab=None):
     """a, b: [(num, name)] from two reads -> list of disagreements (pin numbers, names). ep: the pad numbers that can
     only be the exposed pad (both reads have one, and the number is past the leads both count): one read may number
     it while the other leaves it out (MAX22201: 13 is the TDFN-12's pad), and its name may be the pad's or its net's
     (OPA569DWP: "V-" vs "PowerPAD", PCA9557BS: "VSS" vs "exposed center pad"). Its copper is compared as the exposed
-    pad's size; a number inside the leads (SOT-223's tab, pin 2 again) is never one."""
+    pad's size; a number inside the leads (SOT-223's tab, pin 2 again) is never one. tab: the first read's tab under
+    a number of its own (critical's own_tab), which b may name by its place only (placed)."""
     out = []
     # a datasheet that prints no pin numbers (a bridge rectifier's marks ~ ~ + -: GBU4A, KBU4A) gives a second read whose
     # pins carry no number: the same names in the same order as the first read's numbered list agree with it
@@ -969,7 +991,7 @@ def compare_pins(a, b, ep=()):
     # (spelled_out), or one letter twice against the bare letter (stems), is the same pin (12-07 benchmark run)
     spelled = lambda n: not flipped(n) and (spelled_out(n, na, nb) or stems(n, na, nb))
     diff = [n for n in sorted(set(da) & set(db), key=key) if da[n] and db[n] and not same(n)
-            and not placeholder(n, na[n], nb[n], na, nb)
+            and not placeholder(n, na[n], nb[n], na, nb) and not placed(n, na, nb, tab)
             and (not (names_agree(na[n], nb[n]) or _one_of(na[n], nb[n], (list(na.values()), list(nb.values()))))
                  or flipped(n))
             and not (n in ep and (ep_named(na[n]) or ep_named(nb[n])))
@@ -980,19 +1002,22 @@ def compare_pins(a, b, ep=()):
     return out
 
 
-def names_compared(a, b, ep=()):
+def names_compared(a, b, ep=(), tab=None):
     """True when both reads name most of the pins they share (a name that is only the pin's own number is no name):
     only then do their pin names say anything. A second read that leaves the names empty (AQY282GS, TC2030 in the
     2026-10-23 cache) compared none, so it never agrees on them (review R-RT-3). Nor when any shared pin is named by its
     own number in one read and by a real name in the other (placeholder): that pin's name was never compared, and a
     pin-out the second read gave only as numbers says nothing about which pin is which (review 12-07, C2). ep: the
-    exposed pad's number (ep_numbers), whose name compare_pins sets aside when either read names it as the pad."""
+    exposed pad's number (ep_numbers), whose name compare_pins sets aside when either read names it as the pad.
+    tab: as for compare_pins; a tab b names by its place only was never compared either (placed)."""
     b = [(n, s) for n, s in b if not NO_PIN.search(str(s or ""))]
     na, nb = {str(n): str(s or "").strip() for n, s in a}, {str(n): str(s or "").strip() for n, s in b}
     shared = set(na) & set(nb)
     ep = {str(n) for n in ep}
     if any(na[n] and nb[n] and placeholder(n, na[n], nb[n], na, nb) and
            not (n in ep and (ep_named(na[n]) or ep_named(nb[n]))) for n in shared):
+        return False
+    if any(placed(n, na, nb, tab) for n in shared):
         return False
     named = [n for n in shared if na[n] and nb[n] and not (numbered(n, na[n]) and numbered(n, nb[n]))]
     return bool(shared) and 2 * len(named) > len(shared)
@@ -1249,11 +1274,12 @@ def _tab_left_out(first, second, first_pins, pins, extra):
 def against_read(first, second, first_pins, pins):
     """compare() with the second read's numbers, then its pin list -> the check record (no source fields)."""
     ep = ep_numbers(first, second, first_pins, pins) if first_pins and pins else None
-    extra = compare_pins(first_pins, pins, ep) if first_pins and pins else []
+    tab = first.get("own_tab")
+    extra = compare_pins(first_pins, pins, ep, tab) if first_pins and pins else []
     c = compare(first, second, "read", _tab_left_out(first, second, first_pins, pins, extra))
     if first_pins and pins:
         fields = ["pins", "pin_names"]
-        if "pin_names" not in {d["field"] for d in extra} and not names_compared(first_pins, pins, ep):
+        if "pin_names" not in {d["field"] for d in extra} and not names_compared(first_pins, pins, ep, tab):
             fields = ["pins"]                         # empty names on one side: not compared, never agreed (R-RT-3)
             c["not_compared"].append("pin_names")
         c["compared"] += fields

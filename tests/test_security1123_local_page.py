@@ -9,7 +9,7 @@ from pathlib import Path
 from ecadlib import altium_menu as AM, confirm as CF, easy_setup as ES, launcher as LA, userconfig as UC
 from ecadlib.app import Workspace
 from ecadlib.ui import access as AC, server as S
-from tests.fixtures_lite import lite
+from tests.fixtures_lite import lite, skip
 
 ROOT = Path(__file__).resolve().parent.parent
 FAKE = "sk-ant-api03-VICTIMfakeFAKEfake0123456789abcdef"            # not a real key
@@ -357,8 +357,7 @@ def test_no_value_from_a_file_reaches_the_page_as_markup():
     (a line number, a count, a part name, ...), and none of it may reach innerHTML unescaped."""
     node = _node()
     if not node:
-        print("      (node not installed: skipped)")
-        return
+        skip("node not installed")
     with tempfile.TemporaryDirectory() as d:
         cases = _page_cases(Path(d) / "ws")
         # the review's own report file, as the server returns it
@@ -423,11 +422,7 @@ def test_the_pages_work_under_that_policy_in_chromium():
     and draws the workspace; markup put in a triage report is shown as text and its handler does not run; the
     setup page's Open ecadlib button (it had an inline handler) still opens the main page."""
     from tests.test_ui_browser import _browser
-    b = _browser()
-    if not b:
-        print("      (node + Playwright + Chromium not installed: skipped)")
-        return
-    node, mods, exe = b
+    node, mods, exe = _browser()
     with tempfile.TemporaryDirectory() as d:
         ws = Workspace(Path(d) / "ws")
         (ws.root / "reports" / "triage_shared.json").write_text(json.dumps({
@@ -480,8 +475,7 @@ def test_another_account_is_refused_even_with_the_key(tmp_path=None):
     key and a fresh link gets nothing, and the link stays good for the person's browser."""
     import os, sys
     if not sys.platform.startswith("linux") or os.getuid() != 0:
-        print("      (needs root on Linux to run a client as another account: skipped)")
-        return
+        skip("runs as root on Linux only (its client is another account)")
     with tempfile.TemporaryDirectory() as d:
         srv = S.make_server(Workspace(Path(d) / "ws"), "127.0.0.1", 0)
         threading.Thread(target=srv.serve_forever, daemon=True).start()

@@ -4,7 +4,7 @@ import json, os, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
 from ecadlib import altium365 as A3, altium_dblib_sync as S, altium_lib as AL
-from tests.fixtures_lite import lite, released_anyway
+from tests.fixtures_lite import lite, released_anyway, skip
 
 ROOT = Path(__file__).parent.parent
 
@@ -249,7 +249,7 @@ def test_sync_reports_a_kept_altium_edit_as_up_to_date(tmp_path, monkeypatch):
 def test_install_menu_uses_the_recorded_windows_folder(tmp_path):
     from ecadlib import altium_menu as AM
     if os.name == "nt":
-        return
+        skip("runs off Windows only")
     altium = tmp_path / "Altium Designer {0A1B2C3D}"
     altium.mkdir()
     (altium / "DXP.RCS").write_bytes(b"PL Mine Command='Client:RunCommandLine' Params='X' Caption='Mine' End\r\n")
@@ -317,7 +317,7 @@ def test_module_form_dump_into_a_closed_pipe_has_no_traceback(tmp_path):
     _models(tmp_path)
     files = [os.path.join("models", "PcbLib", "R_0603_1608Metric.PcbLib")] * 600   # more output than a pipe buffer holds
     #                                                   (relative: Windows caps a command line at 32767 characters)
-    env = dict(os.environ, PYTHONPATH=str(ROOT))
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(ROOT), os.environ["PYTHONPATH"]]))
     p = subprocess.Popen([sys.executable, "-m", "ecadlib.altium_lib", "dump", *files], cwd=str(tmp_path), env=env,
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     first = p.stdout.readline()
