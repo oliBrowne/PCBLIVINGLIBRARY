@@ -326,6 +326,23 @@ def test_altium_two_values_under_one_part_number_hold(tmp_path):
 
 
 @lite
+def test_two_values_on_one_designator_are_said_once(tmp_path):
+    p = tmp_path / "bom.csv"
+    for second, says in (("22k,R_0603_1608Metric", "BOM line R1: designator R1 is on another line too, with the Value '22k'"),
+                         ("10k,R_0805_2012Metric", "designator R1 is on the BOM lines of two parts")):    # (one value: a note)
+        p.write_text(f"Designator,Value,Footprint\nR1,10k,R_0603_1608Metric\nR1,{second}\n", encoding="utf-8")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            L.run(p, out=tmp_path / "lib", sources=["standard"], offline=True, cache=tmp_path / "cache", log=lambda *a, **k: None)
+        plan = json.loads((tmp_path / "lib" / "plan.json").read_text(encoding="utf-8"))
+        ours = next(i for i in plan if i["name"] == "RES-0603-10k")
+        said = [x for x in ours["librarian"]["review"] + ours["release_check"]["failures"] if "designator" in x]
+        assert len(set(x.removeprefix("verify: ") for x in said)) == 1 and says in said[0], said
+        told = {x for x in err.getvalue().splitlines() if "designator R1" in x}
+        assert len(told) == 2 and any(says in x for x in told), told                                  # one for each part
+
+
+@lite
 def test_altium_two_lcsc_numbers_under_one_part_number_hold(tmp_path):
     pn = {"Manufacturer Part Number": "RC0603FR-0710KL", "Manufacturer": "Yageo"}
     parts = [part("R1", "10k", R06, {**pn, "LCSC": "C98220"}), part("R2", "10k", R06, {**pn, "LCSC": "C25804"})]

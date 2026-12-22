@@ -646,6 +646,8 @@ def to_rows(lines, triage=None, rules=None, prior=None):
             if two is not None and len(holds.get(pn, ())) < 5:
                 holds.setdefault(pn, []).append(f"BOM line {des}: designator {r} is on another line too, with the Value {two!r} instead of "
                                                 f"{value!r}: one of the two lines is wrong; fix the BOM")
+                notes[pn] = [n for n in notes[pn] if not n.startswith(f"designator {r} is on the BOM lines ")]   # said once
+                print(f"  warning: {holds[pn][-1]}", file=sys.stderr)
     notes = {k: list(dict.fromkeys(v)) for k, v in notes.items() if v}
     for v in notes.values():
         for n in v:
