@@ -133,6 +133,17 @@ def test_the_library_says_where_a_read_summary_description_came_from():
     assert item["description"].startswith("Hot swap") and "one-line summary" in par.get("Description Source", ""), par
 
 
+def test_empty_text_with_a_part_word_in_it_is_still_no_description():
+    for t in ("Refer to the datasheet for amplifier details", "See module datasheet", "https://www.ti.com/amplifier",
+              "Description not legible (regulator?)", "Clock not legible, see page 3", "Not a regulator",
+              "Possibly a voltage regulator", "TODO: amplifier"):
+        assert L.datasheet_description({"symbol": {"description": t}}) is None, t
+    for t in ("Photodiode 940 nm", "Voltage translator 8-bit", "Digital potentiometer 10 kohm", "ESD protection for HDMI",
+              "Power-management IC", "Ferrite bead 600 ohm", "Thermistor NTC 10k", "Varistor 14 V", "Buzzer 5 V",
+              "Tactile push button"):
+        assert L.datasheet_description({"symbol": {"description": t}}) is not None, t
+
+
 def test_a_passives_own_words_beat_a_summary_and_build_rev_moved():
     assert L.BUILD_REV >= 6
 
