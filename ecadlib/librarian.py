@@ -3130,6 +3130,16 @@ class Run:
                                f"a reel / lead-free / gain-group ordering code (the same die and pins)")
             return True
         data, link = self.datasheet_pdf(item, ln, row, st, mpn)
+        name = sym_ref.split(":")[-1]
+        if runs_on(mpn, name):                            # PCA9306DP + 1: another type number in another package
+            try:
+                texts = PT.page_texts(data) if data else None
+            except Exception:
+                texts = None
+            other = other_type_number(mpn, name, texts)
+            if other:
+                st["tried"].append(f"kicad: {sym_ref} for {mpn}: {other} (still held for a look)")
+                return False
         v = few_named(PT.check_pdf(data, pins, part=mpn, package=package_texts(land, case, device)), pins)
         nocentre = bool(fits and NO_CENTRE_PAD.fullmatch(land))
         if nocentre:                                      # the series' land with no centre pad: no pad row in the table
@@ -5658,6 +5668,45 @@ def rest_after_name(mpn, name):
     if not nm or norm_mpn(s)[:len(nm)] != nm:
         return None
     return s[raw[len(nm) - 1] + 1:]
+
+
+def runs_on(mpn, name):
+    """The digits an MPN goes on with right after a KiCad name, with no '-', '/' or ',' between: PCA9306DP1 after
+    PCA9306DP -> '1'. An ordering suffix starts with a letter or after a mark; a digit there goes on with the name's
+    own last word, its package code or its number (NXP's PCA9306DP is SOT505-1 and PCA9306DP1 SOT505-2, 0.9 mm
+    narrower over the leads). '' when the rest starts otherwise, the digits are onsemi's reel code cut in two (MBR0520LT + 1G:
+    T1G) or the name ends in an x wildcard (BZX84Cxx: the digits are the value the x stands for)."""
+    s, nm = str(mpn or "").upper(), str(name or "")
+    at = [i for i, c in enumerate(s) if c.isalnum()]
+    want = [c for c in nm if c.isalnum()]
+    if not want or want[-1] == "x":
+        return ""
+    g = re.match("(?:SN|MC|CD|HEF|NLV)??" + "".join("[A-Z0-9]" if c == "x" else re.escape(c.upper()) for c in want),
+                 "".join(s[i] for i in at))
+    if not g:
+        return ""
+    rest = s[at[g.end() - 1] + 1:]
+    if re.match(r"[13]G(?![A-Z0-9])", rest) and want[-1].upper() == "T":
+        return ""
+    return re.match(r"\d*", rest).group(0)
+
+
+def other_type_number(mpn, name, texts):
+    """The MPN's digits run on from the KiCad name (runs_on): why the two are two type numbers, or '' when the digits
+    are only a grade after a package code (ST's M24C02-WMN + 6TP). Two types when nothing but digits follows (DP1), or
+    when the part's own datasheet (texts: its pages) prints the KiCad name as a whole word: its ordering table lists
+    that name too, beside this part's."""
+    digits = runs_on(mpn, name)
+    if not digits:
+        return ""
+    rest = str(rest_after_name(mpn, name) or "")
+    if not re.search(r"[A-Za-z]", rest):
+        return f"the part number goes on with '{digits}' right after {name}: another type number, not an ordering suffix"
+    if texts is None:
+        return f"the part number goes on with '{digits}' right after {name}, and no datasheet tells whether that is another type"
+    word = re.compile(r"(?<![A-Za-z0-9])" + re.escape(name) + r"(?![A-Za-z0-9]|[-/.][A-Za-z0-9])", re.I)
+    page = next((p for p, t in texts.items() if word.search(str(t or ""))), None)
+    return f"the datasheet names {name} as a type of its own (page {page}), beside this part's number" if page else ""
 
 
 # The makers' ordering codes after a discrete's KiCad name that change neither the die nor the package's pins: a reel
