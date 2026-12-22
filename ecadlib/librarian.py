@@ -43,7 +43,7 @@ from . import (altium365 as A365, altium_export as AX, altium_lib as AL, bom_tri
                footprint_gen as F, fp_share as FS, kicad_import as K, providers as P, release_check as RC, rules as RU, sexpr)
 from .fsutil import write_text_atomic
 from .httpcache import CachedHTTP
-from . import crosscheck as CC, holds as HL, messages as M, sheetsafe as SS
+from . import crosscheck as CC, holds as HL, messages as M, part_record as PR, sheetsafe as SS
 from . import fp_tidy as FT, symbol_layout as SL
 from .kicad_index import KiCadIndex, METRIC_TO_IMPERIAL, norm_mpn, package_of, two_readings
 
@@ -1048,6 +1048,10 @@ _FAMILY_KIND.update({f: "DFN" for f in ("DFN", "TDFN", "WDFN", "UDFN", "VDFN", "
 _TANT_IMPERIAL = {"1206": "3216", "1411": "3528", "2312": "6032", "2917": "7343"}
 
 
+_FAMILY_RX = re.compile(r"(?<![A-Za-z0-9.])(?:(\d{1,3})-?(%s)|(%s)[-_ ]?(\d{1,3}))(?![A-Za-z0-9])" %
+                        (("|".join(sorted(_FAMILY_KIND, key=len, reverse=True)),) * 2), re.I)
+
+
 def _families_named(text):
     """(outline kind, pin count, body width or None, body (w, l) or None) for each IC family a text names: '8-TSSOP',
     'SOIC-8', '48LQFP', '8-SOIC (0.209", 5.30mm Width)', 'TSSOP-20_4.4x6.5mm', '16QFN 4x4', 'VQFN-16-1EP_3x3mm'."""
@@ -1174,6 +1178,27 @@ def _built_pins(built):
     return {"SOT-23": 3, "SOT-323_SC-70": 3, "SOT-353_SC-70-5": 5, "SOT-363_SC-70-6": 6}.get(b)
 
 
+def as_built(text, built):
+    """A later listing's package text in the words of the land built, where only the wording differs: the exposed pad
+    counted as a pin on a land that has one ('9-SOIC' on SOIC-8-1EP -> '8-SOIC'), and QFN / DFN / LFCSP / SON, which
+    makers and distributors use for one no-lead outline ('QFN-8' on DFN-8 -> 'DFN-8'). 'SOT-23-THIN-5' is SOT-23-5."""
+    text = re.sub(r"(?i)\bT?SOT-?23[- ]THIN-(\d)\b", r"SOT-23-\1", str(text or ""))
+    m = re.search(r"(?:^|_)([A-Za-z0-9]*[A-Za-z])-(\d{1,3})(-\d?EP)?(?![\d.])", str(built or "").split(":")[-1])
+    if not m:
+        return text
+    from .stdparts import EP_WORD                         # 'VQFN-25-1EP': the pad is not among the 25
+    pad_counted = m.group(3) and not EP_WORD.search(text)
+    pins, no_lead = int(m.group(2)), _FAMILY_KIND.get(m.group(1).upper()) in ("QFN", "DFN")
+
+    def word(w):
+        n = w.group(1) or w.group(4)
+        n = str(pins) if pad_counted and int(n) == pins + 1 else n
+        fam = w.group(2) or w.group(3)
+        fam = m.group(1) if no_lead and _FAMILY_KIND[fam.upper()] in ("QFN", "DFN") else fam
+        return f"{n}-{fam}" if w.group(1) else f"{fam}-{n}"
+    return _FAMILY_RX.sub(word, text)
+
+
 def package_clash(st, item, ln, row, kind):
     """'footprint: ...' when the land built is a standard outline (a KiCad or table land: SOT-23-5, SOIC-8, D_SMA, a
     tantalum case, a chip size) and one of the line's own texts -- the BOM's footprint, description or value, the part
@@ -1189,9 +1214,18 @@ def package_clash(st, item, ln, row, kind):
     texts = [("BOM footprint", ln.get("footprint")), ("BOM description", ln.get("description")),
              ("BOM value", ln.get("value")), ("part search package", row.get("src_package")),
              ("part search description", row.get("src_description"))]
+    others = [(f"part search package ({who})", t) for who, t in PR.other_packages(row)]   # the later listings': each
+    #                                                         may hold it, none confirms; one that differs in words only
+    #                                                         (as_built) is left out. The first listing is read as it is
+    texts += [(w, t) for w, t in others if as_built(t, built) == t
+              or package_clash(st, {}, {}, {"src_package": as_built(t, built)}, kind)]
     texts = [(w, str(t).strip()) for w, t in texts if str(t or "").strip()]
     mpn = _par(item).get("Manufacturer Part Number", "")
     pins = _built_pins(built)                         # the maker's ordering code names a package too (MD.ic_package)
+    for w, t in others:                               # another lead count is another package whatever its family
+        if pins and PR.pin_count(as_built(t, built)) not in (None, pins):
+            return (f"footprint: the land built is {built} but the {w} names {_an(str(PR.pin_count(t)))} "
+                    f"{PR.pin_count(t)}-pin package ({t[:60]!r}): check which package the part has")
     for maker in dict.fromkeys(str(m or "").strip() for m in (ln.get("manufacturer"), row.get("src_manufacturer"),
                                                               _par(item).get("Manufacturer"))):
         code = MD.ic_package(mpn, maker, pins) if maker and pins else None

@@ -75,6 +75,10 @@ DIM_RX = [("size", r"^size\s*/\s*dimension$"), ("land", r"^surface mount land si
           ("tvs_uni", r"^unidirectional channels$"), ("tvs_bi", r"^bidirectional channels$")]
 
 
+# the lead count a source states as a number (DigiKey 'Number of Terminations', Nexar 'Number of Pins')
+PINS_RX = re.compile(r"(?:number of|no\. of) (?:pins|terminations|terminals|leads)|pin count")
+
+
 def specs_from_pairs(pairs):
     """[(attribute name, value text)] from any source -> {value, unit, tolerance, voltage, dielectric, power, current,
     package}; and "dims": {key: text} for the measurements of DIM_RX the source gives."""
@@ -85,6 +89,8 @@ def specs_from_pairs(pairs):
         for key, rx in DIM_RX:
             if re.search(rx, n) and text and text != "-":
                 out.setdefault("dims", {}).setdefault(key, text[:80])
+        if PINS_RX.fullmatch(n) and re.fullmatch(r"[1-9]\d{0,3}", text):
+            out.setdefault("pins", int(text))
         for key, rx, parse in SPEC_RX:
             if not re.search(rx, n):
                 continue

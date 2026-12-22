@@ -1,6 +1,6 @@
 """Lifecycle watcher (offline; every vendor response here is a MOCK shaped after the documented fields). Run:
     python3 -m tests.test_lifecycle"""
-import csv, json, os, tempfile
+import csv, json, os, tempfile, time
 from pathlib import Path
 
 from ecadlib import altium365 as A, bom_triage as T, lifecycle as L
@@ -295,7 +295,7 @@ def _seed(cache, mpn, display, stock):
                "octopartUrl": "", "totalAvail": stock, "avgAvail": 1.0,
                "specs": [{"attribute": {"shortname": "lifecyclestatus"}, "displayValue": display, "value": display}]}}]}}}
     (Path(cache) / f"{http._key('POST', L.NexarSupply.API_URL, body)}.json").write_text(
-        json.dumps({"url": "", "status": 200, "text": json.dumps(payload)}))
+        json.dumps({"url": L.NexarSupply.API_URL, "fetched": time.time(), "status": 200, "text": json.dumps(payload)}))
 
 
 def test_cli_runs_and_exit_codes():

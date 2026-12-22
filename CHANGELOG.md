@@ -7,8 +7,20 @@ a minor release may change command-line options and file formats.
 
 ## [Unreleased]
 
+### Added
+
+- When two part searches disagree on a part's package, pin count or height, the triage notes and the new `src_conflicts`
+  column say so, with each source's name; before, only the first answer was read. The sources' answers themselves are
+  kept in memory for the run and not written to the reports, as API terms limit storing them.
+
 ### Changed
 
+- A KiCad or standard footprint is held when any distributor's package text names another package or lead count
+  (`24-TSSOP` on a SOIC-8), not only the first one's. A pin count a distributor gives only as a number is said in the
+  notes and holds nothing. Distributors agreeing with each other releases nothing.
+- Nexar answers are kept in the HTTP cache for 24 hours from their fetch and then deleted, also with `--offline`: its API
+  terms do not allow longer. Those an earlier version stored are deleted, as their age is not known. Other answers are
+  kept as before.
 - **The website shows what really happens.** The front page now has the numbers of the 21 December live run (81 of 110
   parts right, 4 built wrong and held, nearly every part a model draws waiting for a person) and of the replay of a
   998-line BOM (727 ready), what a datasheet read cost in the December runs (44 cents a part with Claude Opus 5.5, 23

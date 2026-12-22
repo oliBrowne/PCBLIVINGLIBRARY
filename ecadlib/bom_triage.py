@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import providers as P, sheetsafe as SS
+from . import part_record as PR, providers as P, sheetsafe as SS
 from .fsutil import report_file
 from .httpcache import CachedHTTP
 from .kicad_index import KiCadIndex, norm_mpn, package_of, parse_value, two_readings
@@ -2606,7 +2606,7 @@ def triage(lines, index, provs, http, shared=None):
                          "mpn": ln.get("mpn", ""), "manufacturer": ln.get("manufacturer", ""), "lcsc": ln.get("lcsc", ""),
                          "value": ln.get("value", ""), "package": "", "status": "dnp (not fitted)",
                          "local_symbol": "", "local_footprint": "", "src": "", "src_symbol": "", "src_footprint": "",
-                         "src_3d": "", "src_mpn": "", "src_description": "", "src_description_from": "", "src_manufacturer": "", "src_manufacturer_from": "", "src_makers": "", "src_datasheet": "", "src_datasheet_from": "", "src_package": "", "src_package_from": "", "src_height": "", "src_package_device": "", "src_dims": "", "src_dims_from": "", "src_several": "", "src_datasheet_more": "", "notes": "marked do-not-populate; not triaged"})
+                         "src_3d": "", "src_mpn": "", "src_description": "", "src_description_from": "", "src_manufacturer": "", "src_manufacturer_from": "", "src_makers": "", "src_datasheet": "", "src_datasheet_from": "", "src_package": "", "src_package_from": "", "src_height": "", "src_package_device": "", "src_dims": "", "src_dims_from": "", "src_several": "", "src_datasheet_more": "", "src_conflicts": "", "notes": "marked do-not-populate; not triaged"})
             continue
         pns = part_numbers(ln)
         pkg = package_of(ln.get("footprint"), ln.get("description"), ln.get("value"))
@@ -2631,10 +2631,9 @@ def triage(lines, index, provs, http, shared=None):
                 break
         sym_fp = str(sym.props.get("Footprint", "") or "") if sym else ""
         fp_key, gen_fp = local_footprint(index, ln, pkg, sym_fp)
-        notes, src, errored, work, unconfigured, desc, sheet, desc_from = [], None, False, dict(ln), [], "", "", ""
-        sheet_from = ""                                # the source whose link is `sheet`
+        notes, src, errored, work, unconfigured, desc, desc_from = [], None, False, dict(ln), [], "", ""
+        record = PR.PartRecord()                       # what every source says of this part, each under its own name
         src_pkg = src_pkg_from = src_height = src_device = ""       # the package text (and body height) a source gives for this exact MPN
-        src_dims = src_dims_from = ""                  # its measurements (search_land.dims_text), from the first source that has them
         limited = {}                                   # source -> its quota / plan-limit answer
         makers_seen = []                               # every maker any source lists for this exact MPN (src_makers)
         maker, maker_from = "", ""             # who makes this exact MPN, from a part search (BOM maker empty)
@@ -2643,7 +2642,6 @@ def triage(lines, index, provs, http, shared=None):
         bom_maker = _filled(ln.get("manufacturer"))
         if not bom_maker:                      # nor is it a maker for the sources to pick by ("N/A" -> "NA")
             work["manufacturer"] = ""
-        sheets = []                                    # every datasheet link every source gave, in source order
 
         def seen(*ms):
             for m in ms:
@@ -2751,17 +2749,14 @@ def triage(lines, index, provs, http, shared=None):
                     notes.append(f"{prov.name}: {str(r.mpn or r.lcsc or 'its listing')[:60]} {foreign}: "
                                  "its package and LCSC number are not used, nor its description, datasheet and CAD "
                                  "data (check the BOM's maker)")
-                if not src_pkg and not foreign and r.found and not r.error and r.mpn and (case := _case_text(
-                        getattr(r, "package", "") or slash_case(rdesc, r.mpn), rdesc)) \
-                        and _same(r.mpn, ln.get("mpn") or work.get("mpn", "")):   # this exact part's case, never a
-                    src_pkg, src_pkg_from = case[:80], prov.name                     # near match's (LM358DR != LM358P)
+                exact = bool(r.mpn) and _same(r.mpn, ln.get("mpn") or work.get("mpn", ""))   # this exact part's facts,
+                said = r.package or slash_case(rdesc, r.mpn)             # never a near match's (LM358DR != LM358P)
+                if r.found and not r.error and not foreign:
+                    record.add(prov.name, r, exact, said)
+                if not src_pkg and exact and not foreign and r.found and not r.error and (case := _case_text(said, rdesc)):
+                    src_pkg, src_pkg_from = case[:80], prov.name
                     src_height = str((r.extra or {}).get("height") or "")[:60] if isinstance(r.extra, dict) else ""
                     src_device = str((r.extra or {}).get("device_package") or "")[:80] if isinstance(r.extra, dict) else ""
-                rdims = (r.extra or {}).get("dims") if isinstance(r.extra, dict) else None
-                if not src_dims and not foreign and isinstance(rdims, dict) and rdims and r.found and not r.error and r.mpn \
-                        and _same(r.mpn, ln.get("mpn") or work.get("mpn", "")):   # this exact part's, like its case
-                    from .search_land import dims_text
-                    src_dims, src_dims_from = dims_text(rdims), prov.name
                 if r.error and P.account_limit(r.error):    # answered, but this account may not ask: like a source
                     limited.setdefault(prov.name, r.error)  # with no key, not an unreachable one
                     continue
@@ -2780,11 +2775,6 @@ def triage(lines, index, provs, http, shared=None):
                         work["lcsc"] = r.lcsc
                         if not desc and (r.extra or {}).get("description"):
                             desc, desc_from = r.extra["description"], prov.name
-                        link = (r.extra or {}).get("datasheet")   # LCSC's copy of the datasheet: after any link
-                        if link and link not in sheets:          # an official source gave (they are asked first)
-                            sheet_from = sheet_from if sheet else prov.name
-                            sheet = sheet or link
-                            sheets.append(link)
                         makers = (r.extra or {}).get("makers") or []
                         partial = bool((r.extra or {}).get("makers_partial"))   # some listings' makers not known
                         if len(makers) == 1 and not partial:        # LCSC sells this exact MPN under one maker only
@@ -2827,10 +2817,6 @@ def triage(lines, index, provs, http, shared=None):
                             seen(*makers)
                         if one and r.manufacturer and r.mpn and _same(r.mpn, ln.get("mpn") or work.get("mpn", "")):
                             disagree(P.clean_maker(r.manufacturer), prov.name)
-                        if not sheet and (r.extra or {}).get("datasheet"):
-                            sheet, sheet_from = r.extra["datasheet"], prov.name
-                        sheets += [u for u in (r.extra or {}).get("datasheets") or [(r.extra or {}).get("datasheet")]
-                                   if u and u not in sheets]
                         if r.lcsc and not work.get("lcsc") and not foreign:   # an official source (Nexar: LCSC's offer) found the LCSC
                             work["lcsc"] = r.lcsc              # number, so the unofficial JLCPCB search is not needed
                             notes.append(f"{prov.name}: MPN -> {r.lcsc}")
@@ -2855,6 +2841,11 @@ def triage(lines, index, provs, http, shared=None):
             status = "needs_footprint_generation"
         if unconfigured:
             notes.append("not configured: " + ",".join(unconfigured))
+        links = record.links() or [("", "")]           # official sources are asked first, so their links come first
+        dims, dims_from = record.dims()
+        differ = record.conflicts()
+        if differ:
+            notes.append("part searches disagree: " + "; ".join(differ) + ": not settled here, compare with the datasheet")
         for name, err in limited.items():
             notes.append(f"{name}: not used, the account's limit is reached ({err[:120]})")
         spelt = str(src.mpn or "") if src and src.found else ""
@@ -2865,7 +2856,7 @@ def triage(lines, index, provs, http, shared=None):
             notes.append(f"local symbol OK but footprint '{sym.props.get('Footprint', '')}' not in indexed libs")
         if gen_fp and not sym:
             notes.append(f"generated footprint exists: {gen_fp}")
-        rows.append({
+        rows.append(PR.Row({
             "line": i, "designator": ln.get("designator", ""), "qty": ln.get("qty", ""),
             "mpn": ln.get("mpn") or work.get("mpn", ""), "manufacturer": ln.get("manufacturer", ""), "lcsc": ln.get("lcsc") or (f"{work['lcsc']} (via MPN)" if work.get("lcsc") else ""),
             "value": ln.get("value", ""), "package": pkg or "",
@@ -2878,12 +2869,14 @@ def triage(lines, index, provs, http, shared=None):
             "src_manufacturer": "" if bom_maker or several else maker,
             "src_manufacturer_from": "" if bom_maker or several else maker_from,
             "src_makers": "; ".join(makers_seen),
-            "src_datasheet": sheet, "src_datasheet_from": sheet_from if sheet else "",
+            "src_datasheet": links[0][1], "src_datasheet_from": links[0][0],
             "src_package": src_pkg, "src_package_from": src_pkg_from, "src_height": src_height,
-            "src_package_device": src_device, "src_dims": src_dims, "src_dims_from": src_dims_from if src_dims else "",
+            "src_package_device": src_device, "src_dims": dims, "src_dims_from": dims_from,
             "src_several": "yes" if several and not bom_maker else "",   # makers the BOM does not pick between
-            "src_datasheet_more": " ".join(u for u in sheets if u != sheet), "notes": "; ".join(dict.fromkeys(notes)),
-        })
+            "src_datasheet_more": " ".join(u for _, u in links[1:]),
+            "src_conflicts": "; ".join(differ), "notes": "; ".join(dict.fromkeys(notes)),
+        }))
+        rows[-1].record = record                       # for this run only: written to no file (part_record)
     return rows
 
 
