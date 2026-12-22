@@ -85,13 +85,21 @@ def description_value(desc, cat):
     return next(iter(found.values())) if len(found) == 1 else ""
 
 
-def description_values(desc, cat):
-    """Every value description_value reads in a description: {(category, value '%.6g'): its spelling}. A comma between
-    digits is a decimal one ('4,7k'; '0603,10k' is two cells), and '4,700PF' and '4 700 pF' are 4.7 pF or 4.7 nF: both."""
+_ODD_OHMS = re.compile(r"(?i)\d+(?:\.\d+)?(?:m?r|e)|\d+r\d+")         # '22r', '0.1r', '20mR', '22E', '4r7'
+
+
+def _numbers(desc, cat, loose=False):
+    """Every number of a description that reads as a value of the kind: [{(category, value '%.6g'): its spelling}], one dict
+    a number with each way it can be read. A comma between digits is a decimal one ('4,7k'; '0603,10k' is two cells);
+    '4,700PF' and '4 700 pF' are 4.7 pF or 4.7 nF, '5MOHM' in capitals milliohms (DigiKey) or megohms: both."""
     from .librarian import passive_value
+    from .mpn_decode import value_reads
     from .stdparts import CAPITAL_M
-    toks = []
+    loose, toks, numbers = loose and cat == "Resistors", [], []
     text = re.sub(r"(?<![\w.,])[1-9]\d{0,2}(?:[ \u00a0]\d{3})+(?!\d)", lambda m: re.sub(r"\s", "\ue000", m.group(0)), str(desc or ""))
+    text = re.sub(r"(?<![\w.,])\d{1,3}(?:,\d{3}){2,}(?![\d,])", lambda m: m.group(0).replace(",", ""), text)      # '1,000,000 OHM'
+    if loose:                                             # '10 k', '22 r', '20 mOhm' (not '890/R')
+        text = re.sub(r"(?<![\w.,])(\d+(?:[.,]\d+)?)\s+(k|m?r|mohms?)(?![A-Za-z\d])", r"\1\2", text, flags=re.I)
     for t in re.split(r"[\s;/()\[\]]+|(?<!\d),|,(?!\d)", text):
         while re.match(r"(?:\d{4,}|\D[^,]*),", t):
             head, _, t = t.partition(",")
@@ -99,22 +107,44 @@ def description_values(desc, cat):
         m = re.match(r"\d+,\d+", t)                                  # ('10,22k': no value has four digits)
         toks += [t] if t and not (m and len(m.group(0).replace(",", "").strip("0")) > 3 and not two_readings(t)) else []
     cats = (cat, "Resistors") if cat == "Inductors" and _BEAD.search(str(desc or "")) else (cat,)
-    found = {}
     for i, t in enumerate(toks):
         if re.fullmatch(r"\d+(?:[.,]\d+|(?:\ue000\d{3})+)?", t) and i + 1 < len(toks) and _UNIT_WORD.fullmatch(toks[i + 1]):
             t = f"{t} {toks[i + 1]}"
         m = re.match(r"\d{1,3}(?:\ue000\d{3})+", t)                # ('10 000 ohm'; '4 700 ohm' can be two numbers too)
         reads = two_readings(t) or [t.replace("\ue000", "")] + ([t[m.end() - 3:]] if m and t[m.end() - 3:m.end()] != "000" else [])
-        for t in reads if not CAPITAL_M.search(t) or cat == "Inductors" else ():     # ('5MOHM': milli or mega)
+        if CAPITAL_M.search(t) and cat != "Inductors":
+            reads = [r.replace("MOHM", big + "ohm") for r in reads for big in "mM" if "MOHM" in r]
+        number = {}
+        for t in reads:
             for c in cats:
                 raw = t.replace(" ", "")
                 v = passive_value(raw, c)
                 if v is None and c != "Resistors":                    # '0.1UF', '4.7UH': BOM capitals
                     v = passive_value(raw.lower(), c)
+                if v is None and loose and (_ODD_OHMS.fullmatch(raw) or re.fullmatch(r"\d+(?:\.\d+)?m[Oo]hms?", raw)):
+                    v = next(iter(value_reads(raw, c)), None)
                 if v is not None:
-                    found.setdefault((c, f"{v:.6g}"), t)
+                    number.setdefault((c, f"{v:.6g}"), t)
                     break
+        numbers += [number] if number else []
+    return numbers
+
+
+def description_values(desc, cat, loose=False):
+    """Every value description_value reads in a description: {(category, value '%.6g'): its spelling}. loose: a
+    resistor's odd spellings too ('22r', '10 k', '20 mOhm', '22E'), for a comparison only (a hold), never for a Value.
+    A number that reads two ways gives both values, so it fills nothing and clashes only with a value that is neither."""
+    found = {}
+    for number in _numbers(desc, cat, loose):
+        for k, said in number.items():
+            found.setdefault(k, said)
     return found
+
+
+def description_agrees(desc, cat, value):
+    """Whether every value a description names can be read as this one; None when it names none."""
+    said = [x for n in _numbers(desc, cat) if (x := [float(v) for c, v in n if c == cat])]
+    return all(any(abs(x - value) <= 1e-6 * max(abs(x), abs(value), 1e-15) for x in n) for n in said) if said else None
 
 
 def kind_of(descriptions=(), footprints=()):
@@ -545,8 +575,8 @@ def to_rows(lines, triage=None, rules=None, prior=None):
             named = ref_keys(_NOT_ITSELF.sub(" ", ln.get("designator", "")))
             for r in ref_keys(ln.get("designator", "")):
                 on.setdefault(r, {}).setdefault(pn, (des, cat if r in named else "", ln.get("value", "")))
-        if ln.get("digikey") and ln.get("bom_note"):   # a DigiKey number in the MPN column: say so in the review
-            notes.setdefault(pn, []).extend(n for n in ln["bom_note"].split("; ") if "order number" in n)
+        if ln.get("bom_note"):   # a DigiKey number in the MPN column, two makers' numbers on the line: say so in the review
+            notes.setdefault(pn, []).extend(n for n in ln["bom_note"].split("; ") if "order number" in n and ln.get("digikey") or "two makers" in n)
         if ln.get("bom_hold"):                  # a row read_bom could not read as the header says (shifted cells)
             holds.setdefault(pn, []).append(f"BOM line {des}: {ln['bom_hold']}")
         if row["Manufacturer Part Number"] or cat not in ("Resistors", "Capacitors"):   # a Value not read whole is a slip

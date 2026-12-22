@@ -98,20 +98,31 @@ _SI = {"p": 1e-12, "n": 1e-9, "u": 1e-6, "µ": 1e-6, "μ": 1e-6, "m": 1e-3, "": 
 _QTY = re.compile(r"(?<![A-Za-z0-9.,])(±|\+/-|[+-]|−)?\s*(\d+(?:[.,]\d+)?)(?:\s*/\s*(\d+))?\s*([pnuµμmkKMG]?)\s*"
                   r"(V|A|W|%|F|H|Hz|Ω|[Oo]hms?|ppm|°C)(?:\s*(?:DC|AC|dc|ac|rms|RMS|max|min))?(?![A-Za-z])")
 _DIEL_SAME = {"COG": "C0G", "NP0": "C0G", "NPO": "C0G"}
+_DIEL_ANY = "|".join(sorted(DIELECTRICS))
+_PACKED = re.compile(rf"""(?x) (?:(?<=[A-Za-zµμΩ%])|(?<=\d{{4}})|(?<=[A-Za-z]\d)),(?=\d)      # '10uF,50V' '0402,16V' '4K7,1%'
+    | (?<=\d),(?=\d\d+\s*k?[Vv]) | (?<=\d\d),(?=\d+(?:\.\d+)?\s*%)                        # '100,50V' '47,5%', not '6,3V'
+    | (?<=\d[pnuµμPNU][Ff])(?=\d+(?:[.,]\d+)?[Vv]) | (?<=\d[pnuµμ])(?=\d\d?(?:\.\d)?[Vv]\d?(?![A-Za-z\d]))    # '10uF50V'
+    | (?:(?<=\d[VvkKMRΩ])|(?<=[Oo][Hh][Mm])|(?<={_DIEL_ANY})|(?<=[kKMR]0[2468]0[1235]))(?=\d+(?:\.\d+)?\s*%)     # '50V10%'
+    | (?<=\d%)(?=[A-Za-z\d]) | (?<=\d[Vv])(?=(?:{_DIEL_ANY})(?![A-Za-z]))""")                 # '10%X7R' '50VX7R'
+
+
+def unpack(text):
+    """A text with its quantities apart ('1uF50VX7R10%' -> '1uF 50V X7R 10%', '10uF,50V,X5R' -> '10uF 50V,X5R')."""
+    return _PACKED.sub(" ", str(text or ""))
 
 
 def electrical_facts(text):
     """The rated quantities a text states, each as (value in base units, unit), and its dielectrics: '16 VDC' ==
     '16V', '±1 %' == '1%', '1/4W' == '250mW', 'X7R'; another number or unit is another fact. -> frozenset"""
-    out = set()
-    for m in _QTY.finditer(str(text or "")):
+    out, text = set(), unpack(text)
+    for m in _QTY.finditer(text):
         sign, num, den, pre, unit = m.groups()
         v = float(num.replace(",", ".")) / (int(den) if den and int(den) else 1) * _SI[pre]
         unit = "R" if unit in ("Ω",) or unit.lower().startswith("ohm") else unit
         if unit == "°C" and sign in ("-", "−"):
             v = -v
         out.add((float(f"{v:.6g}"), unit))
-    for w in re.findall(r"[A-Za-z0-9]+", str(text or "").upper()):
+    for w in re.findall(r"[A-Za-z0-9]+", text.upper()):
         if w in DIELECTRICS:
             out.add((_DIEL_SAME.get(w, w), "dielectric"))
     return frozenset(out)

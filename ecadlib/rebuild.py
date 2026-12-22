@@ -328,9 +328,8 @@ def rebuild(lib_dir, out=None, log=print, clean=False):
         except Exception as e:                          # e.g. another provider whose key variable is not set here
             log(f"  rebuild: datasheet answers unavailable ({e})")
     if clean:
-        state_f = out / "librarian_state.json"
-        from .fsutil import read_state
-        state = read_state(state_f, "the librarian's build record", each=True) if state_f.is_file() else {}
+        from .fsutil import build_record
+        state = build_record(out)
         for f in _model_files(out, state):
             f.unlink()
     L.run(str(bom), libs, str(out), sources=s["sources"], refresh=[], offline=True, cache=str(cache), http=http,

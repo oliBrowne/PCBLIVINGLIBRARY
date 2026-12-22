@@ -17,6 +17,12 @@ a minor release may change command-line options and file formats.
   runs, and neither the front page nor the README gives the internal test's 95 of 110 any more. The privacy page and
   PRIVACY.md (version 1.7) name the web search used for the pin-out file of a ball-grid part, and the opt-in crash
   reports that only version 0.4.1 has.
+- A package only the BOM names is no longer held when the text of the part's own datasheet lists that part number with
+  the package built, or is titled with (or lists for ordering) that part number and names that one package only. A lead
+  count, body size or exposed pad the text leaves open keeps the part held unless KiCad has a single land of that name and
+  lead count, as does any other package named for it, another part's number or words like "replaces" on the same line,
+  and any word beside the package's name that ecadlib does not know ("SMA, flat leads", "SOIC-8 EIAJ").
+
 ### Security
 
 - Over MCP, a symbol or footprint your assistant picks (`choose_part`) no longer releases a held part: the part is
@@ -288,6 +294,11 @@ a minor release may change command-line options and file formats.
 - Prices of the other AI services brought up to date: Google doubled Gemini 4 Argon on 1 December, so a dollar limit
   let twice as much through. The setup page no longer offers GPT-5 or Gemini 2.5, which Google is retiring; it offers
   today's models of each service.
+- "Only this BOM says which package" now also holds a land built from the datasheet read (the reader is told the BOM's
+  package), do-not-populate lines included, unless the datasheet's text, the part number's own code or a distributor
+  listing ties the part number to that package. Maker part numbers of 4, 5, 8 or 9 digits (Würth, Molex, Keystone) are no
+  longer taken for a chip size and let through. A package code no longer confirms a land with another lead count than
+  the listing's. A listing confirms by its measurements too (SMD cans, crystals), and either KiCad land of SOT-223.
 
 ## [0.4.2] - 2026-12-21
 

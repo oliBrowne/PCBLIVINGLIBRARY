@@ -126,6 +126,11 @@ def review_doc(items, bom=""):
         lead.append(f"{M.plural(len(changed), 'change')} to released parts {'waits' if len(changed) == 1 else 'wait'} for a person ({', '.join(changed[:5])}"
                     f"{' ...' if len(changed) > 5 else ''}); the released versions are kept. `ecadlib part status plan.json` "
                     "shows them.")
+    from .librarian import LCSC_UNREAD
+    quiet = sum(any(LCSC_UNREAD in n for n in (it.get("librarian") or {}).get("notes") or []) for it in items)
+    if quiet:                                 # (librarian.lcsc_silence)
+        lead.append(f"The BOM's LCSC numbers were not compared with their lines ({M.plural(quiet, 'part')}): no part search "
+                    "answered. Run again when you are online to compare them.")
     lead = [x for x in lead if x]
     nxt = []
     if held:

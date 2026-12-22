@@ -1755,7 +1755,8 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
         ch = it.get("change") or {}
         if ch.get("state") == "held":
             rep["held_changes"].append(it["name"])
-            kept = (f"the released revision r{ch['base']} is exported" if ch.get("base") is not None else
+            kept = (f"the released revision r{ch['base']} is exported" if ch.get("base") is not None and it["name"] in shipped else
+                    "the part is held, so it is not exported" if ch.get("base") is not None else
                     "it has no released revision; --include-held exported the held version anyway"
                     if it["name"] in shipped else "it has no released revision, so it is not exported")
             rep["warnings"].append(f"{it['name']}: a change is held for approval ({ch.get('summary')}); {kept} "

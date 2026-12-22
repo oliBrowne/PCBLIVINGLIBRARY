@@ -264,22 +264,35 @@ CODES = {
                                   "Check which size the part is, then fix the BOM's footprint or its part number.",
                                   [r"^(?:verify: )?footprint: the land built is (?P<have>\S+) \(\S+\) but the part number "
                                    r"(?P<mpn>\S+) is an (?P<said>\S+):"]),
+    "librarian.not_two_pads": ("The footprint built is {have}, for a plain part with two pads, but the part search says "
+                               "{said}.",
+                               "Check the pads in the part's datasheet: an array, a 4-terminal or a wide-terminal part "
+                               "needs a footprint of its own.",
+                               [r"^(?:verify: )?footprint: the land built is (?P<have>.+?) but the part search (?:package|"
+                                r"description) names a part that is not the plain two-pad one \((?P<said>['\"].+)\):"]),
     "librarian.source_package_clash": ("The footprint built is {have}, but the {where} names {said}.",
                                        "Check which package the part has in its datasheet, then fix the BOM line or "
                                        "pick the right footprint.",
                                        [r"^(?:verify: )?footprint: the land built is (?P<have>.+?) but the "
                                         r"(?P<where>BOM footprint|BOM description|BOM value|part search package|"
-                                        r"part search description|part number|part number's .+? package code '\w+') (?:names|says) (?P<said>.+?) \("]),
+                                        r"part search description(?: of the line's LCSC number \S+)?|"
+                                        r"datasheet's ordering table \(page \S+\)|part number|"
+                                        r"part number's .+? package code '\w+') (?:names|says) (?P<said>.+?) \("]),
     "librarian.read_land_clash": ("The footprint built is {have}, but this part's datasheet read gives {said}.",
                                   "Check which package the part has in its datasheet, then fix the BOM line or pick "
                                   "the right footprint.",
                                   [r"^(?:verify: )?footprint: the land built is (?P<have>.+?) but this part's datasheet "
                                    r"read gives (?P<said>.+?): check which package"]),
+    "librarian.edit_left_open": ("The datasheet read still fails a check your footprint edit does not settle: {said}.",
+                                 "Compare the footprint with the datasheet, then release the part yourself or read the "
+                                 "datasheet again.",
+                                 [r"^(?:verify: )?footprint: this read still fails a check the saved footprint edit does "
+                                  r"not settle: (?P<said>.+): compare the land with the datasheet"]),
     "librarian.package_unconfirmed_searched": ("Only the BOM says which package {mpn} has (its {said}): {why}.",
                                                "Compare the footprint with the datasheet and release the part "
                                                "yourself, or fix the BOM line.",
                                                [r"^(?:verify: )?package: only this BOM says which package (?P<mpn>.+?) has "
-                                                r"\(its (?P<said>.+?); land built: \S+\) and "
+                                                r"\(its (?P<said>.+?); land built: .+?\) and "
                                                 r"(?P<why>a do-not-populate line is not looked up in any part search|"
                                                 r"the part search lists this number under several makers, so no listing "
                                                 r"is this part's|the part search's listing does not name this package "
@@ -335,10 +348,29 @@ CODES = {
     "librarian.value_clash": ("The Value {value} does not match the value in the {where}.",
                               "Check which value the part is, then fix the BOM's value or description.",
                               [r"^(?:verify: )?value: Value (?P<value>.+?) but the (?P<where>BOM description|"
-                               r"part search description) .* names another value"]),
-    "librarian.kind_word_clash": ("The part is filed under {cat}, but the BOM description calls it a {said}.",
+                               r"part search description(?: of the line's LCSC number \S+)?) .* names another value"]),
+    "mpn_decode.line_clash": ("The BOM line {refs} contradicts itself: {what}.",
+                              "Check which of the two is right, fix the BOM line, then run again.",
+                              [r"^(?:verify: )?BOM line (?P<refs>[^:]*): (?P<what>.*(?:name two different parts|the part is worse "
+                               r"than the line asks for|one of the two is wrong|the MPN cell lists different parts \(.+\)))(?:[:;]|$)"]),
+    "mpn_decode.two_makers": ("The Value {value} and the part number {mpn} are two makers' numbers for a similar part.",
+                              "Check that {mpn} is the part you want.",
+                              [r"^Value (?P<value>.+?) and the part number (?P<mpn>.+?) are numbers of two makers for a similar part$"]),
+    "librarian.value_unchecked": ("Nothing the tool reads says which value {mpn} is, so the Value was not compared with it.",
+                                  "Compare the BOM's Value with the part's datasheet.",
+                                  [r"^value not checked against the part number: nothing the tool reads says which value "
+                                   r"(?P<mpn>.+?) is$"]),
+    "librarian.lcsc_unread": ("LCSC number {lcsc} was not compared with the BOM line: no part search said which part it is.",
+                              "Open {lcsc} on lcsc.com and compare its value and size with the line, or run again online.",
+                              [r"^LCSC number (?P<lcsc>\S+) not compared with the BOM line: no part search said which part it is$"]),
+    "librarian.rating_clash": ("The BOM line asks for {ask}, but the part search lists the part as {have}.",
+                               "Pick a part that is rated as the line asks, or fix the BOM line.",
+                               [r"^(?:verify: )?rating: .+? asks for (?P<ask>.+?) but the part search's part \(.*\) is "
+                                r"(?P<have>.+?): the part is worse than the line asks for"]),
+    "librarian.kind_word_clash": ("The part is filed under {cat}, but the {where} calls it a {said}.",
                                   "Check which part the BOM line is, then fix its value or description.",
-                                  [r"^(?:verify: )?part kind: filed under (?P<cat>\w+) but the BOM description .* "
+                                  [r"^(?:verify: )?part kind: filed under (?P<cat>\w+) but the (?P<where>BOM description|part "
+                                   r"search description of the line's LCSC number \S+) .* "
                                    r"names an? (?P<said>\w+): check which part the BOM line is"]),
     "librarian.symbol_kind_clash": ("The symbol drawn is {drawn}'s, but the part search calls the part {said}.",
                                     "Check which part the BOM line is, then fix its designator, value or part number.",
@@ -712,6 +744,11 @@ CODES = {
                      [_LINE + r": (?P<detail>.+?)\.?$", r"^verify: (?P<detail>BOM lines? .+?|.+; (?:fix the BOM|write it "
                       r"in the description).*?)\.?$"]),
     # any other `verify` note, after the specific ones above (some of them come as verify notes too)
+    "change.bom_edited": ("The BOM line of this released part changed ({said}), and this run could not build it again.",
+                          "Read its datasheet (Read with AI, or run again with a key), or put the BOM line back. The released "
+                          "version is the old line's part, so it is not used here.",
+                          [r"^(?:verify: )?change: the BOM line changed \((?P<said>.+)\) and this run could not build the "
+                           r"part again"]),
     "verify.other": ("A person has to check this part first: {detail}.", "Check it, then release it anyway if it is right.",
                      [r"^verify: (?P<detail>.+)"]),
     # sign-off, duplicates, Altium 365
@@ -720,6 +757,12 @@ CODES = {
                          [r"^awaiting approval(?:: (?P<missing>.+))?"]),
     "approval.changed": ("The part changed after its last check.", "Run the release check again.",
                          [r"changed since the release check"]),
+    "change.line_waits": ("The BOM line of this released part changed ({said}), and the part built from the new line waits "
+                          "for a person. Released version {rev} is the old line's part, so it is not used here.",
+                          "Look at the change (Approve or Reject in the web UI, or ecadlib part show), then approve it, or "
+                          "reject it to keep version {rev} for this line. Putting the BOM line back ends it too.",
+                          [r"^change control: the BOM line changed \((?P<said>.+)\) and released r(?P<rev>\d+) is the old "
+                           r"line's part"]),
     "change.held": ("A change to this released part waits for a person: {detail}.",
                     "Look at it with ecadlib part show, then approve it with ecadlib part approve (release anyway cannot).",
                     [r"^change control: (?P<detail>.+?); a person approves it"]),

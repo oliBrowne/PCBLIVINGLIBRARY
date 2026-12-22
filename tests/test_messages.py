@@ -229,10 +229,15 @@ EXAMPLES = {
                                  "('CAP CER 0.1UF 50V X7R 0603'): check which size the part is",
     "librarian.size_code_clash": "footprint: the land built is 0402 (R_0402_1005Metric) but the part number NCP18XH103F03RB "
                                  "is an 0603: check which size the part is",
+    "librarian.not_two_pads": "footprint: the land built is R_2512_6332Metric but the part search package names a part that is "
+                              "not the plain two-pad one ('Number of Terminations: 4'): check which package the part has",
     "librarian.source_package_clash": "footprint: the land built is SOT-23-5 but the part search package names SC-70-5 "
                                       "('SC-70-5'): check which package the part has",
     "librarian.read_land_clash": "footprint: the land built is MSOP-8_3x3mm_P0.65mm but this part's datasheet read gives "
                                  "a 1.27 mm pitch (the land's is 0.65 mm): check which package the part has",
+    "librarian.edit_left_open": "verify: footprint: this read still fails a check the saved footprint edit does not settle: "
+                                "self-check: name VQFN-16 says exposed pad, none was read, and the pin table lists pin 17 for "
+                                "it: the part would be built without its exposed pad: compare the land with the datasheet",
     "librarian.package_unconfirmed_searched": "verify: package: only this BOM says which package SS34FA has (its footprint "
                                               "'SMC'; land built: standard:Diode_SMD:D_SMC) and the part search's "
                                               "listing does not name this package ('DO-221AC, SMA Flat Leads'): compare "
@@ -257,6 +262,14 @@ EXAMPLES = {
     "librarian.edits_unreadable": "check: /w/librarian/bom/footprint_edits.json cannot be read (it is not whole JSON), so "
                                   "the footprint edits made by hand are not known and nothing is saved over it. Put "
                                   "back a good copy, or move the file away to start with no edits",
+    "mpn_decode.line_clash": "BOM line Q1: Value SI2318CDS and the part number AO3400A name two different parts: check which "
+                             "of the two the line is, then fix the BOM line",
+    "librarian.value_unchecked": "value not checked against the part number: nothing the tool reads says which value "
+                                 "885012205018 is",
+    "mpn_decode.two_makers": "Value LM7805 and the part number L7805CV are numbers of two makers for a similar part",
+    "librarian.lcsc_unread": "LCSC number C25804 not compared with the BOM line: no part search said which part it is",
+    "librarian.rating_clash": "rating: Value '10uF 50V' asks for 50 V but the part search's part (CAP CER 10UF 6.3V X5R "
+                              "0805) is 6.3 V: the part is worse than the line asks for; fix the BOM line",
     "librarian.maker_clash": "maker: the BOM names Rohm but the part search lists onsemi for this part number: check "
                              "whose part it is",
     "librarian.thermistor_type": "thermistor: NTC or PTC is not said by the line, its part number or the part search; "
@@ -275,6 +288,11 @@ EXAMPLES = {
     "librarian.value_two_ways": "verify: value 4,700pF reads two ways: 4.7pF or 4700pF; write it without the comma",
     "approval.waiting": "awaiting approval: 1 approval from role librarian",
     "approval.changed": "changed since the release check: run release-check again",
+    "change.bom_edited": "verify: change: the BOM line changed (SOT-23 -> SOT-323) and this run could not build the part "
+                         "again (no symbol): read its datasheet, or put the BOM line back; released r1 is the old line's part",
+    "change.line_waits": "change control: the BOM line changed (SOT-23 -> SOT-323) and released r1 is the old line's part: "
+                         "approve the change built from the new line, or reject it to keep r1 for that line; a person approves "
+                         "it (ecadlib part show out/plan.json AO3401A)",
     "change.held": "change control: new part with the MPN of released RES-0603-10k r1 (pad 1 moved 0.2 mm in x); a person "
                    "approves it: ecadlib part show",
     "dedupe.duplicate": "duplicate of R_10k_0603 (dedupe)",
@@ -481,7 +499,7 @@ def test_every_parity_field_has_a_specific_code():
 
 
 NOTE_SITES = {   # file -> number of places that append a review / verify note (each has an EXAMPLES entry above)
-    "librarian.py": 45, "datasheet.py": 12,
+    "librarian.py": 47, "datasheet.py": 12,
 }
 
 

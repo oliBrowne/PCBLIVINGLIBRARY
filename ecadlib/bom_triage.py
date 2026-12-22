@@ -588,7 +588,7 @@ _EXP_RANGE = {"R": (1e9, "ohm"), "C": (1.0, "F"), "L": (1.0, "H")}   # above thi
 def _take_shown(raw):
     """{(row label, column): what the cell shows, '' when not known} for a workbook's cells read with shown=True
     (bom_inputs.shown_cell); the frame keeps the stored number alone, so every column reads as before and read_bom
-    takes what is shown only in the Value, footprint and MPN columns."""
+    takes what is shown only in the Value, footprint and MPN columns, and a percent in the columns no field reads."""
     mark = _BI().SHOWN
     out = {}
     for j in range(raw.shape[1]):
@@ -1736,6 +1736,9 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
             note += extra
             if mpn_dnp:
                 d["mpn_dnp"] = True                     # 'X (DNP)': read below as a Value '10k (DNF)' is
+            hold = next((n for n in extra if n.startswith("the MPN cell lists different parts")), "")
+            if hold:
+                d["bom_hold"] = f"{d['bom_hold']}; {hold}" if d.get("bom_hold") else hold
             if not d["mpn"]:
                 del d["mpn"]
                 hold = next((n for n in extra if "or a label, not a part number" in n), "")
@@ -1863,6 +1866,9 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
                     d.pop("bom_hold", None)
         if d.get("lcsc") and not re.fullmatch(r"C\d+", d["lcsc"], re.I):
             d["lcsc_invalid"] = d.pop("lcsc")
+        for j in others:                                          # Excel stores a typed 5% as 0.05
+            if str(shown.get((idx, j)) or "").endswith("%"):
+                cells[j] = shown[(idx, j)]
         rest = "" if shifted else " | ".join(f"{headers[j]}: {SS.unquote(cells[j])[:SAID_CELL_MAX]}" for j in others
                                              if j < len(cells) and cells[j])
         if rest:                                                  # what the line says in columns no field reads
@@ -2306,7 +2312,13 @@ def _split_mpn(mpn, maker=""):
         notes.append(f"'{raw}': 'or equivalent' dropped from the MPN")
     core = stripped or core.strip()
     parts = [x.strip() for x in re.split(r"\s+/\s+|\s*;\s*|,\s+|\s+or\s+|" + _ALT_SEP, core, flags=re.I) if x.strip()]
-    if len(parts) > 1 and all(_PN.fullmatch(x) for x in parts):
+    from .mpn_decode import decode, listed_parts
+    tight = [x.strip() for x in core.split(",")]           # 'RC0603FR-0710KL,RC0603FR-07100RL'; not 74HC4051D,653
+    parts = tight if len(tight) > 1 and all(decode(x) for x in tight) else parts
+    if len(parts) > 1 and (differ := listed_parts(parts)):
+        core = parts[0]
+        notes.append(f"the MPN cell lists different parts ({differ}): give each part its own BOM line")
+    elif len(parts) > 1 and all(_PN.fullmatch(x) for x in parts):
         core = parts[0]
         notes.append(f"MPN cell lists several part numbers ({raw.strip()}): {parts[0]} used, alternates "
                      f"{', '.join(parts[1:])}")
@@ -3201,7 +3213,7 @@ def triage(lines, index, provs, http, shared=None):
                          "mpn": ln.get("mpn", ""), "manufacturer": ln.get("manufacturer", ""), "lcsc": ln.get("lcsc", ""),
                          "value": ln.get("value", ""), "package": "", "status": "dnp (not fitted)",
                          "local_symbol": "", "local_footprint": "", "src": "", "src_symbol": "", "src_footprint": "",
-                         "src_3d": "", "src_mpn": "", "src_description": "", "src_description_from": "", "src_manufacturer": "", "src_manufacturer_from": "", "src_makers": "", "src_datasheet": "", "src_datasheet_from": "", "src_package": "", "src_package_from": "", "src_height": "", "src_package_device": "", "src_dims": "", "src_dims_from": "", "src_several": "", "src_datasheet_more": "", "notes": "marked do-not-populate; not triaged"})
+                         "src_3d": "", "src_mpn": "", "src_description": "", "src_description_from": "", "src_manufacturer": "", "src_manufacturer_from": "", "src_makers": "", "src_datasheet": "", "src_datasheet_from": "", "src_package": "", "src_package_from": "", "src_height": "", "src_package_refused": "", "src_package_device": "", "src_dims": "", "src_dims_from": "", "src_ratings": "", "src_lcsc": "", "src_lcsc_mpn": "", "src_lcsc_package": "", "src_several": "", "src_datasheet_more": "", "notes": "marked do-not-populate; not triaged"})
             continue
         pns = part_numbers(ln)
         pkg = package_of(ln.get("footprint"), ln.get("description"), ln.get("value"))
@@ -3229,6 +3241,9 @@ def triage(lines, index, provs, http, shared=None):
         notes, src, errored, work, unconfigured, desc, sheet, desc_from = [], None, False, dict(ln), [], "", "", ""
         sheet_from = ""                                # the source whose link is `sheet`
         src_pkg = src_pkg_from = src_height = src_device = ""       # the package text (and body height) a source gives for this exact MPN
+        src_ratings = ""                               # its voltage, tolerance and dielectric as fields ('6.3V 10.0% X5R')
+        lcsc_says, lcsc_part = "", None                # what the line's own LCSC number is, by its listing (listing_text)
+        src_refused = ""                               # a case text that is no plain land's (stdparts.case_refused)
         src_dims = src_dims_from = ""                  # its measurements (search_land.dims_text), from the first source that has them
         limited = {}                                   # source -> its quota / plan-limit answer
         makers_seen = []                               # every maker any source lists for this exact MPN (src_makers)
@@ -3283,17 +3298,25 @@ def triage(lines, index, provs, http, shared=None):
             notes.append(ln["bom_note"])
         if dup.get(i):
             notes.append(dup[i])
-        if not (sym and fp_key):
+        inside = bool(sym and fp_key)                  # in the library already: only what its LCSC number is is asked
+        if not inside or ln.get("lcsc"):
             lcsc_answered = False
             lcsc_unnamed = False                       # work["lcsc"] came from an LCSC listing that names no maker
             for prov in provs:
                 if isinstance(prov, P.LCSC_SEARCHES) and work.get("lcsc"):
-                    if not desc and not ln.get("description") and hasattr(prov, "lookup_lcsc"):   # the number is
-                        r = prov.lookup_lcsc(work["lcsc"])         # known: only LCSC's description of it (EasyEDA's
-                        if r.error:                                # answer seldom has one)
+                    of_line = not lcsc_says and work["lcsc"] == ln.get("lcsc")   # the BOM's own number: always asked about (audit
+                    bare = not inside and not desc and not ln.get("description")   # 2026-12-21, P5: only a line with no
+                    if (of_line or bare) and hasattr(prov, "lookup_lcsc"):   # description was, and another part's number
+                        r = prov.lookup_lcsc(work["lcsc"])               # went out unsaid); else only LCSC's description
+                        if r.error:                                      # is wanted (EasyEDA's answer seldom has one)
                             notes.append(f"{prov.name}: description of {work['lcsc']}: {r.error}")
-                        elif r.found and (r.extra or {}).get("description"):
-                            desc, desc_from = r.extra["description"], prov.name
+                        elif r.found:
+                            if of_line:
+                                lcsc_says, lcsc_part = listing_text(r), r
+                            if bare and (r.extra or {}).get("description"):
+                                desc, desc_from = r.extra["description"], prov.name
+                    continue
+                if inside:
                     continue
                 if isinstance(prov, P.EasyEDA) and not work.get("lcsc"):
                     notes.append("easyeda: skipped (needs an LCSC number)")
@@ -3316,7 +3339,7 @@ def triage(lines, index, provs, http, shared=None):
                     r = P.SourceResult(getattr(prov, "name", "?"), error=f"plugin returned a bad SourceResult ({bad})")
                 rdesc = (r.extra or {}).get("description") if isinstance(r.extra, dict) else ""
                 # 2026-11-23 review 1.11: the BOM names a maker and this result is another maker's listing of the
-                # number (onsemi's SS34 is SMC, Vishay's is SMA): its case, device package, measurements and LCSC
+                # number (onsemi's SS34 is SMC, MDD's is SMA): its case, device package, measurements and LCSC
                 # number are not this part's, whichever source or plugin it came from; said once per source.
                 # Round 2 (I5): nor are its description, datasheet links and CAD answer (the line was still built
                 # from the other maker's datasheet and footprint): nothing of it is taken, the next source is asked
@@ -3346,13 +3369,20 @@ def triage(lines, index, provs, http, shared=None):
                     notes.append(f"{prov.name}: {str(r.mpn or r.lcsc or 'its listing')[:60]} {foreign}: "
                                  "its package and LCSC number are not used, nor its description, datasheet and CAD "
                                  "data (check the BOM's maker)")
-                if not src_pkg and not foreign and r.found and not r.error and r.mpn and (case := _case_text(
-                        getattr(r, "package", "") or slash_case(rdesc, r.mpn), rdesc)) \
+                if not src_refused and not foreign and r.found and not r.error and r.mpn and not isinstance(prov, P.EasyEDA) \
+                        and _same(r.mpn, ln.get("mpn") or work.get("mpn", "")):   # this exact part's case text, refused:
+                    src_refused = _case_refused(getattr(r, "package", ""), rdesc)[:80]   # never the same as none
+                # (a bare 'SMB' has no digit: it stays only until a later source gives the full case text)
+                if not re.search(r"\d", src_pkg) and not foreign and r.found and not r.error and r.mpn and (case := _case_text(
+                        getattr(r, "package", "") or slash_case(rdesc, r.mpn), rdesc)) and (not src_pkg or re.search(r"\d", case)) \
                         and _same(r.mpn, ln.get("mpn") or work.get("mpn", "")):   # this exact part's case, never a
                     src_pkg, src_pkg_from = case[:80], prov.name                     # near match's (LM358DR != LM358P)
                     src_height = str((r.extra or {}).get("height") or "")[:60] if isinstance(r.extra, dict) else ""
                     src_device = str((r.extra or {}).get("device_package") or "")[:80] if isinstance(r.extra, dict) else ""
                 rdims = (r.extra or {}).get("dims") if isinstance(r.extra, dict) else None
+                if not src_ratings and not foreign and isinstance(r.extra, dict) and r.found and not r.error and r.mpn \
+                        and _same(r.mpn, ln.get("mpn") or work.get("mpn", "")):   # this exact part's, like its case
+                    src_ratings = str(r.extra.get("ratings") or "")
                 if not src_dims and not foreign and isinstance(rdims, dict) and rdims and r.found and not r.error and r.mpn \
                         and _same(r.mpn, ln.get("mpn") or work.get("mpn", "")):   # this exact part's, like its case
                     from .search_land import dims_text
@@ -3408,6 +3438,9 @@ def triage(lines, index, provs, http, shared=None):
                         src = r                                # a found part is kept over a later miss or a later
                                                                # answer without CAD data (official APIs give none)
                     if r.found:
+                        if not lcsc_says and isinstance(prov, P.EasyEDA) and r.lcsc and r.lcsc == P.lcsc_number(ln.get("lcsc")):
+                            lcsc_says = listing_text(r) or (r.mpn if own else "")   # no LCSC search answered, EasyEDA did
+                            lcsc_part = lcsc_part or r
                         if not desc and (r.extra or {}).get("description"):
                             desc, desc_from = r.extra["description"], prov.name
                         # that exact MPN's maker, only where the source says it is the only one: its list of makers
@@ -3475,7 +3508,10 @@ def triage(lines, index, provs, http, shared=None):
             "src_makers": "; ".join(makers_seen),
             "src_datasheet": sheet, "src_datasheet_from": sheet_from if sheet else "",
             "src_package": src_pkg, "src_package_from": src_pkg_from, "src_height": src_height,
-            "src_package_device": src_device, "src_dims": src_dims, "src_dims_from": src_dims_from if src_dims else "",
+            "src_package_refused": src_refused, "src_package_device": src_device, "src_dims": src_dims,
+            "src_dims_from": src_dims_from if src_dims else "", "src_ratings": src_ratings, "src_lcsc": lcsc_says,
+            "src_lcsc_mpn": (lcsc_part.mpn or lcsc_part.extra.get("mpn") or "") if lcsc_part else "",
+            "src_lcsc_package": (lcsc_part.package or "") if lcsc_part else "",
             "src_several": "yes" if several and not bom_maker else "",   # makers the BOM does not pick between
             "src_datasheet_more": " ".join(u for u in sheets if u != sheet), "notes": "; ".join(dict.fromkeys(notes)),
         })
@@ -3505,9 +3541,24 @@ def slash_case(desc, mpn):
     return ""
 
 
+def listing_text(r):
+    """What the listing of an LCSC number (a P.SourceResult) says the part is, for comparing it with the BOM line that
+    gives the number: its chip size, what its part number codes, its description ('0603 100mW 10kΩ ... Thick Film
+    Resistor'). '' when it says nothing."""
+    from .mpn_decode import says
+    size = str(r.package or "").strip()
+    return " ".join(x for x in (size if re.fullmatch(r"\d{4,5}", size) else "", says(r.mpn),
+                                str((r.extra or {}).get("description") or "")) if x)[:400]
+
+
 def _case_text(text, desc=""):
     from .stdparts import case_text
-    return case_text(text, desc or "")
+    return case_text(text, desc or "", bare=True)
+
+
+def _case_refused(text, desc=""):
+    from .stdparts import case_refused
+    return case_refused(text, desc or "")
 
 
 def _n(s):

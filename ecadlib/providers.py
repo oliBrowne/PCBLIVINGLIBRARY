@@ -587,6 +587,8 @@ def pick_listing(items, mpn, res, code="", maker="", package=""):
         res.package = best.get("componentSpecificationEn", "")
         res.extra = {"library_type": best.get("componentLibraryType"), "makers": sorted(makers.values())}
         desc = describe(best.get("describe") or best.get("description"))
+        if not mpn:                        # asked by LCSC number: which part that number is
+            res.extra["mpn"] = clean_text(best.get("componentModelEn"), 80)
         if desc:                           # JLCPCB/LCSC's description of the part (a category + package says too little)
             res.extra["description"] = desc
         sheet = str(best.get("dataManualUrl") or "").strip()
@@ -790,6 +792,8 @@ def from_part_info(info, res):
         res.extra["device_package"] = clean_text(specs["device_package"], 80)
     if isinstance(specs.get("dims"), dict) and specs["dims"]:    # its measurements as written (ecadlib.search_land)
         res.extra["dims"] = {str(k): clean_text(v, 80) for k, v in specs["dims"].items()}
+    rated = " ".join(f"{specs[k]}{u}" for k, u in (("voltage", "V"), ("tolerance", "%"), ("dielectric", "")) if specs.get(k))
+    res.extra.update({"ratings": clean_text(rated, 40)} if rated else {})    # '6.3V 10.0% X5R' (librarian.rating_clash)
     if specs.get("height_text"):           # the body's height as the source writes it ('0.083" (2.11mm)')
         res.extra["height"] = clean_text(specs["height_text"], 60)
     for o in info.offers:

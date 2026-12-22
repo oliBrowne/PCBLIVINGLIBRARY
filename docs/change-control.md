@@ -3,7 +3,9 @@
 **No library update can silently change a released part.** A part is released once it passes the release check (or
 comes from your Altium 365 workspace). From then on, every ecadlib command that could rewrite it compares what it is
 about to leave with the released revision. It classifies every difference, and a change to pins, pads or the part's
-identity waits for a person. The released part stays exactly as it was until someone approves the change.
+identity waits for a person. The released part stays exactly as it was until someone approves the change. When the BOM
+line itself was corrected, the released part is the old line's part, so it is also held (not exported) until someone
+decides: see "When the BOM line was corrected" below.
 
 This covers every writer: librarian re-runs, `upstream check-kicad --update`, `upkeep --apply`, `ecadlib resolve` /
 review picks, `dedupe --merge`, datasheet passes, `style apply`, and the publishers (`kicad-export`,
@@ -14,8 +16,33 @@ not settle the library before it reads it. A writer that builds released parts a
 web UI's Redo all, `rebuild LIB` in place) first settles what is on disk, so a hand edit is held (its bytes kept in
 the blob store, a `hold` ledger line) before the rebuild overwrites it. When a librarian run builds no
 symbol or no footprint for a released part (the datasheet read failed this time), it keeps the released files instead of
-holding a change that removes them. When it builds the released revision again, it clears its own held change for that
-part (a `superseded` ledger line), so an old held change does not wait for an approval that would change nothing.
+holding a change that removes them. Files put back always bring their `source` back too. When it builds the released
+revision again, it clears its own held change for that part (a `superseded` ledger line), so an old held change does not
+wait for an approval that would change nothing. A run that skips a finished part leaves its held change as it is.
+
+## When the BOM line was corrected
+
+A revision keeps the BOM line it was built from (`built_from` on the ledger line and the plan item: part number, LCSC
+number, value, footprint and datasheet cells). When a person corrects the line of a released part, say SOT-23 to
+SOT-323, the released part is the wrong one for the new line. So the part is held, and stays held over every later run,
+until one of these happens:
+
+- **The new part cannot be built yet** (its datasheet was not read). The hold says "the BOM line changed (SOT-23 ->
+  SOT-323) and this run could not build the part again". The old files are not put back; the part stays open for the next
+  run or the app's AI read.
+- **The new part was built.** It waits as a held change, and the released files stay on disk. The hold says "the BOM line
+  changed (SOT-23 -> SOT-323) and released r1 is the old line's part". Approve the change to release the new part, or
+  reject it: the released revision then stays this part, for the corrected line too, and is ready again.
+- **The BOM line is put back.** The released revision is ready again and the change is gone (a `superseded` line).
+
+Another spelling is no correction: `SOT23` or `TO-236` for `SOT-23` (one standard land; in your own library they can be
+two lands, so there the cell must read the same), or the same PDF at another page (`#page=2`). An emptied cell is one:
+nothing says what the line means now. A corrected line that builds the same part as before keeps it released too. A change
+that comes from elsewhere, with the BOM line as it was (a new datasheet revision, `--refresh`), leaves the released
+revision ready while the change waits.
+
+A symbol or footprint picked (`ecadlib resolve`) while a corrected line's change waits goes onto the part that change
+built, not onto the released one.
 
 ## What counts as a change
 
@@ -81,8 +108,11 @@ unlisted = "hold"           # hold | warn | pass: Altium project check, an out-o
 
 `pass` and `warn` record a new revision (`warn` also adds the changes to the part's review notes). `hold` keeps the
 released files and fields, stores the proposed version in `.ecadlib/proposed/<part>.json`, and lists the part in the
-review queue with the diff. A part that shares a file with a held part (two resistors in one `.SchLib`) is held with
-it. A change someone rejected is held again on the next run without asking.
+review queue with the diff. The released revision stays ready and is what gets exported, unless the change comes from a
+corrected BOM line: then the part is held until the change is approved or rejected. A part that shares a file with a held
+part (two resistors in one `.SchLib`) is held with it. Another part shares a released part's footprint file only for the
+land that was released there; with other pads it gets a file of its own (`SOT-23_<part>`), since a held change puts the
+released land back. A change someone rejected is held again on the next run without asking.
 
 A new part that carries the MPN of a released part that left the plan is compared with that part before its first
 release. This happens when a BOM change renames a part: a footprint change from 0603 to 0402 turns `RES-0603-10k` into
@@ -126,10 +156,12 @@ If an approval replaces files someone edited by hand after the change was held, 
 reviewed change. It also warns, keeps the edited bytes in the blob store and writes an `overwritten` ledger line.
 
 The release check never clears a change hold. A part waiting for `part approve` with no released revision to fall
-back on (a renamed part held against its MPN twin, adopted files waiting for approval) stays held through
+back on (a renamed part held against its MPN twin, adopted files waiting for approval, a part whose BOM line was
+corrected) stays held through
 `release-check`, `release-check --allow`, review's "release anyway" and the web UI and MCP release check. Its hold
 reasons say "change control:" and name `ecadlib part show`. Removing the part's change block from plan.json by hand
-does not help either, because the held proposal in the library still decides. Only an approval releases it.
+does not help either, because the held proposal in the library still decides. Only an approval releases it (for a
+corrected BOM line also a reject, which keeps the released revision).
 
 When `release-check --allow`, "release anyway" or the web UI and MCP release check release a part that has no
 revision yet, the release is recorded in the ledger at once as revision 1, with the files as they are at that moment.

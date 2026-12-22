@@ -24,7 +24,7 @@ import requests
 
 from . import altium_lib as AL, footprint_gen as F
 from . import httpcache as H
-from .fsutil import plain_stem as _plain_stem, write_text_atomic
+from .fsutil import build_record, plain_stem as _plain_stem, write_text_atomic
 from .kicad_index import norm_mpn
 from .llm.rails import NO_FORM, unread
 from .pdf_fetch import looks_html
@@ -8694,6 +8694,10 @@ def open_parts(plan_f, items, state, parts=None):
         yield it
 
 
+# the cells of a part-search row that give a datasheet link (datasheet_urls)
+ROW_LINKS = ("src_datasheet", "src_datasheet_from", "src_datasheet_more", "lcsc", "mpn", "src_mpn", "manufacturer")
+
+
 def _plan_line(it):
     par = {p["name"]: p["value"] for p in it.get("parameters", [])}
     src = str((it.get("field_sources") or {}).get("ComponentLink2URL") or "")
@@ -8707,8 +8711,7 @@ def estimate_plan(plan, reader, parts=None):
     counts. Writes nothing next to the plan."""
     plan_f = Path(plan)
     items = json.loads(plan_f.read_text(encoding="utf-8"))
-    sf = plan_f.parent / "librarian_state.json"
-    state = json.loads(sf.read_text(encoding="utf-8")) if sf.exists() else {}
+    state = build_record(plan_f.parent)
     jobs, skipped = [], []
     for it in open_parts(plan_f, items, state, parts):
         ln, mpn = _plan_line(it)
@@ -8734,7 +8737,7 @@ def fill_plan(plan, reader, rules=None, log=print, parts=None):
     rules = RU.resolve(rules, out)
     items = json.loads(plan_f.read_text(encoding="utf-8"))
     state_f = out / "librarian_state.json"
-    state = json.loads(state_f.read_text(encoding="utf-8")) if state_f.exists() else {}
+    state = build_record(out)
     r = L.Run(out, reader.http, None, [], ["datasheet"], reader.key, rules=rules, reader=reader)
     for st in state.values():                         # files other parts own are shared, never overwritten
         for k in ("symbol", "footprint"):
@@ -8743,6 +8746,12 @@ def fill_plan(plan, reader, rules=None, log=print, parts=None):
     from . import change_gate as CG                    # change control (#105): a re-read may not change a released part
     gate = CG.Guard(out, "datasheet", rules=rules, log=log)
     gate.begin(items)
+    r.released = gate.released_lands(items)
+    from .resolve import _plan_half
+    for it in items:                                 # ... nor the file a part is released on while its last build waits
+        rec = _plan_half(it, "footprint")
+        if rec:
+            r.written.setdefault(str(out / rec["file"]), rec)
     todo = []
     for it in list(open_parts(plan_f, items, state, parts)):
         st = state.get(it["name"]) or {"name": it["name"], "symbol": None, "footprint": None, "tried": [], "review": [],
@@ -8751,25 +8760,29 @@ def fill_plan(plan, reader, rules=None, log=print, parts=None):
             if not st.get(k) and it.get(k, {}).get("file") and RC._path(out, it[k]["file"]).exists():
                 st[k] = {"source": (it.get("source") or {}).get(k) or "plan", "file": it[k]["file"], "notes": [], "by": it["name"]}
         ln, mpn = _plan_line(it)
+        was, line, row, kind = L.given_before(it, st)      # what the first pass was given: the BOM line, the part search
         had = (st.get("symbol"), st.get("footprint"))
-        try:
-            r.src_datasheet(st, it, ln, {}, L.passive_kind(it), mpn, it["footprint"].get("ref") or AL.lib_name(it["name"]),
-                            it["symbol"].get("ref") or it["name"])
+        try:                                               # (its links left out: the PDF read is the one estimate_plan
+            r.src_datasheet(st, was, ln, {k: v for k, v in row.items() if k not in ROW_LINKS}, kind, mpn,    # priced)
+                            it["footprint"].get("ref") or AL.lib_name(it["name"]), it["symbol"].get("ref") or it["name"])
         except AssistantPending as e:                 # waiting, not failed: said plainly (as the librarian says it)
             st["tried"].append(f"datasheet: {e}")
         except Exception as e:
             st["tried"].append(f"datasheet: failed ({type(e).__name__}: {e})")
             L.checks_cut_short(st, had, "datasheet", e)       # review 2026-12-06 (R1): as Run.resolve does
-        todo.append((it, st, ln))
+        r.sources_done(st, was, line, row, kind)          # the same last step as in one librarian run (audit REL-1)
+        todo.append((it, st, {**line, **{k: v for k, v in ln.items() if v}}))
     r.flush_datasheets(log)
     for it, st, ln in todo:
         L.apply_state(it, st, ln)
         state[it["name"]] = st
         log(f"  {'done ' if L._done(st, out) else 'open '}{it['name']:<28} sym={it['source']['symbol'] or '-'}  fp={it['source']['footprint'] or '-'}")
     write_text_atomic(state_f, json.dumps(state, indent=2))
+    L.lcsc_silence(items, state, log)
     from . import ledger as LG                         # library lock first and across settle..baseline, then plan.lock
     with LG.locked(out), L._decisions_lock(plan_f):    # a reject / approval recorded while the reads ran (the web UI,
         L.keep_decisions(items, plan_f)                # `ecadlib approve`) is kept, not overwritten with the old copy
+        gate.built = {it["name"] for it, *_ in todo}
         gate.settle(items)
         checks = RC.apply(items, out, rules=rules)
         gate.baseline(items)

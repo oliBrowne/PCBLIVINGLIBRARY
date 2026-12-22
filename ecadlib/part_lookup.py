@@ -66,7 +66,7 @@ DIM_RX = [("size", r"^size\s*/\s*dimension$"), ("land", r"^surface mount land si
           ("connector", r"^connector type$"), ("contact", r"^contact type$"), ("positions", r"^number of positions$"),
           ("loaded", r"^number of positions loaded$"), ("rows", r"^number of rows$"), ("pitch", r"^pitch(?: - mating)?$"),
           ("shrouding", r"^shrouding$"), ("termination", r"^termination$"), ("features", r"^features$"),
-          ("type", r"^type$"),
+          ("type", r"^type$"), ("terminations", r"^number of terminations$"),
           # a TVS diode's direction as DigiKey files it ('Unidirectional Channels: 1' / 'Bidirectional Channels: 1')
           ("tvs_uni", r"^unidirectional channels$"), ("tvs_bi", r"^bidirectional channels$")]
 
@@ -326,7 +326,7 @@ class DigiKeySourcing(L.DigiKeyLifecycle):
     def _shared(self, p, res):
         """productdetails found nothing: the keyword search lists every maker's listing of exactly this number. The
         case comes only from the BOM maker's own listing, or, with no maker on the line, only when every listing's case
-        is the same (onsemi's SS34 is SMC, Vishay's is SMA). A renamed part (another number) is never taken."""
+        is the same (onsemi's SS34 is SMC, MDD's is SMA). A renamed part (another number) is never taken."""
         res.found = False
         body = json.dumps({"Keywords": p["mpn"], "Limit": 10, "Offset": 0})
         r = self._paced(lambda: self.http.post(self.KEYWORD_URL, body, headers=self._headers()))
@@ -432,7 +432,7 @@ class DigiKeySourcing(L.DigiKeyLifecycle):
             theirs = str((m.get("Name") if isinstance(m, dict) else m) or "").strip()
             if P.maker_key(p.get("manufacturer")) and P.maker_key(theirs) and not P.same_maker(p["manufacturer"], theirs):
                 # productdetails answers one product, here another maker's (2026-11-23 review 1.11: the BOM says
-                # Vishay SS34 = SMA, the product is onsemi's SS34 = SMC). The BOM maker's own listing may still be
+                # MDD SS34 = SMA, the product is onsemi's SS34 = SMC). The BOM maker's own listing may still be
                 # there, which the keyword search shows; the other maker's is said, never taken
                 res = self._shared(p, res)
                 if not res.found and not res.error and (not res.note or res.note.startswith(f"DigiKey lists no {p['mpn']}")):

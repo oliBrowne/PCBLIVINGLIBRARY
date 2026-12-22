@@ -236,6 +236,21 @@ Polarity in the pin map. KiCad's diode and LED symbols put the cathode on pin 1 
 mark pad 1 as the cathode; a symbol with the anode on pin 1 places the part backwards. Polarized capacitors: + on
 pin 1. This holds every part in the release check, KiCad library footprints included, because the pairing is ours.
 
+The land is known by its name and by where it came from. ecadlib keeps a KiCad land under the BOM's text ("SMA
+(DO-214AC)") or the part number, so the release check also reads the plan's `source` (`standard:Diode_SMD:D_SMA`). A
+polarity text the land prints (K, A, + or - on the silkscreen or the fab outline) is compared with the symbol too.
+
+A pin name is read by its leading word and its sign: `A1`, `AN`, `Anode (A)`, `K@1`, `CAT`, `BAT+`. One named end is enough
+when the other pin has no name, a number or `NC`. KiCad's `C_Elec_` lands (cans drawn without a +) count as + on pad 1:
+their outline has the can's two cut corners there, as every `CP_Elec_` land has them beside its +.
+
+When a two-pin symbol names its ends (A and K, + and -) and nothing says which end pad 1 is, the part is held: an LED on a
+resistor's land, a land drawn from a datasheet read with no polarity mark, or a diode on a two-lead TO-220 or TO-247
+land, which marks no end. Not asked: a symbol and land made for one another (one EasyEDA component, KiCad's symbol on the
+land it names itself, both from your own library), a KiCad connector or other package land, whose pads carry the maker's
+own lead numbers, and a plan that does not say where its parts came from (`ecadlib altium365 plan` on a folder of your
+own libraries).
+
 ## Altium
 
 ### `altium`

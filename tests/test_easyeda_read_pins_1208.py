@@ -310,7 +310,7 @@ def test_batch_mode_checks_the_line_once_easyeda_has_built_its_land():
                               **({"reader": _BatchReader(D.DatasheetError("no PDF"))} if batch else {}))
         it = next(iter(items.values()))
         assert it["source"]["footprint"] == "standard:Resistor_SMD:R_0603_1608Metric", (batch, it["source"])
-        assert it["status"] == "held" and any("description says 0805" in v for v in it.get("verify", [])), \
+        assert it["status"] == "held" and any("LCSC number C1592 says 0805" in v for v in it.get("verify", [])), \
             (batch, it["status"], it.get("verify"))
 
 

@@ -203,19 +203,28 @@ def same_fp(rec, h, source, out, cache, text=None, height=None):
     return rh == h and (not a or not b or a == b) and same_body(rec, height, out, cache)
 
 
-def pick(written, models, name, text, source, part, out, cache, height=None):
+def pick(written, models, name, text, source, part, out, cache, height=None, released=None):
     """-> (name, path, record to share or None). written: {PcbLib path: footprint record} of this run.
-    height: the part's own 3D body height (mm), when it has one; a footprint with another body is not shared."""
+    height: the part's own 3D body height (mm), when it has one; a footprint with another body is not shared.
+    released: {PcbLib path, casefolded: records of the lands released parts hold there} (change_gate.released_lands): a
+    held change puts them back over what this run writes, so another part takes such a file only for the same land."""
     h, real = digest(text), real_name(text, source)
     fold = lambda s: AL.file_stem(s).casefold()  # Windows / macOS file systems ignore case: SOIC-8 and soic-8 are one file
+
+    def stays(path):                           # what is written there now is there after change control too
+        lands = (released or {}).get(str(path).casefold(), ())
+        return any(r["by"] == part for r in lands) or all(same_fp(r, h, source, out, cache, text, height) for r in lands)
     for rec in written.values():               # same pads under a name already made for this BOM name: share it
         f = str(rec.get("file") or "")
-        if f.endswith(".PcbLib") and fold(base_of(rec)) == fold(name) and same_fp(rec, h, source, out, cache, text, height):
+        if f.endswith(".PcbLib") and fold(base_of(rec)) == fold(name) and same_fp(rec, h, source, out, cache, text, height) \
+                and stays(Path(out) / f):
             return rec.get("name") or Path(f).stem, str(Path(out) / f), rec, h
     taken = {str(p).casefold(): (p, rec) for p, rec in written.items()}
     cands = candidates(name, real, part)
     for i, c in enumerate(cands):
         pcb = str(Path(models) / "PcbLib" / f"{AL.file_stem(c)}.PcbLib")
+        if not stays(pcb):
+            continue
         have, rec = taken.get(pcb.casefold(), (pcb, None))
         if rec is None:                        # nobody in this run has it (a file left from an earlier run of
             return c, pcb, None, h             # this part, or of a part no longer in the BOM, is rewritten)
