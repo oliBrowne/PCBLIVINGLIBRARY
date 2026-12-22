@@ -33,6 +33,7 @@ from pathlib import Path
 
 from . import altium_lib as AL, footprint_check as FC, footprint_rules as FR
 from . import holds as HL, sheetsafe as SS
+from .cliutil import part_cmd
 from .fsutil import write_text_atomic
 from .holds import CHANGE_HOLD     # "change control:": a held change no release check or --allow clears (`part approve`)
 
@@ -1126,8 +1127,7 @@ def apply(items, base=".", allow=(), unallow=(), who="--allow", rules=None, chan
         if held_change:                        # waits for `ecadlib part approve`: never ready from here
             it["status"], result = "held", "held"
             it["hold_reasons"] = [h for h in it["hold_reasons"] if not h.startswith(CHANGE_HOLD)] + [
-                f"{CHANGE_HOLD} {held_change}; a person approves it (ecadlib part show {Path(base) / 'plan.json'} "
-                f"{it['name']})"]
+                f"{CHANGE_HOLD} {held_change}; a person approves it ({part_cmd('show', Path(base) / 'plan.json', it['name'])})"]
         it["release_check"] = {"result": result, "failures": msgs, "warnings": warns, **{k: v for k, v in info.items() if k in ("height", "parity")}}
         rows.append({"name": it["name"], "status": it["status"], "result": result,
                      "symbol_source": (it.get("source") or {}).get("symbol") or "", "footprint_source": (it.get("source") or {}).get("footprint") or "",

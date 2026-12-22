@@ -1353,15 +1353,22 @@ def _run(line):
 
 @lite
 def test_x11_the_printed_commands_work_for_every_part_name(tmp_path):
-    import re
+    import shlex
+    from ecadlib import librarian as LB, release_check as RC
     for n, name in enumerate(("RES-0603-10k", "MAX232CPE+", "A:B-1", "LM358@NOPB", "CAP 10uF 0603", "a  two blanks", "-X7R",
                               "SM04B-SRSS-TB(LF)(SN)")):
         d = tmp_path / f"{n} it's here"                                       # (a folder that needs quoting too)
         d.mkdir()
         plan, said = _held_change(d, name)
         [show] = re.findall(r"\((ecadlib part show .*)\)$", said, re.M)
-        code, text = _run(show)
-        assert code in (None, 0) and "from 10k to 22k" in text, (name, show, text)
+        new = dict(json.loads(plan.read_text())[1], change={"state": "held", "base": None, "summary": "a new part"})
+        RC.apply([new], d)                                                     # the release check and review.csv name the command too
+        [checked] = re.findall(r"\((ecadlib part show .*)\)$", new["hold_reasons"][-1])
+        [row] = LB.review_rows([{**new, "source": {"symbol": "", "footprint": ""}, "librarian": {"tried": [], "review": []}, "hold_reasons": []}])
+        assert shlex.split(row["why"].partition("held (a new part): ")[2])[-2:] == ["plan.json", name], row
+        for cmd in (show, checked):
+            code, text = _run(cmd)
+            assert code in (None, 0) and "from 10k to 22k" in text, (name, cmd, text)
         [diff], [approve] = re.findall(r"(ecadlib part diff .*)$", text, re.M), re.findall(r"(ecadlib part approve .*)$", text, re.M)
         code, text = _run(diff)
         assert code in (None, 0) and "from 10k to 22k" in text, (name, diff, text)
