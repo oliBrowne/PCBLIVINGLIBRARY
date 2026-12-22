@@ -38,6 +38,10 @@ LIB_HINT = {"R": ("Device", "Resistor"), "C": ("Device", "Capacitor"), "L": ("De
             "J": ("Connector",)}
 
 
+# KiCad footprint libraries of things that are no part's own footprint: a heatsink's name shares a size with many
+NO_PART = {"Heatsink", "MountingHole", "MountingEquipment", "Fiducial", "TestPoint", "NetTie", "Symbol", "Calibration_Scale"}
+
+
 class ResolveError(ValueError):
     """A mistake in what was asked (a part name, a candidate id): one line and a hint, exit 2 (cliutil.friendly)."""
     plain_error = True
@@ -273,6 +277,8 @@ def _name_scores(item, kind, src):
     body = _body(item["footprint"].get("ref")) or _body(item.get("description"))
     out = {}
     for cid, lib, name, toks in rows:
+        if kind == "footprint" and lib in NO_PART and not tokens(lib) & q.keys() and not (len(mpn) >= 5 and mpn in norm_mpn(name)):
+            continue                                   # (offered when the part's own words or number say it is one)
         why, s = [], 0.0
         hit = sorted(q.keys() & toks)
         part = [t for t in q.keys() - toks if len(t) >= 5 and any(t in u or (len(u) >= 5 and u in t) for u in toks)]

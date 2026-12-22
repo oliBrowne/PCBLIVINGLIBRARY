@@ -194,6 +194,17 @@ def person_confirms(ws_root, user=PERSON, reason="checked against the datasheet"
     return [CF.grant(ws_root, r["id"], user, reason, log=lambda *a, **k: None) for r in CF.pending(ws_root)]
 
 
+def mcp_in_turn(ws, msgs):
+    """Messages (dicts, or raw lines) sent to the stdio MCP server one by one, each after the answer to the one before, as
+    a client does when a call needs the last one's result (calls sent together run together) -> the answers."""
+    import io, json
+    from ecadlib import mcp_server as M
+    out = io.BytesIO()
+    for m in msgs:
+        M.serve(ws, io.BytesIO((m if isinstance(m, bytes) else json.dumps(m).encode()) + b"\n"), out)
+    return [json.loads(ln) for ln in out.getvalue().decode("utf-8").splitlines()]
+
+
 def confirmed_call(ws, name, args, user=PERSON, reason="checked against the datasheet"):
     """An MCP tool call only the person can grant: it must be refused first (confirm.NeedsPerson), is then granted
     as the person, and made again -> its result."""

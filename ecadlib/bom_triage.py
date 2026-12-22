@@ -2594,13 +2594,15 @@ def local_footprint(index, ln, pkg, sym_fp=""):
         pkg, cls.group(0) if cls else "", hint=f"{cell} {ln.get('description', '')}", **skip)
 
 
-def triage(lines, index, provs, http, shared=None):
+def triage(lines, index, provs, http, shared=None, progress=None):
     """shared: {line number in `lines` (1-based): designator-on-two-lines note}, for a caller that triages a BOM a line
     at a time (the web UI and MCP report progress per line) and so must work them out on the whole BOM; None = from
-    `lines`."""
+    `lines`. progress(done, total, label) is called before each line (and may raise to stop)."""
     rows = []
     dup = shared_designators(lines) if shared is None else shared
     for i, ln in enumerate(lines, 1):
+        if progress:
+            progress(i - 1, len(lines), ln.get("mpn") or ln.get("value") or ln.get("designator", ""))
         if ln.get("dnp"):
             rows.append({"line": i, "designator": ln.get("designator", ""), "qty": ln.get("qty", ""),
                          "mpn": ln.get("mpn", ""), "manufacturer": ln.get("manufacturer", ""), "lcsc": ln.get("lcsc", ""),

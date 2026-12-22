@@ -96,9 +96,10 @@ def _text(name, a, tools=frozenset()):
 
 5. Call release_check with bom={bom} (no allow), then held_parts with bom={bom} for what is still held.
 6. Finish with a short summary: how many parts are ready, which are held and why (their `text` and `fix` as written),
-   and what you could not read. Then tell me that the ready parts wait for my own sign-off on ecadlib's page
-   ({page}, under "Waiting for your answer" or the part list), and that
-   releasing a held part anyway is my decision there too. Do not sign off or release anything yourself."""
+   and what you could not read. Tell me that the ready parts can be exported as they are, without a sign-off, unless
+   this project's rules ask for one: parts that wait for it need my own sign-off on ecadlib's page
+   ({page}, under "Waiting for your answer" or the part list). Tell me too that
+   releasing a held part anyway is my decision there. Do not sign off or release anything yourself."""
     elif name == "read_waiting_datasheets":
         steps = f"""Do the datasheet reads ecadlib is waiting on for the BOM {bom}, yourself and for free.
 

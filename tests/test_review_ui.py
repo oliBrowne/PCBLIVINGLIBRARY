@@ -33,10 +33,9 @@ def test_u1_svg_escapes_pad_numbers():
 
 
 def _mcp(lines):
-    out = io.BytesIO()
+    from tests.fixtures_lite import mcp_in_turn
     with tempfile.TemporaryDirectory() as d:
-        M.serve(Workspace(d, providers=["digikey"]), io.BytesIO(b"\n".join(lines) + b"\n"), out)
-    return [json.loads(l) for l in out.getvalue().decode().splitlines()]
+        return mcp_in_turn(Workspace(d, providers=["digikey"]), lines)
 
 
 def test_u2_mcp_survives_bad_lines():

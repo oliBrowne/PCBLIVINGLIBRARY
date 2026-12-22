@@ -27,6 +27,7 @@ import base64
 import hashlib
 import json
 import re
+import threading
 from pathlib import Path
 
 README = "READ_ME.md"
@@ -57,12 +58,25 @@ def note_pdf(base, part, data, url=None, asked=None):
          json.dumps({"sha256": hashlib.sha256(data).hexdigest(), "url": url, "asked": asked or url}))
 
 
-def unvouched(base, name, data, maker=None, links=()):
+def _sibling(data, part):
+    """ "the PDF's running header names X, not <part>: ..." for a sibling part's sheet (datasheet.sibling_sheet), or None.
+    Asked only of a PDF the assistant chose: a distributor's family sheet is often headed by one member (5 of 217 right
+    ones in the 2026-12-21 audit), and those stay as they are."""
+    from . import ds_route as DR
+    from .datasheet import sibling_sheet
+    return sibling_sheet(DR.page_texts(data, 40), part) if part else None
+
+
+def unvouched(base, name, data, maker=None, links=(), part=None):
     """What to ask a person about a PDF in the assistant's pdfs folder, or None when ecadlib downloaded these very bytes
     itself from one of the part's own links or from its maker's site. An assistant can hand over any PDF that names the
     part, one it wrote included: the read of it, the second read and the PDF's text then all agree with that same wrong
     PDF, and the part was released (MCP test 2026-12-22). The words keep it out of every release without a person
-    (librarian.UNSURE_READ), as a PDF found by a web search."""
+    (librarian.UNSURE_READ), as a PDF found by a web search. part: its MPN; a sheet headed by a sibling's number is
+    asked about wherever it came from."""
+    sib = _sibling(data, part)
+    if sib:
+        return f"the datasheet {name} was handed over by your assistant: check it is this part's datasheet: {sib}"
     from . import providers as P
     from .datasheet import api_url
     src = {}
@@ -72,7 +86,7 @@ def unvouched(base, name, data, maker=None, links=()):
     except (OSError, ValueError, AttributeError):
         url = None
     if url:
-        site = P.maker_from_url(url)
+        site = maker_site(url)
         own = {api_url(u) for u in links if u}
         # (asked counts as one of the part's links only: another site's address can redirect to anything)
         if api_url(url) in own or api_url(src.get("asked")) in own or site and (not maker or P.same_maker(site, maker)):
@@ -80,6 +94,96 @@ def unvouched(base, name, data, maker=None, links=()):
     return (f"the datasheet {name} was handed over by your assistant"
             + (f" (from {url})" if url else ", not downloaded by ecadlib from the part's link or its maker's site")
             + ": check it is this part's datasheet from the maker")
+
+
+BOM_LINK = "BOM your assistant uploaded"               # where a link from such a BOM says it came from (datasheet_urls)
+LINK_LINE = f"the datasheet link came from the {BOM_LINK}"
+
+
+def _bom_mark(path):
+    return Path(path).with_name(f".{Path(path).name}.assistant")
+
+
+def mark_bom(path, on=True):
+    """Keep beside a BOM whose it is: it came over MCP (upload_bom) or was written from one that did, or (on False) was
+    written from a person's. The mark is a hidden file: no upload has such a name (Workspace.safe_name) and the BOM list
+    leaves it out."""
+    _bom_mark(path).write_text("this BOM came over MCP (upload_bom)\n" if on else "a person's BOM\n", encoding="utf-8")
+
+
+def assistant_bom(path, root=None):
+    """Did this BOM come over MCP? Its mark says so, per file: the next upload of the same name, by a person, is theirs.
+    root: the workspace, when it is about to be read. A file with no mark that an MCP call names in one of the
+    workspace's own folders, uploads/ apart, is a table ecadlib wrote there (altium/<name>/ecadlib.csv, a plan folder's
+    triage.csv): what an assistant put into it by other tools is no person's choice (review 2026-12-22)."""
+    from . import confirm as CF
+    try:
+        if _bom_mark(path).is_file():
+            return not _bom_mark(path).read_text(encoding="utf-8").startswith("a person's")
+        inside = Path(path).resolve().relative_to(Path(root).resolve()).parts if root and CF.caller() else ()
+    except (OSError, ValueError):
+        return False
+    return len(inside) > 1 and inside[0] != "uploads"
+
+
+def vouched_site(url, maker=None):
+    """A datasheet's address an assistant may give: on the part's maker's site, or a distributor's."""
+    from . import providers as P
+    site = maker_site(url)
+    return bool(_distributor(url) or site and (not maker or P.same_maker(site, maker)))
+
+
+# makers' own sites that providers.MAKER_DOMAINS does not list (that list also decides what BOM triage takes for a maker)
+_SITES = {"tdk.com": "TDK", "yageo.com": "Yageo", "raspberrypi.com": "Raspberry Pi", "ti.com.cn": "Texas Instruments",
+          "abracon.com": "Abracon", "ckswitches.com": "C&K"}
+_POSTED = re.compile(r"(?:e2e\w*|ez|ezone|devzone|communit(?:y|ies)|forums?|blogs?|wiki|discuss(?:ions?)?|answers)", re.I)
+
+
+def _posted(url):
+    """A forum, community or blog on a maker's or distributor's domain (e2e.ti.com, community.st.com, forum.digikey.com,
+    element14.com/community): anyone can post a file there, so it is not the maker's or the distributor's."""
+    from urllib.parse import unquote, urlparse
+    try:
+        u = urlparse(str(url or ""))
+        return any(_POSTED.fullmatch(x) for x in (u.hostname or "").split(".")[:-2] + unquote(u.path).split("/"))
+    except ValueError:
+        return True
+
+
+def maker_site(url):
+    """The maker whose own site this link is on, or None (also for its forum: _posted)."""
+    from . import providers as P
+    host = (re.match(r"https?://([^/:]+)", str(url or ""), re.I) or ("", ""))[1].lower()
+    return None if _posted(url) else P.maker_from_url(url) or next(
+        (m for d, m in _SITES.items() if host == d or host.endswith("." + d)), None)
+
+
+def _distributor(url):
+    from .datasheet import distributor_host
+    return None if _posted(url) else distributor_host(url)
+
+
+def own_links(urls):
+    """The part's own links among datasheet_urls' [(url, where)]: not one only the assistant's BOM gives, unless it is a
+    distributor's (the maker's own site is judged by where the download ended: unvouched)."""
+    return [u for u, w in urls if BOM_LINK not in str(w) or _distributor(u)]
+
+
+def bom_link(prov, maker=None, data=None, part=None):
+    """What to ask a person about a PDF downloaded from a link that only a BOM uploaded over MCP gives, or None when it is
+    on the maker's or a distributor's site (after any redirect; an Internet Archive copy: the link it is a copy of). An
+    assistant can put any address in the BOM's datasheet column, which is put_datasheet by another door (security audit
+    2026-12-21, SEC-2: a sibling part's sheet was read, agreed with itself and was released). data, part: the PDF and the
+    MPN; one on the maker's site headed by a sibling's number is asked about too (not a distributor's: _sibling)."""
+    from .datasheet import distributor_host
+    if BOM_LINK not in str(prov.get("where") or ""):
+        return None
+    url = (prov.get("archived") or {}).get("of") or prov.get("final_url") or prov.get("url")
+    if vouched_site(url, maker):
+        sib = _sibling(data, part) if data is not None and not distributor_host(url) else None
+        return sib and f"{LINK_LINE}: check it is this part's datasheet: {sib}"
+    return (f"{LINK_LINE}: check it is this part's datasheet from the maker ({url} is not on the maker's or a "
+            "distributor's site)")
 
 
 def _stem(s):
@@ -283,7 +387,10 @@ def request(base, job):
                "first time: do not open or reuse any other folder's answer.json, and do not copy numbers from an "
                "earlier answer. If you answered this part's first read in this conversation, have a fresh session "
                "or sub-agent answer this one. A disagreement holds the part for a person, which is safe; a copied "
-               "answer agrees with any mistake.", ""]
+               "answer agrees with any mistake.", "",
+               "Where the instructions below ask for a page number or for null, schema.json wins: it has no page number "
+               "and no null. Leave out a dimension the drawing does not give, write \"\" for a blank min, nom or max, "
+               "and name what you could not read in unresolved.", ""]
     elif job.get("earlier_keys") and not str(job.get("key") or "").startswith(KINDS) and isinstance(
             prev := ((job.get("route") or {}).get("attempts") or [None])[-1], dict) and prev.get("pages") != (
             len(job["offset"]) if isinstance(job.get("offset"), list) else "all"):   # a wider step of the part's
@@ -510,6 +617,23 @@ def index(base, asked=None):
     return wait
 
 
+_WAITS_FOR = re.compile(r"waiting for your assistant(?: to read the datasheet[^(]*\([^()]*?read ([^\s,()]+), in |'s second read: (\S+) \(in |"
+                        r" to read the pinout drawing: ([^;\n]+))")
+
+
+def late(base, state):
+    """Names of the parts that a run left waiting for a read which is answered by now: the answer was saved while the run
+    went on, and the next run uses it. (Not a part asked for another read since: its earlier answer is there too.)"""
+    out = set()
+    for name, st in (state or {}).items():
+        texts = [json.dumps(v, default=str, ensure_ascii=False) for k, v in st.items()
+                 if k in ("tried", "verify", "review", "notes", "cross_check")] if isinstance(st, dict) else []
+        ids = [re.split(r"[/\\]", next(filter(None, g)).strip().strip('"]}'))[-1] for t in texts for g in _WAITS_FOR.findall(t)]
+        if any((Path(base) / i / "answer.json").is_file() for i in ids if i):
+            out.add(name)
+    return out
+
+
 # ---------------------------------------------------------------- the same reads, handed over MCP (ecadlib mcp)
 # A desktop agent that drives ecadlib through its MCP server (Claude Code, Claude Desktop, Codex) is itself a model that
 # reads PDFs and pictures. The tools assistant_reads / assistant_read / assistant_answer (ecadlib.mcp_server) give it
@@ -566,17 +690,18 @@ def answered(base, state):
 def rejected(base, state):
     """The reads your assistant answered whose part was still not built from them: the answer went through the same
     parser and checks as a paid read and was refused or held (a dimension that is not a number, a missing body outline,
-    a pin count the package cannot have). -> [{"part", "id", "why"}], the newest answered read of each such part. The
+    a pin count the package cannot have); and the second reads not used, because the answer was the first read's copied,
+    another part's or of another shape. -> [{"part", "id", "why"}], the newest answered read of each such part. The
     assistant was never told before: it saw the part held as "no symbol or footprint yet" and could not say why
     (MCP test 2026-12-01: LMV321ILT and TP4057, both answered, both left unbuilt). A part whose footprint another
     source built is listed when its read failed (no symbol from it, or a copied answer that could not be set aside:
     second review 2026-12-09, listed nowhere else); one that only waits for a read is waiting()'s."""
     b = Path(base)
     try:
-        dirs = [p for p in b.iterdir() if p.is_dir() and (p / "answer.json").is_file() and kind_of(p.name) == "first"]
+        done = [p for p in b.iterdir() if p.is_dir() and (p / "answer.json").is_file()]
     except OSError:
         return []
-    by_part = {}
+    dirs, checks, by_part = [p for p in done if kind_of(p.name) == "first"], [p.name for p in done if kind_of(p.name) == "check"], {}
     for d in dirs:
         try:
             job = json.loads((d / "job.json").read_text(encoding="utf-8"))
@@ -613,6 +738,16 @@ def rejected(base, state):
                 w = w[:-1] if w.endswith(")") else w
             w = re.sub(r"^(?:\w*Error|AssistantPending): ", "", w)   # (a state from before 2026-12-07 said the class)
             out.append({"part": name, "id": by_part[name][1], "why": w})
+    for name, st in sorted((state or {}).items()):     # a second read refused (datasheet._own_second_read): it is
+        cc = st.get("cross_check") if isinstance(st, dict) else None    # answered, so nothing waits, and nothing said why
+        said = str(cc.get("summary") or "") if isinstance(cc, dict) else ""
+        for c in checks:
+            m = re.search(re.escape(f"{c}/answer.json") + r" ((?:[^()]|\((?:[^()]|\([^()]*\))*\))+)", said)
+            if m:
+                out.append({"part": name, "id": c, "why": f"this second read was not used: it {m.group(1)}. Read its own "
+                            "pages again, best in a sub-agent or fresh session (assistant_read, then assistant_answer "
+                            "with this id and replace true), then call assistant_reads; or leave the part held and tell "
+                            "the user"})
     return out
 
 
@@ -716,6 +851,13 @@ def refused_before(job):
     return out
 
 
+def _package_hint(job):
+    """The read's package hint, or None when it is only the part's own name (a BOM with no footprint column)."""
+    bare = lambda x: re.sub(r"[^a-z0-9]+", "", str(x or "").lower())
+    p = job.get("package")
+    return None if bare(p) in {"", bare(job.get("part")), bare(job.get("name"))} else p
+
+
 def describe(base, d):
     """One read as a dict: id, part, kind, package hint, link, pages, whether its PDF must be downloaded first."""
     d = Path(d)
@@ -728,7 +870,7 @@ def describe(base, d):
         k = "wider"                                   # like a first read's; rejected() still counts it as one)
     pics = _pics(d)
     r = {"id": d.name, "part": job.get("name") or job.get("part"), "mpn": job.get("part"), "kind": k,
-         "what": KIND_SAYS[k], "package_hint": job.get("package"), "link": job.get("url") or None,
+         "what": KIND_SAYS[k], "package_hint": _package_hint(job), "link": job.get("url") or None,
          "pages": sum(f.startswith("page-") for f in pics), "close_ups": sum(f.startswith("image-") for f in pics),
          "zooms": sum(f.startswith("zoom-") for f in pics),
          "has_pdf": (d / "sent.pdf").is_file(), "schema_id": schema_id(d), "answered": (d / "answer.json").is_file()}
@@ -859,6 +1001,9 @@ def _fit(d, out, send):
     return out["sent_pages"]
 
 
+_SAVING = threading.Lock()
+
+
 def save_answer(base, rid, answer, replace=False):
     """Check an answer against the read's schema.json and write it as answer.json (atomically). -> {"saved": path,
     "warnings": [...]}; ValueError with every schema error (the model fixes them and sends it again) and nothing
@@ -918,19 +1063,20 @@ def save_answer(base, rid, answer, replace=False):
             raise ValueError(f"ecadlib's datasheet parser refuses this answer, nothing saved: {bad}. {fix} and send "
                              "the whole answer again.")
     f = d / "answer.json"
-    had = f.is_file()
-    if had and (d / COMPARED).is_file():
-        raise ValueError(f"{d.name} was compared with the first read and they disagree, so it cannot be changed (nothing "
-                         "saved). Look at the pages again: if the first read is the wrong one, correct the first read "
-                         "(assistant_answer, replace true) and a new second read is asked; if this one is wrong, leave "
-                         "the part held and tell the user: a person settles it")
-    if had and not replace:
-        raise FileExistsError(f"{d.name} is already answered (answer.json is there): pass replace true to change it "
-                              "(the next assistant_reads then reads it again and builds the part again)")
     from .fsutil import write_text_atomic
-    write_text_atomic(f, json.dumps(answer, indent=1, ensure_ascii=False))
-    if had:                                          # a run may have used (and cached) the earlier answer: the next run
-        write_text_atomic(d / REPLACED, "answer.json was replaced: the next run forgets the earlier answer\n")   # (below)
+    with _SAVING:                                    # (two answers to one read at once: the second sees the first)
+        had = f.is_file()
+        if had and (d / COMPARED).is_file():
+            raise ValueError(f"{d.name} was compared with the first read and they disagree, so it cannot be changed (nothing "
+                             "saved). Look at the pages again: if the first read is the wrong one, correct the first read "
+                             "(assistant_answer, replace true) and a new second read is asked; if this one is wrong, leave "
+                             "the part held and tell the user: a person settles it")
+        if had and not replace:
+            raise FileExistsError(f"{d.name} is already answered (answer.json is there): pass replace true to change it "
+                                  "(the next assistant_reads then reads it again and builds the part again)")
+        write_text_atomic(f, json.dumps(answer, indent=1, ensure_ascii=False))
+        if had:                                          # a run may have used (and cached) the earlier answer: the next run
+            write_text_atomic(d / REPLACED, "answer.json was replaced: the next run forgets the earlier answer\n")   # (below)
     return {"saved": d.name, "file": str(f.resolve())}
 
 
