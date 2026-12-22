@@ -332,6 +332,12 @@ CODES = {
     "librarian.sensor_kind": ("It is not clear whether this is a thermistor or a varistor: {detail}.",
                               "Check which part it is in the datasheet, then fix the BOM line's description or part number.",
                               [r"^(?:verify: )?part kind: (?P<detail>.+?): check which part it is"]),
+    # a two-pin polarized part: which end is which (footprint_rules.positive_pin, librarian.polarity_unmarked)
+    "footprint.polarity": ("The polarity of this part is not safe: {detail}.",
+                           "Compare the anode / cathode (+ / -) pins and the footprint's polarity mark with the datasheet, "
+                           "then fix the symbol or the footprint.",
+                           [r"^footprint: pinmap: (?P<detail>.+)", r"^footprint: polarity: (?P<detail>.+)",
+                            r"^(?:verify: )?polarity: (?P<detail>.+)"]),
     "footprint.other": ("The footprint check found a problem: {detail}.",
                         "Compare the footprint with the datasheet, then fix it or release anyway.",
                         [r"^footprint: (?P<detail>.+)"]),

@@ -3926,6 +3926,15 @@ class Run:
             return None
         return {m.group(1) for m in re.finditer(r'\(pad\s+"([^"]*)"\s+(smd|thru_hole|connect)\b', text) if m.group(1)}
 
+    def symbol_pins(self, st):
+        """The pins of the symbol built for a part: {number: name}, {} when there is no file to read."""
+        f = (st.get("symbol") or {}).get("file")
+        try:
+            syms = AL.read_schlib(self.out / f)[1] if f else []
+        except Exception:                              # noqa: BLE001 -- an unreadable symbol is the release check's hold
+            return {}
+        return {r["num"]: r.get("name") or "" for s in syms[:1] for r in s["records"] if r.get("RECORD") == "2"}
+
     @staticmethod
     def saved_read(rd, job):
         """An answer saved for this read: in the result cache, or (reader = "assistant") an answer.json your assistant
@@ -4701,9 +4710,10 @@ class Run:
         checked = read_confirmed(res, job, got, drawn=lambda: drawn.setdefault("v", self.drawn_pins(st, res, job)),
                                  plain=two_contacts(res, res.get("cross_check"), self.pad_numbers(st)) or
                                  (self.plain_symbol(st, res, job, got) if PLAIN_SYMBOL_RELEASE else None))
-        unmarked = checked and polarity_unmarked(st.get("symbol"), res, got)
-        if unmarked:
+        unmarked = polarity_unmarked(st.get("symbol"), res, got, self.symbol_pins(st))
+        if unmarked:                                  # (said for a part held anyway too: the person who looks must see it)
             st["tried"].append(f"datasheet reader output ({', '.join(got)}) not released: {unmarked}")
+            st["verify"].append(f"polarity: {unmarked}")
             checked = None
         turned = checked and "footprint" in got and (mirror_doubt(res, job) or table_doubt(res))
         if turned:                                    # (two reads can copy one bottom view alike)
@@ -6774,22 +6784,40 @@ def description_package(item, ln, fp_name):
 POLAR_GENERIC = re.compile(r"(?i)(?:^|:)(?:C_Polarized\w*|CP(?:_Small)?\w*|D|D_Small|LED\w*)$")
 
 
-def polarity_unmarked(symbol, res, got):
-    """Why a footprint built from a read may not go out under a polarized generic symbol (KiCad Device:C_Polarized,
-    CP, D, LED: + or the cathode on pin 1), or None. The pad the footprint marks is always pad 1 (footprint_gen), so
-    which pad is + is the symbol's convention, not the read's; but whether a mark is drawn at all is the read's own
-    "polarized" word. A polarized part whose read-built land carries no mark would be placed either way round, and
-    nothing independent of the read said otherwise (2026-12-06, D1: the Panasonic cans' lands are confirmed by the
-    PDF's land table, which says nothing about polarity)."""
+def polarity_unmarked(symbol, res, got, pins=None):
+    """Why a footprint built from a read may not go out under a polarized symbol the read did not draw (KiCad's
+    Device:C_Polarized, CP, D, LED: + or the cathode on pin 1; or any whose pins {number: name} name both ends), or
+    None. The read numbers the pads and says whether a mark is drawn (its "polarized" word; the mark is always at pad
+    1: footprint_gen), the symbol says which pin is which: nothing else compares the two.
+    2026-12-06, D1: no mark, and the part could be placed either way round (the PDF's land table that confirms the
+    Panasonic cans' lands says nothing about polarity). 2026-12-22, REL-7: a sheet that numbers the anode 1 under
+    KiCad's LED symbol (pin 1 the cathode) went out with anode and cathode swapped, both reads agreeing on it."""
+    from . import footprint_rules as FR
     if not got or not any(g == "footprint" for g in got) or "symbol" in got:
         return None
     src = str((symbol or {}).get("source") or "") if isinstance(symbol, dict) else ""
-    if not POLAR_GENERIC.search(src.split(":", 1)[-1] if src.startswith("kicad:") else src):
+    name = src.split(":")[-1]
+    drawn = FR.positive_pin(pins or {})
+    if drawn:
+        plus = drawn[0] if drawn[1] != "letter" else None
+    else:                                             # (KiCad's C_Polarized names no pin: + is pin 1)
+        plus = POLAR_GENERIC.search(src.split(":", 1)[-1] if src.startswith("kicad:") else src) and \
+            ("1" if name.upper().startswith("C") else "2")
+    if not plus:
         return None
-    if ((res or {}).get("spec") or {}).get("polarized") is True:
-        return None
-    return (f"the symbol ({src.split(':')[-1]}) is polarized but the land built from the read draws no polarity mark "
-            "(the read did not say the part is polarized)")
+    res = res or {}
+    if (res.get("spec") or {}).get("polarized") is not True:
+        return (f"the symbol ({name}) is polarized but the land built from the read draws no polarity mark "
+                "(the read did not say the part is polarized)")
+    read = FR.positive_pin({str(q.get("num")): q.get("name") for q in (res.get("symbol") or {}).get("pins") or ()})
+    if not read:
+        return (f"the symbol ({name}) is polarized but the read does not name which pad is the "
+                f"{'+' if name.upper().startswith('C') else 'cathode'}, so the land's pad numbers are not compared with "
+                "the symbol's pins")
+    if read[0] != plus:
+        return (f"the symbol ({name}) has its anode / + on pin {plus} but the datasheet read has it on pad {read[0]}: the "
+                "part would be placed backwards")
+    return None
 
 
 def table_doubt(res):

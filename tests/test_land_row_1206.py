@@ -353,6 +353,7 @@ def test_a_polarized_part_whose_read_draws_no_polarity_mark_is_not_released():
     assert L.polarity_unmarked(sym, res, ["footprint"])
     assert L.polarity_unmarked({"source": "kicad:Device:LED"}, res, ["footprint"])
     # marked: + is pad 1, as the symbol's pin 1; an inductor needs no mark; a read's own symbol is checked elsewhere
-    assert L.polarity_unmarked(sym, {"spec": can(4.0, 1.6, 2.2)}, ["footprint"]) is None
+    named = {"pins": [{"num": "1", "name": "+"}, {"num": "2", "name": "-"}]}
+    assert L.polarity_unmarked(sym, {"spec": can(4.0, 1.6, 2.2), "symbol": named}, ["footprint"]) is None
     assert L.polarity_unmarked({"source": "kicad:Device:L"}, res, ["footprint"]) is None
     assert L.polarity_unmarked(sym, res, ["footprint", "symbol"]) is None
