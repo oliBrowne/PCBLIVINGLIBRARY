@@ -326,9 +326,9 @@ ROUTE_VERDICT_S = 300                                  # how long the browser ke
 def route_check(s, clock=time.monotonic):
     """The browser's request handler: every request of a page (its scripts, images, frames) is checked by
     datasheet.unsafe_download, which looks the host name up. A page makes dozens of requests to one host, so the
-    verdict is kept per (scheme, host, public) for ROUTE_VERDICT_S: one blocking lookup per host, not per request.
+    verdict is kept per (scheme, host, port, public) for ROUTE_VERDICT_S: one blocking lookup per host, not per request.
     It changes nothing the check could catch: the lookup here was never the one the browser makes (DNS rebinding is
-    out of its reach either way), and the rest of the check reads only the scheme and the host."""
+    out of its reach either way), and the rest of the check reads only the scheme, the host and the port."""
     from urllib.parse import urlsplit
     from . import datasheet as D
     seen = {}
@@ -336,7 +336,7 @@ def route_check(s, clock=time.monotonic):
     def refused(url):
         try:
             u = urlsplit(url)
-            key = (u.scheme.lower(), (u.hostname or "").lower(), bool(s.public))
+            key = (u.scheme.lower(), (u.hostname or "").lower(), u.port, bool(s.public))
         except ValueError:
             key = None
         hit = seen.get(key) if key and key[1] else None

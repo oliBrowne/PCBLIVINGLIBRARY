@@ -395,6 +395,85 @@ def test_only_a_link_of_the_persons_own_bom_may_point_into_their_network(tmp_pat
     assert st.fetch(maker, "jlcpcb datasheet link")[0] and st.fetch(maker, "web search", public=True)[1]["from_cache"]
 
 
+# What a network's resolver may say of a site outside: a company's proxy for every name; Cloudflare WARP, and a fake-IP
+# proxy (sing-box / Xray, mihomo), an address of their own pool for each name.
+TI, SMALL, INSIDE = "https://www.ti.com/lit/ds/x.pdf", "https://docs.small-maker.com/x.pdf", "http://files.corp-name.com/x.pdf"
+OUTSIDE = ("www.ti.com", "docs.small-maker.com", "www.iana.org")
+NETWORKS = {"a company's proxy": [["10.20.0.5"]] * 3, "WARP": [["100.80.3.4"], ["100.80.9.9"], ["100.80.0.2"]],
+            "sing-box": [["198.18.0.7", "fc00::7"], ["198.18.0.8", "fc00::8"], ["198.18.0.9", "fc00::9"]],
+            "mihomo": [["198.18.0.7", "fdfe:dcba:9876::7"], ["198.18.0.8", "fdfe:dcba:9876::8"], ["198.18.0.9", "fdfe:dcba:9876::9"]]}
+OTHERS = ("jlcpcb_search datasheet link", "KiCad symbol Regulator_Switching:TPS62130", "TI datasheet URL pattern (tps62130)")
+
+
+def _names(monkeypatch, names):
+    """The resolver of a network that answers `names` in its own way and every other name as the internet does."""
+    from ecadlib import datasheet as D
+    monkeypatch.setattr(D, "_resolve", lambda host: names.get(host, ["93.184.216.34"]))
+
+
+@lite
+def test_an_ordinary_link_is_followed_where_a_company_proxy_or_a_vpn_answers_for_the_sites_outside(tmp_path, monkeypatch):
+    """The names outside have private addresses there. A server of that network, and a bare address, are still refused."""
+    from ecadlib import datasheet as D
+    lan = _Lan(monkeypatch, {u: _pdf("TPS62130") for u in (TI, SMALL, INSIDE, LAN)})
+    for net, given in NETWORKS.items():
+        _names(monkeypatch, {**dict(zip(OUTSIDE, given)), "files.corp-name.com": ["10.1.2.3"]})
+        for n, where in enumerate(OTHERS):
+            st = D.PdfStore(tmp_path / net / str(n), None, sleep=lambda s: None)
+            assert all(st.fetch(u, where)[0].startswith(b"%PDF") for u in (TI, SMALL)), (net, where)
+            for u in (INSIDE, LAN, *(f"http://{f'[{a}]' if ':' in a else a}/x.pdf" for a in given[0])):
+                n_asked = len(lan.asked)
+                with contextlib.suppress(D.DatasheetError):
+                    raise AssertionError((net, where, st.fetch(u, where)[1]))
+                assert len(lan.asked) == n_asked, (net, u)
+
+
+def test_a_private_address_is_a_site_outside_only_where_a_sure_name_says_so(monkeypatch):
+    from ecadlib import datasheet as D
+    refused = lambda url: D.unsafe_download(url, True)
+    # a resolver that names the proxy for some sites only: a known maker's own www name is nobody else's to point anywhere
+    _names(monkeypatch, {"www.ti.com": ["10.20.0.5"], "assets.ti.com": ["10.20.0.5"], "docs.small-maker.com": ["10.20.0.5"], "wiki.ti.com": ["10.1.2.3"]})
+    assert refused(TI) is None and refused("http://assets.ti.com/x.pdf") is None and refused("http://wiki.ti.com/x.pdf")
+    why = refused(SMALL)                                                   # nothing vouches for it: the person can, and is told how
+    assert "in your BOM" in why and "company proxy or a VPN" in why and "10.20.0.5" not in why, why     # (an assistant reads it too)
+    # the proxy's computer is outside on a web port only: another one is a service of the person's network
+    _names(monkeypatch, dict.fromkeys(OUTSIDE, ["10.20.0.5"]))
+    assert refused("http://www.ti.com:80/x.pdf") is None
+    assert refused("http://www.ti.com:8080/x.pdf") and refused("https://docs.small-maker.com:9090/x.pdf")
+    # a maker's engineer: names of the maker's own network; a VPN's other computers; a distributor's name anyone can register
+    for name, ip in (("wiki.ti.com", "10.1.2.3"), ("nas.tail1234.ts.net", "100.101.102.103"), ("www.lcsc.it", "192.168.1.1")):
+        for www in (["93.184.216.34"], ["100.80.0.2"], ["10.20.0.5"]):
+            _names(monkeypatch, {"www.ti.com": www, "www.iana.org": www, name: [ip]})
+            assert refused(f"https://{name}/x.pdf"), (name, www)
+    # and only its own name, however somebody else's link writes it beside theirs
+    monkeypatch.setattr(D, "_resolve", lambda host: ["93.184.216.34"] if host == "www.iana.org" else ["10.1.2.3"])
+    for url in ("http://evil.org?.ti.com/x.pdf", "http://evil.org#.ti.com/x.pdf", "http://evil.org/www.ti.com/x.pdf", "http://www.ti.com.evil.org/x.pdf",
+                "http://ti.com.evil.org./x.pdf", "http://notti.com/x.pdf", "http://www.ti.com@evil.org/x.pdf", "http://evil.org\\.ti.com/x.pdf",
+                "http://evil.org:80?.ti.com/x.pdf", "http://10.1.2.3/www.ti.com/x.pdf"):
+        assert refused(url), url
+
+
+@lite
+def test_a_maker_pdf_saved_on_one_network_is_given_again_on_another(tmp_path, monkeypatch):
+    """A laptop: the PDF came from the public site at home; at work the same name has the company's address."""
+    from ecadlib import datasheet as D
+    lan = _Lan(monkeypatch, {SMALL: _pdf("ZPN9001 data")})
+    store = lambda: D.PdfStore(tmp_path / "cache", None, sleep=lambda s: None)
+    store().fetch(SMALL, OTHERS[0])
+    _names(monkeypatch, {"docs.small-maker.com": ["10.20.0.5"]})
+    assert store().fetch(SMALL, OTHERS[0])[1]["from_cache"] and len(lan.asked) == 1
+
+
+def test_a_distributors_copy_in_the_persons_bom_is_still_their_link():
+    from ecadlib import datasheet as D
+    url = "https://www.mouser.com/ds/2/405/x.pdf"
+    (_, mine), = D.datasheet_urls(ln={"datasheet": url})
+    (_, uploaded), = D.datasheet_urls(ln={"datasheet": url, "datasheet_from": "BOM (uploaded by an assistant)"})
+    assert mine != "BOM" and D.own_link(mine) and D.own_link("BOM") and D.own_link("visual_check"), mine
+    for where in (uploaded, "BOM (uploaded by an assistant)", "", None, "BOMs", *OTHERS):
+        assert not D.own_link(where), where
+
+
 def _run_over_mcp(ws, name, args):
     from ecadlib import mcp_server as MS
     r = MS.handle(ws, {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}})["result"]
@@ -423,6 +502,8 @@ def test_a_bom_an_assistant_uploads_does_not_reach_into_the_persons_network(tmp_
         plan = next(ws.root.glob("librarian/*/plan.json"))
         assert plan.parent.name == "a@csv"                                 # one plan a file name, whoever uploaded it
         asked[who] = [u for u in lan.asked if "192.168." in u]
+        said = [t for t in json.loads(plan.read_text(encoding="utf-8"))[0]["librarian"]["tried"] if "private network" in t]
+        assert [t.count("private network") for t in said] == ([] if who == "the person" else [1]), said     # told once
         reads = _run_over_mcp(ws, "assistant_reads", {"bom": rel}).get("waiting") or []
         assert ("192.168.7.7" in json.dumps(reads)) == (who == "the person"), (who, reads)   # nor is it passed on to be read
         (it,), n = json.loads(plan.read_text(encoding="utf-8")), len(lan.asked)

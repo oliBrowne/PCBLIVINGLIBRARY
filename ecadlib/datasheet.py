@@ -4654,6 +4654,11 @@ OWN_LINK = ("BOM", "visual_check")     # where a link the person gave comes from
 #                                      network (PdfStore.fetch). Any other is somebody else's (SEC-13, audit 2026-12-21)
 
 
+def own_link(where):
+    """Did the person give the link that comes from `where` (OWN_LINK, a distributor's copy of it too: _copy_label)?"""
+    return str(where or "").split(" (a distributor's copy, ")[0] in OWN_LINK
+
+
 def datasheet_urls(item=None, ln=None, row=None, found=None):
     """Datasheet links to try, best first, each with where it came from: the BOM's datasheet column, the link an official
     part API gave in triage (Nexar / DigiKey / Mouser), the plan's
@@ -5142,9 +5147,36 @@ def _numeric_ipv4(host):
 def _private(ip):
     """A private network's address (10.x, 172.16/12, 192.168.x, CGNAT 100.64/10, fc00::/7 ...): not the internet's."""
     import ipaddress
-    if ip.version == 4 and ip in ipaddress.ip_network("198.18.0.0/15"):
-        return False                                  # (a fake-IP proxy, Clash / Surge: every name resolves there)
     return ip.is_private or (ip.version == 4 and ip in ipaddress.ip_network("100.64.0.0/10"))
+
+
+CONTROL_NAME = "www.iana.org"              # a name that is on the internet for certain
+# the addresses a fake-IP proxy (Clash, Surge, sing-box, mihomo) gives every name; no network uses them for itself
+_FAKE_IPS = ("198.18.0.0/15", "fc00::/18", "fdfe:dcba:9876::/48")
+_WARP_IPS = "100.80.0.0/16"                # what Cloudflare WARP gives a name that its egress policy covers
+
+
+def _way_outside(host, ip, port):
+    """Is `ip`, the private address this network gives the name `host`, only its way to a site on the internet? It is a
+    fake-IP proxy's address, or the one a name that is outside for certain has here too (a company's proxy that the
+    resolver names for the sites outside; on a web port only: the rest of that computer is the person's network), or
+    WARP's when such a name has one too. Outside for certain: www.iana.org, and the www name of the known maker whose
+    site host is. Not a distributor's: distributor_host reads any country's lcsc.xx, and those are anyone's to register."""
+    import ipaddress
+    from .providers import MAKER_DOMAINS
+    if any(ip in ipaddress.ip_network(n) for n in _FAKE_IPS):
+        return True
+    parts, warp = host.strip(".").lower().split("."), ipaddress.ip_network(_WARP_IPS)
+    known = {f"www.{d}" for d in (".".join(parts[k:]) for k in range(len(parts) - 1)) if d in MAKER_DOMAINS}
+    for name in (*known, CONTROL_NAME):
+        for a in _resolve(name):
+            try:
+                a = ipaddress.ip_address(a.split("%")[0])
+            except ValueError:
+                continue
+            if a == ip and port in (None, 80, 443) or a in warp and ip in warp:
+                return True
+    return False
 
 
 def _nat64_ipv4(ip):
@@ -5234,8 +5266,9 @@ def unsafe_download(url, public=False, resolve=True):
     from a BOM or a web page someone else wrote, and the bytes are stored and sent to the model; a datasheet server
     on your own network (10.x, 192.168.x) stays allowed. A host name is looked up and refused when any address it
     resolves to is one of those (169.254.169.254.nip.io, localtest.me ...); names under .example / .test / .invalid
-    are not looked up. public: a link a web search gave (no person chose it): a private network's address is refused
-    too. resolve=False: the link's text only, no name lookup (a check that must not reach the network, e.g. of a
+    are not looked up. public: a link the person did not choose (a web or part search's, one in a BOM an assistant
+    uploaded): a private network's address is refused too, unless it is only the way outside (_way_outside).
+    resolve=False: the link's text only, no name lookup (a check that must not reach the network, e.g. of a
     link someone else wrote: a lookup would tell their DNS server who reads it).
     Limits (the best a check before the request can do): the lookup here is not the one the HTTP stack makes when it
     connects, so a name whose answer changes between the two (DNS rebinding) is not caught; and behind an HTTP proxy
@@ -5245,7 +5278,7 @@ def unsafe_download(url, public=False, resolve=True):
     from urllib.parse import urlsplit
     try:
         u = urlsplit(str(url))
-        host = (u.hostname or "").strip("[]")
+        host, port = (u.hostname or "").strip("[]"), u.port
     except ValueError:
         return "not a valid URL"
     if u.scheme.lower() not in ("http", "https"):
@@ -5262,7 +5295,7 @@ def unsafe_download(url, public=False, resolve=True):
     host = sent or host
     if _NO_FETCH_HOSTS.fullmatch(host):
         return f"{host} is this machine or a cloud metadata service"
-    numeric = _numeric_ipv4(host)
+    numeric, named = _numeric_ipv4(host), False
     if numeric and numeric != host:
         return (f"{host} is the address {numeric} written in another form (the HTTP stack reads it so): "
                 "only a dotted address or a name is downloaded")
@@ -5271,7 +5304,7 @@ def unsafe_download(url, public=False, resolve=True):
     except ValueError:
         if re.search(r"\.(example|test|invalid)\.?$", host, re.I):
             return None
-        ips = []
+        ips, named = [], True
         for a in (_resolve(host) if resolve else ()):
             try:
                 ips.append(ipaddress.ip_address(a.split("%")[0]))
@@ -5288,8 +5321,12 @@ def unsafe_download(url, public=False, resolve=True):
             return f"{host} is this machine, a link-local or a reserved address"
         if ip in _METADATA_IPS:
             return f"{host} is a cloud metadata service's address"
-        if public and main and _private(ip):
-            return f"{host} is a private network's address (only a link in a BOM of your own may point there)"
+        if public and main and _private(ip) and not (named and _way_outside(host, ip, port)):
+            own = "only a link in a BOM you gave ecadlib yourself is followed there"   # (an assistant reads this too: it
+            if not named:                                                              # does not say which address)
+                return f"{host} is a private network's address: {own}"
+            return (f"{host} is a private network's address here: {own}. If a company proxy or a VPN answers for the "
+                    "maker's site, put the link in your BOM or save the PDF yourself")
     return None
 
 
@@ -5556,7 +5593,7 @@ class PdfStore:
         release a link redirected to; LTC4060EDHC's link serving the LTC4054 datasheet). Kept in the cache all the same.
         public: a link that is not the person's own (a web search's, and any whose `where` is not in OWN_LINK): it, its
         redirect and its page's PDF link must be public (unsafe_download)."""
-        data, meta = self._fetch(url, where, follow, part, handoff, _page, public or where not in OWN_LINK)
+        data, meta = self._fetch(url, where, follow, part, handoff, _page, public or not own_link(where))
         if mpn:
             from . import ds_route as DR
             if not meta.get("page_url"):              # a direct link is refused as a notice or certificate, as a
@@ -5676,9 +5713,9 @@ class PdfStore:
             except (OSError, ValueError):             # a damaged record: downloaded again
                 meta = None
             if isinstance(meta, dict) and hashlib.sha256(data).hexdigest() == meta.get("sha256") and pdf_complete(data):
-                for u in dict.fromkeys((url, meta.get("final_url") or url)) if public else ():   # a copy kept for the
-                    if why := unsafe_download(u, True, resolve=not self.offline):   # person's own link: only for that
-                        raise DatasheetError(f"{url}: not downloaded ({why})")
+                for u in dict.fromkeys((url, meta.get("final_url") or url)) if public and not meta.get("public") else ():
+                    if why := unsafe_download(u, True, resolve=not self.offline):   # a copy kept for the person's own
+                        raise DatasheetError(f"{url}: not downloaded ({why})")      # link: only for that
                 return data, dict(meta, where=where or meta.get("where"), from_cache=True)
         if self.offline:                              # first: the safety check below looks the host name up (DNS)
             raise DatasheetError(f"{url}: offline and not downloaded before")
@@ -5730,7 +5767,8 @@ class PdfStore:
             raise DatasheetError(f"{url}: {cut_off(data)}{also}")
         meta = {"url": url, "final_url": final, "where": where, "status": status, "content_type": ctype,
                 "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data), "pages": pdf_pages(data),
-                "fetched": datetime.datetime.now().isoformat(timespec="seconds")}
+                "fetched": datetime.datetime.now().isoformat(timespec="seconds"),
+                **({"public": True} if public else {})}   # it came from a public site, whoever asks for it next
         if way != "plain":                            # how it got past a refusal (ecadlib.pdf_fetch)
             meta["via"] = way
             got = more[0].get("x-ecadlib-file") if more and hasattr(more[0], "get") else None
@@ -6729,6 +6767,8 @@ class Reader:
         note = folder_problem(self.cfg.get("folder")) if data is None else None
         tries = [(v, w) for u, w in urls for v in dict.fromkeys((u, api_url(u)))] if data is None else []
         for url, where in tries:                      # http, then https
+            if attempts and ": not downloaded (" in attempts[-1]["error"] and api_url(attempts[-1]["url"]) == url:
+                continue                              # (refused for where it points: said once)
             try:
                 data, prov = self.store.fetch(url, where, part=part, handoff=False, mpn=mpn)
                 break

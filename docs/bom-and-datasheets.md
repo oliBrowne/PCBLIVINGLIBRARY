@@ -190,6 +190,8 @@ None of these solves a CAPTCHA, signs in, reads your browser's cookies or goes t
 
 **A link into your own network** (`192.168.x`, `10.x`, an intranet name such as `fileserver` that stands for one of those) is followed only when it is in a BOM you gave ecadlib yourself. The same link from a part search, a web search or a BOM an assistant uploaded (`upload_bom`) is refused, also when an earlier run had saved its PDF; the part is then treated as any part whose link gave no PDF. Save such a PDF as `<MPN>.pdf` in your `[datasheet] folder`, or give ecadlib the BOM yourself.
 
+On some company networks and VPNs the sites on the internet have such an address too: a company proxy, Cloudflare WARP, Clash or sing-box answers for them. ecadlib follows an ordinary link there as it does anywhere. It can tell because a name that is on the internet for certain has the same kind of address on that network: `www.iana.org` (only the name is looked up, nothing is sent there) or the `www` name of a maker ecadlib knows. Where the network does this for a few chosen names only, a small maker's site can still be refused. What was tried for the part then says so and what to do: put the link in the Datasheet column of your own BOM, or save the PDF as above.
+
 curl_cffi (way 2) and Playwright (way 3) are installed with ecadlib, so every automatic way runs after a plain `pip install ecadlib` with no second command. Both were an optional extra until 2026-11, and a plain install then got none of the PDFs that analog.com, st.com or Nexperia refuse to a script. Way 3 drives the Edge or Chrome already on the machine (every Windows PC has Edge). Only a machine with neither needs one more step:
 
 ```
