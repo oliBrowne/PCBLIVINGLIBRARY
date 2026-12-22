@@ -857,14 +857,11 @@ def sensor_hold(st, item, ln, row, kind):
 def chip_size_clash(st, item, ln):
     """'footprint: ...' when the land built is a chip size and the BOM's description or value cell names another one
     (footprint C_0402_1005Metric, description 'CAP CER 0.1UF 50V X7R 0603'): a copy-paste slip in one of the two, so
-    a person says which. Only lands whose source names the land (kicad:Lib:R_0603_1608Metric, standard:...) are read:
-    an EasyEDA source is its LCSC number (easyeda:C1206 is no size) and a datasheet read its file. A text naming two
-    sizes holds only when neither is the land's ('0805/1206' on an 0402). A Value that is only a number ('1210', a
-    1210 ohm resistor) is a value, not a size."""
+    a person says which. Every land whose source names it is read (_named_land: KiCad's, the standard table's, the
+    person's own library's). A text naming two sizes holds only when neither is the land's ('0805/1206' on an 0402).
+    A Value that is only a number ('1210', a 1210 ohm resistor) is a value, not a size."""
     from . import stdparts as SP
-    fp = st.get("footprint") or {}
-    src = str(fp.get("origin") or fp.get("source") or "")   # origin: what an old shared-store record was made from
-    built = src.split(":")[-1] if src.startswith(("kicad:", "standard:")) else ""
+    built = _named_land(st.get("footprint"))
     have = SP.chip_size(built, strict=True) if built else None
     if not have or str(have).startswith("conflict"):
         return None
@@ -1016,10 +1013,10 @@ def package_clash(st, item, ln, row, kind):
     case-A footprint on a case-B tantalum code), so a person says which. A text naming no outline, or the land built
     among those it names, is no clash."""
     from . import stdparts as SP, mpn_decode as MD
-    src = str((st.get("footprint") or {}).get("source") or "")
-    if not src.startswith(("kicad:", "standard:")):
+    fp = st.get("footprint")
+    built, lib, own = _named_land(fp), _named_lib(fp), _own_named(fp)
+    if not built:
         return None
-    built = src.split(":")[-1]
     texts = [("BOM footprint", ln.get("footprint")), ("BOM description", ln.get("description")),
              ("BOM value", ln.get("value")), ("part search package", row.get("src_package")),
              ("part search description", row.get("src_description"))]
@@ -1048,10 +1045,12 @@ def package_clash(st, item, ln, row, kind):
             return (f"footprint: the land built is the {have} tantalum case ({built}) but the {w} names {c} "
                     f"({t[:60]!r}): check which case the part is")
         return None
-    lib = src.split(":")[-2] if src.count(":") >= 2 else ""
-    if lib in ("Crystal", "Oscillator"):                      # a crystal's body and pad count by its land's name
+    # a crystal's body and pad count by its land's name, a connector's position count by its land's rows x cols (a KiCad
+    # land kept in the person's own library is known by its name: that library has its own name)
+    if lib in ("Crystal", "Oscillator") or own and built.startswith(("Crystal_", "Oscillator_")):
         return _crystal_clash(built, texts)
-    if lib.startswith("Connector"):                           # a connector's position count by its land's rows x cols
+    if lib.startswith("Connector") or own and "TerminalBlock" not in built and \
+            re.search(r"_\dx\d\d(?:-\d+MP)?_P\d", built):
         return _positions_clash(built, texts)
     chip = SP.chip_size(built, strict=True)
     if chip and not str(chip).startswith("conflict"):        # a chip land: the part search's size words too
@@ -1067,13 +1066,16 @@ def package_clash(st, item, ln, row, kind):
         return None
     diode = kind in ("D", "LED") or built.startswith("D_")
     mine = _families_named(built)
-    table = built in SP.packages()             # a table land: compared by name too (another maker's land: by family)
+    # a table land: compared by name too (another maker's land: by family); a person's own library spells it their way
+    # (SOT23-5, SC70-5, DO-214AC)
+    lands = {built} if built in SP.packages() else \
+        _lands_named(built, diode, weak=True, kind="D" if diode else kind) if own else set()
     for w, t in texts:
         if w == "BOM value" and not re.search(r"[A-Za-z]{2}", t):
             continue
         named = _lands_named(t, diode, weak="description" in w or w == "BOM value", kind="D" if diode else kind) \
-            if table else set()
-        if named and built not in named and not any(SP._same_land([built, n]) or _same_outline(built, n) for n in named):
+            if lands else set()
+        if named and not named & lands and not any(SP._same_land([b, n]) or _same_outline(b, n) for b in lands for n in named):
             return (f"footprint: the land built is {built} but the {w} names {'/'.join(sorted(named))} "
                     f"({t[:60]!r}): check which package the part has")
         if mine:
@@ -1127,11 +1129,9 @@ def land_text_clash(st, item, ln):
     - series: an inductor land named L_<maker>_<series> against a part number that starts with letters and does not
       hold the series' letters (an order code that starts with a digit, Würth's or Murata's, is not judged)."""
     from . import stdparts as SP
-    fp = st.get("footprint") or {}
-    src = str(fp.get("origin") or fp.get("source") or "")
-    if not src.startswith(("kicad:", "standard:")):
+    built = _named_land(st.get("footprint"))
+    if not built:
         return None
-    built = src.split(":")[-1]
     texts = [str(t) for t in (ln.get("description"), ln.get("value")) if str(t or "").strip()]
     pitches = [float(x) for x in re.findall(r"_P(\d+(?:\.\d+)?)mm", built)]
     if pitches:
@@ -1386,19 +1386,19 @@ def _an(word):
     return "an" if re.match(r"[aeio]|8|11(?!\d)|18(?!\d)", w) else "a"
 
 
-_LAND_KIND = {"R": "Resistors", "C": "Capacitors", "CP": "Capacitors", "L": "Inductors"}
+_LAND_KIND = {"R": "Resistors", "C": "Capacitors", "CP": "Capacitors", "L": "Inductors",
+              "RES": "Resistors", "CAP": "Capacitors", "IND": "Inductors"}
+# KiCad's chip lands (R_0603_1608Metric), and the ways people name their own: C0402, CAP_0402, IPC-7351's CAPC1005X55N
+_LAND_KIND_NAME = re.compile(r"(R|CP|C|L)_|(RES|CAP|IND|R|CP|C|L)[_-]?\d{4}(?!\d)|(RES|CAP|IND)C\d{4}X\d")
 
 
 def land_kind_clash(st, item):
     """'footprint: ...' when a resistor, capacitor or inductor is built on another kind's chip land (a 100nF C15 whose
     BOM footprint is R_0402_1005Metric): the BOM line names two parts, so a person says which."""
-    src = str((st.get("footprint") or {}).get("source") or "")
-    if not src.startswith(("kicad:", "standard:")):
-        return None
-    name = src.split(":")[-1]
+    name = _named_land(st.get("footprint"))
     cat = str(item.get("folder") or "").rstrip("/").rsplit("/", 1)[-1]
-    m = re.match(r"(R|C|CP|L)_", name)
-    if not m or cat not in _LAND_KIND.values() or _LAND_KIND[m.group(1)] == cat:
+    m = _LAND_KIND_NAME.match(name)
+    if not m or cat not in _LAND_KIND.values() or _LAND_KIND[m.group(m.lastindex)] == cat:
         return None
     return (f"footprint: the part is filed under {cat} but the land built is {name}, another kind's land: check "
             "which part the BOM line is")
@@ -4682,18 +4682,38 @@ def passive_description(item, st, ln):
         return ""
     pkg = next((p for p in (package_of(str(t or "").split(":")[-1]) for t in (
         (st.get("footprint") or {}).get("name"), item.get("footprint", {}).get("kicad"), ln.get("footprint"),
-        _named_land((st.get("footprint") or {}).get("source")))) if p), "")
+        _named_land(st.get("footprint")))) if p), "")
     f = RU.line_fields(dict(ln, value=raw), cat, pkg)
     value = RU.fmt_number(v, cat, "si_unit") + ("Ω" if cat == "Resistors" else "")
     return " ".join(x for x in (f["cat3"], value, f["tolerance"], f["voltage"], f["dielectric"],
                                 f["power"], pkg) if x)
 
 
-def _named_land(source):
-    """The land a footprint source names ('standard:Resistor_SMD:R_0603_1608Metric' -> R_0603_1608Metric); '' for a
-    source that names none (easyeda:C98220 is an LCSC number, datasheet: a file)."""
-    s = str(source or "")
-    return s.split(":")[-1] if s.startswith(("kicad:", "standard:")) else ""
+def _land_source(fp):
+    """A footprint record's source when it names the land: KiCad's library, the standard table, the person's own library
+    or a land saved in the workspace (local:Lib:Name), a package spec somebody picked (spec:Name); '' for one that names
+    none (easyeda:C1206 is an LCSC number, datasheet: a file). origin: what an old shared-store record was made from."""
+    src = str((fp or {}).get("origin") or (fp or {}).get("source") or "")
+    return src if src.startswith(("kicad:", "standard:", "local:", "spec:")) else ""
+
+
+def _named_land(fp):
+    """The name of the land a footprint record was built from ('standard:Resistor_SMD:R_0603_1608Metric' ->
+    R_0603_1608Metric), whatever source it came from, or '' (_land_source). Every check that compares the land with the
+    BOM line or the part search reads it here (audit 2026-12-21, SEC-21: each had its own test for KiCad's and the
+    standard table's lands, so a wrong land from the person's own files was compared with nothing and released)."""
+    return _land_source(fp).split(":")[-1]
+
+
+def _named_lib(fp):
+    """The library that land is in ('Resistor_SMD'), or ''."""
+    src = _land_source(fp)
+    return src.split(":")[-2] if src.count(":") >= 2 else ""
+
+
+def _own_named(fp):
+    """The land's name is the person's own (their library, a saved land, a package spec): not always KiCad's spelling."""
+    return _land_source(fp).startswith(("local:", "spec:"))
 
 
 def is_kicad_source(source):
