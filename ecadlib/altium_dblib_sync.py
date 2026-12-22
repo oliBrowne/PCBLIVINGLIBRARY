@@ -900,10 +900,11 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
         return out
     def edited(rel, dst, src, d, ref):
         """Is the library file `dst`, whose .ecadstate is missing, not the file ecadlib wrote (X5)? No record knows its
-        bytes, and its drawing is not the one ecadlib writes there: it may be someone's work, so it is theirs."""
+        bytes, Altium did not build it from the recipe beside it, and its drawing is not the one ecadlib writes there: it
+        may be someone's work, so it is theirs."""
         sha = _sha256(dst.read_bytes())
         fw = file_writers.get(rel)
-        if isinstance(fw, dict) and fw.get("sha256") == sha or own_lg is not None and own_lg.has_bytes(sha):
+        if isinstance(fw, dict) and fw.get("sha256") == sha or own_lg is not None and own_lg.has_bytes(sha) or AN.is_build(dst):
             return False
         was = _drawing(dst, d, ref)
         return was is None or was != _drawing(src, d, ref)

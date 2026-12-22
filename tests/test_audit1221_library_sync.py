@@ -698,18 +698,42 @@ def test_x5_ecadlibs_own_file_is_still_replaced_when_its_record_is_missing(tmp_p
     from ecadlib import altium_lib as AL, altium_native as AN
     from tests import test_altium_edit_guard as G
     # Altium's build of ecadlib's own drawing: nothing of anyone's in it
-    plan, lib, f, was = _edit_case(tmp_path / "built", "built")
-    st = json.loads((lib / S.STATE).read_text())
-    del st["writers"]["files"]                                          # (as an older ecadlib left it)
-    (lib / S.STATE).write_text(json.dumps(st))
-    out = S.sync(plan, lib)
-    assert f.read_bytes() != was and not out["kept_edits"], out["results"]
+    for record in ("older", "built"):
+        plan, lib, f, was = _edit_case(tmp_path / record, "built")
+        if record == "older":
+            st = json.loads((lib / S.STATE).read_text())
+            del st["writers"]["files"]                                  # (as an older ecadlib left it)
+            (lib / S.STATE).write_text(json.dumps(st))
+        out = S.sync(plan, lib, dry_run=True)
+        assert not out["kept_edits"] and "updated" in out["results"][0]["detail"], (record, out["results"])
+        out = S.sync(plan, lib)
+        assert f.read_bytes() != was and not out["kept_edits"], (record, out["results"])
     # ecadlib's bytes as they were written, only the .ecadstate is gone (a folder kept in git without it)
     f.with_name(f.name + AN.STATE_EXT).unlink()
     src = tmp_path / f"built/models/PcbLib/{G.FP}.PcbLib"
     AL.write_pcblib(src, [dict(G._fp(), description="newer still")])
     out = S.sync(plan, lib)
     assert not out["kept_edits"] and f.read_bytes() == src.read_bytes(), out["results"]
+
+
+@lite
+def test_r4_altiums_build_of_the_same_part_stays_and_a_later_edit_still_shows_without_its_record(tmp_path):
+    from ecadlib import altium_native as AN
+    from tests import test_altium_edit_guard as G
+    plan, lib = G._src(tmp_path), tmp_path / "lib"
+    S.sync(plan, lib)
+    f = lib / "PcbLib" / f"{G.FP}.PcbLib"
+    st = f.with_name(f.name + AN.STATE_EXT)
+    G._altium_builds(f)
+    st.unlink()
+    built = f.read_bytes()
+    for dry in (True, False):
+        out = S.sync(plan, lib, dry_run=dry)
+        assert f.read_bytes() == built and _actions(out) == {"RES-0603-10k": "up_to_date"} and not out["kept_edits"], out
+    assert AN.lib_state(f) == "built" and f"PcbLib/{f.name}" not in AN.write(lib)["libraries"]      # (Altium need not build it again)
+    G._altium_builds(f, G._edited())
+    out = S.sync(plan, lib)
+    assert f.read_bytes() != built and len(out["kept_edits"]) == 1, out
 
 
 @lite
