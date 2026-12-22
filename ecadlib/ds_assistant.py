@@ -47,12 +47,12 @@ def pdf_name(part):
     return re.sub(r'[\\/:*?"<>|]+', "-", str(part or "part")).strip(" .") + ".pdf"
 
 
-def note_pdf(base, part, data, url=None):
+def note_pdf(base, part, data, url=None, asked=None):
     """Keep beside a PDF put_datasheet saved where it came from: url, the address ecadlib itself downloaded it from (after
-    any redirect), or None for bytes the assistant sent."""
+    any redirect; asked: before it), or None for bytes the assistant sent."""
     pdf_folder(base).mkdir(parents=True, exist_ok=True)
     _put((pdf_folder(base) / pdf_name(part)).with_suffix(".source.json"),
-         json.dumps({"sha256": hashlib.sha256(data).hexdigest(), "url": url}))
+         json.dumps({"sha256": hashlib.sha256(data).hexdigest(), "url": url, "asked": asked or url}))
 
 
 def unvouched(base, name, data, maker=None, links=()):
@@ -62,6 +62,8 @@ def unvouched(base, name, data, maker=None, links=()):
     PDF, and the part was released (MCP test 2026-12-22). The words keep it out of every release without a person
     (librarian.UNSURE_READ), as a PDF found by a web search."""
     from . import providers as P
+    from .datasheet import api_url
+    src = {}
     try:
         src = json.loads((pdf_folder(base) / name).with_suffix(".source.json").read_text(encoding="utf-8"))
         url = src.get("url") if src.get("sha256") == hashlib.sha256(data).hexdigest() else None
@@ -69,7 +71,9 @@ def unvouched(base, name, data, maker=None, links=()):
         url = None
     if url:
         site = P.maker_from_url(url)
-        if url in links or site and (not maker or P.same_maker(site, maker)):
+        own = {api_url(u) for u in links if u}
+        # (asked counts as one of the part's links only: another site's address can redirect to anything)
+        if api_url(url) in own or api_url(src.get("asked")) in own or site and (not maker or P.same_maker(site, maker)):
             return None
     return (f"the datasheet {name} was handed over by your assistant"
             + (f" (from {url})" if url else ", not downloaded by ecadlib from the part's link or its maker's site")

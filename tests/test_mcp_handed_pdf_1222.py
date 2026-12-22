@@ -66,6 +66,11 @@ def test_where_a_pdf_came_from():
         assert DA.unvouched(d, name, b"%PDF-a", "Texas Instruments") is None
         assert DA.unvouched(d, name, b"%PDF-a") is None
         assert TI in DA.unvouched(d, name, b"%PDF-a", "Murata")            # another maker's site
+        DA.note_pdf(d, "P/1", b"%PDF-a", "https://cdn.example/x.pdf", "http://www.lcsc.com/p1.pdf")   # its own link,
+        assert DA.unvouched(d, name, b"%PDF-a", "", ["https://www.lcsc.com/p1.pdf"]) is None          # redirected
+        assert DA.unvouched(d, name, b"%PDF-a", "", ["https://other.example/p1.pdf"])
+        DA.note_pdf(d, "P/1", b"%PDF-a", "https://cdn.example/x.pdf", TI)  # a maker's address that leads elsewhere
+        assert DA.unvouched(d, name, b"%PDF-a", "Texas Instruments")
         assert DA.unvouched(d, name, b"%PDF-b", "Texas Instruments")       # the file was changed since
 
 

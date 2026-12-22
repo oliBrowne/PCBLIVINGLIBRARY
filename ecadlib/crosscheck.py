@@ -1247,41 +1247,62 @@ def pdf_bars(job, pins):
     return [(p["num"], p["name"]) for p in marked]
 
 
-TWICE = ("the first read was corrected, a new second read disagreed too, and the first read was changed again: a person "
-         "compares the reads with the datasheet")
+TWICE = ("the first read was corrected and its new second read disagreed too: a person compares the reads with the "
+         "datasheet")
 
 
-def read_mark(first, pins):
-    """What a first read said, as a short hash: the numbers and pins its second read is compared with."""
-    return hashlib.sha256(json.dumps([first, [list(p) for p in pins or ()]], sort_keys=True,
-                                     default=str).encode("utf-8")).hexdigest()[:16]
+def _rounds_file(reader, job, scope):
+    """Where the disagreements of this part's reads are kept: by PDF, part, the BOM's package and scope, so an answer
+    that changes the request's own key (the package's name, a pad table) is no fresh start."""
+    data = job.get("data")
+    src = hashlib.sha256(data).hexdigest() if isinstance(data, bytes) else str(job.get("url"))
+    k = hashlib.sha256(json.dumps([scope, src, job.get("part"), job.get("package")]).encode("utf-8")).hexdigest()[:24]
+    return reader.results.dir / "disagreed" / f"{k}.json"
 
 
-def round_key(reader, key, mark, scope="read"):
-    """The request key a second read (or a pin drawing read) by your assistant is asked under. A pair of its answers
-    that disagreed stays disagreed: the second read is never edited to match (ds_assistant.save_answer), and a first
-    read corrected afterwards is compared with a new second read, not with the one whose numbers its assistant has
-    seen (MCP test 2026-12-22: replaced to agree, then released as "two agreeing reads"). One new read only: after a
-    second disagreement and another correction it raises Unavailable, and a person decides. Any other reader: key."""
+def _rounds(reader, job, scope):
+    try:
+        got = json.loads(_rounds_file(reader, job, scope).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return [k for k in got if isinstance(k, str)] if isinstance(got, list) else []
+
+
+def round_key(reader, job, key, scope, differs):
+    """The request key a second read (scope read / land) or a pin drawing read (pins) by your assistant is asked under.
+    A pair of its answers that disagreed stays disagreed: the second read is never edited to match
+    (ds_assistant.save_answer), and the first read has to be corrected until it no longer differs from it. Its assistant
+    has seen those numbers, so the corrected read is then compared with a new second read (MCP test 2026-12-22: replaced
+    to agree, then released as "two agreeing reads"). One new read only: when that one disagreed too, a person decides
+    (Unavailable). differs(message): does this first read disagree with a saved answer? Any other reader: key."""
     if getattr(reader, "assistant", None) is None or getattr(reader, "results", None) is None:
         return key
-    for k in (key, key + "r2"):
-        was = ((reader.results.get_check(k) or {}).get("disagreed") or {}).get(scope)
-        if was in (None, mark):
-            return k
-    raise Unavailable(TWICE)
+    was = _rounds(reader, job, scope)
+    for k in was:
+        msg = (reader.results.get_check(k) or {}).get("message")
+        if msg and differs(msg):
+            return k                                  # judged by that answer again: still disagreed
+    if len(was) > 1:
+        raise Unavailable(TWICE)
+    return key + "r2" if was else key
 
 
-def keep_disagreed(reader, job, key, mark, scope="read"):
-    """Note with an assistant's saved answer that it disagreed with this first read (round_key), and in its request
-    folder, so replacing it is refused."""
-    if getattr(reader, "assistant", None) is None:
+def keep_disagreed(reader, job, key, scope):
+    """Note that an assistant's saved answer disagreed with the first read (round_key), and in its request folder, so
+    replacing it is refused."""
+    if getattr(reader, "assistant", None) is None or getattr(reader, "results", None) is None:
         return
     rec = reader.results.get_check(key)
     if not rec or rec.get("via") != "assistant":
         return
-    if (rec.get("disagreed") or {}).get(scope) != mark:
-        reader.results.put(key, dict(rec, key=key, disagreed=dict(rec.get("disagreed") or {}, **{scope: mark})))
+    if not rec.get("disagreed"):                      # (ds_assistant.forget_replaced leaves it)
+        reader.results.put(key, dict(rec, key=key, disagreed=True))
+    was = _rounds(reader, job, scope)
+    if key not in was:
+        from .fsutil import write_text_atomic
+        f = _rounds_file(reader, job, scope)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        write_text_atomic(f, json.dumps(was + [key]))
     from . import ds_assistant as DA
     DA.mark_compared(reader.assistant, dict(job, key=key))
 
@@ -1294,6 +1315,14 @@ def second_read(reader, job, first, first_pins, model, own_only=False, scope="re
     from . import datasheet as D
     cm = (reader.cfg.get("cross_check_model") or "").strip() or model
     rec = {"source": "second read", "against": f"second read ({cm})", "model": cm}
+    if own_only:
+        first_pins = [(n, s) for n, s in first_pins or () if not D._named_as_ball(n, s)]
+
+    def judge(msg):
+        second, pins, instr = parse(msg)
+        if own_only:                                  # (before pdf_bars, which may put a bar over a ball's number)
+            pins = [(n, s) for n, s in pins or () if not D._named_as_ball(n, s)]
+        return against_read(first, second, first_pins, pdf_bars(job, pins)), instr
     try:
         source, order, note = _source(job)
         positions, pads = bool(first.get("sides") or first.get("built_sides")), bool(first.get("pads_read"))
@@ -1302,29 +1331,24 @@ def second_read(reader, job, first, first_pins, model, own_only=False, scope="re
         src_hash = hashlib.sha256(source[1] if source[0] == "base64" else ("url" + source[1]).encode()).hexdigest()
         key = "check-" + D.ResultCache.key(src_hash, cm, job["part"], job.get("package"), order or [0, None],
                                            f"{reader.effort}|check:{version(positions, pads)}")
-        mark = read_mark(first, first_pins)
-        key = round_key(reader, key, mark, scope)
+        key = round_key(reader, job, key, scope, lambda m: judge(m)[0].get("status") == "disagreed")
         msg, via = reader.check_message(dict(job, sent_pages=order) if order else job, cm, headers, body, key,
                                         len(order) if order else None)   # (sent_pages: which datasheet page is which)
         other = other_part(_text_of(msg), job["part"])
         if other:                                     # D1 (2026-12-06): another part's answer filed for this one
             raise Unavailable(f"the second read's answer names {other}, not {job['part']}: it is another part's "
                               "answer and is not used; the part waits for a fresh second read")
-        second, pins, instr = parse(msg)
+        got, instr = judge(msg)
     except Unavailable as e:
         rec.update(status="unchecked", why=str(e), compared=[], agreed=[], disagreed=[], not_compared=[])
         return rec
-    if own_only:                                      # (before pdf_bars, which may put a bar over a ball's number)
-        pins = [(n, s) for n, s in pins or () if not D._named_as_ball(n, s)]
-        first_pins = [(n, s) for n, s in first_pins or () if not D._named_as_ball(n, s)]
-    pins = pdf_bars(job, pins)
     if via == "assistant":                            # reader = "assistant": no model was asked
         rec.update(against="second read (your assistant)", model="assistant")
-    rec.update(against_read(first, second, first_pins, pins), pages=note, via=via)
+    rec.update(got, pages=note, via=via)
     if instr:
         rec["embedded_instructions"] = instr[:5]
     if rec.get("status") == "disagreed":
-        keep_disagreed(reader, job, key, mark, scope)
+        keep_disagreed(reader, job, key, scope)
     return rec
 
 

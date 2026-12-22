@@ -828,7 +828,7 @@ class Workspace:
             if not mpn:
                 raise ValueError(f"{str(part)[:80]!r} is not a part of this BOM's plan (nothing saved): pass its part "
                                  "number as assistant_reads or held_parts names it")
-        got = None                                    # the address ecadlib downloaded it from (ds_assistant.note_pdf)
+        got, asked = None, str(url or "").strip() or None    # the address ecadlib downloaded it from (ds_assistant.note_pdf)
         if url is not None:
             rd = self._assistant_reader(base.parent.parent, self._assistant_rules())   # (base: <out>/datasheet/assistant)
             try:
@@ -889,7 +889,7 @@ class Workspace:
         had = f.is_file()
         from .fsutil import write_bytes_atomic
         write_bytes_atomic(f, data)
-        DA.note_pdf(base, mpn, data, got)
+        DA.note_pdf(base, mpn, data, got, asked)
         reads = [r["id"] for r in (DA.describe(base, base / w) for w in DA.waiting(base))
                  if "needs_pdf" in r and D._mpn_key(r.get("mpn")) == D._mpn_key(mpn)]
         r = {"saved": f"pdfs/{f.name}", "file": str(f.resolve()), "part": mpn, "pages": n, "replaced": had,

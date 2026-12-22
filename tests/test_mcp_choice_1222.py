@@ -3,7 +3,7 @@ held part that was never released (a power inductor on a 0402 resistor land, a b
 the part became ready, was exported, and survived a re-run: change control only guards parts released before. The pick
 is now kept and built, but the part waits for a person, who releases it or picks that half themselves.
     python3 -m tests.run_all test_mcp_choice_1222"""
-import json, tempfile
+import contextlib, io, json, tempfile
 from pathlib import Path
 
 from ecadlib import ai_review as AR, librarian as L, mcp_server as M, messages as MS, release_check as RC, resolve as R
@@ -101,6 +101,57 @@ def test_a_part_sharing_the_symbol_file_waits_too():
         R.choose(plan, PART, "symbol", NOSHIELD, src=src)                        # a person's pick of the shared file
         R.choose(plan, PART, "symbol", odd, src=src)
         assert not any(_item(plan, n).get("verify") for n in (PART, "FTSH-TWIN"))
+
+
+def test_a_persons_other_pick_does_not_release_the_assistants_symbol():
+    """The footprint a person picks for the twin says nothing about the symbol both share."""
+    with tempfile.TemporaryDirectory() as d:
+        plan, src = make_plan(d)
+        items = json.loads(plan.read_text())
+        twin = json.loads(json.dumps(items[1]))
+        twin["name"] = "FTSH-TWIN"
+        items[0]["footprint"]["ref"] = twin["footprint"]["ref"]               # another part owns the footprint's name
+        plan.write_text(json.dumps(items + [twin], indent=2))
+        R.choose(plan, "USBC-FAKE", "footprint", "kicad:Connector_USB:USB_C_Receptacle_Fake", src=src)
+        R.choose(plan, PART, "symbol", NOSHIELD, src=src, approve=False)
+        for n in ("FTSH-TWIN", PART):
+            R.choose(plan, n, "footprint", HDR, src=src)
+            assert _item(plan)["status"] == "held" and any("picked the symbol" in v for v in _item(plan)["verify"]), n
+
+
+def _two_resistors(d, **kw):
+    bom = "Designator,Qty,Value,Manufacturer,Manufacturer Part Number,Package,Description\n" \
+          "R1,1,10k,Yageo,RC0603FR-0710KL,0603,RES 10K 1% 0603\nR2,1,1k,Yageo,RC0603FR-071KL,0603,RES 1K 1% 0603\n"
+    items, http = TL.run(d, sources=["kicad"], bom=bom, **kw)
+    return items, Path(d) / "out" / "plan.json", R.Sources(Path(d) / "cache", http=http)
+
+
+def _allow(plan):
+    with contextlib.redirect_stdout(io.StringIO()):
+        RC.main([str(plan), *(x for i in json.loads(plan.read_text()) for x in ("--allow", i["name"])),
+                 "--user", ANN, "--reason", "checked"])
+    assert all(i["status"] == "ready" for i in json.loads(plan.read_text()))
+
+
+def test_parts_sharing_a_symbol_file_stay_released_as_a_person_left_them():
+    with tempfile.TemporaryDirectory() as d:
+        items, plan, src = _two_resistors(d)
+        a, b = items
+        assert items[a]["symbol"]["file"] == items[b]["symbol"]["file"], items
+        _allow(plan)
+        R.choose(plan, a, "symbol", items[a]["source"]["symbol"], src=src, approve=False, pin_map={"1": "1"})
+        assert all(i["status"] == "ready" for i in json.loads(plan.read_text()))          # what they have already
+    with tempfile.TemporaryDirectory() as d:
+        items, plan, src = _two_resistors(d)
+        a, b = items
+        R.choose(plan, a, "symbol", "kicad:Device:LED", src=src, approve=False)
+        for n in items:
+            assert any("picked the symbol kicad:Device:LED" in v for v in _item(plan, n)["verify"]), _item(plan, n)
+        _allow(plan)
+        for kw in ({}, {"refresh": list(items)}):
+            again, _, _ = _two_resistors(d, **kw)
+            assert {n: i["status"] for n, i in again.items()} == {a: "ready", b: "ready"}, \
+                (kw, [i["hold_reasons"] for i in again.values()])
 
 
 def test_a_released_part_keeps_its_release():

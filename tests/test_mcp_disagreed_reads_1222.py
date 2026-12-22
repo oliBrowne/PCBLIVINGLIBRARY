@@ -92,16 +92,48 @@ def test_a_corrected_first_read_gets_one_new_second_read():
 def test_after_two_disagreements_a_person_decides():
     api = TA._api()
     with tempfile.TemporaryDirectory() as d:
-        base, f, c = _disagreed(d, api)
-        for pitch in (0.55, 0.45):
+        base, f, c = _disagreed(d, api, pitch=0.55)
+        for pitch in (0.55, 0.5, 0.55):
             _correct(f, pitch)
             cc = _again(d, api)
             for p in AS._check_folders(d):
                 if p.name in DA.waiting(base):
                     (p / "answer.json").write_text(json.dumps(TC.check_answer()), encoding="utf-8")
                     cc = _again(d, api)
-        assert len(AS._check_folders(d)) == 2 and not cc.get("agreeing_reads"), cc
-        assert "a person" in json.dumps(cc), cc
+            assert not cc.get("agreeing_reads"), cc
+        assert len(AS._check_folders(d)) == 2 and cc["status"] == "disagreed", cc
+
+
+def test_a_change_to_something_else_is_no_correction():
+    """The disputed pitch stays, another number changes: the pair still disagrees and no new read is asked."""
+    api = TA._api()
+    with tempfile.TemporaryDirectory() as d:
+        base, f, c = _disagreed(d, api, pitch=0.65)
+        fixed = TC.first()
+        fixed["package"]["body_length"] = dict(fixed["package"]["body_length"], max=3.11)
+        (f / "answer.json").write_text(json.dumps(fixed), encoding="utf-8")
+        (f / DA.REPLACED).write_text("x")
+        assert _again(d, api)["status"] == "disagreed" and AS._check_folders(d) == [c]
+
+
+def test_no_third_read_whatever_the_request_is_called():
+    with tempfile.TemporaryDirectory() as d:
+        class R:
+            assistant, results = Path(d) / "a", D.ResultCache(Path(d) / "cache")
+        job = {"data": b"%PDF", "part": "P1", "package": "QFN"}
+        for k in ("check-a", "check-b"):
+            R.results.put(k, {"key": k, "via": "assistant", "message": {"k": k}})
+        assert CC.round_key(R, job, "check-a", "read", lambda m: True) == "check-a"
+        CC.keep_disagreed(R, job, "check-a", "read")
+        assert CC.round_key(R, job, "check-z", "read", lambda m: True) == "check-a"      # another key: judged as before
+        assert CC.round_key(R, job, "check-z", "read", lambda m: False) == "check-zr2"
+        CC.keep_disagreed(R, job, "check-b", "read")
+        try:
+            CC.round_key(R, job, "check-y", "read", lambda m: False)
+            raise AssertionError("a third read was asked")
+        except CC.Unavailable as e:
+            assert "a person" in str(e)
+        assert CC.round_key(R, dict(job, package="SOIC"), "check-y", "read", lambda m: False) == "check-y"
 
 
 @lite
@@ -117,7 +149,6 @@ def test_a_pin_drawing_read_that_disagreed_is_kept_too():
     """PD.confirm: the answer that disagreed with the symbol cannot be changed to match it."""
     from unittest import mock
     import ecadlib.pdf_render as PR
-    said = {"v": "disagreed"}
     with tempfile.TemporaryDirectory() as d:
         class R:
             cfg, model, effort, assistant = {}, "m", None, Path(d) / "a"
@@ -134,10 +165,9 @@ def test_a_pin_drawing_read_that_disagreed_is_kept_too():
         job = {"data": b"%PDF", "part": "P1"}
         ask = lambda name: PD.confirm(R(), job, {"symbol": {"pins": [{"num": "1", "name": name}]}}, "ic", [])
         with mock.patch.multiple(PD, pages=lambda *a, **k: [1], parse=lambda m: {},
-                                 judge=lambda *a, **k: {"status": said["v"]}), \
+                                 judge=lambda rd, pins, *a, **k: {"status": "disagreed" if pins == [("1", "A")] else "agreed"}), \
                 mock.patch.object(PR, "render_png", lambda *a: b"png"):
             assert ask("A")["status"] == "disagreed"
             assert (DA.folder(R.assistant, dict(job, key=R.asked[0])) / DA.COMPARED).is_file()
-            said["v"] = "agreed"
             ask("B")                                     # the symbol's pins corrected: asked again, under a new key
             assert R.asked[1] == R.asked[0] + "r2", R.asked

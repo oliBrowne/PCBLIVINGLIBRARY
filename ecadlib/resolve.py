@@ -463,26 +463,39 @@ def _write(item, kind, cid, src, base, pin_map=None, others=None):
     return rec
 
 
-def _assistant_picks(it, state, items, halves, rewritten, gated, approve):
+def _plain_map(pm):
+    """A pin map without the pairs that map a number to itself (None: nothing is mapped)."""
+    return {a: b for a, b in (pm or {}).items() if str(a) != str(b)} or None
+
+
+def _assistant_picks(it, state, items, halves, rewritten, gated, approve, base, was):
     """After a pick was applied: an assistant's (approve False) holds the part for a person, and so does each part whose
     symbol file it rewrote (`rewritten`), unless change control holds that one already; a person's pick ends such a
-    hold on every part that now uses it. In the plan and in the build record, so a re-run keeps it."""
+    hold on every part that now uses it. In the plan and in the build record, so a re-run keeps it. A pick that wrote the
+    same file changes no other part and leaves a ready part ready. was: {part: (status, {half: file hash})} before."""
+    from .rebuild import norm_sha
     held = {r["part"] for r in gated if r["action"] == "hold"}
-    for i in [it] + [i for i in items if i["name"] in rewritten and i["name"] not in held]:
+    others = [i for i in items if i is not it and i["name"] in rewritten and i["name"] not in held] \
+        if "symbol" in halves else []
+    pick = {k: HL.assistant_pick(k, {"source": it["source"][k], "pin_map": it[k].get("pin_map")}) for k in halves}
+    for i in [it] + others:
         st = (state or {}).get(i["name"])
         for k in halves if i is it else ["symbol"]:
+            status, sha = was[i["name"]]
+            if not approve and sha.get(k) and sha[k] == norm_sha(base / i[k]["file"]) and (i is not it or status == "ready"):
+                continue
             for e in (i, st):
                 if e is None:
                     continue
                 verify = [v for v in e.get("verify") or []
                           if (HL.ASSISTANT_PICK.match(str(v)) or [None, None])[1] != k]
                 if not approve:
-                    verify.append(HL.assistant_pick(k, {"source": it["source"][k], "pin_map": it[k].get("pin_map")}))
+                    verify.append(pick[k])
                 if verify or "verify" in e:
                     e["verify"] = verify
             if st is not None and st.get(k):
                 st[k].pop("chosen_by", None)
-                if not approve:
+                if not approve and i is it:           # (another part built onto the file again gets this record's copy)
                     st[k]["chosen_by"] = "assistant"
 
 
@@ -510,7 +523,7 @@ def choose(plan, part, kind, candidate_id, base=None, src=None, pin_map=None, us
         done.append(("symbol", sid, pin_map))
     if not approve:                            # picking again what the part has changes nothing: not whose pick it is,
         same = [d for d in done if (it.get("source") or {}).get(d[0]) == d[1] and it[d[0]].get("file")    # nor a hold
-                and (base / it[d[0]]["file"]).is_file() and (it[d[0]].get("pin_map") or None) == (d[2] or None)]
+                and (base / it[d[0]]["file"]).is_file() and _plain_map(it[d[0]].get("pin_map")) == _plain_map(d[2])]
         done = [d for d in done if d not in same]
     state_f = base / "librarian_state.json"
     state = json.loads(state_f.read_text(encoding="utf-8")) if state_f.exists() else None
@@ -519,6 +532,9 @@ def choose(plan, part, kind, candidate_id, base=None, src=None, pin_map=None, us
                                                              f"{AL.file_stem(it[k]['ref'])}.{'SchLib' if k == 'symbol' else 'PcbLib'}", base).replace(os.sep, "/")]
     shared = shared_with(kind) if kind == "symbol" and done else []
     rewritten = {n for k, _, _ in done if k == "symbol" for n in shared_with(k)}   # parts whose symbol file this overwrites
+    from .rebuild import norm_sha
+    was = {i["name"]: (i.get("status"), {k: norm_sha(base / i[k]["file"]) for k in KINDS if i[k].get("file")})
+           for i in items if i is it or i["name"] in rewritten}
     others = {}                                # the other parts' footprint files: shared only with the same pads
     for i in items:
         f = i is not it and (i.get("footprint") or {}).get("file")
@@ -579,7 +595,7 @@ def choose(plan, part, kind, candidate_id, base=None, src=None, pin_map=None, us
         for e in (it, (state or {}).get(part)):
             if e is not None:
                 RC.clear_doubts(e, it["source"], halves)
-        _assistant_picks(it, state, items, halves, rewritten, gated, approve)
+        _assistant_picks(it, state, items, halves, rewritten, gated, approve, base, was)
     if state is not None:                      # the build record first: the release check reads its holds from the file
         write_text_atomic(state_f, json.dumps(state, indent=2))
     RC.apply([it] + [i for i in items if i["name"] in rewritten], base)   # the parts sharing the overwritten file are
