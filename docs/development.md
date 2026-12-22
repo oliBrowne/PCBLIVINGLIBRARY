@@ -12,6 +12,8 @@ On this page:
 
 Tests: `python3 -m tests.test_ui` covers the workspace, web server, MCP server and CLI. `python3 -m tests.test_offline` covers the core modules. `python3 -m tests.test_footprints` checks generated footprints by part type against KiCad's library and the KLC rules.
 
+Holds: `tests/test_hold_matrix.py` has a row for each reason that can hold a part: a good part, which is released, and the same part with one thing wrong, which is held for that reason. `tests/test_hold_lifts.py` runs the checks that lift a hold, with a right and a wrong input each. A new hold needs a row (the test fails until it has one or says why not); the top of the file shows how to write it.
+
 Requirements: Python 3.10 or later (tested on 3.11 and 3.13) with `requests`, `pandas`, `openpyxl`, `jsonschema`, `olefile`, `xlrd`, `pypdf` and `pypdfium2` (and `tomli` on Python 3.10), which pip installs. `pypdf` and `pillow` are optional extras. `easyeda2kicad` was installed only so its source could be read for the endpoints; nothing imports it at runtime.
 
 ```
