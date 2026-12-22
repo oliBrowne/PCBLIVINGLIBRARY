@@ -335,7 +335,9 @@ def test_launcher_serves_restarts_in_a_new_workspace_and_is_single_instance():
             for _ in range(50):
                 time.sleep(0.1)
                 try:
-                    if _call(port, "GET", "/api/setup")[1]["workspace"] == str((d / "two").resolve()):
+                    # (stop() takes the run file away first: until the old server is down, a call without its key gets 401)
+                    st, j = _call(port, "GET", "/api/setup")
+                    if st == 200 and j["workspace"] == str((d / "two").resolve()):
                         break
                 except OSError:
                     pass
