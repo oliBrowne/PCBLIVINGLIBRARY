@@ -113,6 +113,9 @@ def build_request(images, part, package, model, effort):
     return {"content-type": "application/json", "anthropic-version": D.API_VERSION}, body
 
 
+RADIUS = re.compile(r"(?<![A-Za-z])R\s*(\d+(?:[.,]\d+)?|[.,]\d+)")      # "R 1,8", "2x R1.8", "(R0.05) TYP"
+
+
 def _number(x):
     """A printed number as a float; None for "" and for text that is not one number."""
     if isinstance(x, bool) or x is None:
@@ -145,7 +148,14 @@ def parse(msg, page_list=()):
                 raise Unavailable("the look at the drawing has a drawing of the wrong shape")
             dims = []
             for x in d["dims"]:
-                if not isinstance(x, dict) or x.get("kind") not in KINDS or x.get("sure") is False:
+                if not isinstance(x, dict) or x.get("kind") not in KINDS:
+                    continue
+                r = RADIUS.search(str(x.get("text") or "")) if x["kind"] == "other" else None
+                if r:                                 # kept when it was hard to read too: it says a pad is no rectangle
+                    dims.append({"value": _number(x.get("value")) or _number(r[1]), "min": None, "max": None, "kind": "other",
+                                 "axis": x.get("axis"), "text": str(x["text"]), "radius": True})
+                    continue
+                if x.get("sure") is False:
                     continue
                 v = {k: _number(x.get(k)) for k in ("value", "min", "max")}
                 if any(q is not None for q in v.values()):

@@ -329,6 +329,13 @@ def _swap_fits(pads, drawing):
     return check(other, drawing, swapped=True)["status"] == "agrees"
 
 
+def _cut_out(pads, drawing):
+    """Does the drawing print a radius too large for a rounded corner or a round end of any of these pads (more than half of
+    its short side)? Then the maker's copper is no rectangle, however well its size and place fit."""
+    half = max(min(p["s"]) for p in pads) / 2
+    return any(d.get("radius") and (d.get("value") or 0) > half + TOL for d in drawing.get("dims") or ())
+
+
 def _uneven(pads):
     """Has a four-sided land more pads on two sides than on the other two (6 + 4 read as 4 + 6 is the same copper turned)?"""
     across = [p["s"][0] > p["s"][1] for p in pads if not p["ep"]]
@@ -352,6 +359,8 @@ def check(pads, drawing, swapped=False):
     _, _, turned, differ, unsure = best
     if not differ and not unsure and not swapped and _swap_fits(pads, drawing):
         unsure = ["which way round the pads lie: with length and width swapped they fit the drawing too"]
+    if not differ and _cut_out(pads, drawing):
+        unsure = ["the maker's pads have a cut-out, these are plain ones"]
     if differ:
         return {"status": "differs", "why": [_said(d, pads, turned) for d in differ], "off": _off(differ, pads)}
     if unsure or not n and not drawing.get("generic"):

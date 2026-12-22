@@ -478,6 +478,27 @@ def test_uneven_rows_that_fit_only_turned_are_held_for_a_read():
     assert v["status"] == "maker" and v["turned"] is True and KL.judge_read(v)[0] == KL.HELD
 
 
+def cut_look(text="R 1,8", value="1.8", sure=True, unit="mm", kind="other"):
+    d = lambda kind, axis, value, text, sure=True: {"kind": kind, "axis": axis, "value": value, "min": "", "max": "", "text": text,
+                                                    "sure": sure}
+    land = {"page": 1, "title": "land pattern", "unit": unit, "for_part": "yes", "generic": False, "pads_drawn": 2, "dims": [
+        d("pad_size", H, "2.0", "2,0"), d("pad_size", V, "5.3", "5,3"), d("centres", H, "4.0", "4,0"), d(kind, None, value, text, sure)]}
+    msg = {"stop_reason": "end_turn", "content": [{"type": "text", "text": json.dumps({"lands": [land], "outlines": []})}]}
+    return dict(DR.parse(msg, [1]), status="read")
+
+
+def test_pads_with_a_round_cut_out_are_not_plain_rectangles():
+    """An inductor's two pads with R 1.8 cut out of their inner sides (review of #488): the size and the place are right,
+    the copper is a quarter too much."""
+    from ecadlib import kicad_land_check as KL
+    two = [pad(x, 0, 2.0, 5.3) for x in (-2, 2)]
+    for look in (cut_look(), cut_look(sure=False), cut_look(value=""), cut_look(text="2x R1.8", value=""), cut_look(sure=False, value="")):
+        v = DC.verdict(two, look)
+        assert v["status"] == "unproven" and "cut-out" in v["why"][0] and KL.judge_read(v)[0] == KL.HELD, look
+    for look in (cut_look("(R0.05) TYP", "0.05"), cut_look("R1.0", "1.0"), cut_look("4 x 1.8 REF", "1.8")):
+        assert DC.verdict(two, look)["status"] == "maker", look                          # rounded corners, round ends, no radius
+
+
 if __name__ == "__main__":
     import sys
     from tests import run_all
