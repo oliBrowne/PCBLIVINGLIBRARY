@@ -478,6 +478,21 @@ def test_a_refused_case_text_is_told_from_an_empty_one():
     assert SP.case_refused("1206 (3216 Metric), Concave", "RES ARRAY 4 RES 10K OHM 1206")
 
 
+def test_a_listing_of_any_length_is_read_at_once():
+    # 100,000 characters took the patterns over 20 s each; a case text that long is no case, and never "no case text"
+    import time
+    from ecadlib import stdparts as SP
+    start = time.perf_counter()
+    for unit in ("1206 ", "1206 0805 ", "0805 x ", "(2 Leads "):
+        long = (unit * 100000)[:100000]
+        assert SP.case_text(long) == "" and SP.case_refused(long), unit
+    for gap in (" ", "\n"):
+        assert SP.case_refused("1206 (3216 Metric)" + gap * 100000 + ", 4 PC Pad") == "1206 (3216 Metric) , 4 PC Pad"
+        assert SP.case_text("1206" + gap * 100000 + "(3216 Metric)") == "1206 (3216 Metric)"
+    _notes("local:mylib:SOT23", "Transistors", None, "XQ340", row={"src_package": ("TO " * 100000)[:100000]})
+    assert time.perf_counter() - start < 30
+
+
 # (land with two pads, the part search's description): more than one element or more than two terminals
 MANY = [("R_1206_3216Metric", "RES ARRAY 4 RES 10K OHM 1206"), ("R_0603_1608Metric", "Resistor Networks & Arrays 10K 5% 4 resistors 0603"),
         ("R_0603_1608Metric", "10k 4 62.5mW 5% 0603x4 ROHS"), ("R_2512_6332Metric", "RES 0.01 OHM 1% 1W 2512 4-terminal Kelvin"),

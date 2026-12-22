@@ -2672,6 +2672,7 @@ PLAIN_CHIP_CASE = re.compile(r"(?i)\d{4,5}\s*\(\d{4,5}\s*Metric\)")
 # the size written the other way round beside it ('1206 (3216 Metric), 0612', '0805 (2012 Metric), 0508'): the terminals
 # are on the long sides, another land
 TURNED_CHIP = re.compile(r"(?<![\d.])(\d\d)(?!\1)(\d\d)(?![\d.]).*(?<![\d.])\2\1(?![\d.])")
+CASE_MAX = 200                  # a longer text is no case (DigiKey's longest is under 100), and TURNED_CHIP is slow on one
 TAB_LEADS = re.compile(r"(?i)\s*\(\s*\d+\s*(?:straight\s*)?leads?\s*\+\s*tab\s*\)")   # 'TO-252-3, DPAK (2 Leads + Tab), SC-63'
 # what a part search's description says of a part that is more than one element between two end terminals: an array or
 # network, a dual, 4 RES, 2LN (a choke's two lines), a feed-through, 4-terminal / Kelvin, two colours in one LED, a bridge
@@ -2711,7 +2712,9 @@ def case_text(text, desc=""):
     same source's description of a one-element part ('PTC RESET FUSE 6V 500MA 1206': a fuse, PTC or thermistor) and
     nothing else in the text ('1206 (3216 Metric), Concave' only) it is that chip's plain land; an array's ('RES ARRAY
     4 RES'), another kind's or no description keeps it unused."""
-    t = str(text or "").strip()
+    t = " ".join(str(text or "").split())
+    if len(t) > CASE_MAX:
+        return ""
     if AXIAL_OUTLINE.search(t):                           # 'DO-204AL, DO-41, Axial': the outline is axial by its name;
         t = re.sub(r"(?i),?\s*\baxial\b", "", t).strip(" ,")   # the word says nothing more ('Axial' alone still names none)
     plain = CASE_SHAPE.sub("", t)
@@ -2734,7 +2737,9 @@ def case_refused(text, desc=""):
     for a text that names a case or says nothing ('', '-', 'SMD', a bare 'SMB'). A refusal is an answer: it must never
     arrive as "no case text", or the size in the same listing's description confirms the plain land it refuses (audit
     2026-12-21, P15). A tab package's '(2 Leads + Tab)' says what the tables know."""
-    t = str(text or "").strip()
+    t = " ".join(str(text or "").split())
+    if len(t) > CASE_MAX:
+        return t[:CASE_MAX]
     if not (CASE_EXTRA.search(t) or TURNED_CHIP.search(t)) or case_text(t, desc) or case_text(TAB_LEADS.sub("", t), desc):
         return ""
     return t

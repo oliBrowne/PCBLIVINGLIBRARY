@@ -1314,7 +1314,7 @@ def package_clash(st, item, ln, row, kind):
     texts = [("BOM footprint", ln.get("footprint")), ("BOM description", ln.get("description")),
              ("BOM value", ln.get("value")), ("part search package", row.get("src_package")),
              (_lcsc_words(ln), row.get("src_lcsc")), ("part search description", row.get("src_description"))]
-    texts = [(w, str(t).strip()) for w, t in texts if str(t or "").strip()]
+    texts = [(w, str(t).strip()[:4000]) for w, t in texts if str(t or "").strip()]   # (as long as a BOM description may be)
     mpn = _par(item).get("Manufacturer Part Number", "")
     # the maker's ordering code names a package too (MD.ic_package), for a no-lead land as well: a QFN built for TI's
     # suffix PW, a TSSOP (audit 2026-12-21, REL-2)
