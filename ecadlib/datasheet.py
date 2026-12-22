@@ -4738,7 +4738,7 @@ def datasheet_urls(item=None, ln=None, row=None, found=None):
     LCSC's datasheet URL pattern for the part's LCSC number, then the maker's own URL patterns (MAKER_URLS, maker_links).
     A link to another maker's site (often the KiCad symbol's) comes after all of them (other_makers).
     A link only a BOM uploaded over MCP gives (item["bom_from"], librarian.run) says so (ds_assistant.BOM_LINK), and
-    comes last when it is on neither the maker's nor a distributor's site."""
+    comes after the part's other links when it is on neither the maker's nor a distributor's site."""
     from . import ds_assistant as DA
     par = {p["name"]: p["value"] for p in (item or {}).get("parameters", [])}
     fd = (found or {}).get("datasheet") or ("", "")
@@ -4757,11 +4757,14 @@ def datasheet_urls(item=None, ln=None, row=None, found=None):
     if ";" not in str((row or {}).get("src_makers") or ";"):   # the part search's only maker of this MPN counts too
         makers.append(row["src_makers"])
     from . import maker_links as ML
-    cands += maker_urls(mpn, makers, given) + ML.urls(mpn, makers, given)
+    uploaded = (item or {}).get("bom_from") == "assistant"     # (the plan's own two parameters hold the BOM's link as well)
+    bom = ("BOM", "LCSC datasheet link", "plan Datasheet")
+    # an uploaded BOM's link gives no file name to look for in a maker's folder: that would be its link by another door
+    seen_by = [str(u or "").strip() for u, w in cands if not (uploaded and w in bom)]
+    cands += maker_urls(mpn, makers, given) + ML.urls(mpn, makers, seen_by)
     cands = [(clean_url(u), w) for u, w in cands]
-    if (item or {}).get("bom_from") == "assistant":    # (the plan's own two parameters hold the BOM's link as well)
-        bom = ("BOM", "LCSC datasheet link", "plan Datasheet")
-        known = {api_url(u) for u, w in cands if u and w not in bom}
+    if uploaded:                                       # (a guess that gives the same address vouches for nothing)
+        known = {api_url(u) for u, w in cands if u and w not in bom and not ML.guessed(w)}
         cands = [(u, DA.BOM_LINK if w in bom and api_url(u) not in known else w) for u, w in cands]
     cands = [(u, f"{w}{OTHER_MAKER}" if other_makers(u, makers) else w) for u, w in cands]      # (keeps BOM_LINK in it)
     cands.sort(key=lambda c: 2 if DA.BOM_LINK in str(c[1]) and not DA.vouched_site(c[0], maker) else str(c[1]).endswith(OTHER_MAKER))
