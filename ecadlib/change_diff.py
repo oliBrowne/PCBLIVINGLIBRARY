@@ -17,8 +17,9 @@ Classes, most severe first (default policy in brackets, see change_gate.POLICY):
                   copper besides the pads on any copper layer (track, arc, fill, region, text, via, copper zone):
                   it can join two pads                                                                          [hold]
   geometry-major  a pad moved, rotated, changed side, drill, copper offset, copper layers or paste / mask on-off
-                  (also all paste windows over a pad gone); a pad size changed beyond SIZE_MINOR; pad shape changed
-                  (other than square <-> rounded corners); custom pad copper shape; zone connection; keep-outs;
+                  (its own paste opening and the windows over it are one: PASTE_KEEP); a pad size changed beyond
+                  SIZE_MINOR; pad shape changed (other than square <-> rounded corners); copper round an unplated hole
+                  added or gone; custom pad copper shape; zone connection; keep-outs;
                   Edge.Cuts; KiCad assembly flags (exclude_from_bom, dnp ...); the footprint changed
                   to another land pattern; the 3D model's origin or rotation moved                              [hold]
   geometry-minor  pad size within SIZE_MINOR, corner rounding, paste / mask margins and windows, courtyard, inner-layer
@@ -820,9 +821,8 @@ def _pad(a, b, out, origin=None, pads=None, peers=None):
                f"{_f(round(cut[2], 4))} mm)" if cut else "")
         _chg(out, "geometry-minor" if minor and not cut else "geometry-major", "footprint", what, [a["w"], a["h"]],
              [b["w"], b["h"]], f"{what} size {_f(a['w'])} x {_f(a['h'])} -> {_f(b['w'])} x {_f(b['h'])} mm{gap}")
-    for k, label in (("paste", "solder paste"), ("mask", "solder mask opening")):
-        if a.get(k) is not None and b.get(k) is not None and bool(a[k]) != bool(b[k]):
-            _chg(out, "geometry-major", "footprint", what, a[k], b[k], f"{what} {'has' if b[k] else 'lost'} its {label}")
+    if a.get("mask") is not None and b.get("mask") is not None and bool(a["mask"]) != bool(b["mask"]):
+        _chg(out, "geometry-major", "footprint", what, a["mask"], b["mask"], f"{what} {'has' if b['mask'] else 'lost'} its solder mask opening")
     for k, label in (("paste_margin", "paste margin"), ("mask_margin", "mask margin")):
         if _ne(a.get(k) or 0.0, b.get(k) or 0.0, TOL["noise"]):
             _chg(out, "geometry-minor", "footprint", what, a.get(k), b.get(k), f"{what} {label} {_f(a.get(k))} -> {_f(b.get(k))} mm")
@@ -903,13 +903,34 @@ def _box(p):
     return ((p["x"] or 0) - hw, (p["y"] or 0) - hh, (p["x"] or 0) + hw, (p["y"] or 0) + hh)
 
 
-def _pasted(p, windows):
-    """A surface pad gets solder paste: its own, or a paste window over it (an exposed pad's split paste)."""
-    if p.get("paste"):
-        return True
-    b = _box(p)
-    return bool(b) and any(w == "paste" and box and box[0] < b[2] and box[2] > b[0] and box[1] < b[3] and box[3] > b[1]
-                           for w, box in windows or [])
+PASTE_KEEP = 0.63        # the share of its solder paste a pad must keep: a paste ratio down by 0.1 (_pad_settings) leaves 0.8 x 0.8
+
+
+def _paste_area(p, windows):
+    """The solder paste a surface pad gets, in mm2: its own opening, or the paste windows over it (an exposed pad's split
+    paste, a paste ratio)."""
+    b, m = _box(p), p.get("paste_margin") or 0.0
+    if b and p.get("paste"):
+        windows = [("paste", b := (b[0] - m, b[1] - m, b[2] + m, b[3] + m))]
+    return sum(max(0.0, min(b[2], x[2]) - max(b[0], x[0])) * max(0.0, min(b[3], x[3]) - max(b[1], x[1]))
+               for x in {tuple(x) for w, x in windows or [] if w == "paste" and x}) if b else 0.0
+
+
+def _paste(a, b, wa, wb, out):
+    """A pad's paste taken away, given, or changed from its own opening to windows and back. (Another margin of its own opening,
+    and other windows, are said by themselves.)"""
+    if a["side"] not in ("F", "B") or b["side"] not in ("F", "B") or a.get("paste") and b.get("paste"):
+        return
+    what, u, v = f"pad {a['num'] or '(unnumbered)'}", _paste_area(a, wa), _paste_area(b, wb)
+    if u and not v:
+        text = f"{what} lost its solder paste" if a.get("paste") else f"{what} has no solder paste now (its paste windows were removed)"
+    elif v and not u and b.get("paste"):
+        text = f"{what} has its solder paste"
+    elif u and bool(a.get("paste")) != bool(b.get("paste")) and min(u, v) < PASTE_KEEP * max(u, v):
+        text = f"{what} gets {100 * v / u:.0f} % of the solder paste it had"
+    else:
+        return
+    _chg(out, "geometry-major", "footprint", what, a.get("paste"), b.get("paste"), text)
 
 
 def _footprint(o, n, out):
@@ -941,10 +962,7 @@ def _footprint(o, n, out):
             origin = None
         for a, b in pairs:
             _pad(a, b, sub, origin, po, pairs)
-            if a["side"] in ("F", "B") and b["side"] in ("F", "B") and not a.get("paste") and not b.get("paste") and \
-                    _pasted(a, fo.get("windows")) and not _pasted(b, fn.get("windows")):
-                _chg(sub, "geometry-major", "footprint", f"pad {a['num'] or '(unnumbered)'}", True, False,
-                     f"pad {a['num'] or '(unnumbered)'} has no solder paste now (its paste windows were removed)")
+            _paste(a, b, fo.get("windows"), fn.get("windows"), sub)
     if fo.get("windows") != fn.get("windows"):
         _chg(sub, "geometry-minor", "footprint", "windows", len(fo.get("windows") or []), len(fn.get("windows") or []),
              f"paste / mask windows changed ({len(fo.get('windows') or [])} -> {len(fn.get('windows') or [])})")

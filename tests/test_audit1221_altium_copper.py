@@ -696,6 +696,36 @@ def test_a_pad_with_an_unplated_hole_at_its_centre_can_be_compared(tmp_path):
             assert not [c for c in CD.diff(a, b) if c["area"] == "footprint"], pad
 
 
+@lite
+def test_the_paste_a_pad_gets_is_compared_not_how_it_is_written(tmp_path):
+    """A paste ratio is a window over the pad in Altium and one number in KiCad: 81 % left on every size of pad is a warning, as the
+    same paste margin is; a pad that loses a third of its paste is held."""
+    from ecadlib import change_diff as CD
+    lay = '(layers "F.Cu" "F.Paste" "F.Mask")'
+    pad = lambda size, ratio=None: f'(pad "9" smd rect (at 0 0) (size {size}) {lay}' + (f" (solder_paste_margin_ratio {ratio}))" if ratio else ")")
+    split = lambda n, size: '(pad "9" smd rect (at 0 0) (size 2 1) (layers "F.Cu" "F.Mask"))' + "".join(
+        f'(pad "" smd rect (at {x} 0) (size {size} 0.8) (layers "F.Paste"))' for x in (-0.5, 0.5)[:n])
+
+    def worst(old, new, altium=True):
+        """The class of the change in both tools, and what is said of pad 9."""
+        got = []
+        for t in (old, new):
+            _read_back(tmp_path, _fp(*_PINS, t))
+            got.append((_finger(_fp(*_PINS, t)), _finger(file=tmp_path / "X.PcbLib")))
+        changes = [CD.diff(a, b) for a, b in zip(*got)]
+        return [CD.worst(c) for c in changes], [c["text"] for cs in changes for c in cs if "of the solder paste" in c["text"] or "solder paste now" in c["text"]]
+    for size in ("0.3 1.5", "0.8 0.95", "5 3"):
+        for ratio in ("-0.05", "-0.1"):
+            for old, new in ((pad(size), pad(size, ratio)), (pad(size, ratio), pad(size))):
+                assert worst(old, new) == (["geometry-minor"] * 2, []), (size, ratio, worst(old, new))
+        classes, said = worst(pad(size), pad(size, "-0.2"))
+        assert classes == ["geometry-major"] * 2 and "pad 9 gets 36 % of the solder paste it had" in said, (size, classes, said)
+    assert worst(pad("2 1"), split(2, 0.9)) == (["geometry-minor"] * 2, [])            # one opening -> two windows, 72 %
+    classes, said = worst(pad("2 1"), split(1, 0.9))
+    assert classes == ["geometry-major"] * 2 and said == ["pad 9 gets 36 % of the solder paste it had"] * 2, (classes, said)
+    assert worst(split(2, 0.9), split(0, 0))[0] == ["geometry-major"] * 2
+
+
 # ---------------------------------------------------------------- T15: a ball map that is not the package's is held where the grid can show it
 def _grid(n, names=None, half=False):
     """An n x n ball grid as ecadlib builds it, its balls renamed; half: every second row shifted by half a pitch."""
