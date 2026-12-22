@@ -556,7 +556,7 @@ def several_values(cat, value):
     toks = [x for x in (tok.strip(".,") for tok in _SPLIT.split(_BETWEEN.sub(" ", _GLUE_UNIT.sub("", t)))) if x]
     m = re.search(r"(?<![\w.,])(\d+),(\d+)(?![\d.,])", t)     # '120,10k': no value has four digits, so no decimal comma
     if m and len((m.group(1) + m.group(2)).strip("0")) > 3 and not two_readings(t[m.start():]):
-        return m.group(1), re.split(r"[\s;/(]", t[m.start(2):])[0]
+        return m.group(1), re.split(r"[\s;,/(]", t[m.start(2):])[0]
     r47 = bool(re.match(r"R\d", t))                       # 'R47' is a value when the cell starts with one, else a designator
     vals = [(x, read(x)) for i, x in enumerate(toks) if (r47 or not re.fullmatch(r"R\d+", x))
             and not (i and re.fullmatch(r"[2-5]\d{3}[kK]", x))]                       # 'NTC 10k 3950K'
