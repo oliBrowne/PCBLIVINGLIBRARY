@@ -264,9 +264,8 @@ def same_name(ours, want, mine, theirs, strict=False):
 
 
 def _bars_kept(ours, want, mine, theirs):
-    """RD/SCLK for ~{RD}/SCLK lost a bar, though the whole name is active low in neither."""
-    return max(ours.count("/"), want.count("/")) < 1 or "~{" not in ours + want or ours.count("~{") == want.count("~{") \
-        or _marks_agree(ours, want, mine, theirs)
+    """RD/SCLK for ~{RD}/SCLK, or VCC_LO for ~{VCC}_LO, lost a bar, though the whole name is active low in neither."""
+    return "~{" not in ours + want or ours.count("~{") == want.count("~{") or _marks_agree(ours, want, mine, theirs)
 
 
 def _marks_agree(ours, want, mine, theirs):
@@ -330,6 +329,9 @@ def _pin_facts(read, truth, add):
     by = {n: "hand" if n in seen else "kicad" for n in want}
     nums_by = "hand" if h.get("pins_all") else "kicad"
     top = max((int(n) for n in want if n.isdecimal()), default=0)
+    # a bridge drawn without numbers: either end may be pin 1, but its two ends never read the same sign
+    ends = sorted((n for n, v in seen.items() if {plain(x) for x in v} == {"+", "-"}), key=_natural)
+    end = ends[1] if len(ends) == 2 else None
     for n in sorted(want, key=_natural):
         if n in mine:
             add("pin_number", n, "right", n, n, by[n])
@@ -357,6 +359,8 @@ def _pin_facts(read, truth, add):
             other = [m for m in want if m != n and plain(want[m][0]) == plain(mine[n]) and plain(want[m][0]) != plain(name)
                      and not (m in mine and plain(mine[m]) == plain(mine[n]))]
             how = "" if other else how
+        if how and n == end and plain(mine[n]) == plain(mine.get(ends[0], "")):
+            how = ""
         add("pin_name", n, "right" if how else "wrong" if by[n] == "hand" else "disputed", mine[n], name, by[n], how)
     for n in sorted(set(mine) - set(want), key=_natural):
         nm = S.norm_name(mine[n])
@@ -398,10 +402,13 @@ def _dim_is(got, want, tol):
     bound both give must agree)."""
     if isinstance(want, list):
         return want[0] - tol <= _mid(got) <= want[1] + tol
-    if isinstance(want, (int, float)):
-        g = _nums(got)
-        return min(g.values()) - tol <= want <= max(g.values()) + tol
-    both = set(_nums(got)) & set(want)
+    g = _nums(got)
+    if isinstance(want, (int, float)):                    # inside the read's own range, one no wider than a tolerance
+        lo, hi = min(g.values()), max(g.values())
+        return lo - tol <= want <= hi + tol and hi - lo <= max(0.2 * want, 4 * tol)
+    both = set(g) & set(want)
+    if "nom" in g and "nom" not in both and not min(want.values()) - tol <= g["nom"] <= max(want.values()) + tol:
+        return False
     if both:
         return all(abs(got[k] - want[k]) <= tol for k in both)
     return min(want.values()) - tol <= _mid(got) <= max(want.values()) + tol

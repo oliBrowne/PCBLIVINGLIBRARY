@@ -39,6 +39,25 @@ def test_a_sign_is_a_name():
     assert got(read([("1", "~"), ("2", "~")]), t)["pin_name", "1"] == "wrong"
 
 
+def test_a_bridges_two_ends_are_opposite():
+    t = truth(hand={"pins": {"1": ["-", "+"], "2": ["~"], "3": ["~"], "4": ["+", "-"]}, "pins_all": True})
+    for a, b, want in (("+", "-", ["right"] * 2), ("-", "+", ["right"] * 2), ("+", "+", ["right", "wrong"])):
+        v = got(read([("1", a), ("2", "~"), ("3", "~"), ("4", b)]), t)
+        assert [v["pin_name", "1"], v["pin_name", "4"]] == want, (a, b)
+
+
+def test_a_bar_over_part_of_a_name():
+    assert not X.same_name("VCC_LO", "~{VCC}_LO", ["VCC_LO"], ["~{VCC}_LO"], strict=True)
+
+
+def test_a_wide_range_or_a_wrong_nominal_is_not_right():
+    for g, w in (({"min": 5, "max": 40}, 35.0), ({"min": 6.9, "nom": 9, "max": 9}, 7.0),
+                 ({"min": 4.8, "nom": 9.9, "max": 5.0}, {"min": 4.8, "max": 5.0})):
+        assert not X._dim_is(g, w, 0.05), (g, w)
+    for g, w in (({"min": 6.9, "max": 7.1}, 7.0), ({"nom": 7}, 7.0), ({"max": 35.0}, 35.0), ({"nom": 4.9}, {"min": 4.8, "max": 5.0})):
+        assert X._dim_is(g, w, 0.05), (g, w)
+
+
 def test_kicad_only_confirms_hand_decides():
     k = truth(pins=[["1", "VDD"], ["2", "OUT"], ["3", "A"]])
     r = read([("1", "VCC"), ("2", "OUT"), ("4", "B")])
