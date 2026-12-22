@@ -689,6 +689,17 @@ def _own_column(lines, part):
     return None
 
 
+def _variant_unsaid(name, part, texts):
+    """The part's number goes on after the device's printed name with letters the PDF does not explain: an ABC6001R
+    (its supply pins exchanged) is given an ABC6001's column where the sheet names no R. No doubt when the letters are
+    a reel's T alone, or the number as ordered, up to its first mark, is printed in the PDF (an ordering table)."""
+    tail = re.match(r"[A-Z]*", re.sub(r"[^A-Z0-9\-/#+,. ]", "", str(part or "").upper())[len(name):]).group(0)
+    if tail in ("", "T"):
+        return False
+    whole = re.split(r"[\-/#+,. ]", str(part).upper())[0]
+    return not any(whole in str(t or "").upper() for t in texts.values())
+
+
 def _device_column(pdf_bytes, pins, kw):
     """Reader 2: the same check on the printed lines with the other devices' columns taken out (_own_column). Its
     verdict is about such a page only: an agreement there, or what this part's own column says otherwise."""
@@ -715,6 +726,10 @@ def _device_column(pdf_bytes, pins, kw):
         return None                                    # reader's own matter
     if v.get("status") != "agreed":                    # the column agrees, another page prints other numbers: an
         return _contradicted(v) if v.get("status") == "disagreed" or v.get("doubt") else None     # agreement refused
+    if _variant_unsaid(cut[v["page"]], kw["part"], PT.page_texts(pdf_bytes)):
+        return {"status": "unchecked", "page": v["page"], "refused": True, "doubt": True,
+                "why": f"page {v['page']}'s {cut[v['page']]} column agrees, but the PDF does not say what the letters after "
+                       f"{cut[v['page']]} in {kw['part']} stand for"}
     v["via"] = f"the page's printed lines, the {cut[v['page']]} column of its pin table (the header names one device per column)"
     return _one_table(texts, v, pins, kw.get("part")) or _held(pdf_bytes, v, pins, kw.get("part")) or v
 
@@ -725,7 +740,7 @@ _PROSE = re.compile(r"^\s*(?P<name>[A-Za-z~/#+\-][A-Za-z0-9_+\-/~#.]{0,15})\s*\(
                     r"(?:[" + _DASH + r"]\s*(?P<dev>[A-Z]{1,6}\d{2,}[A-Za-z0-9]*)\s*)?\)\s*:")
 _PROSE_ANY = re.compile(r"\(\s*Pins?\s+\d")              # any '(Pin 3' / '(Pins 3' on a line: an entry, read or not
 _LISTED = re.compile(r"^\s*(?P<num>\d{1,3})\s*[:.)]\s+(?P<name>[A-Za-z~/#+\-][A-Za-z0-9_+\-/~#.]*(?: [A-Za-z0-9_+\-/~#.]+){0,2})\s*$")
-_PIN_HEADING = re.compile(r"(?i)\bpins?\b")
+_PIN_HEADING = re.compile(r"(?i)^(?!.*\b(?:tests?|circuits?|fixture|board|socket)\b).*\bpins?\b")     # (a test circuit's own numbers)
 HEADING_ABOVE = 3         # printed lines: a numbered pin list starts at most this far under its 'Pin ...' heading
 
 
@@ -1270,6 +1285,12 @@ LINES, COLUMN, LISTS, PADS = ("the page's printed lines", "this part's column of
                               "a pin list in the text", "the text on the crystal's pads")
 
 
+# Off (stress test 2026-12-22): an agreement of the printed lines confirms nothing, only what they object to is heard. Of a
+# table with a number column per device their rows lose the dashes of the empty cells, so a read of the sister device's
+# column was confirmed (MCP6001R's for an MCP6001: the supply pins exchanged). On again when the column is tied to the part.
+LINES_CONFIRM = False
+
+
 def _held(pdf_bytes, v, pins, part, plain=False):
     """The guards every agreement with the PDF's text passes -> None when it stands, else the verdict in its place
     ('unchecked', marked refused): a table titled for another device (_another_devices), the marks printed on part
@@ -1354,7 +1375,10 @@ def check_pdf(pdf_bytes, pins, pin_count=None, part=None, package=(), blank=Fals
     if not pdf_bytes or v.get("status") != "unchecked" or v.get("doubt") or _numbers_only(pins):
         return v
     try:
-        said = [(LINES, _visual(pdf_bytes, pins, dict(kw))), (COLUMN, _device_column(pdf_bytes, pins, dict(kw))),
+        lines = _visual(pdf_bytes, pins, dict(kw))
+        if not LINES_CONFIRM and lines and lines.get("status") == "agreed":
+            lines = None
+        said = [(LINES, lines), (COLUMN, _device_column(pdf_bytes, pins, dict(kw))),
                 (LISTS, _pin_lists(pdf_bytes, pins, dict(kw))), (PADS, _crystal(pdf_bytes, pins, description))]
         return _together(said, bool(lifted)) or v
     except Exception:
