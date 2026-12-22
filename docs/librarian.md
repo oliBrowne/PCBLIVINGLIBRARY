@@ -491,28 +491,19 @@ A source independent of the guess is, for each kind of guess:
 
 * **Datasheet read:** the footprint must agree with the standard package the BOM or the part search (DigiKey / Mouser
   case text for this exact MPN) names (`crosscheck`), or with a second read of the same pages; a table entry picked by
-  the read's own package name does not count, so the second read is asked for such a part. Pads built from the maker's
-  recommended land need that land compared as well: with the numbers its drawing prints, or by the second read copying
-  the drawing (every pad, the tab and the thermal pad, and the numbers printed at them). Two agreeing reads do not count
-  when the BOM, the part search or the ordering code names another package than they took. The symbol must agree with
-  the pin table printed in the same PDF, read from its text layer with no model (`ecadlib.pin_text`): every named pin on
-  one line with its number, all in one column of one table. A table whose other columns number the same pins differently
-  (SOIC and SOT-23 columns, or a variant with swapped supplies) is not an agreement, because the text does not say which
-  column is this part's; nor is a table or drawing headed only for a sister part (MCP6001R for an MCP6001). A scanned
-  PDF never agrees. The package the read gives is also compared with the BOM line's own words, the part search's
-  listing, the maker's order code in the part number (TI's `PW`) and the ordering table in the same PDF: another family,
-  pin count or chip size than any of them holds the part, whichever land was built. Two names of one outline (SOT-25 and
-  SOT-23-5, SC-70 and SOT-323) are no contradiction, and a name ecadlib does not know says nothing.
-  case text for this exact MPN) names (`crosscheck`); a table entry picked by the read's own package name does not
-  count. A second read by a paid model that agrees counts too, with no flag, although by default the same model makes
-  both reads (`cross_check_model` names another). The symbol must agree with the pin table printed in the same PDF, read
-  from its text layer with no model
-  (`ecadlib.pin_text`): every named pin on one line with its number, all in one column of one table. A table whose other
-  columns number the same pins differently (SOIC and SOT-23 columns, or a variant with swapped supplies) is not an
-  agreement, because the text does not say which column is this part's. A scanned PDF never agrees. The package the
-  read gives is also compared with the BOM line's own words, the part search's listing, the maker's order code in the part
-  number (TI's `PW`) and the ordering table in the same PDF: another family, pin count or chip size than any of them
-  holds the part, whichever land was built. Two names of one outline (SOT-25 and SOT-23-5, SC-70 and SOT-323) are no
+  the read's own package name does not count, so the second read is asked for such a part. A second read by a paid
+  model that agrees counts with no flag, although by default the same model makes both reads (`cross_check_model`
+  names another). Pads built from the maker's recommended land need that land compared as well: with the numbers its
+  drawing prints, or by the second read copying the drawing (every pad, the tab and the thermal pad, and the numbers
+  printed at them). Two agreeing reads do not count when the BOM, the part search or the ordering code names another
+  package than they took. The symbol must agree with the pin table printed in the same PDF, read from its text layer
+  with no model (`ecadlib.pin_text`): every named pin on one line with its number, all in one column of one table. A
+  table whose other columns number the same pins differently (SOIC and SOT-23 columns, or a variant with swapped
+  supplies) is not an agreement, because the text does not say which column is this part's; nor is a table or drawing
+  headed only for a sister part (MCP6001R for an MCP6001). A scanned PDF never agrees. The package the read gives is
+  also compared with the BOM line's own words, the part search's listing, the maker's order code in the part number
+  (TI's `PW`) and the ordering table in the same PDF: another family, pin count or chip size than any of them holds
+  the part, whichever land was built. Two names of one outline (SOT-25 and SOT-23-5, SC-70 and SOT-323) are no
   contradiction, and a name ecadlib does not know says nothing.
 * **A land from your own library**, or one you saved in the workspace, is compared with the BOM line and the part search
   too, as far as its name says what it is: `R0603`, `RESC1608X55N`, `SOT23-3`, `SOIC8`, `SMA`. A chip size, package,
