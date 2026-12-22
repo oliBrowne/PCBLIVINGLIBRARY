@@ -970,11 +970,16 @@ def _titled(above):
     return next((ln.strip() + "\n" for ln in reversed(above) if PT._titled_for(ln)), "")
 
 
+def _chapter_off(line):
+    """A heading without its chapter's number: '6 Pin Configuration and Functions' is chapter 6, not a six-pin package."""
+    return re.sub(r"(?i)^\s*\d{1,2}(?:\.\d{1,2})*\.?\s+(?=(?:pins?|terminals?)\s+[a-z])", "", line)
+
+
 def _list_heading(above, part=None, package=()):
     """The heading over a pin list that says it is another package's or another device's ('PIN FUNCTIONS (SC-70)' or
     '(DCK)' for a SOT-23-5 part, 'PIN FUNCTIONS (XYZ6001U)' for an XYZ6001T), or ''. The nearest line above the list that
     speaks of pins and names one decides; with none, every line above that names a package names another one."""
-    lines = [ln.strip() for ln in reversed(above) if ln.strip()]
+    lines = [_chapter_off(ln.strip()) for ln in reversed(above) if ln.strip()]
     mine = _own_bodies(package)
 
     def other(ln):                                     # True: another's, False: this part's, None: it names neither
@@ -1649,7 +1654,7 @@ def _another_package(v, pins, package, page_text=""):
         if named:                                      # a column per package: the agreeing one, and those that print the same
             cells = [[set(PT._numbers(c)) for _, c in row] for row in cells if len(row) == width]
             said = set().union(*[_bodies(named[c][1]) for c in range(width) if all(r[c] == r[col] for r in cells)])
-        coded = [ln for ln in blocks[b][1] if _PIN_TITLE.search(ln) and PG.column_is(ln, None, package) is False] \
+        coded = [ln for ln in blocks[b][1] if _PIN_TITLE.search(ln) and PG.column_is(_chapter_off(ln), None, package) is False] \
             if not said else []                        # ('Pin Functions: DCK Package': another package by its maker's code)
         if not coded and (not said or said & mine):
             return None

@@ -86,3 +86,12 @@ def test_a_title_by_a_package_code_over_a_table_the_plain_reader_reads():
     assert _asked(flat, _table(flat, "Table 5-1. Pin Functions: DBV Package")) == "agreed"
     assert _asked(flat, _table(flat, "Table 5-1. Pin Functions: DCK Package")) != "agreed"
     assert _asked(flat, _table(flat, "Table 5-1. Pin Functions for TPS7D02")) != "agreed"
+
+
+def test_a_chapters_number_is_no_pin_count():
+    """'6 Pin Configuration and Functions' over a five-pin part's table is chapter 6 (TI's LMV321 sheet)."""
+    if not _has_pdfium():
+        return
+    flat = [("OUT", "1"), ("GND", "2"), ("NRFB", "3"), ("EN", "4"), ("IN", "5")]
+    for title in ("6 Pin Configuration and Functions", "6.1 Pin Functions"):
+        assert _asked(flat, _table(flat, title)) == "agreed" and _asked(SC70, _table(SC70, title)) == "agreed", title
