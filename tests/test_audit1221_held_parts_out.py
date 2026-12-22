@@ -279,6 +279,18 @@ def _pushed(plan, *extra):
     return {r["name"]: r["action"] for r in json.loads(rep.read_text(encoding="utf-8"))}
 
 
+def _move_pad(run, mm):
+    """Pad 1 of the released land moved by hand, in the Altium and the KiCad file alike."""
+    import re
+    from ecadlib import altium_lib as AL, stdparts as SP
+    land = AL.footprint_from_kicad(SP.build("R_0603_1608Metric")[0])
+    land["pads"][0]["x"] -= mm
+    AL.write_pcblib(run / "models/PcbLib/R_0603_1608Metric.PcbLib", [land])
+    for k in (run / "models").rglob("R_0603_1608Metric.kicad_mod"):
+        k.write_text(re.sub(r'(\(pad "1"[^(]*\(at )(-[\d.]+)', lambda m: f"{m[1]}{float(m[2]) - mm:.3f}",
+                            k.read_text(encoding="utf-8"), count=1), encoding="utf-8")
+
+
 @lite
 def test_rel12_an_altium365_plan_on_a_runs_models_holds_what_the_run_holds(tmp_path):
     ws, bom = _workspace(tmp_path / "ws")
@@ -407,21 +419,29 @@ def test_rel12_a_plan_json_the_librarian_did_not_write_changes_nothing(tmp_path)
 @lite
 def test_rel12_an_edit_the_run_has_not_settled_is_held_on_its_files(tmp_path):
     """A released land moved by hand in both tools' files passes the release check; the run's change control holds it."""
-    import re
-    from ecadlib import altium_lib as AL, stdparts as SP
     ws, bom = _workspace(tmp_path / "ws")
     run = _folder(ws, bom)
-    land = AL.footprint_from_kicad(SP.build("R_0603_1608Metric")[0])
     for moved, says in ((0, "ready"), (0.07, "held")):                       # saved again as it was, then changed
-        land["pads"][0]["x"] -= moved
-        AL.write_pcblib(run / "models/PcbLib/R_0603_1608Metric.PcbLib", [land])
-        for k in (run / "models").rglob("R_0603_1608Metric.kicad_mod"):
-            k.write_text(re.sub(r'(\(pad "1"[^(]*\(at )(-[\d.]+)', lambda m: f"{m[1]}{float(m[2]) - moved:.3f}",
-                                k.read_text(encoding="utf-8"), count=1), encoding="utf-8")
+        _move_pad(run, moved)
         plan, items, text = _a365(tmp_path, ws, bom, run / "models")
         assert items[RELEASED]["status"] == says, (moved, items[RELEASED], text)
     assert "change control: an edit not yet settled" in items[RELEASED]["hold_reasons"][0], items[RELEASED]
     assert _pushed(plan) == {RELEASED: "skip", HOLDS: "skip"}
+
+
+@lite
+def test_rel12_one_run_does_not_release_another_runs_file_of_the_same_name(tmp_path):
+    """The symbol is found in one run, the land in the other: the part goes only on the land its release was for."""
+    ws, bom = _workspace(tmp_path / "ws")
+    run, other = _folder(ws, bom), tmp_path / "other"
+    shutil.copytree(run, other)
+    (other / "models/SchLib/Resistor.SchLib").unlink()
+    for moved, says in ((None, "ready"), (0.07, "held")):
+        if moved:
+            _move_pad(other, moved)
+        plan, items, text = _a365(tmp_path, ws, bom, other / "models", run / "models")
+        assert Path(items[RELEASED]["footprint"]["file"]).parts[1] == "other", items[RELEASED]
+        assert items[RELEASED]["status"] == says, (moved, items[RELEASED], text)
 
 
 @lite

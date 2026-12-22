@@ -65,6 +65,10 @@ def _files(it, base="."):
     return [Path(base) / m["file"] for m in map(it.get, HALVES) if isinstance(m, dict) and m.get("file")]
 
 
+def _same(a, b):
+    return a.is_file() and b.is_file() and a.read_bytes() == b.read_bytes()
+
+
 def ecadlib_wrote(f):
     """ecadlib wrote this library file: its recipe or edit record is beside it (the librarian leaves one with each)."""
     from . import altium_native as AN
@@ -118,14 +122,18 @@ class Run:
         return "; ".join(f"{it['name']} is held: {M.explain(self.why(it)[0])['text']}" for it in users) or UNUSED
 
     def bars(self, it, files):
-        """Why a part of another plan may not go out on library files of this run, or None: the run released the same
-        part (its MPN, else its name) on files of these names."""
+        """Why a part of another plan may not go out on library files, or None: this run released the same part (its MPN,
+        else its name) on them. files: {library file: the run it is from}. A file of this run is known by its name
+        (Altium may have written a package's libraries again), one of another run must be the same file byte for byte."""
         from . import messages as M
         from .change_gate import mpn_of
         key = lambda p: mpn_of(p.get("parameters")) or str(p.get("name")).casefold()
-        named = lambda p: {f.name.lower() for f in _files(p)}
+
+        def on_these(m):
+            its = {g.name.lower(): g for g in _files(m, self.base)}
+            return all(f.name.lower() in its and (r is self or _same(f, its[f.name.lower()])) for f, r in files.items())
         run, mine = "/".join(self.base.resolve().parts[-2:]), [m for m in self.items if key(m) == key(it)]
-        if any(not self.why(m) and {f.name.lower() for f in files} <= named(m) for m in mine):
+        if any(not self.why(m) and on_these(m) for m in mine):
             return None
         held = next((self.why(m)[0] for m in mine if self.why(m)), None)
         if held:
@@ -171,7 +179,7 @@ def hold_unreleased(items, base=".", own=None):
             continue
         theirs = {f: r for f in (f.resolve() for f in _files(it, base)) for r in [_run_of(f, runs, own)]
                   if r and not r.yours(f)}
-        notes = [r.bars(it, list(theirs)) for r in theirs.values()]
+        notes = [r.bars(it, theirs) for r in dict.fromkeys(theirs.values())]
         if not notes or None in notes:
             continue
         note = next((n for n in notes if " holds this part: " in n), notes[0])
