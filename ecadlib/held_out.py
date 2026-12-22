@@ -9,6 +9,14 @@ import json
 from pathlib import Path
 
 HALVES = ("symbol", "footprint")
+UNUSED = "no part the librarian released uses it"
+
+
+def run_plan(folder):
+    """The plan.json of the run a folder lies in: in the folder itself or in one of the two above it (a run's models/
+    and models/SchLib/). None: no plan, a folder of your own."""
+    d = Path(folder).resolve()
+    return next((p / "plan.json" for p in (d, d.parent, d.parent.parent) if (p / "plan.json").is_file()), None)
 
 
 class Run:
@@ -46,5 +54,4 @@ class Run:
         if any(not self.why(it) for it in users):
             return None
         from . import messages as M
-        return "; ".join(f"{it['name']} is held: {M.explain(self.why(it)[0])['text']}" for it in users) \
-            or "no part the librarian released uses it"
+        return "; ".join(f"{it['name']} is held: {M.explain(self.why(it)[0])['text']}" for it in users) or UNUSED

@@ -254,7 +254,9 @@ the change is matched on what its stored fingerprint recorded.
 - **altium-pkg from a folder**: when the folder belongs to an ecadlib library (a `plan.json` in it or up to two
   folders above, or an earlier `altium_pkg.json` naming it), the library is settled first. Every .SchLib or .PcbLib
   in the folder that is a copy of a released part's file must still be that part (the same bytes, or nothing more
-  than cosmetic changes); otherwise it is refused, naming the part and the change. A folder of ecadlib-made files
+  than cosmetic changes); otherwise it is refused, naming the part and the change. Then only files a released part uses
+  are packaged: a held part's libraries, and any no part of the plan uses, are left out and listed with the reason. A
+  librarian run's own folder is packaged exactly as its `plan.json`. A folder of ecadlib-made files
   (a DbLib sync record, `.ecadbuild` or `.ecadstate` files) whose library is not known, such as a plain copy of a
   library's `models/`, is refused. Name the library with `--plan PLAN`, or pass `--unchecked` to package the files as
   they are; the output and ALTIUM_README.txt then say that they were not checked.

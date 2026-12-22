@@ -5407,7 +5407,7 @@ def print_result(items, out, why=(), t=None, tool=None):
               + (f"; {M.plural(len(changed), 'change')} to released parts held, the released version is kept "
                  f"({', '.join(changed[:5])}{' ...' if len(changed) > 5 else ''})" if changed else ""),
               written=[(str(plan), "library plan"), (str(out / "review.md"), "review: what to check, part by part"),
-                       (str(out / "models") + "/", "Altium symbol and footprint files")],
+                       (str(out / "models") + "/", "every part's Altium files, held ones too: hand on the plan, not this folder")],
               next=nxt, notes=[(m, f) for m, f in why])
 
 

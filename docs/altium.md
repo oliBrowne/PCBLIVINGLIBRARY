@@ -214,7 +214,7 @@ Checked here: text records, pin symbols, through-hole pads, arcs, 3D bodies, kee
 ecadlib kicad-pcm out/librarian/plan.json --out out/pcm --name mylib [--kicad 7|8|9|10] [--prefix PCM_] [--pkg-version 1.2.0]
 ecadlib kicad-pcm out/kicad --out site/kicad --base-url https://example.com/kicad   # + repository.json / packages.json
 ecadlib kicad-pcm --plugin --out out/pcm                    # the ecadlib button and window for KiCad's PCB editor
-ecadlib altium-pkg out/librarian/plan.json --out D:/libs/mylib --name mylib   # or a folder of .SchLib/.PcbLib
+ecadlib altium-pkg out/librarian/plan.json --out D:/libs/mylib --name mylib   # or a folder of your own .SchLib/.PcbLib
 python3 -m tests.test_tool_packages
 ```
 
@@ -263,7 +263,9 @@ integrated library package listing every `.SchLib`/`.PcbLib` as `SchLib\x.SchLib
 `<name>_Install.PrjScr` + `.pas` (DelphiScript: `InstallDatabaseLibrary`, `BuildIntegratedLibrary`,
 `InstallFileLibraries`, `UninstallAll`, using `IntegratedLibraryManager.InstallLibrary` and working out its folder
 with `GetRunningScriptProjectName`), `ALTIUM_README.txt`, and from a plan the DbLib, workbook and CSV of
-`dblib-sync`. Workspace: `tool_packages(bom)` (MCP tool `tool_packages`) writes both into `packages/<bom>/`.
+`dblib-sync`. Only released parts go in, and the output lists each part left out with its reason. A librarian run's
+folder keeps the held parts' files too, so pointing `altium-pkg` at it (or at its `models/`) packs what its `plan.json`
+releases, no more; a folder of your own libraries, with no plan, is packed whole. Workspace: `tool_packages(bom)` (MCP tool `tool_packages`) writes both into `packages/<bom>/`.
 
 **Paths.** Nothing written holds an absolute path: KiCad tables use `${KIPRJMOD}`, the `.kicad_dbl` `${CWD}`, PCM
 packages `${KICADn_3RD_PARTY}`; the LibPkg, the DbLib rows (`[Library Path]`) and the script use relative Windows

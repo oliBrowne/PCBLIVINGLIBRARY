@@ -145,3 +145,115 @@ def test_sec22_altium_files_step_leaves_a_held_part_s_footprint_out(tmp_path):
     assert r["footprints"] == ["R_0603_1608Metric"], r
     assert [s for s in r["skipped"] if s.startswith("SOD-323") and "B130LAW is held" in s], r["skipped"]
     assert not _names(ws.models, "SOD-323"), _names(ws.models, "SOD-323")
+
+
+# ------------------------------------------------------------------ U5: altium-pkg on a run's folder
+def _libs(folder):
+    return sorted(p.name for p in Path(folder).rglob("*") if p.suffix in (".SchLib", ".PcbLib"))
+
+
+def _cli(*a):
+    from ecadlib import cli
+    return _quiet(cli.main, [str(x) for x in a])
+
+
+GOOD_LIBS, HELD_FILES = ["R_0603_1608Metric.PcbLib", "Resistor.SchLib"], ("B130LAW", "SOD-323")
+
+
+def _package_has_only_the_released(out, text, code=0):
+    assert code == 0, text
+    assert _libs(out) == GOOD_LIBS and not _names(out, *HELD_FILES), _names(out, *HELD_FILES)
+    for f in ("ecadlib.LibPkg", "ecadlib_Install.pas", "ecadlib_build.txt"):      # what Altium installs or rebuilds
+        assert not any(w in (Path(out) / f).read_text(encoding="cp1252") for w in HELD_FILES), f
+    assert "B130LAW" in text and "Only the BOM says which package" in text, text   # said, with the reason
+    left = json.loads((Path(out) / "altium_pkg.json").read_text(encoding="utf-8"))["left_out"]
+    assert [x["name"] for x in left] == [HOLDS] and "only this BOM says which package" in left[0]["why"][0], left
+
+
+@lite
+def test_u5_altium_pkg_of_a_run_folder_packs_what_its_plan_would(tmp_path):
+    ws, bom = _workspace(tmp_path / "ws")
+    run = _folder(ws, bom)
+    code, text = _cli("altium-pkg", run / "plan.json", "--out", tmp_path / "plan")
+    _package_has_only_the_released(tmp_path / "plan", text, code)
+    code, text = _cli("altium-pkg", run, "--out", tmp_path / "folder")
+    _package_has_only_the_released(tmp_path / "folder", text, code)
+    same = lambda d: sorted(p.relative_to(d).as_posix() for p in d.rglob("*") if p.is_file())
+    assert same(tmp_path / "folder") == same(tmp_path / "plan")                    # the DbLib too
+
+
+@lite
+def test_u5_altium_pkg_of_a_runs_models_or_a_copy_of_them_leaves_held_parts_out(tmp_path):
+    ws, bom = _workspace(tmp_path / "ws")
+    run = _folder(ws, bom)
+    code, text = _cli("altium-pkg", run / "models", "--out", tmp_path / "models")
+    _package_has_only_the_released(tmp_path / "models", text, code)
+    shutil.copytree(run / "models", tmp_path / "copy")
+    code, text = _cli("altium-pkg", tmp_path / "copy", "--out", tmp_path / "pkg", "--plan", run / "plan.json")
+    _package_has_only_the_released(tmp_path / "pkg", text, code)
+    # packed again where they are: not listed, not rebuilt, and said (nothing of the person's is deleted)
+    code, text = _cli("altium-pkg", tmp_path / "copy", "--out", tmp_path / "copy", "--plan", run / "plan.json")
+    pkg = (tmp_path / "copy/ecadlib.LibPkg").read_text(encoding="cp1252")
+    build = (tmp_path / "copy/ecadlib_build.txt").read_text(encoding="utf-8-sig")
+    assert "Resistor.SchLib" in pkg and not any(w in pkg + build for w in HELD_FILES), pkg
+    assert "B130LAW" in text and _names(tmp_path / "copy", "B130LAW.SchLib"), text
+
+
+@lite
+def test_u5_a_package_made_before_this_fix_is_cleaned_of_held_parts(tmp_path):
+    """The held libraries an older ecadlib copied into --out are not listed when it is packed again from the plan."""
+    ws, bom = _workspace(tmp_path / "ws")
+    run, out = _folder(ws, bom), tmp_path / "pkg"
+    shutil.copytree(run / "models", out / "models")
+    code, text = _cli("altium-pkg", run / "plan.json", "--out", out)
+    assert code == 0, text
+    for f in ("ecadlib.LibPkg", "ecadlib_Install.pas", "ecadlib_build.txt"):
+        s = (out / f).read_text(encoding="utf-8-sig" if f.endswith(".txt") else "cp1252")
+        assert not any(w in s for w in HELD_FILES), (f, s)
+    assert (out / "ecadlib.LibPkg").read_text(encoding="cp1252").count("DocumentPath=") == 2
+
+
+@lite
+def test_u5_a_run_with_every_part_held_packs_nothing(tmp_path):
+    from ecadlib.app import Workspace
+    ws = Workspace(tmp_path / "ws", [str(LIBS)], providers=[], offline=True)
+    bom = ws.save_upload("board.csv", (HEAD + HELD).encode())
+    _quiet(ws.librarian_run, bom, ["standard"])
+    for src in (_folder(ws, bom), _folder(ws, bom) / "models"):
+        code, text = _cli("altium-pkg", src, "--out", tmp_path / "pkg")
+        assert code == 2 and "all 1 part(s) are held" in text and "B130LAW" in text, (code, text)
+        assert not _names(tmp_path / "pkg", *HELD_FILES), _names(tmp_path / "pkg", *HELD_FILES)
+
+
+@lite
+def test_u5_a_library_of_your_own_in_a_runs_folder_is_named_not_packed(tmp_path):
+    from ecadlib import altium_lib as AL
+    ws, bom = _workspace(tmp_path / "ws")
+    run = _folder(ws, bom)
+    AL.write_schlib(run / "models/SchLib/Mine.SchLib", [AL.resistor_symbol()])
+    for src in (run, run / "models"):
+        out = tmp_path / f"pkg_{src.name}"
+        code, text = _cli("altium-pkg", src, "--out", out)
+        assert code == 0 and _libs(out) == GOOD_LIBS and "Mine.SchLib" in text, (code, text)
+
+
+@lite
+def test_u5_the_librarian_says_its_models_folder_has_held_parts_too(tmp_path):
+    from ecadlib import librarian as L
+    text = _quiet(L.print_result, [{"name": HOLDS, "status": "held", "hold_reasons": ["x"]}], tmp_path, ())[1]
+    line = next(ln for ln in text.splitlines() if "models/" in ln)
+    assert "held ones too" in line and "hand on the plan" in line, line
+
+
+@lite
+def test_u5_a_plain_folder_of_your_own_libraries_is_packed_as_before(tmp_path):
+    from ecadlib import altium_lib as AL
+    own = tmp_path / "own"
+    (own / "SchLib").mkdir(parents=True)
+    AL.write_schlib(own / "SchLib/B130LAW.SchLib", [AL.resistor_symbol()])         # (no plan here: names mean nothing)
+    for f in own.rglob("*"):
+        if f.suffix in (".ecadbuild", ".ecadstate"):
+            f.unlink()                                                             # made in Altium, not by ecadlib
+    code, text = _cli("altium-pkg", own, "--out", tmp_path / "pkg")
+    rep = json.loads((tmp_path / "pkg/altium_pkg.json").read_text(encoding="utf-8"))
+    assert code == 0 and rep["documents"] == ["SchLib\\B130LAW.SchLib"] and not rep["left_out"], (code, text, rep)
