@@ -343,6 +343,17 @@ CODES = {
                               "Type the maker's or distributor's description, e.g. \"MOSFET N-CH 30 V 5 A SOT-23\" "
                               "or \"16MHz 20pF ±10ppm SMD3225-4P crystal\".",
                               [r"^fields: Description is empty"]),
+    # a BOM line whose Value or designators are not clear (stdparts.value_hold, header_unit, drop_own_designators,
+    # thousands_point; altium_export.to_rows; bom_triage), with a part number (verify) or without one (fields)
+    "bom.value_unclear": ("The value of this BOM line is not clear: {detail}.",
+                          "Write the part's one value on the BOM line, then run again.",
+                          [r"^(?:fields: Manufacturer Part Number is empty|verify: BOM line .+?): (?P<detail>the (?:BOM line's )?"
+                           r"(?:Value|Description) .+?(?:is not read as a multiplier|names more than one value|is not decided|"
+                           r"only repeats the line's designator|does not say one that fits|reads two ways in a file).*)"]),
+    "bom.designators": ("The designators of this BOM line do not go together: {detail}.",
+                        "Give each kind of part and each value its own line and each designator one line, then run again.",
+                        [r"^verify: BOM line .+?: (?P<detail>(?:the designators .+? are of \d+ kinds|designator \S+ is on "
+                         r"another line too).*)"]),
     "fields.empty": ("{field} is empty.", "Fill in {field} on the BOM line or the part.",
                      [r"^fields: (?P<field>.+?) is empty"]),
     # parity (rule `parity`: the KiCad and Altium files of the part read back differently)
