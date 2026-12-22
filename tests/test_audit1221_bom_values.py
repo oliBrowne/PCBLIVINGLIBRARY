@@ -309,6 +309,21 @@ def test_the_unit_in_a_column_of_its_own_holds_the_number(tmp_path):
     assert one("Technology", "MF") == ("held", False)                     # (metal film: held for the word itself, not as a unit)
 
 
+@lite
+def test_a_capital_m_before_the_unit_is_milli_or_mega(tmp_path):
+    """'5 MOHM' in capitals is DigiKey's 5 milliohm and another list's 5 megohm, '10MF' was built as 1e+07 F."""
+    from ecadlib.altium_export import description_value
+    for ref, value in [("R1", "5 MOHM"), ("R1", "10MOHM"), ("R1", "180 MOHMS 1%"), ("C1", "10MF"), ("C1", "0.1 MF 50V")]:
+        for desc in ("", "Resistor 1%" if ref == "R1" else "Ceramic capacitor X7R"):
+            st, _, why = _one(tmp_path, value, ref, desc)
+            assert st == "held" and "milli or mega" in why, (value, desc, st, why)
+    for value, desc in [("1 MOhm", "RES 1MΩ 0603"), ("5 mOhm", "RES 0.005Ω 0603"), ("1M", "RES 1MΩ 0603"), ("1 Megohm", "RES 1MΩ 0603")]:
+        assert _one(tmp_path, value)[:2] == ("ready", desc), value
+    for text, cat, want in [("RES SMD 180MOHM 1% 1/3W 0805", "Resistors", ""), ("RES 5 MOHM 1% 2512", "Resistors", ""), ("CAP 47MF 5.5V", "Capacitors", ""),
+                            ("RES 1M OHM 5% 0603", "Resistors", "1M"), ("FIXED IND 1MH 320MA", "Inductors", "1MH")]:
+        assert description_value(text, cat) == want, text
+
+
 # ---- one designator on two lines with two values; one line with designators of two kinds --------------------------
 
 @lite

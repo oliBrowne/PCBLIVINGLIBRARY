@@ -569,7 +569,7 @@ def several_values(cat, value):
         if not same(bare(toks[0]), [v]) and split_value(toks[0])[0] != split_value(re.sub(r"[^\d.,].*", "", x))[0]:
             return toks[0], x
     pairs = [(m.group(1), m.group(3), "/" in m.group(2)) for m in _BARE_PAIR.finditer(t)]            # '100, 220', '10k or 22'
-    if re.fullmatch(r"\s*" + _NUM + r"(?:[\s\-]+" + _NUM + r")+\s*", _BETWEEN.sub(" ", t)):          # '100 220', '4 7', '100-220'
+    if re.fullmatch(r"\s*" + _NUM + r"(?:[\s\-+]+" + _NUM + r")+\s*", _BETWEEN.sub(" ", t)):         # '100 220', '4 7', '100-220'
         pairs += [(toks[0], x, True) for x in toks[1:]]
     for a, b, rating in pairs:
         n, mine = float(b.replace(",", ".")), bare(a) if _BARE.fullmatch(a) else [read(a)]
@@ -784,6 +784,10 @@ def value_hold(cat, value, description=""):
     return None
 
 
+# capitals only: DigiKey's 'MOHM' and 'MF' are milli ('RES SMD 180 MOHM 1%'), an old list's 'MF' micro, others' 'MOHM' mega
+CAPITAL_M = re.compile(r"\d\s*(M(?:OHMS?|F))(?![A-Za-z0-9])")
+
+
 def generic_passive_hold(cat, value="", description="", other=(), cells=()):
     """Why a resistor or capacitor line with NO part number is not released as a generic chip of its value and size
     (review 2026-11-23, 1.1), or None. Its Value and Description are read whole (unread_words): a word that names
@@ -801,6 +805,10 @@ def generic_passive_hold(cat, value="", description="", other=(), cells=()):
     why = value_hold(cat, value, description)
     if why:
         return why
+    big = CAPITAL_M.search(str(value))
+    if big:
+        return (f"the BOM line's Value {str(value).strip()[:60]!r} has {big.group(1)!r} after its number, which is not read as a "
+                "multiplier and a unit (milli or mega): the value is not known; write it like 5mΩ, 1M, 4k7 or 100nF")
     for name, text in (("Value", value), ("Description", description)):
         left = unread_words(text, kind)
         if left:

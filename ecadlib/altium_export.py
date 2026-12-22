@@ -88,13 +88,14 @@ def description_value(desc, cat):
 def description_values(desc, cat):
     """Every value description_value reads in a description: {(category, value '%.6g'): its spelling}."""
     from .librarian import passive_value
+    from .stdparts import CAPITAL_M
     toks = [t for t in re.split(r"[\s,;/()\[\]]+", str(desc or "")) if t]
     cats = (cat, "Resistors") if cat == "Inductors" and _BEAD.search(str(desc or "")) else (cat,)
     found = {}
     for i, t in enumerate(toks):
         if re.fullmatch(r"\d+(?:\.\d+)?", t) and i + 1 < len(toks) and _UNIT_WORD.fullmatch(toks[i + 1]):
             t = f"{t} {toks[i + 1]}"
-        for c in cats:
+        for c in cats if not CAPITAL_M.search(t) or cat == "Inductors" else ():     # ('5MOHM': milli or mega)
             raw = t.replace(" ", "")
             v = passive_value(raw, c)
             if v is None and c != "Resistors":                        # '0.1UF', '4.7UH': BOM capitals
