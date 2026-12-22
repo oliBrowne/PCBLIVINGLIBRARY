@@ -437,6 +437,9 @@ a minor release may change command-line options and file formats.
   such a part, and for a part with the maker's land ([datasheet] cross_check = "off" makes none).
 - With your assistant as the reader, a part that needs only its symbol from the datasheet is released when the pinout
   drawing agrees with it, as a part that needs both already was. The agreement was thrown away before.
+- A pin table or pinout drawing headed only for a sister part ("Pin Functions MCP6001R" in the datasheet of an
+  MCP6001T-I/OT, the two supply pins the other way round) no longer confirms a datasheet symbol: the part waits for a
+  person. A read that took the sister's pins agreed with the sister's table and was released.
 
 ## [0.4.2] - 2026-12-21
 

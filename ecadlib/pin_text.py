@@ -1005,6 +1005,24 @@ def _breaks(text, rows=None):
     return out
 
 
+def sister_doubt(page_texts, v, part):
+    """Why an agreeing table or drawing (v: check()'s verdict) may be a sister part's, or None: its heading (a
+    drawing's page: a line of six words or fewer) names a part number of this part's series and none that is this part
+    ('Pin Functions MCP6001R' for an MCP6001T-I/OT, whose supplies are the other way round). A heading that names no
+    part of the series says nothing."""
+    p = re.sub(r"[^A-Z0-9]", "", str(part or "").upper())
+    stem = re.match(r"\d*[A-Z]+\d{2}", p)
+    if not stem or v.get("status") != "agreed":
+        return None
+    text = v.get("above") or "\n".join(ln for ln in str((page_texts or {}).get(v.get("page")) or "").splitlines()
+                                       if len(ln.split()) <= 6)
+    series = {t for ln in text.splitlines() for _, _, t in _part_numbers(ln) if t.startswith(stem.group())}
+    if not series or any(p.startswith(t) or t.startswith(p) for t in series):
+        return None
+    return f"page {v['page']}'s {'table is headed' if v.get('above') else 'drawing is'} for {', '.join(sorted(series)[:4])}, " \
+           "not for this part"
+
+
 def _quiet(quiet, pins, rows, col, pages, loose=(), cut=()):
     """The pins the symbol calls NC, or leaves without a name, confirmed too (review 2026-11-23, 1.10: they were
     dropped before comparing, so a read that called EN and FB 'NC' agreed on the six pins left). In the table the
@@ -1166,7 +1184,7 @@ _TAB_ROW = re.compile(r"\s*(?:mb|mounting\s+base|fin|tab)\s+(\S+)", re.I)
 def _tab_printed(ep, pins, text, col):
     """Does the page of the agreeing table print the metal tab's row ('mb D Mounting base ...', 'FIN GND ...') with the
     name the symbol gives the tab `ep`, as that cell's whole text, and no such row with another name? Never when a line
-    between the pins' first row and the tab's gives the tab's own number: it is a lead then, whatever the tab is."""
+    of that table, before or after the pins' rows and the tab's, gives the tab's own number: it is a lead then."""
     lines, at = _joined_lines(text), []
     rows = _rows(text, at)
     tabs = [(i, norm_name(m.group(1))) for i, ln in enumerate(lines) for m in [_TAB_ROW.match(ln)] if m]
@@ -1176,6 +1194,9 @@ def _tab_printed(ep, pins, text, col):
     if not hit:
         return False
     lo, hi = min(hit + [tabs[0][0]]), max(hit + [tabs[-1][0]])
+    cuts = _breaks(text)                               # to the table's first and last row, not to the matched ones only
+    first, last = (max((k for k in cuts if at[k] <= lo), default=0), min((k for k in cuts if at[k] > hi), default=len(at)))
+    lo, hi = min(lo, at[first]), max(hi, at[last - 1])
     return not any(str(ep[0]) in _numbers(c.strip(".,;:()")) for ln in lines[lo:hi + 1] for c in _cells(ln)[:4])
 
 

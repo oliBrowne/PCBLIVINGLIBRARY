@@ -436,7 +436,7 @@ def test_every_parity_field_has_a_specific_code():
 
 
 NOTE_SITES = {   # file -> number of places that append a review / verify note (each has an EXAMPLES entry above)
-    "librarian.py": 47, "datasheet.py": 12,
+    "librarian.py": 48, "datasheet.py": 12,
 }
 
 

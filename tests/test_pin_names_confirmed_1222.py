@@ -154,3 +154,23 @@ def test_two_names_of_one_outline_are_one_package():
     assert PD.same_package("SOT457 (TSOP6)", ["SC-74-6", "", "SC-74-6_1.5x2.9mm_P0.95mm"]) is None
     for title, package in (("SOT457", "SOT-363_SC-70-6"), ("SOT457", "TSSOP-6"), ("SC-88", "SC-74-6"), ("SOT-223", "SOT-23")):
         assert PD.same_package(title, [package]), (title, package)
+
+
+def test_a_lead_row_anywhere_in_the_tabs_table_is_seen():
+    """The read dropped lead 5 and gave its number to the tab: lead 5's row stands after the tab's, or the tab's stands first."""
+    head, lead = "Pin Functions\nPin No. Pin Name Pin Function\n", "1 IN Input\n2 SW Switch\n3 OUT Output\n4 FB Feedback\n"
+    read = [(str(i + 1), nm) for i, nm in enumerate("IN SW OUT FB GND".split())]
+    for body in ("TAB GND Ground\n" + lead + "5 EN Enable\n", lead + "FIN GND Ground\n5 EN Enable\n"):
+        for count in (4, 5):
+            assert PT.check({2: head + body}, read, pin_count=count)["status"] != "agreed", (body, count)
+    for body in ("TAB GND Ground\n" + lead, lead + "TAB GND Ground\n"):
+        assert PT.check({2: head + body}, read, pin_count=5)["status"] == "agreed", body
+
+
+def test_a_ball_grid_on_a_sister_parts_page_confirms_nothing():
+    """The sister's grid is text and this part's own is a picture: the page names the sister only."""
+    page = _grid_words(GRID)
+    ask = lambda text: PD.ball_grid(b"", (1,), list(GRID.items()), words_of=lambda d, p: page, part="XYZ6001YZR", texts={1: text})
+    assert "XYZ6001R" in ask("XYZ6001R 6-Ball DSBGA (Top View)\nGND\nVOS")
+    assert ask("XYZ6001 6-Ball DSBGA (Top View)\nGND\nVOS") is None
+    assert ask("6-Ball DSBGA (Top View)\nGND\nVOS") is None

@@ -6982,7 +6982,7 @@ def read_confirmed(res, job, got, drawn=None, plain=None):
             why.append("footprint agrees with " + ((f"{src[0].get('against')}" + (f" ({how})" if how and how not in
                                                     str(src[0].get("against")) else "")) if src else "the cross-check"))
     if "symbol" in got:
-        from . import pin_sources as PS
+        from . import pin_sources as PS, pin_text
         pins = [(q.get("num"), q.get("name")) for q in (res.get("symbol") or {}).get("pins") or ()]
         data = job.get("data")
         # few_named, as variant_agrees and pinout_agrees apply it: a read that names two pins of eight and calls the
@@ -6998,6 +6998,8 @@ def read_confirmed(res, job, got, drawn=None, plain=None):
         said = None if job.get("search_several") else job.get("search_description")
         v = few_named(PS.check_pdf(data, pins, pin_count=(res.get("spec") or {}).get("pin_count"), part=job.get("part"),
                                    package=package, blank=True, description=said), pins)
+        if v["status"] == "agreed" and pin_text.sister_doubt(pin_text.page_texts(data), v, job.get("part")):
+            return None                                # a sister part's table (its supplies may be the other way round)
         if v["status"] == "agreed":
             why.append(f"{v['pins']} pins agree with the {v.get('where', 'pin table')} on PDF page {v['page']} (text layer"
                        + (f", read from {v['via']}" if v.get("via") else "") + ")")

@@ -1805,14 +1805,16 @@ def _header(words, want, axis):
     return out
 
 
-def ball_grid(data, page_list, pins, words_of=None, bars_of=None):
+def ball_grid(data, page_list, pins, words_of=None, bars_of=None, part=None, texts=None):
     """None when the PDF's own text layer prints the symbol's ball grid, else why not. A page draws it as column
     numbers in a row, row letters in a column and each ball's name where the two cross; the crossing is the ball's
     number whatever view is drawn (a view from below prints its headers the other way round). One such grid of exactly
     this size must have, in every one of the symbol's balls and in no other place, that ball's own name with the
     symbol's active-low mark; and every grid of this size in the PDF whose places carry names must be such a one (a
-    second device's or a second package's grid: which is this part's is not in the text)."""
+    second device's or a second package's grid: which is this part's is not in the text). A grid on a page whose short
+    lines name a sister of `part` and never the part confirms nothing (its own grid may be a picture)."""
     from .eval.score import norm_name
+    from .pin_text import sister_doubt
     pins = {str(n): str(s or "").strip() for n, s in pins}
     at = {n: m.groups() for n in pins for m in [BALL.fullmatch(n)] if m}
     if len(at) != len(pins):
@@ -1868,6 +1870,9 @@ def ball_grid(data, page_list, pins, words_of=None, bars_of=None):
                     break
             if bad:
                 return f"page {page}'s ball grid: {bad}"
+            doubt = sister_doubt(texts, {"status": "agreed", "page": page}, part)
+            if doubt:
+                return doubt
             good = good or page
     return None if good else "no page's text layer prints this package's ball grid with its names"
 
@@ -1955,7 +1960,7 @@ def same_package(title, packages):
     return f"the drawing is titled {title}, not this part's package ({', '.join(sorted(f + n for f, n in b))})"
 
 
-def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=None, logic=None):
+def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=None, logic=None, part=None):
     """The verdict on the first read's symbol pins [(num, name)] from a second read's reading. -> dict with status
     agreed | disagreed | unchecked and why."""
     if rd["instructions"]:
@@ -2026,7 +2031,7 @@ def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=
                 "no PDF to check the names in"
             if not miss and how == "ball grid":
                 every = range(1, len(texts) + 1) if placed is None else ()
-                miss = ball_grid(data, every, pins) if placed is None else placed(mapping)
+                miss = ball_grid(data, every, pins, part=part, texts=texts) if placed is None else placed(mapping)
             elif not miss:
                 miss = placed_names(data, page_list, mapping, dual=dual_row(packages) and len(mapping) % 2 == 0,
                                     quad=quad_row(packages), pins=pins, packages=packages) if placed is None else placed(mapping)
@@ -2062,7 +2067,8 @@ def confirm(reader, job, res, kind, packages):
                                                DPI, version()]).encode()).hexdigest()[:24]
     from . import crosscheck as CC
     logic = (res.get("symbol") or {}).get("logic")
-    verdict = lambda m: judge(parse(m), pins, kind, packages, data, page_list, **({"logic": logic} if logic else {}))
+    verdict = lambda m: judge(parse(m), pins, kind, packages, data, page_list, part=job.get("part"),
+                              **({"logic": logic} if logic else {}))
     try:                                              # an answer of your assistant's that disagreed is kept as it is
         key = CC.round_key(reader, job, key, "pins", lambda m: verdict(m).get("status") == "disagreed")
         msg = reader.pin_drawing_message(job, model, headers, body, key, len(page_list))
