@@ -2265,13 +2265,37 @@ def holes_unread(spec):
     return _tht_layout(spec) is not None
 
 
-# a hole's size written next to the word, in a read's notes: "a 1.8 mm hole", "Recommended drilling 2.2 mm", "drill 0.055 in"
-_HOLE_WORD = r"(?:drill(?:ing)?s?|(?:finished |lead |plated )?holes?|openings?|bores?)"
-_HOLE_SIZE = re.compile(rf"(?i)(?<![\d.])(\d*\.?\d+)[\s-]*(mm|in|inch|mils?)?[\s-]*(?:dia\w*\.? )?{_HOLE_WORD}\b"
-                        rf"|\b{_HOLE_WORD}\s*(?:dia\w*\.?|sizes?)?\s*(?:of|is|as|=|:|are|\()?\s*(?:dia\w*\.?|\u00d8)?\s*"
-                        r"(\d*\.?\d+)\s*-?(mm|in|inch|mils?)?(?!\d|\.\d)")
-_OTHER_HOLE = re.compile(r"(?i)\b(?:mount\w*|screws?|pegs?|locks?|locat\w+|guide|npth|heat-?\s?sinks?|tab|boss\w*|shields?|posts?)\b")
+_HOLE_WORD = re.compile(r"(?i)\b(?:drill\w*|holes?|openings?|bores?|perforations?)\b")
+_NO_HOLE_WORD = re.compile(r"(?i)\b(?:pitch|spac\w+|cent(?:er|re)s?|apart|distance|leads?|pins?|wires?|thick\w*|wide|width|long|length|"
+                           r"body|pads?|copper|lands?|rings?|annul\w+|rows?)\b")
+_OTHER_HOLE = re.compile(r"(?i)\b(?:mount\w*|screws?|pegs?|locks?|locat\w+|guide|npth|heat-? ?sinks?|tab|boss\w*|shields?|posts?)\b")
+_NOTE_SIZE = re.compile(r"(?<![\d.])(\d{0,3}\.\d{1,4}|\d{1,3})(?!\d|\.\d)(?: ?- ?| )?(mm|inch|in|mils?)?\b", re.I)
 _NOTED_HOLE = "drill (the read's notes give a hole of {} mm)"
+_LONG_NOTE = 2000                                     # characters: a longer note is cut, and what is left says nothing sure
+
+
+def _hole_sizes(sentence):
+    """The sizes, in mm, a sentence about holes gives that are not said to be a pitch's, a lead's or a pad's: the word
+    a size stands before ("1.8 mm round holes", "2.4 mm pads"), else the last one before it ("Hole diameter shall be
+    1.8 mm")."""
+    out, last = set(), 0
+    for m in _NOTE_SIZE.finditer(sentence):
+        unit = (m[2] or "").lower()
+        v = float(m[1]) * (0.0254 if unit.startswith("mil") else 25.4 if unit.startswith("in") else 1)
+        after = re.split(r"(?i)[\d,;()]|\b(?:for|to|around|in|on|so|from|with|and|or|per|by)\b", sentence[m.end():m.end() + 60])[0]
+        before, last = sentence[last:m.start()], m.end()
+        said = [(x.start(), x.re is _HOLE_WORD) for rx in (_HOLE_WORD, _NO_HOLE_WORD) for x in rx.finditer(after)]
+        # ("hole spacing", "pad hole": the last word of the few is the thing measured)
+        hole = max(said)[1] if said else None
+        if hole is None:
+            said = [(x.start(), x.re is _HOLE_WORD) for rx in (_HOLE_WORD, _NO_HOLE_WORD) for x in rx.finditer(before)]
+            # no word for it, or a hole's among them ("the hole for each lead is 1.8 mm"): taken as the hole's, unless
+            # what is measured is named after it ("hole pitch 5.08 mm", "at the hole the pad is 2.4 mm")
+            hole = not said or max(said)[1] or any(h for _, h in said) and \
+                not re.search(r"(?i)\b(?:pitch|spac\w+|cent(?:er|re)s?|apart|distance|pads?|copper|lands?|rings?)\b(?!.*\bhole)", before)
+        if hole and 0.3 <= v <= 6 and (unit or "." in m[1]):      # ("4 holes": a count)
+            out.add(round(v, 3))
+    return out
 
 
 def note_hole(spec, notes):
@@ -2282,15 +2306,16 @@ def note_hole(spec, notes):
         return
     out = set()
     for n in notes or []:
-        for t in re.split(r";\s*|(?<=[.!?])\s+(?=[A-Z])", n if isinstance(n, str) else ""):
-            if _OTHER_HOLE.search(t):
-                continue
-            for a, u, b, w in _HOLE_SIZE.findall(re.sub(r"(?i)\b(?:through|thru)[\s-]*holes?\b", "THT", t)):
-                u = (u or w).lower()
-                v = float(a or b) * (0.0254 if u.startswith("mil") else 25.4 if u.startswith("in") else 1)
-                if 0.3 <= v <= 6:                     # (a count, "4 holes", with no unit is left out below)
-                    if u or "." in (a or b):
-                        out.add(round(v, 3))
+        if not isinstance(n, str):
+            continue
+        long = n if len(n) > _LONG_NOTE else ""
+        n = re.sub(r"(?i)\b(?:through|thru)[ -]?holes?\b(?= (?:part|package|mount|lead|dip|version|variant|type|device|component))", "THT",
+                   re.sub(r"\s+", " ", n[:_LONG_NOTE]))
+        for t in re.split(r"; ?|(?<=[.!?]) (?=[A-Z])", n):
+            if _HOLE_WORD.search(t) and not _OTHER_HOLE.search(t):
+                out |= _hole_sizes(t)
+        if long and any(w in long.lower() for w in ("hole", "drill", "bore", "opening", "perforat")):
+            out.add(0.0)                              # cut: no hole of KiCad's is known to fit it
     if out:
         spec["unresolved"] = list(spec.get("unresolved") or []) + [_NOTED_HOLE.format(", ".join(f"{v:g}" for v in sorted(out)))]
 

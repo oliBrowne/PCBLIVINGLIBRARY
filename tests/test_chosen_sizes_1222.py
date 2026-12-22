@@ -3,7 +3,7 @@
   B  a bridge rectifier's pitch over 5 mm is real when it is KiCad's for its case (GBU4A 5.08, DNA40U2200GU 7.5 mm)
   C  an in-line bridge the read calls a pin header (KBU4A), and a ceramic DIP's body with length and width lettered
      the other way round (UCC1895J), are the package they were"""
-import copy
+import copy, time
 
 from ecadlib import datasheet as D, stdparts as SP
 from tests.test_bridge_land_1208 import AS_DRAWN, GUFP, KBU, THREE_PHASE
@@ -32,12 +32,24 @@ def test_a_hole_in_the_notes_keeps_another_hole_of_kicads_out():
     assert SP.bridge_rescue(kbu, AS_DRAWN)[0]
     for note in ("Recommended drilling 2.2 mm.", "The drawing prints a 1.8 mm hole.", "Hole diameter 1.8 mm, pad 2.4 mm chosen.",
                  "The 1.8 mm drill was chosen based on the maker's PCB layout on page 7.", "The drawing prints a hole of dia. 1.8.",
-                 "The 0.071 in holes are assumed to be plated.", "Drill: 2.2 mm (page 4).", "Openings of 2.0 mm are listed."):
+                 "The 0.071 in holes are assumed to be plated.", "Drill: 2.2 mm (page 4).", "Openings of 2.0 mm are listed.",
+                 "The maker recommends 1.8 mm round holes.", "Hole diameter shall be 1.8 mm.", "1.8 mm (0.071 in) holes.",
+                 "Hole \u03c61.8 mm.", "hole \u2265 1.8 mm", "A 1.8 mm hole for the 1.3 mm lead.", "Holes of 1.8 mm, pads 2.6 mm.",
+                 "The hole for each lead is 1.8 mm.", "Through-holes 1.8 mm.", "x " * 1500 + "hole 1.4 mm"):
         assert SP.bridge_rescue(noted(kbu, note), AS_DRAWN)[0] is None, note
     for note in ("The drawing prints a 1.4 mm hole.", "One 4.2 mm screw hole is in the tab.", "4 holes in a row.",
-                 "The through-hole leads are 1.3 mm wide.", "NPTH guide holes of 3.25 mm."):
+                 "The through-hole leads are 1.3 mm wide.", "NPTH guide holes of 3.25 mm.", "5.08 mm hole spacing.",
+                 "The 1.4 mm holes are 5.08 mm apart.", "Pads of 2.6 mm around the 1.4 mm holes.", "The hole suits a 1.3 mm lead.",
+                 "A through-hole part with 1.3 mm leads."):
         assert SP.bridge_rescue(noted(kbu, note), AS_DRAWN)[0], note
     assert SP.bridge_rescue(dict(kbu, terminal_width={"min": 1.8, "max": 2.0}), AS_DRAWN)[0] is None
+
+
+def test_odd_notes_take_no_time():
+    t = time.monotonic()
+    for note in ("hole" + " " * 5000, "hole " + "1" * 20000, "1" * 20000 + " hole", "hole " * 5000, "." * 9000 + "drill", None, {"a": 1}):
+        noted(dict(copy.deepcopy(KBU), unresolved=["drill"]), note)
+    assert time.monotonic() - t < 2
 
 
 def test_a_read_that_gives_its_hole_is_left_alone():
