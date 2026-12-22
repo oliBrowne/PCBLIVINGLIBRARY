@@ -5381,8 +5381,20 @@ def _crystal_titled(main, texts):
     title = [w for w in (" ".join(x.split()) for x in page.splitlines()) if re.search(r"[A-Z0-9]", w)][:5]
     series = "".join(xtal.groups())
     named = set(re.findall(r"(?<![A-Z0-9])" + xtal.group(1) + r"[ -]?\d+[A-Z0-9]*", " \n ".join(title)))
-    return named == {series} and any(re.fullmatch(series + r"(?: SERIES)?", w) for w in title) and \
-        re.search(r"\bCRYSTALS?\b", page) is not None
+    if named != {series} or re.search(r"\bCRYSTALS?\b", page) is None:
+        return False
+    # a sister's sheet whose own title is a picture opens in the middle of its text ("Larger version of / ABM8 / crystal"):
+    # before the series only a heading that ends in crystal, or no word at all, and no sentence running on after it
+    # (stress test of #479, 2026-12-22)
+    heads = lambda i: i == 0 or not re.search(r"[A-Z]{2}", title[i - 1]) or re.search(r"\bCRYSTALS?$", title[i - 1])
+    ends = lambda i: i + 1 == len(title) or not re.match(r"[A-Z0-9]{1,2}$|[-/,(]|(?:IS|ARE|HAS|HAVE|AND|OR|BUT|WITH|TO|FROM|IN|BY)\b",
+                                                         title[i + 1])
+    if not any(re.fullmatch(series + r"(?: SERIES)?", w) and heads(i) and ends(i) for i, w in enumerate(title)):
+        return False
+    # ... and it is the series the pages name most
+    said = re.findall(r"(?<![A-Z0-9])" + xtal.group(1) + r"[ -]?\d+[A-Z]*(?![A-Z0-9])", " ".join(t or "" for t in texts).upper())
+    said = [re.sub(r"[ -]", "", x) for x in said]
+    return all(said.count(x) < said.count(series) for x in set(said) - {series})
 
 
 def mentions_part(texts, mpn, short=False, whole=False):
