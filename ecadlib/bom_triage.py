@@ -535,6 +535,8 @@ def _header_scores(headers, threshold=HEADER_FITS):
                 best *= 0.5                                              # 'LCSC Part Number' is not the MPN
             if f == "lcsc" and not re.search(r"\b(lcsc|jlc|jlcpcb)", nh):
                 best *= 0.5                                              # nor is a bare 'Part Number' an LCSC code
+            if f == "lcsc" and re.search(r"\b(price|cost|usd|eur|gbp)\b", nh):
+                best = 0.0                                               # 'JLCPCB Price' is money
             if f == "mpn" and re.search(r"\b(supplier|distributor|digi ?key|mouser|farnell|newark|arrow|tme|vendor)\b", nh):
                 best *= 0.5                                              # nor is a distributor's order code
             if f == "manufacturer" and re.search(r"\b(part|pn|number|no|ref|reference)\b", nh):
@@ -1316,7 +1318,7 @@ def read_bom(path, columns=None, rules=None, root=None):
     Value that only repeats a designator."""
     from .stdparts import drop_own_designators
     lines, mapping = _read_bom(path, columns, rules, root)
-    return drop_own_designators(cap_lines(lines)), mapping
+    return drop_own_designators(clean_marks(cap_lines(lines))), mapping
 
 
 def _read_bom(path, columns=None, rules=None, root=None):
@@ -1568,11 +1570,11 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
     hlen = max((j + 1 for j, h in enumerate(headers) if h), default=0)
     hwidth = max(widths[hdr_row:hdr_row + (2 if two else 1)]) if widths else 0   # the header row's own cells: Excel
                                                                   # saves an unnamed notes column as 'Footprint,'
-    suppliers = _supplier_pairs(headers)
-    caps = {j: CELL_MAX for pair in list(alt) + list(suppliers) for j in pair if j is not None}
+    caps = {j: CELL_MAX for pair in list(alt) + _supplier_pairs(headers) for j in pair if j is not None}
     caps.update({comment: CELL_MAX} if comment is not None else {})
     caps.update({j: CELL_MAX_BY_FIELD.get(f, CELL_MAX) for f, j in col.items() if sheet or f != "designator"})
     _blank_long_cells(df, caps, long_cells)                       # before any column is searched (the scans below too)
+    numbers = _lcsc_columns(df, headers, col)
     maker_mpn = "mpn" in col and "manufacturer" not in col and bool(_MAKER_MPN_HEADER.fullmatch(str(headers[col["mpn"]]).strip()))
     metric_fp = "footprint" in col and metric_header(_hnorm(headers[col["footprint"]]))
     mixed_fp = "footprint" in col and mixed_header(_hnorm(headers[col["footprint"]]))   # 'Case (Metric / Imp.)'
@@ -1721,14 +1723,16 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
                                                               # left are shifted too: held, never built from them
         if all(_norm(cells[j]) == _norm(headers[j]) for j in col.values()):
             continue                                              # the header again (BOMs pasted together, page breaks)
-        if suppliers and not d.get("lcsc"):                       # Altium: Supplier 1 = LCSC, Supplier Part Number 1
-            for nj, pj in suppliers:
-                if re.fullmatch(r"(lcsc|jlc|jlcpcb)(\s*(com|electronics|assembly))?", _norm(cells[nj])) and \
-                        re.fullmatch(r"C\d+", cells[pj], re.I):
-                    d["lcsc"] = cells[pj]
-                    mapping.setdefault("lcsc", f"{headers[pj]} (where {headers[nj]} is LCSC)")
+        shop = None                                               # the column its LCSC number was read from
+        if not d.get("lcsc") and not shifted:                     # Altium: Supplier 1 = LCSC, Supplier Part Number 1
+            for pj, nj, sure in numbers:
+                who = _norm(cells[nj]) if nj is not None else ""
+                if _LCSC_NUMBER.fullmatch(cells[pj]) and (_LCSC_SHOP.fullmatch(who) if who else sure) \
+                        and cells[pj].upper() not in re.split(r"[\s,;]+", str(d.get("designator") or "").upper()):
+                    d["lcsc"], shop = cells[pj], pj
+                    mapping.setdefault("lcsc", headers[pj] + (f" (where {headers[nj]} is LCSC)" if who else ""))
                     break
-        if d.get("manufacturer") and placeholder_mpn(d["manufacturer"]) and not dnp_only(d["manufacturer"]):
+        if d.get("manufacturer") and (placeholder_mpn(d["manufacturer"]) and not dnp_only(d["manufacturer"]) or _NO_MAKER.fullmatch(d["manufacturer"])):
             d.pop("manufacturer")                                 # 'ANY' / 'Generic' / 'N/A' names no maker
         if d.get("mpn") and maker_mpn:                            # 'Manufacturer/MPN': 'YAGEO RC0402FR-071KL'
             d["mpn"], mk, extra = _maker_and_mpn(d["mpn"])
@@ -1898,7 +1902,7 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
             if str(shown.get((idx, j)) or "").endswith("%"):
                 cells[j] = shown[(idx, j)]
         rest = "" if shifted else " | ".join(f"{headers[j]}: {SS.unquote(cells[j])[:SAID_CELL_MAX]}" for j in others
-                                             if j < len(cells) and cells[j])
+                                             if j < len(cells) and cells[j] and j != shop)
         if rest:                                                  # what the line says in columns no field reads
             d["other_cells"] = rest                               # (altium_export.to_rows compares them)
         cut = [] if shifted else [headers[j] for j in others if j < len(cells) and len(SS.unquote(cells[j])) > SAID_CELL_MAX]
@@ -2183,6 +2187,40 @@ def _say_unread_designators(p, df, headers, used, read):
         if len(new) >= 2:
             print(f"  note: {p.name}: column {j + 1} ({_one_line(h) or 'no header'}) holds {len(new)} designators that no "
                   f"line of the BOM has ({', '.join(sorted(new)[:3])} ...) and was not read: a second table or list?", file=sys.stderr)
+
+
+_LCSC_NUMBER = re.compile(r"(?i)C\d{2,9}")
+_LCSC_SHOP = re.compile(r"(?:(?:lcsc|szlcsc|jlc|jlcpcb|jlpcb)(?: (?:com|electronics|assembly))?(?: |$))+")   # on _norm: 'JLCPCB/LCSC'
+
+
+def _lcsc_columns(df, headers, col):
+    """[(column, the column with its supplier's name or None, True when title and cells alone say so)] of the unread columns
+    of LCSC numbers under a title that is none of FIELDS['lcsc'] (audit 2026-12-22, P5: EasyEDA's 'Supplier Part' C25804 beside
+    'Supplier' LCSC, 'Distributor code', 'JLCPCB #', 'jlc_pn'). C and digits alone is no LCSC number: C12 is a capacitor of
+    the board, C001, C002 a house's own count. So a column of the board's designators is left, and one whose numbers lie close
+    together (LCSC's are scattered over millions), unless its title is the shop's or the line names the shop beside it."""
+    names, out = {}, []
+    for j, h in enumerate(headers):
+        m = re.fullmatch(r"(?:supplier|vendor|distributor)(?: name)?\s*(\d*)", _hnorm(h))
+        if m:
+            names.setdefault(m.group(1), j)
+    refs = {t for c in (df.iloc[:, col["designator"]] if "designator" in col else ()) for t in re.split(r"[\s,;]+", str(c).upper())}
+    for j, h in enumerate(headers):
+        nh = _hnorm(_camel_header(h))
+        shop, sold = re.search(r"\b(?:lcsc|szlcsc|jlc|jlcpcb|jlpcb)\b", nh), re.search(r"\b(?:supplier|vendor|distributor)\b", nh)
+        cells = [c for c in (str(x).strip().upper() for x in df.iloc[:, j]) if re.search(r"\w", c)] \
+            if j not in col.values() and (shop or sold or nh == "id") and not _ALTERNATE_HEADER.search(nh) else []
+        codes = [c for c in cells if _LCSC_NUMBER.fullmatch(c)]
+        if not codes or 2 * sum(c in refs for c in codes) >= len(codes):
+            continue
+        n = sorted({int(c[1:]) for c in codes})
+        close = len(n) >= 3 and n[-1] - n[0] < 20 * len(n)
+        if close and n[-1] < 1000:
+            continue
+        sure = not close and 10 * sum(len(c) > 4 for c in codes) >= 9 * len(cells)
+        if shop or sold or sure and len(n) >= 3:
+            out.append((j, None if shop else names.get(re.search(r"\d*$", nh).group()), bool(shop or sure)))
+    return out
 
 
 def _supplier_pairs(headers):
@@ -2569,6 +2607,26 @@ def _twin_differs(field, cell, other, header):
         a, b = (re.sub(r"[\W_]+", "", x).casefold() for x in (cell, other))
         return not (a in b or b in a) and "val" in _hnorm(header)
     return _values_differ(cell, other) and ("val" in _hnorm(header) or bool(re.search(r"[^\W\d_]", other)))
+
+
+_PACKAGE_HEADER = re.compile(r"\b(?:packages?|pkg|case|size|footprints?|outline|dimensions?|dimensioni|abmessung(?:en)?|baugro(?:ss|\u00df)e|taille|tamano)\b")
+_NO_PACKAGE_HEADER = re.compile(r"\b(?:qty|quantit(?:y|ies)|count|min|minimum|reel|tape|tray|box|weight|height|power|lens|board|panel|"
+                                r"(?:pcb|lot|batch|page|pack|order|file|font|sheet) size)\b")
+
+
+def package_cells(line):
+    """[(header, text)] of a line's cells under a second title for its package ('Package', 'Size', 'Case Code (Metric)'), a metric
+    size code as its inch code: a person wrote the package down twice, and the two may not agree (audit 2026-12-22)."""
+    out = []
+    for h, v in other_cells(line).items():
+        nh = _hnorm(_camel_header(h))
+        if not _PACKAGE_HEADER.search(f"{nh} {_fold(h)}") or _NO_PACKAGE_HEADER.search(nh) or _ALTERNATE_HEADER.search(nh):
+            continue
+        for cell in v.split(" | "):
+            cell = re.sub(r"^\s*(\d{3})\s*$", r"0\1", cell)                         # (Excel's 402)
+            read = metric_size(cell, h)[0] if metric_header(nh) else mixed_size(cell, h)[0] or (cell if not mixed_header(nh) else "")
+            out += [(h, read)] if read.strip() else []
+    return out
 
 
 def _packages_clash(a, b):
@@ -3027,6 +3085,41 @@ def dnp_written(line):
     return "MPN" if dnp_only(m) else ""
 
 
+_DNP_WORD = rf"[(\[]?\s*(?:{DNP_MARK.pattern})\s*[)\]]?"
+_DNP_AFTER = re.compile(rf"(?i)(?:[\s,;/_-]+{_DNP_WORD})+\s*$")
+_DNP_BEFORE = re.compile(rf"(?i)^\s*{_DNP_WORD}[\s,;:_-]+(?=\d)")
+_LOST_SIGN = re.compile(r"(?<=\d|[kKMmRr])\s?\?(?=$|[\s,;/])")
+
+
+def clean_marks(lines):
+    """What a person or a program wrote beside a Value or a maker and is no part of it does not reach the finished part
+    (audit 2026-12-22): a not-fitted mark ('100n DNP': the line's own dnp says it), a footnote's star ('44uF*',
+    '*Samsung') and an ohm sign lost in a wrong encoding, a '?' on at least three and nearly all of a list's resistors or
+    one whose part number says the same value. A '?' left is a value nobody decided (stdparts.value_hold). In place."""
+    from .mpn_decode import _near, decode, value_reads
+    ohms = [x for x in lines if set(_part_kinds(x.get("designator"))) == {"Resistors"} and re.search(r"\d", str(x.get("value") or ""))]
+    lost = [x for x in ohms if _LOST_SIGN.search(str(x["value"]))]
+    whole = len(lost) >= 3 and len(lost) >= 0.8 * len(ohms)                      # (then on a shunt called U26 too)
+    for ln in lines:
+        value = str(ln.get("value") or "")
+        if ln.get("dnp") and DNP_MARK.search(value):
+            value = _DNP_BEFORE.sub("", _DNP_AFTER.sub("", value)) or value
+        value = re.sub(r"(?<=[A-Za-z\d])\s*\*+\s*$", "", value) if re.match(r"\s*\d", value) else value
+        if _LOST_SIGN.search(value) and (whole and "Capacitors" not in _part_kinds(ln.get("designator")) or any(ln is x for x in lost)):
+            said = decode(str(ln.get("mpn") or ""))
+            plain = _LOST_SIGN.sub("", value)
+            if whole or said and said["value"] and any(_near(v, said["value"]) for v in value_reads(plain, "Resistors") or ()):
+                value = plain
+        if value != str(ln.get("value") or ""):
+            ln["value"] = value
+        maker = re.sub(r"^[\s*]+(?=\w)|(?<=\w)\s*(?:\*+|\(\?+\))\s*$", "", str(ln.get("manufacturer") or ""))        # (YAGEO(??): its Chinese name lost)
+        if maker != str(ln.get("manufacturer") or ""):
+            ln["manufacturer"] = maker
+        if dnp_only(ln.get("description")):                       # Notes: DNP, read as the description
+            ln["description"], ln["dnp"] = "", True
+    return lines
+
+
 def warn_dnp_written(designator, cell, flag_state="the DNP column is empty"):
     """The Value / MPN cell says DNP but the explicit DNP flag does not: the line is treated as DNP, and said so."""
     print(f"  warning: {designator}: {cell} says DNP but {flag_state}: treated as DNP; check the BOM", file=sys.stderr)
@@ -3061,6 +3154,11 @@ KICAD_GENERIC = re.compile(r"(Conn|Screw_Terminal|Pin_?Header|Socket)_\d+x\d+\w*
 PLACEHOLDER_MPN = re.compile(r"\s*(n/?a|none|tbd|tba|tbc|dnp|dnf|n\.?c\.?|generic|any|various|not applicable|-+|\?+|x+)\s*", re.I)
 
 
+# a Manufacturer cell that says the maker is not known
+_NO_MAKER = re.compile(r"(?i)\W*(?:n\. ?a|oem|unk|unknown(?: (?:manufacturer|maker|vendor|brand))?|unspecified|(?:not|un)[ -]?(?:known|identified|specified)|unbekannt|nicht (?:bekannt|identifiziert)|inconnu|"
+                       r"desconocido|sconosciuto|desconhecido|onbekend|ok[\u00e4a]nd|(?:ej|inte) identifierad)\W*")
+
+
 def placeholder_mpn(s):
     """True for an MPN cell that names no part ('N/A', 'TBD', 'Generic', '-', 'not fitted'): two such cells are not the
     same part."""
@@ -3089,13 +3187,28 @@ def _bare_size():
     return re.compile(rf"(?:(?:[RCLDF]|LED|RES|IND|SMD|FUSE)[ _-]?|CAP[ _-])?(?:{codes})(?:[ _-]?(?:{codes})?[ _-]?(?:M|Metric|SMD|inch))?", re.I)
 
 
+# the whole cell is a body's size (audit 2026-12-22, BOM-15: 'D5.0mm', '6.3x7.7', '12x12mm_H8mm', 'SMD,6x6x3mm'; 'L7805', 'TC-3X4X2.5' are parts) ...
+_DIM = r"(?:[DLWHT\u00d8\u2300]|dia\.?)?\s*\d{1,3}(?:[.,]\d{1,3})?\s*(?:mm)?"
+_BODY_SIZE = re.compile(rf"(?=.*(?:\dmm|\d\s+mm|\d\s*(?:mm)?\s*[x\u00d7*]\s*[DLWHT]?\d))(?:(?:SM[DT]|THT|LED|body|size)[\s,_-]*)?{_DIM}"
+                        rf"(?:\s*[x\u00d7*_]\s*{_DIM}){{0,2}}(?:[\s,_-]*(?:SM[DT]|THT|LED))?", re.I)
+
+
+@functools.lru_cache(maxsize=1)
+def _case_name():
+    """... or the name of a case or an outline: a tantalum's ('3216-18', 'CASE-B-3528-21'), a quartz crystal's can ('HC49-U'), an IC's ('SOIC-8')."""
+    from . import stdparts as SP
+    return re.compile(rf"(?:(?:EIA|case|size)[-_ ]*)?(?:[A-EV][-_ ])?{SP.EIA_CASE.pattern}(?:[\s_-]+[A-EV]|\s*\([A-EV]\))?(?:\s*\(?mm\)?)?|"
+                      rf"HC-?49(?:[-/ ]?(?:U|S|SMD|SD|SMX|[34]H|V))*|HC-?(?:18|33|5[0-2]|80)[-/ ]U|P?DIP[- ]?\d{{1,2}}|"
+                      rf"{SP.FREE_RE.pattern}|\d{{1,3}}[- ]?(?:{'|'.join(SP.FAMILIES)}|P?DIP)", re.I)
+
+
 def no_part_number(cell):
     """Why the text of a part-number cell is no maker's part number, in words a note can use, or "" when it may be one
     (an empty cell is none: "an empty cell"). The one answer to that question, for every reader and every rule (code
     audit 2026-12-21: one rule held an empty cell, another a real number, and 'D_Zener', '#N/A' or '1206' fell between
     the two and was released as the Manufacturer Part Number). No number: a placeholder, a spreadsheet error, a mark, a
     schematic symbol's generic name ('C', 'Res1', 'D_Zener', 'Conn_01x04', with or without its library), a bare chip
-    size, the name of a KiCad land or of a package, and any word with no digit. A land named after a module
+    or body size, the name of a KiCad land, a case or a package, and any word with no digit. A land named after a module
     ('ESP32-WROOM-32') is that module's number. Real part numbers with no digit are very rare (RF Solutions'
     CON-SMA-EDGE-S, TE's FSMSMTR): a person confirms those."""
     from . import stdparts as SP
@@ -3117,6 +3230,10 @@ def no_part_number(cell):
         return GENERIC_SYMBOL_NAME
     if _bare_size().fullmatch(name):
         return "a chip size"
+    if _BODY_SIZE.fullmatch(name):
+        return "a body size"
+    if _case_name().fullmatch(name):
+        return "the name of a package"
     land = trusted_land(name)
     if land and ("_" in land or _package_word(land) or SP.kicad_names().get(land) in ("Package_TO_SOT_SMD", "Package_LCC")) \
             or re.sub(r"[\s_-]", "", name).upper() in (*SP.ALIASES, *SP.DIODE_ALIASES):
@@ -3139,8 +3256,8 @@ def drop_non_part_number(line):
         return ""
     line["mpn"] = ""
     word = bool(re.search(r"[^\W\d_]", cell)) and not _SHEET_ERROR.fullmatch(cell) and not _FILLER_WORD.fullmatch(cell)
-    keep = word and not str(line.get("libref") or "").strip()
-    if word or why == "a chip size" or DITTO.fullmatch(cell):
+    keep = word and why != "a body size" and not str(line.get("libref") or "").strip()
+    if word or why in ("a chip size", "a body size", "the name of a package") or DITTO.fullmatch(cell):
         line["mpn_cell"] = cell
     if keep:
         line["libref"] = cell

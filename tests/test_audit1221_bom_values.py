@@ -283,13 +283,13 @@ def test_an_undecided_value_or_part_is_held(tmp_path):
     for value, desc, mpn in [("10k TBD", "", ""), ("10k (TBD)", "Resistor", ""), ("10k", "Resistor TBC", ""), ("10k T.B.D.", "", ""),
                              ("1230", "RESISTOR 0603 VALUE TO BE DETERMINED", ""), ("10k", "Resistor, to be confirmed", ""),
                              ("10k select on test", "", ""), ("10k", "10k 1% selected in test", ""), ("10k", "value not yet decided", ""),
-                             ("10k??", "", ""), ("10k", "provisional value", ""), ("10k (provisional)", "", ""), ("10k", "Resistor, value still open", ""), ("10k", "value is open", ""),
+                             ("10k??", "", ""), ("10k?", "", ""), ("10k", "provisional value", ""), ("10k (provisional)", "", ""), ("10k", "Resistor, value still open", ""), ("10k", "value is open", ""),
                              ("10k TBD", "", "RC0603FR-0710KL"), ("TBD", "", "RC0603FR-0710KL"), ("10k", "to be determined", "RC0603FR-0710KL")]:
         status, _, why = _one(tmp_path, value, desc=desc, mpn=mpn)
         assert status == "held" and "not decided" in why, (value, desc, mpn, status, why)
         assert why.count("not decided") == 1, why                         # said once, by one of the two routes
-    # a lost ohm sign ('10k?', a real file), a part still to be bought and ordinary words are no undecided value
-    for value, desc, mpn in [("10k?", "", ""), ("10k", "Resistor ???? 1%", ""), ("10k", "Resistor; to be selected", ""), ("10k", "", "RC0603FR-0710KL"),
+    # a part still to be bought and ordinary words are no undecided value (an ohm sign lost on every line: test_audit1222_cols)
+    for value, desc, mpn in [("10k?", "", "RC0603FR-0710KL"), ("10k", "Resistor ???? 1%", ""), ("10k", "Resistor; to be selected", ""), ("10k", "", "RC0603FR-0710KL"),
                              ("10k", "tested, confirmed on the test bench", ""), ("10k", "Resistor for the test input", "")]:
         assert _one(tmp_path, value, desc=desc, mpn=mpn)[0] == "ready", (value, desc, mpn, _one(tmp_path, value, desc=desc, mpn=mpn))
 

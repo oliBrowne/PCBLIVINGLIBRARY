@@ -52,7 +52,7 @@ tab = 2), 78xx/79xx and LM317 in TO-220, 78Lxx in TO-92/SOT-89. Other parts get 
 The librarian records `source: standard:<Lib>:<Name>` (footprint) and `standard:<symbol kind>`; it tries this
 source after kicad and easyeda and before datasheet, and never replaces a symbol or footprint an earlier source or
 the user's own library already filled."""
-import argparse, functools, gzip, json, math, os, re, sys
+import argparse, functools, gzip, json, math, os, re, sys, unicodedata
 from pathlib import Path
 
 from . import footprint_gen as F
@@ -187,10 +187,11 @@ DESC_LAND = re.compile(r"(?<![A-Za-z])(rev(?:erse)?[ ._-]*(?:mount\w*|mnt|gull\w
 # words that say a capacitor has a + side (tantalum, polymer, aluminium, niobium, electrolytic), in any maker's or
 # distributor's wording ('CAP TANT', 'CAP ALUM POLY'); 'non-polarized' / 'unpolarized' / 'bipolar' say the opposite
 # (review 2026-11-23: 'CAP TAN', '15uF/16V/TAN', 'POL', 'C-POL', EAGLE's device 'CPOL-EUC1206'; not 'tan δ', the loss)
-POLAR_WORD = re.compile(r"(?<![A-Za-z])(tant(?:al\w*|cap)?|tan(?![ ]?(?:δ|d(?![a-z])|delta))|Ta|c[ _-]?pol|pol|"
-                        r"chimique|electrolytic\w*|elektrolyt\w*|elect?|elko|lytic|e[ _-]?cap|"
+POLAR_WORD = re.compile(r"(?<![A-Za-z])(tant(?:al\w*|cap)?|tan(?![ ]?(?:δ|d(?![a-z])|delta))|ta[ _-]?caps?|Ta|c[ _-]?pol|pol|gepolt|gold[ _-]?caps?|"
+                        r"chimique|ele[ct]trol[iy]t\w*|elektrolyt\w*|elect?|elko|lytic|e[ _-]?cap|"
                         r"polymer|poly|alum(?:inum|inium)?|alu|niobium|poscap|os[ _-]?con|sp[ _-]?cap|hybrid|mno2|"
                         r"super[ _-]?cap\w*|ultra[ _-]?cap\w*|EDLC|double[ _-]?layer|polari[sz]ed|polarity)(?![a-z])"
+                        r"|(?<![\d.])(?:3216|3528|6032|7343)-(?:1[0258]|2[018]|3[018]|4[03])(?![\d.])"        # a tantalum's EIA case
                         r"|\u94bd|\u7535\u89e3|\u805a\u5408\u7269", re.I)   # tantalum, electrolytic, polymer in Chinese
 NOT_POLAR = re.compile(r"(?<![A-Za-z])(?:(non|un|bi)[ _-]?polar|(?:no|without)[ _-]polarity)", re.I)
 _NOT_POLAR_TOKEN = re.compile(r"(?<![A-Za-z])(?:(?:non|un|bi)[ _-]?polar\w*|(?:no|without)[ _-]polarity)", re.I)   # the word whole
@@ -212,8 +213,18 @@ def says_polarized(*texts):
     Review 2026-11-23 round 3 (A4): 'non-polarized' / 'unpolarized' / 'bipolar' takes out only itself, never another
     word of the line ('Tantalum capacitor for bipolar supply' is a tantalum; a 'bipolar electrolytic' is still an
     electrolytic, no plain chip)."""
-    said = " ".join(str(t or "") for t in texts)
-    return bool(POLAR_WORD.search(_NOT_POLAR_TOKEN.sub(" ", said)))
+    return bool(polar_word(" ".join(str(t or "") for t in texts)))
+
+
+def polar_word(text):
+    """The word with which a text says the capacitor has a + side ('tantalum', 'électrolytique'), or ''."""
+    m = POLAR_WORD.search(_NOT_POLAR_TOKEN.sub(" ", _no_accents(text)))
+    return m.group(0).strip() if m else ""
+
+
+def _no_accents(text):
+    """'électrolytique', 'potenciómetro' as the word lists have them, letter for letter."""
+    return "".join(c for c in unicodedata.normalize("NFD", str(text or "")) if not unicodedata.combining(c))
 
 
 # words that say a capacitor is ceramic (no + side): the dielectric code or the word, in any distributor's wording
@@ -342,17 +353,20 @@ _BUILD_WORD = {
         r"buss|convex|concav|gang|matched|tapp?ed$|^taps$|bridg|kelvin|feedth|coupled|bifilar|"
         r"trim|vari|adjust|tunab|tuning|potent|^poti?s?$|rheost|slide|rotar|encoder|wiper|"
         r"melf|axial|radial|leaded|through|thru|hole|snap|screw|stud|chassis|panel|^dis[ck]s?$|^cans?$|solder|^pads?$|"
-        r"castell|wide|"
+        r"castell|wide(?!rst)|"                                                   # ('Dickschichtwiderstand' is a plain one)
         r"induct|ferrit|bead|choke|coil|^fus|therm|varis|diod|zener|schottk|resonat|sens|shunt|heater|connector|"
         # 'temperature / voltage / light dependent resistor' (KiCad's own texts), 'heating resistor', 'varactor'
-        r"(?<!in)depend|(?<!un)abh(?:ä|ae)ng|heating|^heiz|termist|(?:hei(?:ß|ss)|kalt)leiter|varact"),
+        r"(?<!in)depend|(?<!un)abh(?:ä|ae|a)ng|heating|^heiz|termist|(?:hei(?:ß|ss)|kalt)leiter|varact|"
+        # German, French, Spanish and Italian (accents off: build_word)
+        r"poten[cz]io?m|multi ?turn|mehrgang|multitour|multigir|ajust|regolab|(?:einstell|regel|verstell)bar|sicherung|bobin|spule|drossel|"
+        r"indutt|reseau|^rete$|arregl"),
     # a + side, another capacitor technology
     "C": re.compile(
         r"tant|electrol|elektrol|elettrol|lytic|litic|elko|elco|elyt|^elect?$|pol|alum|niob|oscon|poscap|spcap|hybrid|solid|"
         r"mou?ld|anod|cathod|kathod|katod|positiv|negativ|^plus$|^minus$|stripe|supercap|ultracap|goldcap|doublelayer|"
-        r"film|foil|mica|glass|paper|mylar|styr|teflon|silicon|trench|vacuum|safety|suppress|chimi|jumper"),
+        r"film|foil|mica|glass|paper|mylar|styr|teflon|silicon|trench|vacuum|safety|suppress|chimi|jumper|pelicul|pellicol"),
     # another resistor technology or body
-    "R": re.compile(r"wound|^wire|carbon|oxide|cement|foil|fusib|photo|strain|gau?ge"),
+    "R": re.compile(r"wound|^wire|carbon|oxide|cement|foil|fusib|photo|foto|strain|gau?ge|draht|gewickel|magnetores"),
 }
 _BUILD_WORD["CP"] = _BUILD_WORD["C"]
 # 'negative temperature coefficient' is a thermistor; '100 ppm temperature coefficient' is a rating of any resistor
@@ -374,7 +388,7 @@ _PART_CHUNK = re.compile(r"(?<![A-Za-z0-9])[A-Za-z0-9][A-Za-z0-9\-/.]{5,}[A-Za-z
 def build_word(tok, kind):
     """An ordinary word that is a word of a part's build for this kind of line ('tantalum', 'Elektrolytkondensator',
     'array', 'wirewound', 'MELF', 'thermistor'): the stem anywhere in the word."""
-    t = str(tok or "").lower()
+    t = _no_accents(tok).lower()
     return bool(_BUILD_WORD[None].search(t) or (kind in _BUILD_WORD and _BUILD_WORD[kind].search(t)))
 
 
@@ -442,6 +456,9 @@ def unread_words(text, kind=None, footprint=False, strict=False):
     toks = [x for x in (tok.strip(".,").rstrip("*?!") if free else tok.strip(".,")
                         for tok in _SPLIT.split(_GLUE_UNIT.sub("", t))) if x]
     for i, tok in enumerate(toks):
+        if i and kind == "R" and free and re.fullmatch(r"[2-5]\d{3}[kK]", tok) and any(re.search(r"(?i)\d", x) for x in toks[:i]):
+            out.append(tok)                                          # '10k 3950K': a thermistor's B constant
+            continue
         if footprint and re.fullmatch(r"[2-9][A-Za-z]|\d{1,3}", tok):   # (and '0603_4', '0603 4': a count)      # '0603 4R' in a footprint cell: four resistors
             out.append(tok)                                          # in one body, not a 4 ohm value
             continue
@@ -786,7 +803,7 @@ def thousands_point(value, designator):
 
 
 # a line that says itself that its value or part is still open: 'TBD', 'VALUE TO BE DETERMINED', 'select on test'. (No
-# mark: '10k?', a lost ohm sign in a real file; '; to be selected', a value whose maker is still open)
+# mark: '; to be selected', a value whose maker is still open)
 _UNDECIDED = re.compile(r"(?i)(?<![A-Za-z0-9])(?:T\.?B\.?[ACD]|to be (?:determined|decided|defined|confirmed|specified|calculated)|"
                         r"select(?:ed)?[ -](?:on|at|in|by|during)[ -]test(?:ing)?|not (?:yet )?(?:determined|decided|defined)|"
                         r"undecided|undetermined|(?:provisional|preliminary|tentative) value|(?:value|part) (?:is |still )*open|still open)(?![A-Za-z0-9])")
@@ -806,7 +823,7 @@ def value_hold(cat, value, description=""):
     from .kicad_index import parse_value, short_units, unread_multiplier
     rcl = cat in ("Resistors", "Capacitors", "Inductors")
     for name, text in (("Value", value), ("Description", description)):
-        open_ = re.search(r"\?\?|(?i:provisional)", str(text)) if rcl and name == "Value" else None      # ('10k?': a lost ohm sign)
+        open_ = re.search(r"\?+|(?i:provisional)", str(text)) if rcl and name == "Value" else None        # (bom_triage.clean_marks: a lost ohm sign)
         mark = undecided(text) or open_ and open_.group(0)
         if mark:
             return (f"the BOM line's {name} {str(text).strip()[:60]!r} says {mark!r}: the value or the part is not "
@@ -877,8 +894,7 @@ def generic_passive_hold(cat, value="", description="", other=(), cells=()):
                         f"the line's Value {str(value).strip()[:40]!r}: the line names two parts; {tail}")
     for text in other:
         t = str(text or "")
-        word = multi_terminal(t) or (POLAR_WORD.search(_NOT_POLAR_TOKEN.sub(" ", t)).group(0).strip()
-                                     if kind == "C" and says_polarized(t) else None)
+        word = multi_terminal(t) or (polar_word(t) if kind == "C" else None)
         if word:
             return f"the BOM line says {word!r} ({t.strip()[:60]!r}): not a plain two-pad chip {what}; {tail}"
     for role, header, cell in cells:
@@ -940,14 +956,14 @@ def header_words(header, lower=True):
 # A note that says the part itself is no plain resistor: 'NTC, 10k at 25C', 'Contrast trimmer', 'Thermistor near U3'.
 # Not one that speaks of such a part beside it, as real notes do: 'NTC pullups' (another noun follows), 'near the
 # varistor', '**no thermistor**', 'Pull-up NTC' (_BESIDE before it), 'NTC on the cell' (it is on something else).
-_OTHER_R = (r"(?:[np]tcs?|thermistors?|varistors?|movs?|vdrs?|ldrs?|trimmers?|trim[ -]?pots?|potentiometers?|pots?|potis?|"
-            r"rheostats?)(?![\w-]*[^\W\d])")
+_OTHER_R = (r"(?:[np]tcs?|thermistors?|varistors?|movs?|vdrs?|ldrs?|trimmers?|trim[ -]?pots?|poten[tcz]io?met\w+|pots?|potis?|"
+            r"rheostats?|arrays?|networks?|r-?packs?|(?:widerstands)?netzwerke?)(?![\w-]*[^\W\d])")
 _NOTE_HEADER = re.compile(r"(?<![a-z])(?:notes?|remarks?|info\w*|function|purpose|usage|used|role)(?![a-z])")
 _NOTE_PART = re.compile(
     rf"(?i)(?P<before>.*?)(?<![\w-])(?P<part>{_OTHER_R}(?:[\s/]+{_OTHER_R})*)(?P<after>(?:\s+(?:resistors?|sensors?|fuses?|type|"
     r"temp\w*|sm[dt]|chip|ohms?|beta|b=?\d\S*|[@~±+]*\d\S*|[@~±+]+))*[\s.!?*]*"
     r"(?:$|\s(?:for|near|at|to|or|with|by|close|next|beside|under|across)\s))?")
-_BESIDE = re.compile(r"(?i)(?<![a-z])(?:no|not|non|without|instead|replac\w*|for|to|of|the|near|by|beside|next|close|with|from|via|"
+_BESIDE = re.compile(r"(?i)(?<![a-z])(?:no|not|non|see|like|as|use|do|without|instead|replac\w*|for|to|of|the|near|by|beside|next|close|with|from|via|"
                      r"across|between|against|on|in|and|than|if|when|match\w*|sets?|gate|base|pull\w*|bias|series|parallel|divider)(?![a-z])")
 
 
@@ -979,14 +995,14 @@ def cell_hold(kind, role, header, cell, lands=()):
       said:      any other column: its header is read with every cell that is not a clear no ('Polarized: Yes.',
                  'Total Pins: 8', 'Case: A'); a column on what the part is (Type, Case, Mounting, Comment) is read
                  whole like the Description, another one for the words that say polarized or more than two terminals."""
+    from .mpn_decode import _CIRCUIT_HEADER, decode
     what = "resistor" if kind == "R" else "capacitor"
     c = str(cell or "").strip()
     if not c:
         return None
     where = f"the BOM line's {header} {c[:60]!r}"
-    polar = lambda t: (POLAR_WORD.search(_NOT_POLAR_TOKEN.sub(" ", t)).group(0).strip() if says_polarized(t) else
-                       "+" if _PLUS_MARK.search(t) or t.strip() == "+" else None) if kind == "C" else None
-    tech = lambda t: next((w for w in re.findall(r"[A-Za-zÀ-ɏ]{4,}", t) if _BUILD_WORD[kind].search(w.lower())), None)
+    polar = lambda t: (polar_word(t) or ("+" if _PLUS_MARK.search(t) or t.strip() == "+" else None)) if kind == "C" else None
+    tech = lambda t: next((w for w in re.findall(r"[A-Za-zÀ-ɏ]{4,}", t) if _BUILD_WORD[kind].search(_no_accents(w).lower())), None)
     if role == "footprint":
         word = multi_terminal(c) or polar(c) or ("CP" if kind == "C" and polar_size_prefix(c) else None)
         return f"the BOM line says {word!r} ({c[:60]!r}): not a plain two-pad chip {what}" if word else None
@@ -994,6 +1010,8 @@ def cell_hold(kind, role, header, cell, lands=()):
         from .bom_triage import DITTO
         if DITTO.fullmatch(c):
             return f"the part number cell says {c[:60]!r}: the part number of a line above, which is not read: write it out"
+        if polar(c):                                         # '3216-18', a tantalum's case: no letter in it
+            return f"the part number cell says {c[:60]!r}, which is no part number and more than the name of a plain {what}"
         size, sizes = chip_size(c, strict=True), {chip_size(x, strict=True) for x in lands} & set(IMPERIAL)
         if size in IMPERIAL and sizes and size not in sizes:
             return f"the part number cell says {c[:60]!r}, but the footprint is {'/'.join(sorted(sizes))}: the line names two sizes"
@@ -1035,8 +1053,10 @@ def cell_hold(kind, role, header, cell, lands=()):
         word = polar(c) or (next((w for w in re.split(r"[\s,;/()]+", c) if POLAR_CAP.match(_norm(w)) and len(w) >= 3
                                   and (len(w) <= 4 or re.search(r"\d", w))), None) if kind == "C" else None)
         return f"{where} says {word!r}: a capacitor with a + side, not a plain two-pad chip {what}" if word else None
-    if role in ("admin", "said") and _NOTE_HEADER.search(header_words(header)) and (word := note_part(c)):
+    if (_NOTE_HEADER.search(header_words(header)) or not _CIRCUIT_HEADER.search(header_words(header))) and (word := note_part(_no_accents(c))):
         return f"{where} says {word!r}: not a plain two-pad chip {what}"
+    if kind == "C" and POLAR_CAP.match(_norm(c)) and (re.fullmatch(r"(?=(?:\D*\d){3})[A-Za-z0-9]{9,}", c) or (decode(c) or {}).get("kind") == "CP"):
+        return f"{where} is the part number of a capacitor with a + side: not a plain two-pad chip {what}"      # (under any title)
     if role == "admin":
         word = polar(c) or tech(c)
         return f"{where} says {word!r}: not a plain two-pad chip {what}" if word else None

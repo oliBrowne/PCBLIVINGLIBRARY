@@ -268,7 +268,7 @@ CODES = {
     "librarian.chip_size_clash": ("The footprint built is a {have} chip, but the BOM's {where} says {said}.",
                                   "Check which size the part is, then fix the BOM's footprint or its {where}.",
                                   [r"^(?:verify: )?footprint: the land built is (?P<have>\S+) \(\S+\) but the BOM "
-                                   r"(?P<where>description|value) says (?P<said>\S+) "]),
+                                   r"(?P<where>description|value|column '[^']*') says (?P<said>\S+) "]),
     "librarian.size_code_clash": ("The footprint built is a {have} chip, but the part number {mpn} is an {said}.",
                                   "Check which size the part is, then fix the BOM's footprint or its part number.",
                                   [r"^(?:verify: )?footprint: the land built is (?P<have>\S+) \(\S+\) but the part number "
@@ -284,7 +284,7 @@ CODES = {
                                        "Check which package the part has in its datasheet, then fix the BOM line or "
                                        "pick the right footprint.",
                                        [r"^(?:verify: )?footprint: the land built is (?P<have>.+?) but the "
-                                        r"(?P<where>BOM footprint|BOM description|BOM value|part search package|"
+                                        r"(?P<where>BOM footprint|BOM description|BOM value|BOM column '[^']*'|part search package|"
                                         r"part search description(?: of the line's LCSC number \S+)?|"
                                         r"datasheet's ordering table \(page \S+\)|part number|read's own package name|"
                                         r"part number's .+? package code '\w+') (?:names|says) (?P<said>.+?) \("]),
@@ -388,6 +388,10 @@ CODES = {
                                "Pick a part that is rated as the line asks, or fix the BOM line.",
                                [r"^(?:verify: )?rating: .+? asks for (?P<ask>.+?) but the part search's part \(.*\) is "
                                 r"(?P<have>.+?): the part is worse than the line asks for"]),
+    "librarian.size_power": ("The BOM line asks for {ask}, but the best chip resistor of size {size} is {have}.",
+                             "Check the size and the power of the resistor, then fix the BOM line or give its part number.",
+                             [r"^(?:verify: )?rating: .+? asks for (?P<ask>.+?) but the best chip resistor of its size (?P<size>\d+) is "
+                              r"(?P<have>.+?): the part is worse than the line asks for"]),
     "librarian.kind_word_clash": ("The part is filed under {cat}, but the {where} calls it a {said}.",
                                   "Check which part the BOM line is, then fix its value or description.",
                                   [r"^(?:verify: )?part kind: filed under (?P<cat>\w+) but the (?P<where>BOM description|part "
@@ -404,9 +408,9 @@ CODES = {
                                r"says (?P<other>.+?): check the part number",
                                r"^(?:verify: )?part kind: the BOM's value is (?P<said>.+?) but the (?P<where>(?:part search|text of) .+) "
                                r"says (?P<other>.+?): check the part number"]),
-    "librarian.chip_other_package": ("The footprint built is {have}, but the BOM's footprint cell says {said}.",
+    "librarian.chip_other_package": ("The footprint built is {have}, but the BOM's {where} says {said}.",
                                      "Check which package the part has, then fix the BOM line's footprint or part number.",
-                                     [r"^(?:verify: )?footprint: the land built is (?P<have>\S+) but the BOM footprint says "
+                                     [r"^(?:verify: )?footprint: the land built is (?P<have>\S+) but the BOM (?P<where>footprint|column '[^']*') says "
                                       r"(?P<said>.+?): check which package the part has"]),
     "librarian.check_failed": ("The {name} check could not read this BOM line, so the part is held.",
                                "Check the part by hand, then release it or fix the BOM line.",

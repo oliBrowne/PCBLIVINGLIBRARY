@@ -1250,7 +1250,7 @@ def passive_kind(item, ln=None, search=""):
         #                                      cell is read by what its column is: stdparts.cell_hold)
         said = next((t for t in (value, desc, *cells) if SP.says_polarized(t)), "") if polar and not mpn else ""
         if said:                             # 'C1, 10uF tantalum, 1206': the word that makes it a polarized part
-            hold = (f"the BOM line says {SP.POLAR_WORD.search(said).group(0).strip()!r} ({said.strip()[:60]!r}): a "
+            hold = (f"the BOM line says {SP.polar_word(said)!r} ({said.strip()[:60]!r}): a "
                     "capacitor with a + side is not a generic chip of its value and size; give its part number")
         if hold:
             item["generic_hold"] = hold
@@ -1370,8 +1370,8 @@ def sensor_hold(st, item, ln, row, kind):
 
 
 def chip_size_clash(st, item, ln, row=None):
-    """'footprint: ...' when the land built is a chip size and the BOM's description or value cell names another one
-    (footprint C_0402_1005Metric, description 'CAP CER 0.1UF 50V X7R 0603'): a copy-paste slip in one of the two, so
+    """'footprint: ...' when the land built is a chip size and the BOM's description, value or package column names another
+    one (footprint C_0402_1005Metric, description 'CAP CER 0.1UF 50V X7R 0603'): a copy-paste slip in one of the two, so
     a person says which. Every land whose source names it is read (_named_land: KiCad's, the standard table's, the
     person's own library's), never an EasyEDA number (easyeda:C1206 is no size). A text naming two sizes holds only when
     neither is the land's ('0805/1206' on an 0402). A Value that is only a number ('1210', a 1210 ohm resistor) is a
@@ -1381,6 +1381,7 @@ def chip_size_clash(st, item, ln, row=None):
     listing; a Mouser row has no package), names holds it (review 2026-12-07: nothing but the read and the PDF's own
     printed land numbers stands behind such a land; second review 2026-12-09: the description was never read)."""
     from . import stdparts as SP
+    from .bom_triage import package_cells
     fp, sym = st.get("footprint") or {}, st.get("symbol") or {}
     src, built = str(fp.get("origin") or fp.get("source") or ""), _named_land(fp)     # (origin: _land_source)
     have = SP.chip_size(built, strict=True) if built else None
@@ -1389,14 +1390,15 @@ def chip_size_clash(st, item, ln, row=None):
         {f"standard:{k}" for k in TWO_PAD_SYMBOLS} else ""
     if (not have or str(have).startswith("conflict")) and not generic:
         return None
-    for label, text in (("description", ln.get("description")), ("description", item.get("description")),
-                        ("value", ln.get("value"))) + ((("search", st.get("search_case")),
-                                                        ("search description", (row or {}).get("src_description")))
-                                                       if generic else ()):
+    texts = [("description", ln.get("description")), ("description", item.get("description")), ("value", ln.get("value"))]
+    texts += [(f"column {h!r}", cell) for h, cell in package_cells(ln)]
+    if generic:
+        texts += [("search", st.get("search_case")), ("search description", (row or {}).get("src_description"))]
+    for label, text in texts:
         text = str(text or "").strip()
         if not text or label == "value" and re.fullmatch(r"\d+", text):
             continue
-        said = SP.chip_size(text)
+        said = SP.chip_size(text) or (SP._chip_dims(text) if label.startswith("column") else None)      # (Size: 3.2x1.6mm)
         if said and str(said).startswith("conflict"):
             named = set(re.findall(r"(?<![\d.])(0201|0402|0603|0805|1008|1206|1210|1812|2010|2512)(?![\d.])", text))
             said = None if have in named or not named else "/".join(sorted(named))
@@ -1733,6 +1735,7 @@ def _outline_clash(st, item, ln, row, kind):
     case-A footprint on a case-B tantalum code), so a person says which. A text naming no outline, or the land built
     among those it names, is no clash."""
     from . import stdparts as SP, mpn_decode as MD
+    from .bom_triage import package_cells
     fp = st.get("footprint")
     built, lib, own = _named_land(fp), _named_lib(fp), _own_named(fp)
     read = {} if _land_source(fp) else (fp or {}).get("read") or {}      # a land built from the datasheet read
@@ -1741,6 +1744,7 @@ def _outline_clash(st, item, ln, row, kind):
     texts = [("BOM footprint", ln.get("footprint")), ("BOM description", ln.get("description")),
              ("BOM value", ln.get("value")), ("part search package", _listed_case(row)),
              (_lcsc_words(ln), row.get("src_lcsc")), ("part search description", row.get("src_description"))]
+    texts += [(f"BOM column {h!r}", c) for h, c in package_cells(ln)]
     texts = [(w, str(t).strip()[:4000]) for w, t in texts if str(t or "").strip()]   # (as long as a BOM description may be)
     mpn = _par(item).get("Manufacturer Part Number", "")
     # the maker's ordering code names a package too (MD.ic_package), for a no-lead land as well: a QFN built for TI's
@@ -1795,10 +1799,10 @@ def _outline_clash(st, item, ln, row, kind):
             if said and said != chip:
                 return (f"footprint: the land built is {chip} ({built}) but the {w} says {said} ({t[:60]!r}): "
                         "check which size the part is")
-        cell = str(ln.get("footprint") or "").strip()[:200]   # 'SOT-89' on an RC0603FR-0710KL (second reader, 2026-12-22)
-        if not SP.chip_size(cell) and (_families_named(cell) or _lands_named(cell, kind in ("D", "LED") or built.startswith("D_"), kind=kind)
-                                       or _sits_another_way(cell, built)):
-            return f"footprint: the land built is {built} but the BOM footprint says {cell[:60]!r}: check which package the part has"
+        for w, cell in texts:                                 # 'SOT-89' on an RC0603FR-0710KL (second reader, 2026-12-22)
+            if (w == "BOM footprint" or w.startswith("BOM column")) and not SP.chip_size(cell) and (_families_named(cell[:200]) or _lands_named(
+                    cell[:200], kind in ("D", "LED") or built.startswith("D_"), kind=kind) or _sits_another_way(cell[:200], built)):
+                return f"footprint: the land built is {built} but the {w} says {cell[:60]!r}: check which package the part has"
         return None
     # passive_kind names no diode and no transistor: a diode is known by its land (KiCad's name, one's own 'SMA') or folder
     cat = str(item.get("folder") or "").rsplit("/", 1)[-1]
@@ -1978,7 +1982,7 @@ def _clashes(st, item, ln, row, kind):
                           ("part words", words_clash, (st, item, ln, row)),
                           ("land size", land_text_clash, (st, item, ln)),
                           ("mounting", mounting_clash, (st, item, ln, row)),
-                          ("value", value_clash, (item, ln, row)), ("rating", rating_clash, (item, ln, row)),
+                          ("value", value_clash, (item, ln, row)), ("rating", rating_clash, (item, ln, row, st)),
                           ("maker", maker_clash, (ln, row)), ("LCSC number", lcsc_clash, (item, ln, row))):
         try:
             out.append(f(*args))
@@ -2469,11 +2473,13 @@ def value_clash(item, ln, row):
     return None
 
 
-def rating_clash(item, ln, row):
-    """'rating: ...' when the part search lists the part with a lower voltage, a wider tolerance or a lower dielectric
-    than the BOM line asks for (audit 2026-12-21, P2: 'CAP CER 10UF 6.3V X5R' on a line that says 50 V was released).
+def rating_clash(item, ln, row, st=None):
+    """'rating: ...' when the part search lists the part with a lower voltage, a wider tolerance, a lower dielectric or less
+    power than the BOM line asks for (audit 2026-12-21, P2: 'CAP CER 10UF 6.3V X5R' on a line that says 50 V was released),
+    or the line asks a chip resistor for more watts than its size is sold with ('10k 5W' on an 0603, audit 2026-12-22).
     What the part number's own code says is compared for every line in mpn_decode.fill_lines."""
     from . import mpn_decode as MD
+    from . import stdparts as SP
     kind = {"Resistors": "R", "Capacitors": "C"}.get(str(item.get("folder") or "").rstrip("/").rsplit("/", 1)[-1])
     if not kind:
         return None
@@ -2482,10 +2488,18 @@ def rating_clash(item, ln, row):
     told = code if "the part is worse than the line asks for" in str(ln.get("bom_hold") or "") else {}   # held by its code
     parts = [({k: fields[k] or listed[k] for k in listed if not code.get(k)}, text[:60] or row.get("src_ratings")),
              ({k: v for k, v in MD.ratings_in(row.get("src_lcsc"), kind=kind).items() if v != told.get(k)}, f"LCSC {ln.get('lcsc')}: {str(row.get('src_lcsc') or '')[:60]}")]
+    ohms = passive_value(str(ln.get("value") or "").split(" ")[0], "Resistors") if kind == "R" else None
     for part, words in parts:
-        if kind == "R" and passive_value(str(ln.get("value") or "").split(" ")[0], "Resistors") == 0:
-            part["tol"] = None                           # a jumper has no tolerance
+        if ohms == 0:
+            part["tol"] = part["watts"] = None           # a jumper has no tolerance
         worse = MD.worse_than_line(ln, part, kind, f"the part search's part ({words})")
+        if worse:
+            return f"rating: {worse}"
+    size = SP.chip_size(_named_land((st or {}).get("footprint")), strict=True) if ohms else None
+    if size in MD.CHIP_WATTS and not MD.chip_watts(ln.get("mpn"), code):
+        number = str(_par(item).get("Manufacturer Part Number") or "").strip()
+        best = MD.CHIP_WATTS[size][2 if ohms < 1 or number else 1]           # (a number can be a special series')
+        worse = MD.worse_than_line(ln, {"watts": best}, kind, f"the best chip resistor of its size {size}")
         if worse:
             return f"rating: {worse}"
     return None
@@ -8180,8 +8194,8 @@ def built_anew(st, ln, index):
     """Why a finished part whose fingerprint still fits is built again, or "": an error stopped its checks last time; or
     something it was built from and that the fingerprint does not hold is another now: the BOM line's description or
     manufacturer (they choose the symbol, the kind of part and the listing: stress test 2026-12-22, a 'DIODE ZENER' put
-    right to 'DIODE STANDARD' stayed ready with the Zener's symbol), or what a symbol or footprint in a library of the
-    user's own holds (one put right under its old name was never taken). A state of an older ecadlib that kept no record of
+    right to 'DIODE STANDARD' stayed ready with the Zener's symbol), any other column when one holds the part ('Package'), or
+    what a symbol or footprint in a library of the user's own holds (one put right under its old name was never taken). A state of an older ecadlib that kept no record of
     one says nothing of it."""
     if st.get("cut_short"):
         return f"an error stopped its checks last time ({st['cut_short']})"
@@ -8190,6 +8204,9 @@ def built_anew(st, ln, index):
     for cell in ("description", "manufacturer") if isinstance(line, dict) else ():
         if plain(line.get(cell)) != plain(ln.get(cell)):
             return f"its {cell} in the BOM changed"
+    if isinstance(line, dict) and plain(line.get("other_cells")) != plain(ln.get("other_cells")) and \
+            any(re.search(r"\bcolumn ['\"]", str(v)) for v in st.get("verify") or ()):
+        return "its BOM line changed in a column that may hold it"
     for half in ("symbol", "footprint"):
         rec = st.get(half) or {}
         ref = str(rec.get("source") or "").partition("local:")[2]

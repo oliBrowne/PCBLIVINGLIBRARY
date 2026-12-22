@@ -219,7 +219,7 @@ DIODE = good("a diode the part search lists", sources=["standard"], bom={
     "src_manufacturer": "Diodes Incorporated"})
 
 row("librarian.chip_size_clash", RES, "the description says 0805, the land is 0603",
-    bom={"Description": "RES 10K OHM 1% 1/8W 0805"})
+    bom={"Description": "RES 10K OHM 1% 1/10W 0805"})
 row("librarian.size_code_clash", NTC, "the part number is an 0402's, the land is 0603", bom={"MPN": "NCP15XH103F03RC"})
 row("footprint.bom_disagrees|footprint.other", RES, "the part number is an 0805's, the land is 0603", says="chip size",
     also=["librarian.package_unconfirmed"], bom={"MPN": "RC0805FR-0710KL"})
@@ -234,6 +234,7 @@ row("bom.designators", RES, "R1 and L1 on one line with no part number",
     bom={"Designator": "R1 L1", "Qty": "2", "MPN": "", "Description": ""})
 row("librarian.rating_clash", LISTED, "the part search lists 16 V, the BOM line asks for 50 V",
     search={"src_description": "CAP CER 0.1UF 16V X7R 0603"})
+row("librarian.size_power", RES, "no 0603 has 5 W", bom={"Value": "10k 5W", "MPN": "", "Description": ""})
 row("librarian.kind_word_clash", RES, "the description calls it a capacitor", bom={"Description": "CAP 10K 0603"})
 row("librarian.maker_clash", DIODE, "the part search knows this number from another maker only",
     search={"src_manufacturer": "onsemi", "src_makers": "onsemi"})
