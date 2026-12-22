@@ -4,7 +4,7 @@ Offline, synthetic: python3 -m tests.run_all test_audit_polar_1222"""
 import tempfile
 from pathlib import Path
 
-from ecadlib import altium_lib as AL, footprint_gen as FG, footprint_rules as FR, messages as M
+from ecadlib import altium_lib as AL, footprint_gen as FG, footprint_rules as FR, librarian as L, messages as M
 
 GOLD = Path(__file__).parent / "fixtures" / "kicad_golden"
 r = lambda mn, mx: {"min": mn, "max": mx}
@@ -128,6 +128,36 @@ def test_the_release_check_holds_each_wrong_polarity():
     plain = gold("R_0603_1608Metric")
     assert release(ka, "kicad:Resistor_SMD:R_0603_1608Metric", plain)
     assert not release(ka, "local:my.pretty", plain)                 # a person's own land: a warning, not a hold
+
+
+# ------------------------------------------------------------------ REL-7: KiCad's symbol over the read's land
+def read(one, two, polarized=True):
+    return {"spec": {"polarized": polarized}, "symbol": {"pins": [{"num": "1", "name": one}, {"num": "2", "name": two}]}}
+
+
+def test_a_sheet_that_numbers_the_anode_1_does_not_go_out_under_kicads_led():
+    led, cap = {"source": "kicad:Device:LED"}, {"source": "kicad:Device:C_Polarized"}
+    for k, a in SPELT + [("-", "+")]:
+        for pins in (KA, None):                                      # the symbol's own pins, or its KiCad name alone
+            assert "backwards" in L.polarity_unmarked(led, read(a, k), ["footprint"], pins), (k, a)
+            assert L.polarity_unmarked(led, read(k, a), ["footprint"], pins) is None, (k, a)
+    blank = {"1": "", "2": ""}
+    assert L.polarity_unmarked(cap, read("+", "-"), ["footprint"], blank) is None
+    assert L.polarity_unmarked(cap, read("Anode", "Cathode"), ["footprint"], blank) is None
+    assert "backwards" in L.polarity_unmarked(cap, read("-", "+"), ["footprint"], blank)
+    # a KiCad symbol of any name whose pins say which is which
+    assert "backwards" in L.polarity_unmarked({"source": "standard:D_Schottky"}, read("Anode", "Cathode"), ["footprint"], KA)
+
+
+def test_a_read_that_names_no_end_or_draws_no_mark_does_not_release_a_polarized_symbol():
+    led = {"source": "kicad:Device:LED"}
+    for one, two in (("1", "2"), ("", ""), ("A1", "A2"), ("Anode", "NC")):
+        assert "does not name" in L.polarity_unmarked(led, read(one, two), ["footprint"], KA), (one, two)
+    assert "no polarity mark" in L.polarity_unmarked(led, read("K", "A", None), ["footprint"], KA)
+    # no polarity in the symbol: nothing asked of the read
+    for src, pins in (("kicad:Device:R", {"1": "", "2": ""}), ("standard:D_TVS_Bidirectional", {"1": "A1", "2": "A2"})):
+        assert L.polarity_unmarked({"source": src}, read("1", "2", None), ["footprint"], pins) is None, src
+    assert L.polarity_unmarked(led, read("A", "K"), ["footprint", "symbol"], KA) is None     # the release check's to judge
 
 
 if __name__ == "__main__":
