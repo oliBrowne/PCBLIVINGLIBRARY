@@ -182,13 +182,13 @@ def test_demo_builds_the_sample_offline():
 # ------------------------------------------------------------------ real Chromium
 def _browser():
     """(node, NODE_PATH, chromium) for the tests that drive the pages in a real Chromium. node and Playwright's
-    JavaScript come with ecadlib's own Playwright package. The browser is ECADLIB_CHROMIUM (tests.yml names the
+    JavaScript come with the Playwright package of the [dev] extra. The browser is ECADLIB_CHROMIUM (tests.yml names the
     runner's Chrome in one Linux job) or the one in /opt/pw-browsers. A browser that is there but does not start fails
     the test; only without one is it skipped."""
-    import playwright
     exe = os.environ.get("ECADLIB_CHROMIUM") or "/opt/pw-browsers/chromium"
     if not os.environ.get("ECADLIB_CHROMIUM") and not Path(exe).exists():
         skip("no Chromium named for the page tests (ECADLIB_CHROMIUM=its path)")
+    import playwright
     driver, mods = Path(playwright.__file__).parent / "driver", scratch("ecadlib-node-", keep=True)
     (mods / "playwright").mkdir()                              # what require("playwright") in the .js files finds
     (mods / "playwright" / "index.js").write_text(f"module.exports = require({json.dumps(str(driver / 'package'))});\n", encoding="utf-8")

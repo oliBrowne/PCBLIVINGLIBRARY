@@ -2,7 +2,7 @@
 
 Point ecadlib at the library you already have, tell it in plain words what you want, and every new part comes out
 looking like one of yours. You can use any model for the parts that need one: Claude, another API, or a model running
-on your own computer. You can also train a model of your own on your library.
+on your own computer.
 
 ```
 ecadlib style learn --from D:\Altium\Libraries            # learn your conventions -> house_style.json (offline, no model)
@@ -98,34 +98,14 @@ answer is repaired (code fences, trailing commas). `[style] assist = "full"` giv
 
 `learn` without `--ai` and the code pass need no model and no key.
 
-## Running on your own hardware, and training your own model
+## Running on your own hardware
 
 Everything runs on your machine. The library is read locally, `house_style.json` is a local file, and a model is
 only called if you pass `--ai`. If you point `[style]` at a local server (Ollama, LM Studio, vLLM, llama.cpp), nothing
 leaves your network.
 
-To train a model on your library:
-
-```
-ecadlib style export-dataset -o house_train.jsonl --eval-share 0.1
-```
-
-This writes one chat-format JSON line per part, plus a held-out `house_train.eval.jsonl`:
-
-* **system:** "Write this component the way our library does: name, description and parameters, as JSON."
-* **user:** neutral facts: category, MPN, manufacturer, value in plain SI form, package, footprint, and the values
-  stripped of house formatting.
-* **assistant:** your record: name, description and parameters exactly as your library has them.
-
-OpenAI fine-tuning, Unsloth, axolotl and mlx-lm all take this format. The split between training and held-out lines
-depends only on each record, so re-running the export gives the same split. A LoRA on a small open model (for
-example Qwen 2.5 7B with Unsloth) is a reasonable start. Export the result to GGUF, load it in Ollama
-(`ollama create house-style -f Modelfile`), and name it in `[style] model`. ecadlib treats it like any other model:
-an unknown model gets the small-model help until you set `[ai.profiles."house-style"] tier = "mid"`, and the same
-checks apply.
-
-The fine-tuning step itself is not part of ecadlib (it needs a GPU and a training stack). The dataset is what
-ecadlib provides. Your library's data stays in files you control.
+A model of your own, for example one you tuned, is named in `[style] model` like any other. ecadlib gives a model it
+does not know the small-model help until you set `[ai.profiles."<its name>"] tier = "mid"`; the same checks apply.
 
 ## Limits
 
