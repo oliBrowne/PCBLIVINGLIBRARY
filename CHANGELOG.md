@@ -660,6 +660,9 @@ a minor release may change command-line options and file formats.
   after a batch of datasheet reads too, not only in the librarian's own run.
 - An approved change, and a symbol or footprint you picked, stay released on the next run; they used to be asked again. Two
   approvers see the same question.
+- A pin table or pinout drawing headed only for a sister part ("Pin Functions MCP6001R" in the datasheet of an
+  MCP6001T-I/OT, the two supply pins the other way round) no longer confirms a datasheet symbol: the part waits for a
+  person. A read that took the sister's pins agreed with the sister's table and was released.
 - A power part is no longer held because the second datasheet read calls its metal tab by its place ("CASE", "TAB",
   "mounting base") where the first names its net ("K"). The place is no name, so the pin names count as not checked
   and wait for a person's look; a different net on the tab, or on any other pin, still holds the part.
