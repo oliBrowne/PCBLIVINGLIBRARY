@@ -203,6 +203,8 @@ def test_drawings_beside_the_table_are_no_second_table_and_a_wrong_one_is():
     table = "Pin Functions\nNAME SOT-23 SC70\n" + "\n".join(f"{nm} {n} {m} Some words" for (n, nm), m in zip(amp, "624513"))
     data = _page("1OUT 6 VS\n2GND 5 REF\n3IN+ 4 IN-\nTop View\n" + table)
     assert LIBRARY(data, kicad, package=("SOT-23-6",)) == "agreed"
+    noise = _page("1OUT 6 VS\n2GND 5 REF\n3IN+ 4 IN-\nTop View\n" + table + "\nLOW / 2 XPA181 reference")
+    assert LIBRARY(noise, kicad, package=("SOT-23-6",)) == "agreed"
     crossed = [(n, {"3": "-", "4": "+"}.get(n, nm)) for n, nm in kicad]
     assert LIBRARY(data, crossed, package=("SOT-23-6",)) != "agreed"
     assert LIBRARY(_page("1OUT 6 VS\n2GND 5 REF\n3IN- 4 IN+\nTop View\n" + table), kicad, package=("SOT-23-6",)) != "agreed"

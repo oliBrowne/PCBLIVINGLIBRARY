@@ -487,7 +487,7 @@ def _second_names(text, col, pins, part=None):
         for n in PT._numbers(num):
             if n in numbers and not any(n in own[nm] for nm in lead):
                 out.append(f"{n} {sorted(lead)[0]}")
-            elif n in numbers:
+            elif n in numbers and not drawn:           # (a drawing beside the table is no second table)
                 twice[n] = twice.get(n, 0) + 1
     out = [t for t in out if t not in {f"{n} NC" for n in spare}]       # (that package's drawing says so too)
     return out + (others if sum(k > 1 for k in twice.values()) >= max(2, len(named) / 2) else [])
