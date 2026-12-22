@@ -29,6 +29,9 @@ a minor release may change command-line options and file formats.
   `ecadlib lifecycle`, which is not a command; a test now checks every command it and the site's pages name.
 - The website's opening has its depth in WebKit, the engine Safari is built on: there the stack of sheets was drawn flat,
   without perspective, and the chip's soft shadow was a hard grey disc.
+- **The website's opening no longer cuts off its text.** On a small phone the last lines of its small print were missing, and
+  in a page zoomed in to 300 % the buttons. A window with no room for the animation now shows the headline, the first
+  paragraph and the buttons by themselves, and the menu of the sections scrolls when it is taller than the window.
 - **The website keeps its text.** With JavaScript off, when one script did not load, and on paper, most of the front
   page was blank. All of its text is now in the page itself. A saved light or dark choice is there from the first
   moment, a phone gets a menu of the sections, the text below the footprint player no longer jumps while you read it, and

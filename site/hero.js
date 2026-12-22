@@ -313,6 +313,7 @@ const WARP = [[0, 0], [.024, T.explode[0]], [.164, T.steps[0]], [.774, T.steps[1
 const warp = s => { const i = WARP.findIndex(([a]) => a >= s); if (i <= 0) return 0; const [a0, b0] = WARP[i - 1], [a1, b1] = WARP[i]; return b0 + (b1 - b0) * (s - a0) / (a1 - a0); };
 
 function progress() {
+  if (root.classList.contains('xh-plain')) return 0;
   // reduced motion holds one still frame beside the headline: on a wide screen every layer built and apart, none
   // pulled out; on a phone, where the headline sits under the stack, the closed part
   if (reduce.matches) return narrow.matches ? 0 : T.steps[1] + .006;
@@ -477,8 +478,16 @@ function loop() { if (!running) return; render(); navOver(); requestAnimationFra
 const start = () => { if (!running && onScreen && !reduce.matches) { running = true; requestAnimationFrame(loop); } };
 root.classList.add('xh-js');                           // without this script the hero is a plain, still first screen
 // the scene starts under the nav, so its first screen is the whole window (the nav takes its colours over it)
-const tuck = () => root.style.setProperty('--xh-nav', `${nav?.offsetHeight || 0}px`);
+// Text that does not fit (zoomed in to 300 %, set wider or larger, a very low window) is never cut off: the plain hero then
+const first = end.querySelector('h2'), last = end.querySelector('.xh-cap');
+const tuck = () => {
+  const top = nav?.offsetHeight || 0, cut = (a, z) => a.offsetTop < top - 4 || z.offsetTop + z.scrollHeight > stage.clientHeight;
+  root.style.setProperty('--xh-nav', `${top}px`);
+  root.classList.remove('xh-plain');
+  root.classList.toggle('xh-plain', cut(intro, intro) || (!reduce.matches && cut(first, last)));
+};
 tuck(); addEventListener('resize', tuck);
+new ResizeObserver(() => requestAnimationFrame(tuck)).observe(intro);
 if (reduce.matches) {
   scene.style.height = 'auto'; stage.style.position = 'relative';
   render(); navOver();
