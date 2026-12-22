@@ -185,7 +185,7 @@ def cmd_show(a):
         print(json.dumps({"part": a.part, "head": head and {k: head.get(k) for k in ("revision", "at", "by", "decision", "eid",
                                                                                      "gid", "digest")},
                           "proposal": prop and {**{k: prop.get(k) for k in ("base", "writer", "by", "at", "changes", "classes",
-                                                                            "why", "approvals", "used_in", "rejected", "refused",
+                                                                            "why", "approvals", "used_in", "rejected", "refused", "asked",
                                                                             "digest", "twin", "revert_to")},
                                                 "review_digest": _review(lg, prop)},
                           "used_in": [{"project": p, "revision": r} for p, r, _ in LG.used_in(plan.parent, a.part)]},
@@ -218,6 +218,8 @@ def cmd_show(a):
         print(f"rejected before by {prop['rejected'].get('by')}: {prop['rejected'].get('reason') or ''}")
     if prop.get("refused"):
         print(f"approval by {prop['refused'].get('by')} refused: {prop['refused'].get('reason')}")
+    for m in CG.asked_of(prop):
+        print(f"approving it also answers what the release check asks: {m}")
     plan = _shown(plan)
     group = _group(lg, a.part)
     if len(group) > 1:
@@ -369,7 +371,7 @@ def _approve(plan, parts, who, comment, role, digests):
         g = _group(lg, p)
         seen |= {x["part"] for x in g}
         groups.append((p, g))
-    out = []
+    out, looks = [], {}
     for asked, g in groups:
         for prop in g:
             head = lg.head(prop["part"])
@@ -425,12 +427,49 @@ def _approve(plan, parts, who, comment, role, digests):
         said = comment or next((a["comment"] for p in g for a in p.get("approvals") or [] if a.get("comment")), "")
         rows = _apply_group(plan, items, g, who, said, lg, people if first is not None else people + [who])
         for r in rows:
-            w = [x for x in warnings if x["part"] == r["part"]]
+            w = [x["text"] for x in warnings if x["part"] == r["part"]]
+            prop = next(p for p in g if p["part"] == r["part"])
+            if CG.asked_of(prop):
+                looks[r["part"]] = dict(prop["asked"], comment=said)
+                w.append(f"{r['part']}: this approval also answers what the release check asked: " + "; ".join(CG.asked_of(prop)))
             if w:
-                r["warning"] = w[0]["text"]
+                r["warning"] = "; ".join(w)
         out += rows
     _save(plan, items)
+    if looks and plan.is_file():
+        _answer_looks(plan, looks, who)
     return out
+
+
+def _answer_looks(plan, looks, who):
+    """A person's own footprint that the BOM line contradicts waits as a held change with what the release check asks of
+    it (change_gate: `asked`), shown with the change. The approval answers that: kept as a release anyway of exactly
+    these looks, by this person, in the plan and in the build record. Without it the next librarian run asked them
+    again and held the part just approved (audit 2026-12-21). looks: {part: asked, with the comment}. Call under the
+    library's lock."""
+    import datetime
+    from . import approvals as AP, release_check as RC
+    from .fsutil import build_record, write_text_atomic
+    from .librarian import _decisions_lock
+    state_f = plan.parent / "librarian_state.json"
+    state = build_record(plan.parent) if state_f.exists() else {}
+    for part, r in looks.items():
+        if isinstance(state.get(part), dict):               # what is asked of the approved land, not of the one before
+            state[part].update(verify=list(r["verify"]), rerun_clashes=list(r["rerun_clashes"]))
+    if state:
+        write_text_atomic(state_f, json.dumps(state, indent=2))
+    with _decisions_lock(plan):                # (a decision is written into the plan as it is now, like the others')
+        items = json.loads(plan.read_text(encoding="utf-8"))
+        for it in items:
+            r = looks.get(it.get("name")) if isinstance(it, dict) else None
+            if r is None:
+                continue
+            it["verify"] = list(r["verify"])
+            it["allow"] = {"by": "part approve", "date": datetime.date.today().isoformat(), "failures": list(r["looks"])}
+            AP.stamp_allow([it], {it["name"]}, who)
+            RC.record_allow([it], plan.parent, {it["name"]}, who, r["comment"] or "approved with the change", via="part approve")
+            RC.apply([it], plan.parent)
+        write_text_atomic(plan, json.dumps(items, indent=2))
 
 
 def _step_backup(file_sets, folder):

@@ -2210,6 +2210,14 @@ def cost_hint(msg):
                   "<plan.json>` for the cost, then raise [datasheet] max_cost_usd in ecadlib.toml", msg, flags=re.I | re.S)
 
 
+def picked_under(st):
+    """The source of the symbol a person's own footprint was picked under ("standard:LED"), "" when the land is no
+    person's pick. Pins and pads of that pair were theirs to judge, so a new build keeps the same symbol on the kept
+    land (audit 2026-12-21: any edit of the description of such a released part left it with no symbol, held)."""
+    rec = st.get("footprint") or {}
+    return str(rec.get("chosen_under") or "") if rec.get("chosen") and rec.get("chosen_by") != "assistant" else ""
+
+
 def line_clashes(st, item, ln, row, kind, rerun=False):
     """The source-clash holds of a built part (chip_size_clash and _clashes: the land built against the BOM line's and
     the part search's own package, kind, value and maker), written into its verify list. They read the BOM line, not
@@ -2345,7 +2353,8 @@ class Run:
         if same is not None:                    # (its own file from an earlier run, kept for a skipped part: not shared)
             if same.get("by") != st["name"]:    # another part's file is now this part's too: never rewritten for one
                 self.shared_fp = getattr(self, "shared_fp", set()) | {str(pcb).casefold()}    # of them (maker_land)
-            st["footprint"] = {**{k: v for k, v in same.items() if k not in ("renamed_from", "chosen", "chosen_by", "chosen_for")},
+            st["footprint"] = {**{k: v for k, v in same.items() if k not in ("renamed_from", "chosen", "chosen_by", "chosen_for",
+                                                                              "chosen_under")},
                                "notes": _own_notes(same) if same.get("by") == st["name"] else
                                [f"shared with {same['by']}"], "name": name, "hash": h, "hash_v": FS.HASH_V, **renamed}
             _hold_lost_copper(st, name, same.get("notes") or [])
@@ -3098,7 +3107,8 @@ class Run:
             self.put_fp(st, text, fp_name, f"standard:{res['kicad_ref']}", None, h, "standard package table", sp)
             got.append(f"footprint {res['kicad_ref']} ({res['fp_how']})")
         fp_src = str((st["footprint"] or {}).get("source") or "")
-        same_fp = res["footprint"] and fp_src.endswith(":" + res["footprint"])
+        own_land, under = res["footprint"] and fp_src.endswith(":" + res["footprint"]), picked_under(st)
+        same_fp = own_land or under.startswith("standard:")
         if res["symbol"] == "R" and RU.resistor_style(self.rules) == "us":
             res["symbol"] = "R_US"
         if res["symbol"] == "L" and k == "L" and self.ferrite(item, ln, row.get("src_description")):
@@ -3129,9 +3139,9 @@ class Run:
             if order:
                 res["symbol"], read = f"DIODE3:{diode}:{order}", True
                 res["sym_how"] = f"{mpn}: one diode, pins 1-3 = {order} (A anode, K cathode, N not connected) as its datasheet names them"
-        if not st["symbol"] and res["symbol"] and (k in ("R", "C", "CP", "L") or same_fp):
-            text, name = SP.symbol_text(res["symbol"], mpn)
-            shared = k in ("R", "C", "CP", "L")
+        shared = k in ("R", "C", "CP", "L")
+        text, name = SP.symbol_text(res["symbol"], mpn) if res["symbol"] else (None, None)
+        if not st["symbol"] and res["symbol"] and (shared or own_land or under == f"standard:{name}"):
             self.put_kicad_sym(st, [K._find_symbol(sexpr.parse(text), name)], sym_name, None if shared else fp_name,
                                f"standard:{name}", [] if shared or not mpn else [("MPN", mpn)])
             got.append(f"symbol {name} ({res['sym_how']})")
@@ -7142,6 +7152,8 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
                                     if (old_st.get(k) or {}).get("chosen") and (out / old_st[k]["file"]).exists()}
         for rec in keep.values():          # a chosen file another part shares is reused, never overwritten by its fetch
             r.written.setdefault(str(out / rec["file"]), rec)
+        if "footprint" in keep and old_st.get("symbol"):
+            keep["footprint"].setdefault("chosen_under", old_st["symbol"].get("source"))     # (picked_under)
     r.log = log
     rec = LK.Recorder(http)                    # what each part fetched, for library.lock.json
     if todo:

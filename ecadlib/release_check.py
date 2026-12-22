@@ -384,11 +384,9 @@ def doubts(item):
 _RECORD = {}                                 # {librarian_state.json path: ((mtime, size), state)}
 
 
-def recorded_holds(item, base="."):
-    """The `verify` holds the build record (librarian_state.json beside the plan) has for this part and the plan item
-    has lost. The librarian writes every hold to both files, and a person's pick (ecadlib resolve) clears both, so a
-    hold in the record alone was taken out of plan.json by hand: it holds the part all the same. [] when the folder
-    has no build record or it cannot be read."""
+def recorded_build(name, base="."):
+    """This part's entry in the build record (librarian_state.json beside the plan); {} when there is none or it cannot
+    be read. Only to look at: the entry is kept for the next call."""
     f = Path(base) / "librarian_state.json"
     try:
         st = f.stat()
@@ -397,11 +395,19 @@ def recorded_holds(item, base="."):
             import json
             _RECORD.clear()                           # one folder at a time: no growth over a long-lived server
             _RECORD[str(f)] = (key, json.loads(f.read_text(encoding="utf-8")))
-        rec = _RECORD[str(f)][1].get(item.get("name"))
+        rec = _RECORD[str(f)][1].get(name)
     except (OSError, ValueError, AttributeError):
-        return []
+        return {}
+    return rec if isinstance(rec, dict) else {}
+
+
+def recorded_holds(item, base="."):
+    """The `verify` holds the build record (librarian_state.json beside the plan) has for this part and the plan item
+    has lost. The librarian writes every hold to both files, and a person's pick (ecadlib resolve) clears both, so a
+    hold in the record alone was taken out of plan.json by hand: it holds the part all the same. [] when the folder
+    has no build record or it cannot be read."""
     have = {str(v) for v in item.get("verify") or []}
-    return [str(v) for v in (rec.get("verify") if isinstance(rec, dict) else None) or [] if str(v) not in have]
+    return [str(v) for v in recorded_build(item.get("name"), base).get("verify") or [] if str(v) not in have]
 
 
 def clear_doubts(entry, src, halves):

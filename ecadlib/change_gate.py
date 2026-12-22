@@ -829,16 +829,26 @@ class Guard:
                     for p in self._paths(t["item"]) | self._paths_of(t["head"]):
                         held_files.setdefault(p, name)
                     grew = True
-        if self.chosen_by and self.mode == "gate" and self.policy["approvers"] <= 1:
-            for name, t in todo.items():       # a person's own choice is the approval (never of another part whose BOM
-                if t["dec"]["action"] == "hold" and (name in self.built or not self.line_change(name)):    # line changed)
+        if self.chosen_by and self.mode == "gate":     # a person's own choice (never of another part whose BOM line changed)
+            from . import release_check as RC
+            picked = [t for name, t in todo.items() if t["dec"]["action"] == "hold"
+                      and (name in self.built or not self.line_change(name))]
+            got = self._probe(picked)
+            for t in picked:                   # what `part approve` answers with the change (change_cli._answer_looks)
+                name = t["item"]["name"]
+                looks = [m for m in ((got.get(name) or {}).get("release_check") or {}).get("failures") or []
+                         if m.startswith("verify: ")]
+                if looks:
+                    t["asked"] = {"looks": looks, "verify": list(t["item"].get("verify") or []), "rerun_clashes":
+                                  list(RC.recorded_build(name, self.base).get("rerun_clashes") or [])}
+            bad = self._holds(got)
+            for t in picked if self.policy["approvers"] <= 1 else ():
+                if not bad:                    # the choice is the approval
                     t["approved"] = True
-            bad = self._release_check([t for t in todo.values() if t.get("approved")])
-            if bad:                            # like `part approve`: a version that fails the release check is not
-                for t in todo.values():        # released; it waits as a held change and the choice is not counted
-                    if t.pop("approved", None):
-                        t["refused"] = {"by": self.chosen_by, "at": LG.now(), "reason": f"not applied: the chosen version "
-                                        f"fails the release check ({bad}); the released version stays"}
+                else:                          # like `part approve`: a version that fails the release check is not
+                    # released; it waits as a held change and the choice is not counted
+                    t["refused"] = {"by": self.chosen_by, "at": LG.now(), "reason": f"not applied: the chosen version "
+                                    f"fails the release check ({bad}); the released version stays"}
         held = [t for t in todo.values() if t["dec"]["action"] == "hold" and not t.get("approved")]
         for t in held:                         # every proposal is copied before any shared file goes back to its head
             t["prop"] = self._propose(t)
@@ -914,10 +924,10 @@ class Guard:
         self.log(f"  change fixed {it['name']:<28} {names} differed from the released revision "
                  f"r{head.get('revision')}: put back (the edit is kept: ecadlib part history)")
 
-    def _release_check(self, todo):
-        """The release check on copies of these items as the writer left them -> "" when all pass, else the reasons."""
-        return "; ".join(f"{n}: {', '.join(i.get('hold_reasons') or [])}" for n, i in self._probe(todo).items()
-                         if i.get("status") == "held")
+    @staticmethod
+    def _holds(probed):
+        """What holds the copies _probe checked -> "" when all pass, else the reasons."""
+        return "; ".join(f"{n}: {', '.join(i.get('hold_reasons') or [])}" for n, i in probed.items() if i.get("status") == "held")
 
     def _probe(self, todo):
         """The release check on copies of these items ({item: ...} rows) as the writer left them -> {name: checked copy}.
@@ -1359,6 +1369,9 @@ class Guard:
         if prev and name not in self.built:                        # (an edit of the released files says nothing of it)
             edited = prev.get("edited") or edited
         if prev and digest in self.ledger.digests(prev) and (prev.get("edited") or "") == edited:
+            if self.chosen_by and prev.get("asked") != t.get("asked"):      # the same pick made again: what is asked now
+                prev["asked"] = t.get("asked")
+                self.ledger.save_proposal(prev)
             if t.get("refused"):
                 self._refused(prev, t["refused"])
             return prev
@@ -1370,6 +1383,7 @@ class Guard:
                 "approvals": [{"who": self.chosen_by, "key": _user_key(self.chosen_by), "when": LG.now(),
                                "comment": f"chose it ({self.writer})"}] if chosen else [],
                 "rejected": t["rejected"] or None, "source": dict(it.get("source") or {}),
+                **({"asked": t["asked"]} if t.get("asked") else {}),
                 **({"built_from": dict(it["built_from"])} if it.get("built_from") else {}),
                 "used_in": [p for p, *_ in LG.used_in(self.folder, name)], **({"twin": t["twin"]} if t.get("twin") else {})}
         self.ledger.save_proposal(prop)
@@ -1442,6 +1456,12 @@ def review_digest(lg, part, group=None):
     return LG.sha_bytes("\n".join(sorted(f"{p['part']}:{p.get('base')}:{p['digest']}" for p in group)).encode())
 
 
+def asked_of(prop):
+    """What the release check asks of a footprint a person picked for a released part and that waits as this change (the
+    BOM line contradicts it): approving the change answers it (change_cli._answer_looks). -> the texts"""
+    return [str(m).removeprefix("verify: ") for m in (prop.get("asked") or {}).get("looks") or []]
+
+
 def held_block(prop, lg=None):
     """The `change` block a plan item carries while a change to it is held (with lg: the review digest too)."""
     ch = prop.get("changes") or []
@@ -1458,6 +1478,7 @@ def held_block(prop, lg=None):
             **({"twin": prop["twin"]} if prop.get("twin") else {}),
             **({"rejected_by": prop["rejected"].get("by")} if prop.get("rejected") else {}),
             **({"refused": prop["refused"].get("reason")} if prop.get("refused") else {}),
+            **({"asked": asked_of(prop)} if asked_of(prop) else {}),
             **({"used_in": prop["used_in"]} if prop.get("used_in") else {})}
 
 
