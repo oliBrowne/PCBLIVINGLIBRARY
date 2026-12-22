@@ -138,3 +138,24 @@ def test_one_value_with_its_ratings_is_still_released(tmp_path):
         assert st == "ready", (value, st, why)
     st, _, why = _one(tmp_path, "4.7pF ±0.25pF", "C1", "", "GRM1885C1H4R7CA01D")
     assert st == "ready", (st, why)
+
+
+# ---- BOM-1 / P6: a Value that only repeats the line's own designator ---------------------------------------------
+
+@lite
+def test_a_value_that_repeats_the_designator_is_no_value(tmp_path):
+    fp, H = "Resistor_SMD:R_0603_1608Metric", ["Reference", "Value", "Footprint", "MPN", "Description"]
+    items = _run(tmp_path, H, ["R2", "R2", fp, "", ""], ["R100", "r100", fp, "", ""], ["R10,R11", "R10", fp, "", ""],
+                 ["R20, R21", "R20, R21", fp, "", ""], ["C1", "C1", C, "", "ceramic capacitor"],
+                 ["R7", "R7", fp, "RC0603FR-0710KL", ""])                       # (held as a clash before: still held)
+    assert len(items) == 6
+    for i in items:
+        assert i["status"] == "held" and "only repeats the line's designator" in _why(i), (i["name"], _why(i))
+        assert "Ω" not in i["description"] or "10kΩ" in i["description"], i["description"]
+    # the same texts on another designator are values, and a designator kept as the Value of another kind is not touched
+    items = _run(tmp_path, H, ["R5", "R47", fp, "", ""], ["R6", "R005", fp, "", ""])
+    assert [(i["status"], i["description"]) for i in items] == [("ready", "RES 0.47Ω 0603"), ("ready", "RES 0.005Ω 0603")]
+    lines = [{"designator": "TP1", "value": "TP1"}, {"designator": "U1, U2", "value": "U1"}, {"designator": "R1", "value": ""},
+             {"designator": "", "value": "R1"}, {"value": "R1"}, {"designator": "R1"}, {"designator": "R4", "value": "4R7"}]
+    assert SP.drop_own_designators([dict(ln) for ln in lines]) == lines
+    assert SP.drop_own_designators([{"designator": "R1-R4", "value": "R3"}])[0]["value"] == ""       # a range is its members

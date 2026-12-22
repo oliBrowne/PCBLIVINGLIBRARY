@@ -1080,9 +1080,10 @@ def _json_not_bom(p):
 
 def read_bom(path, columns=None, rules=None, root=None):
     """(lines, mapping) of a BOM file, a KiCad schematic / netlist or an Altium project (_read_bom), every line's
-    fields within the cell caps whatever read them (cap_lines)."""
+    fields within the cell caps whatever read them (cap_lines), and no Value that only repeats a designator."""
+    from .stdparts import drop_own_designators
     lines, mapping = _read_bom(path, columns, rules, root)
-    return cap_lines(lines), mapping
+    return drop_own_designators(cap_lines(lines)), mapping
 
 
 def _read_bom(path, columns=None, rules=None, root=None):

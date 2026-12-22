@@ -564,6 +564,21 @@ def several_values(cat, value):
     return None
 
 
+def drop_own_designators(lines):
+    """A resistor's, capacitor's or inductor's Value that only repeats the line's own designators is a field nobody
+    filled: 'R2' on R2 is not 0.2 ohm (audit 2026-12-21; the part number cell has the same rule). It is emptied and the
+    line held, in place. 'R47' on R5 stays 0.47 ohm."""
+    from .bom_triage import _part_kinds, ref_keys
+    for ln in lines:
+        value, refs = (set(re.split(r"[\s,;/|]+", str(ln.get(f) or "").strip().upper())) for f in ("value", "designator"))
+        if set(_part_kinds(ln.get("value"))) & {"Resistors", "Capacitors", "Inductors"} and value <= refs | ref_keys(ln.get("designator")):
+            ln["bom_hold"] = "; ".join(x for x in (ln.get("bom_hold"), (
+                f"the Value {str(ln['value'])[:40]!r} only repeats the line's designator, so it is no value: write the "
+                "part's value in the BOM")) if x)
+            ln["value"] = ""
+    return lines
+
+
 def value_hold(cat, value):
     """Why a resistor's, capacitor's or inductor's Value cell was not read whole (audit 2026-12-21), or None. Asked of
     every such line, with a part number (altium_export.to_rows) or without (generic_passive_hold): a number with
