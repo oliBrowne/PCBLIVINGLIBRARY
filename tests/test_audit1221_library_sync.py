@@ -793,6 +793,45 @@ def test_x7_an_approval_stopped_at_any_write_is_finished_by_the_same_person(tmp_
 
 
 @lite
+def test_x7_an_approval_of_two_parts_on_one_file_is_finished_too(tmp_path, monkeypatch):
+    from ecadlib import altium_lib as AL, change_cli as CC, ledger as LG
+    a, b, ann, n = "RES-0603-10k", "RES-0603-22k", "Ann Lee <ann@example.com>", 0
+    real = LG.Ledger.append
+    while True:
+        n += 1
+        d = tmp_path / str(n)
+        d.mkdir()
+        _models(d)
+        plan = _plan(d, [RES(), dict(RES(), name=b)])
+        S.sync(plan, d / "lib")
+        pins = [{"num": "1", "name": "IN", "type": "input", "side": "left"}, {"num": "2", "name": "OUT", "type": "output", "side": "right"}]
+        AL.write_schlib(d / "models/SchLib/Resistor.SchLib", [AL.ic_symbol("Resistor", pins, layout=False)])
+        S.sync(plan, d / "lib")                                                 # the symbol both use changed: both held
+        waiting = lambda: [p["part"] for p in LG.Ledger(d).proposals()]
+        assert waiting() == [a, b], waiting()
+        seen = _stop_at(monkeypatch, n)
+
+        def append(self, e, *args, **k):
+            seen["n"] += 1
+            if seen["n"] == n:
+                seen["at"] = f"the {e['event']} line of {e['part']}"
+                raise _Stop()
+            return real(self, e, *args, **k)
+        monkeypatch.setattr(LG.Ledger, "append", append)
+        try:
+            CC.approve(plan, [a], who=ann)
+            monkeypatch.undo()
+            break
+        except _Stop:
+            monkeypatch.undo()
+        for left in waiting()[:1]:
+            assert {r["result"] for r in CC.approve(plan, [left], who=ann)} == {"released"}, (n, seen["at"])
+        S.sync(plan, d / "lib")
+        assert not waiting() and {LG.Ledger(d).head(p)["revision"] for p in (a, b)} == {2}, (n, seen["at"], waiting())
+    assert n > 9, n
+
+
+@lite
 def test_x7_two_approvals_still_need_two_people(tmp_path):
     from ecadlib import change_cli as CC, change_gate as CG
     d = tmp_path
