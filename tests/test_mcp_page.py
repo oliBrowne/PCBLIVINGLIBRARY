@@ -23,7 +23,7 @@ def _mcp_info(cwd, *args, env=None):
     """workspace_info from `ecadlib mcp` started in `cwd` (as an assistant app starts it)."""
     call = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                        "params": {"name": "workspace_info", "arguments": {}}})
-    e = {**os.environ, "PYTHONPATH": str(REPO), **(env or {})}
+    e = {**os.environ, "PYTHONPATH": os.pathsep.join([str(REPO), os.environ["PYTHONPATH"]]), **(env or {})}
     p = subprocess.run([sys.executable, "-m", "ecadlib", "mcp", "--offline", *args], input=call + "\n", text=True,
                        capture_output=True, cwd=cwd, env=e, timeout=120)
     assert p.returncode == 0, p.stderr

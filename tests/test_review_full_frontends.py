@@ -8,6 +8,7 @@ from ecadlib import firstrun as FR, mcp_server as M
 from ecadlib.app import Workspace
 from ecadlib.ui import server as S
 from tests.test_ui import ui_cookie
+from tests.fixtures_lite import skip
 
 
 _KEY = {}
@@ -55,8 +56,8 @@ def test_ipv6_host_binds_an_ipv6_socket():
             srv = S.make_server(ws, "::1", 0)
         except socket.gaierror as e:
             raise AssertionError(f"::1 was resolved for an IPv4 socket: {e}")
-        except OSError:                                    # this machine has no IPv6 at all
-            return
+        except OSError:
+            skip("no IPv6 on this machine")
         try:
             assert srv.address_family == socket.AF_INET6
             threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -94,8 +95,7 @@ def test_demo_and_rules_work_without_tomllib():
     try:
         import tomli  # noqa: F401
     except ImportError:
-        print("skip  tomli not installed")
-        return
+        skip("tomli not installed")
     saved = sys.modules.get("tomllib", "absent")
     sys.modules["tomllib"] = None                          # `import tomllib` now raises ImportError, as on 3.10
     try:
