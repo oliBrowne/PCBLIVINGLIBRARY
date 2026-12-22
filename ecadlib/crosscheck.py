@@ -374,12 +374,13 @@ def body_on_pads(spec):
 def holes_alike(a, b, body_a, body_b, turns):
     """pads_alike for two reads' holes, and the housing on the same side of them: a terminal block or a header with its
     pins off the middle of its body, read the other way round, has the same holes (review of the 2026-12-22 rule).
-    -> (agree, first, second); agree is None when the first read's housing is off the middle and the second gives none."""
+    A housing drawn over the middle of its pins is compared as well: centring it is the likeliest way to misread it
+    (stress test of #484). -> (agree, first, second); agree is None when either read gives no housing."""
     got = pads_alike(a, b, turns)
-    if not got[0] or not body_a or max(map(abs, body_a)) <= BODY_SIDE:
-        return got if body_a or not got[0] else (None, "no housing outline", "")
-    if not body_b:
-        return None, "the housing off the middle of its pins", "not given"
+    if not got[0]:
+        return got
+    if not body_a or not body_b:
+        return None, *("the housing's place" if x else "no housing outline" for x in (body_a, body_b))
     for q in turns:
         x, y = body_b
         for _ in range(q):

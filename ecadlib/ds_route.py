@@ -1591,11 +1591,14 @@ def ring_sized_pads(spec):
     read, with a note (Oliver 2026-12-22, "Size it and release": terminal blocks, relays, buzzers and the like, whose
     drawings print the hole only). Narrower where the pins stand close, never under RING_MIN. Not a table with holes of
     more than one size, a slot, a mounting lug or a locating peg (Neutrik's XLR jacks: KiCad draws those by hand), nor a
-    DIP or another package a checked table covers (those come before this)."""
+    DIP or another package a checked table covers (those come before this), nor a hole no wider than the pin the read
+    gives (the pin's size taken for the hole's: the part would not go in; stress test of #484)."""
     if not isinstance(spec, dict) or spec.get("package_type") not in ("connector", "custom"):
         return False
     pins = holed_pins(spec)
     if not pins or len({round(d, 3) for p in pins for d in p["drill"]}) != 1:
+        return False
+    if max(_drill_range(spec.get("terminal_width")).values(), default=0) >= max(pins[0]["drill"]) - 0.005:
         return False
     from . import footprint_adv as FA
     pads, pitch = copy.deepcopy(pins), _drill_range(spec.get("pitch")).get("nom")

@@ -70,6 +70,22 @@ def test_what_is_not_one_printed_hole_still_holds():
         assert DR.rule_sized_copper(block(unresolved=["pad diameter not printed", note])) == [], note
 
 
+def test_a_hole_no_wider_than_the_pin_is_the_pin():
+    assert DR.ring_sized_pads(block(terminal_width={"nom": 1.0}))
+    for w in ({"nom": 1.3}, {"min": 1.1, "nom": 1.2, "max": 1.3}, {"nom": 1.5}):
+        assert not DR.ring_sized_pads(block(terminal_width=w)), w
+
+
+def test_a_housing_one_read_centres_on_the_pins_is_compared_too():
+    """Centring the housing is the likeliest misread, and the first read's was then never compared (stress test of #484)."""
+    middle = block()
+    middle["pad_table"]["body"] = {"x1": -2.5, "y1": -3.5, "x2": 7.5, "y2": 3.5}
+    assert "pads" in check(middle, body=(-2.5, -3.5, 7.5, 3.5))["agreed"]
+    for body in ((-2.5, -5.0, 7.5, 2.0), (-2.5, -2.0, 7.5, 5.0), None):
+        assert "pads" not in check(middle, body=body)["agreed"], body
+    assert "pads" not in check(body=(-2.5, -3.5, 7.5, 3.5))["agreed"]
+
+
 def test_the_notes_reads_give():
     for note in ("pad (annular ring) diameter not printed, only hole diameter 1.3", "pad diameter (only hole 1,3 and pin 1,0 given)",
                  "pad 1 copper (annular ring) diameter: not printed; the page gives only the Mtg. Hole .051 (1.3) Diameter",
