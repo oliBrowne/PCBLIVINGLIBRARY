@@ -80,16 +80,17 @@ def _read_state(statef):
     return state
 
 
-_CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")     # what openpyxl refuses in a cell (ILLEGAL_CHARACTERS_RE)
+_CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")     # what no .xlsx file can hold
 CELL_MAX = 32767                                          # Excel's cell limit: openpyxl cuts longer text on save
 LINK_COLUMNS = ("Part Number", "Library Ref", "Library Path", "Footprint Ref", "Footprint Path")   # always ecadlib's
 _LINKS = {c.casefold(): c for c in LINK_COLUMNS}
 
 
 def cell_text(v):
-    """A value as the workbook can hold it: control characters (a \\x0b copied from a datasheet) become spaces, and
-    it is cut to Excel's 32767 characters, so the .xlsx, the .csv and the next run's compare all see the same text."""
-    return _CTRL.sub(" ", str(v))[:CELL_MAX]
+    """A value as the workbook can hold it: control characters (a \\x0b copied from a datasheet) become spaces, every line break
+    a \\n (what XML makes of it), and it is cut to Excel's 32767 characters, so the .xlsx, the .csv and the next run's compare
+    all see the same text."""
+    return _CTRL.sub(" ", re.sub("\r\n?", "\n", str(v)))[:CELL_MAX]
 
 
 def column_name(name):
@@ -232,7 +233,7 @@ def plan_row(item, rules=None):
 # ------------------------------------------------------------------ parts table (xlsx + csv)
 class Kept(str):
     """A cell from the workbook that is not text (a number, date, true/false or formula someone put in a column of
-    their own): it compares as its text, and write_xlsx writes it back as it was (raw)."""
+    their own): it compares as its text, and is written back as it was (raw)."""
     def __new__(cls, text, raw):
         o = str.__new__(cls, text)
         o.raw = raw
@@ -245,7 +246,7 @@ def _cell_in(c, keep):
         return ""
     if not keep or (isinstance(v, str) and c.data_type != "f"):
         return str(v)
-    return Kept(str(v), v)
+    return Kept(XE.shown(v), v)
 
 
 def read_tables(xlsx, keep=False):
@@ -275,33 +276,28 @@ def parts_sheet(cols):
 
 
 def open_tables(xlsx, own=lambda sheet, heading: heading in COLUMNS):
-    """The parts workbook, open to be changed in place (xlsx_edit) -> (workbook, {sheet: (columns, [XE.Row])}): what
-    read_tables(keep=True) reads, every row with its place; a name two columns share (in any case) is the column's that
-    ecadlib made (own), else the first one's, and a link column has ecadlib's spelling. (None, {}) when there is no file;
-    a file that is no workbook any more is a StateError (a crashed Excel, a sync client's half copy)."""
-    if not Path(xlsx).exists():
+    """The parts workbook (its path, or its bytes), open to be changed in place (xlsx_edit.Book) -> (workbook, {sheet: (columns,
+    [XE.Row])}): what read_tables(keep=True) reads, every row with its place; a name two columns share (in any case) is the
+    column's that ecadlib made (own), else the first one's, and a link column has ecadlib's spelling. (None, {}) when there is no
+    file; a file that is no workbook any more is a StateError (a crashed Excel, a sync client's half copy)."""
+    if not isinstance(xlsx, bytes) and not Path(xlsx).exists():
         return None, {}
-    import openpyxl, warnings
     out = {}
     try:
-        with warnings.catch_warnings():                 # "extension is not supported": keep_copy says what is lost
-            warnings.simplefilter("ignore")
-            wb = openpyxl.load_workbook(xlsx, rich_text=True)
-        wb.heads, wb.twins = {}, {}
-        for ws in wb.worksheets:
-            g = XE.grid(ws)
-            if not g:
-                continue
-            heads, wb.twins[ws.title] = XE.header(g.get(1, {}), lambda h: own(ws.title, h))
-            wb.heads[ws.title] = {k: c for k, (c, _) in heads.items()}
+        book = XE.Book(xlsx)
+        book.own = own
+        for t, g in book.values.items():
+            heads, book.twins[t] = XE.header(g.get(1, {}), lambda h: own(t, h))
+            book.heads[t] = {k: c for k, (c, _) in heads.items()}
             cols = {c: _LINKS.get(k, h) for k, (c, h) in sorted(heads.items(), key=lambda x: x[1][0])}
             rows = []
             for r in sorted(g):
                 if r > 1:
                     row = XE.Row({h: _cell_in(g[r][c], True) if c in g[r] else "" for c, h in cols.items()})
-                    row.at = (ws.title, r)
+                    row.at = (t, r)
                     rows.append(row)
-            out[ws.title] = (list(cols.values()), rows)
+            if g:
+                out[t] = (list(cols.values()), rows)
     except OSError:
         raise
     except Exception as e:
@@ -309,23 +305,60 @@ def open_tables(xlsx, own=lambda sheet, heading: heading in COLUMNS):
         err.hint = ("restore it from a backup or version control; or move it out of the folder and sync again, which writes "
                     "ecadlib's rows anew (sheets and columns added by hand are only in the old file)")
         raise err from e
-    return wb, out
+    return book, out
 
 
-def write_xlsx(path, tables, book=None, old=None, base=None, keep=False):
-    """The parts workbook. book (open_tables of the file `base`, `old` its tables): that workbook with ecadlib's rows changed in
-    place, everything else in it as it was. Without: a new one. keep: a dated copy of the old file whatever changes. ->
-    what of the old file openpyxl could not write back and the dated copy kept of it (XE.keep_copy), or None."""
+def change_tables(book, old, tables, name):
+    """The workbook `book` (of open_tables, which read `old` from it) with the rows of `tables` in it and everything else as it was
+    -> (the new file's bytes, `tables` as they stand in it, and what XE.update tells: the cells of a person's that go with their
+    row, the lines that are empty now). The new file is read back before anyone gets it: a workbook ecadlib cannot change for
+    certain is a StateError."""
+    from collections import Counter
+    from xml.etree import ElementTree
+    free = [t for t, g in book.values.items() if not g]
+    other = [t for t in book.values if t not in old and t not in free]
+    sheets = {t: [o for o in old if table_key(o) == table_key(t)] or [o for o in free if table_key(o) == table_key(t)][:1] for t in tables}
+
+    def text(v):                                        # (a formula follows a sheet to its new name; openpyxl drops x005F_)
+        return "=" if isinstance(v, Kept) and v[:1] == "=" else str(v).replace("x005F_", "")
+
+    def rows(got):
+        return {t: ({c.casefold() for c in cols}, Counter(frozenset((c.casefold(), text(v)) for c, v in r.items() if v) for r in rs))
+                for t, (cols, rs) in got.items() if t in tables}
+
+    def theirs(b, ts):
+        """A person's cells: those in no column Altium reads, and the other sheets."""
+        cells = {t: {(r, c): text(_cell_in(v, True)) for r, row in g.items() for c, v in row.items()} for t, g in b.values.items()}
+        return (Counter(v for t in ts for (r, c), v in cells[t].items() if r > 1 and c not in b.heads[t].values()),
+                {t: cells[t] for t in other})
+    try:
+        lost, emptied = XE.update(book, tables, sheets, {t: {r.at[1] for r in rs} for t, (_, rs) in old.items()}, cell_text)
+        data = book.save()
+        for x in book.parts.values():
+            if isinstance(x, str):                      # (a part that was changed)
+                ElementTree.fromstring(x.encode())
+        new, got = open_tables(data, book.own)
+        beside, others = theirs(book, old)
+        beside -= Counter(text(_cell_in(v, True)) for _, v in lost)
+        why = "" if rows(got) == rows(tables) and theirs(new, tables) == (beside, others) else "what it reads back is not what it wrote"
+    except FS.StateError:
+        raise
+    except Exception as e:
+        why = f"{type(e).__name__}: {e}"; import traceback; traceback.print_exc()
+    if why:
+        err = FS.StateError(f"{name}: ecadlib cannot change this workbook without harm to what is in it, so it is left as it was ({why})")
+        err.hint = "open it in Excel or LibreOffice, save it there once as .xlsx, close it and sync again"
+        raise err
+    return data, {t: got[t] for t in tables}, lost, emptied
+
+
+def write_xlsx(path, tables):
+    """A new parts workbook."""
     import openpyxl
     from openpyxl.cell.cell import TYPE_STRING
-    if book is not None:
-        XE.update(book, tables, {t: [o for o in [*old, *(s.title for s in book.worksheets if s.title not in old)]
-                                     if table_key(o) == table_key(t)] for t in tables},
-                  {t: {r.at[1] for r in rows} for t, (_, rows) in old.items()}, cell_text)
-    wb = book if book is not None else openpyxl.Workbook()
-    if book is None:
-        wb.remove(wb.active)
-    for name, (hdr, rows) in tables.items() if book is None else ():
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)
+    for name, (hdr, rows) in tables.items():
         ws = wb.create_sheet(name)
         # all text: "=Value" is a parameter, not a formula; '0402' stays '0402'; the header too (a column named
         # "=HYPERLINK(..)" is text). Only a Kept cell (a number, date or formula read from the workbook) keeps its type.
@@ -338,14 +371,7 @@ def write_xlsx(path, tables, book=None, old=None, base=None, keep=False):
     tmp = Path(path).with_name(f"{Path(path).name}.{os.getpid()}.tmp")   # its own name: two runs never share one
     try:
         wb.save(tmp)
-        kept = XE.keep_copy(base, tmp, keep) if book is not None else ([], None)
-        try:
-            FS.replace(tmp, path)           # retried on Windows while Altium's DbLib connection or Excel holds it
-        except OSError:
-            if kept[1]:
-                kept[1].unlink(missing_ok=True)
-            raise
-        return kept if kept[1] else None
+        FS.replace(tmp, path)               # retried on Windows while Altium's DbLib connection or Excel holds it
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
@@ -766,8 +792,8 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
     others = {t for t, (h, _) in old.items() if not parts_sheet(h)}
     old = {t: v for t, v in old.items() if t not in others}
     # a sheet without a value in it (cleared by hand, formatting or a picture only) takes the parts of its name, in any case
-    empty = {table_key(s.title): sheet_name(s.title) for s in (book.worksheets if book is not None else ()) if s.title not in {*old, *others}}
-    others |= {s.title for s in (book.chartsheets if book is not None else ())}
+    empty = {table_key(t): sheet_name(t) for t, g in (book.values.items() if book is not None else ()) if not g}
+    others |= book.taken if book is not None else set()
 
     def free(t):                                        # a category named like a sheet of the person's own: a sheet beside it
         n, c = 2, t
@@ -991,7 +1017,7 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
         rows = tables.get(t, ([], []))[1]
         return next((r for r in rows if _pk(r.get("Part Number")) == _pk(pn)), None)
 
-    clash, stays, over, wrote_ = {}, {}, {}, {}         # what is said about the person's cells (_yours)
+    clash, stays, tied, over, wrote_ = {}, {}, {}, {}, {}       # what is said about the person's cells (_yours)
 
     def fit(want, t, hdr):
         """The row `want` under the headings sheet t has (hdr); one it lacks is a column ecadlib makes. A heading that
@@ -1290,6 +1316,9 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
             continue
         new, changed = row_update(cur, it, want, old_t)
         over.update({(it["name"], c): (cur[c], new[c]) for c in hand(it["name"], cur, changed)})
+        if old_t != t and cur.at and (why := book.tied(cur.at[0]).get(cur.at[1])):      # (in place: the note, the formula is there)
+            tied[it["name"]] = (old_t, t, "" if t in tables else f" (make it, with the first line of the sheet {old_t})", why)
+            res["table"] = t = old_t
         if old_t != t:                                      # category changed: move the row, the person's cells with it
             tables[old_t][1].remove(cur)
             hdr, rows = tables.setdefault(t, ([], []))
@@ -1443,9 +1472,22 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
             st["renamed"] = {f.name: _sha256(f.read_bytes()) for f in legacy}
         FS.write_bytes_atomic(statef, st_bytes(st))
     if table_changes:
-        lost = []                                   # (what openpyxl could not write back, the dated copy kept of the file)
-        if not put(xlsx.name, writer=lambda: lost.append(write_xlsx(xlsx, tables, book, old, old_xlsx if from_legacy else xlsx,
-                                                                    keep=bool(over)))):
+        data, tables, lost, emptied = change_tables(book, old, tables, xlsx.name) if book is not None else (None, tables, [], {})
+        copy = None
+
+        def write():
+            nonlocal copy
+            if data is None:
+                return write_xlsx(xlsx, tables)
+            if over or lost:
+                copy = XE.keep_copy(old_xlsx if from_legacy else xlsx)
+            try:
+                FS.write_bytes_atomic(xlsx, data)
+            except OSError:
+                if copy:
+                    copy.unlink(missing_ok=True)
+                raise
+        if not put(xlsx.name, writer=write):
             # the rows are not in the table: the state keeps the rows it had (so --prune still knows ecadlib's), and
             # no part whose row this run changes counts as synced; the model files written stay (and are recorded)
             managed_rows, row_writers = rows_before
@@ -1456,14 +1498,20 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
                         or (r.get("kind") == "row" and r["action"] == "removed"):
                     r["action"], r["detail"] = "error", "; ".join(filter(None, [why, r.get("detail")]))
             tables = {}                                 # nor the .csv / DbLib for rows that are not there
-        elif any(lost) or over:
-            things, copy = next(filter(None, lost), ([], None))
-            kept = f"the workbook as it was is kept beside it as {copy.name}" if copy else "a real sync keeps the workbook as it is now beside it"
-            out["warning"] = "; ".join(filter(None, [
-                things and f"{xlsx.name} held {' and '.join(things)}, which ecadlib cannot write back",
-                over and f"{xlsx.name}: the plan writes over text that is not from ecadlib, as far as it knows (" + _some(
-                    [f"{pn}: {c} {str(v)[:60]!r}" + (", which goes with its row" if n is None else "") for (pn, c), (v, n) in over.items()]) + ")",
-                kept]))
+        else:
+            theirs = [f"{pn}: {c} {str(v)[:60]!r}" + (", which goes with its row" if n is None else "") for (pn, c), (v, n) in over.items()] + [
+                f"{pn}: {XE.shown(c.value)[:60]!r} in a column Altium does not read, which goes with its row" for pn, c in lost]
+            told = [f"{xlsx.name}: the plan writes over text that is not from ecadlib, as far as it knows ({_some(theirs)})",
+                    f"the workbook as it was is kept beside it as {copy.name}" if copy else "a real sync keeps the workbook as it is now beside it"
+                    ] if theirs else []
+            told += [f"in the sheet {t} the lines of the rows that went are empty now ({_some([str(r) for r in rs])}): something there goes by its lines "
+                     "(a formula, a note, a link, a rule, a picture, a table). Delete them in Excel, which moves the rest along" for t, rs in emptied.items()]
+            blank = sorted(t for t in tables if book is not None and {o for o in book.blank if table_key(o) == table_key(t)})
+            if blank:
+                told.append(f"{xlsx.name}: open it in Excel and save it there once: the formulas in the sheet {', '.join(blank)} have to be "
+                            "worked out again, and Altium shows their results only then")
+            if told:
+                out["warning"] = "; ".join(told)
     if tables:
         ct = csv_text(tables)
         if not csvf.exists() or csvf.read_bytes().decode("utf-8", "replace") != ct:
@@ -1552,7 +1600,7 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
         put(STATE, data=st_bytes(st))
     elif not dry_run and statef.exists() and statef.read_bytes() != st_bytes(st):
         FS.write_bytes_atomic(statef, st_bytes(st))     # (the run is finished: the record it began with, again)
-    if yours := _yours({t: v for t, v in (book.twins if book is not None else {}).items() if t in old}, clash, stays):
+    if yours := _yours({t: v for t, v in (book.twins if book is not None else {}).items() if t in old}, clash, stays, tied):
         out["warning"] = "; ".join(filter(None, [out.get("warning"), *yours]))
     out["svn_url"] = url
     out["kept_edits"] = sorted({n for r in results for n in r["detail"].split("; ") if n.endswith(AN.EDITED_NOTE)})
@@ -1571,10 +1619,11 @@ def _some(xs, n=3):
     return "; ".join(xs[:n]) + (f"; and {len(xs) - n} more" if len(xs) > n else "")
 
 
-def _yours(twins, clash, stays):
+def _yours(twins, clash, stays, tied):
     """What to say about columns a person made in ecadlib's sheets under a name ecadlib writes too: they are left as they are
     (review of 2026-12-22). twins {sheet: [(theirs, ecadlib's)]}; clash {(sheet, theirs): ecadlib's}; stays {(sheet,
-    column, part): (what is there, what the plan says)}."""
+    column, part): (what is there, what the plan says)}; tied {part: (its sheet, its category's, how to make that one, why its row
+    stays)}."""
     out = [f"the sheet {t} has your column {c!r} and ecadlib's {n!r}: Altium does not tell them apart and reads only the left one. "
            "Rename yours and sync again" for t, cs in twins.items() for c, n in cs]
     out += [f"the sheet {t} has your column {c!r}, and Altium does not tell that name from {n!r}, which ecadlib writes. Your column is left as it "
@@ -1582,8 +1631,10 @@ def _yours(twins, clash, stays):
     cols = {}
     for (t, c, pn), (v, w) in stays.items():
         cols.setdefault((t, c), []).append(f"{pn}: {str(v)[:60]!r}, the plan says {str(w)[:60]!r}")
-    return out + [f"the column {c!r} in the sheet {t} is yours, so what you wrote there stays ({_some(rows)}). To have ecadlib write "
-                  "its own, rename yours and sync again" for (t, c), rows in cols.items()]
+    out += [f"the column {c!r} in the sheet {t} is yours, so what you wrote there stays ({_some(rows)}). To have ecadlib write "
+            "its own, rename yours and sync again" for (t, c), rows in cols.items()]
+    return out + [f"{pn} stays in the sheet {o} (its category is {t} now), as {why} there; ecadlib keeps it up to date. To move it, cut its row "
+                  f"in Excel and paste it into the sheet {t}{make}" for pn, (o, t, make, why) in tied.items()]
 
 
 def held_lines(parts, lib, xlsx, plan=None):

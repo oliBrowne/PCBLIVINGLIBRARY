@@ -1,7 +1,7 @@
 """Code audit 2026-12-21, group library-sync: the library a person already has never loses their work, never gets
 stuck, and never quietly keeps a part that is held now (Altium DbLib, altium-pkg, KiCad export / install / package,
 change control). Offline, no pytest needed: python3 -m tests.run_all test_audit1221_library_sync"""
-import contextlib, io, json
+import contextlib, io, json, re, zipfile
 from pathlib import Path
 
 from ecadlib import altium_dblib_sync as S
@@ -228,35 +228,43 @@ def test_x3_sheets_columns_and_cells_ecadlib_did_not_write_stay(tmp_path):
 def test_x3_a_row_that_goes_or_moves_takes_nothing_else_with_it(tmp_path):
     import openpyxl
     from openpyxl.styles import Font
-    d, lib = tmp_path, tmp_path / "lib"
-    x = lib / "ecadlib.xlsx"
-    _models(d)
-    names = [f"R{i}" for i in range(1, 5)]
-    part = lambda n, table="Resistors", **k: _item(n, table, "Resistor", "R_0603_1608Metric", Value="1k", **k)
-    S.sync(_plan(d, [part(n) for n in names]), lib)
-    wb = openpyxl.load_workbook(x)
-    ws = wb["Resistors"]
-    c = ws.max_column + 1
     L = openpyxl.utils.get_column_letter
-    for r, h in enumerate(["Price", 1, 2, 3, 4], 1):
-        ws.cell(r, c, h)
-        ws.cell(r, c + 1, f"={L(c)}{r}*2" if r > 1 else "Twice")
-    ws.cell(4, c).font, ws.row_dimensions[4].height = Font(bold=True), 40
-    ws.cell(5, c).hyperlink = "https://example.com/r4"
-    ws.cell(9, 1, "Total"), ws.cell(9, c, f"=SUM({L(c)}2:{L(c)}5)")
-    wb.create_sheet("Mine")["A1"] = f"=Resistors!{L(c)}5+Resistors!{L(c)}3"
-    wb.save(x)
-    # R2 leaves the plan, R3 becomes a part of another category
-    S.sync(_plan(d, [part("R1"), part("R3", "Special"), part("R4")]), lib, prune=True)
-    wb = openpyxl.load_workbook(x)
-    ws, sp = wb["Resistors"], wb["Special"]
-    assert [ws.cell(r, 1).value for r in range(1, 8)] == ["Part Number", "R1", "R4", None, None, None, "Total"], _sheet(ws)
-    assert (ws.cell(3, c).value, ws.cell(3, c + 1).value) == (4, f"={L(c)}3*2") and ws.cell(3, c).hyperlink.ref == f"{L(c)}3"
-    assert ws.cell(7, c).value == f"=SUM({L(c)}2:{L(c)}3)" and wb["Mine"]["A1"].value == f"=Resistors!{L(c)}3+#REF!"
-    head = {h.value: h.column for h in sp[1]}
-    price, twice = sp.cell(2, head["Price"]), sp.cell(2, head["Twice"])
-    assert price.value == 3 and price.font.bold and twice.value == f"={L(head['Price'])}2*2", _sheet(sp)
-    assert set(_rows(lib)) - {"Total"} == {"R1", "R3", "R4"}
+    for lines in (False, True):                          # (True: something in the workbook goes by the lines of this sheet)
+        d = tmp_path / str(lines)
+        d.mkdir()
+        lib, x = d / "lib", d / "lib" / "ecadlib.xlsx"
+        _models(d)
+        S.sync(_plan(d, [R1(f"R{i}") for i in range(1, 5)]), lib)
+        wb = openpyxl.load_workbook(x)
+        ws = wb["Resistors"]
+        c = ws.max_column + 1
+        for r, h in enumerate(["Price", 1, 2, 3, 4], 1):
+            ws.cell(r, c, h)
+            ws.cell(r, c + 1, f'={L(c)}{r}*2&" LOG10(E{r})"' if r > 1 else "Twice")
+        ws.cell(4, c).font, ws.row_dimensions[4].height = Font(bold=True), 40
+        if lines:
+            ws.cell(5, c).hyperlink = "https://example.com/r4"
+            ws.cell(9, 1, "Total"), ws.cell(9, c, f"=SUM({L(c)}2:{L(c)}5)")
+            wb.create_sheet("Mine")["A1"] = f"=Resistors!{L(c)}5+Resistors!{L(c)}3"
+        wb.save(x)
+        # R2 leaves the plan, R3 becomes a part of another category
+        out = S.sync(_plan(d, [R1("R1"), R1("R3", "Special"), R1("R4")]), lib, prune=True)
+        wb = openpyxl.load_workbook(x)
+        ws, sp = wb["Resistors"], wb["Special"]
+        names = [ws.cell(r, 1).value for r in range(1, ws.max_row + 1)]
+        r4 = names.index("R4") + 1
+        assert (ws.cell(r4, c).value, ws.cell(r4, c + 1).value) == (4, f'={L(c)}{r4}*2&" LOG10(E5)"'), _sheet(ws)
+        if lines:                                       # the lines that went are empty, and it says so
+            assert names == ["Part Number", "R1", None, None, "R4", None, None, None, "Total"] and ws.cell(5, c).hyperlink.ref == f"{L(c)}5"
+            assert ws.cell(9, c).value == f"=SUM({L(c)}2:{L(c)}5)" and wb["Mine"]["A1"].value == f"=Resistors!{L(c)}5+Resistors!{L(c)}3"
+            assert "sheet Resistors" in out["warning"] and "are empty now (3; 4)" in out["warning"], out["warning"]
+        else:
+            assert names == ["Part Number", "R1", "R4"] and "empty now" not in out["warning"], (names, out["warning"])
+        head = {h.value: h.column for h in sp[1]}
+        price, twice = sp.cell(2, head["Price"]), sp.cell(2, head["Twice"])
+        assert price.value == 3 and price.font.bold and twice.value == f'={L(head["Price"])}2*2&" LOG10(E4)"' and sp.row_dimensions[2].height == 40
+        assert set(_rows(lib)) - {"Total"} == {"R1", "R3", "R4"} and _sound(x)
+        assert S.sync(d / "plan.json", lib, prune=True)["written"] == []
 
 
 @lite
@@ -276,28 +284,6 @@ def test_x3_a_category_named_like_a_sheet_of_yours_gets_a_sheet_beside_it(tmp_pa
     assert "TableName=Resistors~2$" in (lib / "ecadlib.DbLib").read_text(encoding="utf-8")
 
 
-@lite
-def test_x3_what_openpyxl_cannot_write_back_is_said_and_the_old_file_kept(tmp_path):
-    import shutil, zipfile
-    d, lib = tmp_path, tmp_path / "lib"
-    x = lib / "ecadlib.xlsx"
-    _models(d)
-    S.sync(_plan(d, [CAP()]), lib)
-    with zipfile.ZipFile(x) as z:                       # a form button on the sheet, as Excel saves it
-        parts = {n: z.read(n) for n in z.namelist()}
-    parts["xl/ctrlProps/ctrlProp1.xml"] = b'<formControlPr xmlns="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"/>'
-    with zipfile.ZipFile(x, "w") as z:
-        for n, b in parts.items():
-            z.writestr(n, b)
-    before = x.read_bytes()
-    out = S.sync(_plan(d, [CAP(), RES()]), lib)
-    kept = [p for p in lib.glob("*.xlsx") if p != x]
-    assert len(kept) == 1 and kept[0].read_bytes() == before and kept[0].name.startswith("ecadlib before 20"), kept
-    assert "form controls" in out["warning"] and kept[0].name in out["warning"], out.get("warning")
-    assert "warning" not in S.sync(_plan(d, [CAP(), RES(Description="again")]), lib)
-    assert len(list(lib.glob("*.xlsx"))) == 2
-
-
 # ---------------------------------------------------------------- review 1: what a person wrote in the workbook
 R1 = lambda n="R1", t="Resistors", **k: _item(n, t, "Resistor", "R_0603_1608Metric", Value="1k", **k)
 
@@ -310,10 +296,14 @@ def _edit(lib, fn, name="ecadlib"):
     wb.save(lib / f"{name}.xlsx")
 
 
+def _book(lib):
+    import openpyxl
+    return openpyxl.load_workbook(lib / "ecadlib.xlsx")
+
+
 def _column(lib, sheet, heading):
     """The cells under this very heading."""
-    import openpyxl
-    ws = openpyxl.load_workbook(lib / "ecadlib.xlsx")[sheet]
+    ws = _book(lib)[sheet]
     [c] = [h.column for h in ws[1] if h.value == heading]
     return [ws.cell(r, c).value for r in range(2, ws.max_row + 1)]
 
@@ -331,6 +321,57 @@ def _add_column(sheet, heading, values, at=None):
 
 def _copies(lib):
     return sorted(p.name for p in lib.glob("* before *.xlsx"))
+
+
+def _parts(x):
+    with zipfile.ZipFile(x) as z:
+        return {n: z.read(n) for n in z.namelist()}
+
+
+SHEET = """sheetPr dimension sheetViews sheetFormatPr cols sheetData sheetCalcPr sheetProtection protectedRanges scenarios autoFilter sortState
+dataConsolidate customSheetViews mergeCells phoneticPr conditionalFormatting dataValidations hyperlinks printOptions pageMargins pageSetup
+headerFooter rowBreaks colBreaks customProperties cellWatches ignoredErrors smartTags drawing legacyDrawing legacyDrawingHF drawingHF picture
+oleObjects controls webPublishItems tableParts extLst""".split()
+
+
+def _sound(x):
+    """No Excel opens the workbook here, so what it is known to refuse a file for: a part that is not there or has no type, lines, cells or
+    elements out of order, a text or a format that does not exist, a formula in its list that is gone."""
+    from posixpath import dirname, join, normpath
+    from xml.etree import ElementTree as ET
+    parts = _parts(x)
+    xml = {p: ET.fromstring(b) for p, b in parts.items() if p.endswith((".xml", ".rels"))}
+    name = lambda e: e.tag.rpartition("}")[2]
+    find = lambda root, tag: [e for e in root.iter() if name(e) == tag]
+    types = xml["[Content_Types].xml"]
+    over = {e.get("PartName").lstrip("/") for e in find(types, "Override")}
+    ext = {e.get("Extension").lower() for e in find(types, "Default")}
+    assert over <= set(parts) and all(p in over or p.rpartition(".")[2].lower() in ext for p in parts if p != "[Content_Types].xml"), (over, ext)
+    rels = {p: {e.get("Id"): normpath(join("/", dirname(dirname(p)), e.get("Target"))).lstrip("/") for e in find(xml[p], "Relationship")
+                if e.get("TargetMode") != "External"} for p in parts if p.endswith(".rels")}
+    assert all(t in parts for r in rels.values() for t in r.values()), rels
+    book = xml["xl/workbook.xml"]
+    rid = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
+    sheets = {e.get("name"): rels["xl/_rels/workbook.xml.rels"][e.get(rid)] for e in find(book, "sheet")}
+    assert len({t.casefold() for t in sheets}) == len(sheets) == len({e.get("sheetId") for e in find(book, "sheet")}), sheets
+    sst = find(xml["xl/sharedStrings.xml"], "sst")[0] if "xl/sharedStrings.xml" in xml else []
+    formats = len(find(xml["xl/styles.xml"], "cellXfs")[0])
+    assert not len(sst) or int(sst.get("uniqueCount", len(sst))) == len(sst)
+    chain = {(c.get("i"), c.get("r")) for c in find(xml["xl/calcChain.xml"], "c")} if "xl/calcChain.xml" in xml else set()
+    number = lambda ref: (int("".join(filter(str.isdigit, ref))), len(ref.rstrip("0123456789")), ref.rstrip("0123456789"))
+    for part in (p for p in sheets.values() if "/worksheets/" in p):
+        order = [SHEET.index(name(e)) for e in xml[part]]
+        rows = [r for r in find(xml[part], "row")]
+        at = [int(r.get("r")) for r in rows]
+        assert order == sorted(order) and at == sorted(set(at)) and at[-1:] <= [1048576], (part, order, at[:9])
+        for r in rows:
+            cells = [number(c.get("r")) for c in r]
+            assert cells == sorted(set(cells)) and all(c[0] == int(r.get("r")) for c in cells), (part, cells)
+            for c in r:
+                v = "".join(e.text or "" for e in c if name(e) == "v")
+                assert int(c.get("s", 0)) < formats and (c.get("t") != "s" or int(v) < len(sst)), (part, c.attrib, v)
+    assert not chain or all(any(name(f) == "f" for f in c) for part in sheets.values() for c in find(xml[part], "c") if c.get("r") in {r for _, r in chain})
+    return True
 
 
 @lite
@@ -470,6 +511,195 @@ def test_r2_an_empty_sheet_takes_the_parts_of_its_name(tmp_path):
             named, held = _tables(lib)
             assert sorted(held) == sorted(["Capacitors", sheet]) and set(held) <= set(named), (case, i, named, held)
         assert out["written"] == [] and set(_actions(out).values()) == {"up_to_date"}, (case, out)
+
+
+# ---------------------------------------------------------------- review 3, 5, 7: the workbook as Excel, and a person, leave it
+RID = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+MS = "http://schemas.microsoft.com/office"
+
+
+def _excel(x, cells, person="Mine"):
+    """The workbook as Excel 365 saves it (written by hand after files of it, no Excel is here): the root and lines of a sheet with
+    names of its own, `cells` {address: xml} in Resistors, results of formulas, and what openpyxl drops when it saves: a picture in a
+    cell, a sheet's background and the logo in its header, a threaded note, a sparkline, a button, a label, SharePoint's columns."""
+    parts = _parts(x)
+    names = [n for n, _ in re.findall(r'<sheet [^>]*name="([^"]*)"[^>]*r:id="([^"]*)"', parts["xl/workbook.xml"].decode())]
+    at = {n: f"xl/worksheets/sheet{i}.xml" for i, n in enumerate(names, 1)}
+    root = (f'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="{RID}" xmlns:mc="http://schemas.openxmlformats.org/'
+            f'markup-compatibility/2006" mc:Ignorable="x14ac xr" xmlns:x14ac="{MS}/spreadsheetml/2009/9/ac" xmlns:xr="{MS}/spreadsheetml/2014/revision" '
+            'xr:uid="{00000000-0001-0000-0000-000000000000}">')
+    for n in ("Resistors", person):
+        t = re.sub(r"<worksheet [^>]*>", root, parts[at[n]].decode())
+        t = re.sub(r'<row r="(\d+)"[^>]*>', r'<row r="\1" spans="1:30" x14ac:dyDescent="0.25">', t)
+        for ref, c in cells.items() if n == "Resistors" else ():
+            t = re.sub(rf'(<row r="{re.sub("[A-Z]", "", ref)}" .*?)</row>', lambda m: f"{m[1]}{c}</row>", t, count=1)
+        parts[at[n]] = t.encode()
+    texts = {}
+    for p in at.values():
+        parts[p] = re.sub(r'<c r="([A-Z]+\d+)" t="inlineStr"><is>(.*?)</is></c>', lambda m: f'<c r="{m[1]}" t="s"><v>{texts.setdefault(m[2], len(texts))}</v></c>',
+                          parts[p].decode()).encode()
+    sst = "".join(f"<si>{t}</si>" for t in texts)
+    parts["xl/sharedStrings.xml"] = ('<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="99" '
+                                     f'uniqueCount="{len(texts)}">{sst}</sst>').encode()
+    ext = f'<extLst><ext uri="{{05C60535-1F16-4fd2-B633-F4F36F0B64E0}}" xmlns:x14="{MS}/spreadsheetml/2009/9/main"/></extLst>'
+    parts[at[person]] = parts[at[person]].replace(b"</worksheet>", f'<legacyDrawingHF r:id="rId8"/><picture r:id="rId9"/>{ext}</worksheet>'.encode())
+    rels = lambda *r: ('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + "".join(
+        f'<Relationship Id="{i}" Type="{t}" Target="{to}"/>' for i, t, to in r) + "</Relationships>").encode()
+    parts[f"xl/worksheets/_rels/{at[person].rpartition('/')[2]}.rels"] = rels(
+        ("rId9", f"{RID}/image", "../media/image1.png"), ("rId8", f"{RID}/vmlDrawing", "../drawings/vmlDrawing1.vml"),
+        ("rId7", "http://schemas.microsoft.com/office/2017/10/relationships/threadedComment", "../threadedComments/threadedComment1.xml"),
+        ("rId6", f"{RID}/ctrlProp", "../ctrlProps/ctrlProp1.xml"))
+    parts.update({
+        "xl/media/image1.png": b"\x89PNG\r\n\x1a\n the photo", "xl/drawings/vmlDrawing1.vml": b'<xml xmlns:v="urn:schemas-microsoft-com:vml"/>',
+        "xl/threadedComments/threadedComment1.xml": f'<ThreadedComments xmlns="{MS}/spreadsheetml/2018/threadedcomments"/>'.encode(),
+        "xl/ctrlProps/ctrlProp1.xml": f'<formControlPr xmlns="{MS}/spreadsheetml/2009/9/main"/>'.encode(),
+        "xl/richData/richValueRel.xml": f'<richValueRels xmlns="{MS}/spreadsheetml/2022/richvaluerel" xmlns:r="{RID}"><rel r:id="rId1"/></richValueRels>'.encode(),
+        "xl/richData/_rels/richValueRel.xml.rels": rels(("rId1", f"{RID}/image", "../media/image1.png")),
+        "xl/metadata.xml": b'<metadata xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"/>',
+        "xl/calcChain.xml": b'<calcChain xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><c r="T2" i="1"/></calcChain>',
+        "docMetadata/LabelInfo.xml": f'<clbl:labelList xmlns:clbl="{MS}/2020/mipLabelMetadata"/>'.encode(),
+        "customXml/item1.xml": f"<p:properties xmlns:p='{MS}/2006/metadata/properties'/>".encode()})
+    more = "".join(f'<Relationship Id="rId{90 + i}" Type="{t}" Target="{to}"/>' for i, (t, to) in enumerate([
+        (f"{RID}/calcChain", "calcChain.xml"), (f"{RID}/sheetMetadata", "metadata.xml"), (f"{RID}/customXml", "../customXml/item1.xml"),
+        (f"{MS}/2022/10/relationships/richValueRel", "richData/richValueRel.xml"), (f"{RID}/sharedStrings", "sharedStrings.xml")]))
+    parts["xl/_rels/workbook.xml.rels"] = parts["xl/_rels/workbook.xml.rels"].replace(b"</Relationships>", f"{more}</Relationships>".encode())
+    parts["[Content_Types].xml"] = parts["[Content_Types].xml"].replace(
+        b"</Types>", b'<Default Extension="png" ContentType="image/png"/><Default Extension="vml" ContentType="application/vnd.openxmlformats-'
+        b'officedocument.vmlDrawing"/>' + b"".join(b'<Override PartName="/xl/%s.xml" ContentType="application/vnd.openxmlformats-officedocument.'
+                                                   b'spreadsheetml.%s+xml"/>' % (k, k) for k in (b"calcChain", b"sharedStrings")) + b"</Types>")
+    parts["xl/workbook.xml"] = re.sub(rb"<calcPr[^>]*/>", b'<calcPr calcId="191029"/>', parts["xl/workbook.xml"])
+    with zipfile.ZipFile(x, "w", zipfile.ZIP_DEFLATED) as z:
+        for n, b in parts.items():
+            z.writestr(n, b)
+    return at
+
+
+@lite
+def test_r3_what_excel_keeps_in_a_workbook_stays(tmp_path):
+    import openpyxl
+    d, lib = tmp_path, tmp_path / "lib"
+    x = lib / "ecadlib.xlsx"
+    _models(d)
+    S.sync(_plan(d, [R1(f"R{i}") for i in range(1, 5)]), lib)
+
+    def edit(wb):
+        ws = wb["Resistors"]
+        for c, h in zip("STUV", ("Photo", "Twice", "Sum", "Stock")):
+            assert ws[f"{c}1"].value is None
+            ws[f"{c}1"] = h
+        wb.create_sheet("Mine")["A1"] = "Part photos"
+    _edit(lib, edit)
+    cells = {}
+    for r in range(2, 6):                                # (a formula filled down is kept once, in its first cell)
+        cells[f"S{r}"] = f'<c r="S{r}" t="e" vm="{r}"><v>#VALUE!</v></c>'
+        down = '<f t="shared" ref="T2:T5" si="0">V2*2</f>' if r == 2 else '<f t="shared" si="0"/>'
+        cells[f"T{r}"] = f'<c r="T{r}">{down}<v>{r * 200}</v></c>'
+        cells[f"U{r}"] = '<c r="U5"><f>SUM(V$2:V$5)</f><v>1400</v></c>' if r == 5 else ""
+        cells[f"V{r}"] = f'<c r="V{r}"><v>{r * 100}</v></c>'
+    at = _excel(x, cells)
+    was = _parts(x)
+    assert _sound(x)
+    out = S.sync(_plan(d, [R1(Tolerance="1%"), R1("R2"), R1("R3", "Special"), R1("R4"), R1("R5")]), lib)
+    assert _actions(out) == {"R1": "updated", "R2": "up_to_date", "R3": "updated", "R4": "up_to_date", "R5": "added"}, out
+    now = _parts(x)
+    assert _sound(x) and {p for p in was if now.get(p) != was[p]} == {
+        at["Resistors"], "xl/workbook.xml", "xl/_rels/workbook.xml.rels", "[Content_Types].xml", "xl/sharedStrings.xml", "xl/calcChain.xml"}
+    outside = lambda b: re.sub(r"<dimension[^>]*>|<sheetData>.*</sheetData>", "", b.decode(), flags=re.S)
+    sheet = now[at["Resistors"]].decode()
+    assert outside(now[at["Resistors"]]) == outside(was[at["Resistors"]])
+    assert all(c in sheet for c in (cells["S2"], cells["S3"], cells["V5"])) and 'x14ac:dyDescent="0.25"' in sheet
+    # the result of a formula stays where nothing it reads changed; else Excel works it out, and it says so
+    assert "<f>V3*2</f><v>600</v>" in sheet and "<f>V2*2</f></c>" in sheet and "<f>SUM(V$2:V$5)</f></c>" in sheet, sheet[-3000:]
+    assert b'fullCalcOnLoad="1"' in now["xl/workbook.xml"] and b'calcId="191029"' in now["xl/workbook.xml"]
+    assert "save it there once" in out["warning"] and "Resistors, Special" in out["warning"] and not _copies(lib), out["warning"]
+    # R3 took its picture, its number and its formula along
+    [new] = set(now) - set(was)
+    assert ' vm="4"><v>#VALUE!</v></c>' in now[new].decode() and "x14ac" not in now[new].decode(), now[new]
+    sp = openpyxl.load_workbook(x, read_only=True)["Special"]
+    head = {c.value: c.column_letter for c in sp[1]}
+    assert (sp[f"{head['Stock']}2"].value, sp[f"{head['Twice']}2"].value) == (400, f"={head['Stock']}2*2"), _sheet(sp)
+    before = x.read_bytes()
+    out = S.sync(d / "plan.json", lib)
+    assert out["written"] == [] and x.read_bytes() == before and "warning" not in out, out
+
+
+@lite
+def test_r3_a_workbook_ecadlib_cannot_change_for_certain_is_left_as_it_was(tmp_path):
+    d, lib = tmp_path, tmp_path / "lib"
+    x = lib / "ecadlib.xlsx"
+    _models(d)
+    S.sync(_plan(d, [R1(), R1("R2")]), lib)
+    parts = _parts(x)                                    # the standard lets a program leave out where a cell stands
+    parts["xl/worksheets/sheet1.xml"] = re.sub(rb'<c r="[A-Z]+\d+"', b"<c", parts["xl/worksheets/sheet1.xml"])
+    with zipfile.ZipFile(x, "w") as z:
+        for n, b in parts.items():
+            z.writestr(n, b)
+    before = x.read_bytes()
+    plan = _plan(d, [R1(Tolerance="1%"), R1("R2")])
+    for dry in (True, False):
+        _raises(lambda: S.sync(plan, lib, dry_run=dry), "ecadlib.xlsx", "left as it was")
+    code, text = _cli(S.main, plan, "--to", lib)
+    assert code == 2 and "save it there once" in text and x.read_bytes() == before, (code, text)
+    _edit(lib, lambda wb: None)                          # as it said: another program saves it anew
+    assert _actions(S.sync(plan, lib))["R1"] == "updated" and _column(lib, "Resistors", "Tolerance") == ["1%", None] and _sound(x)
+
+
+@lite
+def test_r5_a_part_that_changes_category_takes_every_cell_of_its_row(tmp_path):
+    from openpyxl.comments import Comment
+    d, lib = tmp_path, tmp_path / "lib"
+    x = lib / "ecadlib.xlsx"
+    _models(d)
+    S.sync(_plan(d, [R1(f"R{i}") for i in range(1, 5)]), lib)
+
+    def edit(wb):
+        ws, sp = wb["Resistors"], wb.create_sheet("Special")
+        for c in ws[1]:
+            sp.cell(1, c.column, c.value)
+        sp["A2"] = "MINE: a title over some columns"
+        sp.merge_cells("A2:D4")
+        n = ws.max_column
+        for c, v in ((n + 1, "Price"), (n + 2, "Price")):
+            ws.cell(1, c, v), ws.cell(3, c, f"MINE {c}")
+        ws.cell(3, n + 9, "MINE: do not buy")           # no heading above it
+        ws.cell(4, 1).comment = Comment("MINE: ask Ana", "Jo")
+    _edit(lib, edit)
+    mine = lambda: sorted(str(c.value) for ws in _book(lib).worksheets for r in ws.iter_rows() for c in r if "MINE" in str(c.value))
+    was = mine()
+    plan = _plan(d, [R1(), R1("R2", "Special"), R1("R3", "Special"), R1("R4")])
+    for i in range(2):
+        out = S.sync(plan, lib)
+        sp = _book(lib)["Special"]
+        assert [str(m) for m in sp.merged_cells.ranges] == ["A2:D4"] and sp["A5"].value == "R2" and mine() == was and _sound(x), out
+        assert sum("MINE" in str(c.value) for c in sp[5]) == 3 and {t for t, _ in _rows(lib).values()} == {"Resistors", "Special"}, _sheet(sp)
+        # a note stays with its line, so R3 does: it is said, with what to do
+        assert _rows(lib)["R3"][0] == "Resistors" and _book(lib)["Resistors"]["A3" if i else "A4"].value in ("R3", None)
+        assert all(w in out["warning"] for w in ("R3 stays in the sheet Resistors", "a note", "the sheet Special")), out["warning"]
+    assert out["written"] == [], out
+
+
+@lite
+def test_r7_a_stray_value_at_the_end_of_the_sheet_and_a_long_table(tmp_path):
+    import time
+    d, lib = tmp_path, tmp_path / "lib"
+    x = lib / "ecadlib.xlsx"
+    _models(d)
+    S.sync(_plan(d, [R1(), R1("R2")]), lib)
+    _edit(lib, lambda wb: [wb["Resistors"].__setitem__(c, "MINE") for c in ("A1048576", "XFD2")])
+    out = S.sync(_plan(d, [R1(), R1("R2"), R1("R3", Tolerance="1%")]), lib)
+    assert _actions(out)["R3"] == "added" and _column(lib, "Resistors", "Part Number")[:4] == ["R1", "R2", "R3", None], out
+    assert [_book(lib)["Resistors"][c].value for c in ("A1048576", "XFD2")] == ["MINE", "MINE"] and _sound(x)
+    # taking rows out took a step through the whole sheet for each of them (250 of 5,000 rows: minutes)
+    cols = [*S.COLUMNS, *(f"P{i}" for i in range(12))]
+    S.write_xlsx(x, {"Resistors": (cols, [{c: f"{c} {i}" for c in cols} for i in range(1500)])})
+    took = []
+    for keep in (lambda i: i != 7, lambda i: i % 3):
+        book, old = S.open_tables(x)
+        t = time.process_time()
+        _, got, _, _ = S.change_tables(book, old, {"Resistors": (cols, [r for i, r in enumerate(old["Resistors"][1]) if keep(i)])}, x.name)
+        took.append(time.process_time() - t)
+        assert [r["P1"] for r in got["Resistors"][1]] == [f"P1 {i}" for i in range(1500) if keep(i)]
+    assert took[1] < 5 * took[0], took
 
 
 # ---------------------------------------------------------------- older items: names that broke the .DbLib
