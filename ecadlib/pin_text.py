@@ -859,11 +859,12 @@ def _tab_printed(ep, pins, texts, page, col):
     def described(name, rest):                         # nothing, the name again, or words (not another pin's name first)
         if (norm_name((rest.split() or [""])[0].strip(",;")) or norm_name(name)) in others - {norm_name(name)}:
             return False
-        return not rest.strip() or norm_name(rest) == norm_name(name) or re.search(r"[A-Za-z]{4}", rest.replace(name, " "))
+        return not rest.strip() or norm_name(rest) == norm_name(name) or re.search(r"[A-Za-z]{4}", rest)
     table = lines[min(hit + [tabs[0][0]]):max(hit + [tabs[0][0]]) + 1]
     # (a number with its footnote, '5[2]', is that number)
     numbered = [_numbers(re.sub(r"[\[(]\d+[\])]", "", c).strip(".,;:()")) for ln in table for c in _cells(ln)[:4]]
-    first = [_numbers(re.sub(r"[\[(]\d+[\])]", "", c[0]).strip(".,;:()")) for c in map(_cells, table) if c]
+    first = [_numbers(re.sub(r"[\[(]\d+[\])]", "", c[0]).strip(".,;:()")) for c in map(_cells, table)
+             if c and re.search(r"[A-Za-z]", " ".join(c))]             # (not the outline's own '1 2 3 4' under the table)
     if any(str(ep[0]) in got for got in numbered) or any(sum(n in got for got in first) != 1 for n, _ in pins):
         return False
     if _tab_doubted(ep, pins, texts, page):

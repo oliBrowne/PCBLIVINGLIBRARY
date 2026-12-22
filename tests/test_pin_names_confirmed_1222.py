@@ -13,6 +13,7 @@ def test_a_mounting_base_row_confirms_the_tab_by_its_name():
     v = PT.check({2: MB}, MOS, pin_count=5)
     assert v["status"] == "agreed" and v["pins"] == 5, v
     assert PT.check({2: MB}, MOS, pin_count=4)["status"] == "agreed"
+    assert PT.check({2: MB.replace("source", "Source").replace("gate", "Gate") + "1 432\n1 2 3 4\n"}, MOS, pin_count=5)["status"] == "agreed"
     fin = "Pin No. Pin Name Pin Function\n1 Vcc Power Supply Pin\n2 N.C. No Connection\n3 Vo Output Pin\nFIN GND GND\n"
     rom = [("1", "Vcc"), ("2", "N.C."), ("3", "Vo"), ("4", "GND")]
     assert PT.check({3: fin}, rom, pin_count=3)["status"] == "agreed"
