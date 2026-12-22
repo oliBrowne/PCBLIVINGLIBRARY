@@ -988,6 +988,8 @@ def same_pin(kind, num, a, b, names=((), ())):
         return True                            # the same words on both sides, letter for letter (BCV61's 'collector TR1':
         #                                        _one_of below took it for a list of functions that pin 1, 'collector
         #                                        TR2; base TR1 and TR2', lists too, and called it a difference)
+    if _spaced(a) and _spaced(a) == _spaced(b):
+        return True                            # 'DIG_0' is 'DIG 0' (MAX7219): KiCad writes a name's space as an underscore
     if str(b or "").strip() and role(b) == "NC" and role(a) == "NC":   # (a blank label confirms nothing: review 2026-11-25, r3 F6, a symbol's
         return True                            # NC on the part's EN pin agreed with an unlabelled terminal)
     # the same name with the active-low mark on one side only (Q vs ~{Q}, EN vs ~{EN}) is the pin's sense inverted:
@@ -1001,6 +1003,12 @@ def same_pin(kind, num, a, b, names=((), ())):
     if active_low(a, names[0]) != active_low(b, names[1]):
         return False
     return names_agree(a, b) or kind in ("other", "dual") and _same_class(a, b, names)
+
+
+def _spaced(name):
+    """A name with KiCad's underscores as the spaces they stand for, letters and marks kept ('DIG_0' -> 'DIG 0'; the
+    '_{' and '}' of a subscript are no underscore of the name)."""
+    return " ".join(re.sub(r"_(?!\{)", " ", str(name or "")).split())
 
 
 _ALT = re.compile(r"[()\[\],;\s]+|(?<=[^/\s(\[,;])/(?=[^/\s)\],;])")
@@ -1042,6 +1050,12 @@ def _same_class(a, b, names):
     from . import pin_text as PT
     sym, drawn = (list(names[0]), list(names[1])) if len(names) == 2 and isinstance(names[0], (list, tuple)) \
         else (list(names), [])
+    na, nb = PT.norm_name(a), PT.norm_name(b)
+    if (na, nb) in (("VS+", "V+"), ("VS-", "V-"), ("V+", "VS+"), ("V-", "VS-")) and drawn:
+        # the driver's own rail beside a VCC (MAX3232: KiCad's VS+ is the drawing's V+), so not the only rail: the same
+        # pin when neither side has the other's name anywhere and each has its own once
+        return [PT.norm_name(n) for n in sym].count(na) == 1 == [PT.norm_name(n) for n in drawn].count(nb) and \
+            nb not in map(PT.norm_name, sym) and na not in map(PT.norm_name, drawn)
     loose = PT.loose_names([(str(i), n) for i, n in enumerate(sym)])
     cls = PT.loose_class(a)
     if not (PT.norm_name(a) in loose and cls is not None and cls == PT.loose_class(b)):
@@ -2254,10 +2268,17 @@ DOUBT = re.compile(r"\b(can ?not|unsure|unclear|not sure|uncertain|ambiguous|dis
                    r"probably|likely|appears to|seems)", re.I)
 
 
+_MILS = re.compile(r"(?:\d{3}(?:\s*-?\s*mils?)?\s*/\s*)?\d{3}\s*-?\s*mils?\b", re.I)
+
+
 def families(texts):
     """{(family, lead count or '')} a package text names: 'SOT-23-5' -> {('SOT', '23')}, 'SC70-5' -> {('SC', '70')},
     'PDIP, SOIC, MSOP' -> {('PDIP', ''), ('SOIC', ''), ('MSOP', '')}, 'LQFP-64_10x10mm' -> {('LQFP', '64')}."""
     out = set()
+    # a no-lead package named by its body size and then its leads: DFN2626-10 (2.6 x 2.6 mm) is a DFN-10
+    texts = [re.sub(r"(DFN|QFN|SON)\d{4}-(\d{1,3})(?![\d.])", r"\1-\2", str(t or ""), flags=re.I) for t in texts]
+    # and a small outline by its width in mils: SOIC 208-mil (Winbond's 8-pin SS) has no 208 leads
+    texts = [_MILS.sub(" ", t) for t in texts]
     for t in texts:
         for m in re.finditer(r"(?<![A-Z])([A-Z]{0,3}(?:SOT|SOIC|SOP|SSOP|MSOP|QFP|QFN|QFPN|DFN|SON|BGA|LGA|CSP|DIP|SIP|"
                              r"SOD|PLCC|TO|SC|DPAK|SO))(?:[-_ ]?(\d{1,3}))?(?![A-Z])", str(t or "").upper()):
@@ -2294,6 +2315,32 @@ def same_package(title, packages):
     return f"the drawing is titled {title}, not this part's package ({', '.join(sorted(f + n for f, n in b))})"
 
 
+OTHERS_SHOWN = re.compile(r"(?P<what>[^.;:]*\b(?:drawings?|pictures?|outlines?)\b[^.;:]*?)\s(?:is|are)\s(?:an?\s)?"
+                          r"(?:other|another|different)\s+packages?(?P<rest>[^.;:]*)")
+
+
+def own_notes(notes, title, packages, count=None):
+    """The second read's notes without the sentences that only say the pages also draw other packages ("the WLCSP ball
+    drawing on page 16 is a different package"), which is no doubt about the drawing it did read: only when that
+    drawing's title names this part's package with its lead count (or leaves the count out and count terminals were
+    read), and the sentence doesn't name it."""
+    def counted(texts):
+        texts = [re.sub(r"\b(\d{1,3})[- ](?:pin|lead)s?\s+([A-Z]{2,6})\b(?!\s*-?\s*\d)", r"\2-\1", _MILS.sub(" ", str(t or "")),
+                        flags=re.I)
+                 for t in texts]                      # ('8-pin SOIC 208-mil': SOIC-8)
+        return {(_family_name(f), n) for f, n in families(texts) if n}
+    ours = (counted([title]) or {(_family_name(f), str(count)) for f, _ in families([title])}) & counted(packages)
+    if not ours:
+        return notes
+    out = []
+    for t in re.split(r"(?<=[.;])\s+", str(notes or "")):
+        m = OTHERS_SHOWN.fullmatch(t.strip().rstrip(".;"))
+        if m and not DOUBT.search(m["what"] + " " + m["rest"]) and not counted([t]) & ours:
+            continue
+        out.append(t)
+    return " ".join(out)
+
+
 def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=None, logic=None):
     """The verdict on the first read's symbol pins [(num, name)] from a second read's reading. -> dict with status
     agreed | disagreed | unchecked and why; an agreement says where the drawings that agree stand ("placed": placed_names' found)."""
@@ -2302,7 +2349,7 @@ def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=
                 + "; ".join(rd["instructions"][:2])[:200]}
     if not rd["found"] or not rd["terminals"]:
         return {"status": "unchecked", "why": "the second read found no pinout drawing of this part"}
-    if DOUBT.search(rd["notes"]):
+    if DOUBT.search(own_notes(rd["notes"], rd["title"], packages, len(rd["terminals"]))):
         return {"status": "unchecked", "why": f"the second read doubts its reading: {rd['notes'][:200]}"}
     pins = [(str(n), str(s or "")) for n, s in pins]
     mapping, how = numbers(rd, packages)
@@ -2379,7 +2426,8 @@ def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=
             texts = page_texts(data)
         # a rail the comparison took for the drawing's by its class (KiCad's VCC, the drawing's VDD: _same_class) is
         # printed as the drawing spells it: that spelling is looked for, and placed by its pin below
-        spelt = [(n, mapping[n] if n in mapping and _by_class(kind, s, mapping[n], pins, mapping) else s) for n, s in pins]
+        spelt = [(n, mapping[n] if n in mapping and (_by_class(kind, s, mapping[n], pins, mapping) or
+                                                      _spaced(s) == _spaced(mapping[n])) else s) for n, s in pins]
         try:
             miss = text_names(texts, page_list, spelt, None if placed else data) if data is not None else \
                 "no PDF to check the names in"

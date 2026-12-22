@@ -1,0 +1,45 @@
+"""Right KiCad symbols held because the drawing spells a pin's name a little otherwise, or because the second read said
+which drawing on the page it did not use (998-part replay, 2026-12-22: MAX7219, MAX3232, nRF52832, PCF85063ATL)."""
+from ecadlib import pin_drawing as P
+
+
+def test_an_underscore_is_a_space():
+    names = (["DIG_0", "DIG_1"], ["DIG 0", "DIG 1"])
+    assert P.same_pin("other", "2", "DIG_0", "DIG 0", names)
+    assert not P.same_pin("other", "2", "DIG_0", "DIG 1", names)
+    assert not P.same_pin("other", "2", "~{CS}_A", "CS A", (["~{CS}_A"], ["CS A"]))      # a mark on one side only
+
+
+def test_kicads_vs_plus_is_the_drivers_v_plus():
+    sym, drawn = ["C1+", "VS+", "C1-", "VS-", "VCC", "GND"], ["C1+", "V+", "C1-", "V-", "VCC", "GND"]
+    assert P.same_pin("other", "2", "VS+", "V+", (sym, drawn)) and P.same_pin("other", "6", "VS-", "V-", (sym, drawn))
+    for a, b in (("VS+", "V-"), ("VS-", "V+"), ("VS+", "VCC"), ("VCC", "V+")):
+        assert not P.same_pin("other", "2", a, b, (sym, drawn)), (a, b)
+    # a part with both names, or two pins of one: which is which is not known
+    assert not P.same_pin("other", "2", "VS+", "V+", (sym + ["V+"], drawn))
+    assert not P.same_pin("other", "2", "VS+", "V+", (sym, drawn + ["VS+"]))
+    assert not P.same_pin("other", "2", "VS+", "V+", (sym, drawn + ["V+"]))
+
+
+def test_a_note_on_another_packages_drawing_is_no_doubt():
+    pkg = ["QFN-48-1EP_6x6mm_P0.4mm"]
+    note = "Figure 2 used; the WLCSP ball drawing on page 16 is a different package and unlabelled in the picture."
+    doubt = lambda n, title="QFN48", p=pkg: bool(P.DOUBT.search(P.own_notes(n, title, p)))
+    assert P.DOUBT.search(note) and not doubt(note)
+    assert not doubt("Other drawings on pages 3 and 4 (SO8, TSSOP8) are other packages. The bar is written /INT.",
+                     "DFN2626-10", ["DFN-10-1EP_2.6x2.6mm_P0.5mm"])
+    assert not doubt("Figure 1a used; WSON/USON and WLCSP drawings are other packages.", "8-pin SOIC 150-mil/208-mil",
+                     ["SOIC-8_3.9x4.9mm_P1.27mm"])
+    assert doubt(note, "") and doubt(note, "QFN") and doubt(note, "QFN32")       # the drawing read is not named as this one
+    assert "different" not in P.own_notes(note, "QFN", pkg, 48) and "different" in P.own_notes(note, "QFN", pkg, 32)
+    assert doubt("The QFN48 drawing on page 16 is a different package.")         # it speaks of the drawing it read
+    assert doubt(note + " Pin 4 is hard to read.") and doubt("The drawing, partly unreadable, is another package.")
+    assert doubt("The drawing used is probably of another package.") and doubt("It may be another package.")
+
+
+def test_a_no_lead_package_named_by_its_body_size():
+    assert P.families(["DFN2626-10"]) == {("DFN", "10")} and P.families(["DFN-10"]) == {("DFN", "10")}
+    assert P.families(["SOIC 208-mil"]) == {("SOIC", "")} == P.families(["8-pin SOIC 150/208-mil"])      # Winbond
+    assert P.same_package("8-pin SOIC 208mil", ["SOIC-8_5.3x5.3mm_P1.27mm"]) is None
+    assert P.same_package("SOIC-16 300-mil", ["SOIC-8_5.3x5.3mm_P1.27mm"])
+    assert P.families(["SOT-23-5"]) == {("SOT", "23")}
