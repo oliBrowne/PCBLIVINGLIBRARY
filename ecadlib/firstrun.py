@@ -573,8 +573,10 @@ def blockers(rows, rules=None, offline=False):
             col = " and ".join(cols)
             out.append((f"{len(parts)} parts are held only because of '{what}' ({', '.join(parts[:3])}"
                         f"{' ...' if len(parts) > 3 else ''})",
-                        f"add {f'{col} columns' if len(cols) > 1 else f'a {col} column'} to the BOM, or take {col} out of "
-                        f"[parameters] required in ecadlib.toml"))
+                        f"add {f'{col} columns' if len(cols) > 1 else f'a {col} column'} to the BOM" +
+                        # never for the part number: without it nothing says which part the line is (audit U8)
+                        (f", or take {col} out of [parameters] required in ecadlib.toml"
+                         if set(cols) <= {"Datasheet", "Description"} else "")))
     for src, (parts, why) in sorted(net.items()):
         if offline:
             out.append((f"{src}: not in the download cache for {len(parts)} part(s) (--offline)",
