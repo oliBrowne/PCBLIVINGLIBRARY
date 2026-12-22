@@ -31,16 +31,24 @@ a minor release may change command-line options and file formats.
   check the PDF, unless ecadlib downloaded it itself from the part's own link or its maker's site.
 
 ### Fixed
-- A symbol read from a datasheet is no longer released because the lines of a page, rebuilt from where the characters
-  stand, agree with it. In a pin table with a number column per device those lines lose the dashes of the empty cells,
-  and a read that had taken the sister device's column was confirmed: MCP6001R's for an MCP6001, the supply pins
-  exchanged. What those lines object to still counts. Parts released on them alone are held again until the check ties
-  the column to the part number.
+
+- A datasheet page that only pictures a circuit board ("Printed Circuit Board for DFN Device") is no longer taken for
+  the drawing of the part's package, so with `[datasheet] web_search_package` on the missing drawing is searched for.
+
 - Datasheet page picking: pages a read needs were left out for some makers. A body width in mils ("SOIC 208-mil"), a
   temperature or "to 5 V" is no longer taken for a pin count or package; Vishay's "Recommended Minimum Pads", Murata's
   and ROHM's dimension headings, Microchip's "/SS" package codes, and a land figure on the page after its text are
   found. On 188 labelled reads, those with every printed page in the first try go from 157 to 180, at the same page
   count (5.3 pages on average), and long PDFs are scored a little faster.
+- A symbol read from a datasheet is no longer released because the lines of a page, rebuilt from where the characters
+  stand, agree with it. In a pin table with a number column per device those lines lose the dashes of the empty cells,
+  and a read that had taken the sister device's column was confirmed: MCP6001R's for an MCP6001, the supply pins
+  exchanged. What those lines object to still counts. Parts released on them alone are held again until the check ties
+  the column to the part number.
+- A land read from a datasheet is no longer released because KiCad's land for the series is close to it, when the
+  datasheet's own land drawing prints other numbers. Vishay's IHLP-1616 was read with the 1.930 mm gap as the pad
+  width; KiCad's land is within the comparison's tolerance of that, so the part was ready while its second read was
+  still to come. It now waits.
 - A bar drawn over a pin name (active low) is no longer lost when the page draws the same bar again further along
   the line. International Rectifier's IR2104 draws its 8-lead package twice side by side, a bar over each SD: the two
   bars were joined into one line across the gap between the drawings, over neither name, so the page read as
@@ -450,6 +458,9 @@ a minor release may change command-line options and file formats.
   another package than both took (a BOM that says DGK, TI's MSOP-8, with both reads on the SOIC-8 drawing).
 - A part built while the API failed on its second read is asked again on the next runs (five at most, then with
   `--refresh`). It counted as finished before and waited for a person for good.
+- A power part is no longer held because the second datasheet read calls its metal tab by its place ("CASE", "TAB",
+  "mounting base") where the first names its net ("K"). The place is no name, so the pin names count as not checked
+  and wait for a person's look; a different net on the tab, or on any other pin, still holds the part.
 
 ## [0.4.2] - 2026-12-21
 

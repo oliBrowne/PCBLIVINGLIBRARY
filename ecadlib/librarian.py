@@ -5554,8 +5554,12 @@ def series_land_check(cc, built, lands, groups=None):
     are taken). A maker-named land of any other kind than a two-pad inductor's (KiCadLibrary.maker_lands: a
     connector, a relay, a switch) must also carry its housing the way the read's land does (housed_alike): such a
     part has an end that matters, and lands_agree alone takes a land numbered from the wrong end as the same land
-    turned half round."""
+    turned half round. Nor where the part's own land drawing prints other numbers than the read (land_printed's
+    contradicts): lands_agree allows a tolerance, and a misread inside it is still a misread (IHLP1616BZER2R2M11, its
+    1.930 mm gap read as the pad width: KiCad's land agreed within 0.08 mm)."""
     if not cc or cc.get("status") not in ("self-checked", "unchecked"):
+        return None
+    if any(c.get("contradicts") for c in cc.get("checks") or ()):
         return None
     for ref, text, *why in lands:
         same, how = read_land_agrees(built, text, groups)

@@ -112,6 +112,21 @@ def test_series_land_agrees_needs_kicads_own_land_to_be_the_reads():
         assert cc["status"] == "self-checked", (what, cc)
 
 
+def test_kicads_near_land_does_not_answer_a_drawing_that_prints_another():
+    """IHLP1616BZER2R2M11: the read took the printed gap for the pad width. KiCad's land lies within lands_agree's
+    tolerance of the misread, and it released the part while its second read was still to come."""
+    sheet, _, _ = land_sheet(2.5, 3.5, 3.7)           # pad length, pad width, gap (centres 6.2 apart)
+    near = coil(pad_length=2.6)
+    built_near, kicad = built(near), [("Inductor_SMD:L_ACME_XYZ73", built(coil()), "named after the MPN's series")]
+    for spec, clash in ((near, True), (coil(), False)):
+        rec = CC.land_printed({"data": sheet.pdf(), "part": "XYZ73-2R2M"}, {"spec": spec})
+        assert bool(rec.get("contradicts")) is clash, rec
+        cc = {"status": "self-checked", "checks": [rec]}
+        assert bool(L.series_land_check(cc, built(spec), kicad)) is not clash, rec
+    no_drawing = {"status": "self-checked", "checks": []}      # the lands do agree: only the drawing objects
+    assert L.series_land_check(no_drawing, built_near, kicad)
+
+
 def test_check_pdf_agrees_with_the_drawings_land_only():
     sheet, _, _ = land_sheet(2.5, 3.5, 3.7)           # pad length, pad width, gap (centres 6.2 apart)
     pdf = sheet.pdf()

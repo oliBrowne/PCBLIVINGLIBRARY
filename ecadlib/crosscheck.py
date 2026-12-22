@@ -1233,17 +1233,6 @@ def numbered(num, name):
 ANY_NUMBER = re.compile(r"\s*(?:PIN|P|#)?[\s_#.-]*\d+\s*", re.I)    # a name that is only a pin number, any pin's
 
 
-TAB_WORD = re.compile(r"\s*(?:TAB|MB|MOUNTING BASE|HEAT ?SINK|HEAT ?SLUG|CASE)\s*", re.I)   # where a pin is, not its name
-
-
-def only_tab(num, a, b, tab):
-    """One read calls the read's own-numbered tab just "TAB" where the other names its net (LM317DCYR: 4 OUTPUT against
-    4 TAB). That names no net: nothing is compared for the pin, so the names never agree on it and the datasheet's own
-    pin table has to say it. Never a lead's number: "TAB" on one of those is a numbering difference (SOT-223)."""
-    return tab is not None and str(num) == str(tab) and \
-        bool(TAB_WORD.fullmatch(str(a or ""))) != bool(TAB_WORD.fullmatch(str(b or "")))
-
-
 def placeholder(num, a, b, na=None, nb=None):
     """One read names the pin by its own number only ("PIN 1": C3D08060G, whose datasheet labels its terminals so)
     and the other gives a real name: the first gave no name, as an empty one gives none, so nothing is compared. A
@@ -1261,6 +1250,27 @@ def placeholder(num, a, b, na=None, nb=None):
     if numbered(num, b) and not ANY_NUMBER.fullmatch(str(a or "")):
         return not moved(a, nb)
     return False
+
+
+# what a drawing calls a power package's tab: where the pin is, not what it carries
+TAB_PLACE = re.compile(r"(?:METAL)?(?:CASE|TAB|FIN|FLANGE|HEATSINK|MOUNTINGBASE|MB)(?:TAB|CASE)?", re.I)
+
+
+def placed(num, na, nb, tab):
+    """The second read (nb) names the tab only by its place ("CASE", "TAB", "mounting base") and the first (na, the
+    symbol) by its net: C3D02065E and C3D08060G print PIN 1, PIN 2 and CASE on a diode drawing, and "K" against
+    "CASE" held both (benchmark 2026-12-21). A place is no name, as "PIN 1" is none (placeholder): nothing is compared,
+    so the names stay unchecked and never agree. Only for the tab under its own number (critical's own_tab): on a
+    lead's number it is a numbering difference, and any word more ("ANODE (CASE)") is a name. Not where the second read
+    puts the tab's name on a lead the first does not name so (the name moved), nor the other way round (the symbol
+    would say CASE where the second read found the net)."""
+    if tab is None or str(num) != str(tab) or numbered(num, na[num]) or names_agree(na[num], nb[num]):
+        return False
+    bare = lambda s: re.sub(r"[\s()_-]+", "", str(s or ""))
+    if not TAB_PLACE.fullmatch(bare(nb[num])) or not bare(na[num]) or TAB_PLACE.fullmatch(bare(na[num])):
+        return False
+    return not any(m != num and _names(na[num]) & _names(x) and not _names(na[num]) & _names(na.get(m))
+                   for m, x in nb.items())
 
 
 _ITEMS = r"[A-Za-z]{0,4}\d+(?:\s*(?:,|&|\band\b)\s*[A-Za-z]{0,4}\d+)+"     # "TR1 and TR2", "Q1, Q2 & Q3"
@@ -1361,7 +1371,8 @@ def compare_pins(a, b, ep=(), tab=None):
     only be the exposed pad (both reads have one, and the number is past the leads both count): one read may number
     it while the other leaves it out (MAX22201: 13 is the TDFN-12's pad), and its name may be the pad's or its net's
     (OPA569DWP: "V-" vs "PowerPAD", PCA9557BS: "VSS" vs "exposed center pad"). Its copper is compared as the exposed
-    pad's size; a number inside the leads (SOT-223's tab, pin 2 again) is never one."""
+    pad's size; a number inside the leads (SOT-223's tab, pin 2 again) is never one. tab: the first read's tab under
+    a number of its own (critical's own_tab), which b may name by its place only (placed)."""
     out = []
     # a datasheet that prints no pin numbers (a bridge rectifier's marks ~ ~ + -: GBU4A, KBU4A) gives a second read whose
     # pins carry no number: the same names in the same order as the first read's numbered list agree with it
@@ -1415,7 +1426,7 @@ def compare_pins(a, b, ep=(), tab=None):
     # (spelled_out), or one letter twice against the bare letter (stems), is the same pin (12-07 benchmark run)
     spelled = lambda n: not flipped(n) and (spelled_out(n, na, nb) or stems(n, na, nb))
     diff = [n for n in sorted(set(da) & set(db), key=key) if da[n] and db[n] and not same(n)
-            and not placeholder(n, na[n], nb[n], na, nb) and not only_tab(n, na[n], nb[n], tab)
+            and not placeholder(n, na[n], nb[n], na, nb) and not placed(n, na, nb, tab)
             and (not (names_agree(na[n], nb[n]) or _one_of(na[n], nb[n], (list(na.values()), list(nb.values()))))
                  or flipped(n))
             and not (n in ep and (ep_named(na[n]) or ep_named(nb[n])))
@@ -1432,15 +1443,16 @@ def names_compared(a, b, ep=(), tab=None):
     2026-10-23 cache) compared none, so it never agrees on them (review R-RT-3). Nor when any shared pin is named by its
     own number in one read and by a real name in the other (placeholder): that pin's name was never compared, and a
     pin-out the second read gave only as numbers says nothing about which pin is which (review 12-07, C2). ep: the
-    exposed pad's number (ep_numbers), whose name compare_pins sets aside when either read names it as the pad."""
+    exposed pad's number (ep_numbers), whose name compare_pins sets aside when either read names it as the pad.
+    tab: as for compare_pins; a tab b names by its place only was never compared either (placed)."""
     b = [(n, s) for n, s in b if not NO_PIN.search(str(s or ""))]
     na, nb = {str(n): str(s or "").strip() for n, s in a}, {str(n): str(s or "").strip() for n, s in b}
     shared = set(na) & set(nb)
     ep = {str(n) for n in ep}
-    if any(na[n] and nb[n] and only_tab(n, na[n], nb[n], tab) for n in shared):
-        return False
     if any(na[n] and nb[n] and placeholder(n, na[n], nb[n], na, nb) and
            not (n in ep and (ep_named(na[n]) or ep_named(nb[n]))) for n in shared):
+        return False
+    if any(placed(n, na, nb, tab) for n in shared):
         return False
     named = [n for n in shared if na[n] and nb[n] and not (numbered(n, na[n]) and numbered(n, nb[n]))]
     return bool(shared) and 2 * len(named) > len(shared)
@@ -2013,6 +2025,8 @@ def land_printed(job, res):
     else:
         rec["why"] = v.get("why")
         rec["not_compared"] = ["land"]
+        if v.get("contradicts"):                      # the drawing's own numbers are not the read's
+            rec["contradicts"] = True
     return rec
 
 
