@@ -2610,6 +2610,11 @@ def _lead_numbers(spec):
     return {str(p.get("number")) for p in _listed(spec)}
 
 
+# 5.08 mm = 0.2 in, a real through-hole pitch (bridge rectifiers KBU / GBU, terminal blocks): the only one past 5 mm that
+# passes: a 6.0 header, a 6.5 buzzer, a 7.5 terminal block or 12.7 (0.5 in as mm) stay flagged for a person to check the unit
+WIDE_PITCH = (5.08,)
+
+
 def sanity(spec, review, evidence=""):
     spec = F.qfp_frame(spec)[0]                       # a QFP's body in footprint_gen's frame, however the read named it
     t, n, e = spec.get("package_type"), spec.get("pin_count"), spec.get("pitch")
@@ -2644,7 +2649,7 @@ def sanity(spec, review, evidence=""):
     bl = g("body_length")
     if bl and bl[2] < 0.35:
         review.append(f"body_length: {bl[2]} mm is implausibly small (inch values labelled mm?)")
-    if e is not None and not 0.2 <= e <= 5:
+    if e is not None and not 0.2 <= e <= 5 and not (t in NO_BODY and any(abs(e - b) < 0.006 for b in WIDE_PITCH)):
         review.append(f"pitch: {e} mm is implausible (unit mislabelled?)")
     b = g("terminal_width")
     review.extend(_body_and_lead(spec, t, bl, g("body_width"), b))
@@ -3388,6 +3393,8 @@ def check_pins(spec, ext, review, no_pin=()):
 # so a correct read was sent back for a wider one (free 30-part batch 2026-12-12)
 STD_PITCH = (0.3, 0.35, 0.4, 0.5, 0.635, 0.65, 0.75, 0.8, 0.95, 1.0, 1.1, 1.25, 1.27, 1.5, 1.7, 1.778, 1.9, 2.0, 2.28, 2.29, 2.3,
              2.5, 2.54, 2.6, 3.0, 3.5, 3.81, 3.96, 4.5, 5.0, 5.08, 6.5)
+# measured on real parts (SC-82AB 1.3, DPAK 4.58): no reading error, but no grid pitch a range may settle on either
+SEEN_PITCH = (1.3, 4.58)
 FAMILY_CODES = re.compile(r"(T?SOT|SSOT|SuperSOT|SOD|TO|DO|SC|SMA|SMB|SMC|D?PAK|DO-?\d+)\d*", re.I)   # first number is the outline, not pins
 # package_type -> (pitch mm range or None, longest body side mm range, pin_count range). A family the schema gains
 # later (BGA, connectors, ...) has no entry: it gets the generic checks and an info line saying so.
@@ -3681,6 +3688,16 @@ def _pitch_shift(spec, name_pitch):
     return abs(name_pitch - e) * max(per - 1, 1) / 2
 
 
+def _placed_pitch(spec, e):
+    """True when two leads of the read's own places (pin_positions, one side) are one pitch e apart: the drawing gives
+    the pitch twice, so an unusual one (1.14, BTS6143D) is no unit slip."""
+    by = {}
+    for p in _listed(spec):
+        if isinstance(p.get("offset"), (int, float)) and not isinstance(p.get("offset"), bool):
+            by.setdefault(p.get("side"), []).append(float(p["offset"]))
+    return any(abs(abs(a - b) - e) < 0.02 for v in by.values() for a in v for b in v if a != b)
+
+
 def self_check(spec, ext, review, package=None):
     """Compare what the model read with what its own package name says and with the family's usual range.
     Disagreements go to review (prefixed 'self-check:'); returns info lines (what was and was not checked).
@@ -3756,7 +3773,7 @@ def self_check(spec, ext, review, package=None):
         add(f"name says EP {f['ep_size'][0]:g}x{f['ep_size'][1]:g} mm, the drawing gives {eps[0]:g}x{eps[1]:g} mm"
             + (f": {TOO_FAR} (another package variant's pad, a size read half or twice, or a unit?)" if far else ""),
             "ds.too_far" if far else None)
-    if e is not None and not any(abs(e - s) < 0.006 for s in STD_PITCH):
+    if e is not None and not any(abs(e - s) < 0.006 for s in STD_PITCH + SEEN_PITCH) and not _placed_pitch(spec, e):
         add(f"pitch {e} mm is not a standard pitch ({', '.join(map(str, STD_PITCH[:12]))} ...): unit or reading error?")
     norm = FAMILY_NORMS.get(t)
     if not norm:
@@ -4173,6 +4190,51 @@ def dnc_pad(spec, pins, review):
     return [p for p in pins if p is not row]
 
 
+_CU_CLAUSE = re.compile(r"(?<!\d)[.;,](?!\d)|[;,]|\.(?=\s|$)")
+_CU_SUBJECT = re.compile(r"\b(?:pads?|copper|annular)\b", re.I)
+_CU_SIZE = re.compile(r"\b(?:diameters?|sizes?|sized|sizing|copper|annular|widths?)\b", re.I)
+_CU_ADMIT = re.compile(
+    r"\b(?:(?:do|does)\s+not\s+(?:print|give|show|dimension|state|specify)|(?:is|are|was|were)?\s*not\s+(?:printed|given|dimensioned|shown|specified|listed|stated)|chosen|"
+    r"my\s+(?:own\s+)?choice|design\s+choices?|assumed|guess\w*|estimated|picked|myself|"
+    r"(?:gives|prints|shows|dimensions)\s+only\s+(?:the\s+)?holes?|only\s+(?:the\s+)?holes?\s+(?:is|are)\s+dimensioned)\b", re.I)
+
+
+class _CopperAdmitted:
+    """A note clause (no comma, semicolon or sentence end inside) that names pad/copper size and admits the read chose it."""
+    @staticmethod
+    def search(note):
+        s = str(note or "")
+        for c in _CU_CLAUSE.split(s) + _CU_CLAUSE.split(re.sub(r"\([^()]*\)", " ", s)):   # a comma in brackets ends no clause
+            if _CU_SUBJECT.search(c) and _CU_SIZE.search(c) and _CU_ADMIT.search(c):
+                return True
+        return None
+
+
+COPPER_ADMITTED = _CopperAdmitted()
+
+
+def DR_rule_sized(spec):
+    """A header whose copper KiCad's connector rule sizes (ds_route.rule_sized_pads): the note that says so is no admission."""
+    from . import ds_route as DR
+    return bool(DR.rule_sized_pads(spec))
+
+
+def copper_invented(spec, notes):
+    """The unresolved entry for a through-hole pad table whose pad sizes the read gave itself and says in its notes it
+    chose (Neutrik NC3FAAV1-0, NC3FBH2-DA, NC3MBV-1, paid Sonnet 5.6 run 2026-12-21: "Pad copper diameters (2.6 mm for the
+    1.6 mm holes) are chosen here; the datasheet gives only hole sizes"). The pads carry a number, so tht_copper_unread
+    (pads with no size) saw nothing and the read passed its checks; the read's own admission holds it like an unresolved
+    pad size. None otherwise (no through-hole pins in a table, or no such note)."""
+    pt = spec.get("pad_table") if isinstance(spec.get("pad_table"), dict) else None
+    if not pt or not any(COPPER_ADMITTED.search(str(n or "")) for n in notes or []):
+        return None
+    holes = [a.get("drill") for a in (pt.get("arrays") or []) if isinstance(a, dict)] + \
+        [p.get("drill") for p in (pt.get("pads") or []) if isinstance(p, dict)] + [(pt.get("default_pad") or {}).get("drill")]
+    if not any(isinstance(h, (int, float)) and not isinstance(h, bool) and h > 0 for h in holes):
+        return None
+    return "pad copper diameter (not printed; the read chose the sizes, see its notes)"
+
+
 def process(ext, part, datasheet, model=MODEL, offset=0, msg=None, n_sent=None, facts=None, tables=None, package=None):
     """Extraction -> {spec, symbol, sidecar, needs_review}. Never alters a value to make a check pass.
     n_sent: how many pages were sent when offset is an int (--pages A-B), so citations past them are caught too.
@@ -4207,6 +4269,9 @@ def process(ext, part, datasheet, model=MODEL, offset=0, msg=None, n_sent=None, 
     rows_unread(spec, review)
     grid_from_balls(spec, ext, review)
     ep_number(spec, ext, review)
+    invented = copper_invented(spec, ext.get("notes"))
+    if invented and not DR_rule_sized(spec) and not standard_dip_holes(spec) and invented not in (spec.get("unresolved") or []):
+        spec["unresolved"] = list(spec.get("unresolved") or []) + [invented]
     read_ext, read_pins = ext, ext["pins"]            # as read: the review and the cross-check compare these
     merged, no_pin = merge_pins(spec, ext["pins"], review), set()   # no_pin: a pad the symbol leaves out on purpose
     if merged is not None:                            # leads joined to the pad: one pad, so one pin (KiCad's symbols)
