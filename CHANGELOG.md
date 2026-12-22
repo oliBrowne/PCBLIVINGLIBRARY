@@ -454,11 +454,9 @@ a minor release may change command-line options and file formats.
   refused (ICM-42688-P). A line that continues a running sentence is no heading. Real change and end-of-life notices
   stay refused.
 
-
 - A gull-wing part with a square body and an exposed pad (TI's 3 x 3 mm PowerPAD HVSSOP) is no longer held because the
   second datasheet read gives the pad's length and width the other way round, when the maker's land can lie only one
   way: its thermal copper fits between the lead pads as read and would reach them turned. Any other difference holds.
-
 
 - **The privacy page and PRIVACY.md (version 1.8) say how datasheets are really fetched and what a connected assistant
   gets.** Every install, not only one with the old `browser` extra, asks a site that refused it again the way a browser
@@ -488,7 +486,6 @@ a minor release may change command-line options and file formats.
   XLR jacks: 2.6 mm pads where KiCad has 3.4) is held as an unresolved pad size instead of passing its checks; the
   note must name pad or copper size and the admission in one clause. 1.3 and 4.58 mm are no longer sent back as "not a
   standard pitch".
-
 
 - **The website keeps its text.** With JavaScript off, when one script did not load, and on paper, most of the front
   page was blank. All of its text is now in the page itself. A saved light or dark choice is there from the first
@@ -623,8 +620,6 @@ a minor release may change command-line options and file formats.
   file that is a link stays one, and a read-only settings file is left alone.
 - Two libraries installed into KiCad at the same moment (`ecadlib kicad-install`, MCP `kicad_install`) both stay: one
   could overwrite the other's entry and both said installed.
-- CI: a newer push to a pull request now replaces its older Linux and Windows test runs, as it already did for the
-  macOS run, so a burst of pushes no longer queues runs for commits that are gone. Runs on main are never replaced.
 - Claude Opus 5.6 and Fable 5.2 have a price, so a dollar limit works on them instead of refusing every read. When one
   of the 5.6 models returns an answer that does not fit the form ("schema_enforcement_failed"), the answer is thrown
   away and the read is asked once more, not patched up. Such an answer never counts as the second read that agrees.
@@ -808,26 +803,6 @@ a minor release may change command-line options and file formats.
   numbers, a header or socket named by its pins ("HDR26", "RJ45"), and connectors with no part number when your rules do
   not ask for one.
 - `parity pair` says which file is the wrong kind when a symbol library is given for a footprint library.
-- A power part is no longer held because the second datasheet read calls its metal tab by its place ("CASE", "TAB",
-  "mounting base") where the first names its net ("K"). The place is no name, so the pin names count as not checked
-  and wait for a person's look; a different net on the tab, or on any other pin, still holds the part.
-
-- Pads built from the maker's recommended land are released only when something compared that land: the drawing's
-  printed numbers, or the second read, which is now asked to copy the land drawing too. Before, two reads that agreed
-  on the package released it, so a pad centre read at twice its value could go out (code audit of 2026-12-21).
-- A datasheet part whose own package name picked the standard table entry it was checked against could never be
-  released: no second read was asked. It is asked now, and it decides. With an API key this is one more small read for
-  such a part, and for a part with the maker's land ([datasheet] cross_check = "off" makes none).
-- With your assistant as the reader, a part that needs only its symbol from the datasheet is released when the pinout
-  drawing agrees with it, as a part that needs both already was. The agreement was thrown away before.
-- The second read's copy of the maker's land is compared with every pad built, a power package's tab and the thermal pad
-  too, and with the pad numbers the drawing prints. A thermal pad of another size than the one built, or a land that
-  fits only a quarter turn round where the body does not bear that out, waits for a person. A land that sizes only the
-  tab, or a thermal pad other than the exposed pad's own size, waits too.
-- Two agreeing reads no longer release a footprint when the BOM, the part search or the maker's ordering code names
-  another package than both took (a BOM that says DGK, TI's MSOP-8, with both reads on the SOIC-8 drawing).
-- A part built while the API failed on its second read is asked again on the next runs (five at most, then with
-  `--refresh`). It counted as finished before and waited for a person for good.
 
 ## [0.4.2] - 2026-12-21
 
