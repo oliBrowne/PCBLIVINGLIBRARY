@@ -22,7 +22,7 @@ BASE_FP = {"name": "FP", "description": "d", "height_mm": 1.0, "fills": [], "reg
                      "layer": AL.MULTI, "hole": 1.0}]}
 PINS = [{"num": "1", "name": "A", "type": "passive", "side": "left"}, {"num": "2", "name": "K", "type": "passive", "side": "right"},
         {"num": "3", "name": "SH", "type": "passive", "side": "right"}]
-ITEM = {"name": "P", "status": "ready", "folder": "Components/Misc", "description": "LED red", "comment": "X1",
+ITEM = {"name": "P", "status": "ready", "librarian": {}, "folder": "Components/Misc", "description": "LED red", "comment": "X1",
         "parameters": [{"name": "Value", "value": "RED"}, {"name": "Manufacturer Part Number", "value": "X1"}],
         "symbol": {"ref": "SY", "file": "SY.SchLib"}, "footprint": {"ref": "FP", "file": "FP.PcbLib"}}
 # the same land pattern as text, for the KiCad reader
