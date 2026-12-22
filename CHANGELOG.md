@@ -409,6 +409,8 @@ a minor release may change command-line options and file formats.
   another package than both took (a BOM that says DGK, TI's MSOP-8, with both reads on the SOIC-8 drawing).
 - A part built while the API failed on its second read is asked again on the next runs (five at most, then with
   `--refresh`). It counted as finished before and waited for a person for good.
+- A family datasheet whose page header prints the letters once ("ATtiny1614/1616/1617") is no longer taken for the
+  first member's own sheet, which held the ATtiny1616 and ATtiny1617.
 
 ## [0.4.2] - 2026-12-21
 
