@@ -517,7 +517,10 @@ A source independent of the guess is, for each kind of guess:
 * **A land from your own library**, or one you saved in the workspace, is compared with the BOM line and the part search
   too, as far as its name says what it is: `R0603`, `RESC1608X55N`, `SOT23-3`, `SOIC8`, `SMA`. A chip size, package,
   kind of part or pin count that contradicts it holds the part, and so does a listing of an array or a four-terminal part
-  on a land of two pads. A name ecadlib cannot read (`SO8N`, `SOIC127P600X175-8N`, `MY_PART_7`) is compared with nothing.
+  on a land of two pads. Its pads are compared as well, whatever it is called: they must sit where the pads of the
+  standard land do that the BOM line, the part search or the part number names (0402 pads on an 0603 line are held).
+  Longer or shorter pads at the same place are your style and stay ready. When none of them names a package ecadlib has
+  a land for, a review line says that the footprint was compared with nothing.
 * **KiCad symbol matched by name + an ordering suffix**, and **a family-table pinout** (SOT-23 regulators, transistors):
   the part search's case for this exact MPN must name the symbol's own land, and the datasheet's pin table must agree as
   above.

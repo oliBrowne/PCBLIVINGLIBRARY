@@ -1,0 +1,96 @@
+"""Audit 2026-12-21, holes a wrong part could still be released through, the person's own files first: an own footprint
+is compared with the package the line names by its pads and not by its name (SEC-21).
+Plain functions, no pytest needed: python3 -m tests.run_all test_audit1222_own"""
+import re
+
+from ecadlib import librarian as L, stdparts as SP
+from tests import test_hold_matrix as HM
+from tests.fixtures_lite import lite
+
+
+# ------------------------------------------------------------------ SEC-21: an own footprint of the wrong size
+
+def _land(std, density=None, edit=()):
+    """The pads of a standard land, as a footprint of the person's own would hold them; edit: (pattern, new) pairs."""
+    text = SP.build(std, density)[0]
+    for old, new in edit:
+        text, n = re.subn(old, new, text)
+        assert n, old
+    return text
+
+
+def _own(name, text, folder="ICs", kind=None, mpn="", maker="", row=None, symbol="kicad:Lib:X", **ln):
+    """(hold, note) of one BOM line built on the own footprint `name`."""
+    st = {"footprint": {"source": f"local:Mine:{name}"}, "symbol": {"source": symbol}, "kind": kind, "verify": [], "tried": []}
+    item = {"name": "P", "folder": f"Components/{folder}", "description": ln.get("description", ""),
+            "parameters": [{"name": "Manufacturer Part Number", "value": mpn}, {"name": "Manufacturer", "value": maker}]}
+    return L.own_land_clash(st, item, dict(ln, manufacturer=maker, mpn=mpn), dict({"status": "found"}, **(row or {})), kind, text)
+
+
+RES = dict(folder="Resistors", kind="R", mpn="RC0603FR-0710KL", maker="Yageo", value="10k", description="RES 10K OHM 1% 1/10W 0603")
+IC = dict(value="LM358", mpn="LM358DR", maker="Texas Instruments")
+
+# (what is wrong, own name, the standard land whose pads it has, the line, what the hold names)
+WRONG = [
+    ("0402 pads on an 0603", "MYRES", "R_0402_1005Metric", RES, "0603"),
+    ("0805 pads on an 0603", "MYRES", "R_0805_2012Metric", RES, "0603"),
+    ("the footprint's name lies", "R_0603_1608Metric", "R_0402_1005Metric", RES, "0603"),
+    ("only the part number says 0603", "MYRES", "R_0402_1005Metric", dict(RES, description="RES 10K OHM 1% 1/10W"), "part number"),
+    ("SOT-323 pads for a SOT-23", "MYSOT", "SOT-323_SC-70", dict(folder="Transistors", value="BC847", description="TRANS NPN 45V 0.1A SOT-23"), "SOT-23"),
+    ("SMA pads for an SMB", "MYDIO", "D_SMA", dict(folder="Diodes", kind="D", value="SMBJ5.0A", description="TVS DIODE 5V 9.2V DO214AA SMB"), "SMB"),
+    ("5.3 mm pads for a 3.9 mm body", "MYSO8", "SOIC-8_5.3x5.3mm_P1.27mm", dict(IC, description='IC OPAMP 8-SOIC (0.154", 3.90mm Width)'), "SOIC-8"),
+    ("TSSOP pads for a SOIC", "MYSO8", "TSSOP-8_4.4x3mm_P0.65mm", dict(IC, description="IC OPAMP GP 2 CIRCUIT 8SOIC"), "SOIC-8"),
+    ("4x4 pads for a 3x3 body", "MYQFN", "QFN-16-1EP_4x4mm_P0.65mm_EP2.1x2.1mm", dict(IC, description="IC REG BUCK 16-QFN (3x3)"), "3x3"),
+]
+
+
+def test_an_own_footprint_with_another_packages_pads_is_held():
+    for what, name, std, ln, said in WRONG:
+        hold, note = _own(name, _land(std), **ln)
+        assert hold and hold.startswith(f"footprint: the land built is {name} (your own: ") and said in hold and not note, (what, hold, note)
+
+
+def test_an_own_footprint_of_that_package_stays_ready():
+    right = [("MYRES", "R_0603_1608Metric", RES), ("C0603", "C_0603_1608Metric", dict(RES, folder="Capacitors", kind="C", mpn="", description="CAP CER 0.1UF 50V X7R 0603")),
+             ("MYSOT", "SOT-23", dict(folder="Transistors", value="BC847", description="TRANS NPN 45V 0.1A SOT-23")),
+             ("MYDIO", "D_SMB", dict(folder="Diodes", kind="D", value="SMBJ5.0A", description="TVS DIODE 5V 9.2V DO214AA SMB")),
+             ("MYSO8", "SOIC-8_3.9x4.9mm_P1.27mm", dict(IC, description='IC OPAMP 8-SOIC (0.154", 3.90mm Width)')),
+             ("MYSO8W", "SOIC-8_5.3x5.3mm_P1.27mm", dict(value="W25Q32", mpn="W25Q32JVSSIQ", maker="Winbond", description="IC FLASH 32MBIT SOIC-8")),
+             ("MYQFN", "QFN-16-1EP_3x3mm_P0.5mm_EP1.75x1.75mm", dict(IC, description="IC REG BUCK 16-QFN (3x3)"))]
+    for name, std, ln in right:
+        for density in (None, "A", "B", "C"):                       # a house's longer and shorter pads: IPC most, nominal, least
+            assert _own(name, _land(std, density), **ln) == (None, None), (name, std, density)
+
+
+def test_the_numbers_count_for_kicads_symbol_and_not_for_ones_own():
+    turned = _land("SOT-23", edit=[(r'\(pad "1"', '(pad "x"'), (r'\(pad "3"', '(pad "1"'), (r'\(pad "x"', '(pad "3"')])
+    ln = dict(folder="Transistors", value="BC847", description="TRANS NPN 45V 0.1A SOT-23")
+    assert _own("MYSOT", turned, **ln)[0]
+    assert _own("MYSOT", turned, symbol="local:Mine:BC847", **ln) == (None, None)
+    exposed = _land("QFN-16-1EP_3x3mm_P0.5mm_EP1.75x1.75mm", edit=[(r'\(pad "17"', '(pad "EP"')])
+    assert _own("MYQFN", exposed, **dict(IC, description="IC REG BUCK 16-QFN (3x3)")) == (None, None)
+
+
+def test_an_own_footprint_nothing_names_a_package_for_is_said_and_not_held():
+    hold, note = _own("MYCONN", _land("SOIC-8_3.9x4.9mm_P1.27mm"), value="XYZ1", description="Module, 8 pins")
+    assert hold is None and note.startswith("footprint: your own footprint MYCONN was not compared with a standard package")
+    assert _own("R_0603", _land("R_0603_1608Metric"), folder="Resistors", kind="R", value="10k") == (None, None)      # its own name says it
+
+
+OWN_RES = HM.merge(HM.RES, {"bom": {"Footprint": "MYRES"},
+                            "files": {"mylib/Mine.pretty/MYRES.kicad_mod": _land("R_0603_1608Metric").replace("R_0603_1608Metric", "MYRES")}})
+
+
+@lite
+def test_the_librarian_holds_it_and_releases_the_right_one(tmp_path, monkeypatch):
+    good = HM.run(OWN_RES)[0]
+    assert good["status"] == "ready" and good["source"]["footprint"] == "local:Mine:MYRES", (good["status"], good.get("hold_reasons"))
+    small = {"mylib/Mine.pretty/MYRES.kicad_mod": _land("R_0402_1005Metric").replace("R_0402_1005Metric", "MYRES")}
+    bad = HM.run(HM.merge(OWN_RES, {"files": small}))[0]
+    assert bad["status"] == "held" and any("the land built is MYRES (your own" in h and "0603" in h for h in bad["hold_reasons"]), bad.get("hold_reasons")
+
+
+if __name__ == "__main__":
+    import sys
+    from tests.run_all import main
+    sys.exit(main(["test_audit1222_own"]))

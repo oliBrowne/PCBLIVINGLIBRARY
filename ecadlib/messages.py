@@ -285,8 +285,14 @@ CODES = {
                                        [r"^(?:verify: )?footprint: the land built is (?P<have>.+?) but the "
                                         r"(?P<where>BOM footprint|BOM description|BOM value|part search package|"
                                         r"part search description(?: of the line's LCSC number \S+)?|"
-                                        r"datasheet's ordering table \(page \S+\)|part number|"
+                                        r"datasheet's ordering table \(page \S+\)|part number|footprint's own name|"
                                         r"part number's .+? package code '\w+') (?:names|says) (?P<said>.+?) \("]),
+    "librarian.own_land_not_compared": ("Your own footprint {have} was not compared with anything: neither the BOM line nor "
+                                        "the part search names a standard package.",
+                                        "Compare its pads with the datasheet once; write the package in the BOM line's "
+                                        "description to have it compared.",
+                                        [r"^footprint: your own footprint (?P<have>.+?) was not compared with a standard "
+                                         r"package"]),
     "librarian.read_land_clash": ("The footprint built is {have}, but this part's datasheet read gives {said}.",
                                   "Check which package the part has in its datasheet, then fix the BOM line or pick "
                                   "the right footprint.",
