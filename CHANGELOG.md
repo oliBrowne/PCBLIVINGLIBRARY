@@ -16,6 +16,10 @@ a minor release may change command-line options and file formats.
   privacy page (version 1.9) name the makers' sites asked this way. A PDF found by such a guess is read only when it names the part
   (not only as the one it replaces), or when it has no text to tell by and the file served is named for the whole part
   number (or the part's JST series). One that prints only the family's number is read last, and held for a person.
+- Those guesses use the makers' own file names more often, after a first run on 2,248 real BOM lines met many dead links:
+  Nexperia's joint sheets (74HC_HCT595) and logic without its package code, NXP's LPC groups (LPC111x), Diodes' chips without
+  voltage and package (AP2112), onsemi's car versions (SZ, NSV) and bigger reels. NXP's and Nexperia's sites are each asked
+  only for the parts they have. Of 1,622 links KiCad's library and distributors give, 866 are now guessed right (530 before).
 - `scripts/datasheet_coldstart.py` measures what a new user gets: every part's datasheet downloaded into an empty
   cache, one line a part (which link, what happened, whether the PDF names the part). No model is asked.
 
