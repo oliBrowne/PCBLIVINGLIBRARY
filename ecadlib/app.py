@@ -556,10 +556,11 @@ class Workspace:
         # not written, with why: a model file or the table open in Altium (Windows), a model that does not read back
         failed = [{"name": r["name"], "reason": r.get("detail") or "not written"} for r in rep["results"]
                   if r.get("action") == "error"]
+        warning = "; ".join(filter(None, [rep.get("warning"), *rep["kept_edits"]]))   # (a library changed in Altium: left)
         return {"files": [self.rel(p) for p in files], "folder": self.rel(to),
                 "from_plan": True, "held": act("held"), "failed": failed, "parts": parts,
-                "written": len(parts),
-                **({"warning": rep["warning"]} if rep.get("warning") else {})}
+                "written": len(parts), "held_in_library": rep.get("held_in_library") or [],
+                **({"warning": warning} if warning else {})}
 
     def export_kicad(self, bom, install=False, for_install=False):
         """Write the KiCad library for a BOM from the librarian's plan (ready parts; held ones stay out), into
@@ -581,6 +582,7 @@ class Workspace:
         out = {"folder": self.rel(to), "library": name, "written": len(rep["parts"]),
                "parts": [p.get("part") if isinstance(p, dict) else str(p) for p in rep["parts"]],
                "held": [s["part"] for s in rep["skipped"]], "errors": [str(e) for e in rep["errors"]],
+               "held_in_library": KX.kept_parts(rep),   # held now, and still in the library as exported before
                "warnings": rep.get("warnings") or [], "models_at": rep.get("models_at", "")}
         if install and not rep["errors"]:
             inst = KI.install(to, name, var=var, log=lambda *a, **k: None)
@@ -1948,9 +1950,11 @@ class Workspace:
                    "problems": [str(e).split(": ", 1)[-1] + " (Altium packages carry released parts only)"]}
         return {"folder": self.rel(out),
                 "kicad": {"zip": self.rel(Path(pcm["zip"])), "version": pcm["version"], "nickname": pcm["nickname"],
-                          "symbols": pcm["symbols"], "footprints": pcm["footprints"], "problems": pcm["problems"]},
+                          "symbols": pcm["symbols"], "footprints": pcm["footprints"], "problems": pcm["problems"],
+                          "held_in_library": pcm["held_in_library"]},
                 "altium": {"folder": self.rel(out / "altium"), "libpkg": alt["libpkg"], "script": alt["script"],
-                           "dblibs": alt["dblibs"], "documents": len(alt["documents"]), "problems": alt["problems"]}}
+                           "dblibs": alt["dblibs"], "documents": len(alt["documents"]), "problems": alt["problems"],
+                           "held_in_library": alt.get("held_in_library") or []}}
 
     def altium_menu(self, win_dir=None, name="ecadlib", command="", port=8765):
         """The "ecadlib" menu for Altium (ecadlib.altium_menu) in altium_menu/: a DelphiScript project whose entries

@@ -153,7 +153,9 @@ use `ecadlib fp-edit`, which writes both) and run the writer again, reject the c
 
 Messages show characters you cannot see: a zero-width space in a pin name prints as `<U+200B>`, and a name that starts
 or ends with a space is quoted. An approval that was killed while it put the files in place leaves a mix of released
-and approved files. The next approval does not report that as a newer hand edit and writes no `overwritten` line.
+and approved files. The next approval does not report that as a newer hand edit and writes no `overwritten` line. Run
+the same `part approve` again to finish an approval that was stopped at any point: the approvals on record count, so the
+same person may do it.
 
 ## The ledger
 
@@ -162,7 +164,9 @@ reject, revert, publish, retired, overwritten, rebuilt), sorted keys, so it diff
 a library file and recipe that a librarian run wrote for a released part with the same content in other bytes (a new
 description, say): a later run leaves that pair as it is, and still puts back a recipe edited after it. The exact bytes of every released
 file, and of the 3D models its recipe names, are kept in `.ecadlib/blobs`, which is what `part revert` and a hold
-restore. `ecadlib migrate` stamps the ledger's schema version.
+restore. A stored copy that was damaged since (its checksum is no longer its name) is never written over a library
+file: the command stops and names it, so you can restore it from git. `ecadlib migrate` stamps the ledger's schema
+version.
 
 Writers take a lock on the library (`.ecadlib/lock`) while they compare and record. Two exports or a librarian run
 and an export at the same time therefore never record the same revision twice. A publisher (kicad-export,
@@ -277,7 +281,9 @@ the change is matched on what its stored fingerprint recorded.
   folder is still the same plan, and a copy of one is another plan. A target keeps where each plan was last seen both
   relative to it and as a full path, so moving the target or the plan folders does not make a plan look gone. A plan
   is named "not found from here" only when neither path finds it; run that plan once from where it is now, and use
-  `--forget-missing-plans` (or `--take-over`) only for a plan folder that no longer exists.
+  `--forget-missing-plans` (or `--take-over`) only for a plan folder that no longer exists. A record of this that is cut
+  or damaged is named and refused. When a KiCad folder's record (`.ecadlib_owner.json`) is gone, the plan that its
+  `kicad_export.json` names keeps the library.
 - **Altium 365 workspaces shared across projects**: a workspace has no record of its own of which plan folder pushed
   each component (ecadlib writes no parameter for it, as parameters reach schematics). The record is kept in the
   project (`ecadlib_publishers.json` beside `ecadlib.toml`) and on this computer (`ecadlib_publishers.json` in the

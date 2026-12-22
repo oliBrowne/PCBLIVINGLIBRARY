@@ -308,6 +308,22 @@ def state_of(lib):
     return st if isinstance(st, dict) and st.get("source") else None
 
 
+def synced_sha(lib):
+    """The sha256 of the bytes dblib-sync wrote as this library, from the ecadlib_sync.json of its library folder; None:
+    not recorded. It says whose bytes a library is when its .ecadstate is gone (a folder kept in git or copied by hand)."""
+    lib = Path(lib)
+    try:
+        st = json.loads((lib.parent.parent / "ecadlib_sync.json").read_text(encoding="utf-8"))
+        return st["writers"]["files"][f"{lib.parent.name}/{lib.name}"]["sha256"] or None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def mark_edited(lib):
+    """No record says what this library is, and it is not ecadlib's file: from now on it counts as changed in Altium."""
+    _save_state(lib, {"source": "unknown", "built": "unknown"})
+
+
 def _save_state(lib, st):
     lib = Path(lib)
     p, text = lib.with_name(lib.name + STATE_EXT), json.dumps(st, sort_keys=True) + "\n"
@@ -324,12 +340,15 @@ def record(lib, source):
 
 def lib_state(lib, rp=None, save=True):
     """'new' (ecadlib's bytes, not built yet), 'built' (as Altium built it), 'edited' (changed after that) or
-    'unknown' (no .ecadstate: written before ecadlib kept one). rp: its recipe, to recognise Altium's first build."""
+    'unknown' (no .ecadstate: written before ecadlib kept one). Without one, the bytes dblib-sync recorded say whether
+    it was changed. rp: its recipe, to recognise Altium's first build."""
     lib = Path(lib)
     st = state_of(lib)
-    if st is None or not lib.is_file():
+    if not lib.is_file():
         return "unknown"
     h = _sha(lib.read_bytes())
+    if st is None:
+        return "unknown" if synced_sha(lib) in (None, h) else "edited"
     if h == st["source"]:
         return "new"
     if h == st.get("built"):
@@ -359,6 +378,17 @@ def replace_action(src_data, dst, overwrite_edits=False, save=True):
     if s == "built" and state_of(dst)["source"] == _sha(src_data):
         return "keep"
     return "copy"
+
+
+def keep_copy(lib, today=None):
+    """A dated copy of a library beside it (<file>.<date>.bak, which neither Altium nor ecadlib reads) -> its path."""
+    import datetime, shutil
+    lib, n = Path(lib), 1
+    day = (today or datetime.date.today()).isoformat()
+    while (to := lib.with_name(f"{lib.name}.{day}{f'-{n}' if n > 1 else ''}.bak")).exists():
+        n += 1
+    shutil.copy2(lib, to)
+    return to
 
 
 EDITED_NOTE = ("changed in Altium since ecadlib last built it: left as it is (dblib-sync --overwrite-edits, "
