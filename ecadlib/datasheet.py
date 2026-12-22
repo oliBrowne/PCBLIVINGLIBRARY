@@ -55,10 +55,11 @@ MAX_TOKENS = 16000                                    # non-streaming request; t
 MAX_PAGES = 600                                       # PDF page limit per request (1M-context models)
 GRID_PIN = re.compile(r"[A-HJ-NPR-Z]{1,2}\d{1,2}")      # BGA/LGA ball names (A1 .. AY32; no I, O, Q)
 LINEAR_TYPES = ("chip", "molded", "gullwing", "qfp", "qfn")   # families whose pads are numbered 1..N
-# $ per million tokens (input, output), first-party API, from the claude-api skill's model table (cached 2026-10-06).
+# $ per million tokens (input, output), first-party API, from the claude-api skill's model table (cached 2026-10-06;
+# Sonnet 5.6 from platform.claude.com/docs/en/models/sonnet-5-6/overview, 2026-12-21).
 # Batches are half price; a 5-minute cache write costs 1.25x input. Unknown models get no cost, only token counts.
 PRICES = {"claude-opus-5-5": (4.0, 20.0), "claude-opus-5": (5.0, 25.0), "claude-fable-5-1": (10.0, 50.0),
-          "claude-fable-5": (10.0, 50.0), "claude-sonnet-5-5": (2.0, 10.0), "claude-sonnet-5": (2.0, 10.0),
+          "claude-fable-5": (10.0, 50.0), "claude-sonnet-5-6": (2.0, 10.0), "claude-sonnet-5-5": (2.0, 10.0), "claude-sonnet-5": (2.0, 10.0),
           "claude-haiku-5-5": (0.10, 0.50), "claude-opus-4-8": (5.0, 25.0), "claude-opus-4-7": (5.0, 25.0),
           "claude-opus-4-6": (5.0, 25.0), "claude-sonnet-4-6": (3.0, 15.0),
           "claude-haiku-4-5": (1.0, 5.0)}
@@ -2174,14 +2175,14 @@ _LEFT_OUT = re.compile(r"(?i)\bpins?\s*#?\s*(\d+(?:\s*(?:,|and|&)\s*\d+)*)\s*(?:
 
 def _dip_left_out(spec, places, have):
     """True when the part's own words say a DIP's missing places are left out: KiCad's -N<k> suffix (DIP-8-N6), an odd
-    DIP count that is the pins present (DIP-7), or a note naming them ("pin 6 removed", "pin 6 omitted") in its name,
-    description or unresolved list. A read that drops a pin from a plain DIP-8 says none of these (independent review
-    2026-12-15: a DIP-8 read missing pin 6 from both tables, pin_count 7, passed every check that held it)."""
+    DIP count that is the pins present (DIP-7), or a note naming them ("pin 6 removed", "pin 6 omitted") in its name or
+    description. A read that drops a pin from a plain DIP-8 says none of these (independent review 2026-12-15: a DIP-8
+    read missing pin 6 from both tables, pin_count 7, passed every check that held it). Never its unresolved list: that
+    is what the read could not read ("pin 6 omitted: could not read its name" is a dropped pin, review 2026-12-21)."""
     missing = {str(k) for k in range(1, places + 1)} - {str(x) for x in have}
     if not missing:
         return False
-    words = [spec.get("name"), spec.get("description")] + list(spec.get("unresolved") or [])
-    words = [str(w) for w in words if isinstance(w, str)]
+    words = [w for w in (spec.get("name"), spec.get("description")) if isinstance(w, str)]
     for w in words:
         for count, ns in _DIP_N.findall(w):
             told = set(re.findall(r"\d+", ns))
@@ -3104,12 +3105,13 @@ def _tab_fits(spec, pos):
     return out
 
 
-def pads_vs_pins(rep, pins):
+def pads_vs_pins(rep, pins, no_pin=()):
     """The pads footprint_gen.build made (rep["pads"]) against the symbol's pin numbers, as the release check compares
     them: a symbol pin with no pad, or a numbered pad (not a mounting / shield pad) with no pin. check_pins compares the
     pins with 1..N; this catches what that leaves to the layout: a pin_positions number repeated or not in the pin
     table, a tab numbered with a number the table does not have, a pad table numbered apart from the pins. Such a read
-    passed and was built, and only the release check found it. -> "symbol:" lines (a failed read)."""
+    passed and was built, and only the release check found it. no_pin: pads the symbol leaves out on purpose (dnc_pad).
+    -> "symbol:" lines (a failed read)."""
     from . import footprint_check as FC
     pads = [p for p in rep.get("pads") or [] if isinstance(p, dict)]
     if not pads:
@@ -3121,6 +3123,7 @@ def pads_vs_pins(rep, pins):
     numbered = {str(p["num"]) for p in pads if p.get("num") not in (None, "") and p.get("role", "pin") in ("pin", "thermal")
                 and p.get("kind") != "np_thru_hole" and not mount.fullmatch(str(p["num"]))}
     have = {str(q.get("num")) for q in pins or []}
+    numbered -= set(no_pin)
     key = lambda s: (not s.isdecimal(), int(s) if s.isdecimal() else 0, s)
     out = []
     if have - nums:
@@ -3282,7 +3285,8 @@ def _ball_grid(nums):
         4 * plain <= len(nums)
 
 
-def check_pins(spec, ext, review):
+def check_pins(spec, ext, review, no_pin=()):
+    """no_pin: pads the symbol leaves out on purpose (dnc_pad), so no pin is missing for them."""
     n, pins, rows = spec.get("pin_count"), ext["pins"], ext["pin_table"]["rows"]
     nums = [p["num"] for p in pins]
     dup = sorted({x for x in nums if nums.count(x) > 1})
@@ -3350,7 +3354,7 @@ def check_pins(spec, ext, review):
     if jn:                                            # the joined leads and the pad: one pad, one pin (merge_pins)
         want = (want - set(jn[1]) - {epn or str(n + 1)}) | {jn[1][0]}
     key = lambda s: (not s.isdecimal(), int(s) if s.isdecimal() else 0, s)
-    miss, extra = sorted(want - set(nums), key=key), sorted(set(nums) - want, key=key)
+    miss, extra = sorted(want - set(nums) - set(no_pin), key=key), sorted(set(nums) - want, key=key)
     if miss:
         review.append(f"symbol: pins missing {miss} (expected 1..{n}{' + EP ' + str(n + 1) if spec.get('exposed_pad') else ''})")
     if extra:
@@ -4125,20 +4129,27 @@ def basic_span(spec, review):
 DNC_PAD = re.compile(r"\b(?:do\s*not\s*connect|not\s+connected|no\s+connect(?:ion)?|d\.?n\.?c\.?|n/?c)\b", re.I)
 
 
+DNC_NET = re.compile(r"gnd|ground|vss|vee|vcc|vdd|v[+-]", re.I)     # a pad on one of these is wired, never left off
+
+
 def dnc_pad(spec, pins, review):
     """The exposed pad the datasheet marks Do Not Connect is a pad of the footprint, not a pin of the symbol (LTC2942-1:
     "Exposed Pad (Pin 7): Do Not Connect"; KiCad's symbol has the 6 leads). Only the pad's own row, and only when the
-    read types it no-connect or names it so; a pad on a net (GND, thermal) stays. -> the pins, or None: nothing to drop."""
+    read types it no-connect or names it so; a pad named for a net (GND, VOUT) stays, whatever its type.
+    -> the pins, or None: nothing to drop."""
     epn = _ep_pin(spec)
     if not epn:
         return None
     row = next((p for p in pins if str(p.get("num")) == epn), None)
-    if row is None or not (str(row.get("type") or "").lower() in ("nc", "no_connect")
-                           or DNC_PAD.search(str(row.get("name") or ""))
-                           and not re.search(r"gnd|vss|vee|vcc|vdd|v[+-]", str(row.get("name")), re.I)):
+    if row is None:
         return None
-    review.append(f"symbol: the exposed pad (pin {epn}, {row.get('name')}) is marked do not connect, so the symbol has "
-                  "no pin for it; the footprint keeps the pad")
+    name = str(row.get("name") or "").strip()
+    said = DNC_PAD.search(name)
+    typed = str(row.get("type") or "").lower() in ("nc", "no_connect") and (not name or EP_NAME.search(name))
+    if not (said or typed) or DNC_NET.search(name):
+        return None
+    review.append(f"exposed pad {epn} ({name}) is marked do not connect, so the symbol has no pin for it; the footprint "
+                  "keeps the pad")                    # (no "symbol:" line: that is a failed check, and buys another read)
     return [p for p in pins if p is not row]
 
 
@@ -4177,13 +4188,13 @@ def process(ext, part, datasheet, model=MODEL, offset=0, msg=None, n_sent=None, 
     grid_from_balls(spec, ext, review)
     ep_number(spec, ext, review)
     read_ext, read_pins = ext, ext["pins"]            # as read: the review and the cross-check compare these
-    merged = merge_pins(spec, ext["pins"], review)
+    merged, no_pin = merge_pins(spec, ext["pins"], review), set()   # no_pin: a pad the symbol leaves out on purpose
     if merged is not None:                            # leads joined to the pad: one pad, so one pin (KiCad's symbols)
         ext = dict(ext, pins=merged)
     else:
         dropped = dnc_pad(spec, ext["pins"], review)
         if dropped is not None:
-            ext = dict(ext, pins=dropped)
+            ext, no_pin = dict(ext, pins=dropped), {_ep_pin(spec)}
     if spec.get("same_net"):                          # the read's word alone never lets pads overlap
         kept, dropped = supported_nets(ext["pins"], spec["same_net"])
         if dropped:
@@ -4200,7 +4211,7 @@ def process(ext, part, datasheet, model=MODEL, offset=0, msg=None, n_sent=None, 
                           + "; ".join(",".join(g) for g in nets))
     ok = schema_check(spec, review)
     sanity(spec, review, f"{package or ''} {part or ''}")
-    check_pins(spec, ext, review)
+    check_pins(spec, ext, review, no_pin)
     info = self_check(spec, ext, review, package)
     # a plain DIP whose holes the datasheet does not print is built with KiCad's DIP pads (the librarian's
     # standard_dip_holes), so the pad-table and build checks run on that: a read that left every size blank as the
@@ -4246,7 +4257,7 @@ def process(ext, part, datasheet, model=MODEL, offset=0, msg=None, n_sent=None, 
                                     "terminal or pad size read twice or half, length and width the other way round, or "
                                     "the wrong name?)"))
             if not any(r.startswith(("symbol: pins missing", "symbol: pins not on the footprint")) for r in review):
-                review.extend(pads_vs_pins(rep, ext["pins"]))   # (check_pins already said it when it did)
+                review.extend(pads_vs_pins(rep, ext["pins"], no_pin))   # (check_pins already said it when it did)
             if rep.get("warning"):
                 review.append(f"footprint_gen: {rep['warning']}")
             if F.lead_land(spec):                     # the maker's land pattern becomes copper as given: check it now,
@@ -5852,8 +5863,40 @@ def schema_version():
     return _version()
 
 
+# Every version of the reading instructions (schema_version: the output schema and the prompt) whose saved answers still
+# count, newest first. A saved answer is looked for under the current version, then under each older one listed below it,
+# so a part read (and paid for) before an update is not read again after it. When schema_version() changes, add the new
+# version on top and keep the older ones while an answer given under them is still a whole answer (a field added, a
+# sentence made clearer); cut the list under the new version only when the older answers would build a part wrong.
+# tests/test_saved_answers_1221.py fails until the new version is listed. (2026-12-21: only the oldest was known, so
+# the 12-12 change dropped every answer saved since 10-30: 227 of 998 parts asked to be read again.)
+SCHEMA_HISTORY = ("aff255379d6a",                     # 2026-12-12: land.pad_outer_span / pad_inner_gap
+                  "8245556a21cd",                     # 2026-10-30: pin_sides, joined_pins, land.ep_center
+                  "af365d52d7c1")                     # 2026-10-24
+
+
+def replayed_versions():
+    """The earlier versions whose saved answers still count, newest first (none while the current one is not listed)."""
+    now = schema_version()
+    return SCHEMA_HISTORY[SCHEMA_HISTORY.index(now) + 1:] if now in SCHEMA_HISTORY else ()
+
+
+def earlier_keys(key):
+    """The keys this request had under the earlier versions of the reading instructions, newest first."""
+    seg = f"-{schema_version()}-"
+    return [key.replace(seg, f"-{v}-", 1) for v in replayed_versions()] if seg in str(key) else []
+
+
+def every_version(key):
+    """This request's key under each version in SCHEMA_HISTORY, itself first: what must go when its answer is replaced
+    (an answer.json asked for before an update is cached under the version that used it)."""
+    v = next((v for v in dict.fromkeys((schema_version(), *SCHEMA_HISTORY)) if f"-{v}-" in key), None)
+    return [key] + [key.replace(f"-{v}-", f"-{o}-", 1) for o in dict.fromkeys((schema_version(), *SCHEMA_HISTORY))
+                    if v and o != v]
+
+
 def legacy_schema_version():
-    """The version the schema had before ADDED_FIELDS, whose cached answers ResultCache.get still replays."""
+    """The version the schema had before ADDED_FIELDS, the oldest one whose cached answers still replay."""
     return _version(_legacy_schema())
 
 
@@ -5893,17 +5936,16 @@ class ResultCache:
     def get(self, key):
         """The cached record, or None; a damaged entry (cut short by a crash, a sync tool) is a miss, not a crash. An
         answer this parser reads that an earlier one rejected (put_rejected) is the record, marked reparsed. With no
-        answer under this schema, one read under the schema before its ADDED_FIELDS is the record, marked
-        legacy_schema (the same request less the new optional fields: a re-score or a re-run stays free)."""
+        answer under this version of the reading instructions, one read under an earlier version that still counts
+        (SCHEMA_HISTORY) is the record, marked legacy_schema: a re-score or a re-run stays free."""
         if not self.plain_key(key):
             return None
         rec = self._get(key)
-        seg = f"-{schema_version()}-"
-        if rec is None and not key.startswith("check-") and seg in key:
-            old = legacy_schema_version()
-            prev = self._get(key.replace(seg, f"-{old}-", 1)) if f"-{old}-" != seg else None
-            if prev is not None:
-                return dict(prev, legacy_schema=old)
+        if rec is None and not key.startswith("check-"):
+            for old in earlier_keys(key):
+                prev = self._get(old)
+                if prev is not None:
+                    return dict(prev, legacy_schema=old.rsplit("-", 2)[1])
         return rec
 
     def _get(self, key):
@@ -5924,7 +5966,7 @@ class ResultCache:
         open, or the key is no plain file name: nothing is deleted on its word)."""
         if not self.plain_key(key):
             return False
-        for f in (self.dir / f"{key}.json", self.dir / "rejected" / f"{key}.json"):
+        for f in [p for k in every_version(key) for p in (self.dir / f"{k}.json", self.dir / "rejected" / f"{k}.json")]:
             try:
                 f.unlink()
             except FileNotFoundError:

@@ -97,3 +97,14 @@ def test_the_part_saying_the_place_is_left_out_passes():
         assert not [r for r in review if "missing" in r or "not on the footprint" in r or "says 8" in r], (kw, review)
     wrong = dict(viper(), name="DIP-8_W7.62mm", description="pin 3 removed")    # names another place
     assert axis(wrong) is None
+
+
+def test_a_pin_the_read_could_not_read_is_not_a_place_left_out():
+    # review 2026-12-21: the unresolved list is what the read could not read, yet "pin 6 omitted" there let a DIP-8
+    # read that had dropped pin 6 pass as a DIP with the place left out, and nothing else held it for the missing pin
+    for w in ("pin 6 omitted: could not read its name", "pin 6 not present in the pin table"):
+        spec = dict(viper(), name="DIP-8_W7.62mm", unresolved=[w])
+        assert axis(spec) is None, w
+        ext, review = {"pins": copy.deepcopy(PINS), "pin_table": {"rows": 7}}, []
+        D.check_pins(spec, ext, review)
+        assert "symbol: pins missing ['6'] (expected 1..7)" in review, (w, review)
