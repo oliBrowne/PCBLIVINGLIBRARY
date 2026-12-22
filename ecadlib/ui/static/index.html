@@ -679,13 +679,13 @@ const hasBom = () => !!(current && current.bom);
 function navState() { document.querySelectorAll("#steps [data-needs-bom]").forEach(a => { a.classList.toggle("off", !hasBom()); a.title = hasBom() ? "" : "Check a BOM first"; }); }
 const when = ts => esc(String(ts || "").replace("T", " ").replace(/(\+00:00|Z)$/, " UTC"));
 
-// uploads/<YYYYMMDD-HHMMSS>-<rand>/<name> -> "name (uploaded YYYY-MM-DD HH:MM:SS UTC, #rand)"; other paths as they are
-const UPLOAD = /^uploads\/(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)-([0-9a-f]+)\/(.+)$/;
+// uploads/<YYYYMMDD-HHMMSS>-<rand>[-assistant]/<name> -> "name (uploaded YYYY-MM-DD HH:MM:SS UTC, #rand)"; other paths as they are
+const UPLOAD = /^uploads\/(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)-([0-9a-f]+)(-assistant)?\/(.+)$/;
 function uploadNote(b) {
   const m = UPLOAD.exec(b || "");
-  return m ? `uploaded ${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]}:${m[6]} UTC, #${m[7]}` : b;
+  return m ? `uploaded ${m[8] ? "by your assistant " : ""}${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]}:${m[6]} UTC, #${m[7]}` : b;
 }
-const bomLabel = b => UPLOAD.test(b || "") ? `${UPLOAD.exec(b)[8]} (${uploadNote(b)})` : b;
+const bomLabel = b => UPLOAD.test(b || "") ? `${UPLOAD.exec(b)[9]} (${uploadNote(b)})` : b;
 async function loadInfo() {
   info = await api("/api/info");
   const prov = info.providers.filter(p => p.enabled).map(p => p.name + (p.configured ? "" : " (no key)")).join(", ");
