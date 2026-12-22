@@ -193,6 +193,8 @@ EXAMPLES = {
     "librarian.edits_unreadable": "check: /w/librarian/bom/footprint_edits.json cannot be read (it is not whole JSON), so "
                                   "the footprint edits made by hand are not known and nothing is saved over it. Put "
                                   "back a good copy, or move the file away to start with no edits",
+    "librarian.rating_clash": "rating: Value '10uF 50V' asks for 50 V but the part search's part (CAP CER 10UF 6.3V X5R "
+                              "0805) is 6.3 V: the part is worse than the line asks for; fix the BOM line",
     "librarian.maker_clash": "maker: the BOM names Rohm but the part search lists onsemi for this part number: check "
                              "whose part it is",
     "librarian.thermistor_type": "thermistor: NTC or PTC is not said by the line, its part number or the part search; "

@@ -33,42 +33,83 @@ RKM = r"(\d+[RKM]\d*|[RKM]\d+)"                      # 10K, 4K7, 100R, 0R1, R047
 EIA_R = r"(\d{3,4}|\d+R\d+|R\d+)"                    # 103, 1002, 4R7, 49R9, R10 (ohms)
 EIA_C = r"(\d{3}|\dR\d|R\d\d)"                       # 104, 1R0, R50 (picofarads)
 
-# (series, kind, regex, size group or None, size map | None (imperial as written) | 'metric', value group, value code)
+# What a code's letters say beside the value (audit 2026-12-21, P2: a 6.3 V capacitor was released on a line that asks
+# for 50 V): each maker's published tables. A letter that is not in its table says nothing.
+TOL_R = {"B": .1, "C": .25, "D": .5, "F": 1, "G": 2, "J": 5, "K": 10}             # percent
+TOL_C = {"F": 1, "G": 2, "J": 5, "K": 10, "M": 20, "Z": 80}         # (B, C, D are picofarads, as F is below 10 pF)
+V_EIA = {"0E": 2.5, "0G": 4, "0J": 6.3, "1A": 10, "1C": 16, "1D": 20, "1E": 25, "1V": 35, "YA": 35, "1H": 50, "1J": 63,
+         "1N": 75, "1K": 80, "2A": 100, "2D": 200, "2E": 250, "2W": 450, "2H": 500, "2J": 630, "3A": 1000, "3D": 2000}  # Murata, TDK
+V_CL = {"S": 2.5, "R": 4, "Q": 6.3, "P": 10, "O": 16, "A": 25, "L": 35, "B": 50, "C": 100, "D": 200, "E": 250, "G": 500,
+        "H": 630, "I": 1000, "J": 2000, "K": 3000}
+V_TY = {"A": 4, "J": 6.3, "L": 10, "E": 16, "T": 25, "G": 35, "U": 50, "H": 100, "Q": 250, "S": 630}
+V_VJ = {"Q": 10, "J": 16, "X": 25, "A": 50, "B": 100, "C": 200, "P": 250, "E": 500, "L": 630, "G": 1000}
+V_KEMET = {"7": 4, "9": 6.3, "8": 10, "4": 16, "3": 25, "6": 35, "5": 50, "1": 100, "2": 200, "A": 250, "C": 500, "B": 630,
+           "D": 1000, "F": 1500, "G": 2000}
+V_CC = {"4": 4, "5": 6.3, "6": 10, "7": 16, "8": 25, "9": 50, "0": 100, "A": 200, "Y": 250, "B": 500, "Z": 630, "C": 1000,
+        "D": 2000}
+V_AVX = {"4": 4, "6": 6.3, "Z": 10, "Y": 16, "3": 25, "5": 50, "1": 100, "2": 200, "7": 500}
+V_TANT = {"002": 2.5, "004": 4, "006": 6.3, "010": 10, "016": 16, "020": 20, "025": 25, "035": 35, "050": 50}
+D_MURATA = {"5C": "C0G", "7U": "U2J", "R6": "X5R", "R7": "X7R", "C7": "X7S", "C8": "X6S", "D7": "X7T", "D8": "X6T",
+            "Z7": "X7R", "F5": "Y5V", "R9": "X8R", "L8": "X8L"}
+D_CL = {"A": "X5R", "B": "X7R", "C": "C0G", "X": "X6S", "Y": "X7S", "Z": "X7T", "F": "Y5V"}
+D_TY = {"BJ": "X5R", "B7": "X7R", "C6": "X6S", "C7": "X7S", "CG": "C0G"}
+D_VJ = {"A": "C0G", "Y": "X7R"}
+D_KEMET = {"G": "C0G", "R": "X7R", "P": "X5R", "V": "Y5V", "U": "Z5U", "J": "U2J"}
+D_AVX = {"A": "C0G", "U": "C0G", "C": "X7R", "D": "X5R", "G": "Y5V", "Z": "X7S"}
+# ceramic dielectrics, the least stable first: by the highest temperature, then by the change over it
+DIELECTRICS = ("Z5U", "Y5V", "X5S", "X5R", "X6T", "X6S", "X7U", "X7T", "X7S", "X7R", "X8L", "X8R", "U2J", "C0G")
+SAME_DIELECTRIC = {"COG": "C0G", "NP0": "C0G", "NPO": "C0G"}
+
+# (series, kind, regex, size group or None, size map | None (imperial as written) | 'metric', value group, value code,
+#  (voltage table, dielectric table) of the groups volt / diel; the group tol (tol2) is the tolerance letter)
 RULES = [
     ("Yageo RC/AC/AF/RT/RL/PT/PE", "R",
-     re.compile(r"^(?:RC|AC|AF|RT|RL|PT|PE)" + IMP + r"[BCDFGJK][RKSP](?:-|[A-Z])(?:\d\d|\d[A-Z])" + RKM + r"L$"), 1, None, 2, "rkm"),
-    ("Samsung RC", "R", re.compile(r"^RC(0402|0603|1005|1608|2012|3216|3225|5025|6432)[BDFGJ]" + EIA_R + r"CS$"), 1, "metric", 2, "eia"),
+     re.compile(r"^(?:RC|AC|AF|RT|RL|PT|PE)" + IMP + r"(?P<tol>[BCDFGJK])[RKSP](?:-|[A-Z])(?:\d\d|\d[A-Z])" + RKM + r"L$"), 1,
+     None, 3, "rkm", None),
+    ("Samsung RC", "R", re.compile(r"^RC(0402|0603|1005|1608|2012|3216|3225|5025|6432)(?P<tol>[BDFGJ])" + EIA_R + r"CS$"), 1,
+     "metric", 3, "eia", None),
     ("Panasonic ERJ", "R", re.compile(r"^ERJ-?(XG|1G|1T|12Z|12|14|PA[2368]|P0[368]|[2368])[A-Z]{0,3}?"
-                                      r"(?:[BDF](\d{4}|\d{1,2}R\d{1,2}|R\d{2,3})|[GJ](\d{3}|\dR\d|R\d\d))[A-Z]$"), 1, ERJ, (2, 3), "eia"),
+                                      r"(?:(?P<tol>[BDF])(\d{4}|\d{1,2}R\d{1,2}|R\d{2,3})|(?P<tol2>[GJ])(\d{3}|\dR\d|R\d\d))"
+                                      r"[A-Z]$"), 1, ERJ, (3, 5), "eia", None),
     ("Vishay CRCW/TNPW/RCG/RCS", "R",
-     re.compile(r"^(?:CRCW|TNPW|RCG|RCS)" + IMP + r"(?=[0-9RKM]{4}[BCDFGJ])(\d{1,3}[RKM]\d{0,3})[BCDFGJ][A-Z0-9]{1,4}$"), 1, None, 2, "rkm"),
-    ("Stackpole RMCF/RMCP", "R", re.compile(r"^RMC[FP]" + IMP + r"[BDFGJ][TG]" + RKM + r"$"), 1, None, 2, "rkm"),
-    ("Bourns CR", "R", re.compile(r"^CR" + IMP + r"-[BDFJ][XW]-" + EIA_R + r"E?LF$"), 1, None, 2, "eia"),
-    ("KOA RK73", "R", re.compile(r"^RK73[HB](1H|1E|1J|2A|2B|2E|2H|3A)TT[DP]" + EIA_R + r"[BDFGJ]$"), 1, KOA, 2, "eia"),
-    ("Rohm MCR/ESR/KTR/UCR", "R", re.compile(r"^(?:MCR|ESR|KTR|UCR)(006|01|03|10|18|25|50|100)[A-Z]{3}[BDFGJ]X?"
-                                             + EIA_R + r"$"), 1, ROHM, 2, "eia"),
-    ("UNI-ROYAL", "R", re.compile(r"^" + IMP + r"W[A-Z][BDFGJ](\d{4})T5E$"), 1, None, 2, "eia"),
+     re.compile(r"^(?:CRCW|TNPW|RCG|RCS)" + IMP + r"(?=[0-9RKM]{4}[BCDFGJ])(\d{1,3}[RKM]\d{0,3})(?P<tol>[BCDFGJ])[A-Z0-9]{1,4}$"),
+     1, None, 2, "rkm", None),
+    ("Stackpole RMCF/RMCP", "R", re.compile(r"^RMC[FP]" + IMP + r"(?P<tol>[BDFGJ])[TG]" + RKM + r"$"), 1, None, 3, "rkm", None),
+    ("Bourns CR", "R", re.compile(r"^CR" + IMP + r"-(?P<tol>[BDFJ])[XW]-" + EIA_R + r"E?LF$"), 1, None, 3, "eia", None),
+    ("KOA RK73", "R", re.compile(r"^RK73[HB](1H|1E|1J|2A|2B|2E|2H|3A)TT[DP]" + EIA_R + r"(?P<tol>[BDFGJ])$"), 1, KOA, 2, "eia",
+     None),
+    ("Rohm MCR/ESR/KTR/UCR", "R", re.compile(r"^(?:MCR|ESR|KTR|UCR)(006|01|03|10|18|25|50|100)[A-Z]{3}(?P<tol>[BDFGJ])X?"
+                                             + EIA_R + r"$"), 1, ROHM, 3, "eia", None),
+    ("UNI-ROYAL", "R", re.compile(r"^" + IMP + r"W[A-Z](?P<tol>[BDFGJ])(\d{4})T5E$"), 1, None, 3, "eia", None),
     ("Murata GRM/GCM/GJM/GRT/GCJ/GQM", "C",
-     re.compile(r"^(?:GRM|GCM|GJM|GRT|GCJ|GCQ|GQM|ZRB)(02|03|15|18|21|31|32|43|55)[0-9A-Z][0-9A-Z]{2}[0-9A-Z]{2}" + EIA_C +
-                r"[BCDFGJKMWZ][0-9A-Z]{2,4}$"), 1, M2, 2, "eia"),
-    ("Samsung CL", "C", re.compile(r"^CL(03|05|10|21|31|32|43|55)[A-Z]" + EIA_C + r"[ABCDFGJKMZ][A-Z][0-9A-Z]{5}$"), 1, CL, 2, "eia"),
-    ("TDK C", "C", re.compile(r"^C(0402|0603|1005|1608|2012|3216|3225|4532|5750)(?:C0G|NP0|X[5-8][RSTPV]|JB|CH)\d[A-Z]" + EIA_C +
-                              r"[BCDFGJKMZ](?:\d{3}[A-Z]{2}|T\d{3}E|TJ\d{2}E)$"), 1, "metric", 2, "eia"),   # ...MT000E, ...MTJ00E
-    ("TDK CGA", "C", re.compile(r"^CGA([1-689])[A-Z]\d(?:C0G|NP0|X[5-8][RSTPV])\d[A-Z]" + EIA_C +
-                                r"[BCDFGJKMZ](?:\d{3}[A-Z]{2}|\d{3}|T0Y0[A-Z])$"), 1, CGA, 2, "eia"),   # CGA3E2X7R1H104K080AA
-    ("Taiyo Yuden", "C", re.compile(r"^[AEGHJLMQTU]MK(042|063|105|107|212|316|325|432)(?:A|B|C|S|BB|AB|SD|AS)?"
-                                    r"(?:BJ|B7|C6|C7|CG|CK|SD|F|SJ)" + EIA_C + r"[BCDFGJKMZ][A-Z]{1,3}(?:-[A-Z]{1,2})?$"),
-     1, TY, 2, "eia"),                                    # EMK107BJ105KA-T, LMK107BBJ106MALT, JMK325B7476MM-PR
-    ("Vishay VJ", "C", re.compile(r"^VJ" + IMP + r"[ADGQXY](\d{3}|\dR\d)[BCDFGJKMZ][A-Z]{2,3}[A-Z0-9]{2,4}$"), 1, None, 2, "eia9"),
-    ("KEMET C", "C", re.compile(r"^C" + IMP + r"[CX](\d{3}|\dR\d)[BCDFGJKMZ]\d[A-Z][AE][CL](?:TU|AUTO|\d{4}|7\d{3})?$"), 1, None, 2,
-     "eia9"),                                             # failure rate A, or E (C0805C102K5GECAUTO, ...RECTU)
+     re.compile(r"^(?:GRM|GCM|GJM|GRT|GCJ|GCQ|GQM|ZRB)(02|03|15|18|21|31|32|43|55)[0-9A-Z](?P<diel>[0-9A-Z]{2})"
+                r"(?P<volt>[0-9A-Z]{2})" + EIA_C + r"(?P<tol>[BCDFGJKMWZ])[0-9A-Z]{2,4}$"), 1, M2, 4, "eia", (V_EIA, D_MURATA)),
+    ("Samsung CL", "C", re.compile(r"^CL(03|05|10|21|31|32|43|55)(?P<diel>[A-Z])" + EIA_C + r"(?P<tol>[ABCDFGJKMZ])(?P<volt>[A-Z])"
+                                   r"[0-9A-Z]{5}$"), 1, CL, 3, "eia", (V_CL, D_CL)),
+    ("TDK C", "C", re.compile(r"^C(0402|0603|1005|1608|2012|3216|3225|4532|5750)(?P<diel>C0G|NP0|X[5-8][RSTPV]|JB|CH)(?P<volt>\d[A-Z])"
+                              + EIA_C + r"(?P<tol>[BCDFGJKMZ])(?:\d{3}[A-Z]{2}|T\d{3}E|TJ\d{2}E)$"), 1, "metric", 4, "eia",
+     (V_EIA, None)),                                      # ...MT000E, ...MTJ00E
+    ("TDK CGA", "C", re.compile(r"^CGA([1-689])[A-Z]\d(?P<diel>C0G|NP0|X[5-8][RSTPV])(?P<volt>\d[A-Z])" + EIA_C +
+                                r"(?P<tol>[BCDFGJKMZ])(?:\d{3}[A-Z]{2}|\d{3}|T0Y0[A-Z])$"), 1, CGA, 4, "eia",
+     (V_EIA, None)),                                      # CGA3E2X7R1H104K080AA
+    ("Taiyo Yuden", "C", re.compile(r"^(?P<volt>[AEGHJLMQTU])MK(042|063|105|107|212|316|325|432)(?:A|B|C|S|BB|AB|SD|AS)?"
+                                    r"(?P<diel>BJ|B7|C6|C7|CG|CK|SD|F|SJ)" + EIA_C + r"(?P<tol>[BCDFGJKMZ])[A-Z]{1,3}(?:-[A-Z]{1,2})?$"),
+     2, TY, 4, "eia", (V_TY, D_TY)),                      # EMK107BJ105KA-T, LMK107BBJ106MALT, JMK325B7476MM-PR
+    ("Vishay VJ", "C", re.compile(r"^VJ" + IMP + r"(?P<diel>[ADGQXY])(\d{3}|\dR\d)(?P<tol>[BCDFGJKMZ])[A-Z](?P<volt>[A-Z])[A-Z]?"
+                                  r"[A-Z0-9]{2,4}$"), 1, None, 3, "eia9", (V_VJ, D_VJ)),
+    ("KEMET C", "C", re.compile(r"^C" + IMP + r"[CX](\d{3}|\dR\d)(?P<tol>[BCDFGJKMZ])(?P<volt>\d)(?P<diel>[A-Z])[AE][CL]"
+                                r"(?:TU|AUTO|\d{4}|7\d{3})?$"), 1, None, 2,
+     "eia9", (V_KEMET, D_KEMET)),                         # failure rate A, or E (C0805C102K5GECAUTO, ...RECTU)
     # (AC0603KRX7R9BB104: Yageo's automotive MLCC series, the same code as CC; not an AC resistor: review 2026-11-23;
     #  the voltage code is a digit or, from 200 V up, a letter: CC1206KKX7RABB105 is 200 V, round 2)
-    ("Yageo CC/AC", "C", re.compile(r"^(?:CC|AC)" + IMP + r"[BCDFGJKMZ][RKP](?:NPO|COG|C0G|X7R|X5R|X7S|X6S|X8R|Y5V)[0-9A-DYZ]B[BN]" + EIA_C + r"$"),
-     1, None, 2, "eia"),
-    ("KYOCERA AVX", "C", re.compile(r"^" + IMP + r"[0-9YZ][ACDGUZ](\d{3}|\dR\d)[BCDFGJKMZ]A[T7J][0-9A-Z]{2}$"), 1, None, 2, "eia9"),
-    ("KEMET T491", "CP", re.compile(r"^T491([ABCD])(\d{3})[JKM](\d{3})A[TS]\d{0,4}$"), 1, TANT_CASE, 2, "eia_uf"),
-    ("KYOCERA AVX TAJ", "CP", re.compile(r"^TAJ([ABCD])(\d{3})[JKM](\d{3})R[NJ]J?$"), 1, TANT_CASE, 2, "eia_uf"),
+    ("Yageo CC/AC", "C", re.compile(r"^(?:CC|AC)" + IMP + r"(?P<tol>[BCDFGJKMZ])[RKP](?P<diel>NPO|COG|C0G|X7R|X5R|X7S|X6S|X8R|Y5V)"
+                                    r"(?P<volt>[0-9A-DYZ])B[BN]" + EIA_C + r"$"), 1, None, 5, "eia", (V_CC, None)),
+    ("KYOCERA AVX", "C", re.compile(r"^" + IMP + r"(?P<volt>[0-9YZ])(?P<diel>[ACDGUZ])(\d{3}|\dR\d)(?P<tol>[BCDFGJKMZ])A[T7J]"
+                                    r"[0-9A-Z]{2}$"), 1, None, 4, "eia9", (V_AVX, D_AVX)),
+    ("KEMET T491", "CP", re.compile(r"^T491([ABCD])(\d{3})(?P<tol>[JKM])(?P<volt>\d{3})A[TS]\d{0,4}$"), 1, TANT_CASE, 2, "eia_uf",
+     (V_TANT, None)),
+    ("KYOCERA AVX TAJ", "CP", re.compile(r"^TAJ([ABCD])(\d{3})(?P<tol>[JKM])(?P<volt>\d{3})R[NJ]J?$"), 1, TANT_CASE, 2, "eia_uf",
+     (V_TANT, None)),
 ]
 
 
@@ -99,11 +140,12 @@ def _eia(code, low_mult=False):
 
 def decode(mpn):
     """-> {"kind": "R" | "C" | "CP", "value": base units (ohm / farad), "size": imperial chip size or None, "case": EIA
-    tantalum case ('3216-18') or None, "series": maker series} for a part number one rule reads whole, else None."""
+    tantalum case ('3216-18') or None, "series": maker series, "volts", "tol" (percent), "diel": the ratings its letters
+    say, None where they say none the tables hold} for a part number one rule reads whole, else None."""
     s = re.sub(r"\s+", "", str(mpn or "")).upper()
     if not s:
         return None
-    for series, kind, rx, sg, smap, vg, how in RULES:
+    for series, kind, rx, sg, smap, vg, how, tables in RULES:
         m = rx.match(s)
         if not m:
             continue
@@ -135,8 +177,19 @@ def decode(mpn):
             return None
         if kind in ("C", "CP") and not (1e-13 <= v <= 1e-2):
             return None
-        return {"kind": kind, "value": v, "size": size, "case": case, "series": series}
+        return {"kind": kind, "value": v, "size": size, "case": case, "series": series, **_ratings(m, kind, v, tables)}
     return None
+
+
+def _ratings(m, kind, value, tables):
+    """{"volts", "tol", "diel"} the letters of a matched part number say (see RULES)."""
+    g, (volt, diel) = m.groupdict(), tables or ({}, {})
+    letter, said = g.get("tol") or g.get("tol2") or "", g.get("diel") or ""
+    tol = (TOL_R if kind == "R" else TOL_C).get(letter)
+    if (kind == "R" and not value) or (kind == "C" and letter == "F" and value < 10e-12):
+        tol = None                                    # a jumper has none; F is +-1 pF below 10 pF
+    said = diel.get(said) if diel else SAME_DIELECTRIC.get(said, said)
+    return {"volts": volt.get(g.get("volt") or ""), "tol": tol, "diel": said if said in DIELECTRICS else None}
 
 
 def value_text(d):
@@ -157,11 +210,62 @@ NAMES_A_VALUE = {
 }
 
 
+# a column that states a rating by its header: its cell is asked of the part as the Value and the description are
+_RATING_HEADER = re.compile(r"(?<![a-z])(?:volt\w*|rating|rated|tol|tolerance|dielectric|temp\w* (?:char|coef)\w*|tempco)(?![a-z])")
+
+
+def ratings_in(text, header="", kind="C"):
+    """{"volts": the lowest voltage, "tol": the widest tolerance in percent, "diel": the lowest ceramic class} a text
+    names, each only when it names one ('10uF 6V3 X5R +-10%'); a bare number or letter under a Voltage / Tolerance header is one."""
+    from .change_diff import electrical_facts
+    text, head = str(text or "").strip(), str(header or "").lower()
+    if re.fullmatch(r"[±+\-/ ]*\d+(?:[.,]\d+)?", text):
+        text += "V" if "volt" in head else "%" if re.search(r"(?<![a-z])tol", head) else ""
+    text = re.sub(r"(?i)(?<![a-z\d.,])(\d+)v(\d+)(?![a-z\d])", r"\1.\2V", text)                   # 6V3
+    text = re.sub(r"(?i)(\d\s*k?)v(?:olts?)?(?=(?:dc|ac)?(?![a-z\d]))", r"\1V", text)            # 50v, 16 volts
+    facts = electrical_facts(text)
+    volts, tols = [v for v, u in facts if u == "V" and v > 0], [v for v, u in facts if u == "%" and v > 0]
+    if re.search(r"\+\s*80\s*%?\s*[/,~]?\s*[-\u2212]\s*20", text):
+        tols.append(80.0)
+    if not tols and re.search(r"(?<![a-z])tol", head) and text.upper() in (TOL_R if kind == "R" else TOL_C):
+        tols = [(TOL_R if kind == "R" else TOL_C)[text.upper()]]
+    words = [SAME_DIELECTRIC.get(w, w) for w in re.findall(r"[A-Z0-9]+", text.upper())]
+    named = [DIELECTRICS.index(w) for w in words if w in DIELECTRICS]
+    return {"volts": min(volts, default=None), "tol": max(tols, default=None), "diel": DIELECTRICS[min(named)] if named else None}
+
+
+def worse_than_line(line, part, kind, who):
+    """"Value '10uF 50V' asks for 50 V but <who> is 6.3 V ..." when a cell of a BOM line (Value, description, a rating
+    column) asks for more than the part is: a higher voltage, a tighter tolerance, a more stable dielectric. part:
+    {"volts", "tol", "diel"}, None where not known. A better part than the line asks for, or a cell that says
+    nothing, is no clash (audit 2026-12-21, P2). -> the sentence, or ''."""
+    from .bom_triage import other_cells
+    cells = [("Value", "", line.get("value")), ("the description", "", line.get("description"))]
+    cells += [(f"the column {h!r}", h, c) for h, v in other_cells(line).items() for c in v.split(" | ")
+              if _RATING_HEADER.search(re.sub(r"[_\W]+", " ", re.sub(r"(?<=[a-z])(?=[A-Z])", " ", h)).lower())]
+    for where, head, cell in cells:
+        ask, short = ratings_in(cell, head, kind), []
+        if ask["volts"] and part.get("volts") and part["volts"] < ask["volts"] * 0.999:
+            short.append((f"{ask['volts']:g} V", f"{part['volts']:g} V"))
+        if ask["tol"] and part.get("tol") and part["tol"] > ask["tol"] * 1.001:
+            short.append((f"{ask['tol']:g}% tolerance", f"{part['tol']:g}%"))
+        if ask["diel"] and part.get("diel") and DIELECTRICS.index(part["diel"]) < DIELECTRICS.index(ask["diel"]):
+            short.append((ask["diel"], part["diel"]))
+        if short:
+            return (f"{where} {str(cell).strip()[:60]!r} asks for {' and '.join(a for a, _ in short)} but {who} is "
+                    f"{' and '.join(b for _, b in short)}: the part is worse than the line asks for; fix the BOM line")
+    return ""
+
+
+def _hold(ln, text):
+    ln["bom_hold"] = f"{ln['bom_hold']}; {text}" if ln.get("bom_hold") else text
+
+
 def fill_lines(lines):
     """For each BOM line whose part number decode() reads, on a designator of that kind (R1 for a resistor code, C1 for
     a capacitor's): an empty Value is filled with the value the part number states (ln['value_from_mpn'] records the
-    series), and a Value that names another value is held (ln['bom_hold']), since one of the two is a slip. A Value
-    that reads as no value of the kind ('104', a rating) is left to the release check. -> the number of lines filled."""
+    series), and a Value that names another value is held (ln['bom_hold']), since one of the two is a slip, as is a
+    line that asks for a better part than the number is (worse_than_line). A Value that reads as no value of the kind ('104', a rating) is left to the release check. -> the number of lines filled."""
     from . import release_check as RC
     from .librarian import passive_value
     filled = 0
@@ -175,6 +279,9 @@ def fill_lines(lines):
                              re.findall(r"^[A-Za-z]+(?=\d|_)|(?<![A-Za-z])[A-Za-z]+(?=\d)", t))   # (the R before the 1)
         if toks and not all(ours(t) for t in toks):
             continue                                  # a designator of another kind (an R code on C1): not ours
+        worse = worse_than_line(ln, d, d["kind"], f"the part number {mpn}, by its {d['series']} code,")
+        if worse:
+            _hold(ln, worse)
         text, value = value_text(d), str(ln.get("value") or "").strip()
         cat = "Resistors" if d["kind"] == "R" else "Capacitors"
         if not toks and not RC._filled(value):
@@ -189,14 +296,14 @@ def fill_lines(lines):
             if other:                             # 'RES 4.7K or 10K' on a 4.7 kOhm code: the BOM says another value
                 hold = (f"the description {str(ln.get('description'))[:60]!r} names another value than the part "
                         f"number {mpn} ({text} by its {d['series']} code): fix the BOM line")
-                ln["bom_hold"] = f"{ln['bom_hold']}; {hold}" if ln.get("bom_hold") else hold
+                _hold(ln, hold)
                 continue
             if said:                              # the description says it: the plan takes it in the BOM's spelling
                 continue
             if NAMES_A_VALUE[cat].search(str(ln.get("description") or "")):   # 'RES 4.7 kOhm', '4,7 kΩ': a value the
                 hold = (f"the description {str(ln.get('description'))[:60]!r} names a value the tool cannot read "  # reader
                         f"exactly; the part number {mpn} is {text} by its {d['series']} code: fill the Value")  # misses
-                ln["bom_hold"] = f"{ln['bom_hold']}; {hold}" if ln.get("bom_hold") else hold
+                _hold(ln, hold)
                 continue
             ln["value"], ln["value_from_mpn"] = text, f"part number {mpn} ({d['series']} code)"
             filled += 1
@@ -228,12 +335,12 @@ def fill_lines(lines):
             if not any(near(x) for x in reads):       # '1mR' on a 1 MOhm code, '40B' on a 39.2 ohm one, '220 1%' on
                 hold = (f"Value {value} does not read as the part number's value: {mpn} is {text} by its "   # a 10k
                         f"{d['series']} code: fix the BOM line")                # one: released as typed before
-                ln["bom_hold"] = f"{ln['bom_hold']}; {hold}" if ln.get("bom_hold") else hold
+                _hold(ln, hold)
             continue
         if v is not None and abs(v - d["value"]) > 1e-6 * max(abs(v), abs(d["value"]), 1e-15):
             hold = (f"Value {value} but the part number {mpn} is {text} by its {d['series']} code: one of the two is "
                     "wrong; fix the BOM line")
-            ln["bom_hold"] = f"{ln['bom_hold']}; {hold}" if ln.get("bom_hold") else hold
+            _hold(ln, hold)
     return filled
 
 

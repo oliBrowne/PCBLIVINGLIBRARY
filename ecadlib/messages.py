@@ -304,6 +304,10 @@ CODES = {
                               "Check which value the part is, then fix the BOM's value or description.",
                               [r"^(?:verify: )?value: Value (?P<value>.+?) but the (?P<where>BOM description|"
                                r"part search description) .* names another value"]),
+    "librarian.rating_clash": ("The BOM line asks for {ask}, but the part search lists the part as {have}.",
+                               "Pick a part that is rated as the line asks, or fix the BOM line.",
+                               [r"^(?:verify: )?rating: .+? asks for (?P<ask>.+?) but the part search's part \(.*\) is "
+                                r"(?P<have>.+?): the part is worse than the line asks for"]),
     "librarian.kind_word_clash": ("The part is filed under {cat}, but the BOM description calls it a {said}.",
                                   "Check which part the BOM line is, then fix its value or description.",
                                   [r"^(?:verify: )?part kind: filed under (?P<cat>\w+) but the BOM description .* "

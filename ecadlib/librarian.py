@@ -1180,7 +1180,8 @@ def _clashes(st, item, ln, row, kind):
     for name, f, args in (("package", package_clash, (st, item, ln, row, kind)),
                           ("land kind", land_kind_clash, (st, item)), ("part kind", kind_clash, (item, ln)),
                           ("land size", land_text_clash, (st, item, ln)),
-                          ("value", value_clash, (item, ln, row)), ("maker", maker_clash, (ln, row))):
+                          ("value", value_clash, (item, ln, row)), ("rating", rating_clash, (item, ln, row)),
+                          ("maker", maker_clash, (ln, row))):
         try:
             out.append(f(*args))
         except Exception as e:                       # noqa: BLE001 -- a check's own failure holds the part
@@ -1448,6 +1449,23 @@ def value_clash(item, ln, row):
             return (f"value: Value {value} but the {w} {str(text)[:60]!r} names another value: one of the two is a "
                     "slip; check which value the part is")
     return None
+
+
+def rating_clash(item, ln, row):
+    """'rating: ...' when the part search lists the part with a lower voltage, a wider tolerance or a lower dielectric
+    than the BOM line asks for (audit 2026-12-21, P2: 'CAP CER 10UF 6.3V X5R' on a line that says 50 V was released).
+    What the part number's own code says is compared for every line in mpn_decode.fill_lines."""
+    from . import mpn_decode as MD
+    kind = {"Resistors": "R", "Capacitors": "C"}.get(str(item.get("folder") or "").rstrip("/").rsplit("/", 1)[-1])
+    if not kind:
+        return None
+    code, text = MD.decode(ln.get("mpn")) or {}, str(row.get("src_description") or "")
+    listed, fields = MD.ratings_in(text, kind=kind), MD.ratings_in(row.get("src_ratings"), kind=kind)
+    part = {k: fields[k] or listed[k] for k in listed if not code.get(k)}
+    if kind == "R" and passive_value(str(ln.get("value") or "").split(" ")[0], "Resistors") == 0:
+        part["tol"] = None                               # a jumper has no tolerance
+    worse = MD.worse_than_line(ln, part, kind, f"the part search's part ({text[:60] or row.get('src_ratings')})")
+    return f"rating: {worse}" if worse else None
 
 
 _KIND_WORD = {"Resistors": r"resistors?|\bRES\b", "Capacitors": r"capacitors?|\bCAP\b",
