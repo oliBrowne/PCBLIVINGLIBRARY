@@ -1254,9 +1254,10 @@ def _part_result(cfg, ws, bom, rel, mpn, progress, ai=None, ai_cost=None):
                            "on lcsc.com), then add it again.")
         lcsc_off(res, ws, mpn)
     else:
+        from .review_cli import cannot_release
         res.update(status="held", message=f"{mpn} is held ({nm}): " + (" ".join(w["text"] for w in whys[:3]) or "see the review."),
                    fix=(whys[0]["fix"] + " " if whys else "") + f"Open the review queue ({_queue_hint(cfg)}) "
-                       "to pick a symbol or footprint, or release it anyway.")
+                       f"to pick a symbol or footprint{'' if cannot_release(whys) else ', or release it anyway'}.")
     res.update(rows_result(cost_rows(ai_cost) + part_rows(it), {"ready": "Ready", "duplicate": "Already in your library",
                                                                 "awaiting_approval": "Waiting for sign-off"}.get(st, "Held")))
     if res["status"] == "error":
