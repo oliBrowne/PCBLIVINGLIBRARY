@@ -37,6 +37,11 @@ a minor release may change command-line options and file formats.
   and ROHM's dimension headings, Microchip's "/SS" package codes, and a land figure on the page after its text are
   found. On 188 labelled reads, those with every printed page in the first try go from 157 to 180, at the same page
   count (5.3 pages on average), and long PDFs are scored a little faster.
+- A symbol read from a datasheet is no longer released because the lines of a page, rebuilt from where the characters
+  stand, agree with it. In a pin table with a number column per device those lines lose the dashes of the empty cells,
+  and a read that had taken the sister device's column was confirmed: MCP6001R's for an MCP6001, the supply pins
+  exchanged. What those lines object to still counts. Parts released on them alone are held again until the check ties
+  the column to the part number.
 - A bar drawn over a pin name (active low) is no longer lost when the page draws the same bar again further along
   the line. International Rectifier's IR2104 draws its 8-lead package twice side by side, a bar over each SD: the two
   bars were joined into one line across the gap between the drawings, over neither name, so the page read as
