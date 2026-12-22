@@ -12,7 +12,12 @@ the other question, pin by pin, of the same free evidence (the PDF's text layer,
   3. a pin that column names otherwise counts only when the two names cannot be one signal (clash): another port pin, a
      supply of another domain, a no-connect against a signal, the inverse input; or two pins' names swapped. Other spellings, a function more or
      less and a name this check does not know are left alone;
-  4. and only when no pinout drawing of the PDF prints the symbol's own name by that number.
+  4. and only when the row stands among rows that agree with the symbol, is not for some versions only ('bq24005 and
+     bq24006 only'), and nothing else in the PDF prints the symbol's own name by that number: another column or table
+     that agrees as well, a pinout drawing (drawings) or a sentence ('Pin 15 is N/C on ...').
+
+A pinout drawing's lines ('GND 4 5 PB0') look like a table's rows and are kept out of the tables: they speak for the
+symbol, never against it (a drawing's names are often printed on another line than their numbers, or are a sister's).
 
 Its verdict can only hold a part, never release one."""
 import re
@@ -39,6 +44,10 @@ PAGES = 120               # the pages read for a pin table (an STM32H7's runs on
 LEAST = 4                 # pins that must agree before a column is taken for this part's
 AGREE = 0.8               # ... of the named pins the column has a row for
 COVER = 0.5               # of the symbol's named pins that must have a row
+NEAR = 3                  # pins that must agree on that row's page or the pages beside it, for a row to speak against the symbol
+_ONLY = re.compile(r"(?i)\b(?:for|on|in)\b(?=[^.]{0,60}\bonly\b)[^.]*?\b(?=\w*\d)(?=\w*[a-z])[\w-]{5,}|"
+                   r"\bonly\s+(?:for|on|in|available)\b[^.]*?\b(?=\w*\d)(?=\w*[a-z])[\w-]{5,}")   # a row of some versions only
+_SAID = re.compile(r"(?i)\bpins?\s+(\d{1,3}|[A-Z]{1,2}\d{1,2})\s+(?:is|are|=)\s+(?:an?\s+|the\s+)?([\w/.+-]+)")
 
 
 # names a maker gives a pin that is not for the circuit: no signal a symbol's no-connect hides ('Not' is the first word
@@ -160,13 +169,74 @@ def _row(line):
     return ("name", ["" if c in _DASH else c.strip(",") for c in cells[k:j]], " ".join(name)) if name else None
 
 
+def _pairs(cells):
+    """[(i, j)] of the number cells that stand next to each other, or with a word or two of the drawing's middle between
+    them ('D+ 4 C8051F320 21 P1.5')."""
+    at = [i for i, c in enumerate(cells) if re.fullmatch(r"\d{1,3}", c)]
+    out, k = [], 0
+    while k + 1 < len(at):
+        i, j = at[k], at[k + 1]
+        if j - i <= 4 and int(cells[i]) < int(cells[j]):
+            out.append((i, j))
+            k += 1
+        k += 1
+    return out
+
+
+def drawings(lines):
+    """The pinout drawings a page prints as text -> ({line index}, [{pin number: [names]}]). A package's two facing
+    sides are numbered down one and up the other, so the two numbers on every line of it have one sum ('GND 4 5 PB0':
+    9), with a name after the second; a table's columns do not do that. Three such lines in a row (nearly) are a
+    drawing; two drawings side by side are two."""
+    found, seen = [], []
+    for n, line in enumerate(lines):
+        cells = PT._cells(line)
+        pairs = _pairs(cells)
+        for k, (i, j) in enumerate(pairs):
+            a, b = int(cells[i]), int(cells[j])
+            after = cells[j + 1:pairs[k + 1][0] if k + 1 < len(pairs) else None]
+            before = cells[pairs[k - 1][1] + 1 if k else 0:i]
+            strict = j == i + 1 and bool(after) and not _TYPE.match(after[0])
+            seen.append((n, k, a, b, strict, before if not k else before[-1:],
+                         after if k + 1 == len(pairs) else after[:1]))
+    for n, k, a, b, strict, before, after in seen:
+        g = next((g for g in reversed(found) if g["sum"] == a + b and g["k"] == k and g["a"] < a <= g["a"] + 4
+                  and n - g["n"] <= 6), None)
+        if g is None:
+            g = {"sum": a + b, "k": k, "strict": 0, "lines": set(), "pins": {}}
+            found.append(g)
+        g.update(n=n, a=a, strict=g["strict"] + strict)
+        g["lines"].add(n)
+        for num, name in ((a, before), (b, after)):
+            if name:
+                g["pins"].setdefault(str(num), []).append(" ".join(name))
+    found = [g for g in found if g["strict"] >= 3]
+    return {n for g in found for n in g["lines"]}, [g["pins"] for g in found]
+
+
+def _whole_lists(lines):
+    """A row whose list of pins runs on in the next line ('N/C 1, 6, 11, No connect.' / '15, 20') with the whole list."""
+    out = list(lines)
+    for i in range(len(out) - 1):
+        cells, more = PT._cells(out[i]), PT._cells(out[i + 1])
+        at = [k for k, c in enumerate(cells) if c.endswith(",") and _NUM.match(c)]
+        if len(at) == 1 and len(more) == 1 and _NUM.match(more[0]):
+            cells[at[0]] += more[0]
+            out[i], out[i + 1] = " ".join(cells), ""
+    return out
+
+
 def tables(texts):
     """{page: text} -> [{(column, pin number): [(name, page)]}], one per table: its rows are of one shape (the number
     first or the name first, one count of number cells), on one page or on pages that follow, up to the next table's
-    title."""
+    title. A pinout drawing's lines are not rows, nor is a row the sheet says is some versions' only."""
     out, open_, titles = [], {}, set()
     for page in sorted(texts):
-        for line in PT._joined_lines(texts[page]):
+        lines = _whole_lists(PT._joined_lines(texts[page]))
+        drawn = drawings(lines)[0]
+        for at, line in enumerate(lines):
+            if at in drawn:
+                continue
             if (_BREAK.search(line.strip()) or _SECTION.match(line.strip())) and len(line.split()) < 16:
                 title = " ".join(line.split()).lower()
                 if not _CONT.search(line) and ". . ." not in line and "...." not in line and title not in titles:
@@ -183,10 +253,11 @@ def tables(texts):
                 t = open_[key] = {"page": page, "rows": {}, "width": len(nums), "first": first}
                 out.append(t)
             t["page"] = page
+            some = bool(_ONLY.search(line))
             for c, cell in enumerate(nums):
                 for n in PT._numbers(cell):
                     if n:
-                        t["rows"].setdefault((c, n), []).append((name, page))
+                        t["rows"].setdefault((c, n), []).append((name, page, some))
     return out
 
 
@@ -205,20 +276,45 @@ def columns(texts, pins):
     out = []
     for t in tables(texts):
         for c in range(t["width"]):
-            says = {}
+            says, some = {}, set()
             for n, (ours, kind) in want.items():
-                rows = [(nm, pg) for nm, pg in t["rows"].get((c, n), ()) if functions(nm)]
+                rows = [(nm, pg) for nm, pg, _ in t["rows"].get((c, n), ()) if functions(nm)]
+                if any(x[2] for x in t["rows"].get((c, n), ())):
+                    some.add(n)
                 if not rows or not (functions(ours) or kind == "no_connect"):
                     continue
                 nc = _nc_drawn(ours, kind)
-                whys = [clash("NC" if nc else ours, nm) for nm, _ in rows]
+                # (a pin drawn not connected under the very name the datasheet has, ST's 'AT0': one name, no clash)
+                whys = [None if plain(ours) == plain(nm) else clash("NC" if nc else ours, nm) for nm, _ in rows]
                 says[n] = (list(dict.fromkeys(nm for nm, _ in rows)), rows[0][1], whys[0] if all(whys) else None,
                            any(not w and (nc or same(ours, nm)) for w, (nm, _) in zip(whys, rows)))
             seen = [n for n in says if n in named]
             if seen:
                 out.append({"agree": sum(1 for n in seen if says[n][3] or says[n][2] == "supply-lost"),
-                            "compared": len(seen), "named": len(named), "says": says, "table": t, "col": c})
+                            "compared": len(seen), "named": len(named), "says": says, "table": t, "col": c, "some": some})
     return sorted(out, key=lambda v: -v["agree"])
+
+
+def _own_name(ours, kind, theirs):
+    """Does the datasheet's name plainly say the symbol's for a pin (a no-connect: any name of a pin not connected)?"""
+    nc = _nc_drawn(ours, kind)
+    return not clash("NC" if nc else ours, theirs) and (nc or same(ours, theirs))
+
+
+def spoken_for(texts, pins):
+    """The pins {num} whose own name in the symbol the PDF prints by their number outside the tables: on a pinout drawing
+    whose names are the symbol's (as nearly all as a column's), or in a sentence ('Pin 15 is N/C on bq24004PWP only')."""
+    want = {str(p[0]): (str(p[1] or "").strip(), p[2] if len(p) > 2 else "") for p in pins or ()}
+    out = set()
+    for page in texts:
+        for d in drawings(_whole_lists(PT._joined_lines(texts[page])))[1]:
+            at = {n: any(_own_name(*want[n], nm) for nm in names) for n, names in d.items() if n in want and functions(want[n][0])}
+            if sum(at.values()) >= LEAST and sum(at.values()) >= AGREE * len(at):
+                out |= {n for n, ok in at.items() if ok}
+        for n, name in _SAID.findall(" ".join(str(texts[page]).split())):
+            if n in want and _own_name(*want[n], name):
+                out.add(n)
+    return out
 
 
 def check(texts, pins):
@@ -232,7 +328,10 @@ def check(texts, pins):
         return {"status": "unchecked", "why": "no pin table whose names are the symbol's was found in the PDF's text"}
     best = mine[0]
     names = {str(p[0]): str(p[1] or "").strip() for p in pins}
-    bad, says = [], best["says"]
+    bad, says, spoken = [], best["says"], None
+    near = {}                                          # page -> the pins that agree there
+    for n, x in says.items():
+        near[x[1]] = near.get(x[1], 0) + bool(x[3])
 
     def swapped(n):
         """Another pin m of the symbol has the datasheet's name for n, and the datasheet gives m the symbol's for n."""
@@ -242,9 +341,12 @@ def check(texts, pins):
             for m, x in says.items())
     for n, (theirs, page, why, _) in says.items():
         why = why or ("swapped" if swapped(n) else None)
-        if not why or any(v["says"].get(n, (0, 0, 0, False))[3] for v in cols
+        if not why or n in best["some"] or sum(near.get(page + d, 0) for d in (-1, 0, 1)) < NEAR or any(v["says"].get(n, (0, 0, 0, False))[3] for v in cols
                           if v is not best and v["agree"] >= AGREE * v["compared"] and v["agree"] >= LEAST):
             continue                                   # another column or table prints the symbol's own name there
+        spoken = spoken_for(texts, pins) if spoken is None else spoken
+        if n in spoken:
+            continue
         bad.append((n, names[n], theirs[0], page, why))
     v = {"agree": best["agree"], "compared": best["compared"], "named": best["named"], "column": best["col"] + 1,
          "page": best["table"]["page"]}

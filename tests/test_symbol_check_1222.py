@@ -150,3 +150,149 @@ def test_the_check_runs_when_a_part_is_finished(tmp_path, monkeypatch):
     st = {"symbol": {"source": "kicad:MCU_X:X1"}, "footprint": None, "tried": [], "verify": [], "review": [], "found": {}, "hint_fp": ""}
     run.finish_part(st, {"name": "X1", "footprint": {"ref": "", "kicad": ""}, "symbol": {"ref": ""}, "parameters": []}, {}, {}, None)
     assert seen == [st]
+
+
+# --- review of #473 (2026-12-22): four right symbols held, minutes lost on dead hosts --------------------------------
+
+def test_a_pinout_drawings_lines_are_not_rows_of_a_table():
+    # C8051F320's LQFP-32 drawing (the F321's symbol was held for it), ATtiny85's DIP drawing beside its QFN's
+    lqfp = "P0.1 1 24 P1.2\nP0.0 2 23 P1.3\nGND 3 22 P1.4\nD+ 4 C8051F320 21 P1.5\n5 Top View 20 P1.6\nD-\nVDD 6 19 P1.7\nVBUS 8 17 P2.1"
+    drawn, got = SC.drawings(lqfp.splitlines())
+    assert drawn == {0, 1, 2, 3, 4, 6, 7} and got[0]["23"] == ["P1.3"] and got[0]["4"] == ["D+"], (drawn, got)
+    assert SC.tables({1: lqfp}) == []
+    two = "PB5 1 8 VCC\nPB3 2 7 PB2\nPB4 3 6 PB1\nGND 4 5 PB0\nQFN/MLF\nPB5 1 15 VCC\nPB3 2 14 PB2\nDNC 3 13 DNC\nPB4 5 11 PB0"
+    assert [g.get("5") for g in SC.drawings(two.splitlines())[1]] == [["PB0"], ["PB4"]]
+    # a table's columns: no one sum, or a type after the numbers
+    assert not SC.drawings(["VDD 6 6 Power", "P0.4 30 26 D I/O", "P0.5 29 25 D I/O", "P0.6 28 24 D I/O"])[0]
+    assert not SC.drawings(["A1 2 19 I/O", "A2 3 18 I/O", "B1 4 17 I/O"])[0]
+
+
+def test_a_name_the_sheet_prints_for_the_pin_elsewhere_is_no_contradiction():
+    named = [(str(n), f"PA{n}") for n in range(1, 9)]
+    pins = _pins(named, ("9", "VSS", "power_in", False), ("10", "VDD", "power_in", False))
+    rows = "Table 1. Pins\n" + "\n".join(f"{n} {nm} I/O FT" for n, nm in named) + "\n9 PF6 I/O FT\n10 PF7 I/O FT"
+    assert [p[0] for p in SC.check({4: rows}, pins)["pins"]] == ["9", "10"]
+    # STM32F030xC: the row is the x8's, the xC's own drawing has the supplies there
+    draw = lambda a, b: "\n".join(f"{nm} {n} {21 - int(n)} PB{n}" for n, nm in named + [("9", a), ("10", b)])
+    got = SC.check({3: draw("PF6", "PF7") + "\nFigure 2\n" + draw("VSS", "VDD"), 4: rows}, pins)
+    assert got["status"] == "agreed", got
+    assert SC.check({3: draw("PF6", "PF7"), 4: rows}, pins)["status"] == "contradicted"    # the x8's only: still told
+    # BQ24004: the list of the N/C pins runs on in the next line; the row of the other versions; a sentence
+    nc = _pins(named, ("9", "NC", "no_connect", True))
+    base = "Table 1. Pins\n" + "\n".join(f"{nm} {n} I/O" for n, nm in named)
+    assert SC.check({4: base + "\nSTAT2 9 O Status output 2"}, nc)["status"] == "contradicted"
+    for odd in ("N/C 11, No connect. Leave floating\n9, 20\nSTAT2 9 O Status output 2",
+                "STAT2 9 O Status display output 2 (for bq24005 and bq24006 only)",
+                "STAT2 9 O Status output 2\nThese pins must be left floating. Pin 9 is N/C on bq24004PWP only."):
+        assert SC.check({4: base + "\n" + odd}, nc)["status"] == "agreed", odd
+    # a line far from the table ('PWP 8 34 C/W' is a package) is not one of its rows; one name drawn unconnected is one name
+    assert SC.check({2: "PWP 9 thermal", 4: base}, nc)["status"] == "agreed"
+    assert SC.check({4: base + "\nAT0 9 O RF"}, _pins(named, ("9", "AT0", "no_connect", False)))["status"] == "agreed"
+
+
+class _Http:
+    offline, min_interval, s = False, 0, None
+
+    def __init__(self):
+        self.log = []
+
+
+def _quick_run(monkeypatch, tmp_path, answer, **cfg):
+    """A Run whose links answer(url) -> (status, bytes); -> (run, the links asked)."""
+    from ecadlib import datasheet as D
+    monkeypatch.setattr(L.K, "load_symbol", lambda ref, http, **k: (_chain(_pins(G070_PINS)), ref))
+    monkeypatch.setattr(D, "unsafe_download", lambda *a, **k: None)
+    monkeypatch.setenv("ECADLIB_DOWNLOAD", "")
+    asked = []
+
+    def _get(self, url, timeout=60):
+        asked.append(url)
+        status, data, err = answer(url)
+        return status, data, "", url, err, {}
+    monkeypatch.setattr(D.PdfStore, "_get", _get)
+    run = L.Run.__new__(L.Run)
+    run.http, run.reader, run.rules, run.out = _Http(), None, {"datasheet": {"download": "plain", **cfg}}, tmp_path / "out"
+    run._kicad_args = (None, None)
+    return run, asked
+
+
+def _ask(run, mpn, url, **st):
+    st = {"symbol": {"source": "kicad:MCU_X:X1"}, "tried": [], "verify": [], "found": {}, **st}
+    run.library_symbol_check(st, {"parameters": [{"name": "Manufacturer Part Number", "value": mpn}]},
+                             {"mpn": mpn, "datasheet": url}, {})
+    return st
+
+
+def _sheet(mpn, *odd):
+    return _placed_pdf([(60, 760 - 14 * i, s) for i, s in enumerate(
+        [f"{mpn} microcontroller"] + [f"{n} {nm} I/O FT" for n, nm in G070_PINS] + list(odd))])
+
+
+@lite
+def test_a_dead_host_or_link_is_asked_once_in_a_run_and_the_note_says_so(tmp_path, monkeypatch):
+    run, asked = _quick_run(monkeypatch, tmp_path, lambda u: (0, None, "ReadTimeout") if "dead" in u else (404, b"", None))
+    for i in range(5):
+        st = _ask(run, f"X1ABC{i}", f"https://dead.example.com/{i}.pdf")
+        assert not st["verify"] and "not compared with the datasheet: no PDF from its links" in st["tried"][-1], st
+    assert asked == ["https://dead.example.com/0.pdf"], asked
+    for i in (0, 1, 0):                                # a 404 is the link's own: the host's next link is asked
+        _ask(run, "X1ABC", f"https://gone.example.com/{i}.pdf")
+    assert asked[1:] == ["https://gone.example.com/0.pdf", "https://gone.example.com/1.pdf"], asked
+
+
+@lite
+def test_the_time_for_this_checks_download_is_bounded(tmp_path, monkeypatch):
+    from ecadlib import datasheet as D
+    now = [1000.0]
+    monkeypatch.setattr(D.time, "monotonic", lambda: now[0])
+    waits = []
+    run, asked = _quick_run(monkeypatch, tmp_path, lambda u: None)
+
+    def slow(self, url, timeout=60):
+        asked.append(url)
+        waits.append(timeout)
+        now[0] += timeout
+        return 0, None, "", url, "ReadTimeout", {}
+    monkeypatch.setattr(D.PdfStore, "_get", slow)
+    urls = [f"https://h{i}.example.com/x.pdf" for i in range(5)]
+    monkeypatch.setattr(D, "datasheet_urls", lambda *a: [(u, "x") for u in urls])
+    _ask(run, "X1ABC", urls[0])
+    assert sum(waits) <= D.QuickStore.BUDGET_S and len(asked) == 2, (waits, asked)
+    assert D.seconds_left(60) == 60                    # the limit ends with this check
+
+
+@lite
+def test_only_a_part_nothing_else_holds_is_downloaded_for(tmp_path, monkeypatch):
+    run, asked = _quick_run(monkeypatch, tmp_path, lambda u: (200, _sheet("X1ABC", "20 NC"), None))
+    url = "https://example.com/x.pdf"
+    for held in ({"verify": ["held for its land"]}, {"footprint": None}):
+        assert "held anyway" in _ask(run, "X1ABC", url, **held)["tried"][-1] and not asked, asked
+    assert any("nothing in the maker's pin table contradicts" in t for t in _ask(run, "X1ABC", url)["tried"])
+    assert asked == [url]
+    # on hand now: a held part is compared with it, offline too, and nothing is asked
+    run.http.offline = True
+    monkeypatch.setattr(L.K, "load_symbol", lambda ref, http, **k: (_chain(_pins([("31", "PA1")] + G070_PINS[1:])), ref))
+    st = _ask(run, "X1ABC", url, verify=["held for its land"])
+    assert len(st["verify"]) == 2 and "pin 31 is PA1 in the symbol and PB11" in st["verify"][1] and asked == [url], st
+
+
+@lite
+def test_an_assistants_pdf_only_looked_at_for_a_contradiction_asks_no_vouching(tmp_path, monkeypatch):
+    from ecadlib import ds_assistant as DA
+    run, asked = _quick_run(monkeypatch, tmp_path, lambda u: (404, b"", None), reader="assistant")
+    f = DA.pdf_folder(DA.root(run.out))
+    f.mkdir(parents=True)
+    (f / "X1ABC.pdf").write_bytes(_sheet("X1ABC"))
+    st = _ask(run, "X1ABC", "https://example.com/x.pdf")
+    assert not st["verify"] and any("contradicts it" in t for t in st["tried"]) and not asked, st
+    monkeypatch.setattr(L.K, "load_symbol", lambda ref, http, **k: (_chain(_pins([("31", "PA1")] + G070_PINS[1:])), ref))
+    st = _ask(run, "X1ABC", "https://example.com/x.pdf")
+    assert len(st["verify"]) == 1 and "pin 31 is PA1" in st["verify"][0], st
+
+
+@lite
+def test_too_few_names_to_compare_is_said(tmp_path, monkeypatch):
+    run, asked = _quick_run(monkeypatch, tmp_path, lambda u: (404, b"", None))
+    monkeypatch.setattr(L.K, "load_symbol", lambda ref, http, **k: (_chain(_pins(G070_PINS[:3])), ref))
+    st = _ask(run, "X1ABC", "https://example.com/x.pdf")
+    assert not asked and "too few to know its pin table by" in st["tried"][-1], st

@@ -282,7 +282,10 @@ a minor release may change command-line options and file formats.
   (the PDF's own text: free, no model, about a second a part and one download). A pin the datasheet clearly names
   otherwise holds the part and says which: STM32G070RBT6 and STM32G031K8T6 were released with PA9 and PA10 hidden as
   not connected, STM32G0B1KET6N with VDDIO2 named VDD, ADS1298IPAGR with a negative test pin named positive. Other
-  spellings and extra functions do not hold a part.
+  spellings and extra functions do not hold a part, nor does a name the sheet itself prints for that pin elsewhere
+  (another version's drawing or list). The check waits at most about 20 s a part for a download, asks a dead host or
+  link once a run, follows `[datasheet] download`, and downloads nothing offline or for a part that is held anyway;
+  when nothing could be compared, the part's record says why.
 - CI: a newer push to a pull request now replaces its older Linux and Windows test runs, as it already did for the
   macOS run, so a burst of pushes no longer queues runs for commits that are gone. Runs on main are never replaced.
 
