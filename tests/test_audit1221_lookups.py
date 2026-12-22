@@ -275,3 +275,43 @@ def test_only_a_refusal_of_the_key_blames_the_key(tmp_path, monkeypatch):
             source.lookup({"mpn": mpn})
         said = fallbacks.take()
         assert len(said) == blamed and "my-secret" not in str(said), f"{provider} {status} {text}: {said}"
+
+
+@lite
+def test_twice_the_parts_is_not_four_times_the_line_search(tmp_path, monkeypatch):
+    """Every part walked every BOM line, twice: 10,000 parts took two minutes in that alone."""
+    from ecadlib import bom_triage as T
+    asked, real = [0], T.placeholder_mpn
+
+    def counted(s):
+        asked[0] += 1
+        return real(s)
+    monkeypatch.setattr(T, "placeholder_mpn", counted)
+    got = []
+    for n in (60, 120):
+        asked[0] = 0
+        _run(tmp_path, monkeypatch, [(f"R{i}", f"{i}k", "0603", "Yageo", f"XR{i:04d}", "", "RES 10K OHM 1% 1/10W 0603", C06)
+                                     for i in range(1, n + 1)], name=f"lib{n}")
+        got.append(asked[0])
+    assert got[1] < 2.5 * got[0], got
+
+
+def test_a_part_finds_the_line_it_found_in_the_whole_bom():
+    """The table gives the very line a walk through the whole BOM gives, whatever is empty, repeated or not fitted."""
+    import random
+    rnd, found = random.Random(1222), 0
+    mpns, values = ("", None, "N/A", "TBD", "A1", "a1", "A2"), ("", None, "10k", "N/A", "A1")
+    lands = ("", None, "R_0603_1608Metric", "Resistor_SMD:R_0603_1608Metric", "R_0402_1005Metric (x)")
+    for _ in range(400):
+        lines = [{"mpn": rnd.choice(mpns), "value": rnd.choice(values), "footprint": rnd.choice(lands), "dnp": rnd.random() < .3}
+                 for _ in range(rnd.randint(0, 9))]
+        rows = [{"local_footprint": rnd.choice(lands), "status": rnd.choice(("dnp (not fitted)", "unverified", None))} for _ in lines]
+        item = {"footprint": {"kicad": rnd.choice(lands), "ref": rnd.choice(lands)},
+                "parameters": [{"name": "Manufacturer Part Number", "value": rnd.choice(mpns)}, {"name": "Value", "value": rnd.choice(values)}]}
+        line, row = L._line_for(item, lines, rows)
+        own = L._lines_by_key(lines, rows).get(L._item_key(item), ([], []))
+        assert len(own[0]) < 2 or len({L._line_key(x) for x in own[0]}) == 1
+        got = L._line_for(item, *own)
+        assert (got[0] is line and got[1] is row) or got == (line, row) == ({}, {}), (item, lines)
+        found += bool(line)
+    assert found > 100

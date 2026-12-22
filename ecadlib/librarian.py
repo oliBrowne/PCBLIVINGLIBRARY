@@ -966,18 +966,39 @@ def _name_key(s):
     return _safe_name(s, [])
 
 
+def _line_key(ln):
+    """What a BOM line is found by: its MPN, else ('N/A' is none: planned without one, altium_export) its value."""
+    mpn = "" if T.placeholder_mpn(ln.get("mpn")) else ln.get("mpn")
+    return (mpn, "") if mpn else ("", ln.get("value", ""))
+
+
+def _item_key(item):
+    """_line_key of the lines a plan item was made from."""
+    par = _par(item)
+    mpn = par.get("Manufacturer Part Number", "")
+    return (mpn, "") if mpn else ("", par.get("Value", ""))
+
+
+def _lines_by_key(lines, rows):
+    """{_line_key: (its lines, their triage rows)}, made once per run: _line_for then looks through a part's own lines
+    and not the whole BOM for every part."""
+    out = {}
+    for ln, row in zip(lines, rows):
+        own = out.setdefault(_line_key(ln), ([], []))
+        own[0].append(ln)
+        own[1].append(row)
+    return out
+
+
 def _line_for(item, lines, rows):
     """The BOM line and triage row of a plan item: same MPN, else (no MPN) same value. Of several, the line whose
     footprint is the item's wins (10k 0603 and 10k 0402 are two items with one value: a DNP 0402 line must never be
     built from a fitted 0603 line's footprint), then a fitted line over a DNP one (R5 DNP and R1 share the MPN)."""
-    par = _par(item)
-    mpn, val = par.get("Manufacturer Part Number", ""), par.get("Value", "")
-    fp = item.get("footprint") or {}
+    key, fp = _item_key(item), item.get("footprint") or {}
     want = {_name_key(str(x).split(":")[-1]) for x in (fp.get("kicad"), fp.get("bom_ref"), fp.get("ref")) if x}
     best, score = ({}, {}), None
     for ln, row in zip(lines, rows):
-        lm = "" if T.placeholder_mpn(ln.get("mpn")) else ln.get("mpn")    # 'N/A': planned without an MPN (altium_export)
-        if (mpn and lm == mpn) or (not mpn and not lm and ln.get("value", "") == val):
+        if _line_key(ln) == key:
             fps = {_name_key(str(x).split(" ")[0].split(":")[-1]) for x in (ln.get("footprint"), row.get("local_footprint")) if x}
             s = (bool(fps & want), not ln.get("dnp") and not str(row.get("status") or "").startswith("dnp"))
             if score is None or s > score:
@@ -6277,9 +6298,9 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
         from . import ds_assistant as DA         # answer was never used: the part was skipped as done, 2026-12-01)
         owed = (DA.answered(reader.assistant, state) | DA.still_waiting(reader.assistant, state)
                 | DA.forget_replaced(reader.assistant, reader.results))
-    todo = []
+    todo, own_lines, no_lines = [], _lines_by_key(lines, rows), ([], [])
     for it in items:
-        ln, row = _line_for(it, lines, rows)
+        ln, row = _line_for(it, *own_lines.get(_item_key(it), no_lines))
         if not it["footprint"]["ref"]:
             it["footprint"]["ref"] = AL.lib_name(it["name"])
         fpr, st, ref = _fingerprint(it, ln, row), state.get(it["name"]), it["symbol"]["ref"]
@@ -6368,7 +6389,7 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
         # decisions people recorded while this run looked parts up (the web UI,
         old = _fresh_decisions(old, plan_f)    # `ecadlib approve`) are kept, not overwritten with the run's old copy
         for it in items:
-            apply_state(it, state[it["name"]], _line_for(it, lines, rows)[0])
+            apply_state(it, state[it["name"]], _line_for(it, *own_lines.get(_item_key(it), no_lines))[0])
             for k in DECISIONS:                                  # decisions people made survive re-runs
                 if old.get(it["name"], {}).get(k):
                     it[k] = old[it["name"]][k]
