@@ -117,7 +117,7 @@ def test_t059_costs_model_gemini_is_not_priced_as_claude(tmp_path, monkeypatch):
         assert C.main(["--model", "gemini-3.8-flash", "--json"]) == 0
     row = json.loads(buf.getvalue())[0]
     rin, rout = C.read_tokens()
-    assert row["read_batch"] is None and abs(row["read"] - (rin * 0.75 + rout * 3.75) / 1e6) < 1e-9, row
+    assert row["read_batch"] is None and abs(row["read"] - (rin * 1.50 + rout * 7.50) / 1e6) < 1e-9, row
     assert row == dict(C.jobs("gemini-3.8-flash", "gemini"), model="gemini-3.8-flash")
 
 

@@ -34,7 +34,8 @@ API_BASE = "https://api.anthropic.com"
 API_URL = API_BASE + "/v1/messages"
 API_VERSION = "2023-06-01"
 MODEL = "claude-opus-5-5"
-FALLBACK_MODELS = {"claude-opus-5-5", "claude-opus-5", "claude-fable-5-1", "claude-sonnet-5-5"}
+FALLBACK_MODELS = {"claude-opus-5-6", "claude-opus-5-5", "claude-opus-5", "claude-fable-5-2", "claude-fable-5-1",
+                   "claude-sonnet-5-6", "claude-sonnet-5-5"}
 FALLBACK_BETA = "server-side-fallback-2026-07-01"     # fallbacks: "default" (re-run a classifier decline)
 MAX_PDF = 24 * 2 ** 20                                # 32 MB request limit after base64
 TO_MM = {"mm": 1.0, "in": 25.4, "mil": 0.0254}
@@ -55,11 +56,11 @@ MAX_TOKENS = 16000                                    # non-streaming request; t
 MAX_PAGES = 600                                       # PDF page limit per request (1M-context models)
 GRID_PIN = re.compile(r"[A-HJ-NPR-Z]{1,2}\d{1,2}")      # BGA/LGA ball names (A1 .. AY32; no I, O, Q)
 LINEAR_TYPES = ("chip", "molded", "gullwing", "qfp", "qfn")   # families whose pads are numbered 1..N
-# $ per million tokens (input, output), first-party API, from the claude-api skill's model table (cached 2026-10-06;
-# Sonnet 5.6 from platform.claude.com/docs/en/models/sonnet-5-6/overview, 2026-12-21).
+# $ per million tokens (input, output), first-party API, from the claude-api skill's model table (cached 2026-12-10).
 # Batches are half price; a 5-minute cache write costs 1.25x input. Unknown models get no cost, only token counts.
-PRICES = {"claude-opus-5-5": (4.0, 20.0), "claude-opus-5": (5.0, 25.0), "claude-fable-5-1": (10.0, 50.0),
-          "claude-fable-5": (10.0, 50.0), "claude-sonnet-5-6": (2.0, 10.0), "claude-sonnet-5-5": (2.0, 10.0), "claude-sonnet-5": (2.0, 10.0),
+PRICES = {"claude-opus-5-6": (4.0, 20.0), "claude-opus-5-5": (4.0, 20.0), "claude-opus-5": (5.0, 25.0),
+          "claude-fable-5-2": (8.0, 40.0), "claude-fable-5-1": (10.0, 50.0), "claude-fable-5": (10.0, 50.0),
+          "claude-sonnet-5-6": (2.0, 10.0), "claude-sonnet-5-5": (2.0, 10.0), "claude-sonnet-5": (2.0, 10.0),
           "claude-haiku-5-5": (0.10, 0.50), "claude-opus-4-8": (5.0, 25.0), "claude-opus-4-7": (5.0, 25.0),
           "claude-opus-4-6": (5.0, 25.0), "claude-sonnet-4-6": (3.0, 15.0),
           "claude-haiku-4-5": (1.0, 5.0)}
@@ -91,8 +92,9 @@ EFFORTS = ("low", "medium", "high", "xhigh", "max")
 # for a listed model = it rejects output_config.effort: Haiku 4.5, Sonnet 4.5), and the PDF page limit of
 # 200K-context models. Models not listed (newer ones) get what they are given.
 _ALL = set(EFFORTS)
-EFFORT_LEVELS = {"claude-fable-5-1": _ALL, "claude-fable-5": _ALL, "claude-mythos-5-1": _ALL, "claude-opus-5-5": _ALL,
-                 "claude-opus-5": _ALL, "claude-opus-4-8": _ALL, "claude-opus-4-7": _ALL, "claude-sonnet-5-5": _ALL,
+EFFORT_LEVELS = {"claude-fable-5-2": _ALL, "claude-fable-5-1": _ALL, "claude-fable-5": _ALL, "claude-mythos-5-1": _ALL,
+                 "claude-opus-5-6": _ALL, "claude-opus-5-5": _ALL, "claude-opus-5": _ALL, "claude-opus-4-8": _ALL,
+                 "claude-opus-4-7": _ALL, "claude-sonnet-5-6": _ALL, "claude-sonnet-5-5": _ALL,
                  "claude-sonnet-5": _ALL, "claude-haiku-5-5": _ALL, "claude-opus-4-6": _ALL - {"xhigh"},
                  "claude-sonnet-4-6": _ALL - {"xhigh"}, "claude-opus-4-5": {"low", "medium", "high"},
                  "claude-sonnet-4-5": set(), "claude-haiku-4-5": set()}
@@ -1248,6 +1250,10 @@ def empty_other_json(msg):
     return isinstance(got, dict) and not got
 
 
+NO_FORM = "schema_enforcement_failed"     # stop reason of Claude Opus 5.6 / Sonnet 5.6 (HTTP 200, billed): the answer never
+                                          # matched output_config's schema. To be thrown away; the same request can succeed
+
+
 def parse_message(msg):
     if not isinstance(msg, dict):
         raise DatasheetError("response is not a message object; rejected")
@@ -1258,6 +1264,8 @@ def parse_message(msg):
         raise DatasheetError(f"model declined (refusal, {(msg.get('stop_details') or {}).get('category')})")
     if sr == "max_tokens":
         raise DatasheetError("response hit max_tokens; the extraction is incomplete")
+    if sr == NO_FORM:                                 # whatever text came back is cut short or wrong: none of it is read
+        raise DatasheetError(f"the model's answer never fitted the form asked for ({NO_FORM}); rejected")
     text = message_text(msg)
     try:
         ext = json.loads(text)

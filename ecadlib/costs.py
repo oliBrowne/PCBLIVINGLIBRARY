@@ -27,17 +27,16 @@ PROOF_OUT = 3000
 WHOLE_PDF_PAGES = 40     # [datasheet] page_budget = 0 sends the whole PDF: priced as a 40-page datasheet (an assumption)
 # The sheet: (label, model id, provider). Local models are free whatever they are.
 SHEET = [
-    ("Claude Fable 5.1", "claude-fable-5-1", "anthropic"),
+    ("Claude Fable 5.2", "claude-fable-5-2", "anthropic"),
+    ("Claude Opus 5.6", "claude-opus-5-6", "anthropic"),
     ("Claude Opus 5.5 (default)", "claude-opus-5-5", "anthropic"),
-    ("Claude Sonnet 5.5", "claude-sonnet-5-5", "anthropic"),
+    ("Claude Sonnet 5.6", "claude-sonnet-5-6", "anthropic"),
     ("Claude Haiku 5.5", "claude-haiku-5-5", "anthropic"),
-    ("OpenAI GPT-6 Astra", "gpt-6-astra", "openai"),
-    ("OpenAI GPT-6.1 Sol", "gpt-6.1-sol", "openai"),
-    ("OpenAI GPT-5.6 Terra", "gpt-5.6-terra", "openai"),
-    ("OpenAI GPT-5.4 mini", "gpt-5.4-mini", "openai"),
+    ("OpenAI GPT-6.3 Astra", "gpt-6.3-astra", "openai"),
+    ("OpenAI GPT-6.2 Sol", "gpt-6.2-sol", "openai"),
+    ("OpenAI GPT-6.1 Terra", "gpt-6.1-terra", "openai"),
     ("OpenAI GPT-6 Luna", "gpt-6-luna", "openai"),
-    ("OpenAI GPT-5 nano", "gpt-5-nano", "openai"),
-    ("Google Gemini 4 Argon", "gemini-4-argon", "gemini"),
+    ("Google Gemini 4 Carbon", "gemini-4-carbon", "gemini"),
     ("Google Gemini 3.1 Pro", "gemini-3.1-pro-preview", "gemini"),
     ("Google Gemini 3.8 Flash", "gemini-3.8-flash", "gemini"),
     ("Google Gemini 3.1 Flash-Lite", "gemini-3.1-flash-lite", "gemini"),
@@ -200,7 +199,7 @@ compares our footprint and symbol with the datasheet drawing.
 
 {table}
 
-These are **estimates**, made from the request sizes the code builds and list prices checked on 2026-10-16. They
+These are **estimates**, made from the request sizes the code builds and list prices checked on 2026-12-21 (DeepSeek: 2026-10-16). They
 are not measured bills.
 
 - **Datasheet read:** about {rin:,} tokens in ({pages} picked datasheet pages, the prompt and the output format)
@@ -230,9 +229,9 @@ date, set your own in `ecadlib.toml`:
     price_in = 0.10      # $ per million input tokens
     price_out = 0.50
 
-Prices come from Anthropic's model table for Claude and from public price trackers for the others (benchlm.ai,
-promptunit.ai). Gemini 4 Argon goes to $4/$20 on 2026-12-01 and Gemini 3.8 Flash to $1.50/$7.50 on
-2027-01-01. DeepSeek bills half these rates off-peak. The figures in this page come from `ecadlib costs --all --md
+Prices come from Anthropic's model table for Claude, OpenAI's and Google's own price pages for theirs, and public
+price trackers for the rest (benchlm.ai, promptunit.ai). Gemini 3.8 Flash costs half of this until 2026-12-31.
+DeepSeek bills half these rates off-peak. The figures in this page come from `ecadlib costs --all --md
 docs/costs.md`.
 """
 

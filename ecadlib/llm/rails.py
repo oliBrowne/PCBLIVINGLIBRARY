@@ -266,8 +266,12 @@ def _compact(s):
 
 def feedback_body(body, msg, errors):
     """The same request with the answer and the checks' errors appended (append-only: the earlier turns, thinking
-    blocks included, go back unchanged)."""
+    blocks included, go back unchanged). An answer that never fitted the form (datasheet.NO_FORM) is no answer to
+    correct, and can be empty (which the API refuses as a turn): the request itself is asked again."""
+    from ..datasheet import NO_FORM
     nb = dict(body)
+    if msg.get("stop_reason") == NO_FORM:
+        return nb
     blocks = msg.get("content") if isinstance(msg.get("content"), list) else []   # a malformed answer: no blocks
     nb["messages"] = list(body["messages"]) + [
         {"role": "assistant", "content": [b for b in blocks if isinstance(b, dict) and isinstance(b.get("text", ""), str)
