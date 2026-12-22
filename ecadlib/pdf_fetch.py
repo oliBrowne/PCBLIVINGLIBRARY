@@ -151,7 +151,7 @@ class Impersonate:
             return self._get(url)
 
     def _get(self, url):
-        from .datasheet import MAX_DOWNLOAD, DOWNLOAD_S, _PUBLIC, public_only, redirect_refused
+        from .datasheet import MAX_DOWNLOAD, DOWNLOAD_S, _PUBLIC, public_only, redirect_refused, seconds_left
         cap = getattr(_PUBLIC, "limit", None) or MAX_DOWNLOAD   # (a pin-out file's: datasheet.FILE_MAX)
         try:
             from curl_cffi import requests as cr
@@ -164,7 +164,7 @@ class Impersonate:
             # public sites, a BOM link never to this machine or a link-local / cloud-metadata address
             at, public = url, public_only()
             for hop in range(11):
-                r = self._s.get(at, timeout=self.timeout, allow_redirects=False, stream=True,
+                r = self._s.get(at, timeout=seconds_left(self.timeout), allow_redirects=False, stream=True,
                                 headers={"Referer": origin(at)})
                 where = 300 <= r.status_code < 400 and r.headers.get("location")
                 if not where:
@@ -177,14 +177,14 @@ class Impersonate:
                     return 0, None, "", url, why
                 from urllib.parse import urljoin
                 at = urljoin(at, where)
-            buf, t0 = bytearray(), time.monotonic()
+            buf, t0, most = bytearray(), time.monotonic(), seconds_left(DOWNLOAD_S)
             try:
                 for chunk in r.iter_content():
                     buf += chunk
                     if len(buf) > cap:
                         break
-                    if time.monotonic() - t0 > DOWNLOAD_S:
-                        return 0, None, "", url, f"download too slow ({len(buf) >> 10} KB in {DOWNLOAD_S} s); stopped"
+                    if time.monotonic() - t0 > most:
+                        return 0, None, "", url, f"download too slow ({len(buf) >> 10} KB in {most:.0f} s); stopped"
             finally:
                 r.close()
         except Exception as e:                        # curl_cffi raises its own RequestException / CurlError
