@@ -680,6 +680,53 @@ def test_a_program_that_only_answers_like_ecadlib_is_another_program(tmp_path, m
         srv.server_close()
 
 
+@lite
+def test_an_old_key_file_does_not_make_a_strangers_program_ecadlib(tmp_path, monkeypatch):
+    """A page a menu started ends with the session (a restart, a sign-out) and leaves its key file behind. Whoever then
+    holds the port, one that plays ecadlib too (no answer without a key, then any key will do), is not sent the key."""
+    from ecadlib import altium_menu as AM, launcher as LA
+    from ecadlib.ui import access as AC, server as S
+    from ecadlib.app import Workspace
+    monkeypatch.setenv("ECADLIB_HOME", str(tmp_path / "settings"))
+    keys = []
+
+    def stranger(plays):
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                keys.append(self.headers.get(AC.HEADER))
+                out = json.dumps({"workspace": str(tmp_path / "ws")}).encode()
+                self.send_response(401 if plays and not keys[-1] else 200)
+                self.send_header("X-Ecadlib-Proof", "0" * 64), self.send_header("content-length", str(len(out)))
+                self.end_headers(), self.wfile.write(out)
+
+            def log_message(self, *a):
+                pass
+        return http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    for plays, is_ in ((False, "other"), (True, "ecadlib-team")):
+        srv = stranger(plays)
+        port = srv.server_address[1]
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            AC.publish(port, AC.Access(), tmp_path / "ws")                 # the key of the page that is gone
+            assert AC.key_for(port) and AM.probe_ui(port) == (is_, None) and keys and not any(keys), (plays, keys)
+            assert LA.free_port(port)[0] != port
+            assert AM.open_queue({"port": port, "workspace": tmp_path / "ws"}, opener=lambda *a: 1 / 0)["status"] == "error"
+        finally:
+            srv.shutdown()
+            srv.server_close()
+    ws = Workspace(tmp_path / "ws", [])                                    # the person's own page is still found by its key
+    srv = S.make_server(ws)
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        assert AM.probe_ui(port) == ("ecadlib-team", None)                 # (no key on file yet)
+        AC.publish(port, srv.access, ws.root)
+        assert AM.probe_ui(port) == ("ecadlib", str(ws.root))
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
 # ------------------------------------------------------------------ SEC-17, SEC-10: programs by name, the current folder first
 @lite
 def test_claude_code_is_never_a_program_in_the_current_folder(tmp_path, monkeypatch):

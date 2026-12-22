@@ -1703,16 +1703,22 @@ def open_file(cfg, path, opener=None):
 def probe_ui(port, host="127.0.0.1", timeout=1.5):
     """What answers on the port: ("ecadlib", workspace) | ("ecadlib-team", None) | ("other", None) | (None, None).
     "ecadlib-team": an ecadlib this user has no key for (ecadlib.ui.access): another account's, on a shared computer.
-    ecadlib never answers without a key, so what does is another program, whatever it says (audit 2026-12-21, SEC-20)."""
+    ecadlib never answers without a key, so what does is another program, whatever it says (audit 2026-12-21, SEC-20),
+    and the key on file is sent only to the page that proves it has it (access.proof)."""
     import urllib.request, urllib.error
     from .ui import access as AC
-    head = AC.header_for(port)                              # this user's own running ecadlib: its key is on file
+    head, ask, url = AC.header_for(port), os.urandom(16).hex(), f"http://{host}:{port}/api/info"
     try:
         direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # never through a system proxy
-        req = urllib.request.Request(f"http://{host}:{port}/api/info", headers=head)
-        with direct.open(req, timeout=timeout) as r:
+        try:
+            with direct.open(urllib.request.Request(url, headers={AC.ASK: ask}), timeout=timeout):
+                return ("other", None)
+        except urllib.error.HTTPError as e:
+            if not head or e.headers.get(AC.PROOF) != AC.proof(head[AC.HEADER], ask):
+                raise
+        with direct.open(urllib.request.Request(url, headers=head), timeout=timeout) as r:
             data = json.loads(r.read().decode("utf-8"))
-        return ("ecadlib", data.get("workspace")) if head and isinstance(data, dict) and "workspace" in data else ("other", None)
+        return ("ecadlib", data.get("workspace")) if isinstance(data, dict) and "workspace" in data else ("other", None)
     except urllib.error.HTTPError as e:
         if e.code == 401 and AC.header_for(port) != head:   # it was just starting: its key is on file only now
             return probe_ui(port, host, timeout)

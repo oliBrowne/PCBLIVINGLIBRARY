@@ -440,7 +440,8 @@ def make_handler(ws: Workspace, access=None):
                 return False
             if (method == "GET" and (u.path in PAGES or u.path == "/hairline.js")) or access.allowed(self._key()):
                 return True
-            self._send(401, {"error": NO_KEY})
+            ask = self.headers.get(AC.ASK)                 # this user's own program: is it this ecadlib that answers?
+            self._send(401, {"error": NO_KEY}, headers={AC.PROOF: AC.proof(access.key, ask)} if ask else None)
             return False
 
         def _inside(self, path):
