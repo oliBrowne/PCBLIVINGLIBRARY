@@ -136,7 +136,11 @@ ecadlib eval compare out/eval/a out/eval/b                # pass rate and $/part
 `kicad`, which is the ground truth here). Whatever source answers, its `.kicad_mod` and `.SchLib` are scored
 (`ecadlib/eval/score.py`): pad count and numbers; pad 1 (A1) position, which catches mirrored and rotated parts;
 pitch (most common nearest-neighbour spacing); every pad's centre/size/drill; courtyard box; symbol pin numbers and
-names (every name must agree after normalising overbars and case, or be a known spelling of KiCad's). Positions are compared after centring both pad boxes, so a
+names (every name must agree after normalising overbars and case, or be a known spelling of KiCad's). A pin
+named with its alternate functions (`PTD1/KBI1_P1/FTM2_CH3`, KiCad's `PTD1`) counts only when one row of the datasheet
+prints its number and all of those names, and every other name agrees; the report then gives the result without that
+rule too. It needs the PDF's text: a `--replay` that does not have the read's exact PDF on hand scores such a part as
+without the rule. Positions are compared after centring both pad boxes, so a
 different origin is reported but does not fail. Tolerances (`--tol pos=0.05 size=0.10 pitch=0.01 courtyard=0.25
 pin1=0.25 drill=0.05`) are looser than `footprint-bench`'s because a datasheet's nominal dimensions differ a little
 from KiCad's. Thermal vias inside an exposed pad are ignored. The report (`report.md`, `report.json`) gives the pass

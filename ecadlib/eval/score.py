@@ -259,6 +259,49 @@ def one_of(ours, ref):
     return bool(o) and len(parts) > 1 and all(len(x) > 1 for x in parts) and o in parts
 
 
+MAX_JOINED = 8            # the most names one joined pin may carry: a port mux has eight places at most (Kinetis ALT0-ALT7)
+
+
+def _tokens(line):
+    """The names a line of the datasheet prints, as printed but for case and a bar (which the PDF's text rarely keeps): ours
+    carry it as ~{NMI}, or as Altium's N\\M\\I\\ when read back from a .SchLib."""
+    s = str(line or "").translate(OVERLINE).upper().replace("\\", "")
+    return [x.strip("(),;:") for x in re.split(r"[\s/]+", re.sub(r"~\{([^}]*)\}", r"\1", s)) if x.strip("(),;:")]
+
+
+def joined_pins(mine_pins, ref_pins, text):
+    """The pins whose name in our symbol is KiCad's joined by "/" to the pin's other functions (MKE02Z16VLD4: ours
+    PTD1/KBI1_P1/FTM2_CH3/SPI1_MOSI, KiCad's PTD1; NXP's Table 19 lists the functions in the port pin's row), checked
+    against the datasheet's text. A pin counts only when
+      - exactly one of its names is KiCad's name for that pin number, active low on both sides or on neither;
+      - every name is different, of two characters or more, and there are at most MAX_JOINED;
+      - none of the others is a name KiCad has on another pin only;
+      - one row of the datasheet prints the pin's number, then KiCad's name (a footnote mark, one digit, may be stuck
+        to it: PTD11 for PTD1) and every other name exactly.
+    The row's text rarely keeps a bar, so a wrong bar on one of the other functions is not seen. -> [pin number]"""
+    a, b = {str(n): str(s or "") for n, s in mine_pins or []}, {str(n): str(s or "") for n, s in ref_pins or []}
+    kicad = {n: {norm_name(x) for x in [s, *s.split("/")]} - {""} for n, s in b.items()}
+    rows = [t for t in map(_tokens, str(text or "").splitlines()) if len(t) > 2]
+    out = []
+    for n, ref in b.items():
+        r, segs = norm_name(ref), [x.strip() for x in a.get(n, "").split("/")]
+        if not r or "/" in ref.strip("/") or pad_or_nc(r) or not 2 <= len(segs) <= MAX_JOINED:
+            continue
+        own = [x for x in segs if norm_name(x) == r]
+        toks = [_tokens(x) for x in segs]
+        if len(own) != 1 or any(len(t) != 1 or len(t[0]) < 2 for t in toks) or len({t[0] for t in toks}) != len(toks):
+            continue
+        rest = [x for x in segs if x is not own[0]]
+        if active_low(own[0], segs) != active_low(ref, b.values()) \
+                or any(norm_name(x) in v for x in rest for m, v in kicad.items() if m != n):
+            continue
+        name, others = _tokens(own[0])[0], {_tokens(x)[0] for x in rest}
+        mark = re.compile(re.escape(name) + r"\d?")
+        if any(others <= set(t) and any(mark.fullmatch(x) and n.upper() in t[:i] for i, x in enumerate(t)) for t in rows):
+            out.append(n)
+    return out
+
+
 def opamp(ours, ref):
     """KiCad's op-amp and amplifier symbols name the inputs by their sign only and the rails V+ / V- (LM324Q, AD8231:
     "+", "V+", "V-"), where the maker names them 1IN+, VCC, GND. ours names KiCad's pin when it is a non-inverting

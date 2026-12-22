@@ -256,6 +256,28 @@ def printed_names(sc, mine_pins, ref_pins, text, tol=None):
     return True
 
 
+def joined_names(sc, mine_pins, ref_pins, text, tol=None):
+    """A pin named with its alternate functions counts as KiCad's port pin when the datasheet lists them in that pin's row
+    (score.joined_pins, MKE02Z16VLD4). Only for a symbol whose every other name agrees with KiCad's: the 80 % that is
+    enough elsewhere would let invented names ride along. The pins that needed it are kept in the field ("joined"), and
+    the summary gives the result without the rule beside the one with it. -> True when symbol_names is right that way."""
+    f = sc["fields"].get("symbol_names")
+    if not f or f["ok"] or f.get("moved") or f.get("inverted") or not sc["fields"].get("symbol_pins", {}).get("ok"):
+        return False
+    pins = S.joined_pins(mine_pins, ref_pins, text)
+    if not pins:
+        return False
+    ours = {str(n): v for n, v in mine_pins}
+    fixed = [(str(n), ours[str(n)] if str(n) in pins else v) for n, v in ref_pins]
+    if not S.score_symbol(mine_pins, fixed, dict(tol or {}, names=1.0)).get("symbol_names", {"ok": False})["ok"]:
+        return False
+    sc["fields"]["symbol_names"] = dict(f, ok=True, error="", joined=pins,
+                                        note=f"named with the functions the datasheet lists on {len(pins)} pins")
+    sc["pass"] = S.verdict(sc["fields"])
+    sc["errors"] = [x for x in sc["errors"] if x.split(":")[0] != "symbol_names"]
+    return True
+
+
 def apply_errata(sc, mine_pins, errata, ref_pins=None, tol=None):
     """A failing field that a checked erratum covers, with ours what the datasheet says, is scored right. Only an
     erratum that says what the datasheet has can be checked against our part: "ours": [[num, name], ...] on a symbol
@@ -869,7 +891,12 @@ def summarize(rows):
                # of the parts built, the share that is right: unverified ones count against it (not proved right)
                "precision": round(sum(r in right_rows for r in built) / len(built), 4) if built else None,
                "not_run": sum(not_run(r) for r in rows), "cases": len(rows)}
-    return {"cross_check": dict(sorted(cc.items())), "overall": agg(rows), "maker_land": maker, "pad_match": pm, "headline": head,
+    # right only by the joined-name rule (joined_names): the result without it, so earlier runs stay comparable
+    jn = {r["id"]: r["fields"]["symbol_names"] for r in right_rows if (r["fields"].get("symbol_names") or {}).get("joined")}
+    joined = {"right_without": len(right_rows) - len(jn),
+              "parts": {k: {"joined": len(f["joined"]), "named": f["named"], "share": round(len(f["joined"]) / f["named"], 4)}
+                        for k, f in sorted(jn.items())}}
+    return {"joined_names": joined, "cross_check": dict(sorted(cc.items())), "overall": agg(rows), "maker_land": maker, "pad_match": pm, "headline": head,
             "outcome": outcome,
             "failures": dict(sorted(fails.items(), key=lambda kv: -len(kv[1]))), "datasheet_pins": dict(sorted(pins.items())),
             "answer_prompt_versions": pv,
@@ -881,6 +908,17 @@ def summarize(rows):
             "with_datasheet": agg([r for r in rows if not no_datasheet(r)]), "shared_footprints": {"cases": len(shared), "failing": sum(not r["pass"] for r in shared)}, "families": {k: agg(v) for k, v in sorted(fams.items())},
             "by_source": {k: agg(v) for k, v in sorted(srcs.items())},
             "fields": {k: {"ok": a, "of": b} for k, (a, b) in sorted(fields.items())}}
+
+
+def joined_line(s):
+    """The report's line on the parts right only by the joined-name rule, or "" when there are none."""
+    j = s.get("joined_names") or {}
+    if not j.get("parts"):
+        return ""
+    return (f"**{j['right_without']}/{s['overall']['cases']} without the joined-name rule** (scorer change of 2026-12-22; "
+            "compare this number with earlier runs). Right only with it, pins named with the functions the datasheet "
+            "lists for them where KiCad gives the port name alone: "
+            + ", ".join(f"{k} ({v['joined']} of {v['named']} names)" for k, v in j["parts"].items()) + ".")
 
 
 def per_run_cap(rules, given=None):
@@ -1050,6 +1088,7 @@ def run(set_name="kicad-v1", out="out/eval/run", limit=None, model=None, record=
         sc = S.score(mine, ref, sym_pins, ref_pins, tol)
         errata = apply_errata(sc, sym_pins, erratas.get(c["mpn"]), ref_pins, tol)
         printed_names(sc, sym_pins, ref_pins, (reader.used.get(c["mpn"]) or {}).get("text"), tol)
+        joined_names(sc, sym_pins, ref_pins, (reader.used.get(c["mpn"]) or {}).get("text"), tol)
         tin, tout, cost, how = _cost(reader.used.get(c["mpn"]), reader.model, not reader.estimate_only)
         src = ((it.get("source") or {}).get("footprint") or "none").split(":")[0]
         used = reader.used.get(c["mpn"]) or {}
@@ -1216,6 +1255,8 @@ def report_md(rep):
     md = [f"# Accuracy: {m['set']} (v{m['set_version']})", "", head.rstrip(), "",
           f"Model {m['model']}, sources {', '.join(m['sources'])}, mode {m['mode']}. {m['cases']} parts in {m['wall_s']} s "
           f"({m['wall_s_per_part']} s per part); {o['tokens_in']} tokens in / {o['tokens_out']} out; " + cost, ""]
+    if joined_line(s):
+        md += [joined_line(s), ""]
     if m.get("prompt_version"):
         old = {k: v for k, v in (s.get("answer_prompt_versions") or {}).items() if k != m["prompt_version"]}
         md += [f"Prompt version {m['prompt_version']} (reader schema and instructions), cross-check {m.get('crosscheck_version', '-')}"
