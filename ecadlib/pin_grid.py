@@ -538,6 +538,29 @@ def same_name(want, row, loose, names, signed=True):
     return False
 
 
+_BRACKET = re.compile(r"^[^()]*[A-Za-z][^()]*\([A-Za-z][\w/]*\)$")
+
+
+def _opened(row):
+    """The row with a second function printed in brackets or behind 'or' set out by slashes, as symbols write it ('/WP
+    (IO2)' -> '/WP/IO2'; '/HOLD or /RESET (IO3)' -> three functions, a slash behind 'or' read as the active-low mark
+    it is). None for a cell without such a bracket ('NC (1)')."""
+    words = [w for ln in row["name"] for w in ln]
+    if not _BRACKET.match(_name_text(row)):
+        return None
+    out = []
+    for w in words:
+        t, over = w["text"], (tuple(w["over"]) + (False,) * len(w["text"]))[:len(w["text"])]
+        if t.lower() == "or" and out:
+            out.append({**w, "text": "/", "barred": False, "over": ()})
+            continue
+        if t.startswith("/") and out and out[-1]["text"] == "/":
+            t, over = t[1:], (True,) * (len(t) - 1)
+        keep = [("/" if c == "(" else c, o) for c, o in zip(t, over) if c != ")"]
+        out.append({**w, "text": "".join(c for c, _ in keep), "over": tuple(o for _, o in keep)})
+    return {**row, "name": [out]}
+
+
 def _some_functions(want, row):
     """Does a library symbol name some of the functions a pin's cell prints a line each, the first one first and each
     marked as printed ('P0.14' for 'P0.14' over 'TRACEDATA[3]', 'P0.21/~{RESET}' for 'P0.21' over 'nRESET')? A
@@ -810,6 +833,9 @@ def _against(t, k, got, pads, by, ep, pins, part, drawn, nets=None, blank=True):
                 wrong.append((n, nm, series[n]))
             ranged.append((n, nm))
             continue
+        if not same_name(nm, row, loose, names):
+            out = _opened(row)
+            row = out if out and same_name(nm, out, loose, names) else row
         if not same_name(nm, row, loose, names) and not (not blank and _some_functions(nm, row) and names_once(nm)):
             wrong.append((n, nm, _name_text(row)))
             continue

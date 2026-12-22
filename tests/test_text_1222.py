@@ -265,3 +265,21 @@ def test_a_pad_sentence_that_is_another_packages():
     assert _status(SOT5, page, package=("SOT-23-5",)) == "agreed"      # a package that is never made with a pad
     assert _status(wdfn, page, package=("WDFN-6-1EP_2x2mm",)) != "agreed"      # its pad is missing from the symbol
     assert _status(wdfn + [("7", "GND")], page, package=("WDFN-6-1EP_2x2mm",)) == "agreed"
+
+
+FLASH = [("1", "~{CS}"), ("2", "DO/IO_{1}"), ("3", "~{WP}/IO_{2}"), ("4", "GND"), ("5", "DI/IO_{0}"), ("6", "CLK"),
+         ("7", "~{HOLD}/~{RESET}/IO_{3}"), ("8", "VCC")]
+FLASH_ROWS = [("1", "/CS", "Select"), ("2", "DO (IO1)", "Data"), ("3", "/WP (IO2)", "Protect"), ("4", "GND", "Ground"),
+              ("5", "DI (IO0)", "Data"), ("6", "CLK", "Clock"), ("7", "/HOLD or\n/RESET (IO3)", "Hold"), ("8", "VCC", "Supply")]
+
+
+def test_a_second_function_in_brackets_or_behind_or():
+    if not _has_pdfium():
+        return
+    page = _grid(("PIN NO.", "PIN NAME", "FUNCTION"), FLASH_ROWS, (60, 130, 200))
+    assert _status(FLASH, page) == "agreed"
+    for n, name in (("2", "DO/IO_{2}"), ("3", "WP/IO_{2}"), ("3", "~{WP}/~{IO2}"), ("5", "~{DI}/IO_{0}"),
+                    ("7", "~{HOLD}/RESET/IO_{3}"), ("7", "HOLD/~{RESET}/IO_{3}"), ("7", "~{HOLD}/IO_{3}")):
+        assert _status(_rename(FLASH, n, name), page) != "agreed", name
+    for a, b in (("2", "5"), ("3", "7"), ("1", "6")):
+        assert _status(_swap(FLASH, a, b), page) != "agreed"
