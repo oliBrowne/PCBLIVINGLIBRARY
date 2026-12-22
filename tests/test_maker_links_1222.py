@@ -170,6 +170,12 @@ def test_a_notice_bound_in_front_of_the_parts_datasheet_keeps_it():
     assert D.other_document(["RoHS Certificate of Compliance\n", SHEET], mpn)     # a certificate is refused whatever follows
 
 
+def test_a_reel_code_after_a_comma_is_not_the_part():
+    page = ["TOSHIBA Field Effect Transistor SSM3K15AMFV Load Switching Applications 2.5 V drive, low on-resistance"]
+    assert D.mentions_part(page, "SSM3K15AMFV,L3F") is True and D.mentions_part(page, "SSM3K15AMFV,L3F(T") is True
+    assert D.mentions_part(page, "SSM3K16FU,LF") is False and D.mentions_part(page, "BSS138BK,215") is False
+
+
 # ---------------------------------------------------------------- 5. Maxim's land patterns at Analog Devices
 def test_a_maxim_land_pattern_is_tried_in_analog_devices_folders():
     old = "https://pdfserv.maximintegrated.com/land_patterns/{}.PDF"

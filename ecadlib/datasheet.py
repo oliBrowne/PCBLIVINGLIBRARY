@@ -4857,8 +4857,8 @@ def mentions_part(texts, mpn, short=False, whole=False):
     no minimum length of text. whole: the whole MPN only, never a shorter prefix of it (a package document found by
     search: "S13B" of S13B-EH is in every JST series' S13B-xx part, "KBU4" of KBU4A in a tray table)."""
     main = re.split(r"[#/]", str(mpn or "").strip().upper())[0]                         # #PBF, /NOPB tails off
-    base = re.sub(r",\s*\d{3}$", "", main)         # Nexperia / NXP packing code (74LVC1G04GW,125; BAS16,215): the
-    #   sheet prints 74LVC1G04GW, never the reel; its 3 digits were taken for the part number's numeric core (2026-11-19).
+    base = re.sub(r",\s*(?:\d{3}|[A-Z][A-Z0-9(]{0,5}\)?)$", "", main)   # Nexperia / NXP packing code
+    #   (74LVC1G04GW,125; BAS16,215), Toshiba's (SSM3K15AMFV,L3F): the sheet prints 74LVC1G04GW, never the reel; its 3 digits were taken for the part number's numeric core (2026-11-19).
     #   Only when a part number with digits is left: else "can't tell" (None) would let any PDF through (ABCD,123)
     if base != main and len(re.sub(r"[^A-Z0-9]", "", base)) >= 4 and re.search(r"\d", base):
         main = base
@@ -4953,7 +4953,7 @@ NOTICE = re.compile(r"\b(?:product|process)\s+(?:change|discontinuation)\b|\bcha
 NEVER_DATASHEET = re.compile(NOTICE.pattern + "|" + COMPLIANCE, re.I)
 
 
-TITLED = re.compile(r"^(?:[\w+./,-]+\s+){0,4}data\s?sheet$", re.I)          # a title line: "ICM-42688-P Datasheet"
+TITLED = re.compile(r"^(?=.*\d)(?:[\w+./,-]+\s+){1,4}data\s?sheet$", re.I)   # a part's title line: "ICM-42688-P Datasheet"
 BEHIND_NOTICE = 3                                      # pages looked at for the datasheet behind a one or two page notice
 SHEET_HEADS = (r"features|(?:general |product )?description|applications?|standard specifications?|"
                r"electrical characteristics|absolute maximum ratings|pin (?:configuration|description)s?")

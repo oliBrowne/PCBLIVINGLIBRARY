@@ -22,6 +22,7 @@ a minor release may change command-line options and file formats.
   Internet Archive's copy of the part's own link, and a read of it says so and is held for a person.
 - A datasheet is no longer refused as a change notice because its legal text names one (ICM-42688-P) or because a
   notice is bound in front of it (Abracon's ASTMHT).
+- Toshiba's reel code after a comma (SSM3K15AMFV,L3F) is no part of the number a datasheet must name.
 - Maxim's land pattern documents are also looked for in Analog Devices' own folders.
 
 ## [0.4.2] - 2026-12-21
