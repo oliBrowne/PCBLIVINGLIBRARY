@@ -308,7 +308,9 @@ def land_turn(first, second):
     True as read, False a quarter turned, None when they do not tell. The pads of a no-lead part end at the body's edge
     or a little (LAND_PAST) outside it, across the left and right pins and across the top and bottom ones; the numbers
     say which pins those are, so the drawing's own way up does not matter. An exposed pad oblong on a square body is
-    not told by it."""
+    not told by it. True settles the part, so the other way round must be impossible, not only less usual (review
+    2026-12-22: a DFN 2.0 across its rows, read 3.0, on a land reaching 0.61 mm past each side was called right): the
+    pads end well inside that body's edge (LAND_SHORT), or lie wholly outside it and touch no terminal."""
     pads, sides_ = second.get("pad_layout"), [set(r) for r in first.get("built_sides") or ()]
     body = [first.get(k) for k in ("body_length", "body_width")]
     if not pads or None in body or len(sides_) not in (2, 4) or abs(body[0][0] - body[1][0]) <= 0.2:
@@ -325,15 +327,21 @@ def land_turn(first, second):
             return None
         mid = lambda us, i: sum(u[i] for u in us) / len(us)
         i = 1 if abs(mid(a, 1) - mid(b, 1)) >= abs(mid(a, 2) - mid(b, 2)) else 2      # the axis the two rows lie apart on
-        got.append((max(u[i] + u[i + 2] / 2 for u in a + b) - min(u[i] - u[i + 2] / 2 for u in a + b), i))
+        lo, hi = (a, b) if mid(a, i) < mid(b, i) else (b, a)
+        got.append((max(u[i] + u[i + 2] / 2 for u in a + b) - min(u[i] - u[i + 2] / 2 for u in a + b), i,
+                    min(u[i] - u[i + 2] / 2 for u in hi) - max(u[i] + u[i + 2] / 2 for u in lo)))
     if len(got) == 2 and got[0][1] == got[1][1]:
         return None
     fits = lambda dims: all(d - 0.1 <= g[0] <= d + LAND_PAST for g, d in zip(got, dims))
     as_read, turned = fits((L, W)), fits((W, L))
-    return None if as_read == turned else as_read
+    if as_read == turned:
+        return None
+    never = any(g[0] <= d - LAND_SHORT or g[2] >= d - 0.1 for g, d in zip(got, (W, L)))
+    return None if as_read and not never else as_read
 
 
 LAND_PAST = 1.2     # mm: how far, both ends together, a no-lead land reaches past the body
+LAND_SHORT = 0.3    # mm: ... and how far it never ends inside it, both ends together
 
 
 def pads_read(spec):
@@ -767,7 +775,8 @@ def numbers_free(first, second):
 
 POLAR_PART = re.compile(r"(?<![A-Za-z])(?:LEDs?|diodes?|zener|schottky|rectif\w*|TVS|ESD|photo\w*|laser|varactor|"
                         r"polar\w*|anode|cathode|batter\w*|microphone|speaker|magnetic|indicator|driver|"
-                        r"buzzer|sounder)(?![A-Za-z])", re.I)
+                        r"buzzer|sounder|zen\w*|regulators?|emitters?|IREDs?|VCSELs?|cells?|electret|mic|rect|suppressors?|supercap\w*|"
+                        r"ultracap\w*|EDLC|thyristor|motor|lamp|fan)(?![A-Za-z])", re.I)
 
 
 def polar_part(job, res):

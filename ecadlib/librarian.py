@@ -3440,7 +3440,6 @@ class Run:
             lands = [(r, K.load_footprint(r, self.http)[0], "the part search's device package" if r == named else
                       "the crystal size code in the part number" if r == size else "named after the MPN's series")
                      for r in refs]
-            lands = [x for x in lands if x[0] != size or upright_fit(built, x[1])]
         except Exception as e:
             st["tried"].append(f"kicad: the series land check could not be made ({type(e).__name__})")
             return res
@@ -5516,6 +5515,11 @@ def read_land_agrees(built, text, groups=None):
     return same, how
 
 
+# a KiCad library of parts whose row of pins may not be counted from the other end though its pads look the same turned
+# half round (the wire or the mating part goes in on one side); a bare pin row or socket is the same part turned
+TWO_ENDS = re.compile(r"(?:Connector(?!_Pin(?:Header|Socket)_)|TerminalBlock)[^:]*:", re.I)
+
+
 def series_land_check(cc, built, lands, groups=None):
     """cc: a read's cross-check record (self-checked or unchecked); built: the .kicad_mod text built from the read's
     land; lands: [(ref, .kicad_mod text)] of KiCad's lands for the part's series -> (record, ref, how) with the first
@@ -5534,7 +5538,9 @@ def series_land_check(cc, built, lands, groups=None):
         joined = same and not lands_agree(built, text, holes=True)[0]   # agreed by the pads KiCad's numbers join
         if same and not str(ref).startswith("Inductor_SMD:") and "device package" not in str(why[0] if why else "") \
                 and lands_agree(built, text)[0]:      # (not grouped_lands_agree's: other pad numbers, turns asked there)
-            same = housed_alike(built, text)[0]
+            same = housed_alike(built, text, TWO_ENDS.match(str(ref)))[0]
+        if same and str(ref).startswith("Crystal:"):  # whatever named the land: the size code, the series, the search
+            same = upright_fit(built, text)
         if same:
             rec = {"source": "kicad land", "against": f"KiCad's {ref} ({why[0] if why else 'named after the MPN series'})",
                    "status": "agreed", "compared": ["land"], "agreed": ["pads"], "disagreed": [], "not_compared": [],
@@ -5814,15 +5820,9 @@ def holes_agree(a, b):
     if not fits:
         return False, elsewhere or f"pads or holes differ by more than {LAND_POS_TOL} mm"
     turn, worst = fits[0]
-    alike = lambda h: max(abs(h[0] - hb[0]), abs(h[1] - hb[1])) <= 2 * BODY_TOL and \
-        max(abs(h[2] - hb[2]), abs(h[3] - hb[3])) <= 2 * BODY_SIZE_TOL
-    for more in range(1, 4):                           # KiCad's holes turned onto themselves: the housing must tell,
-        B, hk = _quarter_turns(pb, hb, more)           # KiCad's and the read's, each by a clear margin
-        if _pads_fit(B, pb, True, numbered=False, slack=2.0) is None:
-            continue
-        if alike(hk) or alike(_quarter_turns(pa, ha, (turn + more) % 4)[1]):
-            return False, (f"the holes look the same turned {more * 90} degrees and so does the housing: they do "
-                           "not tell which way round the land goes")
+    looks = _looks_turned(pa, ha, pb, hb, turn, True)  # KiCad's holes turned onto themselves: the housing must tell
+    if looks:
+        return False, looks
     other = _pitch_differs(_quarter_turns(pa, ha, turn)[0], pb)
     if other:
         return False, other
@@ -5861,11 +5861,14 @@ def _pitch_differs(pa, pb):
     return None
 
 
-def housed_alike(a, b):
+def housed_alike(a, b, ends=False):
     """Two lands that lands_agree calls the same also carry their housing the same way round: at a turn where every
     pad fits, the courtyards' centres sit within BODY_TOL of each other about the pads -> (True, '') or (False, why).
     For a part with an end that matters (a connector, a relay) on pads that look the same turned half round: a read
-    that numbers the pads from the wrong end fits KiCad's land turned, with its housing on the other side."""
+    that numbers the pads from the wrong end fits KiCad's land turned, with its housing on the other side. A housing
+    longer one way lies the same way too. ends (a connector): where the pads look the same turned, the housing must tell
+    the two ways apart by a clear margin, KiCad's and the read's, as holes_agree asks: a terminal block's housing 0.25 mm
+    off its pins' middle fitted counted from either end (review 2026-12-22)."""
     try:
         (pa, ha), (pb, hb) = _land_parts(a), _land_parts(b)
     except Exception as e:
@@ -5874,9 +5877,30 @@ def housed_alike(a, b):
         return False, "no housing drawn to tell which way round the land goes"
     for turn in range(4):
         A, h = _quarter_turns(pa, ha, turn)
-        if _pads_fit(A, pb, False) is not None and max(abs(h[0] - hb[0]), abs(h[1] - hb[1])) <= BODY_TOL:
-            return True, ""
+        if _pads_fit(A, pb, False) is None or max(abs(h[0] - hb[0]), abs(h[1] - hb[1])) > BODY_TOL:
+            continue
+        long_, kicad = h[2] - h[3], hb[2] - hb[3]
+        if long_ * kicad < 0 and min(abs(long_), abs(kicad)) > 0.2:
+            continue                                   # a 2.5 x 2.0 body lying 2.0 x 2.5
+        if ends and (looks := _looks_turned(pa, ha, pb, hb, turn, False)):
+            return False, looks
+        return True, ""
     return False, "the pads agree, but the housing sits another way round about them"
+
+
+def _looks_turned(pa, ha, pb, hb, turn, by_hole):
+    """KiCad's pads (pb, hb: _land_parts) lie on themselves turned by some quarters, numbers aside, and its housing or
+    the read's (pa, ha, which fit KiCad's at turn) does not tell the two ways apart by a clear margin -> why, else ''."""
+    alike = lambda h: max(abs(h[0] - hb[0]), abs(h[1] - hb[1])) <= 2 * BODY_TOL and \
+        max(abs(h[2] - hb[2]), abs(h[3] - hb[3])) <= 2 * BODY_SIZE_TOL
+    for more in range(1, 4):
+        B, hk = _quarter_turns(pb, hb, more)
+        if _pads_fit(B, pb, by_hole, numbered=False, slack=2.0) is None:
+            continue
+        if alike(hk) or alike(_quarter_turns(pa, ha, (turn + more) % 4)[1]):
+            return (f"the {'holes' if by_hole else 'pads'} look the same turned {more * 90} degrees and so does the "
+                    "housing: they do not tell which way round the land goes")
+    return ""
 
 
 def rest_after_name(mpn, name):
@@ -5971,10 +5995,11 @@ def diode_land_numbering(sym_lib, pins, land):
 def powerpak_so8_fits(case, device, land, pins):
     """A part search's case and device package that are both exactly 'PowerPAK SO-8' and KiCad's PowerPAK_SO-8_Single:
     the words do not say single or dual, but the symbol KiCad drew for this very part does: five pins, 1-3 the source,
-    4 the one gate, 5 the drain. 'PowerPAK SO-8 Dual', 'SO-8L', '1212-8' and a symbol with two gates: False."""
+    4 the one gate, 5 the drain. The names are those words or letters
+    whole ('GND' is no gate). 'PowerPAK SO-8 Dual', 'SO-8L', '1212-8' and a symbol with two gates: False."""
     from .eval.score import norm_name
     plain = lambda t: bool(re.fullmatch(r"(?i)PowerPAK\W{0,2}\s*SO-?8", str(t or "").strip()))   # (PowerPAK® SO-8)
-    names = {str(n): norm_name(nm)[:1] for n, nm in pins or ()}
+    names = {str(n): {"SOURCE": "S", "GATE": "G", "DRAIN": "D"}.get(norm_name(nm), norm_name(nm)) for n, nm in pins or ()}
     return land == "PowerPAK_SO-8_Single" and plain(case) and plain(device) and len(pins or ()) == 5 and \
         names == {"1": "S", "2": "S", "3": "S", "4": "G", "5": "D"}
 
@@ -6831,7 +6856,9 @@ def table_doubt(res):
     return next((str(r) for r in (res or {}).get("needs_review") or () if HL.TABLE_OFF in str(r)), None)
 
 
-BOTTOM_VIEW = re.compile(r"(?i)\bbottom\s*(?:side\s*)?view\b|\bview(?:ed)?\s*(?:from\s*)?(?:the\s*)?(?:bottom|below|underside)\b")
+_BELOW = r"(?:bottom|btm|below|under(?:side|neath)?|back(?:side)?|rear|reverse|(?:solder(?:ing)?|terminals?|electrodes?)[\s-]*side)"
+BOTTOM_VIEW = re.compile(rf"(?i)\b{_BELOW}[\s-]*(?:side[\s-]*)?views?\b|\bview(?:ed)?\b[\s:-]*(?:from|of|on)?\s*(?:the\s*)?{_BELOW}\b|"
+                         r"\b(?:seen|looking|as seen)\s+(?:up\s+)?(?:from|at)\s+(?:the\s+)?" + _BELOW + r"\b")
 
 
 def mirror_doubt(res, job):
@@ -6861,8 +6888,11 @@ def mirror_doubt(res, job):
         other = F.build(dict(spec, pad_table=table))[0]
         if any(FC.CLOCKWISE in m for _, _, m in FC.check(other)) or FC.row_and_tab_turn(other, same) is not None:
             return None                               # the numbering rule reads this land, and passed it as it is
-        seen = [p for p, t in sorted(PT.page_texts(job.get("data")).items()) if BOTTOM_VIEW.search(str(t or ""))] \
-            if job.get("data") else []
+        texts = PT.page_texts(job.get("data")) if job.get("data") else {}
+        seen = [p for p, t in sorted(texts.items()) if BOTTOM_VIEW.search(str(t or ""))]
+        if job.get("data") and not any(str(t or "").strip() for t in texts.values()):
+            return ("the PDF has no text to tell whether its drawing is a bottom view (a mirrored land): compare pad 1's "
+                    "place with the drawing's top view")
     except Exception as e:                            # noqa: BLE001 -- a check that breaks releases nothing
         return f"the check for a mirrored land could not run ({type(e).__name__})"
     return (f"PDF page {seen[0]} prints a bottom view, and nothing in the pad numbers tells whether the land was read "
