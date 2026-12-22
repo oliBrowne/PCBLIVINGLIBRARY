@@ -1858,15 +1858,19 @@ NOT_ITS_SHEET = re.compile(
     rf"|\b(?:requested|exact|full|ordered|this|the) {_PART}[^.;]{{0,60}}?\b{_NO}(?: \w+){{0,2}}? (?:appear\w*|listed|named|mentioned|found|covered|included|contained|present|decoded|identified|in (?:it|(?:the|this|any) (?:\w+ ){{0,3}}?(?:table|list|{_SHEET})))\b"
     rf"|\b(?:does not|doesn['\u2019]t|do not|don['\u2019]t) (?:name|list|mention|cover|contain|include|describe|show)(?: (?:the|this))?(?: (?:requested|exact|full|ordered))? {_PART}"
     rf"|\b(?:no|none of the) {_DRAWN}[^.;,]{{0,20}}? (?:names?|lists?|mentions?|covers?|shows?) (?:the|this)(?: (?:requested|exact))? {_PART}"
-    rf"|\b(?:instead of|rather than) (?:for )?(?:this|the requested) {_PART}", re.I)
+    rf"|\b(?:instead of|rather than) (?:for )?(?:this|the requested) {_PART}"
+    #   ... in other words: 'I could not find it', 'missing from this sheet', 'no mention of it', 'is absent', 'the ZZ7700 datasheet, not this part'
+    rf"|\b(?:could not|couldn['\u2019]t|cannot|can['\u2019]t|did not) (?:find|locate) (?:this|the) {_PART}|\bno mention of (?:this|the) {_PART}"
+    rf"|\b(?:this|the) {_PART} (?:is|was) (?:missing|absent)\b|\b(?:appears?|seems?) to be (?:the|a) {_SHEET} (?:of|for) (?!(?:the )?this {_PART})"
+    rf"|\b{_SHEET}, not (?:for |of |that of )?(?:this|the) {_PART}|\bpin ?out is that of (?!(?:the )?this {_PART})", re.I)
 #   which package, variant or drawing is this part's is not known
 WHICH_UNKNOWN = re.compile(
     r"\b(?:cannot|can ?not|could not|can['\u2019]t|couldn['\u2019]t)\b[^.;,]{0,30}?\b(?:match(?:ed)?|tell|told|determined?|decided?|identif(?:y|ied)|confirm(?:ed)?|verif(?:y|ied))\b"
     r"|\b(?:unclear|unknown|not (?:clear|known|stated|said|sure|certain)|ambiguous)\b[^.;,]{0,20}? (?:which|what|whether)\b"
-    r"|\bwhich\b[^.;,]{0,60}?\b(?:unclear|unknown|not (?:clear|known|stated|said))\b", re.I)
+    r"|\bwhich\b[^.;,]{0,60}?\b(?:unclear|unknown|not (?:clear|known|stated|said))\b|\b(?:package|outline|variant|case|body) (?:may|might|could) be [^.;,]{1,30} or \w", re.I)
 _CHOICE = re.compile(r"\b(?:packages?|variants?|versions?|suffix|codes?|part numbers?|outlines?|drawings?|land patterns?|pin ?outs?|pins? 1|polarity)\b", re.I)
 #   a value it made up or could not read; one it took for granted (that only of the pads, the pins or the package by name)
-MADE_UP = re.compile(r"\bguess(?:ed|es|work|ing)?\b|\bestimat(?:ed?|es|ions?|ing)\b|\bfrom (?:my |general |prior )?(?:memory|knowledge|experience)\b|\beye-?ball\w*"
+MADE_UP = re.compile(r"\b(?:may|might|could) be (?:mirrored|reversed|swapped)\b|\bborrowed\b|\btypical ipc\b|\bipc (?:default|nominal|typical)\b|\bguess(?:ed|es|work|ing)?\b|\bestimat(?:ed?|es|ions?|ing)\b|\bfrom (?:my |general |prior )?(?:memory|knowledge|experience)\b|\beye-?ball\w*"
                      r"|\bscaled (?:from|off)\b|\bmeasured (?:off|from|on|in) the (?:drawing|picture|image|figure|page|scan)\b|\b(?:low|no|little) confidence\b"
                      r"|\bnot (?:confident|certain|sure)\b|\bunsure\b|\buncertain\b|\b(?:not|un)[ -]?(?:clearly )?(?:readable|legible)\b|\billegible\b"
                      r"|\b(?:cannot|can ?not|could not|can['\u2019]t|couldn['\u2019]t) (?:be )?(?:read|made out)\b|\bblurr(?:ed|y)\b", re.I)
@@ -1883,6 +1887,9 @@ _NOT_DONE = re.compile(r"\b(?:rather than|instead of|not|never|no|nothing(?: (?:
 _BY_MAKER = re.compile(r"\s*(?:\w+\s+){0,2}?by (?:the )?(?:maker|manufacturer|vendor|supplier|datasheet)\b", re.I)
 _UNUSED = re.compile(r"\b(?:not (?:used|reported|taken|needed)|unused|ignored|skipped|left (?:out|blank|empty)|omitted|disregarded)\b", re.I)
 _SENTENCE = re.compile(r"(?<=[a-z0-9)\]'\"\u2019])[.!?]\s+(?=[A-Z(\"'\u2018\u201c])|;\s+|\n+")
+#   a number listed only with its lead-free letter or its reel, and a symbol's own layout, are no doubt either
+_TWIN = re.compile(r"\bwithout (?:the|its|an?) \W?\w{1,4}\b|\bseparately\b", re.I)
+_LAYOUT = re.compile(r"\b(types?) and (?:pin )?(?:sides?|directions?)\b", re.I)
 _CLAUSE = re.compile(r"(?<!\d),|,(?!\d)|[;:()]|\s-+\s|\b(?:and|but|so|because|since|while)\b", re.I)
 
 
@@ -1895,11 +1902,11 @@ def read_doubt(text, part=None):
     own = own and re.compile(r"(?:\b(?:(?:the |this )?(?:requested |exact )?(?:part|device)(?: number)? ))?(?<![A-Za-z0-9])(?:" + own
                              + r")(?![A-Za-z0-9])", re.I)
     for said in filter(None, _SENTENCE.split(" ".join(str(text or "").split()))):
-        s = own.sub("this part", said) if own else said    # ("the requested part XYZ500 does not": 'this part does not')
+        s = _LAYOUT.sub(r"\1", own.sub("this part", said) if own else said)   # ("the requested part XYZ500 does not": 'this part does not')
         quote = lambda m: said if len(said) < 240 else "..." + said[max(0, m.start() - 90):m.end() + 140] + "..."
         unused = _UNUSED.search(s)
         m = NOT_ITS_SHEET.search(s)
-        if m and not unused:
+        if m and not unused and not _TWIN.search(s[m.start():m.end() + 12]):
             return "part", quote(m)
         m = WHICH_UNKNOWN.search(s)
         if m and _CHOICE.search(s) and not unused:

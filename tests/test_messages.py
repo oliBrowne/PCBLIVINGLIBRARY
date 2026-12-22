@@ -261,6 +261,9 @@ EXAMPLES = {
     "librarian.source_package_clash": "footprint: the land built is SOT-23-5 but the part search package names SC-70-5 "
                                       "('SC-70-5'): check which package the part has",
     "bom.default_not_written": "default not written: Voltage Rating '50V' ([parameters.defaults]), because 'CAP CER 0.1UF 16V X7R 0402' names another value",
+    "librarian.own_land_no_land": "footprint: your own footprint MYSO was not compared with a standard package: the BOM description names one "
+                                  "('IC THING 8VSSOP'), but ecadlib has no land of it that yours (9 pads at 0.5 mm pitch, 2.80 x 1.50 mm "
+                                  "between the outer ones) can be compared with",
     "librarian.own_land_not_compared": "footprint: your own footprint MYCONN was not compared with a standard package: neither the "
                                        "BOM line, the part search nor the part number names one that ecadlib has a land for",
     "librarian.own_direction_unchecked": "footprint: the direction was not checked: your own symbol calls pin 1 A and pin 2 K, and your "

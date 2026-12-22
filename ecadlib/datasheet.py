@@ -5519,22 +5519,26 @@ def only_compared(texts, mpn):
     from . import package_text as PX, pin_text as PT
     texts = [PX.norm_line(t or "") for t in texts or ()]
     key, sheet, head = re.sub(r"[^A-Z0-9]", "", str(mpn or "").upper()), PX.Sheet((), mpn), PT._running_head(dict(enumerate(texts, 1)))
-    names, said, other = (lambda t: mentions_part([t], mpn, short=True)), "", ""
+    names, said, other, heads = (lambda t: mentions_part([t], mpn, short=True)), "", "", set()
+    begin = lambda t: re.match(r"[A-Z]*", t).group()
     for i, t in enumerate(texts):
         lines = [" ".join(x.split()) for x in t.splitlines() if x.strip()]
         for k, ln in enumerate(lines):
             top, cross = i == 0 and k < 6 or ln in head, PX._CROSS.search(" ".join(lines[max(0, k - 3):k + 1]))
             if not names(ln):
                 for _, o in sheet.others(ln) if top and not cross else ():
-                    o = re.sub(r"[^A-Z0-9]", "", o.upper())      # (one of this family: a wildcard, four characters alike)
-                    if "X" in o[1:] and re.search(o.replace("X", "."), key) or any(
-                            o[j:j + 4] in key and re.search(r"\d", o[j:j + 4]) for j in range(len(o) - 3)):
+                    o = re.sub(r"[^A-Z0-9]", "", o.upper())      # (one of this family: a wildcard, four characters alike that
+                    if "X" in o[1:] and re.search(o.replace("X", "."), key) or any(     # begin one of the two: ZZ8002 is XAM8002's clone)
+                            o[j:j + 4] in key and re.search(r"\d", o[j:j + 4]) and (j == 0 or key.startswith(o[j:j + 4])) for j in range(len(o) - 3)):
                         return ""
                     other = other or o
+                    heads.add(o)
                 continue
             before = next((ln[:m.start()] for m in re.finditer(r"\S+", ln) if names(m.group())), "")
             beside = cross or _SPOKEN_OF.search(before)
-            if not beside and (top or not (sheet.others(ln) or sheet.speaks(ln) or len(ln.split()) == 1)):
+            table = {re.sub(r"[^A-Z0-9]", "", o.upper()) for _, o in sheet.others(ln)}      # (a column a part: 'SS32 SS33 SS34 .. SS39')
+            if not beside and (top or any(begin(o) == begin(key) != "" for o in table & heads) or
+                               not (table or sheet.speaks(ln) or len(ln.split()) == 1)):
                 return ""
             said = said or ln
     return f" as its own part: it is headed {other} and says {said[:100]!r}" if said and other else ""
@@ -5738,7 +5742,9 @@ def sibling_sheet(texts, mpn):
         return lead or whole(key) in tok
     ranges = re.compile(r"\b[A-Z]+\d+[A-Z]*(?:\s*[-\u2013\u2014]\s*|\s+(?:THRU|TO)\s+)[A-Z]*\d+")
     toks = [t for ln in lines for t in re.findall(r"[A-Z0-9]+", ln) if re.search(r"[A-Z]", t) and re.search(r"\d{3}", t)]
-    if any(names(t) for t in toks) or any(mentions_part([m.group()], mpn, short=True)
+    listed = [m.group(1)[:-len(d)] + d for ln in lines for m in re.finditer(r"\b([A-Z]+[A-Z0-9]*?\d+)((?:/\d+[A-Z]?)+)", ln)
+              for d in re.findall(r"\d+", m.group(2)) if len(d) < len(m.group(1))]     # 'ATTINY1614/1616/1617', 'MCP73831/2'
+    if any(names(t) for t in toks + listed) or any(mentions_part([m.group()], mpn, short=True)
                                           for ln in lines for m in ranges.finditer(ln)):
         return None
     for tok in toks:

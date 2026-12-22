@@ -1519,6 +1519,16 @@ def _read_kicad(f, read):
         raise UnreadFile(f"{f}: not a KiCad file that can be read ({'it is empty' if not text.strip() else e})") from e
 
 
+def _read_altium(f, read):
+    """read(the Altium library f); UnreadFile when it is the other kind of library, or holds no part."""
+    try:
+        return read(f)
+    except (ValueError, IndexError) as e:
+        err = UnreadFile(str(e) if isinstance(e, ValueError) else f"{f}: no part in it")
+        err.hint = "a .kicad_mod is compared with a .PcbLib, a .kicad_sym:Name with a .SchLib"
+        raise err from e
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv[:1] == ["survey"]:
@@ -1547,7 +1557,7 @@ def main(argv=None):
         a = ap.parse_args(argv)
         if a.altium.lower().endswith(".pcblib"):
             k = _read_kicad(a.kicad, _one_footprint)
-            diffs = compare_footprints(k, altium_footprint(AL.read_pcblib(a.altium)[0], _courtyard_layer(None)))
+            diffs = compare_footprints(k, altium_footprint(_read_altium(a.altium, lambda f: AL.read_pcblib(f)[0]), _courtyard_layer(None)))
             _second_reader(a.altium, diffs)
         else:
             f, _, nm = a.kicad.rpartition(":") if a.kicad.count(":") and not Path(a.kicad).is_file() else (a.kicad, "", "")
@@ -1556,7 +1566,7 @@ def main(argv=None):
             if sym is None:
                 sys.exit(f"{a.kicad}: symbol not found")
             k = _read_kicad(f, lambda text: kicad_symbol(sym))
-            diffs = compare_symbols(k, altium_symbol(AL.read_schlib(a.altium)[1][0]))
+            diffs = compare_symbols(k, altium_symbol(_read_altium(a.altium, lambda f: AL.read_schlib(f)[1][0])))
         if a.json:
             print(json.dumps(diffs, indent=2, default=str))
         else:

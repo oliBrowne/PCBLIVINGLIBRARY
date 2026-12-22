@@ -110,7 +110,9 @@ def test_simplified_chinese_kicad_designator_header(tmp_path):
     lines, mapping = BT.read_bom(p)
     assert mapping.get("designator") == "指示符" and mapping.get("footprint") == "封装", mapping
     assert [d["designator"] for d in lines] == ["R28,R26,R31", "LED9,LED5", "C20,C21"]
-    assert "value" not in mapping                                   # 名称 (a name) is still not guessed
+    assert [d["value"] for d in lines] == ["10k", "LED3MM", "100uF"], mapping     # 名称 (a name): its cells say it is the value
+    p.write_text(CN_KICAD_SIMPLIFIED.replace('"10k"', '"电阻"').replace('"100uF"', '"电容"'), encoding="utf-8")
+    assert "value" not in BT.read_bom(p)[1]                         # a column of words is not guessed
 
 
 def test_a_maker_name_the_maker_check_accepts_gives_the_size_too():

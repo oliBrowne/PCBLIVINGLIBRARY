@@ -335,6 +335,81 @@ def test_a_part_number_two_kicad_lands_carry_does_not_choose_one_of_them(tmp_pat
         assert "no look needed" in lines and "that number too" not in lines, (others, lines)
 
 
+# ------------------------------------------------------------------ the fourth look (2026-12-22): right parts these rules held
+def test_a_family_titled_by_a_range_stays_its_parts_sheet_when_its_ends_have_other_digit_counts():
+    from ecadlib import datasheet as D
+    features = ["Schottky rectifier", "Features", "Low forward voltage", "Low profile package", "Mechanical data", "Case: molded plastic"]
+    for title, part, columns in (("SS32 THRU SS320", "SS34", "SS32 SS33 SS34 SS35 SS36 SS310 SS320"), ("MB2S - MB10S", "MB6S", "MB2S MB4S MB6S MB8S MB10S"),
+                                 ("SB520 THRU SB5100", "SB560", "SB520 SB530 SB540 SB560 SB5100")):
+        assert D.mentions_part(sheet_of(*features, "Type number " + columns + " Unit", title=title), part) is True, title
+        assert D.mentions_part(sheet_of(*features, "Similar parts: " + columns, title="ZZ4400 regulator"), part) is False, part
+    # onsemi's sheet of the SS34 (SS39/D): its document number is another part's, its table and its ordering list print the part
+    onsemi = ["SS39/D", "Schottky Rectifier", "SS32 - S310", *features, "Units SS32 SS33 SS34 SS35 SS36 SS38 SS39 S310", "SS32", "SS33", "SS34"]
+    assert D.mentions_part(sheet_of(*onsemi, title="DATA SHEET"), "SS34") is True
+
+
+def test_a_clones_sheet_with_the_same_digits_is_another_parts():
+    from ecadlib import datasheet as D
+    for title in ("ZZ8002 dual op amp", "ZZ8002B dual op amp"):
+        for said in ("Replaces XAM8002 in new designs", "NOT pin compatible with XAM8002"):
+            assert D.mentions_part(sheet_of(said, title=title), "XAM8002") is False, (title, said)
+    for title, part in (("MC74HC595A shift register", "74HC595D"), ("PIC12(L)F1571/2 microcontrollers", "PIC12F1572-I/SN")):     # one family
+        assert D.mentions_part(sheet_of(f"See also {part[:9]}", title=title), part) is not False, title
+
+
+@lite
+def test_a_caption_with_nxps_outline_number_alone_names_its_package(tmp_path):
+    from tests import test_hold_matrix as HM
+    first, table, last = HM.SOIC["pdf"]
+    for caption, status in (("Fig 2. Pin configuration SOT96-1", "ready"), ("Fig 2. Pin configuration SOT96-1 and SOT505-1", "ready"),
+                            ("Fig 2. Pin configuration SOT505-1", "held")):
+        item, _ = HM.run(HM.merge(HM.SOIC, {"pdf": [first, [*table, caption], last]}))
+        assert item["status"] == status, (caption, item.get("hold_reasons"))
+
+
+def test_a_running_header_that_lists_its_parts_in_short_names_each_of_them():
+    from ecadlib import datasheet as D
+    sheet = lambda head: [f"{head}\npage {i}" for i in range(5)]
+    for head, part in (("ATtiny1614/1616/1617", "ATTINY1616-SNR"), ("MCP73831/2", "MCP73832T-2ACI/OT"), ("MCP3004/3008", "MCP3008-I/SL"),
+                       ("PIC16F882/883/884/886/887", "PIC16F887-I/PT")):
+        assert D.sibling_sheet(sheet(head), part) is None, head
+    assert "names MCP3004, not MCP3204" in D.sibling_sheet(sheet("MCP3004/3008"), "MCP3204-CI/SL")
+    assert "names ATTINY1614" in D.sibling_sheet(sheet("ATtiny1614/1616"), "ATTINY1617-MNR")
+
+
+def test_a_doubt_said_in_other_words_is_a_doubt():
+    from ecadlib import ds_route as DR
+    for note in ("I could not find XYZ500 in this document.", "XYZ500 is missing from this datasheet.", "There is no mention of XYZ500 in the datasheet.",
+                 "This appears to be the datasheet of the XYZ501.", "The PDF is the ZZ7700 datasheet, not XYZ500.", "Used the XYZ501 pinout as XYZ500 is absent.",
+                 "The pinout is that of the XYZ501, the nearest part.", "The package may be SOIC-8 or MSOP-8; SOIC-8 was chosen.", "The pinout may be mirrored.",
+                 "Pad sizes are typical IPC values, not from the datasheet.", "The land pattern is borrowed from the TSSOP-8."):
+        assert DR.read_doubt(note, "XYZ500"), note
+    for note in ("The exposed pad may be left open or tied to GND.", "Datasheet note: chamfer may be on pin 1 or pin 4 depending on raw materials.", "This appears to be the datasheet of the XYZ500.", "The pinout is that of the XYZ500."):
+        assert DR.read_doubt(note, "XYZ500") is None, note
+
+
+def test_a_number_listed_only_with_its_lead_free_letter_and_a_symbols_layout_are_no_doubt():
+    from ecadlib import ds_route as DR
+    for part, note in (("AD5274BRM", "AD5274BRM without the Z is not listed, RM = MSOP is taken from those rows."),
+                       ("XYZ500-7", "XYZ500-7 is not listed separately; -7 is the reel size."),
+                       ("LTM4671", "Pin table lists no types; electrical types and sides are inferred from the pin names.")):
+        assert DR.read_doubt(note, part) is None, note
+    for note in ("XYZ500-7 is not listed.", "The pins are inferred from the picture.", "The part number is not listed in this datasheet."):
+        assert DR.read_doubt(note, "XYZ500-7"), note
+
+
+@lite
+def test_words_that_say_the_part_has_no_thermal_pad_do_not_hold_it_and_an_esop_does(tmp_path):
+    from tests import test_hold_matrix as HM
+    for change, status in (({"bom": {"Footprint": "SOIC-8 without exposed pad"}}, "ready"), ({"bom": {"Footprint": "SOIC-8 (no EP)"}}, "ready"),
+                           ({"read": {"package": {"name": "SOIC-8 (D0008A), no thermal pad"}}}, "ready"), ({"bom": {"Footprint": "SOP-8-EP"}}, "held"),
+                           ({"bom": {"Footprint": "ESOP-8"}}, "held"), ({"bom": {"Footprint": "HSOP-8"}}, "held"),
+                           ({"bom": {"Footprint": "", "Description": "Buck converter 3A SOIC-8 with exposed pad"}}, "held"),
+                           ({"bom": {"Footprint": "", "Description": "Op amp dual SOIC-8, no thermal pad"}}, "ready")):
+        item, _ = HM.run(HM.merge(HM.SOIC, change))
+        assert item["status"] == status, (change, item.get("hold_reasons"))
+
+
 if __name__ == "__main__":
     import sys
     from tests.run_all import main

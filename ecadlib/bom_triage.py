@@ -74,7 +74,11 @@ FOREIGN_HEADERS = {_fold(k): v for v, ks in {
                                  "器件型号", "型號", "規格型號", "製造商型號",
                                  "型番", "メーカー型番", "メーカ型番"],
     "description": ["Beschreibung", "Descripción", "Descrizione", "描述", "规格", "说明", "説明", "說明", "規格", "仕様"],
-    "notes": ["Bemerkung", "Bemerkungen", "Remarque", "Remarques", "Observaciones", "备注", "備註"],
+    "notes": ["Bemerkung", "Bemerkungen", "Remarque", "Remarques", "Observaciones", "备注", "備註", "備考", "Примечание", "Примечания"],
+    # (read into no field: what the checks look at, and how the part is bought)
+    "type": ["类型", "類型", "种类", "種類", "类别", "類別", "分类", "Тип"], "size": ["尺寸", "サイズ", "Корпус", "Размер"],
+    "price": ["价格", "单价", "單價", "小计", "总价", "単価", "価格", "Цена"], "stock": ["库存", "庫存", "库存数量", "在庫", "Остаток"],
+    "lead time": ["交期", "货期", "納期", "Срок поставки"], "supplier": ["供应商", "供應商", "仕入先", "Поставщик"],
     "dnp": ["Nicht bestückt", "Non monté", "No montar", "Non montato", "不贴", "不焊"],
 }.items() for k in ks}
 
@@ -225,8 +229,8 @@ def _other_columns(df, headers, used):
     out = []
     for j, h in enumerate(headers):
         nh = _hnorm(h)
-        if j in used or not nh or "<" in str(h) or nh in FIELDS["designator"] or nh in FIELDS["qty"] \
-                or _PLACE_HEADER.fullmatch(nh):
+        if j in used or not (nh or _fold(h)) or "<" in str(h) or nh in FIELDS["designator"] or nh in FIELDS["qty"] \
+                or _PLACE_HEADER.fullmatch(nh):                   # (_hnorm keeps no letter of '\u7c7b\u578b', '\u0422\u0438\u043f')
             continue
         cells = [str(c).strip() for c in df.iloc[:, j]] if j < df.shape[1] else []
         nums = [int(c) for c in cells if re.fullmatch(r"\d{1,6}", c)]
@@ -1170,6 +1174,24 @@ def _designation_column(df, headers, mapping):
         and sum(map(_is_refs, des)) >= 0.5 * len(des) else None
 
 
+def _value_column_by_content(df, headers, mapping, columns=None):
+    """The header of an unread column that holds the values of the board's resistors, capacitors and coils, when no header
+    said Value or Comment: 'Name' in EasyEDA's own export, 'Resistance', 'Item', 'Type'. Only by its cells: two of three on
+    an R, C or L line are a value of that very kind (10k on R1, 100nF on C1). None with [bom] columns set."""
+    if columns or "value" in mapping or "designator" not in mapping:
+        return None
+    dj, best, best_n = headers.index(mapping["designator"]), None, 0
+    for j, h in enumerate(headers):
+        if h in mapping.values() or headers.index(h) != j or _ALTERNATE_HEADER.search(_fold(_camel_header(h))):
+            continue
+        rows = [(re.match(r"[A-Z]*", str(df.iloc[i, dj]).strip().upper())[0], str(df.iloc[i, j]).strip()) for i in range(len(df))]
+        said = [(d, _value_class(c)) for d, c in rows if c and d in ("R", "C", "L")]
+        good = sum(a == b for a, b in said)
+        if good > best_n and 3 * good >= 2 * len(said):
+            best, best_n = h, good
+    return best
+
+
 # Headers a designator list is found under when no header says 'Designator'. Strong: the header itself means "where on
 # the board" (Mouser/Digi-Key 'Customer #' / 'Customer Reference', OrCAD 'Component Name', 'Identifier', 'symbol').
 # Weak: 'Part' / 'Name' / 'Item' / a blank header, which just as often hold short part numbers (D882, M7), so their cells
@@ -1402,7 +1424,7 @@ def _read_table(p, raw, hdr_row, end, headers, two, columns, widths, shown, long
         if found:
             mapping = {f: h for f, h in mapping.items() if h != found}
             mapping["designator"] = found
-    named = _designation_column(df, headers, mapping)           # KiCad's PCB editor: the values under 'Designation'
+    named = _designation_column(df, headers, mapping) or _value_column_by_content(df, headers, mapping, columns)
     if named:
         mapping["value"] = named
     return _check_rows(p, raw, df, headers, mapping, widths, hdr_row, two, shown, long_cells, symbol_part=symbol_part,
@@ -2382,9 +2404,10 @@ def _split_mpn(mpn, maker="", places=0):
     tight = [x.strip() for x in core.split(",")]           # 'RC0603FR-0710KL,RC0603FR-07100RL'; not 74HC4051D,653
     parts = tight if len(tight) > 1 and all(decode(x) for x in tight) else parts
     choice = re.search(r"(?i)\s(?:/|or)\s|" + _ALT_SEP, core)              # 'A / B', 'A or B': not one for each place
-    if len(parts) > 1 and (differ := listed_parts(parts, 0 if choice else places)):
+    if len(parts) > 1 and (differ := listed_parts(parts, 0 if choice else places, bool(choice) and places == 1)):
         core = parts[0]
-        notes.append(f"the MPN cell lists different parts ({differ}): give each part its own BOM line")
+        notes.append(f"the MPN cell lists different parts ({differ}): " + ("keep the number of the part to build in this cell" if places == 1
+                     else "give each part its own BOM line"))
     elif len(parts) > 1 and all(_PN.fullmatch(x) for x in parts):
         core = parts[0]
         notes.append(f"MPN cell lists several part numbers ({raw.strip()}): {parts[0]} used, alternates "

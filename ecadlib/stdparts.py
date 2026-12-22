@@ -967,13 +967,24 @@ _BESIDE = re.compile(r"(?i)(?<![a-z])(?:no|not|non|see|like|as|use|do|without|in
                      r"across|between|against|on|in|and|than|if|when|match\w*|sets?|gate|base|pull\w*|bias|series|parallel|divider)(?![a-z])")
 
 
-def note_part(text):
+# 'RC network', 'LED array', 'WiFi / Network' name the circuit or another part, 'resistor array', '9-pin SIP network' this one: the
+# word right before tells
+_GROUP = re.compile(r"(?i)(?:arrays?|networks?|netzwerke?)$")
+_OWN_GROUP = re.compile(r"(?i)res(?:istors?|istances?|istive)?|cap(?:acitor)?s?|rn?|chips?|sm[dt]|thick|thin|films?|isolated|buss?ed|bus|ohms?|\d.*|"
+                        r"[kmx]\d*|pins?|pads?|[sd]i[lp]|elements?|quad|dual|octal|concave|convex")
+
+
+def note_part(text, use=False):
     """The other kind of resistor a note says the part is ('NTC', 'trimmer'), or None (see _NOTE_PART). The first piece
-    of the note that names one decides."""
+    of the note that names one decides. use: the column says what the part is for ('Function: Network' is the circuit)."""
     for piece in re.split(r"[,;:|()\n]|\s-\s|\.\s", _URL.sub(" ", str(text or ""))):
         m = _NOTE_PART.match(piece.strip(" *_\"'"))
         if m:
             before = re.sub(r"(?i)\bat\s+[-+]?\d\S*", " ", m.group("before"))
+            if _GROUP.search(m.group("part")):
+                word = (re.findall(r"[^\W_]+", before) or [""])[-1]
+                if word and not _OWN_GROUP.fullmatch(word) or use and _GROUP.fullmatch(str(text).strip(" *_.!?")):
+                    return None
             return m.group("part") if m.group("after") is not None and not _BESIDE.search(before) else None
     return None
 
@@ -1053,7 +1064,8 @@ def cell_hold(kind, role, header, cell, lands=()):
         word = polar(c) or (next((w for w in re.split(r"[\s,;/()]+", c) if POLAR_CAP.match(_norm(w)) and len(w) >= 3
                                   and (len(w) <= 4 or re.search(r"\d", w))), None) if kind == "C" else None)
         return f"{where} says {word!r}: a capacitor with a + side, not a plain two-pad chip {what}" if word else None
-    if (_NOTE_HEADER.search(header_words(header)) or not _CIRCUIT_HEADER.search(header_words(header))) and (word := note_part(_no_accents(c))):
+    use = bool(re.search(r"(?<![a-z])(?:function|purpose|usage|used|role)(?![a-z])", header_words(header)))
+    if (_NOTE_HEADER.search(header_words(header)) or not _CIRCUIT_HEADER.search(header_words(header))) and (word := note_part(_no_accents(c), use)):
         return f"{where} says {word!r}: not a plain two-pad chip {what}"
     if kind == "C" and POLAR_CAP.match(_norm(c)) and (re.fullmatch(r"(?=(?:\D*\d){3})[A-Za-z0-9]{9,}", c) or (decode(c) or {}).get("kind") == "CP"):
         return f"{where} is the part number of a capacitor with a + side: not a plain two-pad chip {what}"      # (under any title)
@@ -1696,8 +1708,9 @@ CHIP_DIMS = {"01005": (0.4, 0.2), "0201": (0.6, 0.3), "0402": (1.0, 0.5), "0603"
 
 
 def _chip_dims(t):
-    """The imperial size whose body 'L x W' in mm the text gives ('1.6x0.8', '(1.60mm x 0.80mm)'), or None."""
-    for m in re.finditer(r"(?<![\d.])(\d+\.\d+|\d)\s*(?:mm)?\s*[xX×*]\s*(\d+\.\d+|\d)(?![\d.])", t):
+    """The imperial size whose body 'L x W' in mm the text gives ('1.6x0.8', '(1.60mm x 0.80mm)'), or None. The pad of a KiCad
+    land for hand soldering ('C_01005_0402Metric_Pad0.57x0.30mm_HandSolder') is no body."""
+    for m in re.finditer(r"(?<![\d.])(?<!Pad)(\d+\.\d+|\d)\s*(?:mm)?\s*[xX×*]\s*(\d+\.\d+|\d)(?![\d.])", t):
         a, b = sorted((float(m.group(1)), float(m.group(2))), reverse=True)
         hit = [s for s, (l, w) in CHIP_DIMS.items() if abs(a - l) <= 0.12 and abs(b - w) <= 0.12]
         if len(hit) == 1:

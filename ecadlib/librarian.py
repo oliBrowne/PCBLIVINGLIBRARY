@@ -1570,8 +1570,10 @@ def _thermal_pad_missing(st, ln, row):
         return None
     listed = [] if row.get("src_several") else [_listed_case(row), row.get("src_package_device")]
     for w, t in [("read's own package name", st.get("read_name")), ("BOM footprint", ln.get("footprint")),
-                 *(("part search package", t) for t in listed)]:
-        if SP.EP_WORD.search(str(t or "")) or SP.CASE_LEADS_TAB.search(str(t or "")):
+                 *(("part search package", t) for t in listed),
+                 *(("BOM description", t) for t in [ln.get("description")] if PAD_SAID.search(str(t or "")))]:
+        said = NO_PAD.sub(" ", str(t or ""))
+        if SP.EP_WORD.search(said) or H_FORM.search(said) or SP.CASE_LEADS_TAB.search(said):
             built = built or f"{read.get('pins') or 'some'}-pin {read.get('type') or 'package'}"
             return (f"footprint: the land built is {built}{' (from the datasheet read)' if read else ''} but the {w} names "
                     f"a thermal pad or tab, which that land has not ({str(t).strip()[:60]!r}): check which package the part has")
@@ -1786,7 +1788,9 @@ def _outline_clash(st, item, ln, row, kind):
     # a crystal's body and pad count by its land's name, a connector's position count by its land's rows x cols (a KiCad
     # land kept in the person's own library is known by its name: that library has its own name)
     if lib in ("Crystal", "Oscillator") or own and built.startswith(("Crystal_", "Oscillator_")):
-        return _crystal_clash(built, texts)
+        from .bom_triage import other_cells              # (package_cells gives a metric chip code as its inch code: 3225 -> 1210)
+        wrote = {f"BOM column {h!r}": c for h, c in other_cells(ln).items()}
+        return _crystal_clash(built, [(w, wrote.get(w, t)) for w, t in texts])
     if lib.startswith("Connector") or own and "TerminalBlock" not in built and \
             re.search(r"_\dx\d\d(?:-\d+MP)?_P\d", built):
         return _positions_clash(built, texts)
@@ -1838,7 +1842,8 @@ def _outline_clash(st, item, ln, row, kind):
     for w, t in texts:
         if w == "BOM value" and not re.search(r"[A-Za-z]{2}", t):
             continue
-        named = _lands_named(t, diode, weak="description" in w or w == "BOM value", kind=kind, may=True) if lands else set()
+        bare = w.startswith("BOM column") and re.fullmatch(r"(?i)\s*SOT-?23\s*", t)      # 'SOT-23' under Package: often the family too
+        named = _lands_named(t, diode, weak="description" in w or w == "BOM value" or bool(bare), kind=kind, may=True) if lands else set()
         if named and not named & lands and not any(SP._same_land([b, n]) or _same_outline(b, n) for b in lands for n in named):
             names = "/".join(sorted({n if n.startswith("D_") else n.split("_")[0] for n in named}))   # (SOT-363, no _SC-70-6)
             return (f"footprint: the land built is {built} but the {w} names {names} "
@@ -1871,9 +1876,9 @@ def _outline_clash(st, item, ln, row, kind):
 
 
 def _lands_meant(text, diode, kind, weak, chip):
-    """The standard table's lands a text can mean, as names, and the pitches of KiCad's outlines of that name the table has
-    no land of (an own land of such a pitch may be one: 'SSOP-16' is 3.9, 4.4 or 5.3 mm wide). chip: read a chip's size
-    ('0603' is one, whatever the part is) and, for a polarized capacitor, a tantalum's case."""
+    """The standard table's lands a text can mean, as names, and KiCad's outlines of that name the table has no land of, as
+    (pitch, pins, with legs, body): an own land that can be one (easyeda_check.may_be) may be right ('SSOP-16' is 3.9, 4.4 or
+    5.3 mm wide). chip: read a chip's size ('0603' is one, whatever the part is) and, for a polarized capacitor, a tantalum's case."""
     from . import stdparts as SP
     size = SP.chip_size(text) if chip else None
     if chip and kind == "CP":
@@ -1892,7 +1897,7 @@ def _lands_meant(text, diode, kind, weak, chip):
             continue                                  # (a no-lead package without its body size names no outline)
         for n in SP.kicad_names() if k == "DIP" else ():
             if re.match(rf"DIP-{pins}_W[\d.]+mm$", n):
-                names, other = (names | {n}, other) if n in SP.packages() else (names, other | {2.54})
+                names, other = (names | {n}, other) if n in SP.packages() else (names, other | {(2.54,)})
         for g, n in SP._generic():
             if _FAMILY_KIND.get(g["fam"]) not in ({k} if width else like) or g["pins"] != pins or pad and not g["ep"] or \
                     width and k not in ("QFN", "DFN") and not any(abs(width - b) <= 0.2 for b in g["body"]) or \
@@ -1904,7 +1909,7 @@ def _lands_meant(text, diode, kind, weak, chip):
                     m in SP.packages() and _FAMILY_KIND.get(t["fam"]) == _FAMILY_KIND.get(g["fam"]) and
                     (t["pins"], t["pitch"]) == (g["pins"], g["pitch"]) and abs(t["body"][0] - g["body"][0]) <= 0.2 and
                     (g["ep"] or not t["ep"]) for t, m in SP._generic()):
-                other = other | {g["pitch"]}
+                other = other | {(g["pitch"], pins, k not in ("QFN", "DFN"), g["body"])}
     return names, other
 
 
@@ -1936,13 +1941,14 @@ def own_land_clash(st, item, ln, row, kind, text):
     # a chip's size is its land's only for a plain part of two pads (an RGB LED, a side-looking one, an array: its body's)
     chip = len(own) == 2 and not SP.not_plain_chip([t for _, t, _ in words]) and not _search_refuses(row, built)
     numbered = not str((st.get("symbol") or {}).get("source") or "").startswith("local:")    # (one's own symbol: its pin
-    compared = False                                                      # numbers are the land's, whatever others use)
+    compared, named = False, None                                         # numbers are the land's, whatever others use)
     for w, t, quote in words:
         if w == "BOM value" and not re.search(r"[A-Za-z]{2}|\d{4}.*[A-Za-z]", t):
             continue
         names, other = _lands_meant(t, diode, kind, "description" in w or w == "BOM value", chip)
         fits = EK.own_land_fits(text, names, numbered) if names else None
-        if fits is None or not fits and any(abs(EK.pitch(own) - p) <= 0.03 for p in other):
+        if fits is None or not fits and any(EK.may_be(own, *o) for o in other):
+            named = named or ((w, quote) if names or other or SP.chip_size(t) else None)
             continue
         compared = True
         if not fits:
@@ -1954,6 +1960,9 @@ def own_land_clash(st, item, ln, row, kind, text):
                     "part has, and that footprint"), None
     if compared or len(leads) < 2:                            # (a test point, a hole: no package)
         return None, None
+    if named:
+        return None, (f"footprint: your own footprint {built} was not compared with a standard package: the {named[0]} names one "
+                      f"({named[1][:60]!r}), but ecadlib has no land of it that yours ({EK.pads_said(own)}) can be compared with")
     return None, (f"footprint: your own footprint {built} was not compared with a standard package: neither the BOM line, the "
                   "part search nor the part number names one that ecadlib has a land for")
 
@@ -2403,7 +2412,7 @@ def package_unconfirmed(st, item, ln, row, kind, pdf=None, unnumbered=False):
     mpn = str(_par(item).get("Manufacturer Part Number") or "").strip()
     nameless = _no_part_number(mpn, item, ln, st.get("kind") or kind)
     if not fp or not sym or st.get("no_bom_part") or not src.startswith(("kicad:", "standard:", "datasheet:")) or nameless and (
-            not unnumbered or str(item.get("folder") or "").rstrip("/").rsplit("/", 1)[-1] in ("Resistors", "Capacitors", "Inductors")):
+            not unnumbered or src.startswith("kicad:Connector") or str(item.get("folder") or "").rstrip("/").rsplit("/", 1)[-1] in ("Resistors", "Capacitors", "Inductors")):
         return None
     read = src.startswith("datasheet:")
     shape = st.get("read_package") if read else None           # the package the read this land is drawn from found
@@ -2710,6 +2719,15 @@ def _volts_of(text):
     return {float(a.replace(",", ".")) if not b else float(f"{re.split('[.,]', a)[0]}.{b}") for a, b in _VOLT.findall(str(text or ""))}
 
 
+# a fuse's amperes, a crystal's hertz: the Value is one number of that unit and nothing else ('500mA', '16 MHz')
+_ONE_NUMBER = {u: re.compile(rf"(?<![A-Za-z0-9.,/])(\d+(?:[.,]\d+)?) ?([{p}]?){u}(?![A-Za-z0-9])", re.I) for u, p in (("A", "mu\u00b5"), ("Hz", "kM"))}
+
+
+def _numbers_of(unit, text):
+    scale = {"m": 1e-3, "u": 1e-6, "\u00b5": 1e-6} if unit == "A" else {"k": 1e3, "m": 1e6}
+    return [float(n.replace(",", ".")) * scale.get(p.lower(), 1) for n, p in _ONE_NUMBER[unit].findall(str(text or ""))]
+
+
 def words_clash(st, item, ln, row):
     """'part kind: ...' when the BOM line and the part its number names say opposite things: a PNP beside an MMBT3904, a
     P-channel beside an AO3400A, a GREEN beside a red LED, a Value of 3V3 beside a 1.8 V regulator (second reader,
@@ -2733,6 +2751,10 @@ def words_clash(st, item, ln, row):
             if a and b and not a & b:
                 return (f"part kind: the BOM line says {'/'.join(sorted(a))} but the {where} {text[:60]!r} says "
                         f"{'/'.join(sorted(b))}: check the part number")
+        for unit in _ONE_NUMBER:
+            own, listed = _numbers_of(unit, value) if _ONE_NUMBER[unit].fullmatch(value) else [], _numbers_of(unit, text)
+            if own and listed and not any(abs(own[0] - v) <= 0.01 * max(own[0], v) for v in listed):
+                return f"part kind: the BOM's value is {value} but the {where} {text[:60]!r} names another: check the part number"
         if asked:
             volts, under, over = set(), 0, 0.03
             if re.search(r"(?i)\bTVS\b|suppress|transil|zener|\bVREF\b|voltage reference|\brelay", text):
@@ -3245,18 +3267,8 @@ class Run:
                                        unnumbered=not RU.asks_part_number(getattr(self, "rules", None)))
         except Exception as e:                       # noqa: BLE001 -- a check's own failure holds the part
             doubt = f"check: the package check could not read this line ({type(e).__name__}): check the part by hand"
-        if not picked and str(fp.get("source") or "").startswith("local:"):
-            try:
-                text = (self.out / fp["kicad_mod"]).read_text(encoding="utf-8")
-                clash, note = own_land_clash(st, item, ln, row, kind, text)
-                way = own_direction_note(st, item, text, self.symbol_pins(st))
-            except Exception as e:                   # noqa: BLE001 -- as above
-                clash = f"check: the own footprint check could not read this line ({type(e).__name__}): check the part by hand"
-                note = way = None
-            for n in (note, way):
-                if n and n not in st["review"]:
-                    st["review"].append(n)
-            doubt = doubt or (None if any(str(v).startswith("footprint: the land built") for v in st["verify"]) else clash)
+        clash = self.own_land_hold(st, item, ln, row, kind)
+        doubt = doubt or (None if any(str(v).startswith("footprint: the land built") for v in st["verify"]) else clash)
         if doubt and doubt not in st["verify"]:
             st["verify"].append(doubt)
         self.library_symbol_check(st, item, ln, row)
@@ -3268,6 +3280,24 @@ class Run:
             if size and not str(size).startswith("conflict"):
                 st["found"].setdefault("description", (f"{what}, {size}", "the part number's series and the land built"))
         return st
+
+    def own_land_hold(self, st, item, ln, row, kind):
+        """The hold of a footprint from the person's own library that is not the package named (own_land_clash), or None; the
+        notes go to the review. A re-run asks it again of a part it skips, as line_clashes: a part search may answer only now.
+        A person's pick is asked too, as one of KiCad's is (an assistant's is held for its land already)."""
+        fp = st.get("footprint") or {}
+        if not str(fp.get("source") or "").startswith("local:") or fp.get("chosen_by") == "assistant":
+            return None
+        try:
+            text = (self.out / fp["kicad_mod"]).read_text(encoding="utf-8")
+            clash, note = own_land_clash(st, item, ln, row, kind, text)
+            way = own_direction_note(st, item, text, self.symbol_pins(st))
+        except Exception as e:                       # noqa: BLE001 -- a check's own failure holds the part
+            return f"check: the own footprint check could not read this line ({type(e).__name__}): check the part by hand"
+        for n in (note, way):
+            if n and n not in st.setdefault("review", []):
+                st["review"].append(n)
+        return clash
 
     def library_symbol_check(self, st, item, ln, row):
         """KiCad's own symbol for this part (taken by its name, asked nothing before 2026-12-22) held against the maker's
@@ -7939,7 +7969,11 @@ def jedec_case_fits(case, device, land):
 
 # a leaded package with a pad under its body, by the name alone (8-HTSSOP, 8-HVSSOP, 8-HSOIC, 8-PowerTSSOP): never a
 # table land that has no exposed pad (stdparts.EP_WORD has the other wordings: '-EP', 'PowerPAD', 'Exposed Pad')
-H_FORM = re.compile(r"(?i)(?<![A-Z])(?:H[TV]?SSOP|HSOIC|HSOP|HMSOP|HTQFP|HLQFP|POWER\s*-?\s*T?SSOP)(?![A-Z])")
+H_FORM = re.compile(r"(?i)(?<![A-Z])(?:H[TV]?SSOP|HSOIC|HSOP|HMSOP|HTQFP|HLQFP|POWER\s*-?\s*T?SSOP|ESOP|ESOIC|E[TM]?SSOP|EMSOP)(?![A-Z])")
+# ... the wordings plain enough for a sentence (a description's 'PP' is a film, its 'EP13' a core)
+PAD_SAID = re.compile(rf"(?i)(?:exposed|thermal)[\s_-]*pad|PowerPAD|-\d?EP(?![A-Z0-9])|{H_FORM.pattern[4:]}")
+# ... and the words that say it has none: 'SOIC-8 without exposed pad', 'SOIC-8 (no EP)', 'non-EP'
+NO_PAD = re.compile(r"(?i)(?<![A-Z])(?:without|w/o|no|non)[\s-]+(?:an?\s+|the\s+)?(?:(?:exposed|thermal)[\s_-]*pad|E[\s_-]?PAD|EP|PowerPAD)(?![A-Z])")
 
 
 def names_other_package(text, land):
@@ -8762,6 +8796,8 @@ def value_unchecked(item, st, ln):
     if description_values((st.get("found", {}).get("description") or ("",))[0], cat):     # value_clash compared it
         return None
     fixed = cat != "Resistors" or MD._on_kind("R", ln.get("designator"))[1]               # (RV1: a potentiometer's number has other codes)
+    if "one of the two is wrong" in str(ln.get("bom_hold") or ""):                          # ('Samsung CL10B104KB8NNNC': said already)
+        return None
     if fixed and (clash := MD.code_clash(mpn, value, cat)):
         return f"BOM line {ln.get('designator') or '?'}: {clash}"
     return f"value not checked against the part number: nothing the tool reads says which value {mpn} is"
@@ -9120,8 +9156,10 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
                     and (was.get("source") or {}).get(k) not in (None, st[k].get("source"))}
             picks = {k: st[k] for k in kept}
             st.update({k: v for k, v in kept.items() if v})
-            line_clashes(st, it, ln, row, passive_kind(it, ln, str(row.get("src_description") or "")), rerun=True)
-            _keep_holds(st, waits)
+            kind = passive_kind(it, ln, str(row.get("src_description") or ""))
+            line_clashes(st, it, ln, row, kind, rerun=True)
+            own = r.own_land_hold(st, it, ln, row, kind)
+            _keep_holds(st, [*waits, *([own] if own else [])])
             st.update(picks)
         else:
             todo.append((it, ln, row, fpr, waits))

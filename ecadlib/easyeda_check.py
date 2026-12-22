@@ -305,10 +305,21 @@ def _off(own, std):
     return abs(own[0] - std[0]) + (0.3 * longer if longer > 0 else -longer) + abs(own[2] - std[2])
 
 
+def _shared(own, std):
+    """How much of their copper two two-pad lands, both centred, have in common (1: the same land)."""
+    both = max(0.0, min(own[1], std[1]) - max(own[0], std[0])) / 2 * min(own[2], std[2])
+    return both / ((own[1] - own[0]) / 2 * own[2] + (std[1] - std[0]) / 2 * std[2] - both)
+
+
 def _two_pads_fit(own, names):
     """A two-pad land against the two-pad standard lands `names` the line can mean -> True, or False: another size's
-    land is nearer, or it is nowhere near them."""
+    land is nearer, or it is nowhere near them. One that lies on their copper more than on any other's is theirs however
+    its maker draws it (Vishay's, onsemi's SMA; KiCad's own SMA/SMB universal land)."""
     lands = _two_pad_lands()
+    share = lambda n: max(_shared(own, s) for s in lands[n])
+    most = max(map(share, names))
+    if most >= 0.4 and all(share(n) - most < 0.2 for n in lands if _case(n) not in {_case(m) for m in names}):
+        return True
     far = lambda n: min(_off(own, s) for s in lands[n])
     mine = min(map(far, names))
     cases, chip = {_case(n) for n in names}, any(_case(n) != n for n in names)
@@ -349,7 +360,12 @@ def _rows_fit(on):
     from .eval import score as S
     if any(not q[k] / 3 <= p[k] <= q[k] * 3 for p, q in on if sum(r is q for _, r in on) == 1 for k in (3, 4)):
         return False
-    leads = [(p, q) for p, q in on if min(q[3], q[4]) <= 2.5]
+    each = sorted(q[3] * q[4] for q in {id(q): q for _, q in on}.values())
+
+    def tab(q):                                              # a SOT-89's, 1.7 mm wide: one piece, or its lead and the tab
+        mine = [p[3] * p[4] for p, r in on if r is q]
+        return 3 * each[(len(each) - 1) // 2] < q[3] * q[4] <= 3 * sum(mine) and len(mine) <= 3
+    leads = [(p, q) for p, q in on if min(q[3], q[4]) <= 2.5 and not tab(q)]
     if len(leads) < 2:
         return True
     a, b = ([list(x[k]) for x in leads] for k in (0, 1))
@@ -380,6 +396,13 @@ def pitch(ps):
     """The pads' most common spacing, as the benchmark measures it (0 for a single pad)."""
     from .eval import score as S
     return S.pitch([list(p) for p in ps]) or 0
+
+
+def may_be(own, apart, pins=0, legs=False, body=()):
+    """Whether an own land can be the land of an outline the table has none for: its pitch, and rows as far apart as the body
+    puts them (legs stand 0.3 to 3.2 mm over it, a no-lead package's pads at its edge). Test pads, a pad in pieces: the pitch alone."""
+    rows, (lo, hi) = [max(p[k] for p in own) - min(p[k] for p in own) for k in (1, 2)], (0.3, 3.2) if legs else (-0.6, 0.6)
+    return abs(pitch(own) - apart) <= 0.03 and (len(own) - pins not in (0, 1) or any(lo <= r - b <= hi for r in rows for b in body))
 
 
 def pads_said(ps):

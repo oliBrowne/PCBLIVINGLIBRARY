@@ -913,8 +913,9 @@ def _save_rules(ws, args):
         def settings(t, n):
             leaves = _leaves(t, n)
             under = lambda head: {k[len(head):]: v for k, v in leaves.items() if k.startswith(head)}
-            need = leaves.get("parameters.required", RU.DEFAULTS["parameters"]["required"])
-            return under("bom.columns."), under("parameters.defaults."), sorted(_canon_required(need, _param_names(t, n)))
+            need, names = leaves.get("parameters.required", RU.DEFAULTS["parameters"]["required"]), _param_names(t, n)
+            filled = {RU.canonical_param(k, {"parameters": {"names": names}}): v for k, v in under("parameters.defaults.").items()}
+            return under("bom.columns."), filled, sorted(_canon_required(need, names))     # (the field a default fills, not its name)
         used = ws.rules_in_use()
         try:
             old = settings(_rules_text(used), used.name) if used else settings("", f.name)

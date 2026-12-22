@@ -1593,6 +1593,14 @@ def _bodies(text):
     return {k for k, body in enumerate(_BODIES) if names & body}
 
 
+def _spelled(text):
+    """A text with its body beside each of NXP's and Nexperia's outline numbers: 'SOT402-1' -> 'SOT402-1 (TSSOP-14)'."""
+    from . import package_text as PX
+    kind = {3.0: "MSOP", 3.9: "SOIC", 7.5: "SOIC", 4.4: "TSSOP", 5.3: "SSOP"}
+    body = lambda m: next((f"{m.group()} ({kind[w]}-{n})" for n, w, _ in [PX._DRAWN.get(m.group().replace("-", ""), (0, 0, 0))] if n), m.group())
+    return re.sub(r"\bSOT\d{2,4}-\d(?!\d)", body, str(text or ""))
+
+
 def _own_bodies(package):
     """This part's package bodies: what its land, the listing's case and its device package name; a text that names a
     group ('8-TSSOP, 8-MSOP') counts only when no other names one body."""
@@ -1656,6 +1664,7 @@ def _another_package(v, pins, package, page_text="", part=None):
     mine = _own_bodies(package)
     if not mine or "the header names one package per column" in str(v.get("where") or ""):
         return None
+    v, page_text = {**v, **{k: _spelled(v[k]) for k in ("above", "head") if v.get(k)}}, _spelled(page_text)
     why = "page {}'s {} agrees, but it is headed for another package ('{}'), not this part's"
     if v.get("where") == "pin drawing":
         said = _bodies(page_text)

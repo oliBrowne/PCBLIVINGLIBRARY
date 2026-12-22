@@ -16,8 +16,8 @@ METRIC_SIZE = {"0402": "01005", "0603": "0201", "1005": "0402", "1608": "0603", 
                "3225": "1210", "4532": "1812", "5025": "2010", "5750": "2220", "6432": "2512"}
 M2 = {"02": "01005", "03": "0201", "15": "0402", "18": "0603", "21": "0805", "31": "1206", "32": "1210", "43": "1812", "55": "2220"}   # Murata
 CL = {"03": "0201", "05": "0402", "10": "0603", "21": "0805", "31": "1206", "32": "1210", "43": "1812", "55": "2220"}   # Samsung
-ERJ = {"PB3": "0603", "PB6": "0805", "S02": "0402", "S03": "0603", "S06": "0805", "S08": "1206", "XG": "01005", "1G": "0201", "2": "0402", "3": "0603", "6": "0805", "8": "1206", "14": "1210", "12Z": "2010",
-       "12": "1812", "1T": "2512", "P03": "0603", "P06": "0805", "P08": "1206", "PA2": "0402", "PA3": "0603",
+ERJ = {"PB3": "0603", "PB6": "0805", "S02": "0402", "S03": "0603", "S06": "0805", "S08": "1206", "XG": "01005", "1G": "0201", "2": "0402", "3": "0603", "6": "0805", "8": "1206", "14": "1210",
+       "12Z": "2010", "12S": "2010", "12": "1812", "1T": "2512", "P03": "0603", "P06": "0805", "P08": "1206", "PA2": "0402", "PA3": "0603",
        "PA6": "0805", "PA8": "1206"}
 # Taiyo Yuden MLCC size code (EMK107BJ105KA-T is an 0603), TDK CGA size digit (CGA3E2X7R1H104K080AA is an 0603)
 TY = {"042": "01005", "063": "0201", "105": "0402", "107": "0603", "212": "0805", "316": "1206", "325": "1210", "432": "1812"}
@@ -69,7 +69,7 @@ RULES = [
      None, 3, "rkm", None),
     ("Samsung RC", "R", re.compile(r"^RC(0402|0603|1005|1608|2012|3216|3225|5025|6432)(?P<tol>[BDFGJ])" + EIA_R + r"CS$"), 1,
      "metric", 3, "eia", None),
-    ("Panasonic ERJ", "R", re.compile(r"^ERJ-?(XG|1G|1T|12Z|12|14|PA[2368]|PB[36]|P0[368]|S0[2368]|[2368])[A-Z]{0,3}?"
+    ("Panasonic ERJ", "R", re.compile(r"^ERJ-?(XG|1G|1T|12[SZ]|12|14|PA[2368]|PB[36]|P0[368]|S0[2368]|[2368])[A-Z]{0,3}?"
                                       r"(?:(?P<tol>[BDF])(\d{4}|\d{1,2}R\d{1,2}|R\d{2,3})|(?P<tol2>[GJ])(\d{3}|\dR\d|R\d\d)|(0R00))"
                                       r"[A-Z]$"), 1, ERJ, (3, 5, 6), "eia", None),          # ERJ-3GEY0R00V: a jumper
     # ERA-3AEB103V, ERA-6AEB9533V: size, temperature coefficient letter, tolerance, E24 / E96 value, packing
@@ -244,7 +244,7 @@ _WATTS = re.compile(r"(?i)(?<![A-Za-z\d.,])(?<!\d/)(?<!\d/ )(?:(\d+) ?[/\u2044] 
 CHIP_WATTS = {"0201": (.05, .1, .2), "0402": (.1, .25, .5), "0603": (.1, .4, 1), "0805": (.125, .65, 1.5), "1206": (.25, 1, 3),
               "1210": (.5, 1.5, 3), "2010": (.75, 1.5, 3), "2512": (1, 3, 7)}
 # the series with the ordinary power of their size. UNI-ROYAL writes the power in the number (0603WAF1002T5E: A is 0.1 W)
-_ORDINARY = re.compile(r"(?:RC|AC|AF)\d{4}[A-Z]{2}-(?:07|10|13)|RT\d{4}[A-Z]{3}(?:07|10|13)|RC\d{4}[BDFGJ]\w+CS$|CRCW(?!.*HP$)|RMCF|CR\d{4}-|MCR|"
+_ORDINARY = re.compile(r"(?:RC|AC|AF)\d{4}[A-Z]{2}-(?:07|10|13)|RT\d{4}[A-Z]{3}(?:07|10|13)|RC\d{4}[BDFGJ]\w+CS$|CRCW(?!.*HP$)|RMCF|CR\d{4}-|MCR|WR\d\dX|FRC\d{4}|"
                        r"ERJ-?(?:1G|2G|2R|3G|3E|6G|6E|8G|8E|14[NY]|1T)")
 _ROYAL_WATTS = {"M": .05, "G": .1, "A": .1, "8": .125, "4": .25, "2": .5}
 
@@ -254,7 +254,7 @@ def chip_watts(mpn, part):
     mpn = str(mpn or "").strip().upper()
     if not part.get("value"):                                     # a jumper has none
         return None
-    royal = re.match(r"\d{4}W([MGA842])", mpn)
+    royal = re.match(r"\d{4}[WS]([MGA842])", mpn)
     if royal:
         return _ROYAL_WATTS[royal.group(1)]
     return CHIP_WATTS[part["size"]][0] if _ORDINARY.match(mpn) and part.get("size") in CHIP_WATTS else None
@@ -262,6 +262,9 @@ def chip_watts(mpn, part):
 
 # a title that names a place in the circuit: '12V' under Net is the net's voltage, no rating of the part
 _CIRCUIT_HEADER = re.compile(r"\b(?:net|rail|signal|node|function|circuit|sheet|block|section|group|module|page)s?\d*\b")
+# .. and one that says when it is bought, where it is kept or what is built with it: '12W' is a lead time in weeks, '24V' the board's
+_ELSEWHERE_HEADER = re.compile(r"\b(?:lt|deliver\w*|dates?|weeks?|cw|bin|shelf|locations?|applications?|products?|variants?|models?|versions?|revisions?|rev|"
+                               r"boards?|projects?|assembl\w*|supply|input|output|domains?|zones?|areas?|regions?|subsystems?|channels?|usage|purpose|used)\b")
 # the words a note asks for a rating with ('must be 50V', 'min. 50 V or higher')
 _ASKING = frozenset("must should has have to be min minimum at least rated rating or higher more better above needs need required use only type "
                     "volts volt voltage dc ac working wv vmin vmax watts watt power dielectric".split())
@@ -286,7 +289,8 @@ def ratings_in(text, header="", kind="C"):
     text, head = str(text or "").strip(), str(header or "").lower()
     title = _fold(_camel_header(header))
     if kind == "R" and re.search(rf"(?<![a-z])(?:{_WATT_HEADER})(?![a-z])", title) and re.fullmatch(r"\d+(?:[.,]\d+)?(?: ?/ ?\d+)?", text):
-        text += "mW" if re.search(r"(?<![a-z])mw(?![a-z])", head) else "W"
+        n = 0 if "/" in text else float(text.replace(",", "."))
+        text += "mW" if re.search(r"(?<![a-z])mw(?![a-z])", head) or n >= 50 else "W" if n <= 3 or re.search(r"(?<![a-z])w(?:atts?)?(?![a-z])", head) else ""
     if re.fullmatch(r"[±+\-/ ]*\d+(?:[.,]\d+)?", text):
         n = float(re.sub(r"[^\d.]", "", text.replace(",", ".")))
         if re.search(rf"(?<![a-z])(?:{_VOLT_HEADER})", title):
@@ -316,8 +320,8 @@ def worse_than_line(line, part, kind, who):
     column, a cell that is a rating and nothing else) asks for more than the part is: a higher voltage, a tighter tolerance, a
     more stable dielectric, more watts. part: {"volts", "tol", "diel", "watts"}, None where not known. A better part than the
     line asks for, or a cell that says nothing, is no clash (audit 2026-12-21, P2). -> the sentence, or ''."""
-    from .bom_triage import _ALTERNATE_HEADER, _camel_header, _fold, other_cells
-    from .stdparts import _TOL_OR_WATTS, _VOLTS
+    from .bom_triage import _ALTERNATE_HEADER, _camel_header, _fold, admin_header, other_cells
+    from .stdparts import _NOTE_HEADER, _TOL_OR_WATTS, _VOLTS
     value = str(line.get("value") or "")
     bare = re.fullmatch(r"\s*\d+(?:[.,]\d+)?\s*[pnuµμ]F?\s*[ /]\s*(\d+(?:[.,]\d+)?)\s*", value) if kind == "C" else None    # '10u 50'
     cells = [("Value", "", value + "V" if bare and float(bare.group(1).replace(",", ".")) in _VOLTS - _TOL_OR_WATTS else value),
@@ -325,7 +329,8 @@ def worse_than_line(line, part, kind, who):
     for h, v in other_cells(line).items():
         head = _fold(_camel_header(h))
         cells += [(f"the column {h!r}", h, c) for c in v.split(" | ") if not _ALTERNATE_HEADER.search(head)
-                  and (_RATING_HEADER.search(head) or not _CIRCUIT_HEADER.search(head) and _only_a_rating(c, kind))]
+                  and (_RATING_HEADER.search(head) or not _CIRCUIT_HEADER.search(head) and not _ELSEWHERE_HEADER.search(head)
+                       and (_NOTE_HEADER.search(head) or not admin_header(h)) and _only_a_rating(c, kind))]
     for where, head, cell in cells:
         ask, short = ratings_in(cell, head, kind), []
         if ask.get("watts") and part.get("watts") and part["watts"] < ask["watts"] * 0.98:       # (63 mW is 1/16 W)
@@ -472,7 +477,7 @@ def says(mpn):
     return f"{value_text(d)} {d['size'] or d['case']} {kind}" if d else ""
 
 
-def _two_types(a, b):
+def _two_types(a, b, choice=False):
     """Whether two numbers that part_relation calls 'other' are two parts ("two"), one part in another grade or packing
     ("one": LM358ADR / LM358DR, BAV99LT1G / BAV99-7-F, BC847B / BC847C) or not known (""). Two: one maker's series with another
     type number, output voltage or value (MMBT3904 / MMBT3906, AMS1117-3.3 / -5.0) or another letter right behind it (BAT54S /
@@ -492,6 +497,8 @@ def _two_types(a, b):
     if not m or not n or m[1] != n[1]:                           # another maker's letters: AMS1117-3.3 / LM1117-5.0 are two
         volts = bool(_TYPE.match(a) and _TYPE.match(b) and m[2] == n[2]) or kind == ["REG", "REG"]
         return "two" if volts else "one" if kind[0] and kind[0] == kind[1] else ""
+    if choice and kind[0] == kind[1] and kind[0] in ("NPN", "PNP", "NMOS", "PMOS"):       # 'MMBT2222A or MMBT3904'
+        return "one"
     k = next((i for i, (c, d) in enumerate(zip(a, b)) if c != d), min(len(a), len(b)))
     if a[k:k + 1].isdigit() and b[k:k + 1].isdigit():
         return "two"
@@ -499,7 +506,7 @@ def _two_types(a, b):
     return "two" if m[2] == n[2] and not ends and m[3][0] != n[3][0] and not kind[0] else "one" if m[2] == n[2] and kind[0] else ""
 
 
-def listed_parts(numbers, places=0):
+def listed_parts(numbers, places=0, choice=False):
     """Why the part numbers of one cell are no alternates of one part ('RC0603FR-0710KL is a 10kΩ 0603 resistor,
     RC0603FR-07100RL a 100Ω 0603 resistor'; 'MMBT3904 and MMBT3906 are two parts'), or '' when all that the maker codes read
     agree in kind, value and size and no two others are two parts (_two_types). places: how many designators the line has,
@@ -510,7 +517,7 @@ def listed_parts(numbers, places=0):
         return ", ".join(f"{n} is a {t}" for n, t in read.items())
     for i, a in enumerate(numbers):
         for b in (b for b in numbers[i + 1:] if two_parts(a, b) and part_relation(a, b) == "other"):
-            how = "one" if a in read and b in read else _two_types(a, b)
+            how = "one" if a in read and b in read else _two_types(a, b, choice)
             if how == "two" or not how and places == len(numbers) and not read:
                 return f"{a} and {b} are two parts"
     return ""
@@ -528,7 +535,7 @@ def value_reads(text, cat):
     """Every value (ohm, farad, henry) a cell can mean on a line of category cat, [] when it names none: the shared
     reader's (librarian.passive_value), else the spellings it skips -- BOM capitals ('100N'), '22r', '22E 1%', '4E7',
     '20mR', '75B' (an ohm sign lost in an encoding), and a bare number, which on a resistor is ohms or the 3 / 4 digit
-    code ('103') and on a capacitor uF, pF or the 3 digit code ('0.1', '22', '104')."""
+    code ('103'; not '470', which is 470 ohm) and on a capacitor uF, pF or the 3 digit code ('0.1', '22', '104')."""
     from .librarian import passive_value
     text = str(text or "").strip()
     for t in (text,) if cat == "Resistors" else (text, text.lower()):
@@ -547,7 +554,7 @@ def value_reads(text, cat):
         core = re.sub(r"(?i)^(\d+)[er](\d+)$", r"\1.\2", core)                                # '4E7', '4r7': 4.7 ohm
         reads.append(passive_value(core, cat))
         if re.fullmatch(r"\d+(?:[.,]\d+)?", core):
-            reads += [float(core.replace(",", ".")), _eia(core) if re.fullmatch(r"\d{3,4}", core) else None]
+            reads += [float(core.replace(",", ".")), _eia(core) if re.fullmatch(r"\d{2,3}[1-9]", core) else None]     # (470: ohms)
         elif re.fullmatch(r"\d+[kKM]\d+", core):                                              # '2k49'
             reads.append(passive_value(core.lower().replace("m", "M"), cat))
         elif re.fullmatch(r"\d+(?:\.\d+)?m", core):                                           # '100mR': 0.1 ohm
@@ -702,15 +709,20 @@ def words_clash(line):
     return ""
 
 
+# the most farads a ceramic chip of each size is sold with, rounded up (part numbers in 589 real lists stop at 2.2 / 22 / 47 / 100 / 220 uF
+# on 0201 / 0402 / 0603 / 0805 / 1206)
+_MOST_FARADS = {"01005": 2.2e-6, "0201": 10e-6, "0402": 47e-6, "0603": 100e-6, "0805": 220e-6, "1206": 470e-6, "1210": 1e-3}
+
+
 def no_such_chip(line):
-    """Why a capacitor of 1 mF or more on an 0805 or smaller is not that part: there is none (audit 2026-12-22: '1mF' on C_0805
-    was released as 1000 uF, and 1 uF or 1 nF is far more likely meant). The size is the footprint's, else the description's."""
+    """Why a capacitor of more than its chip size is sold with is not that part ('100uF' on an 0402: 100 nF is far more likely
+    meant, or an 0402 was put on KiCad's C_01005_0402Metric). The size is the footprint's, else the description's."""
     from . import stdparts as SP
-    value, (toks, ours) = str(line.get("value") or "").strip(), _on_kind("C", line.get("designator"))
-    reads = value_reads(value, "Capacitors") if toks and ours else []
-    size = SP.chip_size(str(line.get("footprint") or "") or str(line.get("description") or "")) if reads and min(reads) >= 1e-3 else ""
+    value, land, (toks, ours) = str(line.get("value") or "").strip(), str(line.get("footprint") or ""), _on_kind("C", line.get("designator"))
+    reads = value_reads(value, "Capacitors") if toks and (ours or re.search(r"(?i)(?:^|:)C(?:AP)?_?0\d{3}", land)) else []     # (Cout4)
+    size = SP.chip_size(land or str(line.get("description") or "")) if any(reads) else ""
     return (f"Value {value} reads as {min(reads) * 1e6:g}uF, which no {size} capacitor has: one of the two is wrong; fix the BOM line"
-            if size in ("01005", "0201", "0402", "0603", "0805") else "")
+            if size in _MOST_FARADS and min(reads) > 1.01 * _MOST_FARADS[size] else "")
 
 
 # DigiKey's own numbers for chip resistors say the value in clear: Yageo's 311-10.0KHRCT-ND, Vishay's 541-, Panasonic's P, ROHM's RHM
@@ -732,7 +744,8 @@ def order_code_clash(line, own=""):
             if own and not re.search(r"(?i)-ND$|^\d{2,3}-(?=[A-Z])", tok):
                 continue
             core = re.sub(r"(?i)(?:CT|TR|DKR|-\d)?-ND$", "", tok)                              # DigiKey's ending
-            d = decode(core) or decode(re.sub(r"^\d{2,3}-", "", core))                         # Mouser's 603-...
+            core = core if decode(core) else re.sub(r"^\d{2,3}-", "", core)                    # Mouser's 603-...
+            d = decode(core)
             if not d and all(_on_kind("R", line.get("designator"))):
                 short, reads = _DK_SHORT.fullmatch(tok), value_reads(value, "Resistors")
                 ohms = float(short[1]) * {"K": 1e3, "M": 1e6}.get(short[2].upper(), 1) if short else 0
@@ -753,7 +766,7 @@ def order_code_clash(line, own=""):
             if says:
                 return (f"the cell under {head!r} holds {tok}, which is {' and '.join(says)} by its {d['series']} code: one "
                         "of the two is wrong; fix the BOM line")
-            worse = "" if own else worse_than_line(line, d, d["kind"], f"{tok} under {head!r}, by its {d['series']} code,")
+            worse = "" if own else worse_than_line(line, dict(d, watts=chip_watts(core, d)), d["kind"], f"{tok} under {head!r}, by its {d['series']} code,")
             if worse:
                 return worse
     return ""

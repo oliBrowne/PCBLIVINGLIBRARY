@@ -288,6 +288,12 @@ CODES = {
                                         r"part search description(?: of the line's LCSC number \S+)?|"
                                         r"datasheet's ordering table \(page \S+\)|part number|read's own package name|footprint's own name|"
                                         r"part number's .+? package code '\w+') (?:names|says) (?P<said>.+?) \("]),
+    "librarian.own_land_no_land": ("Your own footprint {have} ({pads}) was not compared with anything: the {where} names a package "
+                                   "({quote}) of which ecadlib has no such land.",
+                                   "Compare its pads with the datasheet once.",
+                                   [r"^footprint: your own footprint (?P<have>.+?) was not compared with a standard package: the "
+                                    r"(?P<where>.+?) names one \((?P<quote>.+)\), but ecadlib has no land of it that yours "
+                                    r"\((?P<pads>.+)\) can be compared with"]),
     "librarian.own_land_not_compared": ("Your own footprint {have} was not compared with anything: neither the BOM line nor "
                                         "the part search names a standard package.",
                                         "Compare its pads with the datasheet once; write the package in the BOM line's "
