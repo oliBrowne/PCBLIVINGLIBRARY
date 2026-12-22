@@ -30,8 +30,6 @@ class _Run(L.Run):
 
 
 def _looked(monkeypatch, verdict, st=None, drawings=()):
-    if not hasattr(DC, "verdict"):                  # TODO remove once drawing_check has it
-        DC.verdict = None
     monkeypatch.setattr(DC, "verdict", lambda pads, ds: verdict)
     run, st = _Run(list(drawings) if isinstance(drawings, tuple) else drawings), st or _st()
     run.kicad_land_drawn(st, {"name": "CP2102N-A02-GQFN28", "parameters": []}, {}, {})
@@ -95,10 +93,10 @@ def test_without_a_key_or_a_part_number_there_is_nothing_to_compare(monkeypatch)
     run.sources, run.reader, run.rules = ("kicad", "datasheet"), type("R", (), {"assistant": None, "key": None})(), None
     item = {"name": "x", "parameters": [{"name": "Manufacturer Part Number", "value": "CP2102N-A02-GQFN28"}]}
     ask = lambda mpn, it: L.Run.maker_drawings(run, _st(), it, {"value": mpn}, {}, mpn, "QFN-28")
-    assert ask("CP2102N-A02-GQFN28", item)["status"] == "none" and "key" in ask("CP2102N-A02-GQFN28", item)["why"][0]
-    assert "part number" in ask("", item)["why"][0]
+    assert ask("CP2102N-A02-GQFN28", item)["status"] == "none" and "key" in ask("CP2102N-A02-GQFN28", item)["why"]
+    assert "part number" in ask("", item)["why"]
     run.sources = ("kicad",)
-    assert "off" in ask("CP2102N-A02-GQFN28", item)["why"][0]
+    assert "off" in ask("CP2102N-A02-GQFN28", item)["why"]
 
 
 if __name__ == "__main__":

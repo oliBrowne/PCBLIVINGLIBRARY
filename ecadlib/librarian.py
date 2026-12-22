@@ -2011,9 +2011,8 @@ class Run:
         land = str(fp["source"]).rpartition(":")[2]
         mpn = str(_par(item).get("Manufacturer Part Number") or "").strip()
         try:
-            v = self.maker_drawings(st, item, ln, row, mpn, land)
-            if isinstance(v, list):
-                v = DC.verdict(DC.pads_of((self.out / fp["kicad_mod"]).read_text(encoding="utf-8")), v)
+            v = DC.verdict(DC.pads_of((self.out / fp["kicad_mod"]).read_text(encoding="utf-8")),
+                           self.maker_drawings(st, item, ln, row, mpn, land))
         except D.AssistantPending as e:
             v = {"status": "waiting", "why": [str(e)]}
         except Exception as e:                       # noqa: BLE001 -- a check's own failure holds the part
@@ -2025,9 +2024,9 @@ class Run:
             st["verify"].append(said)
 
     def maker_drawings(self, st, item, ln, row, mpn, land):
-        """The maker's drawings of this part's package, as copied from its datasheet -> [drawing], or a verdict dict
-        when there is nothing to compare with (which releases as before, with a warning)."""
-        none = lambda why: {"status": "none", "why": [why]}
+        """The maker's drawings of this part's package, as copied from its datasheet (drawing_read.read's answer);
+        status "none" when there is nothing to compare with (which releases as before, with a warning)."""
+        none = lambda why: {"status": "none", "why": why}
         if not mpn or _no_part_number(mpn, item, ln):
             return none("the line has no maker part number")
         if "datasheet" not in (self.sources or ()):
