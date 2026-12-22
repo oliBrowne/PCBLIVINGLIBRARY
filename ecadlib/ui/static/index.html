@@ -403,13 +403,13 @@ details summary { cursor: pointer; color: var(--muted); }
       </div>
       <div class="box">
         <h3>Altium library files</h3>
-        <p class="muted small">Converts this BOM's footprints from your KiCad libraries to .PcbLib and writes generic Resistor and Capacitor .SchLib symbols. Footprints you approve here get a .PcbLib automatically.</p>
+        <p class="muted small">After step 2: converts the ready parts' footprints from your KiCad libraries to .PcbLib and writes generic Resistor and Capacitor .SchLib symbols; held parts stay out. Footprints you approve here get a .PcbLib automatically.</p>
         <button id="models">Build .PcbLib / .SchLib</button>
         <div class="out" id="modelsout"></div>
       </div>
       <div class="box">
         <h3>Altium 365 workspace</h3>
-        <p class="muted small" id="a365hint">Plans one managed component per part. A part is ready once its .SchLib and .PcbLib exist.</p>
+        <p class="muted small" id="a365hint">After step 2: one managed component per ready part; held parts stay out.</p>
         <div class="row">
           <button id="plan">Plan release</button>
           <select id="wsurl" hidden></select>
@@ -698,8 +698,8 @@ async function loadInfo() {
   $("#rerun").disabled = busy || !info.boms.length; sel.disabled = !info.boms.length;
   $("#rerun").title = info.boms.length ? "" : "No BOM in the workspace yet: drop one above";
   $("#a365hint").textContent = info.altium365.token
-    ? "Plans one managed component per part. A part is ready once its .SchLib and .PcbLib exist. Dry run shows the requests without sending anything."
-    : "Plans one managed component per part (ready once its .SchLib and .PcbLib exist). To push, save your Nexar token on the setup page (Optional keys); Dry run works without it.";
+    ? "After step 2: one managed component per ready part; held parts stay out. Dry run shows the requests without sending anything."
+    : "After step 2: one managed component per ready part; held parts stay out. To push, save your Nexar token on the setup page (Optional keys); Dry run works without it.";
   welcome();
 }
 
@@ -897,7 +897,7 @@ $("#models").addEventListener("click", e => action(e.target, $("#modelsout"), as
     (r.skipped.length ? `<div class="muted">Not converted: ${esc(r.skipped.join("; "))}</div>` : "") +
     ((r.notes || []).length ? `<div class="muted">Check: ${esc(r.notes.join("; "))}</div>` : "") +
     `<div class="muted">Files are in the <span class="mono">altium_models</span> folder of the workspace.</div>` +
-    (r.footprints.length ? "" : `<div class="next s-warn"><span>No footprint was converted: none of this BOM's footprints is in your KiCad libraries. Step 2 (Fill the library) finds and builds them.</span></div>`);
+    (r.footprints.length ? "" : `<div class="next s-warn"><span>No footprint was converted: no ready part of this BOM uses one from your KiCad libraries. Export DbLib writes the ready parts with the files step 2 built.</span></div>`);
 }));
 let planned = null;
 $("#plan").addEventListener("click", e => action(e.target, $("#planout"), async () => {
@@ -927,7 +927,7 @@ $("#plan").addEventListener("click", e => action(e.target, $("#planout"), async 
     i.status === "duplicate" ? "duplicate of " + (i.duplicate_of || "?") :
     !i.symbol.file && !i.footprint.file ? "needs symbol and footprint" : !i.symbol.file ? `needs symbol ${i.symbol.ref}.SchLib` : `needs footprint ${i.footprint.ref}.PcbLib`;
   const notReady = planned.total - planned.ready;
-  return wsNote + `<strong>${esc(planned.ready)} of ${esc(planned.total)}</strong> parts ready to release${planned.source === "librarian" ? " (from Fill the library, after its release check)" : ""}. ${fileLink(planned.plan)}` +
+  return wsNote + `<strong>${esc(planned.ready)} of ${esc(planned.total)}</strong> parts ready to release (from Fill the library, after its release check). ${fileLink(planned.plan)}` +
     `<div class="next s-info"><span>Next: <i>Dry run</i> lists what would be sent, without sending anything.${notReady ? ` The ${esc(notReady)} part(s) not ready are skipped; step 2 shows why.` : ""}</span></div>` + `
     <table style="margin-top:6px"><tbody>${planned.items.map(i => `<tr><td>${esc(i.name)}<div class="muted">${esc(i.folder)}</div></td>
     <td>${i.status === "ready" ? '<span class="pill s-ok">ready</span>' : `<span class="pill s-warn">${esc(why(i))}</span>`}</td></tr>`).join("")}</tbody></table>`;

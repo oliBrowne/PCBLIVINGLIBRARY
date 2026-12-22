@@ -261,10 +261,11 @@ the change is matched on what its stored fingerprint recorded.
 - **kicad-export exit code**: 1 while any change is held (the library on disk then differs from what was exported),
   with `ecadlib part status` as the next step. With `--include-held`, a held part with no released revision says
   "--include-held exported the held version anyway".
-- **Altium 365 push without a library ledger** (the web UI or MCP push for a BOM the librarian has not run on): it
-  never changes the MPN, manufacturer or value of a component that is already in the workspace. That part is skipped
-  with the reason; other parameters are still updated. Use another part name for a different part, or run the
-  librarian and approve the change, which releases it as a new component revision.
+- **Altium 365 push without a library ledger** (a plan from `ecadlib altium365 plan` with your own library files; the
+  web UI and MCP push only what the librarian released, and refuse a BOM it has not run on): it never changes the
+  MPN, manufacturer or value of a component that is already in the workspace. That part is skipped with the reason;
+  other parameters are still updated. Use another part name for a different part, or run the librarian and approve the
+  change, which releases it as a new component revision.
 - **Previews**: the web UI and MCP Altium 365 plan and `altium365 push --dry-run` write nothing, so they do not settle
   a hand edit. A released part whose files or fields were edited in a way the policy holds is shown held, with "an
   edit not yet settled" as its reason; the released revision is what a real push sends.
