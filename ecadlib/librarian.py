@@ -2134,8 +2134,10 @@ def symbol_clash(st, row, ln=None):
 
 # words that cannot both be true of one part, and the voltages a text gives ('3V3', '5.1V', '5VWM')
 _ONE_OF = tuple(tuple((w, re.compile(rf"(?i)(?<![A-Za-z])(?:{rx})(?![A-Za-z])")) for w, rx in group) for group in (
-    [(f"{c}-channel", rf"{c}(?: ?(?:[/+&,]|and) ?\d?[NP])?[- ]?(?:ch(?:an(?:n?els?)?)?|mos(?:fets?)?|fets?)") for c in "NP"],   # 'N/P-CH'
-    [("NPN", "NPN"), ("PNP", "PNP")],
+    [(f"{c}-channel", rf"{c}(?: ?(?:[/+&,]|and) ?\d?[NP])?[- ]?(?:ch(?:an(?:n?els?)?)?|mos(?:fets?)?|fets?)|"          # 'N/P-CH'
+                      rf"mos(?:fets?)?[-_ ]{c}") for c in "NP"],                                                        # 'MOSFET-P'
+    [("NPN", "NPN"), ("PNP", "PNP")], [("Zener", "zener"), ("Schottky", "schottky")],
+    [("bipolar", "NPN|PNP|BJT"), ("field-effect", r"[NP]?[- ]?mos(?:fets?)?|[NP][- ]?ch(?:an(?:n?els?)?)?|j?fets?")],
     [("unidirectional", r"uni-?dir(?:ectional)?"), ("bidirectional", r"bi-?dir(?:ectional)?")],
     [(f"common {w}", rf"common[- ]?{w}s?") for w in ("anode", "cathode")],
     [(f"normally {w}", rf"normally[- ]?{w}") for w in ("open", "closed")]))
@@ -2144,6 +2146,10 @@ _COLOUR = re.compile(r"(?i)(?<![A-Za-z])(?<!rohs )(?<!rohs/)(?<!free )(red|green
 _VOLT = re.compile(r"(?<![A-Za-z0-9.,])(\d+(?:[.,]\d+)?) ?[Vv](?:(\d{1,2})(?!\d))?")
 _OUT_VOLT = re.compile(rf"(?i)\bREG(?:ULATOR)? (?:[A-Z]+ ){{0,3}}(?P<a>{_VOLT.pattern})|(?P<b>{_VOLT.pattern})[ ,]{{0,2}}(?:fixed|out(?:put)?)\b|"
                        rf"\b(?:fixed|output)(?: (?:output|voltage|positive|negative|of))*,? (?P<c>{_VOLT.pattern})")
+
+
+_BY_VOLT = re.compile(r"(?i)(?<![A-Za-z])(?:LDO|reg\w*|zener|TVS|relay|VREF|diode)(?![A-Za-z])|(?<![A-Za-z0-9.,])\d+(?:[.,]\d+)? ?(?:m?[AW]|%)(?![A-Za-z])")
+#                                 what a Value cell has beside its one voltage: 'Zener5.1V', 'ZENER_3V3', 'TVS 5V', '3.3V 500mW'
 
 
 def _volts_of(text):
@@ -2156,8 +2162,10 @@ def words_clash(st, item, ln, row):
     2026-12-22). What the part is: the part search's text, the text of the line's own LCSC number, the KiCad symbol of
     this very number. A cell or a text that names both of a pair settles nothing."""
     value, cells = str(ln.get("value") or "").strip(), [str(ln.get(k) or "") for k in ("value", "description")]
-    asked = re.fullmatch(rf"[+ ]*{_VOLT.pattern}(?: ?DC)?(?: (?:LDO|reg\w*|zener|TVS|relay|VREF))?", value)
-    asked = _volts_of(value) if asked else set()
+    alone = re.sub(r"[_+/;±]|,(?!\d)", " ", _BY_VOLT.sub(" ", value)).strip()      # ('5,1V': a decimal comma)
+    asked = _volts_of(alone) if re.fullmatch(rf"{_VOLT.pattern}(?: ?DC)?", alone) else set()
+    if asked & {float(f"{a}.{b or 0}") for a, b in re.findall(r"(\d+)V(\d?)", str(ln.get("mpn") or "").upper())}:
+        asked = set()                              # the part number itself says it: MMBZ12VAL is a 12 V TVS of 8.5 V standoff
     texts = [("part search description", (row or {}).get("src_description")), (_lcsc_words(ln), (row or {}).get("src_lcsc"))]
     texts += [(f"text of {src}", t) for t, src in ((st.get("found") or {}).get(k) or ("", "") for k in ("description", "kicad_description"))
               if str(src).startswith("KiCad symbol ")]
@@ -2172,14 +2180,15 @@ def words_clash(st, item, ln, row):
                 return (f"part kind: the BOM line says {'/'.join(sorted(a))} but the {where} {text[:60]!r} says "
                         f"{'/'.join(sorted(b))}: check the part number")
         if asked:
-            volts, over = set(), 0.03
+            volts, under, over = set(), 0, 0.03
             if re.search(r"(?i)\bTVS\b|suppress|transil|zener|\bVREF\b|voltage reference|\brelay", text):
                 volts = _volts_of(text)
-                over = 0.3 if re.search(r"(?i)\bTVS\b|suppress|transil", text) else over    # (a TVS by its breakdown voltage)
+                if re.search(r"(?i)\bTVS\b|suppress|transil", text):   # a TVS by its breakdown voltage, or by the rail it is on
+                    under, over = 0.1, 0.3
             elif not re.search(r"(?i)\badj|variable|programmable", text):
                 volts = {v for m in _OUT_VOLT.finditer(text) for v in _volts_of(m.group("a") or m.group("b") or m.group("c"))}
             if volts and not any(abs(v - w) <= 0.03 * w for v in asked for w in volts) \
-                    and not any(min(volts) <= v <= (1 + over) * min(volts) for v in asked):
+                    and not any((1 - under) * min(volts) <= v <= (1 + over) * min(volts) for v in asked):
                 return (f"part kind: the BOM's value is {value} but the {where} {text[:60]!r} says "
                         f"{', '.join(f'{v:g} V' for v in sorted(volts))}: check the part number")
     return None
@@ -6660,6 +6669,12 @@ def _last_answer(st, ln, row):
     return row, kept
 
 
+def _looked_up_by(cells):
+    """The part number and the LCSC number a line is looked up by; None when it has neither: such a line has no answer."""
+    both = tuple(str(cells.get(k) or "").strip() for k in ("mpn", "lcsc"))
+    return both if any(both) else None
+
+
 def _keep_holds(st, holds):
     """Holds that quote a part-search answer nobody gives now stay with the part; the next run asks them again."""
     if new := [v for v in holds if v not in st["verify"]]:
@@ -7302,6 +7317,7 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
     except FE.DamagedEdits:                      # (put_datasheet holds the parts it builds)
         edits = {}
     edit_of = lambda it: FE.for_part(edits, it["name"], _par(it).get("Manufacturer Part Number"))
+    told = {k: rec["searched"] for rec in state.values() if rec.get("searched") and (b := built_from(rec)) and (k := _looked_up_by(b))}
     for it in items:
         ln, row = _line_for(it, *own_lines.get(_item_key(it), no_lines))
         if not it["footprint"]["ref"]:
@@ -7311,6 +7327,8 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
         waits = []
         if st and st.get("key") == fpr:             # the same cells: the last answer still says what the part is
             row, waits = _last_answer(st, ln, row)
+        elif last := told.get(_looked_up_by(ln)):   # another cell changed, not the numbers looked up: it says so too (a
+            row = _last_answer({"searched": last}, ln, row)[0]     # search that failed released a part held for its number)
         asked[it["name"]] = ln, row
         own_symbol_ref(it, ln, str(row.get("src_description") or ""))   # before a resumed part is skipped: the same
         #                                                                 Library Ref as when built

@@ -29,7 +29,13 @@ def test_a_line_that_says_the_opposite_of_its_part_is_held():
             ("GREEN", "", "LED RED CLEAR 0603 SMD"), ("LED", "white 0603", "LED BLUE CLEAR 0603 SMD"),
             ("3V3", "", "IC REG LINEAR 1.8V 500MA SOT23-5"), ("3.3V LDO", "", "IC REG LINEAR 5V 500MA SOT23-5"),
             ("3V3", "", "DIODE ZENER 5.1V 500MW SOD123"), ("12V", "", "TVS DIODE 5VWM 9.2VC SMA"),
-            ("5V relay", "", "RELAY GEN PURPOSE SPDT 10A 12V"), ("+2.5V", "", "IC VREF SERIES 3V 0.2% SOT23-3")):
+            ("5V relay", "", "RELAY GEN PURPOSE SPDT 10A 12V"), ("+2.5V", "", "IC VREF SERIES 3V 0.2% SOT23-3"),
+            # as real lists write them: the kind before the voltage, stuck to it, its power beside it, the channel after MOSFET
+            ("Zener5.1V", "", "DIODE ZENER 3.3V 500MW SOD123"), ("ZENER_3V3", "", "DIODE ZENER 5.1V 500MW SOD123"),
+            ("3.3V 500mW", "", "DIODE ZENER 5.1V 500MW SOD123"), ("TVS 24V", "", "TVS DIODE 5VWM 9.2VC SMA"),
+            ("MOSFET-P", "", "MOSFET N-CH 30V 5.8A SOT23"), ("", "MOSFET P 30V 4A", "MOSFET N-CH 30V 5.8A SOT23"),
+            ("NPN", "", "MOSFET N-CH 60V 115MA SOT23"), ("NMOS", "", "TRANS NPN 40V 0.2A SOT23-3"),
+            ("SS14", "Zener diode", "DIODE SCHOTTKY 40V 1A SMA")):
         assert _says(value, desc, listed), (value, desc, listed)
         assert _says(value, desc, lcsc=listed), (value, desc, listed)      # (the listing of the line's own LCSC number)
     for value, desc, kicad in (
@@ -49,9 +55,18 @@ def test_words_that_fit_or_say_nothing_hold_nothing():
             ("3V3", "", "IC REG LINEAR 3.3V 500MA SOT23-5"), ("5V", "", "IC REG BUCK ADJ 3A TO263-5"),
             ("5V", "", "IC REG LIN POS ADJ 1.2V-37V 1.5A"), ("3V3", "", "LDO Voltage Regulators 1A Low Dropout 6V input"),
             ("5V1", "", "DIODE ZENER 5.1V 500MW SOD123"), ("6.4V", "", "TVS DIODE 5VWM 9.2VC SMA"), ("15V", "", "TVS DIODE 13VWM 21.5VC SMA"),
-            ("12V", "", "MOSFET N-CH 30V"), ("AMS1117-3.3", "", "IC REG LINEAR 3.3V 1A SOT223"), ("3V3", "", ""), ("", "", "LED RED")):
+            ("12V", "", "MOSFET N-CH 30V"), ("AMS1117-3.3", "", "IC REG LINEAR 3.3V 1A SOT223"), ("3V3", "", ""), ("", "", "LED RED"),
+            # a TVS stands a little more than the rail it is on; 'MOSFET-N', 'Zener5.1V' and a decimal comma on the right part
+            ("5V TVS", "", "TVS DIODE 5.25VWM 17VC SOT23-6"), ("TVS 5V", "", "TVS DIODE 5.5VWM 14VC 10USON"),
+            ("3.3V TVS", "", "TVS DIODE 3.3VWM 10.4VC SOD923"), ("Zener5.1V", "", "DIODE ZENER 5.1V 500MW SOD123"),
+            ("5,1V 0.5W", "", "DIODE ZENER 5.1V 500MW SOD123"), ("MOSFET-N", "", "MOSFET N-CH 30V 5.8A SOT23"),
+            ("", "MOSFET N/P 20V", "MOSFET N/P-CH 20V 8SOIC"), ("NPN", "", "TRANS PREBIAS NPN 50V SOT23-3"),
+            ("Schottky", "", "DIODE SCHOTTKY 40V 1A SMA"), ("CMOS", "", "TRANS NPN 40V 0.2A SOT23-3")):
         assert not _says(value, desc, listed), (value, desc, listed)
     assert not _says("3V3", kicad="600mA low dropout linear regulator, with enable pin, 3.8V-6V input voltage range, 3.3V fixed positive output, SOT-23-5")
+    for value, mpn, listed in (("12V", "MMBZ12VALT1G", "TVS DIODE 8.5VWM 17VC SOT23-3"), ("5V6", "MMBZ5V6ALT1G", "TVS DIODE 3VWM 8VC SOT23-3")):
+        assert not L.words_clash({"found": {}}, {}, {"value": value, "mpn": mpn}, {"src_description": listed}), mpn   # (its number says it)
+        assert L.words_clash({"found": {}}, {}, {"value": "24V", "mpn": mpn}, {"src_description": listed}), mpn
     st = {"found": {"description": ("MOSFET P-CH", "DigiKey part data")}}          # (only the symbol of this very number)
     assert not L.words_clash(st, {}, {"value": "NMOS"}, {})
 
@@ -82,8 +97,10 @@ def test_an_0603_among_metric_sizes_is_not_read_as_inch(tmp_path):
     for i, more in enumerate((["C1,1,100nF,0805,,,"], ["C1,1,100nF,C_1206,,,"])):           # an inch size in the column: inch
         items = _run(tmp_path / f"b{i}", metric + more)
         assert items["RES-0603-10k"]["status"] == "ready", (more, sorted(items))
-    items = _run(tmp_path / "c", ["R1,1,10k,0603,,,", "L1,1,10uH,2012,,,", "LED1,1,RED,1608,,,"])      # a coil's or an LED's size
-    assert items["RES-0603-10k"]["status"] == "ready", sorted(items)
+    for i, more in enumerate((["L1,1,10uH,2012,,,", "LED1,1,RED,1608,,,"],                              # a coil's or an LED's size,
+                              ["C5,1,10uF 16V,3216,,,", "C6,1,47uF 16V,3528,,,"])):                   # a tantalum's case
+        items = _run(tmp_path / f"c{i}", ["R1,1,10k,0603,,,", *more])
+        assert items["RES-0603-10k"]["status"] == "ready", (more, sorted(items))
 
 
 @lite

@@ -176,6 +176,32 @@ def test_a_search_that_fails_takes_nothing_back(tmp_path, monkeypatch):
 
 
 @lite
+def test_a_cell_respelled_while_the_search_fails_lifts_no_hold(tmp_path, monkeypatch):
+    """The last answer is about the part number and the LCSC number, so it stands while those stay the same: a resistor held
+    because its LCSC number is a 1k's was released by '0603' written out, or '10k' as '10K', in a run whose search failed."""
+    import json
+    from ecadlib.httpcache import Response
+    hit = {"componentCode": "C22548", "componentModelEn": "RC0603FR-071KL", "componentBrandEn": "YAGEO", "componentSpecificationEn": "0603",
+           "describe": "100mW Thick Film Resistors 75V ±1% 1kΩ 0603 Chip Resistor - Surface Mount ROHS"}
+    down = []
+    monkeypatch.setattr(P.JLCPCBSearch, "post", lambda self, keyword, size=10: Response(0, "", error="ConnectionError: down") if down else
+                        Response(200, json.dumps({"code": 200, "data": {"componentPageInfo": {"total": 1, "list": [hit]}}})))
+
+    def status(folder, value, footprint, mpn, fails, lcsc="C22548"):
+        down[:] = [1] * fails
+        (tmp_path / "b.csv").write_text(f"Designator,Qty,Value,Footprint,Manufacturer,MPN,LCSC\nR1,1,{value},{footprint},Yageo,{mpn},{lcsc}\n")
+        it, = L.run(tmp_path / "b.csv", out=tmp_path / str(folder), sources=["standard"], providers=["jlcpcb_search"], cache=tmp_path / "cache",
+                    rate=0, log=lambda *a, **k: None)
+        return it["status"], "C22548" in " ".join(it["hold_reasons"])
+    for n, (value, footprint, mpn) in enumerate((("10k", "R_0603_1608Metric", "RC0603FR-0710KL"), ("10K", "0603", "RC0603FR-0710KL"),
+                                                 ("10k", "R_0603_1608Metric", ""))):
+        assert status(n, "10k", "0603", mpn, False) == status(n, "10k", "0603", mpn, True) == ("held", True)
+        for fails in (True, True, False):
+            assert status(n, value, footprint, mpn, fails) == ("held", True), (n, fails)
+        assert status(n, value, footprint, mpn, True, lcsc="C25804")[1] is False       # another number: nothing is known of it
+
+
+@lite
 def test_a_part_held_while_the_search_failed_is_built_when_it_answers(tmp_path, monkeypatch):
     """The hold says 'add a key and run again', so running again must be enough."""
     lines = [("R1", "10k", "Resistor_SMD:R_0603_1608Metric", "Yageo", "XR1", "", "RES 10K OHM 1% 1/10W 0603", C06),

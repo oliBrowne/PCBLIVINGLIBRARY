@@ -197,14 +197,15 @@ def _metric_only_codes(df, j):
 def _others_metric(df, j, refs):
     """The metric chip codes ('1005', '1608', '2012') the resistor and capacitor rows of an unlabelled footprint column
     give, sorted, when no cell of it holds an inch one ('0805', 'C_1206'): its 0603 is then 0.6 x 0.3 mm (inch 0201) as
-    likely as not. (A coil's, an LED's or a crystal's size is often metric in a list of inch chips: not counted.)"""
+    likely as not. (A coil's, an LED's or a crystal's size is often metric in a list of inch chips, and a tantalum's
+    always is: 3216, its A case, on a capacitor. Not counted.)"""
     from .kicad_index import METRIC_TO_IMPERIAL
     inch = "|".join(sorted(set(METRIC_TO_IMPERIAL.values()) - set(METRIC_TO_IMPERIAL)))
     cells = [str(c).strip() for c in df.iloc[:, j]]
     if any(re.search(rf"(?<!\d)(?:{inch})(?!\d)", c) for c in cells):
         return []
     return sorted({c for c, r in zip(cells, df.iloc[:, refs]) if c in METRIC_TO_IMPERIAL and c not in METRIC_TO_IMPERIAL.values()
-                   and _classes(str(r)) and _classes(str(r)) <= {"R", "C"}})
+                   and _classes(str(r)) and _classes(str(r)) <= ({"R"} if c == "3216" else {"R", "C"})})
 
 
 # columns that say where a part sits on the board or which row of the sheet it is, not what the part is: never a
