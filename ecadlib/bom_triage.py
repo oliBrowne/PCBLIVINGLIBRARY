@@ -532,7 +532,7 @@ _EXP_RANGE = {"R": (1e9, "ohm"), "C": (1.0, "F"), "L": (1.0, "H")}   # above thi
 def _take_shown(raw):
     """{(row label, column): what the cell shows, '' when not known} for a workbook's cells read with shown=True
     (bom_inputs.shown_cell); the frame keeps the stored number alone, so every column reads as before and read_bom
-    takes what is shown only in the Value, footprint and MPN columns."""
+    takes what is shown only in the Value, footprint and MPN columns, and a percent in the columns no field reads."""
     mark = _BI().SHOWN
     out = {}
     for j in range(raw.shape[1]):
@@ -1432,6 +1432,9 @@ def _read_bom(path, columns=None, rules=None, root=None):
                     d.pop("bom_hold", None)
         if d.get("lcsc") and not re.fullmatch(r"C\d+", d["lcsc"], re.I):
             d["lcsc_invalid"] = d.pop("lcsc")
+        for j in others:                                          # Excel stores a typed 5% as 0.05
+            if str(shown.get((idx, j)) or "").endswith("%"):
+                cells[j] = shown[(idx, j)]
         rest = "" if shifted else " | ".join(f"{headers[j]}: {SS.unquote(cells[j])[:SAID_CELL_MAX]}" for j in others
                                              if j < len(cells) and cells[j])
         if rest:                                                  # what the line says in columns no field reads

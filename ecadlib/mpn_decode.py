@@ -233,11 +233,15 @@ _RATING_HEADER = re.compile(r"(?<![a-z])(?:volt\w*|rating|rated|tol|tolerance|di
 def ratings_in(text, header="", kind="C"):
     """{"volts": the lowest voltage, "tol": the widest tolerance in percent, "diel": the lowest ceramic class} a text
     names, each only when it names one ('10uF 6V3 X5R +-10%'); a bare number or letter under a Voltage / Tolerance header is one."""
-    from .change_diff import electrical_facts
+    from .change_diff import electrical_facts, unpack
     text, head = str(text or "").strip(), str(header or "").lower()
     if re.fullmatch(r"[±+\-/ ]*\d+(?:[.,]\d+)?", text):
-        text += "V" if "volt" in head else "%" if re.search(r"(?<![a-z])tol", head) else ""
-    text = re.sub(r"(?i)(?<![a-z\d.,])(\d+)v(\d+)(?![a-z\d])", r"\1.\2V", text)                   # 6V3
+        n = float(re.sub(r"[^\d.]", "", text.replace(",", ".")))
+        if "volt" in head:
+            text += "V"
+        elif re.search(r"(?<![a-z])tol", head):       # Excel stores 5% as 0.05; a resistor's 0.1, 0.25 and 0.5 are percents
+            text = f"{n * 100 if 0 < n < 1 and '%' not in head and not (kind == 'R' and n in (0.1, 0.25, 0.5)) else n:g}%"
+    text = re.sub(r"(?i)(?<![a-z\d.,])(\d+)v(\d{1,3})(?![a-z\d%])", r"\1.\2V", unpack(text))      # 6V3, not '50V10%' or '50V0603'
     text = re.sub(r"(?i)(\d\s*k?)v(?:olts?)?(?=(?:dc|ac)?(?![a-z\d]))", r"\1V", text)            # 50v, 16 volts
     facts = electrical_facts(text)
     volts, tols = [v for v, u in facts if u == "V" and v > 0], [v for v, u in facts if u == "%" and v > 0]

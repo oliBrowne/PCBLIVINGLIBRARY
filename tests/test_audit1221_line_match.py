@@ -126,6 +126,51 @@ def _item(folder, value="", mpn=""):
             "parameters": [{"name": "Value", "value": value}, {"name": "Manufacturer Part Number", "value": mpn}]}
 
 
+def test_ratings_written_without_spaces_are_read():
+    weak, right = "CL21A106KQCLNNC", "CL21B105KBFNNNE"                  # 10 uF 6.3 V X5R; 1 uF 50 V X7R 10%
+    for text in ("10uF,50V,X5R", "10uF50V", "10u50V", "10uF 0805,50V", "10UF,50V,X5R,10%", "10uF50V10%X5R"):
+        for ln in (dict(value=text), dict(value="10uF", description=f"CAP,CER,{text},0805")):
+            assert "asks for 50 V" in _hold(designator="C1", mpn=weak, **ln), ln
+    for text in ("1uF50V10%X7R", "1uF 50V10% X7R", "1uF 0805,50V", "1uF,50V,X7R", "1uF50VX7R0805", "1uF 25V X7R"):
+        assert not _hold(designator="C1", mpn=right, value="1uF", description=f"CAP {text}"), text
+    assert not _hold(designator="C1", mpn=weak, value="10uF 6V3") and not _hold(designator="C1", mpn=weak, value="10uF 6,3V")
+    for text in ("RESISTOR,4K7,1%,63mW", "4.7k06031%", "4.7k1%0603", "RES 4.7k 0402,1%"):
+        assert "asks for 1% tolerance" in _hold(designator="R1", value="4.7k", description=text, mpn="RC0603JR-074K7L"), text
+        assert not _hold(designator="R1", value="4.7k", description=text, mpn="RC0603FR-074K7L"), text
+    for mpn in ("ERJ-3EKF1002V", "EEU-FR1V471", "C3216X7R1V106M", "GRM188R71H104KA93D", "CC0603KRX7R9BB104"):
+        assert MD.ratings_in(mpn)["volts"] is None, mpn
+    from ecadlib.change_diff import electrical_facts, same_rating        # change control and the wording check read alike
+    assert electrical_facts("1uF50VX7R10%") == electrical_facts("1uF,50V,X7R,10%") == electrical_facts("1 uF 50 V X7R 10 %")
+    assert same_rating("50V,X7R", "50V X7R") and not same_rating("10uF,50V", "10uF,16V")
+
+
+def test_a_tolerance_column_of_stored_fractions_is_a_percent():
+    for cell, kind, good, bad in (("0.01", "R", "RC0603FR-0710KL", "RC0603JR-0710KL"), ("1", "R", "RC0603FR-0710KL", "RC0603JR-0710KL"),
+                                  ("0.1", "R", None, "RC0603FR-0710KL"), ("0.05", "R", "RC0603JR-0710KL", None),
+                                  ("0.1", "C", "GRM188R71H104KA93D", "GCM188R71H104MA57D"), ("10", "C", "GRM188R71H104KA93D", "GCM188R71H104MA57D")):
+        line = lambda m: dict(designator=f"{kind}1", value="10k" if kind == "R" else "100nF", mpn=m, other_cells=f"Tolerance: {cell}")
+        assert not good or not _hold(**line(good)), (cell, good)
+        assert not bad or "tolerance" in _hold(**line(bad)), (cell, bad)
+    assert MD.ratings_in("0.5", "Tolerance (%)", "C")["tol"] == 0.5
+
+
+@lite
+def test_a_percent_an_excel_cell_shows_is_read_as_shown(tmp_path):
+    import openpyxl
+    wb = openpyxl.Workbook()
+    wb.active.append(["Designator", "Value", "Footprint", "MPN", "Description", "Tolerance"])
+    for row in (("R1", "10k", R6, "RC0603FR-0710KL", "RES 10k 0603", 0.01), ("R2", "1k", R6, "RC0603JR-071KL", "RES 1k 0603", 0.1),
+                ("R3", "2k", R6, "RC0603JR-072KL", "RES 2k 0603", 0.01)):
+        wb.active.append(row)
+        wb.active.cell(wb.active.max_row, 6).number_format = "0%"        # what Excel does when a person types 1%
+    wb.save(tmp_path / "bom.xlsx")
+    from ecadlib.bom_triage import read_bom
+    lines = read_bom(tmp_path / "bom.xlsx")[0]
+    assert [ln["other_cells"] for ln in lines] == ["Tolerance: 1%", "Tolerance: 10%", "Tolerance: 1%"]
+    MD.fill_lines(lines)
+    assert [bool(ln.get("bom_hold")) for ln in lines] == [False, False, True]
+
+
 def test_the_part_searchs_ratings_are_compared_with_the_line():
     line = dict(designator="C1", value="10uF 50V", mpn="ZZC0805A106")                       # a number no code reads
     for row in ({"src_description": "CAP CER 10UF 6.3V X5R 0805"}, {"src_ratings": "6.3V 10.0% X5R"}):
