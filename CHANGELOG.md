@@ -258,6 +258,10 @@ From the 2026-11-23 code review. None of these was seen being used.
 
 ### Fixed
 
+- **Saved datasheet answers survive an update.** Upgrading from 0.4.1 would have asked for (and billed) every datasheet
+  read again: the 12 December change to the reading instructions (#405) left only the answers from before 30 October
+  recognised. Every version whose answers still count is now listed (`datasheet.SCHEMA_HISTORY`), for paid reads and for
+  your assistant's, and a test fails when the instructions change and the new version is not added.
 - **A do-not-fit line gets a free read from your assistant** (#440). A line at quantity 0 skipped the datasheet read so
   no paid read was spent on it, which also skipped your assistant's free read: the ESP32-C3FH4 at quantity 0 was told
   a read would be listed and none ever was. A paid reader still skips it. A password-protected PDF handed to
