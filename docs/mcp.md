@@ -242,7 +242,8 @@ print(answer.output_text)
 ```
 
 A remote client cannot see your files, so it sends the BOM with `upload_bom` (the CSV text, or an `.xlsx` as base64)
-and uses the path that comes back.
+and uses the path that comes back. A datasheet link in a BOM sent that way may only point to a public site: one into
+your own network is not followed, because nobody at your computer chose it. For such links, open the BOM in ecadlib yourself.
 
 Grok inside a desktop agent (Cursor, Cline, the Grok CLI and others that let you pick the model) uses stdio instead:
 add ecadlib the same way as for Claude Desktop.

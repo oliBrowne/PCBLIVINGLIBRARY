@@ -3,6 +3,7 @@
 A Workspace is one folder on the user's machine:
 
     <root>/uploads/<stamp>-<rand>/<name>  BOMs dropped into the UI, one folder per upload (never overwritten)
+                                          (<stamp>-<rand>-assistant when an assistant sent it over MCP)
     <root>/footprints/ecadlib.pretty/     footprints the user approved (indexed like any other library)
     <root>/altium_models/PcbLib|SchLib/   Altium binaries: approved footprints, converted library footprints,
                                           generic R/C symbols (what an Altium 365 release uploads)
@@ -28,7 +29,7 @@ STATUS_ORDER = ["needs_footprint_generation", "unverified (source unreachable)",
                 "available_easyeda", "in_library (generated footprint)", "in_library"]
 
 
-UPLOAD_DIR = re.compile(r"\d{8}-\d{6}-[0-9a-f]{6}")      # the folder save_upload makes for each upload
+UPLOAD_DIR = re.compile(r"\d{8}-\d{6}-[0-9a-f]{6}(?:-assistant)?")      # the folder save_upload makes for each upload
 WIN_DEVICE = re.compile(r"(?i)(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?")   # Windows device names, any suffix
 STYLE_OFFLINE = "--offline: the model is not asked to write the house style guide; run without --offline to have it write it"
 WAITING = "waiting for the librarian run to finish"
@@ -203,7 +204,9 @@ class Workspace:
         upload gets its own new folder, so the earlier upload's file is never overwritten. Its triage report and
         librarian plan are keyed by the file name (_key): BOM.csv uploaded again continues the same plan, so change
         control holds what changed since the parts were released and the sign-offs stay. The file keeps its
-        (sanitised) name."""
+        (sanitised) name. One an assistant uploads (MCP) goes into a folder that ends in -assistant: nobody chose its
+        links, so none of them may point into the person's own network (bom_triage.read_bom, datasheet.OWN_LINK)."""
+        from .confirm import caller
         if not data:
             raise ValueError(f"{filename} is empty")
         name = self.safe_name(filename)
@@ -215,7 +218,7 @@ class Workspace:
             raise ValueError(f"{filename}: a program or script is not a BOM (upload a .csv, .xlsx or .txt file)")
         stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d-%H%M%S")
         for _ in range(20):
-            d = self.root / "uploads" / f"{stamp}-{secrets.token_hex(3)}"
+            d = self.root / "uploads" / f"{stamp}-{secrets.token_hex(3)}{'-assistant' if caller() else ''}"
             try:
                 d.mkdir()                             # atomic: a folder another upload made is never reused
                 break

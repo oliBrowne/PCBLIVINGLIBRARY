@@ -1080,8 +1080,12 @@ def _json_not_bom(p):
 
 def read_bom(path, columns=None, rules=None, root=None):
     """(lines, mapping) of a BOM file, a KiCad schematic / netlist or an Altium project (_read_bom), every line's
-    fields within the cell caps whatever read them (cap_lines)."""
+    fields within the cell caps whatever read them (cap_lines). datasheet_from: the line's link is not the person's own
+    choice (Workspace.save_upload over MCP), as datasheet.datasheet_urls then says."""
     lines, mapping = _read_bom(path, columns, rules, root)
+    if re.fullmatch(r"\d{8}-\d{6}-[0-9a-f]{6}-assistant", Path(path).resolve().parent.name):
+        for ln in lines:
+            ln["datasheet_from"] = "BOM (uploaded by an assistant)"
     return cap_lines(lines), mapping
 
 

@@ -339,3 +339,97 @@ def test_the_marks_left_off_a_name_are_the_same_as_before():
         for t in itertools.product(("A1", " ", ",", "*", "(1)", "[2]", "\u2020", "\u00b2", "("), repeat=n):
             cell = "".join(t)
             assert P._name(cell) == before.sub("", re.sub(r"\s+", " ", cell)).strip(), repr(cell)
+
+
+# ------------------------------------------------------------------ SEC-13: a datasheet link into the person's own network
+LAN = "http://192.168.7.7/minutes.pdf"
+
+
+def _pdf(text):
+    from tests.test_ds_route import pdf_lines
+    return pdf_lines([[text]])
+
+
+class _Lan:
+    """PdfStore's own request, answered here: every address asked for is written down; the file is on the person's network."""
+
+    def __init__(self, monkeypatch, pages):
+        from ecadlib import datasheet as D
+        self.asked = []
+
+        def get(store, url, timeout=60):
+            self.asked.append(url)
+            data = pages.get(url)
+            return (200, data, "application/pdf", url, None, {}) if data else (404, b"no", "text/plain", url, None, {})
+        monkeypatch.setattr(D.PdfStore, "_get", get)
+        monkeypatch.setattr(D, "_resolve", lambda host: ["10.1.2.3"] if host == "docs.corp.example.com" else ["93.184.216.34"])
+
+
+@lite
+def test_only_a_link_of_the_persons_own_bom_may_point_into_their_network(tmp_path, monkeypatch):
+    from ecadlib import datasheet as D
+    named = "https://docs.corp.example.com/a.pdf"                          # a name that stands for a private address
+    maker = "https://www.maker.example.com/a.pdf"
+    lan = _Lan(monkeypatch, {LAN: _pdf("ZPN9001 minutes"), named: _pdf("ZPN9001 price list"), maker: _pdf("ZPN9001 data")})
+
+    def refused(store, url, where, **kw):
+        n = len(lan.asked)
+        try:
+            store.fetch(url, where, **kw)
+        except D.DatasheetError as e:
+            assert "private network" in str(e) and len(lan.asked) == n, e   # not asked for, nor told whether it answers
+            return True
+        return False
+    st = D.PdfStore(tmp_path / "cache", None, sleep=lambda s: None)
+    for url in (LAN, named):
+        for where in ("jlcpcb datasheet link", "KiCad symbol U:X", "LCSC datasheet link", "package outline MO-220", ""):
+            assert refused(st, url, where), (url, where)
+        assert st.fetch(url, "BOM")[0].startswith(b"%PDF")                 # the person's own BOM: as before
+        for store in (st, D.PdfStore(tmp_path / "cache", None, sleep=lambda s: None)):   # and the copy kept of it stays theirs
+            assert refused(store, url, "jlcpcb datasheet link") and refused(store, url, "put_datasheet", public=True), url
+            assert store.fetch(url, "BOM")[1]["from_cache"]
+    offline = D.PdfStore(tmp_path / "cache", type("H", (), {"offline": True})(), sleep=lambda s: None)
+    monkeypatch.setattr(D, "_resolve", lambda host: (_ for _ in ()).throw(AssertionError("a name lookup while offline")))
+    assert refused(offline, LAN, "put_datasheet", public=True) and offline.fetch(LAN, "BOM")[1]["from_cache"]
+    monkeypatch.setattr(D, "_resolve", lambda host: ["93.184.216.34"])
+    assert st.fetch(maker, "jlcpcb datasheet link")[0] and st.fetch(maker, "web search", public=True)[1]["from_cache"]
+
+
+def _run_over_mcp(ws, name, args):
+    from ecadlib import mcp_server as MS
+    r = MS.handle(ws, {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}})["result"]
+    assert not r["isError"], r["content"][0]["text"][:600]
+    return json.loads(r["content"][0]["text"])
+
+
+@lite
+def test_a_bom_an_assistant_uploads_does_not_reach_into_the_persons_network(tmp_path, monkeypatch):
+    """The same BOM, dropped into the page by the person and uploaded by an assistant: the whole librarian run, and the
+    plan it leaves read again (`ecadlib datasheet fill PLAN`, the page's Read with AI)."""
+    import requests
+    from ecadlib import datasheet as D
+    from ecadlib.app import Workspace
+    bom = f"Designator,Value,Footprint,Mfr. Part #,Manufacturer,Datasheet\nU1,x,QFN-16,ZPN9001,ZMAKER,{LAN}\n"
+    monkeypatch.setattr(requests.sessions.Session, "send",
+                        lambda *a, **kw: (_ for _ in ()).throw(requests.ConnectionError("no network in this test")))
+    monkeypatch.setenv("ECADLIB_NO_ARCHIVE", "1")
+    asked = {}
+    for who in ("the person", "an assistant"):
+        ws = Workspace(tmp_path / who.replace(" ", "-"), [])
+        lan = _Lan(monkeypatch, {LAN: _pdf("ZPN9001 minutes of the board")})
+        rel = ws.save_upload("a.csv", bom.encode()) if who == "the person" else \
+            _run_over_mcp(ws, "upload_bom", {"filename": "a.csv", "content": bom})["bom"]
+        _run_over_mcp(ws, "librarian_run", {"bom": rel})
+        plan = next(ws.root.glob("librarian/*/plan.json"))
+        assert plan.parent.name == "a@csv"                                 # one plan a file name, whoever uploaded it
+        asked[who] = [u for u in lan.asked if "192.168." in u]
+        reads = _run_over_mcp(ws, "assistant_reads", {"bom": rel}).get("waiting") or []
+        assert ("192.168.7.7" in json.dumps(reads)) == (who == "the person"), (who, reads)   # nor is it passed on to be read
+        (it,), n = json.loads(plan.read_text(encoding="utf-8")), len(lan.asked)
+        ln, mpn = D._plan_line(it)
+        st = D.PdfStore(tmp_path / f"again {who}", None, sleep=lambda s: None)
+        for u, w in D.datasheet_urls(it, ln, {}, None):
+            with contextlib.suppress(D.DatasheetError):
+                st.fetch(u, w)
+        assert bool([u for u in lan.asked[n:] if "192.168." in u]) == (who == "the person"), (who, lan.asked[n:])
+    assert asked["the person"] and not asked["an assistant"], asked

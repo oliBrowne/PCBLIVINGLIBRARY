@@ -4585,6 +4585,10 @@ def _copy_label(url, where):
     return f"{where[:-1]}; {note})" if str(where).endswith(")") else f"{where} ({note})"
 
 
+OWN_LINK = ("BOM", "visual_check")     # where a link the person gave comes from: only such a one may point into their own
+#                                      network (PdfStore.fetch). Any other is somebody else's (SEC-13, audit 2026-12-21)
+
+
 def datasheet_urls(item=None, ln=None, row=None, found=None):
     """Datasheet links to try, best first, each with where it came from: the BOM's datasheet column, the link an official
     part API gave in triage (Nexar / DigiKey / Mouser), the plan's
@@ -4592,7 +4596,7 @@ def datasheet_urls(item=None, ln=None, row=None, found=None):
     LCSC's datasheet URL pattern for the part's LCSC number, then the maker's own URL pattern (MAKER_URLS)."""
     par = {p["name"]: p["value"] for p in (item or {}).get("parameters", [])}
     fd = (found or {}).get("datasheet") or ("", "")
-    cands = [((ln or {}).get("datasheet"), "BOM"), ((row or {}).get("src_datasheet"), f"{(row or {}).get('src') or 'part source'} datasheet link"),
+    cands = [((ln or {}).get("datasheet"), (ln or {}).get("datasheet_from") or OWN_LINK[0]), ((row or {}).get("src_datasheet"), f"{(row or {}).get('src') or 'part source'} datasheet link"),
              (fd[0], fd[1]), (par.get("ComponentLink2URL"), "LCSC datasheet link"),
              (par.get("Datasheet"), "plan Datasheet")]
     src = (row or {}).get("src") or "part source"
@@ -5202,7 +5206,7 @@ def unsafe_download(url, public=False, resolve=True):
         if ip in _METADATA_IPS:
             return f"{host} is a cloud metadata service's address"
         if public and main and _private(ip):
-            return f"{host} is a private network's address (a web search's link: only public sites)"
+            return f"{host} is a private network's address (only a link in a BOM of your own may point there)"
     return None
 
 
@@ -5467,8 +5471,9 @@ class PdfStore:
         "only" tries just the hand-off, for a link every other way was refused for this run.
         mpn: the part's MPN: a PDF whose first pages do not name it (mentions_part) is not its datasheet (a press
         release a link redirected to; LTC4060EDHC's link serving the LTC4054 datasheet). Kept in the cache all the same.
-        public: a web search's link: it, its redirect and its page's PDF link must be public (unsafe_download)."""
-        data, meta = self._fetch(url, where, follow, part, handoff, _page, public)
+        public: a link that is not the person's own (a web search's, and any whose `where` is not in OWN_LINK): it, its
+        redirect and its page's PDF link must be public (unsafe_download)."""
+        data, meta = self._fetch(url, where, follow, part, handoff, _page, public or where not in OWN_LINK)
         if mpn:
             from . import ds_route as DR
             if not meta.get("page_url"):              # a direct link is refused as a notice or certificate, as a
@@ -5588,6 +5593,9 @@ class PdfStore:
             except (OSError, ValueError):             # a damaged record: downloaded again
                 meta = None
             if isinstance(meta, dict) and hashlib.sha256(data).hexdigest() == meta.get("sha256") and pdf_complete(data):
+                for u in dict.fromkeys((url, meta.get("final_url") or url)) if public else ():   # a copy kept for the
+                    if why := unsafe_download(u, True, resolve=not self.offline):   # person's own link: only for that
+                        raise DatasheetError(f"{url}: not downloaded ({why})")
                 return data, dict(meta, where=where or meta.get("where"), from_cache=True)
         if self.offline:                              # first: the safety check below looks the host name up (DNS)
             raise DatasheetError(f"{url}: offline and not downloaded before")
@@ -6046,7 +6054,8 @@ def _create_in_flight(m):
 
 # A link that is wrong everywhere: not a PDF, too big, or gone. 401 / 403 / 429 are not in it: a maker's site that
 # refuses this machine (bot rules, a corporate proxy) usually serves the API's fetcher, so such a link goes as a URL.
-BROKEN_LINK = r"not a PDF|HTTP 4(?!01|03|29)\d\d|larger than|doesn't mention|the link is gone"
+# One ecadlib must not ask for (unsafe_download: "not downloaded (...)") is not passed on to be asked for either.
+BROKEN_LINK = r"not a PDF|HTTP 4(?!01|03|29)\d\d|larger than|doesn't mention|the link is gone|: not downloaded \("
 
 
 HELD_FAILED = "held: the last read still fails its checks, so nothing was built (fix the read or read the datasheet yourself)"
@@ -8503,7 +8512,10 @@ def open_parts(plan_f, items, state, parts=None):
 
 def _plan_line(it):
     par = {p["name"]: p["value"] for p in it.get("parameters", [])}
-    return {"datasheet": par.get("Datasheet", ""), "lcsc": lcsc_number(it) or ""}, par.get("Manufacturer Part Number", "")
+    src = str((it.get("field_sources") or {}).get("ComponentLink2URL") or "")
+    bom = src if src.startswith("BOM") else ""        # the plan says it is the BOM's link, and whose BOM (OWN_LINK)
+    return {"datasheet": par.get("Datasheet") or (par.get("ComponentLink2URL", "") if bom else ""), "datasheet_from": bom,
+            "lcsc": lcsc_number(it) or ""}, par.get("Manufacturer Part Number", "")
 
 
 def estimate_plan(plan, reader, parts=None):
