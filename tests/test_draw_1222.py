@@ -46,3 +46,25 @@ def test_a_drawing_with_no_view_or_no_numbers_confirms_nothing():
     fet = [("1", "G"), ("2", "D"), ("3", "S")]
     assert judge(row, fet, "mosfet", ("TO-220-3",))["status"] == "unchecked"
     assert judge(dict(row, notes=""), fet, "mosfet", ("TO-220-3",))["status"] == "agreed"
+
+
+# ------------------------------------------------------------ what a note says of other packages' drawings
+def test_a_note_that_other_packages_drawings_were_passed_over_is_no_doubt():
+    for note in ("Figure 1a (8-pin SOIC) used; WSON/USON and WLCSP drawings are other packages.",
+                 "Other drawings on pages 3 and 4 (DFN10, TSSOP8) are other packages. Bar over CS written as /CS.",
+                 "Figure 2 (top view) used; the WLCSP ball drawing on page 16 is a different package and unlabelled in the picture.",
+                 "D2PAK and I2PAK pictures on page 1 are other packages."):
+        assert judge(two_row_read(SO8, notes=note), SO8)["status"] == "agreed", note
+
+
+def test_every_other_doubt_in_a_note_still_holds():
+    for note in ("The drawing used is another package.", "Only WSON and WLCSP drawings are shown; these are other packages.",
+                 "The WSON drawing used is a different package.", "The SOIC and WSON drawings are other packages.",
+                 "WSON drawings are other packages; pin 3 is unclear.", "Other drawings are other packages.",
+                 "WSON drawings are probably other packages.", "Not sure which package. WLCSP drawings are other packages.",
+                 "WSON drawings are other packages, but this one may differ.", "Page 26 shows a different variant (ExxL)."):
+        v = judge(two_row_read(SO8, notes=note), SO8)
+        assert v["status"] == "unchecked" and "doubts" in v["why"], (note, v)
+    note = "WSON and WLCSP drawings are other packages."
+    for title in ("", "8-pin", "WSON-8"):                      # the drawing itself must name the part's package
+        assert judge(two_row_read(SO8, title=title, notes=note), SO8)["status"] == "unchecked", title

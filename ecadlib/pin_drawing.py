@@ -1581,6 +1581,15 @@ DOUBT = re.compile(r"\b(can ?not|unsure|unclear|not sure|uncertain|ambiguous|dis
                    r"probably|likely|appears to|seems)", re.I)
 
 
+PASSED_OVER = re.compile(r"(?:the |all )?(?P<what>.*\b(?:drawings?|pictures?|outlines?|figures?)\b.*?) (?:is|are) "
+                         r"(?:for |of )?(?:an ?other|other|a different|different) packages?"
+                         r"(?: and (?:not (?:used|reported)|unlabelled)(?: in the pictures?)?)?\.?", re.I)
+USED = re.compile(r"\b(this|these|used|reported|chosen|selected|taken|read|above|shown|given|only|all|every|both|no|not|"
+                  r"but|part's|it|its)\b", re.I)
+PACKAGE_WORD = re.compile(r"(?<![A-Z0-9])(?:[A-Z]{0,3}(?:SOT|SOIC|SOP|QFP|QFN|QFPN|DFN|SON|BGA|LGA|CSP|DIP|SIP|SOD|PLCC|TO|"
+                          r"SC|SO)|(?:D[23]|[ID]|I2)-?PAK)(?:[-_ ]?\d{1,4})?(?![A-Z0-9])")
+
+
 TAKEN_VIEW = re.compile(r"\b(?:taken|assumed|treated|reported) (?:as|to be) (?:a |the )?(?:top|bottom|front)\b", re.I)
 NO_VIEW = re.compile(r"\bno view\b|\bview (?:is )?not (?:stated|labell?ed|printed)|\bnot\b[^.;]*\bstate a view", re.I)
 
@@ -1590,6 +1599,30 @@ def view_said(rd):
     front view'), nor for a front view whose note says none is printed."""
     return rd["view"] != "unstated" and not TAKEN_VIEW.search(rd["notes"]) \
         and not (rd["view"] == "front" and NO_VIEW.search(rd["notes"]))
+
+
+def _base(word):
+    return _family_name(re.sub(r"[^A-Z]", "", word) if "PAK" not in word else word.replace("-", ""))
+
+
+def doubts(rd, packages=()):
+    """The words of the read's note that make it doubtful, or None. One sentence is no doubt: the one that says which
+    OTHER packages' drawings were passed over ('WSON/USON and WLCSP drawings are other packages'). Only when it names
+    those packages, none of them of the family the reported drawing is titled for, and that title names the part's
+    own package. Every other doubt word, in that sentence or beside it, holds as before."""
+    notes = str(rd["notes"] or "")
+    own = {_family_name(f) for f, _ in families([rd["title"]])}
+    if own & {_family_name(f) for f, _ in families(packages)} and same_package(rd["title"], packages) is None:
+        keep = []
+        for part in re.split(r"(?<=[.;!?])\s+", notes):
+            m = PASSED_OVER.fullmatch(part.strip().rstrip(";").strip())
+            named = PACKAGE_WORD.findall(m.group("what").upper()) if m else []
+            if not (named and not USED.search(m.group("what")) and not DOUBT.search(m.group("what"))
+                    and not own & {_base(x) for x in named}):
+                keep.append(part)
+        notes = " ".join(keep)
+    m = DOUBT.search(notes)
+    return m.group() if m else None
 
 
 def families(texts):
@@ -1629,7 +1662,7 @@ def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=
                 + "; ".join(rd["instructions"][:2])[:200]}
     if not rd["found"] or not rd["terminals"]:
         return {"status": "unchecked", "why": "the second read found no pinout drawing of this part"}
-    if DOUBT.search(rd["notes"]):
+    if doubts(rd, packages):
         return {"status": "unchecked", "why": f"the second read doubts its reading: {rd['notes'][:200]}"}
     pins = [(str(n), str(s or "")) for n, s in pins]
     mapping, how = numbers(rd, packages)
