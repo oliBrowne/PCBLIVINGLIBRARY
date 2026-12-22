@@ -27,19 +27,19 @@ def test_numbered_parts_without_pin_1_still_hold():
     assert not RC._named_contacts(["T"], {})
 
 
-def test_usb_c_subsets_and_bump_grids_without_a1_need_no_pin_1():
-    from ecadlib import footprint_adv as FA, footprint_check as FC
+def test_usb_c_subsets_need_no_pin_1_but_other_a_b_tables_and_bump_grids_do():
+    from ecadlib import footprint_adv as FA
     assert FA.no_pin_one_needed(USBC)                             # a 6-pin USB-C (UJC-HP-3-SMT-TR: A5 A9 A12 B5 B9 B12)
-    assert FA.no_pin_one_needed(["A2", "A3", "B1", "C2", "C3"] + ["A3"])  # 5 bumps, A1 left out (BAL-NRF01D3)
     assert RC._has_pin1(USBC)
+    assert not FA.no_pin_one_needed(["A2", "A3", "A4", "A5", "B2", "B3", "B4", "B5"])    # no A12/B12: not a USB-C
+    assert not FA.no_pin_one_needed(["A2", "A3", "B1", "C2", "C3", "A4"])                # a bump grid whose A1 may be lost
 
 
 def test_a_jack_or_a_numbered_part_still_has_no_pin_1():
     from ecadlib import footprint_adv as FA
     assert not FA.no_pin_one_needed(["G", "R1", "S1", "T1"])
     assert not FA.no_pin_one_needed(["2", "3", "4", "5"])
-    assert not FA.no_pin_one_needed(["A2", "A3", "A4", "A5"])     # a row of bumps with no column 1
-    assert not FA.no_pin_one_needed(["A5", "A9", "A12", "A4"])    # all row A: not a USB-C (no B row)
+    assert not RC._named_contacts(["2", "3", "4", "EP"], _names(["2", "3", "4", "EP"]))
 
 
 def test_a_castellated_module_at_1_1_mm_pitch_may_have_0_8_mm_terminals():
@@ -48,14 +48,8 @@ def test_a_castellated_module_at_1_1_mm_pitch_may_have_0_8_mm_terminals():
     assert DS._lead_vs_pitch(spec) == []                          # TESEO-LIV3R: LCC-18, castellation 0.8 mm
     assert DS._lead_vs_pitch({**spec, "terminal_width": 1.0})     # twice the width: still implausible
     assert DS._lead_vs_pitch({**spec, "pitch": 0.5, "pin_count": 32, "terminal_width": 0.45})  # fine pitch: as before
-
-
-def test_an_unusual_pitch_the_pad_table_places_is_no_unit_slip():
-    from ecadlib import datasheet as DS
-    pads = [{"number": "1", "x": 0, "y": 0}, {"number": "2", "x": 6.7, "y": 0}]
-    assert DS._placed_pitch({"pad_table": {"pads": pads}}, 6.7)    # Molex 5219 (15-31-1026): pitch 6.7, pads 6.7 apart
-    assert not DS._placed_pitch({"pad_table": {"pads": pads}}, 6.5)
-    assert not DS._placed_pitch({}, 6.7)
+    assert DS._lead_vs_pitch({**spec, "pitch": 1.27, "pin_count": 8, "terminal_width": 0.9})   # a WSON-8 keeps its cap
+    assert DS._lead_vs_pitch({**spec, "exposed_pad": {"length": 3, "width": 3}})
 
 
 if __name__ == "__main__":

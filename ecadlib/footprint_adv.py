@@ -76,21 +76,18 @@ def pin_one(nums):
                 None)
 BGA_EXCESS = {"A": 2.0, "B": 1.0, "C": 0.5}
 USB_C_PAD = re.compile(r"[AB](?:1[0-2]|[1-9])")           # the USB Type-C contact names (A1..A12, B1..B12), as the USB spec prints them
-BUMP = re.compile(r"([A-Z]{1,2})(\d{1,3})")
+USB_C_ALWAYS = {"A5", "B5", "A12", "B12"}                  # CC1, CC2 and the ground contacts: every USB-C receptacle has them
 
 
 def no_pin_one_needed(nums):
-    """True for pad names that have no pad "1" or "A1" by their nature, so the pin 1 check has nothing to find:
-    a USB-C receptacle with only some of its contacts (a 6-pin power one: A5, A9, A12, B5, B9, B12), and a ball or bump
-    grid that leaves its index corner out (a 5-bump flip chip A2, A3, B1, C2, C3: row A and column 1 both have bumps,
-    the same rule as footprint_check._a1_spot). Mounting and shield pads are not pins. Not a jack's G, R1, S1, T1."""
+    """True for pad names that have no pad "1" or "A1" by their nature, so the pin 1 check has nothing to find: a
+    USB-C receptacle with only some of its contacts (a 6-pin power one: A5, A9, A12, B5, B9, B12). Every USB-C names
+    its CC and ground contacts (A5, B5, A12, B12); a table of A/B names without them is something else. Mounting and
+    shield pads are not pins. Not a jack's G, R1, S1, T1, and not a ball grid that lost its A1 (review 2026-12-22: a
+    bump grid whose A1 a misread dropped looks just like one left out on purpose; footprint_check accepts that on a
+    built footprint, a datasheet's pad table stays held)."""
     pins = {str(n) for n in nums if n and not MOUNT.fullmatch(str(n))}
-    if len(pins) >= 4 and all(USB_C_PAD.fullmatch(n) for n in pins) and {n[0] for n in pins} == {"A", "B"}:
-        return True
-    m = [BUMP.fullmatch(n) for n in pins]
-    if len(pins) >= 4 and all(m):
-        return any(x.group(1) == "A" for x in m) and any(x.group(2) == "1" for x in m)
-    return False
+    return len(pins) >= 6 and all(USB_C_PAD.fullmatch(n) for n in pins) and USB_C_ALWAYS <= pins
 
 
 CONN_EXCESS = {"A": 0.5, "B": 0.5, "C": 0.5}                                      # KLC F5.3: connectors 0.5 mm
