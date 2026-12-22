@@ -108,7 +108,10 @@ PINOUT_RX = [(re.compile(p, re.I), w) for p, w in (
     (r"\b(top|bottom)\s*view\b", 3),
     (r"pin\s*(configuration|connection|assignment|out|diagram|description)s?|pinout|terminal\s*connections?", 3),
     (r"\bpin\s*(no\.?|#|1)\b|\b#1\b", 1),
-    (r"package\s*(outline|drawing|dimensions?)|outline\s*drawing", 1))]
+    (r"package\s*(outline|drawing|dimensions?)|outline\s*drawing", 1),
+    # International Rectifier's heading over its pinout drawings (IR2104: the page was never sent, the read saw the
+    # package outline with no names). It counts little: a contents list also prints it, and must not push out page 1
+    (r"\blead\s*assignments?\b", 1))]
 
 
 FAMILY = re.compile(r"[A-Z]?(?:SOT|SOIC|SOP|SSOP|TSSOP|HTSSOP|MSOP|VSSOP|QFP|QFN|DFN|SON|WSON|BGA|LGA|CSP|DIP|SIP|SOD|"
@@ -292,9 +295,9 @@ def kind_of(text, designator="", pins=()):
     d = d.group(0) if d else ""
     if re.search(r"\b(DUAL|ARRAY|PAIR|COMPLEMENTARY|BRIDGE|DOUBLE|QUAD|TRIPLE)\b|\b2[NP]-?CH|2\s*X\s*[NP]|\b2\s*-?(NPN|PNP)\b|\bNPN\s*[/+]\s*PNP|\bPNP\s*[/+]\s*NPN", t):
         return "dual"
-    if re.search(r"\b(OSCILLATOR|XO|TCXO|VCXO|OCXO)\b", t):
+    if re.search(r"\b(OSCILLATORS?|OSC|XO|TCXO|VCXO|OCXO|VCTCXO)\b", t):   # ('CRYSTAL OSCILLATORS', 'XTAL OSC ...': no crystal)
         return "other"
-    if re.search(r"\bCRYSTAL|\bXTAL|RESONATOR", t) or d in ("Y", "X", "XTAL") and not t:
+    if re.search(r"\bCRYSTAL|\bXTAL|RESONATOR|\bCERAMIC RES\b", t) or d in ("Y", "X", "XTAL") and not t:   # (DigiKey: 'CERAMIC RES 8.0000MHZ')
         return "crystal"
     if re.search(r"MOSFET|\bFET\b|[NP]-CHANNEL|[NP]-CH\b", t):
         return "mosfet"
@@ -455,6 +458,15 @@ def _same_class(a, b, names):
                 or any(PT.norm_name(n) == PT.norm_name(a) for n in drawn if PT.norm_name(n) != PT.norm_name(b)):
             return False
     return True
+
+
+def _by_class(kind, a, b, pins, mapping):
+    """The symbol's name a and the drawing's label b are one pin only by their class (same_pin's last resort,
+    _same_class: the symbol's one supply rail VCC is the drawing's VDD), not by their spelling."""
+    from .eval.score import active_low
+    names = ([str(s or "") for _, s in pins], list(mapping.values()))
+    return kind in ("other", "dual") and len(_alternates(a)) <= 1 and len(_alternates(b)) <= 1 \
+        and active_low(a, names[0]) == active_low(b, names[1]) and not names_agree(a, b) and _same_class(a, b, names)
 
 
 PAD_PIN = re.compile(r"[PADS]?GND|[PADS]?VSS|GNDPAD|EP|EPAD|PAD|EXPOSEDPAD|THERMALPAD")
@@ -759,8 +771,9 @@ def text_names(texts, page_list, pins, data=None, words_of=None):
 
 
 def page_words(data, page):
-    """[(text, x, y)] of the words on a page's text layer with their centres (pypdfium2; letters side by side, or one
-    above the other for text set vertically), or [] when the page has none or cannot be read."""
+    """[(text, x, y, left, right, height, letter boxes)] of the words on a page's text layer, x and y their centres
+    (pypdfium2; letters side by side, or one above the other for text set vertically), each letter's box (left,
+    bottom, right, top) in the order of the text; [] when the page has none or cannot be read."""
     try:
         import pypdfium2 as pdfium
         doc = pdfium.PdfDocument(data)
@@ -771,6 +784,8 @@ def page_words(data, page):
     words, cur = [], None
     for i in range(n):
         c = tp.get_text_range(i, 1)
+        if c == "\ufffe" and _line_end_hyphen(tp, i):   # 'D-' alone on its line (ATmega32U4), 'V-' (MAX3232): the
+            c = "-"                                     # name was read as 'D\ufffe' and never found by its pin
         if not c.strip():
             cur = None
             continue
@@ -783,9 +798,21 @@ def page_words(data, page):
             cur[0] += c
             cur[4], cur[2] = max(cur[4], t), min(cur[2], b)
         else:
-            cur = [c, l, b, r, t]
+            cur = [c, l, b, r, t, []]
             words.append(cur)
-    return [(x[0], (x[1] + x[3]) / 2, (x[2] + x[4]) / 2, x[1], x[3], x[4] - x[2]) for x in words]
+        cur[5] += [(l, b, r, t)] * len(c)
+    return [(x[0], (x[1] + x[3]) / 2, (x[2] + x[4]) / 2, x[1], x[3], x[4] - x[2], tuple(x[5])) for x in words]
+
+
+def _line_end_hyphen(tp, i):
+    """pdfium gives U+FFFE for a hyphen or minus sign that ends a line of text (it takes it for a word broken over
+    two lines) and says so itself (FPDFText_IsHyphen): that character is the '-' the page prints. Anything else it
+    gives as U+FFFE stays unread."""
+    try:
+        import pypdfium2.raw as R
+        return bool(R.FPDFText_IsHyphen(tp.raw, i))
+    except Exception:
+        return False
 
 
 def phrases(words, most=4):
@@ -809,8 +836,15 @@ def drawings(nums, n):
     """The pin-number words of a page grouped into drawings (single linkage, at 3x the usual spacing between a number
     and its nearest neighbour); only groups holding each number 1..n exactly once are a whole pinout drawing of an
     n-pin package. -> [set of indexes into nums]."""
+    want = [str(k) for k in range(1, n + 1)]
+    return [g for g in _linked(nums)[0] if sorted((nums[i][0] for i in g), key=int) == want]
+
+
+def _linked(nums):
+    """nums [(text, x, y)] grouped by single linkage at 3x the usual spacing between a number and its nearest
+    neighbour -> ([set of indexes], that limit squared)."""
     if len(nums) < 2:
-        return []
+        return [], 0.0
     d2 = lambda i, j: (nums[i][1] - nums[j][1]) ** 2 + (nums[i][2] - nums[j][2]) ** 2
     nn = sorted(min(d2(i, j) for j in range(len(nums)) if j != i) for i in range(len(nums)))
     lim = 9 * max(nn[len(nn) // 2], 1.0)
@@ -828,8 +862,198 @@ def drawings(nums, n):
     out = {}
     for i in range(len(nums)):
         out.setdefault(top(i), set()).add(i)
+    return list(out.values()), lim
+
+
+TWO_ROW_MIN = 6              # fewer numbers than this make no pattern a table could not make by chance
+
+
+def two_row(nums, n):
+    """Whole two-row outlines (DIP, SOIC, TSSOP as every datasheet draws them) found by their NUMBERING, however far
+    apart the two rows of numbers stand: 1 .. n/2 run along one line at one pitch, and n .. n/2+1 run along a second
+    line beside it, pin k level with pin n+1-k (1 with n, 2 with n-1 ...). Single linkage splits such a drawing when
+    its body is wider than three pin pitches (ATtiny85's SOIC: 13 pt pitch, the rows 41 pt apart; replay 2026-12-07).
+    nums: [(text, x, y)], every number word of the page. -> [set of indexes into nums], each holding 1..n once.
+
+    The pattern is exact, so a bigger package's drawing never fits (in a 16-pin outline 8 is not level with 1), nor
+    does a table's number column (it has no second line running the other way). Two outlines drawn side by side on
+    the same lines (IR2104's PDIP and SOIC) give four lines of numbers: a line pairs with the line next to it, and
+    only when that leaves no line that could go with two others; else nothing is taken from those lines."""
+    half = n // 2
+    if n < TWO_ROW_MIN or n % 2:
+        return []
+    by, spots = {}, set()
+    for i, w in enumerate(nums):
+        v, spot = int(w[0]), (w[0], round(w[1]), round(w[2]))
+        if v <= n and str(v) == w[0] and spot not in spots:          # (a number printed twice in one place is one)
+            by.setdefault(v, []).append(i)
+            spots.add(spot)
+    if len(by) < n:
+        return []
+    pos = lambda i: (nums[i][1], nums[i][2])
+    lines = []                                        # (indexes of 1..half, axis the line runs along, pitch)
+    for a in by[1]:
+        for b in by[2]:
+            d = (pos(b)[0] - pos(a)[0], pos(b)[1] - pos(a)[1])
+            ax = 0 if abs(d[0]) > abs(d[1]) else 1    # the axis the numbers run along; the other is across
+            pitch = abs(d[ax])
+            if pitch < 4.0 or abs(d[1 - ax]) > _across(pitch):
+                continue
+            line = [a, b]
+            for k in range(3, half + 1):
+                want = pos(line[-1])[ax] + d[ax]
+                c = [i for i in by[k] if abs(pos(i)[ax] - want) <= 0.3 * pitch
+                     and abs(pos(i)[1 - ax] - pos(a)[1 - ax]) <= _across(pitch)]
+                if len(c) != 1:
+                    break
+                line.append(c[0])
+            if len(line) == half:
+                lines.append((line, ax, pitch))
+    pairs = []                                        # (line of 1..half, line of n..half+1) that fit
+    for line, ax, pitch in lines:
+        for f in by[n]:
+            if abs(pos(f)[ax] - pos(line[0])[ax]) > 0.3 * pitch or \
+                    abs(pos(f)[1 - ax] - pos(line[0])[1 - ax]) < max(4.0, 0.5 * pitch):
+                continue
+            other = [f]
+            for k, l in zip(range(n - 1, half, -1), line[1:]):
+                c = [i for i in by[k] if abs(pos(i)[ax] - pos(l)[ax]) <= 0.3 * pitch
+                     and abs(pos(i)[1 - ax] - pos(f)[1 - ax]) <= _across(pitch)]
+                if len(c) != 1:
+                    break
+                other.append(c[0])
+            if len(other) == half:
+                pairs.append((tuple(line), tuple(other), ax))
+    # a line between the two of a pair (its numbers on the same lines) makes them no neighbours
+    every = {p[0] for p in pairs} | {p[1] for p in pairs}
+
+    def neighbours(p):
+        a, b, ax = p
+        lo, hi = sorted((pos(a[0])[1 - ax], pos(b[0])[1 - ax]))
+        return not any(lo + 1.0 < pos(c[0])[1 - ax] < hi - 1.0 and c not in (a, b)
+                       and min(pos(i)[ax] for i in c) <= max(pos(i)[ax] for i in a)
+                       and max(pos(i)[ax] for i in c) >= min(pos(i)[ax] for i in a) for c in every)
+    pairs = [p for p in pairs if neighbours(p)]
+    uses = lambda c: sum(1 for p in pairs if c in p[:2])
+    sure = [p for p in pairs if uses(p[0]) == 1 or uses(p[1]) == 1]     # one of its lines has no other partner
+    out = []
+    for p in sure:
+        if not any(q is not p and set(q[:2]) & set(p[:2]) for q in sure):
+            g = set(p[0]) | set(p[1])
+            if g not in out:
+                out.append(g)
+    return out
+
+
+def _across(pitch):
+    """How far a number may stand off its line: a narrow '1' and a wide '10' centred or set flush differ by a few
+    points, never by a pin pitch."""
+    return min(max(2.5, 0.3 * pitch), 6.0)
+
+
+def whole_drawings(nums, n, dual=False, quad=False):
+    """The whole pinout drawings of an n-pin package among a page's number words, nums [(text, x, y)] with EVERY
+    number of the page (not only those up to n). -> [set of indexes into nums], each holding 1..n once:
+      - the numbers up to n that stand together (drawings(): single linkage), unless the number n + 1 stands as near
+        to them as they stand to each other: that may be a bigger package's drawing cut off at n (a 64-pin outline is
+        no 48-pin one; a 16-pin outline's first row is no 8-pin part);
+      - two-row outlines found by their numbering (two_row()).
+    A single line 1..n stays a drawing (a single-row part, or a pin table's number column with the names beside it)
+    unless n + 1 stands level with n across from it (_row_goes_on()).
+    dual: the part's package is two-row, so a drawing on four sides is another package's (TI's RGY QFN beside its PW).
+    quad: the part's package has leads on four sides, so a two-row outline is another package's.
+    A group left out for the number n + 1 alone is not always another package's: see cut_drawings()."""
+    return _grouped(nums, n, dual, quad)[0]
+
+
+def cut_drawings(nums, n, dual=False, quad=False):
+    """The groups 1..n that whole_drawings() leaves out only because the number n + 1 stands beside them, and that
+    are NOT positively part of a bigger package's drawing or of a longer list (_bigger()). One stray token does that
+    to the part's own outline ('Figure 6' under a five-lead drawing, a lone 4 under a three-lead row, a dimension):
+    such a group confirms nothing, but the labels it prints still object (review 2026-12-09, HIGH 3: with the part's
+    own outline dropped whole, another variant's outline on the page confirmed a symbol built in its order)."""
+    return _grouped(nums, n, dual, quad)[1]
+
+
+def _grouped(nums, n, dual=False, quad=False):
+    """-> (whole_drawings(), cut_drawings())."""
+    idx = [i for i, w in enumerate(nums) if int(w[0]) <= n]
+    sub = [nums[i] for i in idx]
+    groups, lim = _linked(sub)
     want = [str(k) for k in range(1, n + 1)]
-    return [g for g in out.values() if sorted((nums[i][0] for i in g), key=int) == want]
+    more = [w for w in nums if int(w[0]) == n + 1]
+    whole, cut = [], []
+    for g in groups:
+        if sorted((sub[i][0] for i in g), key=int) != want:
+            continue
+        g = {idx[i] for i in g}
+        if dual and four_sided(g, nums):
+            continue
+        if not (any((w[1] - nums[i][1]) ** 2 + (w[2] - nums[i][2]) ** 2 <= lim for w in more for i in g)
+                or one_line(g, nums) and _row_goes_on(g, nums, n, more)):
+            whole.append(g)
+        elif not _bigger(g, nums, n):
+            cut.append(g)
+    if not quad:
+        whole += [g for g in two_row(nums, n) if g not in whole]
+    return whole, [g for g in cut if g not in whole]
+
+
+def _bigger(group, nums, n):
+    """The group 1..n with n + 1 beside it is positively not this package's drawing:
+      - it is part of a two-row outline of more pins found whole by its numbering (two_row(): the exact pattern, which
+        stray tokens do not make); or
+      - it is one line that keeps counting: n + 1 and n + 2 follow n on that line at the line's own pitch (the pin
+        table of a bigger package, a numbered list).
+    Anything less (a lone n + 1, a ring of numbers no finder here knows whole) is not told from the part's own
+    drawing with a stray number beside it."""
+    have = {int(w[0]) for w in nums}
+    top = n
+    while top + 1 in have:
+        top += 1
+    for more in range(n + 1 + (n + 1) % 2, top + 1, 2):
+        if any(group <= g for g in two_row(nums, more)):
+            return True
+    return one_line(group, nums) and _line_goes_on(group, nums, n)
+
+
+def _line_goes_on(group, nums, n):
+    """The single line 1..n runs one way and goes on: exactly one n + 1 and then one n + 2 stand on the same line
+    past n, each a step of the line's pitch further (a row of a table may be two lines tall: up to 3 pitches)."""
+    by = {int(nums[i][0]): nums[i] for i in group}
+    pts = [nums[i][1:3] for i in group]
+    ax = 0 if max(p[0] for p in pts) - min(p[0] for p in pts) > 3.0 else 1      # the axis the line runs along
+    steps = [by[k + 1][1 + ax] - by[k][1 + ax] for k in range(1, n)]
+    if not steps or not (all(d > 0 for d in steps) or all(d < 0 for d in steps)):
+        return False
+    way = 1 if steps[0] > 0 else -1
+    pitch = sorted(abs(d) for d in steps)[len(steps) // 2]
+    last = by[n]
+    for k in (n + 1, n + 2):
+        nxt = [w for w in nums if w[0] == str(k) and abs(w[2 - ax] - last[2 - ax]) <= 3.0
+               and 0.4 * pitch <= way * (w[1 + ax] - last[1 + ax]) <= 3.0 * pitch]
+        if len(nxt) != 1:
+            return False
+        last = nxt[0]
+    return True
+
+
+def _row_goes_on(group, nums, n, more):
+    """The single line 1..n is the first row of a two-row outline: the number n + 1 stands level with n, across from
+    it, no farther than the row is long (a 16-pin outline's 9 beside its 8)."""
+    last = next(nums[i] for i in group if int(nums[i][0]) == n)
+    pts = [nums[i][1:3] for i in group]
+    ax = 0 if max(p[0] for p in pts) - min(p[0] for p in pts) > 3.0 else 1      # the axis the row runs along
+    length = max(p[ax] for p in pts) - min(p[ax] for p in pts)
+    pitch = length / max(len(pts) - 1, 1)
+    return any(abs(w[1 + ax] - last[1 + ax]) <= max(2.0, 0.3 * pitch) and abs(w[2 - ax] - last[2 - ax]) <= max(length, 4 * pitch)
+               for w in more)
+
+
+def one_line(group, nums):
+    """Every number of the group stands on one line (a single row or column): half of a two-row outline at most."""
+    pts = [nums[i][1:3] for i in group]
+    return any(max(p[a] for p in pts) - min(p[a] for p in pts) <= 3.0 for a in (0, 1))
 
 
 DUAL_ROW = {"SOIC", "SSOP", "TSSOP", "MSOP", "DIP", "TSOP", "VSSOP", "HTSSOP", "QSOP", "TVSOP"}
@@ -857,14 +1081,308 @@ def four_sided(group, nums):
     return True
 
 
-def placed_names(data, page_list, mapping, words_of=None, dual=False):
+QUAD = re.compile(r"(?:QFP|QFN|QFPN|PLCC)$")
+
+
+def quad_row(packages):
+    """The part's package texts name packages with leads on four sides (QFP, QFN, PLCC) and nothing else: the mirror
+    of dual_row(). A text that names no known family: False."""
+    texts = [t for t in packages if str(t or "").strip()]
+    fams = [families([t]) for t in texts]
+    return bool(texts) and all(fams) and all(QUAD.search(x) for f in fams for x, _ in f)
+
+
+def _spans(words, most=4):
+    """The words with their extent, and runs of up to `most` words that follow one another on one line (as phrases()
+    joins them), each from its first word's left end to its last word's right end: (text, x, y, left, right, height,
+    the box of each letter or None, for each word of the run (where it starts in the text, whether it stands tight
+    against the word before: _tight()), index of its first word in `words`). A word given as (text, x, y) only is a
+    point."""
+    boxes = lambda w: tuple(w[6]) if len(w) > 6 and w[6] is not None and len(w[6]) == len(w[0]) else None
+    tight = _tight(words)
+    out = [(*w[:3], w[1], w[1], 0.0, None, ((0, False),), i) if len(w) < 6 else (*w[:6], boxes(w), ((0, i in tight),), i)
+           for i, w in enumerate(words)]
+    for i, w in enumerate(words):
+        if len(w) < 6 or w[0].isdecimal():
+            continue
+        text, right, letters, pieces = w[0], w[4], boxes(w), ((0, i in tight),)
+        for j, v in enumerate(words[i + 1:i + most], i + 1):
+            if len(v) < 6 or v[0].isdecimal() or abs(v[2] - w[2]) > 0.5 * w[5] or not -0.5 * w[5] < v[3] - right < 1.2 * w[5]:
+                break
+            pieces += ((len(text), j in tight),)
+            text, right = text + v[0], v[4]
+            letters = letters + boxes(v) if letters is not None and boxes(v) is not None else None
+            out.append((text, w[1], w[2], w[3], right, w[5], letters, pieces, i))
+    return out
+
+
+def _tight(words):
+    """The indexes of the words that begin with '/' and stand tight against another word that ends where they begin,
+    on the same line with no space between (the text layer cut 'TOSC2/PB2' in two: the '/' is the name's separator,
+    not an active-low mark of PB2). A '/CS' after a space, or alone, is not among them."""
+    out = set()
+    for i, w in enumerate(words):
+        if len(w) < 6 or not w[0].startswith("/") or len(w[0]) < 2:
+            continue
+        h = max(w[5], 1.0)
+        if any(j != i and len(v) >= 6 and abs(v[2] - w[2]) <= 0.5 * h and -0.5 * h < w[3] - v[4] < 0.12 * h
+               and not v[0].isdecimal() for j, v in enumerate(words)):
+            out.add(i)
+    return out
+
+
+def _box(w):
+    """(left, bottom, right, top) of a word as page_words gives it; a point for a word given as (text, x, y)."""
+    if len(w) < 6:
+        return (w[1], w[2], w[1], w[2])
+    return (w[3], w[2] - w[5] / 2, w[4], w[2] + w[5] / 2)
+
+
+def _beside(w, num):
+    """Where the number word num stands from the label w -> (how far along the label's own line, from the label's
+    NEAR END to the number's; how far off that line, centre to centre). A label is read along its line: a long label's
+    centre is nearer the next pin's number than its own (ATmega328P's '(PCINT7/XTAL2/TOSC2)' was placed by 9, not
+    10). Text set vertically (letters one above the other) is read along the vertical."""
+    lb, nb = _box(w), _box(num)
+    a = 1 if len(w[0]) > 1 and lb[3] - lb[1] > 1.3 * (lb[2] - lb[0]) else 0
+    along = max(lb[a] - nb[a + 2], nb[a] - lb[a + 2], 0.0)
+    off = abs((lb[1 - a] + lb[3 - a]) / 2 - (nb[1 - a] + nb[3 - a]) / 2)
+    return along, off
+
+
+OFF_LINE = 2.0               # a number off the label's line counts as this many times farther than one on it
+REACH = 3.0                  # a label sits within this many pin pitches of its number (and never under REACH_MIN pt),
+REACH_MIN = 30.0
+REACH_LEVEL = 150.0          # or on the number's own line within this (a pin table's name column beside its numbers)
+
+
+def _pitch(group, nums):
+    """The usual spacing between a drawing's number and its nearest neighbour."""
+    d = sorted(min(((nums[i][1] - nums[j][1]) ** 2 + (nums[i][2] - nums[j][2]) ** 2) ** 0.5 for j in group if j != i)
+               for i in group)
+    return d[len(d) // 2]
+
+
+ORDINARY = re.compile(r"[A-Za-z][a-z]+[.,;:]?")
+
+
+def _running_text(words, labels=()):
+    """The indexes of the words that stand in running text: a sentence, a heading, a table row with its description.
+    Words that follow one another on one line at a word space are one run; a word is in running text when its run
+    holds an ordinary word besides it (letters only, in lower case after the first: 'Ground', 'input', 'the'; never a
+    word spelled as one of the labels, plain(): 'Vcc' on a part with a VCC pin), or when the next run on its line, no
+    further right than REACH_LEVEL, holds one (a table's 'VB | High side floating supply': the name's own cell, then
+    what it is). A drawing's label has numbers, other labels and function names on its line, never a sentence.
+    Words set vertically, and words given as (text, x, y) only, are never running text."""
+    plain = lambda t: re.sub(r"[^A-Z0-9]", "", str(t).upper())
+    flat = [i for i, w in enumerate(words) if len(w) >= 6 and not (len(w[0]) > 1 and w[5] > 1.3 * (w[4] - w[3]))]
+    if not flat:
+        return set()
+    step = 2.0
+    rows = {}
+    for i in flat:
+        rows.setdefault(int(words[i][2] // step), []).append(i)
+    for v in rows.values():
+        v.sort(key=lambda i: words[i][3])
+    nxt = {}                                           # word -> (the next word to its right on its line, the gap)
+    for i in flat:
+        w, best = words[i], None
+        reach = int(0.5 * max(w[5], 1.0) // step) + 2
+        for k in range(int(w[2] // step) - reach, int(w[2] // step) + reach + 1):
+            for j in rows.get(k, ()):
+                v = words[j]
+                if j == i or abs(v[2] - w[2]) > 0.5 * max(w[5], v[5], 1.0) or v[3] < w[4] - 0.5 * max(w[5], 1.0) \
+                        or (v[3], j) <= (w[3], i):
+                    continue
+                if best is None or v[3] < words[best][3]:
+                    best = j
+                break                                  # (each row is sorted: its first word past w is its nearest)
+        if best is not None:
+            nxt[i] = (best, words[best][3] - w[4])
+    run = {i: i for i in flat}                         # union-find: the run each word belongs to
+
+    def top(i):
+        while run[i] != i:
+            run[i] = run[run[i]]
+            i = run[i]
+        return i
+    for i, (j, gap) in nxt.items():
+        if gap < 1.2 * max(words[i][5], 1.0):
+            run[top(i)] = top(j)
+    ordinary = {i for i in flat if ORDINARY.fullmatch(words[i][0]) and plain(words[i][0]) not in labels}
+    count = {}
+    for i in ordinary:
+        count[top(i)] = count.get(top(i), 0) + 1
+    out = set()
+    for i in flat:
+        if count.get(top(i), 0) - (i in ordinary) > 0:
+            out.add(i)
+            continue
+        j = i
+        while j in nxt and top(nxt[j][0]) == top(i):   # the last word of this run, then the run after it
+            j = nxt[j][0]
+        if j in nxt and words[nxt[j][0]][3] - words[i][4] <= REACH_LEVEL and count.get(top(nxt[j][0]), 0) > 0:
+            out.add(i)
+    return out
+
+
+def _parts(text, pieces=()):
+    """[(start, end)] of the functions a printed word lists, as _alternates() cuts a name: at brackets, commas and
+    blanks, and at a '/' between two functions; a '/' that starts a function is its mark and stays with it.
+    pieces: for a run of printed words, (where in the text each word starts, whether it follows the word before it
+    with no space). A '/' that begins a printed word after a space is that word's mark ('/HOLD', 'or', '/RESET' run
+    together are not HOLDor and a plain RESET); one that begins a word set tight against the word before is a
+    separator the text layer cut the name at ('TOSC2' + '/PB2' is TOSC2/PB2: PB2 carries no mark)."""
+    tight = {p for p, glued in pieces if glued}
+    spaced = {p for p, glued in pieces if p and not glued}
+    out, at = [], 0
+    for m in _ALT.finditer(text):
+        if m.group() == "/" and (m.start() in spaced or text[m.start() - 1:m.end() + 1] == "I/O"
+                                 and not text[max(m.start() - 2, 0):m.start() - 1].isalnum()):
+            continue                                   # 'I/O1' is one function
+        if m.start() > at:
+            out.append((at, m.start()))
+        at = m.end()
+    if at < len(text):
+        out.append((at, len(text)))
+    out = [(a + 1, b) if a in tight and text[a] == "/" else (a, b) for a, b in out]
+    return [(a, b) for a, b in out if b > a]
+
+
+ODD_MARK = re.compile(r"[*~\\\u0305\u0304]|(?<=.)#")     # a mark on a name that active_low() did not read as its mark
+LOST_PREFIX = re.compile(r"N(?=[A-Z]{2,})|#")            # what eval.score.norm_name() takes off the front of a name
+
+
+def _lost_prefix(part):
+    """The prefix eval.score.norm_name() drops from the front of a function's name as an active-low mark, though
+    active_low() reads no mark in it: 'N' for a capital N before two letters or more (STM32's NRST, ST's NOE: the
+    name normalises to RST, OE), '#' for a leading '#' ('#RST'); '' when the name has neither."""
+    from .eval.score import OVERLINE
+    s = str(part or "").translate(OVERLINE).upper()
+    for x in ("~{", "_{", "^{", "}", "\\", " ", "~"):   # (what norm_name() takes out before it looks at the front)
+        s = s.replace(x, "")
+    m = LOST_PREFIX.match(s)
+    return m.group() if m else ""
+
+
+def _wider(spans):
+    """{index of a word: the runs of two words or more, as _spans() joins them, that it is one word of}."""
+    out = {}
+    for r in spans:
+        if len(r[7]) > 1:
+            for j in range(r[-1], r[-1] + len(r[7])):
+                out.setdefault(j, []).append(r)
+    return out
+
+
+def _printed_marks(w, bars, names=(), kept=None, wider=()):
+    """The active-low mark the PAGE prints on each function of one label copy w (a word as _spans() gives it) ->
+    [(function, True | False | None)]. True: a mark in the text itself, as eval.score.active_low reads a name ('/CS',
+    'CS#', 'nCS', a combining overline), or a bar drawn over that function's letters (pdf_overline.marks; bars: what
+    pdf_overline.page_bars gives). None: it cannot be told: the page's drawing could not be read; a mark this code
+    does not know stands on the name ('CS*', an overline character after some of its letters only, a '~', '#' or
+    backslash that active_low did not read); a bar stands partly over the letters; a bar is drawn at a word whose
+    letters have no boxes of their own, so which function it covers is not known; or the name is printed with a
+    prefix that norm_name() drops as a mark and active_low() does not read ('NRST', '#RST': _lost_prefix()) and the
+    symbol's own name for that function does not carry the same prefix, or the symbol's name carries one the page
+    does not print (second review 2026-12-09, LOW 1). kept: {function: the prefix the symbol's own name carries}
+    for the pin this copy is placed by (_wanted()); None when no symbol is at hand: a printed prefix is then never
+    'no mark'. wider: the longer runs of words this copy is part of (_wider()): one bar over such a whole run
+    ('RE DE' under one line) is the bar of every name under it or of none, and a function of this copy that has no
+    bar of its own is then not told either (a line that runs on past a word is otherwise a table's rule: no bar).
+    Never 'no bar' by default."""
+    from . import pdf_overline as PO
+    from .eval.score import norm_name, active_low
+    text, letters = w[0], w[6]
+    upright = len(text) > 1 and w[5] > 1.3 * (w[4] - w[3])
+    box = (w[3], w[2] - w[5] / 2, w[4], w[2] + w[5] / 2)
+    parts = [(a, b) for a, b in _parts(text, w[7]) if norm_name(text[a:b])]
+    if not isinstance(bars, dict):
+        drawn = [None] * len(parts)
+    elif letters is not None:
+        drawn = PO.marks(bars, [[letters[k] for k in range(a, b) if text[k].isalnum()] for a, b in parts], upright)
+    elif len(parts) == 1:
+        drawn = PO.marks(bars, [[box]], upright)
+    else:
+        pad = max(box[2] - box[0], box[3] - box[1]) if upright else w[5]
+        near = any(q[0] <= box[2] + pad and q[2] >= box[0] - pad and q[1] <= box[3] + pad and q[3] >= box[1] - pad
+                   for kind in ("h", "v", "font") for q in bars.get(kind) or ())
+        drawn = [None if near else False] * len(parts)
+    if isinstance(bars, dict) and not upright and False in drawn and any(
+            PO._over(bars.get("h") or (), r[3], r[2] - r[5] / 2, r[4], r[2] + r[5] / 2) for r in wider):
+        drawn = [None if d is False else d for d in drawn]
+    out = []
+    for (a, b), low in zip(parts, drawn):
+        part = text[a:b]
+        f, pre = norm_name(part), _lost_prefix(part)
+        if active_low(part, names):
+            low = True
+        elif ODD_MARK.search(part) or (pre if kept is None else pre != kept.get(f, "")):
+            low = None
+        out.append((f, low))
+    return out
+
+
+def _wanted(mapping, pins, named):
+    """{pin number: {function: active low?}}: the mark the SYMBOL gives each function of a pin's name, to hold
+    against the mark the page prints on the label copy placed by that pin (review 2026-12-09, HIGH 4). pins: the
+    symbol's [(num, name)]; None when the drawing's labels are the symbol's own (a caller that has only the read).
+    A function only the drawing lists is not the symbol's: nothing is compared for it. A symbol's single name the
+    drawing spells another way (VCC for the drawing's VDD) carries its mark to that spelling. None: the symbol
+    itself gives the function with and without a mark.
+    -> (those marks, the symbol's names, {pin number: {function: the prefix the symbol's own name carries that
+    norm_name() drops and active_low() does not read, _lost_prefix(): 'N' for NRST, '' for most names; None when
+    the symbol spells the function both ways}})."""
+    from .eval.score import norm_name, active_low
+    sym = {str(n): str(s or "") for n, s in pins or ()}
+    names = list(sym.values()) if sym else [str(s or "") for s in mapping.values()]
+    out, kept = {}, {}
+    for num in named:
+        label = _alternates(mapping[num])
+        own = _alternates(sym.get(num, "")) or label
+        marks, pres = {}, {}
+        for t in own:
+            f, low = norm_name(t), active_low(t, names)
+            if f:
+                marks[f] = low if marks.get(f, low) == low else None
+                pre = "" if low else _lost_prefix(t)
+                pres[f] = pre if pres.get(f, pre) == pre else None
+        if len(own) == 1 and len(label) == 1 and norm_name(label[0]) not in marks:
+            marks[norm_name(label[0])] = marks.get(norm_name(own[0]))
+            pres[norm_name(label[0])] = pres.get(norm_name(own[0]))
+        out[num], kept[num] = marks, pres
+    return out, names, kept
+
+
+def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False, trace=None, pins=None,
+                 bars_of=None):
     """None when the PDF's own text layer places the drawing's names by their pin numbers, else why not. The page's
-    pin numbers are grouped into whole drawings (each of 1..n once); each copy of a name belongs to the drawing of the
-    number nearest to it. Placed: one drawing has every named pin's name, each copy by ITS pin's number; and no whole
-    drawing on these pages puts one of the names by another number (a family page drawing two variants with other
-    pinouts: which is this part's is not in the text). The text layer is not the reader's: a name the readers both put
-    on the wrong pin is caught here."""
-    from .eval.score import norm_name
+    pin numbers are grouped into whole drawings (whole_drawings(): each of 1..n once); each copy of a name belongs to
+    the number nearest to it, of EVERY number on the page (a name beside pin 14 of a bigger outline is not a name of
+    this one), measured from the label's near end. Placed: one drawing has every named pin's name, each copy by ITS
+    pin's number; and no whole drawing on these pages puts one of the names by another number (a family page drawing
+    two variants with other pinouts: which is this part's is not in the text). The text layer is not the reader's: a
+    name the readers both put on the wrong pin is caught here.
+
+    A copy of a name is the label itself: a word spelled as the label is (a table's or a sentence's 'Ground' is no
+    copy of the label GND: eval.score.WORDS only says the two name one pin), beside a number of the drawing: within
+    REACH pin pitches of it, or on its own line within REACH_LEVEL (a pin table's name column). A legend's 'VDD power
+    domain' 70 pt under the outline, or a table of names with no numbers above it, labels no pin.
+    A word that spells a pin out confirms nothing but may object: beside another pin's number it is a conflict, and
+    far from every printed number it is a label of a drawing the text does not number (half of the names or more
+    standing so void the page), unless it is a word of running text. Written with a capital ('Input', 'GROUND';
+    also through punctuation glued to it: 'Input,', '(Ground)') it is never running text: a note's 'Pin 1. Input
+    2. Ground 3. Output' is the part's own pin assignment (second review 2026-12-09). A far name is excused only as
+    a wide table's cell: on the line of its own pin's number in a number COLUMN (one number to a line).
+
+    The page's own active-low marks count too (review 2026-12-09): each copy placed by its own pin's number is
+    printed with or without a mark (a '/', '#' or small n in the text, a bar drawn over it: bars_of(data, page),
+    pdf_overline.page_bars), function by function; that is held against the SYMBOL's mark for the same function
+    (pins [(num, name)]; the drawing's own labels when not given). A difference is a conflict; a mark that cannot
+    be told, on any copy placed by its own pin in any drawing of these pages (whole or not, with every name or not),
+    leaves the part unchecked whatever else confirms: a plain-looking table or a second drawing never outvotes it
+    (second review 2026-12-09). words_of given with no bars_of: a test's page, with no bars."""
+    from .eval.score import norm_name, WORDS
     n = len(mapping)
     first = lambda s: re.split(r"[\s\[(]", str(s).strip())[0]
     named = {num: {norm_name(first(s)), norm_name(first(s).rsplit("_", 1)[0])} for num, s in mapping.items()
@@ -880,41 +1398,176 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False):
                 named[num], owns[num] = named[num] | own, own
     if len(named) < 2:
         return "fewer than two named pins to place"
+    plain = lambda s: re.sub(r"[^A-Z0-9]", "", str(s).upper())
+    spelt = {num: {plain(x) for x in re.split(r"[\s/()\[\],;]+", str(mapping[num]))} for num in named}
     # a name several pins carry (GND on 3, 5 and 21): its copies sit by every one of those pins, and by no other
     same = {num: {m for m in named if named[m] == named[num]} for num in named}
-    confirmed, conflict, partial = None, None, None
+    want, sym_names, kept = _wanted(mapping, pins, named)
+    if bars_of is None:
+        from . import pdf_overline as PO
+        bars_of = PO.page_bars if words_of is None else (lambda data, page: {})
+    confirmed, conflict, partial, doubt, stray, unread = None, None, None, None, None, None
     for page in page_list:
         raw = (words_of or page_words)(data, page)
-        nums = [w[:3] for w in raw if w[0].isdecimal() and 1 <= int(w[0]) <= n]
-        words = phrases(raw)
-        whole = drawings(nums, n)
-        if dual:                                       # a two-row part: a drawing of pins on four sides on the same
-            whole = [g for g in whole if not four_sided(g, nums)]   # page (TI's RGY QFN beside its PW) is another package
-        if not whole:
+        numw = [w for w in raw if w[0].isdecimal() and int(w[0]) >= 1]
+        nums = [w[:3] for w in numw]
+        whole = whole_drawings(nums, n, dual, quad)
+        every = whole + cut_drawings(nums, n, dual, quad)      # the cut ones confirm nothing, but still object
+        if not every:
             continue
-        where = {i: k for k, g in enumerate(whole) for i in g}
-        seen = [dict() for _ in whole]                 # per drawing: pin -> numbers its name's copies sit by
-        for num, nm in named.items():
-            for w, x, y in words:
-                if w.isdecimal() or not (norm_name(w) in nm or num in owns and
-                                         owns[num] & {norm_name(a) for a in _alternates(w)}):
-                    continue                           # "(PCINT3/XTAL1/CLKI/OC1B/ADC3)": one word, its own functions
-                i = min(range(len(nums)), key=lambda q: (nums[q][1] - x) ** 2 + (nums[q][2] - y) ** 2)
-                if i in where:
-                    seen[where[i]].setdefault(num, set()).add(nums[i][0])
+        where = {}
+        for k, g in enumerate(every):
+            for i in g:
+                where.setdefault(i, []).append(k)
+        pitch = [_pitch(g, nums) for g in every]
+        seen = [dict() for _ in every]                 # per drawing: pin -> numbers its name's copies sit by
+        against = [dict() for _ in every]              # per drawing: pin -> other pins' numbers its spelled-out name sits by
+        prose = None                                   # the words in running text (worked out when first asked)
+        reach = [max([pitch[k] for k in where.get(q, ())] or [0.0]) for q in range(len(nums))]
+        lone = set()                                   # pins with a copy of their name that no printed number is near
+        rows = {q for g in whole if one_line(g, nums) for q in g}      # the numbers of a table's column (or a single row)
+        wrong = [dict() for _ in every]                # per drawing: (pin, function) -> the mark the page prints on it
+        unsure = [set() for _ in every]                # per drawing: (pin, function) whose printed mark cannot be told
+        bars = False                                   # the page's drawn bars (read when first asked; None: unreadable)
+        spans, runs = _spans(raw), None                # runs: word -> the runs of words it is one of (when first asked)
+        for w in spans:
+            if w[0].isdecimal():
+                continue
+            word, funcs = norm_name(w[0]), None
+            # a word that spells a pin out ('Ground' for GND). Written with a capital it is that pin's word through
+            # the punctuation glued to it too ('Input,', '(Ground)', 'Output:': the name reader keeps the comma, so
+            # the word was no pin word at all); read that way it may only object (second review 2026-12-09)
+            spelled = WORDS.get(plain(w[0]))
+            capital = spelled is not None and next((c.isupper() for c in w[0] if c.isalpha()), False)
+            through = capital and word != spelled
+            if through:
+                word = spelled
+            owners, only = [], set()
+            for num, nm in named.items():
+                if word not in nm:
+                    if num not in owns:
+                        continue
+                    if funcs is None:                  # "(PCINT3/XTAL1/CLKI/OC1B/ADC3)": one word, its own functions
+                        funcs = {norm_name(a) for a in _alternates(w[0])}
+                    if not owns[num] & funcs:
+                        continue
+                elif spelled is not None and (through or plain(w[0]) not in spelt[num]):
+                    only.add(num)                      # 'Ground' spelled out confirms no GND pin: it can only object
+                owners.append(num)
+            if not owners:
+                continue
+            at = [_beside(w, q) for q in numw]         # the nearest number, one on the label's own line first
+            i = min(range(len(nums)), key=lambda q: (at[q][0] ** 2 + (OFF_LINE * at[q][1]) ** 2,
+                                                     (nums[q][1] - w[1]) ** 2 + (nums[q][2] - w[2]) ** 2))
+            along, off = at[i]
+            if not any((a * a + o * o) ** 0.5 <= max(REACH * r, REACH_MIN) or o <= max(2.0, 0.3 * r) and a <= REACH_LEVEL
+                       for (a, o), r in zip(at, reach)):
+                # beyond reach of every printed number: a sentence's or a described table row's word, or the label
+                # of a drawing whose pin numbers are not in the text layer (drawn as curves)
+                if prose is None:
+                    prose = _running_text(raw, set().union(*spelt.values()))
+                # (a capitalised word that spells a pin out, 'Input', 'Ground', is a label wherever it stands, also
+                # among ordinary words: ON Semi's note 'Pin 1. Input 2. Ground 3. Output' is the part's own pin
+                # assignment and read as a sentence: second review 2026-12-09, HIGH C)
+                label = w[-1] not in prose or capital
+                if label:
+                    # (a wide table's far column is still its row's cell: the name on the line of its OWN pin's
+                    # number in a pin table's number column, however far along: 'RA3 | 4 | ... | MCLR'.
+                    # Only in a COLUMN, one number to a line: no other such number stands level with that one,
+                    # across the way the label reads. A single row of numbers, a TO-220's '1 2 3' seen from the
+                    # front, has every number on the line of every label and excuses none: second review
+                    # 2026-12-09, HIGH B)
+                    up = 1 if len(w[0]) > 1 and w[5] > 1.3 * (w[4] - w[3]) else 0      # the label reads up the page
+                    lone.update(num for num in owners if not any(
+                        q in rows and nums[q][0] in same[num] and at[q][1] <= max(2.0, 0.3 * reach[q])
+                        and sum(abs(nums[z][2 - up] - nums[q][2 - up]) <= 3.0 for z in rows) == 1
+                        for q in range(len(nums))))
+                if trace is not None:
+                    trace.append((page, None, w[0], nums[i][0], round(along, 1), round(off, 1),
+                                  "by no number" if label else "running text", owners))
+                continue
+            for k in where.get(i, ()):
+                near = (along * along + off * off) ** 0.5 <= max(REACH * pitch[k], REACH_MIN) or \
+                    off <= max(2.0, 0.3 * pitch[k]) and along <= REACH_LEVEL
+                if trace is not None:
+                    trace.append((page, k, w[0], nums[i][0], round(along, 1), round(off, 1), near, owners))
+                if not near:
+                    continue
+                for num in owners:
+                    if num not in only:
+                        seen[k].setdefault(num, set()).add(nums[i][0])
+                        if nums[i][0] not in same[num]:
+                            continue
+                        # placed by its own pin: the mark the page prints on it against the symbol's
+                        if bars is False:
+                            try:
+                                bars = bars_of(data, page)
+                                bars = bars if isinstance(bars, dict) and all(
+                                    isinstance(bars.get(x) or [], (list, tuple)) for x in ("h", "v", "font")) else None
+                            except Exception:          # a reader that breaks is no evidence of 'no bar'
+                                bars = None
+                        try:
+                            if runs is None:
+                                runs = _wider(spans)
+                            marks = _printed_marks(w, bars, sym_names, kept[num], [
+                                r for r in runs.get(w[-1], ()) if len(r[7]) > len(w[7]) and r[-1] <= w[-1]
+                                and r[-1] + len(r[7]) >= w[-1] + len(w[7])])
+                        except Exception:
+                            marks = [(f, None) for f in want[num]]
+                        for f, low in marks:
+                            if f not in want[num]:
+                                continue
+                            if low is None or want[num][f] is None:
+                                unsure[k].add((num, f))
+                            elif low != want[num][f]:
+                                wrong[k][(num, f)] = low
+                    elif nums[i][0] not in same[num]:
+                        # a drawing that spells its labels out (a regulator's INPUT / GROUND / OUTPUT) still says
+                        # which pin is which (review 2026-12-09): the word beside ANOTHER pin's number objects, unless
+                        # it stands in a sentence or a table's description ('... soldered to ground.' under an outline)
+                        # in lower case. Written with a capital ('Input  Ground  Output' under an outline, a note's
+                        # 'Pin 1. Input 2. Ground 3. Output') it is a label, not prose (second review, HIGH C)
+                        if prose is None:
+                            prose = _running_text(raw, set().union(*spelt.values()))
+                        if w[-1] not in prose or capital:
+                            against[k].setdefault(num, set()).add(nums[i][0])
         for k, got in enumerate(seen):
             off = [f"{mapping[num]} by {'/'.join(sorted(v, key=int))}" for num, v in got.items() if v != same[num]]
+            off += [f"{mapping[num]} by {'/'.join(sorted(v, key=int))}" for num, v in against[k].items()
+                    if got.get(num, same[num]) == same[num]]
+            bad = [f"{f} by pin {num} is printed " + ("active low (a bar, '/' or '#'), the symbol's is not" if low else
+                                                      "with no active-low mark, the symbol's has one")
+                   for (num, f), low in sorted(wrong[k].items(), key=lambda x: (_key(x[0][0]), x[0][1]))]
             if off:
                 conflict = conflict or f"page {page}: {'; '.join(off[:4])}" + (", not by its pin" if len(off) else "")
+            elif bad:
+                conflict = conflict or f"page {page}: {'; '.join(bad[:4])}"
+            elif unsure[k]:
+                # (second review 2026-12-09, HIGH A: of ANY drawing, whole or not, with every name or not)
+                num, f = sorted(unsure[k], key=lambda x: (_key(x[0]), x[1]))[0]
+                unread = unread or (f"page {page}: whether {f} by pin {num} is printed with a bar (active low) cannot "
+                                    f"be told" + (f", nor for {len(unsure[k]) - 1} more" if len(unsure[k]) > 1 else ""))
+            elif k >= len(whole):
+                doubt = doubt or (f"page {page}: the number {n + 1} stands beside a drawing's numbers 1 to {n} (a bigger "
+                                  "package's drawing, or this one with a stray number: the text layer does not say)")
             elif len(got) == len(named):
-                confirmed = confirmed or page
+                if 2 * len(lone) >= len(named):
+                    # review 2026-12-09 (HIGH 2): the part's own outline may be the one with no numbers in the text
+                    stray = stray or (f"page {page}: {len(lone)} of {len(named)} names also stand where no pin number is "
+                                      "printed (a drawing the text layer does not number)")
+                else:
+                    confirmed = confirmed or page
             else:
                 partial = partial or f"page {page}: {len(got)} of {len(named)} names placed"
     if conflict:
         return conflict
+    if unread:
+        # a mark that cannot be told is never outvoted: a plain-looking table or a second drawing on the pages
+        # read confirmed a symbol WITHOUT the bar that the part's own drawing may draw
+        return unread
     if confirmed:
         return None
-    return partial or "no page's text layer prints a whole pinout drawing of this package"
+    return stray or partial or doubt or "no page's text layer prints a whole pinout drawing of this package"
 
 
 DOUBT = re.compile(r"\b(can ?not|unsure|unclear|not sure|uncertain|ambiguous|disagree|differ|conflict|mismatch|"
@@ -1007,11 +1660,17 @@ def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=
         if texts is None and data is not None:
             from .pin_text import page_texts
             texts = page_texts(data)
-        miss = text_names(texts, page_list, pins, None if placed else data) if data is not None else \
-            "no PDF to check the names in"
-        if not miss:
-            miss = placed_names(data, page_list, mapping, dual=dual_row(packages) and len(mapping) % 2 == 0) \
-                if placed is None else placed(mapping)
+        # a rail the comparison took for the drawing's by its class (KiCad's VCC, the drawing's VDD: _same_class) is
+        # printed as the drawing spells it: that spelling is looked for, and placed by its pin below
+        spelt = [(n, mapping[n] if n in mapping and _by_class(kind, s, mapping[n], pins, mapping) else s) for n, s in pins]
+        try:
+            miss = text_names(texts, page_list, spelt, None if placed else data) if data is not None else \
+                "no PDF to check the names in"
+            if not miss:
+                miss = placed_names(data, page_list, mapping, dual=dual_row(packages) and len(mapping) % 2 == 0,
+                                    quad=quad_row(packages), pins=pins) if placed is None else placed(mapping)
+        except Exception as e:                         # a page check that breaks confirms nothing
+            miss = f"the page's own text could not be checked ({type(e).__name__}: {str(e)[:120]})"
         if miss:
             return {"status": "unchecked", "why": miss}
     return {"status": "agreed", "why": f"{len(pins)} pins agree with the pinout drawing ({how})", "drawing": mapping,
