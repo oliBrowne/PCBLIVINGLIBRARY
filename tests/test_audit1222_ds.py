@@ -316,6 +316,24 @@ def test_a_right_led_on_a_pad_table_land_is_ready_and_a_reversed_one_held(tmp_pa
     assert status == "held" and "placed backwards" in holds, holds
 
 
+@lite
+def test_a_part_number_two_kicad_lands_carry_does_not_choose_one_of_them(tmp_path):
+    from tests import test_hold_matrix as HM, test_librarian as TL
+    EIGHT, short, wide = [str(i) for i in range(1, 9)], (1.55, 0.6, 5.4), (1.1, 0.6, 5.8)
+    lands = lambda **named: {k: v for name, pads in named.items() for k, v in HM.kicad_land(f"Converter_Test:{name}", pads, **HM.SO8).items()}
+
+    def part(mpn, **named):
+        item, _ = HM.run({"bom": {"Value": mpn, "MPN": mpn, "Manufacturer": "ACME", "Description": "Test converter"}, "sources": ["kicad"],
+                          "kicad": {f"Regulator_Test:{mpn}": TL.ksym(mpn, EIGHT)}, "lands": lands(**named)})
+        lines = item["librarian"]["tried"] + (item.get("hold_reasons") or [])
+        return item["status"], " | ".join(lines)
+    status, lines = part("XCN5021", ACME_XCN5021=short, ACME_XCN5021_Horizontal=wide)
+    assert status == "held" and "ACME_XCN5021 " in lines and "ACME_XCN5021_Horizontal" in lines and "no look needed" not in lines, lines
+    for others in ({}, {"ACME_XCN5021_CircularHoles": short}, {"ACME_XCN5021_HandSoldering": wide}, {"ACME_XCN50217_Horizontal": wide}):
+        status, lines = part("XCN5021", ACME_XCN5021=short, **others)       # alone, the same pads, a variant, a longer number
+        assert "no look needed" in lines and "that number too" not in lines, (others, lines)
+
+
 if __name__ == "__main__":
     import sys
     from tests.run_all import main

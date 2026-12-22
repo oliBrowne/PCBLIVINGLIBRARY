@@ -490,6 +490,24 @@ class KiCadLibrary:
                           if "-0" in n and flat in {norm_mpn(unpad(t)) for t in n.split("_")})   # token of
         return hits[0][1] if hits else None                                                # Hirose_DF13-02P_...
 
+    def same_number_land(self, ref, load):
+        """KiCad's other land with the part number of land `ref` in its name and with other pads, and what differs
+        ('Inductor_SMD:L_CommonModeChoke_Bourns_SRF1260 (other pad numbers)' beside L_Bourns_SRF1260), or None. The
+        number is the one land_named_after reads; a hand-soldering variant is left out. load(ref) -> .kicad_mod text; a
+        land that cannot be read is named too: nobody can say that its pads are the same."""
+        number = lambda n: re.sub(r"[^A-Z0-9]", "", next((t for t in n.split("_") if _pn_token(t)), "").upper())
+        name = str(ref).split(":")[-1]
+        for n, libs in sorted(self.footprints.items() if number(name) else ()):
+            if n == name or number(n) != number(name) or libs[0].startswith("Package_") or LAND_VARIANT_NAME.search(n):
+                continue
+            try:
+                same, why = lands_agree(load(ref), load(f"{libs[0]}:{n}"), holes=True)
+            except Exception:
+                same, why = False, "its pads could not be read"
+            if not same:
+                return f"{libs[0]}:{n} ({why})"
+        return None
+
     def footprint_by_maker_number(self, mpn, makers):
         """The one KiCad footprint named '<Maker>_<MPN>' for a short all-digit MPN (3 to 6 digits, too short for
         footprint_by_mpn / footprint_by_series): Keystone 1042 -> BatteryHolder_Keystone_1042_1x18650. The MPN must be
@@ -3324,8 +3342,11 @@ class Run:
                 text, _ = K.load_footprint(cand, self.http)
                 self.put_fp(st, text, fp_name, f"kicad:{cand}", self.http)
                 st["tried"].append(f"kicad: footprint {cand} ({why})")
-                if why.startswith("footprint named after") and not bom_fp and \
-                        land_named_after(cand, mpn, kind, search_case(row)):    # KiCad's land for this very part
+                named = why.startswith("footprint named after") and not bom_fp and land_named_after(cand, mpn, kind, search_case(row))
+                twin = named and lib.same_number_land(cand, lambda r: K.load_footprint(r, self.http)[0])
+                if twin:                               # (the number does not say which of the two is this part's: a guess)
+                    why += f", but another KiCad land has that number too, {twin}"
+                if named and not twin:                 # KiCad's land for this very part
                     st["tried"].append(f"kicad: {cand} is named after {mpn} itself (or its series and a value code): "
                                        f"its maker's own land, no look needed")
                 elif why == "footprint named after the maker and the MPN" and not bom_fp and \
