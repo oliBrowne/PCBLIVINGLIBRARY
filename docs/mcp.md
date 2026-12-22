@@ -21,9 +21,9 @@ the installer chose).
   AI assistant", press **Add to Claude Desktop**, **Add to Claude Code** or **Add to Codex**. The page first shows
   what it would add and to which file; nothing is written until you press **Write it** and say yes. The file as it
   was is kept next to it (`<name>.ecadlib-bak`), and your other servers, settings and comments stay as they are. The
-  entry runs this ecadlib's own Python (or `ecadlib.exe` in the Windows app) on the setup page's workspace and
-  library folders, so nothing needs to be on PATH, and it runs no Python file lying in the folder the assistant was
-  opened in. An entry ecadlib 0.4.2 or older wrote (`python -m ecadlib mcp`, without `-P`) can: press the button once more.
+  entry starts the installed `ecadlib` command by its full path (`ecadlib.exe` in the Windows app) on the setup page's
+  workspace and library folders, so nothing needs to be on PATH, and it runs no Python file lying in the folder the
+  assistant was opened in. An entry ecadlib 0.4.2 or older wrote (`python -m ecadlib mcp`, without `-P`) can: press the button once more.
   - Claude Desktop: adds `mcpServers.ecadlib` to `claude_desktop_config.json`. Quit Claude Desktop fully and start
     it again.
   - Claude Code: runs `claude mcp add --scope user ecadlib -- ...` when the `claude` command is on PATH; otherwise
