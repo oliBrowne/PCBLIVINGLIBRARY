@@ -96,6 +96,60 @@ def _wide_named_narrow():
     return w
 
 
+def _own_land(center):
+    """The SOIC-8 read with the maker's land: pads 1.55 x 0.6, centres 2.7 mm from the middle as printed."""
+    g = _soic()
+    g["package"]["land"] = {"pad_length": 1.55, "pad_width": 0.6, "pad_center": center}
+    return TC.TD.D.to_wire(g) if hasattr(TC.TD.D, "to_wire") else g
+
+
+def _land_copy(center=2.7, number=""):
+    """The second read's copy of that land drawing, pad by pad (y up)."""
+    import json
+    y = [1.905, 0.635, -0.635, -1.905]
+    pads = [{"number": number, "x": -center, "y": v, "w": 1.55, "h": 0.6} for v in y] + \
+        [{"number": number, "x": center, "y": v, "w": 1.55, "h": 0.6} for v in reversed(y)]
+    c = _soic_check()
+    c["package"]["pad_table_json"] = json.dumps({"unit": "mm", "view": "top", "y_axis": "up", "origin": "center", "pads": pads})
+    return c
+
+
+def _land_read(center, second, package="SOIC-8_3.9x4.9mm_P1.27mm"):
+    api = TC.API(lambda k, m, b: _own_land(center) if k == "read" else second)
+    with tempfile.TemporaryDirectory() as d:
+        try:
+            cc = TC.read(d, api, package=package)["sidecar"]["cross_check"]
+        except CC.Held as e:
+            cc = e.record
+    return CC.built_from_read(cc), [k for k, _ in api.sent]
+
+
+def test_a_maker_land_is_released_only_when_a_second_read_copies_the_same_land():
+    """Audit 2026-12-21 (DS1): the land sizes the pads and nothing compared it, so a pad centre read at twice its
+    value (the printed centre-to-centre distance) was released on an agreement about the body."""
+    for package in ("SOIC-8_3.9x4.9mm_P1.27mm", "DGK"):
+        cc, sent = _land_read(2.7, _land_copy(), package)
+        assert sent == ["read", "check"] and cc["status"] == "agreed", (package, cc)
+        cc, sent = _land_read(2.95, _land_copy(), package)
+        assert sent == ["read", "check"] and cc["status"] == "disagreed", (package, cc)
+
+
+def test_a_maker_land_the_second_read_does_not_give_waits():
+    for second in (_soic_check(), "refusal"):
+        cc, sent = _land_read(2.7, second)
+        assert sent == ["read", "check"] and cc["status"] == "self-checked" and "land" in cc.get("uncompared", ["land"]), cc
+
+
+def test_land_alike_matches_pads_without_their_numbers():
+    a = [("1", -2.0, 0.0, 1.0, 2.0), ("2", 2.0, 0.0, 1.0, 2.0)]
+    blank = [("", x, y, w, h) for _, x, y, w, h in a]
+    assert CC.land_alike(a, blank)[0]
+    assert CC.land_alike(a, [("", 0.0, x, h, w) for _, x, y, w, h in a])[0]      # drawn the other way round
+    assert not CC.land_alike(a, [("", x * 1.05, y, w, h) for _, x, y, w, h in a])[0]
+    assert not CC.land_alike(a, blank + [("", 0.0, 0.0, 0.5, 0.5)])[0]
+    assert not CC.land_alike(a, [blank[0], blank[0]])[0]                         # two pads never match one
+
+
 class _Reader:
     def __init__(self, cfg=None, assistant=Path("a")):
         self.cfg, self.assistant = dict(cfg or {}), assistant

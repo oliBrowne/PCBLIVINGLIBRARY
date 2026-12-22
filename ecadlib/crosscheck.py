@@ -62,7 +62,8 @@ LABEL = {"pin_count": "pin count", "pitch": "pitch", "body_length": "body length
          "lead_span": "lead span", "ep_length": "exposed pad length", "ep_width": "exposed pad width",
          "has_ep": "exposed pad", "package_type": "package type", "pins": "pin numbers", "pin_names": "pin names",
          "pin_positions": "pins on each side", "terminal_length": "terminal length", "terminal_width": "terminal width",
-         "inner_span": "inner span", "pads": "each pad's place and size"}
+         "inner_span": "inner span", "pads": "each pad's place and size",
+         "land": "recommended land"}
 
 
 class Held(Exception):
@@ -130,6 +131,8 @@ def critical(spec):
     out["sides"] = sides(spec)
     out["pads_read"] = pads_read(spec)
     out["pad_layout"] = pad_layout(spec)
+    out["land_seen"] = pad_layout(spec, numbered=False)
+    out["own_land"] = out["lead_land"] and out["package_type"] in LAND_BUILT
     n = out["pin_count"]
     if out["package_type"] == "qfn" and n:                   # the rows as footprint_gen._qfn lays them out
         from . import footprint_gen as FG
@@ -277,13 +280,13 @@ def _table_size(t):
     return len(pads) + sum(counts)
 
 
-def pad_layout(spec):
+def pad_layout(spec, numbered=True):
     """A pad table's pads as built (footprint_adv.table_layout: mm, KiCad frame, the view and axes applied, each pad's
     quarter-turn rotation applied to its size), centred on the pads' extent so two reads with other origins compare:
     [(number, x, y, w, h)], or None, and then no pad is checked (the part stays held, #279) for: no table, one that
     does not build, one too big, or one whose pads say more than a place and a rectangle: a hole (THT or NPTH: no
     drill is compared), a polygon (only its extent would be), a pad turned other than by quarter turns, a pad with no
-    number (which pin goes where is not said: VEML7700, hand check 2026-11-23)."""
+    number (which pin goes where is not said: VEML7700, hand check 2026-11-23) unless numbered=False (land_alike)."""
     t = spec.get("pad_table") if isinstance(spec, dict) else None
     if not isinstance(t, dict) or not (_table_size(t) or 0) or _table_size(t) > MAX_TABLE_PADS:
         return None
@@ -297,16 +300,82 @@ def pad_layout(spec):
         rot = p.get("rot") or 0
         if p.get("kind") != "smd" or p.get("poly") or not _num(rot) or float(rot) % 90:
             return None
-        if not str(p.get("num") or "").strip() or not all(_num(p.get(k)) for k in ("x", "y", "w", "h")):
+        if numbered and not str(p.get("num") or "").strip() or not all(_num(p.get(k)) for k in ("x", "y", "w", "h")):
             return None
         w, h = (p["h"], p["w"]) if round(float(rot) / 90) % 2 else (p["w"], p["h"])
-        out.append((str(p["num"]), p["x"], p["y"], w, h))
+        out.append((str(p.get("num") or ""), p["x"], p["y"], w, h))
     pads = [{"x": x, "y": y, "w": w, "h": h} for _, x, y, w, h in out]
     if not pads:
         return None
     x0 = (min(p["x"] - p["w"] / 2 for p in pads) + max(p["x"] + p["w"] / 2 for p in pads)) / 2
     y0 = (min(p["y"] - p["h"] / 2 for p in pads) + max(p["y"] + p["h"] / 2 for p in pads)) / 2
     return [(n, x - x0, y - y0, w, h) for n, x, y, w, h in out]
+
+
+LAND_BUILT = ("chip", "molded", "gullwing", "qfn", "qfp")   # the builders that size their pads from a maker's land block
+
+
+def _no_thermal(pads):
+    """The pads without the thermal one: the largest, over the package's middle, bigger than any other."""
+    if len(pads) < 3:
+        return pads
+    big = max(pads, key=lambda p: p[3] * p[4])
+    rest = [p for p in pads if p is not big]
+    over = abs(big[1]) < big[3] / 2 and abs(big[2]) < big[4] / 2
+    return rest if over and big[3] * big[4] > 1.5 * max(p[3] * p[4] for p in rest) else pads
+
+
+def _centred(pads):
+    x0 = (min(p[1] - p[3] / 2 for p in pads) + max(p[1] + p[3] / 2 for p in pads)) / 2
+    y0 = (min(p[2] - p[4] / 2 for p in pads) + max(p[2] + p[4] / 2 for p in pads)) / 2
+    return [(p[0], p[1] - x0, p[2] - y0, p[3], p[4]) for p in pads]
+
+
+def land_pads(spec):
+    """The pads footprint_gen builds from the read's maker land (pad length, width and centre), as pad_layout gives a
+    pad table's, or None: not such a read, or one that does not build. The thermal pad is in it only when the land
+    itself sizes it (else it is the package's exposed pad, which compare() checks as a size of the package)."""
+    from . import footprint_gen as FG
+    try:
+        if not FG.lead_land(spec) or spec.get("package_type") not in LAND_BUILT:
+            return None
+        pads = built_layout(FG.build(spec)[0])
+    except Exception:                                 # noqa: BLE001 -- does not build: there is nothing to compare
+        return None
+    if pads and not (spec["land"].get("ep_across") and spec["land"].get("ep_along")):
+        pads = _centred(_no_thermal(pads))
+    return pads
+
+
+def land_alike(a, b, turns=(0, 1, 2, 3)):
+    """The pads built from the first read's land block against the land the second read copied pad by pad -> (agree,
+    first, second). Which pad has which number is not asked: the builder numbers them, and the pin checks judge that.
+    Every pad has one of the other read's within PAD_TOL in place and size, no two the same one, and the distances
+    between them agree too, as in pads_alike."""
+    show = lambda ps: f"{len(ps)} pads: " + "; ".join(f"{w:g}x{h:g} at ({x:g}, {y:g})" for _, x, y, w, h in sorted(
+        ps, key=lambda p: p[1:])[:4])
+    if len(a) == len(b) + 1:                          # the land drawing sizes a thermal pad the one read alone gives
+        return False, show(a), show(b)
+    if len(b) == len(a) + 1:
+        b = _centred(_no_thermal(b))
+    if len(a) != len(b):
+        return False, show(a), show(b)
+    for q in turns:
+        left, pairs = list(b), []
+        for _ in range(q):
+            left = [(n, -y, x, h, w) for n, x, y, w, h in left]
+        for p in a:
+            gap = lambda o: max(abs(p[i] - o[i]) for i in (1, 2, 3, 4))
+            o = min(left, key=gap)
+            if gap(o) > PAD_TOL + 1e-9:
+                break
+            left.remove(o)
+            pairs.append((p, o))
+        d = lambda u, v: math.hypot(u[1] - v[1], u[2] - v[2])
+        if not left and all(abs(d(u, v) - d(u2, v2)) <= PAD_TOL + 1e-9
+                            for i, (u, u2) in enumerate(pairs) for v, v2 in pairs[i + 1:]):
+            return True, f"{len(a)} pads", f"{len(b)} pads" + (f", turned {90 * q} degrees" if q else "")
+    return False, show(a), show(b)
 
 
 def pads_alike(a, b, turns=(0, 1, 2, 3)):
@@ -739,7 +808,12 @@ def compare(first, second, kind="read", tab_left_out=False):
         # librarian's own hold (stdparts.sides_fit)
         theirs = tuple(second.get("rows") or ())
         rec["rows_agree"] = tuple(first["rows"]) == theirs or bool(turned) and tuple(first["rows"]) == theirs[::-1]
-    if kind == "read" and first.get("pad_layout"):     # pads the read placed one by one, against the second read's
+    if kind == "read" and first.get("land_pads"):      # pads sized by the maker's land, against the second read's copy
+        if second.get("land_seen"):                    # of that drawing (audit 2026-12-21, DS1)
+            put("pads", *land_alike(first["land_pads"], second["land_seen"]))
+        else:
+            rec["not_compared"].append("pads")
+    elif kind == "read" and first.get("pad_layout"):   # pads the read placed one by one, against the second read's
         if second.get("pad_layout"):
             # the pads turn with the body: a second read that gives the same body and the pads a quarter turn against
             # it agrees on neither land (one read has its copper across the body). Only a square body does not say
@@ -1257,7 +1331,7 @@ def second_read(reader, job, first, first_pins, model, own_only=False):
     rec = {"source": "second read", "against": f"second read ({cm})", "model": cm}
     try:
         source, order, note = _source(job)
-        positions, pads = bool(first.get("sides") or first.get("built_sides")), bool(first.get("pads_read"))
+        positions, pads = bool(first.get("sides") or first.get("built_sides")), bool(first.get("pads_read") or first.get("land_pads"))
         headers, body = build_request(source, job["part"], job.get("package"), cm, reader.effort, positions=positions,
                                       pads=pads)
         src_hash = hashlib.sha256(source[1] if source[0] == "base64" else ("url" + source[1]).encode()).hexdigest()
@@ -1481,8 +1555,15 @@ def run(reader, job, res, model):
     # confirm the read, the second read is asked, or the part could only ever wait for a person (2026-12-21)
     settled = [c for c in strong if c["status"] != "agreed" or not _self(c)] or \
         strong and [c for c in checks if c["status"] == "disagreed"]           # held already: nothing more to ask
+    # pads sized by the maker's own land stand on three numbers no table and no package dimension checks: unless the
+    # drawing's printed numbers confirmed them, the second read is asked to copy the land drawing too, and without its
+    # agreement the part waits (uncompared; audit 2026-12-21, DS1: a pad centre read at twice its value was released)
+    unread_land = first.get("own_land") and not any(c["status"] == "disagreed" for c in checks) and \
+        not (land and land["status"] == "agreed")
+    if unread_land:
+        first["land_pads"] = land_pads(res["spec"])
     # a table has the package's common numbering, not the maker's: a read that placed its pins is always read again
-    if mode == "always" or not settled and not (land and land["status"] == "agreed") or first.get("sides"):
+    if mode == "always" or not settled and not (land and land["status"] == "agreed") or first.get("sides") or unread_land:
         from . import datasheet as D
         try:
             checks.append(second_read(reader, job, first, first_pins, model, **({"own_only": True} if filed else {})))
@@ -1607,8 +1688,8 @@ def uncompared(first, checks):
     good = [c for c in checks if c["status"] == "agreed" and not c.get("same_pages") and not _self(c)]
     if any(c.get("source") == "pdf land text" for c in good):
         return []
-    seen = {f for c in good for f in c.get("compared") or ()} | {"pin_positions" for c in good if c.get("rows_agree")}
-    return [f for f in first.get("build") or () if f not in seen]
+    seen = {"land" for c in good if "pads" in (c.get("agreed") or ())} | {f for c in good for f in c.get("compared") or ()} | {"pin_positions" for c in good if c.get("rows_agree")}
+    return [f for f in [*(first.get("build") or ()), *(["land"] if first.get("own_land") else [])] if f not in seen]
 
 
 def standard_possible(job, res, pins=None, reader=None):
