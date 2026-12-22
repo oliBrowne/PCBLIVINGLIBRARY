@@ -1789,17 +1789,6 @@ PACKAGE_WORD = re.compile(r"(?<![A-Z0-9])(?:[A-Z]{0,3}(?:SOT|SOIC|SOP|QFP|QFN|QF
                           r"SC|SO)|(?:D[23]|[ID]|I2)-?PAK)(?:[-_ ]?\d{1,4})?(?![A-Z0-9])")
 
 
-TAKEN_VIEW = re.compile(r"\b(?:taken|assumed|treated|reported) (?:as|to be) (?:a |the )?(?:top|bottom|front)\b", re.I)
-NO_VIEW = re.compile(r"\bno view\b|\bview (?:is )?not (?:stated|labell?ed|printed)|\bnot\b[^.;]*\bstate a view", re.I)
-
-
-def view_said(rd):
-    """The read says the drawing states a view. Not when its note says the reader chose the view itself ('taken as the
-    front view'), nor for a front view whose note says none is printed."""
-    return rd["view"] != "unstated" and not TAKEN_VIEW.search(rd["notes"]) \
-        and not (rd["view"] == "front" and NO_VIEW.search(rd["notes"]))
-
-
 def _base(word):
     return _family_name(re.sub(r"[^A-Z]", "", word) if "PAK" not in word else word.replace("-", ""))
 
@@ -1902,13 +1891,11 @@ def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=
     if diff:
         return {"status": "disagreed", "drawing": mapping,
                 "why": "the pinout drawing disagrees: " + "; ".join(f"pin {n}: symbol {a}, drawing {b}" for n, a, b in diff[:8])}
-    # a drawing that prints no pin numbers, or no view, confirms no symbol of any kind: its numbers would rest on the
-    # outline and on the view the reader took it for (a bottom view taken for a top view mirrors every pin)
+    # a drawing that prints no pin numbers confirms no symbol of any kind: its numbers would rest on the outline and on
+    # the view the reader took it for (a bottom view taken for a top view mirrors every pin). Where each name stands by
+    # its own printed number the view changes nothing: the pair is the same from either side
     if how != "printed":
         return {"status": "unchecked", "why": f"the drawing prints no pin numbers ({how})", "drawing": mapping}
-    if not view_said(rd):
-        return {"status": "unchecked", "why": "the drawing does not say which view it is (top or bottom)",
-                "drawing": mapping}
     bad = standard_ok(kind, mapping, [rd["title"], *packages])
     if bad:
         return {"status": "unchecked", "why": bad, "drawing": mapping}

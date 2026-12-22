@@ -28,14 +28,14 @@ def judge(rd, pins, kind="other", packages=("SOIC-8",)):
 SO8 = [("1", "~{CS}"), ("2", "SCK"), ("3", "SDI"), ("4", "GND"), ("5", "P0A"), ("6", "P0W"), ("7", "P0B"), ("8", "VDD")]
 
 
-# ------------------------------------------------------------ no view, no numbers: held
-def test_a_drawing_with_no_view_or_no_numbers_confirms_nothing():
+# ------------------------------------------------------------ no printed numbers: held; no view: only numbers matter
+def test_a_drawing_with_no_numbers_confirms_nothing_whatever_its_view():
     assert judge(two_row_read(SO8), SO8)["status"] == "agreed"
-    v = judge(two_row_read(SO8, view="unstated"), SO8)
-    assert v["status"] == "unchecked" and "which view" in v["why"], v
-    # a view the reader chose is none; what the note says of ANOTHER drawing's view does not matter
-    assert judge(two_row_read(SO8, notes="No view label is printed (taken as the top view)."), SO8)["status"] == "unchecked"
-    assert judge(two_row_read(SO8, notes="Page 3 draws the pads too, view not stated."), SO8)["status"] == "agreed"
+    # each name stands by its own printed number: the pair is the same from above and from below
+    assert judge(two_row_read(SO8, view="unstated"), SO8)["status"] == "agreed"
+    assert judge(two_row_read(SO8, notes="No view label is printed (taken as the top view)."), SO8)["status"] == "agreed"
+    swapped = [SO8[0], ("2", "SDI"), ("3", "SCK"), *SO8[3:]]
+    assert judge(two_row_read(SO8, view="unstated"), swapped)["status"] == "disagreed"
     letters = reading([t("", "D", "top", 1), t("", "G", "bottom", 1), t("", "S", "bottom", 2)], title="SOT-23")
     v = judge(letters, [("1", "G"), ("2", "S"), ("3", "D")], "mosfet", ("SOT-23",))
     assert v["status"] == "unchecked" and "no pin numbers" in v["why"], v
@@ -44,8 +44,7 @@ def test_a_drawing_with_no_view_or_no_numbers_confirms_nothing():
     row = reading([t("1", "G", "bottom", 1), t("2", "D", "bottom", 2), t("3", "S", "bottom", 3)], "front", "TO-220",
                   "The outline prints no view label.")
     fet = [("1", "G"), ("2", "D"), ("3", "S")]
-    assert judge(row, fet, "mosfet", ("TO-220-3",))["status"] == "unchecked"
-    assert judge(dict(row, notes=""), fet, "mosfet", ("TO-220-3",))["status"] == "agreed"
+    assert judge(row, fet, "mosfet", ("TO-220-3",))["status"] == "agreed"
 
 
 # ------------------------------------------------------------ what a note says of other packages' drawings
