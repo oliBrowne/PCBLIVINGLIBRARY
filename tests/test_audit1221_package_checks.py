@@ -498,6 +498,69 @@ def test_ss34_is_never_released_on_kicads_word(tmp_path):
         assert par.get("Manufacturer", "") == filled, (maker, cell, listed, par.get("Manufacturer"))
 
 
+# ------------------------------------------------------------------ REL-8: a package only EasyEDA's own label names
+
+def _label_run(folder, line, label, row=None, sources=("kicad", "standard", "datasheet", "easyeda")):
+    """One BOM line whose LCSC number is EasyEDA's recorded SOIC-8 (other pad sizes than the standard land), under `label`."""
+    from unittest import mock
+    from tests import test_librarian as TL
+    mpn = line.split(",")[5] or "LM358"
+    e = TL.ee_as(mpn, "C5423", TL.SOIC8)
+    pd = e["result"]["packageDetail"]
+    pd["title"] = pd["dataStr"]["head"]["c_para"]["package"] = e["result"]["dataStr"]["head"]["c_para"]["package"] = label
+    sym = {"Amplifier_Operational:LM358": TL.ksym("LM358", [str(i) for i in range(1, 9)], desc="Dual op amp, DIP-8/SOIC-8")}
+    folder.mkdir()
+    with mock.patch.object(L.T, "triage", _with(L.T.triage, row or {})):
+        items, _ = TL.run(folder, http=TL.FakeHTTP({"C5423": e}, sym), sources=list(sources),
+                          bom="Designator,Qty,Value,Footprint,Manufacturer,Mfr. Part #,LCSC Part Number,Description,Datasheet\n" + line + "\n")
+    return next(iter(items.values()))
+
+
+@lite
+def test_a_standard_land_only_easyedas_label_chose_waits_for_a_person(tmp_path):
+    from ecadlib import messages as M, release_check as RC
+    label = "SOIC-8_L4.9-W3.9-P1.27-LS6.0-BL"
+    listed = {"src_mpn": "LM358", "src_package": '8-SOIC (0.154", 3.90mm Width)', "src_package_from": "digikey"}
+    for i, (line, row, held) in enumerate((
+            ("U1,1,LM358,,,LM358,C5423,,", {}, True), ("U1,1,LM358,,ACME,LM358,C5423,,", {}, True),
+            ("U1,1,LM358,,ACME,LM358,C5423,,", {"src_package": label, "src_package_from": "easyeda"}, True),
+            ("U1,1,LM358,SOIC-8,ACME,LM358,C5423,,", {"src_mpn": "LM358", "src_description": "IC OPAMP GP 2 CIRCUIT 8SOIC"}, False),
+            ("U1,1,LM358,,ACME,LM358,C5423,,", listed, False),
+            ("U1,1,LM358DR,,Texas Instruments,LM358DR,C5423,,", {}, False))):
+        it = _label_run(tmp_path / str(i), line, label, row)
+        assert it["source"]["footprint"].endswith(":Package_SO:SOIC-8_3.9x4.9mm_P1.27mm"), (line, it["source"])
+        about = [v for v in it["verify"] if "only this BOM says which package" in v]
+        assert bool(about) is held, (line, row, it["verify"])
+        if held:
+            assert it["status"] == "held" and len(about) == 1 and "EasyEDA's 'SOIC-8_L4.9" in about[0], it["hold_reasons"]
+            assert M.explain("verify: " + about[0])["code"] == "librarian.package_unconfirmed"
+            again = {"verify": list(about)}
+            assert not RC.clear_doubts(again, dict(it["source"], symbol="kicad:Other:LM358"), ["symbol"]) and again["verify"]
+            assert RC.clear_doubts(again, dict(it["source"], footprint="kicad:Package_SO:SOIC-8"), ["footprint"]) == about
+
+
+@lite
+def test_a_chip_whose_size_only_easyedas_label_gives_waits_too(tmp_path):
+    import json
+    from pathlib import Path as _P
+    from tests import test_librarian as TL
+    e = json.loads((_P(__file__).parent / "fixtures" / "easyeda_live" / "C3018562.json").read_text(encoding="utf-8"))
+    pd = e["result"]["packageDetail"]
+    para = e["result"]["dataStr"]["head"]["c_para"]
+    pd["title"] = pd["dataStr"]["head"]["c_para"]["package"] = para["package"] = "C0805"
+    para["Manufacturer Part"] = e["result"]["title"] = "ZZC104K5X"
+    para["Manufacturer"] = "ACME"
+    head = "Designator,Qty,Value,Footprint,Manufacturer,Mfr. Part #,LCSC Part Number,Description,Datasheet\n"
+    for i, (cell, desc, held) in enumerate((("", "CAP CER 0.1UF 50V X7R", True), ("0805", "CAP CER 0.1UF 50V X7R", False),
+                                            ("", "CAP CER 0.1UF 50V X7R 0805", False))):
+        (tmp_path / str(i)).mkdir()
+        items, _ = TL.run(tmp_path / str(i), TL.FakeHTTP({"C3018562": e}), sources=["easyeda", "standard"],
+                          bom=head + f"C1,1,100nF,{cell},ACME,ZZC104K5X,C3018562,{desc},\n")
+        it = next(iter(items.values()))
+        said = [v for v in it["verify"] if "EasyEDA's 'C0805'" in v]
+        assert it["source"]["footprint"] == "standard:Capacitor_SMD:C_0805_2012Metric" and bool(said) is held, (cell, desc, it["verify"])
+
+
 if __name__ == "__main__":
     import sys
     from tests.run_all import main

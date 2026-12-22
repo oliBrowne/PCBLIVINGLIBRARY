@@ -2259,6 +2259,19 @@ class Run:
                 self.put_fp(st, std, fp_name, f"standard:{ref}", None, h, "standard package table", sp)
                 got.append(f"footprint {ref} (EasyEDA's {pkg.get('title', '')} is that package, numbered alike, "
                            f"with other pad sizes: the standard land is built; {how})")
+                land, diode = ref.split(":")[-1], kind in ("D", "LED") or "_SMD:D_" in ref
+                asked = (land, diode, "D" if diode else kind)
+                if not self.standard_line(st, item, ln, row, kind, mpn, fp_name)[0]["footprint"] and not (
+                        _search_confirms(row, *asked) or _mpn_names_package(st, item, ln, row, *asked)):
+                    # EasyEDA's own label alone chose the package (audit 2026-12-21, REL-8): its own land would wait for
+                    # a person, and so does the standard land built for the same label. (Said as a package only the BOM
+                    # names, by its LCSC number: a person's pick of another symbol does not clear it.)
+                    label = str(pkg.get("title") or head.get("package") or res.package).replace("'", "")[:50]
+                    st["verify"].append(f"package: only this BOM says which package {mpn or lcsc} has (its LCSC number {lcsc}, "
+                                        f"EasyEDA's {label!r}; land built: standard:{ref}) and no part search has confirmed "
+                                        f"it: add a free DigiKey or Mouser key (docs/part-lookup-keys.md) and run again so "
+                                        f"ecadlib can confirm it, or compare the land with the datasheet and release the "
+                                        f"part yourself")
                 if st.get("kind") in SHARED_KINDS or kind in SHARED_KINDS:
                     # a chip R / C / L takes the one shared symbol whatever source drew it: EasyEDA's adds nothing,
                     # and the standard source's symbol needs no person's look
