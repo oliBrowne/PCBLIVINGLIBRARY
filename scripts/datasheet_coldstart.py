@@ -12,7 +12,7 @@ with one that was stopped. --limit N, --only MPN (repeatable). Sites differ by m
 
 outcome     pdf          a PDF that names the part, or whose text cannot tell (names: "can't tell")
             archive      the same, from the Internet Archive's copy
-            other_maker  only another maker's sheet (the KiCad symbol's link)
+            other_maker  only another maker's sheet (often the KiCad symbol's link)
             unnamed      only a PDF that does not name the part (a series sheet, or the wrong one)
             no_link      no link known
             blocked      links, but a site refused or did not answer
@@ -57,6 +57,20 @@ def source(where):
             "maker pattern" if ML.guessed(w) else "LCSC pattern" if "LCSC datasheet URL" in w else
             "distributor's copy" if "a distributor's copy" in w else "KiCad symbol" if w.startswith("KiCad") else
             "BOM" if w == "BOM" else "part search")
+
+
+SECRET = re.compile(r"((?:[?&;]|&amp;)[\w.-]*(?:token|sig|secret|passw|pwd|key|auth|credential|session|expires|policy|jwt|hdn)"
+                    r"[\w.-]*=)[^&;#\s'\")|]+", re.I)
+
+
+def no_secrets(v):
+    """v (a line of the output) with no user:password@ and no key, token or signature of a link's query in its texts:
+    the files are for sharing."""
+    if isinstance(v, dict):
+        return {k: no_secrets(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [no_secrets(x) for x in v]
+    return SECRET.sub(r"\1...", re.sub(r"//[^/@\s]*@", "//", v)) if isinstance(v, str) else v
 
 
 def failed(errors):
@@ -140,7 +154,7 @@ def main(argv=None, http=None, sleep=None):
             r = check(rd, row, found)
         except Exception as e:                         # one odd PDF does not end the run; it is counted
             r = {"mpn": row["mpn"], "maker": row.get("manufacturer"), "outcome": "error", "tried": [f"{type(e).__name__}: {e}"]}
-        done[r["mpn"]] = r
+        r = done[r["mpn"]] = no_secrets(r)
         with open(log, "a", encoding="utf-8") as f:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
         print(f"[{i}/{len(todo)}] {r['mpn']}: {r['outcome']} {r.get('source') or ''} {r.get('site') or ''}", flush=True)

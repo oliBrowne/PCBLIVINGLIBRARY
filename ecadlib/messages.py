@@ -417,8 +417,8 @@ CODES = {
     "datasheet.unnamed": ("The datasheet PDF does not seem to name this part, and no other link gave a PDF.",
                           "Check it is this part's datasheet (a family or catalog sheet is fine) before trusting the footprint.",
                           [r"doesn't mention .*check it is this part's datasheet"]),
-    "datasheet.other_maker": ("The datasheet read is another maker's: the KiCad symbol's link, because no link of this "
-                              "part's own maker gave a PDF.",
+    "datasheet.other_maker": ("The datasheet read is another maker's (often the KiCad symbol's link), because no link of "
+                              "this part's own maker gave a PDF.",
                               "Compare the footprint with this maker's own datasheet; package sizes differ between makers.",
                               [r"the datasheet read is another maker's"]),
     "datasheet.archived": ("The datasheet came from the Internet Archive's saved copy[ of {when}], because its link gave no PDF.",

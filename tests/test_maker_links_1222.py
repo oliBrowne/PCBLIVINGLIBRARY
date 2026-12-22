@@ -35,7 +35,7 @@ def test_each_pattern_gives_the_makers_real_link():
 def test_no_pattern_without_its_maker_and_few_guesses_with_it():
     for mpn, maker, _ in REAL:
         assert ML.urls(mpn, ["", None]) == [] and ML.urls(mpn, ["Vishay"]) == [], mpn
-        assert len(ML.urls(mpn, [maker])) <= 2 * ML.MAX_STEMS, ML.urls(mpn, [maker])   # (NXP and Nexperia are one here)
+        assert len(ML.urls(mpn, [maker])) <= 2 * ML.MAX_GUESSES, ML.urls(mpn, [maker])   # (NXP and Nexperia are one here)
     assert ML.urls("NOPARTNUMBER", ["Diodes Incorporated"]) == [] == ML.urls("", ["onsemi"])
     for mpn, junk in (("1N4148WT1G", "1n41-d"), ("2N3904BU", "2n39-d")):       # a number cut short is no part
         assert not [u for u, _ in ML.urls(mpn, ["onsemi"]) if junk in u], ML.urls(mpn, ["onsemi"])

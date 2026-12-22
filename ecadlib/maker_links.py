@@ -6,8 +6,8 @@ when links to that maker in our own data (the 998-line BOM's part-search answers
 on 2026-11-19 and 2026-12-07) or a web search show it; tests/test_maker_links_1222.py lists a real link for each.
 
 A guess can be wrong, so it must fail safe: a stem the maker has no file for is a 404, and a PDF a guess finds is kept
-only when its first pages name the part (PdfStore.fetch; `guessed`: a PDF with no text to tell by is not taken either,
-unless the file is named for the whole part number or for the connector series the part number states)."""
+only when it is the part's own (`check`). It is asked for once, by ecadlib's own request (PdfStore._download, once): a
+site that refuses it is not asked another way, nor the Internet Archive, and the link is never sent to be read unseen."""
 import re
 
 from . import providers as P
@@ -30,12 +30,15 @@ def _nexperia(s):
 
 def _diodes(s):
     base = re.sub(r"(?:-(?:7|13)[A-Z]?)?(?:-F)?$", "", s)     # BSS138-7-F, SBR3U40P1-7
-    return [base, re.sub(r"T[AC]$", "", base)]         # Zetex's reels: ZXMN3A01FTA
+    return [re.sub(r"T[AC]$", "", base), base]         # Zetex's reels: ZXMN3A01FTA
 
 
 def _onsemi(s):
-    short = re.sub(r"(?:DT|DW|DM|DB|D|M)?(?:T\d|TR|R2|RL)G$", "", s)
-    return [re.sub(r"G$", "", s), re.sub(r"(?:T\d|TR|R2|RL)G$", "", s), short, _core(s)]
+    """A discrete's file keeps the reel (mmbt3904lt1) or only the package (ntr4003n); a chip's is the number
+    (mc74hc595a, ncp1117)."""
+    if re.match(r"(?:MC|LM|TL|UC)\d|NC[A-Z]|NL[ASUVX]|CAT|FS[AU]|FAN|FUSB|MAX", s):
+        return [re.sub(r"(?:DT|DW|DM|DB|D|M)?(?:T\d|TR|R2|RL)G$", "", s), _core(s)]
+    return [re.sub(r"G$", "", s), re.sub(r"(?:T\d|TR|R2|RL)G$", "", s)]
 
 
 def _st(s):
@@ -96,7 +99,7 @@ PATTERNS = [
     ("Same Sky", "Same Sky", "https://www.sameskydevices.com/product/resource/{}.pdf", lambda s: [s], low),
     ("CUI Devices", "Same Sky", "https://www.sameskydevices.com/product/resource/{}.pdf", lambda s: [s], low),
 ]
-MAX_STEMS = 3
+MAX_GUESSES = 2                                        # links a maker's site is asked for, for one part
 
 # A distributor's copy often keeps the maker's own file name (mouser.com/catalog/specsheets/ds30394.pdf is
 # diodes.com/assets/Datasheets/ds30394.pdf): (maker, label, what the maker's file names look like, its folder)
@@ -133,8 +136,10 @@ def urls(mpn, makers=(), links=()):
                 continue
             s = raw if maker in ("Kingbright", "Nexperia") else re.sub(r",\d{3}$", "", re.split(r"[#/]", raw)[0])
             found = [b for b in dict.fromkeys(stems(s)) if b and len(b) >= 3 and _ARTICLE.fullmatch(b.upper())]
-            out += [(link.format(case(b)), f"{label} datasheet URL pattern ({case(b)})") for b in found[:MAX_STEMS]]
-    return list(dict.fromkeys(out))
+            out += [(link.format(case(b)), f"{label} datasheet URL pattern ({case(b)})") for b in found]
+    of = lambda where: re.split(r" (?:datasheet URL|file name)", where)[0]
+    out = list(dict.fromkeys(out))
+    return [g for i, g in enumerate(out) if sum(of(w) == of(g[1]) for _, w in out[:i]) < MAX_GUESSES]
 
 
 def guessed(where):
@@ -153,3 +158,50 @@ def names_whole(url, mpn):
     if (path.hostname or "").endswith("jst-mfg.com"):
         return stem in _jst(s)
     return bool(key(stem)) and key(stem) == key(s)
+
+
+# what an ordering number adds to the number a sheet is headed by, that says nothing of the part: its reel, its plating
+_REEL = re.compile(r"(?:T\d|TR|R2|RL7?|R7|REEL7?|T[AC]|R|X|J|(?:7|13)F?|G|LF|PBF|E3|SN)*")
+_REPLACES = re.compile(r"\b(?:replac\w*|supersed\w*|substitut\w*|successors?|alternatives?|equivalents?|instead of)\b(.*)", re.I)
+
+
+def _own_words(text):
+    """A page's text without its lines on the part it replaces ("Replaces PMV16XN"), and the next when the line ends
+    before the number."""
+    out, drop = [], False
+    for line in (text or "").splitlines():
+        m = _REPLACES.search(line)
+        if not m and not drop:
+            out.append(line)
+        drop = bool(m) and not re.search(r"\d", m.group(1))
+    return "\n".join(out)
+
+
+def _printed(texts, mpn):
+    """Is the part number itself printed, whole or without only its reel or plating code (PMV16XN for PMV16XNR)? Not
+    the number of a relative in another package (MMBT2222A, for MMBT2222AWT1G)."""
+    from .datasheet import _numeric_core
+    main = re.sub(r",\s*(?:\d{3}|[A-Z][A-Z0-9(]{0,5}\)?)$", "", re.split(r"[#/]", str(mpn or "").strip().upper())[0])
+    key = re.sub(r"[^A-Z0-9]", "", main)
+    n = max(4, _numeric_core(main, key) or 0)
+    words = (re.sub(r"[^A-Z0-9]", "", w) for t in texts
+             for w in re.findall(r"[A-Z0-9]+(?:[-.\u2010-\u2212][A-Z0-9]+)*", t.upper()))
+    return any(len(w) >= n and key.startswith(w) and _REEL.fullmatch(key[len(w):]) for w in words)
+
+
+def check(data, url, final, mpn, said):
+    """A guessed link's PDF (final: the address it came from, after any redirect; said: datasheet.mentions_part of its
+    first pages) is the part's own sheet, else DatasheetError. With no text to tell by, only when its file is named for
+    the part (names_whole). A sheet that names the part only as the one it replaces is another's. One that prints
+    only its family's number may be of its other packages: "doesn't mention", so it is read last, and flagged."""
+    from . import datasheet as D, ds_route as DR
+    whole, no = names_whole(final, mpn), D.DatasheetError(f"{url}: a guessed link, and its PDF does not name {mpn}")
+    if said is None and whole:
+        return
+    if not said:
+        raise no
+    texts = [_own_words(t) for t in DR.page_texts(data) or []]
+    if not D.mentions_part(texts[:D.MENTION_DEEP], mpn):
+        raise no
+    if not whole and not _printed(texts, mpn):
+        raise D.DatasheetError(f"the PDF at {url} doesn't mention {mpn} itself, only its family (a guessed link)")

@@ -72,6 +72,26 @@ def test_a_finished_runs_folder_says_which_parts_wanted_a_datasheet(tmp_path, mo
     assert len(CS.parts(tmp_path, everything=True)) == len(ROWS)
 
 
+def test_links_are_written_without_passwords_or_signed_tokens():
+    got = CS.no_secrets({"url": "https://me:pw1@x.example/a.pdf?fileId=5546d46a&X-Amz-Signature=pw2&token=pw3#page=2",
+                         "tried": ["BOM: HTTPSConnectionPool(host='x', port=443): Max retries exceeded with url: /a.pdf?sig=pw4&id=7 "
+                                   "(also tried http://u:pw5@y.example/b.pdf?Expires=9&api_key=pw6)"], "rank": 1})
+    text = json.dumps(got)
+    assert "pw" not in text and "me:" not in text and got["rank"] == 1, text
+    assert "fileId=5546d46a" in text and "id=7" in text and "x.example/a.pdf" in text and "#page=2" in text, text
+
+
+@lite
+def test_the_output_files_hold_no_secret(tmp_path, monkeypatch):
+    monkeypatch.setenv("ECADLIB_DOWNLOAD", "plain")
+    f, link = tmp_path / "t.csv", "https://me:pw1@a.example/good.pdf?token=pw2"
+    f.write_text(f"mpn,manufacturer,src,src_datasheet\nGOOD1234,,mouser,{link}\nGONE4321,,mouser,{link}&x=1\n", encoding="utf-8")
+    assert _run(f, "-o", tmp_path / "out", http=Scripted({link: [pdf("GOOD1234")], link + "&x=1": [404]})) == 0
+    for name in ("parts.jsonl", "parts.csv", "summary.json"):
+        text = (tmp_path / "out" / name).read_text(encoding="utf-8-sig")
+        assert "pw1" not in text and "pw2" not in text, (name, text)
+
+
 if __name__ == "__main__":
     from tests import run_all
     sys.exit(run_all.main(["test_datasheet_coldstart_1222"]))
