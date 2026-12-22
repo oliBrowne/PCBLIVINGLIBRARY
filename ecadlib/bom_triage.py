@@ -1032,6 +1032,13 @@ def _other_side(headers, h):
                  if n != name and _SIDE.search(n) and _SIDE.sub("", n) == _SIDE.sub("", name)), None)
 
 
+def _holds_designators(headers, cells):
+    """The cells of a 'Part' column are designators: four of five read so, or the headers are EAGLE's own (Part, Value,
+    Device, Package), whose Part is the designator whatever it is called ('JTAG', 'SUPPLY9')."""
+    eagle = {"part", "value", "device", "package"} <= {_hnorm(x) for x in headers}
+    return bool(cells) and (eagle or sum(map(_is_refs, cells)) >= 0.8 * len(cells))
+
+
 def _part_is_designators(df, headers, mapping, columns=None):
     """True when the column read as the MPN is headed just 'Part' and holds reference designators (EAGLE's BOM:
     Part / Value / Device / Package, where Part is R1, C1, U1) and nothing else was read as the designator. A 'Part'
@@ -1040,9 +1047,7 @@ def _part_is_designators(df, headers, mapping, columns=None):
     if not h or "designator" in mapping or _hnorm(h) not in ("part", "parts") or \
             any(_norm(w) == _norm(h) for ws in (columns or {}).values() for w in ([ws] if isinstance(ws, str) else ws)):
         return False
-    cells = _texts(df, headers, h)
-    eagle = {"part", "value", "device", "package"} <= {_hnorm(x) for x in headers}       # EAGLE's own columns: 'JTAG' and
-    return len(cells) >= 1 and (eagle or sum(map(_is_refs, cells)) >= 0.8 * len(cells))    # 'SUPPLY9' are designators
+    return _holds_designators(headers, _texts(df, headers, h))
 
 
 def _part_is_symbols(df, headers, mapping, columns=None):
@@ -1068,8 +1073,7 @@ def _part_designator_column(df, headers, mapping, columns=None):
     for j, h in enumerate(headers):
         if h in used or _hnorm(h) not in ("part", "parts") or headers.index(h) != j:
             continue
-        cells = _texts(df, headers, h)
-        if cells and sum(map(_is_refs, cells)) >= 0.8 * len(cells):
+        if _holds_designators(headers, _texts(df, headers, h)):
             return h
     return None
 

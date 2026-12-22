@@ -294,6 +294,8 @@ def test_eagles_own_partlist_has_its_designators_under_part(tmp_path):
     lines, mapping = _read(tmp_path, "Part,Value,Device,Package,Library,Sheet\nJTAG,,20021221-00010C4LF,20021221-00010C4LF,fci,1\n"
                                      "U2,23K256-I/SN,23K256-I/SN,SOIC127P600X175-8N,23K256-I_SN,1\nSUPPLY9,MAIN,AK500/2,AK500/2,con-ptr500,1\n")
     assert mapping["designator"] == "Part" and "mpn" not in mapping and [l["designator"] for l in lines] == ["JTAG", "U2", "SUPPLY9"], (mapping, lines)
+    lines, mapping = _read(tmp_path, "Part,Value,Device,Package,MPN\nJTAG,,PINHD-2X5,2X05,\nAUDIO,,MAX98357,TQFN-16,MAX98357AETE+T\n")
+    assert (mapping["designator"], mapping["mpn"]) == ("Part", "MPN"), mapping
     lines, mapping = _read(tmp_path, "Part,Description,Device\nLM358DR,op amp,A1\nSTM32F103C8T6,MCU,A2\n")
     assert mapping["mpn"] == "Part", mapping
 
