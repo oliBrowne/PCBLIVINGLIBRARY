@@ -126,23 +126,37 @@ def _read_json(path):
         return {}
 
 
+def _parsed(text):
+    """(the text's dict, None), or (None, why it holds none)."""
+    try:
+        v = json.loads(text)
+    except ValueError as e:
+        return None, f"not valid JSON (line {getattr(e, 'lineno', '?')})"
+    return (v, None) if isinstance(v, dict) else (None, "not a JSON object")
+
+
 def damaged(path):
     """Why an existing keys.json / settings.json can't be read ("not valid JSON (line 3)"), or None (fine or absent)."""
     try:
-        v = json.loads(_text(path))
+        return _parsed(_text(path))[1]
     except FileNotFoundError:
         return None
     except OSError as e:
         return f"unreadable ({e.strerror or e})"
-    except ValueError as e:
-        return f"not valid JSON (line {getattr(e, 'lineno', '?')})"
-    return None if isinstance(v, dict) else "not a JSON object"
+    except ValueError:                                # (not UTF-8)
+        return "not a text file"
 
 
 def _read_for_write(path):
-    """The file's dict before a change is written back. A damaged file is copied aside first (<name>.damaged-<time>),
-    with a warning, so a one-character slip never silently loses every stored key."""
-    why = damaged(path)
+    """The file's dict before a change is written back, from one read. A damaged file is copied aside first
+    (<name>.damaged-<time>), with a warning, so a one-character slip never silently loses every stored key. A file that
+    can't be read at all (locked, no permission) raises OSError: nothing is written over what nobody saw."""
+    try:
+        got, why = _parsed(_text(path))
+    except FileNotFoundError:
+        return {}
+    except UnicodeDecodeError:
+        got, why = None, "not a text file"
     if why:
         import shutil
         keep = path.with_name(f"{path.name}.damaged-{time.strftime('%Y%m%d-%H%M%S')}")
@@ -151,7 +165,7 @@ def _read_for_write(path):
             os.chmod(keep, 0o600)
         print(f"warning: {path} was {why}; it is kept as {keep.name} and a new file is written", file=sys.stderr)
         return {}
-    return _read_json(path)
+    return got
 
 
 # ------------------------------------------------------------------ settings
@@ -234,7 +248,10 @@ def set_key(name, value, environ=None):
 def remove_key(name, environ=None):
     f = config_dir(environ) / KEYS
     with _WRITE:
-        keys = _read_json(f)
+        try:                                          # (one that can't be read raises: not "no such key")
+            keys = _parsed(_text(f))[0] or {}
+        except (FileNotFoundError, UnicodeDecodeError):
+            keys = {}
         if keys.pop(check_name(name), None) is None:
             return False
         _write_private(f, json.dumps(keys, indent=2) + "\n")

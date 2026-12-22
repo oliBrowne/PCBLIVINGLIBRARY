@@ -52,6 +52,43 @@ def test_storing_a_key_never_drops_the_others_when_the_file_is_busy():
         assert not list(d.rglob("*.damaged-*"))
 
 
+def test_a_file_that_cannot_be_read_is_never_written_over():
+    """Refused past the retries, then free (review of #487): the first read of a store, or only a second one."""
+    for free_reads in (0, 1):
+        with _home() as d, _windows():
+            UC.set_key("NEXAR_CLIENT_ID", "one")
+            UC.set_key("NEXAR_CLIENT_SECRET", "two")
+            real, seen = pathlib.Path.read_text, [0]
+
+            def read(self, *a, **k):
+                if self.name == UC.KEYS:
+                    seen[0] += 1
+                    if free_reads < seen[0] <= free_reads + 4:
+                        raise PermissionError(13, "in use")
+                return real(self, *a, **k)
+            with mock.patch.object(pathlib.Path, "read_text", read):
+                try:
+                    UC.set_key("DIGIKEY_CLIENT_ID", "three")
+                    stored = True
+                except PermissionError:
+                    stored = False
+            assert stored is bool(free_reads)
+            assert UC.stored_names() == sorted(["NEXAR_CLIENT_ID", "NEXAR_CLIENT_SECRET"] + ["DIGIKEY_CLIENT_ID"] * stored)
+            assert not list(d.rglob("*.damaged-*"))
+
+
+def test_a_key_is_not_called_removed_or_absent_when_the_file_cannot_be_read():
+    with _home(), _windows():
+        UC.set_key("NEXAR_CLIENT_ID", "one")
+        with mock.patch.object(pathlib.Path, "read_text", _refusing(pathlib.Path.read_text, 99, UC.KEYS)):
+            try:
+                UC.remove_key("NEXAR_CLIENT_ID")
+                raise AssertionError("said nothing")
+            except PermissionError:
+                pass
+        assert UC.remove_key("NEXAR_CLIENT_ID") is True and UC.remove_key("NEXAR_CLIENT_ID") is False
+
+
 def test_a_key_that_could_not_be_read_once_is_asked_again():
     with _home(), _windows():
         UC.set_key("NEXAR_CLIENT_ID", "one")
