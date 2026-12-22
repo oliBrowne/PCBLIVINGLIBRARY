@@ -722,8 +722,9 @@ class Workspace:
                      if not wait else
                      f"{len(wait)} datasheet read(s) wait for you. For each: assistant_read with its id, read the pages, "
                      "assistant_answer with the JSON; then call assistant_reads again to build them."
-                     + (" Some have no PDF yet (needs_pdf): save the datasheet there (a download from its link), or "
-                        "pass it to put_datasheet (url or content_base64) if you cannot save files, and call "
+                     + (" Some have no PDF yet (needs_pdf): give put_datasheet the PDF's address on the maker's own site "
+                        "(url: ecadlib downloads it itself). Failing that, save the PDF where needs_pdf says or pass "
+                        "content_base64; the part then waits for the user to check the PDF. Then call "
                         "assistant_reads again; or tell the user which PDFs to save." if any(
                             "needs_pdf" in w for w in wait) else ""))
         if bad:
@@ -829,10 +830,12 @@ class Workspace:
             if not mpn:
                 raise ValueError(f"{str(part)[:80]!r} is not a part of this BOM's plan (nothing saved): pass its part "
                                  "number as assistant_reads or held_parts names it")
+        got, asked = None, str(url or "").strip() or None    # the address ecadlib downloaded it from (ds_assistant.note_pdf)
         if url is not None:
             rd = self._assistant_reader(base.parent.parent, self._assistant_rules())   # (base: <out>/datasheet/assistant)
             try:
-                data, _ = rd.store.fetch(str(url).strip(), "put_datasheet", handoff=False, mpn=mpn, public=True)
+                data, prov = rd.store.fetch(str(url).strip(), "put_datasheet", handoff=False, mpn=mpn, public=True)
+                got = prov.get("final_url") or prov.get("url") or str(url).strip()
             except D.DatasheetError as e:
                 raise ValueError(f"the PDF was not downloaded, nothing saved: {e}. Download it yourself and pass "
                                  "content_base64, or tell the user which PDF to save")
@@ -888,6 +891,7 @@ class Workspace:
         had = f.is_file()
         from .fsutil import write_bytes_atomic
         write_bytes_atomic(f, data)
+        DA.note_pdf(base, mpn, data, got, asked)
         reads = [r["id"] for r in (DA.describe(base, base / w) for w in DA.waiting(base))
                  if "needs_pdf" in r and D._mpn_key(r.get("mpn")) == D._mpn_key(mpn)]
         r = {"saved": f"pdfs/{f.name}", "file": str(f.resolve()), "part": mpn, "pages": n, "replaced": had,
@@ -910,6 +914,10 @@ class Workspace:
                          + (f"It is held for: {why[0].rstrip('. ')}. " if item.get("status") == "held" and why else "")
                          + "Tell the user to compare the part's footprint with this datasheet on ecadlib's page; "
                          "releasing it is theirs")
+        ask = DA.unvouched(base, f.name, data, None, [job.get("url")] if rid else [])
+        if ask and not unsure:                         # (said now, while the assistant can still find the maker's link)
+            r["note"] = (f"{ask}. The part is built from it, but waits for a person. If you have the PDF's address on the "
+                         "maker's own site, pass that as url instead: ecadlib then downloads it itself")
         if unsure:
             r["note"] = unsure
             r["next"] = f"{unsure}. Then {r['next']}"

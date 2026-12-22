@@ -61,7 +61,7 @@ def test_land_second_asks_for_the_pads_and_agrees_only_pad_by_pad(monkeypatch):
     text = F.build(_spec())[0]
     seen = {}
 
-    def second_read(reader, job, first, pins, model):
+    def second_read(reader, job, first, pins, model, scope):
         seen.update(first=first, pins=pins)
         ok, a, b = CC.pads_alike(first["pad_layout"], seen["theirs"])
         return {"source": "second read", "status": "agreed" if ok else "disagreed", "agreed": ["pads"] if ok else [],
