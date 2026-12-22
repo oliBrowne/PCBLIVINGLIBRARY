@@ -971,7 +971,7 @@ def page_scores(texts, part=None, package=None, marks=None):
             left = [w for w in _words(t) if w not in running]
             s["blank"] = bool(running) and len("".join(left)) < 30
         if s["solo"] and not any(s[c] for c in CATS) and CAPTION.search(t) and (
-                numbered or own_counts and _COUNT_RX.search(t)):   # ("8-PIN JEDEC 208MIL BROAD SMALL
+                numbered or _COUNT_RX.search(t)):   # ("8-PIN JEDEC 208MIL BROAD SMALL
             # OUTLINE INTEGRATED CIRCUIT (SOIC) PACKAGE (B)": IS25LP128F p176, an image under that caption)
             if boiler is None:
                 boiler = _boilerplate(texts)
@@ -981,7 +981,7 @@ def page_scores(texts, part=None, package=None, marks=None):
                 # IS25LP128F p176, 2026-12-06: drawing 0, so the part's only drawing was never sent). Every count in
                 # the title must be this package's: a 14-pin SOIC's page is not an 8-pin SOIC's drawing
                 counts = {int(m_.group(1)) for m_ in _COUNT_RX.finditer(body)}
-                numbered = bool(counts) and counts <= own_counts
+                numbered = bool(counts) and (not own_counts or counts <= own_counts)
             if numbered and len(body) < 120 and CAPTION.search(body) and not MARK_NOISE.search(body):
                 if not has_code and _other_width(own_mils, body, title=True):   # titled with another body width:
                     s["own"], s["other"], s["solo"] = False, True, False         # that width's picture, not this part's
