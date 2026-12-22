@@ -685,7 +685,7 @@ class MouserSourcing(L.MouserLifecycle):
 def _as_the_bom_says(info, p):
     """A listing that adds only a reel or lead-free code (ecadlib.packing), answered under the BOM's own number: every
     later check compares numbers exactly, and this one is known to be the same part."""
-    info.listed_as, info.mpn = info.mpn, p["mpn"]      # (makers stays empty: it never fills the BOM's maker)
+    info.listed_as, info.mpn = info.mpn, p["mpn"]      # (makers stays empty: it never fills the maker on its own)
     return info
 
 

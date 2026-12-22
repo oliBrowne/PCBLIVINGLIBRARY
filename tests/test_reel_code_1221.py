@@ -34,6 +34,7 @@ def test_letters_that_can_be_a_package_grade_or_value_are_never_packing():
             ("ENS210", "ENS210-LQFM", "ScioSense"), ("UCC25800", "UCC25800AQDGNRQ1", TI), ("BCV61", "BCV61B,215", "Nexperia"),
             ("BAT54", "BAT54T1G", "onsemi"), ("ST3232C", "ST3232CTR", "STMicroelectronics"), ("ST232B", "ST232BTR", "ST"),
             ("SN65LVDT388ADB", "SN65LVDT388ADBT", TI), ("TMS320F28035PN", "TMS320F28035PNT", TI),
+            ("TMS320F28035PAG", "TMS320F28035PAGT", TI), ("TM4C123GH6PM", "TM4C123GH6PMT", TI),
             ("MMBT3904", "MMBT3904LT1G", "onsemi"), ("MMBT3904", "MMBT3904TT1G", "onsemi"), ("B120", "B120B-13-F", DIODES),
             ("HCPL-314J", "HCPL-314J-500E", "Broadcom"), ("NC3FAAV1-0", "NC3FAAV1", "Neutrik"),
             ("TPS26600PWP", "TPS26600PWPR", "Some Clone Co"), ("TPS26600PWP", "TPS26600PWPR", ""), ("LM35", "LM35/NOPB", TI),
@@ -94,6 +95,28 @@ def test_the_line_carries_the_facts_and_says_where_they_came_from():
     r = T.triage([line], KiCadIndex([]), [P.LCSCSearch(http)], http)[0]
     assert r["mpn"] == "TPS26600PWP" and "C485870" in r["lcsc"] and r["src_datasheet"] and r["src_package"], r
     assert "lcsc_search lists TPS26600PWP as TPS26600PWPR" in r["notes"] and "MPN mismatch" not in r["notes"], r["notes"]
+
+
+class _Says(P.Provider):
+    """A part search that answers with one listing."""
+    def __init__(self, name, **kw):
+        self.name, self.kw = name, kw
+
+    def lookup(self, line):
+        return P.SourceResult(self.name, found=True, mpn=line["mpn"], **{**self.kw, "extra": dict(self.kw.get("extra") or {})})
+
+
+def test_a_reel_beside_another_makers_exact_number_names_no_package():
+    reel = _Says("digikey", manufacturer="Diodes Incorporated", package="DO-214AC, SMA", extra={"listed_as": "B360A-13-F"})
+    exact = _Says("mouser", manufacturer="Taiwan Semiconductor", extra={"makers": ["Taiwan Semiconductor"]})
+    same = _Says("mouser", manufacturer="Diodes Inc.", extra={"makers": ["Diodes Inc."]})
+    for provs in ([reel, exact], [exact, reel]):
+        r = T.triage([{"mpn": "B360A", "designator": "D1"}], KiCadIndex([]), provs, Http())[0]
+        assert r["src_several"] == "yes" and not r["src_manufacturer"] and "no package is taken from either" in r["notes"], r
+    r = T.triage([{"mpn": "B360A", "designator": "D1"}], KiCadIndex([]), [reel, same], Http())[0]
+    assert not r["src_several"] and r["src_package"] and r["src_manufacturer"], r
+    r = T.triage([{"mpn": "B360A", "designator": "D1", "manufacturer": "Diodes"}], KiCadIndex([]), [reel, exact], Http())[0]
+    assert not r["src_several"] and "SMA" in r["src_package"], r
 
 
 def test_the_reels_easyeda_part_is_not_called_a_wrong_lcsc_number():

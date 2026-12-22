@@ -22,8 +22,8 @@ _TI_PKG = ("D|DW|PW|PWP|DB|DBV|DBZ|DCK|DCN|DCT|DCU|DDA|DDC|DGG|DGK|DGN|DGQ|DGS|D
 # maker -> (what the BOM's number must end in, the codes that may follow it), both on upper-case text as written
 _RULES = (
     ("Texas Instruments", rf"\d[A-Z]{{0,2}}(?:{_TI_PKG})", r"(?:R(?:G3|G4|E4)?|G4|E4)"),
-    ("Texas Instruments", rf"\d[A-Z]{{0,2}}(?!(?:D|DB|PN)$)(?:{_TI_PKG})", r"T(?:G3|G4|E4)?"),   # DT is a
-    # TO-252 and DBT a TSSOP of its own; C2000 parts end in PNT for the temperature
+    ("Texas Instruments", rf"\d[A-Z]{{0,2}}(?!(?:D|DB|PN|PM|PT|PAG|PZ|PZP|PGE)$)(?:{_TI_PKG})", r"T(?:G3|G4|E4)?"),   # DT is a
+    # TO-252 and DBT a TSSOP of its own; processors in a QFP end in T for the temperature (PNT, PMT, PAGT)
     ("Texas Instruments", r"[A-Z0-9]", r"/NOPB"),                      # National's numbers: lead-free
     ("Analog Devices", r"[A-Z0-9]", r"(?:#(?:TR)?PBF|#TRM?PBF|-REEL7?|-RL7?|-R7|\+(?:T\d{0,2}|T&R)?)"),
     ("Linear Technology", r"[A-Z0-9]", r"#(?:TRM?)?PBF"),

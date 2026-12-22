@@ -2639,6 +2639,7 @@ def triage(lines, index, provs, http, shared=None):
         limited = {}                                   # source -> its quota / plan-limit answer
         makers_seen = []                               # every maker any source lists for this exact MPN (src_makers)
         maker, maker_from = "", ""             # who makes this exact MPN, from a part search (BOM maker empty)
+        named_by = []                          # (maker, source, its listing is a reel's number) of every answer
         several = False                        # a source lists this exact MPN under more than one maker: none is filled
         from .release_check import _filled     # a BOM maker of "-" / "N/A" / "~" names none: filled like an empty one
         bom_maker = _filled(ln.get("manufacturer"))
@@ -2750,6 +2751,18 @@ def triage(lines, index, provs, http, shared=None):
                         foreign = f"is by {named[:60]}, not {theirs}"
                     elif P.other_makers(ln.get("manufacturer"), named):
                         foreign = f"names more than one maker ({named[:60]}), so it is not {theirs}'s own listing"
+                if r.found and not r.error and P.maker_key(named) and not bom_maker:
+                    # a reel listing (ecadlib.packing) is its own maker's part: with no maker on the line, another
+                    # source's other maker leaves nobody's package (2026-12-22: Diodes' B360A-13-F, SMA, beside
+                    # Taiwan Semiconductor's B360A, SMB, was released as an SMA by Taiwan Semiconductor)
+                    is_reel = bool(isinstance(r.extra, dict) and r.extra.get("listed_as"))
+                    other = next(((m, by) for m, by, reel in named_by if (reel or is_reel) and not P.same_maker(m, named)), None)
+                    named_by.append((named, prov.name, is_reel))
+                    if other and not several:
+                        several = True
+                        seen(other[0], named)
+                        notes.append(f"{other[1]} names the maker {other[0]}, {prov.name} names {named[:60]}: the maker is not "
+                                     "filled and no package is taken from either")
                 if number_only:
                     notes.append(f"{prov.name}: {str(r.mpn or r.lcsc)[:60]} {foreign}: only its LCSC number is used, "
                                  "its package, description and datasheet are not (check the BOM's maker)")
