@@ -150,10 +150,11 @@ def synth_answer(case, ref, table=None):
 def synth_check(ext):
     """The perfect answer to the cross-check's second read (ecadlib.crosscheck: only the critical numbers and the pins),
     from the same drawing as the first answer: same dimensions, same pin count (a pad table's own convention), same pins."""
-    from .. import crosscheck as CC
+    from .. import crosscheck as CC, datasheet as D
     p = ext["package"]
-    pkg = {k: copy.deepcopy(p.get(k)) for k in ("name", "package_type", "pin_count", "pitch", "body_length", "body_width",
-                                                 "lead_span", "exposed_pad")}
+    pkg = {k: p.get(k) for k in ("name", "package_type", "pin_count")}
+    # (a list of dimensions, as the second read is asked for them; to_wire writes them as printed text)
+    pkg["dims"] = D.to_wire({"package": {k: p.get(k) for k in {d.split(".")[0] for d in CC.CHECK_DIMS}}})["package"]["dims"]
     pkg["unresolved"] = []
     chk = {"package": pkg, "pins": [{"num": q["num"], "name": q["name"]} for q in ext["pins"]], "embedded_instructions": []}
     return _complete(chk, CC.output_schema())

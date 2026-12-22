@@ -132,8 +132,15 @@ def test_gate_runs_offline_and_catches_a_wrong_answer():
         assert not res["ok"] and not c3["pass"] and any("cross-check disagrees" in t for t in c3["tried"]), (res["text"], c3["tried"])
     assert {c["cross_check"] for c in rep["cases"] if c["source"] == "datasheet"} <= {"agreed", "self-checked", "unchecked"}
     # DS-13: the gate's cases name no BOM package, so a table entry is found only by the read's own package name:
-    # "self-checked", not an independent agreement
-    assert "self-checked" in {c["cross_check"] for c in rep["cases"]}
+    # "self-checked", not an independent agreement. The second read is asked for then (2026-12-21) and agrees here;
+    # with no second read on record the same parts stay self-checked
+    was = {c["id"]: c["cross_check"] for c in rep["cases"]}
+    with tempfile.TemporaryDirectory() as d:
+        alone = Path(d) / "alone.json.gz"
+        alone.write_bytes(gzip.compress(json.dumps(dict(G.load_replay(G.replay_path()), checks={})).encode()))
+        now = {c["id"]: c["cross_check"] for c in G.run(ids=ids, replay=alone)["cases"]}
+    own = [i for i in ids if now[i] == "self-checked"]
+    assert own and "agreed" not in now.values() and {was[i] for i in own} == {"agreed"}, (was, now)
 
 
 def test_gate_refuses_every_network_request_and_ignores_keys():
