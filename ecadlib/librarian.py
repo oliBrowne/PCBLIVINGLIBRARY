@@ -3727,6 +3727,9 @@ class Run:
                                    job, lambda: rd._page_texts(job["data"], job.get("src_hash")))
         except Exception:                             # noqa: BLE001 -- no page text or an odd read: no rescue
             return None
+        if name and SP.DIP_DRAWN_SIZES <= {k for k, v in (res.get("spec") or {}).items() if v is not None}:
+            return (name, how, "the datasheet draws this DIP but prints no hole or land; a plain DIP's land is fixed by "
+                    "its pin count and rows")
         return (name, how, "the datasheet draws no outline of this DIP, only its body size; a plain DIP's land is "
                 "fixed by its pin count and rows") if name else None
 
@@ -4013,6 +4016,13 @@ class Run:
                     raise D.DatasheetError(unread)
                 pages = ", ".join(map(str, res["sidecar"]["land_pages"][:4]))
                 std = (pkg, found, f"the datasheet prints its own land (page {pages}) but the read did not return it")
+            noted = None if std else D.land_noted_unread(res["spec"], res["sidecar"].get("notes"))
+            if noted:                                 # the same, the land known from the read's own note only
+                known = list(res["sidecar"].get("package_from_pdf") or [])
+                pkg, found = SP.identify(res["spec"], known[0] if len(known) == 1 else None)
+                if not pkg:
+                    raise D.DatasheetError(noted)
+                std = (pkg, found, "the read gives the maker's land only in its notes")
         jn = std and not st["footprint"] and D.F.joined(res["spec"])   # leads merged into the pad by the maker's land:
         if jn:
             st["review"].append(f"joined_pins: pins {','.join(jn[1])} and the exposed pad are one pad on the maker's land; "
@@ -4087,6 +4097,10 @@ class Run:
             try:
                 text, _ = F.build(res["spec"], RU.density_for(res["spec"], self.rules))
             except (KeyError, TypeError) as e:     # a read that left a needed dimension blank: name it, not KeyError
+                noted = D.land_in_notes(res["spec"], res["sidecar"].get("notes"))
+                if noted:                          # (another source may build the footprint now: said beside it)
+                    st["review"].append(f'footprint: the datasheet read gives the maker\'s recommended land in its notes '
+                                        f'only ("{noted}"); compare any footprint used here with that land')
                 raise D.DatasheetError(D.no_footprint(res["spec"], e)) from e
             except ValueError as e:                # numbers that don't add up because the read left the drawing's
                 unres = res["spec"].get("unresolved") or []   # dimensions blank (BD33FC0FP 2026-10-21: no TO252

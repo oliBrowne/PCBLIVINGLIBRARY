@@ -17,6 +17,9 @@ a minor release may change command-line options and file formats.
   runs, and neither the front page nor the README gives the internal test's 95 of 110 any more. The privacy page and
   PRIVACY.md (version 1.7) name the web search used for the pin-out file of a ball-grid part, and the opt-in crash
   reports that only version 0.4.1 has.
+- **The website's opening animation is 30 % shorter**: 6 screens of scrolling on a laptop, not 8.5. The first and last
+  screen and the moves between the beats lost the most, the six steps about a fifth.
+
 ### Security
 
 - Over MCP, a symbol or footprint your assistant picks (`choose_part`) no longer releases a held part: the part is
@@ -250,10 +253,22 @@ a minor release may change command-line options and file formats.
   way: its thermal copper fits between the lead pads as read and would reach them turned. Any other difference holds.
 
 
-- **The website keeps its text.** With JavaScript off, when one script did not load, and on paper, most of the front
-  page was blank. All of its text is now in the page itself. A saved light or dark choice is there from the first
-  moment, a phone gets a menu of the sections, the text below the footprint player no longer jumps while you read it, and
-  the faint grey text of the first screen can be read.
+- **The privacy page and PRIVACY.md (version 1.8) say how datasheets are really fetched and what a connected assistant
+  gets.** Every install, not only one with the old `browser` extra, asks a site that refused it again the way a browser
+  asks, and at the end opens the link in your own browser; both texts now say so, and PRIVACY.md how to turn it off. They
+  also say that an AI assistant connected over MCP gets the BOM lines and datasheet pages it asks for. PRIVACY.md named
+  `ecadlib lifecycle`, which is not a command; a test now checks every command it and the site's pages name.
+- The website's opening has its depth in WebKit, the engine Safari is built on: there the stack of sheets was drawn flat,
+  without perspective, and the chip's soft shadow was a hard grey disc.
+- **The website's opening no longer cuts off its text.** On a small phone the last lines of its small print were missing, and
+  in a page zoomed in to 300 % the buttons. A window with no room for the animation now shows the headline, the first
+  paragraph and the buttons by themselves, and the menu of the sections scrolls when it is taller than the window.
+- The website's headline stays where it first appears. On a slow connection it jumped up by the height of the header as soon
+  as the opening's script had loaded. In high contrast mode the chosen button of a group can be told from the others.
+- `/keys/`, `/privacy/` and `/terms/`, with a slash at the end, showed the website's pages without any style. They lead to the
+  right page now.
+- A screen reader no longer reads out some 160 scraps of text from the website's drawn Altium or KiCad window ("File, Edit, 1,
+  2, PA7, 17"): it gets the window's description and the four steps below it.
 - **110-part benchmark: six parts of the Opus 5.6 stand-in read now come out right (all still held for a person).** BTS6143D
   was built wrong: the table land with a pad under the cut middle lead replaced the maker's complete land (leads and tab,
   no pad there); a read that carries the whole land and places no lead where the table has one is now built as read.
@@ -521,6 +536,14 @@ From the 2026-11-23 code review. None of these was seen being used.
   datasheet hosts and the crash-report store; the address hash is keyed.
 
 ### Fixed
+
+- **A maker's land left in a read's notes is asked for, and three plain DIPs are built instead of held** (110-part
+  benchmark, all still held for a person). LTV-352T's paid read of 8 December wrote the maker's land in its notes and left
+  the lead foot blank, so the read failed and EasyEDA's land, 0.7 mm off, was used: such a read is now asked once for the
+  land itself, and is never built on IPC pads while its notes give a maker's land. 16550, 27C256 and AM26LS31CN said
+  honestly that no hole or land is printed and were held with nothing built: a DIP named with its sizes
+  (PDIP-40_13.97x52.58mm), a DIP drawn with its body and lead span but no land, and an unread "pad_table pad size" now
+  get KiCad's plain DIP land.
 
 - **Saved datasheet answers survive an update.** Upgrading from 0.4.1 would have asked for (and billed) every datasheet
   read again: the 12 December change to the reading instructions (#405) left only the answers from before 30 October
