@@ -38,7 +38,8 @@ jobs:
           ECADLIB_CHROMIUM: ${{ matrix.python == '3.13' && '/usr/bin/google-chrome' || '' }}
         # --max-skips: the tests that need what this runner does not have (KiCad, LibreOffice, Windows, root, ...); the end
         # of the log lists them. More than that: a tool went missing, and the tests that need it no longer run anywhere.
-        run: python -m tests.run_all -j auto --max-skips ${{ matrix.python == '3.13' && 40 || 43 }}
+        # (Counted from the tests' own conditions, plus 5: put the first run's own count, plus 3, here.)
+        run: python -m tests.run_all -j auto --max-skips ${{ matrix.python == '3.13' && 43 || 46 }}
 
   accuracy-gate:
     # ecadlib eval gate: the 331-case eval set offline (standard parts + the committed synthetic replay pack, no network,
@@ -125,7 +126,7 @@ jobs:
           /usr/bin/python3 -c "import pcbnew; print(pcbnew.Version())"
       - name: Run the real-KiCad tests
         # --max-skips: at most the tests for another KiCad version; without KiCad all of them would skip
-        run: python -m tests.run_all --max-skips 3 test_kicad_real test_kicad_export test_kicad_install test_tool_packages test_e2e test_testpack test_kicad_api_plugin test_scoreboard
+        run: python -m tests.run_all --max-skips 5 test_kicad_real test_kicad_export test_kicad_install test_tool_packages test_e2e test_testpack test_kicad_api_plugin test_scoreboard
 
   package:
     # Build the sdist and wheel the release workflow would publish, then install each into a

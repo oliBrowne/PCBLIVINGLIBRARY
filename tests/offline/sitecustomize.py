@@ -20,7 +20,7 @@ def note(host):
 
 
 def install():
-    look_up, connect, connect_ex = socket.getaddrinfo, socket.socket.connect, socket.socket.connect_ex
+    look_up, connect, connect_ex, own_name = socket.getaddrinfo, socket.socket.connect, socket.socket.connect_ex, socket.getfqdn
 
     def getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
         if not local(host):
@@ -43,6 +43,8 @@ def install():
             note(address[0])
             return errno.ENETUNREACH
         return connect_ex(self, address)
+    # http.server asks for the name of the address it binds: 14.8 s for 127.0.0.1 on GitHub's Macs (ecadlib/localserver.py)
+    socket.getfqdn = lambda name="": name if name and local(name) else own_name(name)
     socket.getaddrinfo, socket.socket.connect, socket.socket.connect_ex = getaddrinfo, guarded, guarded_ex
     socket.ecadlib_tests_offline = True
 

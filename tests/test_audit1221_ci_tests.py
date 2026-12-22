@@ -136,6 +136,7 @@ def test_no_host_but_this_computer_is_reached_here_or_in_a_child(tmp_path):
             "srv = socket.create_server(('127.0.0.1', 0)); port = srv.getsockname()[1]\n"
             "for h in ('localhost', '127.0.0.1'): socket.create_connection((h, port), 5).close()\n"
             "assert socket.getaddrinfo('10.0.0.5', 80)[0][4][0] == '10.0.0.5'\n"
+            "assert socket.getfqdn('127.0.0.1') == '127.0.0.1'\n"
             "for go in (lambda: socket.create_connection(('jlcpcb.com', 443), 5), lambda: socket.getaddrinfo('easyeda.com', 443)):\n"
             "    try: go(); sys.exit('a name was looked up')\n"
             "    except socket.gaierror as e: assert 'no test reaches the internet' in str(e), e\n"
