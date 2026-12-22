@@ -2552,8 +2552,9 @@ SERIES_PACKAGE = re.compile(r"^(?:(?:SM|P4SM|1SM)(A)J?|(?:SM|P6SM|1SM)(B)J?|(?:S
 
 def series_package(mpn):
     """'SMA' / 'SMB' / 'SMC' when a diode's part number starts with a series name that carries its package (SMAJ5.0A,
-    SMBJ24CA, SMCJ33A, P4SMA6.8A, P6SMB15CA, 1.5SMC33A, 1SMA5918BT3G, 1SMB5.0AT3G), else None. Used only to hold a
-    land another source names (librarian.package_clash): never to pick one."""
+    SMBJ24CA, SMCJ33A, P4SMA6.8A, P6SMB15CA, 1.5SMC33A, 1SMA5918BT3G, 1SMB5.0AT3G), else None. Used to hold a land
+    another source names (librarian.package_clash) and to confirm KiCad's own for that symbol (diode_pair_doubt): never
+    to pick one."""
     s = re.sub(r"\s+", "", str(mpn or "")).upper()
     m = SERIES_PACKAGE.match(s)
     if not m or re.match(r"^SM[ABC]\d", s):              # 'SMA6J5.0A' / 'SMB10...' are other makers' forms: not read
@@ -2672,6 +2673,7 @@ PLAIN_CHIP_CASE = re.compile(r"(?i)\d{4,5}\s*\(\d{4,5}\s*Metric\)")
 # the size written the other way round beside it ('1206 (3216 Metric), 0612', '0805 (2012 Metric), 0508'): the terminals
 # are on the long sides, another land
 TURNED_CHIP = re.compile(r"(?<![\d.])(\d\d)(?!\1)(\d\d)(?![\d.]).*(?<![\d.])\2\1(?![\d.])")
+CASE_MAX = 200                  # a longer text is no case (DigiKey's longest is under 100), and TURNED_CHIP is slow on one
 TAB_LEADS = re.compile(r"(?i)\s*\(\s*\d+\s*(?:straight\s*)?leads?\s*\+\s*tab\s*\)")   # 'TO-252-3, DPAK (2 Leads + Tab), SC-63'
 # what a part search's description says of a part that is more than one element between two end terminals: an array or
 # network, a dual, 4 RES, 2LN (a choke's two lines), a feed-through, 4-terminal / Kelvin, two colours in one LED, a bridge
@@ -2704,14 +2706,17 @@ def names_only(text, land, group=False):
     return bool(words), any(w in ok for w in words) and not any(w in known and w not in ok for w in words)
 
 
-def case_text(text, desc=""):
+def case_text(text, desc="", bare=False):
     """A part search's case text ('8-SOIC (0.154\", 3.90mm Width)', '1812 (4532 Metric)') when it names only the case:
     one that adds pads or leads ('0603, 3 PC Pad', '1206, 4 Leads', 'Convex') or a lead count other than its own pin
     count is not the plain land of that name -> '' (not used). 'Concave'/'Convex' alone is the end caps' shape: with the
     same source's description of a one-element part ('PTC RESET FUSE 6V 500MA 1206': a fuse, PTC or thermistor) and
     nothing else in the text ('1206 (3216 Metric), Concave' only) it is that chip's plain land; an array's ('RES ARRAY
-    4 RES'), another kind's or no description keeps it unused."""
-    t = str(text or "").strip()
+    4 RES'), another kind's or no description keeps it unused. bare (triage): 'SMA', 'SMB' or 'SMC' alone is kept, to be
+    compared with the land built; who takes a land from the text asks without it."""
+    t = " ".join(str(text or "").split())
+    if len(t) > CASE_MAX:
+        return ""
     if AXIAL_OUTLINE.search(t):                           # 'DO-204AL, DO-41, Axial': the outline is axial by its name;
         t = re.sub(r"(?i),?\s*\baxial\b", "", t).strip(" ,")   # the word says nothing more ('Axial' alone still names none)
     plain = CASE_SHAPE.sub("", t)
@@ -2719,7 +2724,7 @@ def case_text(text, desc=""):
             and not MANY_ELEMENTS.search(str(desc or "")):
         t = plain                                         # a fuse / PTC / thermistor chip: one element, two caps
     if not t or CASE_EXTRA.search(t) or not re.search(r"\d", t) or TURNED_CHIP.search(t):   # '-', 'Nonstandard': names no
-        return ""                                                                        # case; '1206, 0612': another land
+        return t if bare and re.fullmatch(r"(?i)SM[ABC]", t) else ""                     # case; '1206, 0612': another land
     leads = re.search(r"(?i)\b(\d{1,3})\s*Leads?\b", t)
     if leads:
         first = re.match(r"\s*(\d{1,3})-", t)
@@ -2734,20 +2739,25 @@ def case_refused(text, desc=""):
     for a text that names a case or says nothing ('', '-', 'SMD', a bare 'SMB'). A refusal is an answer: it must never
     arrive as "no case text", or the size in the same listing's description confirms the plain land it refuses (audit
     2026-12-21, P15). A tab package's '(2 Leads + Tab)' says what the tables know."""
-    t = str(text or "").strip()
+    t = " ".join(str(text or "").split())
+    if len(t) > CASE_MAX:
+        return t[:CASE_MAX]
     if not (CASE_EXTRA.search(t) or TURNED_CHIP.search(t)) or case_text(t, desc) or case_text(TAB_LEADS.sub("", t), desc):
         return ""
     return t
+
+
+def two_ends(land):
+    """True for the land of a two-terminal part: a chip size, or a standard package of two pads."""
+    size = chip_size(land, strict=True)
+    return bool(size and not str(size).startswith("conflict") or spec_pins(land) == 2)
 
 
 def not_two_ends(description, land):
     """True when a part search's description says the part is not the plain two-terminal part the land is for: several
     elements or terminals (MORE_THAN_TWO_ENDS), a tantalum on a ceramic chip's land. False for a land of more pads."""
     d = str(description or "")
-    size = chip_size(land, strict=True)
-    if not (size and not str(size).startswith("conflict") or spec_pins(land) == 2):
-        return False
-    return bool(MORE_THAN_TWO_ENDS.search(d) or str(land).startswith("C_") and TANTALUM_WORD.search(d))
+    return two_ends(land) and bool(MORE_THAN_TWO_ENDS.search(d) or str(land).startswith("C_") and TANTALUM_WORD.search(d))
 
 
 HEADER_NOT_PLAIN = re.compile(r"(?i)RCPT|RECEPT|SOCKET|FEMALE|SHROUD|\bBOX|R/A|RIGHT\s*ANGLE|\bSMD\b|\bSMT\b|SURFACE|"

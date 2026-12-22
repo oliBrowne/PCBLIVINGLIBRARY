@@ -8,17 +8,20 @@ walks you through getting each key, where to paste it, and how to check it works
 own standard packages, and a KiCad library works with no keys at all. A key just lets ecadlib identify more parts and
 find their datasheets. You can set up one, two or all three.
 
-**One thing a key changes for parts with a part number.** When a BOM line gives a maker's part number and also names
-its package (a Footprint cell, or a size in the description), ecadlib does not take the BOM's word for the package
-by itself: real BOMs name the wrong one often enough (a SOD-123 diode listed as SOD-323, a 1206 fuse on an 0603
-land). Such a part is released without a key only when the part number itself carries the size or package code
-(`RC0603FR-0710KL`, `TPS54331DR`) or KiCad's library has the part with its own footprint (not for a diode such as SS34
-on an SMA, SMB or SMC land: makers sell those numbers in all three). Otherwise it is held with
-"only this BOM says which package ... has". With a DigiKey or Mouser key the part is released when the listing names
-the same package; when the listing names another one, or none ecadlib can compare, the part stays held and the
-reason says so. A listing of an array, a 4-terminal or wide-terminal resistor, a feed-through capacitor or a two-colour
-LED does not confirm a plain two-pad chip land, even when it names that size. Either way you can compare the land with the datasheet and release the part in `ecadlib review`,
-or pick the footprint yourself. Lines with no part number (`10k 0603`) are not affected.
+**One thing a key changes for parts with a part number.** When a BOM line gives a maker's part number and also names its
+package (a Footprint cell, or a size in the description), ecadlib does not take the BOM's word for the package by
+itself: real BOMs name the wrong one often enough (a SOD-123 diode listed as SOD-323, a 1206 fuse on an 0603 land). Such
+a part is released without a key only when the part number itself carries the size or package code (`RC0603FR-0710KL`,
+`TPS54331DR`), KiCad's library has the part with its own footprint (not for a diode such as SS34 on an SMA, SMB or SMC
+land: makers sell those numbers in all three), or the text of the part's own datasheet plainly lists that part number
+with the package built, size and lead count included (or is about that part and names no other package). Otherwise it is
+held with "only this BOM says which package ... has". That goes for a land drawn from the datasheet too: a datasheet of
+several packages does not say by itself which one your part number is. With a DigiKey or Mouser key the part is released
+when the listing names the same package; when the listing names another one, or none ecadlib can compare, the part stays
+held and the reason says so. A listing of an array, a 4-terminal or wide-terminal resistor, a feed-through capacitor or
+a two-colour LED does not confirm a plain two-pad chip land, even when it names that size. Either way you can compare
+the land with the datasheet and release the part in `ecadlib review`, or pick the footprint yourself. Lines with no part
+number (`10k 0603`) are not affected.
 
 The keys are yours. ecadlib keeps them on your computer (encrypted for your Windows account on Windows), sends each one
 only to the company it belongs to, and never sends them to us. See [API keys and AI costs](api-keys.md) for where they

@@ -171,6 +171,8 @@ EXAMPLES = {
                                  "('CAP CER 0.1UF 50V X7R 0603'): check which size the part is",
     "librarian.size_code_clash": "footprint: the land built is 0402 (R_0402_1005Metric) but the part number NCP18XH103F03RB "
                                  "is an 0603: check which size the part is",
+    "librarian.not_two_pads": "footprint: the land built is R_2512_6332Metric but the part search package names a part that is "
+                              "not the plain two-pad one ('Number of Terminations: 4'): check which package the part has",
     "librarian.source_package_clash": "footprint: the land built is SOT-23-5 but the part search package names SC-70-5 "
                                       "('SC-70-5'): check which package the part has",
     "librarian.read_land_clash": "footprint: the land built is MSOP-8_3x3mm_P0.65mm but this part's datasheet read gives "

@@ -3,6 +3,7 @@ land came from (SEC-21: a person's own library, a land saved in the workspace; R
 a case text that was refused is never an empty one (P15), KiCad's one SMA land for a whole diode series confirms nothing
 (P3), and a package only EasyEDA's own label chose keeps EasyEDA's hold (REL-8).
 Plain functions, no pytest needed: python3 -m tests.run_all test_audit1221_package_checks"""
+import re
 from pathlib import Path
 
 from ecadlib import librarian as L
@@ -100,13 +101,101 @@ def test_right_lands_of_ones_own_and_names_that_say_nothing_stay_silent():
         assert _notes(src, folder, kind, mpn, maker, **ln) == [], src
 
 
-def _own_library(folder, *lands):
-    """A KiCad library folder of one's own ({name: KiCad land it is a copy of})."""
+# a run gives a diode's or a transistor's line no kind (passive_kind knows none), so its folder and its land say what it is
+def test_a_diodes_or_transistors_own_land_is_compared_whatever_kind_the_run_gives():
+    sma, smb, smc = "DO-214AC, SMA", "DO-214AA, SMB", "DO-214AB, SMC"
+    wrong = [(own, "Diodes", w, case) for own, w, case in (
+        ("SMA", "DIODE SCHOTTKY 60V 5A SMC", smc), ("SMB", "DIODE SCHOTTKY 60V 5A SMC", smc), ("DO-214AC", "DIODE SCHOTTKY 60V 5A DO-214AB", smb),
+        ("SOD123", "DIODE GEN PURP 100V 150MA SOD323", "SC-76, SOD-323"), ("SOD-123", "DIODE SOD-323", "SC-76, SOD-323"),
+        ("SOD323", "DIODE GEN PURP 100V 150MA SOD523", "SC-79, SOD-523"), ("SOT23", "DIODE SCHOTTKY 30V 200MA SOD123", "SOD-123"),
+        ("SOT323", "DIODE ARRAY SCHOTTKY 30V SOT23", "SOD-123"), ("D_SMA", "SCHOTTKY SMC", smc))]
+    wrong += [("SMA", "Misc", "Zener SMB", smb), ("SOD123", "Misc", "Zener 5V1 SOD-323", "SC-76, SOD-323"),      # ZD1: no diode's folder
+              ("SOT323", "Transistors", "TRANS NPN 40V 0.2A SOT23", "SOT-89"), ("SOT89", "Transistors", "MOSFET N-CH SOT-23", "SOT-323")]
+    for own, folder, words, case in wrong:
+        for ln, row in ((dict(description=words), {}), ({}, {"src_package": case}), ({}, {"src_description": words})):
+            said = _notes(f"local:mylib:{own}", folder, None, "XQ340", "Maker", row=row, footprint=own, **ln)
+            assert len(said) == 1 and said[0].startswith("footprint: the land built is "), (own, folder, ln, row, said)
+    right = [("SMA", "Diodes", "DIODE SCHOTTKY 40V 1A SMA", sma), ("SMA", "Diodes", "rectifier 1 A", ""), ("DO-214AC", "Diodes", "DIODE SMA", sma),
+             ("SOD123", "Diodes", "DIODE ZENER 5.1V SOD123", "SOD-123"), ("SOT23", "Diodes", "BAT54 dual SOT23", "TO-236-3, SC-59, SOT-23-3"),
+             ("SOT23-6", "Diodes", "ESD protection array SOT-23", "SOT-23-6"), ("SOT-23-6", "Transistors", "MOSFET dual SOT23", "SOT-23-6"),
+             ("SMA", "Connectors", "CONN SMA JACK STR 50 OHM EDGE MNT", ""), ("SOT23", "Transistors", "TRANS NPN 40V 0.2A SOT23", "TO-236AB"),
+             ("SOT23-5", "ICs", "IC REG LINEAR 3.3V SOT23", "SC-74A, SOT-753")]
+    for own, folder, words, case in right:
+        for ln, row in ((dict(description=words), {}), ({}, {"src_package": case}), ({}, {"src_description": words})):
+            assert _notes(f"local:mylib:{own}", folder, None, "XQ340", "Maker", row=row, footprint=own, **ln) == [], (own, folder, ln, row)
+    # a diode's TO-220 is still compared as the three-lead land
+    assert _notes("kicad:Package_TO_SOT_THT:TO-247-3_Vertical", "Diodes", None, "XQ340", footprint="TO-220AB")
+
+
+def test_a_bare_name_of_ones_own_land_says_which_package_it_is():
+    # (own land, texts that contradict it, texts that name it)
+    for land, wrong, right in (
+            ("SOT23", ("SOT-323", "SC-70, SOT-323", "SOT-89", "SOT-223", "SOT-23-5"), ("SOT-23", "SOT-23-3", "TO-236-3, SC-59, SOT-23-3")),
+            ("SOT23-3", ("SOT-323", "SOT-89", "SOT-23-5"), ("SOT-23", "SOT23", "SOT-23-3", "TO-236AB")),
+            ("SOT-23-3", ("SOT-323", "SOT-23-6"), ("SOT-23", "SOT-23-3")),
+            ("SOT223", ("SOT-23", "TO-252-3", "TO-243AA"), ("SOT-223-3", "TO-261-4, TO-261AA")),
+            ("DPAK", ("SOT-223", "TO-263-3", "TO-252-5"), ("TO-252-3, DPak (2 Leads + Tab), SC-63", "TO-252-3")),
+            ("TO220", ("TO-92-3", "TO-263-3"), ("TO-220-3", "TO-220AB")),
+            ("SSOP16", ('16-SOIC (0.154", 3.90mm Width)', "20-SSOP"), ('16-SSOP (0.154", 3.90mm Width)', '16-SSOP (0.209", 5.30mm Width)', "16-QSOP")),
+            ("TSSOP8", ("8-SOIC", "14-TSSOP"), ('8-TSSOP, 8-MSOP (0.118", 3.00mm Width)', '8-TSSOP (0.173", 4.40mm Width)', "8-VSSOP"))):
+        for t in wrong:
+            for ln, row in ((dict(footprint=t), {}), ({}, {"src_package": t})):
+                said = _notes(f"local:mylib:{land}", "ICs", None, "XQ340", "Maker", row=row, **ln)
+                assert len(said) == 1 and f"the land built is {land} but the" in said[0], (land, t, said)
+        for t in right:
+            for ln, row in ((dict(footprint=t), {}), (dict(description=t), {}), ({}, {"src_package": t}), ({}, {"src_description": t})):
+                assert _notes(f"local:mylib:{land}", "ICs", None, "XQ340", "Maker", row=row, **ln) == [], (land, t, ln, row)
+    # one's own 'SOT23' may be a land of the family: its pads say it
+    st = {"footprint": {"source": "local:mylib:SOT23", "pads": 5}, "verify": []}
+    assert L.line_clashes(st, _item("XQ340", "Maker", "ICs"), {"mpn": "XQ340", "footprint": "SOT-23-5"}, {}, None) == []
+
+
+def _own_library(folder, *lands, **own):
+    """A KiCad library folder of one's own: KiCad lands under their names, or under one's own ({name: KiCad land})."""
     from ecadlib import stdparts as SP
     (Path(folder) / "saved.pretty").mkdir(parents=True, exist_ok=True)
-    for n in lands:
-        (Path(folder) / "saved.pretty" / f"{n}.kicad_mod").write_text(SP.build(n)[0], encoding="utf-8")
+    for n, land in [(n, n) for n in lands] + list(own.items()):
+        (Path(folder) / "saved.pretty" / f"{n}.kicad_mod").write_text(SP.build(land)[0], encoding="utf-8")
     return Path(folder)
+
+
+def _own_run(folder, lib, lines, pins=("1", "2"), listed=None):
+    """{part number: plan item}: BOM lines (designator, own land, part number, description) with KiCad's symbols, one's own
+    library `lib` and what a part search lists of each part number ({number: triage fields})."""
+    from unittest import mock
+    from tests import test_librarian as TL
+    folder.mkdir()
+    (folder / "bom.csv").write_text(HDR + "".join(f"{ref},1,{mpn},{land},Maker,{mpn},{words},\n" for ref, land, mpn, words in lines))
+    syms = {f"Lib:{mpn}": TL.ksym(mpn, list(pins), re.sub(r"\d", "", ref), "", "https://example.com/x.pdf", "part") for ref, _, mpn, _ in lines}
+    real = L.T.triage
+    with mock.patch.object(L.T, "triage", lambda ls, *a, **k: [dict(r, **(listed or {}).get(ln.get("mpn"), {})) for ln, r in zip(ls, real(ls, *a, **k))]):
+        items = L.run(folder / "bom.csv", [lib], folder / "out", cache=folder / "cache", http=TL.FakeHTTP({}, syms),
+                      sources=["kicad", "standard"], log=lambda *a: None)
+    return {next(p["value"] for p in i["parameters"] if p["name"] == "Manufacturer Part Number"): i for i in items}
+
+
+@lite
+def test_a_diode_on_ones_own_land_of_another_case_is_held(tmp_path):
+    lib = _own_library(tmp_path / "own", SMA="D_SMA", SOD123="D_SOD-123")
+    smc = {"src_package": "DO-214AB, SMC", "src_package_from": "digikey", "src_description": "DIODE SCHOTTKY 60V 5A SMC"}
+    got = _own_run(tmp_path / "run", lib, [("D1", "SMA", "XQ101", "DIODE SCHOTTKY 60V 5A SMC"), ("D2", "SMA", "XQ102", "DIODE"),
+                                          ("ZD3", "SOD123", "XQ103", "Zener 5V1 SOD-323"), ("D4", "SMA", "XQ104", "DIODE SCHOTTKY 40V 1A SMA"),
+                                          ("D5", "SOD123", "XQ105", "rectifier 1 A")], listed={"XQ102": smc})
+    for mpn, land, ready in (("XQ101", "SMA", False), ("XQ102", "SMA", False), ("XQ103", "SOD123", False), ("XQ104", "SMA", True), ("XQ105", "SOD123", True)):
+        it = got[mpn]
+        assert it["source"]["footprint"] == f"local:saved:{land}", it["source"]
+        assert (it["status"] == "ready") is ready, (mpn, it["hold_reasons"])
+        assert ready or any(f"the land built is {land} but the" in h for h in it["hold_reasons"]), (mpn, it["hold_reasons"])
+
+
+@lite
+def test_a_transistor_on_ones_own_sot23_of_another_package_is_held(tmp_path):
+    lib = _own_library(tmp_path / "own", SOT23="SOT-23")
+    got = _own_run(tmp_path / "run", lib, [("Q1", "SOT23", "XQ301", "TRANS NPN 45V 0.1A SOT323"), ("Q2", "SOT23", "XQ302", "TRANS NPN 45V 0.1A SOT23-3"),
+                                          ("U3", "SOT23", "XQ303", "IC REG LINEAR 3.3V SOT89"), ("U4", "SOT23", "XQ304", "IC VREF 2.5V SOT23")], pins=("1", "2", "3"))
+    for mpn, ready in (("XQ301", False), ("XQ302", True), ("XQ303", False), ("XQ304", True)):
+        it = got[mpn]
+        assert it["source"]["footprint"] == "local:saved:SOT23" and (it["status"] == "ready") is ready, (mpn, it["source"], it["hold_reasons"])
 
 
 @lite
@@ -214,6 +303,51 @@ def test_one_outline_has_many_names_and_a_right_read_is_released():
     assert _read_notes(dict(QFN16, pin_count=17), row={"src_package": "16-VFQFN Exposed Pad"}) == []
 
 
+# what a datasheet read gives for the small and the tab packages (recorded reads), with the names the trade uses for each
+SMALL_READS = {
+    "SOT-23": (dict(package_type="gullwing", pin_count=3, pitch=0.95, body_width=1.3, body_length=2.9), ("SOT-23", "SOT23-3", "TO-236-3, SC-59, SOT-23-3", "TRANS NPN 40V SOT23")),
+    "SOT-323": (dict(package_type="gullwing", pin_count=3, pitch=0.65, body_width=1.25, body_length=2.0), ("SC-70, SOT-323", "SC70", "SC-70-3")),
+    "SOT-223": (dict(package_type="gullwing", pin_count=4, pitch=2.3, body_width=3.5, body_length=6.5, tab=True), ("TO-261-4, TO-261AA", "SOT-223", "SOT223-3L", "LDO 3.3V SOT-223-3")),
+    "SOT-89": (dict(package_type="custom", pin_count=3, pitch=1.5, body_width=2.5, body_length=4.5, tab=True), ("TO-243AA", "SOT-89", "SOT-89-3")),
+    "DPAK": (dict(package_type="gullwing", pin_count=3, pitch=2.286, body_width=6.1, body_length=6.58, tab=True), ("TO-252-3, DPak (2 Leads + Tab), SC-63", "TO-252-3", "TO252-2", "DPAK", "MOSFET N-CH 100V TO-252AA")),
+    "D2PAK": (dict(package_type="gullwing", pin_count=3, pitch=2.54, body_width=9.15, body_length=10.2, tab=True), ("TO-263-3, D2Pak (2 Leads + Tab), TO-263AB", "TO-263-3", "D2PAK")),
+    "SMA": (dict(package_type="molded", pin_count=2, body_width=2.6, body_length=4.3), ("DO-214AC, SMA", "DO-214AC")),
+    "TO-220": (dict(package_type="custom", pin_count=3, pitch=2.54, body_width=4.5, body_length=9.9, tab=True), ("TO-220-3", "TO-220AB")),
+}
+
+
+def test_a_read_of_a_three_lead_a_tab_or_a_diode_package_is_compared_by_its_body():
+    # one read's numbers against the names of all the others: main and the first fix compared a SOT-323 read with 'SOT-223' not at all
+    for name, (read, own) in SMALL_READS.items():
+        read = {k: {"nom": v} if k.startswith("body") else v for k, v in dict(read, name=name).items()}
+        for other, (_, names) in SMALL_READS.items():
+            for t in names:
+                for row, ln in (({"src_package": t}, {}), ({"src_description": t}, {}), ({}, {"description": t}), ({}, {"footprint": t})):
+                    said = _read_notes(read, row=row, **ln)
+                    assert said == [] if other == name else len(said) == 1 and "(from the datasheet read)" in said[0], (name, t, row, ln, said)
+
+
+def test_a_name_that_can_mean_two_lands_holds_only_what_is_neither():
+    # (KiCad's land, texts that can mean it, texts that cannot)
+    for land, fits, wrong in (
+            ("SOT-223-3_TabPin2", ("SOT-223", "SOT223-3", "TO-261-4, TO-261AA"), ("SOT-89", "TO-252-3", "SOT-23-3")),
+            ("SOT-23", ("SOT-23-3", "TO-236-3, SC-59, SOT-23-3"), ("SOT-223", "SC-70", "TO-252-3", "SC-70, SOT-323")),
+            ("SOT-363_SC-70-6", ("SC-70", "SC-88", "SC-70-6"), ("SC-70, SOT-323", "SOT-23-3", "SOT-26")),
+            ("TO-252-3_TabPin2", ("TO-252-3, DPak (2 Leads + Tab), SC-63", "DPAK", "TO-252-3"), ("TO-263-3", "TO-252-5, DPAK (4 Leads + Tab), TO-252AD", "SOT-223")),
+            ("TO-252-2", ("TO-252-3, DPak (2 Leads + Tab), SC-63", "TO252-3"), ("TO-252-5", "D2PAK", "TO-263-3")),
+            ("TO-263-5_TabPin3", ("TO-263-6, D2PAK (5 Leads + Tab), TO-263BA", "DDPAK/TO263-5", "TO-263-5"), ("TO-263-3, D2Pak (2 Leads + Tab), TO-263AB", "TO-252-5"))):
+        for t in fits:
+            assert _notes(f"kicad:Package_TO_SOT_SMD:{land}", "ICs", None, "XQ1", row={"src_package": t}) == [], (land, t)
+            assert _notes(f"kicad:Package_TO_SOT_SMD:{land}", "ICs", None, "XQ1", footprint=t) == [], (land, t)
+        for t in wrong:
+            assert len(_notes(f"kicad:Package_TO_SOT_SMD:{land}", "ICs", None, "XQ1", row={"src_package": t})) == 1, (land, t)
+    # it only ever holds: a name that can mean two lands confirms neither
+    for land, t in (("SOT-223-3_TabPin2", "LDO 3.3V SOT-223-3"), ("SOT-23", "TRANS NPN 40V SOT23-3"), ("SOT-23-3", "TRANS NPN 40V SOT23-3"), ("TO-252-3_TabPin2", "LDO 3.3V TO252-3")):
+        assert not L._names_built(t, land, False, "Q"), (land, t)
+    said = _notes("kicad:Package_TO_SOT_SMD:SOT-89-3", "ICs", None, "XQ1", row={"src_package": "SC-70"})
+    assert "names SOT-323/SOT-353/SOT-363 ('SC-70')" in said[0], said
+
+
 def test_a_read_chip_of_another_size_is_held():
     led = {"name": "LED", "package_type": "chip", "pin_count": 2, "body_length": {"nom": 1.6}, "body_width": {"nom": 0.8}}
     for ln, row in ((dict(description="LED RED 0805"), {}), ({}, {"src_package": "0805 (2012 Metric)"}), (dict(footprint="LED_0805"), {})):
@@ -282,7 +416,8 @@ def _read_run(tmp_path, line, addendum=""):
     from tests import test_crosscheck as TC, test_datasheet as TD, test_datasheet_batch as TB, test_librarian as TL
     url = "https://maker.example/ds.pdf"
     pins = "Pin Functions\nPIN NAME DESCRIPTION\n" + "\n".join(f"{p['num']} {p['name']} function" for p in TD.GOOD["pins"])
-    pdf = _pdf([f"{line.split(',')[5]} 3 A buck converter\nAvailable in 16-pin VQFN (RGT) and TSSOP (PW)", pins,
+    pdf = _pdf([f"{line.split(',')[5]} 3 A buck converter\nAvailable in 16-pin VQFN (RGT) and TSSOP (PW)\n"
+                "RGT (VQFN, 16) 3.00 mm x 3.00 mm\nPW (TSSOP, 16) 5.00 mm x 4.40 mm", pins,
                 "RGT0016C VQFN - 1 mm max height package outline\n16 pins 0.5 pitch 3.0 x 3.0 exposed pad 1.68 x 1.68"] +
                ([addendum] if addendum else []))
     http = TB.PdfHTTP({url: pdf})
@@ -308,13 +443,17 @@ def test_a_read_of_another_packages_page_is_never_released(tmp_path):
             ("U1,1,XYZ500,QFN-16,ACME,XYZ500X,Buck converter TSSOP-16", "", "BOM description names a 16-pin TSSOP"),
             ("U1,1,TPS99130,QFN-16,ACME,TPS99130PWR,Buck converter", TABLE, "ordering table (page 4)"),
             ("U1,1,TPS99130,QFN-16,ACME,TPS99130RGTR,Buck converter QFN-16", TABLE, ""),
-            ("U1,1,TPS62130,QFN-16,Texas Instruments,TPS62130RGTR,Buck converter 16-VQFN", "", ""))):
+            ("U1,1,TPS62130,QFN-16,Texas Instruments,TPS62130RGTR,Buck converter 16-VQFN", TABLE.replace("TPS99", "TPS62"), ""),
+            # (its sheet names two packages and lists this number under neither: the read is the BOM's word alone)
+            ("U1,1,TPS62130,QFN-16,Texas Instruments,TPS62130RGTR,Buck converter 16-VQFN", "", "only this BOM says which package"))):
         d = tmp_path / str(i)
         d.mkdir()
         it = _read_run(d, line, addendum)
         assert str(it["source"]["footprint"]).startswith("datasheet:"), it["source"]
         if want:
             assert it["status"] == "held" and any(want in h for h in it["hold_reasons"]), (line, it["hold_reasons"])
+            about = [v for v in it["verify"] if v.startswith(("footprint: ", "package: "))]
+            assert len(about) == 1, (line, about)                      # one question about the package, not two
         else:
             assert it["status"] == "ready", (line, it["hold_reasons"])
 
@@ -337,6 +476,21 @@ def test_a_refused_case_text_is_told_from_an_empty_one():
         assert SP.case_refused(text) == "", text
     assert SP.case_refused("1206 (3216 Metric), Concave", "PTC RESET FUSE 30V 500MA 1206") == ""     # one element, two caps
     assert SP.case_refused("1206 (3216 Metric), Concave", "RES ARRAY 4 RES 10K OHM 1206")
+
+
+def test_a_listing_of_any_length_is_read_at_once():
+    # 100,000 characters took the patterns over 20 s each; a case text that long is no case, and never "no case text"
+    import time
+    from ecadlib import stdparts as SP
+    start = time.perf_counter()
+    for unit in ("1206 ", "1206 0805 ", "0805 x ", "(2 Leads "):
+        long = (unit * 100000)[:100000]
+        assert SP.case_text(long) == "" and SP.case_refused(long), unit
+    for gap in (" ", "\n"):
+        assert SP.case_refused("1206 (3216 Metric)" + gap * 100000 + ", 4 PC Pad") == "1206 (3216 Metric) , 4 PC Pad"
+        assert SP.case_text("1206" + gap * 100000 + "(3216 Metric)") == "1206 (3216 Metric)"
+    _notes("local:mylib:SOT23", "Transistors", None, "XQ340", row={"src_package": ("TO " * 100000)[:100000]})
+    assert time.perf_counter() - start < 30
 
 
 # (land with two pads, the part search's description): more than one element or more than two terminals
@@ -402,8 +556,9 @@ def test_the_triage_keeps_a_refused_case_text():
     assert BT.triage([dict(ln, dnp="yes")], KiCadIndex([]), [dk], None)[0].get("src_package_refused") == ""
 
 
-def _bom_run(folder, line, package, description, maker, **kw):
-    """One BOM line through the librarian (standard packages only) with a DigiKey listing of that very part."""
+def _bom_run(folder, line, package, description, maker, more=(), **kw):
+    """One BOM line through the librarian (standard packages only) with a DigiKey listing of that very part (more: its
+    other parameters)."""
     import os
     from unittest import mock
     from ecadlib import part_lookup as S
@@ -411,7 +566,7 @@ def _bom_run(folder, line, package, description, maker, **kw):
 
     def part(self, p, alternates=False):
         r = S.PartInfo("digikey", mpn=p["mpn"], found=True, manufacturer=maker, description=description)
-        r.specs, r.makers = S.specs_from_pairs([("Package / Case", package)]), [maker]
+        r.specs, r.makers = S.specs_from_pairs([("Package / Case", package), *more]), [maker]
         return r
     folder.mkdir()
     with mock.patch.dict(os.environ, {"DIGIKEY_CLIENT_ID": "id", "DIGIKEY_CLIENT_SECRET": "s"}), \
@@ -433,6 +588,123 @@ def test_a_part_whose_listing_refuses_the_plain_land_is_never_released(tmp_path)
             it = _bom_run(tmp_path / f"{i}{cell}", f"R1,1,{value},{cell},{maker},{mpn},,", package, desc, maker)
             ready = it["status"] == "ready"
             assert ready is (i > 3), (mpn, cell, it["source"], it["hold_reasons"])
+
+
+def test_a_listing_that_refuses_the_plain_land_is_compared_with_every_land_of_two_pads():
+    # whatever library the land is from, and also when the BOM names no package (its part number gave the size)
+    refused = ("2512 (6332 Metric), 4 PC Pad", "RES 0.01 OHM 1% 1W 2512"), ("", "RES ARRAY 4 RES 10K OHM 2512"), \
+        ("Wide 2512 (6332 Metric), 1225", "RES 0.01 OHM 1% 1W 2512")
+    for case, words in refused:
+        row = {"src_package_refused": case, "src_description": words}
+        for land in ("local:mylib:R2512", "local:mylib:RES_2512", "local:saved:R_2512_6332Metric_Pad1.40x3.35mm_HandSolder", "spec:R_2512_6332Metric",
+                     "kicad:Resistor_SMD:R_2512_6332Metric", "standard:Resistor_SMD:R_2512_6332Metric"):
+            said = _notes(land, "Resistors", "R", "XQ2512", "Maker", row=row)
+            assert len(said) == 1 and "names a part that is not the plain two-pad one" in said[0] and (case or words) in said[0], (land, said)
+        # an array's or a sense resistor's own land may be named by its size alone: its pads say it
+        item, st = _item("XQ2512", "Maker", "Resistors"), {"footprint": {"source": "local:mylib:RES_2512", "pads": 4}, "kind": "R", "verify": []}
+        assert L.line_clashes(st, item, {"mpn": "XQ2512"}, row, "R") == []
+    for land, words in (("SMA", "BRIDGE RECT 1PHASE 100V 1A SMA"), ("SOD123", "DIODE ARRAY SCHOTTKY 30V SOD123")):
+        for src in (f"local:mylib:{land}", {"SMA": "kicad:Diode_SMD:D_SMA", "SOD123": "standard:Diode_SMD:D_SOD-123"}[land]):
+            assert any("not the plain two-pad one" in v for v in _notes(src, "Diodes", None, "XQ1", row={"src_description": words})), src
+    for land, folder, kind, row in (
+            ("local:mylib:R2512", "Resistors", "R", {"src_package": "2512 (6332 Metric)", "src_description": "RES 0.01 OHM 1% 1W 2512"}),
+            ("kicad:Inductor_SMD:L_Wuerth_WE-PD-Typ-LS_1210", "Inductors", "L", {"src_package_refused": "Nonstandard", "src_description": "FIXED IND 10UH 1.5A SMD"}),
+            ("local:mylib:TO220-2", "Diodes", None, {"src_package_refused": "TO-220-2 Full Pack, Isolated Tab", "src_description": "DIODE GEN PURP 600V 8A"}),
+            ("local:mylib:SOT23", "Diodes", None, {"src_package": "TO-236-3, SC-59, SOT-23-3", "src_description": "DIODE ARRAY SCHOTTKY 30V SOT23"}),
+            ("local:mylib:SMA", "Diodes", None, {"src_package": "DO-214AC, SMA", "src_description": "DIODE SCHOTTKY 40V 1A SMA"})):
+        assert _notes(land, folder, kind, "XQ1", row=row) == [], (land, row)
+
+
+@lite
+def test_an_array_or_a_four_terminal_part_on_ones_own_two_pad_land_is_held(tmp_path):
+    from ecadlib import messages as M
+    lib = _own_library(tmp_path / "own", R2512="R_2512_6332Metric", R1206="R_1206_3216Metric")
+    kelvin = {"src_package_refused": "2512 (6332 Metric), 4 PC Pad", "src_description": "RES 0.01 OHM 1% 1W 2512"}
+    array = {"src_package_refused": "1206 (3216 Metric), Convex", "src_description": "RES ARRAY 4 RES 10K OHM 1206"}
+    plain = {"src_package": "1206 (3216 Metric)", "src_description": "RES 10K OHM 1% 1/4W 1206"}
+    got = _own_run(tmp_path / "run", lib, [("R1", "R2512", "XQ201", "RES 0.01 2512"), ("R2", "R1206", "XQ202", "RES 10K"), ("R3", "R1206", "XQ203", "RES 10K"),
+                                          ("R4", "R2512", "XQ204", "RES 0.01 2512")], listed={"XQ201": kelvin, "XQ202": array, "XQ203": plain})
+    for mpn, ready in (("XQ201", False), ("XQ202", False), ("XQ203", True), ("XQ204", True)):
+        it = got[mpn]
+        assert it["source"]["footprint"].startswith("local:saved:"), it["source"]
+        assert (it["status"] == "ready") is ready, (mpn, it["hold_reasons"])
+        assert ready or [M.explain(h)["code"] for h in it["hold_reasons"]] == ["librarian.not_two_pads"], (mpn, it["hold_reasons"])
+
+
+@lite
+def test_a_part_number_alone_never_releases_a_land_its_listing_refuses(tmp_path):
+    # no footprint on the BOM: the part number says 0805, the listing says that its terminals are on the long sides
+    for i, (package, ready) in enumerate((("Wide 0805 (2012 Metric), 0508", False), ("1206 (3216 Metric), 0612", False), ("0805 (2012 Metric)", True))):
+        it = _bom_run(tmp_path / str(i), "R1,1,10k,,Yageo,RC0805FR-0710KL,RES,", package, "RES 10K OHM 1% 1/8W", "Yageo")
+        assert it["source"]["footprint"] == "standard:Resistor_SMD:R_0805_2012Metric", it["source"]
+        assert (it["status"] == "ready") is ready, (package, it["hold_reasons"])
+
+
+def test_a_can_or_box_named_by_its_measurements_stays_confirmed():
+    # 'Radial, Can' is where DigiKey files every can: refused as a chip's or an outline's case, no word against the can's own land
+    can = 'mounting=Surface Mount | case=Radial, Can - SMD | size=0.248" Dia (6.30mm) | height=0.303" (7.70mm) | land=0.260" L x 0.260" W (6.60mm x 6.60mm)'
+    row = {"src_package_refused": "Radial, Can - SMD", "src_package_from": "digikey", "src_dims": can, "src_description": "CAP ALUM 100UF 20% 16V SMD"}
+    assert L._search_confirms(row, "CP_Elec_6.3x7.7", False, "CP") and not L._search_confirms(row, "CP_Elec_8x10", False, "CP")
+    st = {"footprint": {"source": "kicad:Capacitor_SMD:CP_Elec_6.3x7.7"}, "symbol": {"source": "kicad:Device:C_Polarized"}, "kind": "CP", "verify": []}
+    ln = {"footprint": "CP_Elec_6.3x7.7", "mpn": "XQ16V100"}
+    assert L.package_unconfirmed(st, _item("XQ16V100", "Maker", "Capacitors"), ln, row, "CP") is None
+    assert "only this BOM says" in L.package_unconfirmed(st, _item("XQ16V100", "Maker", "Capacitors"), ln, dict(row, src_dims=""), "CP")
+
+
+@lite
+def test_a_four_terminal_resistor_filed_under_a_plain_size_is_held(tmp_path):
+    # Vishay's WSK2512, Ohmite's LVK12: case and description are a plain chip's, only 'Number of Terminations' says four
+    parts = (("WSK2512R0100FEA", "Vishay Dale", "2512", "RES 0.01 OHM 1% 1W 2512", "4", False), ("LVK12R010DER", "Ohmite", "1206", "RES 0.01 OHM 0.5% 1/2W 1206", "4", False),
+             ("WSL2512R0100FEA", "Vishay Dale", "2512", "RES 0.01 OHM 1% 1W 2512", "2", True), ("CRCW120610K0FKEA", "Vishay Dale", "1206", "RES 10K OHM 1% 1/4W 1206", "", True))
+    for i, (mpn, maker, size, words, ends, ready) in enumerate(parts):
+        case = {"2512": "2512 (6332 Metric)", "1206": "1206 (3216 Metric)"}[size]
+        for cell in (size, "") if mpn[0] in "WL" else (size,):
+            it = _bom_run(tmp_path / f"{i}{cell}", f"R1,1,{'10k' if '10K' in words else '0.01'},{cell},{maker},{mpn},,", case, words, maker, more=[("Number of Terminations", ends)])
+            assert (it["status"] == "ready") is ready, (mpn, cell, it["source"], it["hold_reasons"])
+            assert ready or not cell or any("not the plain two-pad one ('Number of Terminations: 4')" in h for h in it["hold_reasons"]), (mpn, it["hold_reasons"])
+    lib = _own_library(tmp_path / "own", R2512="R_2512_6332Metric")
+    listed = {m: {"src_package": "2512 (6332 Metric)", "src_description": "RES 0.01 OHM 1% 1W 2512", "src_dims": f"terminations={n}"} for m, n in (("XQ205", "4"), ("XQ206", "2"))}
+    got = _own_run(tmp_path / "run", lib, [("R1", "R2512", "XQ205", "RES 0.01 2512"), ("R2", "R2512", "XQ206", "RES 0.01 2512")], listed=listed)
+    assert [got[m]["status"] == "ready" for m in listed] == [False, True], {m: got[m]["hold_reasons"] for m in listed}
+    # a part of more pads than two is no two-pad land's, and an own land drawn with four pads is that part's
+    assert L._search_refuses({"src_dims": "terminations=4"}, "SOIC-8_3.9x4.9mm_P1.27mm") == ""
+    item, st = _item("XQ205", "Maker", "Resistors"), {"footprint": {"source": "local:mylib:RES_2512", "pads": 4}, "kind": "R", "verify": []}
+    assert L.line_clashes(st, item, {"mpn": "XQ205"}, listed["XQ205"], "R") == []
+
+
+def test_a_bare_sma_smb_or_smc_case_is_compared_but_no_land_is_taken_from_it():
+    from ecadlib import bom_triage as BT, stdparts as SP
+    from ecadlib.kicad_index import KiCadIndex
+    ln = {"designator": "D1", "qty": "1", "value": "", "footprint": "SMA", "mpn": "XQ340", "manufacturer": "Maker"}
+    bare = _Search("mouser", mpn="XQ340", manufacturer="Maker", package="SMB", description="Schottky Diodes & Rectifiers 3A 40V")
+    full = _Search("digikey", mpn="XQ340", manufacturer="Maker", package="DO-214AA, SMB", description="DIODE SCHOTTKY 40V 3A")
+    for provs, said in (([bare], "SMB"), ([bare, full], "DO-214AA, SMB"), ([full, bare], "DO-214AA, SMB")):
+        row = BT.triage([ln], KiCadIndex([]), provs, None)[0]
+        assert row["src_package"] == said, (said, row["src_package"])
+        for land in ("local:mylib:SMA", "local:mylib:DO-214AC", "kicad:Diode_SMD:D_SMA", "standard:Diode_SMD:D_SMA"):
+            assert any("part search package names D_SMB" in v for v in _notes(land, "Diodes", None, "XQ340", "Maker", row=row)), (land, said)
+        for land in ("local:mylib:SMB", "kicad:Diode_SMD:D_SMB"):
+            assert _notes(land, "Diodes", None, "XQ340", "Maker", row=row, footprint="SMB") == [], (land, said)
+        assert L._search_confirms(row, "D_SMB", True, "D") and not L._search_confirms(row, "D_SMA", True, "D")
+        assert (L.search_case(row) == "") is (said == "SMB")                              # who takes a land from it needs more
+    assert SP.case_text("SMB") == "" and _notes("local:mylib:SMA_EDGE", "Connectors", None, "XQ341", row={"src_package": "SMA"}) == []
+
+
+def test_a_tab_package_is_known_by_the_leads_its_listing_counts():
+    # DigiKey counts the tab as a lead in the name ('TO-263-6'), KiCad does not (TO-263-5); 'Tab' makes it no case text
+    from ecadlib import bom_triage as BT, part_lookup as S, search_land as SL
+    row = lambda case, words="IC REG BUCK ADJ 3A": {"src_package": BT._case_text(case, words), "src_description": words, "src_dims": SL.dims_text(S.specs_from_pairs([("Package / Case", case)])["dims"])}
+    five, two, small = "TO-263-6, D2PAK (5 Leads + Tab), TO-263BA", "TO-263-3, D\u00b2Pak (2 Leads + Tab), TO-263AB", "TO-252-3, DPAK (2 Leads + Tab), SC-63"
+    for land, cell, right in (("TO-263-5_TabPin3", "TO-263-5", five), ("TO-263-2", "D2PAK", two), ("TO-252-2", "TO-252", small)):
+        for case in (five, two, small):
+            for src in (f"kicad:Package_TO_SOT_SMD:{land}", f"local:mylib:{land}"):
+                st = {"footprint": {"source": src}, "symbol": {"source": "kicad:Device:X"}, "kind": None, "verify": [], "tried": []}
+                it, ln = _item("XQ2596", "Maker", "ICs"), {"manufacturer": "Maker", "mpn": "XQ2596", "footprint": cell}
+                clash = L.line_clashes(st, it, ln, dict(row(case), status="found"), None)
+                assert clash == [] if case == right else any("part search package names TO-2" in v for v in clash), (src, case, clash)
+            assert L._search_confirms(row(case), land, False, None) is (case == right), (land, case)
+    assert not L._search_confirms(row("TO-252-6, DPAK (5 Leads + Tab)"), "TO-263-5_TabPin3", False, None)
+    assert not L._search_confirms(row(five) | {"src_several": "yes"}, "TO-263-5_TabPin3", False, None)
 
 
 # ------------------------------------------------------------------ P3: KiCad's one SMA land for a whole diode series
@@ -472,18 +744,18 @@ def test_the_series_sentence_has_a_plain_message():
     assert M.explain("verify: " + _pair("SS34", "D_SMA"))["code"] == "librarian.diode_series_land"
 
 
-def _diode_run(folder, maker, cell, listed=None):
+def _diode_run(folder, maker, cell, listed=None, mpn="SS34"):
     """SS34 through the librarian with KiCad's own pair (Diode:SS34 on D_SMA, Vishay's sheet) and what a search lists."""
     from unittest import mock
     from ecadlib import stdparts as SP
     from tests import test_librarian as TL
-    sym = TL.ksym("SS34", ["1", "2"], "D", "Diode_SMD:D_SMA", "https://www.vishay.com/docs/88751/ss32.pdf", "40V 3A Schottky diode")
+    sym = TL.ksym(mpn, ["1", "2"], "D", "Diode_SMD:D_SMA", "https://www.vishay.com/docs/88751/ss32.pdf", "40V 3A Schottky diode")
     sym = sym.replace('"P1"', '"K"').replace('"P2"', '"A"')
     folder.mkdir()
-    with mock.patch.dict(TL.FOOTS, {"Diode_SMD:D_SMA": SP.build("D_SMA")[0]}):
-        http = TL.FakeHTTP({}, {"Diode:SS34": sym})
+    with mock.patch.dict(TL.FOOTS, {f"Diode_SMD:{n}": SP.build(n)[0] for n in ("D_SMA", "D_SMC")}):
+        http = TL.FakeHTTP({}, {f"Diode:{mpn}": sym})
     with mock.patch.object(L.T, "triage", _with(L.T.triage, listed or {})):
-        items, _ = TL.run(folder, http=http, bom=HDR + f"D1,1,SS34,{cell},{maker},SS34,40V 3A Schottky diode,\n", sources=["kicad", "standard"])
+        items, _ = TL.run(folder, http=http, bom=HDR + f"D1,1,{mpn},{cell},{maker},{mpn},40V 3A Schottky diode,\n", sources=["kicad", "standard"])
     return next(iter(items.values()))
 
 
@@ -508,6 +780,19 @@ def test_ss34_is_never_released_on_kicads_word(tmp_path):
         assert len(about) == (0 if ready else 1), (maker, cell, about)                       # held once, not twice
         par = {p["name"]: p["value"] for p in it["parameters"]}
         assert par.get("Manufacturer", "") == filled, (maker, cell, listed, par.get("Manufacturer"))
+
+
+@lite
+def test_what_confirms_kicads_diode_land_releases_the_part_in_a_whole_run(tmp_path):
+    # the rule is asked once the sources are done; what lifted it in the KiCad source (#450) lifts it there too
+    sma = {"src_mpn": "SS34", "src_package": "DO-214AC, SMA", "src_package_from": "digikey"}
+    smc = {"src_mpn": "SS34", "src_package": "DO-214AB, SMC", "src_package_from": "digikey", "src_manufacturer": "onsemi"}
+    for i, (mpn, maker, listed, land, ready) in enumerate((
+            ("SS34", "", {}, "D_SMA", False), ("SS34", "", sma, "D_SMA", True), ("SS34", "", dict(sma, src_mpn="SS34FA"), "D_SMA", False),
+            ("SS34", "onsemi", smc, "D_SMC", True), ("SS34", "", dict(smc, src_manufacturer=""), "D_SMA", False),   # (the listed land)
+            ("SMAJ58A", "", {}, "D_SMA", True), ("SMBJ58A", "", {}, "D_SMA", False))):                          # the series name's case
+        it = _diode_run(tmp_path / str(i), maker, "", listed, mpn)
+        assert it["source"]["footprint"] == f"kicad:Diode_SMD:{land}" and (it["status"] == "ready") is ready, (mpn, maker, listed, it["source"], it["hold_reasons"])
 
 
 # ------------------------------------------------------------------ REL-8: a package only EasyEDA's own label names
@@ -571,6 +856,21 @@ def test_a_chip_whose_size_only_easyedas_label_gives_waits_too(tmp_path):
         it = next(iter(items.values()))
         said = [v for v in it["verify"] if "EasyEDA's 'C0805'" in v]
         assert it["source"]["footprint"] == "standard:Capacitor_SMD:C_0805_2012Metric" and bool(said) is held, (cell, desc, it["verify"])
+
+
+# ---------------------------------------------------------------- the datasheet's own words (#467) in the app's second step
+def test_the_apps_second_step_asks_the_datasheet_it_has_already_downloaded():
+    # it looked in a folder of its own, asked the maker's site again, and held a part its sheet confirms: no network here
+    from tests import test_audit1221_app_route as A, test_crosscheck as TC
+    pins = "Pin Functions\nPIN NAME DESCRIPTION\n" + "\n".join(f"{p['num']} {p['name']} function" for p in A.TD.GOOD["pins"])
+    for says, status in (("in a 16-pin VQFN (3 mm x 3 mm) package\nThe exposed pad is ground", "ready"),
+                         ("in a 16-pin TSSOP package", "held")):
+        pdf = A._pdf("XYZ500PW buck converter " + says, pins, "Package outline")
+        with A.app(A.BUCK, pdf, TC.first(), None, TC.check_answer()) as a:          # no listing: only the sheet can say it
+            a.click()
+            it = a.read()
+            assert it["source"]["footprint"].startswith("datasheet:") and it["status"] == status, (says, A._holds(it))
+            assert any(t.startswith("package: ") and "by the datasheet's own text" in t for t in it["librarian"]["tried"]), says
 
 
 if __name__ == "__main__":
