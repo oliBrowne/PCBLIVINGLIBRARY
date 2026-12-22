@@ -30,10 +30,11 @@ PASSIVES = ("Resistors", "Capacitors", "Inductors")          # the categories wi
 DEFAULT_SOURCES = ("kicad", "standard", "datasheet", "easyeda")   # standard: ecadlib.stdparts (offline, before Claude)
 # easyeda last (Oliver 2026-12-07): every EasyEDA conversion is held for a person's look, so it builds only what no
 # other source could; the librarian asks it last whatever the order (librarian.build_order)
-# store: the shared store of checked parts (ecadlib.store_client). Never in the default order and never written by
-# `ecadlib init`: it runs first by itself whenever [store] url is set (accept = "off" turns it off); an explicit order
-# may name it (harmless)
-SOURCES = ("store",) + DEFAULT_SOURCES
+SOURCES = DEFAULT_SOURCES
+# The shared store of checked parts was removed on 2026-12-15: "store" in an older [sources] order (or --sources) is
+# accepted and left out, and an older [store] section loads and is ignored, each with a one-line note (removed_notes)
+REMOVED_SOURCE = "store"
+STORE_GONE = "the shared store of checked parts was removed from ecadlib on 2026-12-15"
 FIELDS = ("mpn", "manufacturer", "value", "package", "metric", "category", "cat3", "ref", "tolerance", "voltage",
           "dielectric", "power", "description")
 FP_FIELDS = ("kicad", "package", "metric", "ref", "cat3", "density", "pins")
@@ -74,7 +75,7 @@ DEFAULTS = {
                 "datasheet": "warn",           # hold | warn: no datasheet link holds the part, or is a note
                 "mpn": "warn"},                # hold | warn: a generic resistor / capacitor with no MPN, or is a note
     "altium365": {"workspace": ""},
-    "upkeep": {"schedule": "weekly", "checks": ["lifecycle", "upstream", "a365", "changes"]},   # ecadlib.upkeep (+ store, by itself, when [store] url is set)
+    "upkeep": {"schedule": "weekly", "checks": ["lifecycle", "upstream", "a365", "changes"]},   # ecadlib.upkeep
     "datasheet": {"model": "claude-opus-5-5", "effort": "high",              # ecadlib.datasheet (Claude datasheet reader)
                   "api_key_env": "ANTHROPIC_API_KEY", "max_cost_usd": 10.0, "auto_pages": 40,   # per run; 0 = no cap
                   "ask_above_usd": 1.0,                 # ecadlib.ai_cost: the dialogs ask twice above this (a max_cost_usd you set wins)
@@ -132,20 +133,13 @@ DEFAULTS = {
                   "spi", "can", "eth", "ports", "other_out", "nc", "ground", "ep"],
         "sides": {},                           # group -> left | right | top | bottom (overrides)
     },
-    "agent": {                                 # the library agent is parked on a branch; what stays here is used by
-        "github_repo": "",                     # `upkeep --github` (owner/name; "" = from the origin remote)
-        "github_token_env": "GITHUB_TOKEN", "github_api": "https://api.github.com",
-    },
+    "agent": {},                               # the library agent is parked on a branch; [agent.proof] stays (below)
 }
 # [agent.proof]: ecadlib.visual_check (`ecadlib visual-check`). Empty model / effort / api_key_env = use [datasheet].
 DEFAULTS.setdefault("agent", {})["proof"] = {"model": "", "effort": "", "api_key_env": "", "max_cost_usd": 0.0,
                                              "fail_on": ["error"], "max_pages": 6, "dpi": 200}
 SUB_RANGE = {("agent", "proof", "max_pages"): (1, 100), ("agent", "proof", "dpi"): (50, 400)}
-# GitLab merge requests instead of GitHub PRs for `upkeep` (ecadlib.forge); "auto" picks by the origin remote
-DEFAULTS["agent"].update({"git_host": "auto", "gitlab_project": "", "gitlab_token_env": "GITLAB_TOKEN",
-                          "gitlab_api": "https://gitlab.com/api/v4"})
-# [notify]: webhooks (ecadlib.notify); [providers]: order and choice of part sources incl. plugins (ecadlib.plugins)
-DEFAULTS["notify"] = {"targets": [], "retries": 3, "timeout_s": 10, "backoff_s": 2.0}
+# [providers]: order and choice of part sources incl. plugins (ecadlib.plugins)
 # [ai]: bring your own model (ecadlib.llm): provider, model, endpoint, key variable, guide rails. Defaults = Claude as before.
 from . import llm as _LL
 DEFAULTS["ai"] = {k: (dict(v) if isinstance(v, dict) else v) for k, v in _LL.DEFAULTS.items()}
@@ -156,12 +150,6 @@ for _k in _LL.SECTION_KEYS:                           # [datasheet] / [agent.pro
 # person's look, and releases the ones it passes (ecadlib.ai_review); "off" (the default) leaves them for a person.
 DEFAULTS["review"] = {"ai_reviewer": "off"}
 DEFAULTS["providers"] = {"order": [], "unofficial": True}    # EasyEDA / JLCPCB search: on, asked last; false opts out
-# [store]: the shared store of checked parts (docs/shared-store.md). url "" = off (nothing is asked, nothing changes);
-# accept: confirmed (default: only parts two independent builds or a sign-off confirmed are used, a single build is a
-# second opinion) | checked (single builds are used too) | off; mode: online (one index slice and one record per part)
-# | snapshot (the whole store as one weekly zip, looked up locally); snapshot: the zip's URL ("" = <url>/snapshot.zip).
-DEFAULTS["store"] = {"url": "", "accept": "confirmed", "mode": "online", "snapshot": ""}
-STORE_ACCEPT, STORE_MODES = ("confirmed", "checked", "off"), ("online", "snapshot")
 # [setup]: written by the `ecadlib init` setup questions (ecadlib.firstrun). libs / workspace are the defaults for
 # --lib / --workspace (after the command line and ECADLIB_LIB / ECADLIB_WORKSPACE); empty = as before.
 DEFAULTS["setup"] = {"tool": "both", "libs": [], "workspace": ""}
@@ -179,7 +167,7 @@ INT_RANGE = {("parameters", "supplier_slots"): (0, 9),
              ("symbols", "layout_pins"): (0, 100_000), ("symbols", "split_pins"): (0, 100_000), ("symbols", "unit_pins"): (8, 10_000),
              ("symbols", "pin_length"): (50, 1000), ("symbols", "grid"): (50, 100), ("datasheet", "auto_pages"): (0, 600), ("datasheet", "page_budget"): (0, 600),
              ("datasheet", "max_attempts"): (1, 10), ("datasheet", "web_search_max_uses"): (0, 10), ("datasheet", "handoff_wait_s"): (10, 3600),
-             ("notify", "retries"): (0, 10), ("change", "approvers"): (1, 9), ("notify", "timeout_s"): (1, 120)}
+             ("change", "approvers"): (1, 9)}
 BOM_FIELDS = ("mpn", "manufacturer", "lcsc", "qty", "designator", "value", "footprint", "description", "libref", "dnp", "datasheet")
 
 
@@ -306,11 +294,30 @@ def load(path=None, start="."):
         except MG.SchemaTooNew as e:
             raise RulesError(str(e)) from None
     validate(raw, where)
-    out = merge(DEFAULTS, {k: v for k, v in raw.items() if not k.startswith("_")})
+    raw = _drop_publishing(raw, where)          # removed 2026-12-15: ignored, with a note
+    out = merge(DEFAULTS, {k: v for k, v in raw.items() if not k.startswith("_") and k != "store"})
     out["_file"] = "" if isinstance(path, dict) else where
     out["_set"] = sorted(f"{s}.{k}" for s, v in raw.items() if isinstance(v, dict) and not s.startswith("_") for k in v)
+    gone = []                                 # the shared store (cut 2026-12-15): what an older file still says of it
+    if isinstance(raw.get("store"), dict) and raw["store"]:
+        gone.append(f"{STORE_GONE}: the [store] section of {where} is ignored (you can delete it)")
+    if REMOVED_SOURCE in (out["sources"].get("order") or []):
+        out["sources"]["order"] = [s for s in out["sources"]["order"] if s != REMOVED_SOURCE]
+        gone.append(f"{STORE_GONE}: \"store\" in [sources] order of {where} is ignored")
+        if not out["sources"]["order"]:      # it was the whole order: build with the usual sources, not with none
+            out["sources"]["order"] = list(DEFAULT_SOURCES)
+            gone.append(f"{STORE_GONE}: it was the only source in [sources] order of {where}, so the usual sources "
+                        f"({', '.join(DEFAULT_SOURCES)}) are used")
+    if gone:
+        out["_removed"] = gone
     _normalise(out)
     return out
+
+
+def removed_notes(rules):
+    """One line per setting an older ecadlib.toml still holds for a feature that was removed (the shared store's
+    [store] section, "store" in [sources] order): load ignores them; a run says so once."""
+    return list(rules.get("_removed") or []) if isinstance(rules, dict) else []
 
 
 def resolve(rules, start="."):
@@ -341,7 +348,33 @@ REMOVED_KEYS = {("release", "eagle"), ("release", "easyeda"),
                 *(("agent", k) for k in ("watch", "enabled", "interval_minutes", "libs", "library_repo", "library_path",
                                          "base_branch", "pictures_path", "batch_size", "auto_push", "upkeep_schedule",
                                          "datasheet_batch", "manufacturer_aliases"))}
-REMOVED_SECTIONS = {"sim", "hub", "assembly"}          # cut on 2026-10-19: an old file with them loads, they are ignored
+REMOVED_SECTIONS = {"sim", "hub", "assembly",         # cut on 2026-10-19: an old file with them loads, they are ignored
+                    "store"}                            # the shared store, cut on 2026-12-15 (ignored with a note)
+# Cut on 2026-12-15: upkeep's publishing to GitHub / GitLab ([agent] keys) and the [notify] webhooks. An old file with
+# them loads; they are left out of the loaded rules, with a one-line note (once per file) on stderr.
+PUBLISHING_KEYS = {("agent", k) for k in ("github_repo", "github_token_env", "github_api", "git_host", "gitlab_project",
+                                          "gitlab_token_env", "gitlab_api")}
+PUBLISHING_SECTIONS = {"notify"}
+REMOVED_KEYS |= PUBLISHING_KEYS
+REMOVED_SECTIONS |= PUBLISHING_SECTIONS
+_NOTED = set()
+
+
+def _drop_publishing(raw, where):
+    """raw without the 2026-12-15 publishing settings; says once per file (on stderr) which it ignored."""
+    gone = [f"[{s}]" for s in sorted(PUBLISHING_SECTIONS) if s in raw]
+    ag = raw.get("agent") if isinstance(raw.get("agent"), dict) else {}
+    gone += [f"agent.{k}" for s, k in sorted(PUBLISHING_KEYS) if k in ag]
+    if not gone:
+        return raw
+    if where not in _NOTED:
+        _NOTED.add(where)
+        print(f"note: {where}: {', '.join(gone)} ignored: upkeep's GitHub / GitLab publishing and the [notify] webhooks "
+              "were removed on 2026-12-15 (you can delete these lines)", file=sys.stderr)
+    out = {k: v for k, v in raw.items() if k not in PUBLISHING_SECTIONS}
+    if ag:
+        out["agent"] = {k: v for k, v in ag.items() if ("agent", k) not in PUBLISHING_KEYS}
+    return out
 
 
 def _check_param_names(where, names):
@@ -385,10 +418,6 @@ def validate(raw, where="ecadlib.toml"):
             if sec == "ai" and k in DEFAULTS["ai"]:      # checked by ecadlib.llm.validate below
                 continue
             if (sec, k) in REMOVED_KEYS:                # left from an older ecadlib; ignored
-                continue
-            if (sec, k) == ("notify", "targets"):
-                from .notify import check_targets
-                check_targets(where, v, _err)
                 continue
             if (sec, k) == ("datasheet", "download"):     # "auto", "plain" or a list of ways; checked below
                 continue
@@ -449,13 +478,8 @@ def validate(raw, where="ecadlib.toml"):
         except ValueError as e:
             _err(where, f"layers.{k}", f"= {v!r}: {e}")
     for s in (raw.get("sources") or {}).get("order", []):
-        if s not in SOURCES:
+        if s not in SOURCES and s != REMOVED_SOURCE:
             _err(where, "sources.order", f"has {s!r}: sources are {', '.join(SOURCES)}")
-    st = raw.get("store") or {}
-    if "accept" in st and st["accept"] not in STORE_ACCEPT:
-        _err(where, "store.accept", f"= {st['accept']!r}: must be one of {', '.join(STORE_ACCEPT)}")
-    if "mode" in st and st["mode"] not in STORE_MODES:
-        _err(where, "store.mode", f"= {st['mode']!r}: must be one of {', '.join(STORE_MODES)}")
     for f in (raw.get("bom") or {}).get("columns", {}):
         if f not in BOM_FIELDS:
             _err(where, f"bom.columns.{f}", f"is not a BOM field; fields are {', '.join(BOM_FIELDS)}")
@@ -542,24 +566,6 @@ def validate(raw, where="ecadlib.toml"):
         except ValueError as e:
             raise RulesError(str(e)) from None
     _check_symbols(where, raw.get("symbols") or {})
-    ag = raw.get("agent") or {}
-    if ag.get("github_token_env") and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", ag["github_token_env"]):
-        _err(where, "agent.github_token_env", "must be the NAME of an environment variable (never the token itself)")
-    if ag.get("github_repo") and not re.fullmatch(r"[\w.-]+/[\w.-]+", ag["github_repo"]):
-        _err(where, "agent.github_repo", f"= {ag['github_repo']!r}: must be owner/name")
-    if "github_api" in ag and not str(ag["github_api"]).startswith("https://"):
-        _err(where, "agent.github_api", "must be an https:// URL")
-    if "git_host" in ag and ag["git_host"] not in ("auto", "github", "gitlab"):
-        _err(where, "agent.git_host", f"= {ag['git_host']!r}: must be auto, github or gitlab")
-    if ag.get("gitlab_token_env") and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", ag["gitlab_token_env"]):
-        _err(where, "agent.gitlab_token_env", "must be the NAME of an environment variable (never the token itself)")
-    if ag.get("gitlab_project") and not re.fullmatch(r"\d+|[\w.-]+(/[\w.-]+)+", ag["gitlab_project"]):
-        _err(where, "agent.gitlab_project", f"= {ag['gitlab_project']!r}: must be group/name (subgroups allowed) or a numeric id")
-    if "gitlab_api" in ag and not re.fullmatch(r"https://[^\s/]+(/[^\s]*)?/api/v4/?", str(ag["gitlab_api"])):
-        _err(where, "agent.gitlab_api", "must be an https:// URL ending in /api/v4 (e.g. https://gitlab.example.com/api/v4)")
-    nf = raw.get("notify") or {}
-    if "backoff_s" in nf and nf["backoff_s"] > 60:
-        _err(where, "notify.backoff_s", "must be 60 seconds or less")
     for x in (raw.get("providers") or {}).get("order", []):
         if not re.fullmatch(r"[A-Za-z0-9_.-]+", x):
             _err(where, "providers.order", f"has {x!r}: provider names are letters, digits, _ . -")
@@ -996,16 +1002,7 @@ HELP = {
     "folders": "Altium 365 / DbLib folder per category or designator class",
     "layers": "Altium layers for footprint content (Mechanical1..16, TopOverlay)",
     "footprint": "IPC-7351 density L (least) | N (nominal) | M (most); pin-1 pad names accepted",
-    "sources": "Where missing symbols and footprints are looked for, in order (the shared store, when [store] url is "
-               "set, is always asked first and need not be listed)",
-    "store": "The shared store of checked parts (docs/shared-store.md): url (\"\" = off, the default), accept = "
-             "confirmed | checked | off, mode = online | snapshot",
-    "store.url": "the store: a GitHub raw URL (https://raw.githubusercontent.com/OWNER/REPO/main), a file:// URL or a "
-                 "folder; \"\" = off: nothing is asked",
-    "store.accept": "confirmed: only parts confirmed by two independent builds or a sign-off are used, a single build is "
-                    "a second opinion on your own build | checked: single builds are used too | off: never asked",
-    "store.mode": "online: one index file (1/256 of all parts) and one record per part | snapshot: the whole store as "
-                  "one zip, looked up on this computer",
+    "sources": "Where missing symbols and footprints are looked for, in order",
     "bom": "Your BOM column headers, when ecadlib's guess is wrong (field = header, or field = [\"header\", \"alias\"])",
     "release": "Sign-off policy (same keys as approvals.json); an approvals.json next to a plan wins",
     "review": "The AI hold reviewer: ai_reviewer = off (default) or assistant (your assistant looks at held parts)",
@@ -1080,16 +1077,7 @@ HELP = {
     "symbols.resistor": "us: zigzag resistor symbol (ANSI, default) | iec: box resistor symbol (IEC 60617)",
     "symbols.split_pins": "more pins than this: a multi-part symbol (power part + signal parts); 0 = one part always",
     "symbols.stack_power": "none (default: every pin its own end) | stack (one pin shown, the rest on top of it) | hide (the rest hidden, tied by name)",
-    "agent": "GitHub / GitLab settings for `ecadlib upkeep --github | --gitlab` (the library agent that also used them is "
-             "parked on a branch); [agent.proof] is the visual check's model",
-    "agent.github_token_env": "name of the environment variable with the GitHub token; the token itself never goes in this file",
-    "agent.git_host": "auto (GitLab when origin is on a gitlab* host or the gitlab_api host, else GitHub) | github | gitlab",
-    "agent.gitlab_api": "GitLab REST v4 base URL; self-hosted: https://gitlab.example.com/api/v4",
-    "agent.gitlab_project": "group/name or numeric id (\"\" = from the origin remote)",
-    "agent.gitlab_token_env": "name of the environment variable with the GitLab token (api scope); never the token itself",
-    "notify": "Webhooks when upkeep has news: [[notify.targets]] name, type = slack|teams|json, url_env = NAME "
-              "of the env var holding the URL, events = upkeep_changes|lifecycle (default all), "
-              "token_env (json only); retries with backoff, never stops the run",
+    "agent": "[agent.proof] is the visual check's model (the library agent is parked on a branch)",
     "providers": "Part sources for triage / librarian / UI, in order, including plugins (ecadlib.providers entry points); "
                  "[] = each command's built-in default (the official Nexar / DigiKey / Mouser APIs first, then EasyEDA); "
                  "unofficial = true lets in the undocumented EasyEDA and JLCPCB search endpoints (default true, always after the official APIs; false keeps them out; `ecadlib init` asks); "
@@ -1159,6 +1147,8 @@ def main(argv=None):
         print(f"error: {e}", file=sys.stderr)
         return 2
     print(f"# {r['_file'] or 'no rules file found: defaults'}")
+    for n in removed_notes(r):
+        print(f"# note: {n}")
     print(json.dumps(effective(r), indent=2))
     return 0
 

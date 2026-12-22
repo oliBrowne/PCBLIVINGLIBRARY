@@ -7,6 +7,63 @@ a minor release may change command-line options and file formats.
 
 ## [Unreleased]
 
+### Changed
+
+- **The website shows what really happens.** The front page now has the numbers of the 21 December live run (81 of 110
+  parts right, 4 built wrong and held, nearly every part a model draws waiting for a person) and of the replay of a
+  998-line BOM (727 ready), what a datasheet read cost in the December runs (44 cents a part with Claude Opus 5.5, 23
+  with Sonnet 5.6) and the order ecadlib looks for parts in. The Altium and KiCad walkthrough shows ecadlib's own words,
+  the price, the hold and the release by a person. [docs/benchmark.md](docs/benchmark.md) lists every miss of both live
+  runs, and neither the front page nor the README gives the internal test's 95 of 110 any more. The privacy page and
+  PRIVACY.md (version 1.7) name the web search used for the pin-out file of a ball-grid part, and the opt-in crash
+  reports that only version 0.4.1 has.
+
+### Fixed
+
+- **The website keeps its text.** With JavaScript off, when one script did not load, and on paper, most of the front
+  page was blank. All of its text is now in the page itself. A saved light or dark choice is there from the first
+  moment, a phone gets a menu of the sections, the text below the footprint player no longer jumps while you read it, and
+  the faint grey text of the first screen can be read.
+- A right read of a part whose exposed pad is marked Do Not Connect (LTC2942-1) is no longer called incomplete for the
+  pin the symbol leaves out on purpose: it asked for another read, which costs money with an API key. A pad named for a
+  net (GND, VSS, VOUT) keeps its symbol pin even when the read types it no-connect.
+- A DIP read that says it could not read a pin ("pin 6 omitted: could not read its name") is no longer taken for a DIP
+  with that place left out: it stays a failed read.
+
+## [0.4.2] - 2026-12-21
+
+The first release since 0.4.1, with four weeks of work from `main` (150 changes merged, PRs #281 to #441). It is
+patch-numbered like 0.4.1, because 0.5.0 is kept for the proven BOM-to-Altium 365 flow; it does remove a few
+commands and change a few defaults, listed under *Changed defaults* and *Removed* below.
+
+**Why upgrade.** The datasheet reads no longer need an API key: Claude Code, Claude Desktop or Codex read them for
+free over MCP, with the same checks as a paid read. And there is now a real-part scoreboard on every pull request.
+On its 30 real parts (the reads your assistant made of a 12 December BOM, replayed offline) this release builds and
+releases 3 parts right, releases 0 wrong, holds 15 whose read was right for a person's look, and builds 12 not at
+all. That is a measurement on that set, not a promise for your BOM: check parts before you build a board with them.
+
+**Highlights.**
+
+- Free datasheet reads over MCP: your assistant reads the pages ecadlib picks, answers in a fixed format, and
+  ecadlib checks and builds the part. `put_datasheet` hands over a PDF ecadlib could not download.
+- Two agreeing free reads release a part, flagged as not checked by a person; where the PDF's text has no pin
+  table, the pin drawing check comes first.
+- Add ecadlib to Claude Desktop, Claude Code or Codex from the setup page in one click, or as a `.mcpb` extension.
+- Over MCP the person approves, never the assistant: sign-offs, release anyway and paid runs open ecadlib's page.
+- The real-part scoreboard (`ecadlib eval scoreboard`) runs on every pull request.
+- Old Excel `.xls` and HTML BOM pages are read.
+- About 160 fixes.
+
+**Changed defaults:**
+
+- EasyEDA is asked last (`kicad, standard, datasheet, easyeda`), so more parts are read from their datasheet first.
+- A package that only the BOM names is held until a part search or the part number confirms it: on a run with no
+  DigiKey or Mouser key, expect fewer ready parts.
+- With your assistant reading, two agreeing reads release a part instead of waiting for a person
+  (`[datasheet] agreeing_reads = "hold"` brings the old rule back).
+- Removed: the shared parts store, automatic crash reports, upkeep's GitHub / GitLab publishing and `[notify]`
+  webhooks, and the `ecadlib dblib` command (use `ecadlib dblib-sync`). Old settings files still load.
+
 ### Added
 
 - **Real-part scoreboard, run on every PR.** `ecadlib eval scoreboard` replays real recorded datasheet reads (your
@@ -81,29 +138,6 @@ a minor release may change command-line options and file formats.
   house column names, hidden sheets and columns left out, merged cells filled down, numbers as typed. `xlrd` (BSD-3,
   pure Python) is a new dependency for this; an older install says `pip install xlrd`. `ecadlib init` also learns
   from `.xls` BOMs and from an Altium DbLib's `.xls` table.
-- **Shared store of checked parts** (not switched on: there is no public store yet and no default address). With
-  `[store] url` set, the librarian looks each part up in the store first (by itself: it is never in `[sources] order`,
-  and with the url empty nothing changes, not even the rules hash). A
-  `confirmed` record (`[store] accept`, default `"confirmed"`; `"checked"` takes single-build records too, `"off"` never
-  asks) is drawn into the library and goes through the same release check as any part; its source reads
-  `store:<id>@r<rev>`, and a record made from the KiCad libraries keeps the KiCad licence, Library Credit and
-  NOTICE.txt. "Confirmed" means two builders drew the same whole part (pads, pins with their types, and the record's
-  `text_hash`: silk, fab, courtyard, text and symbol graphics), or a person signed that drawing off. A record not used
-  directly is a second opinion: different pads or pins hold the part and name both; the same pads and pins release
-  your own build only when the record is confirmed (reached through an `also` code or with no maker) and the two were
-  made independently (another kind of source, or a datasheet read by another AI model): a `checked` record's
-  agreement is only noted and releases nothing. A record is refused unless its footprint is plain (no zones, no BOM /
-  DNP / board-only flags, nothing but pads on copper, mask or paste, only the reference, value and one
-  `${REFERENCE}` text) and its symbol has no hidden or alternate pins; KiCad-library parts are cleaned to that shape.
-  A part that depends on the store (built from it, or released by its agreement) is held when the store withdraws,
-  disputes or drops the record, and also when the store cannot vouch for it: switched off ("release it yourself or
-  switch the store on"), or its withdrawn list unreadable with no copy younger than 30 days saved; a person's
-  `--allow` keeps it released, and parts that owe the store nothing never change. The librarian, every publisher and
-  `ecadlib upkeep` (a `store` check that runs by itself while a url is set or the plan has such a part) all check
-  this; a broken store file holds, never crashes. Store requests follow no redirect (the snapshot download only
-  GitHub's own, over https). New commands: `ecadlib store
-  status|get|share|report` (share writes record files and sends nothing; report builds a GitHub issue link) and
-  `ecadlib store-repo` for the people who run a store. Guide: [docs/shared-store.md](docs/shared-store.md).
 - **A datasheet with no package drawing gets the drawing its product page lists** (Neutrik's connectors in the
   110-part benchmark: the product sheet the BOM's page link gives has photos only, and the drawing is a PDF of its own
   on the same page). When the BOM links a maker's product page and the PDF it gave holds no drawing of the part's
@@ -228,6 +262,27 @@ From the 2026-11-23 code review. None of these was seen being used.
   datasheet hosts and the crash-report store; the address hash is keyed.
 
 ### Fixed
+
+- **Saved datasheet answers survive an update.** Upgrading from 0.4.1 would have asked for (and billed) every datasheet
+  read again: the 12 December change to the reading instructions (#405) left only the answers from before 30 October
+  recognised. Every version whose answers still count is now listed (`datasheet.SCHEMA_HISTORY`), for paid reads and for
+  your assistant's, and a test fails when the instructions change and the new version is not added.
+- **A do-not-fit line gets a free read from your assistant** (#440). A line at quantity 0 skipped the datasheet read so
+  no paid read was spent on it, which also skipped your assistant's free read: the ESP32-C3FH4 at quantity 0 was told
+  a read would be listed and none ever was. A paid reader still skips it. A password-protected PDF handed to
+  `put_datasheet` is now refused with a plain message instead of "FileNotDecryptedError".
+- **An image-only drawing page under the running header is sent to the read** (#439). TI's TPS2120YFPR package
+  outline is a picture with only the page header and footer as text, so it was not taken as a drawing page and the
+  read had no body size or ball diameter.
+- **`put_datasheet` no longer promises a read that never comes** (#438). For a part already built from a standard or
+  KiCad land (the MMPC0402-1R0MT 0402 inductor) it said a read would be listed; it now says no read is asked, why the
+  part is held, and that comparing it with the datasheet is up to you.
+- **An exposed pad the datasheet marks Do Not Connect is no longer a symbol pin** (#437). The 12-08 paid read of LTC2942-1 gave
+  the pad as a 7th symbol pin "EP" typed no-connect; the datasheet says "Exposed Pad (Pin 7): Do Not Connect" and
+  KiCad's symbol has the 6 leads. A read's exposed-pad row typed no-connect, or named do-not-connect and not a net,
+  now leaves the symbol (with a review line) and stays a pad of the footprint. A pad on a net stays a pin.
+- The datasheet text check now reads a pin-table row that names a range of pins ("1I0 to 4I0  2, 5, 11, 14", only when the names and numbers match one for one and rise in order), a row glued to the end of the line above it ("...as possible.IO2 5 2"), and a table that runs onto the next page with one column per package when its header names this part's package; such parts can now be confirmed instead of held.
+- An unread housing outline is not an unread hole. A read of the RM51-3021-85-1012 relay listed its pad table's body (where the housing sits around the pins) as not clearly dimensioned, and that was taken to mean the hole sizes were unread, so the part was held as printing no hole size although its drawing prints 4 x 1.3 mm holes. Only the pad table itself, or a part of it other than its body, outline or housing, now counts as the holes left unread; the relay is still held, for the right reason (the drawing prints the hole but no pad size). MCP test 2026-12-15.
 - A DIP with a pin place left out is a plain DIP. ST's VIPER06XN (DIP-7: a DIP-8 with pin 6 left out for the high-voltage gap, KiCad's DIP-8-N6_W7.62mm) was held three times on a right read: "pins missing ['6']", "name DIP-8-N6_W7.62mm says 8 pins, pin_count is 7", and then a build failure because KiCad's DIP holes went only into a table numbered 1..N. The pin and name checks now take the read's own pad-table numbers, and each pin is placed by its number in the full DIP (pads 1-5, 7 and 8 at KiCad's places, 1.6/0.8 mm). This holds only when the part says the place is left out: KiCad's -N suffix (DIP-8-N6), an odd DIP count (DIP-7) or a note that the pin is removed or omitted; a plain DIP-8 read that drops a pin is still held. MCP test 2026-12-12.
 - A datasheet is cut to its picked pages even when a link inside it trips pypdf. Espressif's ESP32-H2 datasheet has links naming a page whose box is an indirect object, and pypdf 7.4 failed while writing them; the cut was refused, all 68 pages went whole, and the assistant's free read was shown the cover and contents instead of the package drawing on page 64. The cut now retries without the link annotations (notes drawn on the page, its own words, stay). MCP test 2026-12-14.
 - A chip's printed land is checked against its length, where its pads are. The "pads past the leads" check measured a two-terminal part's pad_center against body_width, so Quectel's YC0010AA chip antenna (5.2 x 2.0 mm, pads 2.6 mm from the centre) was refused against its 2.2 mm width. Chip and molded parts are now checked against body_length, in the read's review and in the footprint check; a land past the ends is still caught. MCP test 2026-12-14.
@@ -394,12 +449,6 @@ From the 2026-11-23 code review. None of these was seen being used.
   line ("ID drain current VGS = 5 V" had confirmed D on pin 5). A pin's active-low bar is taken from its own row in
   the PDF (bars printed letter by letter, "#1" pin numbers, a bar over a name with a small subscript after it), and
   is only ever added.
-- **Shared store (still switched off): a snapshot is dated by when the store made it**, not by its download. One
-  made more than 9 days ago, or with no date, builds no part.
-- **Shared store: only two datasheet reads by two different AI models, from two contributors, confirm a part**, and
-  only when both builds attest the same sources, spec and package with an ecadlib new enough. Standard-table and
-  KiCad parts are always built on your computer and only compared with the store. A new store counts its
-  maintainers' evidence only, and its workflows pin actions by commit.
 
 - **Symbol checks, from a property-based fuzz hunt (2026-12-06).** With `[symbols] stack_power` on, a supply's side
   letter was dropped: an isolator's GND_B was hidden onto the net GND and VCC_B stacked on VCC. They are now kept
@@ -882,6 +931,7 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   has none.
 
 ### Changed
+- A part released on two agreeing reads by your assistant now also goes through the pinout drawing check when the PDF's text has no pin table, as any other part does. On the real-part scoreboard four parts now wait for that drawing read (baseline 3 released and right, 0 released and wrong, 15 held with a right read, 12 not built); none is released wrong.
 - Rewording a hold can no longer quietly turn it into advice. The datasheet route sorted a read's self-check lines into hard holds and advice by copying two phrases word for word ("too far apart to build from" and "the part would be built without its exposed pad"); reworded where they are written, a body far from its own name, or a part built without its exposed pad, would have been released as advice. Those phrases and the "change control:" prefix now live in one place (ecadlib/holds.py) that both the writer and the matcher name, and a test rewords them and checks the part is still held. Nothing held or released changes, and every message reads the same. Architecture review 2026-12-15.
 - Holds carry a fixed reason code beside their words. The datasheet reader now gives the lines that hold a part a code where it writes them (ecadlib/holds.py: `ds.too_far`, `ds.no_exposed_pad`, `xcheck.disagreed`, and the lines that say the PDF may not be this part's, such as `ds.web_search`, `ds.drawing_elsewhere` and `xcheck.set_aside`), and the route and the librarian decide on a coded line by its code instead of by matching its English. A code only adds a hold: a line with no code, such as one read back from a file, is still decided by its words. The words people read are unchanged, and tests check that every coded line's words and code give the same decision, so no part is held or released differently. Architecture review 2026-12-15.
 - Two agreeing free reads release a part, flagged. With `reader = "assistant"`, a part whose second read (the cross-check) agrees with the first is now built and released instead of waiting for a person, and its review says "released on two agreeing reads by your assistant, not checked by a person". The cross-check still reports it as self-checked, since both reads are the same assistant reading the same PDF. `[datasheet] agreeing_reads = "hold"` keeps the old rule (decision 2026-12-01). A disagreeing second read, or a PDF that may be another part's, still holds. The setting is a rules file key like any other, and over MCP your assistant cannot change it.
@@ -925,6 +975,14 @@ part with no person's look. Each was shown with made-up inputs, none was seen in
   `ecadlib rebuild` reports that the library rules changed.
 
 ### Removed
+
+- `ecadlib upkeep` no longer opens GitHub / GitLab issues or pull requests (`--github`, `--gitlab` and their options now stop with a one-line message), and the `[notify]` webhooks (Slack, Teams, JSON) and `ecadlib notify` are gone; the weekly checks and their report (.md and .json) are unchanged, and an old ecadlib.toml with `[notify]` or the `[agent]` GitHub / GitLab keys still loads, with a one-line note that they are ignored.
+- **The shared store of checked parts** (it was never switched on: there was no public store). `ecadlib store`,
+  `ecadlib store-repo`, the `[store]` settings, the store as a source, its upkeep check and the MCP `store` source are
+  gone. An old `ecadlib.toml` with a `[store]` section or `"store"` in `[sources] order` still loads, with a one-line
+  note that they are ignored (an order that named only the store builds with the usual sources). A part an older
+  ecadlib built from the store, or released because a store record agreed with it, is held until you release it
+  yourself or build it again (`ecadlib librarian BOM --refresh PART`).
 
 - **Leftovers of parked and cut features.** Altium 365 pull and the library agent were parked on 2026-10-19 (branch
   `parked/agent-and-a365-pull`) and price and stock tracking was cut, but code for them stayed on main: the plan
@@ -1504,7 +1562,8 @@ The first release since 0.3.1. It writes files 0.3.1 cannot read (librarian_stat
 - Initial prototypes: IPC-7351B footprint generator driven by `package_schema.json`, BOM triage
   against local KiCad libraries and public part sources, and Altium Database Library (DbLib) export.
 
-[Unreleased]: https://github.com/oliBrowne/PCBLIVINGLIBRARY/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/oliBrowne/PCBLIVINGLIBRARY/compare/v0.4.2...HEAD
+[0.4.2]: https://github.com/oliBrowne/PCBLIVINGLIBRARY/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/oliBrowne/PCBLIVINGLIBRARY/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/oliBrowne/PCBLIVINGLIBRARY/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/oliBrowne/PCBLIVINGLIBRARY/compare/v0.3.0...v0.3.1

@@ -68,7 +68,7 @@ def chip_size_problem(item):
     tht = not size and SP.mpn_mount(mpn, str(par.get("Manufacturer") or ""))   # not used: round 2 of the 2026-11-23
     if not size and not tht:                                                    # review)
         return None
-    from .store_client import item_origin               # a shared-store record: the land it was made from
+    from .legacy_store import item_origin               # an older ecadlib's shared-store record: the land it was made from
     src = item_origin(item, "footprint")
     if src.split(":")[0] in ("datasheet", "easyeda", "store"):   # the part's own land: a URL / an LCSC number, no size
         return None
@@ -372,12 +372,16 @@ def _doubt(note):
 
 def doubts(item):
     """The `verify` notes that hold the item: its own, plus the doubtful-source notes an older ecadlib left in
-    librarian.review (DOUBTS) while that half still comes from that kind of source."""
+    librarian.review (DOUBTS) while that half still comes from that kind of source, plus, for a part an older ecadlib
+    built from the shared store (removed on 2026-12-15) or released because a store record agreed with it, the holds
+    legacy_store.holds gives (nothing can check that record any more). Any other part: its own notes only."""
+    from .legacy_store import holds as store_holds
     src, out = item.get("source") or {}, [str(v) for v in item.get("verify") or []]
     for r in (item.get("librarian") or {}).get("review") or []:
         d = _doubt(r)
         if d and str(r) not in out and any(str(src.get(h) or "").startswith(d[1]) for h in d[0]):
             out.append(str(r))
+    out += [v for v in store_holds(item) if v not in out]
     return out
 
 
@@ -427,8 +431,9 @@ def clear_doubts(entry, src, halves):
 
 NUMBERING_WARN = re.compile(r"numbering doubles back|is not the top-left pad")
 GENERATED_FP = ("datasheet:", "standard:",   # ecadlib's own generator (a datasheet read, pad table, standard family),
-                "store:")                    # and a shared-store record: whatever it was made from, its drawing came
-#                                              from a download, so it gets every check a generated footprint gets
+                "store:")                    # and an older ecadlib's shared-store record: whatever it was made from,
+#                                              its drawing came from a download, so it gets every check a generated
+#                                              footprint gets
 
 
 def _row_reversed(po):
@@ -869,59 +874,13 @@ def generic_passive(item):
     #   (a value read, a name with no gap, every word of the line understood)
 
 
-def store_problems(item, store, covered=()):
-    """Why a part that owes the shared store must not go out now (store_client.problems): built from a record the
-    store has since withdrawn, disputes, no longer lists or rates below [store] accept, or released by a record's
-    agreement that no longer stands; or the store cannot vouch for it (switched off, its withdrawn list unreadable and
-    no copy younger than store_client.HOLD_MAX_AGE_S saved here). [] when the part owes the store nothing. covered:
-    the failures a person's --allow covers (a reason they already released the part despite is not raised again)."""
-    from . import store_client as SC
-    if not SC.depends(item):
-        return []
-    store = store if store is not None and getattr(store, "enabled", False) else None
-    return list(dict.fromkeys(f"verify: {SC.note_for(d, why)}" for d, why in SC.problems(item, store)
-                              if not any(why in str(c) for c in covered)))
-
-
-_STORES = {}                                   # the shared store a publisher checks against: one per settings, per process
-
-
-def store_for(item, base=".", rules=None):
-    """The store_client.Store [store] names, made once per process and settings (so a plan of 500 parts asks an
-    unreachable store once), when it is set and the item owes it something; else None (nothing is built or asked;
-    a part that owes the store is then held by store_problems: the store cannot vouch for it). The store's copies are
-    kept in the default download cache (firstrun.default_cache), so a withdrawn list read earlier still counts while
-    the store cannot be reached."""
-    from . import rules as RU, store_client as SC
-    if not SC.depends(item):
-        return None
-    try:
-        rules = rules if isinstance(rules, dict) else RU.resolve(rules, base)
-    except Exception:                          # rules that cannot be read: the caller's own check says so
-        return None
-    if not SC.configured(rules):
-        return None
-    s = rules.get("store") or {}
-    k = tuple(str(s.get(x) or "") for x in ("url", "accept", "mode", "snapshot"))
-    if k not in _STORES:
-        try:
-            from .firstrun import default_cache
-            cache = default_cache()
-        except Exception:
-            cache = None
-        _STORES[k] = SC.from_rules(rules, cache_dir=cache)
-    return _STORES[k]
-
-
-def publish_problems(item, base=".", rules=None, policy=None, store=None):
+def publish_problems(item, base=".", rules=None, policy=None):
     """Why a publisher (altium365 push, dblib-sync / altium-pkg, kicad-export) must not send this part's files: the
     release check run again now, on the files as they are, less the failures the item's --allow covers. [] = it may
     go. A plan's `status` alone is never enough: `altium365 plan --models`, a triage plan or a hand edit can say
     `ready` for a part nothing checked, and a file can change after its check. rules: loaded (RU.resolve) once by
-    the caller. store: a store_client.Store, when the caller
-    has one; None = the one [store] names (store_for: only for a part that owes the store something): a part from a
-    record the store has since withdrawn or disputes, or one a withdrawn record's agreement released, does not go
-    (store_problems)."""
+    the caller. A part an older ecadlib built from the shared store (removed), or released because a store record
+    agreed with it, does not go unless a person released it (doubts: legacy_store.holds)."""
     st = item.get("status", "ready")
     if st not in PUBLISHABLE:                  # a status no writer gives a releasable part ('draft', 'Ready', 'duplicate')
         if st == "duplicate":
@@ -940,9 +899,7 @@ def publish_problems(item, base=".", rules=None, policy=None, store=None):
             where = policy_file(base) or "ecadlib.toml [release.approvals]"   # added after the release check
             return out + [f"sign-off: the approval policy {where} cannot be read ({e}): fix it, then publish again"]
     block = push_block(item, policy, base)     # holds here too. No policy now: the release check's snapshot decides
-    if store is None:
-        store = store_for(item, base, rules)
-    return out + ([f"sign-off: {block}"] if block else []) + store_problems(item, store, covered)
+    return out + ([f"sign-off: {block}"] if block else [])
 
 
 PUBLISHABLE = ("ready",)                      # change_gate.RELEASED_STATUSES: what a publisher may send (re-checked)

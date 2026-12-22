@@ -162,8 +162,82 @@ def _joined_lines(text):
 # ground terminal forGND 1 — controller circuit", "Connect 0.1 uF capacitor betweenVBST 6 O VBST and SW pins";
 # TPS563201, clear-rate run 2026-12-01: 4 of 6 pins found, the symbol held). Only a lower-case word of three letters
 # or more before an upper-case name, and only when there is text before it on the line: "nRESET", "xRST" and a name
-# that starts the line are never split.
-_GLUED = re.compile(r"^([a-z]{3,})([A-Z][A-Z0-9_+\-/#]{1,11})$")
+# that starts the line are never split. The word may end its sentence first: TI's TPD2E2U06 "Connect these pins to the
+# data line as close to the connector as possible.IO2 5 2 I/O" (the IO2 row on the end of the IO1 row's description;
+# 2026-12-15: 2 of 3 pins found).
+_GLUED = re.compile(r"^([a-z]{3,}[.;:]?)([A-Z][A-Z0-9_+\-/#]{1,11})$")
+
+# A row that names several pins at once, a range of names and one number for each ("1I0 to 4I0  2, 5, 11, 14":
+# Nexperia's 74HC157, 2026-12-15: 9 of 15 pins found). Written out as one row a pin only when it can be read one way:
+# the two names differ in one number only (1I0 / 4I0: 1 to 4), the row's every number cell lists exactly as many plain
+# pin numbers, each above the last. Any other row (counts that differ, numbers out of order, a name range two ways)
+# stays one row, as it was.
+_RANGE_WORDS = {"to", "through", "thru", "-", "..", "…"}
+_RANGE_MOST = 64
+
+
+def _name_series(a, b):
+    """'1I0', '4I0' -> ['1I0', '2I0', '3I0', '4I0']; 'LED0', 'LED15' -> LED0 .. LED15; None unless the two names are
+    the same but for one number that rises (no leading zeros: 'D00' is not read; a bare number '1' to '3' is no name)."""
+    pa, pb = re.split(r"(\d+)", a), re.split(r"(\d+)", b)
+    if len(pa) != len(pb) or len(pa) < 2 or not all(re.match(r"[A-Za-z0-9]", x) and re.search(r"[A-Za-z]", x) for x in (a, b)):
+        return None
+    differ = [i for i, (x, y) in enumerate(zip(pa, pb)) if x != y]
+    if len(differ) != 1 or differ[0] % 2 == 0:          # one part differs, and it is a number (odd places of the split)
+        return None
+    i = differ[0]
+    lo, hi = pa[i], pb[i]
+    if any(len(s) > 1 and s.startswith("0") for s in (lo, hi)) or not 0 <= int(lo) < int(hi) or int(hi) - int(lo) >= _RANGE_MOST:
+        return None
+    return ["".join(pa[:i] + [str(k)] + pa[i + 1:]) for k in range(int(lo), int(hi) + 1)]
+
+
+def _range_row(cells, nums):
+    """A row named by a range of names (_name_series) -> one row per name, [(cells, nums)], or None: see above."""
+    words = cells[:nums[0][0]]
+    if len(words) == 3 and words[1].lower() in _RANGE_WORDS:
+        a, b = words[0], words[2]
+    elif len(words) == 1 and (words[0].count("-") == 1 or words[0].count("..") == 1 or words[0].count("…") == 1):
+        a, b = re.split(r"\.\.|…|-", words[0])
+    else:
+        return None
+    names = _name_series(a, b) if a and b else None
+    if not names:
+        return None
+    columns = []
+    for _, c in nums:
+        if not c:
+            columns.append(None)                       # a dash column: no pin in that package, for each name
+            continue
+        vals = c.split(",")
+        if len(vals) != len(names) or not all(re.fullmatch(r"\d{1,3}", v) for v in vals) \
+                or any(int(x) >= int(y) for x, y in zip(vals, vals[1:])):
+            return None
+        columns.append(vals)
+    if all(v is None for v in columns):
+        return None
+    rest = cells[nums[-1][0] + 1:]
+    out = []
+    for k, nm in enumerate(names):
+        mid = [cells[i] if v is None else v[k] for (i, _), v in zip(nums, columns)]
+        out.append(([nm] + mid + rest, [(1 + j, "" if v is None else v[k]) for j, v in enumerate(columns)]))
+    return out
+
+
+def _num_run(cells, start=0):
+    """The table's number cells of a line's cells, from `start`: one run of them ("1 1", "6,7,8 1", "— 4"), not the
+    numbers in the description after it. -> [(index, cell)], '' for a dash."""
+    nums, started = [], False
+    for i in range(start, len(cells)):
+        c = cells[i]
+        if _CELL_NUM.match(c):
+            nums.append((i, c))
+            started = True
+        elif started and c in EMPTY:
+            nums.append((i, ""))
+        elif started:
+            break
+    return nums
 
 
 def _rows(text, at=None):
@@ -174,15 +248,18 @@ def _rows(text, at=None):
         cells = _cells(raw)
         if len(cells) < 2:
             continue
-        nums, started = [], False                      # the table's number cells: one run of them ("1 1", "6,7,8 1",
-        for i, c in enumerate(cells):                  # "— 4"), not the numbers in the description after it
-            if _CELL_NUM.match(c):
-                nums.append((i, c))
-                started = True
-            elif started and c in EMPTY:
-                nums.append((i, ""))
-            elif started:
-                break
+        if len(cells) > 3 and cells[1].lower() in _RANGE_WORDS:   # "D0 to D3 2, 3, 4, 5": a range of names that a
+            run = _num_run(cells, 3)                              # ball-like name (D0) would start the number run
+            while run and not run[-1][1]:
+                run.pop()
+            got = _range_row(cells, run) if run else None
+            if got:                                               # (only when it reads one way: else as before)
+                for row in got:
+                    rows.append(row)
+                    if at is not None:
+                        at.append(li)
+                continue
+        nums = _num_run(cells)
         if len(nums) >= 2 and nums[0][0] == 0 and not nums[0][1][0].isdigit() and "," not in nums[0][1] \
                 and (re.fullmatch(r"\d{1,3}(?:,\d{1,3})*", nums[1][1]) or not nums[1][1]):
             nums = nums[1:]                            # "A0 1 1 — 1": a pin NAMED like a ball, then its numbers
@@ -196,9 +273,10 @@ def _rows(text, at=None):
         if m:                                          # "...terminal forGND 1 —": a wrapped description glued to the
             cells = cells[:k] + [m.group(1), m.group(2)] + cells[k + 1:]   # row's name; the name is its own cell
             nums = [(i + 1, c) for i, c in nums]
-        rows.append((cells, nums))
-        if at is not None:
-            at.append(li)
+        for row in _range_row(cells, nums) or [(cells, nums)]:   # "1I0 to 4I0 2, 5, 11, 14": a row per name
+            rows.append(row)
+            if at is not None:
+                at.append(li)
     if any(len(n) >= 2 and n[0][0] == 0 and n[1][0] == 1 and n[0][1].isdigit() and n[1][1].isdigit() for _, n in rows):
         for k, (cells, nums) in enumerate(rows):       # a table with two number columns: the dash that leads a row is
             if cells[0] in EMPTY and nums[0][0] == 1:  # the first column's empty cell ("- 3 CE": no such pin in that
@@ -348,7 +426,7 @@ def _figure_rows(text):
 # Longest first, so 'TSOT23' is not read as 'SOT23' and 'HTSSOP' not as 'TSSOP'. A name not in this list is no
 # package: a header with one is not used.
 FAMILIES = sorted({"X2SON", "WSON", "VSON", "USON", "SON", "WQFN", "VQFN", "UQFN", "QFN", "TQFN", "TDFN", "WDFN", "UDFN",
-                   "DFN", "DSBGA", "WCSP", "BGA", "LGA", "HTSSOP", "TSSOP", "MSOP", "VSSOP", "HVSSOP", "SSOP", "QSOP",
+                   "DFN", "HVQFN", "DHVQFN", "DSBGA", "WCSP", "BGA", "LGA", "HTSSOP", "TSSOP", "MSOP", "VSSOP", "HVSSOP", "SSOP", "QSOP",
                    "TSOP", "SOIC", "SO", "PDIP", "DIP", "SOT223", "TSOT23", "SOT23", "SOT353", "SOT363", "SOT323",
                    "SOT553", "SOT563", "SOT89", "SC70", "SC88", "SC59", "SC74", "TO220", "TO92", "TO263", "TO252", "DPAK",
                    "D2PAK", "LCCC", "CDIP", "CFP", "TQFP", "LQFP", "QFP", "PLCC", "CSP", "SOIJ"}, key=len, reverse=True)
@@ -364,6 +442,10 @@ def _family(token):
         cands.append(m.group(1))
     for c in list(cands):
         m = re.match(r"^(.+?)-\d{1,3}$", c)                # 'SOT-23-5', 'SOIC-8': the pin count last
+        if m:
+            cands.append(m.group(1))
+    if t.replace("-", "") not in FAMILIES:
+        m = re.match(r"^([A-Z]{2,6})\d{1,3}$", t)          # 'TSSOP28', 'HVQFN28': NXP's header, the count run on
         if m:
             cands.append(m.group(1))
     for c in cands:
@@ -819,12 +901,20 @@ def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), b
             lines = [{} for _ in pins]
             per = [_find(rows, nm, n, f, loose=norm_name(nm) in loose) for (n, nm), f in zip(pins, lines)] if rows else []
             common = set.intersection(*[cols for cols, _ in per]) if per else set()
-            if common and not variant_columns(lines, min(common), most, _span(rows, lines, min(common))):
-                agreed = {"status": "agreed", "page": pa, "column": min(common), "pins": len(pins),
-                          "where": f"pin table (pages {pa} and {pb})", "above": ""}
-                at = (rows, min(common), [pa, pb])
-                cut = _breaks(ta) | {k + len(_rows(ta)) for k in _breaks(tb)}     # the page break itself is none
-                break
+            if not common:
+                continue
+            col, where = min(common), f"pin table (pages {pa} and {pb})"
+            if variant_columns(lines, col, most, _span(rows, lines, col)):
+                # a column per package (NXP's 'TSSOP28 HVQFN28', the header printed again on the second page): the
+                # header must name this part's package for one column, every pin printed in it (_named_column)
+                named = _named_column(f"{ta}\n{tb}", lines, per, mine)
+                if named is None:
+                    continue
+                col, where = named[0], named[1].replace("pin table", where, 1)
+            agreed = {"status": "agreed", "page": pa, "column": col, "pins": len(pins), "where": where, "above": ""}
+            at = (rows, col, [pa, pb])
+            cut = _breaks(ta) | {k + len(_rows(ta)) for k in _breaks(tb)}     # the page break itself is none
+            break
     if agreed is not None and conflicts and part and _is_part(_titled_for((page_texts or {}).get(agreed["page"])), part):
         conflicts = [(pg, miss) for pg, miss in conflicts           # 'Pin Functions: TL071x' beside the agreeing
                      if not _titled_for((page_texts or {}).get(pg))  # 'Pin Functions: TL072x': another device's table

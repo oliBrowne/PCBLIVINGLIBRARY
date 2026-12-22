@@ -114,8 +114,8 @@
   "U1": {
    "first_read_right": true,
    "mpn": "TPS54560DDAR",
-   "outcome": "released_right",
-   "released_on": "agreeing reads",
+   "outcome": "held_right",
+   "released_on": "",
    "second_read": "agreed"
   },
   "U10": {
@@ -177,8 +177,8 @@
   "U5": {
    "first_read_right": true,
    "mpn": "FUSB302BMPX",
-   "outcome": "released_right",
-   "released_on": "agreeing reads",
+   "outcome": "held_right",
+   "released_on": "",
    "second_read": "agreed"
   },
   "U6": {
@@ -198,15 +198,15 @@
   "U8": {
    "first_read_right": true,
    "mpn": "AP63205WU-7",
-   "outcome": "released_right",
-   "released_on": "agreeing reads",
+   "outcome": "held_right",
+   "released_on": "",
    "second_read": "agreed"
   },
   "U9": {
    "first_read_right": true,
    "mpn": "RP2040",
-   "outcome": "released_right",
-   "released_on": "agreeing reads",
+   "outcome": "held_right",
+   "released_on": "",
    "second_read": "agreed"
   },
   "Y1": {
@@ -218,16 +218,16 @@
   }
  },
  "totals": {
-  "held_right": 11,
+  "held_right": 15,
   "held_wrong": 0,
   "not_built": 12,
   "parts": 30,
   "released_on_agreeing_reads": {
-   "parts": 5,
+   "parts": 1,
    "unscored": 0,
    "wrong": 0
   },
-  "released_right": 7,
+  "released_right": 3,
   "released_wrong": 0,
   "second_read": {
    "agreed": {

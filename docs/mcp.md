@@ -68,7 +68,9 @@ flagged in its review as "released on two agreeing reads by your assistant, not 
 reads came from the same assistant and the same PDF. Compare it with the datasheet when you can. To have such parts
 wait for your look instead, set `agreeing_reads = "hold"` under `[datasheet]`. A second read that disagrees always
 holds the part.
-A third kind of read, `pins`, asks what the pinout drawing shows, to confirm the symbol.
+A third kind of read, `pins`, asks what the pinout drawing shows, to confirm the symbol. When the PDF's text has no
+pin table that names the pins, a symbol is released on two agreeing reads only once that drawing read agrees too; a
+drawing that disagrees, or a drawing read not yet answered, holds it as it would hold any other part.
 A read of kind `wider` is a part asked again with more pages, because its answer left something out or failed a
 check. It is not asked when more pages cannot help: a maker's land that fails the land check on a page already read,
 or a read with more pages that fell short the same way. The part is then held with the reason and the page to look
@@ -95,14 +97,9 @@ replace) or tell you why the part stays held.
 
 ### Setting it up
 
-The free reads need a newer ecadlib than the last release: 0.4.1 (PyPI, and the Windows installer on the GitHub
-release, both 22 November 2026) does not have these three tools. Until the next release, install it from GitHub:
-
-```
-pip install "ecadlib @ git+https://github.com/oliBrowne/PCBLIVINGLIBRARY"
-```
-
-or use a `.mcpb` extension built from this repository, which carries the newer ecadlib. Then add the server to your
+The free reads need ecadlib 0.4.2 or newer (`pip install -U ecadlib`, or the Windows installer on the GitHub
+release); 0.4.1 does not have these three tools. A `.mcpb` extension built from this repository carries ecadlib with
+it. Then add the server to your
 assistant with the setup page's Add to Claude Desktop / Claude Code / Codex (see "Installing it in one click"), or
 by hand as in the sections below. No API key goes anywhere in the setup: leave
 `ANTHROPIC_API_KEY` unset, and even when it is set, these three tools never use it.
@@ -478,7 +475,7 @@ it. If releases must be a person's, do not give the agent a shell on the account
 `save_rules` takes only harmless settings from an agent: naming, folders, BOM columns, symbol style, parameter
 names and defaults (not of a required parameter), supplier slots, the assembly / 3D body / silkscreen / designator
 layers, footprint density and `[style] apply`. A release gate may be made stricter. Everything else (model prices
-and profiles, the datasheet checks and folder, sources, providers, the shared store, where requests and keys go,
+and profiles, the datasheet checks and folder, sources, providers, where requests and keys go,
 spending limits) is refused: edit `ecadlib.toml` yourself, or use the rules page.
 
 ## Putting the library into KiCad or an Altium DbLib folder
