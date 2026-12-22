@@ -716,7 +716,7 @@ def _package_header(text, width):
 _WHAT = r"(?:functions?(?:\s+descriptions?)?|descriptions?|configurations?|assignments?)"
 _CJK_PINS = r"(?:(?:引脚|管脚|引腳|接腳)(?:功能|定义|定義|描述|说明|說明|配置|排列|分布)|(?:端子|ピン)(?:機能|配置|説明|接続))\S{0,4}"
 _TITLE = re.compile(r"(?i)(?:\bpin\s+" + _WHAT + r"\s*(?:[:\-–]|\b(?:of|for)\b(?:\s+the\b)?)|" + _CJK_PINS + r"\s*[:：\-–])\s*(.+)$")
-_DEV = r"[A-Z]{1,6}(?:[a-z][A-Z]{1,3})?\d{2,}[A-Za-z0-9]*"           # 'TL072', and a maker's 'ADuM1201'
+_DEV = r"[A-Z]{1,6}(?:[a-z][A-Z]{1,3}|\d[A-Z]{1,2})?\d{2,}[A-Za-z0-9]*"     # 'TL072', a maker's 'ADuM1201', 'TPS7A47'
 _DEVICE = re.compile(r"\b" + _DEV)
 _TITLE_AFTER = re.compile(r"^(?:Table\s+[\d.\-]+\s*)?(" + _DEV + r"(?:\s*(?:,|/|&|and)\s*" + _DEV + r")*)\s*(?i:\s(?:device\s+)?pin\s+" + _WHAT + "|" + _CJK_PINS + r")$")
 

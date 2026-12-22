@@ -978,7 +978,7 @@ def _list_heading(above, part=None, package=()):
     mine = _own_bodies(package)
 
     def other(ln):                                     # True: another's, False: this part's, None: it names neither
-        devs = [w for w in re.split(r"[\s,/()]+", ln) if _DEVICE_WORD.fullmatch(w) and not PT._family(w)
+        devs = [w for w in re.split(r"[\s,/()]+", ln) if re.fullmatch(r"[A-Z]{1,6}(?:\d[A-Z]{1,2})?\d{2,}[A-Za-z0-9]*", w) and not PT._family(w)
                 and not PT.package_words(w)] if part else []
         if devs and not device_of(sorted(set(devs)), part):
             return True
@@ -1574,6 +1574,7 @@ def _bodies(text):
             re.sub(r"(?i)(?<![A-Za-z0-9])(?:SOT|SC|TO)-?(?![A-Za-z0-9-])", " ", text))
     names = {name for name, _ in PT.package_words(text)}
     names |= {PT._family(t) for t in re.split(r"[\s,/()_:]+", str(text or "")) if t.isupper()}
+    names |= {m.upper() for m in re.findall(r"(?<![A-Za-z0-9])(HSOIC|HSOP)(?![A-Za-z])", str(text or ""))}      # (no family of pin_text's)
     return {k for k, body in enumerate(_BODIES) if names & body}
 
 
@@ -1648,9 +1649,11 @@ def _another_package(v, pins, package, page_text=""):
         if named:                                      # a column per package: the agreeing one, and those that print the same
             cells = [[set(PT._numbers(c)) for _, c in row] for row in cells if len(row) == width]
             said = set().union(*[_bodies(named[c][1]) for c in range(width) if all(r[c] == r[col] for r in cells)])
-        if not said or said & mine:
+        coded = [ln for ln in blocks[b][1] if _PIN_TITLE.search(ln) and PG.column_is(ln, None, package) is False] \
+            if not said else []                        # ('Pin Functions: DCK Package': another package by its maker's code)
+        if not coded and (not said or said & mine):
             return None
-        bad = bad or next(ln.strip() for ln in reversed(blocks[b][1]) if _bodies(ln))
+        bad = bad or next(ln.strip() for ln in reversed(blocks[b][1]) if ln in coded or _bodies(ln))
     return why.format(v.get("page"), "table", bad[:60])
 
 

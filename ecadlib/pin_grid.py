@@ -296,19 +296,24 @@ def _page_tables(words, across, up, page=0):
             cells.setdefault(at, []).append(w)
     text = {at: _said(ws) for at, ws in cells.items()}
     near = lambda a, b: a == b or a is not None and b is not None and abs(a - b) <= NEAR
-    out = []
+    out, ended = [], []
     for head in sorted((at for at in cells if _NAME_HEAD.match(text[at])), key=lambda at: -at[3]):
         same = sorted((at for at in cells if near(at[0], head[0]) and near(at[1], head[1]) and at[3] <= head[2] + NEAR),
                       key=lambda at: -at[3])
-        body, low = [], head[2]
+        body, low, follows = [], head[2], False
         for at in same:
             if _NAME_HEAD.match(text[at]):
+                follows = True
                 break
             if at[3] < low - GAP:                      # not where the one above ends: an empty name cell, or the end
                 if not any(c[2] - NEAR <= at[3] and c[3] <= low + NEAR and c is not at for c in cells):
                     break
             body.append(at)
             low = at[2]
+        if follows and len(body) > 2 and not any(    # the next table's title, in the gap between two tables whose columns
+                at[3] <= body[-1][3] + NEAR and at[2] >= body[-1][2] - NEAR and at not in body and _is_numbers(text[at])
+                for at in cells):                      # line up: it stands where a row would, and has no number
+            body = body[:-1]
         if not body or len(body) < 2 and len(_printed_rows(cells[body[0]])) < 3:
             continue
         top, bottom = body[0][3], body[-1][2]
@@ -332,6 +337,8 @@ def _page_tables(words, across, up, page=0):
         if not nums:
             continue
         nums = sorted(nums + dashes, key=lambda k: k[0] if k[0] is not None else -1)
+        above = min((y for y, l, r in ended if y >= head[2] and near(l, head[0]) and near(r, head[1])), default=9999)
+        ended.append((bottom, *head[:2]))              # (above: where the table over this one, its columns in line, ends)
         heads, feet, sides = [], [], [head[:2]] + nums
         all_left = min(-1 if a is None else a for a, _ in sides)
         all_right = max(9999 if b is None else b for _, b in sides)
@@ -340,6 +347,7 @@ def _page_tables(words, across, up, page=0):
             left, right = (lambda at: at[0] if at[0] is not None else -1), (lambda at: at[1] if at[1] is not None else 9999)
             ups = [at for at in cells if at[2] >= top - NEAR and left(at) <= lo + NEAR and right(at) >= hi - NEAR]
             said, edge = [], top
+            ups = [at for at in ups if at[3] <= above + NEAR]
             for at in sorted(ups, key=lambda at: at[2]):
                 if abs(at[2] - edge) <= GAP:
                     if left(at) < all_left - NEAR or right(at) > all_right + NEAR:       # a title runs across it all, and so
@@ -375,7 +383,7 @@ def _page_tables(words, across, up, page=0):
             for (name, parts), hi, lo in zip(split, tops, tops[1:] + [at[2]]):       # (several rows in one cell: each its
                 say = _said([w for w in rest if len(split) == 1 or lo < w["y"] <= hi])         # own part of the description)
                 rows.append({"name": name, "nums": [_said(p) for p in parts], "say": say})
-        over = [w for w in words if top < w["y"] <= head[3] + _TITLE_LINES + 40]
+        over = [w for w in words if top < w["y"] <= min(head[3] + _TITLE_LINES + 40, above)]
         title = "\n".join(" ".join(w["text"] for w in ln) for ln in _printed_rows(over))
         if rows:
             out.append({"page": page, "pages": [page], "heads": heads, "feet": feet, "rows": rows, "title": title, "unclear": unclear})

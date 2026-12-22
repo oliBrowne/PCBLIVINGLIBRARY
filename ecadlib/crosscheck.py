@@ -1007,7 +1007,7 @@ def compare(first, second, kind="read", tab_left_out=False):
     ours = first.get("pad_layout") or first.get("land_layout")
     if kind == "read" and ours:     # pads the read placed one by one (or by the maker's land), against the second read's
         theirs = second.get("pad_layout") or second.get("blank_pads")
-        if theirs and not first.get("pad_layout") and len(theirs) == len(ours) + 1:
+        if theirs and not first.get("pad_layout") and first.get("has_ep") and len(theirs) == len(ours) + 1:
             theirs = _centred(_no_thermal(theirs))      # (a thermal pad the first read's land does not size)
         if theirs:
             # the pads turn with the body: a second read that gives the same body and the pads a quarter turn against
