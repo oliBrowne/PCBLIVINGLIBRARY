@@ -552,13 +552,15 @@ a minor release may change command-line options and file formats.
   drawing agrees with it, as a part that needs both already was. The agreement was thrown away before.
 - A pin table or pinout drawing headed only for a sister part ("Pin Functions MCP6001R" in the datasheet of an
   MCP6001T-I/OT, the two supply pins the other way round) no longer confirms a datasheet symbol: the part waits for a
-  person. A read that took the sister's pins agreed with the sister's table and was released.
+  person. A read that took the sister's pins agreed with the sister's table and was released. The header a family's sheet
+  prints on every page is no such heading when a line of the sheet lists both parts.
 - The second read's copy of the maker's land is compared with every pad built, a power package's tab and the thermal pad
   too, and with the pad numbers the drawing prints. A thermal pad of another size than the one built, or a land that
   fits only a quarter turn round where the body does not bear that out, waits for a person. A land that sizes only the
   tab, or a thermal pad other than the exposed pad's own size, waits too.
 - Two agreeing reads no longer release a footprint when the BOM, the part search or the maker's ordering code names
-  another package than both took (a BOM that says DGK, TI's MSOP-8, with both reads on the SOIC-8 drawing).
+  another package than both took (a BOM that says DGK, TI's MSOP-8, with both reads on the SOIC-8 drawing). The part is
+  held with one line, which names both packages.
 - A part built while the API failed on its second read is asked again on the next runs (five at most, then with
   `--refresh`). It counted as finished before and waited for a person for good.
 - Over MCP (stdio), a ping, the tool list or a quick call is answered at once while a slow call runs. Each used to wait

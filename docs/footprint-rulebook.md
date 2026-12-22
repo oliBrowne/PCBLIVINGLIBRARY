@@ -243,6 +243,8 @@ polarity text the land prints (K, A, + or - on the silkscreen or the fab outline
 A pin name is read by its leading word and its sign: `A1`, `AN`, `Anode (A)`, `K@1`, `CAT`, `BAT+`. One named end is enough
 when the other pin has no name, a number or `NC`. KiCad's `C_Elec_` lands (cans drawn without a +) count as + on pad 1:
 their outline has the can's two cut corners there, as every `CP_Elec_` land has them beside its +.
+KiCad's battery and buzzer lands have the + on pad 1 unless they print it at another pad. `V+` and `V-` name a diode's
+wires, not its ends (a zener's cathode is `V+`, another diode's anode is), so such a diode is held.
 
 When a two-pin symbol names its ends (A and K, + and -) and nothing says which end pad 1 is, the part is held: an LED on a
 resistor's land, a land drawn from a datasheet read with no polarity mark, or a diode on a two-lead TO-220 or TO-247
