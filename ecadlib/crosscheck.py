@@ -285,6 +285,39 @@ def body_axes_open(spec):
     return not land_axes(spec)
 
 
+def land_turn(first, second):
+    """Which way round the read's body lies on its pins, by the numbered pads of the land drawing the second read gave:
+    True as read, False a quarter turned, None when they do not tell. The pads of a no-lead part end at the body's edge
+    or a little (LAND_PAST) outside it, across the left and right pins and across the top and bottom ones; the numbers
+    say which pins those are, so the drawing's own way up does not matter. An exposed pad oblong on a square body is
+    not told by it."""
+    pads, sides_ = second.get("pad_layout"), [set(r) for r in first.get("built_sides") or ()]
+    body = [first.get(k) for k in ("body_length", "body_width")]
+    if not pads or None in body or len(sides_) not in (2, 4) or abs(body[0][0] - body[1][0]) <= 0.2:
+        return None
+    L, W = body[0][0], body[1][0]
+    # sides: left, right (and bottom, top) in _qfn's order counter-clockwise from pin 1
+    pairs = [(sides_[0], sides_[1])] if len(sides_) == 2 else [(sides_[0], sides_[2]), (sides_[1], sides_[3])]
+    if len(sides_) == 2 and (first.get("rows") or (0, 0))[1]:
+        return None
+    got = []
+    for p, q in pairs:
+        a, b = ([u for u in pads if u[0] in s] for s in (p, q))
+        if len(a) != len(p) or len(b) != len(q):
+            return None
+        mid = lambda us, i: sum(u[i] for u in us) / len(us)
+        i = 1 if abs(mid(a, 1) - mid(b, 1)) >= abs(mid(a, 2) - mid(b, 2)) else 2      # the axis the two rows lie apart on
+        got.append((max(u[i] + u[i + 2] / 2 for u in a + b) - min(u[i] - u[i + 2] / 2 for u in a + b), i))
+    if len(got) == 2 and got[0][1] == got[1][1]:
+        return None
+    fits = lambda dims: all(d - 0.1 <= g[0] <= d + LAND_PAST for g, d in zip(got, dims))
+    as_read, turned = fits((L, W)), fits((W, L))
+    return None if as_read == turned else as_read
+
+
+LAND_PAST = 1.2     # mm: how far, both ends together, a no-lead land reaches past the body
+
+
 def pads_read(spec):
     """Does the read place every pad itself: a custom or connector read's pad table (the maker's land copied pad by pad,
     built as listed by footprint_adv._table)? Then the footprint stands on numbers no package dimension checks: a
@@ -944,6 +977,14 @@ def compare(first, second, kind="read", tab_left_out=False):
                         rec["pads_by_place"] = how
         elif first.get("pad_layout") or "pads" in (first.get("build") or ()):
             rec["not_compared"].append("pads")
+    if kind == "read" and "body_axes" in (first.get("build") or ()):
+        way = land_turn(first, second)
+        if way is None:
+            rec["not_compared"].append("body_axes")
+        else:
+            show = lambda r, way: f"{_show(r.get('body_length'))} x {_show(r.get('body_width'))}" if way else ""
+            put("body_axes", way, f"{show(first, True)} across and along the left and right pins",
+                "the land drawing's pads lie " + ("the same way" if way else "the other way round"))
     if kind == "read":
         _pads_settle(rec, first, second)
     dims = [f for f in rec["compared"] if f in DIMS]

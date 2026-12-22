@@ -106,6 +106,32 @@ def test_two_reads_that_turn_the_body_alike_do_not_confirm_it():
     assert "which way round" in CC.summary_line(cc)
 
 
+def lga_land(lr, tb, turn=False):
+    """The land drawing's pads: the left/right pads reach lr across, the bottom/top ones tb."""
+    out = []
+    for i in range(4):
+        out += [(str(i + 1), -lr / 2 + .3, .75 - .5 * i, .6, .3), (str(8 + i), lr / 2 - .3, -.75 + .5 * i, .6, .3)]
+    for i in range(3):
+        out += [(str(5 + i), -.5 + .5 * i, -tb / 2 + .3, .3, .6), (str(12 + i), .5 - .5 * i, tb / 2 - .3, .3, .6)]
+    return table(*[(n, -y, x, h, w) for n, x, y, w, h in out] if turn else out)
+
+
+def test_the_land_drawings_numbered_pads_say_which_way_round_the_body_lies():
+    dims = {"pitch": 0.5, "body_length": 2.5, "body_width": 3.0, "terminal_length": 0.475, "terminal_width": 0.25}
+    right = dict(LGA, body_length=3.0, body_width=2.5)
+    for turn in (False, True):                        # the drawing's own way up does not matter
+        land = lga_land(3.2, 2.7, turn)
+        cc, asked = run(LGA, LGA_PINS, lambda pads: message("qfn", 14, dims, LGA_PINS, land, SIDES))
+        assert asked == [True] and cc["status"] == "disagreed", cc
+        assert [d["field"] for d in cc["checks"][0]["disagreed"]] == ["body_axes"], cc
+        cc, _ = run(right, LGA_PINS, lambda pads: message("qfn", 14, dict(dims, body_length=3.0, body_width=2.5), LGA_PINS,
+                                                          land, SIDES))
+        assert confirmed(cc), cc
+    for land in (blank(lga_land(3.2, 2.7)), lga_land(3.0, 3.0), {}):         # no numbers, no difference, no land: open
+        cc, _ = run(LGA, LGA_PINS, lambda pads: message("qfn", 14, dims, LGA_PINS, land, SIDES))
+        assert cc["status"] != "disagreed" and not confirmed(cc), cc
+
+
 def test_a_body_that_fits_one_way_only_needs_no_more():
     assert "body_axes" in CC.build_fields(LGA)
     assert "body_axes" not in CC.build_fields(dict(LGA, body_length=3.0))                    # square
