@@ -64,7 +64,7 @@ def test_a_pad_with_a_name_and_no_number():
     plain_page = lambda pad: PD.judge(rd, [(str(i + 1), n) for i, n in enumerate(NAMES)] + [("9", pad)], "other", MSOP,
                                       pdf([drawn(NAMES, title="TOP VIEW") + page, plain("Notes")]), [1])
     assert plain_page("GND")["status"] == "agreed", plain_page("GND")
-    assert "names the pad in its middle" in plain_page("VSS")["why"]
+    assert "a pad in its middle named GND/EPAD" in plain_page("VSS")["why"]
 
 
 def test_no_pad_is_made_up():

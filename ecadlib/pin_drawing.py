@@ -536,7 +536,8 @@ def _heading_of(text, part, packages, title, labels=(), known=0, beside=""):
 
 
 HEADED = 100.0               # a name farther than this (pt) from an outline is no heading of it
-LINE_APART = 14.0            # two lines of one heading stand at most this far (pt) apart
+LINE_APART = 10.0            # two names over one outline: lines of one heading, at most this far (pt) apart
+CAPTION_LINE = 16.0          # ... and in one numbered caption that runs over several lines (_captions)
 
 
 def _side_of(names, boxes):
@@ -589,6 +590,10 @@ def another_name(look, part, packages, page_list, drawn=(), labels=()):
                 got.append(None if not here or None in here else here[0])
         return got[0] if got and None not in got else None
 
+    def one_caption(p, a, b):                         # both lines are printed in one figure's caption
+        cells = lambda t: {w.strip(" ,.;:()") for w in t.split()} - {""}
+        return any(cells(a) | cells(b) <= cells(c) for c in _captions([" ".join(x.split()) for x in text(p).splitlines()]).values())
+
     def say(what, x):
         return f"the drawing is headed {x}, another device's name than {part}" if what == "device" else \
             f"the drawing is headed '{x}', another package than {next((p for p in packages if p), 'this part has')}"
@@ -610,10 +615,12 @@ def another_name(look, part, packages, page_list, drawn=(), labels=()):
 
             def far(b, ln):                           # a name between two outlines goes with the page's other names
                 return _from_box(b, ln) * (2.5 if up and (ln[3] > b[3] and up < 0 or ln[3] < b[1] and up > 0) else 1)
-            near = sorted((far(box, ln), said[what] or "") for ln, said in names if what in said
+            near = sorted((far(box, ln), said[what] or "", ln[0]) for ln, said in names if what in said
                           and _from_box(box, ln) <= HEADED and not any(far(b, ln) < far(box, ln) - 0.5 for b in every))
             # (names a line apart are one heading's lines, and one that names this part is enough)
-            x = "" if any(not q[1] and q[0] <= near[0][0] + LINE_APART for q in near) else near[0][1] if near else by_pages([page], what)
+            x = "" if any(not q[1] and (q[0] <= near[0][0] + LINE_APART or q[0] <= near[0][0] + CAPTION_LINE
+                                        and one_caption(page, near[0][2], q[2])) for q in near) \
+                else near[0][1] if near else by_pages([page], what)
             if x and not why:
                 why = say(what, x)
         whys.append(why)
@@ -754,17 +761,35 @@ def numbers(rd, packages=()):
     return leads, how
 
 
-PAD_STATED = re.compile(r"(?i)\bexposed\s+pad\s*\(\s*pin\s*(\d{1,3})\s*\)\s*is\b([^\n]*)")
+PAD_STATED = re.compile(r"(?i)\bexposed\s+pad\s*\(?\s*\(?pin\s*(\d{1,3})\s*\)([^\n]*)(?=(?:\n([^\n]*))?)")
+PAD_NET = re.compile(r" is ([A-Z][A-Z0-9_]*)(?:[,.;]? ?(?:and )?(?:it )?must be soldered to (?:the )?(?:pcb|gnd|ground)(?: ground| gnd)?"
+                     r"(?: plane)?)?[.,]?", re.I)
+NO_NET = {"NOT", "INTERNALLY", "ELECTRICALLY", "CONNECTED", "THE", "A", "AN", "ALSO", "TIED", "SOLDERED", "FLOATING", "NC", "NEGATIVE"}
 
 
 def pad_stated(texts, page_list, number):
     """The net the drawing's pages give the numbered exposed pad in Linear Technology's words under the outline
-    ('EXPOSED PAD (PIN 17) IS GND, MUST BE SOLDERED TO PCB') -> its name, or None: every such sentence about that number
-    on these pages has to give the same one name and nothing else ('IS GND OR V-', 'IS NOT CONNECTED' give none)."""
-    said = [m.group(2) for p in page_list for m in PAD_STATED.finditer(str((texts or {}).get(p) or "")) if m.group(1) == str(number)]
-    names = [re.fullmatch(r"(?i) (?!NOT\b|INTERNALLY\b|ELECTRICALLY\b)([A-Z][A-Z0-9_]*)(?:[,.;]? ?(?:AND )?(?:IT )?MUST BE SOLDERED TO "
-                          r"(?:THE )?(?:PCB|GND|GROUND)(?: GROUND| GND)?(?: PLANE)?)?[.,]?", " " + " ".join(x.split())) for x in said]
-    return names[0].group(1) if names and all(names) and len({m.group(1).upper() for m in names}) == 1 else None
+    ('EXPOSED PAD (PIN 17) IS GND, MUST BE SOLDERED TO PCB') -> its name, or None. Every mention of that numbered pad on
+    these pages has to give the same one name and nothing else ('IS GND OR V-', 'MUST BE CONNECTED TO SW', 'IS GND' that
+    runs on into the next line give none); a pin description ('Exposed Pad (Pin 17): ...') has to name that net too."""
+    nets, described = set(), []
+    for p in page_list:
+        text = str((texts or {}).get(p) or "")
+        for m in PAD_STATED.finditer(text):
+            if m.group(1) != str(number):
+                continue
+            said, after = " ".join(m.group(2).split()), " ".join((m.group(3) or "").split())
+            if said.startswith(":"):
+                described.append(text[m.start():m.start() + 400])
+                continue
+            net = PAD_NET.fullmatch(" " + said)
+            ends = said.rstrip().endswith(".") or not after or not re.match(
+                r"[-+\u2013\u2212a-z(]|(?i:and|or|on|for|in|to|at|with|if|when|except|unless|of|but)\b", after)
+            nets.add(net.group(1).upper() if net and ends and net.group(1).upper() not in NO_NET else None)
+    if len(nets) != 1 or None in nets:
+        return None
+    net = nets.pop()
+    return net if all(re.search(rf"(?<![A-Z0-9_]){re.escape(net)}(?![A-Z0-9_])", d.upper()) for d in described) else None
 
 
 def numbers_of(rd, packages=()):
@@ -1355,7 +1380,7 @@ def page_words(data, page):
     joined = []
     for x in words:                                    # a subscript's space cuts a name before its '_' (LT3652's
         p = joined[-1] if joined else None             # 'V' with 'IN', then '_REG': read as a second VIN by pin 2)
-        if p and re.match(r"_[A-Za-z0-9]", x[0]) and p[0][-1].isalnum() and not p[0].isdecimal() and -1.5 < x[1] - p[3] < 2.5 \
+        if p and re.match(r"_[A-Za-z0-9]", x[0]) and p[0][-1].isalnum() and not p[0].isdecimal() and -1.5 < x[1] - p[3] < 0.18 * (p[4] - p[2]) \
                 and abs(x[2] + x[4] - p[2] - p[4]) / 2 < 0.6 * (p[4] - p[2]):
             p[:] = [p[0] + x[0], p[1], min(p[2], x[2]), max(p[3], x[3]), max(p[4], x[4]), p[5] + x[5]]
         else:
@@ -1786,9 +1811,12 @@ def _running_text(words, labels=()):
     return out
 
 
+RATING = re.compile(r"\d ?(?:[mkµμu]?[VAW]|° ?C)(?![A-Za-z])|(?i:\bindefinite\b)")
+
+
 def _leader_rows(words):
     """The indexes of the words a dotted leader follows on their line ('VIN, EN/UV, PG ........ 42V': the ratings beside
-    the pinout on the second page of every Linear Technology sheet), and of a list of names broken at a comma over such
+    the pinout on the second page of every Linear Technology sheet: a value with its unit has to end it), and of a list of names broken at a comma over such
     a line. A drawing's label has no leader. Leader: five dots or more in a row, a letter's height apart at most."""
     flat = [i for i, w in enumerate(words) if len(w) >= 6 and not (len(w[0]) > 1 and w[5] > 1.3 * (w[4] - w[3]))]
     dots = sorted((i for i in flat if words[i][0] and not words[i][0].strip(".")), key=lambda i: (round(words[i][2]), words[i][3]))
@@ -1810,9 +1838,14 @@ def _leader_rows(words):
                 return got
             got.append(max(near, key=lambda i: words[i][4]))
             left, size = words[got[-1]][3], max(size, words[got[-1]][5])
+
+    def rating(right, y):                              # a value with its unit ends the leader, never a pin's number
+        after = sorted((words[i][3], words[i][0]) for i in flat if abs(words[i][2] - y) <= 5.5 and -1 <= words[i][3] - right <= 90
+                       or words[i][3] <= right + 1 < words[i][4] and abs(words[i][2] - y) <= 5.5)
+        return RATING.search(" ".join(t for _, t in after))
     out = set()
-    for left, _, y, n in leaders:
-        row = line(left, y) if n >= 5 else []
+    for left, right, y, n in leaders:
+        row = line(left, y) if n >= 5 and rating(right, y) else []
         while row and not out >= set(row):
             out |= set(row)
             x0, x1 = min(words[i][3] for i in row), max(words[i][4] for i in row)
@@ -2338,7 +2371,8 @@ def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=
     mapping, how = numbers(rd, packages)
     if mapping is None:
         return {"status": "unchecked", "why": how}
-    found, middle, centre = [], centre_pad(rd, packages), None
+    found, centre = [], None
+    middle = centre_pad(rd, packages) if numbers_of(rd, packages)[0] is None else None     # (numbers() set it aside)
     if middle and middle["number"] in mapping and data is not None:
         # the pad is a numbered pin of the drawing: the leads are placed by their numbers like any other outline's, and
         # the pad's net is the one the maker's sentence beside the drawing gives that number
@@ -2347,19 +2381,24 @@ def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=
             texts = page_texts(data)
         k, net = middle["number"], pad_stated(texts, page_list, middle["number"])
         own = next((p for p in pins if p[0] == k), None)
-        if net and own and len(pins) == len(mapping):
+        if not net or not own or len(pins) != len(mapping):
+            return {"status": "unchecked", "drawing": mapping, "why": f"the drawing has a pad in its middle numbered {k}, "
+                    + ("the symbol has no such pin" if not own else "and no sentence beside it says what it is connected to")}
+        else:
             from .eval.score import norm_name
             if any(norm_name(x) != norm_name(net) for x in (own[1], middle["label"] or net)):
                 return {"status": "disagreed", "drawing": mapping, "why": f"the pinout drawing's page says the exposed pad "
                         f"(pin {k}) is {net}; symbol {own[1]}, drawing {middle['label'] or 'no name'}"}
             centre, pins, mapping = (k, net), [p for p in pins if p != own], {n: x for n, x in mapping.items() if n != k}
-    elif middle and not middle["number"] and middle["label"]:
+    elif middle and not middle["number"]:
         from .eval.score import norm_name
         own = [s for n, s in pins if n not in mapping]
         parts = {norm_name(x) for x in re.split(r"[/,]| - ", middle["label"])} | {norm_name(middle["label"])}
-        if own and not any(norm_name(x) in parts or PAD_ITSELF.fullmatch(norm_name(x)) for x in own):
-            return {"status": "unchecked", "drawing": mapping,
-                    "why": f"the drawing names the pad in its middle {middle['label']}, the symbol {own[0]}"}
+        nets = {x for x in parts - {""} if not PAD_ITSELF.fullmatch(x) and not PAD_SEEN.search(x)}
+        if len(own) != 1 or nets and norm_name(own[0]) not in parts or nets and PAD_ITSELF.fullmatch(norm_name(own[0])):
+            return {"status": "unchecked", "drawing": mapping, "why": "the drawing has a pad in its middle"
+                    + (f" named {middle['label']}" if middle["label"] else "") + ", the symbol "
+                    + (f"calls it {own[0]}" if len(own) == 1 else "has no pin for it")}
     pad = unnumbered_pad(pins, mapping)
     if pad:                                           # the drawing leaves the exposed pad out: the symbol's pad pin
         if data is None or pad_printed(data, page_list, len(mapping)):   # is not a terminal of it
