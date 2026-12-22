@@ -80,7 +80,9 @@ M.error("no_api_key")                                   # (what went wrong, how 
 | `pins.pin_without_pad`, `pins.pad_without_pin`, `pins.no_pins`, `pins.no_pads` | Symbol pins and footprint pads do not match. |
 | `footprint.*` | The footprint check: overlapping pads, pads too close, no pin 1, clockwise numbering, ball rows, silkscreen, courtyard. |
 | `height.missing`, `height.out_of_range` | No 3D height, or one outside the usual range for the package. |
-| `fields.no_datasheet`, `fields.no_description`, `fields.empty` | A required field is empty. |
+| `bom.*` | The BOM line has to be corrected first (a part number in a column that is not read, a row with too many cells, two lines that are one part but differ, a line with no part number that is no plain chip). The next step is always "correct the line, then run again", never "release anyway". |
+| `fields.no_part_number`, `fields.no_datasheet`, `fields.no_description`, `fields.no_value`, `fields.empty` | A required field is empty. |
+| `fields.fix_value`, `fields.bad_name`, `fields.other` | A field's text cannot be used as it is: correct it on the BOM line. |
 | `parity.*` | The KiCad and Altium files differ (pad count, a pad, a pin, courtyard, 3D model). |
 | `verify.datasheet_read`, `verify.other` | A person must look first (datasheet-read part). |
 | `crosscheck.disagree`, `crosscheck.unchecked` | The datasheet read and its second source disagree / could not be compared. |

@@ -5381,7 +5381,7 @@ def print_result(items, out, why=(), t=None, tool=None):
     if t.styled or t.verbose:
         rows = []
         for it in items:
-            why_ = M.explain_all(it.get("hold_reasons") or []) if it.get("status") == "held" else []
+            why_ = M.explain_all(it.get("hold_reasons") or [], it) if it.get("status") == "held" else []
             src = it.get("source") or {}
             rows.append([t.status(it.get("status") or "", M.status_word(it.get("status"))), it["name"],
                          why_[0]["text"] if why_ else t.dim(f"{src.get('symbol') or '-'} / {src.get('footprint') or '-'}")])

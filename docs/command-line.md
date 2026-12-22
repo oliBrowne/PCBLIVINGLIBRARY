@@ -200,7 +200,8 @@ names or server paths.
   `status_word()`, `counts()` ("6 ready, 2 held"), `source_word()` and `clean()`. Plans, CSVs and `--json` keep their
   machine strings; the sentence is shown next to the code.
 * `ecadlib/reports.py` builds the library review once and renders it as `review.md` and `review.html` (the web UI's
-  colours, light and dark, readable at phone width): held parts first with each reason and its next step, then parts
+  colours, light and dark, readable at phone width): held parts first with each reason and its next step (a
+  reason that three or more parts share is said once, at the top, with a number the parts refer to), then parts
   waiting for sign-off, ready parts a person should double-check, duplicates, the ready table and the details.
 * Rewritten in the same voice: `release_check.md`, the datasheet reader's `<part>.review.md`, the parity report, the
   eval `report.md`, the test pack's `CHECKLIST.md`, `ecadlib doctor` (outcome,

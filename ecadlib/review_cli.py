@@ -90,7 +90,7 @@ def candidates(item, plan, src, limit, t):
 
 def show_part(t, item, plan, cands, src=None):
     """The card for one held part; returns the numbered candidate list [(kind, candidate)]."""
-    why = M.explain_all(item.get("hold_reasons") or [])
+    why = M.explain_all(item.get("hold_reasons") or [], item)
     desc = item.get("description") or ""
     t.write(f"{t.status('held')}  {t.bold(item['name'])}" + (f"  {t.dim(desc)}" if desc else ""))
     for e in why:
@@ -189,7 +189,7 @@ def review_plan(plan, a, t, inp, interactive):
             continue
         t.write("")
         t.write(t.dim(f"[{k}/{len(held)}]"))
-        why = M.explain_all(item.get("hold_reasons") or [])
+        why = M.explain_all(item.get("hold_reasons") or [], item)
         cands = {}
         if wants_candidates(item, why) and a.limit > 0:
             src = src or R.Sources(_cache_for(plan, a.cache), a.lib, a.offline)

@@ -16,7 +16,7 @@ Each held part says what is wrong and what to do. It stays out of the library un
 ### CH340C (held)
 
 - There is no symbol for this part yet.  
-  **Next:** Pick a symbol from the candidates, or let the datasheet reader draw one.
+  **Next:** Have ecadlib read its datasheet and draw one, or pick a symbol yourself.
 
 Symbol from: none · Footprint from: standard parts (SOIC-16_3.9x9.9mm_P1.27mm) · KiCad and Altium: match · Height: 0.45 mm · Datasheet: <https://example.com/ds.pdf>
 
@@ -27,9 +27,9 @@ What was tried: standard parts: footprint Package_SO:SOIC-16; symbol: no standar
 - The two datasheet reads disagree on pitch (0.5 mm vs 0.65 mm); nothing was written to the library.  
   **Next:** Check the datasheet and pick one, or release anyway.
 - There is no symbol for this part yet.  
-  **Next:** Pick a symbol from the candidates, or let the datasheet reader draw one.
+  **Next:** Have ecadlib read its datasheet and draw one, or pick a symbol yourself.
 - There is no footprint for this part yet.  
-  **Next:** Pick a footprint from the candidates, or let the datasheet reader build one.
+  **Next:** Have ecadlib read its datasheet and build one, or pick a footprint yourself.
 
 Symbol from: none · Footprint from: none · Cross-check: disagreed (held) · KiCad and Altium: match · Height: 0.45 mm · Datasheet: <https://example.com/ds.pdf>
 
