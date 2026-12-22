@@ -2229,6 +2229,8 @@ _REF_LIKE = re.compile(r"[A-Za-z]{1,5}\d{1,4}[A-Za-z]?")          # 'R12', 'U3A'
 _STANDARD_WORD = re.compile(r"(?i)(?:AEC-?Q\d+|UL-?\d+\w*(?:-\w+)?|IPC-?\w+|MIL-\w+(?:-\w+)*|ISO-?\d+\w*|IEC-?\d+\w*(?:-\d+)*|"
                             r"EN-?\d+\w*(?:-\d+)*|JESD-?\w+|EIA-?\w+|RoHS\w*|REACH\w*|USB\d(?:\.\d)?\w?|IP\d\d\w?)")
 _DATE_WORD = re.compile(r"(?i)\d{1,2}[-.][a-z]{3,9}[-.]\d{2,4}|[a-z]{3,9}[-.]\d{1,2}[-.]\d{2,4}|\d{4}-\d{2}-\d{2}t[\d.:+-]*z?")
+_RAIL_WORD = re.compile(r"(?i)[AD]?V(?:DD|CC|EE|BAT|BUS|SYS|IO|REF|IN|OUT)[A-Z]{0,3}_?\d{1,2}[PV]\d{1,2}[A-Z]{0,3}"
+                        r"(?:_[A-Z]+\d?)*")                       # a supply's name with its voltage: 'VDD3P3_RTC'
 _UUID_WORD = re.compile(r"(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,}")
 
 
@@ -2307,8 +2309,8 @@ def _unread_part_number(header, cell, taken=(), elsewhere=(), mouser=False, make
     token is asked:
       * any column: _part_number_shape (6+ characters, 2 letters, 2 digits, no value / size / package), or 8+ digits
         and nothing else (Wurth 865080540001); never a describing token (_spec_token with real units: 'X7R-50V',
-        'RES-0603-10K'), a standard ('AEC-Q200'), a file name, a date or a UUID, nor, in a cell of three or more
-        words, a designator, pin or signal (_ref_token: 'see U12-pin4 and AN4545');
+        'RES-0603-10K'), a standard ('AEC-Q200'), a supply's name ('VDD3P3'), a file name, a date or a UUID,
+        nor, in a cell of three or more words, a designator, pin or signal (_ref_token: 'see U12-pin4 and AN4545');
       * a column whose header names a part or order number (_PN_HEADER; also a distributor's name, 'IPN',
         '...nummer'): also a code of 4+ characters with a letter and a digit ('T491A'), digits with dashes or
         dots (6+ digits: '100-00123'), and 5+ digits alone.
@@ -2343,7 +2345,7 @@ def _unread_part_number(header, cell, taken=(), elsewhere=(), mouser=False, make
         if len(t) < 4 or len(t) > 60 or t.upper() in taken:
             continue
         if _UUID_WORD.fullmatch(t) or _DATE_WORD.fullmatch(t) or _STANDARD_WORD.fullmatch(t) or _FILE_WORD.fullmatch(t) \
-                or _LCSC_CODE.fullmatch(t):
+                or _LCSC_CODE.fullmatch(t) or _RAIL_WORD.fullmatch(t):
             continue
         if _order_code(t, dist_header, mouser) and not HOLD_ORDER_CODES:
             continue

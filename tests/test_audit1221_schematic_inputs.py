@@ -183,6 +183,17 @@ def test_ordinary_fields_hold_nothing_and_split_nothing_needlessly(tmp_path):
 
 
 @lite
+def test_a_supply_name_in_a_note_is_no_part_number(tmp_path):
+    for rail in ("VDD3P3", "VDD3P3_RTC", "VDD_1V8", "VCC3V3", "VCC3V3A", "VDDIO3P3", "AVDD1V8", "vin5v0", "VREF_3V0"):
+        _ready(tmp_path, [part("C1", "100nF", C06, {"Info": f"bypass {rail} pin 4"}), part("R1", "10k", R06, {"Info": rail})],
+               ["CAP-0603-100nF", "RES-0603-10k"], (as_csv, as_schdoc))
+    _ready(tmp_path, [part("C1", "100nF", C06, {"Info": "bypass VDD3P3 pin 4"})], ["CAP-0603-100nF"])
+    for number in ("VCC1-B3B-20M480", "VBUS05A1-SD0", "VREF3025", "V12P10-M3", "VSS10P4", "VDRM3V3AB", "AVE106M16"):
+        for text in (number, f"{number} here"):                                                       # parts, or like one
+            _held(tmp_path, [part("C1", "100nF", C06, {"Info": text})], "reads like a part number", (as_csv, as_schdoc))
+
+
+@lite
 def test_a_very_long_field_holds_and_is_not_searched(tmp_path):
     for write in SCHEMATICS:
         lines = _read(write(tmp_path, [part("R1", "10k", R06, {"House Ref": "0603" * 10000})]))
