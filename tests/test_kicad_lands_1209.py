@@ -1038,7 +1038,7 @@ def test_read_confirmed_takes_a_plain_symbol_only_after_its_own_holds(monkeypatc
 def test_put_datasheet_hands_the_plain_symbol_to_the_release_check():
     import inspect
     src = inspect.getsource(L.Run.put_datasheet)
-    call = "plain=self.plain_symbol(st, res, job, got) if PLAIN_SYMBOL_RELEASE else None"
+    call = "self.plain_symbol(st, res, job, got) if PLAIN_SYMBOL_RELEASE else None"
     assert call in src and src.index("self.series_land_agrees(st, res, job)") < src.index(call), \
         "put_datasheet must pass plain_symbol to read_confirmed, after the series land check, only while switched on"
 

@@ -2001,6 +2001,22 @@ def _pad_table_pins(spec):
     return list(out.items()) or None
 
 
+def _table_thermal(spec):
+    """Does the read's own pad table draw the package's thermal pad, numbered pin_count + 1 beside pins 1 to pin_count
+    (role thermal, every pad numbered once)? Its pin table row is then the pad's, as exposed_pad's is (Cree XP-E2: cathode
+    1, anode 2, the centre pad 3)."""
+    n, t = spec.get("pin_count"), spec.get("pad_table")
+    if not isinstance(n, int) or not isinstance(t, dict) or spec.get("exposed_pad") or spec.get("tab"):
+        return False
+    try:
+        from . import footprint_adv as FA
+        pads = [(str(q.get("number") or "").strip(), FA._role(q)) for q in FA._expand_table(t)]
+    except Exception:                                 # noqa: BLE001 -- a table too odd to expand names nothing
+        return False
+    pads = [p for p in pads if p[0] and p[1] in FA.PIN_ROLES]
+    return sorted(pads) == sorted([(str(i), "pin") for i in range(1, n + 1)] + [(str(n + 1), "thermal")])
+
+
 def read_pin_groups(res):
     """The leads a read joins with the exposed pad into one pad (joined_pins: a MOSFET's drain leads and its drain pad,
     as footprint_gen.joined lays them out) -> [[the lowest lead's number, the others..., the pad's]], or []. A land may
@@ -2500,13 +2516,22 @@ def body_on_holes(spec):
 NO_NET = re.compile(r"^(|~|-|n\.?\s*c\.?|n/c|d\.?n\.?c\.?|n\.?u\.?|nc\d*|no\s*connect.*|reserved|rsvd)$", re.I)
 
 
+# a name that says what the pin belongs to, not its net: the two ends of a crystal, a coil or a winding, printed alike
+# ("#1, #3: X'tal"), are never one net
+ELEMENT_NAME = re.compile(r"^(?:x['\u2019`]?tal|crystal|quartz|resonator|coil|winding|heater|motor|antenna|speaker|buzzer|piezo|"
+                          r"thermistor|ntc|ptc|resistor|inductor|capacitor|element|terminals?|contacts?|electrodes?|"
+                          r"leads?|pins?|pads?|i/?o|input\s*/\s*output)(?:[\s_-]+(?:terminals?|pins?|units?|connections?|"
+                          r"electrodes?|elements?|ends?))?$", re.I)
+
+
 def same_net_from_pins(pins, groups=None):
     """Pad groups on one net: the given same_net groups plus pins that share a name in the pin table (VIN on 1, 2 and
-    the paddle 26). NC / DNC / reserved pins are never joined. Groups that share a pad are merged."""
+    the paddle 26). NC / DNC / reserved pins are never joined, nor the two ends of one element (ELEMENT_NAME: a
+    crystal's pads both printed "X'tal"). Groups that share a pad are merged."""
     by = {}
     for p in pins or []:
         nm = str(p.get("name") or "").strip()
-        if not NO_NET.match(nm) and nm != str(p.get("num")):
+        if not NO_NET.match(nm) and not ELEMENT_NAME.match(nm) and nm != str(p.get("num")):
             by.setdefault(nm, set()).add(str(p["num"]))
     out = [set(map(str, g)) for g in groups or []] + [g for g in by.values() if len(g) > 1]
     merged = []
@@ -2529,7 +2554,8 @@ def supported_nets(pins, groups):
     kept, dropped = [], []
     for g in groups or []:
         names = {name[str(n)] for n in g if str(n) in name}
-        ok = len(names) == 1 and not NO_NET.match(next(iter(names))) and next(iter(names)) != ""
+        one = next(iter(names)) if len(names) == 1 else ""
+        ok = bool(one) and not NO_NET.match(one) and not ELEMENT_NAME.match(one)
         (kept if ok else dropped).append([str(n) for n in g])
     return kept, dropped
 
@@ -2590,6 +2616,31 @@ def _lead_numbers(spec):
     return {str(p.get("number")) for p in _listed(spec)}
 
 
+THT_PITCH_MAX = 30           # mm: the widest lead spacing of a board part's own row (a 7.62 mm relay, a 27.5 mm film cap)
+
+
+def _drilled_pitch(spec):
+    """Is the read's pitch a spacing of its own drilled pads? The 5 mm limit is for a surface part's row: a TO-247's
+    leads are 5.44 mm apart, a buzzer's 6.5, a relay's 7.62. Every numbered pad must be a through-hole one and two of them must
+    stand exactly that far apart in one line, so a pitch in another unit than its pad table still fails."""
+    e, t = spec.get("pitch"), spec.get("pad_table")
+    num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
+    if not num(e) or not isinstance(t, dict):
+        return False
+    try:
+        from . import footprint_adv as FA
+        rows = [q for q in FA._expand_table(t) if isinstance(q, dict)]
+    except Exception:                                 # noqa: BLE001 -- a table too odd to expand shows no spacing
+        return False
+    rows = [q for q in rows if q.get("number") not in (None, "")]
+    if len(rows) < 2 or not all(num(q.get("x")) and num(q.get("y")) and (q.get("type") == "tht" or num(q.get("drill"))
+                                                                               and q["drill"] > 0) for q in rows):
+        return False
+    return any(abs(math.hypot(a["x"] - b["x"], a["y"] - b["y"]) - e) < 0.02
+               and min(abs(a["x"] - b["x"]), abs(a["y"] - b["y"])) < 0.02
+               for i, a in enumerate(rows) for b in rows[i + 1:])
+
+
 def sanity(spec, review, evidence=""):
     spec = F.qfp_frame(spec)[0]                       # a QFP's body in footprint_gen's frame, however the read named it
     t, n, e = spec.get("package_type"), spec.get("pin_count"), spec.get("pitch")
@@ -2624,7 +2675,7 @@ def sanity(spec, review, evidence=""):
     bl = g("body_length")
     if bl and bl[2] < 0.35:
         review.append(f"body_length: {bl[2]} mm is implausibly small (inch values labelled mm?)")
-    if e is not None and not 0.2 <= e <= 5:
+    if e is not None and not 0.2 <= e <= (THT_PITCH_MAX if _drilled_pitch(spec) else 5):
         review.append(f"pitch: {e} mm is implausible (unit mislabelled?)")
     b = g("terminal_width")
     review.extend(_body_and_lead(spec, t, bl, g("body_width"), b))
@@ -3347,7 +3398,10 @@ def check_pins(spec, ext, review, no_pin=()):
             listed = set()                            # only where the part says so (DIP-8-N6, DIP-7, "pin 6 removed")
     ep = spec.get("exposed_pad")
     epn = str(ep["number"]) if isinstance(ep, dict) and ep.get("number") not in (None, "") else None
-    want = listed if len(listed) == n and not ep and not spec.get("tab") else \
+    if not ep and not listed and _table_thermal(spec):   # the pad table draws the thermal pad itself, numbered next
+        ep, epn = {}, str(n + 1)
+        listed = {str(i) for i in range(1, n + 1)}
+    want = listed if len(listed) == n and not ep and not epn and not spec.get("tab") else \
         listed | {epn} if epn and len(listed) == n and not spec.get("tab") else \
         {str(i) for i in range(1, n + 1)} | ({str(n + 1)} if ep else set())
     jn = F.joined(spec)
@@ -3356,7 +3410,7 @@ def check_pins(spec, ext, review, no_pin=()):
     key = lambda s: (not s.isdecimal(), int(s) if s.isdecimal() else 0, s)
     miss, extra = sorted(want - set(nums) - set(no_pin), key=key), sorted(set(nums) - want, key=key)
     if miss:
-        review.append(f"symbol: pins missing {miss} (expected 1..{n}{' + EP ' + str(n + 1) if spec.get('exposed_pad') else ''})")
+        review.append(f"symbol: pins missing {miss} (expected 1..{n}{' + EP ' + str(n + 1) if spec.get('exposed_pad') or epn else ''})")
     if extra:
         review.append(f"symbol: pins not on the footprint {extra}")
 
@@ -3367,7 +3421,7 @@ def check_pins(spec, ext, review, no_pin=()):
 # 2.28: the DPAK / D2PAK lead pitch as ST prints it (STD25NF20, e 2.28 typ); 2.29 sits 0.01 away, past the tolerance,
 # so a correct read was sent back for a wider one (free 30-part batch 2026-12-12)
 STD_PITCH = (0.3, 0.35, 0.4, 0.5, 0.635, 0.65, 0.75, 0.8, 0.95, 1.0, 1.1, 1.25, 1.27, 1.5, 1.7, 1.778, 1.9, 2.0, 2.28, 2.29, 2.3,
-             2.5, 2.54, 2.6, 3.0, 3.5, 3.81, 3.96, 4.5, 5.0, 5.08, 6.5)
+             2.5, 2.54, 2.6, 3.0, 3.5, 3.81, 3.96, 4.5, 5.0, 5.08, 6.5, 5.44, 5.45, 7.5, 7.62, 10.0, 10.16)
 FAMILY_CODES = re.compile(r"(T?SOT|SSOT|SuperSOT|SOD|TO|DO|SC|SMA|SMB|SMC|D?PAK|DO-?\d+)\d*", re.I)   # first number is the outline, not pins
 # package_type -> (pitch mm range or None, longest body side mm range, pin_count range). A family the schema gains
 # later (BGA, connectors, ...) has no entry: it gets the generic checks and an info line saying so.
@@ -3504,6 +3558,39 @@ def _lead_box(pads, tabbed):
     return (max(xs) - min(xs), max(ys) - min(ys)) if xs else None
 
 
+RING_MIN = 0.25              # mm of copper round a hole (KiCad's smallest: TO-92's 0.15 is the lead's side, 0.375 the other)
+
+
+def _same_holes(ref, mine):
+    """Is a read's drilled land the table's by its holes? Every pad of both has a hole, the pads carry the same numbers
+    and, drawn from pad 1 at one of the four turns (never mirrored), every hole stands within 0.15 mm of the table's,
+    is no more than 0.3 mm smaller and 0.6 mm larger, and keeps RING_MIN of copper all round. KiCad draws a TO-247's
+    pads as 2.5 x 4.5 mm ovals and the maker as 2.46 mm rings on the same holes: the copper's outline says nothing
+    about the package there, the holes do. The read's own pads must not be far over the table's either (twice)."""
+    ref, mine = list(ref or ()), list(mine or ())
+    if len(ref) < 2 or len(ref) != len(mine) or not all(p.get("drill") for p in ref + mine):
+        return False
+    a, b = {str(p["num"]): p for p in ref}, {str(p["num"]): p for p in mine}
+    if "1" not in a or set(a) != set(b) or len(a) != len(ref):
+        return False
+    for n, p in b.items():
+        hole, want = p["drill"], a[n]["drill"]
+        if not -0.3 <= min(hole) - min(want) <= 0.6 or max(hole) - max(want) > 0.6 or \
+                min(p["w"], p["h"]) - max(hole) < 2 * RING_MIN - 1e-6 or \
+                max(p["w"], p["h"]) > 2 * max(a[n]["w"], a[n]["h"]):
+            return False
+    for turn in range(4):
+        far = 0.0
+        for n, p in b.items():
+            x, y = p["x"] - b["1"]["x"], p["y"] - b["1"]["y"]
+            for _ in range(turn):
+                x, y = -y, x
+            far = max(far, abs(x - a[n]["x"] + a["1"]["x"]), abs(y - a[n]["y"] + a["1"]["y"]))
+        if far <= 0.15:
+            return True
+    return False
+
+
 def std_copper(spec, rep):
     """(the table land's lead copper box, the read's) when the read names a package of the checked standard table and
     the lead pads built from it are far from that package's: a side of the box around their copper over 0.75 mm and
@@ -3517,6 +3604,8 @@ def std_copper(spec, rep):
         if name not in SP.packages():
             return None
         tabbed = bool(spec.get("tab"))
+        if _same_holes(SP.build(name)[1].get("pads"), rep.get("pads")):
+            return None                               # a drilled land: the same holes, the maker's own rings
         ref, mine = _lead_box(SP.build(name)[1].get("pads") or [], tabbed), _lead_box(rep.get("pads") or [], tabbed)
     except Exception:                                 # no table, or its entry does not build: nothing to compare with
         return None
@@ -3564,6 +3653,8 @@ def std_pads(spec, rep):
         std = SP.build(name)[1].get("pads") or []
         ref = {str(p["num"]): p for p in std}
         mine = {str(p["num"]): p for p in rep.get("pads") or []}
+        if _same_holes(std, rep.get("pads")):         # the maker's rings on the package's holes
+            return None
         if not ref or set(ref) != set(mine) or len(ref) != len(std) or _tab_land(std) or _tab_land(rep.get("pads") or []):
             return None
         mine = SP.as_drawn(name, mine)                # a through-hole land is KiCad's from pad 1: the read's from there too
@@ -3688,6 +3779,25 @@ def _pitch_shift(spec, name_pitch):
     return abs(name_pitch - e) * max(per - 1, 1) / 2
 
 
+def _body_turned(spec, named):
+    """A no-lead body built the other way round than the read's own package name states it: 'LGA-14_3x2.5mm' read with
+    body_length 2.5 and body_width 3.0, the drawing's letters L and W copied as they stand. The name's first number is
+    the side across the left and right rows (all 45 oblong no-lead lands of the standard table have it so), which is
+    body_length here, and a body turned 90 degrees under its pads puts every row at the wrong distance: each number is
+    right on its own, both of an assistant's reads copy the same letters, and rows of 4 and 3 pads fit either way
+    (LSM6DSOX 2026-12-22). -> the line, or None. A near-square body (under 0.2 mm) moves no pad past its lead."""
+    L, W = _nom(spec.get("body_length")), _nom(spec.get("body_width"))
+    if spec.get("package_type") != "qfn" or not named or not L or not W or spec.get("pad_table") \
+            or F.lead_land(spec):                     # (the maker's land places the pads, not the body)
+        return None
+    near = lambda a, b: abs(a - b) <= max(0.1, 0.03 * max(a, b))
+    if min(abs(L - W), abs(named[0] - named[1])) < 0.2 or not (near(L, named[1]) and near(W, named[0])):
+        return None
+    return (f"name {spec.get('name')} says the body is {named[0]:g} mm across the left and right pads and {named[1]:g} mm "
+            f"along them, the read gives {L:g} across and {W:g} along: {TOO_FAR} as they stand (the body would lie turned 90 "
+            "degrees under its pads; check which side the drawing puts the left and right pads on)")
+
+
 def self_check(spec, ext, review, package=None):
     """Compare what the model read with what its own package name says and with the family's usual range.
     Disagreements go to review (prefixed 'self-check:'); returns info lines (what was and was not checked).
@@ -3712,7 +3822,7 @@ def self_check(spec, ext, review, package=None):
         add(f"name {spec['name']} says {f['count']} pins, pin_count is {n}")
     pins = [p["num"] for p in ext.get("pins", [])]
     if n is not None and pins:
-        sig = len(set(pins)) - (1 if spec.get("exposed_pad") and str(n + 1) in pins else 0)
+        sig = len(set(pins)) - (1 if (spec.get("exposed_pad") or _table_thermal(spec)) and str(n + 1) in pins else 0)
         if sig != n and sig != n + tab:
             add(f"pin table lists {sig} signal pins, pin_count is {n}")
     if f["ep"] and not spec.get("exposed_pad"):
@@ -3737,6 +3847,9 @@ def self_check(spec, ext, review, package=None):
         far = any(abs(x - y) > max(0.5, 0.25 * max(x, y)) for x, y in zip(sorted(f["body"]), sorted(body)))
         add(f"name says body {f['body'][0]:g}x{f['body'][1]:g} mm, the drawing gives {body[0]:g}x{body[1]:g} mm"
             + (f": {TOO_FAR} (another row of the table, or a unit?)" if far else ""), "ds.too_far" if far else None)
+    turned = _body_turned(spec, f["body"])
+    if turned:
+        add(turned, "ds.too_far")
     coil = bool(INDUCTOR.search(f"{spec.get('name') or ''} {spec.get('description') or ''} "
                                 f"{ext.get('symbol_description') or ''}"))
     if f["code_body"] and len(body) == 2 and all(f["code_body"]) and _far_body(f["code_body"], body, coil):
@@ -3782,6 +3895,15 @@ def self_check(spec, ext, review, package=None):
     return info
 
 
+def _same_case(table, page):
+    """A neighbour page's table may be this outline's (ST prints it under the figure, on the next page), but not when
+    both pages print their own case number and none is the same: onsemi's CASE 846B page follows CASE 489AA's, and D is
+    a lead there and the body here (NLAS4684 2026-12-22). A page with no case number says nothing."""
+    cases = table.get("cases") or {}
+    here, there = set(cases.get(page) or ()), set(cases.get(table["page"]) or ())
+    return not here or not there or bool(here & there)
+
+
 def table_check(pkg, tables, offset, review):
     """The model's dimensions against the dimension tables read in code (ds_route.dim_tables): matched by the
     drawing's symbol (label) on the page the model cited, else the page after or before it (ST prints the table under
@@ -3804,7 +3926,7 @@ def table_check(pkg, tables, offset, review):
         pg = _pg(d.get("page"), offset)
         hit = None
         for q in ((pg, pg + 1, pg - 1) if isinstance(pg, int) else ()):
-            hit = next((t for t in by_page.get(q, []) if lab in t["rows"]), None)
+            hit = next((t for t in by_page.get(q, []) if lab in t["rows"] and (q == pg or _same_case(t, pg))), None)
             if hit:
                 break
         k_mm = TO_MM.get(d.get("unit") or "mm")
@@ -4242,6 +4364,54 @@ def numbering_note(u):
     return before is not None
 
 
+ROW_END = re.compile(r"(?:pin|pad)[\s-]*(?:no\.?\s*)?1\s+(?:position|location|place|end|side)\b", re.I)
+
+
+def row_end_note(spec, u):
+    """Does an unresolved entry only ask at which END of a single row pin 1 sits, of a land where that is no question of
+    copper? One straight row of pads alike in size and spacing, numbered 1 to N in order, is the same land turned half
+    round when it is numbered from the other end (VEML7700, side view: four 0.7 x 1.4 mm pads 1.27 mm apart). Nothing
+    else may fix a direction: no other pad or hole, no body box in the pad table, and the pads on the row's own line. The entry must
+    name pin 1's position and no other field, place or doubt (a bracketed remark that the pads carry no numbers may
+    follow)."""
+    from . import footprint_adv as FA
+    t = spec.get("pad_table") if isinstance(spec.get("pad_table"), dict) else None
+    text = str(u or "").strip()
+    if not t or t.get("body") or t.get("outline") or not ROW_END.match(text):
+        return False
+    if re.search(r"\b(?:order|sequence|revers|mirror|bottom|which\s+(?:row|side)|spacing|pitch|size|width|length|polarity)", text, re.I):
+        return False                                  # (the order itself, or another number, is not known)
+    try:
+        rows = FA._expand_table(t)
+        num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
+        if len(rows) < 3 or len(rows) != spec.get("pin_count") or any(
+                q.get("polygon") or q.get("rotation") or q.get("drill") or FA._role(q) != "pin"
+                or not all(num(q.get(k)) for k in ("x", "y", "w", "h")) for q in rows):
+            return False
+        rows = sorted(rows, key=lambda q: int(str(q["number"])))
+        if [str(q["number"]) for q in rows] != [str(i + 1) for i in range(len(rows))] or \
+                len({(round(q["w"], 4), round(q["h"], 4), str(q.get("shape") or "rect")) for q in rows}) != 1:
+            return False
+    except Exception:                                 # noqa: BLE001 -- a table too odd to read: the entry stands
+        return False
+    steps = {(round(b["x"] - a["x"], 3), round(b["y"] - a["y"], 3)) for a, b in zip(rows, rows[1:])}
+    return len(steps) == 1 and (0.0 in next(iter(steps))) and next(iter(steps)) != (0.0, 0.0)
+
+
+def settle_row_end(spec, review):
+    """Take a single row's 'pin 1 position' entry (row_end_note) out of the read's unresolved list, with a line that
+    says so: held for it, the land could not be built although either answer builds the same copper."""
+    rest = [u for u in spec.get("unresolved") or [] if not row_end_note(spec, u)]
+    if len(rest) == len(spec.get("unresolved") or []):
+        return
+    if rest:
+        spec["unresolved"] = rest
+    else:
+        del spec["unresolved"]
+    review.append("pin 1's end of the row is not marked on the land drawing: the pads are one row alike, numbered in order, "
+                  "so the land is the same turned half round; check which way the part faces on the board")
+
+
 def polarity_marks(spec, ext):
     """What a read says that makes its two terminals not interchangeable -> the list of what was found ([]: nothing).
     The read's own polarity fields (polarized, a pin 1 side, a pin 1 pad of its own size), and POLARITY_SAID in its
@@ -4385,6 +4555,7 @@ def process(ext, part, datasheet, model=MODEL, offset=0, msg=None, n_sent=None, 
         table_check(ext["package"], tables, offset, review)
     spec, prov = to_spec(ext["package"], part, datasheet, model, offset, review)
     number_two_pads(spec, ext, two_pad, review)
+    settle_row_end(spec, review)
     basic_span(spec, review)
     dp = _depop_positions(spec, ext, review)
     if dp:
