@@ -108,6 +108,7 @@ def test_sec22_a_bom_the_librarian_never_checked_is_not_pushed(tmp_path, monkeyp
                       "params": {"name": "altium365_push", "arguments": {"bom": bom}}})["result"]
     assert r["isError"] and "the librarian has not run for it" in r["content"][0]["text"], r    # an assistant's too
     assert not _Nexar.made and not list((ws.root / "altium365").glob("*"))
+    assert "exist" not in next(t for t in M.TOOLS if t["name"] == "altium365_plan")["description"]
 
     _quiet(ws.librarian_run, bom, ["standard"])                # checked now: the released part goes, the held one stays
     assert {i["name"]: i["status"] for i in ws.altium365_plan(bom)["items"]} == {RELEASED: "ready", HOLDS: "held"}
@@ -116,36 +117,6 @@ def test_sec22_a_bom_the_librarian_never_checked_is_not_pushed(tmp_path, monkeyp
         assert got == {RELEASED: "release", HOLDS: "skip"}, got
     [nx] = _Nexar.made
     assert nx.released == [RELEASED] and not [n for n in nx.uploaded if "B130LAW" in n or "SOD-323" in n], vars(nx)
-
-
-@lite
-def test_sec22_altium_files_step_builds_only_what_the_librarian_released(tmp_path):
-    ws, bom = _workspace(tmp_path / "ws", run=False)
-    _quiet(ws.triage, bom)
-    assert "the librarian has not run for it" in _refused(ws.build_altium_models, bom)
-    assert not _names(ws.models, ".PcbLib", ".SchLib")   # nothing written: none of it was checked
-    _quiet(ws.librarian_run, bom, ["standard"])
-    r = _quiet(ws.build_altium_models, bom)[0]
-    assert r["footprints"] == ["R_0603_1608Metric"] and (ws.models / "PcbLib/R_0603_1608Metric.PcbLib").is_file(), r
-
-
-@lite
-def test_sec22_altium_files_step_leaves_a_held_part_s_footprint_out(tmp_path):
-    """The held part's footprint is in the person's KiCad library too (the step converts those)."""
-    lib = tmp_path / "kicad" / "Mine.pretty"
-    lib.mkdir(parents=True)
-    src = next(LIBS.rglob("R_0603_1608Metric.kicad_mod")).read_text(encoding="utf-8")
-    (lib / "SOD-323.kicad_mod").write_text(src.replace("R_0603_1608Metric", "SOD-323"), encoding="utf-8")
-    from ecadlib.app import Workspace
-    ws = Workspace(tmp_path / "ws", [str(LIBS), str(lib.parent)], providers=[], offline=True)
-    bom = ws.save_upload("board.csv", (HEAD + GOOD + HELD).encode())
-    _quiet(ws.librarian_run, bom, ["standard"])
-    st = {i["name"]: i for i in _items(_folder(ws, bom) / "plan.json")}
-    assert st[RELEASED]["status"] == "ready" and st[HOLDS]["status"] == "held", st
-    r = _quiet(ws.build_altium_models, bom)[0]
-    assert r["footprints"] == ["R_0603_1608Metric"], r
-    assert [s for s in r["skipped"] if s.startswith("SOD-323") and "B130LAW is held" in s], r["skipped"]
-    assert not _names(ws.models, "SOD-323"), _names(ws.models, "SOD-323")
 
 
 # ------------------------------------------------------------------ U5: altium-pkg on a run's folder
@@ -662,23 +633,6 @@ def test_altium_native_write_on_a_run_leaves_held_parts_out(tmp_path):
     shutil.copytree(run / "models", tmp_path / "copy")                       # a library folder that is no run: all of it
     _cli("altium-native", "write", tmp_path / "copy")
     assert "B130LAW" in (tmp_path / "copy/ecadlib_build.txt").read_text(encoding="utf-8-sig")
-
-
-@lite
-def test_altium_files_step_says_how_the_parts_themselves_go(tmp_path):
-    """altium-pkg and `altium365 plan` do not take altium_models/: the page and the tool's answer say what does. A land the
-    rules renamed in the plan (IPC-7351 names) is still the released part's."""
-    from ecadlib import mcp_server as M
-    ws, bom = _workspace(tmp_path / "ws", run=False)
-    (ws.root / "ecadlib.toml").write_text('[naming]\nfootprint = "ipc7351"\n', encoding="utf-8")
-    _quiet(ws.librarian_run, bom, ["standard"])
-    [land] = {i["footprint"]["ref"] for i in _items(_folder(ws, bom) / "plan.json") if i["status"] == "ready"}
-    assert land != "R_0603_1608Metric", land
-    r = M.call_tool(ws, "build_altium_models", {"bom": bom})
-    assert r["footprints"] == ["R_0603_1608Metric"] and "export the DbLib or push to Altium 365" in r["next"], r
-    page = (Path(M.__file__).parent / "ui/static/index.html").read_text(encoding="utf-8")
-    assert "esc(r.next)" in page and "to place the parts, use Export DbLib or Altium 365" in page
-    assert "exist" not in next(t for t in M.TOOLS if t["name"] == "altium365_plan")["description"]
 
 
 # ------------------------------------------------------------------ released before, fails the release check now (review 6, B)

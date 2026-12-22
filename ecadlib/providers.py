@@ -15,7 +15,6 @@ against the live sites every week):
   * LCSCSearch   - the same through jlcsearch (community parts index) + LCSC's product page JSON, when JLCPCB's
                    search refused or found nothing
   * EasyEDA      - GET component JSON by LCSC number; the only free source of ready symbol / footprint / 3D data
-Stubs (document auth, raise NotConfigured without keys): SnapMagic, SamacSys (no self-serve public API).
 All response bodies are untrusted: parsed as JSON only, fields read defensively."""
 import json, re, time, unicodedata
 from dataclasses import dataclass, field
@@ -811,16 +810,6 @@ class LCSCSearch(Provider):
 LCSC_SEARCHES = (JLCPCBSearch, LCSCSearch)
 
 
-# ------------------------------------------------------------------ authenticated distributor / CAD stubs
-class _Stub(Provider):
-    docs = ""
-
-    def lookup(self, line):
-        if not self.configured():
-            raise NotConfigured(f"{self.name}: set {', '.join(self.env)} ({self.auth})")
-        raise NotImplementedError(f"{self.name}: credentials present but client not implemented in prototype. {self.docs}")
-
-
 def lcsc_sku(text):
     """'C2040' from an LCSC SKU or product link, '' when it is not one."""
     m = re.search(r"(?<![A-Za-z0-9])(C\d{3,9})(?![0-9])", str(text or ""))
@@ -984,21 +973,11 @@ class Nexar(_Official):
         return tok
 
 
-class SnapMagic(_Stub):
-    name, env = "snapmagic", ("SNAPMAGIC_API_TOKEN",)
-    auth = "SnapMagic (ex-SnapEDA) partner API token - no self-serve public API; CAD downloads need a user login"
-    docs = "Partner/enterprise API by agreement; otherwise manual download from snapeda.com."
-
-
-class SamacSys(_Stub):
-    name, env = "samacsys", ("SAMACSYS_USERNAME", "SAMACSYS_PASSWORD")
-    auth = "componentsearchengine.com account; access is via Library Loader / partner API, no documented public REST"
-    docs = "Library Loader desktop app or supplier-embedded (Mouser/RS 'ECAD model') links."
-
-
 # official APIs first, the unofficial EasyEDA route after them (JLCPCB search before EasyEDA: it finds the LCSC number
 # EasyEDA is keyed by). This order is also what "every built-in" means (the web UI / MCP workspace's triage default).
-ALL = [Nexar, DigiKey, Mouser, JLCPCBSearch, LCSCSearch, EasyEDA, SnapMagic, SamacSys]
+ALL = [Nexar, DigiKey, Mouser, JLCPCBSearch, LCSCSearch, EasyEDA]
+# names an older ecadlib listed without a client behind them (no public API): left out of an old [providers] order, said once
+REMOVED = {"snapmagic", "samacsys"}
 # what triage / the librarian ask when neither --providers nor [providers] order says: the official APIs first (each
 # is skipped with a "not configured" note until its key is set), then the unofficial EasyEDA route
 DEFAULT_ORDER = "nexar,digikey,mouser,jlcpcb_search,lcsc_search,easyeda"

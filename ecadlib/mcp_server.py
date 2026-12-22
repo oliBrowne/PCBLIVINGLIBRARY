@@ -237,10 +237,6 @@ TOOLS = [
                      "properties": {"bom": {"type": "string"}, "part": {"type": "string", "description": "only this part"},
                                     "status": {"type": "string", "description": "only parts with this status (ready, held, "
                                                                                  "awaiting_approval)"}}}},
-    {"name": "build_altium_models",
-     "description": "Write Altium .PcbLib files for a BOM's footprints found in the KiCad libraries, plus generic "
-                    "Resistor/Capacitor .SchLib symbols, into altium_models/.",
-     "inputSchema": {"type": "object", "required": ["bom"], "properties": {"bom": {"type": "string"}}}},
     {"name": "altium365_plan",
      "description": "Plan an Altium 365 release for a BOM: one managed component per part of the librarian's plan, "
                     "ready when it passed the release check. Sends nothing. Long plans come in pages (offset / limit).",
@@ -1054,8 +1050,6 @@ def call_tool(ws, name, args, progress=None):
             want = {k: str(args[k]).strip().lower() for k in ("part", "status") if args.get(k)}
             r["parts"] = [p for p in r["parts"] if all(str(p[k]).lower() == v for k, v in want.items())]
             return r
-        if name == "build_altium_models":
-            return ws.build_altium_models(args["bom"])
         if name == "altium365_plan":
             r = ws.altium365_plan(args["bom"])
             r["items"] = [{k: i[k] for k in ("name", "folder", "status", "symbol", "footprint")} for i in r["items"]]

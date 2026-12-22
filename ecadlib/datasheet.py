@@ -234,13 +234,13 @@ def settings(rules=None):
 def download_ways(cfg):
     """[datasheet] download (ECADLIB_DOWNLOAD for one run) as PdfStore takes it: "auto", "plain" or a list of ways.
     Raises DatasheetError for a way there is not."""
-    from . import pdf_fetch as PF
+    from . import pdf_fetch as PF, rules as RU
     env = os.environ.get("ECADLIB_DOWNLOAD", "").strip()
     dl = env or cfg.get("download")
     dl = "auto" if dl is None else dl
     if isinstance(dl, str) and dl not in ("auto", "plain"):
-        dl = [w.strip() for w in dl.split(",") if w.strip()]
-        bad = [w for w in dl if w not in PF.TIERS]
+        dl = RU.without_browser_way([w.strip() for w in dl.split(",") if w.strip()], "ECADLIB_DOWNLOAD")
+        bad = [] if dl == "auto" else [w for w in dl if w not in PF.TIERS]
         if bad:
             raise DatasheetError(f"{'ECADLIB_DOWNLOAD' if env else '[datasheet] download'}: {', '.join(bad)} is not a way "
                                  f"to download: use auto, plain or a comma list of {', '.join(PF.TIERS)}")
@@ -6028,11 +6028,9 @@ class PdfStore:
         self.pages = {}                               # product page link -> (its HTML, where it was served from), as
                                                       # followed to the PDF this run (page_html)
         self.fns = {"headers": lambda url, part: PF.headers_get(url, timeout=self._headers_s()),
-                    "impersonate": lambda url, part: self._tool("impersonate").get(url),
-                    "browser": lambda url, part: self._tool("browser").get(url),
+                    "impersonate": lambda url, part: PF.shared().get(url),       # one session per process, not one per reader
                     "handoff": lambda url, part: self.handoff.get(url, part)}
-        self.missing = {"impersonate": None if PF.impersonate_available() else f"not installed ({PF.INSTALL})",
-                        "browser": None if PF.playwright_available() else f"not installed ({PF.INSTALL})"}
+        self.missing = {"impersonate": None if PF.impersonate_available() else f"not installed ({PF.INSTALL})"}
 
     def _headers_s(self):
         """The headers way's read timeout: short when a stronger way follows it (a site that stalls a script's TLS
@@ -6042,10 +6040,6 @@ class PdfStore:
         if later is None:
             later = self.ways[self.ways.index("headers") + 1:] if "headers" in self.ways else []
         return PF.HEADERS_S if any(w != "handoff" and not self.missing.get(w) for w in later) else 60
-
-    def _tool(self, name):
-        from . import pdf_fetch as PF
-        return PF.shared(name)                        # one headless browser per process, not one per reader
 
     def _pace(self, url):
         """The per-host rate limit of the CachedHTTP passed in, for a request that does not go through it."""
@@ -6076,7 +6070,7 @@ class PdfStore:
         link = lambda base: lambda h: (lambda u: u if u and u not in (url, base) else None)(pdf_link(h, base))
         # ecadlib's own request refused (a reset, a stall) is tried once, with a shorter wait, when another way follows:
         # that way gets the site's answer at once (analog.com, molex.com: 65-186 s of tries before curl_cffi got it in
-        # 2 s). A link that lands on a home page or a site search goes on too: a browser can still reach the file there
+        # 2 s). A link that lands on a home page or a site search goes on too: another way can still reach the file there
         # (Skyworks); it is said to be gone once every way failed (_fetch)
         move_on = any(w != "handoff" and not self.missing.get(w) for w in ways)
         if not ways:
@@ -6399,14 +6393,13 @@ class PdfStore:
 class QuickStore(PdfStore):
     """PdfStore for a download nothing but a free check needs: the part must not wait for it. A part's downloads have
     BUDGET_S seconds together (budget()), each link is tried once, and a host that did not answer or refused, or a link
-    that gave no PDF, is not asked again in this run. No headless browser (it takes most of that time to open a page),
-    no Internet Archive, no person. Same folder as PdfStore: what is downloaded here serves every later read."""
+    that gave no PDF, is not asked again in this run. No Internet Archive, no person. Same folder as PdfStore: what is
+    downloaded here serves every later read."""
     BUDGET_S = 20
     WAIT_S = 10                                       # for an answer: a dead link leaves time for the next one
 
     def __init__(self, *a, **k):
         super().__init__(*a, **k)
-        self.ways = [w for w in self.ways if w != "browser"]
         self.dead, self.failed, self.until = {}, {}, None    # host -> why; link -> why
 
     def budget(self):

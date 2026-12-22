@@ -5,7 +5,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import quote
 
-from ecadlib import mcp_server as M
+from ecadlib import altium_lib as AL, mcp_server as M
 from ecadlib.app import Workspace
 from ecadlib.ui.server import make_handler
 
@@ -57,11 +57,11 @@ def test_workspace_flow():
 
         # no librarian plan for this BOM: nothing in it is checked, so nothing leaves the workspace (round 3, R-FX-3;
         # review 2026-12-21, SEC-22)
-        for step in (ws.build_altium_models, ws.altium365_plan, ws.export_dblib, lambda b: ws.altium365_push(b, "")):
+        for step in (ws.altium365_plan, ws.export_dblib, lambda b: ws.altium365_push(b, "")):
             expect(ValueError, step, rel, contains="the librarian has not run for it")
         quiet(ws.librarian_run, rel, ["standard"], offline=True)
-        m = quiet(ws.build_altium_models, rel)
-        assert {"Resistor", "Capacitor"} <= set(m["symbols"]) and "R_0603_1608Metric" in m["footprints"], m
+        for sym in (AL.resistor_symbol(), AL.capacitor_symbol()):       # symbols saved in the workspace's own pool
+            AL.write_schlib(ws.models / "SchLib" / f"{sym['name']}.SchLib", [sym])
         p = ws.altium365_plan(rel)
         ready = {i["name"] for i in p["items"] if i["status"] == "ready"}
         assert {"RES-0603-10k", "CAP-0402-100nF"} <= ready and p["total"] == 14, ready
@@ -196,13 +196,12 @@ def test_ui_server():
             st, e = call("POST", "/api/footprint/preview", {"spec": {"name": "x", "package_type": "qfn"}})
             assert st == 400 and e["error"], e
             # Altium actions: refused until the librarian has run, nothing is checked before that
-            for path in ("altium/models", "altium365/plan", "altium365/push", "export/dblib"):
+            for path in ("altium365/plan", "altium365/push", "export/dblib"):
                 st, e = call("POST", "/api/" + path, {"bom": bom})
                 assert st == 400 and "the librarian has not run" in e["error"], (path, e)
             st, e = call("POST", "/api/export/kicad", {"bom": bom, "install": True})   # the same for KiCad
             assert st == 400 and "librarian" in e["error"], e
             quiet(ws.librarian_run, bom, ["standard"], offline=True)
-            assert call("POST", "/api/altium/models", {"bom": bom})[0] == 200
             st, p = call("POST", "/api/altium365/plan", {"bom": bom})
             assert st == 200 and p["total"] == 14, p
             st, r = call("POST", "/api/altium365/push", {"bom": bom, "dry_run": True})
@@ -227,7 +226,7 @@ def test_mcp():
         call = lambda i, name, args: M.handle(ws, {"jsonrpc": "2.0", "id": i, "method": "tools/call",
                                                     "params": {"name": name, "arguments": args}})
         names = [x["name"] for x in M.handle(ws, {"id": 1, "method": "tools/list"})["result"]["tools"]]
-        assert {"triage_bom", "approve_footprint", "altium365_plan", "altium365_push", "build_altium_models"} <= set(names)
+        assert {"triage_bom", "approve_footprint", "altium365_plan", "altium365_push"} <= set(names)
         bom = str(Path("examples/sample_bom.csv").resolve())
         r = json.loads(quiet(call, 2, "triage_bom", {"bom": bom, "summary_only": True})["result"]["content"][0]["text"])
         assert "rows" not in r and len(r["needs_work"]) == sum(v for k, v in r["counts"].items() if not k.startswith(("in_library", "dnp"))), r

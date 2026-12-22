@@ -37,7 +37,7 @@ Into KiCad:
 
 Your rules and your library later on:
     ecadlib rules     check|show                  validate the rules file / print the defaults
-    ecadlib style     learn|show|direct|check|apply|export-dataset   learn your house style from your library + your direction
+    ecadlib style     learn|show|direct|check|apply   learn your house style from your library + your direction
     ecadlib dedupe    plan.json [--lib ...] [--merge]  duplicate parts, footprints and symbols
     ecadlib where-used --projects DIR... [--part X] [--plan plan.json]   which projects use which library part
     ecadlib upkeep    PLAN|BOM [--checks ...] [--apply]   weekly checks, only what is new, one report

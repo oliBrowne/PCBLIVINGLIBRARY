@@ -389,7 +389,7 @@ def test_doctor_on_a_fresh_install_warns_only_about_what_matters():
     d = _tmp()
     rep = DR.run(str(d / "ecadlib_workspace"), [], None, {"PATH": ""})
     warn = sorted(c["check"] for c in rep["checks"] if c["level"] != "OK")
-    # an optional extra this Python really lacks (curl_cffi / playwright without .[dev]) is a fair warning, not noise
+    # an optional extra this Python really lacks (pdfplumber without .[dev]) is a fair warning, not noise
     lacking = {f"optional {pip}" for mod, pip, _ in DR.OPTIONAL if importlib.util.find_spec(mod) is None}
     assert set(warn) <= {"key anthropic", "tool kicad-cli"} | lacking, warn
     hints = " ".join(c["hint"] for c in rep["checks"])
