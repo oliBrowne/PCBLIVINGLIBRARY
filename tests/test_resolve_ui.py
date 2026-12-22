@@ -196,7 +196,7 @@ def test_mcp_tools():
         assert len(body(1)["held"]) == 3
         fps = body(2)["candidates"]["footprint"]
         assert fps[0]["id"] == HDR and len(fps) <= 3, fps
-        assert body(3)["chosen"]["status"] == "ready" and "log" not in body(3)
+        assert body(3)["chosen"]["status"] == "held" and "log" not in body(3)      # built; a person releases it
         for i in (4, 5):                                   # with a name or without: asked of the person, not recorded
             r = resp[i]["result"]                          # (a tool error the model can read, not a protocol error)
             assert r["isError"] and "ecadlib confirm" in r["content"][0]["text"], resp[i]
