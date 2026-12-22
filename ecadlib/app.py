@@ -1850,7 +1850,9 @@ class Workspace:
         The Claude call costs money: it is made only with approved_usd, the amount the person approved of the quote
         a render_only run returns as "ai" (held to it as [agent.proof] max_cost_usd); without it ValueError."""
         from . import visual_check as VC
-        item = {"datasheet": datasheet, "pages": pages, "symbol": None}
+        from .confirm import caller                    # whose link it is: only the person's may point into their network
+        item = {"datasheet": datasheet, "pages": pages, "symbol": None,
+                "datasheet_from": datasheet and ("visual_check (an assistant's link)" if caller() else "visual_check")}
         try:
             p = self.inside(target)
         except ValueError:
@@ -1872,7 +1874,7 @@ class Workspace:
             if isinstance(ds, str) and ds.startswith("http"):
                 from . import datasheet as D
                 try:
-                    D.PdfStore(self.root / "http_cache", offline=True).fetch(ds, "visual_check")
+                    D.PdfStore(self.root / "http_cache", offline=True).fetch(ds, item["datasheet_from"])
                 except D.DatasheetError:
                     raise ValueError(f"offline: the datasheet {ds[:120]} was not downloaded before; run without "
                                      "--offline or pass a datasheet PDF in the workspace")

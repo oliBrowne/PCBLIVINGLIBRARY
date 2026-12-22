@@ -540,6 +540,37 @@ def test_a_bom_an_assistant_uploads_does_not_reach_into_the_persons_network(tmp_
     assert asked["the person"] and not asked["an assistant"], asked
 
 
+@lite
+def test_a_visual_check_asks_the_persons_network_only_for_a_link_the_person_gave(tmp_path, monkeypatch):
+    """It read the part's link from the plan as if the person had given it to the check, whoever's BOM it came from."""
+    import requests, shutil
+    from ecadlib.app import Workspace
+    monkeypatch.setattr(requests.sessions.Session, "send",
+                        lambda *a, **kw: (_ for _ in ()).throw(requests.ConnectionError("no network in this test")))
+    part = "RC0402FR-0710KL"
+    bom = f"Designator,Value,Footprint,Mfr. Part #,Manufacturer,Datasheet\nR1,10k,0402,{part},Yageo,{LAN}\n"
+    for who in ("person", "assistant"):
+        lan = _Lan(monkeypatch, {LAN: _pdf(f"{part} minutes of the board")})
+        ws = Workspace(tmp_path / who, [])
+        rel = ws.save_upload("a.csv", bom.encode()) if who == "person" else _run_over_mcp(ws, "upload_bom", {"filename": "a.csv", "content": bom})["bom"]
+        _run_over_mcp(ws, "librarian_run", {"bom": rel})
+
+        def seen(check):
+            shutil.rmtree(ws.root / "http_cache", ignore_errors=True)
+            n, proof = len(lan.asked), check()
+            assert bool(lan.asked[n:]) == bool(proof["images"]["datasheet"]), (lan.asked[n:], proof)
+            return bool(lan.asked[n:])
+        assert seen(lambda: ws.visual_check(part, render_only=True)) == (who == "person"), who      # the plan's link
+        assert seen(lambda: _run_over_mcp(ws, "visual_check", {"target": part, "render_only": True})) == (who == "person"), who
+        assert seen(lambda: ws.visual_check(part, datasheet=LAN, render_only=True))                 # one the person gives the check
+        assert not seen(lambda: _run_over_mcp(ws, "visual_check", {"target": part, "datasheet": LAN, "render_only": True}))
+    plan = next(ws.root.glob("librarian/*/plan.json"))                     # a part search's link is no more the person's
+    items = json.loads(plan.read_text(encoding="utf-8"))
+    items[0]["field_sources"]["ComponentLink2URL"] = OTHERS[0]
+    plan.write_text(json.dumps(items), encoding="utf-8")
+    assert not seen(lambda: ws.visual_check(part, render_only=True))
+
+
 # ------------------------------------------------------------------ SEC-9: a key, a token or a secret follows no redirect
 @contextlib.contextmanager
 def _servers(code):
