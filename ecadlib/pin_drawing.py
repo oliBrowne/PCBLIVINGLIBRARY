@@ -972,6 +972,141 @@ def two_row(nums, n):
     return out
 
 
+def five_row(nums):
+    """Whole five-lead outlines (SOT-23-5, SC-70-5) found by their numbering: 1, 2, 3 run along one line at one pitch,
+    and on a second line beside it 5 stands level with 1, 4 level with 3 and nothing level with 2. Single linkage
+    splits such a drawing when its body is wide for its pitch (AD8605: rows 53 pt apart at a 15 pt pitch). In an 8-,
+    14- or 16-pin outline 5 is not level with 1. A SOT-89-5 has the same pattern with other names: placed_names()
+    lets a group from here confirm only when its caption names the part's own package. -> [set of indexes]."""
+    by, out = {}, []
+    for i, w in enumerate(nums):
+        by.setdefault(w[0], []).append(i)
+    if any(str(k) not in by for k in range(1, 6)):
+        return []
+    pos = lambda i: (nums[i][1], nums[i][2])
+    for a in by["1"]:
+        for c in by["3"]:
+            d = (pos(c)[0] - pos(a)[0], pos(c)[1] - pos(a)[1])
+            ax = 0 if abs(d[0]) > abs(d[1]) else 1    # the axis the row runs along
+            pitch = abs(d[ax]) / 2
+            if pitch < 4.0 or abs(d[1 - ax]) > _across(pitch):
+                continue
+            at = lambda i, along, off: abs(pos(i)[ax] - along) <= 0.3 * pitch and abs(pos(i)[1 - ax] - off) <= _across(pitch)
+            row, mid = pos(a)[1 - ax], pos(a)[ax] + d[ax] / 2
+            two = [i for i in by["2"] if at(i, mid, row)]
+            if len(two) != 1:
+                continue
+            for e in by["5"]:
+                across = pos(e)[1 - ax]
+                if not max(4.0, 0.5 * pitch) <= abs(across - row) <= 8 * pitch or not at(e, pos(a)[ax], across):
+                    continue
+                four = [i for i in by["4"] if at(i, pos(c)[ax], across)]
+                lo, hi = sorted((row, across))
+                # another number on the outline's lines or between them: a bigger outline, or two run together
+                own = {a, two[0], c, e, *four}
+                more = [i for i in range(len(nums)) if i not in own and lo - _across(pitch) <= pos(i)[1 - ax] <= hi + _across(pitch)
+                        and min(pos(a)[ax], pos(c)[ax]) - 1.3 * pitch <= pos(i)[ax] <= max(pos(a)[ax], pos(c)[ax]) + 1.3 * pitch]
+                if len(four) == 1 and not more and own not in out:
+                    out.append(own)
+    return out
+
+
+def four_row(nums, n):
+    """Whole four-sided outlines (QFP, QFN) found by their numbering: 1 .. n/4 along one line at one pitch, then each
+    next quarter along a line turned a quarter turn counter-clockwise (a top view), every number level with the one
+    across from it. Single linkage splits the sides when the corner gaps are wide (ATSAMD21G18A: a 14 pt pitch, 54 pt
+    round a corner). A bigger package's first side does not turn after n/4. -> [set of indexes]."""
+    m = n // 4
+    if n % 4 or m < 4:
+        return []
+    by, out = {}, []
+    for i, w in enumerate(nums):
+        by.setdefault(w[0], []).append(i)
+    if any(str(k) not in by for k in range(1, n + 1)):
+        return []
+    pos = lambda i: (nums[i][1], nums[i][2])
+
+    def side(first, k, way, pitch):
+        """The line of m numbers from k (the word `first`) on, a pitch apart along `way`; None unless each is there once."""
+        line = [first]
+        ax = 0 if way[0] else 1
+        for j in range(k + 1, k + m):
+            want = pos(line[-1])[ax] + way[ax] * pitch
+            c = [i for i in by[str(j)] if abs(pos(i)[ax] - want) <= 0.3 * pitch
+                 and abs(pos(i)[1 - ax] - pos(first)[1 - ax]) <= _across(pitch)]
+            if len(c) != 1:
+                return None
+            line.append(c[0])
+        return line
+    for a in by["1"]:
+        for b in by["2"]:
+            d = (pos(b)[0] - pos(a)[0], pos(b)[1] - pos(a)[1])
+            ax = 0 if abs(d[0]) > abs(d[1]) else 1
+            pitch = abs(d[ax])
+            if pitch < 4.0 or abs(d[1 - ax]) > _across(pitch):
+                continue
+            way = tuple((1 if d[ax] > 0 else -1) if z == ax else 0 for z in (0, 1))
+            lines = [side(a, 1, way, pitch)]
+            while lines[-1] and len(lines) < 4:
+                k, end = len(lines) * m + 1, pos(lines[-1][-1])
+                turn = (-way[1], way[0])
+                # round the corner: on along this side and into the next, by no more than the body's own length
+                far = (m + 6) * pitch
+                c = [side(i, k, turn, pitch) for i in by[str(k)]
+                     if 0 < (pos(i)[0] - end[0]) * way[0] + (pos(i)[1] - end[1]) * way[1] < far
+                     and 0 < (pos(i)[0] - end[0]) * turn[0] + (pos(i)[1] - end[1]) * turn[1] < far]
+                c = [x for x in c if x]
+                lines.append(c[0] if len(c) == 1 else None)
+                way = turn
+            if not lines[-1]:
+                continue
+            level = all(abs(pos(p)[z] - pos(q)[z]) <= 0.3 * pitch for one, two, z in
+                        ((lines[0], lines[2], ax), (lines[1], lines[3], 1 - ax)) for p, q in zip(one, reversed(two)))
+            g = set().union(*lines)
+            if level and len(g) == n and g not in out:
+                out.append(g)
+    return out
+
+
+FIVE_LEAD = {"SOT23": "SOT23", "SOT25": "SOT23", "SOT753": "SOT23", "SC74": "SOT23", "SOT353": "SC70", "SC70": "SC70",
+             "SC88": "SC70", "SOT553": "SOT553", "SOT665": "SOT553"}      # one outline's names
+
+
+def five_codes(texts):
+    """The five-lead outlines package texts name, one name for each outline ('SOT25' and 'SOT-23-5' are SOT23); any
+    other small-outline name ('SOT89') as it stands. A family with no number ('SOT') names none."""
+    found = ((re.sub(r"^T(?=SOT)", "", f), n) for f, n in families(texts))
+    return {FIVE_LEAD.get(f + n, f + n) for f, n in found if n and re.search(r"(?:SOT|SC|TO)$", f)}
+
+
+def caption_codes(group, nums, words):
+    """The outlines the caption nearest to a drawing names (five_codes()), or an empty set when two captions that
+    differ stand about as near: whose drawing it is is then not told."""
+    pts = [nums[i][1:3] for i in group]
+    box = [min(p[0] for p in pts), min(p[1] for p in pts), max(p[0] for p in pts), max(p[1] for p in pts)]
+    near = []
+    for w in _spans(words):
+        codes = five_codes([w[0]]) if re.search(r"\d", w[0]) else set()
+        if codes:
+            dx = max(box[0] - w[4], w[3] - box[2], 0.0)
+            dy = max(box[1] - w[2], w[2] - box[3], 0.0)
+            near.append(((dx * dx + dy * dy) ** 0.5, codes, w))
+    near = [x for x in near if x[0] <= 90.0]
+    if not near:
+        return set()
+    # one caption may name two outlines side by side ('SOT25 / SOT353'): names a few letters apart on one line are one
+    runs = []
+    for d, codes, w in sorted(near, key=lambda x: (round(x[2][2] / 3), x[2][3])):
+        last = runs[-1] if runs else None
+        if last and abs(last[2][2] - w[2]) <= 3.0 and w[3] - last[2][4] <= 3 * max(w[5], 1.0):
+            runs[-1] = (min(d, last[0]), last[1] | codes, w if w[4] >= last[2][4] else last[2])
+        else:
+            runs.append((d, codes, w))
+    first = min(runs, key=lambda x: x[0])
+    said = [c for d, c, _ in runs if d <= 1.5 * first[0] + 10.0]
+    return first[1] if all(c & first[1] for c in said) else set()
+
+
 def _across(pitch):
     """How far a number may stand off its line: a narrow '1' and a wide '10' centred or set flush differ by a few
     points, never by a pin pitch."""
@@ -984,7 +1119,7 @@ def whole_drawings(nums, n, dual=False, quad=False):
       - the numbers up to n that stand together (drawings(): single linkage), unless the number n + 1 stands as near
         to them as they stand to each other: that may be a bigger package's drawing cut off at n (a 64-pin outline is
         no 48-pin one; a 16-pin outline's first row is no 8-pin part);
-      - two-row outlines found by their numbering (two_row()).
+      - two-row outlines found by their numbering (two_row()), or four-sided ones (four_row()) for a quad part.
     A single line 1..n stays a drawing (a single-row part, or a pin table's number column with the names beside it)
     unless n + 1 stands level with n across from it (_row_goes_on()).
     dual: the part's package is two-row, so a drawing on four sides is another package's (TI's RGY QFN beside its PW).
@@ -1021,8 +1156,7 @@ def _grouped(nums, n, dual=False, quad=False):
             whole.append(g)
         elif not _bigger(g, nums, n):
             cut.append(g)
-    if not quad:
-        whole += [g for g in two_row(nums, n) if g not in whole]
+    whole += [g for g in (four_row(nums, n) if quad else two_row(nums, n)) if g not in whole]
     return whole, [g for g in cut if g not in whole]
 
 
@@ -1391,7 +1525,7 @@ def _signed(name):
 
 
 def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False, trace=None, pins=None,
-                 bars_of=None):
+                 bars_of=None, packages=()):
     """None when the PDF's own text layer places the drawing's names by their pin numbers, else why not. The page's
     pin numbers are grouped into whole drawings (whole_drawings(): each of 1..n once); each copy of a name belongs to
     the number nearest to it, of EVERY number on the page (a name beside pin 14 of a bigger outline is not a name of
@@ -1417,7 +1551,9 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
     (pins [(num, name)]; the drawing's own labels when not given). A difference is a conflict; a mark that cannot
     be told, on any copy placed by its own pin in any drawing of these pages (whole or not, with every name or not),
     leaves the part unchecked whatever else confirms: a plain-looking table or a second drawing never outvotes it
-    (second review 2026-12-09). words_of given with no bars_of: a test's page, with no bars."""
+    (second review 2026-12-09). packages: the part's package texts; a five-lead part's drawing confirms only when its
+    own caption names that package (caption_codes()), a drawing of another or an untold package only objects.
+    words_of given with no bars_of: a test's page, with no bars."""
     from .eval.score import norm_name, WORDS
     n = len(mapping)
     first = lambda s: re.split(r"[\s\[(]", str(s).strip())[0]
@@ -1442,13 +1578,19 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
     if bars_of is None:
         from . import pdf_overline as PO
         bars_of = PO.page_bars if words_of is None else (lambda data, page: {})
+    five = five_codes(packages) & set(FIVE_LEAD.values()) if n == 5 else set()
     confirmed, conflict, partial, doubt, stray, unread = None, None, None, None, None, None
     for page in page_list:
         raw = [(str(w[0]).translate(MINUS), *w[1:]) for w in (words_of or page_words)(data, page)]
         numw = [w for w in raw if w[0].isdecimal() and int(w[0]) >= 1]
         nums = [w[:3] for w in numw]
         whole = whole_drawings(nums, n, dual, quad)
-        every = whole + cut_drawings(nums, n, dual, quad)      # the cut ones confirm nothing, but still object
+        cut, other = cut_drawings(nums, n, dual, quad), []     # the cut ones confirm nothing, but still object
+        if five:                                       # (as do five-lead outlines not captioned as this part's)
+            found = [(g, caption_codes(g, nums, raw)) for g in whole + [g for g in five_row(nums) if g not in whole]]
+            other = [g for g, codes in found if (codes and not codes & five) or (not codes and g not in whole)]
+            whole = [g for g, _ in found if g not in other]
+        every = whole + other + [g for g in cut if g not in other and g not in whole]
         if not every:
             continue
         where = {}
@@ -1583,6 +1725,8 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
                 num, f = sorted(unsure[k], key=lambda x: (_key(x[0]), x[1]))[0]
                 unread = unread or (f"page {page}: whether {f} by pin {num} is printed with a bar (active low) cannot "
                                     f"be told" + (f", nor for {len(unsure[k]) - 1} more" if len(unsure[k]) > 1 else ""))
+            elif len(whole) <= k < len(whole) + len(other):
+                doubt = doubt or f"page {page}: a five-lead drawing's caption does not name this part's package"
             elif k >= len(whole):
                 doubt = doubt or (f"page {page}: the number {n + 1} stands beside a drawing's numbers 1 to {n} (a bigger "
                                   "package's drawing, or this one with a stray number: the text layer does not say)")
@@ -1758,7 +1902,7 @@ def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=
                 "no PDF to check the names in"
             if not miss:
                 miss = placed_names(data, page_list, mapping, dual=dual_row(packages) and len(mapping) % 2 == 0,
-                                    quad=quad_row(packages), pins=pins) if placed is None else placed(mapping)
+                                    quad=quad_row(packages), pins=pins, packages=packages) if placed is None else placed(mapping)
         except Exception as e:                         # a page check that breaks confirms nothing
             miss = f"the page's own text could not be checked ({type(e).__name__}: {str(e)[:120]})"
         if miss:

@@ -104,3 +104,98 @@ def test_a_signed_rail_is_one_name_however_it_is_spelt():
         assert PD.compare("other", [(n, wrong if s == "VS+" else s) for n, s in sym], dict(drawn)), wrong
     two = dict(drawn, **{"5": "+V"})                           # two such rails drawn: which is which is not told
     assert PD.compare("other", [(n, "T1IN" if n == "5" else s) for n, s in sym], two)
+
+
+# ------------------------------------------------------------ the page's own text: words with their extent
+def word(text, x, y, h=6.0):
+    w = 3.4 * len(text)
+    return (text, x, y, x - w / 2, x + w / 2, h, None)
+
+
+def five_lead(x, y, names, caption="", pitch=15.0, across=53.0):
+    """A 3 + 2 outline: 1 2 3 down the left, 5 and 4 up the right, each name outside its number, a caption below."""
+    out = []
+    for n, dx, dy in (("1", 0, 0), ("2", 0, 1), ("3", 0, 2), ("5", 1, 0), ("4", 1, 2)):
+        nx, ny = x + dx * across, y - dy * pitch
+        out += [word(n, nx, ny), word(names[n], nx + (24 if dx else -24), ny)]
+    return out + ([word(caption, x + across / 2, y - 2 * pitch - 22)] if caption else [])
+
+
+AMP = {"1": "OUT", "2": "V-", "3": "+IN", "4": "-IN", "5": "V+"}
+place = lambda words, mapping, packages=("SOT-23-5",), **k: PD.placed_names(b"pdf", [1], mapping, lambda d, p: words,
+                                                                           packages=packages, **k)
+
+
+def test_a_five_lead_drawing_is_found_by_its_numbering():
+    page = five_lead(100, 500, AMP, "SOT23-5")
+    assert place(page, AMP) is None
+    for i, j in itertools.combinations("12345", 2):
+        wrong = dict(AMP, **{i: AMP[j], j: AMP[i]})
+        assert place(page, wrong) is not None, (i, j)
+    minus = [(w[0].replace("-", "\u2013") if not w[0].startswith("SOT") else w[0], *w[1:]) for w in page]
+    assert place(minus, AMP) is None                           # an en dash is the page's minus sign
+    lost = [word(w[0].strip("-"), w[1], w[2]) if w[0] in ("V-", "-IN") else w for w in page]
+    assert place(lost, AMP) is not None                        # a sign the text layer lost is not taken as read
+
+
+def test_a_five_lead_drawing_of_another_package_confirms_nothing_and_objects():
+    other = {"1": "V+", "2": "V-", "3": "OUT", "4": "-IN", "5": "+IN"}
+    page = five_lead(100, 500, other, "SOT89-5")
+    assert place(page, other) is not None                      # the only drawing is a SOT89-5's
+    assert place(five_lead(100, 500, other), other) is not None                       # or says nothing of its package
+    both = five_lead(100, 700, AMP, "SOT23-5") + page
+    assert place(both, other) is not None
+    assert place(both, AMP) is not None                        # the pages disagree: held
+    assert place(five_lead(100, 700, AMP, "SOT23-5") + five_lead(100, 500, AMP, "SOT89-5"), AMP) is None
+    # drawn small enough to stand together: found by single linkage, the caption counts all the same
+    tight = five_lead(100, 500, other, "SOT89-5", across=30.0)
+    assert place(tight, other) is not None and place(five_lead(100, 500, AMP, "SOT23-5", across=30.0), AMP) is None
+
+
+def test_no_five_lead_drawing_is_cut_out_of_a_bigger_one():
+    for n in (6, 8, 14):
+        h = n // 2
+        nums = [(str(k + 1), 100.0, 500.0 - 15 * k) for k in range(h)] + [(str(n - k), 153.0, 500.0 - 15 * k) for k in range(h)]
+        assert PD.five_row(nums) == [], n
+    ring = [("1", 100.0, 500.0), ("2", 100.0, 485.0), ("3", 100.0, 470.0), ("4", 153.0, 470.0), ("5", 153.0, 500.0)]
+    assert len(PD.five_row(ring)) == 1
+    assert PD.five_row([(n, -x, y) for n, x, y in ring]) and not PD.five_row(ring + [("6", 153.0, 485.0)])
+    assert PD.five_codes(["SOT25", "SOT-23-5", "TSOT-23-5", "SOT-753"]) == {"SOT23"}
+    assert not PD.five_codes(["SOT89-5"]) & PD.five_codes(["SOT23-5"])
+
+
+def quad(n, turn=0, gap=54.0, pitch=14.0):
+    """The numbers of a four-sided outline, counter-clockwise from 1 at the left side's top, with wide corners."""
+    m, a = n // 4, gap / 2 ** 0.5
+    side, out = (m - 1) * pitch + 2 * a, []
+    for k in range(m):
+        s = a + k * pitch
+        out += [(str(k + 1), 0.0, side - s), (str(m + k + 1), s, 0.0), (str(2 * m + k + 1), side, s), (str(3 * m + k + 1), side - s, side)]
+    return [(t_, x + 200, y + 200) for t_, x, y in out]
+
+
+def test_a_four_sided_drawing_split_at_its_corners_is_found_by_its_numbering():
+    for n in (32, 48, 64):
+        nums = quad(n)
+        assert PD.drawings(nums, n) == [], n                   # single linkage splits it
+        assert PD.whole_drawings(nums, n, quad=True) == [set(range(n))], n
+        assert PD.whole_drawings(nums, n) == [], n             # only for a part whose package has four sides
+    assert PD.four_row(quad(64), 48) == [] and PD.four_row(quad(64), 32) == []       # never a bigger package's
+    assert PD.four_row([(t_, -x, y) for t_, x, y in quad(48)], 48) == []             # nor a mirrored one
+    nums = quad(48)
+    for a, b in ((0, 4), (0, 1), (5, 30)):                     # two numbers exchanged
+        bad = list(nums)
+        bad[a], bad[b] = (nums[b][0], *nums[a][1:]), (nums[a][0], *nums[b][1:])
+        assert PD.four_row(bad, 48) == [], (a, b)
+
+
+def test_a_sibling_variants_four_sided_drawing_objects():
+    n = 32
+    mine = {str(k): f"PA{k:02d}" for k in range(1, n + 1)}
+    sibling = {str(k): f"PA{k % n + 1:02d}" for k in range(1, n + 1)}
+
+    def page(names, dx=0.0):                                   # each name in its number's place
+        return [z for num, x, y in quad(n) for z in (word(num, x + dx, y), (names[num], x + dx, y, x + dx, x + dx, 6.0, None))]
+    assert place(page(mine), mine, ("TQFP-32",), quad=True) is None
+    assert place(page(sibling), mine, ("TQFP-32",), quad=True) is not None
+    assert place(page(mine) + page(sibling, 900.0), mine, ("TQFP-32",), quad=True) is not None
