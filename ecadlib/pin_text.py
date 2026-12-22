@@ -804,6 +804,28 @@ def _ep_pin(pins, pin_count=None):
     return nums[-1][1]
 
 
+# a pin table's row for the metal tab, named by the maker's own word in the number's place (Nexperia "mb D Mounting
+# base; connected to drain", ROHM "FIN GND", "TAB VOUT"): a read numbers it one above the leads, and a maker counts it
+# in the package's pins or not (SOT669: 5 pins of 4 leads and the mounting base)
+_TAB_ROW = re.compile(r"\s*(?:mb|mounting\s+base|fin|tab)\s+(\S+)", re.I)
+
+
+def _tab_printed(ep, pins, text, col):
+    """Does the page of the agreeing table print the metal tab's row ('mb D Mounting base ...', 'FIN GND ...') with the
+    name the symbol gives the tab `ep`, as that cell's whole text, and no such row with another name? Never when a line
+    between the pins' first row and the tab's gives the tab's own number: it is a lead then, whatever the tab is."""
+    lines, at = _joined_lines(text), []
+    rows = _rows(text, at)
+    tabs = [(i, norm_name(m.group(1))) for i, ln in enumerate(lines) for m in [_TAB_ROW.match(ln)] if m]
+    if not tabs or {nm for _, nm in tabs} != {norm_name(ep[1])}:
+        return False
+    hit = [at[k] for k in range(len(rows)) for n, nm in pins if col in _find([rows[k]], nm, n)[0]]
+    if not hit:
+        return False
+    lo, hi = min(hit + [tabs[0][0]]), max(hit + [tabs[-1][0]])
+    return not any(str(ep[0]) in _numbers(c.strip(".,;:()")) for ln in lines[lo:hi + 1] for c in _cells(ln)[:4])
+
+
 def _ep_printed(ep, texts):
     """Does one of the agreeing table's pages print the exposed pad's name on a row that gives the exposed pad in place
     of a number ("PGND PowerPAD(TM) Power ground", "EP Exposed Pad ...", "Exposed Thermal Pad GND")?"""
@@ -831,6 +853,9 @@ def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), b
     (TL074's 20-pin LCCC table after its 14-pin SOIC one) is another package's: it is not a doubt about this one."""
     pins = [(str(n).strip(), str(nm or "").strip()) for n, nm in pins or [] if str(n).strip()]
     ep = _ep_pin(pins, pin_count) if _ep else None     # (from every pin: a no-connect left out is never the pad)
+    tab = _ep and not ep and isinstance(pin_count, int)       # a maker that counts the metal tab among the pins: only
+    if tab:                                            # the tab's own row, by the maker's word for it, stands for it
+        ep = _ep_pin(pins, pin_count - 1)
     every = pins                                       # (the plain check below gets the no-connects too)
     most = max([int(n) for n, _ in pins if n.isdigit()] + [pin_count if isinstance(pin_count, int) else 0])
     # confirmed after the named ones agree (_quiet). blank: a pin with no name too (a datasheet read's symbol; not a
@@ -924,7 +949,8 @@ def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), b
         conflicts = [(pg, miss) for pg, miss in conflicts           # 'Pin Functions: TL071x' beside the agreeing
                      if not _titled_for((page_texts or {}).get(pg))  # 'Pin Functions: TL072x': another device's table
                      or _is_part(_titled_for((page_texts or {}).get(pg)), part)]
-    if agreed is not None and ep and not _ep_printed(ep, [(page_texts or {}).get(pg) for pg in at[2]]):
+    if agreed is not None and ep and (tab or not _ep_printed(ep, [(page_texts or {}).get(pg) for pg in at[2]])) and not (
+            agreed["where"] == "pin table" and _tab_printed(ep, pins, (page_texts or {}).get(at[2][0]), at[1])):
         return {"status": "unchecked", "page": agreed["page"],
                 "why": f"page {agreed['page']}'s table names {len(pins)} of {len(pins) + 1} pins: the exposed pad "
                        f"{ep[1]}={ep[0]} is not printed as this part's exposed pad"}
