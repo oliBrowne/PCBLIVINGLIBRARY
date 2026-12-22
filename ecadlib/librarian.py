@@ -2043,7 +2043,9 @@ class Run:
             except D.DatasheetError as e:
                 return none(str(e)[:120])
         rd = self.reader
-        if getattr(rd, "assistant", None) is None and (getattr(rd, "estimate_only", False) or not getattr(rd, "key", None)):
+        from . import drawing_read as DRD
+        if job is None and getattr(rd, "assistant", None) is None and (getattr(rd, "estimate_only", False) or not
+                getattr(rd, "key", None)) and not DRD.saved_look(rd, mpn):      # (a read's PDF is here: the look says itself)
             return none("no AI key to read the drawing with")
         if job is not None:                           # never the name the read took: a wrong one would pick the same drawing
             return rd.drawings(job, job.get("package"))
@@ -4266,8 +4268,10 @@ class Run:
         if "footprint" not in got or not fp.get("kicad_mod") or cc.get("status") not in ("self-checked", "unchecked") or cc.get("agreeing_reads") \
                 or cc.get("package_doubt") or cc.get("pins") == "disagreed" or st.get("verify") or rd is None \
                 or not str(fp.get("source") or "").startswith("datasheet:") or self.drawing_check_off() \
-                or any(c.get("status") == "disagreed" for c in cc.get("checks") or ()):
-            return
+                or any(c.get("status") == "disagreed" or str(c.get("same_pages") or "").startswith("web search")
+                       for c in cc.get("checks") or ()) \
+                or any(o.get("code") == "web search" for o in (job.get("prov") or {}).get("outline") or ()):
+            return                                    # (a drawing found by web search: the look cannot tell whose it is either)
         first = CC.critical(res["spec"])
         across = [q["s"][0] > q["s"][1] for q in DC.pads_of((self.out / fp["kicad_mod"]).read_text(encoding="utf-8")) if not q["ep"]]
         uneven = any(across) and not all(across) and sum(across) * 2 != len(across)   # 6 + 4 pads a side read as 4 + 6 is
@@ -4289,7 +4293,15 @@ class Run:
             return
         v = DC.verdict(DC.pads_of((self.out / fp["kicad_mod"]).read_text(encoding="utf-8")), look)
         if v["status"] == "maker" and not v["own"]:    # the read may have taken the very same wrong drawing, or count
-            v = dict(v, status="maker", why=["the pages do not say that this drawing, with this many pads, is this part's"])
+            v = dict(v, status="maker", why=["the pages do not say that this drawing, with this many pads, is this part's alone"])
+            st["tried"].append(f"pad drawing: {v['why'][0]}")
+        elif v["status"] == "maker" and (look.get("via") == "assistant" or getattr(rd, "assistant", None) is not None):    # the same assistant twice is no second source: as
+            if CC.reads_mode(getattr(rd, "cfg", None)) == "release":       # its second read, released flagged or not at all
+                res["cross_check"] = dict(cc, land="drawing", agreeing_reads=CC.AGREEING_READS, reads_release=True)
+                st["cross_check"] = cross_check_state(res["cross_check"])
+            else:
+                st["tried"].append("pad drawing: your assistant's look agrees, and it made the read too: a person looks "
+                                   "([datasheet] agreeing_reads = \"hold\")")
         elif v["status"] == "maker":
             where = f"the maker's printed land on PDF page {v['page']}" if v.get("page") else "the maker's printed land"
             res["cross_check"] = dict(cc, status="agreed", land="drawing", checks=[*(cc.get("checks") or ()), {

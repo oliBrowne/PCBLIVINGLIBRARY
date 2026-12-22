@@ -301,7 +301,7 @@ def test_the_assistants_request_folder():
 
 
 # ------------------------------------------------------------------------- a read whose pads are all that waits
-def land_drawn(monkeypatch, lands, pads=None, spec=None, status="self-checked", **cc):
+def land_drawn(monkeypatch, lands, pads=None, spec=None, status="self-checked", via=None, mode="release", prov=None, **cc):
     from ecadlib import librarian as L
     text = "".join(f'(pad "{i + 1}" smd rect (at {p["c"][0]} {p["c"][1]}) (size {p["s"][0]} {p["s"][1]}) (layers "F.Cu"))'
                    for i, p in enumerate(pads or soic()))
@@ -312,18 +312,19 @@ def land_drawn(monkeypatch, lands, pads=None, spec=None, status="self-checked", 
     class Run(L.Run):
         def __init__(self):
             self.out, self.rules, self.asked = out, None, 0
-            self.reader = self
+            self.reader, self.cfg = self, {"agreeing_reads": mode}
 
         def drawings(self, job, package):
             self.asked += 1
-            return seen(lands=lands)
+            return dict(seen(lands=lands), **({"via": via} if via else {}))
 
         def plain_symbol(self, *a):
             return None
     run = Run()
     st = {"name": "x", "verify": [], "tried": [], "footprint": {"source": "datasheet:u", "kicad_mod": "land.kicad_mod"}}
     res = {"spec": spec or {"package_type": "gullwing", "pin_count": 8}, "cross_check": dict({"mode": "auto", "status": status, "checks": []}, **cc)}
-    run.land_drawn(st, res, {"part": "P"}, ["footprint", "symbol"], {})
+    run.land_drawn(st, res, {"part": "P", **({"prov": prov} if prov else {})}, ["footprint", "symbol"], {})
+    land_drawn.record = res["cross_check"]
     return res["cross_check"]["status"], run.asked
 
 
@@ -373,6 +374,45 @@ def test_a_land_page_gives_a_named_footprint_the_pitch_and_thermal_pad_its_outli
     assert DC.verdict(soic(ep=(2, 3)), read(ep, out))["status"] == "differs"
     assert DC.verdict(soic(ep=(1, 1.5)), read(ep, out), named=True)["status"] == "differs"   # a thermal pad far too small
     assert DC.verdict(soic(ep=(2, 3)), read(dict(land, pads_drawn=9), out), named=True)["status"] == "differs"
+
+
+def test_two_packages_both_called_this_parts_settle_nothing_for_a_read():
+    """A sheet that draws an SOIC-8 and an MSOP-8, both answered "yes": whichever was read, one of them agrees (review of #488)."""
+    small = dict(SOIC_LAND, dims=[dim("pad_size", H, 1.4), dim("pad_size", V, .42), dim("pitch", V, .65), dim("centres", H, 4.4)])
+    built = soic(cx=2.2, w=1.4, h=.42, pitch=.65)
+    v = DC.verdict(built, seen(lands=[SOIC_LAND, small]))
+    assert v["status"] == "maker" and v["own"] is False
+    assert DC.verdict(built, seen(lands=[small, small]))["own"] is True                 # the same land on two pages
+    leads = dict(SOIC_LEADS, dims=[dim("lead_span", H, 9.0)] + SOIC_LEADS["dims"][1:])
+    v = DC.verdict(soic(), seen(outlines=[SOIC_LEADS, leads]))
+    assert v["status"] == "leads" and v["own"] is False
+    assert DC.verdict(soic(), seen(outlines=[SOIC_LEADS]))["own"] is True
+
+
+def test_a_drawing_of_holes_only_does_not_prove_any_ring():
+    holes = {"pads_drawn": 2, "unit": "mm", "for_part": "yes", "page": 1, "dims": [dim("hole", None, 1.3), dim("centres", H, 5.0)]}
+    two = lambda ring: [dict(pad(x, 0, ring, ring), hole=(1.3, 1.3)) for x in (-2.5, 2.5)]
+    assert status(two(2.3), holes) == "agrees"
+    assert status(two(4.6), holes) == "unproven" and status(two(1.35), holes) == "unproven"
+
+
+@lite
+def test_two_packages_or_a_drawing_found_by_web_search_do_not_free_a_read(monkeypatch):
+    other = dict(SOIC_LAND, dims=[dim("pad_size", H, 1.4), dim("pad_size", V, .42), dim("pitch", V, .65), dim("centres", H, 4.4)])
+    assert land_drawn(monkeypatch, [other, SOIC_LAND]) == ("self-checked", 1)
+    web = [{"source": "second read", "status": "agreed", "same_pages": "web search (http://x)"}]
+    assert land_drawn(monkeypatch, [SOIC_LAND], checks=web) == ("self-checked", 0)
+    assert land_drawn(monkeypatch, [SOIC_LAND], prov={"outline": [{"code": "web search", "from": "x"}]}) == ("self-checked", 0)
+
+
+@lite
+def test_your_assistants_look_is_no_independent_source(monkeypatch):
+    from ecadlib import crosscheck as CC
+    assert land_drawn(monkeypatch, [SOIC_LAND], via="assistant", mode="hold") == ("self-checked", 1)
+    assert "agreeing_reads" not in land_drawn.record
+    assert land_drawn(monkeypatch, [SOIC_LAND], via="assistant") == ("self-checked", 1)
+    assert land_drawn.record["agreeing_reads"] == CC.AGREEING_READS                     # released, flagged as unseen by a person
+    assert land_drawn(monkeypatch, [SOIC_LAND]) == ("agreed", 1) and "agreeing_reads" not in land_drawn.record
 
 
 if __name__ == "__main__":

@@ -161,7 +161,7 @@ def parse(msg, page_list=()):
 
 def read(reader, job, package=None):
     """The maker's drawings of this job's PDF -> {"status": "read" | "waiting" | "none", "why", "lands", "outlines",
-    "pages", "via"}. job: at least "data" (the PDF) and "part"; "cited_pages" (pages). Raises only when the API gave no answer (retried next run)."""
+    "pages", "via" (assistant: your assistant's look, no source independent of its own read)}. job: at least "data" (the PDF) and "part"; "cited_pages" (pages). Raises only when the API gave no answer (retried next run)."""
     from . import datasheet as D, pdf_render as PR
     none = lambda why, status="none": {"status": status, "why": why, "lands": [], "outlines": [], "pages": []}
     data, part = job.get("data"), str(job.get("part") or "")
@@ -193,4 +193,18 @@ def read(reader, job, package=None):
         return none(str(e), "waiting")
     except Unavailable as e:
         return none(str(e))
-    return dict(got, status="read", why="", pages=page_list)
+    saved = getattr(getattr(reader, "results", None), "get_check", None)
+    mine = getattr(reader, "assistant", None) is not None or callable(saved) and (saved(key) or {}).get("via") == "assistant"
+    return dict(got, status="read", why="", pages=page_list, **({"via": "assistant"} if mine else {}))
+
+
+def saved_look(reader, part):
+    """Is a look at this part's drawing in the reader's result cache? Without a key it is all there can be."""
+    d = getattr(getattr(reader, "results", None), "dir", None)
+    for f in d.glob("pads-*.json") if d and d.is_dir() else ():
+        try:
+            if json.loads(f.read_text(encoding="utf-8")).get("part") == part:
+                return True
+        except (OSError, ValueError, AttributeError):
+            continue
+    return False

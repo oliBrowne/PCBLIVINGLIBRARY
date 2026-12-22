@@ -16,7 +16,8 @@ an answer means for the release:
 
 Pads built from a read have no such record: two reads that make the same mistake agree with each other (stress test
 2026-12-22: 34 of 98 wrong lands released that way). They are released only when the separate look at the drawing shows
-them: the maker's printed copper, or, where the maker prints none, every lead on its pad."""
+them: the maker's printed copper, or, where the maker prints none, every lead on its pad; and only when that drawing is
+surely this part's."""
 import re
 
 CHIP = re.compile(r"_(?:01005|0201|0402|0603|0805|1008|1206|1210|1808|1812|2010|2512)_\d{4}Metric")
@@ -47,6 +48,9 @@ def judge_read(verdict):
     v = verdict or {}
     s, why = v.get("status"), "; ".join(str(w) for w in v.get("why") or ())[:300]
     page = f" (datasheet page {v['page']})" if v.get("page") else ""
+    if s in ("maker", "leads") and v.get("land") != "differs" and not v.get("own"):   # the read may have taken the same one
+        return HELD, (f"footprint: the pads built from the read fit a drawing{page} that is not surely this part's: the pages "
+                      "draw more than one package, or do not say whose the drawing is or how many pads it has")
     if s == "maker":
         return FITS, f"the pads built from the read are the maker's printed land, by a separate look at the drawing{page}"
     if s == "leads" and v.get("land") != "differs":

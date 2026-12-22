@@ -243,6 +243,9 @@ def in_mm(drawing):
                                                      if isinstance(d.get(f), (int, float))}) for d in drawing.get("dims") or []])
 
 
+RING = (0.1, 0.8)                     # mm of copper round a printed hole that a drawing with no pad size leaves to us
+
+
 def _near(d, tol):
     """(value, how far from it the pads do not contradict it, how far they still are proved by it or None): a range printed
     as min and max is contradicted only outside it, and proves a size only at its middle, when it is narrow."""
@@ -258,9 +261,10 @@ def _one(pads, dims, turned, tol0=TOL):
     differ, unsure, holes = [], [], []
     todo, drilled = [], [p for p in pads if any(p["hole"])]
     if any(d.get("kind") == "hole" for d in dims) and not any(d.get("kind") == "pad_size" for d in dims):
-        for p in drilled:                             # the drawing gives the holes only: the ring round them is ours
-            for a in (0, 1):
-                forms[a]._eq({forms[a].size(p["s"][a]): 1})
+        for p in drilled:                             # the drawing gives the holes only: the ring round them is ours,
+            for a in (0, 1):                          # as long as it is one (RING), not a pad of any size
+                if RING[0] <= (p["s"][a] - p["hole"][a]) / 2 <= RING[1]:
+                    forms[a]._eq({forms[a].size(p["s"][a]): 1})
     for d in dims:
         kind = d.get("kind")
         v, tol, exact = _near(d, tol0 + (0 if kind in ("pad_size", "exposed_size", "hole") else PLACE))
@@ -506,8 +510,10 @@ def _from_lands(outlines, lands):
 
 
 def _judge(pads, found, one):
-    """The best answer the drawings `found` give, its page, and whether that drawing says it is this part's and shows every pad: a drawing that is for this part settles it; one that does
-    not say whose it is, only when it is the only one there."""
+    """The best answer the drawings `found` give, its page, and whether it is surely this part's: the drawing says so, shows
+    every pad, and no other drawing said to be this part's differs (a sheet with two packages of eight pads, both answered
+    "yes": one of them agrees whichever was read). A drawing that is for this part settles it; one that does not say whose
+    it is, only when it is the only one there."""
     mine = [d for d in found if d.get("for_part") == "yes"]
     rest = [d for d in found if d.get("for_part") not in ("yes", "no")]
     mine = _whole(mine) if one is check_leads else mine
@@ -517,7 +523,7 @@ def _judge(pads, found, one):
     best = min(got, key=lambda g: ("agrees", "differs", "unproven").index(g[0]["status"]))
     if not mine and (len(rest) > 1 or best[0]["status"] == "differs"):   # another package's, for all it says
         return {"status": "unproven", "why": ["the page does not say which drawing is this part's"]}, best[1], False
-    return best
+    return best[0], best[1], best[2] and not any(g[0]["status"] == "differs" for g in got)
 
 
 def verdict(pads, drawings, named=False):
@@ -530,7 +536,8 @@ def verdict(pads, drawings, named=False):
     none      nothing was compared (no key, no PDF, no drawing): never a pass. "waiting": your assistant's answer is due
 
     "land" and "leads" say what each kind of drawing gave on its own (agrees | differs | unproven | None: none printed);
-    "own" (with maker): the pages say this drawing is this part's and it shows every pad, not a series with a broken row.
+    "own" (with maker and leads): the pages say this drawing is this part's, it shows every pad (not a series with a broken
+    row), and no other drawing said to be this part's differs.
     "off" how far in mm the pads are from the printed land, at the dimension they are farthest from (None: not said).
     named: the footprint was taken by its name, not built from a read of this datasheet (_from_lands)."""
     if drawings.get("status") != "read":
@@ -538,7 +545,7 @@ def verdict(pads, drawings, named=False):
                 "why": [str(drawings.get("why") or "no drawing")], "page": None, "land": None, "leads": None, "off": None}
     land, lp, own = _judge(pads, drawings.get("lands") or [], check)
     outlines = drawings.get("outlines") or []
-    leads, ep, _ = _judge(pads, _from_lands(outlines, drawings.get("lands") or []) if named else outlines, check_leads)
+    leads, ep, own_leads = _judge(pads, _from_lands(outlines, drawings.get("lands") or []) if named else outlines, check_leads)
     out = {"land": land and land["status"], "leads": leads and leads["status"], "off": (land or {}).get("off")}
     if out["land"] == "agrees":
         return dict(out, status="maker", why=[], page=lp, own=own)
@@ -547,7 +554,7 @@ def verdict(pads, drawings, named=False):
         return dict(out, status="differs", why=land["why"] if land else [f"the maker's land has {counts[0]} pads, the footprint "
                                                                           f"{len(pads)}"], page=lp)
     if out["leads"] == "agrees":
-        return dict(out, status="leads", why=land["why"] if land else [], page=ep)
+        return dict(out, status="leads", why=land["why"] if land else [], page=ep, own=own_leads)
     if out["leads"] == "differs":
         return dict(out, status="differs", why=leads["why"], page=ep)
     if land or leads:

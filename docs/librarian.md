@@ -160,7 +160,9 @@ pad_drawing_check = "auto"  # "auto" (default) | "off"
 ```
 
 - It is one more request for each part it applies to, with up to 5 page pictures. It is cached, and it counts against `max_cost_usd`. A part
-  that something else already holds is not asked about.
+  that something else already holds is not asked about. A saved look counts without a key too.
+- Pads built from a read need a drawing that is surely this part's. A page that draws two packages, or does not say whose
+  the drawing is, holds the part.
 - It does not cover chip resistor and capacitor sizes, footprints from the built-in tables of standard packages, or leads
   that go through the board. It does not compare which pin is on which pad: the pin checks do that.
 

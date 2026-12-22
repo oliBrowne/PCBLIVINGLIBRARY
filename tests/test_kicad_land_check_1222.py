@@ -97,7 +97,9 @@ def test_which_footprints_are_asked_about(monkeypatch):
 def test_pads_built_from_a_read_need_the_drawing(monkeypatch):
     """Two reads with the same mistake agree with each other: only the maker's drawing releases their pads."""
     src = "datasheet:https://x/y.pdf"
-    for v, ok in (({"status": "maker", "land": "agrees", "page": 3}, True), ({"status": "leads", "land": None}, True),
+    for v, ok in (({"status": "maker", "land": "agrees", "page": 3, "own": True}, True),
+                  ({"status": "leads", "land": None, "own": True}, True),
+                  ({"status": "maker", "land": "agrees"}, False), ({"status": "leads", "land": None, "own": False}, False),
                   ({"status": "leads", "land": "differs"}, False), ({"status": "differs"}, False), ({"status": "unproven"}, False),
                   ({"status": "none"}, False), ({"status": "waiting"}, False), ({"status": "new word"}, False)):
         st, _ = _looked(monkeypatch, v, _st(src))
@@ -122,6 +124,15 @@ def test_without_a_key_or_a_part_number_there_is_nothing_to_compare(monkeypatch)
     ask = lambda mpn, it: L.Run.maker_drawings(run, _st(), it, {"value": mpn}, {}, mpn, "QFN-28")
     assert ask("CP2102N-A02-GQFN28", item)["status"] == "none" and "key" in ask("CP2102N-A02-GQFN28", item)["why"][0]
     assert "part number" in ask("", item)["why"][0]
+    # a look saved while there was a key still counts without one
+    looks = {"status": "read", "lands": [], "outlines": []}
+    d = pathlib.Path(tempfile.mkdtemp())
+    run.reader.drawings, run.reader.results = lambda job, package: looks, type("C", (), {"dir": d})()
+    run.datasheet_pdf = lambda *a: (b"%PDF", None)
+    assert ask("CP2102N-A02-GQFN28", item)["status"] == "none"                       # (no saved look: no PDF is fetched)
+    (d / "pads-1.json").write_text('{"part": "CP2102N-A02-GQFN28", "message": {}}', encoding="utf-8")
+    assert ask("CP2102N-A02-GQFN28", item) is looks
+    assert L.Run.maker_drawings(run, _st(), item, {}, {}, "X", "QFN-28", {"part": "X", "data": b"%PDF"}) is looks
     run.sources = ("kicad",)
     assert "off" in ask("CP2102N-A02-GQFN28", item)["why"][0]
 
