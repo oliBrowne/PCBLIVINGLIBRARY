@@ -2002,8 +2002,8 @@ class Run:
     def library_symbol_check(self, st, item, ln, row):
         """KiCad's own symbol for this part (taken by its name, asked nothing before 2026-12-22) held against the maker's
         pin table (ecadlib.symbol_check: the PDF's text, no model, no cost): a pin the datasheet clearly names otherwise
-        holds the part, with the pin and both names. Asked once every source is done, so of a PDF this run downloaded
-        for another reason too; a PDF is never downloaded for this alone (pdf_on_hand). A pin the symbol hides as not
+        holds the part, with the pin and both names. The PDF is downloaded for it (free; 4 of 54 released chips carried
+        a wrong pin of KiCad's own, 2026-12-22); with none to be had nothing changes. A pin the symbol hides as not
         connected under a port pin's own name ('NC/PA9') holds with no PDF. Nothing found, no PDF, a table that is not
         read: as before. A symbol a person picked, and one variant_agrees confirmed against the PDF, are not asked."""
         from . import symbol_check as SC
@@ -2021,7 +2021,7 @@ class Run:
             if len([1 for p in pins if p[1] and p[3] is False]) < SC.LEAST or \
                     any(t.startswith(f"kicad: {ref} for ") and " confirmed: " in t for t in st["tried"]):
                 return                                 # too few names to know a table by, or confirmed already
-            data, link = self.pdf_on_hand(item, ln, row, st, mpn)
+            data, link = self.datasheet_pdf(item, ln, row, st, mpn)
             if not data:
                 return
             got = SC.check_pdf(data, pins)
@@ -2037,20 +2037,6 @@ class Run:
             st["tried"].append(f"kicad: {ref}: " + (
                 f"nothing in the maker's pin table contradicts it ({got['agree']} of {got['named']} named pins read and "
                 f"alike, {link})" if got["status"] == "agreed" else f"not compared with the datasheet: {got['why']}"))
-
-    def pdf_on_hand(self, item, ln, row, st, mpn):
-        """This part's datasheet PDF when this machine has it already (the part's own file, or a link downloaded before
-        or earlier in this run) -> (bytes, link) or (None, None). Asks no network."""
-        own = self.own_pdf(mpn)
-        if own[0] is not None:
-            return own
-        store = D.PdfStore(Path(self._kicad_args[0] or self.out / "cache").parent, None, offline=True)
-        for url, where in D.datasheet_urls(item, ln, row, st["found"])[:self.PDF_LINKS]:
-            try:
-                return store.fetch(url, where, part=mpn, handoff=False, mpn=mpn)[0], url
-            except Exception:                          # noqa: BLE001 -- not on hand, or not this part's: the next link
-                continue
-        return None, None
 
     @staticmethod
     def _finish_found(st, row):
