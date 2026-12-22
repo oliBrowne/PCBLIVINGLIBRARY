@@ -41,7 +41,7 @@ from . import altium_lib as AL, sexpr
 from .fsutil import report_file
 
 TOL = {"position": 0.001, "size": 0.001, "drill": 0.001, "margin": 0.001, "rotation": 0.01, "corner": 1.0,
-       "courtyard": 0.005, "window": 0.002, "outline": 0.005, "coverage": 0.5,
+       "courtyard": 0.005, "window": 0.005, "outline": 0.005, "coverage": 0.5,
        "text": 0.01}
 MODES = ("hold", "warn", "off")
 
@@ -155,6 +155,18 @@ def _custom_parts_k(p, x, y, rot):
     return [b for b in boxes if b]
 
 
+def _own_windows(p):
+    """The paste / mask windows ecadlib writes for the shape of a KiCad pad Altium has no pad shape for -> [("paste" / "mask", box)]."""
+    from . import kicad_import as K
+    fp = {k: [] for k in ("pads", "tracks", "arcs", "regions", "fills", "texts")}
+    try:
+        K._pad(fp, p, [])
+    except ValueError:                        # a primitive ecadlib cannot draw
+        return []
+    kind = {AL.TOP_PASTE: "paste", AL.BOTTOM_PASTE: "paste", AL.TOP_SOLDER: "mask", AL.BOTTOM_SOLDER: "mask"}
+    return [(kind[layer], _bbox([(x, -y) for x, y in pts])) for pts, layer, *_ in fp["regions"] if layer in kind]
+
+
 def _filled(g):
     from .kicad_import import _filled as f
     return f(g)
@@ -211,9 +223,11 @@ def kicad_footprint(text):
         if shape == "custom":
             pad["anchor"] = (sexpr.first(sexpr.first(p, "options") or [], "anchor") or [None, "circle"])[1]
         own = [] if cut else paste if kind == "thru_hole" else paste[:1] if K.uneven(pm) else []
-        for _ in K._window_layers(own):       # paste no Altium pad can open: a window there
-            gx, gy = pm or (0.0, 0.0)
+        gx, gy = pm or (0.0, 0.0)
+        for _ in K._window_layers(own) if min(w + 2 * gx, h + 2 * gy) > 1e-6 else ():        # paste no Altium pad can open: a window there
             out["pad_paste"].append(window("paste", pad.get("anchor", shape), x + dx, y + dy, w + 2 * gx, h + 2 * gy, rot, None, p))
+        if (shape == "custom" or cut) and cu:
+            pad["own"] = _own_windows(p)
         if shape == "custom":
             pad["drawn"] = [q for _, polys in _prims_k(p, x + dx, y + dy, rot) for q in polys]
             pad["outline"] = _bbox(c for q in pad["drawn"] for c in q)
@@ -239,7 +253,7 @@ def kicad_footprint(text):
             pad["x"], pad["y"], pad["offset"] = x + dx, y + dy, (0.0, 0.0)
         pad["w"], pad["h"], pad["rot"] = canon_pad(w, h, rot, pad["shape"] == "round")
         if pad["side"] in ("F", "B"):
-            pad["paste"] = bool(paste) and not own
+            pad["paste"] = bool(paste) and not own and not (pm and min(w + 2 * pm[0], h + 2 * pm[1]) <= 1e-6)
             pad["paste_ratio"] = pm is not None and bool(sexpr.first(p, "solder_paste_margin_ratio"))
         pad["mask"] = any("Mask" in l for l in layers)
         mm_ = sexpr.first(p, "solder_mask_margin")
@@ -681,7 +695,7 @@ def _copper_k(t):
         if len(p) < 4 or K.bare_hole(p):
             continue
         sides = _cu_sides((sexpr.first(p, "layers") or ["layers"])[1:])
-        extra = extra or p[2] == "np_thru_hole" or p[2] == "thru_hole" and len(sides) < 2
+        extra = extra or p[2] == "np_thru_hole" or (len(sides) < 2 if p[2] == "thru_hole" else len(sides) > 1)
         if not sides:
             continue
         at, size = sexpr.first(p, "at"), sexpr.first(p, "size")
@@ -781,7 +795,8 @@ def _loose_copper(recs):
         while todo and left:
             at = todo.pop()
             todo += [q for q in left if _touch(at, q)]
-            left[:] = [q for q in left if not any(q is x for x in todo)]
+            taken = {id(q) for q in todo}
+            left[:] = [q for q in left if id(q) not in taken]
     return rest
 
 
@@ -861,6 +876,10 @@ def compare_footprints(k, a, export=False, model_ok=None):
            "KiCad's paste on plated holes or by a paste ratio is not in this Altium library: build the part again to get it")
         for x in late:
             kw.remove(x)
+    for w, b in [x for p in k["pads"] for x in p.get("own", ())]:       # the openings of a pad's own shape that Altium's records
+        x = next((x for x in aw if x[0] == w and max(abs(u - v) for u, v in zip(b, x[1])) <= TOL["window"]), None)
+        if x and len(aw) > len(kw):           # did not show to be the pad's: a line's, those of an outline turned and grown
+            aw.remove(x)
     if len(kw) != len(aw):
         _d(out, "error", "footprint", "paste/mask windows", len(kw), len(aw), "windows without copper")
     else:                                     # pair each KiCad window with the nearest Altium one of its kind

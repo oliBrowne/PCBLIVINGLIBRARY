@@ -820,13 +820,19 @@ def _pad(a, b, out, origin=None, pads=None, peers=None):
         gap = (f" (the copper gap to pad {cut[0]['num'] or '(unnumbered)'} {_f(round(cut[1], 4))} -> "
                f"{_f(round(cut[2], 4))} mm)" if cut else "")
         _chg(out, "geometry-minor" if minor and not cut else "geometry-major", "footprint", what, [a["w"], a["h"]],
-             [b["w"], b["h"]], f"{what} size {_f(a['w'])} x {_f(a['h'])} -> {_f(b['w'])} x {_f(b['h'])} mm{gap}")
+             [b["w"], b["h"]], f"{what} size {_outer(a)} -> {_outer(b)} mm{gap}")
     if a.get("mask") is not None and b.get("mask") is not None and bool(a["mask"]) != bool(b["mask"]):
         _chg(out, "geometry-major", "footprint", what, a["mask"], b["mask"], f"{what} {'has' if b['mask'] else 'lost'} its solder mask opening")
     for k, label in (("paste_margin", "paste margin"), ("mask_margin", "mask margin")):
         if _ne(a.get(k) or 0.0, b.get(k) or 0.0, TOL["noise"]):
             _chg(out, "geometry-minor", "footprint", what, a.get(k), b.get(k), f"{what} {label} {_f(a.get(k))} -> {_f(b.get(k))} mm")
     _pad_more(a, b, out, what)
+
+
+def _outer(p):
+    """A pad's size; of one with a shape of its own the box round that shape: its w x h is only the anchor inside."""
+    x0, y0, x1, y1 = p.get("outline") or (0, 0, p["w"], p["h"])
+    return f"{_f(x1 - x0)} x {_f(y1 - y0)}"
 
 
 def _pad_more(a, b, out, what):

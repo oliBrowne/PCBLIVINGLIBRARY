@@ -727,6 +727,50 @@ def test_the_paste_a_pad_gets_is_compared_not_how_it_is_written(tmp_path):
 
 
 @lite
+def test_the_paste_of_lines_strokes_and_turned_outlines_takes_the_margin(tmp_path):
+    """Second review 2026-12-22: a pad drawn with a line, and a trapezoid or cut corners turned by 30 degrees with a margin, were held
+    though they were right; the paste of a stroke did not shrink with the pad's margin."""
+    square = '(gr_poly (pts (xy -1 -1) (xy 1 -1) (xy 1 1) (xy -1 1)) (width 0.3) (fill yes))'
+    line = '(gr_line (start 0 0) (end 2 0) (width 0.6))'
+    margin = "(solder_paste_margin {}) (solder_mask_margin 0.05)"
+    for prims, size, m, want in ((square, "0.4 0.4", -0.1, 2.1 ** 2), (square, "0.4 0.4", -0.25, 1.8 ** 2), (line, "0.4 0.4", 0, _oval(2.6, 0.6)),
+                                 (line, "0.4 0.4", -0.1, _oval(2.4, 0.4)), (line, "0.4 0.4", -0.25, _oval(2.1, 0.1)), (line, "0.4 0.4", -0.3, 0.0)):
+        t = _fp(_custom("1", "0 0", prims, size=size, anchor="rect", more=margin.format(m)))
+        rec = _read_back(tmp_path, t)
+        assert abs(_paste(rec)[0] - want) < 0.03 and _errors(PY.footprint_pair(t, rec)) == [], (prims[:8], m, _paste(rec)[0], want)
+    for shape in ("trapezoid", "roundrect"):
+        more = "(rect_delta 0 0.3)" if shape == "trapezoid" else "(roundrect_rratio 0) (chamfer_ratio 0.2) (chamfer top_left)"
+        for paste, mask in ((-0.05, 0.05), (0.05, -0.05), (0, 0.1)):
+            t = _fp(f'(pad "1" smd {shape} (at 0 0 30) (size 2 1) (layers "F.Cu" "F.Paste" "F.Mask") {more} '
+                    f'(solder_paste_margin {paste}) (solder_mask_margin {mask}))')
+            assert _errors(PY.footprint_pair(t, _read_back(tmp_path, t))) == [], (shape, paste, mask)
+    curved = _custom("", "0 2", '(gr_arc (start 0 0) (mid 1 0.9) (end 2 0) (width 0.35))', layers='"F.Paste"')      # a paste window with a curve
+    assert _errors(PY.footprint_pair(_fp(*_PINS, curved), _read_back(tmp_path, _fp(*_PINS, curved)))) == []
+
+
+@lite
+def test_a_margin_that_leaves_no_paste_leaves_none(tmp_path):
+    for shape, more in (("rect", ""), ("circle", ""), ("trapezoid", "(rect_delta 0 0.2)"), ("roundrect", "(roundrect_rratio 0) (chamfer_ratio 0.2) (chamfer top_left)")):
+        for kind in ("smd", "thru_hole"):
+            t = _fp(*_PINS, f'(pad "3" {kind} {shape} (at 0 0) (size 1 1) {"(drill 0.5)" if kind == "thru_hole" else ""} (layers "F.Cu" "F.Paste" "F.Mask" '
+                            f'{chr(34)}B.Cu{chr(34)}) {more} (solder_paste_margin -1))'.replace(' "B.Cu"', "" if kind == "smd" else ' "B.Cu"'))
+            rec = _read_back(tmp_path, t)
+            assert _paste(rec)[0] == 0 and _errors(PY.footprint_pair(t, rec)) == [], (shape, kind)
+
+
+@lite
+def test_an_smd_pad_on_both_sides_is_held(tmp_path):
+    """Altium's SMD pad is on one side: the copper on the other one was lost without a word."""
+    for layers in ('"F.Cu" "B.Cu"', '"F&B.Cu" "*.Mask"', '"*.Cu" "*.Mask"'):
+        for pad in (f'(pad "3" smd rect (at 0 0) (size 2 1) (layers {layers}))',
+                    _custom("3", "0 0", "(gr_poly (pts (xy -1 -1) (xy 1 -1) (xy 1 1)) (width 0) (fill yes))", layers, anchor="rect")):
+            t = _fp(*_PINS, pad)
+            f, _ = K.convert_footprint(t, "X", notes=(notes := []))
+            assert next(p for p in f["pads"] if p["designator"] == "3")["layer"] == AL.TOP and K.lost_copper(notes) == ["pad 3 on B.Cu x1"], (layers, notes)
+            assert any("B.Cu copper extent" in m and "Altium nothing more" in m for m in _errors(PY.footprint_pair(t, _read_back(tmp_path, t)))), layers
+
+
+@lite
 def test_copper_that_is_not_written_to_altium_holds_the_part(tmp_path):
     font, line = "(effects (font (size 1 1) (thickness 0.2)))", "(stroke (width 0.2) (type solid))"
     square = "(pts (xy -1 1) (xy 1 1) (xy 1 3) (xy -1 3))"
