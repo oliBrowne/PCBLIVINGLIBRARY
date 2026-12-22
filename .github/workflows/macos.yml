@@ -12,6 +12,13 @@ on:
 permissions:
   contents: read
 
+# A pull request's newer push replaces its older run. GitHub gives an account a few Macs at a time and cancels a job
+# that found none within 15 minutes, which marks the whole run failed: 29 of the 100 runs of 2026-12-15 to 21, most in
+# bursts of pushes. Runs on main are never replaced.
+concurrency:
+  group: macos-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   tests:
     runs-on: macos-latest
