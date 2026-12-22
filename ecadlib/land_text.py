@@ -56,7 +56,9 @@ never "disagreed": a drawing this could not read is no proof the read is wrong, 
 Only "agreed" counts as an independent source (crosscheck.run). The one exception (2026-12-06): a family land
 table's row that the part's own ordering line names, with the gap, pad length and pad width told apart by the
 table's and the drawing's letters (table_row), is this part's land in print, so a read that is not that row is
-"disagreed"."""
+"disagreed". And (2026-12-22) a chip or molded part's land that cannot belong to the body the same read gives (NO_LAND:
+the pads touch, the span is far off the body, the pads lie mostly outside it) is "disagreed" too: no drawing is needed
+to say so."""
 import math, re
 
 from . import land_drawing as LD
@@ -308,6 +310,10 @@ def body(spec):
     if None in dims or min(dims) <= 0:
         return None
     return min(dims), max(dims)
+
+
+# fits_body's reasons that no land of a chip or molded body gives
+NO_LAND = re.compile(r"the pads would touch|a span of .* does not fit|the pads lie mostly outside the body")
 
 
 def fits_body(pads, size, can=False, sure=False):
@@ -1070,6 +1076,12 @@ def check(pages, spec, part=None, shapes=None, values=(), pictures=None):
     can = _electrolytic_can(spec)
     bad = fits_body(pads, size, can=can)
     if bad:
+        # 2026-12-22 (audit DS1): checked and it does not fit is no "could not check". On a part whose terminals are the
+        # body's two ends (chip, molded), pads that touch, a span far off the body or pads mostly outside it are no land
+        # of this body: the centre-to-centre distance taken for half of it, or a land in inches marked mm. The other
+        # reasons (a long or short pad) are met by real lands and stay a doubt; so do all of them on leads
+        if spec.get("package_type") in ("chip", "molded") and NO_LAND.match(bad):
+            return {"status": "disagreed", "body": True, "why": f"{bad}: the read's land or its body is misread"}
         return {"status": "unchecked", "why": bad}
     row = table_row(pages, pads, part)
     if row is not None:                               # the part's own ordering line names a land-table row: that row

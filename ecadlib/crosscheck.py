@@ -62,7 +62,8 @@ LABEL = {"pin_count": "pin count", "pitch": "pitch", "body_length": "body length
          "has_ep": "exposed pad", "package_type": "package type", "pins": "pin numbers", "pin_names": "pin names",
          "pin_positions": "pins on each side", "terminal_length": "terminal length", "terminal_width": "terminal width",
          "inner_span": "inner span", "pads": "each pad's place and size",
-         "body_axes": "which way round the body lies on its pads"}
+         "body_axes": "which way round the body lies on its pads", "drill": "hole size",
+         "ep_land": "which way round the thermal land lies under the exposed pad"}
 
 
 class Held(Exception):
@@ -218,13 +219,16 @@ def build_fields(spec):
     stands on are not among them then (the build checks that land against the terminals). A two-terminal part's land,
     and a gull-wing's with no foot read, is checked against nothing that way, so the pads themselves are the numbers to
     compare ("pads": review 2026-12-22, an LED land read at 1.5 for 1.05 was released with nothing said). "body_axes":
-    a no-lead body that would fit its pins turned a quarter too (body_axes_open). [] for the builders that draw the pads a read lists (pad tables, headers, BGA: pads_read and
-    their own checks)."""
+    a no-lead body that would fit its pins turned a quarter too (body_axes_open). A plain pin header
+    stands on its pitch and, where one is printed, its hole. [] for the builders that draw the pads a read lists (pad
+    tables, BGA: pads_read and their own checks)."""
     from . import footprint_gen as FG
     t = spec.get("package_type") if isinstance(spec, dict) else None
+    has = lambda k: spec.get(k) is not None
+    if t == "pin_header" and not spec.get("pad_table"):    # its rule sizes the pads from these; no second read gives a
+        return ["pin_count", "pitch"] + (["drill"] if has("drill") else [])    # drill, so a printed one waits (DS1)
     if t not in ("chip", "molded", "gullwing", "qfn", "qfp"):
         return []
-    has = lambda k: spec.get(k) is not None
     try:
         land = bool(FG.lead_land(spec))
     except (KeyError, TypeError, ValueError):
@@ -249,8 +253,24 @@ def build_fields(spec):
     elif t == "gullwing" and not has("terminal_length"):
         out.append("pads")
     if isinstance(spec.get("exposed_pad"), dict) and spec["exposed_pad"]:
-        out += ["ep_length", "ep_width"]
+        out += ["ep_length", "ep_width"] + (["ep_land"] if ep_land_turned(spec) else [])
     return out
+
+
+def ep_land_turned(spec):
+    """True when the maker's thermal land (land.ep_across x ep_along), laid as the read gives it, does not cover the
+    exposed pad at its minimum as footprint_gen lays that pad (orient_ep): its two sizes were read the other way round
+    (or the pad's were), and thermal_land_small, which takes them either way, says nothing (audit DS1)."""
+    from . import footprint_gen as FG
+    land = spec.get("land") if isinstance(spec.get("land"), dict) else {}
+    size = [land.get(k) for k in ("ep_across", "ep_along")]
+    if not all(_num(v) for v in size):
+        return False
+    try:
+        ep = FG.orient_ep(spec)[0]["exposed_pad"]
+        return any(a < FG.dim(ep[k])[0] - 0.05 for a, k in zip(size, ("length", "width")))
+    except (KeyError, TypeError, ValueError):
+        return False
 
 
 def body_axes_open(spec):
@@ -1655,6 +1675,8 @@ def land_printed(job, res):
            + (f" (land table row {v['row']})" if v.get("row") else "")
            + (f" (PDF page {v['page']})" if v.get("page") else ""), "status": v["status"],
            "compared": ["land"], "agreed": [], "disagreed": [], "not_compared": []}
+    if v.get("body"):                                 # the read's land does not fit the read's own body: no PDF needed
+        rec["against"] = "the read's own body size"
     if v["status"] == "agreed":
         rec["agreed"] = [f"{k} {t}" for k, t in v["printed"].items()]
     elif v["status"] == "disagreed":                  # the part's own land-table row gives another land (table_row)
