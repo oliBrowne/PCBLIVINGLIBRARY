@@ -431,6 +431,29 @@ def _sides_alike(a, b):
     return canon(a) == canon(b), show(a), show(b)
 
 
+def gullwing_land_axes(spec, land):
+    """land_axes for a two-row gull-wing part with an exposed pad. The second read is asked for the pad as lettered
+    (D2 x E2, D along the rows), the first gives it across the rows first, and in a square body nothing else says so
+    (UCC25800: HVSSOP-8 3 x 3, pad 1.746 x 2.05, held for 1.746 vs 2.05). The land's word for its way is not enough,
+    since the same read gave both: its thermal copper must fit between the two rows of lead pads as read, clear of them
+    by MIN_EP_CLEAR, and not fit there turned, so it can lie only one way. The read's pad must then run that way too,
+    under copper that covers it, and a mask opening given must not run the other way."""
+    from . import footprint_gen as FG
+    ep = spec.get("exposed_pad")
+    keys = ("pad_center", "pad_length", "ep_across", "ep_along")
+    if not isinstance(ep, dict) or spec.get("tab") or spec.get("pin_positions") or not all(_num(land.get(k)) for k in keys):
+        return False
+    el, ew = _val(ep.get("length")), _val(ep.get("width"))
+    if el is None or ew is None:
+        return False
+    center, foot, across, along = (float(land[k]) for k in keys)
+    room = 2 * center - foot - 2 * FG.MIN_EP_CLEAR            # for copper between the two rows of lead pads
+    if not across <= room + 1e-9 < along or ew[0] - el[0] <= 0.2 or across < el[0] - 0.05 or along < ew[0] - 0.05:
+        return False
+    ma, mb = land.get("ep_mask_across"), land.get("ep_mask_along")
+    return not (_num(ma) and _num(mb) and ma > mb + 0.05)
+
+
 def land_axes(spec):
     """Does the read's own land (the maker's recommended pattern) fix which way its body and exposed pad run? Only for a
     DFN (qfn, pins on two sides): footprint_gen lays the rows at +-pad_center across body_length and the exposed pad's
@@ -439,9 +462,12 @@ def land_axes(spec):
     land's ep_across x ep_along equal to the read's exposed pad length x width (a pad that is not square). Then a second
     read with the same sizes the other way round printed D x E in the other order (LTC4060EDHC: DFN 5 x 3 printed,
     read 3 x 5 with the maker's land; ENS210: 2 x 2 body, EP 0.7 x 1.6 read and land, 1.6 x 0.7 printed). An oblong
-    exposed pad needs the land's own ep_across x ep_along: rows that fix the body say nothing of the pad's way."""
+    exposed pad needs the land's own ep_across x ep_along: rows that fix the body say nothing of the pad's way.
+    A gull-wing part has a test of its own (gullwing_land_axes)."""
     from . import footprint_gen as FG
     land = spec.get("land") if isinstance(spec.get("land"), dict) else {}
+    if spec.get("package_type") == "gullwing":
+        return gullwing_land_axes(spec, land)
     if spec.get("package_type") != "qfn" or not _num(land.get("pad_center")) or not spec.get("pin_count"):
         return False
     try:
@@ -913,6 +939,16 @@ def compare_pins(a, b, ep=(), tab=None):
     pad's size; a number inside the leads (SOT-223's tab, pin 2 again) is never one. tab: the first read's tab under
     a number of its own (critical's own_tab), which b may name by its place only (placed)."""
     out = []
+    # a datasheet that prints no pin numbers (a bridge rectifier's marks ~ ~ + -: GBU4A, KBU4A) gives a second read whose
+    # pins carry no number: the same names in the same order as the first read's numbered list agree with it
+    marks = re.compile(r"^[~+\-\u2212\u223c]$")            # only marks: a function-ordered list (G D S) says nothing of which pin is which
+    if b and a and all(not str(n or "").strip() for n, _ in b) and all(str(n or "").strip() for n, _ in a) and \
+            all(marks.match(str(s or "").strip()) for _, s in a) and all(marks.match(str(s or "").strip()) for _, s in b):
+        raw = lambda s: str(s or "").strip().lower()     # (norm_pin_name drops the marks - and ~, the names here)
+        order = [raw(s) for _, s in sorted(a, key=lambda p: (not str(p[0]).isdecimal(),
+                                                                       int(p[0]) if str(p[0]).isdecimal() else 0, str(p[0])))]
+        if len(order) == len(b) and order == [raw(s) for _, s in b] and all(order):
+            return []
     # a place one read lists only to say no pin is there (UCC256301's SOIC-14-16: 2 and 13 "Missing") is no pin
     # only the second read's: the first read's list is the symbol built, where such a place is still a pin
     gone = [str(n) for n, s in a if NO_PIN.search(str(s or ""))]
@@ -1273,13 +1309,82 @@ def pdf_bars(job, pins):
     return [(p["num"], p["name"]) for p in marked]
 
 
-def second_read(reader, job, first, first_pins, model, own_only=False):
-    """own_only: the symbol's pins are the maker's pin-out file's, and first_pins the balls the datasheet itself names
+TWICE = ("the first read was corrected and its new second read disagreed too: a person compares the reads with the "
+         "datasheet")
+
+
+def _rounds_file(reader, job, scope):
+    """Where the disagreements of this part's reads are kept: by PDF, part, the BOM's package and scope, so an answer
+    that changes the request's own key (the package's name, a pad table) is no fresh start."""
+    data = job.get("data")
+    src = hashlib.sha256(data).hexdigest() if isinstance(data, bytes) else str(job.get("url"))
+    k = hashlib.sha256(json.dumps([scope, src, job.get("part"), job.get("package")]).encode("utf-8")).hexdigest()[:24]
+    return reader.results.dir / "disagreed" / f"{k}.json"
+
+
+def _rounds(reader, job, scope):
+    try:
+        got = json.loads(_rounds_file(reader, job, scope).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return [k for k in got if isinstance(k, str)] if isinstance(got, list) else []
+
+
+def round_key(reader, job, key, scope, differs):
+    """The request key a second read (scope read / land) or a pin drawing read (pins) by your assistant is asked under.
+    A pair of its answers that disagreed stays disagreed: the second read is never edited to match
+    (ds_assistant.save_answer), and the first read has to be corrected until it no longer differs from it. Its assistant
+    has seen those numbers, so the corrected read is then compared with a new second read (MCP test 2026-12-22: replaced
+    to agree, then released as "two agreeing reads"). One new read only: when that one disagreed too, a person decides
+    (Unavailable). differs(message): does this first read disagree with a saved answer? Any other reader: key."""
+    if getattr(reader, "assistant", None) is None or getattr(reader, "results", None) is None:
+        return key
+    was = _rounds(reader, job, scope)
+    for k in was:
+        msg = (reader.results.get_check(k) or {}).get("message")
+        if msg and differs(msg):
+            return k                                  # judged by that answer again: still disagreed
+    if len(was) > 1:
+        raise Unavailable(TWICE)
+    return key + "r2" if was else key
+
+
+def keep_disagreed(reader, job, key, scope):
+    """Note that an assistant's saved answer disagreed with the first read (round_key), and in its request folder, so
+    replacing it is refused."""
+    if getattr(reader, "assistant", None) is None or getattr(reader, "results", None) is None:
+        return
+    rec = reader.results.get_check(key)
+    if not rec or rec.get("via") != "assistant":
+        return
+    if not rec.get("disagreed"):                      # (ds_assistant.forget_replaced leaves it)
+        reader.results.put(key, dict(rec, key=key, disagreed=True))
+    was = _rounds(reader, job, scope)
+    if key not in was:
+        from .fsutil import write_text_atomic
+        f = _rounds_file(reader, job, scope)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        write_text_atomic(f, json.dumps(was + [key]))
+    from . import ds_assistant as DA
+    DA.mark_compared(reader.assistant, dict(job, key=key))
+
+
+def second_read(reader, job, first, first_pins, model, own_only=False, scope="read"):
+    """scope: what the read is compared with (land_second's built pads are another comparison: round_key).
+    own_only: the symbol's pins are the maker's pin-out file's, and first_pins the balls the datasheet itself names
     (read_pins): each read's pins named only with the ball's own number (datasheet._named_as_ball) are left out of both
     lists before they are compared. A ball the one read names and the other does not is still a disagreement."""
     from . import datasheet as D
     cm = (reader.cfg.get("cross_check_model") or "").strip() or model
     rec = {"source": "second read", "against": f"second read ({cm})", "model": cm}
+    if own_only:
+        first_pins = [(n, s) for n, s in first_pins or () if not D._named_as_ball(n, s)]
+
+    def judge(msg):
+        second, pins, instr = parse(msg)
+        if own_only:                                  # (before pdf_bars, which may put a bar over a ball's number)
+            pins = [(n, s) for n, s in pins or () if not D._named_as_ball(n, s)]
+        return against_read(first, second, first_pins, pdf_bars(job, pins)), instr
     try:
         source, order, note = _source(job)
         positions, pads = bool(first.get("sides") or first.get("built_sides")), bool(first.get("pads_read"))
@@ -1288,25 +1393,24 @@ def second_read(reader, job, first, first_pins, model, own_only=False):
         src_hash = hashlib.sha256(source[1] if source[0] == "base64" else ("url" + source[1]).encode()).hexdigest()
         key = "check-" + D.ResultCache.key(src_hash, cm, job["part"], job.get("package"), order or [0, None],
                                            f"{reader.effort}|check:{version(positions, pads)}")
+        key = round_key(reader, job, key, scope, lambda m: judge(m)[0].get("status") == "disagreed")
         msg, via = reader.check_message(dict(job, sent_pages=order) if order else job, cm, headers, body, key,
                                         len(order) if order else None)   # (sent_pages: which datasheet page is which)
         other = other_part(_text_of(msg), job["part"])
         if other:                                     # D1 (2026-12-06): another part's answer filed for this one
             raise Unavailable(f"the second read's answer names {other}, not {job['part']}: it is another part's "
                               "answer and is not used; the part waits for a fresh second read")
-        second, pins, instr = parse(msg)
+        got, instr = judge(msg)
     except Unavailable as e:
         rec.update(status="unchecked", why=str(e), compared=[], agreed=[], disagreed=[], not_compared=[])
         return rec
-    if own_only:                                      # (before pdf_bars, which may put a bar over a ball's number)
-        pins = [(n, s) for n, s in pins or () if not D._named_as_ball(n, s)]
-        first_pins = [(n, s) for n, s in first_pins or () if not D._named_as_ball(n, s)]
-    pins = pdf_bars(job, pins)
     if via == "assistant":                            # reader = "assistant": no model was asked
         rec.update(against="second read (your assistant)", model="assistant")
-    rec.update(against_read(first, second, first_pins, pins), pages=note, via=via)
+    rec.update(got, pages=note, via=via)
     if instr:
         rec["embedded_instructions"] = instr[:5]
+    if rec.get("status") == "disagreed":
+        keep_disagreed(reader, job, key, scope)
     return rec
 
 
@@ -1366,7 +1470,7 @@ def land_second(reader, job, res, text, model):
                 "compared": [], "agreed": [], "disagreed": [], "not_compared": ["pads"]}
     first = dict(critical(res["spec"]), pads_read=True, pad_layout=layout)
     pins = read_pins(job, res)
-    return second_read(reader, job, first, pins, model,
+    return second_read(reader, job, first, pins, model, scope="land",
                        **({"own_only": True} if (res.get("sidecar") or {}).get("pinout_file") else {}))
 
 
