@@ -1,7 +1,7 @@
 """Audit 2026-12-21, usability: what a run, its review and its errors say to an engineer who does not know ecadlib (U6,
 U8, U9, U15, U18, U19). Words only: which parts are released is not touched by anything tested here.
 Plain functions, no pytest needed: python3 -m tests.run_all test_audit1221_usability"""
-import contextlib, io
+import contextlib, io, re
 
 from ecadlib import firstrun as F, messages as M
 from tests.fixtures_lite import lite
@@ -348,7 +348,8 @@ def test_u9_a_release_anyway_is_printed_only_where_every_next_step_ends_in_one()
                  [guess, "pins: pads without a symbol pin: 4"], ["pins: symbol pins without a pad: 9-17"]):
         assert said(*hold) == [], hold                        # the BOM line is to be corrected, a file is missing, pins differ
     for code, (_, fix, _) in M.CODES.items():                 # no other wording of "release it" goes unseen
-        assert bool(RV.ANYWAY.search(fix)) == ("release" in fix and code != "approval.changed"), (code, fix)
+        said_so = re.search(r"\brelease\b", fix) and code != "approval.changed"
+        assert bool(RV.ANYWAY.search(fix)) == bool(said_so), (code, fix)
 
 
 @lite
