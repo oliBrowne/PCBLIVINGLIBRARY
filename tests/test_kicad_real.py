@@ -1,7 +1,7 @@
 """Real KiCad as the judge of what ecadlib writes. Run:  python3 -m tests.test_kicad_real
 
 The tests that need KiCad skip when kicad-cli or a Python with `pcbnew` is missing, so the
-normal CI job stays green; .github/workflows/tests.yml has an optional job that installs KiCad and runs them.
+normal CI job stays green; .github/workflows/tests.yml has a job per KiCad version that runs them (9 and 10 must pass).
 pcbnew lives in KiCad's own Python (usually /usr/bin/python3), so pcbnew work runs in tests/kicad_pcbnew_job.py
 in a subprocess and comes back as JSON; everything is compared here.
 
