@@ -1100,6 +1100,9 @@ def bridge_rescue(read, pins, said=(), cells=()):
         return None, {}, "the read does not say the datasheet prints no hole"
     if not D.kicad_hole_fits(read, drill):
         return None, {}, f"the read's notes give the datasheet's hole, which is not KiCad's {drill:g} mm"
+    lead = D._dim(read.get("terminal_width")) or ()
+    if any(isinstance(v, (int, float)) and v > drill for v in lead):
+        return None, {}, f"the read's lead is up to {max(v for v in lead if v):g} mm wide, wider than KiCad's {drill:g} mm hole"
     if read.get("pin_count") not in (None, n):
         return None, {}, f"the read counts {read.get('pin_count')} pins, the {case} case has {n} leads"
     pins = [(str(num), str(nm or "").strip()) for num, nm in pins or []]

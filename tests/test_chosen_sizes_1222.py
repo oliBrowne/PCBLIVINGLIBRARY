@@ -162,6 +162,16 @@ def test_a_doubtful_note_leaves_the_hole_to_the_read():
         assert SP.bridge_rescue(gufp(1.8), THREE_PHASE)[0] is None
 
 
+def test_the_hole_under_another_word_or_a_lead_too_wide_keeps_kicads_land_out():
+    """Stress test 2026-12-22: KBU4A's 1.4 mm hole under the note "Recommended drilling 2.2 mm"."""
+    kbu = dict(copy.deepcopy(KBU), unresolved=["drill"])
+    assert SP.bridge_rescue(kbu, AS_DRAWN)[0]
+    for word in ("drilling", "drillings", "opening", "bore"):
+        spec = told(kbu, f"Recommended {word} 2.2 mm. The 1.6 mm hole and 2.6 mm pads are design choices.")[1]
+        assert SP.bridge_rescue(spec, AS_DRAWN)[0] is None, word
+    assert SP.bridge_rescue(dict(kbu, terminal_width={"min": 1.8, "max": 2.0}), AS_DRAWN)[0] is None
+
+
 def test_a_guess_said_in_other_words_is_heard():
     for note in ("Drill 1.0 mm and pad 1.6 mm assumed from the lead width.",
                  "Hole and pad sizes are design choices.",

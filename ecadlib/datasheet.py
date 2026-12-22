@@ -2275,7 +2275,7 @@ _HOLE_CHOSEN = re.compile(r"\bdesign choices?\b|\bKiCad[- ]default\b|\b(?:was|we
 _SAYS = re.compile(r"\b(?:printed|dimensioned|given|shown|specified|stated|gives?|prints?|shows?|specif(?:y|ies)|states?|calls?|"
                    r"recommended|from|per|page|drawing|layout|maker|manufacturer|datasheet)\b", re.I)
 _SAYS_NOT = re.compile(r"\b(?:no|not|never|nor|neither|without|cannot|none)\b|n't\b", re.I)
-_HOLE = re.compile(r"\b(?:drills?|holes?)\b", re.I)
+_HOLE = re.compile(r"\b(?:drill(?:s|ings?|ed)?|holes?|openings?|bores?|perforations?)\b", re.I)
 _OTHER_HOLE = re.compile(r"\b(?:mount\w*|screws?|pegs?|locat\w+|heat-?\s?sinks?|tab|bosse?s?|shields?|posts?)\b", re.I)
 _OTHER_SIZE = re.compile(r"\b(?:leads?|body|terminals?|pitch|spacing|lengths?|outline|thick\w*)\b", re.I)
 _MM = re.compile(r"(?<![\d.])(\d*\.\d+|\d+)(?=(?:\s*(?:-|\u2013|to|and|or|/|x|\u00d7)\s*(?:\d*\.\d+|\d+))*\s*-?\s*(mm|in|inch|mils?)\b)", re.I)
