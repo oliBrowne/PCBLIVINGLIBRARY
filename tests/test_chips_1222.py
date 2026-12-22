@@ -75,6 +75,7 @@ def test_a_part_searchs_description_beats_the_reads_summary(tmp_path, monkeypatc
 
 @lite
 def test_with_no_other_text_the_reads_summary_describes_the_part_and_says_so(tmp_path, monkeypatch):
+    monkeypatch.setattr(L, "DESC_NEEDS_OTHER_PROOF", False)       # (the built part's pads rest on a second read here)
     it = _built(tmp_path, monkeypatch, "Read summary: LDO regulator 5 V", {})
     assert it["description"] == "Read summary: LDO regulator 5 V" and "Description is empty" not in " ".join(it["hold_reasons"]), it
     assert it["field_sources"]["Description"].startswith("the datasheet read's one-line summary")
@@ -149,6 +150,32 @@ def test_formulas_and_markup_are_no_description():
               "{{amplifier}}", "Low noise amplifier `ls`"):
         assert L.datasheet_description({"symbol": {"description": t}}) is None, t
     assert L.datasheet_description({"symbol": {"description": "Low-noise op amp, 5 V, SOT-23-5"}}) is not None
+
+
+def test_less_and_greater_signs_in_values_are_kept_but_tags_are_not():
+    assert L.datasheet_description({"symbol": {"description": "Low-power LDO regulator <1 uA Iq, >60 dB PSRR"}}) is not None
+    for t in ("<b>Low-noise amplifier</b>", "<script>x</script> regulator", "Amplifier <!-- x -->"):
+        assert L.datasheet_description({"symbol": {"description": t}}) is None, t
+
+
+@lite
+def test_a_summary_does_not_fill_the_description_when_the_pads_rest_on_two_reads_only(tmp_path, monkeypatch):
+    it = _built(tmp_path, monkeypatch, "Read summary: LDO regulator 5 V", {})
+    assert not it["description"] and "Description is empty" in " ".join(it["hold_reasons"]), it   # second read only: stays empty
+    old = L.DESC_NEEDS_OTHER_PROOF
+    try:
+        st = {"found": {"datasheet_description": ("LDO regulator 5 V", L.DS_DESC_SOURCE)}, "two_reads_only": True, "tried": [],
+              "symbol": {"file": "a", "source": "datasheet:u"}, "footprint": {"file": "b", "source": "datasheet:u", "name": "SOT-23-5"}}
+        item = {"name": "X", "folder": "Lib/ICs", "description": "", "symbol": {"ref": "S"}, "footprint": {"ref": "F", "kicad": ""},
+                "parameters": [{"name": "Manufacturer Part Number", "value": "TPS7A0550"}]}
+        L.apply_state(item, st, {"mpn": "TPS7A0550", "footprint": "", "description": ""})
+        assert not item["description"], item["description"]            # held: the empty Description stays
+        L.DESC_NEEDS_OTHER_PROOF = False
+        item2 = {**item, "description": "", "parameters": list(item["parameters"])}
+        L.apply_state(item2, st, {"mpn": "TPS7A0550", "footprint": "", "description": ""})
+        assert item2["description"].startswith("LDO"), item2["description"]
+    finally:
+        L.DESC_NEEDS_OTHER_PROOF = old
 
 
 def test_a_passives_own_words_beat_a_summary_and_build_rev_moved():

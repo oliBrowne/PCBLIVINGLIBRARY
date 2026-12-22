@@ -4148,6 +4148,9 @@ class Run:
         cc = res.get("cross_check")
         if cc:
             st["cross_check"] = cross_check_state(cc)
+            agreed = [c for c in cc.get("checks") or [] if c.get("status") == "agreed"]
+            # the pads rest on two agreeing reads of the PDF (or the read alone), nothing else confirmed them
+            st["two_reads_only"] = bool(cc.get("agreeing_reads")) or not agreed or all(c.get("source") == "second read" for c in agreed)
             if CC.no_answer(cc):                      # asked again by the next runs (second_read_owed)
                 st["second_read"] = {"no_answer": 1}
             st["tried"].append(f"cross-check ({cc['mode']}): {cc['status']}: {CC.summary_line(cc)}")
@@ -5883,6 +5886,9 @@ _FILLER_DESC = re.compile(r"https?:|www\.|\.com\b|\.org\b|datasheet|data sheet|l
                           r"\b(not (stated|given|printed|specified|available|found)|unknown|unresolved|none|tbd)\b", re.I)
 _VAGUE_DESC = {"integrated circuit", "datasheet", "data sheet", "ic", "component", "device"}
 _NA_DESC = re.compile(r"(?<![\w.])N/?A(?![\w.])")      # case-sensitive: "5 nA" is a current
+DESC_NEEDS_OTHER_PROOF = True      # a read's summary may fill the Description only when something besides two agreeing reads of the
+#                                  same PDF confirmed the pads (a table entry, KiCad's land, the printed land text): else the empty Description
+#                                  stays the last hold on a wrong land (12-22 stress test: 34 of 98 same-mistake reads got out). Set False to drop it.
 DS_DESC_SOURCE = "the datasheet read's one-line summary"
 
 
@@ -5900,7 +5906,7 @@ def datasheet_description(res):
     sym = (res or {}).get("symbol") or {}
     text = "".join(c for c in str(sym.get("description") or "") if unicodedata.category(c) not in ("Cc", "Cf"))
     text = " ".join(text.split())[:200].strip()
-    if re.match(r"[=+\-@\t]", text) or re.search(r"[<>]|&\w+;|\{\{|\$\(|`", text):    # a spreadsheet formula, markup, a template
+    if re.match(r"[=+\-@\t]", text) or re.search(r"</?[A-Za-z!][^>]*>|&\w+;|\{\{|\$\(|`", text):    # a spreadsheet formula, markup, a template
         return None
     return text if len(text) >= 8 and not _FILLER_DESC.search(text) and not _NA_DESC.search(text) and _PART_NOUN.search(text) and text.lower().strip(" .") not in _VAGUE_DESC else None
 
@@ -6187,7 +6193,7 @@ def apply_state(item, st, ln):
             item["description"], fields["Description"] = desc, "the BOM line's value and package"
     if not str(item.get("description") or "").strip() and "datasheet_description" in st.get("found", {}):
         said = st["found"]["datasheet_description"]             # the read's own summary, last of all, and only if it
-        if description_fits(said[0], item, ln):                 # agrees with what was built (package, kind of part)
+        if description_fits(said[0], item, ln) and not (st.get("two_reads_only") and DESC_NEEDS_OTHER_PROOF):                 # agrees with what was built (package, kind of part)
             item["description"], fields["Description"] = said
             _set_par(item, "Description Source", f"{said[1]} (not checked against a second source)")   # in the library file too
     if ln.get("value_from_mpn"):                 # the BOM had no Value: read from the part number (mpn_decode)
