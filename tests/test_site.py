@@ -201,6 +201,13 @@ def test_pages_keep_to_the_security_policy():
         assert not away, f"{f.name} loads from another host: {sorted(away)}"
 
 
+def test_a_page_has_one_address():
+    """The pages load site.css and theme.js from beside themselves. Without trailingSlash Vercel serves /keys/ as well as
+    /keys, and there both files are missing: the page came without any style."""
+    conf = json.loads((SITE.parent / "vercel.json").read_text(encoding="utf-8"))
+    assert conf["cleanUrls"] is True and conf["trailingSlash"] is False
+
+
 def test_sitemap_lists_every_page():
     """Search engines find the pages through robots.txt and sitemap.xml: a new page has to be added to it. Each page names
     its own address as the one to show."""
@@ -210,3 +217,18 @@ def test_sitemap_lists_every_page():
     for name, address in own.items():
         said = [a["href"] for tag, a in _tags(_pages()[name]) if tag == "link" and a.get("rel") == "canonical"]
         assert said == [address], (name, said)
+
+
+def test_every_command_the_pages_name_exists():
+    """PRIVACY.md named `ecadlib lifecycle`, which is not a command: every command in the code of the site's pages and of
+    PRIVACY.md must be one that ecadlib has."""
+    import html
+    from ecadlib.cli import COMMANDS
+    code = {"PRIVACY.md": re.findall(r"`([^`]+)`", (SITE.parent / "PRIVACY.md").read_text(encoding="utf-8"))}
+    for name, text in _pages().items():
+        code[name] = [html.unescape(re.sub(r"<[^>]+>", "", c))
+                      for c in re.findall(r"<(?:code|pre)\b[^>]*>(.*?)</(?:code|pre)>", text, re.S)]
+    named = {name: {m for c in cs for m in re.findall(r"^ecadlib ([a-z][a-z0-9-]*)", c, re.M)} for name, cs in code.items()}
+    assert "librarian" in named["index.html"] and "report-bug" in named["PRIVACY.md"], named      # the reader works
+    wrong = {name: sorted(cmds - set(COMMANDS)) for name, cmds in named.items() if cmds - set(COMMANDS)}
+    assert not wrong, wrong
