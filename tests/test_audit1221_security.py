@@ -280,3 +280,62 @@ def test_no_other_place_starts_python_with_the_current_folder_on_its_path():
             words = [getattr(e, "value", None) for e in n.elts] if isinstance(n, (ast.List, ast.Tuple)) else []
             found += [f.name for a, b in zip(words, words[1:]) if a == "-m" and str(b).startswith("ecadlib")]
     assert sorted(found) == allowed, found
+
+
+# ------------------------------------------------------------------ DS5: a pin-out file with many footnote marks
+def _in_time(code, seconds=60):
+    """Run `code` in a Python of its own, stopped after `seconds`: what hung before fails here and hangs nothing."""
+    try:
+        r = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=_source_env(), text=True, capture_output=True, timeout=seconds)
+    except subprocess.TimeoutExpired:
+        raise AssertionError(f"still running after {seconds} s") from None
+    assert r.returncode == 0, r.stderr[-1500:]
+    return r.stdout
+
+
+def test_a_name_with_very_many_footnote_marks_is_read_at_once():
+    """Each further mark doubled the time the pattern took (26 marks: 44 s), so one cell never came to an end."""
+    out = _in_time(r"""
+import time
+from ecadlib import pinout_files as P
+for mark in (" (1)", "(1)", " (1,2),", " (Note 1)", " [3]", "*", " *", ", *", "\u2020", "\u00b9,", "\u00b2", " ", ",", " ,", "(", "(1", "(1,", "[1,"):
+    marks = mark * (100_000 // len(mark))
+    t0 = time.perf_counter()
+    assert P._name("VCC" + marks + " x").endswith("x")          # not marks to the end: nothing is left off
+    left = P._name("VCC " + marks)
+    assert P._balls("A1 " + marks) in (["A1"], None)
+    assert time.perf_counter() - t0 < 5, (mark, time.perf_counter() - t0)
+    print(mark.strip(), left[:4], len(left))
+""", 90)
+    left = dict(l.rsplit(" ", 2)[::2] for l in out.splitlines())
+    assert all(left[k] == "3" for k in ("(1)", "(Note 1)", "[3]", "*", "\u2020", "\u00b2")), left      # all of them left off
+
+
+def test_one_small_pin_out_file_cannot_stop_a_run():
+    """A 6 KB text table with 40 marks after one name: read (the marks are left off), or refused when it is no name."""
+    out = _in_time("""
+from ecadlib import pinout_files as P
+from tests import test_pinout_files_1208 as T
+for tail in ("", "see note"):
+    rows = T.altera_rows()
+    rows[92][2] = "VCCINT " + "(1) " * 40 + tail
+    try:
+        got = P.read(T.altera_txt(rows=rows), "EPM240F100C5N", ["F100"], 100, grid=T.FBGA)
+        print("read", T.by_ball(got)[T.FBGA[92]])
+    except P.NotThisFile as e:
+        print("refused", "no usable name" in str(e))
+""")
+    assert out.split() == ["read", "VCCINT", "refused", "True"], out
+
+
+def test_the_marks_left_off_a_name_are_the_same_as_before():
+    """Against the pattern it replaces, on every text of up to five of these pieces (short: it is quick on those)."""
+    import itertools
+    from ecadlib import pinout_files as P
+    spaced = r"(?:\(\s*(?:notes?\s*)?\d{1,2}(?:\s*[,;]\s*\d{1,2})*\s*\)|\[\d{1,2}(?:\s*[,;]\s*\d{1,2})*\]|\*+)"
+    glued = r"(?:[\u2020\u2021\u00a7]+|[\u00b9\u00b2\u00b3\u2070-\u2079]+(?:,[\u00b9\u00b2\u00b3\u2070-\u2079]+)*)"
+    before = re.compile(rf"(?:(?:\s+|\s*[,;]\s*){spaced}|\s*[,;]?\s*{glued})(?:\s*[,;]?\s*(?:{spaced}|{glued}))*\s*$", re.I)
+    for n in range(6):
+        for t in itertools.product(("A1", " ", ",", "*", "(1)", "[2]", "\u2020", "\u00b2", "("), repeat=n):
+            cell = "".join(t)
+            assert P._name(cell) == before.sub("", re.sub(r"\s+", " ", cell)).strip(), repr(cell)
