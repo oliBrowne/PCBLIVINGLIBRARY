@@ -487,6 +487,8 @@ def _header_scores(headers, threshold=HEADER_FITS):
             if f == "qty" and re.search(r"\b(total|build|order|extended|ext|package|pkg|reel|moq|spq|min|minimum|"
                                         r"stock|available|on hand)\b", nh):
                 best *= 0.6                                              # 'Total Qty' (all boards), 'Package Qty'
+            if f == "qty" and re.search(r"\b(?:country|(?:pin|pad|lead|ball|terminal|accessory) counts?)\b", nh):
+                best = 0.0                                               # a quantity 0 there would mean 'not fitted'
             if f == "mpn" and re.search(r"\b(internal|company|our|house|stock|item|erp|sap|customer|cust|in house)\b", nh):
                 best *= 0.5                                              # 'Internal PN' is a house number
             if f == "footprint" and (re.search(r"\b(qty|quantity|count|pcs|weight)\b", nh) or re.search(
@@ -823,6 +825,7 @@ def _read_csv(p, widths=None):
         data = data.decode(utf16_without_bom(data), errors="replace").encode("utf-8")
     if b"\x00" in data[:4096]:
         raise ValueError(f"{p}: not a text BOM (binary data); save it as CSV or XLSX")
+    garbled = False
     try:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError:                                            # Excel 'CSV' on Windows is cp1252; decided
@@ -831,6 +834,7 @@ def _read_csv(p, widths=None):
         if re.search(r"[^\x00-\x7f]{3,}", text):                       # runs of accented letters: GBK / Shift-JIS
             print(f"  warning: {Path(p).name} is not UTF-8: read as Windows-1252 (Western) and the text looks garbled "
                   "(a Chinese / Japanese / Cyrillic BOM?): save it as 'CSV UTF-8' and run again", file=sys.stderr)
+            garbled = True
     if text.startswith("version https://git-lfs.github.com/spec/"):     # a Git LFS pointer, not the file itself
         raise ValueError(f"{p}: this is a Git LFS pointer, not the BOM: the repository keeps the real file in Git LFS; "
                          "run `git lfs pull` (or download the file from the repository's web page) and try again")
@@ -892,6 +896,7 @@ def _read_csv(p, widths=None):
     df = pd.DataFrame([r + [""] * (width - len(r)) for r in rows], dtype=str)                         # <newline>0603'
     df.attrs["text"] = True                                               # cells past the header are an unquoted comma
     df.attrs["delimiter"] = delim
+    df.attrs["garbled"] = garbled
     df.attrs["unwrapped"] = unwrap                                        # each row's first field lost its quotes
     if widths is not None:
         widths[:] = [len(r) for r in rows]                                # before padding: 'Footprint,' declares a column
@@ -1033,7 +1038,8 @@ def _part_is_designators(df, headers, mapping, columns=None):
             any(_norm(w) == _norm(h) for ws in (columns or {}).values() for w in ([ws] if isinstance(ws, str) else ws)):
         return False
     cells = _texts(df, headers, h)
-    return len(cells) >= 1 and sum(map(_is_refs, cells)) >= 0.8 * len(cells)
+    eagle = {"part", "value", "device", "package"} <= {_hnorm(x) for x in headers}       # EAGLE's own columns: 'JTAG' and
+    return len(cells) >= 1 and (eagle or sum(map(_is_refs, cells)) >= 0.8 * len(cells))    # 'SUPPLY9' are designators
 
 
 def _part_is_symbols(df, headers, mapping, columns=None):
@@ -1091,7 +1097,7 @@ _REF_HEADERS_STRONG = {"customer", "customer no", "customer reference", "custome
                        "component", "components", "identifier", "symbol", "symbols", "label", "labels", "position",
                        "positions", "ref no", "ref number", "reference number", "reference designator",
                        "reference designators", "part reference", "part references", "part ref", "location on board"}
-_REF_HEADERS_WEAK = {"", "part", "parts", "name", "names", "item", "items", "id"}
+_REF_HEADERS_WEAK = {"", "part", "parts", "name", "names", "item", "items", "id", "loc"}
 _VALUE_CLASS = {"R": "R", "F": "C", "H": "L"}
 
 
@@ -1251,7 +1257,8 @@ def _read_bom(path, columns=None, rules=None, root=None):
     if not {"designator", "mpn", "value"} & mapping.keys():
         raise NotABom(f"{p}: no BOM header found in the first {HEADER_ROWS} rows "
                       "(need a Designator, MPN or Value/Comment column)",
-                      "name a column MPN (or Manufacturer Part Number), Designator or Value; or map your headers in "
+                      ("the file is not UTF-8 and its text looks garbled (Chinese, Japanese or Cyrillic?): save it as "
+                       "'CSV UTF-8' and run again; or " if raw.attrs.get("garbled") else "") + "name a column MPN (or Manufacturer Part Number), Designator or Value; or map your headers in "
                       'ecadlib.toml, e.g. [bom.columns] mpn = "Part No"')
     mapping = _by_contents(df, headers, mapping, columns)
     symbol_part = None                                          # the column of KiBoM's 'Part', when there is one
@@ -1310,7 +1317,7 @@ def _read_bom(path, columns=None, rules=None, root=None):
     # (round 2) ... and a column with no header, a second designator column, a counter: for a maker's part number only
     shared = _shared_cells(df, unread + weak, col.get("value"))   # a cell lines of 3+ different values share
     named = _elsewhere(df, col)                                   # the Values and MPNs of the BOM's lines
-    lines, skipped = [], 0
+    lines, skipped, unseen = [], 0, 0
     for idx, row in df.iterrows():
         cells = [str(x).strip() for x in row]
         note, shifted = [], False
@@ -1398,8 +1405,11 @@ def _read_bom(path, columns=None, rules=None, root=None):
         elif d.get("footprint") and _pair_size(d["footprint"], "") is not None:   # '0603/0201' in any column
             d["footprint"], extra = _pair_size(d["footprint"], headers[col["footprint"]])
             note += extra
-        if not any(d.values()) or all(re.fullmatch(r":?-{2,}:?", c) for c in cells if c):   # (the rule under the header
-            continue                                                                         # of a Markdown table)
+        if all(re.fullmatch(r":?-{2,}:?", c) for c in cells if c):       # an empty row, the rule under a Markdown header
+            continue
+        if not any(d.values()):
+            unseen += any(cells[j] for j in unread)
+            continue
         if shifted:
             for f in ("mpn", "footprint", "lcsc", "manufacturer", "libref", "datasheet"):
                 d.pop(f, None)
@@ -1581,6 +1591,8 @@ def _read_bom(path, columns=None, rules=None, root=None):
         lines.append(d)
     if skipped:
         print(f"  note: {p.name}: skipped {skipped} row(s) that name no part (section headings, notes)", file=sys.stderr)
+    if unseen:
+        print(f"  note: {p.name}: {unseen} row(s) have text only in columns that were not read: left out", file=sys.stderr)
     return lines, mapping
 
 

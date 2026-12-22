@@ -278,3 +278,49 @@ def test_an_ordinary_files_separator_stays(tmp_path):
                  "Comment,Designator,Footprint\n100nF,C1|C2|C3,0402\n1uF,C4|C5|C6,0402\n10k,R1|R2|R3,0402\n"):
         lines, mapping = _read(tmp_path, text)
         assert {"designator", "value"} <= set(mapping) and lines[0]["value"] in ("10k", "4,7k", "100nF"), (text, mapping, lines)
+
+
+# ------------------------------------------------------------------ small items: headers that say what they are, and what is left out is said
+
+@lite
+def test_eagles_own_partlist_has_its_designators_under_part(tmp_path):
+    # f840ed9a93: 'JTAG' and 'SUPPLY9' are EAGLE designators too: the header says what 'Part' is, not four cells of five
+    lines, mapping = _read(tmp_path, "Part,Value,Device,Package,Library,Sheet\nJTAG,,20021221-00010C4LF,20021221-00010C4LF,fci,1\n"
+                                     "U2,23K256-I/SN,23K256-I/SN,SOIC127P600X175-8N,23K256-I_SN,1\nSUPPLY9,MAIN,AK500/2,AK500/2,con-ptr500,1\n")
+    assert mapping["designator"] == "Part" and "mpn" not in mapping and [l["designator"] for l in lines] == ["JTAG", "U2", "SUPPLY9"], (mapping, lines)
+    lines, mapping = _read(tmp_path, "Part,Description,Device\nLM358DR,op amp,A1\nSTM32F103C8T6,MCU,A2\n")
+    assert mapping["mpn"] == "Part", mapping
+
+
+@lite
+def test_loc_holds_designators_only_when_it_does(tmp_path):
+    lines, mapping = _read(tmp_path, 'Type,loc,Part Number\nResistor,"R3,R9,R18",RC1206FR-071RL\nResistor,R244,ERJ-M1WSF10MU\n')      # 7bb1c793ac
+    assert mapping.get("designator") == "loc" and lines[0]["designator"] == "R3,R9,R18", (mapping, lines)
+    lines, mapping = _read(tmp_path, "Type,loc,Part Number\nResistor,A12,RC1206FR-071RL\nResistor,C3,ERJ-M1WSF10MU\n")                # shelves
+    assert "designator" not in mapping, mapping
+
+
+def test_a_country_or_a_pin_count_is_no_quantity():
+    for h in ("Country", "Country of Origin", "pin_count", "Pin Count", "Accessory_count", "Pad count"):
+        assert "qty" not in BT.map_headers(["Designator", h]), h
+    for h in ("Count", "Qty", "Quantity", "Part count", "Amount"):
+        assert BT.map_headers(["Designator", h]).get("qty") == h, h
+
+
+@lite
+def test_a_chinese_encoded_csv_is_refused_with_the_encoding_named(tmp_path):
+    text = "器件名称,安装位置,元件规格\n电阻器,R1,阻值一百\n电容器,C1,容值一百\n"
+    try:
+        lines, mapping = _read(tmp_path, text.encode("gb18030"))
+        raise AssertionError(f"read: {mapping} {lines}")
+    except BT.NotABom as e:
+        assert "UTF-8" in str(e) + e.hint, (str(e), e.hint)
+
+
+@lite
+def test_a_row_with_text_only_in_an_unread_column_is_said(tmp_path):
+    import contextlib, io
+    e = io.StringIO()
+    with contextlib.redirect_stderr(e):
+        lines, _ = _read(tmp_path, "Designator,Value,Footprint,PARTNO\nR1,10k,0603,\n,,,LM358DR\n")
+    assert len(lines) == 1 and "1 row(s) have text only in columns that were not read" in e.getvalue(), (lines, e.getvalue())
