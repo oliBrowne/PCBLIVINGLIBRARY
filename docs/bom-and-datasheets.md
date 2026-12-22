@@ -285,7 +285,9 @@ Parts are grouped by MPN parameter (or a DbLib DesignItemId, or LibRef +
 value + footprint) with designators and a quantity per project variant; one part number on components with different
 Values or LCSC numbers gives one line for each, and the part is held as it is for two such CSV rows. `[ProjectVariantN]` variations (Kind 1 not
 fitted, 2 alternate part, matched by UniqueId) and parameter variations are applied with `--variant`. Graphical, Net Tie
-(No BOM) and Standard (No BOM) components are left out; a multi-part component counts once. The CSV has the ActiveBOM-style
+(No BOM) and Standard (No BOM) components are left out; a multi-part component counts once. A sheet used by `REPEAT` or by
+several sheet symbols is counted once per channel, up to 2,000 channels of one sheet and 50,000 components in channels
+for one project; more is refused with the sheet and the count (`MAX_CHANNELS`, `MAX_COPIES`). The CSV has the ActiveBOM-style
 headers `read_bom` maps back, a column for every parameter none of those reads, and `Qty [variant]` columns. A `.BomDoc` listed in the project overrides the MPN with its
 chosen solution and lists the others as alternates.
 

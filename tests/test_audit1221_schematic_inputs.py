@@ -331,3 +331,52 @@ def test_a_symbol_of_no_library_is_no_part_number_either(tmp_path):
         ln = _read(write(tmp_path, [part("U1", "Buck", "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm", symbol=":TPS54331DR")]))[0]
         assert BT.part_numbers(ln) == [] and "TPS54331DR" in ln["libref"], (write.__name__, ln)
         _ready(tmp_path, [part("R1", "10k", R06, symbol=":R")], ["RES-0603-10k"], (write,))
+
+
+# ---------------------------------------------------------------- SEC-23: a REPEAT count that fills the memory
+
+def _project(d, *docs, extra=""):
+    p = d / "board.PrjPcb"
+    p.write_text("[Design]\nVersion=1.0\n" + "".join(f"\n[Document{i}]\nDocumentPath={x}\n" for i, x in enumerate(docs, 1))
+                 + extra, encoding="utf-8")
+    return p
+
+
+def _load(p, **k):
+    try:
+        return AP.load_project(p, **k), ""
+    except ValueError as e:
+        return None, str(e)
+
+
+@lite
+def test_a_huge_repeat_count_is_refused_at_once(tmp_path):
+    as_schdoc(tmp_path, [part("R1", "10k", R06)], "chan.SchDoc")
+    write_schdoc(tmp_path / "top.SchDoc", [], symbols=[("REPEAT(CH,1,20000000)", "chan.SchDoc")])
+    prj, why = _load(_project(tmp_path, "top.SchDoc", "chan.SchDoc"))
+    assert prj is None and "chan.SchDoc" in why and "20,000,000" in why and "REPEAT" in why, why
+    # 200 of 200 of 200: no count is large, all of them together are
+    write_schdoc(tmp_path / "top.SchDoc", [], symbols=[("REPEAT(A,1,200)", "mid.SchDoc")])
+    write_schdoc(tmp_path / "mid.SchDoc", [], symbols=[("REPEAT(B,1,200)", "low.SchDoc")])
+    write_schdoc(tmp_path / "low.SchDoc", [], symbols=[("REPEAT(C,1,200)", "chan.SchDoc")])
+    prj, why = _load(_project(tmp_path, "top.SchDoc", "mid.SchDoc", "low.SchDoc", "chan.SchDoc"))
+    assert prj is None and "REPEAT" in why, why
+
+
+@lite
+def test_many_parts_in_many_channels_are_refused_too(tmp_path):
+    as_schdoc(tmp_path, [part(f"R{i}", "10k", R06) for i in range(1, 61)], "chan.SchDoc")
+    write_schdoc(tmp_path / "top.SchDoc", [], symbols=[("REPEAT(CH,1,1500)", "chan.SchDoc")])
+    prj, why = _load(_project(tmp_path, "top.SchDoc", "chan.SchDoc"))
+    assert prj is None and "90,000" in why, why
+
+
+@lite
+def test_ordinary_channels_are_all_counted(tmp_path):
+    as_schdoc(tmp_path, [part("R1", "10k", R06), part("C1", "100nF", C06)], "chan.SchDoc")
+    write_schdoc(tmp_path / "top.SchDoc", [], symbols=[("REPEAT(A,1,8)", "mid.SchDoc")])
+    write_schdoc(tmp_path / "mid.SchDoc", [], symbols=[("REPEAT(B,1,64)", "chan.SchDoc")])
+    lines = _read(_project(tmp_path, "top.SchDoc", "mid.SchDoc", "chan.SchDoc"))
+    assert sorted((ln["value"], ln["qty"]) for ln in lines) == [("100nF", "512"), ("10k", "512")], lines
+    write_schdoc(tmp_path / "top.SchDoc", [], symbols=[("REPEAT(CH,4,1)", "chan.SchDoc")])            # an empty range
+    assert _load(_project(tmp_path, "top.SchDoc", "chan.SchDoc"))[1] == ""                          # as before

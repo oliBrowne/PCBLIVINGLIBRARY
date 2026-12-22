@@ -69,6 +69,9 @@ VALUE_PARAMS = ["Value"]
 REPEAT_RE = re.compile(r"\s*repeat\s*\(\s*([^,()]*?)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)", re.I)
 CHANNEL_FORMAT = "$Component_$RoomName"           # Altium's default channel designator format (Project Options > Multi-Channel)
 DEVICE_SHEETS_ENV = "ECADLIB_DEVICE_SHEETS"       # extra folders to look for device sheets in (os.pathsep between them)
+MAX_CHANNELS = 2000                               # channels of one sheet, REPEAT counts multiplied down the hierarchy, and
+MAX_COPIES = 50000                                # components all channels of a project make: far above any real board;
+                                                  # REPEAT(CH,1,20000000) filled the memory (audit 2026-12-21, SEC-23)
 
 
 # ---------------------------------------------------------------- .SchDoc
@@ -553,8 +556,11 @@ def load_project(path, rules=None, root=None):
         read.append(s)
         warnings += s["warnings"]
     fmt = (proj.get("design") or {}).get("ChannelDesignatorFormatString") or CHANNEL_FORMAT
+    copies = 0
     for s in read:
-        raw += expand_channels(s, read, fmt, warnings)
+        got = expand_channels(s, read, fmt, warnings, MAX_COPIES - copies)
+        copies += len(got) if len(got) > len(s["components"]) else 0
+        raw += got
     comps, by_des = [], {}
     for c in raw:                                     # multi-part: U1 part A on one sheet, part B on another -> one part
         k = c["designator"] if c["designator"] and not c["designator"].endswith("?") else f"?{c['sheet']}:{c['unique_id']}"
@@ -632,9 +638,15 @@ def _channel_paths(sheet, read, seen=()):
         return [()]
     out = []
     for p, sym in parents:
+        above = _channel_paths(p, read, seen + (name,))
+        n = len(out) + len(above) * (max(sym["repeat"][2] - sym["repeat"][1] + 1, 0) if sym["repeat"] else 1)
+        if n > MAX_CHANNELS:                          # counted before any of them is made
+            raise ValueError(f"{Path(sheet['path']).name} is used {n:,} times (sheet symbol {sym['name'][:60]!r} on "
+                             f"{Path(p['path']).name}); at most {MAX_CHANNELS:,} channels of one sheet are read: check "
+                             "the REPEAT counts of the sheet symbols")
         rooms = ([f"{sym['repeat'][0]}{i}" for i in range(sym["repeat"][1], sym["repeat"][2] + 1)] if sym["repeat"]
                  else [sym["name"] or PureWindowsPath(sym["file"]).stem])
-        out += [pp + (r,) for pp in _channel_paths(p, read, seen + (name,)) for r in rooms]
+        out += [pp + (r,) for pp in above for r in rooms]
     return out
 
 
@@ -676,13 +688,18 @@ def unique_rooms(rooms):
     return out
 
 
-def expand_channels(sheet, read, fmt=CHANNEL_FORMAT, warnings=None):
+def expand_channels(sheet, read, fmt=CHANNEL_FORMAT, warnings=None, most=MAX_COPIES):
     """The sheet's components, once per channel when sheet symbols use it more than once (REPEAT(CH,1,4), or several
-    symbols naming the same file): designators per Altium's channel format, e.g. R1_CH1 ... R1_CH4."""
+    symbols naming the same file): designators per Altium's channel format, e.g. R1_CH1 ... R1_CH4. most: how many
+    components the channels may make; more is a ValueError."""
     paths = _channel_paths(sheet, read)
     comps = sheet["components"]
     if len(paths) <= 1:
         return list(comps)
+    if len(paths) * len(comps) > most:
+        raise ValueError(f"{Path(sheet['path']).name}: {len(comps):,} components in {len(paths):,} channels make "
+                         f"{len(paths) * len(comps):,}; at most {MAX_COPIES:,} components in channels are read for one "
+                         "project: check the REPEAT counts of the sheet symbols")
     while all(len(p) > 1 for p in paths) and len({p[0] for p in paths}) == 1:
         paths = [p[1:] for p in paths]                 # a level every instance shares (one sheet symbol) names nothing
     rooms = unique_rooms(["_".join(p) for p in paths])
