@@ -14,7 +14,7 @@ import json
 import re
 from pathlib import Path
 
-TOOL = "web_search_20260209"        # dynamic filtering: Opus 5.5 / 5 / 4.8 / 4.7 / 4.6, Sonnet 5.5 / 5 / 4.6
+TOOL = "web_search_20260209"        # dynamic filtering: Claude 4.6 and later (NEW_TOOL_MODELS)
 TOOL_BASIC = "web_search_20250305"  # every other model
 SEARCH_USD = 0.01                   # $10 per 1,000 searches, on top of the tokens
 MAX_USES = 3                        # searches per part
@@ -40,7 +40,8 @@ DISTRIBUTORS = ("mouser", "digikey", "arrow", "farnell", "newark", "element14", 
 MAKER_WORDS = {"inc", "corp", "corporation", "co", "ltd", "llc", "gmbh", "ag", "sa", "bv", "nv", "plc", "group",
                "semiconductor", "semiconductors", "semi", "electronics", "electronic", "technology", "technologies",
                "international", "components", "devices", "the", "and", "of"}
-NEW_TOOL_MODELS = {"claude-opus-5-5", "claude-opus-5", "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6",
+NEW_TOOL_MODELS = {"claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5-6", "claude-opus-5-5",
+                   "claude-opus-5", "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6", "claude-sonnet-5-6",
                    "claude-sonnet-5-5", "claude-sonnet-5", "claude-sonnet-4-6"}
 
 PROMPT = """Find the datasheet PDF for the electronic part {mpn}{maker}{package}.

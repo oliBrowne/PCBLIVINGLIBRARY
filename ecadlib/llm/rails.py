@@ -34,6 +34,16 @@ import base64, copy, json, re
 
 from . import profiles as PR
 
+NO_FORM = "schema_enforcement_failed"     # stop reason of Claude Opus 5.6 / Sonnet 5.6 (HTTP 200, billed): the answer never
+                                          # matched output_config's schema. To be thrown away; the same request can succeed
+
+
+def unread(msg):
+    """The stop reason of an answer whose text is never read, however whole it looks: declined, cut off at max_tokens, or
+    never fitted to the form asked for (NO_FORM). "" for any other answer. Every reader of a model's answer asks here."""
+    sr = msg.get("stop_reason") if isinstance(msg, dict) else None
+    return sr if sr in ("refusal", "max_tokens", NO_FORM) else ""
+
 RAILS = {
     "page_picking": ("support", "pages picked for this part's package; widened when the answer is incomplete"),
     "checks_gate": ("support", "datasheet's checks (schema, sanity, pins, self-check) decide; nothing is corrected"),
@@ -266,8 +276,11 @@ def _compact(s):
 
 def feedback_body(body, msg, errors):
     """The same request with the answer and the checks' errors appended (append-only: the earlier turns, thinking
-    blocks included, go back unchanged)."""
+    blocks included, go back unchanged). An answer that never fitted the form (NO_FORM) is no answer to
+    correct, and can be empty (which the API refuses as a turn): the request itself is asked again."""
     nb = dict(body)
+    if msg.get("stop_reason") == NO_FORM:
+        return nb
     blocks = msg.get("content") if isinstance(msg.get("content"), list) else []   # a malformed answer: no blocks
     nb["messages"] = list(body["messages"]) + [
         {"role": "assistant", "content": [b for b in blocks if isinstance(b, dict) and isinstance(b.get("text", ""), str)
@@ -366,7 +379,7 @@ def adapt_body(body, prof, p, notes=None):
 
 def repair_message(msg, schema, p):
     """json_repair rail over one answer: the text becomes the coerced JSON when it then matches the schema."""
-    if "json_repair" not in p["rails"] or msg.get("stop_reason") in ("refusal", "max_tokens"):
+    if "json_repair" not in p["rails"] or unread(msg):
         return msg
     try:
         val, fixes, err = repair(text_of(msg), schema)
@@ -471,6 +484,8 @@ def _step(client, model, prof, p, system, blocks, task, schema, rec, max_tokens)
             val, fixes, err = repair(text_of(msg), schema)
         except ValueError as e:
             val, fixes, err = None, [], str(e)
+        if unread(msg) == NO_FORM:
+            val, fixes, err = None, [], f"the answer never fitted it ({NO_FORM})"
         rec.setdefault("attempts", []).append({"error": err, "fixes": fixes[:10], "usage": msg.get("usage")})
         if err is None:
             break

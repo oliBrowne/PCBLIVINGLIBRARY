@@ -104,7 +104,11 @@ def ask(job, inf, send, judge, client=None, allow_feedback=True, guard=None, pre
         if fb:
             kind, why = judge(msg)
             if kind == "failed" and (not callable(allow_feedback) or allow_feedback(msg)):
-                msg = feedback(body, msg, kind, why, inf, send, judge, rec, guard, schema, prefer)[0]
+                try:
+                    msg = feedback(body, msg, kind, why, inf, send, judge, rec, guard, schema, prefer)[0]
+                except Exception as e:                # the first answer came back and was billed: the Reader books it
+                    e.first_answer = msg
+                    raise
     if notes:
         rec["notes"] = notes
     if msg.get("ecadlib", {}).get("repair"):
@@ -134,7 +138,10 @@ def feedback(body, msg, kind, why, inf, send, judge, rec, guard=None, schema=Non
         raise
     msg2 = R.repair_message(sent, schema or body["output_config"]["format"]["schema"], p)
     kind2, why2 = judge(msg2)
-    keep = prefer(msg, msg2, (kind, why), (kind2, why2)) if prefer else _better(kind, why, kind2, why2)
+    if R.unread(msg) == R.NO_FORM:                    # nothing to keep of the first: whatever came back now is the answer
+        keep = True
+    else:
+        keep = prefer(msg, msg2, (kind, why), (kind2, why2)) if prefer else _better(kind, why, kind2, why2)
     rec["feedback"] = {"errors": why[:15], "before": kind, "after": kind2, "kept": "retry" if keep else "first"}
     return dict(msg2 if keep else msg, usage=R.add_usage(msg.get("usage"), msg2.get("usage"))), msg2
 

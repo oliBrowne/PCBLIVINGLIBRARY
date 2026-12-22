@@ -1228,6 +1228,8 @@ def parse_verdict(msg, required=(), fail_on=("error",)):
         return "doubt", None, f"the model declined to answer (refusal{', ' + cat if cat else ''}); check by hand", [], None
     if sr == "max_tokens":
         return "doubt", None, "the answer was cut off at max_tokens; check by hand", [], None
+    if D.unread(msg):
+        return "doubt", None, f"the answer never fitted the form asked for ({sr}); check by hand", [], None
     text = "".join(b.get("text", "") for b in msg.get("content") or [] if isinstance(b, dict) and b.get("type") == "text")
     try:
         ans = json.loads(text)

@@ -41,7 +41,7 @@ model = "claude-haiku-5-5"             # sent as us.anthropic.claude-haiku-5-5; 
 
 [ai]                                   # OpenAI
 provider = "openai"                    # ecadlib keys set OPENAI_API_KEY
-model = "gpt-5"
+model = "gpt-6.2-sol"
 
 [ai]                                   # OpenRouter (any model it serves)
 provider = "openrouter"                # ecadlib keys set OPENROUTER_API_KEY

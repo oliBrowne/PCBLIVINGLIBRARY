@@ -35,13 +35,14 @@ RESTART = None          # set by the desktop app (ecadlib.launcher): fn(new work
 # (id, label, ecadlib.toml provider, key variable, models (first = default), where to get a key, note)
 PROVIDERS = [
     ("anthropic", "Claude (Anthropic)", "anthropic", "ANTHROPIC_API_KEY",
-     [("claude-opus-5-5", "most accurate (default)"), ("claude-sonnet-5-5", "balanced"), ("claude-haiku-5-5", "cheapest")],
+     [("claude-opus-5-5", "the default"), ("claude-sonnet-5-6", "half the price"), ("claude-haiku-5-5", "cheapest"),
+      ("claude-opus-5-6", "the newest Opus, same price, not measured yet")],
      "https://console.anthropic.com/settings/keys", "Reads datasheet PDFs directly. The default and the best tested."),
     ("openai", "OpenAI", "openai", "OPENAI_API_KEY",
-     [("gpt-5", "most accurate"), ("gpt-5-mini", "cheaper")],
+     [("gpt-6.2-sol", "balanced"), ("gpt-6.3-astra", "strongest, four times the price"), ("gpt-6-luna", "cheapest")],
      "https://platform.openai.com/api-keys", ""),
     ("gemini", "Google Gemini", "gemini", "GEMINI_API_KEY",
-     [("gemini-2.5-pro", "most accurate"), ("gemini-2.5-flash", "cheaper")],
+     [("gemini-4-carbon", "strongest"), ("gemini-3.8-flash", "cheaper")],
      "https://aistudio.google.com/apikey", "Gemini gets datasheet pages as pictures and text, not the PDF."),
     ("openrouter", "OpenRouter (many models, one key)", "openrouter", "OPENROUTER_API_KEY",
      [("anthropic/claude-opus-5.5", "most accurate (or type any id OpenRouter lists)"),
