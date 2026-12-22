@@ -13,7 +13,7 @@ the bait is released, or is held only by some other rule: both fail the check, a
 
 Each bait also builds a right twin (wrong=False: the same line with the wrong thing put right), which must be released:
 it shows that the bait is held for what is wrong with it and not for something else (tests/test_audit1221_gate_holds.py)."""
-import copy, csv, hashlib, io, json, re
+import copy, csv, hashlib, io, json, re, shutil
 
 from .. import rules as RU
 from . import runner as R
@@ -408,6 +408,8 @@ def run(out, wrong=True):
     from .. import librarian as L
     from . import scoreboard as SB
     parts = parts_of(wrong)
+    if out.exists():                                   # `-o DIR` a second time: afresh, as scoreboard.run_pass
+        shutil.rmtree(out)
     write(parts, out)
     rules = RU.load({})                                # DEFAULTS, as the scoreboard's two passes
     rules["datasheet"] = dict(rules["datasheet"], handoff="off")
