@@ -98,7 +98,14 @@ def drawing_of(pins):
 
 
 def two_pads():
-    return reads_of("SRP1265A-100M")
+    """Two pads by the maker's land. The second read was recorded before it was asked to copy the land drawing pad by pad,
+    and two reads agree on no land that only one of them gives (crosscheck.land_pads): the copy is added here."""
+    first, second = reads_of("SRP1265A-100M")
+    land = json.loads(first["package"]["other_json"])["land"]
+    second["package"]["pad_table_json"] = json.dumps({"unit": "mm", "view": "top", "y_axis": "up", "origin": "center", "pads": [
+        {"number": n, "x": side * land["pad_center"], "y": 0, "w": land["pad_length"], "h": land["pad_width"]}
+        for n, side in (("1", -1), ("2", 1))]})
+    return first, second
 
 
 def every_pad(reads, edit):
