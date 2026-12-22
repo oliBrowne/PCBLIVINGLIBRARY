@@ -5609,11 +5609,11 @@ class Run:
             st["found"].setdefault("datasheet", (url, f"datasheet reader ({where})"))
         res = self.series_land_agrees(st, res, job)   # the read's land, checked against KiCad's land for its series
         self.kicad_land_confirmed(st, res)            # a KiCad land picked by name, checked against the read's land
-        drawn = {}
+        drawn, whose = {}, []
         plain = two_contacts(res, res.get("cross_check"), self.pad_numbers(st)) or \
             (self.plain_symbol(st, res, job, got) if PLAIN_SYMBOL_RELEASE else None)
         checked = read_confirmed(res, job, got, drawn=lambda: drawn.setdefault("v", self.drawn_pins(st, res, job)),
-                                 plain=plain)
+                                 plain=plain, doubts=whose)
         unmarked = polarity_unmarked(st.get("symbol"), res, got, self.symbol_pins(st))
         if unmarked:                                  # (said for a part held anyway too: the person who looks must see it)
             st["tried"].append(f"datasheet reader output ({', '.join(got)}) not released: {unmarked}")
@@ -5654,8 +5654,8 @@ class Run:
                       and HL.code_of(r) not in HL.DOUBTED]
             if doubted:                               # in the read's own words: a person settles it at a glance
                 st["verify"].append(f"datasheet: {doubted[0]}")
-            if unsure:                                # review 2026-11-25 (r1 F2): a PDF that may be another part's is a
-                st["verify"].append(f"datasheet: a person confirms the PDF read is this part's ({unsure[0][:300]})")
+            if unsure or whose:                       # review 2026-11-25 (r1 F2): a PDF that may be another part's is a
+                st["verify"].append(f"datasheet: a person confirms the PDF read is this part's ({(unsure + whose)[0][:300]})")
                 # person's to confirm, never the opt-in AI hold reviewer's (its LOOKS reads the line above only)
             if filed:                                 # the symbol's pins are the maker's pin-out file's: a person
                 st["verify"].append(f"datasheet: {filed[0]}")   # checks them against the file (the whole line: its
@@ -7965,7 +7965,7 @@ def package_texts(land, case, device):
     return tuple(t for t in (land, case, device) if t)
 
 
-def read_confirmed(res, job, got, drawn=None, plain=None):
+def read_confirmed(res, job, got, drawn=None, plain=None, doubts=None):
     """Why a datasheet read may be released with no person's look, or None (it waits for one). Every half the read
     built must be confirmed by a source independent of the read itself (never a confidence score):
       footprint  the cross-check AGREED with an independent source (crosscheck.run: the standard table entry the BOM's
@@ -7973,7 +7973,8 @@ def read_confirmed(res, job, got, drawn=None, plain=None):
                  name picked, which only shows the read fits its own name)
       symbol     every named pin agrees, in one column of one table, with the PDF's own text layer (ecadlib.pin_text,
                  and ecadlib.pin_sources' further ways of reading that text)
-    and no review item says the PDF or its drawing may not be this part's (UNSURE_READ)."""
+    and no review item says the PDF or its drawing may not be this part's (UNSURE_READ). doubts: a list, which gets the
+    reason when the pin table that agrees is another package's or a sister part's."""
     if not got or any(unsure_read(r) and not WORD_ONLY.fullmatch(str(r)) for r in res.get("needs_review") or ()
                       if HL.code_of(r) != "ds.pads_doubted" or "footprint" in got):   # (pads of another source: no doubt)
         return None
@@ -8008,8 +8009,12 @@ def read_confirmed(res, job, got, drawn=None, plain=None):
         said = None if job.get("search_several") else job.get("search_description")
         v = few_named(PS.check_pdf(data, pins, pin_count=(res.get("spec") or {}).get("pin_count"), part=job.get("part"),
                                    package=package, blank=True, description=said), pins)
-        if v["status"] == "agreed" and pin_text.sister_doubt(pin_text.page_texts(data), v, job.get("part")):
-            return None                                # a sister part's table (its supplies may be the other way round)
+        other = pin_text.sister_doubt(pin_text.page_texts(data), v, job.get("part")) if v["status"] == "agreed" else \
+            v["why"] if v.get("another") else None     # a sister part's table (its supplies may be the other way round)
+        if other:
+            if doubts is not None:
+                doubts.append(other)
+            return None
         if v["status"] == "agreed":
             why.append(f"{v['pins']} pins agree with the {v.get('where', 'pin table')} on PDF page {v['page']} (text layer"
                        + (f", read from {v['via']}" if v.get("via") else "") + ")")

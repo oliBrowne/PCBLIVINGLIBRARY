@@ -157,6 +157,52 @@ def test_the_part_read_from_a_sheet_that_only_mentions_it_is_held(tmp_path):
     assert item["status"] == "held" and "it is headed ZZ4400 and says 'Replaces XAM8002 in new designs'" in holds, holds
 
 
+# ------------------------------------------------------------------ the pin table of another package (REL-3)
+def table_says(title, pins, part, *package, tail="", first="XYZ3904 / XYZT3904 / XYZ321 / XYZ500\nSOT-23-5 (DBV) and SC-70-5 (DCK), TO-92 and SOT-23"):
+    from tests.test_audit_pins_1222 import _page, _table
+    from ecadlib import pin_sources as PS
+    v = PS.check_pdf(_page(first, _table(title, pins) + tail), pins, pin_count=len(pins), blank=True, part=part, package=package)
+    return "agreed" if v["status"] == "agreed" else v["why"]
+
+
+def test_a_pin_table_headed_by_another_packages_code_or_as_reversed_confirms_nothing():
+    from tests.test_audit_pins_1222 import SC70, SOT
+    for title in ("DCK PACKAGE", "DCK PACKAGE (TOP VIEW)", "PACKAGE DCK", "Pin Functions: DCK Package", "DGN PACKAGE"):
+        assert f"it is headed for another package ('{title}')" in table_says(title, SC70, "XYZ321DBV", "SOT-23-5"), title
+    for title in ("Reverse pinout", "Pin Functions, reversed pinout (R version)", "Pin Functions: SOT-23-5, reverse pin-out"):
+        assert "headed for a reversed pinout" in table_says(title, SC70, "XYZ321DBV", "SOT-23-5"), title
+    # the code in the part's own number, or a code of its own body, is this part's table, whether its body is known here or not
+    many = [(str(k), nm) for k, nm in enumerate("VIN SW GND EN FB SS PG BST".split(), 1)]
+    for title, pins, part, package in (("DBV PACKAGE", SOT, "XYZ321DBV", "SOT-23-5"), ("DBV PACKAGE", SOT, "XYZ321", "SOT-23-5"),
+                                       ("Pin Functions: DRV Package", many[:6], "TPS62240DRV", "WSON-6"), ("DRV PACKAGE", many[:6], "TPS62240DRVR", "WSON-6"),
+                                       ("D PACKAGE (TOP VIEW)", many, "TPS54331DR", "SOIC-8"), ("POWER PACKAGE", SOT, "XYZ321DBV", "SOT-23-5")):
+        assert table_says(title, pins, part, package) == "agreed", (title, part)
+
+
+def test_a_page_that_names_another_package_and_never_this_one_confirms_nothing():
+    to92, sot23 = [("1", "EMITTER"), ("2", "BASE"), ("3", "COLLECTOR")], ("SOT-23", "TO-236-3, SC-59, SOT-23-3")
+    for tail in ("TO-92 bottom view", "Pin order of the TO-92 version seen from below", "Figure 2. TO-92, pin side view", "LP PACKAGE"):
+        said = table_says("Pin configuration", to92, "XYZT3904", *sot23, tail="\n" + tail)
+        assert f"its page names another package ('{tail}') and never this part's" in said, (tail, said)
+    # the page names this part's package too, names none, or only a caption of something else does
+    for tail in ("", "TO-92 and SOT-23 (top view)", "SOT-23", "TO-92 bottom view\nTO-236AB top view", "Figure 1. SO-8 thermal resistance"):
+        assert table_says("Pin configuration", to92, "XYZT3904", *sot23, tail="\n" + tail) == "agreed", tail
+    assert table_says("Pin configuration", to92, "XYZ3904", "TO-92_Inline", tail="\nTO-92 bottom view") == "agreed"
+    assert table_says("Pin configuration", to92, "XYZT3904", tail="\nTO-92 bottom view") == "agreed"       # package not known
+
+
+@lite
+def test_the_hold_says_whose_pin_table_it_is(tmp_path):
+    from tests import test_hold_matrix as HM
+    first, (_, *table), last = HM.SOIC["pdf"]           # its pin table, headed for the TSSOP
+    pages = [first, ["PW PACKAGE (TOP VIEW)", *table], last]
+    item, _ = HM.run(HM.merge(HM.SOIC, {"pdf": pages}))
+    holds = " | ".join(item.get("hold_reasons") or [])
+    assert item["status"] == "held" and "headed for another package ('PW PACKAGE (TOP VIEW)'), not this part's" in holds, holds
+    from ecadlib import messages as MS
+    assert [MS.explain(r)["code"] for r in item["hold_reasons"]] == ["verify.datasheet_read", "datasheet.not_this_part"]
+
+
 if __name__ == "__main__":
     import sys
     from tests.run_all import main
