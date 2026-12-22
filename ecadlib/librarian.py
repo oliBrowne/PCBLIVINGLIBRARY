@@ -1071,15 +1071,18 @@ def _families_named(text):
     return out
 
 
-def _lands_named(text, diode, weak=False, kind=None):
+def _lands_named(text, diode, weak=False, kind=None, may=False):
     """Every standard-table land a text names, read whole and by its comma / slash parts ('SOT-23-5 Thin, TSOT-23-5'
     names SOT-23-5 and TSOT-23-5). weak (a description): a bare family name ('SOT23' on a 5-pin regulator) names
-    the 3-lead package only for a transistor or diode (stdparts.named_package)."""
+    the 3-lead package only for a transistor or diode (stdparts.named_package). may (a check that holds, never one that
+    confirms): what the text can mean counts too, a diode's 'TO-220' as the 3-lead land."""
     from . import stdparts as SP
     t = str(text or "")
     out = set()
     for frag in [t] + [f for f in re.split(r"[,;/]|\s+-\s+", t) if f.strip()]:
         n, why = SP.named_package(frag, diode=diode, weak=weak, kind=kind)
+        if not n and may and diode:
+            n = SP.named_package(frag, weak=weak, kind=kind)[0]
         if n:
             out.add(n)
         elif "ambiguous (KiCad has" in str(why or ""):   # TO-252-2: either tab numbering, the same outline
@@ -1133,7 +1136,7 @@ def _packages_said(text, diode, kind):
     out = []
     for rx, t, leads, bodies in _OTHER_OUTLINES:
         out += [(m.group(0), {"type": t, "pins": leads(m.group(1)), "bodies": bodies}) for m in rx.finditer(text)]
-    for n in sorted(_lands_named(text, diode, weak=True, kind="D" if diode else kind)):
+    for n in sorted(_lands_named(text, diode, weak=True, kind=kind, may=True)):
         s = SP.spec(n)
         b = sorted(v for v in (num(s, "body_length"), num(s, "body_width")) if v)
         out.append((n, {"type": s.get("package_type"), "pins": s.get("pin_count"), "pitch": num(s, "pitch"),
@@ -1331,19 +1334,25 @@ def package_clash(st, item, ln, row, kind):
                 return (f"footprint: the land built is {chip} ({built}) but the {w} says {said} ({t[:60]!r}): "
                         "check which size the part is")
         return None
-    diode = kind in ("D", "LED") or built.startswith("D_")
-    if read:
-        return _read_clash(read, texts, order, diode, kind)
+    # passive_kind names no diode and no transistor: a diode is known by its land (KiCad's name, one's own 'SMA') or folder
+    cat = str(item.get("folder") or "").rsplit("/", 1)[-1]
+    diode = kind in ("D", "LED") or built.startswith("D_") or cat == "Diodes" or \
+        own and not _lands_named(built, False) and bool(_lands_named(built, True))
     mine = _families_named(built)
     # a table land: compared by name too (another maker's land: by family); a person's own library spells it their way
     # (SOT23-5, SC70-5, DO-214AC)
     lands = {built} if built in SP.packages() else \
         _lands_named(built, diode, weak=True, kind="D" if diode else kind) if own else set()
+    # a description's bare 'SOT23' is a diode's or transistor's 3-lead package, but the family beside a land of more leads
+    if (diode or cat == "Transistors") and (read.get("pins") or 0) - bool(read.get("pad")) <= 3 and \
+            not any(re.match(r"(?:T?SOT-23|SC-74)-[4-9]", n) for n in lands):
+        kind = "D" if diode else "Q"
+    if read:
+        return _read_clash(read, texts, order, diode, kind)
     for w, t in texts:
         if w == "BOM value" and not re.search(r"[A-Za-z]{2}", t):
             continue
-        named = _lands_named(t, diode, weak="description" in w or w == "BOM value", kind="D" if diode else kind) \
-            if lands else set()
+        named = _lands_named(t, diode, weak="description" in w or w == "BOM value", kind=kind, may=True) if lands else set()
         if named and not named & lands and not any(SP._same_land([b, n]) or _same_outline(b, n) for b in lands for n in named):
             return (f"footprint: the land built is {built} but the {w} names {'/'.join(sorted(named))} "
                     f"({t[:60]!r}): check which package the part has")

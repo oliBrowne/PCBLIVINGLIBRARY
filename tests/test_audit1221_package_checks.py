@@ -3,6 +3,7 @@ land came from (SEC-21: a person's own library, a land saved in the workspace; R
 a case text that was refused is never an empty one (P15), KiCad's one SMA land for a whole diode series confirms nothing
 (P3), and a package only EasyEDA's own label chose keeps EasyEDA's hold (REL-8).
 Plain functions, no pytest needed: python3 -m tests.run_all test_audit1221_package_checks"""
+import re
 from pathlib import Path
 
 from ecadlib import librarian as L
@@ -100,13 +101,68 @@ def test_right_lands_of_ones_own_and_names_that_say_nothing_stay_silent():
         assert _notes(src, folder, kind, mpn, maker, **ln) == [], src
 
 
-def _own_library(folder, *lands):
-    """A KiCad library folder of one's own ({name: KiCad land it is a copy of})."""
+# a run gives a diode's or a transistor's line no kind (passive_kind knows none), so its folder and its land say what it is
+def test_a_diodes_or_transistors_own_land_is_compared_whatever_kind_the_run_gives():
+    sma, smb, smc = "DO-214AC, SMA", "DO-214AA, SMB", "DO-214AB, SMC"
+    wrong = [(own, "Diodes", w, case) for own, w, case in (
+        ("SMA", "DIODE SCHOTTKY 60V 5A SMC", smc), ("SMB", "DIODE SCHOTTKY 60V 5A SMC", smc), ("DO-214AC", "DIODE SCHOTTKY 60V 5A DO-214AB", smb),
+        ("SOD123", "DIODE GEN PURP 100V 150MA SOD323", "SC-76, SOD-323"), ("SOD-123", "DIODE SOD-323", "SC-76, SOD-323"),
+        ("SOD323", "DIODE GEN PURP 100V 150MA SOD523", "SC-79, SOD-523"), ("SOT23", "DIODE SCHOTTKY 30V 200MA SOD123", "SOD-123"),
+        ("SOT323", "DIODE ARRAY SCHOTTKY 30V SOT23", "SOD-123"), ("D_SMA", "SCHOTTKY SMC", smc))]
+    wrong += [("SMA", "Misc", "Zener SMB", smb), ("SOD123", "Misc", "Zener 5V1 SOD-323", "SC-76, SOD-323"),      # ZD1: no diode's folder
+              ("SOT323", "Transistors", "TRANS NPN 40V 0.2A SOT23", "SOT-89"), ("SOT89", "Transistors", "MOSFET N-CH SOT-23", "SOT-323")]
+    for own, folder, words, case in wrong:
+        for ln, row in ((dict(description=words), {}), ({}, {"src_package": case}), ({}, {"src_description": words})):
+            said = _notes(f"local:mylib:{own}", folder, None, "XQ340", "Maker", row=row, footprint=own, **ln)
+            assert len(said) == 1 and said[0].startswith("footprint: the land built is "), (own, folder, ln, row, said)
+    right = [("SMA", "Diodes", "DIODE SCHOTTKY 40V 1A SMA", sma), ("SMA", "Diodes", "rectifier 1 A", ""), ("DO-214AC", "Diodes", "DIODE SMA", sma),
+             ("SOD123", "Diodes", "DIODE ZENER 5.1V SOD123", "SOD-123"), ("SOT23", "Diodes", "BAT54 dual SOT23", "TO-236-3, SC-59, SOT-23-3"),
+             ("SOT23-6", "Diodes", "ESD protection array SOT-23", "SOT-23-6"), ("SOT-23-6", "Transistors", "MOSFET dual SOT23", "SOT-23-6"),
+             ("SMA", "Connectors", "CONN SMA JACK STR 50 OHM EDGE MNT", ""), ("SOT23", "Transistors", "TRANS NPN 40V 0.2A SOT23", "TO-236AB"),
+             ("SOT23-5", "ICs", "IC REG LINEAR 3.3V SOT23", "SC-74A, SOT-753")]
+    for own, folder, words, case in right:
+        for ln, row in ((dict(description=words), {}), ({}, {"src_package": case}), ({}, {"src_description": words})):
+            assert _notes(f"local:mylib:{own}", folder, None, "XQ340", "Maker", row=row, footprint=own, **ln) == [], (own, folder, ln, row)
+    # a diode's TO-220 is still compared as the three-lead land
+    assert _notes("kicad:Package_TO_SOT_THT:TO-247-3_Vertical", "Diodes", None, "XQ340", footprint="TO-220AB")
+
+
+def _own_library(folder, *lands, **own):
+    """A KiCad library folder of one's own: KiCad lands under their names, or under one's own ({name: KiCad land})."""
     from ecadlib import stdparts as SP
     (Path(folder) / "saved.pretty").mkdir(parents=True, exist_ok=True)
-    for n in lands:
-        (Path(folder) / "saved.pretty" / f"{n}.kicad_mod").write_text(SP.build(n)[0], encoding="utf-8")
+    for n, land in [(n, n) for n in lands] + list(own.items()):
+        (Path(folder) / "saved.pretty" / f"{n}.kicad_mod").write_text(SP.build(land)[0], encoding="utf-8")
     return Path(folder)
+
+
+def _own_run(folder, lib, lines, pins=("1", "2"), listed=None):
+    """{part number: plan item}: BOM lines (designator, own land, part number, description) with KiCad's symbols, one's own
+    library `lib` and what a part search lists of each part number ({number: triage fields})."""
+    from unittest import mock
+    from tests import test_librarian as TL
+    folder.mkdir()
+    (folder / "bom.csv").write_text(HDR + "".join(f"{ref},1,{mpn},{land},Maker,{mpn},{words},\n" for ref, land, mpn, words in lines))
+    syms = {f"Lib:{mpn}": TL.ksym(mpn, list(pins), re.sub(r"\d", "", ref), "", "https://example.com/x.pdf", "part") for ref, _, mpn, _ in lines}
+    real = L.T.triage
+    with mock.patch.object(L.T, "triage", lambda ls, *a, **k: [dict(r, **(listed or {}).get(ln.get("mpn"), {})) for ln, r in zip(ls, real(ls, *a, **k))]):
+        items = L.run(folder / "bom.csv", [lib], folder / "out", cache=folder / "cache", http=TL.FakeHTTP({}, syms),
+                      sources=["kicad", "standard"], log=lambda *a: None)
+    return {next(p["value"] for p in i["parameters"] if p["name"] == "Manufacturer Part Number"): i for i in items}
+
+
+@lite
+def test_a_diode_on_ones_own_land_of_another_case_is_held(tmp_path):
+    lib = _own_library(tmp_path / "own", SMA="D_SMA", SOD123="D_SOD-123")
+    smc = {"src_package": "DO-214AB, SMC", "src_package_from": "digikey", "src_description": "DIODE SCHOTTKY 60V 5A SMC"}
+    got = _own_run(tmp_path / "run", lib, [("D1", "SMA", "XQ101", "DIODE SCHOTTKY 60V 5A SMC"), ("D2", "SMA", "XQ102", "DIODE"),
+                                          ("ZD3", "SOD123", "XQ103", "Zener 5V1 SOD-323"), ("D4", "SMA", "XQ104", "DIODE SCHOTTKY 40V 1A SMA"),
+                                          ("D5", "SOD123", "XQ105", "rectifier 1 A")], listed={"XQ102": smc})
+    for mpn, land, ready in (("XQ101", "SMA", False), ("XQ102", "SMA", False), ("XQ103", "SOD123", False), ("XQ104", "SMA", True), ("XQ105", "SOD123", True)):
+        it = got[mpn]
+        assert it["source"]["footprint"] == f"local:saved:{land}", it["source"]
+        assert (it["status"] == "ready") is ready, (mpn, it["hold_reasons"])
+        assert ready or any(f"the land built is {land} but the" in h for h in it["hold_reasons"]), (mpn, it["hold_reasons"])
 
 
 @lite
