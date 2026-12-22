@@ -47,7 +47,7 @@ def test_a_key_stored_by_another_ecadlib_process_meanwhile_is_kept(tmp_path):
         data = real(path)
         if not other:                          # the other process, started after our read
             p = subprocess.Popen([sys.executable, "-c", "from ecadlib import userconfig as UC; UC.set_key('OTHER', 'x')"],
-                                 cwd=root, env=dict(os.environ, PYTHONPATH=root))
+                                 cwd=root, env=dict(os.environ, PYTHONPATH=os.pathsep.join([root, os.environ["PYTHONPATH"]])))
             other.append(p)
             try:
                 p.wait(5)                      # unfixed: it writes now, and our write below drops it

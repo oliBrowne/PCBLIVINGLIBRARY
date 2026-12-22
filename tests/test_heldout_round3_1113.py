@@ -83,10 +83,6 @@ def _seg_pdf(bar):
 
 
 def test_a_bar_over_one_function_of_a_name_marks_that_function():
-    try:
-        import pypdfium2  # noqa: F401
-    except ImportError:
-        return
     from ecadlib import pdf_overline as PO
     c = PO.overlined(_seg_pdf((100, 124)))                             # the bar spans RST only
     assert c["RST/NMI/SBWTDIO"] == [0, 1] and c["RST/NMI/SBWTDIO|0"] == [1, 0] and c["RST/NMI/SBWTDIO|1"] == [0, 1]

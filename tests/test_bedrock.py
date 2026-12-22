@@ -4,7 +4,7 @@ import datetime, json
 from ecadlib import datasheet as D
 from ecadlib import llm as LL
 from ecadlib.llm import bedrock as BR
-from tests.fixtures_lite import lite
+from tests.fixtures_lite import lite, skip
 
 AWS = {"AWS_ACCESS_KEY_ID": "AKIDEXAMPLE", "AWS_SECRET_ACCESS_KEY": "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
        "AWS_SESSION_TOKEN": "tok", "AWS_REGION": "us-east-1"}
@@ -75,7 +75,7 @@ def test_signature_matches_botocore_when_installed():
         from botocore.awsrequest import AWSRequest
         from botocore.credentials import Credentials
     except ImportError:
-        return                                         # CI has no botocore: the format checks above still ran
+        skip("botocore not installed (the format checks before this ran)")
     req = AWSRequest(method="POST", url="https://bedrock-runtime.us-east-1.amazonaws.com" + path, data=b"{}",
                      headers={"x-amz-content-sha256": h["x-amz-content-sha256"]})
     SigV4Auth(Credentials(*creds), "bedrock", "us-east-1").add_auth(req)       # signs at its own clock time

@@ -415,11 +415,8 @@ def test_a_link_two_programs_read_as_two_servers_is_not_downloaded():
     for url in ("http://\uff11\uff12\uff17.0.0.1/x.pdf", "http://user:pw@datasheets.example.com/x.pdf",
                 "http://datasheets.example.com\x00.evil.example/x.pdf", "http://data sheets.example.com/x.pdf"):
         assert D.unsafe_download(url, resolve=False), url    # full-width digits (127.0.0.1 once normalised), user@ ...
-    try:
-        import requests
-        from urllib3.util import parse_url
-    except ImportError:
-        return
+    import requests
+    from urllib3.util import parse_url
     for l in LOCAL:                                         # and what is let through is one server to the HTTP client
         for f in FORMS + ["http://{l}#@{p}/a.pdf", "http://{l}?@{p}/a.pdf", "http://{l}/@{p}/a.pdf", "http://{l};@{p}/a.pdf",
                           "http://{l}%2f@{p}/a.pdf", "http://{l}%5c@{p}/a.pdf", "http://{p}%40{l}/a.pdf"]:

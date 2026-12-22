@@ -6,6 +6,7 @@ from pathlib import Path
 from ecadlib import cli, mcp_server as M, upkeep as UK
 from ecadlib.app import Workspace
 from tests import sourcing_fixtures as TS, test_upstream as TU
+from tests.fixtures_lite import skip
 
 NOW1, NOW2, NOW3 = "2026-10-05T06:23:00+00:00", "2026-10-12T06:23:00+00:00", "2026-10-19T06:23:00+00:00"
 CREDS = {"NEXAR_SUPPLY_TOKEN": "t"}
@@ -388,7 +389,7 @@ def test_example_workflow_is_an_example_only():
     try:
         import yaml
     except ImportError:
-        return
+        skip("PyYAML not installed (the text checks before this ran)")
     doc = yaml.safe_load(y)
     assert doc[True]["schedule"][0]["cron"] and "workflow_dispatch" in doc[True]            # `on:` parses as True
 

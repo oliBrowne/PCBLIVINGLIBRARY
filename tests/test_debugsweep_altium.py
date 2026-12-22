@@ -1,7 +1,7 @@
 """Regression tests for the debug-sweep findings on the Altium side (altium_native, dblib-sync, altium-menu, altium-pkg).
 Run:  python3 -m tests.run_all test_debugsweep_altium"""
 from ecadlib import altium_lib as AL, altium_native as AN, kicad_import as K
-from tests.fixtures_lite import lite
+from tests.fixtures_lite import lite, skip
 
 
 # ---------------------------------------------------------------- DS2-34: a pad's drill offset survives the rebuild
@@ -148,7 +148,7 @@ def test_ds2_36_menu_build_with_a_non_ascii_win_dir_fails_cleanly_before_writing
 def test_ds2_36_menu_build_in_a_non_ascii_windows_folder_leaves_out_the_menu_file_and_says_why(tmp_path):
     import os
     if os.name != "nt":                  # the folder is derived (and the menu file built) only on Windows
-        return
+        skip("runs on Windows only")
     from ecadlib import altium_menu as AM
     out = tmp_path.resolve() / "José" / "menu"
     rep = AM.build(out, None, None)
@@ -163,7 +163,7 @@ def test_ds2_36_menu_build_in_a_non_ascii_windows_folder_leaves_out_the_menu_fil
 def test_ds2_36_add_to_altium_in_a_non_ascii_windows_workspace_installs_without_the_menu_file(tmp_path, monkeypatch):
     import os
     if os.name != "nt":                  # the menu file is only built on Windows (Windows CI runs this)
-        return
+        skip("runs on Windows only")
     from ecadlib import altium_menu as AM, easy_setup as ES
     monkeypatch.setenv("ECADLIB_HOME", str(tmp_path / "home"))
     monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))     # no Altium here: the menu bar step says so
@@ -231,11 +231,11 @@ def test_ds2_38_prune_svn_deletes_the_step_file_and_emptied_folders_of_a_pruned_
 
 
 def _svn_wc(tmp_path):
-    """A new local repository and its working copy, (repo, wc); None without svn (CI has none: the tests that use
-    this check what the command-level tests beside them cannot, real svn's answer)."""
+    """A new local repository and its working copy, (repo, wc); skips without svn (the tests that use this check what the
+    command-level tests beside them cannot, real svn's answer)."""
     import shutil, subprocess
     if not (shutil.which("svn") and shutil.which("svnadmin")):
-        return None
+        skip("svn not installed")
     repo, wc = tmp_path.resolve() / "repo", tmp_path.resolve() / "wc"
     subprocess.run(["svnadmin", "create", str(repo)], check=True, capture_output=True)
     subprocess.run(["svn", "checkout", repo.as_uri(), str(wc)], check=True, capture_output=True)
@@ -248,9 +248,7 @@ def test_ds2_38_prune_commit_leaves_no_step_file_in_a_real_svn_repository(tmp_pa
     from ecadlib import altium_dblib_sync as S
     from tests.test_altium_ad26_overnight import _models_with_step
     from tests.test_dblib_sync import _base_items, _plan
-    if not (svn := _svn_wc(tmp_path)):
-        return
-    repo, wc = svn
+    repo, wc = _svn_wc(tmp_path)
     _models_with_step(tmp_path)
     first = S.sync(_plan(tmp_path, _base_items()), wc, mode="svndblib", svn_url=repo.as_uri())
     assert S.svn_step(wc, first["written"], first["removed"], commit=True)["ran"]
@@ -271,9 +269,7 @@ def test_ds2_38_prune_commit_skips_files_svn_never_added(tmp_path):
     import subprocess
     from ecadlib import altium_dblib_sync as S
     from tests.test_dblib_sync import _base_items, _models, _plan
-    if not (svn := _svn_wc(tmp_path)):
-        return
-    repo, wc = svn
+    repo, wc = _svn_wc(tmp_path)
     _models(tmp_path)
     first = S.sync(_plan(tmp_path, _base_items()), wc, mode="svndblib", svn_url=repo.as_uri())
     old = [w for w in first["written"] if not w.endswith((".ecadbuild", ".ecadstate"))]

@@ -461,10 +461,19 @@ A check without credentials is **skipped**, not failed, and the report says what
 `--apply` only reconverts KiCad parts whose upstream source *changed*. Renamed and deleted sources are left for a person. The report lists the library files it changed, for you to review and commit. Upkeep posts nothing anywhere: opening a GitHub / GitLab issue or pull request (`--github`, `--gitlab`) and the `[notify]` webhooks were removed on 2026-12-15, and those options are refused with a message saying so. [`examples/upkeep.yml`](../examples/upkeep.yml) is a ready-to-copy weekly workflow for **your** library repo that puts the report in the job summary and keeps it as a build artifact, with the secrets it reads listed at the top. It is not active in this repo. The same checks are available from the web/MCP side as the `upkeep_run` tool (`Workspace.upkeep_run`). **Not tested live:** GitLab (the KiCad upstream check's reads), Nexar and the distributors are fakes in the tests.
 
 
-## Parts released with no person's look (independent agreement only)
+## Parts released with no person's look
 
 A part built from a guess or a single source waits for a person (`verify:` holds). It is released on its own only when
-a source independent of that guess agrees, never on a confidence score:
+something else agrees, never on a confidence score: a second read by your assistant, or a source independent of the guess.
+
+* **Two agreeing reads by your assistant:** when the second read (the cross-check, read afresh) agrees with the first, the
+  part is built and released without waiting for you, but it is flagged in its review as "released on two agreeing reads by
+  your assistant, not checked by a person", because both reads came from the same assistant and the same PDF. Compare it
+  with the datasheet when you can. To have such parts wait for your look instead, set `agreeing_reads = "hold"` under
+  `[datasheet]`. A second read that disagrees always holds the part. When the PDF's text has no pin table that names the
+  pins, a symbol is released this way only once a read of the pinout drawing agrees too.
+
+A source independent of the guess is, for each kind of guess:
 
 * **Datasheet read:** the footprint must agree with the standard package the BOM or the part search (DigiKey / Mouser
   case text for this exact MPN) names (`crosscheck`), or with a second read of the same pages; a table entry picked by

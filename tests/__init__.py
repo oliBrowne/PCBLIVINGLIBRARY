@@ -1,4 +1,4 @@
-import atexit, os, tempfile
+import atexit, os, runpy, tempfile
 
 # Every temp folder of a run lives under one root of its own, removed when the run ends (R-G2-8: the suite left ~29 GB
 # of folders in /tmp). tempfile and the TMPDIR / TEMP / TMP of child processes (`python -m ecadlib ...`) point at it, so
@@ -28,6 +28,15 @@ atexit.register(_remove_root)
 tempfile.tempdir = TEMP_ROOT
 for _k in ("TMPDIR", "TEMP", "TMP"):
     os.environ[_k] = TEMP_ROOT
+
+# No test reaches the internet, in this process or in one it starts (tests/offline/sitecustomize.py). A proxy set on this
+# machine would be asked instead of the real host, so the tests run without one.
+_OFFLINE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "offline")
+runpy.run_path(os.path.join(_OFFLINE, "sitecustomize.py"))
+if _OFFLINE not in os.environ.get("PYTHONPATH", "").split(os.pathsep):
+    os.environ["PYTHONPATH"] = os.pathsep.join(filter(None, [_OFFLINE, os.environ.get("PYTHONPATH")]))
+for _k in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+    os.environ.pop(_k, None), os.environ.pop(_k.lower(), None)
 
 # Keys and settings stored by `ecadlib keys` / the setup page live in a per-user folder (ecadlib.userconfig); the tests
 # use an empty one of their own, so a developer's stored keys never change a result.

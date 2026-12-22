@@ -1,7 +1,7 @@
 """Real KiCad as the judge of what ecadlib writes. Run:  python3 -m tests.test_kicad_real
 
-The tests that need KiCad skip (print a line and return) when kicad-cli or a Python with `pcbnew` is missing, so the
-normal CI job stays green; .github/workflows/tests.yml has an optional job that installs KiCad and runs them.
+The tests that need KiCad skip when kicad-cli or a Python with `pcbnew` is missing, so the
+normal CI job stays green; .github/workflows/tests.yml has a job per KiCad version that runs them (9 and 10 must pass).
 pcbnew lives in KiCad's own Python (usually /usr/bin/python3), so pcbnew work runs in tests/kicad_pcbnew_job.py
 in a subprocess and comes back as JSON; everything is compared here.
 
@@ -21,6 +21,7 @@ from pathlib import Path
 
 from ecadlib import altium_lib as AL, easyeda_convert as EC, footprint_bench as B, footprint_check as C, \
     footprint_gen as F, kicad_export as X, kicad_import as K, sexpr, step_gen as SG
+from tests.fixtures_lite import skip
 
 ROOT = Path(__file__).parent.parent
 SPECS = sorted((ROOT / "ecadlib" / "package_specs").glob("*.json")) + sorted((ROOT / "ecadlib" / "package_specs" / "advanced").glob("*.json"))
@@ -63,12 +64,8 @@ def pcbnew_python():
 
 
 def _skip(what):
-    """A test that needs `what`: skipped. Under pytest a real skip (reported as skipped, not passed); under
-    tests.run_all (no pytest) a printed line, and the caller returns."""
-    import sys
-    if "pytest" in sys.modules:
-        sys.modules["pytest"].skip(f"{what} not installed")
-    print(f"      ({what} not installed: skipped)")
+    """A test that needs `what`: skipped, and counted as skipped."""
+    skip(f"{what} not installed")
 
 
 def pcbnew_job(job, **args):
