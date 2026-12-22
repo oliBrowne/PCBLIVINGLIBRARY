@@ -92,6 +92,7 @@ def test_ds2_05_triage_reports_of_dotted_bom_names_keep_the_whole_name(tmp_path,
         assert r["reports"] == ["reports/triage_PowerBoard_rev1.2_BOM@csv.md",
                                 "reports/triage_PowerBoard_rev1.2_BOM@csv.csv"], r["reports"]
         assert w.triage_result(r["id"])["name"] == "PowerBoard_rev1.2_BOM.csv"
+        w.librarian_run(up, ["standard"])                              # (the step is for released parts only)
         assert w.build_altium_models(up)["skipped"] == []              # reads the triage it just wrote
 
 

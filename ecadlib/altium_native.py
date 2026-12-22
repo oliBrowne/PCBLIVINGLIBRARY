@@ -387,12 +387,16 @@ def recipes(folder):
     return out
 
 
-def to_build(folder, rebuild_all=False):
+def to_build(folder, rebuild_all=False, leave=()):
     """-> (recipes to build, {"built": [rel], "edited": [rel]}): what Altium still has to build, and what it leaves
-    alone (already built from ecadlib's current bytes, or changed in Altium since)."""
+    alone (already built from ecadlib's current bytes, or changed in Altium since). leave: library files that are no
+    part of it (held parts', held_out)."""
     folder = Path(folder)
     build, left = [], {"built": [], "edited": []}
+    leave = {Path(p).resolve() for p in leave}
     for rel, rp in recipes(folder):
+        if (folder / rel).resolve() in leave:
+            continue
         s = "new" if rebuild_all else lib_state(folder / rel, rp)
         if s in ("built", "edited"):
             left[s].append(rel.as_posix())
@@ -421,14 +425,14 @@ def build_text(folder, found=None):
     return "\n".join(lines) + "\n"
 
 
-def write(folder, out=None, rebuild_all=False):
+def write(folder, out=None, rebuild_all=False, leave=()):
     """Write ecadlib_build.txt and the script project into out (default: folder). -> report dict. Libraries Altium
     already built from ecadlib's current bytes, and libraries changed in Altium since, are left out (to_build);
-    rebuild_all takes every one."""
+    rebuild_all takes every one. leave: library files to leave out whatever their state."""
     folder = Path(folder)
     out = Path(out) if out else folder
     out.mkdir(parents=True, exist_ok=True)
-    found, left = to_build(folder, rebuild_all)
+    found, left = to_build(folder, rebuild_all, leave)
     text = build_text(folder, found)
     if out.resolve() != folder.resolve():       # the script resolves library paths from its own folder
         import os
@@ -916,11 +920,17 @@ def main(argv=None):
               "library folder dblib-sync or altium-pkg wrote)", file=sys.stderr)
         return 2
     if a.cmd == "write":
-        rep = write(a.folder, a.out, a.rebuild_all)
+        from .held_out import librarian_run, plans_above       # a run's folder: Altium builds only what it released
+        run = librarian_run(plans_above(a.folder))
+        stays = {rel: why for rel, _ in recipes(a.folder) for why in [run.stays(Path(a.folder) / rel)] if why} \
+            if run else {}
+        rep = write(a.folder, a.out, a.rebuild_all, leave=[Path(a.folder) / rel for rel in stays])
         print(f"{len(rep['libraries'])} libraries in {Path(rep['out']) / BUILD}"
               + (f"; {len(rep['up_to_date'])} already built by Altium" if rep["up_to_date"] else ""))
         for rel in rep["edited"]:
             print(f"  kept {rel}: {EDITED_NOTE}")
+        for rel, why in stays.items():
+            print(f"  left out {rel.as_posix()}: {why}")
         print(f"In Altium: File > Open {Path(rep['out']) / PROJECT}, then File > Run Script > BuildLibrariesInAltium")
         return 0 if rep["libraries"] or rep["up_to_date"] or rep["edited"] else 1
     rep = compare(a.folder)

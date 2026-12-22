@@ -254,17 +254,20 @@ the change is matched on what its stored fingerprint recorded.
 - **altium-pkg from a folder**: when the folder belongs to an ecadlib library (a `plan.json` in it or up to two
   folders above, or an earlier `altium_pkg.json` naming it), the library is settled first. Every .SchLib or .PcbLib
   in the folder that is a copy of a released part's file must still be that part (the same bytes, or nothing more
-  than cosmetic changes); otherwise it is refused, naming the part and the change. A folder of ecadlib-made files
+  than cosmetic changes); otherwise it is refused, naming the part and the change. Then only files a released part uses
+  are packaged: a held part's libraries, and any no part of the plan uses, are left out and listed with the reason. A
+  librarian run's own folder is packaged exactly as its `plan.json`. A folder of ecadlib-made files
   (a DbLib sync record, `.ecadbuild` or `.ecadstate` files) whose library is not known, such as a plain copy of a
   library's `models/`, is refused. Name the library with `--plan PLAN`, or pass `--unchecked` to package the files as
   they are; the output and ALTIUM_README.txt then say that they were not checked.
 - **kicad-export exit code**: 1 while any change is held (the library on disk then differs from what was exported),
   with `ecadlib part status` as the next step. With `--include-held`, a held part with no released revision says
   "--include-held exported the held version anyway".
-- **Altium 365 push without a library ledger** (the web UI or MCP push for a BOM the librarian has not run on): it
-  never changes the MPN, manufacturer or value of a component that is already in the workspace. That part is skipped
-  with the reason; other parameters are still updated. Use another part name for a different part, or run the
-  librarian and approve the change, which releases it as a new component revision.
+- **Altium 365 push without a library ledger** (a plan from `ecadlib altium365 plan` with your own library files; the
+  web UI and MCP push only what the librarian released, and refuse a BOM it has not run on): it never changes the
+  MPN, manufacturer or value of a component that is already in the workspace. That part is skipped with the reason;
+  other parameters are still updated. Use another part name for a different part, or run the librarian and approve the
+  change, which releases it as a new component revision.
 - **Previews**: the web UI and MCP Altium 365 plan and `altium365 push --dry-run` write nothing, so they do not settle
   a hand edit. A released part whose files or fields were edited in a way the policy holds is shown held, with "an
   edit not yet settled" as its reason; the released revision is what a real push sends.
