@@ -343,6 +343,29 @@ def test_an_altium_variant_derives_the_unread_parameters_again(tmp_path):
 
 
 @lite
+def test_altium_reads_a_parameter_that_says_a_part_is_not_fitted(tmp_path):
+    r = lambda ref, **f: part(ref, "10k", R06, {k.replace("_", " "): v for k, v in f.items()})
+    fitted = lambda **k: {ln["designator"]: not ln["dnp"] for ln in _read(tmp_path / "board.SchDoc", **k)}
+    for name, yes, no in (("DNP", "0", "1"), ("DNP", "", "DNP"), ("Do_not_populate", "No", "x"), ("Fitted", "Yes", "No"),
+                          ("Fitted", "Fitted", "Not Fitted"), ("Populate", "1", "0"), ("Mount", "Y", "N"), ("Assemble", "", "No")):
+        parts = [r("R1", **{name: yes}), r("R2", **{name: no})]
+        _ready(tmp_path, parts, ["RES-0603-10k"])                              # equal parts, one of them not fitted
+        assert fitted() == {"R1": True, "R2": False}, (name, yes, no, fitted())
+    _ready(tmp_path, [r("R1", Mount="SMD"), r("R2", Mount="Surface Mount")], ["RES-0603-10k"], (as_schdoc,))   # how it is
+    assert fitted() == {"R1, R2": True}                                                                      # mounted
+    _held(tmp_path, [r("R1", Config="BASE"), r("R2", Config="OPT1")], "described differently in other columns")
+    as_schdoc(tmp_path, [r("R1", DNP="Yes"), r("R2", DNP="No")], "main.SchDoc")
+    p = _project(tmp_path, "main.SchDoc", extra="\n[ProjectVariant1]\nDescription=Full\nVariationCount=0\nParamVariationCount=1\n"
+                 "ParamVariation1=ParameterName=DNP|VariantValue=No\nParamDesignator1=R1\n"
+                 "[ProjectVariant2]\nDescription=Alt\nVariationCount=1\nVariation1=Designator=R1|UniqueId=\\UID00000|Kind=2|"
+                 "AltLibLink_DesignItemID=RC0603FR-0711KL|AltLibLink_LibReference=Res1\n")
+    g = lambda v: {x["designator"]: (x["dnp"], x["variants"]) for x in AP.bom_groups(AP.load_project(p), v)}
+    assert g(None) == {"R2": (False, {"Full": 1, "Alt": 1}), "R1": (True, {"Full": 1, "Alt": 1})}
+    assert {k: v[0] for k, v in g("Full").items()} == {"R1, R2": False}    # the variant changes the parameter
+    assert {k: v[0] for k, v in g("Alt").items()} == {"R1": False, "R2": False}   # or fits another part there
+
+
+@lite
 def test_a_symbol_of_no_library_is_no_part_number_either(tmp_path):
     for write in (as_xml, as_net):
         ln = _read(write(tmp_path, [part("U1", "Buck", "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm", symbol=":TPS54331DR")]))[0]

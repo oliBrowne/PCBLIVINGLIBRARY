@@ -30,7 +30,8 @@ What is read
             A component with no MPN parameter whose Comment reads as a part number (STM32F101T6U6A, not 10k / 100nF)
             gets the Comment as its MPN (mpn_source Comment, a warning, a triage note).
             Parameters are found by the built-in and house names first, then as a CSV's headers are ('Mfr PN'), the
-            [bom] columns included; what no BOM field reads stays with the component (cells) for the line checks.
+            [bom] columns included; what no BOM field reads stays with the component (cells) for the line checks. One
+            that says the part is not fitted (DNP = Yes, Fitted = No, Populate = 0) makes it so, as the variant does.
   .BomDoc   ActiveBOM document. Its layout is not published and no sample was available: the reader is tolerant
             (INI sections or |KEY=VALUE| lines with designator / item id + manufacturer part number / supplier
             fields; the first solution is the chosen one, the rest become alternates) and says when it found nothing.
@@ -225,7 +226,7 @@ DERIVED = (("mpn", "Manufacturer Part Number", MPN_PARAMS), ("manufacturer", "Ma
            ("supplier", "Supplier 1", ["Supplier 1", "Supplier"]),
            ("supplier_pn", "Supplier Part Number 1", ["Supplier Part Number 1", "Supplier Part Number"]),
            ("lifecycle", "Lifecycle Status", LIFECYCLE_PARAMS), ("value", "Value", VALUE_PARAMS))
-DERIVED_FIELDS = ("comment", "cells") + tuple(f for f, _, _ in DERIVED)
+DERIVED_FIELDS = ("comment", "cells", "dnp") + tuple(f for f, _, _ in DERIVED)
 # what Altium's own libraries say about the library entry (its revision, publisher, links): nothing about the part
 LIBRARY_PARAM = re.compile(r"(?i)LatestRevision(?:Date|Note)|Publish(?:ed|er)|PackageVersion|"
                            r"ComponentLink\d+(?:Description|URL)|Designator")
@@ -237,16 +238,17 @@ def _by_header(names, columns):
     rules' [bom] columns included. names: a component's parameter names; columns: ((field, header or headers), ...)."""
     from .bom_inputs import field_map
     return field_map(names, dict(columns), std=("Comment", "Description", "Designator", "Footprint", "Value"),
-                     skip=("qty", "designator", "value", "footprint", "libref", "description", "dnp", "fitted"))
+                     skip=("qty", "designator", "value", "footprint", "libref", "description"))
 
 
 def _derive(params, rules=None):
     """Parameters -> every field derived from them (MPN, maker, LCSC, datasheet, supplier, supplier PN, lifecycle,
     value, comment), with the house parameter names from rules ([parameters] names) first and the names a CSV header
-    would be read by (_by_header) last; cells: what the parameters no BOM field reads say ({name: text}).
+    would be read by (_by_header) last; cells: what the parameters no BOM field reads say ({name: text}); dnp: a
+    'DNP' or 'Fitted' parameter, read as that column of a CSV is, says the part is not fitted.
     read_schdoc and apply_variant both use it, so a variant's parameter change re-derives the same fields the same
     way."""
-    from .bom_triage import _not_a_part_number, placeholder_mpn
+    from .bom_triage import _not_a_part_number, dnp_cell, placeholder_mpn
     names = {f: _param_names(canon, defaults, rules) for f, canon, defaults in DERIVED}
     cols = {f: v if isinstance(v, str) else tuple(v) for f, v in (((rules or {}).get("bom") or {}).get("columns") or {}).items()}
     more = _by_header(tuple(sorted(params)), tuple(cols.items()))
@@ -266,6 +268,9 @@ def _derive(params, rules=None):
             break
     # (the supplier and life cycle columns of a CSV are read into no field of a line either)
     read = {(n.lower(), out[f]) for f in ("mpn", "manufacturer", "lcsc", "datasheet", "value") for n in names[f]} | {("comment", out["value"])}
+    marks = {f: _ci(params, more.get(f, [])) for f in ("dnp", "fitted")}
+    out["dnp"] = any(dnp_cell(v, f) for f, v in marks.items())
+    read |= {(n.lower(), v) for f, v in marks.items() for n in more.get(f, ())}
     said = ((k, str(_resolve(v, params) or "").strip()) for k, v in params.items())
     out["cells"] = {k: v for k, v in said if v not in ("", "*") and (k.lower(), v) not in read and not LIBRARY_PARAM.fullmatch(k)}
     return out
@@ -805,6 +810,7 @@ def apply_variant(comps, variant, rules=None):
                     c["mpn"] = c["comment"].strip() if looks_like_mpn(c["comment"]) else ""
                     c["mpn_source"] = "Comment" if c["mpn"] else ""
                 c["variant_note"] = (c["variant_note"] + "; parameters changed").strip("; ")
+        c["fitted"] = c["fitted"] and not c["dnp"]
         out.append(c)
     return out
 
@@ -905,7 +911,7 @@ LINE_FIELDS = ("designator", "qty", "mpn", "manufacturer", "value", "footprint",
 MAPPING = {"designator": "Designator (RECORD=34)", "qty": "count of designators", "mpn": "MPN parameter / ActiveBOM / DbLib DesignItemId",
            "manufacturer": "Manufacturer parameter", "value": "Comment / Value parameter", "footprint": "current PCB model (RECORD=45)",
            "description": "ComponentDescription", "libref": "LibReference", "lcsc": "LCSC parameter", "datasheet": "Datasheet / ComponentLink",
-           "dnp": "variant (Kind=1) / component kind"}
+           "dnp": "variant (Kind=1) / DNP or Fitted parameter"}
 
 
 def bom_lines(path, variant=None, rules=None, root=None, columns=None):
