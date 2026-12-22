@@ -6,7 +6,7 @@ import json, os, re, sys, types
 from pathlib import Path
 from unittest import mock
 
-from tests.fixtures_lite import lite
+from tests.fixtures_lite import lite, skip
 from ecadlib import kicad_install as KI
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -321,8 +321,7 @@ def test_plugin_json_passes_the_schema_kicad_ships(tmp_path):
     """Checked against the schema file the installed KiCad validates plugins with (the CI kicad job: KiCad 9 and 10)."""
     schema = _kicad_schema()
     if schema is None:
-        print("SKIP: no KiCad 9+ (share/kicad/schemas/api.v1.schema.json) here")
-        return
+        skip("KiCad 9+ (its api.v1.schema.json) not installed")
     import jsonschema
     js = json.loads(schema.read_text(encoding="utf-8"))
     for plat in ("linux", "windows"):

@@ -95,6 +95,38 @@ def test_a_thread_left_hanging_at_the_end_is_red(tmp_path):
     assert rc == 1 and "ok    test_b.test_x" in lines and any("did not end as it should" in l for l in lines), lines
 
 
+# ---------------------------------------------------------------- T9: a test that cannot run says so
+def test_no_test_ends_early_without_a_word():
+    """A plain `return` out of a test (no LibreOffice, not on Windows, ...) is counted as a test that passed: about 60
+    did that. It says fixtures_lite.skip(why). The few left end where they have checked what they are for."""
+    fine = {("test_fuzz1030_state", "test_altium_file_cut_inside_its_header_is_a_clean_error"),            # the error it wants
+            ("test_review1029_injection", "test_crosscheck_infinity_in_a_second_read_is_not_agreement")}   # refused: as good
+    silent = []
+    for p in sorted((ROOT / "tests").glob("test_*.py")):
+        for f in ast.parse(p.read_text(encoding="utf-8")).body:
+            if isinstance(f, ast.FunctionDef) and f.name.startswith("test_") and (p.stem, f.name) not in fine:
+                silent += [f"{p.stem}.{f.name}, line {r.lineno}" for r in _early(f.body[:-1])]
+    assert not silent, silent
+
+
+def _early(body):
+    """The `return` statements of these blocks, not of a function or class in them, whose own block asserts nothing."""
+    out = []
+    for s in body:
+        if isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        for part in [getattr(s, k, None) or [] for k in ("body", "orelse", "finalbody")] + [h.body for h in getattr(s, "handlers", [])]:
+            checks = any(isinstance(x, (ast.Assert, ast.Raise)) for b in part for x in ast.walk(b))
+            out += [b for b in part if isinstance(b, ast.Return) and not checks and not _is_skip(b.value)] + _early(part)
+    return out
+
+
+def _is_skip(value):
+    """return KR._skip("kicad-cli"): the helper raises."""
+    f = getattr(value, "func", None)
+    return getattr(f, "attr", getattr(f, "id", "")) in ("skip", "_skip")
+
+
 # ---------------------------------------------------------------- T16: no test reaches the internet
 @lite
 def test_no_host_but_this_computer_is_reached_here_or_in_a_child(tmp_path):

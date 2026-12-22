@@ -275,17 +275,7 @@ def _table(rows, bars=(), extra=()):
     return _pdf(items + list(extra), bars)
 
 
-def _has_pdfium():
-    try:
-        import pypdfium2  # noqa: F401
-        return True
-    except ImportError:
-        return False
-
-
 def test_a_bar_over_a_pins_own_row_marks_it_whatever_the_counts():
-    if not _has_pdfium():
-        return
     from ecadlib import pdf_overline as PO
     # RESET barred on its own row (pin 2), plain three times in sentences lower on the page: the counts (1 : 3) do
     # not mark it, its row does
@@ -307,8 +297,6 @@ def test_a_bar_over_a_pins_own_row_marks_it_whatever_the_counts():
 
 
 def test_a_bar_on_another_pins_row_or_a_row_that_disagrees_adds_nothing():
-    if not _has_pdfium():
-        return
     pins = [("1", "VDD"), ("2", "RESET"), ("3", "GND")]
     # the bar is over pin 1's name, not RESET's
     data = _table([("1", "VDD", None, None), ("2", "RESET", None, None), ("3", "GND", None, None)],
@@ -321,8 +309,6 @@ def test_a_bar_on_another_pins_row_or_a_row_that_disagrees_adds_nothing():
 
 
 def test_a_bar_over_a_name_with_a_subscript_after_it():
-    if not _has_pdfium():
-        return
     # STM6601: VCC with a bar, LO printed small after it (one run of the text layer, 'VCCLO'); PB with OUT after it
     # and no bar
     data = _table([("7", "VCC", 7, "LO"), ("8", "PB", 7, "OUT"), ("9", "VREF", None, None)], bars=[(140, 160, 708.5)])

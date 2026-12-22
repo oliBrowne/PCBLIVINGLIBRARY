@@ -5,7 +5,7 @@ from pathlib import Path
 
 from ecadlib import bugreport as B
 from ecadlib.ui import server as S
-from tests.fixtures_lite import lite
+from tests.fixtures_lite import lite, skip
 
 
 # ------------------------------------------------------------------ F6 the request log
@@ -157,19 +157,13 @@ def _launch(args):
         return pw, pw.chromium.launch(headless=True, args=args)
     except Exception as e:
         pw.stop()
-        print(f"  (no browser: {str(e).splitlines()[0][:80]}: skipped)")
-        return None, None
+        skip(f"no browser: {str(e).splitlines()[0][:80]}")
 
 
 def test_the_probe_sees_whether_frames_of_other_sites_stay_in_the_page():
     from ecadlib import pdf_fetch as PF
-    if not PF.playwright_available():
-        print("  (playwright not installed: skipped)")
-        return
     for extra, want in (([], True), (["--site-per-process"], False)):   # the flag stands in for the policy
         pw, b = _launch(PF.GUARD_ARGS + extra)
-        if b is None:
-            return
         try:
             assert PF.frames_stay_in_page(b) is want, extra
         finally:
@@ -181,16 +175,12 @@ def test_the_probe_sees_whether_frames_of_other_sites_stay_in_the_page():
 def test_a_browser_whose_policy_isolates_sites_is_not_used(tmp_path, monkeypatch):
     """Every browser on the computer isolates sites whatever ecadlib asks: no page is fetched, and the reason says so."""
     from ecadlib import pdf_fetch as PF
-    if not PF.playwright_available():
-        print("  (playwright not installed: skipped)")
-        return
     monkeypatch.setattr(PF, "GUARD_ARGS", PF.GUARD_ARGS + ["--site-per-process"])
     b = PF.Browser(timeout=20, settle=0.3, challenge_s=3)
     try:
         why = b._worker.call(lambda: (b._start(b._s), b._s.why)[1], 180)
         if why and PF.ISOLATED not in why:
-            print(f"  (no browser: {why}: skipped)")
-            return
+            skip(f"no browser: {why}")
         assert why and PF.ISOLATED in why and "playwright install chromium" in why, why
         assert b._s.browser is None
     finally:
@@ -215,8 +205,7 @@ def test_an_own_named_key_is_not_sent_to_a_local_port_another_account_listens_on
     import os, sys
     from ecadlib import keyhosts as KH
     if not sys.platform.startswith("linux") or not hasattr(os, "getuid"):
-        print("  (Linux only: skipped)")
-        return
+        skip("runs on Linux only")
     me, other = os.getuid(), os.getuid() + 1000
     monkeypatch.setenv("ECADLIB_HOME", str(tmp_path / "home"))
     p1234 = "0100007F:04D2"                                         # 127.0.0.1:1234
@@ -285,8 +274,7 @@ def test_a_token_on_this_computer_is_checked_with_its_port(tmp_path, monkeypatch
     import os, sys
     from ecadlib import keyhosts as KH
     if not sys.platform.startswith("linux") or not hasattr(os, "getuid"):
-        print("  (Linux only: skipped)")
-        return
+        skip("runs on Linux only")
     monkeypatch.setenv("ECADLIB_HOME", str(tmp_path / "home"))
     monkeypatch.setattr(KH, "PROC_NET", _proc(tmp_path, [("0100007F:1F90", "0A", os.getuid() + 1000)]))   # :8080
     assert not KH.ok("MY_TOKEN", "http://127.0.0.1:8080/api/v4", {})  # another account's program listens there

@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest import mock
 
 from ecadlib import bom_inputs as BI, bom_triage as T, rules as RU
-from tests.fixtures_lite import lite
+from tests.fixtures_lite import lite, skip
 
 BIN = Path(__file__).parent / "fixtures" / "bom_inputs"
 
@@ -92,8 +92,7 @@ def test_libreoffice_reads_the_xls_fixtures_as_we_do():
     import shutil, subprocess, tempfile
     soffice = shutil.which("soffice") or shutil.which("libreoffice")
     if not soffice:
-        print("  (LibreOffice not installed; skipped)")
-        return
+        skip("LibreOffice not installed")
     rules = RU.bom_columns(RU.load(BIN / "house_columns.toml"))
     with tempfile.TemporaryDirectory() as d:
         names = ["workbook_title_rows", "house_columns", "hidden_old_bom", "merged_cells"]
