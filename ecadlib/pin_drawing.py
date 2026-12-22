@@ -450,6 +450,16 @@ def _one_of(a, b, names):
     return len(fits) <= 1
 
 
+SIGNED_RAIL = re.compile(r"VS?([+-])|([+-])VS?")
+
+
+def _signed_rail(name):
+    """'+' / '-' for a rail named by its sign (V+, VS+, +V; V-, VS-, -V), else None: never VCC, VDD, VS or GND."""
+    from .pin_text import norm_name
+    m = SIGNED_RAIL.fullmatch(norm_name(name))
+    return (m.group(1) or m.group(2)) if m else None
+
+
 def _same_class(a, b, names):
     """A rail or a single input / output two sources spell differently (KiCad's VS+ is the drawing's V+, VCC its VDD,
     Vin- its IN-, IN its VIN): the same pin when it is the symbol's only name of that class (pin_text.loose_names), so
@@ -457,6 +467,9 @@ def _same_class(a, b, names):
     from . import pin_text as PT
     sym, drawn = (list(names[0]), list(names[1])) if len(names) == 2 and isinstance(names[0], (list, tuple)) \
         else (list(names), [])
+    if _signed_rail(a) and _signed_rail(a) == _signed_rail(b) and drawn:
+        # V+ and VS+ (KiCad's MAX232) keep their sign, so they are one name beside a VCC too, when each side has one
+        return all(len([n for n in side if _signed_rail(n) == _signed_rail(a)]) == 1 for side in (sym, drawn))
     loose = PT.loose_names([(str(i), n) for i, n in enumerate(sym)])
     cls = PT.loose_class(a)
     if not (PT.norm_name(a) in loose and cls is not None and cls == PT.loose_class(b)):

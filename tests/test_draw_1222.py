@@ -88,3 +88,19 @@ def test_a_drawing_with_no_labels_neither_contradicts_nor_confirms():
     partly = two_row_read([("1", "K"), ("2", ""), ("3", ""), ("4", "")], title="DIP-4")
     assert judge(partly, pins, packages=("DIP-4",))["status"] == "disagreed"
     assert judge(blank, pins + [("5", "NC")], packages=("DIP-4",))["status"] == "disagreed"        # the count still counts
+
+
+# ------------------------------------------------------------ V+ and VS+ beside a VCC
+def test_a_signed_rail_is_one_name_however_it_is_spelt():
+    drawn = [("1", "C1+"), ("2", "V+"), ("3", "C1-"), ("4", "V-"), ("5", "T1IN"), ("6", "R1IN"), ("7", "GND"), ("8", "VCC")]
+    sym = [(n, {"V+": "VS+", "V-": "VS-"}.get(s, s)) for n, s in drawn]
+    rd = two_row_read(drawn)
+    assert not PD.compare("other", sym, dict(drawn))
+    for i, j in itertools.combinations(range(8), 2):           # V+ on V-, VCC on V+ ... every swap still differs
+        names = [s for _, s in sym]
+        names[i], names[j] = names[j], names[i]
+        assert judge(rd, list(zip([n for n, _ in sym], names)))["status"] == "disagreed", (i, j)
+    for wrong in ("VS", "VDD", "VCC", "V-"):
+        assert PD.compare("other", [(n, wrong if s == "VS+" else s) for n, s in sym], dict(drawn)), wrong
+    two = dict(drawn, **{"5": "+V"})                           # two such rails drawn: which is which is not told
+    assert PD.compare("other", [(n, "T1IN" if n == "5" else s) for n, s in sym], two)
