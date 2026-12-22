@@ -1115,7 +1115,7 @@ def publish_kicad(ws, bom_rel, library, name="ecadlib", models_var=None):
                     models_var=models_var)
     return {"target": "kicad", "install": [], "problems": rep["errors"], "library": str(library),
             "held": {s["part"]: s["why"] for s in rep["skipped"] if s.get("recheck")},
-            "still_in": [p["part"] for p in rep["kept"]],
+            "still_in": [p["part"] for p in rep.get("kept") or []],
             "footprints": {p["part"]: p.get("footprint") or "" for p in rep["parts"]}}
 
 

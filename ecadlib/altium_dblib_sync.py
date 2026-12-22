@@ -70,7 +70,7 @@ def _read_state(statef):
     read, a sync would treat ecadlib's own rows as someone else's."""
     from .fsutil import StateError, read_state
     what = "ecadlib's record of the rows and files it wrote here"
-    state = read_state(statef, what, keys={"rows": list, "files": list, "writers": dict})
+    state = read_state(statef, what, keys={"rows": list, "files": list, "writers": dict, "unfinished": dict, "renamed": dict})
     w = state.get("writers") or {}
     if not all(isinstance(x, str) for k in ("rows", "files") for x in state.get(k) or []) or \
             not all(isinstance(w.get(k) or {}, dict) for k in ("plans", "rows", "files")):
@@ -767,6 +767,15 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
     # case-folded Part Number, so a part renamed SS34 -> ss34 updates its row instead of adding a second one
     _pk = lambda pn: str(pn or "").casefold()
     managed = lambda pn: _pk(pn) in {_pk(m) for m in managed_rows}
+    # the record is written before the table (`unfinished`: the new rows of that run), so a run stopped anywhere is
+    # continued by the next one (X4): a row it did write is ecadlib's, one it did not get to (or one a person typed since)
+    # is not; and a row someone deleted from the table is nobody's
+    there, unfinished = {}, state.get("unfinished") or {}
+    for _, rows in tables.values():
+        for r in rows:
+            there.setdefault(_pk(r.get("Part Number")), r)
+    managed_rows = {m for m in managed_rows if _pk(m) in there and all(
+        there[_pk(m)].get(c, "") == v for c, v in (unfinished.get(m) or {}).items())}
 
     def own(pn):                                        # the row is ecadlib's, under the plan's spelling only
         managed_rows.difference_update({m for m in managed_rows if _pk(m) == _pk(pn)})
@@ -816,6 +825,7 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
                     for k, v in (writers.get("files") or {}).items()}
     plans[me] = CG.seen_at(pf, to)                      # (relative and absolute: either may move, R-FX18-2)
     rows_before = set(managed_rows), {k: list(v) for k, v in row_writers.items()}   # if the table can't be written
+    files_before = set(managed_files), dict(file_writers)
     own_lg = LG.Ledger(pf)
     own_lg = own_lg if own_lg.exists() else None
     pub_target = f"{mode}:{CG.project_key(base, to)}"
@@ -1057,7 +1067,9 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
             continue
         seen[it["name"].casefold()] = it["name"]
         theirs = find(it["name"], where[_pk(it["name"])]) if _pk(it["name"]) in where else None
-        if theirs is not None and not take_over_rows and _pk(it["name"]) not in freed and not ours(it["name"]):
+        if (theirs is not None and not take_over_rows and _pk(it["name"]) not in freed and not ours(it["name"])
+                # (word for word the row ecadlib writes: its own, from a run an older ecadlib did not finish)
+                and any(theirs.get(c, "") != v for c, v in spelled(plan_row(it, rules), theirs).items() if v)):
             # a row someone typed into the table: not ecadlib's to rewrite, move, mark as its own or (later) prune
             res["action"], res["table"] = "error", where[_pk(it["name"])]
             res["detail"] = (f"a row with the Part Number {theirs.get('Part Number')} is already in the sheet "
@@ -1268,6 +1280,7 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
                 except ValueError as e:     # typed into the workbook: names no file ecadlib wrote; the row is kept
                     results.append({"name": r.get("Part Number", ""), "action": "error", "table": t, "kind": "row",
                                     "detail": f"{w} Ref {ref!r}: {e} in the workbook (row kept)"})
+    doomed = []                                         # what --prune takes out: (file, it and what goes with it, its result)
     for _, d, _ in KINDS:
         for f in sorted((to / d).glob(f"*.{d}")) if (to / d).is_dir() else []:
             rel = f"{d}/{f.name}"
@@ -1278,40 +1291,25 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
                 res["detail"] = "not written by ecadlib: kept"
             elif prune:
                 res["action"] = "removed"
-                removed.append(rel)
-                managed_files.discard(rel)
-                steps = _steps(to, rel)             # read from its recipe before that is deleted
-                if not dry_run:
-                    f.unlink()
                 # its recipe (else Altium's rebuild would make a file put here later from the recipe of the one
                 # pruned) and its .ecadstate go too; svn added both, so they are `svn delete`d with it
-                for side in (f.with_name(f.name + AN.EXT), f.with_name(f.name + AN.STATE_EXT)):
-                    if side.is_file():
-                        removed.append(f"{d}/{side.name}")
-                        if not dry_run:
-                            side.unlink()
-                prune_steps.update(steps)
+                doomed.append((rel, [rel] + [f"{rel}{ext}" for ext in (AN.EXT, AN.STATE_EXT) if (to / f"{rel}{ext}").is_file()], res))
+                prune_steps.update(_steps(to, rel))
             else:
                 res["detail"] = "no row uses it; kept (--prune deletes it)"
             results.append(res)
     # the pruned footprints' STEP folders (ecadlib_3d/<stem>_<k>/): only files this tool wrote and no kept library
     # names; a folder is removed only once empty, so anything the user put there stays (and keeps the folder)
+    going = {rel for rel, _, _ in doomed}
     keep = {s for _, d, _ in KINDS if d == "PcbLib" and (to / d).is_dir()
-            for f in (to / d).glob(f"*.{d}") if f"{d}/{f.name}" not in removed for s in _steps(to, f"{d}/{f.name}")}
+            for f in (to / d).glob(f"*.{d}") if f"{d}/{f.name}" not in going for s in _steps(to, f"{d}/{f.name}")}
     for rel in sorted(prune_steps - keep):
-        if rel not in managed_files:
-            continue
-        managed_files.discard(rel)
-        if (to / rel).is_file():                # svn added it (svn add --parents, with its folders): svn deletes them
+        if rel in managed_files and (to / rel).is_file():
             results.append({"name": rel, "action": "removed", "detail": "STEP model of a pruned footprint", "table": "",
                             "kind": "3d"})
-            removed.append(rel)
-            if not dry_run:
-                (to / rel).unlink()
-                for folder in ((to / rel).parent, (to / rel).parent.parent):
-                    if folder.name != "PcbLib" and folder.is_dir() and not any(folder.iterdir()):
-                        folder.rmdir()
-                        removed.append(folder.relative_to(to).as_posix())
+            doomed.append((rel, [rel], results[-1]))
+        else:
+            managed_files.discard(rel)
     managed_files |= {w for w in written if not w.endswith((AN.EXT, AN.STATE_EXT)) and "/ecadlib_3d/" not in w}
     had = {table_key(t) for t in old}
     tables = {t: v for t, v in tables.items() if v[1] or table_key(t) in had}  # never create an empty sheet
@@ -1335,7 +1333,29 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
                 return False
         written.append(rel)
         return True
-    if tables and (tables != old or not xlsx.exists()):
+    def record(rows, row_w, files, file_w):
+        """ecadlib_sync.json: ecadlib's rows and files, and which plan folder wrote each row and model file (and the
+        file's sha256): an older ecadlib ignores that key."""
+        st, low = {"rows": sorted(rows), "files": sorted(files)}, {_pk(m) for m in rows}
+        wr = {"rows": {k: v for k, v in sorted(row_w.items()) if v and _pk(k) in low},
+              "files": {k: v for k, v in sorted(file_w.items()) if k in files}}
+        named = {p for v in wr["rows"].values() for p in v} | {v.get("plan") for v in wr["files"].values() if isinstance(v, dict)}
+        wr["plans"] = {k: v for k, v in sorted(plans.items()) if k in named}
+        return {**st, "writers": wr} if wr["rows"] or wr["files"] else st
+
+    st_bytes = lambda st: (json.dumps(st, indent=1) + "\n").encode("utf-8")
+    table_changes = bool(tables) and (tables != old or not xlsx.exists())
+    if (table_changes or doomed) and not dry_run:
+        to.mkdir(parents=True, exist_ok=True)       # first the record of what is about to be: all that was and will be
+        new = managed_rows - rows_before[0]         # ecadlib's, so nothing of it is taken for a person's after a stop
+        st = record(managed_rows | rows_before[0], {**rows_before[1], **row_writers},
+                    managed_files | files_before[0], {**files_before[1], **file_writers})
+        st["unfinished"] = {r["Part Number"]: {c: r.get(c, "") for c in LINK_COLUMNS}
+                            for _, rows in tables.values() for r in rows if r.get("Part Number") in new}
+        if from_legacy:
+            st["renamed"] = {f.name: _sha256(f.read_bytes()) for f in legacy}
+        FS.write_bytes_atomic(statef, st_bytes(st))
+    if table_changes:
         lost = []                                   # (what openpyxl could not write back, the dated copy kept of the file)
         if not put(xlsx.name, writer=lambda: lost.append(write_xlsx(xlsx, tables, book, old, old_xlsx if from_legacy else xlsx))):
             # the rows are not in the table: the state keeps the rows it had (so --prune still knows ecadlib's), and
@@ -1356,6 +1376,24 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
         ct = csv_text(tables)
         if not csvf.exists() or csvf.read_bytes().decode("utf-8", "replace") != ct:
             put(csvf.name, ct)
+    for rel, files, res in doomed:                  # now the table no longer names them (if it could be written)
+        if xlsx.name in locked:
+            res["action"], res["detail"] = "error", why
+            continue
+        try:
+            for f in files:
+                if not dry_run:
+                    (to / f).unlink(missing_ok=True)
+                removed.append(f)
+        except PermissionError:
+            res["action"], res["detail"] = "error", (f"{rel} could not be deleted: it is open in Altium or another program. "
+                                                     "Close it there, then run this again with --prune")
+            continue
+        managed_files.discard(rel)
+        for folder in ((to / rel).parent, (to / rel).parent.parent) if res["kind"] == "3d" and not dry_run else ():
+            if folder.name != "PcbLib" and folder.is_dir() and not any(folder.iterdir()):
+                folder.rmdir()                      # svn added it (svn add --parents, with its folders): svn deletes them
+                removed.append(folder.relative_to(to).as_posix())
 
     url = svn_url or (svn_info(to, runner, which) if mode == "svndblib" else None)
     win = win_folder(win_dir)
@@ -1390,7 +1428,8 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
             for f in locked if f != xlsx.name)] + ([why] if xlsx.name in locked else [])))
     if tables and legacy:                           # the ASCII-named workbook replaces them
         for f in legacy:
-            if f.suffix == ".xlsx" and not from_legacy:  # not what this run read: someone's edits may be in it
+            if f.suffix == ".xlsx" and not from_legacy and (state.get("renamed") or {}).get(f.name) != _sha256(f.read_bytes()):
+                # not what this run (or one stopped before it got here) read: someone's edits may be in it
                 results.append({"name": f.name, "action": "not_in_plan", "table": "", "kind": "file",
                                 "detail": f"an older ecadlib's workbook, not merged ({fname}.xlsx is the one Altium "
                                           "reads): kept; move what you need from it, then delete it"})
@@ -1406,17 +1445,13 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
         before = nf.read_bytes() if nf.is_file() else None
         if write_notice(to, items) and nf.read_bytes() != before:
             written.append(nf.name)
-    st = {"rows": sorted(managed_rows), "files": sorted(managed_files)}
-    # which plan folder wrote each row and model file (and the file's sha256): an older ecadlib ignores this key
-    wr = {"rows": {k: v for k, v in sorted(row_writers.items()) if v and managed(k)},
-          "files": {k: v for k, v in sorted(file_writers.items()) if k in managed_files}}
-    named = {p for v in wr["rows"].values() for p in v} | {v.get("plan") for v in wr["files"].values() if isinstance(v, dict)}
-    wr["plans"] = {k: v for k, v in sorted(plans.items()) if k in named}
-    if wr["rows"] or wr["files"]:
-        st["writers"] = wr
+    st = record(managed_rows, row_writers, managed_files, file_writers)
     if st != {"rows": sorted(state.get("rows", [])), "files": sorted(state.get("files", [])),
-              **({"writers": state["writers"]} if state.get("writers") else {})}:
-        put(STATE, json.dumps(st, indent=1) + "\n")
+              **({"writers": state["writers"]} if state.get("writers") else {}),
+              **{k: state[k] for k in ("unfinished", "renamed") if state.get(k)}}:
+        put(STATE, data=st_bytes(st))
+    elif not dry_run and statef.exists() and statef.read_bytes() != st_bytes(st):
+        FS.write_bytes_atomic(statef, st_bytes(st))     # (the run is finished: the record it began with, again)
     out["svn_url"] = url
     if still_in:                                    # said on every run until it is released or its row is gone
         out["held_in_library"] = still_in
