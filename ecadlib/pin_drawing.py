@@ -568,11 +568,18 @@ def another_name(look, part, packages, page_list, drawn=(), labels=()):
     another outline stands nearer to it; an outline with none is its page's headings'. No drawn: the pages' headings,
     when each page that heads a pinout heads another's."""
     text = lambda p: look.texts[p - 1] if p <= len(look.texts) else ""
-    labels, plain = {str(x).upper() for x in labels}, lambda t: re.sub(r"[^A-Z0-9]", "", t.upper())
+    labels = list(labels)                             # (one for every terminal of the drawing)
+    count, labels, plain = len(labels), {str(x).upper() for x in labels}, lambda t: re.sub(r"[^A-Z0-9]", "", t.upper())
     seen = [{plain(x) for x in t.splitlines()} for t in look.texts] if drawn else []
 
     def running(t):                                   # a page's header or footer heads no drawing
         return sum(plain(t) in lines for lines in seen) >= max(3, len(seen) / 2)
+
+    def miscounts(t):
+        """A line that names only packages of another number of leads ('32 TQFP Top View') than the drawing whose every
+        numbered name was found around its outline: a neighbour's caption, whatever stands nearest to it."""
+        leads = {n for _, n in _packages_in(t)}
+        return bool(drawn and count and leads and None not in leads and not leads & {count, count - 1})
 
     def by_pages(ps, what):
         got = []
@@ -582,7 +589,7 @@ def another_name(look, part, packages, page_list, drawn=(), labels=()):
             whole = _captions(lines)
             here = [_heading_of(whole.get(i, x), part, packages, True, known=_device_names(text(p), part)[0],
                                 beside="" if i in whole else before)
-                    for i, (before, x) in enumerate(zip([""] + lines, lines)) if x in heads]
+                    for i, (before, x) in enumerate(zip([""] + lines, lines)) if x in heads and not miscounts(whole.get(i, x))]
             here = [h[what] for h in here if what in h]
             if here and what == "package":            # ('5-Pin SOT' beside 'Pin SC70 Top View')
                 here += [None for x in lines if _name_line(x) and _packages_in(x) and not another_package(x, packages)]
@@ -604,7 +611,7 @@ def another_name(look, part, packages, page_list, drawn=(), labels=()):
         known, names = _device_names(text(page), part)[0], []
         for ln in _lines(look.words(page)):
             title = bool(titles(ln[0], PIN_TITLE) or titles(ln[0], VIEW))
-            if title or _name_line(ln[0]) and not running(ln[0]):
+            if (title or _name_line(ln[0]) and not running(ln[0])) and not miscounts(ln[0]):
                 said = _heading_of(ln[0], part, packages, title, labels, known)
                 if said:
                     names.append((ln, said))

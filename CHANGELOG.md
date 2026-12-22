@@ -325,6 +325,10 @@ a minor release may change command-line options and file formats.
   shifted grid is still refused.
 - The pinout drawing check no longer reports a difference between two names that are printed letter for letter the same
   (BCV61), and knows that SOT457 and SC-74 are one package.
+- A figure caption that runs over several lines and names two devices ("SN54AHCT125 J or W Package, SN74AHCT125 D ...")
+  no longer holds the second one as another device's drawing.
+- The pinout drawing check reads chips with a numbered pad in the middle (LT3652, LTC4060, LT8610): the leads are
+  compared as before, and the pad only passes when the page itself says in words which net it is.
 
 ## [0.4.2] - 2026-12-21
 
