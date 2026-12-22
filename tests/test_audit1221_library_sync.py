@@ -626,6 +626,37 @@ def test_r3_what_excel_keeps_in_a_workbook_stays(tmp_path):
 
 
 @lite
+def test_r3_a_look_up_in_another_sheet_keeps_its_result_and_goes_with_its_row(tmp_path):
+    import openpyxl
+    d, lib = tmp_path, tmp_path / "lib"
+    x = lib / "ecadlib.xlsx"
+    _models(d)
+    S.sync(_plan(d, [R1(f"R{i}") for i in range(1, 5)]), lib)
+    look = lambda r: f"VLOOKUP(A{r},'My stock'!A:B,2,FALSE)+_xlfn.XLOOKUP(A{r},'My stock'!A$2:A$5,'My stock'!B$2:B$5)"
+    c = openpyxl.utils.get_column_letter(_book(lib)["Resistors"].max_column + 1)
+
+    def edit(wb):
+        _add_column("Resistors", "Stock", [f"={look(r)}" for r in range(2, 6)])(wb)
+        _add_column("Resistors", "Twice", [f"=SUM({c}{r}:{c}{r})*2" if r == 5 else f"={c}{r}*2" for r in range(2, 6)])(wb)
+        _add_column("Resistors", "Share", ["=1/Count!A2"] * 4)(wb)
+        ws, wb.create_sheet("Count")["A1"], wb["Count"]["A2"] = wb.create_sheet("My stock"), '=COUNTIF(Resistors!A:A,"R*")', "=A1*2"
+        for r in range(2, 6):
+            ws.cell(r, 1, f"R{r - 1}"), ws.cell(r, 2, 100)
+        ws["D1"] = "=SUM(B2:B5)"
+    _edit(lib, edit)
+    parts = {p: re.sub(rb"</f><v ?/>|</f><v></v>", b"</f><v>200</v>", b) for p, b in _parts(x).items()}         # (Excel has worked them out)
+    with zipfile.ZipFile(x, "w") as z:
+        [z.writestr(p, b) for p, b in parts.items()]
+    out = S.sync(_plan(d, [R1(Tolerance="1%"), R1("R3", "Special"), R1("R4")]), lib, prune=True)
+    assert "empty now" not in out["warning"] and "the sheet Resistors, Special have to be" in out["warning"], out["warning"]
+    got = [re.findall(r"<f>(.*?)</f>(?:<v>(\d+)</v>)?", b.decode()) for p, b in _parts(x).items() if "/sheet" in p]
+    # R1 changed, R2 went, R3 moved: what reads them, or what reads that, is worked out anew; R4 went up a line with its results
+    assert got[0] == [(look(2), ""), (f"{c}2*2", ""), ("1/Count!A2", ""), (look(3), "200"), (f"SUM({c}3:{c}3)*2", "200"), ("1/Count!A2", "")], got[0]
+    assert got[1:3] == [[("SUM(B2:B5)", "200")], [('COUNTIF(Resistors!A:A,"R*")', ""), ("A1*2", "")]] and got[3][0] == (look(2), ""), got[1:]
+    assert _sound(x) and S.sync(d / "plan.json", lib, prune=True)["written"] == []
+
+
+@lite
 def test_r3_a_workbook_ecadlib_cannot_change_for_certain_is_left_as_it_was(tmp_path):
     d, lib = tmp_path, tmp_path / "lib"
     x = lib / "ecadlib.xlsx"

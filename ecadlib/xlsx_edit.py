@@ -107,20 +107,16 @@ def _letters(n):
     return s
 
 
-def _refs(r):
-    """What a formula of line r may hold when it reads that line alone: [1] a text, a constant, a function; else a cell of the line."""
-    return re.compile(rf'("[^"]*"|\b(?:TRUE|FALSE)\b|\b(?!ROW|COLUMN|CELL|INDIRECT|OFFSET)[A-Z][\w.]*\()|(\$?)\b([A-Z]{{1,3}})(\$?){r}\b', re.I)
-
-
-def _local(v, r):
-    """Does a formula, as openpyxl reads it, read nothing but its own line r?"""
-    return not hasattr(v, "ref") and not re.search(r"[a-z:!\[]", _refs(r).sub("", v), re.I)
+# what a formula may hold when it reads one line of its sheet alone: [1] a text, a constant, a function, cells of another sheet;
+# else a cell: [3] its column, [5] its line
+_HOLDS = re.compile(rf'("[^"]*"|{_FAR.pattern}|\b(?:TRUE|FALSE)\b|\b(?!ROW|COLUMN|CELL|INDIRECT|OFFSET|_xlfn\.ANCHOR)[A-Z_][\w.]*\()|'
+                    r'(\$?)\b([A-Z]{1,3})(\$?)(\d+)\b', re.I)
 
 
 def _moved(x, r, to, column=lambda c: c):
     """The XML of line r, or of a cell in it, for line `to`, with the columns column(old one); its formulas read their own line."""
-    ref = lambda m: m[1] or f"{m[2]}{_letters(column(_number(m[3].upper())))}{m[4]}{to}"
-    x = _F.sub(lambda f: _element(f[1], f[2], _esc(_refs(r).sub(ref, html.unescape(f[3] or "")))), x)
+    ref = lambda m: m[0] if m[1] or int(m[5]) != r else f"{m[2]}{_letters(column(_number(m[3].upper())))}{m[4]}{to}"
+    x = _F.sub(lambda f: _element(f[1], f[2], _esc(_HOLDS.sub(ref, html.unescape(f[3] or "")))), x)
     return _AT.sub(lambda m: f"{m[1]}{m[2] and _letters(column(_number(m[2])))}{to}", x)
 
 
@@ -192,6 +188,12 @@ class Book:
         q = r"(?:'|&apos;|&#\w+;)"
         return rf"(?<![\w.]){q}?{re.escape(_esc(title.replace(chr(39), chr(39) * 2))).replace(chr(39), q)}{q}?!"
 
+    def alone(self, title, r, v, others=(), but=r"[a-z!\[]|\d:"):
+        """Does the formula v (as openpyxl reads it) read nothing of its sheet but its own line r (None: its cells, by line), and
+        nothing of the sheets `others`? but: what shows that it does, when all it may hold is taken away."""
+        return not hasattr(v, "ref") and not re.search(but, _HOLDS.sub(lambda m: "" if m[1] or r in (None, int(m[5])) else m[0], v), re.I) \
+            and not any(re.search(html.unescape(self.named(t)), v, re.I) for t in {title, *others})
+
     def elsewhere(self, title):
         """What the other sheets, names, charts and links of the file read of a sheet: the references without its name."""
         found = []
@@ -214,7 +216,7 @@ class Book:
             for c, v in ((c, cell.value) for c, cell in row.items() if cell.data_type == "f"):
                 here = _FAR.sub("", re.sub(html.unescape(self.named(title)), "", shown(v), flags=re.I))  # (without other sheets' cells)
                 out.update({n: "a formula reads it" for n in map(int, _LINE.findall(here)) if n != r})
-                if c not in ours and not _local(v, r):
+                if c not in ours and not self.alone(title, r, v, but=r"[a-z!\[:]"):       # (nor cells side by side: columns differ)
                     out[r] = "it holds a formula"
         for what, a, b, _ in self.beside(title):
             out.update({r: f"it holds {what}" for r in (range(a, b + 1) if b - a < 9 else [r for r in rows if a <= r <= b])})
@@ -291,8 +293,9 @@ class Book:
         links, rules, pictures, tables), the rows are only emptied, so that all of it stays true -> False."""
         rows, gone = self.lines(title), sorted(gone)
         head, _, tail = self.frame[title]
-        plain = {t.rpartition(":")[2] for t in re.findall(r"<([\w.:-]+)", head + tail)} <= _NO_LINES and not self.elsewhere(title) and \
-            all(_local(c.value, r) for r, row in self.values[title].items() for c in row.values() if c.data_type == "f")
+        plain = {t.rpartition(":")[2] for t in re.findall(r"<([\w.:-]+)", head + tail)} <= _NO_LINES and \
+            all(re.fullmatch(r"\$?[A-Z]+:\$?[A-Z]+", x) for x in self.elsewhere(title)) and \
+            all(self.alone(title, r, c.value) for r, row in self.values[title].items() for c in row.values() if c.data_type == "f")
         for r in gone:
             self.row(title, r)                          # (a formula it shares with others is written out in them)
             rows.pop(r, None)
@@ -343,14 +346,26 @@ class Book:
     def forget_results(self):
         """Take out the results of formulas that may read what was changed: Altium, which works none out, would show the old one, and
         Excel and LibreOffice work out what has none when they open the file. A row nobody touched keeps the results of the
-        formulas that read nothing but that row."""
+        formulas that read nothing but that row and sheets nobody touched, a sheet nobody touched those that read its own cells."""
+        touched, far, more = set(self.changed), {}, True
+        while more:                                     # (a sheet with a formula to be worked out anew is touched as well)
+            for title in self.sheets:
+                far[title] = {}
+                for r, row in self.values[title].items():
+                    f = {c: v.value for c, v in row.items() if v.data_type == "f"}
+                    out = {c for c, v in f.items() if not self.alone(title, r if title in touched else None, v, touched)}
+                    while read := {c for c in f.keys() - out if out & {_number(m[3].upper()) for m in _HOLDS.finditer(f[c]) if m[3]}}:
+                        out |= read
+                    if out:
+                        far[title][r] = out
+            more = {t for t in far if far[t]} - touched
+            touched |= more
         for title in self.sheets:
             changed = self.changed.get(title, set())
-            far = {(r, c) for r, row in self.values[title].items() for c, v in row.items() if v.data_type == "f" and not _local(v.value, r)}
-            for r in changed | {r for r, _ in far}:
+            for r in changed | far[title].keys():
                 def blank(c):
                     x = re.sub(rf"<({P}v)>[^<]*</\1>", "", c[3] or "")
-                    if x == c[3] or not _F.search(x) or r not in changed and (r, _number(_AT.match(c[0])[2])) not in far:
+                    if x == c[3] or not _F.search(x) or r not in changed and _number(_AT.match(c[0])[2]) not in far[title][r]:
                         return c[0]
                     self.blank.add(title)
                     return _element(c[1], _set(c[2], "t", None), x)
@@ -461,6 +476,8 @@ def update(book, tables, sheets, was, text=str):
                 book.fill(title, r, change)
         if named := {c: text(h) for c, h in top.items() if h and c not in g.get(1, {})}:
             book.fill(title, 1, named)
+    for title in (t for t, rows in gone.items() if rows):
+        book.changed.setdefault(title, set())
     book.forget_results()
     lost, emptied = [], {}
     for title, rows in ((t, rows) for t, rows in gone.items() if rows):
