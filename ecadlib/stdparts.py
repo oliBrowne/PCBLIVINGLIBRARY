@@ -206,11 +206,6 @@ CERAMIC_WORD = re.compile(r"(?<![A-Za-z0-9])(ceramic\w*|cer|cerm|mlcc|keramik\w*
                           r"C0G|COG|NP0|NPO|U2J)(?![A-Za-z])", re.I)
 
 
-def says_ceramic(*texts):
-    """A capacitor's words name a ceramic dielectric (X7R, C0G, 'CAP CER', 'MLCC')."""
-    return bool(CERAMIC_WORD.search(" ".join(str(t or "") for t in texts)))
-
-
 # a film capacitor has no + side either ('CAP FILM 0.1UF', 'Polyester film capacitor', 'polypropylene', 'PPS')
 FILM_WORD = re.compile(r"(?<![A-Za-z])(film|polyester|polypropylene|PPS|PET|PEN|mylar)(?![A-Za-z])", re.I)
 
@@ -221,13 +216,6 @@ def says_unpolarized(*texts):
     2026-11-23, 1.12): the absence of 'tantalum' is not evidence."""
     said = " ".join(str(t or "") for t in texts)
     return bool(CERAMIC_WORD.search(said) or FILM_WORD.search(said) or NOT_POLAR.search(said))
-
-
-def names_c_chip(texts):
-    """A footprint text is KiCad's own unpolarized chip capacitor land by its full name ('C_0805_2012Metric',
-    'Capacitor_SMD:C_0603_1608Metric'): the BOM itself chose that land for the part (a polarized one is CP_...), which
-    a bare size code ('1206') does not say."""
-    return any(re.fullmatch(r"C_\d{4,5}_\d{4,5}Metric", _strip_lib(str(t or "")).strip()) for t in texts)
 
 
 def cap_words(text):
