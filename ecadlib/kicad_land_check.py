@@ -48,12 +48,17 @@ def judge_read(verdict):
     v = verdict or {}
     s, why = v.get("status"), "; ".join(str(w) for w in v.get("why") or ())[:300]
     page = f" (datasheet page {v['page']})" if v.get("page") else ""
+    if s == "leads" and v.get("land") == "unproven":  # a number too hard to read for one look is so for every look
+        return HELD, (f"footprint: the pads built from the read could not all be compared with the maker's printed land{page}: "
+                      + (why or "not every number of it could be read"))
+    if s == "maker" and v.get("turned"):
+        return HELD, f"footprint: the pads built from the read have the long and the short sides of the maker's land{page} swapped"
     if s in ("maker", "leads") and v.get("land") != "differs" and not v.get("own"):   # the read may have taken the same one
         return HELD, (f"footprint: the pads built from the read fit a drawing{page} that is not surely this part's: the pages "
                       "draw more than one package, or do not say whose the drawing is or how many pads it has")
     if s == "maker":
         return FITS, f"the pads built from the read are the maker's printed land, by a separate look at the drawing{page}"
-    if s == "leads" and v.get("land") != "differs":
+    if s == "leads" and v.get("land") is None:
         return FITS, f"every lead of the maker's drawing lies on the pads built from the read, by a separate look at it{page}"
     if s == "waiting":
         return HELD, f"footprint: the pads built from the read are not yet compared with the maker's drawing: {why}"

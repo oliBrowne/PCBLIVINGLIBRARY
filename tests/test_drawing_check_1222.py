@@ -415,6 +415,61 @@ def test_your_assistants_look_is_no_independent_source(monkeypatch):
     assert land_drawn(monkeypatch, [SOIC_LAND]) == ("agreed", 1) and "agreeing_reads" not in land_drawn.record
 
 
+def test_another_land_that_says_nothing_or_an_outline_that_differs_is_no_agreement():
+    """The same two packages of eight pads, the other one seen but hardly readable (second review of #488)."""
+    small = dict(SOIC_LAND, dims=[dim("pad_size", H, 1.4), dim("pad_size", V, .42), dim("pitch", V, .65), dim("centres", H, 4.4)])
+    built = soic(cx=2.2, w=1.4, h=.42, pitch=.65)
+    empty, one = dict(SOIC_LAND, dims=[]), dict(SOIC_LAND, dims=[dim("pad_size", H, 1.4)])
+    assert DC.verdict(built, seen(lands=[small]))["own"] is True
+    for other in (empty, one):
+        assert DC.verdict(built, seen(lands=[other, small]))["own"] is False, other
+    assert DC.verdict(built, seen(lands=[small], outlines=[SOIC_LEADS]))["own"] is False    # one land, another package's leads
+    assert DC.verdict(soic(), seen(lands=[SOIC_LAND], outlines=[SOIC_LEADS]))["own"] is True
+
+
+def test_leads_do_not_stand_in_for_a_printed_land_that_was_not_read():
+    from ecadlib import kicad_land_check as KL
+    hard = without(SOIC_LAND, 1)                                                         # its pad width was not sure
+    for land in (hard, dict(SOIC_LAND, dims=[])):
+        v = DC.verdict(soic(h=.7), seen(lands=[land], outlines=[SOIC_LEADS]))
+        assert (v["status"], v["land"]) == ("leads", "unproven") and KL.judge_read(v)[0] == KL.HELD
+        assert KL.judge(v, "SOIC-8")[0] == KL.FITS                                       # a KiCad footprint has its own record
+    v = DC.verdict(soic(), seen(outlines=[SOIC_LEADS]))
+    assert v["land"] is None and KL.judge_read(v)[0] == KL.FITS
+
+
+def quad(l, w, c=3.0, pitch=1.27, n=4, m=None):
+    a, b = [[(i - (k - 1) / 2) * pitch for i in range(k)] for k in (n, m or n)]
+    return [pad(s * c, y, l, w) for s in (-1, 1) for y in a] + [pad(x, s * c, w, l) for s in (-1, 1) for x in b]
+
+
+def quad_land(l, w, n=16, pitch=1.27, c=3.0):
+    return {"pads_drawn": n, "unit": "mm", "for_part": "yes", "page": 1, "dims": [
+        dim("pad_size", H, l), dim("pad_size", V, w), dim("pad_size", V, l), dim("pad_size", H, w), dim("pitch", V, pitch),
+        dim("pitch", H, pitch), dim("centres", H, 2 * c), dim("centres", V, 2 * c)]}
+
+
+def test_length_and_width_swapped_is_not_proved_by_a_land_that_fits_both():
+    land = quad_land(1.0, .6)
+    assert status(quad(.6, 1.0), land) == status(quad(1.0, .6), land) == "unproven"
+    outer = dict(land, dims=land["dims"] + [dim("outer", H, 7.0), dim("outer", V, 7.0)])
+    assert status(quad(1.0, .6), outer) == "agrees" and status(quad(.6, 1.0), outer) == "differs"
+    fine = quad_land(.8, .25, pitch=.5)                                                  # swapped, its pads would touch
+    assert status(quad(.8, .25, pitch=.5), fine) == "agrees" and status(quad(.25, .8, pitch=.5), fine) != "agrees"
+    assert status(soic(), SOIC_LAND) == "agrees"
+
+
+def test_uneven_rows_that_fit_only_turned_are_held_for_a_read():
+    from ecadlib import kicad_land_check as KL
+    drawn = quad(.8, .3, pitch=.5, n=6, m=4)
+    land = quad_land(.8, .3, n=20, pitch=.5)
+    land = dict(land, dims=land["dims"] + [dim("row_length", V, 2.5), dim("row_length", H, 1.5)])
+    v = DC.verdict(drawn, seen(lands=[land]))
+    assert v["status"] == "maker" and not v.get("turned") and KL.judge_read(v)[0] == KL.FITS
+    v = DC.verdict(quad(.8, .3, pitch=.5, n=4, m=6), seen(lands=[land]))
+    assert v["status"] == "maker" and v["turned"] is True and KL.judge_read(v)[0] == KL.HELD
+
+
 if __name__ == "__main__":
     import sys
     from tests import run_all

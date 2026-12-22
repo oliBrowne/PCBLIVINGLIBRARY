@@ -149,7 +149,7 @@ built. It copies each printed dimension with what it measures. `ecadlib.drawing_
 |---|---|---|
 | the pads are the maker's printed copper | released | released |
 | every lead lies on its pad, no land printed | released | released |
-| every lead lies on its pad, the printed land differs | **held** | released |
+| every lead lies on its pad, the printed land differs or could not all be read | **held** | released |
 | a lead misses its pad, or another number of pads | **held** | **held** |
 | the printed land differs, leads could not be compared | **held** | **held** when more than 0.3 mm away, or when the distance is not known; else released with a warning |
 | nothing to compare (no key, no PDF, no drawing) | **held** | released with a warning |
@@ -161,8 +161,9 @@ pad_drawing_check = "auto"  # "auto" (default) | "off"
 
 - It is one more request for each part it applies to, with up to 5 page pictures. It is cached, and it counts against `max_cost_usd`. A part
   that something else already holds is not asked about. A saved look counts without a key too.
-- Pads built from a read need a drawing that is surely this part's. A page that draws two packages, or does not say whose
-  the drawing is, holds the part.
+- Pads built from a read need a drawing that is surely this part's. The part is held when a page draws two packages, when
+  the drawing does not say whose it is, when the maker's package drawing contradicts the maker's land, or when a printed
+  number of the land was too hard to read. It is also held when pads with length and width swapped would fit as well.
 - It does not cover chip resistor and capacitor sizes, footprints from the built-in tables of standard packages, or leads
   that go through the board. It does not compare which pin is on which pad: the pin checks do that.
 

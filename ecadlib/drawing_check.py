@@ -315,7 +315,27 @@ def _off(differ, pads):
     return None if None in out else round(max(out), 3)
 
 
-def check(pads, drawing):
+def _swap_fits(pads, drawing):
+    """Do these pads with length and width swapped, each about its own middle, fit the drawing as well? A four-sided land's
+    pad sizes and centre spans are the same numbers on both axes, so they do not say which is the length (stress test of
+    #488). Not where the swapped pads would touch: nobody prints such a land."""
+    if all(abs(p["s"][0] - p["s"][1]) <= TOL for p in pads if not p["ep"]):
+        return False
+    other = [p if p["ep"] else dict(p, s=(p["s"][1], p["s"][0]), hole=(p["hole"][1], p["hole"][0])) for p in pads]
+    for i, p in enumerate(other):
+        for q in other[:i]:
+            if all(abs(p["c"][a] - q["c"][a]) < (p["s"][a] + q["s"][a]) / 2 for a in (0, 1)):
+                return False
+    return check(other, drawing, swapped=True)["status"] == "agrees"
+
+
+def _uneven(pads):
+    """Has a four-sided land more pads on two sides than on the other two (6 + 4 read as 4 + 6 is the same copper turned)?"""
+    across = [p["s"][0] > p["s"][1] for p in pads if not p["ep"]]
+    return any(across) and not all(across) and sum(across) * 2 != len(across)
+
+
+def check(pads, drawing, swapped=False):
     """pads (pads_of, or a list like it) against one land drawing {"pads_drawn", "dims": [{"kind", "axis", "value" or
     "min" / "max", in mm}]} -> {"status": "agrees" | "differs" | "unproven", "why": [...]}. The drawing may stand turned
     by 90 degrees."""
@@ -330,11 +350,13 @@ def check(pads, drawing):
         got = (len(differ), len(unsure), turned, differ, unsure)
         best = got if best is None or got[:2] < best[:2] else best
     _, _, turned, differ, unsure = best
+    if not differ and not unsure and not swapped and _swap_fits(pads, drawing):
+        unsure = ["which way round the pads lie: with length and width swapped they fit the drawing too"]
     if differ:
         return {"status": "differs", "why": [_said(d, pads, turned) for d in differ], "off": _off(differ, pads)}
     if unsure or not n and not drawing.get("generic"):
         return {"status": "unproven", "why": unsure or ["how many pads the drawing shows"]}
-    return {"status": "agrees", "why": []}
+    return {"status": "agrees", "why": [], **({"turned": True} if turned else {})}
 
 
 TIP, HEEL, SIDE = 0.05, 0.12, 0.06    # mm a lead at the worst end of its tolerance may stand past its pad's outer end, inner
@@ -511,19 +533,21 @@ def _from_lands(outlines, lands):
 
 def _judge(pads, found, one):
     """The best answer the drawings `found` give, its page, and whether it is surely this part's: the drawing says so, shows
-    every pad, and no other drawing said to be this part's differs (a sheet with two packages of eight pads, both answered
-    "yes": one of them agrees whichever was read). A drawing that is for this part settles it; one that does not say whose
+    every pad, and every other drawing said to be this part's agrees too (a sheet with two packages of eight pads, both
+    answered "yes": one of them agrees whichever was read, and the other may be hardly readable). A drawing that is for this part settles it; one that does not say whose
     it is, only when it is the only one there."""
     mine = [d for d in found if d.get("for_part") == "yes"]
     rest = [d for d in found if d.get("for_part") not in ("yes", "no")]
     mine = _whole(mine) if one is check_leads else mine
     got = [(one(pads, in_mm(d)), d.get("page"), bool(mine) and not d.get("generic")) for d in mine or rest if d.get("dims")]
-    if not got:
+    if not got:                                       # (seen, but none of its numbers could be read)
+        if any(d.get("for_part") != "no" for d in found):
+            return {"status": "unproven", "why": ["none of the drawing's numbers could be read"]}, None, False
         return None, None, False
     best = min(got, key=lambda g: ("agrees", "differs", "unproven").index(g[0]["status"]))
     if not mine and (len(rest) > 1 or best[0]["status"] == "differs"):   # another package's, for all it says
         return {"status": "unproven", "why": ["the page does not say which drawing is this part's"]}, best[1], False
-    return best[0], best[1], best[2] and not any(g[0]["status"] == "differs" for g in got)
+    return best[0], best[1], best[2] and len(got) == len(mine) and all(g[0]["status"] == "agrees" for g in got)
 
 
 def verdict(pads, drawings, named=False):
@@ -537,7 +561,8 @@ def verdict(pads, drawings, named=False):
 
     "land" and "leads" say what each kind of drawing gave on its own (agrees | differs | unproven | None: none printed);
     "own" (with maker and leads): the pages say this drawing is this part's, it shows every pad (not a series with a broken
-    row), and no other drawing said to be this part's differs.
+    row), and every other land or outline said to be this part's agrees too, and with maker no outline differs.
+    "turned" (with maker): more pads on two sides than on the others, and they fit only with the drawing turned by 90 degrees.
     "off" how far in mm the pads are from the printed land, at the dimension they are farthest from (None: not said).
     named: the footprint was taken by its name, not built from a read of this datasheet (_from_lands)."""
     if drawings.get("status") != "read":
@@ -548,7 +573,8 @@ def verdict(pads, drawings, named=False):
     leads, ep, own_leads = _judge(pads, _from_lands(outlines, drawings.get("lands") or []) if named else outlines, check_leads)
     out = {"land": land and land["status"], "leads": leads and leads["status"], "off": (land or {}).get("off")}
     if out["land"] == "agrees":
-        return dict(out, status="maker", why=[], page=lp, own=own)
+        return dict(out, status="maker", why=[], page=lp, own=own and out["leads"] != "differs",
+                    turned=bool(land.get("turned")) and _uneven(pads))
     counts = [d.get("pads_drawn") for d in drawings.get("lands") or [] if d.get("for_part") == "yes" and not d.get("generic")]
     if counts and all(n and n != len(pads) for n in counts):   # the maker solders another number of pads, however the leads fit
         return dict(out, status="differs", why=land["why"] if land else [f"the maker's land has {counts[0]} pads, the footprint "

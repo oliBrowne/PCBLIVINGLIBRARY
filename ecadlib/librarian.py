@@ -4273,8 +4273,7 @@ class Run:
                 or any(o.get("code") == "web search" for o in (job.get("prov") or {}).get("outline") or ()):
             return                                    # (a drawing found by web search: the look cannot tell whose it is either)
         first = CC.critical(res["spec"])
-        across = [q["s"][0] > q["s"][1] for q in DC.pads_of((self.out / fp["kicad_mod"]).read_text(encoding="utf-8")) if not q["ep"]]
-        uneven = any(across) and not all(across) and sum(across) * 2 != len(across)   # 6 + 4 pads a side read as 4 + 6 is
+        uneven = DC._uneven(DC.pads_of((self.out / fp["kicad_mod"]).read_text(encoding="utf-8")))   # 6 + 4 pads a side read as 4 + 6 is
         # the same copper turned, every number on another pad (KiCad thread, 2026-12-22)
         if (uneven or first.get("rows_given") or first.get("sides") or first.get("pads_read")) and not any(
                 "pin_positions" in (c.get("agreed") or ()) for c in cc.get("checks") or ()):
@@ -4295,6 +4294,8 @@ class Run:
         if v["status"] == "maker" and not v["own"]:    # the read may have taken the very same wrong drawing, or count
             v = dict(v, status="maker", why=["the pages do not say that this drawing, with this many pads, is this part's alone"])
             st["tried"].append(f"pad drawing: {v['why'][0]}")
+        elif v["status"] == "maker" and v.get("turned"):
+            st["tried"].append("pad drawing: the pads fit only with the drawing turned, and its sides are not alike")
         elif v["status"] == "maker" and (look.get("via") == "assistant" or getattr(rd, "assistant", None) is not None):    # the same assistant twice is no second source: as
             if CC.reads_mode(getattr(rd, "cfg", None)) == "release":       # its second read, released flagged or not at all
                 res["cross_check"] = dict(cc, land="drawing", agreeing_reads=CC.AGREEING_READS, reads_release=True)
