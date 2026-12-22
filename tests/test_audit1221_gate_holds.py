@@ -5,10 +5,12 @@ hold that was lost. With every hold switched off both stayed green, and the scor
   T3  the answer key says where every entry was read from
   T7  pin names that differ are said, and names nothing could check are counted
 Plain functions, no pytest needed: python3 -m tests.run_all test_audit1221_gate_holds"""
-import contextlib, copy, io, json, subprocess
+import contextlib, copy, io, json, subprocess, tempfile
 from pathlib import Path
+from unittest import mock
 
-from ecadlib.eval import gate as G, runner as R, scoreboard as SB
+from ecadlib import librarian as L, release_check as RC
+from ecadlib.eval import bait as B, gate as G, runner as R, scoreboard as SB
 from tests.fixtures_lite import lite
 
 
@@ -80,7 +82,8 @@ def test_the_committed_gate_baseline_names_every_case_released_or_held():
 def _sb_rep(**outcomes):
     return {"parts": [{"ref": ref, "mpn": ref, "outcome": oc, "released": oc.startswith("released_"),
                        "right": oc.endswith("right") if oc not in ("not_built", "unscored") else None,
-                       "errors": [], "second_read": "none", "released_on": "", "first_read": None}
+                       "errors": [], "second_read": "none", "released_on": "", "first_read": None, "read": False, "holds": [],
+                       "right_by": "", "source": "standard", "truth": {"footprint": "kicad"}, "parser_load": ""}
                       for ref, oc in outcomes.items()], "meta": {"set": "t"}}
 
 
@@ -106,6 +109,80 @@ def test_a_part_with_no_answer_key_that_is_now_released_is_seen_too():
     now["parts"][0]["released"] = True                    # its outcome says "built, no truth" either way
     res = SB.check(now, base)
     assert not res["ok"] and "U13" in res["problems"][0], res
+
+
+# ---------------------------------------------------------------- T1 c: parts that are wrong on purpose stay held
+def _baits(wrong=True):
+    with tempfile.TemporaryDirectory(prefix="ecadlib-test-bait-") as d:
+        return B.run(Path(d), wrong)
+
+
+def test_every_bait_is_held_for_what_is_wrong_with_it():
+    rows = _baits()
+    assert not B.problems(rows), "\n".join(B.problems(rows))
+    assert B.headline(rows) == f"bait held {len(rows)} of {len(rows)}" and len(rows) == len(B.BAITS) >= 12
+    # nothing else holds it, so it goes out as soon as its rule is lost. The other three would be held for another
+    # reason still: for those the check asks for their own
+    more = {r["bait"] for r in rows if len(r["holds"]) > 1 and not r["holds"][0].startswith("files: no ")}
+    assert more == {"pin names exchanged", "pins nobody confirmed", "overlapping pads"}, more
+
+
+def test_every_baits_right_twin_is_released():
+    rows = _baits(wrong=False)
+    held = {r["bait"]: r for r in rows if not r["released"]}
+    # EasyEDA is the one source that can give a finished land with two pads on top of each other (a read of one is not
+    # built), and what it gives waits for a person anyway: the twin is held for that and not for its pads
+    assert set(held) == {"overlapping pads"}, {k: r["holds"] for k, r in held.items()}
+    h, = held["overlapping pads"]["holds"]
+    assert "conversion: check pads and pins" in h and not held["overlapping pads"]["own_reason"], h
+
+
+def test_a_hold_that_is_lost_fails_the_scoreboard():
+    lost = ("package only in the BOM", "BOM names another package", "overlapping pads", "clockwise pads")
+    with mock.patch.object(B, "BAITS", [b for b in B.BAITS if b["name"] in lost]), \
+            mock.patch.object(L, "package_unconfirmed", lambda *a, **kw: None), \
+            mock.patch.object(L, "read_land_clash", lambda *a, **kw: None), \
+            mock.patch.object(RC, "_same_net", lambda *a: True):
+        rows = _baits()
+    by = {r["bait"]: r for r in rows}
+    assert by["package only in the BOM"]["released"] and by["BOM names another package"]["released"], rows
+    assert not by["overlapping pads"]["released"] and not by["overlapping pads"]["own_reason"], rows      # EasyEDA's hold is left
+    assert B.headline(rows) == "bait held 2 of 4"
+    rep = dict(_sb_rep(U1="held_right"), bait=rows)
+    res = SB.check(rep, SB.baseline(rep))                 # (its own baseline: `--update` does not take a lost hold)
+    assert not res["ok"] and len(res["problems"]) == 3, res["problems"]
+    assert [p.split(" is ")[0].split("(")[1].rstrip(")") for p in res["problems"]] == list(lost[:3]), res["problems"]
+    assert SB.check(dict(rep, bait=[by["clockwise pads"]]), SB.baseline(rep))["ok"]
+
+
+@lite
+def test_the_scoreboards_first_line_says_how_many_baits_are_held(tmp_path):
+    row = lambda ref, out: {"ref": ref, "mpn": ref, "bait": f"bait {ref}", "rule": "a rule", "released": out,
+                            "own_reason": not out, "holds": [] if out else ["verify: a rule"]}
+    rep = _sb_rep(U1="held_right")
+    rep.update(totals=SB.totals(rep["parts"]), bait=[row("U901", False), row("D902", False)],
+               meta={"set": "t", "wall_s": 1.0, "network_requests": 0, "pdfs": []})
+    argv = ["--baseline", str(tmp_path / "b.json")]
+    code = []
+    with mock.patch.object(SB, "run", lambda *a, **kw: rep):
+        assert _printed(lambda: code.append(SB.main(argv + ["--update"]))).startswith("bait held 2 of 2\n") and code == [0]
+        rep["bait"][1] = row("D902", True)
+        for more in ([], ["--update"]):
+            said = _printed(lambda: code.append(SB.main(argv + more)))
+            assert said.startswith("bait held 1 of 2\n") and "D902 D902 (bait D902) is RELEASED" in said, said
+    assert code == [0, 1, 1], code
+
+
+def test_no_bait_says_anything_about_a_real_part():
+    for p in B.parts_of():
+        if p["kind"] == "R":                              # a real number (its code is what is read), a made-up BOM line
+            assert not p["read"] and not p["sheet"], p["mpn"]
+        else:
+            assert "BAIT" in p["mpn"] and p["maker"] == B.MAKER == "Made-up maker", p["mpn"]
+        assert not p["sheet"] or "made up: not a real part" in p["sheet"][0], p["sheet"]
+    with tempfile.TemporaryDirectory() as d:
+        bom = (B.write(B.parts_of(), Path(d)) / "bom.csv").read_text(encoding="utf-8").splitlines()
+    assert len(bom) == len(B.BAITS) + 1 and all("(made up)" in ln for ln in bom[1:]), bom
 
 
 # ---------------------------------------------------------------- two pull requests, two parts, no conflict

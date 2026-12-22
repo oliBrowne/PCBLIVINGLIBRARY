@@ -32,11 +32,15 @@ Outcomes, part by part (released = nothing holds it but a missing optional Pytho
   held, read wrong (a right hold) | not built | unscored (no truth)
 Every part also says whether its second read agreed, and whether the first read alone was right (pass B).
 
-The check fails when a part released and right in the baseline is now built wrong, a part is now released and wrong
-that was not in the baseline, or a part that a person had to check (held or not built in the baseline) is now released,
-right or not: that is a hold gone, and a person says so with `--update`, which puts it in the pull request's diff.
-Other changes are listed; `--update` locks them in. With PDFs the run is a report only (the baseline is the no-PDF run,
-the one CI makes)."""
+A third pass builds the baits (bait.py): made-up parts that are wrong on purpose, one for each rule that must hold a
+part. The first line printed says how many are held ("bait held 16 of 16"). They are not in the set's numbers, and no
+baseline takes a released one: the check fails until its rule is back.
+
+The check fails when a bait is released or is no longer held for what is wrong with it. It also fails when a part
+released and right in the baseline is now built wrong, a part is now released and wrong that was not in the baseline, or
+a part that a person had to check (held or not built in the baseline) is now released, right or not: that is a hold
+gone, and a person says so with `--update`, which puts it in the pull request's diff. Other changes are listed;
+`--update` locks them in. With PDFs the run is a report only (the baseline is the no-PDF run, the one CI makes)."""
 import argparse, contextlib, gzip, hashlib, json, os, re, shutil, sys, tempfile, time
 from pathlib import Path
 
@@ -284,7 +288,9 @@ def parser_load(path):
 
 
 def run(set_name=DEFAULT_SET, out=None, pdfs=None, log=lambda *a: None):
-    """-> report {"meta", "parts": [row], "totals"}. out: keep both passes' libraries (A/, B/) there."""
+    """-> report {"meta", "bait": [row], "parts": [row], "totals"}. out: keep the passes' libraries (A/, B/, bait/)
+    there."""
+    from . import bait as BT
     data = load(set_name)
     tmp = tempfile.TemporaryDirectory(prefix="ecadlib-scoreboard-")
     try:
@@ -293,10 +299,11 @@ def run(set_name=DEFAULT_SET, out=None, pdfs=None, log=lambda *a: None):
         a, net_a, wall_a = run_pass(data, root / "A", pdfs=pdfs, log=log)
         b, net_b, wall_b = run_pass(data, root / "B", first_only=True, pdfs=pdfs, log=log)
         rows = rows_of(data, root, a, b)
+        baits = BT.run(root / "bait")
         rep = {"meta": {"set": set_name, "sources": SOURCES, "tolerances": dict(S.TOL), "not_scored": sorted(NOT_SCORED),
                         "pdfs": sorted(pdfs or {}), "network_requests": net_a + net_b,
                         "wall_s": round(time.time() - t0, 1), "pass_s": [round(wall_a, 1), round(wall_b, 1)]},
-               "parts": rows, "totals": totals(rows)}
+               "bait": baits, "parts": rows, "totals": totals(rows)}
         if out:
             (root / "scoreboard.json").write_text(json.dumps(rep, indent=1, default=str), encoding="utf-8")
         return rep
@@ -379,12 +386,13 @@ def dumps(base):
 
 
 def check(rep, base):
-    """-> {"ok", "problems", "changes"}: a problem is a part released and right in the baseline now built wrong, a part
-    now released and wrong that was not before, or one the baseline does not list as released that now is (its hold is
-    gone: not told by its outcome alone, "built, no truth" is said of both). Every other difference is a change
-    (`--update` locks it in)."""
+    """-> {"ok", "problems", "changes"}: a problem is a bait that is not held for what is wrong with it (bait.problems),
+    a part released and right in the baseline now built wrong, a part now released and wrong that was not before, or
+    one the baseline does not list as released that now is (its hold is gone: not told by its outcome alone, "built, no
+    truth" is said of both). Every other difference is a change (`--update` locks it in)."""
+    from .bait import problems as bait_problems
     from .gate import now_released
-    problems, changes = [], []
+    problems, changes = bait_problems(rep.get("bait") or ()), []
     now, old = {r["ref"]: r for r in rep["parts"]}, base["parts"]
     out = lambda x: x.get("released", x["outcome"].startswith("released_"))     # (an older baseline has the outcome only)
     freed = [ref for ref in sorted(now) if out(now[ref]) and not (ref in old and out(old[ref]))]
@@ -457,6 +465,7 @@ def summary_lines(rep):
 
 
 def main(argv=None):
+    from .bait import headline, problems as bait_problems
     ap = argparse.ArgumentParser(prog="ecadlib eval scoreboard", description=__doc__.split("\n")[0])
     ap.add_argument("--set", default=DEFAULT_SET, help=f"set under ecadlib/eval/realparts (default {DEFAULT_SET})")
     ap.add_argument("--baseline", help="baseline file (default ecadlib/eval/baselines/realparts-<set>.json)")
@@ -482,6 +491,8 @@ def main(argv=None):
     if a.json:
         print(json.dumps(rep, indent=1, default=str))
     else:
+        print(headline(rep["bait"]))
+        print()
         print(table(rep))
         print()
         print("\n".join(summary_lines(rep)))
@@ -492,7 +503,9 @@ def main(argv=None):
         bp.parent.mkdir(parents=True, exist_ok=True)
         bp.write_text(dumps(baseline(rep)), encoding="utf-8")
         print(f"baseline written: {bp}")
-        return 0
+        for p in bait_problems(rep["bait"]):           # (no baseline makes this right)
+            print(f"  broke   {p}")
+        return 1 if bait_problems(rep["bait"]) else 0
     res = check(rep, json.loads(bp.read_text(encoding="utf-8")))
     print(("scoreboard check: passed" if res["ok"] else "scoreboard check: FAILED") + f" against {bp.name}")
     for p in res["problems"]:

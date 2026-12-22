@@ -186,6 +186,14 @@ more parts go out with no person's look. If your change means it, run `python -m
 somebody reads. The files hold no counts and no date, so two pull requests that release different parts merge. A part
 that is now held passes and is listed; run `--update` for it too, or nobody is told when that hold is lost again.
 
+**Baits** (`ecadlib/eval/bait.py`). The parts of both checks are read right, so with every hold switched off they would
+still pass. The scoreboard therefore also builds 16 made-up parts that are wrong on purpose (a recorded read taken for
+a made-up part number and changed, or a BOM line that contradicts itself), one for each rule that must hold a part. Its
+first line says `bait held 16 of 16`; it fails when one is released or is held for something else than what is wrong
+with it, and `--update` does not change that. A new hold rule gets its bait there: a function of a few lines that makes
+the wrong part and, with `wrong=False`, its right twin, which a test asks to be released. Nothing in a bait may say
+something wrong about a real part.
+
 **Gate** (CI job `accuracy-gate`, Python 3.11 and 3.13): `eval run` on all 331 cases with sources `standard,datasheet`,
 no network (every request refused and counted) and no keys, the datasheet step answered from the committed replay pack
 `ecadlib/eval/replay/kicad-v1.json.gz` (154 KB, one gzip JSON). The pack is **synthetic**, not a model's reading: the
