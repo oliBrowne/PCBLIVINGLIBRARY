@@ -351,6 +351,8 @@ a minor release may change command-line options and file formats.
   file that is a link stays one, and a read-only settings file is left alone.
 - Two libraries installed into KiCad at the same moment (`ecadlib kicad-install`, MCP `kicad_install`) both stay: one
   could overwrite the other's entry and both said installed.
+- CI: a newer push to a pull request now replaces its older Linux and Windows test runs, as it already did for the
+  macOS run, so a burst of pushes no longer queues runs for commits that are gone. Runs on main are never replaced.
 
 ## [0.4.2] - 2026-12-21
 
