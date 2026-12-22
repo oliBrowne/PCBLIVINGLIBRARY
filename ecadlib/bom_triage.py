@@ -1411,9 +1411,10 @@ def _tables(p, raw, hdr_row, marked, columns=None):
 
 
 def _is_header(cells):
-    """A row of a sheet is the header of a table: two of its cells are fields' own names, one the designator or the MPN."""
+    """A row of a sheet is the header of a table: two of its cells are fields' own names, one the designator or the MPN, and
+    none is a part's designator or a bare number (212994967d: the row of U1 has 'RefDes' and 'Value' as its attributes)."""
     found = {_FIELD_OF.get(_hnorm(c)) for c in cells if 0 < len(c) <= 40 and not re.search(r"\d", c)} - {None}
-    return len(found) > 1 and bool(found & {"designator", "mpn"})
+    return len(found) > 1 and bool(found & {"designator", "mpn"}) and not any(c.isdigit() or _is_refs(c) for c in cells)
 
 
 def _headings(rows, markdown):
@@ -2433,8 +2434,8 @@ def _twins(headers, j, field):
 def _twin_differs(field, cell, other, header):
     """The cells of two columns of one field (_twins) name two values or two footprints. A bare number under 'Rev B' or
     'Now' may be a count, so there only a value with its unit says so."""
-    if not cell or placeholder_mpn(other) or cell.casefold() == other.casefold():
-        return False
+    if not cell or placeholder_mpn(other) or _hnorm(other) in _FIELD_OF or cell.casefold() == other.casefold():
+        return False                                              # ('Value' under VALUE: a library's blank attribute)
     if field == "footprint":
         return _packages_clash(cell, other)
     if _norm(header) == "comment":                                # Altium: Value 2.2uF, Comment 0.1uF ('28015d7876': the

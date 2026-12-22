@@ -492,6 +492,10 @@ def test_a_second_table_on_a_sheet_is_read_by_its_own_header(tmp_path):
     assert [x["value"] for x in lines] == ["10k", "10k", "22k"] and not said, (lines, said)
     lines, _, said = _said(tmp_path, first + "Not fitted:,,,\n" + first.replace("10k", "47k"), "bom.csv")
     assert [x["value"] for x in lines] == ["10k"] and "'Not fitted:'" in said, (lines, said)
+    # 212994967d: the blank attributes of a symbol ('RefDes', 'Value') made the row of U1 a header, and U2 and Y1 were lost
+    lines, _, said = _said(tmp_path, "Reference,Value,Qty,REFDES,VALUE\nR1,10k,1,,\nU1,TCAN1042DRQ1,1,RefDes,Value\nU2,LM393,1,,\n", "bom.csv")
+    assert [(x["designator"], x["value"], x.get("bom_hold")) for x in lines] == [("R1", "10k", None), ("U1", "TCAN1042DRQ1", None),
+                                                                                ("U2", "LM393", None)], (lines, said)
 
 
 @lite
