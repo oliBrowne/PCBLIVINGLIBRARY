@@ -179,6 +179,75 @@ def test_u9_the_review_says_an_equal_reason_once_at_the_top():
     assert two.count(said) == 2 and "reason 1" not in two, two                                  # two parts: no list to jump to
 
 
+# ------------------------------------------------------------------ U9: the commands `ecadlib review --yes` prints work as printed
+def _printed(text, start):
+    """The words of each command printed after `start` (a Windows path read with /)."""
+    import shlex
+    return [shlex.split(ln.split(start, 1)[1].split("  # ")[0].replace("\\", "/")) for ln in text.splitlines()
+            if ln.strip().startswith(start)]
+
+
+def test_u9_a_release_anyway_is_printed_only_where_every_next_step_ends_in_one():
+    from ecadlib import review_cli as RV
+    said = lambda *hold: [c for _, c in RV.fix_commands("p.json", {"name": "C1", "hold_reasons": list(hold)}, [])]
+    guess = "verify: footprint SOT-23 chosen by name: compare with the datasheet land pattern"
+    assert M.explain(guess)["code"] == "librarian.footprint_guess", M.explain(guess)
+    assert said(guess) == ['ecadlib release-check p.json --allow C1 --reason "compared with the datasheet"']
+    assert said("verify: look at it") == ['ecadlib release-check p.json --allow C1 --reason "checked by hand"']
+    for hold in ([NO_MPN], [guess, NO_MPN], [guess, "files: no symbol model (.SchLib)"], BOM_LINES[:1], []):
+        assert said(*hold) == [], hold                        # the BOM line is to be corrected, a file is missing
+    for code, (_, fix, _) in M.CODES.items():                 # no other wording of "release it" goes unseen
+        assert bool(RV.ANYWAY.search(fix)) == ("release" in fix and code != "approval.changed"), (code, fix)
+
+
+@lite
+def test_u9_the_commands_of_a_review_run_as_printed(tmp_path, monkeypatch):
+    import json
+    from ecadlib import ledger as LG
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ECADLIB_USER", "ann")
+    (tmp_path / "my bom.csv").write_text("Designator,Value,Footprint,MPN,Description\nR1,10k,0402,ERJ-2RKF1002X,RES 10k 0402\n"
+                                         "C3,,0402,,\nC4,22n,0402,,CAP 22nF 0402\n", encoding="utf-8")
+    assert _cli("librarian", "my bom.csv", "--offline", "--sources", "standard")[0] == 2
+    plan = tmp_path / "out" / "librarian" / "plan.json"
+    items = json.loads(plan.read_text(encoding="utf-8"))
+    r1 = next(i for i in items if "10k" in i["name"])["name"]
+    next(i for i in items if i["name"] == r1)["verify"] = ["look at the drawing"]      # held for a person's look
+    plan.write_text(json.dumps(items), encoding="utf-8")
+    _cli("release-check", "out/librarian/plan.json")
+    rc, out = _cli("review", "out/librarian/plan.json", "--yes", "--offline")
+    assert rc == 2 and "C3" in out and "--allow C3" not in out, out
+    (allow,), (again,) = _printed(out, "if it is right: ecadlib"), [w for w in _printed(out, "ecadlib") if w[0] == "librarian"]
+    _cli(*allow)                                              # (exit 2: C3 is still held)
+    now = {i["name"]: i["status"] for i in json.loads(plan.read_text(encoding="utf-8"))}
+    assert now[r1] == "ready" and now["C3"] == "held", now
+    assert "checked by hand" in (plan.parent / LG.LEDGER).read_text(encoding="utf-8")
+    assert again == ["librarian", "my bom.csv"], again        # the same folder as before, without -o
+    _cli(*again, "--offline", "--sources", "standard")
+    assert [p.name for p in (tmp_path / "out").iterdir() if p.name.startswith("librarian")] == ["librarian"]
+    _cli("librarian", "my bom.csv", "--offline", "--sources", "standard", "-o", "my lib")
+    out = _cli("review", "my lib/plan.json", "--yes", "--offline")[1]
+    cmds = _printed(out, "ecadlib")
+    assert ["review", "my lib/plan.json"] in cmds and ["librarian", "my bom.csv", "-o", "my lib"] in cmds, out
+    (tmp_path / "my bom.csv").unlink()                        # gone: no command that cannot work
+    assert "ecadlib librarian" not in _cli("review", "my lib/plan.json", "--yes", "--offline")[1]
+
+
+@lite
+def test_u9_a_part_without_its_file_is_not_offered_a_release_anyway(tmp_path):
+    import json
+    from ecadlib import review_cli as RV
+    plan = tmp_path / "plan.json"
+    plan.write_text(json.dumps([dict(_item("U1", NO_MPN, "files: no symbol model (.SchLib)"), folder="IC", symbol={}, footprint={})]),
+                    encoding="utf-8")
+    before, asked, answers = plan.read_bytes(), [], iter(["a", "q"])
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+        rc = RV.main([str(plan), "--limit", "0"], inp=lambda p: asked.append(p) or next(answers))
+    assert rc == 2 and len(asked) == 2 and not any("release anyway" in p or "why may it" in p for p in asked), asked
+    assert "This one cannot be released anyway." in out.getvalue() and plan.read_bytes() == before, out.getvalue()
+
+
 # ------------------------------------------------------------------ U15: a part search that does not answer; U6: the column to name
 class _HTTP:
     """A client no site answers (kind: the error every request gets), in place of httpcache.CachedHTTP."""

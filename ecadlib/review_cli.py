@@ -13,8 +13,9 @@ question:
     s    skip to the next part         q  stop here
 
 Only when stdin is a terminal. With --yes, or piped, nothing is asked and nothing changes: each held part is printed
-with its reason and the commands that fix it (so it also works in a log or a script). Without PLAN, every library
-plan in the workspace with held parts is reviewed (--workspace, else $ECADLIB_WORKSPACE, else ./ecadlib_workspace).
+with its reason and the commands that fix it (so it also works in a log or a script), and at the end the command that
+fills the library again after the BOM was corrected. Without PLAN, every library plan in the workspace with held parts
+is reviewed (--workspace, else $ECADLIB_WORKSPACE, else ./ecadlib_workspace).
 Exit code: 0 when nothing is held at the end, 2 otherwise."""
 import argparse, json, os, re, sys, webbrowser
 from pathlib import Path
@@ -157,19 +158,48 @@ def release_anyway(plan, name, user=None, reason="", via="ecadlib review"):
     return it
 
 
+ANYWAY = re.compile(r"\brelease (?:it|anyway|the part)\b")      # a next step that ends in a release anyway
+
+
+def cannot_release(why):
+    """The explained reason that no release anyway can pass (a missing or broken file, a change held for approval), or
+    None."""
+    return next((e for e in why if e["code"].startswith("files.") or e["code"] == "change.held"), None)
+
+
 def fix_commands(plan, item, numbered):
+    """[(when it is the right one, command)] for one held part; each command runs as printed. A release anyway is there
+    only when every reason's own next step ends in one: "correct the BOM line" is not fixed by it."""
     from .cliutil import shell_word as q             # SM04B-SRSS-TB(LF)(SN), a folder with a space: one word each
     plan, name = q(plan), q(item["name"])
-    cmds = []
-    if numbered:
-        kind, c = numbered[0]
-        cmds.append(f"ecadlib resolve {plan} --part {name} choose {kind} {q(c['id'])}")
-    codes = [e["code"] for e in M.explain_all(item.get("hold_reasons") or [])]
-    if "change.held" in codes:                 # only an approval releases it: --allow cannot
-        cmds.append(f"ecadlib part show {plan} {name}")
-    elif any(not c.startswith("files.") for c in codes):
-        cmds.append(f"ecadlib release-check {plan} --allow {name}")
+    why = M.explain_all(item.get("hold_reasons") or [], item)
+    cmds, seen = [], set()
+    for n, (kind, c) in enumerate(numbered, 1):
+        if kind not in seen and not c.get("current"):           # the first one for each half that is not in use already
+            seen.add(kind)
+            cmds.append((f"if number {n} is right", f"ecadlib resolve {plan} --part {name} choose {kind} {q(c['id'])}"))
+    if any(e["code"] == "change.held" for e in why):            # only an approval releases it: --allow cannot
+        cmds.append(("to see the change", f"ecadlib part show {plan} {name}"))
+    elif why and all(ANYWAY.search(e["fix"]) for e in why):
+        said = "compared with the datasheet" if any("datasheet" in e["fix"] for e in why) else "checked by hand"
+        cmds.append(("if it is right", f'ecadlib release-check {plan} --allow {name} --reason "{said}"'))
     return cmds
+
+
+def run_again(plan):
+    """The command that fills this plan's library again (after the BOM was corrected), or None: no BOM known, or gone."""
+    from . import firstrun as FR
+    from .cliutil import shell_word as q
+    out = Path(plan).parent
+    bom = FR._plan_bom_path(out)
+    if not bom or not bom.is_file():
+        return None
+    try:
+        near = os.path.relpath(bom)
+    except ValueError:                               # another drive on Windows
+        near = str(bom)
+    here = Path(FR.default_out("librarian", bom)).resolve() == out.resolve()
+    return f"ecadlib librarian {q(min(near, str(bom), key=len))}" + ("" if here else f" -o {q(out)}")
 
 
 def review_plan(plan, a, t, inp, interactive):
@@ -197,17 +227,15 @@ def review_plan(plan, a, t, inp, interactive):
             cands = candidates(item, plan, src, a.limit, t)
         numbered = show_part(t, item, plan, cands, src)
         if not interactive:
-            for c in fix_commands(plan, item, numbered):
-                t.write(f"    to fix: {c}")
+            for when, c in fix_commands(plan, item, numbered):
+                t.write(f"    {when}: {c}")
             still += 1
             continue
         status = "held"
         while True:
-            codes = [e["code"] for e in M.explain_all(item.get("hold_reasons") or [])]
-            fixed_only = all(c.startswith("files.") for c in codes) or "change.held" in codes
+            stuck = cannot_release(M.explain_all(item.get("hold_reasons") or [], item))
             ask = CHOICES.format(n=len(numbered)) if numbered else CHOICES.split("   ", 1)[1]
-            if fixed_only:                  # a missing / broken file or a held change (only `part approve` releases
-                                            # it) cannot be released anyway: do not offer it
+            if stuck:                       # do not offer it
                 ask = ask.replace("   a release anyway", "").replace("a release anyway   ", "")
             try:
                 ans = inp(f"    {ask}\n    > ").strip().lower()
@@ -233,18 +261,22 @@ def review_plan(plan, a, t, inp, interactive):
                 t.write(f"    {'opened' if opened else 'open this in your browser:'} {full}")
                 continue
             if ans in ("a", "release", "allow"):
+                if stuck:
+                    t.write(f"    {t.status('held')}: {stuck['text']} {M.NOTES['cannot be overridden']}")
+                    t.write(f"    fix: {stuck['fix']}")
+                    continue
                 try:                               # review 2026-11-23 (2.4): no release anyway without a reason
-                    why_ok = "" if fixed_only else " ".join(     # (nothing to release: the answer below says so)
+                    why_ok = " ".join(
                         inp("    why may it go out anyway? (recorded with your name; empty: not released)\n    > ").split())
                 except EOFError:
                     why_ok = ""
-                if not why_ok and not fixed_only:
+                if not why_ok:
                     t.write("    not released: a release anyway needs your reason")
                     continue
                 it = release_anyway(plan, name, a.user, why_ok)
                 status = it.get("status")
                 if status == "held":
-                    left = M.explain_all(it.get("hold_reasons") or [])
+                    left = M.explain_all(it.get("hold_reasons") or [], it)
                     t.write(f"    {t.status('held')}: {left[0]['text']} {left[0].get('note') or ''}".rstrip())
                     t.write(f"    fix: {left[0]['fix']}")
                     continue
@@ -272,15 +304,15 @@ def review_plan(plan, a, t, inp, interactive):
                     t.note(text, fix)
                     continue
                 status = r["status"]
+                items = json.loads(Path(plan).read_text(encoding="utf-8"))
+                item = next(i for i in items if i["name"] == name)
                 t.write(f"    {kind} is now {c['id']}: {t.status(status, M.status_word(status))}")
-                for e in M.explain_all(r["hold_reasons"]):
+                for e in M.explain_all(r["hold_reasons"], item):
                     t.write(f"    {e['text']}  fix: {e['fix']}")
                 for n in r["notes"]:
                     t.detail(f"    note: {M.clean(n)}")
                 if status != "held":
                     break
-                items = json.loads(Path(plan).read_text(encoding="utf-8"))
-                item = next(i for i in items if i["name"] == name)
                 continue
             t.write(f"    Not one of the choices: {ans!r}.")
         if status == "held":
@@ -316,9 +348,11 @@ def main(argv=None, inp=input):
     tty = inp is not input or (sys.stdin is not None and sys.stdin.isatty())   # tests pass their own inp
     interactive = tty and not a.yes
     total = still = 0
+    again = []
     for plan in plans:
         n, s, stopped = review_plan(plan, a, t, inp, interactive)
         total, still = total + n, still + s
+        again += [run_again(plan)] if s else []
         if stopped:
             break
     if not total:
@@ -328,8 +362,9 @@ def main(argv=None, inp=input):
     done = total - still
     head = (f"{M.plural(total, 'held part')} reviewed: {done} fixed, {still} still held" if interactive
             else f"{M.plural(still, 'part')} held")
-    nxt = [] if interactive else [("ecadlib review" + (f" {a.plan}" if a.plan else f" --workspace {a.workspace}"),
+    nxt = [] if interactive else [("ecadlib review " + (shell_word(a.plan) if a.plan else f"--workspace {shell_word(a.workspace)}"),
                                    "in a terminal: pick a fix for each part")]
+    nxt += [(c, "after you correct the BOM; add the options you used the first time") for c in again[:2] if c]
     if done:
         nxt.append((f"ecadlib release-check {shell_word(plans[0])}", "check the whole library again"))
     t.summary(head, next=nxt)

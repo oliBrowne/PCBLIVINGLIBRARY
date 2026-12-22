@@ -117,7 +117,8 @@ anyway (it asks for your reason and records it with your name in the library's l
 releases nothing. `release-check --allow` and `librarian --allow` ask for the reason at a terminal and refuse without
 `--reason` elsewhere. `ecadlib confirm [ID]` shows what an assistant asked for over MCP (a release anyway, a
 sign-off, a paid run) and says where you answer it: on the ecadlib page, which your assistant opens with the MCP tool `open_ecadlib_page`, or `ecadlib start --workspace ...`: see [mcp.md](mcp.md#which-workspace-and-opening-the-page). With `--yes`, or when not on a terminal, it never asks: it prints each part with the commands that
-fix it. Without PLAN it reviews every plan in the workspace. Exit 2 while anything is still held.
+fix it (a release anyway only where the reason's own next step is one), and at the end the command that fills the
+library again once you corrected the BOM. Without PLAN it reviews every plan in the workspace. Exit 2 while anything is still held.
 
 ## Easy setup: the Windows installer, the setup page and stored keys
 
