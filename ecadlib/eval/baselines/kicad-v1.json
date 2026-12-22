@@ -64,8 +64,7 @@
   "sources": [
    "standard",
    "datasheet"
-  ],
-  "updated": "2026-10-25"
+  ]
  },
  "overall": {
   "cases": 331,
@@ -401,5 +400,668 @@
   "tssop-TPS26633PWP",
   "tssop-TPS70345",
   "tssop-UCC25800"
- ]
+ ],
+ "status": {
+  "bga-AD7298": "held",
+
+  "bga-AD8231": "held",
+
+  "bga-ADAU1361": "held",
+
+  "bga-ADAU1451": "held",
+
+  "bga-ADF4158": "held",
+
+  "bga-ADG824BCP": "held",
+
+  "bga-ADL5801": "held",
+
+  "bga-ADP5090ACP": "held",
+
+  "bga-ATSAMD11D14A-U": "held",
+
+  "bga-ATSAMD21J15B-C": "held",
+
+  "bga-BQ51051BYFP": "held",
+
+  "bga-CY14U256LA-BA": "held",
+
+  "bga-EPM1270M256": "held",
+
+  "bga-EPM240F100": "held",
+
+  "bga-HMC849A": "held",
+
+  "bga-ICE40HX8K-BG121": "held",
+
+  "bga-LTM4671": "held",
+
+  "bga-M2GL090T-FG484": "held",
+
+  "bga-MKL17Z256CAL4": "held",
+
+  "bga-MKL26Z128VMC4": "held",
+
+  "bga-MSP430F5333IZQW": "held",
+
+  "bga-PCMF3USB3S": "held",
+
+  "bga-STULPI01A": "held",
+
+  "bga-TPS628436YKA": "held",
+
+  "bga-TXB0101YZP": "held",
+
+  "chip-C0402C104K4RACTU": "ready",
+
+  "chip-C0603C104K5RACTU": "ready",
+
+  "chip-C0805C104K5RACTU": "ready",
+
+  "chip-C1206C104K5RACTU": "ready",
+
+  "chip-C1812C104K5RACTU": "ready",
+
+  "chip-CL03A104KP3NNNC": "ready",
+
+  "chip-CL05B104KO5NNNC": "ready",
+
+  "chip-CL10B104KB8NNNC": "ready",
+
+  "chip-CL21B104KBCNNNC": "ready",
+
+  "chip-CL31A106KBHNNNE": "ready",
+
+  "chip-ERJ-14NF1002U": "ready",
+
+  "chip-ERJ-1GNF1002C": "ready",
+
+  "chip-ERJ-2GE0R00X": "ready",
+
+  "chip-ERJ-2RKF1002X": "ready",
+
+  "chip-ERJ-3EKF1002V": "ready",
+
+  "chip-ERJ-6ENF1002V": "ready",
+
+  "chip-ERJ-8ENF1002V": "ready",
+
+  "chip-GRM033R61A104KE15D": "ready",
+
+  "chip-GRM155R71C104KA88D": "ready",
+
+  "chip-GRM188R71H104KA93D": "ready",
+
+  "chip-GRM21BR71H104KA01L": "ready",
+
+  "chip-GRM31CR71H475KA12L": "ready",
+
+  "chip-GRM32ER71H106KA12L": "ready",
+
+  "chip-LQG15HS10NJ02D": "ready",
+
+  "chip-LQG18HN10NJ00D": "ready",
+
+  "chip-LTST-C150KRKT": "ready",
+
+  "chip-LTST-C171KRKT": "ready",
+
+  "chip-LTST-C191KRKT": "ready",
+
+  "chip-RC0201FR-0710KL": "ready",
+
+  "chip-RC0402FR-0710KL": "ready",
+
+  "chip-RC0603FR-0710KL": "ready",
+
+  "chip-RC0805FR-0710KL": "ready",
+
+  "chip-RC1206FR-0710KL": "ready",
+
+  "chip-RC1210FR-0710KL": "ready",
+
+  "chip-RC2010FK-0710KL": "ready",
+
+  "chip-RC2512FK-0710RL": "ready",
+
+  "connector-171971-0024": "held",
+
+  "connector-202396-1307": "held",
+
+  "connector-502352-0200": "held",
+
+  "connector-502382-1070": "held",
+
+  "connector-502426-5010": "held",
+
+  "connector-502494-0670": "held",
+
+  "connector-504050-1291": "held",
+
+  "connector-53253-0570": "held",
+
+  "connector-53261-0771": "held",
+
+  "connector-54722-0244": "held",
+
+  "connector-55932-0730": "held",
+
+  "connector-55935-1110": "held",
+
+  "connector-610026243021": "held",
+
+  "connector-90325-0026": "held",
+
+  "connector-B08B-ZESK-1D": "held",
+
+  "connector-B12B-XASK-1": "held",
+
+  "connector-B20B-PUDSS": "held",
+
+  "connector-B2B-ZR-SM4-TF": "held",
+
+  "connector-B8P-VH-FB-B": "held",
+
+  "connector-BM50B-SRDS-G-TF": "held",
+
+  "connector-NC3FAAV1-0": "held",
+
+  "connector-NC3FBH2-DA": "held",
+
+  "connector-NC3MBV-1": "held",
+
+  "connector-NLJ2MDXX-V": "held",
+
+  "connector-NSJ12HF-1": "held",
+
+  "connector-S04B-ZESK-2D": "held",
+
+  "connector-S10B-PH-K": "held",
+
+  "connector-S13B-EH": "held",
+
+  "connector-S13B-XH-A": "held",
+
+  "connector-S14B-XASK-1": "held",
+
+  "connector-S28B-PHDSS": "held",
+
+  "connector-SM04B-SRSS-TB": "held",
+
+  "connector-SM13B-GHS-TB": "held",
+
+  "connector-SM15B-SURS-TF": "held",
+
+  "connector-TC2030": "held",
+
+  "diode-1N4148W": "held",
+
+  "diode-1N4148WT": "held",
+
+  "diode-1N4448W": "held",
+
+  "diode-1N4448WS": "held",
+
+  "diode-1N5711UR": "held",
+
+  "diode-1N5712UR": "held",
+
+  "diode-1SS355VM": "held",
+
+  "diode-B120-E3": "held",
+
+  "diode-B130-E3": "held",
+
+  "diode-BAS516": "held",
+
+  "diode-BAT54J": "held",
+
+  "diode-BAV300": "held",
+
+  "diode-BAV301": "held",
+
+  "diode-BZV55B10": "held",
+
+  "diode-BZV55B11": "held",
+
+  "diode-ESD9B3.3ST5G": "held",
+
+  "diode-MBR1020VL": "held",
+
+  "diode-MBRS340": "held",
+
+  "diode-PESD3V3S1UL": "held",
+
+  "diode-PESD3V3U1UL": "held",
+
+  "diode-PMEG1020EH": "held",
+
+  "diode-PMEG4050EP": "held",
+
+  "diode-PMEG6030EP": "held",
+
+  "diode-SM6T100A": "held",
+
+  "diode-STTH212S": "held",
+
+  "power-AUIPS7081S": "held",
+
+  "power-BD33FC0FP": "held",
+
+  "power-BSC026N08NS5": "held",
+
+  "power-BTS50010-1TAD": "held",
+
+  "power-BTS6143D": "held",
+
+  "power-BUK7M10-40EX": "held",
+
+  "power-C3D02065E": "held",
+
+  "power-C3D08060G": "held",
+
+  "power-FDMT800100DC": "held",
+
+  "power-IFX25401TBV": "held",
+
+  "power-IPB180N10S4-02": "held",
+
+  "power-IPS6011RPBF": "held",
+
+  "power-IRFS4115": "held",
+
+  "power-LM4755TS": "held",
+
+  "power-PSMN5R2-60YL": "held",
+
+  "qfn-AS5055A": "held",
+
+  "qfn-AT24CS01-MAHM": "held",
+
+  "qfn-AT42QT1060-M": "held",
+
+  "qfn-ATSAMD21J15B-M": "held",
+
+  "qfn-CC1190": "held",
+
+  "qfn-CC1200": "held",
+
+  "qfn-CH32X035G8U6": "held",
+
+  "qfn-CSD17313Q2": "held",
+
+  "qfn-CY8C4127LQI-BL453": "held",
+
+  "qfn-CYPD3171-24LQXQ": "held",
+
+  "qfn-DAC60504": "held",
+
+  "qfn-DAC8531IDRB": "held",
+
+  "qfn-DT1240A-08LP3810": "held",
+
+  "qfn-ENC424J600-ML": "held",
+
+  "qfn-ENS210": "held",
+
+  "qfn-IR4301": "held",
+
+  "qfn-LDC1312": "held",
+
+  "qfn-LDC1314": "held",
+
+  "qfn-LM324Q": "held",
+
+  "qfn-LM76002": "held",
+
+  "qfn-LP3982ILD-2.5": "held",
+
+  "qfn-LT3652IDD": "held",
+
+  "qfn-LTC2942-1": "held",
+
+  "qfn-LTC3555-1": "held",
+
+  "qfn-LTC4060EDHC": "held",
+
+  "qfn-MAX17620ATA": "held",
+
+  "qfn-MAX22201": "held",
+
+  "qfn-MAX9744": "held",
+
+  "qfn-MC33063MNTXG": "held",
+
+  "qfn-NCP4308AMT": "held",
+
+  "qfn-PCA9557BS": "held",
+
+  "qfn-PCF8523TK": "held",
+
+  "qfn-SIC431A": "held",
+
+  "qfn-SLG46580": "held",
+
+  "qfn-TLC5951RHA": "held",
+
+  "qfn-TPD3F303DPV": "held",
+
+  "qfn-TPS62130": "held",
+
+  "qfn-TPS62822DLC": "held",
+
+  "qfn-TXB0104RGY": "held",
+
+  "qfn-TXB0304RUT": "held",
+
+  "qfp-A3P1000-PQG208": "held",
+
+  "qfp-AD6644": "held",
+
+  "qfp-AD7606": "held",
+
+  "qfp-AD7616": "held",
+
+  "qfp-AD9910": "held",
+
+  "qfp-AD9954": "held",
+
+  "qfp-ADAU1702": "held",
+
+  "qfp-ADS1299": "held",
+
+  "qfp-ADUC816BSZ": "held",
+
+  "qfp-AT90CAN128-16A": "held",
+
+  "qfp-ATSAMD21E15A-A": "held",
+
+  "qfp-ATSAMD21G15A-A": "held",
+
+  "qfp-ATSAME70N19A-AN": "held",
+
+  "qfp-ATSAME70N20A-AN": "held",
+
+  "qfp-ATSAME70Q19A-AN": "held",
+
+  "qfp-C8051F320-GQ": "held",
+
+  "qfp-EX128-TQ100": "held",
+
+  "qfp-HV5622PG": "held",
+
+  "qfp-ICE40HX4K-TQ144": "held",
+
+  "qfp-LTC7810": "held",
+
+  "qfp-MKE02Z16VLD4": "held",
+
+  "qfp-MKL24Z32VLK4": "held",
+
+  "qfp-PIC16F874A-IPT": "held",
+
+  "qfp-PIC18F96J60-IPT": "held",
+
+  "qfp-TUSB4041I": "held",
+
+  "soic-2ED21824S06J": "held",
+
+  "soic-A2982": "held",
+
+  "soic-A4950K": "held",
+
+  "soic-ACPL-214-500E": "held",
+
+  "soic-ADA4625-1ARDZ": "held",
+
+  "soic-ADE7758": "held",
+
+  "soic-ADM2682E": "held",
+
+  "soic-AM26LS31CD": "held",
+
+  "soic-AMC1200BDWV": "held",
+
+  "soic-AQY282GS": "held",
+
+  "soic-CAT24M01X": "held",
+
+  "soic-CD4066BM": "held",
+
+  "soic-CD4066BNS": "held",
+
+  "soic-CH455H": "held",
+
+  "soic-CPC2017N": "held",
+
+  "soic-CY14B256LA-SZ": "held",
+
+  "soic-FM1608B-SG": "held",
+
+  "soic-HCPL-314J": "held",
+
+  "soic-IS61C5128AS-25QLI": "held",
+
+  "soic-IS62C256AL": "held",
+
+  "soic-LTV-352T": "held",
+
+  "soic-MP2303ADN": "held",
+
+  "soic-NCP1207B": "held",
+
+  "soic-OPA569DWP": "held",
+
+  "soic-TCMT4100": "held",
+
+  "soic-TLP2361": "held",
+
+  "soic-TLP2745": "held",
+
+  "soic-TLP291": "held",
+
+  "soic-TLP293-4": "held",
+
+  "soic-UCC256301": "held",
+
+  "sot-1EDN8550B": "held",
+
+  "sot-24AA02-OT": "held",
+
+  "sot-24AA02E-OT": "held",
+
+  "sot-2N7002": "held",
+
+  "sot-2N7002E": "held",
+
+  "sot-2SC4213": "held",
+
+  "sot-74LV1T08GW": "held",
+
+  "sot-AAT1217ICA-3.3": "held",
+
+  "sot-AD5160": "held",
+
+  "sot-AD8603": "held",
+
+  "sot-ADA4430-1YKSZ": "held",
+
+  "sot-ADP2108AUJ-1.0": "held",
+
+  "sot-AH1806-W": "held",
+
+  "sot-AH1806-Z": "held",
+
+  "sot-AP1117-18": "held",
+
+  "sot-AP130-15Y": "held",
+
+  "sot-AP2127N3-1.2": "held",
+
+  "sot-AP61200Z6": "held",
+
+  "sot-AS179-92LF": "held",
+
+  "sot-BAS16W": "held",
+
+  "sot-BAT160A": "held",
+
+  "sot-BAT160C": "held",
+
+  "sot-BCR430UW6": "held",
+
+  "sot-BCV61": "held",
+
+  "sot-DMG1012T": "held",
+
+  "sot-IP4234CZ6": "held",
+
+  "sot-IS31LT3360": "held",
+
+  "sot-LP38693MP-1.8": "held",
+
+  "sot-LTC4365TS8": "held",
+
+  "sot-NCP662SQ15": "held",
+
+  "sot-NCP662SQ18": "held",
+
+  "sot-PESD3V3L4UF": "held",
+
+  "sot-PESD3V3L4UW": "held",
+
+  "sot-PESD3V3L5UF": "held",
+
+  "sot-PESD3V3L5UV": "held",
+
+  "sot-PESD5V0L5UV": "held",
+
+  "sot-RCLAMP0502B": "held",
+
+  "sot-RT9742SNGV": "held",
+
+  "sot-TPS2116DRL": "held",
+
+  "sot-TPS563300": "held",
+
+  "tht-16550": "held",
+
+  "tht-1N4002": "held",
+
+  "tht-1N5400": "held",
+
+  "tht-23AA02M-IP": "held",
+
+  "tht-27C256": "held",
+
+  "tht-4N25": "held",
+
+  "tht-6N135S": "held",
+
+  "tht-AM26LS31CN": "held",
+
+  "tht-BD909": "held",
+
+  "tht-C3D02060A": "held",
+
+  "tht-C3D02060F": "held",
+
+  "tht-C3D25170H": "held",
+
+  "tht-DNA40U2200GU": "held",
+
+  "tht-FODM3011": "held",
+
+  "tht-GBU4A": "held",
+
+  "tht-KBU4A": "held",
+
+  "tht-KTY83": "held",
+
+  "tht-LM134H": "held",
+
+  "tht-LM2596T-12": "held",
+
+  "tht-LM2876": "held",
+
+  "tht-LM399": "held",
+
+  "tht-LNK3202G": "held",
+
+  "tht-LOC112S": "held",
+
+  "tht-LTV-814": "held",
+
+  "tht-MIC29752WT": "held",
+
+  "tht-SFH216": "held",
+
+  "tht-STE40NC60": "held",
+
+  "tht-TOP253MN": "held",
+
+  "tht-TP0610L": "held",
+
+  "tht-UCC1895J": "held",
+
+  "tssop-74AHCV17APW": "held",
+
+  "tssop-74CB3T16210DGV": "held",
+
+  "tssop-74VHC9164FT": "held",
+
+  "tssop-AD5274BRM": "held",
+
+  "tssop-AD7794": "held",
+
+  "tssop-AD8021ARM": "held",
+
+  "tssop-AD9744": "held",
+
+  "tssop-ADN4651": "held",
+
+  "tssop-ADS1013IDGS": "held",
+
+  "tssop-ADS7843E-2K5": "held",
+
+  "tssop-ADS8688": "held",
+
+  "tssop-AL8860MP": "held",
+
+  "tssop-AT24CS01-XHM": "held",
+
+  "tssop-BD2222G": "held",
+
+  "tssop-BQ24004": "held",
+
+  "tssop-CY7C68013A-56PVX": "held",
+
+  "tssop-EFM8BB10F8G-A-QSOP24": "held",
+
+  "tssop-FT221XS": "held",
+
+  "tssop-IS61C5128AS-25TLI": "held",
+
+  "tssop-ISL8117FVEZ": "held",
+
+  "tssop-LT8610": "held",
+
+  "tssop-LTC3890-1": "held",
+
+  "tssop-LTC6803-4": "held",
+
+  "tssop-MDB6S": "held",
+
+  "tssop-PM8834M": "held",
+
+  "tssop-TLC5951DAP": "held",
+
+  "tssop-TPS26600PWP": "held",
+
+  "tssop-TPS26633PWP": "held",
+
+  "tssop-TPS70345": "held",
+
+  "tssop-UCC25800": "held"
+ }
 }

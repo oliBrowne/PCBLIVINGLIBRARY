@@ -32,10 +32,12 @@ Outcomes, part by part (released = nothing holds it but a missing optional Pytho
   held, read wrong (a right hold) | not built | unscored (no truth)
 Every part also says whether its second read agreed, and whether the first read alone was right (pass B).
 
-The check fails only when a part released and right in the baseline is now built wrong, or a part is now released
-and wrong that was not in the baseline. Other changes are listed; `--update` locks them in. With PDFs the run is a
-report only (the baseline is the no-PDF run, the one CI makes)."""
-import argparse, contextlib, datetime, gzip, hashlib, json, os, re, shutil, sys, tempfile, time
+The check fails when a part released and right in the baseline is now built wrong, a part is now released and wrong
+that was not in the baseline, or a part that a person had to check (held or not built in the baseline) is now released,
+right or not: that is a hold gone, and a person says so with `--update`, which puts it in the pull request's diff.
+Other changes are listed; `--update` locks them in. With PDFs the run is a report only (the baseline is the no-PDF run,
+the one CI makes)."""
+import argparse, contextlib, gzip, hashlib, json, os, re, shutil, sys, tempfile, time
 from pathlib import Path
 
 from .. import rules as RU
@@ -363,21 +365,34 @@ def totals(rows):
 
 # ---------------------------------------------------------------- baseline, check
 def baseline(rep):
-    return {"meta": {"set": rep["meta"]["set"], "updated": datetime.date.today().isoformat(),
-                     "how": "python -m ecadlib eval scoreboard --update; review the diff; commit",
+    """What is committed: each part on its own. No counts and no date, which every pull request that changes any part
+    would change (two of them would not merge, or merge into a wrong count): the run prints the counts."""
+    return {"meta": {"set": rep["meta"]["set"], "how": "python -m ecadlib eval scoreboard --update; review the diff; commit",
                      "what": "no PDFs given (the run CI makes)"},
-            "totals": {k: rep["totals"][k] for k in (*OUTCOMES, "parts", "released_on_agreeing_reads", "second_read", "truth")},
-            "parts": {r["ref"]: {"mpn": r["mpn"], "outcome": r["outcome"], "second_read": r["second_read"],
-                                 "released_on": r["released_on"],
+            "parts": {r["ref"]: {"mpn": r["mpn"], "outcome": r["outcome"], "released": r["released"],
+                                 "second_read": r["second_read"], "released_on": r["released_on"],
                                  "first_read_right": (r["first_read"] or {}).get("right")} for r in rep["parts"]}}
 
 
+def dumps(base):
+    return json.dumps(base, indent=1, sort_keys=True) + "\n"
+
+
 def check(rep, base):
-    """-> {"ok", "problems", "changes"}: a problem is a part released and right in the baseline now built wrong, or a
-    part now released and wrong that was not before. Every other difference is a change (`--update` locks it in)."""
+    """-> {"ok", "problems", "changes"}: a problem is a part released and right in the baseline now built wrong, a part
+    now released and wrong that was not before, or one the baseline does not list as released that now is (its hold is
+    gone: not told by its outcome alone, "built, no truth" is said of both). Every other difference is a change
+    (`--update` locks it in)."""
+    from .gate import now_released
     problems, changes = [], []
-    now = {r["ref"]: r for r in rep["parts"]}
-    for ref, b in sorted(base["parts"].items()):
+    now, old = {r["ref"]: r for r in rep["parts"]}, base["parts"]
+    out = lambda x: x.get("released", x["outcome"].startswith("released_"))     # (an older baseline has the outcome only)
+    freed = [ref for ref in sorted(now) if out(now[ref]) and not (ref in old and out(old[ref]))]
+    if freed:
+        before = lambda ref: WORDS[old[ref]["outcome"]] if ref in old else "new part"
+        problems.append(now_released([f"{ref} {now[ref]['mpn']} ({before(ref)} -> {WORDS[now[ref]['outcome']]})" for ref in freed],
+                                     "scoreboard", baseline_path(rep["meta"]["set"])))
+    for ref, b in sorted(old.items()):
         r = now.get(ref)
         if r is None:
             changes.append(f"{ref} {b['mpn']}: no longer in the set")
@@ -388,16 +403,16 @@ def check(rep, base):
         elif r["outcome"] == "released_wrong" and b["outcome"] != "released_wrong":
             problems.append(f"{ref} {r['mpn']}: now released and WRONG (baseline: {WORDS[b['outcome']]}): "
                             + "; ".join(r["errors"][:3]))
-        elif r["outcome"] != b["outcome"]:
-            changes.append(f"{ref} {r['mpn']}: {WORDS[b['outcome']]} -> {WORDS[r['outcome']]}")
+        elif ref not in freed and (r["outcome"], out(r)) != (b["outcome"], out(b)):
+            changes.append(f"{ref} {r['mpn']}: {WORDS[b['outcome']]} -> {WORDS[r['outcome']]}"
+                           + (", now held" if out(b) and not out(r) else ""))
         fr = (r["first_read"] or {}).get("right")
         if fr != b.get("first_read_right"):
             changes.append(f"{ref} {r['mpn']}: first read alone {_rw(b.get('first_read_right'))} -> {_rw(fr)}")
         if r["second_read"] != b.get("second_read"):
             changes.append(f"{ref} {r['mpn']}: second read {b.get('second_read')} -> {r['second_read']}")
-    for ref in sorted(set(now) - set(base["parts"])):
-        r = now[ref]
-        (problems if r["outcome"] == "released_wrong" else changes).append(f"{ref} {r['mpn']}: new part, {WORDS[r['outcome']]}")
+    for ref in sorted(set(now) - set(old) - set(freed)):
+        changes.append(f"{ref} {now[ref]['mpn']}: new part, {WORDS[now[ref]['outcome']]}")
     return {"ok": not problems, "problems": problems, "changes": changes}
 
 
@@ -475,7 +490,7 @@ def main(argv=None):
         return 0
     if a.update or not bp.exists():
         bp.parent.mkdir(parents=True, exist_ok=True)
-        bp.write_text(json.dumps(baseline(rep), indent=1, sort_keys=True) + "\n", encoding="utf-8")
+        bp.write_text(dumps(baseline(rep)), encoding="utf-8")
         print(f"baseline written: {bp}")
         return 0
     res = check(rep, json.loads(bp.read_text(encoding="utf-8")))
