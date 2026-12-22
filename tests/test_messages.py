@@ -100,8 +100,6 @@ EXAMPLES = {
     "fields.no_datasheet": "fields: no datasheet link",
     "fields.no_description": "fields: Description is empty",
     "fields.empty": "fields: Manufacturer is empty",
-    "verify.lost_copper": "verify: footprint SMA_Molex_EdgeMount: copper not written to the .PcbLib (B.Cu x2); draw it in Altium or "
-                          "choose another footprint",
     "parity.copper": "parity: F.Cu copper extent: KiCad nothing more / Altium (-0.81, -0.105, 0.81, 1.525) (copper on one side only, "
                      "x0, y0, x1, y1 mm; 1.1154 mm2)",
     "parity.pad_count": "parity: footprint pad count: KiCad 8 / Altium 9",

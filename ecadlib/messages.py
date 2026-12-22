@@ -448,10 +448,6 @@ CODES = {
                          [r"^fields: (?P<field>.+?) is empty: (?P<why>.+?)\.?$"]),
     "fields.other": ("{detail}.", "Correct it on the BOM line, then run again.", [r"^fields: (?P<detail>.+?)\.?$"]),
     # parity (rule `parity`: the KiCad and Altium files of the part read back differently)
-    "verify.lost_copper": ("The Altium footprint lacks copper that the KiCad one has ({what}): draw it in Altium or choose another "
-                           "footprint.",
-                           "ecadlib cannot write that copper; building the part again changes nothing.",
-                           [r"^(?:verify: )?footprint .+?: copper not written to the \.PcbLib \((?P<what>[^)]*)\)"]),
     "parity.copper": ("The copper on {layer} differs between the KiCad and the Altium footprint: build the part again (ecadlib "
                       "librarian BOM --refresh PART), approve the change (ecadlib part approve), then sync.",
                       "Older versions wrote a pad with curves or cut corners as a solid rectangle for Altium. Report it if the copper "
