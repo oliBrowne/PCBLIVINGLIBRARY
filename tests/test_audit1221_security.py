@@ -453,6 +453,21 @@ def test_a_private_address_is_a_site_outside_only_where_a_sure_name_says_so(monk
         assert refused(url), url
 
 
+def test_a_confined_server_takes_a_makers_link_on_such_a_network_too(monkeypatch):
+    """--confine, the default over HTTP: the link an assistant gives put_datasheet or visual_check (mcp_server._check_url)."""
+    from ecadlib import mcp_server as MS
+    names = {**dict.fromkeys(OUTSIDE, ["10.20.0.5"]), "files.corp-name.com": ["10.1.2.3"], "here.corp-name.com": ["127.0.0.1"]}
+    monkeypatch.setattr(socket, "getaddrinfo", lambda host, port, *a, **kw: [
+        (socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, port or 0)) for ip in names.get(host, [host if host[0].isdigit() else "93.184.216.34"])])
+    for url in (TI, SMALL, "https://www.maker.example.com/x.pdf"):
+        MS._check_url("url", url)
+    for url in ("https://files.corp-name.com/x.pdf", "https://here.corp-name.com/x.pdf", "https://10.20.0.5/x.pdf", "https://127.0.0.1/x.pdf",
+                "https://www.ti.com:8443/x.pdf", TI.replace("https", "http")):
+        with contextlib.suppress(ValueError):
+            MS._check_url("url", url)
+            raise AssertionError(url)
+
+
 def test_a_test_name_that_is_a_site_of_this_computer_is_not_asked(monkeypatch):
     """.test is what tools for web developers (Laravel Valet) put this computer's own sites under."""
     from ecadlib import datasheet as D
