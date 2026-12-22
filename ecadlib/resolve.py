@@ -522,6 +522,10 @@ def _last_checks(it, st, was, halves, approve, src, base):
     st["verify"] = [v for v in st["verify"] if v not in gone]
     now = ask(dict(copy.deepcopy(st), **{k: dict(st[k], chosen_by="assistant") for k in halves if not approve}))
     said = [v for v in now if v not in st["verify"]]
+    item, ln, _, part_kind = L.given_before(it, st)
+    own = L.line_clashes(dict(copy.deepcopy(st), verify=[]), item, ln, {}, part_kind)
+    st["rerun_clashes"] = [v for v in said if v in own]    # the BOM line's own words against the pick: every run asks
+    #                                                        them again, so putting the line right ends the hold
     st["verify"] += said
     it["verify"] = [v for v in it.get("verify") or [] if v not in gone and v not in said] + said
 
@@ -661,7 +665,8 @@ def choose(plan, part, kind, candidate_id, base=None, src=None, pin_map=None, us
                          f"ecadlib part approve {shell_word(plan)} --part {shell_word(r['part'])}")
     if any(r["part"] == part and r["action"] == "hold" for r in gated):
         if not moved:                          # the released part stays as it was, so what was said of the pick goes
-            it["verify"], st["verify"] = before[1], before[0]["verify"]
+            it["verify"] = before[1]
+            st.update(verify=before[0]["verify"], rerun_clashes=before[0].get("rerun_clashes") or [])
     else:                                                                     # applied, not held by change control:
         for e in (it, (state or {}).get(part)):                                # a doubt about the half it replaced goes
             if e is not None:

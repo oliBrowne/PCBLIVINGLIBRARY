@@ -647,6 +647,25 @@ def test_a_picked_land_answers_for_the_line_it_was_picked_for():
         assert _pick(a, SOT23_LAND)["status"] == "ready", _holds(a.item())
 
 
+def test_a_picked_land_the_line_speaks_against_waits_until_the_line_is_put_right():
+    line, listing = "R1,1,10k,R_0603_1608Metric,ACME,RES10K,,Resistor 10k 0603,\n", {}
+    with app(line, BJT_PDF, _read("SOT-23", BJT_PINS), listing) as a:
+        a.click()
+        for again in (lambda: _pick(a, "spec:R_0805_2012Metric"), a.click):       # at once, not only in the next run
+            it = again()
+            assert it["status"] == "held" and "but the BOM description says 0603" in _holds(it), _holds(it)
+        a.bom_line(line.replace("10k 0603", "10k 0805"))
+        assert a.click()["status"] == "ready", _holds(a.item())
+    listing["RES10K"] = {"package": "0805 (2012 Metric)", "desc": "RES 10K OHM 1% 1/8W 0805"}
+    with app(line, BJT_PDF, _read("SOT-23", BJT_PINS), listing) as a:
+        a.click()
+        assert "but the part search package says 0805" in _holds(_pick(a, "spec:R_0603_1608Metric")), _holds(a.item())
+        listing.clear()                                                  # a later run that finds no listing forgets nothing
+        assert a.click()["status"] == "held", a.item()["source"]
+        listing.update(RES10K={"package": "0805 (2012 Metric)", "desc": "RES 10K OHM 1% 1/8W 0805"})
+        assert _pick(a, "spec:R_0805_2012Metric")["source"]["footprint"] == "spec:R_0805_2012Metric"
+
+
 def test_a_pick_goes_onto_the_part_the_corrected_line_built():
     # never the picked land under the old line's symbol (or the other way round)
     with _corrected() as a:
