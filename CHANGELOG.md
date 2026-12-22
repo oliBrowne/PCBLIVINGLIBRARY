@@ -16,10 +16,12 @@ a minor release may change command-line options and file formats.
   with that place left out: it stays a failed read.
 - Claude Opus 5.6 and Fable 5.2 have a price, so a dollar limit works on them instead of refusing every read. When one
   of the 5.6 models returns an answer that does not fit the form ("schema_enforcement_failed"), the answer is thrown
-  away and the read is asked once more, not patched up.
+  away and the read is asked once more, not patched up. Such an answer never counts as the second read that agrees.
+- A read whose second request failed with a server error still counts against the dollar limit: its first answer was
+  billed. Before, the limit forgot it (twelve such reads cost $3.49 and counted $0).
 - Prices of the other AI services brought up to date: Google doubled Gemini 4 Argon on 1 December, so a dollar limit
-  let twice as much through. The setup page no longer offers Google's withdrawn Gemini 2.5 models or OpenAI's GPT-5;
-  it offers today's models of each service.
+  let twice as much through. The setup page no longer offers GPT-5 or Gemini 2.5, which Google is retiring; it offers
+  today's models of each service.
 
 ## [0.4.2] - 2026-12-21
 

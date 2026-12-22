@@ -142,7 +142,7 @@ cross_check_model = ""      # "" = the model that made the first read
 
 **Repeatable runs.** `[ai] temperature = "auto"` (default) sends `temperature 0` (plus a fixed `seed` on
 OpenAI-compatible endpoints) only to models known to accept it. Recent Claude models (Opus 5.x / 4.7+, Sonnet 5.x)
-and reasoning models (gpt-5, o-series, `*reasoner*`) get no sampling parameters, so **a default Claude request is
+and reasoning models (gpt-5 and later, o-series, `*reasoner*`) get no sampling parameters, so **a default Claude request is
 byte-identical to before** (the golden hashes in `tests/test_llm.py` are unchanged). A provider profile can set `sampling =
 true|false`. A number forces that temperature, and `"off"` never sends one. Sampling is not part of the cache key,
 so answers already paid for are kept. Cached answers, sorted output and content-derived GUIDs make repeat runs give the same files.

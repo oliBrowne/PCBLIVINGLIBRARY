@@ -40,8 +40,9 @@ DISTRIBUTORS = ("mouser", "digikey", "arrow", "farnell", "newark", "element14", 
 MAKER_WORDS = {"inc", "corp", "corporation", "co", "ltd", "llc", "gmbh", "ag", "sa", "bv", "nv", "plc", "group",
                "semiconductor", "semiconductors", "semi", "electronics", "electronic", "technology", "technologies",
                "international", "components", "devices", "the", "and", "of"}
-NEW_TOOL_MODELS = {"claude-opus-5-6", "claude-opus-5-5", "claude-opus-5", "claude-opus-4-8", "claude-opus-4-7",
-                   "claude-opus-4-6", "claude-sonnet-5-6", "claude-sonnet-5-5", "claude-sonnet-5", "claude-sonnet-4-6"}
+NEW_TOOL_MODELS = {"claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5-6", "claude-opus-5-5",
+                   "claude-opus-5", "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6", "claude-sonnet-5-6",
+                   "claude-sonnet-5-5", "claude-sonnet-5", "claude-sonnet-4-6"}
 
 PROMPT = """Find the datasheet PDF for the electronic part {mpn}{maker}{package}.
 

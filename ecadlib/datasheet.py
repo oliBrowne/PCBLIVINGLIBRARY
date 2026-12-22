@@ -26,6 +26,7 @@ from . import altium_lib as AL, footprint_gen as F
 from . import httpcache as H
 from .fsutil import plain_stem as _plain_stem, write_text_atomic
 from .kicad_index import norm_mpn
+from .llm.rails import NO_FORM, unread
 from .pdf_fetch import looks_html
 from . import userconfig as UC
 from .holds import NO_EP, TOO_FAR, coded   # hold words ds_route matches by name, and reason codes (ecadlib.holds)
@@ -1248,10 +1249,6 @@ def empty_other_json(msg):
     except ValueError:
         return False
     return isinstance(got, dict) and not got
-
-
-NO_FORM = "schema_enforcement_failed"     # stop reason of Claude Opus 5.6 / Sonnet 5.6 (HTTP 200, billed): the answer never
-                                          # matched output_config's schema. To be thrown away; the same request can succeed
 
 
 def parse_message(msg):
@@ -5958,6 +5955,8 @@ class ResultCache:
 
     def _get(self, key):
         rec = self._load(self.dir / f"{key}.json")
+        if rec is not None and unread(rec.get("message")) == NO_FORM:
+            rec = None                                # no answer, and the same request can succeed: asked again
         if (rec is None or "message" not in rec) and not key.startswith("check-"):
             rej = self._load(self.dir / "rejected" / f"{key}.json")
             if rej and isinstance(rej.get("message"), dict):
@@ -7682,7 +7681,9 @@ class Reader:
             except DatasheetError as e:               # refusal / max_tokens / not schema-shaped: an answer, with usage
                 msg = getattr(e, "api_message", None)
                 if msg is None:                       # no answer came back (API error): nothing to record
-                    if not getattr(e, "maybe_billed", False):
+                    if getattr(e, "first_answer", None) is not None:   # (but the first one did, and was billed)
+                        self._book_first(job, e)
+                    elif not getattr(e, "maybe_billed", False):
                         self._release(job["key"])
                     else:
                         self._maybe_billed(job, job["key"], job.get("model") or self.model, e)
@@ -7767,6 +7768,8 @@ class Reader:
         def allow(msg):
             if "rung" not in job or n_att + 1 > self.router.max_attempts:
                 return False
+            if unread(msg) == NO_FORM:                # the same request can succeed: before more pages or a dearer model
+                return True
             kind = self._judge(job, {"message": msg, "model": job.get("model")})[0]
             return self.router.next_step(job["rung"], job["level"], len(job["levels"]), kind, n_att) is None
         redo = 2 if "split_steps" in inf["plan"]["rails"] else 1   # the steps' redo is one step, with its retry
@@ -7848,7 +7851,7 @@ class Reader:
         from .llm import rails as LRR, run as LR
 
         def route(msg):
-            if (msg or {}).get("stop_reason") in ("refusal", "max_tokens"):
+            if unread(msg):
                 return "failed", ["no usable answer"], None
             return self._judge(job, {"message": msg, "model": job.get("model")})
 
@@ -8106,6 +8109,21 @@ class Reader:
                 return
         if self._holds.get(key):
             self.committed_usd = max(0.0, self.committed_usd - sum(self._holds.pop(key)))
+
+    def _book_first(self, job, e):
+        """The feedback turn got no answer (an HTTP error, a timeout), so the read is asked again next run; its first
+        answer did come back and was billed. Its real cost replaces the hold and gets its line in cost.jsonl (before, the
+        whole hold was given back: with a cap of $2.00, twelve such reads cost $3.49 and counted $0). A turn the API may
+        have run as well (maybe_billed) keeps its own hold, at its worst case."""
+        from . import ds_route as DR
+        key, model, first = job["key"], job.get("model") or self.model, e.first_answer
+        again = bool(getattr(e, "maybe_billed", False))
+        kept = self._settle(key, model, dict(first, ecadlib={"feedback": {"maybe_billed": again}}), "sync")
+        self.ledger.add(DR.attempt_record(job["part"], job.get("name"), model, first, "sync", self._pages_sent(job),
+                                          job.get("n_pages"), "error", None, e))
+        if kept:
+            self._holds[key] = [kept]
+            self._maybe_billed(job, key, model, e, "feedback")
 
     def _maybe_billed(self, job, key, model, e, purpose=None):
         """A request with no answer that the API may still have run and billed (a read timeout, a response cut off):

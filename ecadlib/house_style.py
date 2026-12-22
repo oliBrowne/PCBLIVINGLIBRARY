@@ -558,7 +558,7 @@ def _sender(inf):
 
 def _parse(msg, schema):
     from .llm import rails as R
-    if (msg or {}).get("stop_reason") in ("refusal", "max_tokens"):
+    if R.unread(msg):
         return None, [], f"the answer stopped early ({msg['stop_reason']})"
     try:
         return R.repair(R.text_of(msg), schema)
@@ -584,9 +584,10 @@ def ask(rules, system, user, schema, model=None, send=None, max_tokens=8000):
     val, fixes, err = _parse(msg, schema)
     if err and ep["feedback_retry"]:
         b2 = copy.deepcopy(body)
-        b2["messages"] += [{"role": "assistant", "content": [{"type": "text", "text": R.text_of(msg) or "(no answer)"}]},
-                           {"role": "user", "content": [{"type": "text", "text": f"That answer does not fit: {err}. "
-                                                                                 "Send the corrected JSON object only."}]}]
+        if R.unread(msg) != R.NO_FORM:                # (that one is no answer to correct: asked again as it was)
+            fix = f"That answer does not fit: {err}. Send the corrected JSON object only."
+            b2["messages"] += [{"role": "assistant", "content": [{"type": "text", "text": R.text_of(msg) or "(no answer)"}]},
+                               {"role": "user", "content": [{"type": "text", "text": fix}]}]
         msg2 = send(b2)
         val, fixes, err = _parse(msg2, schema)
         msg = {**msg2, "usage": R.add_usage((msg or {}).get("usage"), (msg2 or {}).get("usage"))}

@@ -44,6 +44,7 @@ SHEET = [
     ("DeepSeek V4.1 Flash", "deepseek-flash", "openai-compatible"),
     ("Local model (Ollama, LM Studio, vLLM)", "local", "ollama"),
 ]
+CHECKED = "2026-12-21 (DeepSeek: 2026-10-16)"     # when the list prices were last compared with the providers' pages
 COLS = ["model", "id", "tier", "usd_in", "usd_out", "read", "read_batch", "check", "bom50", "bom50_checked",
         "lib500", "lib500_batch", "lib500_check_all"]
 HEAD = {"model": "Model", "id": "Model id", "tier": "Tier", "usd_in": "$ in / MTok", "usd_out": "$ out / MTok",
@@ -172,7 +173,7 @@ def write_xlsx(rows, path, share=SHARE, rules=None):
     _, (rin, rout, cin, cout, nb, nl) = markdown(rows, share, rules)
     n = wb.create_sheet("How it is estimated")
     for line in [
-            "Estimates, not a bill: request sizes from the code, list prices checked 2026-10-16.",
+            f"Estimates, not a bill: request sizes from the code, list prices checked {CHECKED}.",
             f"Datasheet read: ~{rin:,} tokens in, ~{rout:,} out. Visual check: ~{cin:,} in, ~{cout:,} out.",
             f"50-line BOM: {nb} lines need a datasheet ({share:.0%}); 500-part library: {nl} parts. The rest cost $0.",
             "Claude synchronous reads bill input as a 1.25x cache write; Message Batches (Claude only) are half price.",
@@ -199,7 +200,7 @@ compares our footprint and symbol with the datasheet drawing.
 
 {table}
 
-These are **estimates**, made from the request sizes the code builds and list prices checked on 2026-12-21 (DeepSeek: 2026-10-16). They
+These are **estimates**, made from the request sizes the code builds and list prices checked on {checked}. They
 are not measured bills.
 
 - **Datasheet read:** about {rin:,} tokens in ({pages} picked datasheet pages, the prompt and the output format)
@@ -239,7 +240,7 @@ docs/costs.md`.
 def doc(rows, share=SHARE, rules=None):
     table, (rin, rout, cin, cout, nb, nl) = markdown(rows, share, rules)
     pages, proof_pages = pages_of(rules)
-    return DOC.format(table=table, rin=rin, rout=rout, cin=cin, cout=cout, nb=nb, nl=nl, share=share,
+    return DOC.format(table=table, checked=CHECKED, rin=rin, rout=rout, cin=cin, cout=cout, nb=nb, nl=nl, share=share,
                       pages=pages, imgs=proof_pages + 2)
 
 

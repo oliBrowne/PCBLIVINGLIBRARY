@@ -217,7 +217,7 @@ def endpoint(rules=None, section="datasheet", model=None):
         mref = sm or ai["model"] or (ANTHROPIC_MODEL if provider == "anthropic" else "")
     if not mref:
         raise AIConfigError(f"no model set for provider {preset or provider}: set [ai] model (e.g. \"qwen2.5:7b\" for "
-                            "Ollama, \"gpt-5\" for OpenAI)")
+                            "Ollama, \"gpt-6.2-sol\" for OpenAI)")
     if provider == "openai-compatible" and not base:
         raise AIConfigError("provider openai-compatible needs [ai] base_url (e.g. http://localhost:11434/v1)")
     if assist not in ASSIST:
