@@ -32,7 +32,10 @@ agree, each independent of the others:
                               (d) any other part (ICs): every pin number printed, and every name of the symbol is a
                                   word of the PDF's text on the drawing's page (a name no text layer carries is held).
 
-Any disagreement, any doubt (two drawings, a view not stated where it matters, text in the PDF that tries to
+  A drawing that prints no pin numbers, or does not say which view it is, confirms nothing, whatever kind of part it
+  is (2026-12-22): the numbers worked out under (a) are then only shown beside the reason for the hold.
+
+Any disagreement, any doubt (two drawings, a view not stated, text in the PDF that tries to
 instruct the model, a refusal, an answer of the wrong shape) leaves the part held for a look, as before; a
 disagreement is written to its review items with both readings. Nothing here builds a symbol: it only confirms the
 one the first read built, so a part this check cannot judge is no worse off than without it.
@@ -242,7 +245,9 @@ def numbers(rd, packages=()):
         if sorted(seq) != list(range(1, n + 1)):
             return None, f"the drawing's pin numbers are not 1 to {n}"
         rows = {t["side"] for t in terms}
-        if rd["view"] == "front" or len(rows) == 1:
+        if rd["view"] == "front" and len(rows) != 1:
+            return None, "a front view with terminals on more than one side"
+        if len(rows) == 1:
             row = sorted(terms, key=lambda t: t["position"])
             if [int(t["number"]) for t in row] not in (list(range(1, n + 1)),) or rd["view"] not in ("front", "top"):
                 return None, "a single row whose numbers do not run 1 to n left to right in a front view"
@@ -1576,6 +1581,17 @@ DOUBT = re.compile(r"\b(can ?not|unsure|unclear|not sure|uncertain|ambiguous|dis
                    r"probably|likely|appears to|seems)", re.I)
 
 
+TAKEN_VIEW = re.compile(r"\b(?:taken|assumed|treated|reported) (?:as|to be) (?:a |the )?(?:top|bottom|front)\b", re.I)
+NO_VIEW = re.compile(r"\bno view\b|\bview (?:is )?not (?:stated|labell?ed|printed)|\bnot\b[^.;]*\bstate a view", re.I)
+
+
+def view_said(rd):
+    """The read says the drawing states a view. Not when its note says the reader chose the view itself ('taken as the
+    front view'), nor for a front view whose note says none is printed."""
+    return rd["view"] != "unstated" and not TAKEN_VIEW.search(rd["notes"]) \
+        and not (rd["view"] == "front" and NO_VIEW.search(rd["notes"]))
+
+
 def families(texts):
     """{(family, lead count or '')} a package text names: 'SOT-23-5' -> {('SOT', '23')}, 'SC70-5' -> {('SC', '70')},
     'PDIP, SOIC, MSOP' -> {('PDIP', ''), ('SOIC', ''), ('MSOP', '')}, 'LQFP-64_10x10mm' -> {('LQFP', '64')}."""
@@ -1648,6 +1664,13 @@ def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=
     if diff:
         return {"status": "disagreed", "drawing": mapping,
                 "why": "the pinout drawing disagrees: " + "; ".join(f"pin {n}: symbol {a}, drawing {b}" for n, a, b in diff[:8])}
+    # a drawing that prints no pin numbers, or no view, confirms no symbol of any kind: its numbers would rest on the
+    # outline and on the view the reader took it for (a bottom view taken for a top view mirrors every pin)
+    if how != "printed":
+        return {"status": "unchecked", "why": f"the drawing prints no pin numbers ({how})", "drawing": mapping}
+    if not view_said(rd):
+        return {"status": "unchecked", "why": "the drawing does not say which view it is (top or bottom)",
+                "drawing": mapping}
     bad = standard_ok(kind, mapping, [rd["title"], *packages])
     if bad:
         return {"status": "unchecked", "why": bad, "drawing": mapping}
@@ -1655,8 +1678,6 @@ def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=
         quiet = sum(1 for n, s in pins if not s.strip() or role(s) == "NC" or numbered(n, s))
         if 2 * (len(pins) - quiet) < len(pins):
             return {"status": "unchecked", "why": f"only {len(pins) - quiet} of {len(pins)} pins are named"}
-        if how != "printed":
-            return {"status": "unchecked", "why": "only drawings with printed pin numbers confirm this kind of part"}
         if texts is None and data is not None:
             from .pin_text import page_texts
             texts = page_texts(data)
