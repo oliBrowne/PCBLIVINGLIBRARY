@@ -708,6 +708,11 @@ def _pad_core(fp, p, notes, num, kind, shape, x, y, w, h, rot, layers, pm=None):
             (dx, dy), g = _rot(ox, -oy, rot), pm or (0.0, 0.0)
             _window(fp, p, shape, x + dx, y + dy, w + 2 * g[0], h + 2 * g[1], rot, _window_layers([l for l in layers if "Paste" in l]))
         return
+    off = sexpr.first(sexpr.first(p, "drill") or [], "offset")
+    if off:                                   # SMD shape offset: KiCad draws the shape at (at) + offset
+        dx, dy = _rot(float(off[1]), -float(off[2]), rot)
+        x, y = x + dx, y + dy
+        pad.update(x=x, y=y)
     cu = [l for l in layers if l.endswith(".Cu")]
     if not cu:                                # paste / mask aperture without copper: its shape on each of its layers
         wl = _window_layers(layers)
@@ -716,10 +721,6 @@ def _pad_core(fp, p, notes, num, kind, shape, x, y, w, h, rot, layers, pm=None):
         _window(fp, p, shape, x, y, w, h, rot, wl)
         return
     pad["layer"] = AL.TOP if "F.Cu" in cu else AL.BOTTOM
-    off = sexpr.first(sexpr.first(p, "drill") or [], "offset")
-    if off and (float(off[1]) or float(off[2])):          # SMD shape offset: KiCad draws the copper at (at) + offset
-        dx, dy = _rot(float(off[1]), -float(off[2]), rot)
-        pad.update(x=x + dx, y=y + dy)
     if pad["layer"] == AL.BOTTOM:
         _note(notes, f"pad {num}: bottom-side SMD pad")
     paste = "F.Paste" in layers or "B.Paste" in layers

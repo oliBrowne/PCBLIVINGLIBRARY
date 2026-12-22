@@ -185,7 +185,10 @@ def kicad_footprint(text):
         w, h = _f(size[1]), _f(size[2])
         layers = [str(l) for l in (sexpr.first(p, "layers") or ["layers"])[1:]]
         cu = [l for l in layers if l.endswith(".Cu")]
+        drill, offset = _kicad_drill(p)
+        dx, dy = _turn(offset, rot)           # the shape's own centre, beside the hole or (at)
         if kind in ("smd", "connect") and not cu:            # paste / mask window without copper, on each of its layers
+            x, y = x + dx, y + dy
             kinds = ["paste" if "Paste" in l else "mask" for side in ("F", "B") for l in (f"{side}.Paste", f"{side}.Mask")
                      if l in layers or "*." + l[2:] in layers or "F&B." + l[2:] in layers]
             parts = _custom_parts_k(p, x, y, rot) if shape == "custom" else []
@@ -202,8 +205,6 @@ def kicad_footprint(text):
             corner = min(100.0, _f(rr[1]) * 200) if rr else 0.0
             kshape = "roundrect" if corner >= 0.5 else "rect"
         pad = {"num": num, "x": x, "y": y, "shape": "rect" if kshape == "trapezoid" else kshape, "corner": corner, "approx": []}
-        drill, offset = _kicad_drill(p)
-        dx, dy = _turn(offset, rot)           # the shape's own centre, beside the hole
         cut = _cut_k(p, shape, x + dx, y + dy, w, h, rot)
         paste = [l for l in layers if "Paste" in l]
         pm = K._paste_margin(p, w, h) if paste else None
@@ -232,10 +233,9 @@ def kicad_footprint(text):
             pad["drill"] = (dmin, dmax, ang)
         else:
             pad["drill"] = None
-        pad["offset"] = _turn(offset, rot)    # copper centre - (at): the hole stays at (at)
+        pad["offset"] = (dx, dy)              # copper centre - (at): the hole stays at (at)
         if not drill:                         # no hole (SMD): the offset only moves the copper
-            pad["x"], pad["y"] = x + pad["offset"][0], y + pad["offset"][1]
-            pad["offset"] = (0.0, 0.0)
+            pad["x"], pad["y"], pad["offset"] = x + dx, y + dy, (0.0, 0.0)
         pad["w"], pad["h"], pad["rot"] = canon_pad(w, h, rot, pad["shape"] == "round")
         if pad["side"] in ("F", "B"):
             pad["paste"] = bool(paste) and not own

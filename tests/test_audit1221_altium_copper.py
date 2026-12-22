@@ -193,6 +193,9 @@ def test_a_shape_ecadlib_cannot_draw_is_refused_not_guessed(tmp_path):
     assert any("gr_ellipse" in m for m in got), got
 
 
+_poly = lambda x1, y1, x2, y2: f"(gr_poly (pts (xy {x1} {y1}) (xy {x2} {y1}) (xy {x2} {y2}) (xy {x1} {y2})) (width 0) (fill yes))"
+
+
 @lite
 def test_a_curve_that_does_not_touch_its_anchor_holds(tmp_path):
     """KiCad calls both one pad; in Altium a region that touches no pad gets no net."""
@@ -510,6 +513,23 @@ def test_a_paste_ratio_opens_the_same_paste(tmp_path):
         got = next(p for p in f["pads"] if p["designator"] == "A1")["paste"]
         assert (got is None) if margin is None else abs(got - margin) < 1e-9, (head, got)
         assert [d["msg"] for d in PY.footprint_pair(t, _read_back(tmp_path, t)) if "3D" not in d["msg"]] == [], head
+
+
+@lite
+def test_an_opening_without_copper_keeps_its_shape_offset(tmp_path):
+    """The paste of a Raspberry Pi Pico stands 0.8 mm beside its pads' centres."""
+    lay = {AL.TOP_PASTE: '"F.Paste"', AL.TOP_SOLDER: '"F.Mask"'}
+    for turn, x, y in (("", 0.8, 0.3), (" 90", 0.3, -0.8), (" 30", 0.8428, -0.1402)):       # KiCad: y down, turned to the left
+        for layer, name in lay.items():
+            for shape in ("rect", "circle", "custom"):
+                more = f"(options (clearance outline) (anchor rect)) (primitives {_poly(-0.5, -0.3, 0.5, 0.3)})" if shape == "custom" else ""
+                size = "1 1" if shape == "circle" else "1 0.6"
+                t = _fp(*_PINS, f'(pad "" smd {shape} (at 0 0{turn}) (size {size}) (drill (offset 0.8 0.3)) (layers {name}) {more})')
+                rec = _read_back(tmp_path, t)
+                assert _errors(PY.footprint_pair(t, rec)) == [], (turn, layer, shape)
+                area, cells = _paste(rec, layer)
+                i, j = (sum(c[k] for c in cells) / len(cells) / 100 - 20 for k in (0, 1))
+                assert abs(i - x) < 0.01 and abs(abs(j) - abs(y)) < 0.01, (turn, layer, shape, i, j)
 
 
 @lite
