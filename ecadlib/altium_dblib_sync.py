@@ -40,6 +40,7 @@ from . import altium_lib as AL
 from . import altium_native as AN
 from . import release_check as RC
 from . import sheetsafe as SS
+from . import xlsx_edit as XE
 from . import fsutil as FS                             # atomic writes, retried while Windows holds a file open
 from .fsutil import read_ini_text                     # (text, encoding) of an INI Altium saved
 from .altium_export import (COLUMNS, dblib_links, excel_connection, fieldmap_section, table_section)
@@ -80,6 +81,7 @@ def _read_state(statef):
 _CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")     # what openpyxl refuses in a cell (ILLEGAL_CHARACTERS_RE)
 CELL_MAX = 32767                                          # Excel's cell limit: openpyxl cuts longer text on save
 LINK_COLUMNS = ("Part Number", "Library Ref", "Library Path", "Footprint Ref", "Footprint Path")   # always ecadlib's
+_LINKS = {c.casefold(): c for c in LINK_COLUMNS}
 
 
 def cell_text(v):
@@ -94,11 +96,40 @@ def column_name(name):
     return _CTRL.sub(" ", AL.clean(name)).strip()
 
 
+def add_columns(cols, names):
+    """The names `cols` lacks, added: one column per name whatever its case (the first spelling's), as Excel's ACE
+    provider and the DbLib's field maps ignore case: RoHS beside ROHS is one field twice."""
+    have = {c.casefold() for c in cols}
+    for n in names:
+        if n.casefold() not in have:
+            have.add(n.casefold())
+            cols.append(n)
+    return cols
+
+
+def spelled(row, cols):
+    """The row under the spelling `cols` gives its columns; of two names that differ only in case, the first that says
+    something."""
+    by, out = {}, XE.Row()
+    for c in [*cols, *row]:
+        by.setdefault(c.casefold(), c)
+    for c, v in row.items():
+        k = by[c.casefold()]
+        if k not in out or (v and not out[k]):
+            out[k] = v
+    out.at = getattr(row, "at", None)
+    return out
+
+
+_SHEET_BAD = re.compile(r"[\[\]:*?/\\.|\x00-\x1f\x7f]")   # Excel refuses these in a sheet name; ACE turns '.' into '#'; '|' and
+                                                        # a line break cut the DbLib's own records (Options, TableName)
+
+
 def sheet_name(name):
     """A sheet name Excel accepts that Excel's ACE provider exposes unchanged (plus '$'), so the DbLib TableName
     matches it. ACE drops an apostrophe ("Driver's ICs" -> "Drivers ICs$") and turns a '.' into '#'
     ("Res. Networks" -> "Res# Networks$"): the apostrophe is dropped here as well, and '.' becomes '_'."""
-    t = re.sub(r"[\[\]:*?/\\.]", "_", str(name).strip()).replace("'", "")
+    t = _SHEET_BAD.sub("_", str(name).strip()).replace("'", "")
     t = (t or "Misc")[:31]
     return t + "_" if t.lower() == "history" else t      # Excel reserves the sheet name History
 
@@ -145,7 +176,7 @@ def sheet_names(items, tables=()):
     ('Optoelectronics and Light Em~2'). Folders differing only in case share a sheet on purpose (Excel ignores
     case). tables: the workbook's sheets (a new name never takes one of them)."""
     raw = lambda it: (it.get("folder") or "Misc").rstrip("/").rsplit("/", 1)[-1].strip() or "Misc"
-    full = lambda it: re.sub(r"[\[\]:*?/\\.]", "_", raw(it)).replace("'", "").lower()
+    full = lambda it: _SHEET_BAD.sub("_", raw(it)).replace("'", "").lower()
     groups, first = {}, {}
     for it in items:
         groups.setdefault(table_key(sheet_name(raw(it))), set()).add(full(it))
@@ -185,7 +216,7 @@ def plan_row(item, rules=None):
     row.update({"Description": cell_text(item.get("description", "")), "Comment": cell_text(item.get("comment", ""))})
     for p in item.get("parameters", []):            # a parameter named like a key / link column never replaces it
         n = column_name(p["name"])
-        if n and n not in LINK_COLUMNS:
+        if n and n.casefold() not in _LINKS:
             row[n] = cell_text(p["value"])
     row["Part Number"] = cell_text(item["name"])
     for k, d, w in KINDS:
@@ -228,20 +259,69 @@ def read_tables(xlsx, keep=False):
             rows = [[_cell_in(c, keep) for c in r] for r in ws.iter_rows()]
             if not rows:
                 continue
-            cols = [(i, h) for i, h in enumerate(rows[0]) if h]       # by position: a blank header column must not
-            hdr = [h for _, h in cols]                                  # shift the hand columns right of it
+            cols = [(i, h) for i, h in enumerate(rows[0]) if h and h not in rows[0][:i]]   # by position: a blank header
+            hdr = [h for _, h in cols]              # column must not shift the hand columns right of it; a name twice: the first
             out[ws.title] = (hdr, [{h: r[i] if i < len(r) else "" for i, h in cols} for r in rows[1:] if any(r)])
     finally:
         wb.close()
     return out
 
 
-def write_xlsx(path, tables):
+def parts_sheet(cols):
+    """A sheet with these columns is a component table: it has the Part Number and a link to a model."""
+    return "Part Number" in cols and bool(set(LINK_COLUMNS[1:]) & set(cols))
+
+
+def open_tables(xlsx):
+    """The parts workbook, open to be changed in place (xlsx_edit) -> (workbook, {sheet: (columns, [XE.Row])}): what
+    read_tables(keep=True) reads, every row with its place; a name two columns share is the first one's (as for ACE,
+    which ignores case), and a link column has ecadlib's spelling. (None, {}) when there is no file; a file that is no
+    workbook any more is a StateError (a crashed Excel, a sync client's half copy)."""
+    if not Path(xlsx).exists():
+        return None, {}
+    import openpyxl, warnings
+    out = {}
+    try:
+        with warnings.catch_warnings():                 # "extension is not supported": keep_copy says what is lost
+            warnings.simplefilter("ignore")
+            wb = openpyxl.load_workbook(xlsx, rich_text=True)
+        for ws in wb.worksheets:
+            g = XE.grid(ws)
+            if not g:
+                continue
+            at = {c: str(g.get(1, {})[c].value) for c in sorted(g.get(1, {})) if str(g[1][c].value)}
+            first = XE.header(g.get(1, {}))
+            cols = {c: _LINKS.get(h.casefold(), h) for c, h in at.items() if first[h.casefold()] == c}
+            rows = []
+            for r in sorted(g):
+                if r > 1:
+                    row = XE.Row({h: _cell_in(g[r][c], True) if c in g[r] else "" for c, h in cols.items()})
+                    row.at = (ws.title, r)
+                    rows.append(row)
+            out[ws.title] = (list(cols.values()), rows)
+    except OSError:
+        raise
+    except Exception as e:
+        err = FS.StateError(f"{xlsx}: the parts workbook cannot be read, it is damaged or no .xlsx file ({e})")
+        err.hint = ("restore it from a backup or version control; or move it out of the folder and sync again, which writes "
+                    "ecadlib's rows anew (sheets and columns added by hand are only in the old file)")
+        raise err from e
+    return wb, out
+
+
+def write_xlsx(path, tables, book=None, old=None, base=None):
+    """The parts workbook. book (open_tables of the file `base`, `old` its tables): that workbook with ecadlib's rows changed in
+    place, everything else in it as it was. Without: a new one. -> what of the old file openpyxl could not write back
+    and the dated copy kept of it (XE.keep_copy), or None."""
     import openpyxl
     from openpyxl.cell.cell import TYPE_STRING
-    wb = openpyxl.Workbook()
-    wb.remove(wb.active)
-    for name, (hdr, rows) in tables.items():
+    if book is not None:
+        XE.update(book, tables, {t: [o for o in old if table_key(o) == table_key(t)] for t in tables},
+                  {t: {r.at[1] for r in rows} for t, (_, rows) in old.items()}, cell_text)
+    wb = book if book is not None else openpyxl.Workbook()
+    if book is None:
+        wb.remove(wb.active)
+    for name, (hdr, rows) in tables.items() if book is None else ():
         ws = wb.create_sheet(name)
         # all text: "=Value" is a parameter, not a formula; '0402' stays '0402'; the header too (a column named
         # "=HYPERLINK(..)" is text). Only a Kept cell (a number, date or formula read from the workbook) keeps its type.
@@ -254,7 +334,14 @@ def write_xlsx(path, tables):
     tmp = Path(path).with_name(f"{Path(path).name}.{os.getpid()}.tmp")   # its own name: two runs never share one
     try:
         wb.save(tmp)
-        FS.replace(tmp, path)               # retried on Windows while Altium's DbLib connection or Excel holds it
+        kept = XE.keep_copy(base, tmp) if book is not None else ([], None)
+        try:
+            FS.replace(tmp, path)           # retried on Windows while Altium's DbLib connection or Excel holds it
+        except OSError:
+            if kept[1]:
+                kept[1].unlink(missing_ok=True)
+            raise
+        return kept if kept[1] else None
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
@@ -263,13 +350,13 @@ def write_xlsx(path, tables):
 def csv_text(tables):
     cols = ["Table"]
     for hdr, _ in tables.values():
-        cols += [c for c in hdr if c not in cols]
+        add_columns(cols, hdr)
     buf = io.StringIO()
     w = SS.DictWriter(buf, cols, lineterminator="\n", param_refs=True)    # =Value stays; =HYPERLINK(...) does not
     w.writeheader()
     for name, (_, rows) in tables.items():
         for r in rows:
-            w.writerow({"Table": name, **r})
+            w.writerow({"Table": name, **spelled(r, cols)})
     return buf.getvalue()
 
 
@@ -660,16 +747,22 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
     legacy = [f for f in (to / f"{name}.xlsx", to / f"{name}.csv") if fname != name and f.exists()]
     old_xlsx = to / f"{name}.xlsx"
     from_legacy = old_xlsx in legacy and not xlsx.exists()
-    old = read_tables(old_xlsx if from_legacy else xlsx, keep=True)
-    # a sheet without a Part Number column (notes, a change log) is not a component table: written back as it is
-    others = {t: v for t, v in old.items() if "Part Number" not in v[0]}
+    book, old = open_tables(old_xlsx if from_legacy else xlsx)
+    # any other sheet (notes, a change log, prices or stock by part number) is the person's: never read as parts, never changed
+    others = {t for t, (h, _) in old.items() if not parts_sheet(h)}
     old = {t: v for t, v in old.items() if t not in others}
+
+    def free(t):                                        # a category named like a sheet of the person's own: a sheet beside it
+        n, c = 2, t
+        while table_key(c) in {table_key(o) for o in others}:
+            c, n = f"{t[:28]}~{n}", n + 1
+        return c
     tables = {}
     for t, (h, rows) in old.items():                    # a sheet an older ecadlib named "Driver's ICs": ACE's name
         t = next((k for k in tables if table_key(k) == table_key(t)), sheet_name(t))
         hdr, rs = tables.setdefault(t, ([], []))
-        hdr += [c for c in h if c not in hdr]
-        rs += [dict(r) for r in rows]
+        add_columns(hdr, h)
+        rs += [spelled(r, hdr) for r in rows]
     # Altium Part Numbers ignore case (ACE compares text without it): a row is found, and a duplicate told, by the
     # case-folded Part Number, so a part renamed SS34 -> ss34 updates its row instead of adding a second one
     _pk = lambda pn: str(pn or "").casefold()
@@ -868,9 +961,10 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
 
     def row_update(cur, it, want):
         """The row `cur` as the plan item writes it, and the columns that change."""
-        new = dict(cur)
-        for c in (param_name(c, rules) for c in it.get("cleared", [])):
-            if c in new:
+        new, want = cur.copy(), spelled(want, cur)
+        cleared = {param_name(c, rules).casefold() for c in it.get("cleared", [])}
+        for c in new:
+            if c.casefold() in cleared:
                 new[c] = ""
         for c in [c for c in new if c not in KEY_COLUMNS and param_name(c, rules) != c and param_name(c, rules) in want]:
             new[c] = ""                                     # ecadlib's own name of a field the house name now carries:
@@ -935,7 +1029,7 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
                 still_in[-1]["from"] = plans_text(theirs)
 
     for it in items:
-        t0 = sheets.get(id(it)) or table_of(it)             # Excel sheet names ignore case: Passives = passives
+        t0 = free(sheets.get(id(it)) or table_of(it))       # Excel sheet names ignore case: Passives = passives
         res = {"name": it["name"], "action": "", "detail": "", "table": next((k for k in tables if table_key(k) == table_key(t0)), t0)}
         results.append(res)
         if it.get("status") == "held":
@@ -1097,9 +1191,8 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
         old_t = where.get(_pk(it["name"]))
         cur = find(it["name"], old_t) if old_t else None
         if cur is None:
-            hdr, rows = tables.setdefault(t, (list(want), []))
-            hdr += [c for c in want if c not in hdr]
-            rows.append(want)
+            hdr, rows = tables.setdefault(t, ([], []))
+            rows.append(spelled(want, add_columns(hdr, want)))
             where[_pk(it["name"])] = t
             row_changed.add(it["name"])
             res["action"], res["detail"] = "added", "; ".join(notes)
@@ -1108,14 +1201,13 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
         new, changed = row_update(cur, it, want)
         if old_t != t:                                      # category changed: move the row
             tables[old_t][1].remove(cur)
-            hdr, rows = tables.setdefault(t, (list(want), []))
-            hdr += [c for c in new if c not in hdr]
-            rows.append(new)
+            hdr, rows = tables.setdefault(t, ([], []))
+            rows.append(spelled(new, add_columns(hdr, new)))
             where[_pk(it["name"])] = t
             notes.insert(0, f"moved from {old_t}")
         elif changed:
             hdr, rows = tables[t]
-            hdr += [c for c in new if c not in hdr]
+            add_columns(hdr, new)
             rows[rows.index(cur)] = new
         if changed:
             notes.insert(0, "row: " + ", ".join(changed))
@@ -1244,7 +1336,8 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
         written.append(rel)
         return True
     if tables and (tables != old or not xlsx.exists()):
-        if not put(xlsx.name, writer=lambda: write_xlsx(xlsx, {**others, **tables})):  # other sheets: as they were
+        lost = []                                   # (what openpyxl could not write back, the dated copy kept of the file)
+        if not put(xlsx.name, writer=lambda: lost.append(write_xlsx(xlsx, tables, book, old, old_xlsx if from_legacy else xlsx))):
             # the rows are not in the table: the state keeps the rows it had (so --prune still knows ecadlib's), and
             # no part whose row this run changes counts as synced; the model files written stay (and are recorded)
             managed_rows, row_writers = rows_before
@@ -1255,6 +1348,10 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
                         or (r.get("kind") == "row" and r["action"] == "removed"):
                     r["action"], r["detail"] = "error", "; ".join(filter(None, [why, r.get("detail")]))
             tables = {}                                 # nor the .csv / DbLib for rows that are not there
+        elif any(lost):
+            things, copy = lost[0]
+            out["warning"] = (f"{xlsx.name} held {' and '.join(things)}, which ecadlib cannot write back: the workbook as "
+                              f"it was is kept beside it as {copy.name}")
     if tables:
         ct = csv_text(tables)
         if not csvf.exists() or csvf.read_bytes().decode("utf-8", "replace") != ct:
@@ -1284,7 +1381,8 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
     db = next((s for s in _sections(cur_text) if s[0] == "DatabaseLinks"), ["", []])
     url = url or _kv(db[1]).get("SVNRepositoryURL") or None      # the one already in the file
     if mode == "svndblib" and not url:
-        out["warning"] = "no SVN repository URL (pass --svn-url, or sync into an svn working copy)"
+        out["warning"] = "; ".join(filter(None, [out.get("warning"), "no SVN repository URL (pass --svn-url, or sync "
+                                                                     "into an svn working copy)"]))
     if locked:
         out["locked"] = locked
         out["warning"] = "; ".join(filter(None, [out.get("warning"), *(

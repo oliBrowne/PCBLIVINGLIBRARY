@@ -18,7 +18,8 @@ def _held(item, why=WHY):
 
 
 def _rows(lib, name="ecadlib"):
-    return {r["Part Number"]: (t, r) for t, (_, rs) in S.read_tables(lib / f"{name}.xlsx").items() for r in rs}
+    return {r["Part Number"]: (t, r) for t, (_, rs) in S.read_tables(lib / f"{name}.xlsx").items() for r in rs
+            if "Library Ref" in r}
 
 
 def _cli(main, *argv):
@@ -173,3 +174,164 @@ def test_x2_the_app_shows_it(tmp_path):
     _plan(d, [CAP(), _held(RES())])
     r = ws.export_dblib("bom.csv")
     assert [p["name"] for p in r["held_in_library"]] == ["RES-0603-10k"] and WHY in r["warning"], r
+
+
+# ---------------------------------------------------------------- X3: the workbook is the person's too
+def _sheet(ws):
+    return [[c.value for c in r] for r in ws.iter_rows()]
+
+
+@lite
+def test_x3_sheets_columns_and_cells_ecadlib_did_not_write_stay(tmp_path):
+    import openpyxl
+    from openpyxl.comments import Comment
+    from openpyxl.styles import PatternFill
+    d, lib = tmp_path, tmp_path / "lib"
+    x = lib / "ecadlib.xlsx"
+    _models(d)
+    S.sync(_plan(d, [CAP()]), lib)
+    wb = openpyxl.load_workbook(x)
+    log = wb.create_sheet("Change log")
+    for r in (["Change log for the parts library"], [], ["Date", "Who", "What"], ["2026-12-01", "Ana", "checked all capacitors"]):
+        log.append(r)
+    log["D3"], log["A3"].fill = "=COUNTA(B4:B99)", PatternFill("solid", fgColor="FFFF00")
+    log.column_dimensions["C"].width = 60
+    notes = wb.create_sheet("Notes", 0)
+    notes["A2"], notes["B2"], notes["C3"] = "Supplier", "Phone", 5550100
+    prices = wb.create_sheet("Prices")                                      # by part number, and still not a parts table
+    for r in (["Part Number", "Price", "Price"], ["CAP-0402-100nF", 1, 2], ["R1", 3, 4]):
+        prices.append(r)
+    caps = wb["Capacitors"]
+    n = caps.max_column
+    caps.cell(1, n + 1, "Stock"), caps.cell(2, n + 1, 1200), caps.cell(2, n + 3, "no heading above")
+    caps["A2"].comment, caps.column_dimensions["A"].width = Comment("ask Ana", "Jo"), 33
+    wb.save(x)
+    want = {n: _sheet(wb[n]) for n in ("Change log", "Notes", "Prices")}
+
+    out = S.sync(_plan(d, [CAP(Description="a new text"), RES()]), lib)     # a changed row, a new sheet
+    assert [r["action"] for r in out["results"] if r.get("kind", "part") == "part"] == ["updated", "added"], out["results"]
+    assert not any(r["name"] == "R1" for r in out["results"]), out["results"]
+    wb = openpyxl.load_workbook(x)
+    assert {n: _sheet(wb[n]) for n in want} == want and wb.sheetnames[0] == "Notes"
+    assert wb["Change log"]["A3"].fill.fgColor.rgb == "00FFFF00" and wb["Change log"].column_dimensions["C"].width == 60
+    caps = wb["Capacitors"]
+    assert (caps.cell(2, n + 1).value, caps.cell(2, n + 3).value) == (1200, "no heading above"), _sheet(caps)
+    assert caps["A2"].comment.text == "ask Ana" and caps.column_dimensions["A"].width == 33
+    assert _rows(lib)["CAP-0402-100nF"][1]["Description"] == "a new text" and _rows(lib)["RES-0603-10k"][0] == "Resistors"
+    text = (lib / "ecadlib.DbLib").read_text(encoding="utf-8")
+    assert "Prices" not in text and "Notes" not in text and "TableName=Resistors$" in text
+    before = x.read_bytes()
+    assert S.sync(d / "plan.json", lib)["written"] == [] and x.read_bytes() == before
+
+
+@lite
+def test_x3_a_row_that_goes_or_moves_takes_nothing_else_with_it(tmp_path):
+    import openpyxl
+    from openpyxl.styles import Font
+    d, lib = tmp_path, tmp_path / "lib"
+    x = lib / "ecadlib.xlsx"
+    _models(d)
+    names = [f"R{i}" for i in range(1, 5)]
+    part = lambda n, table="Resistors", **k: _item(n, table, "Resistor", "R_0603_1608Metric", Value="1k", **k)
+    S.sync(_plan(d, [part(n) for n in names]), lib)
+    wb = openpyxl.load_workbook(x)
+    ws = wb["Resistors"]
+    c = ws.max_column + 1
+    L = openpyxl.utils.get_column_letter
+    for r, h in enumerate(["Price", 1, 2, 3, 4], 1):
+        ws.cell(r, c, h)
+        ws.cell(r, c + 1, f"={L(c)}{r}*2" if r > 1 else "Twice")
+    ws.cell(4, c).font, ws.row_dimensions[4].height = Font(bold=True), 40
+    ws.cell(5, c).hyperlink = "https://example.com/r4"
+    ws.cell(9, 1, "Total"), ws.cell(9, c, f"=SUM({L(c)}2:{L(c)}5)")
+    wb.create_sheet("Mine")["A1"] = f"=Resistors!{L(c)}5+Resistors!{L(c)}3"
+    wb.save(x)
+    # R2 leaves the plan, R3 becomes a part of another category
+    S.sync(_plan(d, [part("R1"), part("R3", "Special"), part("R4")]), lib, prune=True)
+    wb = openpyxl.load_workbook(x)
+    ws, sp = wb["Resistors"], wb["Special"]
+    assert [ws.cell(r, 1).value for r in range(1, 8)] == ["Part Number", "R1", "R4", None, None, None, "Total"], _sheet(ws)
+    assert (ws.cell(3, c).value, ws.cell(3, c + 1).value) == (4, f"={L(c)}3*2") and ws.cell(3, c).hyperlink.ref == f"{L(c)}3"
+    assert ws.cell(7, c).value == f"=SUM({L(c)}2:{L(c)}3)" and wb["Mine"]["A1"].value == f"=Resistors!{L(c)}3+#REF!"
+    head = {h.value: h.column for h in sp[1]}
+    price, twice = sp.cell(2, head["Price"]), sp.cell(2, head["Twice"])
+    assert price.value == 3 and price.font.bold and twice.value == f"={L(head['Price'])}2*2", _sheet(sp)
+    assert set(_rows(lib)) - {"Total"} == {"R1", "R3", "R4"}
+
+
+@lite
+def test_x3_a_category_named_like_a_sheet_of_yours_gets_a_sheet_beside_it(tmp_path):
+    import openpyxl
+    d, lib = tmp_path, tmp_path / "lib"
+    _models(d)
+    S.sync(_plan(d, [CAP()]), lib)
+    wb = openpyxl.load_workbook(lib / "ecadlib.xlsx")
+    wb.create_sheet("Resistors")["A1"] = "which resistors to buy next"
+    wb.save(lib / "ecadlib.xlsx")
+    for _ in range(2):
+        out = S.sync(_plan(d, [CAP(), RES()]), lib)
+        assert _rows(lib)["RES-0603-10k"][0] == "Resistors~2", out["results"]
+    assert out["written"] == [], out
+    assert openpyxl.load_workbook(lib / "ecadlib.xlsx")["Resistors"]["A1"].value == "which resistors to buy next"
+    assert "TableName=Resistors~2$" in (lib / "ecadlib.DbLib").read_text(encoding="utf-8")
+
+
+@lite
+def test_x3_what_openpyxl_cannot_write_back_is_said_and_the_old_file_kept(tmp_path):
+    import shutil, zipfile
+    d, lib = tmp_path, tmp_path / "lib"
+    x = lib / "ecadlib.xlsx"
+    _models(d)
+    S.sync(_plan(d, [CAP()]), lib)
+    with zipfile.ZipFile(x) as z:                       # a form button on the sheet, as Excel saves it
+        parts = {n: z.read(n) for n in z.namelist()}
+    parts["xl/ctrlProps/ctrlProp1.xml"] = b'<formControlPr xmlns="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"/>'
+    with zipfile.ZipFile(x, "w") as z:
+        for n, b in parts.items():
+            z.writestr(n, b)
+    before = x.read_bytes()
+    out = S.sync(_plan(d, [CAP(), RES()]), lib)
+    kept = [p for p in lib.glob("*.xlsx") if p != x]
+    assert len(kept) == 1 and kept[0].read_bytes() == before and kept[0].name.startswith("ecadlib before 20"), kept
+    assert "form controls" in out["warning"] and kept[0].name in out["warning"], out.get("warning")
+    assert "warning" not in S.sync(_plan(d, [CAP(), RES(Description="again")]), lib)
+    assert len(list(lib.glob("*.xlsx"))) == 2
+
+
+# ---------------------------------------------------------------- older items: names that broke the .DbLib
+@lite
+def test_two_columns_that_differ_only_in_case_are_one(tmp_path):
+    import openpyxl
+    d, lib = tmp_path, tmp_path / "lib"
+    _models(d)
+    two = CAP(RoHS="", ROHS="Yes")
+    S.sync(_plan(d, [two]), lib)
+    ws = openpyxl.load_workbook(lib / "ecadlib.xlsx")["Capacitors"]
+    heads = [str(c.value).casefold() for c in ws[1]]
+    assert heads.count("rohs") == 1 and _rows(lib)["CAP-0402-100nF"][1]["RoHS"] == "Yes", heads
+    text = (lib / "ecadlib.DbLib").read_text(encoding="utf-8").casefold()
+    assert text.count("fieldnameonly=rohs|") == 1, text
+    assert (lib / "ecadlib.csv").read_text(encoding="utf-8").splitlines()[0].casefold().split(",").count("rohs") == 1
+    assert S.sync(d / "plan.json", lib)["written"] == []
+    wb = openpyxl.load_workbook(lib / "ecadlib.xlsx")       # a heading typed by hand keeps its spelling
+    c = next(c for c in wb["Capacitors"][1] if c.value == "RoHS")
+    c.value = "rohs"
+    wb.save(lib / "ecadlib.xlsx")
+    S.sync(_plan(d, [CAP(RoHS="No", Description="new")]), lib)
+    row = _rows(lib)["CAP-0402-100nF"][1]
+    assert row["rohs"] == "No" and "RoHS" not in row, row
+    out = S.sync(_plan(d, [CAP(**{"part number": "EVIL"})]), lib)          # nor does a parameter replace the key column
+    assert _rows(lib)["CAP-0402-100nF"][1]["Part Number"] == "CAP-0402-100nF", out
+
+
+@lite
+def test_a_bar_or_a_line_break_in_a_category_does_not_damage_the_dblib(tmp_path):
+    d, lib = tmp_path, tmp_path / "lib"
+    _models(d)
+    S.sync(_plan(d, [dict(CAP(), folder="Components/Caps|ceramic"), dict(RES(), folder="Components/Res\nthin")]), lib)
+    assert {t for t, _ in _rows(lib).values()} == {"Caps_ceramic", "Res_thin"}
+    secs = S._sections((lib / "ecadlib.DbLib").read_text(encoding="utf-8"))
+    assert [S._kv(b)["TableName"] for n, b in secs if n.startswith("Table")] == ["Caps_ceramic$", "Res_thin$"]
+    for n, b in secs:
+        if n.startswith("FieldMap"):
+            assert dict(p.split("=", 1) for p in S._kv(b)["Options"].split("|"))["TableNameOnly"] in ("Caps_ceramic$", "Res_thin$"), b
