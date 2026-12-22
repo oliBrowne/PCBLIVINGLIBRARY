@@ -1,13 +1,15 @@
-"""Which pages the pinout drawing read is sent (ecadlib.pin_drawing.pages, 2026-12-22): for 14 of the benchmark's 43
-drawn pinouts the pages picked by their words had no pinout drawing on them (a ratings table's rows of dots took the
-page for a table of contents; the drawing's page had fewer of the words than the pin tables before it).
+"""Which pages the pinout drawing read is sent (ecadlib.pin_drawing.pages, 2026-12-22): for 16 of 76 datasheets the
+pages picked by their words had no pinout drawing on them (a ratings table's rows of dots took the page for a table of
+contents; the drawing's page had fewer of the words than the pin tables before it). The symbol under check never has a
+say in the choice, and an agreement on a changed choice counts only when no other page may draw a pinout.
 Plain functions: python3 -m tests.run_all test_pinout_page_choice_1222"""
+import inspect
 import json
+import time
 
 from ecadlib import pin_drawing as PD
 
 NAMES = ["VIN", "EN", "SYNC", "GND", "FB", "COMP", "BOOT", "SWOUT"]
-PINS = [(str(i), n) for i, n in enumerate(NAMES, 1)]
 RATINGS = [("Absolute Maximum Ratings", 60, 720), ("VIN, EN " + "." * 40 + "42V", 60, 700),
            ("SWOUT " + "." * 40 + " -0.3V to 45V", 60, 685)]
 OUTLINE = [("PACKAGE DESCRIPTION", 60, 720), ("8-Lead Plastic SOIC package outline", 60, 700), ("BOTTOM VIEW", 60, 500),
@@ -51,36 +53,56 @@ def plain(t):
     return [(t, 60, 700)]
 
 
+SOIC8 = ["SOIC-8"]
+
+
+def test_the_symbol_has_no_say_in_the_choice():
+    assert set(inspect.signature(PD.pages).parameters) == {"data", "part", "budget", "packages", "look"}
+    seen, old = {}, PD.pages
+
+    def stop(data, part=None, **k):
+        seen.update(k)
+        raise RuntimeError("stop")
+    PD.pages = stop
+    try:
+        PD.confirm(None, {"data": b"x", "part": "XY1234"}, {"symbol": {"pins": [{"num": "1", "name": "ZZTOP"}]}}, "other", SOIC8)
+    except RuntimeError:
+        pass
+    finally:
+        PD.pages = old
+    assert set(seen) == {"packages", "look"} and "ZZTOP" not in repr(vars(seen["look"]))
+
+
 def test_a_ratings_table_with_rows_of_dots_is_not_a_contents_page():
     data = pdf([plain("Features"), RATINGS + drawn(title="TOP VIEW"), plain("Curves"), OUTLINE])
-    assert PD.pages(data, "XY1234") == [4]                               # by the words alone: the outline drawing
-    assert PD.pages(data, "XY1234", packages=["SOIC-8"], pins=PINS) == [2, 4]
+    assert PD.pages(data, "XY1234") == [4]                               # no pin count: the outline drawing
+    assert PD.pages(data, "XY1234", packages=SOIC8) == [2, 4]
 
 
 def test_a_real_contents_page_is_never_the_drawing():
     toc = [("Contents", 60, 740)] + [(f"{n} pin configuration " + "." * 40 + f" {i + 3}", 60, 700 - 14 * i)
                                      for i, n in enumerate(NAMES)]
-    data = pdf([toc, plain("Features"), plain("Curves"), OUTLINE, plain("x"), drawn(title="8-lead SOIC")])
-    got = PD.pages(data, "XY1234", pins=PINS)
-    assert 1 not in got, got
-    assert PD.contents_page("\n".join(t for t, _, _ in toc))
-    assert not PD.contents_page("\n".join(t for t, _, _ in RATINGS))
+    data = pdf([toc, plain("Features"), plain("Curves"), OUTLINE, plain("x"), drawn(title="Pinout")])
+    got = PD.pages(data, "XY1234", packages=SOIC8)
+    assert 1 not in got and 6 in got, got
+    text = lambda page: "\n".join(t for t, _, _ in page)
+    assert PD.contents_page(text(toc)) and not PD.contents_page(text(RATINGS))
+    assert PD.contents_page("Contents\nPin configuration ............\n5\n")          # the number on its own line
 
 
 def test_a_choice_that_already_has_the_drawing_is_unchanged():
     """The pages are part of the read's cache key: saved answers stay valid."""
     data = pdf([drawn(), table(), OUTLINE, plain("Notes"), drawn(title="Pin assignment, layout example")])
-    before = PD.pages(data, "XY1234", packages=["SOIC-8"])
-    assert 1 in before
-    assert PD.pages(data, "XY1234", packages=["SOIC-8"], pins=PINS) == before
+    assert PD.pages(data, "XY1234", packages=SOIC8) == PD.text_pages(PD._page_list_texts(data), data, "XY1234", packages=SOIC8)[0]
+    untitled = pdf([drawn(title="XY1234 pin 1 top view of it"), plain("x"), plain("Pin configuration of another kind")])
+    assert 1 in PD.pages(untitled, "XY1234", packages=SOIC8)
 
 
 def test_no_drawing_leaves_the_choice_unchanged():
-    data = pdf([plain("Features"), table(), OUTLINE, plain("Notes")])
-    assert PD.pages(data, "XY1234", pins=PINS) == PD.pages(data, "XY1234")
-    app = drawn(title="Typical Application")                             # a circuit numbers the part's pins too
-    data = pdf([plain("Features"), table(), OUTLINE, app])
-    assert PD.pages(data, "XY1234", pins=PINS) == PD.pages(data, "XY1234")
+    """A pin table's column of numbers is no outline; a circuit that numbers the part's pins is no titled one."""
+    for last in (plain("Notes"), drawn(title="Typical Application")):
+        data = pdf([plain("Features"), table(), OUTLINE, last])
+        assert PD.pages(data, "XY1234", packages=SOIC8) == [2, 3]
 
 
 def family(*pages):
@@ -89,67 +111,55 @@ def family(*pages):
     return pdf([plain("Features"), t, t, t, *pages])
 
 
-def test_another_variants_drawing_with_the_same_pin_numbers_goes_along():
-    other = ["VIN", "EN", "MODE", "GND", "SENSE", "PG", "SS", "SWOUT"]
-    data = family(drawn(title="Pinout"), drawn(other, title="Pinout"))
-    assert PD.pages(data, "XY1234", packages=["LQFP-8"]) == [2, 3, 4]
-    assert {5, 6} <= set(PD.pages(data, "XY1234", packages=["LQFP-8"], pins=PINS))
-    # the symbol under check may be the other variant's: this part's own drawing is still shown beside it
-    assert {5, 6} <= set(PD.pages(data, "XY1234", packages=["LQFP-8"],
-                                  pins=[(str(i), n) for i, n in enumerate(other, 1)]))
+def test_every_variants_drawing_goes_along():
+    data = family(drawn(title="Pinout"), drawn(SISTER, title="Pinout"))
+    assert PD.pages(data, "XY1234", packages=["LQFP-8"])[1:] == [5, 6]
 
 
 def test_more_variants_than_pages_leave_the_choice_unchanged():
-    vary = [NAMES] + [[f"{n}{k}" if i in (1, 2) else n for i, n in enumerate(NAMES)] for k in "XYZ"]
-    data = family(*(drawn(v, title="Pinout") for v in vary))
-    assert PD.pages(data, "XY1234", packages=["LQFP-8"], pins=PINS) == [2, 3, 4]
+    data = family(*(drawn(title="Pinout") for _ in range(4)))
+    assert PD.pages(data, "XY1234", packages=["LQFP-8"]) == [2, 3, 4]
 
 
-def test_a_caption_with_the_parts_own_number_when_the_drawing_has_no_words():
+def test_captions_when_the_drawing_has_no_words():
     cap = lambda s: [("PIN CONFIGURATIONS", 60, 740), (f"Figure 8. {s} Pin Configuration", 60, 400)]
-    text = lambda s: "\n".join(t for t, _, _ in cap(s))
-    assert PD.captioned(text("XY1234"), "XY1234") and PD.captioned(text("XY1234"), "XY1234BSTZ")
-    assert not PD.captioned(text("XY1234-4"), "XY1234")
-    assert not PD.captioned("XY1234 pin configuration", "XY1234")
-    data = family(cap("XY1234-4"), cap("XY1234"))
-    assert 6 in PD.pages(data, "XY1234", packages=["LQFP-8"], pins=PINS)
+    look = PD.Pages(family(cap("XY1234-4"), cap("XY1234")), "XY1234BSTZ", ["LQFP-8"])
+    assert (look.level(5), look.level(6)) == (2, 4)
+    assert 6 in PD.pages(look.data, "XY1234BSTZ", packages=["LQFP-8"], look=look)
+    look = PD.Pages(pdf([plain("Figure 22. 44-pin LQFP package"), plain("Figure 23. 32-pin LQFP package"),
+                         plain("Figure 24. 44-pin QFN package"), plain("Figure 9. 44-pin LQFP package outline dimensions")]),
+                    "XY1234", ["LQFP-44_10x10mm_P0.8mm"])
+    assert [look.level(p) for p in (1, 2, 3, 4)] == [4, 0, 0, 0]
 
 
-def test_a_wide_outline_whose_numbers_are_not_1_to_n():
-    """An optocoupler in a 16-lead body with pins left out, drawn as its functional diagram."""
-    nums, names = ["1", "2", "3", "6", "7", "8"], ["NC", "ANODE", "CATHODE", "VEE", "VOUT", "VCC"]
-    page = [("Functional Diagram", 300, 660)]
-    for i, (k, n) in enumerate(zip(nums, names)):
-        x, y = (300, 600 - 20 * i) if i < 3 else (408, 600 - 20 * (5 - i))
-        page += [(k, x, y), (n, x - 50 if i < 3 else x + 15, y)]
-    data = pdf([page, OUTLINE])
-    assert PD.pages(data, "XY1234") == [2]
-    assert PD.pages(data, "XY1234", pins=list(zip(nums, names))) == [1, 2]
+def test_headings_and_what_is_none():
+    for t in ("PIN CONFIGURATIONABSOLUTE MAXIMUM RATINGS", "Terminal Assignments", "Lead Configuration", "5. Pinning information",
+              "Figure 3. Pin configuration of the XY1234", "Connection Diagram", "Package/Order Information", "Signal Assignment",
+              "pin conFiguraTion"):
+        assert PD.titles(t, PD.PIN_TITLE), t
+    assert PD.titles("D PACKAGE\u25a1(TOP\u25a1VIEW)", PD.VIEW)
+    for t in ("See Pin Configuration and Functions", "the pin configuration is given below", "Table 4. Pin assignment",
+              "Connect the output as the Pin Configuration shows on the page before, and keep the loop area as small as can be"):
+        assert not PD.titles(t, PD.PIN_TITLE), t
 
 
-def test_a_pin_tables_column_is_no_outline():
-    words = [(t, x, y) for t, x, y in table()[1:]]
-    assert PD.drawn_share(words, PINS, PD.pin_words(PINS)) is None
-    assert PD.drawn_share(drawn()[1:], PINS, PD.pin_words(PINS)) == 1.0
+def test_the_pin_count_is_the_packages():
+    assert PD.package_counts(["LQFP-64_10x10mm_P0.5mm", "", "SOT-23-5"]) == {64, 5}
+    assert PD.package_counts(["SOT-23", "TO-220", None, ""]) == set()
 
 
-def test_the_check_gives_the_choice_the_symbols_pins():
-    seen, old = {}, PD.pages
-
-    def stop(data, part=None, **k):
-        seen.update(k)
-        raise RuntimeError("stop")
-    PD.pages = stop
-    try:
-        PD.confirm(None, {"data": b"x", "part": "XY1234"}, {"symbol": {"pins": [{"num": "1", "name": "VIN"}]}}, "other", ["SOIC-8"])
-    except RuntimeError:
-        pass
-    finally:
-        PD.pages = old
-    assert seen == {"packages": ["SOIC-8"], "pins": [("1", "VIN")]}
+def test_no_pattern_is_slow():
+    for s in ("." * 25000, "." * 25000 + "x", ". " * 12000 + "x", "." * 8 + " " * 25000 + "x", "1" * 25000, "Fig 1" + ".1" * 12000,
+              "SOP8 " * 100 + "x", "SOP8 SOP14 SOP16 SOP20 SOP24 SOP28 SSOP20 SSOP24 SSOP28 TSSOP20 TSSOP24 QFN32 QFN48 LQFP64",
+              "pin" + " -" * 12000, "pin configuration\n" * 2000):
+        look = PD.Pages(b"", "XY1234", SOIC8)
+        look.texts = [s]
+        t = time.time()
+        look.level(1), PD.mechanical(s), PD.contents_page(s), PD.titles(s, PD.LOOSE_TITLE)
+        assert time.time() - t < 0.5, (s[:30], time.time() - t)
 
 
-# ---------------- the symbol under check must not steer the choice to a drawing that agrees with its own mistake
+# ---------------- a sister part's symbol, and a read that reports the sister's drawing (the worst case)
 
 SISTER = ["VIN", "EN", "MODE", "GND", "SENSE", "PG", "SS", "SWOUT"]           # the family's other part
 
@@ -172,77 +182,59 @@ def ask(data, names, packages=("SOIC-8",)):
     return PD.confirm(Reader(), {"data": data, "part": "XY1234"}, {"symbol": {"pins": pins}}, "other", list(packages))
 
 
-def test_the_right_symbol_is_confirmed_on_the_page_its_names_found():
+def held(own, names=SISTER, **k):
+    v = ask(family(drawn(names, title="Pinout"), *own), names, **k)
+    assert v["status"] == "unchecked", (own, v)
+    return v
+
+
+def test_the_only_pinout_of_the_pdf_confirms():
     v = ask(family(drawn(title="Pinout")), NAMES)
     assert v["status"] == "agreed" and 5 in v["pages"], v
 
 
-def test_an_untitled_drawing_of_this_part_stops_the_sisters_symbol():
-    data = family(drawn(SISTER, title="Pinout"), drawn(title="XY1234 in LQFP8"))
-    v = ask(data, SISTER)
-    assert 5 in v["pages"] and v["status"] == "unchecked" and "second pinout" in v["why"], v
+def test_two_drawings_are_no_agreement_whatever_their_names():
+    held([drawn(title="Pinout")])
+    held([drawn(title="XY1234 in LQFP8")])                               # no title it knows
+    held([drawn(["Vin", "Enable", "Sync", "Ground", "Feedback", "Comp", "Boot", "Switch"], title="XY1234")])
+    for a, b in (("NC", "Vout"), ("NC", ""), ("OUT", "/OUT"), ("ADJ", "FB")):       # one pin apart
+        one = lambda x: [*NAMES[:4], x, *NAMES[5:]]
+        held([drawn(one(b), title="XY1234")], one(a))
 
 
-def test_a_drawing_with_no_words_stops_the_sisters_symbol():
-    data = family(drawn(SISTER, title="Pinout"), [("Figure 3. XY1234 Pin Configuration", 60, 400)])
-    v = ask(data, SISTER)
-    assert v["status"] == "unchecked" and "page 6" in v["why"], v
+def test_a_heading_with_no_drawing_in_the_text_is_no_agreement():
+    for h in ("D PACKAGE (TOP VIEW)", "Terminal Configuration", "Lead Configuration", "Package/Order Information",
+              "XY1234 Top View", "Simplified Outline and Symbol", "Signal Assignment", "Connection Diagram", "Pin Descriptions",
+              "5 Pin Configuration and Functions", "Figure 3. Pin configuration of the XY1234"):
+        held([plain(h)])
+    held([plain("PIN CONFIGURATION")] * 3)                               # (once taken for a running header)
+    v = ask(family(drawn(SISTER, title="Pinout") + [("Figure 2. XY1234 Pin Configuration", 60, 300)]), SISTER)
+    assert v["status"] == "unchecked" and "more than one pinout heading" in v["why"], v
 
 
-def test_a_drawing_whose_numbers_are_no_text_stops_the_sisters_symbol():
-    names_only = [(n, 100, 500 - 14 * i) for i, n in enumerate(NAMES)] + [("the quick brown fox " * 5, 60, 300 - 9 * i) for i in range(4)]
-    data = family(drawn(SISTER, title="Pinout"), [("XY1234 Pin Configuration", 60, 700)] + names_only)
-    v = ask(data, SISTER)
-    assert v["status"] == "unchecked" and "page 6" in v["why"], v
-    # the heading of another package's drawing is no doubt about this one
-    other = family(drawn(title="Pinout"), [("Figure 9. XY1234 48-pin QFN pinout diagram", 60, 700)] + names_only)
-    assert ask(other, NAMES)["status"] == "agreed"
+def test_with_no_pin_count_in_the_packages_name_any_outline_counts():
+    v = held([drawn([*NAMES, "PG", "SS"], title="XY1234")], packages=[""])
+    assert "page 6" in v["why"], v
+    assert PD.any_outlines(PD.page_words(pdf([drawn()]), 1)) and not PD.any_outlines(PD.page_words(pdf([table()]), 1))
 
 
-def test_a_discretes_agreement_must_stand_in_the_text():
-    pins = [("1", "G"), ("2", "S"), ("3", "D")]
-    data = pdf([plain("Pinning information of the device"), plain("Notes")])
-    assert "names by their pin numbers" in PD.rival(data, pins, "mosfet", [1])
-    assert PD.rival(data, pins, "other", [1]) is None                        # judge() places an IC's names itself
+def test_a_long_pdf_is_not_searched_to_its_end():
+    assert "first 80 pages" in held([*[plain("x")] * 79, drawn(title="Pinout")])["why"]
 
 
-def test_one_pin_of_another_name_is_a_second_pinout():
-    adjustable = [*NAMES[:4], "NC", *NAMES[5:]]                              # the fixed version's pin 5 is no FB
-    for title in ("Pinout", "Fixed output"):
-        v = ask(family(drawn(adjustable, title="Pinout"), drawn(title=title)), adjustable)
-        assert v["status"] == "unchecked", (title, v)
-    assert PD.rival(family(drawn(adjustable), drawn()), [(str(i), s) for i, s in enumerate(adjustable, 1)])
-
-
-def test_both_drawings_sent_are_no_agreement_either():
-    data = family(drawn(title="Pinout"), drawn(SISTER, title="Pinout"))
-    for names in (NAMES, SISTER):
-        v = ask(data, names)
-        assert {5, 6} <= set(v["pages"]) and v["status"] == "unchecked", v
-
-
-def test_the_parts_own_circuit_and_a_running_header_are_no_second_pinout():
-    head = [("Pinout", 60, 760)]
-    data = family(head + drawn(title="Pinout diagram"), head + drawn(title="Typical Application"), head + table(),
-                  head + plain("Notes"))
-    v = ask(data, NAMES)
-    assert v["status"] == "agreed", v
-
-
-def test_a_choice_the_names_did_not_change_is_judged_as_before():
+def test_a_choice_that_did_not_change_is_judged_as_before():
     data = pdf([drawn(title="PIN CONFIGURATION, TOP VIEW"), drawn(SISTER, title="XY1235"), plain("Notes")])
-    assert PD.pages(data, "XY1234", pins=PINS) == PD.pages(data, "XY1234")
     assert ask(data, NAMES)["status"] == "agreed"
 
 
 def test_a_search_that_breaks_confirms_nothing():
-    old = PD.rival
+    old = PD.not_alone
 
     def broken(*a):
         raise ValueError("no")
-    PD.rival = broken
+    PD.not_alone = broken
     try:
         v = ask(family(drawn(title="Pinout")), NAMES)
     finally:
-        PD.rival = old
+        PD.not_alone = old
     assert v["status"] == "unchecked" and "could not be searched" in v["why"], v

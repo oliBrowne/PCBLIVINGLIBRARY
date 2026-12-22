@@ -238,11 +238,10 @@ a minor release may change command-line options and file formats.
   net (GND, VSS, VOUT) keeps its symbol pin even when the read types it no-connect.
 - A DIP read that says it could not read a pin ("pin 6 omitted: could not read its name") is no longer taken for a DIP
   with that place left out: it stays a failed read.
-- The second look at a pinout drawing gets the page with the drawing: a page that draws the symbol's pins is now sent
-  when none of the pages picked by their words does. Because the
-  symbol's own pin names help to find that page, an agreement on it releases the part only when nothing in the PDF may
-  be a second pinout: no other drawing with the same pin numbers and another name by any pin (a family's sister part,
-  another package), and no page headed as a pinout whose drawing the text does not show. Otherwise the part is held.
+- The second look at a pinout drawing is sent the page with the drawing more often: rows of dots in a ratings table are
+  no longer taken for a table of contents, and a page is found by its pinout heading or caption and by the package's pin
+  numbers standing round an outline. The names in the symbol under check are never used to find it. When the choice of
+  pages changed, an agreement releases the part only if no other page of the PDF may draw a pinout; else it stays held.
 
 ## [0.4.2] - 2026-12-21
 
