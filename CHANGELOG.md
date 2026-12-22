@@ -106,10 +106,13 @@ a minor release may change command-line options and file formats.
   with a good part that has just that wrong, or says which other test covers it.
 - **A held part leaves by no way.** The files of a librarian run leave only through the run's own `plan.json`, in every
   command, on the page and over MCP. `altium-pkg` on a run's folder or its `models/` packs that plan: held parts stay out
-  and are listed with the reason. `altium365 plan --models` is for your own libraries; on a run or a copy of its files it
-  names the push command, and its `--unchecked` is gone. Library files ecadlib wrote that no run vouches for (older plans,
-  copies) are held until you release the part by name: `ecadlib release-check PLAN --allow PART --reason "why"`. An
-  Altium 365 release needs a librarian run for the BOM.
+  and are listed with the reason. `altium365 plan --models` is for your own libraries; on a run it names the push command,
+  and its `--unchecked` is gone. Library files ecadlib wrote that no run vouches for (older plans, copies) are held until
+  you release the part by name: `ecadlib release-check PLAN --allow PART --reason "why"`. An Altium 365 release needs a
+  librarian run for the BOM. `kicad-pcm` names the parts it leaves out and writes no empty package.
+- A part that is in Altium 365 and fails the release check now gets nothing there any more, no parameter update either,
+  and the push says that the version released before is still there. `ecadlib review` also names ready parts that fail
+  the check as it is now, and parts that wait for sign-off.
 - **`dblib-sync` changes only its own cells in the parts workbook.** Your sheets, columns, notes, pictures, formulas and
   labels stay as they are (the whole workbook used to be written anew). A part that changes category takes your cells
   along, and a dated copy is kept before text of yours is written over.

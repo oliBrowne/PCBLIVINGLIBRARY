@@ -1634,7 +1634,8 @@ class Workspace:
         sent = ("release", "new_revision", "update_parameters")
         return {"workspace": url, "parts": [{"name": r["name"], "action": r["action"]} for r in rows if r["action"] in sent],
                 "left_out": [{"name": r["name"], "why": "already there and up to date" if r["action"] == "up_to_date" else
-                              str(r.get("detail") or r["action"])} for r in rows if r["action"] not in sent] +
+                              "; ".join(filter(None, (str(r.get("detail") or r["action"]), r.get("still_there"))))}
+                             for r in rows if r["action"] not in sent] +
                             [{"name": n, "why": "its name holds a hidden character or is too long to show: correct it in the BOM"}
                              for n in odd],
                 "there": [r["name"] for r in rows if r["action"] == "up_to_date"],

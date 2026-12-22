@@ -388,13 +388,8 @@ def replace_action(src_data, dst, overwrite_edits=False, save=True):
 
 def keep_copy(lib, today=None):
     """A dated copy of a library beside it (<file>.<date>.bak, which neither Altium nor ecadlib reads) -> its path."""
-    import datetime, shutil
-    lib, n = Path(lib), 1
-    day = (today or datetime.date.today()).isoformat()
-    while (to := lib.with_name(f"{lib.name}.{day}{f'-{n}' if n > 1 else ''}.bak")).exists():
-        n += 1
-    shutil.copy2(lib, to)
-    return to
+    from .fsutil import dated_copy
+    return dated_copy(lib, lambda day, n: f"{Path(lib).name}.{day}{f'-{n}' if n > 1 else ''}.bak", today)
 
 
 EDITED_NOTE = ("changed in Altium since ecadlib last built it: left as it is (dblib-sync --overwrite-edits, "
@@ -968,6 +963,9 @@ def main(argv=None):
             print(f"  kept {rel}: {EDITED_NOTE}")
         for rel, (_, why) in stays.items():
             print(f"  left out {rel.as_posix()}: {why}")
+        if not plan and rep["libraries"] and not any(Path(a.folder).glob("*_sync.json")) and not (Path(a.folder) / "altium_pkg.json").is_file():
+            print("  note: no plan.json, DbLib or package says whose files these are (a copy of a librarian run's models/ holds "
+                  "its held parts too), so nothing says which of these parts are released")
         for cmd, what in HO.next_steps(plan, [st for st, _ in stays.values()]):
             print(f"  next: {cmd}   {what}")
         print(f"In Altium: File > Open {Path(rep['out']) / PROJECT}, then File > Run Script > BuildLibrariesInAltium")

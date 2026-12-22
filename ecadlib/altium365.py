@@ -959,8 +959,9 @@ def push(items, client, ws, dry_run=False, note="ecadlib sync", policy=None, rul
     published to this workspace; a released change to the symbol / footprint / 3D model then goes up as a new
     component revision (push_revision), a held change sends nothing new, and every push is recorded.
     Files go up only for parts that pass the release check run here, on the files as they are
-    (release_check.publish_problems): the plan's `ready` is not taken on trust. A parameter update of a part
-    already in the workspace sends no files and is not re-checked; a `held` part gets nothing.
+    (release_check.publish_problems): the plan's `ready` is not taken on trust. A part that is held or fails that check
+    now gets nothing, no parameter update either, also when it is in the workspace: the version released before stays
+    there, and its result says so (still_there). A part without model files still gets its parameters updated.
     Several plan folders may push the same part (R-FX15-3, as dblib-sync's rows): which ones did is kept beside them
     (change_gate.publishers_file). A new revision of a component another plan folder released waits until that plan's
     released revision is the same drawings (it signed the change off too); a component that already holds this
@@ -1105,6 +1106,8 @@ def push(items, client, ws, dry_run=False, note="ecadlib sync", policy=None, rul
                     sent_models.update({k: (d, it["name"], head["revision"]) for k, d in (res.get("models") or {}).items()})
             elif existing and it.get("status", "ready") not in RC.PUBLISHABLE:   # draft, needs_review, a typo: no
                 recheck(res, why or [f"status: {it.get('status')!r} is not ready"])   # parameter update (as the dry run)
+            elif existing and why and any((it.get(k) or {}).get("file") for k in ("symbol", "footprint")):
+                recheck(res, why)
             elif existing and not pub and _maybe_other(existing, it["name"], rules):
                 res["action"], res["detail"] = "skip", (
                     f"the workspace has {existing.get('name')}, which may be a revision of {it['name']} or another "
@@ -1224,6 +1227,9 @@ def push(items, client, ws, dry_run=False, note="ecadlib sync", policy=None, rul
             res["sim_model"] = (f"{sim['type']} link {sim['model_name']} travels inside the .SchLib; the model file "
                                 f"{sim.get('file') or '(none: built-in)'} is not uploaded (Nexar has no simulation-model input)")
         results.append(res)
+    for res in results if lg else ():          # held now, sent before: said, as every sync and package says it
+        if res["action"] == "skip" and _published(lg, res["name"], target):
+            res["still_there"] = "the version released before is still in the workspace, where it can be placed"
     if lg and not dry_run and rehearse is None:    # what went up, per part, at which ledger revision
         from . import change_gate as CG
         # an in-place result (up_to_date / update_parameters) proves nothing about the drawings: it is recorded only
@@ -1267,7 +1273,7 @@ def explain(r):
                    f"ledger revision r{d.get('ledger_revision')}"
                    + (f" (released as new items {', '.join(n for n in d['model_item_names'] if n)}: the names were "
                       "taken)" if d.get("model_item_names") else ""))
-    for k in ("unpublished", "adopted", "change"):
+    for k in ("unpublished", "adopted", "change", "still_there"):
         if r.get(k):
             out.append(str(r[k]))
     return out

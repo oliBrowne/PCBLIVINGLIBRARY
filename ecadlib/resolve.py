@@ -402,7 +402,7 @@ def _name_scores(item, kind, src):
         t = norm_mpn(str(t or "").split(":")[-1])                       # land itself, whole or with a word after it (..._custom)
         n = next((n for n in range(len(t), 11, -1) if "=" + t[:n] in by and not (t[n - 1:n].isdigit() and t[n:n + 1].isdigit())), 0)
         lands |= by["=" + t[:n]] if n and (kind == "footprint" or n == len(t)) else set()
-    at = set().union(lands, *(by.get(_runs(t)[0], ()) for t, _ in numbers), *(by.get("w:" + w, ()) for w in words),
+    at = set().union(lands, *(by.get((_runs(t) or [""])[0], ()) for t, _ in numbers), *(by.get("w:" + w, ()) for w in words),
                      *(by.get("p:" + p, ()) for p in pkgs), *(by.get(g, ()) for g in grids or pitch if cls == "J"))
     at |= {i for r in named for i in by.get((_runs(r.split(":")[-1]) or [""])[0], ()) if rows[i][0] == r}
     out, best = {}, 0
@@ -431,7 +431,8 @@ def _name_scores(item, kind, src):
                                                                                 for w in yes):       # own words, no number
             if kind == "symbol" and all(re.fullmatch(r"GND\d+", w) for w in no) or c == cls == "J" and len(yes) >= 3:
                 s, why = s + 5 + len(yes) / 2 - len(no), why + ["the BOM line says " + " ".join(yes)]
-        if not s and kind == "footprint" and len(yes) > 1 and not no and any(re.search(r"[A-Za-z]{3}", w) for w in yes):
+        if not s and kind == "footprint" and len(yes) > 1 and not no and any(re.search(r"[A-Za-z]{3}", w) for w in yes) \
+                and (c == cls or re.search(rf"(?i)\b{re.escape(name.split('_')[0])}\b", line)):  # (no D_1206 for Fuse_1206)
             s, why = 5 + len(yes) / 2, ["the BOM line says " + " ".join(yes)]          # (every word: Heatsink_38x38mm)
         have = {k: v for k, v in (("grid", {f"{int(x)}x{int(y)}" for x, y in GRID.findall(name)} if c == "J" else ()),
                                   ("pitch", mm(name))) if v}

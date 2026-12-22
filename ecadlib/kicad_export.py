@@ -1793,7 +1793,7 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
 def print_result(rep, out, plan, t=None, installing=False, can_install=True):
     """Terminal view of an export: a row per part (-v: with the conversion notes), skipped parts with the reason in
     plain words, errors, then the summary (what was written, how to add it in KiCad)."""
-    from . import messages as M, term as TM
+    from . import held_out as HO, messages as M, term as TM
     t = t or TM.Term()
     rows = []
     for r in rep["parts"]:
@@ -1815,7 +1815,7 @@ def print_result(rep, out, plan, t=None, installing=False, can_install=True):
         t.err.error("kicad-export", M.clean(str(e)), "run again with -v to see which part; --debug for details")
     steps = sum(1 for v in rep["models"].values() if v)
     lib = rep["library"]
-    waiting = [s for s in rep["skipped"] if str(s["why"]).startswith("awaiting_approval")]
+    waiting = [s for s in rep["skipped"] if HO.status_of(s) == "awaiting_approval"]
     kept = {k.get("part") for k in rep.get("kept") or [] if isinstance(k, dict)}
     held = [s for s in rep["skipped"] if s not in waiting and s["part"] not in kept]
     waiting = [s for s in waiting if s["part"] not in kept]
@@ -1836,7 +1836,7 @@ def print_result(rep, out, plan, t=None, installing=False, can_install=True):
               + ([(f"ecadlib kicad-export {q(plan)} -o {q(out)} --name {q(lib)} --install",   # never while --install
                    "or into KiCad itself, for every project (close KiCad first; add any other options you exported "
                    "with)")] if can_install and not installing else [])                     # would be skipped
-              + ([(f"ecadlib review {q(plan)}", "the held parts")] if rep["skipped"] else [])
+              + HO.next_steps(plan, [HO.status_of(s) for s in rep["skipped"]])
               + ([(f"ecadlib part status {q(plan)}", f"{M.plural(len(rep['held_changes']), 'held change')} waiting for "
                    "a person (exit code 1 until then)")] if rep.get("held_changes") else [])
               + [(f"ecadlib parity {q(plan)} --kicad {q(out)}", "check KiCad and Altium agree, part by part")])

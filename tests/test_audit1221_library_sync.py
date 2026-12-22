@@ -1289,6 +1289,48 @@ def test_x10_a_damaged_workbook_or_record_is_named_with_what_to_do(tmp_path):
 
 # ---------------------------------------------------------------- X12: a damaged released copy
 @lite
+def test_x10_a_workbook_with_a_password_is_not_called_damaged(tmp_path):
+    """Review 6 (B, F8): "it is damaged, restore it from a backup" for a workbook Excel opens after asking for its password."""
+    from ecadlib import fsutil as FS
+    lib = tmp_path / "lib"
+    _models(tmp_path)
+    plan = _plan(tmp_path, [CAP()])
+    S.sync(plan, lib)
+    locked = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\0" * 2000             # what Excel writes for an encrypted .xlsx
+    (lib / "ecadlib.xlsx").write_bytes(locked)
+    try:
+        S.sync(plan, lib)
+        raise AssertionError("synced into a workbook it cannot read")
+    except FS.StateError as e:
+        assert "password" in str(e) and "without a password" in e.hint and "damaged" not in str(e) + e.hint, (str(e), e.hint)
+    assert (lib / "ecadlib.xlsx").read_bytes() == locked
+
+
+@lite
+def test_a_dated_copy_cut_short_by_a_full_disk_does_not_stay(tmp_path, monkeypatch):
+    """Review 6 (B, F9): "ecadlib before 2026-12-22.xlsx" with the first half of the workbook in it looked like a good copy."""
+    import errno
+    from ecadlib import altium_native as AN, fsutil as FS, xlsx_edit as XE
+    book, lib = tmp_path / "ecadlib.xlsx", tmp_path / "R.PcbLib"
+    for f in (book, lib):
+        f.write_bytes(b"x" * 1000)
+    kept = [keep(f) for keep, f in ((XE.keep_copy, book), (AN.keep_copy, lib), (XE.keep_copy, book))]
+    assert [k.read_bytes() for k in kept] == [b"x" * 1000] * 3 and len({k.name for k in kept}) == 3, kept
+    there = sorted(p.name for p in tmp_path.iterdir())
+
+    def full(fd):
+        raise OSError(errno.ENOSPC, "No space left on device")
+    monkeypatch.setattr(FS.os, "fsync", full)
+    for keep, f in ((XE.keep_copy, book), (AN.keep_copy, lib)):
+        try:
+            keep(f)
+            raise AssertionError(f"{f.name}: a copy was made on a full disk")
+        except OSError as e:
+            assert e.errno == errno.ENOSPC
+    assert sorted(p.name for p in tmp_path.iterdir()) == there
+
+
+@lite
 def test_x12_a_damaged_released_copy_is_never_written_over_the_library_file(tmp_path):
     from ecadlib import altium_lib as AL, ledger as LG
     d, lib = tmp_path, tmp_path / "lib"
