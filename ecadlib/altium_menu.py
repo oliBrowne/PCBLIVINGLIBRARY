@@ -1701,7 +1701,8 @@ def open_file(cfg, path, opener=None):
 
 def probe_ui(port, host="127.0.0.1", timeout=1.5):
     """What answers on the port: ("ecadlib", workspace) | ("ecadlib-team", None) | ("other", None) | (None, None).
-    "ecadlib-team": an ecadlib this user has no key for (ecadlib.ui.access): another account's, on a shared computer."""
+    "ecadlib-team": an ecadlib this user has no key for (ecadlib.ui.access): another account's, on a shared computer.
+    ecadlib never answers without a key, so what does is another program, whatever it says (audit 2026-12-21, SEC-20)."""
     import urllib.request, urllib.error
     from .ui import access as AC
     head = AC.header_for(port)                              # this user's own running ecadlib: its key is on file
@@ -1710,7 +1711,7 @@ def probe_ui(port, host="127.0.0.1", timeout=1.5):
         req = urllib.request.Request(f"http://{host}:{port}/api/info", headers=head)
         with direct.open(req, timeout=timeout) as r:
             data = json.loads(r.read().decode("utf-8"))
-        return ("ecadlib", data.get("workspace")) if isinstance(data, dict) and "workspace" in data else ("other", None)
+        return ("ecadlib", data.get("workspace")) if head and isinstance(data, dict) and "workspace" in data else ("other", None)
     except urllib.error.HTTPError as e:
         if e.code == 401 and AC.header_for(port) != head:   # it was just starting: its key is on file only now
             return probe_ui(port, host, timeout)

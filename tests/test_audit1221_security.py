@@ -511,3 +511,31 @@ def test_nothing_that_carries_a_secret_follows_a_redirect(tmp_path, monkeypatch)
             # nothing secret in it: followed as before
             assert web.get(home + "/part").ok and len(sent) == 1 and "SECRET" not in sent[0][1]
             assert U.GitLab().head("kicad-symbols", "a.kicad_sym") is not None and len(sent) == 2
+
+
+# ------------------------------------------------------------------ SEC-20: a stranger's program on ecadlib's port
+@lite
+def test_a_program_that_only_answers_like_ecadlib_is_another_program(tmp_path, monkeypatch):
+    """Whatever answered /api/info with a "workspace" was taken for the person's own ecadlib: `ecadlib start` and the menus
+    then opened its page, which could ask for an API key. ecadlib's own has a key on file for its port."""
+    from ecadlib import altium_menu as AM, launcher as LA
+    from ecadlib.ui import access as AC
+
+    class Fake(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            out = json.dumps({"workspace": str(tmp_path / "ws")}).encode()
+            self.send_response(200), self.send_header("content-length", str(len(out))), self.end_headers(), self.wfile.write(out)
+
+        def log_message(self, *a):
+            pass
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Fake)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    port, opened = srv.server_address[1], []
+    try:
+        assert AC.header_for(port) == {} and AM.probe_ui(port) == ("other", None)
+        assert LA.free_port(port)[0] != port and LA.free_port(port)[1] is None          # `ecadlib start` takes a port of its own
+        r = AM.open_queue({"port": port, "workspace": tmp_path / "ws"}, opener=opened.append)
+        assert r["status"] == "error" and "another program" in r["message"] and r["fix"] and not opened, r
+    finally:
+        srv.shutdown()
+        srv.server_close()
