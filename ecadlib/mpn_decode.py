@@ -273,6 +273,58 @@ def worse_than_line(line, part, kind, who):
     return ""
 
 
+# a package or mounting word a Value adds to a part's name ('XC6203-SOT-89-3', 'LM2596-SMD', 'TP4056-ESOP8')
+_PACKAGE_TAIL = re.compile(r"(?i)[-./ ]+(?:SM[DT]|THT|[A-Z]{0,3}DIP|[A-Z]{0,2}SOP|SOIC|SO|SOT|SOD|SC|TO|[A-Z]{0,2}QF[NP]|[A-Z]?DFN|"
+                           r"[A-Z]{0,2}BGA)(?:[- ]?\d+)*(?![A-Za-z\d])")
+
+
+def _part_code(text):
+    """True for a cell that is one maker's part number by its shape: one word of letters and digits, no underscore
+    (KiCad's and EAGLE's names have them), with a piece that mixes both and is no value, rating or package."""
+    from . import bom_triage as T
+    text = str(text or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9][-A-Za-z0-9./+#,()]{3,}", text) or T.KICAD_GENERIC.fullmatch(text) or T._spec_token(text) \
+            or T._package_word(text) or T.parse_value(text) is not None:
+        return False
+    value = T._VALUE_ONLY.match(text)                             # '10uF25V', '4R7M-0630'; but 74HC14 is no 74 henry
+    if value and not re.match(r"(?!(?i:hz|ohm)|[A-Za-z]+\d{4}(?![A-Za-z\d]))[A-Za-z]{1,3}\d{2}", text[value.end():]):
+        return False
+    mixed = lambda t: (n := len(re.findall(r"\d", t))) >= 2 and len(re.findall(r"[A-Za-z]", t)) >= (1 if n > 2 else 2)
+    return any(mixed(t) and not T._spec_token(t) and not re.match(r"(?i)\d+x\d", t)       # SS34, 2N7002, B140
+               for t in re.split(r"[-/+#,()]+", _PACKAGE_TAIL.sub("", text)))
+
+
+def two_parts(value, mpn):
+    """True when the Value and the part number cell each hold a part number and they are two parts (audit 2026-12-21,
+    P1b: AO3400A with the Value SI2318CDS, AMS1117-3.3 with AMS1117-5.0). One part: one in the other
+    (74HC595 / SN74HC595DR), KiCad's x for any letters (STM32F407VETx), or every piece of one in the other in its order
+    (LM1117-3.3 / LM1117IMPX-3.3/NOPB); a package word or a plain word of three letters or more says nothing."""
+    if not _part_code(value) or not _part_code(mpn):
+        return False
+    flat = lambda s: re.sub(r"[^A-Z0-9]", "", str(s).upper())
+    a, b = _PACKAGE_TAIL.sub("", str(value).strip()), re.sub(r"^\d{2,3}-(?=.{6})", "", str(mpn).strip())     # Mouser's 603-...
+    bare = lambda s: flat(re.sub(r"\([^()]*\)", "", str(s)))                      # XT30PB(2+2)-M / XT30(2+2)PB-M.G.B
+    if any(f(a) in f(mpn) or f(b) in f(value) for f in (flat, bare)):
+        return False
+    if "x" in a and re.search("".join("[A-Z0-9]{0,4}" if c == "x" and i else re.escape(c.upper())
+                                      for i, c in enumerate(re.sub(r"[^A-Za-z0-9]", "", a))), flat(b)):
+        return False
+
+    def in_order(p, q):
+        q, at = flat(q), 0
+        for t in re.split(r"[^A-Za-z0-9.]+", p):
+            t = re.sub(r"(?i)^(\d+)v(\d+)$", r"\1.\2", t)                        # 3V3 is 3.3
+            t = flat(re.sub(r"(?i)^(\d+(?:\.\d+)?)(?:v|[kmg]?hz)$", r"\1", t))
+            if t.isalpha() and len(t) >= 3 and t not in q:
+                continue
+            k = q.find(t, at)
+            if k < 0:
+                return False
+            at = k + len(t)
+        return True
+    return not in_order(a, b) and not in_order(b, a)
+
+
 def _hold(ln, text):
     ln["bom_hold"] = f"{ln['bom_hold']}; {text}" if ln.get("bom_hold") else text
 
@@ -281,12 +333,16 @@ def fill_lines(lines):
     """For each BOM line whose part number decode() reads, on a designator of that kind (R1 for a resistor code, C1 for
     a capacitor's): an empty Value is filled with the value the part number states (ln['value_from_mpn'] records the
     series), and a Value that names another value is held (ln['bom_hold']), since one of the two is a slip, as is a
-    line that asks for a better part than the number is (worse_than_line). A Value that reads as no value of the kind ('104', a rating) is left to the release check. -> the number of lines filled."""
+    line that asks for a better part than the number is (worse_than_line). A line of any kind whose Value is another
+    part's number is held too (two_parts). A Value that reads as no value of the kind ('104', a rating) is left to the release check. -> the number of lines filled."""
     from . import release_check as RC
     from .librarian import passive_value
     filled = 0
     for ln in lines:
         mpn = str(ln.get("mpn") or "").strip()
+        if two_parts(ln.get("value"), mpn):
+            _hold(ln, f"Value {str(ln['value']).strip()} and the part number {mpn} name two different parts: check which of "
+                      "the two the line is, then fix the BOM line")
         d = decode(mpn) if mpn else None
         if not d:
             continue

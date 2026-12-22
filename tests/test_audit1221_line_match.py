@@ -235,3 +235,32 @@ def test_a_part_search_that_names_the_value_leaves_no_such_note():
     assert L.value_unchecked(item, {"found": {}}, line)
     assert L.value_unchecked(item, {"found": {"description": ("CAP CER 10UF 10V X7R 0402", "DigiKey part data")}}, line) is None
     assert L.value_unchecked(_item("ICs", "LM358", "LM358DR"), {"found": {}}, line) is None
+
+
+# --------------------------------------------- P1b / BOM-8: the Value and the part number cell name two different parts
+
+def test_a_value_that_is_another_part_is_held_and_both_are_named():
+    for value, mpn in (("SI2318CDS", "AO3400A"), ("AMS1117-5.0", "AMS1117-3.3"), ("BC857", "BC847"), ("SMAJ24A", "SMAJ12A"),
+                       ("XC6220B331MR", "AP2112K-3.3"), ("BSS84", "2N7002"), ("AO3401A", "AO3400A"), ("2SC2712", "MMBT3904"),
+                       ("NCP18WF104F03RC", "NCP18XH103F03RB"), ("103KT1608T-1P", "NCU18XH103F60RB"), ("FDN340P", "AO3401A"),
+                       ("SN74LVC2G241DCUR", "SN74LVC2G241YZPR"), ("LTC6255IDC#TRMPBF", "LTC6255CS6#TRMPBF"), ("SS14", "B140-13-F"),
+                       ("STM32F103CBT6", "STM32F103C8T6"), ("BSS138", "2N7002,215"), ("74HC14", "74HCT14D"), ("TSOP343xx", "TSOP4838")):
+        s = _hold(designator="Q1", value=value, mpn=mpn)
+        assert "two different parts" in s and value in s and mpn in s, (value, mpn, s)
+
+
+def test_a_short_form_a_symbol_name_or_a_function_is_the_same_part():
+    for value, mpn in (("AO3400A", "AO3400A"), ("AO3400", "AO3400A"), ("74HC595", "SN74HC595DR"), ("STM32F407VETx", "STM32F407VET6"),
+                       ("ADS131M08xPBS", "ADS131M08IPBSR"), ("LT3042xMSE", "LT3042EMSE#PBF"), ("LTC6957xMS-2", "LTC6957HMS-2#PBF"),
+                       ("APS6404L-3SQRx-SN", "APS6404L-3SQR-SN"), ("LM1117-3.3", "LM1117IMPX-3.3/NOPB"), ("AMS1117-3V3", "AMS1117-3.3"),
+                       ("MCP2515-I/SO", "MCP2515T-I/SO"), ("SG3225VAN-250Mhz", "SG3225VAN 250.000000M-KEGA3"),
+                       ("ESP32-S3-DevKitC-1-N16R8", "ESP32-S3-N16R8"), ("LM2596-SMD", "LM2596S-5.0"), ("XC6203-SOT-89-3", "XC6203P332PR-G"),
+                       ("OLED-128O064D", "O128O064DBPP3N0000"), ("IS42S16160J-6BL", "870-42S16160J6BL"), ("max3232", "MAX3232ESE+T"),
+                       ("USB_C_Receptacle_USB2.0_14P", "HC-TYPE-C-16P-01A"), ("LCD_MSP4031", "BM14B-GHS-TBT(LF)(SN)"),
+                       ("NMOSFET_SOT23-GSD", "AO3400A"), ("C_u47", "EMK107B7474KA-T"), ("4x10k", "4D03WGJ0103T5E"), ("SIL6", "M20-9990645"), ("XT30PB(2+2)-M", "XT30(2+2)PB-M.G.B"),
+                       ("BTN1", "BM02B-GHS-TBT(LF)(SN)"), ("CJ125", "1267379259"), ("NTC-10K-3950", "NCP18XH103F03RB"),
+                       ("ESD-5V0", "PESD5V0S1BA"), ("LED-RED-0603", "LTST-C191KRKT"), ("16MHz", "ABM8-16.000MHZ-B2-T"), ("10uF25V", "CL21A106KAYNNNE"), ("4R7M-0630", "FXL0630-4R7-M"),
+                       ("100nF50V0402X7R", "CC0402KRX7R9BB104"), ("10KJ1206", "RC1206JR-0710KL"), ("32kHz768", "NX2012SA-32.768K-STD-MUB-1"), ("74HC14", "SN74HC14DR"),
+                       ("SMBJ5.0A", "D_Zener"), ("SN74AHCT125RGYR", "IC BUS BUFFER TRI-ST QD 14VQFN"), ("TE0720-JB1,TE0720-JB2", "LSHM-150-04.0-L-DV")):
+        s = _hold(designator="U1", value=value, mpn=mpn)
+        assert "two different parts" not in s, (value, mpn, s)

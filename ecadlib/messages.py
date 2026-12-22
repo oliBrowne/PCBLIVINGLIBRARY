@@ -304,6 +304,10 @@ CODES = {
                               "Check which value the part is, then fix the BOM's value or description.",
                               [r"^(?:verify: )?value: Value (?P<value>.+?) but the (?P<where>BOM description|"
                                r"part search description) .* names another value"]),
+    "mpn_decode.line_clash": ("The BOM line {refs} contradicts itself: {what}.",
+                              "Check which of the two is right, fix the BOM line, then run again.",
+                              [r"^(?:verify: )?BOM line (?P<refs>[^:]*): (?P<what>.+(?:name two different parts|the part is worse "
+                               r"than the line asks for|one of the two is wrong))(?:[:;]|$)"]),
     "librarian.value_unchecked": ("Nothing the tool reads says which value {mpn} is, so the Value was not compared with it.",
                                   "Compare the BOM's Value with the part's datasheet.",
                                   [r"^value not checked against the part number: nothing the tool reads says which value "
