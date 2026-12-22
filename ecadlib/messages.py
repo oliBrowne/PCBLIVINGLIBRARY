@@ -44,7 +44,7 @@ def counts(statuses, order=ORDER):
     return ", ".join(f"{n[w]} {w}" for w in keys) or "nothing yet"
 
 
-SOURCES = {"store": "shared store (removed)", "kicad": "KiCad library", "local": "your library", "easyeda": "EasyEDA", "standard": "standard parts",
+SOURCES = {"kicad": "KiCad library", "local": "your library", "easyeda": "EasyEDA", "standard": "standard parts",
            "datasheet": "datasheet reader", "resolve": "picked by a person", "spec": "package spec",
            "generated": "footprint generator"}
 
@@ -572,15 +572,6 @@ CODES = {
                                  "Write the value without the comma on the BOM line, or release it anyway if the part is right.",
                                  [r"^(?:verify: )?value (?P<value>.+?) reads two ways: (?P<first>.+?) or (?P<second>.+?)"
                                   r"(?:; write it without the comma| \(a decimal or a thousands comma\))"]),
-    # the shared store, removed on 2026-12-15 (legacy_store.holds; and any note an older ecadlib wrote about it)
-    "store.removed": ("This part came from the shared store of checked parts, or was released because a store record "
-                      "agreed with it, and ecadlib no longer has the store, so nobody can tell whether that record was "
-                      "withdrawn.",
-                      "Build the part again (`ecadlib librarian BOM --refresh PART`), or check it against the datasheet "
-                      "and release it yourself.",
-                      [r"^(?:verify: )?(?:this part (?:came from the shared store|was released because a shared store "
-                       r"record agreed with it)|shared store\b|footprint: the BOM names \S+(?: \(\d+ pins\))? but the "
-                       r"shared store's record)"]),
     # any other `verify` note, after the specific ones above (some of them come as verify notes too)
     "verify.other": ("A person has to check this part first: {detail}.", "Check it, then release it anyway if it is right.",
                      [r"^verify: (?P<detail>.+)"]),

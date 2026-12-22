@@ -68,9 +68,8 @@ def chip_size_problem(item):
     tht = not size and SP.mpn_mount(mpn, str(par.get("Manufacturer") or ""))   # not used: round 2 of the 2026-11-23
     if not size and not tht:                                                    # review)
         return None
-    from .legacy_store import item_origin               # an older ecadlib's shared-store record: the land it was made from
-    src = item_origin(item, "footprint")
-    if src.split(":")[0] in ("datasheet", "easyeda", "store"):   # the part's own land: a URL / an LCSC number, no size
+    src = str((item.get("source") or {}).get("footprint") or "")
+    if src.split(":")[0] in ("datasheet", "easyeda"):   # the part's own land: a URL / an LCSC number, no size
         return None
     fp = item.get("footprint") or {}
     names = [src.split(":")[-1]] if src else [str(fp.get("kicad") or ""), str(fp.get("ref") or "")]
@@ -372,16 +371,12 @@ def _doubt(note):
 
 def doubts(item):
     """The `verify` notes that hold the item: its own, plus the doubtful-source notes an older ecadlib left in
-    librarian.review (DOUBTS) while that half still comes from that kind of source, plus, for a part an older ecadlib
-    built from the shared store (removed on 2026-12-15) or released because a store record agreed with it, the holds
-    legacy_store.holds gives (nothing can check that record any more). Any other part: its own notes only."""
-    from .legacy_store import holds as store_holds
+    librarian.review (DOUBTS) while that half still comes from that kind of source."""
     src, out = item.get("source") or {}, [str(v) for v in item.get("verify") or []]
     for r in (item.get("librarian") or {}).get("review") or []:
         d = _doubt(r)
         if d and str(r) not in out and any(str(src.get(h) or "").startswith(d[1]) for h in d[0]):
             out.append(str(r))
-    out += [v for v in store_holds(item) if v not in out]
     return out
 
 
@@ -433,10 +428,7 @@ def clear_doubts(entry, src, halves):
 
 
 NUMBERING_WARN = re.compile(r"numbering doubles back|is not the top-left pad")
-GENERATED_FP = ("datasheet:", "standard:",   # ecadlib's own generator (a datasheet read, pad table, standard family),
-                "store:")                    # and an older ecadlib's shared-store record: whatever it was made from,
-#                                              its drawing came from a download, so it gets every check a generated
-#                                              footprint gets
+GENERATED_FP = ("datasheet:", "standard:")   # ecadlib's own generator (a datasheet read, pad table, standard family)
 
 
 def _row_reversed(po):
@@ -882,8 +874,7 @@ def publish_problems(item, base=".", rules=None, policy=None):
     release check run again now, on the files as they are, less the failures the item's --allow covers. [] = it may
     go. A plan's `status` alone is never enough: `altium365 plan --models`, a triage plan or a hand edit can say
     `ready` for a part nothing checked, and a file can change after its check. rules: loaded (RU.resolve) once by
-    the caller. A part an older ecadlib built from the shared store (removed), or released because a store record
-    agreed with it, does not go unless a person released it (doubts: legacy_store.holds)."""
+    the caller."""
     st = item.get("status", "ready")
     if st not in PUBLISHABLE:                  # a status no writer gives a releasable part ('draft', 'Ready', 'duplicate')
         if st == "duplicate":

@@ -30,9 +30,7 @@ Everything is converted through kicad_import into <out>/models/{SchLib,PcbLib} (
 and the release-check result), <out>/review.{md,csv}, <out>/release_check.{md,csv}, <out>/triage.{md,csv}.
 Resumable: <out>/librarian_state.json remembers finished parts (saved as the run goes, so a stopped or killed run
 keeps them too); a re-run skips them unless --refresh (all, or the named parts) or their BOM line changed. --allow
-PART is recorded in plan.json and survives re-runs, and so does a symbol or footprint chosen with `ecadlib resolve` (held parts: see ecadlib/resolve.py).
-The shared store of checked parts was removed on 2026-12-15: "store" in an order is left out with a note, and a part an
-older ecadlib built from a store record, or released because one agreed with it, is held (ecadlib/legacy_store.py)."""
+PART is recorded in plan.json and survives re-runs, and so does a symbol or footprint chosen with `ecadlib resolve` (held parts: see ecadlib/resolve.py)."""
 import argparse, json, os, re, sys, time, unicodedata
 from pathlib import Path
 
@@ -49,7 +47,6 @@ from .kicad_index import KiCadIndex, METRIC_TO_IMPERIAL, norm_mpn, package_of, t
 
 TREE = "https://gitlab.com/api/v4/projects/kicad%2Flibraries%2F{repo}/repository/tree?ref=master&recursive=true&per_page=100&page={page}"
 SOURCES = RU.SOURCES                             # kicad, standard, datasheet, easyeda
-REMOVED_SOURCE = RU.REMOVED_SOURCE               # "store": the shared store, removed on 2026-12-15 (left out, noted)
 
 
 def build_order(sources, facts=False):
@@ -5875,10 +5872,8 @@ def is_kicad_source(source):
 
 
 def kicad_origin(item, half):
-    """The half of a plan item came from the KiCad libraries, directly or (an older ecadlib) through a shared-store
-    record made from them (legacy_store.item_origin): either way it keeps the KiCad licence, credit and NOTICE."""
-    from .legacy_store import item_origin
-    return is_kicad_source(item_origin(item, half))
+    """The half of a plan item came from the KiCad libraries: it keeps the KiCad licence, credit and NOTICE."""
+    return is_kicad_source((item.get("source") or {}).get(half))
 
 
 ASSISTANT_READ = "datasheet: a person compares this read with the PDF"    # the hold on a read your assistant made
@@ -5893,31 +5888,12 @@ def assistant_holds(st):
             st.setdefault("verify", []).append(HL.assistant_pick(k, rec))
 
 
-def store_holds(st):
-    """A part an older ecadlib built from a shared-store record, or released because a record agreed with it, is held
-    on every run (skipped parts too: their state carries the hold, so the release check and every publisher hold
-    them): ecadlib no longer has the shared store (removed on 2026-12-15), so nothing can check whether that record
-    was withdrawn (legacy_store.holds; a lifted hold comes back). A part that never used the store is left exactly as
-    it is. The notes are kept in st["store_unchecked"] and taken out again first on the next run (so the older
-    wording an earlier ecadlib wrote there is replaced); their text never changes, so a person's --allow keeps
-    covering them, and building the part again (--refresh) ends them."""
-    from . import legacy_store as LS
-    prev = st.pop("store_unchecked", None)
-    if isinstance(prev, list) and prev:
-        st["verify"] = [v for v in st.get("verify") or [] if v not in prev]
-    have = list(st.get("verify") or [])
-    new = [v for v in LS.holds(st) if v not in have]
-    if new:
-        st["verify"] = have + new
-        st["store_unchecked"] = new
-
-
 def write_notice(out, items):
     """<out>/NOTICE.txt naming the third-party terms of what the plan holds (KiCad CC-BY-SA, EasyEDA's credit);
     removed again when nothing from those sources is left. Returns the path written, else None."""
     from . import easyeda_convert as EC, kicad_export as KX
     srcs = [str(s or "") for it in items for s in (it.get("source") or {}).values()]
-    kicad = any(kicad_origin(it, h) for it in items for h in ("symbol", "footprint"))   # an old store record of KiCad's too
+    kicad = any(kicad_origin(it, h) for it in items for h in ("symbol", "footprint"))
     text = (KX.KICAD_NOTICE if kicad else "") + \
            (f"Parts converted from EasyEDA: {EC.CREDIT}. Keep this credit if you share the library.\n"
             if any(s.startswith("easyeda:") for s in srcs) else "")
@@ -5986,28 +5962,6 @@ def explicit_mount_pads(spec):
     return n
 
 
-def store_block(item, st):
-    """item["store"]: for a part an older ecadlib built from shared-store records (the store was removed on
-    2026-12-15), where its halves really came from ({"symbol", "footprint": the record's own source}, {"keys": {key_id:
-    key}}, and the record: key, key_id, rev, level); item["store_check"]: a record's agreement with its own build. Kept
-    from its state, so the plan still says where the part came from (licence, legacy_store.holds); removed when the
-    part has neither."""
-    from .legacy_store import parse_source
-    out = {k: v for k, v in (st.get("store") or {}).items() if k in ("key", "key_id", "rev", "level")}
-    for h in ("symbol", "footprint"):
-        r = st.get(h) or {}
-        p = parse_source(r.get("source"))
-        if p and r.get("origin"):
-            out[h] = r["origin"]
-            if r.get("store_key"):
-                out.setdefault("keys", {})[p[0]] = r["store_key"]
-    for k, v in (("store", out), ("store_check", st.get("store_check"))):
-        if v:
-            item[k] = json.loads(json.dumps(v))
-        else:
-            item.pop(k, None)
-
-
 def apply_state(item, st, ln):
     """Copy a part's state into its plan item: model files, sources, filled-in fields, what was tried."""
     for k in ("symbol", "footprint"):
@@ -6032,7 +5986,6 @@ def apply_state(item, st, ln):
                 if st[k].get("name") and st[k].get("renamed_from") == was:     # another footprint has the BOM's name
                     item[k]["bom_ref"], item[k]["ref"] = was, st[k]["name"]
     item["source"] = {k: (st.get(k) or {}).get("source") for k in ("symbol", "footprint")}
-    store_block(item, st)
     par, fields = _par(item), {}
     if ln.get("datasheet", "").startswith("http"):
         _set_par(item, "ComponentLink2Description", "Datasheet"); _set_par(item, "ComponentLink2URL", ln["datasheet"]); fields["ComponentLink2URL"] = "BOM"
@@ -6051,7 +6004,7 @@ def apply_state(item, st, ln):
         v, w = st["found"]["manufacturer"]
         _set_par(item, "Manufacturer", v); fields["Manufacturer"] = w
     credits = [st["found"]["credit"]] if "credit" in st.get("found", {}) else []   # EasyEDA asks for credit on every reuse
-    kicad = [k for k in ("symbol", "footprint") if kicad_origin(item, k)]   # (an old store record of KiCad's too)
+    kicad = [k for k in ("symbol", "footprint") if kicad_origin(item, k)]
     if kicad:                                    # so does KiCad's CC-BY-SA library
         credits.append((K.KICAD_CREDIT, f"KiCad library {' and '.join(kicad)}"))
     if credits:
@@ -6180,9 +6133,7 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
     rules: library rules (a loaded dict or a path); None uses the ecadlib.toml found from `out` (defaults when none).
     sources: None = the rules' [sources] order. user: who gives the --allow (default: approvals.identity()); reason:
     why (recorded with the user in the ledger: release_check.record_allow).
-    progress: a term.Progress-like object (start(name) / done(name, status, detail)) for the per-part line.
-    "store" in `sources` (the shared store, removed on 2026-12-15) is left out with a note; a part an older ecadlib
-    built from it is held (store_holds)."""
+    progress: a term.Progress-like object (start(name) / done(name, status, detail)) for the per-part line."""
     out = Path(out)
     rules = RU.resolve(rules, out)
     lines, mapping = T.read_bom(bom, RU.bom_columns(rules))       # first: an unreadable BOM writes nothing
@@ -6195,14 +6146,6 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
     from . import migrate as MG, rebuild as LK           # versioned files (backed up, migrated) and library.lock.json
     MG.open_folder(out, log=log)
     sources = list(sources) if sources is not None else list(rules["sources"]["order"])
-    for note in RU.removed_notes(rules):               # an older ecadlib.toml's [store] section: ignored, said once
-        log(f"  store: {note}")
-    if REMOVED_SOURCE in sources:                      # the shared store, removed on 2026-12-15: an older order or
-        sources = [s for s in sources if s != REMOVED_SOURCE]   # --sources that names it runs as without it
-        log(f"  store: {RU.STORE_GONE}; \"store\" in the sources is ignored")
-        if not sources:                                # it was the only one: the usual sources, not none (review 12-15)
-            sources = list(RU.DEFAULT_SOURCES)
-            log(f"  store: it was the only source, so the usual ones are used ({','.join(sources)})")
     if not P.unofficial_allowed(rules) and "easyeda" in sources:
         sources.remove("easyeda")                      # [providers] unofficial = false: no undocumented endpoints
         log("  easyeda source skipped: [providers] unofficial = false")
@@ -6323,18 +6266,14 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
             save_state()
         raise
     r.flush_datasheets(log, record=rec)        # --datasheet-batch: one batch for every part that got this far
-    for st in state.values():                  # (a read's flagged items an older ecadlib kept for a store agreement)
-        if isinstance(st, dict):
-            st.pop("read_review", None)
     if getattr(r.reader, "assistant", None) is not None:   # [datasheet] reader = "assistant": what waits for it
         from . import ds_assistant as DA
         wait = DA.index(r.reader.assistant, r.reader.assistant_asked)
         if wait:
             log(f"  {len(wait)} datasheet read(s) wait for your assistant: {r.reader.assistant / DA.README} says how "
                 "to answer them; then run this again")
-    for it in items:                           # parts an older ecadlib built from the shared store (removed): held.
-        if state.get(it["name"]):              # Parts that never used it are left as they are
-            store_holds(state[it["name"]])
+    for it in items:
+        if state.get(it["name"]):
             assistant_holds(state[it["name"]])
     if todo:
         save_state()                           # a stop while the summary is logged keeps them too
@@ -6504,8 +6443,7 @@ def main(argv=None):
     t = TM.Term()
     loud = (lambda *x, **k: None) if a.json or t.quiet else print
     # on a terminal the per-step log is -v detail (the live progress line and the table below say it); piped, as before
-    log = loud if (t.verbose or not t.styled) else (lambda m="", *x, **k: print(m) if str(m).startswith(("  BOM:", "  finding",
-                                                                                                       "  store:")) else None)
+    log = loud if (t.verbose or not t.styled) else (lambda m="", *x, **k: print(m) if str(m).startswith(("  BOM:", "  finding")) else None)
     prog = TM.Progress(t.err, 0, "parts") if t.styled and not a.json else None   # piped: the plain log lines
     reason = RC.ask_reason(a.reason, a.allow) if a.allow else ""
     if a.allow and not reason:                           # review 2026-11-23 (2.4): who, when and why, or no release

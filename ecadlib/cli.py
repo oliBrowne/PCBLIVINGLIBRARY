@@ -147,10 +147,6 @@ for _cmd, _what in (("assembly", "the JLCPCB assembly check and BOM / CPL export
 for _cmd, _what in (("agent", "the library agent"), ("agent-watch", "the library agent"), ("queue", "the library agent's queue"),
                     ("a365", "two-way Altium 365 sync (pull / status / reconcile; `ecadlib altium365 push` stays)")):
     REMOVED[_cmd] = f"{_what} is {_PARKED} (see CHANGELOG.md). The last code with it: {_ARCHIVE}"
-for _cmd in ("store", "store-repo"):                    # cut on 2026-12-15
-    REMOVED[_cmd] = ("the shared store of checked parts was removed from ecadlib on 2026-12-15 (see CHANGELOG.md); "
-                     "parts an older ecadlib built from it are held until you release them or build them again "
-                     "(`ecadlib librarian BOM --refresh PART`)")
 # Cut on 2026-12-15: upkeep's publishing (GitHub / GitLab issues and pull requests) and the [notify] webhooks.
 REMOVED["notify"] = ("the [notify] webhook notifications (Slack, Teams, JSON) were removed on 2026-12-15 (see CHANGELOG.md); "
                      "`ecadlib upkeep` writes its report (.md and .json) and posts nothing. The last code with it: "

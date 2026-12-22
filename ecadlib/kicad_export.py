@@ -1354,9 +1354,8 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
                             "footprint": fpn if fpn in fps else None})
         # what stays may be KiCad library content (CC-BY-SA 4.0): its credit stays with it. The last export says
         # whether the library held any (the part's source may be another one by now), as does the part itself.
-        from .legacy_store import item_origin
         rep["kicad_content"] |= bool(mine.get("kicad_content")) or any(
-            item_origin(it, k).startswith("kicad:") for k in ("symbol", "footprint"))
+            str((it.get("source") or {}).get(k) or "").startswith("kicad:") for k in ("symbol", "footprint"))
         rep["warnings"].append(f"{it['name']}: held ({'; '.join(why)}); the version exported before stays in {lib} "
                                f"until it passes the check again{note}")
         return True
@@ -1455,8 +1454,8 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
         fp_failed = None
         if sname in symbols:
             rep["errors"].append(f"{it['name']}: symbol name {sname} already used by another part"); continue
-        from .legacy_store import item_origin            # (an older shared-store record made from the KiCad libraries too)
-        rep["kicad_content"] |= any(item_origin(it, k).startswith("kicad:") for k in ("symbol", "footprint"))
+        rep["kicad_content"] |= any(str((it.get("source") or {}).get(k) or "").startswith("kicad:")
+                                    for k in ("symbol", "footprint"))
         # footprint first: the symbol's Footprint field names it
         fref = it["footprint"].get("ref")
         fpn = kname(fref) if fref and (it["footprint"].get("file") or it["footprint"].get("kicad_mod")) else None
