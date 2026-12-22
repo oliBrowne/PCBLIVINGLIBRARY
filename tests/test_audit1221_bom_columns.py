@@ -302,6 +302,17 @@ def test_an_empty_lcsc_column_does_not_take_the_alternates(tmp_path):
     assert [x.get("lcsc") for x in lines] == ["C25804"], (m, lines)
 
 
+@lite
+def test_an_old_or_another_part_number_is_not_the_part_number(tmp_path):
+    for h in ["Old Part Number", "Original Part Number", "Other Part Number", "Previous MPN", "Former Part Number"]:
+        lines, m = _read(tmp_path, f"Ref,Value,Footprint,{h},Manf PN\nU1,LDO,SOT-23-5,AP2112K-3.3TRG1,XC6206P332MR\n")
+        assert m["mpn"] == "Manf PN" and lines[0]["mpn"] == "XC6206P332MR", (h, m, lines)
+        lines, m = _read(tmp_path, f"Ref,Value,Footprint,{h}\nR1,10k,0603,ERA-3AEB103V\n")     # alone: said, and held
+        assert "mpn" not in m and "ERA-3AEB103V" in str(lines[0].get("bom_hold")), (h, m, lines)
+    lines, m = _read(tmp_path, "Ref,Value,Footprint,Original Manufacturer Part Number\nU1,LDO,SOT-23-5,XC6206P332MR\n")
+    assert lines[0]["mpn"] == "XC6206P332MR", (m, lines)                                        # the maker's own
+
+
 def test_a_column_of_money_is_not_the_value():
     for h in ("Insurance Value (pc)", "Value (USD)", "Total Value", "Customs Value", "Stock Value", "Order value"):       # f340671942
         assert "value" not in BT.map_headers(["Designator", h]), h

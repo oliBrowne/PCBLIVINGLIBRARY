@@ -440,8 +440,10 @@ def mixed_size(cell, header):
     return cell, []
 
 
-# (code audit 2026-12-21, BOM-9) a second choice's columns, on a normalised header, and what a column of money says
-_ALTERNATE_HEADER = re.compile(r"\b(?:alt|alternates?|alternatives?|second|secondary|2nd|substitutes?|substitution|replacements?|equivalents?|backup)\b")
+# (code audit 2026-12-21, BOM-9) the columns of a second choice or of an earlier part, on a normalised header, the words
+# for the maker in it, and what a column of money says
+_ALTERNATE_HEADER = re.compile(r"\b(?:alt|alternates?|alternatives?|second|secondary|2nd|substitutes?|substitution|replacements?|equivalents?|backup|"
+                               r"old|previous|prev|former|obsolete|superseded|other|original(?! (?:equipment|manufacturer|manuf|manf|mfr|mfg)))\b")
 _MAKER_WORD = re.compile(r"\b(?:manufacturers?|manufact|manuf|manf|mnf|mfgr?|mfrs?|makers?|oem)\b")
 _MONEY_HEADER = re.compile(r"\b(?:price|cost|costs|insurance|insured|customs|declared|amount|total|subtotal|extended|stock|inventory|order|currency|usd|eur|gbp)\b")
 _LAST_RESORT = {("manufacturer", "vendor"), ("description", "notes")}
