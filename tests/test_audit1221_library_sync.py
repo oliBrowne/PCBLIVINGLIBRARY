@@ -763,6 +763,24 @@ def test_r5_a_part_that_changes_category_takes_every_cell_of_its_row(tmp_path):
 
 
 @lite
+def test_r5_a_part_changes_category_also_in_a_workbook_whose_elements_have_a_prefix(tmp_path):
+    """So write programs built on Microsoft's Open XML SDK."""
+    d, lib = tmp_path, tmp_path / "lib"
+    x = lib / "ecadlib.xlsx"
+    _models(d)
+    S.sync(_plan(d, [R1(), R1("R2"), R1("R3")]), lib)
+    _edit(lib, _add_column("Resistors", "Stock", [1, 2, "=A4"]))
+    parts = _parts(x)
+    for p in ("xl/workbook.xml", "xl/worksheets/sheet1.xml"):
+        parts[p] = re.sub(r"<(/?)(\w+)(?=[\s/>])", r"<\1x:\2", parts[p].decode()).replace(' xmlns="', ' xmlns:x="').encode()
+    with zipfile.ZipFile(x, "w") as z:
+        [z.writestr(p, b) for p, b in parts.items()]
+    S.sync(_plan(d, [R1(Tolerance="1%"), R1("R2", "Special"), R1("R3")]), lib)
+    assert (_column(lib, "Resistors", "Stock"), _column(lib, "Special", "Stock")) == ([1, "=A3"], [2]) and _sound(x)
+    assert S.sync(d / "plan.json", lib)["written"] == []
+
+
+@lite
 def test_r7_a_stray_value_at_the_end_of_the_sheet_and_a_long_table(tmp_path):
     import time
     d, lib = tmp_path, tmp_path / "lib"

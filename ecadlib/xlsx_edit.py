@@ -319,10 +319,11 @@ class Book:
     def new_sheet(self, title):
         folder = posixpath.join(posixpath.dirname(self.main), "worksheets")
         part = next(p for p in (f"{folder}/sheet{n}.xml" for n in itertools.count(1)) if p not in self.parts)
-        rid = self.add(part, f'<worksheet xmlns="{MAIN}"><dimension ref="A1"/><sheetViews><sheetView workbookViewId="0"><pane xSplit="1" '
-                       'ySplit="1" topLeftCell="B2" activePane="bottomRight" state="frozen"/><selection pane="topRight"/><selection '
-                       'pane="bottomLeft"/><selection pane="bottomRight" activeCell="B2" sqref="B2"/></sheetView></sheetViews><sheetData/>'
-                       '</worksheet>', "worksheet")
+        p = re.search(rf"<({P})workbook\b", self.text(self.main))[1]        # (the cells that come from another sheet have it)
+        rid = self.add(part, f'<worksheet xmlns="{MAIN}"' + (f' xmlns:{p[:-1]}="{MAIN}"' if p else "") + '><dimension ref="A1"/><sheetViews>'
+                       '<sheetView workbookViewId="0"><pane xSplit="1" ySplit="1" topLeftCell="B2" activePane="bottomRight" state="frozen"/>'
+                       '<selection pane="topRight"/><selection pane="bottomLeft"/><selection pane="bottomRight" activeCell="B2" sqref="B2"/>'
+                       '</sheetView></sheetViews><sheetData/></worksheet>', "worksheet")
         x = self.text(self.main)
         n = 1 + max(int(_get(m[2], "sheetId")) for m in _tags("sheet").finditer(x))
         self.parts[self.main] = _append(x, "sheets", lambda p: f'<{p}sheet xmlns:r="{REL}" name="{html.escape(title)}" sheetId="{n}" '
