@@ -442,6 +442,7 @@ def mixed_size(cell, header):
 
 # (code audit 2026-12-21, BOM-9) a second choice's columns, on a normalised header, and what a column of money says
 _ALTERNATE_HEADER = re.compile(r"\b(?:alt|alternates?|alternatives?|second|secondary|2nd|substitutes?|substitution|replacements?|equivalents?|backup)\b")
+_MAKER_WORD = re.compile(r"\b(?:manufacturers?|manufact|manuf|manf|mnf|mfgr?|mfrs?|makers?|oem)\b")
 _MONEY_HEADER = re.compile(r"\b(?:price|cost|costs|insurance|insured|customs|declared|amount|total|subtotal|extended|stock|inventory|order|currency|usd|eur|gbp)\b")
 _LAST_RESORT = {("manufacturer", "vendor"), ("description", "notes")}
 HEADER_FITS = 0.72                      # the lowest score with which a header is read as a field
@@ -509,11 +510,11 @@ def _header_scores(headers, threshold=HEADER_FITS):
                 best *= 0.5                                              # nor is a bare 'Part Number' an LCSC code
             if f == "mpn" and re.search(r"\b(supplier|distributor|digi ?key|mouser|farnell|newark|arrow|tme|vendor)\b", nh):
                 best *= 0.5                                              # nor is a distributor's order code
-            if f == "manufacturer" and re.search(r"\b(part|pn|number|no)\b", nh):
+            if f == "manufacturer" and re.search(r"\b(part|pn|number|no|ref|reference)\b", nh):
                 best *= 0.6                                              # 'Mfr Part #' is not the maker
             if f == "manufacturer" and j in dist:
                 best = 0.0                                               # nor is Digi-Key, named beside its order code
-            if f in ("mpn", "manufacturer") and _ALTERNATE_HEADER.search(nh):
+            if f in ("mpn", "manufacturer", "lcsc") and _ALTERNATE_HEADER.search(nh):
                 best = 0.0                                               # 'Alternate Part Number' names another part
             if f == "value" and _MONEY_HEADER.search(nh):
                 best = 0.0                                               # 'Insurance Value (pc)' is money
@@ -995,8 +996,10 @@ def _by_contents(df, headers, mapping, columns=None):
     2026-12-21, BOM-7: DigiKey's cart export has 'Customer Reference', empty, before 'Reference Designator'). The
     designator leaves a column with no designator in it for one that fits and holds them, a part number that was only
     guessed from its header ('Part Name') a column most of whose cells are none, every other field an empty column. A
-    column headed MPN stays whatever it holds: the BOM says there which maker's numbers are known. So does one named
-    in [bom.columns]; and an empty Manufacturer never becomes the Vendor, nor an empty Description the Notes."""
+    column headed MPN stays whatever it holds: the BOM says there which maker's numbers are known. So does one whose
+    header names the maker ('Mfg PN', 'Maker Part Number') while any cell of it is a part number (review 2026-12-22:
+    'MMBT3904LT1G' there lost to the 'MMBT3904' of 'Part Name' because the resistors above had '-'), and one named in
+    [bom.columns]; and an empty Manufacturer never becomes the Vendor, nor an empty Description the Notes."""
     looks = {"designator": _is_refs, "mpn": lambda c: not no_part_number(c) and not _not_a_part_number(c)}
     fixed = {_norm(w) for ws in (columns or {}).values() for w in ([ws] if isinstance(ws, str) else ws)}
     second = {headers[j] for j, _ in _alternate_mpns(headers, {f: headers.index(h) for f, h in mapping.items()})}
@@ -1012,7 +1015,8 @@ def _by_contents(df, headers, mapping, columns=None):
     out = dict(mapping)
     for f, h in mapping.items():
         if _norm(h) in fixed or good(f, h, 0 if f == "designator" else 0.5) or \
-                f == "mpn" and (_hnorm(h) in FIELDS["mpn"] or not _texts(df, headers, h)):
+                f == "mpn" and (_hnorm(h) in FIELDS["mpn"] or not _texts(df, headers, h)
+                                or _MAKER_WORD.search(_hnorm(h)) and good(f, h, 0)):
             continue
         best = max((x for x in fits.get(f, ()) if x not in out.values()), key=lambda x: good(f, x), default=None)
         if best is not None and good(f, best):

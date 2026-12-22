@@ -279,6 +279,29 @@ def test_an_alternates_column_is_not_the_part_number(tmp_path):
     assert "manufacturer" not in mapping, mapping
 
 
+@lite
+def test_the_makers_number_column_stays_while_it_holds_one_number(tmp_path):
+    # review 2026-12-22: '-' or 'Generic' on the resistors above, and 'MMBT3904' of 'Part Name' was released for the
+    # MMBT3904LT1G of 'Mfg PN' (BAT54 for a BAT54S, two diodes in one body)
+    rows = "R1,10k,0603,{0},RES-10K-0603\nR2,1k,0603,{0},RES-1K-0603\nC1,100nF,0402,{0},CAP-100N-0402\nD1,Schottky,SOT-23,\"BAT54S,215\",BAT54\n"
+    for h in ["Mfg PN", "Manf PN", "Manf. Part No", "Maker Part Number", "Manufacturer Ref", "Mfr_PN"]:
+        for name in ["Part Name", "Part No", "Article Number", "Part"]:
+            for none in ["-", "Generic", "n/a"]:
+                lines, m = _read(tmp_path, f"Ref,Value,Footprint,{h},{name}\n" + rows.format(none))
+                assert m["mpn"] == h and lines[3]["mpn"] == "BAT54S,215", (h, name, none, m, lines)
+    # a column with no number at all still gives way to one with numbers
+    lines, m = _read(tmp_path, "Ref,Value,Footprint,Mfg PN,Part Number\nU1,LDO,SOT-23-5,-,XC6206P332MR\nU2,LDO,SOT-23-5,-,AP2112K-3.3TRG1\n")
+    assert m["mpn"] == "Part Number" and lines[0]["mpn"] == "XC6206P332MR", (m, lines)
+
+
+@lite
+def test_an_empty_lcsc_column_does_not_take_the_alternates(tmp_path):
+    lines, m = _read(tmp_path, "Ref,Value,Footprint,LCSC Part Number,Alternate LCSC Part Number\nR1,10k,0603,,C25804\nR2,1k,0603,,C21190\n")
+    assert m.get("lcsc") != "Alternate LCSC Part Number" and not any(x.get("lcsc") for x in lines), (m, lines)
+    lines, m = _read(tmp_path, "Ref,Value,Footprint,LCSC,LCSC Part Number\nR1,10k,0603,,C25804\n")     # an ordinary pair
+    assert [x.get("lcsc") for x in lines] == ["C25804"], (m, lines)
+
+
 def test_a_column_of_money_is_not_the_value():
     for h in ("Insurance Value (pc)", "Value (USD)", "Total Value", "Customs Value", "Stock Value", "Order value"):       # f340671942
         assert "value" not in BT.map_headers(["Designator", h]), h
