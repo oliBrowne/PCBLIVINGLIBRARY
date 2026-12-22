@@ -4,7 +4,7 @@ Responses are stored as JSON files keyed by sha256(method, url, body). Only 2xx/
 responses are cached (not a 2xx whose JSON body is an `errors` list); network errors are returned (not raised) so callers can
 report "source unreachable" instead of crashing. Downloaded bodies are treated as
 untrusted data: they are only ever parsed as JSON/text, never executed."""
-import hashlib, json, os, re, threading, time
+import contextlib, hashlib, json, os, re, threading, time
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
@@ -157,8 +157,16 @@ HOST_INTERVAL = {"api.mouser.com": 2.1}
 
 # Hosts whose API terms say how long an answer may be kept (s): not served after that, --offline included, and deleted.
 # Nexar: no use "to cache and/or store data for more than twenty-four (24) hours" (nexar.com/api/legal, 1.2(vi)).
+# The age is the fetch time written in the entry: a file's own date starts again when the cache is copied.
 HOST_KEEP = {"api.nexar.com": 86400}
-KEEP_EXT = ".keep.json"                       # the names such answers are stored under, so that they can be found again
+_ENTRY_HEAD = re.compile(rb'\{"url": "https?://([^/"?]+)[^"]*"(?:, "fetched": (\d{1,12}(?:\.\d+)?)(?=,))?')
+_OTHERS = {}                                  # cache folder -> its file names known to be of no HOST_KEEP host
+
+
+def _in_keep(host, fetched):
+    """True for an answer of a HOST_KEEP host young enough to use. No fetch time (stored by an ecadlib before it was
+    written) or one that is to come (a clock set back; 5 minutes between two machines are allowed): its age is not known."""
+    return isinstance(fetched, (int, float)) and -300 <= time.time() - fetched < HOST_KEEP[host]
 
 
 class CachedHTTP:
@@ -169,21 +177,29 @@ class CachedHTTP:
         from . import migrate as MG                   # a cache stamped by a newer ecadlib is refused (never misread)
         MG.open_folder(self.dir, ["http_cache"], write=False)
         self.min_interval, self.ttl, self.offline, self.timeout = min_interval, ttl_s, offline, timeout
-        for f in self.dir.glob("*" + KEEP_EXT):
-            self._drop_old(f, max(HOST_KEEP.values()))
+        self._drop_kept()
         self._last = {}  # host -> last request time
         self.s = requests.Session()
         self.s.headers["User-Agent"] = UA
         self.log = []  # (method, url, status/error, cached)
 
-    @staticmethod
-    def _drop_old(f, keep):
-        """Delete a stored answer older than keep seconds (a file another process holds or removed is left to it)."""
-        try:
-            if time.time() - f.stat().st_mtime >= keep:
-                f.unlink()
-        except OSError:
-            pass
+    def _drop_kept(self):
+        """Delete every stored answer its host's terms no longer allow (HOST_KEEP), found by the URL each entry starts
+        with. Only that start is read, and of another host's entry once per process."""
+        others = _OTHERS.setdefault(str(self.dir.resolve()), set())
+        for f in self.dir.glob("*.json"):
+            if f.name in others:
+                continue
+            try:
+                with open(f, "rb") as fh:
+                    m = _ENTRY_HEAD.match(fh.read(1024))
+                host = m.group(1).decode("ascii", "replace").lower() if m else ""
+                if host not in HOST_KEEP:
+                    others.add(f.name)
+                elif not _in_keep(host, float(m.group(2)) if m.group(2) else None):
+                    f.unlink()
+            except OSError:                          # another process holds or removed it: left to it
+                pass
 
     def _key(self, method, url, body, headers=None):
         # headers that change the answer (DigiKey's X-DIGIKEY-Locale-Currency: the same URL priced in EUR or USD) are
@@ -198,28 +214,31 @@ class CachedHTTP:
         Query-string secrets (apiKey=, token=...) are redacted from cache keys and stored URLs.
         A 2xx answer whose body is an error (error_body) is neither stored nor served from an older cache entry."""
         f = self.dir / f"{self._key(method, key_url(url), body, headers)}.json"
-        keep = HOST_KEEP.get(urlparse(url).netloc.lower())
-        if keep is not None:
-            old, f = f, f.with_name(f.stem + KEEP_EXT)
-            self._drop_old(old, keep)
-            if old.exists():                         # stored by an older ecadlib and still young enough: same age, new name
-                os.replace(old, f)
-            self._drop_old(f, keep)
+        kept = urlparse(url).netloc.lower()
+        kept = kept if kept in HOST_KEEP else None
         d = None
         # a 404 is kept too (a part that is not there stays not there), unless it is an HTML page answering an API
         # URL: a proxy / captive portal's block page, not the API's own "not found". A raw file's host (GitLab) sends
         # its own HTML 404 page: that one is cached (R-FX13-3)
         bad = lambda st, text: (200 <= st < 300 and (error_body(text) or page_not_data(url, text))) or \
             (st == 404 and api_url(url) and page_not_data(url, text))
-        if cache and f.exists() and (self.offline or time.time() - f.stat().st_mtime < self.ttl):   # offline: stale beats nothing
+        try:
+            age = time.time() - f.stat().st_mtime
+        except OSError:                              # not stored, or just deleted by another client
+            age = None
+        if cache and age is not None and (self.offline or age < self.ttl):   # offline: stale beats nothing
             try:
                 d = json.loads(f.read_text(encoding="utf-8"))
                 d = d if isinstance(d, dict) and isinstance(d.get("status"), int) and isinstance(d.get("text"), str) else None
             except (OSError, ValueError):            # a damaged entry (crash, full disk) is a miss, not a crash
                 d = None
+            if d is not None and kept and not _in_keep(kept, d.get("fetched")):
+                d = None                             # --offline too
+                with contextlib.suppress(OSError):
+                    f.unlink()
             if d is not None and bad(d["status"], d["text"]):
                 d = None
-            elif d is not None and not self.offline and time.time() - f.stat().st_mtime >= min(NEG_TTL, self.ttl) \
+            elif d is not None and not self.offline and age >= min(NEG_TTL, self.ttl) \
                     and empty_answer(url, d["status"], d["text"]):
                 d = None                             # a day-old "not found": asked again (NEG_TTL)
         if d is not None:
@@ -247,7 +266,8 @@ class CachedHTTP:
         self.log.append((method, url, r.status_code, False))
         if cache and (200 <= r.status_code < 300 or r.status_code == 404) and not bad(r.status_code, r.text):
             tmp = f.with_name(f"{f.stem}.{os.getpid()}.{threading.get_ident()}.tmp")   # own temp file per writer: two
-            tmp.write_text(json.dumps({"url": redact(url), "status": r.status_code, "text": r.text}), encoding="utf-8")
+            tmp.write_text(json.dumps({"url": redact(url), **({"fetched": round(time.time(), 1)} if kept else {}),
+                                       "status": r.status_code, "text": r.text}), encoding="utf-8")
             os.replace(tmp, f)                                                       # threads fetching one URL never share one
         return Response(r.status_code, r.text, error=None if r.ok or r.status_code == 404
                         else f"HTTP {r.status_code}", headers=dict(getattr(r, "headers", None) or {}))

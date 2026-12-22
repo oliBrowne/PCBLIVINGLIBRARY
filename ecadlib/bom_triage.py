@@ -2606,7 +2606,7 @@ def triage(lines, index, provs, http, shared=None):
                          "mpn": ln.get("mpn", ""), "manufacturer": ln.get("manufacturer", ""), "lcsc": ln.get("lcsc", ""),
                          "value": ln.get("value", ""), "package": "", "status": "dnp (not fitted)",
                          "local_symbol": "", "local_footprint": "", "src": "", "src_symbol": "", "src_footprint": "",
-                         "src_3d": "", "src_mpn": "", "src_description": "", "src_description_from": "", "src_manufacturer": "", "src_manufacturer_from": "", "src_makers": "", "src_datasheet": "", "src_datasheet_from": "", "src_package": "", "src_package_from": "", "src_height": "", "src_package_device": "", "src_dims": "", "src_dims_from": "", "src_several": "", "src_datasheet_more": "", "src_facts": "", "src_conflicts": "", "notes": "marked do-not-populate; not triaged"})
+                         "src_3d": "", "src_mpn": "", "src_description": "", "src_description_from": "", "src_manufacturer": "", "src_manufacturer_from": "", "src_makers": "", "src_datasheet": "", "src_datasheet_from": "", "src_package": "", "src_package_from": "", "src_height": "", "src_package_device": "", "src_dims": "", "src_dims_from": "", "src_several": "", "src_datasheet_more": "", "src_conflicts": "", "notes": "marked do-not-populate; not triaged"})
             continue
         pns = part_numbers(ln)
         pkg = package_of(ln.get("footprint"), ln.get("description"), ln.get("value"))
@@ -2856,7 +2856,7 @@ def triage(lines, index, provs, http, shared=None):
             notes.append(f"local symbol OK but footprint '{sym.props.get('Footprint', '')}' not in indexed libs")
         if gen_fp and not sym:
             notes.append(f"generated footprint exists: {gen_fp}")
-        rows.append({
+        rows.append(PR.Row({
             "line": i, "designator": ln.get("designator", ""), "qty": ln.get("qty", ""),
             "mpn": ln.get("mpn") or work.get("mpn", ""), "manufacturer": ln.get("manufacturer", ""), "lcsc": ln.get("lcsc") or (f"{work['lcsc']} (via MPN)" if work.get("lcsc") else ""),
             "value": ln.get("value", ""), "package": pkg or "",
@@ -2874,8 +2874,9 @@ def triage(lines, index, provs, http, shared=None):
             "src_package_device": src_device, "src_dims": dims, "src_dims_from": dims_from,
             "src_several": "yes" if several and not bom_maker else "",   # makers the BOM does not pick between
             "src_datasheet_more": " ".join(u for _, u in links[1:]),
-            "src_facts": record.cell(), "src_conflicts": "; ".join(differ), "notes": "; ".join(dict.fromkeys(notes)),
-        })
+            "src_conflicts": "; ".join(differ), "notes": "; ".join(dict.fromkeys(notes)),
+        }))
+        rows[-1].record = record                       # for this run only: written to no file (part_record)
     return rows
 
 

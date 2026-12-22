@@ -9,16 +9,18 @@ a minor release may change command-line options and file formats.
 
 ### Added
 
-- One record per part from all part searches: `triage.csv` has `src_facts` (what each of DigiKey, Mouser, Nexar and
-  LCSC said, under its own name: package, pin count, height, lifecycle, datasheet links) and `src_conflicts`. When two
-  sources disagree on the package, pin count or height, the notes say so; before, only the first answer was read.
+- When two part searches disagree on a part's package, pin count or height, the triage notes and the new `src_conflicts`
+  column say so, with each source's name; before, only the first answer was read. The sources' answers themselves are
+  kept in memory for the run and not written to the reports, as API terms limit storing them.
 
 ### Changed
 
-- A KiCad or standard footprint is held when any distributor's listing names another package or lead count, not only
-  the first one's. Distributors agreeing with each other releases nothing.
-- Nexar answers are kept in the HTTP cache for 24 hours at most and then deleted, also with `--offline`: its API terms
-  do not allow longer. Other answers are kept as before.
+- A KiCad or standard footprint is held when any distributor's package text names another package or lead count
+  (`24-TSSOP` on a SOIC-8), not only the first one's. A pin count a distributor gives only as a number is said in the
+  notes and holds nothing. Distributors agreeing with each other releases nothing.
+- Nexar answers are kept in the HTTP cache for 24 hours from their fetch and then deleted, also with `--offline`: its API
+  terms do not allow longer. Those an earlier version stored are deleted, as their age is not known. Other answers are
+  kept as before.
 
 ### Fixed
 

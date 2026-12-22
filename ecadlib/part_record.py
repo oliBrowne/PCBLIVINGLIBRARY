@@ -2,8 +2,12 @@
 
 The triage asks several distributors about one part number. Each answer is added here, whole, under its source's name;
 nothing is averaged and nothing overwrites. The triage row's own fields (src_package, src_height, src_dims,
-src_datasheet ...) are read from the record: the first source in the asked order that gives the fact, as before. The
-rest is kept in two row fields: `src_facts` (every fact by source) and `src_conflicts` (where two sources differ).
+src_datasheet ...) are read from the record: the first source in the asked order that gives the fact, as before. Where
+two sources differ is said in the row field `src_conflicts`.
+
+The record itself lives for the run only, on the row (Row.record), and is written to no file: Nexar's terms allow its
+data to be stored for 24 hours, Mouser's not at all, and DigiKey's not as a database of one's own. It is no field of the
+row, so no writer of the rows (triage.csv, .md, the app's .json, --json, the MCP server) can write it.
 
 How a difference is settled: it is not, here.
   * Agreement is never evidence. Distributors type the maker's datasheet and copy each other, so two that agree may be
@@ -14,7 +18,6 @@ How a difference is settled: it is not, here.
 
 An answer for another maker's part, or for a near number, gives no facts: it is not this part. The API terms of DigiKey
 and Mouser also ask that their data is not mixed with others' "without distinction", which the source names keep."""
-import json
 import re
 
 FACTS = ("mpn", "maker", "package", "device_package", "pins", "height", "dims", "lifecycle", "datasheets")
@@ -27,6 +30,11 @@ def pin_count(value):
     return int(m.group(1)) if m else None
 
 
+class Row(dict):
+    """A triage row, with this run's PartRecord beside its fields; None on a row read back from a file."""
+    record = None
+
+
 class PartRecord:
     def __init__(self):
         self.sources = {}                  # source name -> {fact: value}, in the order they were asked
@@ -37,7 +45,9 @@ class PartRecord:
         its datasheet links only, as the triage always took them, and no fact about the part. package: the package
         text where the source writes it outside its package field (bom_triage.slash_case)."""
         extra = result.extra if isinstance(result.extra, dict) else {}
-        links = [u for u in [extra.get("datasheet"), *(extra.get("datasheets") or [])] if u and isinstance(u, str)]
+        more = extra.get("datasheets")
+        links = [u for u in [extra.get("datasheet"), *(more if isinstance(more, (list, tuple)) else [more])]
+                 if u and isinstance(u, str)]
         known = {u for _, u in self._links}
         for u in dict.fromkeys(links):
             if u not in known:
@@ -47,10 +57,10 @@ class PartRecord:
         case = str(package or result.package or "").strip()[:80]
         device = str(extra.get("device_package") or "").strip()
         facts = {"mpn": result.mpn, "maker": result.manufacturer, "package": case, "device_package": device,
-                 "pins": extra.get("pins") or pin_count(case) or pin_count(device),
+                 "pins": _whole(extra.get("pins")) or pin_count(case) or pin_count(device),
                  "height": str(extra.get("height") or "")[:60],
                  "dims": extra.get("dims") if isinstance(extra.get("dims"), dict) else None,
-                 "lifecycle": extra.get("lifecycle"), "datasheets": list(dict.fromkeys(links))}
+                 "lifecycle": str(extra.get("lifecycle") or "")[:60], "datasheets": list(dict.fromkeys(links))}
         self.sources[source] = {k: facts[k] for k in FACTS if facts[k]}
 
     def dims(self):
@@ -73,9 +83,10 @@ class PartRecord:
                 out.append(f"{fact}: " + ", ".join(f"{s} says {str(v)[:60]!r}" for s, v in other))
         return out
 
-    def cell(self):
-        """The `src_facts` cell: {source: {fact: value}} as JSON, '' when no source gave any."""
-        return json.dumps(self.sources, ensure_ascii=False) if self.sources else ""
+
+def _whole(v):
+    """A pin count as a plugin may give it (8, '8') -> 8, else None."""
+    return int(v) if re.fullmatch(r"\s*[1-9]\d{0,3}\s*", str(v)) else None
 
 
 def listed(sources):
@@ -88,21 +99,19 @@ def listed(sources):
 
 
 def other_packages(row):
-    """[(source, package text)] of the listings in a triage row beside the one its src_package came from."""
-    try:
-        return [(s, t) for s, t in listed(json.loads((row or {}).get("src_facts") or "{}"))
-                if s != row.get("src_package_from")]
-    except (ValueError, AttributeError, TypeError):      # a hand-edited or older triage.csv: no further listings
-        return []
+    """[(source, package text)] of the listings beside the one a triage row's src_package came from; none for a row
+    that was read back from a file (Row.record)."""
+    record = getattr(row, "record", None)
+    return [(s, t) for s, t in listed(record.sources) if s != row.get("src_package_from")] if record else []
 
 
 def packages_differ(a, b):
-    """Two listings' package texts name two lands; False when either names none we know. Read by the librarian's own comparison (package_clash), which knows
-    the names one land goes by ('SMC(DO-214AB)' / 'DO-214AB, SMC', 'SOP-8' / '8-SOIC')."""
+    """Two listings' package texts name two lands; False when either names none we know. Read by the librarian's own
+    comparison (package_clash), which knows the names one land goes by ('SMC(DO-214AB)' / 'DO-214AB, SMC', 'SOP-8' / '8-SOIC')."""
     from . import librarian as LB
     for x, y in ((a, b), (b, a)):
-        land = LB.case_land(x)
-        if land and LB.package_clash({"footprint": {"source": f"standard:{land}"}}, {}, {}, {"src_package": y}, None):
+        land = LB.case_land(LB.as_built(x, ""))
+        if land and LB.package_clash({"footprint": {"source": f"standard:{land}"}}, {}, {}, {"src_package": LB.as_built(y, land)}, None):
             return True
     return False
 

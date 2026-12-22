@@ -2,7 +2,8 @@
 for ever with --offline.
 Run:
     python -m tests.test_nexar_cache_24h_1222"""
-import os, time
+import json, os, time
+from concurrent.futures import ThreadPoolExecutor
 
 from tests.fixtures_lite import lite
 
@@ -21,9 +22,18 @@ def _client(d, sent, offline=False):
     return h
 
 
+def _entries(d, url=NEXAR):
+    return [f for f in d.glob("*.json") if json.loads(f.read_text(encoding="utf-8"))["url"] == url]
+
+
 def _age(d, hours):
+    """Every stored answer made that old: its fetch time and its file's."""
+    then = time.time() - hours * 3600
     for f in d.glob("*.json"):
-        os.utime(f, (time.time() - hours * 3600,) * 2)
+        e = json.loads(f.read_text(encoding="utf-8"))
+        if "fetched" in e:
+            f.write_text(json.dumps({**e, "fetched": then}), encoding="utf-8")
+        os.utime(f, (then, then))
 
 
 @lite
@@ -35,25 +45,77 @@ def test_nexar_answer_is_used_for_a_day_and_then_deleted(tmp_path):
     assert _client(tmp_path, sent).post(NEXAR, "{}").from_cache and sent == [NEXAR, MOUSER], sent
     _age(tmp_path, 25)
     off = _client(tmp_path, sent, offline=True)                         # opening the cache deletes it
-    assert len(list(tmp_path.glob("*.keep.json"))) == 0, list(tmp_path.iterdir())
+    assert not _entries(tmp_path) and len(_entries(tmp_path, MOUSER)) == 1, list(tmp_path.iterdir())
     assert off.post(NEXAR, "{}").error and off.post(MOUSER, "{}").from_cache     # the others: as before
     assert not _client(tmp_path, sent).post(NEXAR, "{}").from_cache and sent[-1] == NEXAR, sent
 
 
 @lite
-def test_a_long_running_client_and_an_older_ecadlibs_entry(tmp_path):
+def test_a_client_open_for_longer_than_a_day(tmp_path):
+    for offline in (False, True):
+        sent = []
+        _client(tmp_path, sent).post(NEXAR, "{}")
+        h = _client(tmp_path, sent, offline)
+        _age(tmp_path, 25)
+        assert not h.post(NEXAR, "{}").from_cache and len(_entries(tmp_path)) == (0 if offline else 1), sent
+
+
+@lite
+def test_an_older_ecadlibs_nexar_answers_are_deleted_and_no_other(tmp_path):
+    """They hold no fetch time, and the file's date is the copy's in a copied cache: their age is not known."""
+    for i, url in enumerate((NEXAR, NEXAR, MOUSER, "https://api.nexar.com.evil.example/graphql")):
+        f = tmp_path / f"{i:032x}.json"
+        f.write_text(json.dumps({"url": url, "status": 200, "text": NEXAR}), encoding="utf-8")
+        os.utime(f, (time.time() - 30 * 86400 * (i != 1),) * 2)
+    (tmp_path / "kicad_library_index.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "damaged.json").write_bytes(b"\xff\xfe")
+    (tmp_path / "folder.json").mkdir()
+    _client(tmp_path, [], offline=True)
+    assert sorted(f.name for f in tmp_path.glob("*.json")) == [f"{2:032x}.json", f"{3:032x}.json", "damaged.json", "folder.json",
+                                                              "kicad_library_index.json"]
+
+
+@lite
+def test_the_age_is_the_fetch_time_not_the_files_date(tmp_path):
     sent = []
-    h = _client(tmp_path, sent)
-    h.post(NEXAR, "{}")
-    new = next(tmp_path.glob("*.keep.json"))
-    old = tmp_path / new.name.replace(".keep.json", ".json")            # the name it had before 2026-12-22
-    old.write_bytes(new.read_bytes())
-    new.unlink()
-    assert h.post(NEXAR, "{}").from_cache and new.exists() and not old.exists(), "a young one is used, under the new name"
-    old.write_bytes(new.read_bytes())
-    _age(tmp_path, 25)
-    assert not h.post(NEXAR, "{}").from_cache and len(sent) == 2, sent
-    assert not old.exists() and new.exists()
+    _client(tmp_path, sent).post(NEXAR, "{}")
+    f = _entries(tmp_path)[0]
+    e = json.loads(f.read_text(encoding="utf-8"))
+    for hours, used in ((25, False), (-20 * 24, False), (23, True)):    # copied late; a clock set back; still young
+        f.write_text(json.dumps({**e, "fetched": time.time() - hours * 3600}), encoding="utf-8")     # the file: just now
+        assert _client(tmp_path, sent, offline=True).post(NEXAR, "{}").from_cache is used and f.exists() is used, hours
+    os.utime(f, (time.time() + 20 * 86400,) * 2)
+    assert _client(tmp_path, sent, offline=True).post(NEXAR, "{}").from_cache
+
+
+@lite
+def test_many_clients_on_one_old_entry(tmp_path):
+    sent = []
+    a = [_client(tmp_path, sent) for _ in range(8)]
+    a[0].post(NEXAR, "{}")
+    f = _entries(tmp_path)[0]
+    e = json.loads(f.read_text(encoding="utf-8"))
+    e.pop("fetched")
+    for _ in range(20):
+        f.write_text(json.dumps(e), encoding="utf-8")
+        with ThreadPoolExecutor(8) as ex:
+            assert all(r.status == 200 for r in ex.map(lambda h: h.post(NEXAR, "{}"), a))
+
+
+@lite
+def test_another_hosts_entry_is_opened_once_per_process(tmp_path):
+    import builtins
+    from ecadlib import httpcache as HC
+    for i in range(50):
+        (tmp_path / f"{i:032x}.json").write_text(json.dumps({"url": MOUSER, "status": 200, "text": "{}"}), encoding="utf-8")
+    opened = []
+    HC.open = lambda *a, **k: opened.append(a[0]) or builtins.open(*a, **k)
+    try:
+        _client(tmp_path, [])
+        _client(tmp_path, [])
+    finally:
+        del HC.open
+    assert len(opened) == 50, len(opened)
 
 
 if __name__ == "__main__":
