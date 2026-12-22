@@ -885,6 +885,15 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
                     own_lg, own, lw, CG.head_of(lw, pn), kinds, identity)):
                 out.append(w)
         return out
+    def edited(rel, dst, src, d, ref):
+        """Is the library file `dst`, whose .ecadstate is missing, not the file ecadlib wrote (X5)? No record knows its
+        bytes, and its drawing is not the one ecadlib writes there: it may be someone's work, so it is theirs."""
+        sha = _sha256(dst.read_bytes())
+        fw = file_writers.get(rel)
+        if isinstance(fw, dict) and fw.get("sha256") == sha or own_lg is not None and own_lg.has_bytes(sha):
+            return False
+        was = _drawing(dst, d, ref)
+        return was is None or was != _drawing(src, d, ref)
     users = {}                                          # model file -> Part Numbers of the rows that use it
     file_refs = {}                                      # model file, any case -> [(Part Number, the Ref its row names)]
     for t, (_, rows) in tables.items():
@@ -1128,9 +1137,21 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
                         written += _copy_recipe(to, src, dst)     # copied them): ecadlib's file
                         managed_files.update(_steps(to, rel))
                         managed_files.add(rel)
-                        file_writers.setdefault(rel, {"plan": me, "sha256": _sha256(data)})
+                        fw = file_writers.get(rel)
+                        file_writers[rel] = {"plan": (fw.get("plan") if isinstance(fw, dict) else "") or me, "sha256": _sha256(data)}
                     continue
                 act = AN.replace_action(data, dst, overwrite_edits, save=not dry_run)
+                if act == "edited" and own_lg is not None and own_lg.has_bytes(_sha256(dst.read_bytes())):
+                    act = "copy"                                # a file this plan released: a run that stopped before its record
+                elif (act == "copy" and dst.exists() and not overwrite_edits and rel in managed_files
+                        and AN.state_of(dst) is None and edited(rel, dst, src, d, ref)):
+                    act = "edited"
+                if act == "edited" and AN.state_of(dst) is None:
+                    if not dry_run:                             # so that Altium's rebuild leaves it too (altium_native)
+                        AN.mark_edited(dst)
+                    notes.append(f"{rel} is not the file ecadlib wrote (its .ecadstate record is missing), so it counts as "
+                                 f"{AN.EDITED_NOTE}")
+                    continue
                 if act == "keep":                               # Altium's build of these same bytes: leave it
                     if not dry_run:
                         managed_files.update(_steps(to, rel))
@@ -1139,8 +1160,9 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
                 if act == "edited":
                     notes.append(f"{rel} {AN.EDITED_NOTE}")
                     continue
-                if (dst.exists() and rel not in managed_files and AN.state_of(dst) is None
-                        and not overwrite_edits):               # a library of the company's own, not ecadlib's
+                if (dst.exists() and rel not in managed_files and AN.state_of(dst) is None and not overwrite_edits
+                        and not (own_lg is not None and own_lg.has_bytes(_sha256(dst.read_bytes())))):
+                    # a library of the company's own, not ecadlib's (nor one this plan released, in a run that stopped)
                     problems.append(f"{rel} is already there and was not written by ecadlib: not replaced "
                                     "(rename the part's model, or --overwrite-edits replaces it)")
                     failed[rel] = problems[-1]
@@ -1453,6 +1475,7 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
     elif not dry_run and statef.exists() and statef.read_bytes() != st_bytes(st):
         FS.write_bytes_atomic(statef, st_bytes(st))     # (the run is finished: the record it began with, again)
     out["svn_url"] = url
+    out["kept_edits"] = sorted({n for r in results for n in r["detail"].split("; ") if n.endswith(AN.EDITED_NOTE)})
     if still_in:                                    # said on every run until it is released or its row is gone
         out["held_in_library"] = still_in
         head, lines, how = held_lines(still_in, lib, xlsx, plan if isinstance(plan, (str, Path)) else None)
@@ -1558,8 +1581,8 @@ def main(argv=None):
         st = {"added": "ready", "updated": "ready", "unchanged": "skipped", "held": "held", "error": "failed",
               "removed": "info"}.get(r["action"], "info")
         detail = M.explain(r["detail"].removeprefix("held: "))["text"] if r["action"] == "held" else M.clean(r["detail"])
-        if r["action"] in ("added", "updated", "unchanged") and not t.verbose:
-            detail = ""
+        if r["action"] in ("added", "updated", "unchanged") and not t.verbose:     # (a library left as changed in Altium: always)
+            detail = "; ".join(n for n in r["detail"].split("; ") if n.endswith(AN.EDITED_NOTE))
         rows.append([t.status(st, r["action"]), r["table"], r["name"], detail])
     t.table(rows)
     still = out.get("held_in_library") or []

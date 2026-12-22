@@ -335,3 +335,232 @@ def test_a_bar_or_a_line_break_in_a_category_does_not_damage_the_dblib(tmp_path)
     for n, b in secs:
         if n.startswith("FieldMap"):
             assert dict(p.split("=", 1) for p in S._kv(b)["Options"].split("|"))["TableNameOnly"] in ("Caps_ceramic$", "Res_thin$"), b
+
+
+# ---------------------------------------------------------------- X4: a run stopped anywhere is continued by the next
+class _Stop(BaseException):
+    """The run is over here: killed, the window closed, the disk full."""
+
+
+def _stop_at(mp, n, exc=_Stop, only=""):
+    """The nth file put in its place, or deleted, from now on raises `exc` instead (only: files whose name ends so).
+    -> the count, {"n": how many there were}."""
+    import os
+    seen, (rep, unl) = {"n": 0, "at": ""}, (os.replace, Path.unlink)
+
+    def hit(p):
+        if str(p).endswith(only) and not str(p).endswith((".tmp", ".lock")):
+            seen["n"] += 1
+            if seen["n"] == n:
+                seen["at"] = Path(p).name
+                raise exc(13, "in use", str(p))
+    mp.setattr(os, "replace", lambda a, b, **k: (hit(b), rep(a, b, **k))[1])
+    mp.setattr(Path, "unlink", lambda self, *a, **k: (hit(self) if self.exists() else None, unl(self, *a, **k))[1])
+    return seen
+
+
+def _library(lib):
+    """What a DbLib folder holds, less what is new in every build (plan ids, dates)."""
+    st = json.loads((lib / S.STATE).read_text(encoding="utf-8"))
+    return {"rows": {n: (t, dict(r)) for n, (t, r) in _rows(lib).items()}, "csv": (lib / "ecadlib.csv").read_text(encoding="utf-8"),
+            "dblib": (lib / "ecadlib.DbLib").read_text(encoding="utf-8"), "state": [st["rows"], st["files"], sorted(st)],
+            "models": sorted(p.relative_to(lib).as_posix() for d in ("SchLib", "PcbLib") for p in (lib / d).iterdir())}
+
+
+def _three_plans(d):
+    """What a library goes through: two parts; one changes, one leaves, one of a new category comes; its text changes."""
+    new = lambda text: _item("RES-1k", "Special", "Resistor", "R_0603_1608Metric", Value="1k", Description=text)
+    cap = lambda text: _item("CAP-0402-100nF", "Capacitors", "Capacitor", "C_0402_1005Metric", Value="100nF", Description=text)
+    ic = _item("IC-1", "ICs", "Capacitor", "R_0603_1608Metric", Value="x")
+    return [cap("one"), ic], [cap("two"), new("first")], [cap("two"), new("second")]
+
+
+@lite
+def test_x4_a_sync_stopped_at_any_write_is_finished_by_the_next_run(tmp_path, monkeypatch):
+    def start(name):
+        d = tmp_path / name
+        d.mkdir()
+        _models(d)
+        one, two, three = _three_plans(d)
+        S.sync(_plan(d, one), d / "lib")
+        return d, d / "lib", two, three
+    d, lib, two, three = start("clean")
+    S.sync(_plan(d, two), lib, prune=True)
+    done = _library(lib)
+    S.sync(_plan(d, three), lib, prune=True)
+    changed = _library(lib)
+    assert {n for n in done["rows"]} == {"CAP-0402-100nF", "RES-1k"} and "unfinished" not in done["state"][2], done
+    n, stops = 0, []
+    while True:
+        n += 1
+        d, lib, two, three = start(f"stop{n}")
+        plan = _plan(d, two)
+        seen = _stop_at(monkeypatch, n)
+        try:
+            S.sync(plan, lib, prune=True)
+            monkeypatch.undo()
+            break                                                       # fewer than n writes: every one was tried
+        except _Stop:
+            monkeypatch.undo()
+        stops.append(seen["at"])
+        later = n % 2 == 0                                              # the next run: the same plan, or one changed since
+        out = S.sync(_plan(d, three) if later else plan, lib, prune=True)
+        bad = [r for r in out["results"] if r["action"] == "error"]
+        assert not bad, (n, seen["at"], bad)
+        assert _library(lib) == (changed if later else done), (n, seen["at"])
+        assert S.sync(d / "plan.json", lib, prune=True)["written"] == [], (n, seen["at"])
+    assert {"ecadlib.xlsx", "ecadlib.csv", "ecadlib.DbLib", S.STATE, "Resistor.SchLib"} <= set(stops), stops
+
+
+@lite
+def test_x4_a_model_file_copied_before_the_stop_gives_way_to_a_newer_one(tmp_path, monkeypatch):
+    from ecadlib import altium_lib as AL, altium_native as AN
+    from tests import test_altium_edit_guard as G
+    plan, lib = G._src(tmp_path), tmp_path / "lib"
+    src = tmp_path / f"models/PcbLib/{G.FP}.PcbLib"
+    for f in tmp_path.rglob("*" + AN.EXT):                              # (no recipe: no .ecadstate either)
+        f.unlink()
+    _stop_at(monkeypatch, 1, only=S.STATE)
+    try:
+        S.sync(plan, lib)
+        raise AssertionError("not stopped")
+    except _Stop:
+        monkeypatch.undo()
+    assert (lib / "PcbLib" / src.name).read_bytes() == src.read_bytes() and not (lib / S.STATE).exists()
+    G._altium_builds(src, dict(G._fp(), description="newer"))
+    out = S.sync(plan, lib)
+    assert not [r for r in out["results"] if r["action"] == "error"], out["results"]
+    assert (lib / "PcbLib" / src.name).read_bytes() == src.read_bytes()
+
+
+@lite
+def test_x4_a_row_typed_after_the_stop_is_not_taken_for_ecadlibs(tmp_path, monkeypatch):
+    d, lib = tmp_path, tmp_path / "lib"
+    _models(d)
+    S.sync(_plan(d, [CAP()]), lib)
+    plan = _plan(d, [CAP(), RES()])
+    _stop_at(monkeypatch, 1, only="ecadlib.xlsx")
+    try:
+        S.sync(plan, lib)
+        raise AssertionError("not stopped")
+    except _Stop:
+        monkeypatch.undo()
+    assert "RES-0603-10k" in json.loads((lib / S.STATE).read_text())["rows"] and "RES-0603-10k" not in _rows(lib)
+    tabs = S.read_tables(lib / "ecadlib.xlsx", keep=True)
+    tabs["Capacitors"][1].append({"Part Number": "RES-0603-10k", "Library Ref": "Mine", "Description": "my own"})
+    S.write_xlsx(lib / "ecadlib.xlsx", tabs)
+    out = S.sync(plan, lib)
+    assert _actions(out)["RES-0603-10k"] == "error" and _rows(lib)["RES-0603-10k"][1]["Library Ref"] == "Mine", out["results"]
+    assert json.loads((lib / S.STATE).read_text())["rows"] == ["CAP-0402-100nF"]
+
+
+@lite
+def test_x4_a_library_an_older_version_left_stuck_goes_on(tmp_path):
+    """The rows are in the workbook, and neither ecadlib_sync.json nor the ledger names them (the state after a stop)."""
+    d, lib, other = tmp_path, tmp_path / "lib", tmp_path / "other"
+    _models(d)
+    S.sync(_plan(d, [CAP()]), lib)
+    before = (lib / S.STATE).read_bytes()
+    S.sync(_plan(d, [CAP(), RES()]), other)                             # the same rows, made elsewhere
+    for f in ("ecadlib.xlsx", "SchLib/Resistor.SchLib", "PcbLib/R_0603_1608Metric.PcbLib"):
+        (lib / f).write_bytes((other / f).read_bytes())
+    assert (lib / S.STATE).read_bytes() == before
+    out = S.sync(d / "plan.json", lib)
+    assert _actions(out)["RES-0603-10k"] == "up_to_date", out["results"]
+    assert "RES-0603-10k" in json.loads((lib / S.STATE).read_text())["rows"]
+
+
+@lite
+def test_x4_with_the_workbook_open_in_excel_prune_deletes_no_model_file(tmp_path, monkeypatch):
+    d, lib = tmp_path, tmp_path / "lib"
+    _models(d)
+    S.sync(_plan(d, [CAP(), RES()]), lib)
+    before = _library(lib)
+    plan = _plan(d, [CAP()])
+    _stop_at(monkeypatch, 1, PermissionError, only="ecadlib.xlsx")
+    out = S.sync(plan, lib, prune=True)
+    monkeypatch.undo()
+    assert _library(lib) == before and out["removed"] == [], out                 # the row is there: so are its files
+    assert _actions(out)["SchLib/Resistor.SchLib"] == "error" and "open in Altium or Excel" in out["warning"], out
+    _stop_at(monkeypatch, 1, PermissionError, only="Resistor.SchLib")            # now the library is open in Altium
+    out = S.sync(plan, lib, prune=True)
+    monkeypatch.undo()
+    assert _actions(out)["SchLib/Resistor.SchLib"] == "error" and "RES-0603-10k" not in _rows(lib), out["results"]
+    out = S.sync(plan, lib, prune=True)
+    assert _actions(out)["SchLib/Resistor.SchLib"] == "removed" and not (lib / "SchLib/Resistor.SchLib").exists(), out["results"]
+
+
+# ---------------------------------------------------------------- X5: an edited library whose .ecadstate is gone
+def _edit_case(d, lost):
+    """A library synced, one footprint file edited in Altium, its .ecadstate gone (or cut), and a newer version of the
+    footprint in the plan -> (plan, lib, the edited file, its bytes)."""
+    from ecadlib import altium_lib as AL, altium_native as AN
+    from tests import test_altium_edit_guard as G
+    d.mkdir()
+    plan, lib = G._src(d), d / "lib"
+    S.sync(plan, lib)
+    f = lib / "PcbLib" / f"{G.FP}.PcbLib"
+    if lost != "built":
+        G._altium_builds(f, G._edited())
+    else:
+        G._altium_builds(f)                                             # Altium's own build of ecadlib's drawing
+    st = f.with_name(f.name + AN.STATE_EXT)
+    st.unlink() if lost != "cut" else st.write_text("{")
+    AL.write_pcblib(d / f"models/PcbLib/{G.FP}.PcbLib", [dict(G._fp(), description="newer")])
+    return plan, lib, f, f.read_bytes()
+
+
+@lite
+def test_x5_a_library_changed_in_altium_is_kept_when_its_record_is_missing(tmp_path):
+    from ecadlib import altium_native as AN, altium_pkg as PKG
+    for lost in ("gone", "cut"):
+        plan, lib, f, mine = _edit_case(tmp_path / lost, lost)
+        out = S.sync(plan, lib, dry_run=True)
+        assert len(out["kept_edits"]) == 1 and AN.state_of(f) is None, out          # a dry run says it, writes nothing
+        code, text = _cli(S.main, plan, "--to", lib)
+        assert f.read_bytes() == mine and f"PcbLib/{f.name}" in text and "changed in Altium" in text, (lost, text)
+        assert f"PcbLib/{f.name}" in AN.write(lib)["edited"], lost                 # nor does Altium's rebuild take it
+        code, text = _cli(PKG.main, plan, "-o", lib)                             # (altium-pkg syncs the same way)
+        assert f.read_bytes() == mine and "changed in Altium" in text, (lost, text)
+        S.sync(plan, lib, overwrite_edits=True)                                  # the way out the note names
+        assert f.read_bytes() != mine and AN.lib_state(f) == "new"
+
+
+@lite
+def test_x5_ecadlibs_own_file_is_still_replaced_when_its_record_is_missing(tmp_path):
+    from ecadlib import altium_lib as AL, altium_native as AN
+    from tests import test_altium_edit_guard as G
+    # Altium's build of ecadlib's own drawing: nothing of anyone's in it
+    plan, lib, f, was = _edit_case(tmp_path / "built", "built")
+    st = json.loads((lib / S.STATE).read_text())
+    del st["writers"]["files"]                                          # (as an older ecadlib left it)
+    (lib / S.STATE).write_text(json.dumps(st))
+    out = S.sync(plan, lib)
+    assert f.read_bytes() != was and not out["kept_edits"], out["results"]
+    # ecadlib's bytes as they were written, only the .ecadstate is gone (a folder kept in git without it)
+    f.with_name(f.name + AN.STATE_EXT).unlink()
+    src = tmp_path / f"built/models/PcbLib/{G.FP}.PcbLib"
+    AL.write_pcblib(src, [dict(G._fp(), description="newer still")])
+    out = S.sync(plan, lib)
+    assert not out["kept_edits"] and f.read_bytes() == src.read_bytes(), out["results"]
+
+
+@lite
+def test_x5_altium_pkg_from_a_folder_keeps_a_dated_copy_when_nothing_says_whose_it_is(tmp_path):
+    from ecadlib import altium_lib as AL, altium_native as AN, altium_pkg as PKG
+    from tests import test_altium_edit_guard as G
+    G._src(tmp_path)
+    out, src = tmp_path / "pkg", tmp_path / f"models/PcbLib/{G.FP}.PcbLib"
+    PKG.collect(tmp_path / "models", out)
+    f = out / "PcbLib" / src.name
+    G._altium_builds(f, G._edited())
+    mine = f.read_bytes()
+    f.with_name(f.name + AN.STATE_EXT).unlink()
+    AL.write_pcblib(src, [dict(G._fp(), description="newer")])
+    kept = []
+    PKG.collect(tmp_path / "models", out, kept)
+    copies = list(f.parent.glob("*.bak"))
+    assert f.read_bytes() == src.read_bytes() and len(copies) == 1 and copies[0].read_bytes() == mine, kept
+    assert len(kept) == 1 and copies[0].name in kept[0], kept
+    PKG.collect(tmp_path / "models", out, kept)
+    assert len(list(f.parent.glob("*.bak"))) == 1

@@ -562,6 +562,10 @@ f"{self.path}:{n}: a broken ledger line ({ex}); nothing was changed",
             os.replace(tmp, p)
         return sha
 
+    def has_bytes(self, sha):
+        """Is this the sha256 of a file the library released or proposed?"""
+        return self._blob(sha).is_file()
+
     def get_bytes(self, sha):
         p = self._blob(sha)
         if not p.is_file():

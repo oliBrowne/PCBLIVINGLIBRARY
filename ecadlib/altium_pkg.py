@@ -324,6 +324,12 @@ def collect(src, out, kept=None, overwrite_edits=False):
                     kept.append(f"{dst.relative_to(out).as_posix()} {AN.EDITED_NOTE}")
                 got.append(dst)
                 continue
+            if p.suffix.lower() in MODEL_EXT and dst.is_file() and AN.state_of(dst) is None and not overwrite_edits \
+                    and dst.with_name(dst.name + AN.EXT).is_file():
+                copy = AN.keep_copy(dst)              # no record says whether someone changed it in Altium: nothing is lost
+                if kept is not None:
+                    kept.append(f"{dst.relative_to(out).as_posix()} replaced; no record says whether it was changed in "
+                                f"Altium, so the file as it was is kept beside it as {copy.name}")
             dst.parent.mkdir(parents=True, exist_ok=True)
             from .fsutil import write_bytes_atomic    # not in place: a library open in Altium (Windows) is retried,
             write_bytes_atomic(dst, p.read_bytes())   # and a failed copy leaves the old file whole
@@ -530,8 +536,7 @@ def build(src, out, name="ecadlib", win_dir=None, rules=None, log=print, native=
         bad = [r for r in res["results"] if r["action"] == "error"]
         rep["sync_errors"] = [f"{r['name']}: {r['detail']}" for r in bad]
         rep["recheck"] = {r["name"]: "held: " + r["detail"] for r in res["results"] if r.get("recheck")}   # held by the check again
-        rep["kept_edits"] = [f"{r['name']}: {n}" for r in res["results"] for n in (r.get("detail") or "").split("; ")
-                             if "changed in Altium" in n]
+        rep["kept_edits"] = res["kept_edits"]
         files = sorted(p for p in out.rglob("*") if p.is_file())
     elif src.is_dir():
         kept = []
@@ -655,6 +660,8 @@ def main(argv=None):
     if rep.get("unchecked"):
         t.note("--unchecked: these libraries were packaged as they are, not checked against any released revision",
                "package the library's plan.json (or pass --plan) for a checked package")
+    for n in rep.get("kept_edits") or []:
+        t.note(n, None)
     if rep.get("held_in_library"):
         from .altium_dblib_sync import data_file_name, print_held
         print_held(t, rep["held_in_library"], f"{a.name}.DbLib", f"{data_file_name(a.name)}.xlsx", a.src)

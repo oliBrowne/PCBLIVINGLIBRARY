@@ -543,10 +543,11 @@ class Workspace:
         # not written, with why: a model file or the table open in Altium (Windows), a model that does not read back
         failed = [{"name": r["name"], "reason": r.get("detail") or "not written"} for r in rep["results"]
                   if r.get("action") == "error"]
+        warning = "; ".join(filter(None, [rep.get("warning"), *rep["kept_edits"]]))   # (a library changed in Altium: left)
         return {"files": [self.rel(p) for p in files], "folder": self.rel(to),
                 "from_plan": True, "held": act("held"), "failed": failed, "parts": parts,
                 "written": len(parts), "held_in_library": rep.get("held_in_library") or [],
-                **({"warning": rep["warning"]} if rep.get("warning") else {})}
+                **({"warning": warning} if warning else {})}
 
     def export_kicad(self, bom, install=False, for_install=False):
         """Write the KiCad library for a BOM from the librarian's plan (ready parts; held ones stay out), into
