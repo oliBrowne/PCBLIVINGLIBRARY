@@ -273,12 +273,13 @@ CODES = {
                                   "Check which size the part is, then fix the BOM's footprint or its part number.",
                                   [r"^(?:verify: )?footprint: the land built is (?P<have>\S+) \(\S+\) but the part number "
                                    r"(?P<mpn>\S+) is an (?P<said>\S+):"]),
-    "librarian.not_two_pads": ("The footprint built is {have}, for a plain part with two pads, but the part search says "
+    "librarian.not_two_pads": ("The footprint built is {have}, for a plain part with two pads, but the {where} says "
                                "{said}.",
                                "Check the pads in the part's datasheet: an array, a 4-terminal or a wide-terminal part "
                                "needs a footprint of its own.",
-                               [r"^(?:verify: )?footprint: the land built is (?P<have>.+?) but the part search (?:package|"
-                                r"description) names a part that is not the plain two-pad one \((?P<said>['\"].+)\):"]),
+                               [r"^(?:verify: )?footprint: the land built is (?P<have>.+?) but the (?P<where>part search|"
+                                r"part number \S+)(?: package| description)? names a part that is not the plain two-pad one "
+                                r"\((?P<said>['\"].+)\):"]),
     "librarian.source_package_clash": ("The footprint built is {have}, but the {where} names {said}.",
                                        "Check which package the part has in its datasheet, then fix the BOM line or "
                                        "pick the right footprint.",

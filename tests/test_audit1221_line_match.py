@@ -404,7 +404,7 @@ def test_an_order_code_in_the_part_number_cell_is_compared_too():
         assert "an 0603, not the 0805" in _hold(designator="R1", value="10k", footprint="Resistor_SMD:R_0805_2012Metric", **ln), ln
         assert "asks for 1% tolerance" in _hold(designator="R1", value="10k 1%", footprint=R6, **ln), ln
         assert not _hold(designator="R1", value="10k", footprint=R6, **ln) and not _hold(designator="R1", value="10k 5%", footprint=R6, **ln), ln
-    for ln in (dict(digikey="311-10.0KHRCT-ND"), dict(digikey="WM15144-ND"), dict(mpn="302-S101")):       # no maker's code reads it
+    for ln in (dict(digikey="311-1088-1-ND"), dict(digikey="WM15144-ND"), dict(mpn="302-S101")):       # no maker's code reads it
         assert not _hold(designator="R1", value="47R", footprint=R6, **ln), ln
 
 

@@ -1755,7 +1755,7 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
             _second_mpn(d, cells, alt)                  # (a part number in a column no field reads holds the line
                                                         # further on: _unread_part_number)
         if d.get("mpn"):
-            d["mpn"], extra, mpn_dnp = _split_mpn(d["mpn"], d.get("manufacturer", ""))
+            d["mpn"], extra, mpn_dnp = _split_mpn(d["mpn"], d.get("manufacturer", ""), count_refs(d.get("designator")))
             note += extra
             if mpn_dnp:
                 d["mpn_dnp"] = True                     # 'X (DNP)': read below as a Value '10k (DNF)' is
@@ -2324,7 +2324,7 @@ def _drop_maker(s, maker):
     return s, False
 
 
-def _split_mpn(mpn, maker=""):
+def _split_mpn(mpn, maker="", places=0):
     """'A / B', 'A, B', 'A or B', 'A alt: B' -> ('A', [note], dnp); 'A or equivalent' -> ('A', [note], dnp); the marks
     around a number (_mpn_marks), the line's maker typed into the cell (_drop_maker) and a DNP mark after it
     ('A (DNP)': dnp True, as a Value '10k (DNF)' is) are dropped and said in the note; else (mpn, [], False)."""
@@ -2343,7 +2343,8 @@ def _split_mpn(mpn, maker=""):
     from .mpn_decode import decode, listed_parts
     tight = [x.strip() for x in core.split(",")]           # 'RC0603FR-0710KL,RC0603FR-07100RL'; not 74HC4051D,653
     parts = tight if len(tight) > 1 and all(decode(x) for x in tight) else parts
-    if len(parts) > 1 and (differ := listed_parts(parts)):
+    choice = re.search(r"(?i)\s(?:/|or)\s|" + _ALT_SEP, core)              # 'A / B', 'A or B': not one for each place
+    if len(parts) > 1 and (differ := listed_parts(parts, 0 if choice else places)):
         core = parts[0]
         notes.append(f"the MPN cell lists different parts ({differ}): give each part its own BOM line")
     elif len(parts) > 1 and all(_PN.fullmatch(x) for x in parts):

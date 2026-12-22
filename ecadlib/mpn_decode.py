@@ -16,7 +16,7 @@ METRIC_SIZE = {"0402": "01005", "0603": "0201", "1005": "0402", "1608": "0603", 
                "3225": "1210", "4532": "1812", "5025": "2010", "5750": "2220", "6432": "2512"}
 M2 = {"02": "01005", "03": "0201", "15": "0402", "18": "0603", "21": "0805", "31": "1206", "32": "1210", "43": "1812", "55": "2220"}   # Murata
 CL = {"03": "0201", "05": "0402", "10": "0603", "21": "0805", "31": "1206", "32": "1210", "43": "1812", "55": "2220"}   # Samsung
-ERJ = {"XG": "01005", "1G": "0201", "2": "0402", "3": "0603", "6": "0805", "8": "1206", "14": "1210", "12Z": "2010",
+ERJ = {"PB3": "0603", "PB6": "0805", "S02": "0402", "S03": "0603", "S06": "0805", "S08": "1206", "XG": "01005", "1G": "0201", "2": "0402", "3": "0603", "6": "0805", "8": "1206", "14": "1210", "12Z": "2010",
        "12": "1812", "1T": "2512", "P03": "0603", "P06": "0805", "P08": "1206", "PA2": "0402", "PA3": "0603",
        "PA6": "0805", "PA8": "1206"}
 # Taiyo Yuden MLCC size code (EMK107BJ105KA-T is an 0603), TDK CGA size digit (CGA3E2X7R1H104K080AA is an 0603)
@@ -69,16 +69,21 @@ RULES = [
      None, 3, "rkm", None),
     ("Samsung RC", "R", re.compile(r"^RC(0402|0603|1005|1608|2012|3216|3225|5025|6432)(?P<tol>[BDFGJ])" + EIA_R + r"CS$"), 1,
      "metric", 3, "eia", None),
-    ("Panasonic ERJ", "R", re.compile(r"^ERJ-?(XG|1G|1T|12Z|12|14|PA[2368]|P0[368]|[2368])[A-Z]{0,3}?"
+    ("Panasonic ERJ", "R", re.compile(r"^ERJ-?(XG|1G|1T|12Z|12|14|PA[2368]|PB[36]|P0[368]|S0[2368]|[2368])[A-Z]{0,3}?"
                                       r"(?:(?P<tol>[BDF])(\d{4}|\d{1,2}R\d{1,2}|R\d{2,3})|(?P<tol2>[GJ])(\d{3}|\dR\d|R\d\d)|(0R00))"
                                       r"[A-Z]$"), 1, ERJ, (3, 5, 6), "eia", None),          # ERJ-3GEY0R00V: a jumper
     # ERA-3AEB103V, ERA-6AEB9533V: size, temperature coefficient letter, tolerance, E24 / E96 value, packing
-    ("Panasonic ERA", "R", re.compile(r"^ERA-?([12368]A)[A-Z](?P<tol>[WBCD])(\d{3,4}|\d{1,2}R\d{1,2})[A-Z]$"), 1,
-     {"1A": "0201", "2A": "0402", "3A": "0603", "6A": "0805", "8A": "1206"}, 3, "eia", None),
+    ("Panasonic ERA", "R", re.compile(r"^ERA-?([12368])[AV][A-Z](?P<tol>[WBCD])(\d{3,4}|\d{1,2}R\d{1,2})[A-Z]$"), 1,
+     {"1": "0201", "2": "0402", "3": "0603", "6": "0805", "8": "1206"}, 3, "eia", None),
     ("Vishay CRCW/TNPW/RCG/RCS", "R",
      re.compile(r"^(?:CRCW|TNPW|RCG|RCS)" + IMP + r"(?:(?=[0-9RKM]{4}[BCDFGJ])(\d{1,3}[RKM]\d{0,3})(?P<tol>[BCDFGJ])[A-Z0-9]{1,4}|"
                 r"(0000)Z(?:0[A-Z]{2}|ST[A-Z]))(?:HP)?$"), 1, None, (2, 4), "rkm", None),    # ...FKEDHP; 04020000Z0ED: a jumper
     ("Stackpole RMCF/RMCP", "R", re.compile(r"^RMC[FP]" + IMP + r"(?P<tol>[BDFGJZ])[TG]" + RKM + r"$"), 1, None, 3, "rkm", None),   # Z: 0R00
+    ("Stackpole RNCF/RNCP", "R", re.compile(r"^RNC[FP]" + IMP + r"(?P<tol>[BCDFG])[TK][A-Z]" + RKM + r"$"), 1, None, 3, "rkm", None),
+    ("TE CPF", "R", re.compile(r"^CPF" + IMP + r"(?P<tol>[BCDFG])" + RKM + r"[A-Z]\d$"), 1, None, 3, "rkm", None),   # CPF0402B200KE1
+    ("Fojan FRC", "R", re.compile(r"^FRC" + IMP + r"(?P<tol>[BDFGJ])(\d{3,4}|\d{1,2}R\d{1,2})TS$"), 1, None, 3, "eia", None),
+    ("Walsin WR", "R", re.compile(r"^WR(04|06|08|12)X" + EIA_R + r"(?P<tol>[FJ])T[A-Z]$"), 1, {"04": "0402", "06": "0603", "08": "0805", "12": "1206"},
+     2, "eia", None),
     ("Bourns CR", "R", re.compile(r"^CR" + IMP + r"-(?P<tol>[BDFJ])[XW/]-" + EIA_R + r"E?LF$"), 1, None, 3, "eia", None),
     ("KOA RK73", "R", re.compile(r"^RK73[HB](1H|1E|1J|2A|2B|2E|2H|3A)TT[DP]" + EIA_R + r"(?P<tol>[BDFGJ])$"), 1, KOA, 2, "eia",
      None),
@@ -87,7 +92,7 @@ RULES = [
                                              + EIA_R + r"$"), 1, ROHM, 3, "eia", None),
     # 0402WGF1002TCE, 0805W8F1002T5E: size, power, tolerance, value (a last J / K / L is x0.1 / x0.01 / x0.001: 0603WAF220KT5E
     # is 2.2 Ohm), tape, reel, lead-free
-    ("UNI-ROYAL", "R", re.compile(r"^" + IMP + r"W[A-Z0-9](?P<tol>[BDFGJ])(\d{3}[0-9JKL])T[0-9A-Z]E$"), 1, None, 3, "eia_jkl", None),
+    ("UNI-ROYAL", "R", re.compile(r"^" + IMP + r"[WS][A-Z0-9](?P<tol>[BDFGJ])(\d{3}[0-9JKL])T[0-9A-Z]E$"), 1, None, 3, "eia_jkl", None),
     ("Murata GRM/GCM/GJM/GRT/GCJ/GQM", "C",
      re.compile(r"^(?:GRM|GCM|GJM|GRT|GCJ|GCQ|GQM|ZRB)(02|03|15|18|21|31|32|43|55)[0-9A-Z](?P<diel>[0-9A-Z]{2})"
                 r"(?P<volt>[0-9A-Z]{2})" + EIA_C + r"(?P<tol>[BCDFGJKMWZ])[0-9A-Z]{2,4}$"), 1, M2, 4, "eia", (V_EIA, D_MURATA)),
@@ -406,12 +411,48 @@ def says(mpn):
     return f"{value_text(d)} {d['size'] or d['case']} {kind}" if d else ""
 
 
-def listed_parts(numbers):
+def _two_types(a, b):
+    """Whether two numbers that part_relation calls 'other' are two parts ("two"), one part in another grade or packing
+    ("one": LM358ADR / LM358DR, BAV99LT1G / BAV99-7-F, BC847B / BC847C) or not known (""). Two: one maker's series with another
+    type number, output voltage or value (MMBT3904 / MMBT3906, AMS1117-3.3 / -5.0) or another letter right behind it (BAT54S /
+    BAT54C), or two transistors or TVS diodes of another polarity (2N7002 / BSS84). A number of another maker's own series
+    (AO3400A / SI2302, SS34 / B340A) can be its second source."""
+    from . import stdparts as SP
+    from .package_text import _forms
+    a, b = str(a).strip().upper(), str(b).strip().upper()
+    m, n = (re.match(r"(\d{0,2}[A-Z]+)(\d+)([A-Z]*)", t) for t in (a, b))
+    kind = [next((what[0] for rx, _, what in SP.FAMILY if re.match(rx, t)), "") for t in (a, b)]
+    if _forms(a) & _forms(b):
+        return "one"
+    if m and n and {m[2], n[2]} & {*METRIC_SIZE, *METRIC_SIZE.values()}:       # RC0603FR-0710KL / CRG0603F10K: a chip's size,
+        return ""                                                              # no type number
+    if all(kind) and kind[0] != kind[1] or SP.tvs_bidirectional(a) != SP.tvs_bidirectional(b):
+        return "two"
+    if not m or not n or m[1] != n[1]:                           # another maker's letters: AMS1117-3.3 / LM1117-5.0 are two
+        volts = bool(_TYPE.match(a) and _TYPE.match(b) and m[2] == n[2]) or kind == ["REG", "REG"]
+        return "two" if volts else "one" if kind[0] and kind[0] == kind[1] else ""
+    k = next((i for i, (c, d) in enumerate(zip(a, b)) if c != d), min(len(a), len(b)))
+    if a[k:k + 1].isdigit() and b[k:k + 1].isdigit():
+        return "two"
+    ends = m[3].endswith(n[3]) or n[3].endswith(m[3])            # (a letter more, or none: a grade)
+    return "two" if m[2] == n[2] and not ends and m[3][0] != n[3][0] and not kind[0] else "one" if m[2] == n[2] and kind[0] else ""
+
+
+def listed_parts(numbers, places=0):
     """Why the part numbers of one cell are no alternates of one part ('RC0603FR-0710KL is a 10kΩ 0603 resistor,
-    RC0603FR-07100RL a 100Ω 0603 resistor'), or '' when all that the maker codes read agree in kind, value and size
-    (audit 2026-12-21, BOM-4: the first of a list was released for every designator of the line)."""
+    RC0603FR-07100RL a 100Ω 0603 resistor'; 'MMBT3904 and MMBT3906 are two parts'), or '' when all that the maker codes read
+    agree in kind, value and size and no two others are two parts (_two_types). places: how many designators the line has,
+    where its cell is a list and no choice: as many numbers as places can be one for each (audit 2026-12-21, BOM-4: the
+    first of a list was released for every designator of the line)."""
     read = {n: t for n in numbers if (t := says(n))}
-    return "" if len(set(read.values())) < 2 else ", ".join(f"{n} is a {t}" for n, t in read.items())
+    if len(set(read.values())) > 1:
+        return ", ".join(f"{n} is a {t}" for n, t in read.items())
+    for i, a in enumerate(numbers):
+        for b in (b for b in numbers[i + 1:] if two_parts(a, b) and part_relation(a, b) == "other"):
+            how = "one" if a in read and b in read else _two_types(a, b)
+            if how == "two" or not how and places == len(numbers) and not read:
+                return f"{a} and {b} are two parts"
+    return ""
 
 
 def _hold(ln, text):
@@ -453,6 +494,76 @@ def value_reads(text, cat):
     return [x for x in dict.fromkeys(reads) if x is not None]
 
 
+_CHIP = "|".join(["01005", "2220", "2520", *sorted({*METRIC_SIZE, *METRIC_SIZE.values()} - {"01005"})])
+# how a value stands in a part number, by the kind of part: the letter in the place of the decimal point and what it counts in
+# (one letter, two makers: 10M is 10 megohm or, on a shunt, 10 milliohm), and what bare digits with a power of ten count in
+_CODES = {"Resistors": ({"R": (1,), "K": (1e3,), "M": (1e6, 1e-3), "L": (1e-3,)}, (1,)),
+          "Capacitors": ({"R": (1e-12, 1e-6), "N": (1e-9,), "U": (1e-6,), "P": (1e-12,)}, (1e-12, 1e-6)),
+          "Inductors": ({"R": (1e-6,), "N": (1e-9,), "U": (1e-6,)}, (1e-6, 1e-9)),
+          "Beads": ({}, (1,))}
+
+
+def _code_reads(text, i, cat):
+    """Every value (ohm, farad, henry) the code that begins at text[i] can mean on a part of that kind; [] for no code."""
+    (marks, plain), out = _CODES[cat], []
+    m = marks and re.match(rf"(?=\D?\d)(\d{{0,4}}(?:\.\d+)?)([{''.join(marks)}])(\d{{0,4}})(K?)", text[i:])
+    if m:                                                                # 4R7, R47, 10K0, 5.1K, 5L000; 2R2K, typed for 2K2
+        n = float(m[1]) if "." in m[1] else float(f"{m[1] or 0}.{m[3] or 0}")
+        out += [n * u for u in marks[m[2]]] + ([n * 1e3] if m[4] and m[2] == "R" and cat == "Resistors" else [])
+    run = re.search(r"\d*$", text[:i])[0] + re.match(r"\d*", text[i:])[0]
+    tail = cat == "Resistors" and re.search(r"[#\d]\W*R\d*$|\d[A-Z]*R\d*$", text[:i])     # (the 0100 of R0100: decimals)
+    for k in (3, 4) if cat == "Resistors" else (3,):                     # 103, 1002 (whose 100 is no code of its own)
+        code = text[i:i + k]
+        if re.fullmatch(rf"\d{{{k}}}", code) and (code[0] != "0" or not text[i - 1:i].isdigit()) and not (tail and code[0] == "0") and not (
+                k == 3 and len(run) == 4 and cat == "Resistors"):
+            v = _eia(code, low_mult=True)
+            out += [v * u for u in plain] if v is not None else []
+            out += [float(code) * 1e-6] if cat == "Capacitors" and code[2] == "0" else []        # a can's 470: 470 uF
+    low = cat == "Resistors" and re.match(r"(\d{3})([JKL])", text[i:])     # UNI-ROYAL's 100K: 1 ohm
+    return [v for v in out + ([int(low[1]) * {"J": 0.1, "K": 0.01, "L": 0.001}[low[2]]] if low else []) if v]
+
+
+def code_values(mpn, cat):
+    """(the value code that stands in a part number, what it can mean, every value any place in the number can mean), each read
+    each way makers of that kind write one: '100' on a coil is 10 uH, or 10 nH where the maker counts nH; '103' 10 mH or 10
+    uH; '100' on a can 10 or 100 uF. ('', [], []) when none stands there marked off by a sign or a tolerance letter (Wuerth's
+    885012206071). A chip size and the first number of a series name (SRN4018-100M) are no value."""
+    text = re.sub(r"\s.*", "", re.sub(r"^\D*[:\s]\s*(?=\S*\d)", "", str(mpn or "").strip().upper()))
+    if re.fullmatch(r"C?[\d.]+", text):                                  # a catalogue number, an LCSC number
+        return "", [], []
+    mark, ohm = "".join(_CODES[cat][0]) or "~", cat == "Resistors"
+    text = re.sub(rf"^(\D*)(?:{_CHIP}){'' if ohm else '(?:[0-3][0-9](?![0-9R]))?'}", r"\1#", text)      # (a coil's 201610: its body)
+    text = text if "#" in text else re.sub(rf"^(\D*)\d{{4,}}(?![\d{mark}])", r"\1#", text)
+    text = re.sub(r"(?<=T)(?:26|52)[AR]?(?=\d)", "#", text)              # KOA's MF1/4CT52R1002F: on 52 mm tape
+    rest = re.sub(r"^[^\d#]*\d+", lambda m: "#" * len(m[0]), text)       # (the first number may be a code, but does not show one)
+    # a marked code (at most 4 digits, but 0R0100), bare digits, R47; at the very end only R010: '-R52', 'FR500' name a reel
+    forms = (rf"(?<![\dXYZ.])(?!0\d)(?=0|[\d.{mark}]{{2,5}}(?![\d{mark}]))\d{{1,3}}(?:\.\d+)?[{mark}]\d{{0,{4 if ohm else 2}}}",
+             r"(?<![\dR])\d{3,4}" if ohm else r"(?<!\d)\d{3}", rf"[{mark}](?:\d{{2,4}}(?!$)" + (r"|0\d{2,3})" if ohm else ")"))
+    behind = {"Beads": "AR", "Resistors": "E", "Inductors": "L"}.get(cat, "") + "BCDFGHJKMNSTVY"                    # (a tolerance or packing letter)
+    shown = next((m for f in forms for m in re.finditer(rf"(?:{f})(?=[{behind}]|X(?!\dR)|[^A-Z\d]|$)", rest) if _code_reads(text, m.start(), cat)), None)
+    if not shown:
+        return "", [], []
+    return shown[0], _code_reads(text, shown.start(), cat), [v for i in range(len(text)) for v in _code_reads(text, i, cat)]
+
+
+def code_clash(mpn, value, cat):
+    """Why the Value of a resistor, capacitor, coil or bead is not the part number's, for a number no rule reads: a value code
+    stands in it and none of its readings is the Value ('Value 47uH but the part number SRN4018-100M says 100 ...'). '' when one is,
+    when no code stands there, or when the Value names no value. (A bead of a known series: words_clash.)"""
+    from . import rules as RU, stdparts as SP
+    value = str(value or "").strip()
+    reads = value_reads(value, cat) if cat != "Inductors" or not SP.is_ferrite(mpn=mpn) else []
+    if cat == "Inductors" and not reads and re.search(r"(?i)\d\s*(?:[rk]|ohms?|Ω)(?![a-z])", value):       # a bead's '120R@100MHz'
+        cat, reads = "Beads", value_reads(re.split(r"[@/\s-]", value)[0], "Resistors")
+    code, means, every = code_values(mpn, cat) if any(reads) and not SP.is_ferrite(mpn=mpn) else ("", [], [])
+    if not code or any(abs(r - v) <= 0.02 * max(r, v) for r in reads for v in every):
+        return ""
+    said = [RU.fmt_number(v, "Resistors" if cat == "Beads" else cat, "si_unit") + ("Ω" if cat in ("Beads", "Resistors") else "")
+            for v in means if v == means[0] or v < 0.02 or cat == "Resistors"][:2]                    # (the 0.1 F a 104 is on a supercap: unsaid)
+    return (f"Value {value} but the part number {mpn} says {code}, which is {' or '.join(dict.fromkeys(said))}: one of the two is "
+            "wrong; fix the BOM line")
+
+
 _PART_PLACE = re.compile(r"(?i)(?:R|C|L|FB|D|LED|Q|T|TR|U|IC)_?\d")    # a designator that says what stands there (no J, JP, TP)
 
 
@@ -465,37 +576,111 @@ def _on_kind(kind, designator):
 
 
 def bead_clash(line):
-    """Why a line with a ferrite bead's part number (its series: stdparts.is_ferrite) is not that bead: its Value, or
-    with none its description, is an inductance, or every designator is a resistor's. '' for a bead's own line (600R@100MHz on
+    """Why a line with a ferrite bead's part number (its series: stdparts.is_ferrite), a coil's, a fuse's or an LED's
+    (stdparts.mpn_size) is not that part: every designator is a resistor's or a capacitor's (1 ohm on R1 with Littelfuse's
+    0467001.NR), or a bead's Value, or with none its description, is an inductance. '' for the part's own line (600R@100MHz on
     FB1 or L1), and for any other part number (audit 2026-12-21, P4: 10u with TDK's MPZ1005S300CT000, a 30 ohm bead)."""
     from . import stdparts as SP
     from .altium_export import description_values
     from .librarian import passive_value
     mpn, value, desc = (str(line.get(k) or "").strip() for k in ("mpn", "value", "description"))
-    if not mpn or not SP.is_ferrite(mpn=mpn):
+    bead = bool(mpn) and SP.is_ferrite(mpn=mpn)
+    kind = "a ferrite bead's" if bead else {"L": "an inductor's", "F": "a fuse's", "LED": "an LED's"}.get(
+        SP.mpn_size(mpn, line.get("manufacturer"))[0] if mpn else "")
+    if not kind:
         return ""
-    says = f"the part number {mpn} is a ferrite bead's by its series: one of the two is wrong; fix the BOM line"
-    if value and passive_value(value, "Inductors") is not None:
+    says = f"the part number {mpn} is {kind} by its series: one of the two is wrong; fix the BOM line"
+    if bead and value and passive_value(value, "Inductors") is not None:
         return f"Value {value} is an inductance but {says}"
-    if not value and any(c == "Inductors" for c, _ in description_values(desc, "Inductors")):
+    if bead and not value and any(c == "Inductors" for c, _ in description_values(desc, "Inductors")):
         return f"the description {desc[:60]!r} is an inductance but {says}"
-    toks, resistors = _on_kind("R", line.get("designator"))
-    return f"{toks[0]} is a resistor but {says}" if toks and resistors else ""
+    for letter, what in (("R", "resistor"), ("C", "capacitor")):
+        toks, ours = _on_kind(letter, line.get("designator"))
+        if toks and ours:
+            return f"{toks[0]} is a {what} but {says}"
+    return ""
 
 
-def order_code_clash(line):
+# where a thermistor's resistance at 25 °C stands in its number (103: 10k): Murata NCP / NCU / NXFT, TDK NTCG, EPCOS B57,
+# Panasonic ERTJ, Vishay NTCS / NTCLE, Sunlord SDNT, Semitec 103AT-2 (stdparts.SENSOR_MPN knows the series, not the value)
+_THERMISTOR = re.compile(r"(?:N(?:C[PU]|XFT)\d\d[A-Z]{2}|NTCGS?\d{3}[A-Z]{2}|B57\d{3}[A-Z]\d|ERT-?J[01Z][A-Z]{2}|NTCS\d{4}E\d|NTCLE\d{3}E\d|"
+                         r"SDNT\d{4}X)(\d{3})[A-Z]|(\d{3})[AGJ]T-\d")
+_LIKE = re.compile(r"(?i)replac|instead|compat|equiv|alternat|similar|sibling|substitut|complement|second source|\b(?:like|for|or|vs|not|to|of|than|"
+                   r"was|old|ex|and|with)\b")
+
+
+def words_clash(line):
+    """Why the Value or the description of a line is not its part number's, for the kinds no value rule reads (audit 2026-12-21, BOM-8):
+    a thermistor (NCP18XH103F03RB is 10k) or ferrite bead (BLM18PG121SN1D: 120 ohm) beside other ohms; a TVS of a lower voltage
+    than every one the text names ('TVS 24V' on SMAJ12A; its breakdown and clamp voltages are up to 1.9 times its own); a short
+    description that is another part of the same family ('AMS1117-5.0 regulator' on AMS1117-3.3), not one that says what it replaces."""
+    from . import stdparts as SP
+    from .altium_export import description_values
+    mpn, value, desc = (str(line.get(k) or "").strip() for k in ("mpn", "value", "description"))
+    number = re.sub(r"\s", "", mpn.upper())
+    ntc, tvs, bead = _THERMISTOR.match(number), SP.TVS_SERIES.match(number), SP.is_ferrite(mpn=mpn)
+    ohms = [_eia(ntc[1] or ntc[2], low_mult=True)] if ntc else code_values(mpn, "Beads")[1] if bead else []
+    for text, named in ((value, f"Value {value}"), (desc, f"the description {desc[:60]!r}")):
+        is_ = ""
+        if ohms:                                      # ('NTC10K 3950K' is 10k and its B value; a bead's 50 mOhm its DC resistance)
+            plain = re.sub(r"(?i)[@:,|]|\b[2-4]\d{3}\s*K\b|(?<=[a-z])(?=\d+(?:\.\d+)?k?(?:ohms?|r|Ω)?(?![\w.]))", " ", text)
+            said = [float(v) for _, v in description_values(plain, "Resistors", loose=True)] or (value_reads(text, "Resistors") if text is value else [])
+            said = [v for v in said if v >= 3 or not bead]
+            is_ = said and not any(abs(v - o) <= (0.1 if bead else 0.01) * o for v in said for o in ohms) and value_text({"kind": "R", "value": ohms[0]})
+        elif tvs:
+            volts = [float(v) for v in re.findall(r"(?i)(?<![\w.])(\d+(?:\.\d+)?)\s*V", text)]
+            is_ = volts and min(volts) > 1.9 * float(tvs[1]) and f"a {tvs[1]}V TVS"
+        if is_:
+            return f"{named} but the part number {mpn} is {is_} by its series code: one of the two is wrong; fix the BOM line"
+    own, words = mpn or value, re.split(r"[\s,;()\[\]]+", desc)
+    family = lambda t: re.sub(r"\d", "0", re.match(r"\d{0,2}[A-Z]*\d*", t.upper())[0])                    # AMS1117: AMS and four digits
+    others = [w for w in words if _part_code(w)]
+    if _part_code(own) and len(words) <= 8 and len(others) == 1 and family(others[0]) == family(own) and not _LIKE.search(desc) \
+            and _apart(others[0], own) and _two_types(others[0], own) == "two":
+        return f"the description {desc[:60]!r} and the part number {own} name two different parts: check which of the two the line is, then fix the BOM line"
+    return ""
+
+
+def no_such_chip(line):
+    """Why a capacitor of 1 mF or more on an 0805 or smaller is not that part: there is none (audit 2026-12-22: '1mF' on C_0805
+    was released as 1000 uF, and 1 uF or 1 nF is far more likely meant). The size is the footprint's, else the description's."""
+    from . import stdparts as SP
+    value, (toks, ours) = str(line.get("value") or "").strip(), _on_kind("C", line.get("designator"))
+    reads = value_reads(value, "Capacitors") if toks and ours else []
+    size = SP.chip_size(str(line.get("footprint") or "") or str(line.get("description") or "")) if reads and min(reads) >= 1e-3 else ""
+    return (f"Value {value} reads as {min(reads) * 1e6:g}uF, which no {size} capacitor has: one of the two is wrong; fix the BOM line"
+            if size in ("01005", "0201", "0402", "0603", "0805") else "")
+
+
+# DigiKey's own numbers for chip resistors say the value in clear: Yageo's 311-10.0KHRCT-ND, Vishay's 541-, Panasonic's P, ROHM's RHM
+_DK_SHORT = re.compile(r"(?i)(?:P|RHM|311-|541-)(\d+(?:\.\d+)?)([KM]?)[A-Z]{1,3}(?:CT|TR|DKR)-ND")
+
+
+def order_code_clash(line, own=""):
     """Why a part number the codes do not read as it stands (a distributor's order code in a 'Digikey PN' column or in
     the MPN cell, the symbol's name) contradicts its line: without the distributor's ending or prefix the maker's code
-    reads as another value than the Value, another size than the footprint or a worse part than the line asks for. ''
-    when it agrees or no code reads it (the owner's decision: bom_triage.HOLD_ORDER_CODES; audit 2026-12-21, BOM-16 /
-    P7: RMCF0805JT10K0CT-ND beside a 47R on R_0603)."""
+    reads as another value than the Value, another size than the footprint or a worse part than the line asks for; or on a
+    resistor the value it says in clear is another (_DK_SHORT, Mouser's 71-CRCW0402-10K-E3). '' when it agrees or no code reads it (the owner's decision: bom_triage.HOLD_ORDER_CODES; audit 2026-12-21, BOM-16 /
+    P7: RMCF0805JT10K0CT-ND beside a 47R on R_0603). own: the value of the line's own part number, when a code reads that; then only a
+    distributor's number (...-ND, 603-...) is compared, with that value and the footprint: a second maker's may be another size."""
     from . import bom_triage as T, stdparts as SP
-    value, land = str(line.get("value") or "").strip(), str(line.get("footprint") or "").strip()
-    own = str(line.get("digikey") or line.get("mpn") or "")             # (read_bom moves a '...-ND' out of the MPN)
-    for head, cell in [("MPN", own), *T.other_cells(line).items(), ("LibRef", str(line.get("libref") or ""))]:
+    value, land = own or str(line.get("value") or "").strip(), str(line.get("footprint") or "").strip()
+    first = str(line.get("digikey") or line.get("mpn") or "")           # (read_bom moves a '...-ND' out of the MPN)
+    for head, cell in [("MPN", first), *T.other_cells(line).items(), ("LibRef", str(line.get("libref") or ""))]:
         for tok in T._PN_SPLIT.split(cell):
+            if own and not re.search(r"(?i)-ND$|^\d{2,3}-(?=[A-Z])", tok):
+                continue
             core = re.sub(r"(?i)(?:CT|TR|DKR|-\d)?-ND$", "", tok)                              # DigiKey's ending
             d = decode(core) or decode(re.sub(r"^\d{2,3}-", "", core))                         # Mouser's 603-...
+            if not d and all(_on_kind("R", line.get("designator"))):
+                short, reads = _DK_SHORT.fullmatch(tok), value_reads(value, "Resistors")
+                ohms = float(short[1]) * {"K": 1e3, "M": 1e6}.get(short[2].upper(), 1) if short else 0
+                if short and reads and not any(abs(x - ohms) <= 0.01 * max(x, ohms) for x in reads):
+                    return (f"the cell under {head!r} holds {tok}, which is {value_text({'kind': 'R', 'value': ohms})}, not {value}: one "
+                            "of the two is wrong; fix the BOM line")
+                clash = code_clash(re.sub(r"^\d{2,3}-", "", tok), value, "Resistors") if re.match(r"\d{2,3}-[A-Z]", tok) and not tok.endswith("-ND") else ""
+                if clash:
+                    return clash.replace("the part number", f"under {head!r}", 1)
             if not d or not all(_on_kind(d["kind"], line.get("designator"))):
                 continue
             reads = value_reads(value, "Resistors" if d["kind"] == "R" else "Capacitors")
@@ -507,7 +692,7 @@ def order_code_clash(line):
             if says:
                 return (f"the cell under {head!r} holds {tok}, which is {' and '.join(says)} by its {d['series']} code: one "
                         "of the two is wrong; fix the BOM line")
-            worse = worse_than_line(line, d, d["kind"], f"{tok} under {head!r}, by its {d['series']} code,")
+            worse = "" if own else worse_than_line(line, d, d["kind"], f"{tok} under {head!r}, by its {d['series']} code,")
             if worse:
                 return worse
     return ""
@@ -534,7 +719,7 @@ def fill_lines(lines):
             ln["bom_note"] = "; ".join(x for x in (ln.get("bom_note"), note) if x)
         d = decode(mpn) if mpn else None
         if not d:                                     # (a number of its own that the codes read is compared below)
-            for other in (bead_clash(ln), order_code_clash(ln)):
+            for other in (bead_clash(ln) or words_clash(ln) or no_such_chip(ln), order_code_clash(ln)):
                 if other:
                     _hold(ln, other)
             continue
@@ -548,7 +733,7 @@ def fill_lines(lines):
                 _hold(ln, f"{toks[0]} with Value {value}, but the part number {mpn} is a {text} {what} by its {d['series']} "
                           "code: check which part the line is, then fix the BOM line")
             continue                                  # (a 0 ohm link in place of L1 or D1 is nobody's slip)
-        worse = worse_than_line(ln, d, d["kind"], f"the part number {mpn}, by its {d['series']} code,")
+        worse = worse_than_line(ln, d, d["kind"], f"the part number {mpn}, by its {d['series']} code,") or order_code_clash(ln, value_text(d))
         if worse:
             _hold(ln, worse)
         text, value = value_text(d), str(ln.get("value") or "").strip()

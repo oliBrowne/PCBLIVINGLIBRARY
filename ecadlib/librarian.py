@@ -1756,6 +1756,7 @@ def _outline_clash(st, item, ln, row, kind):
     if series:
         pre = re.match(r"(?i)(?:P\d|1\.5|1)?SM[ABC]J?", mpn.strip())
         texts.append((f"part number's series name ({pre.group(0).upper() if pre else series}: {series})", series))
+    special = next((o for n in (mpn, row.get("src_mpn")) if (o := _search_refuses({"src_mpn": n}, built))), "")    # (no listing: too)
     if built in SP.TANT_LAND.values():                        # a tantalum case: size by code, words and part number
         have = built.split("-")[1]
         said = [(w, t, c) for w, t in texts for c in _tant_cases(t)]
@@ -1780,7 +1781,7 @@ def _outline_clash(st, item, ln, row, kind):
         texts.append((f"datasheet's ordering table (page {order.get('page')})", order["package"]))
     chip = SP.chip_size(built, strict=True) if built else None
     if chip and not str(chip).startswith("conflict"):        # a chip land: the part search's size words too
-        if not read and not SP.MAKER_LAND.match(built) and (other := _search_refuses(row, built)) and _two_pads(fp):
+        if not read and not SP.MAKER_LAND.match(built) and (other := _search_refuses(row, built) or special) and _two_pads(fp):
             return f"footprint: the land built is {built} but the {other}: check which package the part has"
         for w, t in texts:
             if not w.startswith("part search") and not (read and w == "BOM footprint"):
@@ -1817,7 +1818,7 @@ def _outline_clash(st, item, ln, row, kind):
         return _read_clash(read, texts, order, diode, kind)
     # (its case text is not asked: a 'TO-220-2 Full Pack' has the pads of the plain one)
     said = {k: row.get(k) for k in ("src_description", "src_dims")}
-    other = next((o for n in sorted(lands) if (o := _search_refuses(said, n))), "")
+    other = next((o for n in sorted(lands) if (o := _search_refuses(said, n))), special)
     if other and _two_pads(fp):
         return f"footprint: the land built is {built} but the {other}: check which package the part has"
     for w, t in texts:
@@ -2048,11 +2049,12 @@ def _search_refuses(row, built):
     text says so ('1206 (3216 Metric), 4 PC Pad', bom_triage's src_package_said; never the same as a listing with no case
     text, whose description may name the size), or the land has two pads and the listing counts other terminations (the
     4-terminal WSK2512's case is a plain '2512 (6332 Metric)') or describes an array, a 4-terminal resistor, a
-    feed-through capacitor, a two-colour LED (audit 2026-12-21, P15). Then nothing else confirms the land.
+    feed-through capacitor, a two-colour LED, or its part number is of a series that is always one
+    (stdparts.not_two_pad: the listing may give the size alone) (audit 2026-12-21, P15). Then nothing else confirms the land.
     -> what it says, as package_clash words it, or ''."""
     from . import stdparts as SP
     from .search_land import dims
-    case, desc = (str((row or {}).get(k) or "").strip() for k in ("src_package_said", "src_description"))
+    case, desc, mpn = (str((row or {}).get(k) or "").strip() for k in ("src_package_said", "src_description", "src_mpn"))
     if SP.CASE_LEADS_TAB.search(case) and SP.case_text(SP.CASE_LEADS_TAB.sub("", case), desc):
         case = ""                                  # it only counts the leads beside the tab: compared with the land's own
         #                                            count (_outline_listed, stdparts.not_plain_land)
@@ -2060,7 +2062,8 @@ def _search_refuses(row, built):
     if not case and ends.isdigit() and ends != "2" and SP.two_ends(built):
         case = f"Number of Terminations: {ends}"
     if not case and not SP.not_two_ends(desc, built):
-        return ""
+        what = SP.not_two_pad(mpn, built)
+        return f"part number {mpn} names a part that is not the plain two-pad one ({what!r})" if what else ""
     return f"part search {'package' if case else 'description'} names a part that is not the plain two-pad one ({(case or desc)[:60]!r})"
 
 
@@ -8516,7 +8519,8 @@ def explicit_mount_pads(spec):
 def value_unchecked(item, st, ln):
     """'value not checked ...' for a resistor, capacitor or inductor whose Value nothing compared with its part number:
     no ordering code reads the number (mpn_decode) and no source's text on it names a value (audit 2026-12-21, P10:
-    'not read' went out like 'agrees'). A note, no hold: most such lines are right."""
+    'not read' went out like 'agrees'). A note, no hold: most such lines are right; but a number in which a value code
+    stands and none of its readings is the Value holds the line (mpn_decode.code_clash: 47uH with SRN4018-100M)."""
     from . import mpn_decode as MD
     from .altium_export import description_values
     cat, par = str(item.get("folder") or "").rstrip("/").rsplit("/", 1)[-1], _par(item)
@@ -8526,6 +8530,9 @@ def value_unchecked(item, st, ln):
         return None
     if description_values((st.get("found", {}).get("description") or ("",))[0], cat):     # value_clash compared it
         return None
+    fixed = cat != "Resistors" or MD._on_kind("R", ln.get("designator"))[1]               # (RV1: a potentiometer's number has other codes)
+    if fixed and (clash := MD.code_clash(mpn, value, cat)):
+        return f"BOM line {ln.get('designator') or '?'}: {clash}"
     return f"value not checked against the part number: nothing the tool reads says which value {mpn} is"
 
 
@@ -8636,15 +8643,17 @@ def apply_state(item, st, ln):
     item["field_sources"] = fields
     item["verify"] = list(st.get("verify", []))
     alt_hold, alt_note = alternate_footprint(ln or {}, st)
-    if alt_hold:
-        item["verify"].append(alt_hold)
+    unread = value_unchecked(item, st, ln)
+    for hold in (alt_hold, unread if str(unread).startswith("BOM line ") else ""):
+        if hold:
+            item["verify"].append(hold)
     if st.get("cross_check"):                     # ecadlib.crosscheck: agreed / disagreed (held) / unchecked / skipped
         item["cross_check"] = dict(st["cross_check"])
     else:
         item.pop("cross_check", None)
     item["librarian"] = {"tried": st.get("tried", []), "passive": bool(st.get("passive")),
                          "review": [n for n in dict.fromkeys(st.get("review", []) + item.get("bom_notes", []) +
-                                                             [alt_note, value_unchecked(item, st, ln), lcsc_unread(st, ln), lcsc_similar(item, st, ln)])
+                                                             [alt_note, unread, lcsc_unread(st, ln), lcsc_similar(item, st, ln)])
                                     if n and n not in item["verify"]],              # (a hold is not said again as a note)
                          "notes": [n for k in ("symbol", "footprint") for n in (st.get(k) or {}).get("notes", [])]}
     if st.get("kicad_pair"):

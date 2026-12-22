@@ -3523,6 +3523,32 @@ def not_two_ends(description, land):
     return two_ends(land) and bool(MORE_THAN_TWO_ENDS.search(d) or str(land).startswith("C_") and TANTALUM_WORD.search(d))
 
 
+# chip series no part of which is the plain two-pad one, whatever size a listing gives (audit 2026-12-21, P15: the shop's
+# text for Vishay's WSK1206R0500FEA can be '1206' alone): (how the part number begins, what the part is). A series is
+# here only when every part of it is such. Not here, for theirs are two pads: Vishay's WSL / WSLP, ROHM's PMR, Ohmite's LVT,
+# Bourns' CSS2H (its four-terminal one is CSS4) and CRA2512-, Susumu's KRL1220 (DigiKey lists it as a plain 0805); of
+# Vishay's RCWE only the sizes that are wide. Other makers' numbers begin alike: CAT24C32 (EEPROM), LTR-303 (light sensor),
+# TC2185 (regulator): so the patterns go on past the letters.
+NOT_TWO_PAD = [(re.compile(rx), what) for rx, what in (
+    (r"WSKW?\d{4}|LVK\d\d|CSS4[A-Z]-", "a four-terminal resistor"),
+    (r"LTR(?:10|18|50|100)[A-Z]|PRL\d{4}|RCL\d{4}|RCWE(?:0508|0612|1020|1225)|WK73[RS]|ERJ-?(?:A1|B[123]|D[12])[A-Z]", "a resistor with its terminals on the long sides"),
+    (r"CA[TY]1[0-9]A?-|CRA\d\d[SEP]\d|EXB-?[0-9A-Z]{3}|[TY]C\d{3}-[A-Z]R|74\d[CX]\d{3}|MNR\d\d|RA[CV]F\d{3}|4D0\d[A-Z]|CNK?\d[EJ]\d|WA0\d[XY]\d|RP1[06][24]P",
+     "a resistor array"),
+    (r"NFM\d\d|YFF\d\d|CKD\d{3}", "a feed-through capacitor"),
+    (r"LL[LAMR]\d{3}[A-Z]\d|C(?:0510|0816|1220|1632)X\d[RST]", "a capacitor with its terminals on the long sides"),
+    (r"CKC[ALM]\d\d|CA0(?:508|612)[A-Z]", "a capacitor array"),
+    (r"BLA\d\w[A-Z]|MZA\d{4}", "a bead array"),
+    (r"ACM\d{4}|DL[WPM]\d\w[A-Z]|PLT\d\d|TCM\d{4}[A-Z]?-|SRF\d{4}[A-Z]?-\d|SDCW\d{4}", "a common-mode filter"))]
+
+
+def not_two_pad(mpn, land):
+    """'a four-terminal resistor' when the part number's series is never the plain two-pad part the land is for
+    (NOT_TWO_PAD); '' for any other number, for a land of more pads, and for a long-side part on a long-side land."""
+    n = re.sub(r"\s+", "", str(mpn or "")).upper()
+    what = next((w for rx, w in NOT_TWO_PAD if rx.match(n)), "") if two_ends(land) else ""
+    return "" if "long sides" in what and re.search(r"_(?:0306|0508|0612|0815|1020|1218|1225)(?:_|$)", str(land)) else what
+
+
 # ---- the plain DIP, by a part search's case. A DIP's land is its pin count and row spacing (2.54 mm pitch, KiCad's
 # 0.8 mm hole in a 1.6 mm pad, pins numbered down one row and back up the other), so DigiKey's '16-DIP (0.300", 7.62mm)'
 # names KiCad's DIP-16_W7.62mm. Only the plain moulded DIP: a shrink DIP (SDIP, 1.778 mm pitch), a ceramic or bridge

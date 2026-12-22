@@ -85,6 +85,13 @@ def description_value(desc, cat):
     return next(iter(found.values())) if len(found) == 1 else ""
 
 
+# units written out in words: '10 KILO OHM', '1 Meg', '0.47 microfarad', '4.7 MFD' (micro in every old list)
+_SPELLED = [(re.compile(rf"(?i)(?<=\d)\s*-?\s*(?:{word})(?![a-z])"), unit) for word, unit in (
+    (r"kilo[\s-]*ohms?", "kohm"), (r"meg(?:a?[\s-]*ohms?)?", "Mohm"), (r"micro[\s-]*farads?|mfd", "uF"), (r"nano[\s-]*farads?", "nF"),
+    (r"pico[\s-]*farads?|mmfd", "pF"), (r"micro[\s-]*henr(?:y|ys|ies)", "uH"), (r"nano[\s-]*henr(?:y|ys|ies)", "nH"))]
+# 'CAP CER 104 50V', 'MLCC 0603 X7R 104': a capacitor's three digit code right behind its words, not '105 C' or '-55 to 125'
+_CAP_CODE = re.compile(r"(?i)(?<![\w-])((?:(?:CAP(?:ACITORS?)?|CER(?:AMIC)?|MLCC|SM[DT]|CHIP|\d{4}|[XYZ]\d[A-Z]|C0G|NP0|\d+V)[\s,]+)+)(\d{2}[1-7])"
+                       r"(?=\s*(?:$|[,;/)]|\d|[XYZ]\d|C0G|NP0|SM[DT]|[JKM]\b))")
 _ODD_OHMS = re.compile(r"(?i)\d+(?:\.\d+)?(?:m?r|e)|\d+r\d+")         # '22r', '0.1r', '20mR', '22E', '4r7'
 
 
@@ -95,8 +102,13 @@ def _numbers(desc, cat, loose=False):
     from .librarian import passive_value
     from .mpn_decode import value_reads
     from .stdparts import CAPITAL_M
+    desc = str(desc or "")
+    for word, unit in _SPELLED:
+        desc = word.sub(unit, desc)
+    if loose and cat == "Capacitors":
+        desc = _CAP_CODE.sub(lambda m: f"{m[1]}{int(m[2][:2]) * 10 ** int(m[2][2])}pF", desc)
     loose, toks, numbers = loose and cat == "Resistors", [], []
-    text = re.sub(r"(?<![\w.,])[1-9]\d{0,2}(?:[ \u00a0]\d{3})+(?!\d)", lambda m: re.sub(r"\s", "\ue000", m.group(0)), str(desc or ""))
+    text = re.sub(r"(?<![\w.,])[1-9]\d{0,2}(?:[ \u00a0]\d{3})+(?!\d)", lambda m: re.sub(r"\s", "\ue000", m.group(0)), desc)
     text = re.sub(r"(?<![\w.,])\d{1,3}(?:,\d{3}){2,}(?![\d,])", lambda m: m.group(0).replace(",", ""), text)      # '1,000,000 OHM'
     if loose:                                             # '10 k', '22 r', '20 mOhm' (not '890/R')
         text = re.sub(r"(?<![\w.,])(\d+(?:[.,]\d+)?)\s+(k|m?r|mohms?)(?![A-Za-z\d])", r"\1\2", text, flags=re.I)
@@ -132,7 +144,8 @@ def _numbers(desc, cat, loose=False):
 
 def description_values(desc, cat, loose=False):
     """Every value description_value reads in a description: {(category, value '%.6g'): its spelling}. loose: a
-    resistor's odd spellings too ('22r', '10 k', '20 mOhm', '22E'), for a comparison only (a hold), never for a Value.
+    resistor's odd spellings too ('22r', '10 k', '20 mOhm', '22E') and a capacitor's code ('CAP CER 104'), for a comparison
+    only (a hold), never for a Value.
     A number that reads two ways gives both values, so it fills nothing and clashes only with a value that is neither."""
     found = {}
     for number in _numbers(desc, cat, loose):
