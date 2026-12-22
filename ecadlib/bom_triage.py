@@ -1212,9 +1212,9 @@ def _read_bom(path, columns=None, rules=None, root=None):
                 else:
                     unshown.append(headers[j])
         d = {f: SS.unquote(cells[j]) for f, j in col.items()}     # "'=X" from our own reports
-        if d.get("value"):                                        # 'Value (kOhm)', or 'Value' | 'Unit': the unit of a
-            unit = next((f" ({c})" for h, c in zip(headers, cells) if UNIT_COLUMN.fullmatch(h.strip()) and c), "")   # bare number
-            d["value"], said, hold = header_unit(d["value"], headers[col["value"]] + unit, d.get("designator", ""))
+        if d.get("value"):                                        # 'Value (kOhm)': the unit of a bare number ('Value' |
+            unit = next((c for h, c in zip(headers, cells) if UNIT_COLUMN.fullmatch(h.strip()) and c), "")    # 'Unit': held)
+            d["value"], said, hold = header_unit(d["value"], headers[col["value"]], d.get("designator", ""), unit)
             hold = hold or decimal_comma and thousands_point(d["value"], d.get("designator", ""))   # '4.700' there: 4700 too
             note += [x for x in (said, hold) if x]
             if hold:

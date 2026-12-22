@@ -622,14 +622,15 @@ def _header_units(header):
     return out
 
 
-def header_unit(value, header, designator):
+def header_unit(value, header, designator, beside=""):
     """A bare number in a Value column whose header names the unit ('Value (kOhm)' 10, 'Value [uF]' 0.1; audit
-    2026-12-21, BOM-6), or with it in a Unit column ('Value (kOhm)' is handed in for it), -> (the value with it, a
-    note, a hold). The unit was dropped and 10 built as 10 ohm. Held, as typed: the header names no unit of the
-    line's kind, or more than one, or the cell is no plain number."""
+    2026-12-21, BOM-6) -> (the value with it, a note, a hold). The unit was dropped and 10 built as 10 ohm. Held, as
+    typed: the header names no unit of the line's kind, or more than one, the cell is no plain number, or the unit is in
+    a column of its own (beside: that cell, 'Value' 10 | 'Unit' k), which was never read as the value's."""
     from .bom_triage import _EXP, _part_kinds
     from .kicad_index import read_value
-    units, text = _header_units(header), str(value or "").strip()
+    units, text = _header_units(f"{header} ({beside})"), str(value or "").strip()
+    beside = beside if _header_units(f"({beside})") else ""                            # ('pcs' is a count's)
     v, pre, unit, _ = read_value(text)
     kinds = {k for k in ("R", "C", "L") if {"R": "Resistors", "C": "Capacitors", "L": "Inductors"}[k] in _part_kinds(designator)}
     if not units or pre or unit or not (v or _EXP.fullmatch(text)) or str(designator or "").strip() and len(kinds) != 1:
@@ -637,9 +638,12 @@ def header_unit(value, header, designator):
     mine = set().union(*(units.get(k, set()) for k in kinds or units))
     m, one = _BARE_CELL.match(text), next(iter(mine), "")
     code = one == "pF" and re.fullmatch(r"\d\d[3-9]", m.group(1) if m else "")         # 104 pF, or the code for 100 nF
-    if len(mine) == 1 and one not in ("F", "H") and m and not code:
+    if len(mine) == 1 and one not in ("F", "H") and m and not code and (one == "Ω" or not beside):
         new = text if one == "Ω" else m.group(1) + one + text[m.end():]
         return new, "" if one == "Ω" else f"Value {text} read as {new}: its unit is the column's ({str(header)[:40]!r})", ""
+    if beside:
+        return value, "", (f"the Value {text[:40]!r} has its unit in a column of its own ({str(beside)[:20]!r}): write the "
+                           "two together in the Value cell")
     return value, "", (f"the Value {text[:40]!r} has no unit and its column ({str(header)[:40]!r}) does not say one that "
                        "fits it: write the unit in the cell")
 

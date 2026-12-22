@@ -240,9 +240,11 @@ def test_a_unit_in_the_header_is_built_right_or_held(tmp_path):
     for header, ref, cell in [("Value (kOhm)", "C1", "100"), ("Value (Ohm/kOhm)", "R1", "10")]:
         status, _, why = _one(tmp_path, cell, ref=ref, desc="Ceramic capacitor X7R" if ref == "C1" else "Resistor 1%", header=header)
         assert status == "held" and "its column" in why, (header, ref, cell, status, why)
-    for unit, want in [("kOhm", ("ready", "RES-0603-10k")), ("pcs", ("ready", "RES-0603-10")), ("uF", ("held", "RES-0603-10"))]:
+    # the unit in a column of its own ('10' | 'k') was never read: held, unless it says the ohms a bare number is
+    for unit, want in [("kOhm", "held"), ("k", "held"), ("uF", "held"), ("Ohm", "ready"), ("pcs", "ready"), ("", "ready")]:
         items = _run(tmp_path, ["Designator", "Value", "Unit", "Footprint", "Description"], ["R1", "10", unit, R, "Resistor 1%"])
-        assert (items[0]["status"], items[0]["name"]) == want, (unit, items[0]["name"], _why(items[0]))
+        assert (items[0]["status"], items[0]["name"]) == (want, "RES-0603-10"), (unit, items[0]["name"], _why(items[0]))
+        assert (want == "ready") == ("column of its own" not in _why(items[0])), (unit, _why(items[0]))
 
 
 # ---- one designator on two lines with two values; one line with designators of two kinds --------------------------
