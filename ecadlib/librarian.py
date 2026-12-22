@@ -1435,15 +1435,22 @@ def value_clash(item, ln, row):
     milli = re.fullmatch(r"(\d+(?:[.,]\d+)?)\s*m(?:R|r|[Oo]hms?|OHMS?)", value)
     if not have and milli and cat == "Resistors":     # a shunt's '20mR' / '200 mOhm' (built-wrong hunt 2026-12-06: a
         have = ("Resistors", float(milli.group(1).replace(",", ".")) / 1000)   # Value no reader took was never compared)
-    readings = [have[1]] if have else []
-    if not have and cat == "Resistors" and re.fullmatch(r"\d+(?:\.\d+)?", value):
-        from .mpn_decode import _eia                             # a resistor's bare '22' is 22 ohm, '103' may be EIA
-        readings = [float(value)] + ([_eia(value)] if re.fullmatch(r"\d{3,4}", value) and _eia(value) is not None else [])
-        have = ("Resistors", readings[0])
+    readings, wide = [have[1]] if have else [], False
+    if not have and cat != "Inductors":              # a bare '22' or '103', a capacitor's '0.1' or '104', '887 1%'
+        from . import mpn_decode as MD
+        readings, own = MD.value_reads(value, cat), MD.decode(ln.get("mpn"))
+        if own and any(MD._near(r, own["value"]) for r in readings) and not (
+                cat == "Resistors" and re.fullmatch(r"\d+(?:\.\d+)?", value)):
+            return None                              # its own part number agrees: a number in the description is a
+        have = (cat, readings[0]) if readings else None       # remark ('ICHG = 890/R = 1.0 A (590R -> 1.5 A)' on an 887 ohm)
+        wide = not (cat == "Resistors" and re.fullmatch(r"\d+(?:\.\d+)?", value))
     if not have:
         return None
     for w, text in (("BOM description", ln.get("description")), ("part search description", row.get("src_description"))):
-        said = {(c, float(v)) for (c, v) in description_values(text, cat)}
+        of_part = re.search(rf"(?i)(?<![a-z])(?:{_KIND_WORD[cat]}|shunt|mlcc|ceramic|{cat[0]})(?![a-z\d])", str(text or ""))
+        if wide and not of_part:                     # an odd spelling is compared only with a text on the part itself,
+            continue                                 # not with a remark ('was 100 k', 'instead of the 7 mOhm R5')
+        said = {(c, float(v)) for (c, v) in description_values(text, cat, loose=bool(of_part))}
         same = [v for c, v in said if c == have[0]]
         if same and not any(abs(v - r) <= 1e-6 * max(abs(v), abs(r), 1e-15) for v in same for r in readings):
             return (f"value: Value {value} but the {w} {str(text)[:60]!r} names another value: one of the two is a "

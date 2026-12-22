@@ -318,3 +318,58 @@ def test_a_contradicting_order_code_holds_in_the_whole_run(tmp_path):
                           {"Reference": "R37", "Value": "4k7", "Footprint": R6, "Digikey PN": "RMCF0603JT4K70CT-ND"}])
     _held(got["47R"], "RMCF0805JT10K0CT-ND")
     _ready(got["4k7"])
+
+
+# ------------------------------------------------------------------------------ BOM-11: a bare number on a capacitor
+
+def _clash(folder, value, description="", mpn="", found=""):
+    return L.value_clash(_item(folder, value, mpn), dict(value=value, description=description, mpn=mpn), {"src_description": found})
+
+
+def test_a_bare_capacitor_number_no_usual_reading_of_which_agrees_is_held():
+    assert "0.1" in _clash("Capacitors", "0.1", "Ceramic capacitor 10uF")
+    assert "10" in _clash("Capacitors", "10", "CAP CER 0.1UF 16V X7R 0402")
+    assert "part search" in _clash("Capacitors", "104", found="CAP CER 10UF 6.3V X5R 0402")
+    for value, mpn in (("0.1", "GRM155R61A106ME11D"), ("100", "GRM155R61A106ME11D"), ("10", "GRM155R71C104KA88D"), ("103", "GRM155R71C104KA88D")):
+        s = _hold(designator="C1", value=value, footprint="0402", mpn=mpn)
+        assert mpn in s and "one of the two is wrong" in s, (value, mpn, s)
+
+
+def test_a_bare_capacitor_number_that_reads_as_its_part_is_not_held():
+    for value, mpn in (("0.1", "GRM155R71C104KA88D"), ("10", "GRM155R61A106ME11D"), ("104", "GRM155R71C104KA88D"), ("22", "GRM1555C1H220JA01D"),
+                       ("4700", "GRM155R71H472KA01D"), ("0.047", "GRM155R71C473KA01D"), ("1", "CL05A105KQ5NNNC")):
+        assert not _hold(designator="C1", value=value, footprint="0402", mpn=mpn), (value, mpn)
+    for value, desc in (("0.1", "CAP CER 0.1UF 16V X7R 0402"), ("104", "Ceramic capacitor 100nF"), ("22", "CAP 22pF 50V"), ("104", "Cap SMD"),
+                        ("2", "Capacitor_SMD:C_0603_1608Metric")):
+        assert _clash("Capacitors", value, desc) is None, (value, desc)
+
+
+# --------------------------------------------------------------- P12: one value reader for the description's spellings
+
+def test_a_value_the_description_spells_another_way_is_compared():
+    for value, desc in (("200K", "RES 0402 22r 63mW 1%"), ("10k", "RES 0.1r 1% 2512"), ("1k", "Resistor 10 k 0603"), ("0.01R", "Shunt 20mR 1W"),
+                        ("0.01R", "Shunt 20 mOhm 1W"), ("220R", "RES 22E 5% 0603"), ("100k", "R 4r7 0603")):
+        assert "another value" in (_clash("Resistors", value, desc) or ""), (value, desc)
+    assert "another value" in _clash("Capacitors", "1uF", "CAP CER 0,1uF 16V 0402")
+    for value, desc in (("22R", "RES 0402 22r 63mW 1%"), ("0.1R", "RES 0.1r 1% 2512"), ("10k", "Resistor 10 k 0603"), ("0.02R", "Shunt 20mR 1W"),
+                        ("20mR", "Shunt 0.02 Ohm"), ("22R", "RES 22E 5% 0603"), ("4.7R", "R 4r7 0603"), ("10k", "RES 0603,10k,1%"),
+                        ("10k", "RES SMD 5% 1/10W 0603 100ppm"), ("10k", "Pull-up, 3.3V, 0603")):
+        assert _clash("Resistors", value, desc) is None, (value, desc)
+    assert _clash("Capacitors", "0.1uF", "CAP CER 0,1uF 16V 0402") is None and _clash("Capacitors", "10uF", "CAP C1,10uF") is None
+
+
+def test_a_formula_beside_a_value_its_part_number_confirms_is_no_second_value():
+    s = "ICHG = 890/R = 1.0 A (590R -> 1.5 A)"
+    assert _clash("Resistors", "887 1%", s, "CRCW0402887RFKED") is None
+    assert "another value" in _clash("Resistors", "887 1%", "RES 590R 1% 0402")
+    for value, desc in (("1.13k 1%", "IIN_MAX = 1610/R = 1.42 A"), ("8m 3W", "Fit instead of the 7 mOhm R5"), ("75k", "FB bottom (was 100 k)")):
+        assert _clash("Resistors", value, desc) is None, (value, desc)
+
+
+def test_a_decimal_comma_is_read_when_the_description_gives_the_value():
+    from ecadlib.altium_export import description_value
+    assert description_value("CAP CER 0,1uF 16V 0402", "Capacitors") == "0.1uF"                  # was '1uF'
+    assert description_value("RES 4,7k 0603", "Resistors") == "4.7k" and description_value("RES 0603,10k", "Resistors") == "10k"
+    assert description_value("CAP CER 0,047uF", "Capacitors") == "0.047uF"
+    assert description_value("CAP CER 4,700 pF", "Capacitors") == ""                              # 4.7 or 4700; was '700 pF'
+    assert description_value("RES 22r 0603", "Resistors") == "" == description_value("RES 10 k 0603", "Resistors")     # compared, never filled in

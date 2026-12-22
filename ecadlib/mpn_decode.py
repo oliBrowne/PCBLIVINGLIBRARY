@@ -346,13 +346,16 @@ def value_reads(text, cat):
     """Every value (ohm, farad, henry) a cell can mean on a line of category cat, [] when it names none: the shared
     reader's (librarian.passive_value), else the spellings it skips -- BOM capitals ('100N'), '22r', '22E 1%', '4E7',
     '20mR', '75B' (an ohm sign lost in an encoding), and a bare number, which on a resistor is ohms or the 3 / 4 digit
-    code ('103')."""
+    code ('103') and on a capacitor uF, pF or the 3 digit code ('0.1', '22', '104')."""
     from .librarian import passive_value
     text = str(text or "").strip()
     for t in (text,) if cat == "Resistors" else (text, text.lower()):
         v = passive_value(t, cat)
         if v is not None:
             return [v]
+    if cat == "Capacitors" and re.fullmatch(r"\d+(?:[.,]\d+)?", text):
+        n, code = float(text.replace(",", ".")), _eia(text, low_mult=True) if re.fullmatch(r"\d{3}", text) else None
+        return [n * 1e-6, n * 1e-12] + ([code * 1e-12] if code is not None else [])
     if cat != "Resistors" or not re.match(r"\d", text):
         return []
     reads = []
