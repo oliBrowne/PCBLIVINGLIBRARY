@@ -24,14 +24,24 @@ def grid(ws):
     return out
 
 
-def header(cells):
-    """{column name, case-folded: column number} of a header row: ACE, which reads the sheet for Altium, ignores case
-    and gives a name used twice to the first column."""
-    out = {}
+def header(cells, own=lambda heading: False):
+    """{column name, case-folded: (column number, heading)} of a header row, and [(heading left over, the one it clashes with)]:
+    ACE, which reads the sheet for Altium, ignores case and gives a name used twice to the first column. A column ecadlib made
+    (own) keeps the name when a person puts theirs to the left of it."""
+    out, twins = {}, []
     for c in sorted(cells):
-        if str(cells[c].value):
-            out.setdefault(str(cells[c].value).casefold(), c)
-    return out
+        h = str(cells[c].value)
+        k = h.casefold()
+        if not h:
+            continue
+        if k not in out:
+            out[k] = (c, h)
+        elif own(h) and not own(out[k][1]):
+            twins.append((out[k][1], h))
+            out[k] = (c, h)
+        elif own(out[k][1]) and h != out[k][1]:
+            twins.append((h, out[k][1]))
+    return out, twins
 
 
 # ------------------------------------------------------------------ rows taken out of a sheet
@@ -149,13 +159,12 @@ def update(wb, tables, sheets, was, text=str):
     no longer in `tables` go. A row stands where it was read (Row.at); one without a place, or from another sheet, goes
     below the last line, with the cells a person filled in; a column the sheet does not have goes right of the last
     one. text: how a value is written."""
-    stay_at, heads = {}, {ws.title: header({c: cell for (r, c), cell in ws._cells.items() if r == 1 and cell.value is not None})
-                          for ws in wb.worksheets}
+    stay_at, heads = {}, wb.heads
     for name, (cols, rows) in tables.items():
         titles = sheets.get(name) or []
         ws = wb[titles[0]] if titles else wb.create_sheet(name)
         g = grid(ws)
-        head = header(g.get(1, {}))
+        head = dict(heads.get(ws.title, {}))
         width = max((c for r in g.values() for c in r), default=0)
         for col in cols:
             if str(col).casefold() not in head:
@@ -220,13 +229,13 @@ NAMES = {"drawings": "pictures, charts or shapes", "threadedComments": "comment 
          "ext": "newer conditional formats, drop-down lists or sparklines"}
 
 
-def keep_copy(path, new, today=None):
+def keep_copy(path, new, keep=False, today=None):
     """Before `new` replaces the workbook `path`: what `new` lost of it (openpyxl cannot write everything Excel can) ->
-    (the names of it, the dated copy of the old file kept beside it), or ([], None)."""
+    (the names of it, the dated copy of the old file kept beside it), or ([], None). keep: a copy in any case."""
     path = Path(path)
     was, now = _extras(path), _extras(new)
     lost = [k for k in was if now.get(k, 0) < was[k]]
-    if not lost:
+    if not lost and not keep:
         return [], None
     day, n = (today or datetime.date.today()).isoformat(), 1
     while (to := path.with_name(f"{path.stem} before {day}{f' ({n})' if n > 1 else ''}{path.suffix}")).exists():

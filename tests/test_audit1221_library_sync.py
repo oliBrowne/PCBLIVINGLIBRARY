@@ -298,6 +298,148 @@ def test_x3_what_openpyxl_cannot_write_back_is_said_and_the_old_file_kept(tmp_pa
     assert len(list(lib.glob("*.xlsx"))) == 2
 
 
+# ---------------------------------------------------------------- review 1: what a person wrote in the workbook
+R1 = lambda n="R1", t="Resistors", **k: _item(n, t, "Resistor", "R_0603_1608Metric", Value="1k", **k)
+
+
+def _edit(lib, fn, name="ecadlib"):
+    """The person's own work in the workbook: fn(workbook)."""
+    import openpyxl
+    wb = openpyxl.load_workbook(lib / f"{name}.xlsx")
+    fn(wb)
+    wb.save(lib / f"{name}.xlsx")
+
+
+def _column(lib, sheet, heading):
+    """The cells under this very heading."""
+    import openpyxl
+    ws = openpyxl.load_workbook(lib / "ecadlib.xlsx")[sheet]
+    [c] = [h.column for h in ws[1] if h.value == heading]
+    return [ws.cell(r, c).value for r in range(2, ws.max_row + 1)]
+
+
+def _add_column(sheet, heading, values, at=None):
+    def do(wb):
+        ws = wb[sheet]
+        if at:
+            ws.insert_cols(at)
+        c = at or ws.max_column + 1
+        for r, v in enumerate([heading, *values], 1):
+            ws.cell(r, c, v)
+    return do
+
+
+def _copies(lib):
+    return sorted(p.name for p in lib.glob("* before *.xlsx"))
+
+
+@lite
+def test_r1_a_column_whose_heading_differs_only_in_case_is_the_persons(tmp_path):
+    d, lib = tmp_path, tmp_path / "lib"
+    _models(d)
+    S.sync(_plan(d, [R1(), R1("R2")]), lib)
+    mine = ["MINE: only for the lab", "MINE: 2nd source ok"]
+    _edit(lib, _add_column("Resistors", "DESCRIPTION", mine, at=1))                 # left of ecadlib's: Altium reads this one
+    _edit(lib, _add_column("Resistors", "voltage", ["MINE: measured 48 V", "MINE: ask Jo"]))
+    before = (lib / "ecadlib.xlsx").read_bytes()
+    out = S.sync(d / "plan.json", lib)                                              # the plan did not change
+    assert (lib / "ecadlib.xlsx").read_bytes() == before and set(_actions(out).values()) == {"up_to_date"}, out
+    assert all(w in out["warning"] for w in ("'DESCRIPTION'", "'Description'", "Resistors")), out["warning"]
+    plan = _plan(d, [dict(R1(Voltage="50 V"), description="new words"), R1("R2", Voltage=""), R1("R3", Voltage="16 V")])
+    for _ in range(2):
+        out = S.sync(plan, lib)
+        assert _column(lib, "Resistors", "DESCRIPTION") == [*mine, None], out
+        assert _column(lib, "Resistors", "voltage") == ["MINE: measured 48 V", "MINE: ask Jo", None], out
+        assert all(w in out["warning"] for w in ("'voltage'", "'Voltage'", "'DESCRIPTION'")), out["warning"]
+    assert out["written"] == [] and not _copies(lib), out
+    code, text = _cli(S.main, plan, "--to", lib)
+    assert code in (None, 0) and "'voltage'" in text, text
+    _edit(lib, lambda wb: [setattr(c, "value", {"DESCRIPTION": "Lab", "voltage": "Measured"}.get(c.value, c.value)) for c in wb["Resistors"][1]])
+    out = S.sync(plan, lib)                                                         # renamed, as it said
+    assert "warning" not in out and _column(lib, "Resistors", "Voltage") == ["50 V", None, "16 V"], out
+    assert _column(lib, "Resistors", "Measured") == ["MINE: measured 48 V", "MINE: ask Jo", None] and _column(lib, "Resistors", "Lab")[:2] == mine
+
+
+@lite
+def test_r1_a_part_number_column_of_the_persons_does_not_double_the_library(tmp_path):
+    d, lib = tmp_path, tmp_path / "lib"
+    _models(d)
+    S.sync(_plan(d, [R1(), R1("R2")]), lib)
+    _edit(lib, _add_column("Resistors", "PART NUMBER", ["ACME-1", "ACME-2"], at=1))        # the company's own number
+    out = S.sync(_plan(d, [R1(), R1("R2", Tolerance="1%")]), lib)
+    assert _actions(out) == {"R1": "up_to_date", "R2": "updated"} and "'PART NUMBER'" in out["warning"], out
+    assert _column(lib, "Resistors", "PART NUMBER") == ["ACME-1", "ACME-2"] and _column(lib, "Resistors", "Part Number") == ["R1", "R2"]
+
+
+@lite
+def test_r1_what_a_person_wrote_in_a_column_of_the_same_name_stays(tmp_path):
+    d, lib = tmp_path, tmp_path / "lib"
+    _models(d)
+    S.sync(_plan(d, [R1(), R1("R2"), R1("R3")]), lib)
+    _edit(lib, _add_column("Resistors", "Finish", ["MINE: matt", None, 25]))
+    out = S.sync(_plan(d, [R1(Finish="tin"), R1("R2", Finish="tin"), R1("R3", Finish="")]), lib)
+    assert _column(lib, "Resistors", "Finish") == ["MINE: matt", "tin", 25], out        # (an empty cell is filled)
+    assert "R1" in out["warning"] and "MINE: matt" in out["warning"] and "R3" not in out["warning"], out["warning"]
+    out = S.sync(_plan(d, [R1(Finish="tin"), R1("R2", Finish="gold"), R1("R3", Finish="silver")]), lib)
+    assert _column(lib, "Resistors", "Finish") == ["MINE: matt", "gold", 25], out        # ecadlib's own cell follows the plan
+    assert "R3" in out["warning"] and not _copies(lib), out
+
+
+@lite
+def test_r1_ecadlibs_own_column_under_another_spelling_is_still_its_own(tmp_path):
+    d, lib = tmp_path, tmp_path / "lib"
+    _models(d)
+    S.sync(_plan(d, [R1(RoHS="Yes")]), lib)
+    st = json.loads((lib / S.STATE).read_text())
+    for older in (False, True):                                                    # (True: the record an older ecadlib left)
+        if older:
+            (lib / S.STATE).write_text(json.dumps({k: v for k, v in st.items() if k != "columns"}))
+        out = S.sync(_plan(d, [R1(ROHS="No" if older else "yes", RoHS="")]), lib)
+        assert _column(lib, "Resistors", "RoHS") == ["No" if older else "yes"] and "warning" not in out, out
+    assert "RoHS" in json.loads((lib / S.STATE).read_text())["columns"]["Resistors"]
+
+
+@lite
+def test_r1_a_dated_copy_is_kept_when_the_plan_writes_over_what_a_person_wrote(tmp_path):
+    d, lib = tmp_path, tmp_path / "lib"
+    _models(d)
+    S.sync(_plan(d, [R1(), R1("R2"), R1("R3")]), lib)
+    out = S.sync(_plan(d, [R1(Tolerance="1%"), R1("R2"), R1("R3")]), lib)             # ecadlib's own cells: no copy
+    assert "warning" not in out and not _copies(lib), out
+
+    def edit(wb):
+        head = {c.value: c.column for c in wb["Resistors"][1]}
+        wb["Resistors"].cell(2, head["Description"]).value = "MINE: better words"
+        wb["Resistors"].cell(3, head["Supplier 2"]).value = "MINE: Mouser"             # the plan clears this field
+    _edit(lib, edit)
+    before = (lib / "ecadlib.xlsx").read_bytes()
+    plan = _plan(d, [R1(Tolerance="1%"), _held(R1("R2")), R1("R3")])
+    out = S.sync(plan, lib, dry_run=True)
+    assert "MINE: better words" in out["warning"] and not _copies(lib), out
+    out = S.sync(plan, lib)
+    assert _copies(lib) and (lib / _copies(lib)[0]).read_bytes() == before, out
+    assert all(w in out["warning"] for w in ("R1", "MINE: better words", _copies(lib)[0])) and "Mouser" not in out["warning"], out["warning"]
+    assert _column(lib, "Resistors", "Description")[0] == "R1 desc" and _column(lib, "Resistors", "Supplier 2")[1] == "MINE: Mouser"
+    out = S.sync(_plan(d, [R1(Tolerance="1%"), R1("R2"), R1("R3")]), lib)              # R2 is released again, days after the edit
+    assert "MINE: Mouser" in out["warning"] and len(_copies(lib)) == 2, out
+    assert "warning" not in S.sync(d / "plan.json", lib) and len(_copies(lib)) == 2
+    lib.rename(d / "moved")                                                          # ecadlib still knows its own cells
+    out = S.sync(_plan(d, [R1(Tolerance="1%"), dict(R1("R2"), description="other words"), R1("R3")]), d / "moved")
+    assert _actions(out)["R2"] == "updated" and "warning" not in out, out
+
+
+@lite
+def test_r1_a_dated_copy_is_kept_when_a_row_goes_with_what_a_person_wrote_in_it(tmp_path):
+    d, lib = tmp_path, tmp_path / "lib"
+    _models(d)
+    S.sync(_plan(d, [R1(), R1("R2"), R1("R3")]), lib)
+    _edit(lib, _add_column("Resistors", "Stock", [None, 1200, None]))
+    out = S.sync(_plan(d, [R1(), R1("R2")]), lib, prune=True)                         # R3: nothing of the person's in it
+    assert _actions(out)["R3"] == "removed" and "warning" not in out and not _copies(lib), out
+    out = S.sync(_plan(d, [R1()]), lib, prune=True)
+    assert _actions(out)["R2"] == "removed" and len(_copies(lib)) == 1 and all(w in out["warning"] for w in ("R2", "Stock", "1200")), out
+
+
 # ---------------------------------------------------------------- older items: names that broke the .DbLib
 @lite
 def test_two_columns_that_differ_only_in_case_are_one(tmp_path):
@@ -313,13 +455,6 @@ def test_two_columns_that_differ_only_in_case_are_one(tmp_path):
     assert text.count("fieldnameonly=rohs|") == 1, text
     assert (lib / "ecadlib.csv").read_text(encoding="utf-8").splitlines()[0].casefold().split(",").count("rohs") == 1
     assert S.sync(d / "plan.json", lib)["written"] == []
-    wb = openpyxl.load_workbook(lib / "ecadlib.xlsx")       # a heading typed by hand keeps its spelling
-    c = next(c for c in wb["Capacitors"][1] if c.value == "RoHS")
-    c.value = "rohs"
-    wb.save(lib / "ecadlib.xlsx")
-    S.sync(_plan(d, [CAP(RoHS="No", Description="new")]), lib)
-    row = _rows(lib)["CAP-0402-100nF"][1]
-    assert row["rohs"] == "No" and "RoHS" not in row, row
     out = S.sync(_plan(d, [CAP(**{"part number": "EVIL"})]), lib)          # nor does a parameter replace the key column
     assert _rows(lib)["CAP-0402-100nF"][1]["Part Number"] == "CAP-0402-100nF", out
 

@@ -70,10 +70,12 @@ def _read_state(statef):
     read, a sync would treat ecadlib's own rows as someone else's."""
     from .fsutil import StateError, read_record
     what = "ecadlib's record of the rows and files it wrote here"
-    state = read_record(statef, what, keys={"rows": list, "files": list, "writers": dict, "unfinished": dict, "renamed": dict})
+    state = read_record(statef, what, keys={"rows": list, "files": list, "writers": dict, "unfinished": dict, "renamed": dict,
+                                            "columns": dict})
     w = state.get("writers") or {}
     if not all(isinstance(x, str) for k in ("rows", "files") for x in state.get(k) or []) or \
-            not all(isinstance(w.get(k) or {}, dict) for k in ("plans", "rows", "files")):
+            not all(isinstance(w.get(k) or {}, dict) for k in ("plans", "rows", "files")) or \
+            not all(isinstance(c, list) and all(isinstance(x, str) for x in c) for c in (state.get("columns") or {}).values()):
         raise StateError(f"{statef}: not {what} (a row, file or writer entry is of the wrong type)")
     return state
 
@@ -272,11 +274,11 @@ def parts_sheet(cols):
     return "Part Number" in cols and bool(set(LINK_COLUMNS[1:]) & set(cols))
 
 
-def open_tables(xlsx):
+def open_tables(xlsx, own=lambda sheet, heading: heading in COLUMNS):
     """The parts workbook, open to be changed in place (xlsx_edit) -> (workbook, {sheet: (columns, [XE.Row])}): what
-    read_tables(keep=True) reads, every row with its place; a name two columns share is the first one's (as for ACE,
-    which ignores case), and a link column has ecadlib's spelling. (None, {}) when there is no file; a file that is no
-    workbook any more is a StateError (a crashed Excel, a sync client's half copy)."""
+    read_tables(keep=True) reads, every row with its place; a name two columns share (in any case) is the column's that
+    ecadlib made (own), else the first one's, and a link column has ecadlib's spelling. (None, {}) when there is no file;
+    a file that is no workbook any more is a StateError (a crashed Excel, a sync client's half copy)."""
     if not Path(xlsx).exists():
         return None, {}
     import openpyxl, warnings
@@ -285,13 +287,14 @@ def open_tables(xlsx):
         with warnings.catch_warnings():                 # "extension is not supported": keep_copy says what is lost
             warnings.simplefilter("ignore")
             wb = openpyxl.load_workbook(xlsx, rich_text=True)
+        wb.heads, wb.twins = {}, {}
         for ws in wb.worksheets:
             g = XE.grid(ws)
             if not g:
                 continue
-            at = {c: str(g.get(1, {})[c].value) for c in sorted(g.get(1, {})) if str(g[1][c].value)}
-            first = XE.header(g.get(1, {}))
-            cols = {c: _LINKS.get(h.casefold(), h) for c, h in at.items() if first[h.casefold()] == c}
+            heads, wb.twins[ws.title] = XE.header(g.get(1, {}), lambda h: own(ws.title, h))
+            wb.heads[ws.title] = {k: c for k, (c, _) in heads.items()}
+            cols = {c: _LINKS.get(k, h) for k, (c, h) in sorted(heads.items(), key=lambda x: x[1][0])}
             rows = []
             for r in sorted(g):
                 if r > 1:
@@ -309,10 +312,10 @@ def open_tables(xlsx):
     return wb, out
 
 
-def write_xlsx(path, tables, book=None, old=None, base=None):
+def write_xlsx(path, tables, book=None, old=None, base=None, keep=False):
     """The parts workbook. book (open_tables of the file `base`, `old` its tables): that workbook with ecadlib's rows changed in
-    place, everything else in it as it was. Without: a new one. -> what of the old file openpyxl could not write back
-    and the dated copy kept of it (XE.keep_copy), or None."""
+    place, everything else in it as it was. Without: a new one. keep: a dated copy of the old file whatever changes. ->
+    what of the old file openpyxl could not write back and the dated copy kept of it (XE.keep_copy), or None."""
     import openpyxl
     from openpyxl.cell.cell import TYPE_STRING
     if book is not None:
@@ -334,7 +337,7 @@ def write_xlsx(path, tables, book=None, old=None, base=None):
     tmp = Path(path).with_name(f"{Path(path).name}.{os.getpid()}.tmp")   # its own name: two runs never share one
     try:
         wb.save(tmp)
-        kept = XE.keep_copy(base, tmp) if book is not None else ([], None)
+        kept = XE.keep_copy(base, tmp, keep) if book is not None else ([], None)
         try:
             FS.replace(tmp, path)           # retried on Windows while Altium's DbLib connection or Excel holds it
         except OSError:
@@ -747,7 +750,17 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
     legacy = [f for f in (to / f"{name}.xlsx", to / f"{name}.csv") if fname != name and f.exists()]
     old_xlsx = to / f"{name}.xlsx"
     from_legacy = old_xlsx in legacy and not xlsx.exists()
-    book, old = open_tables(old_xlsx if from_legacy else xlsx)
+    from . import ledger as LG
+    pf = CG.lib_folder(base)
+    own_lg = LG.Ledger(pf)
+    own_lg = own_lg if own_lg.exists() else None
+    # which columns of a sheet ecadlib made, besides COLUMNS (`columns` in the state): any other is a person's. A state written
+    # before that was recorded: those of the parameters this plan released
+    made = {table_key(t): set(c) for t, c in (state.get("columns") or {}).items()}
+    released = {param_name(column_name(p["name"]), rules) for e in own_lg.lines() for p in (e.get("item") or {}).get("parameters") or []} \
+        if own_lg is not None and state.get("columns") is None else set()
+    own_col = lambda t, c: c in COLUMNS or c in made.get(table_key(t), released)
+    book, old = open_tables(old_xlsx if from_legacy else xlsx, own_col)
     # any other sheet (notes, a change log, prices or stock by part number) is the person's: never read as parts, never changed
     others = {t for t, (h, _) in old.items() if not parts_sheet(h)}
     old = {t: v for t, v in old.items() if t not in others}
@@ -777,7 +790,7 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
     managed_rows = {m for m in managed_rows if _pk(m) in there and all(
         there[_pk(m)].get(c, "") == v for c, v in (unfinished.get(m) or {}).items())}
 
-    def own(pn):                                        # the row is ecadlib's, under the plan's spelling only
+    def own_row(pn):                                    # the row is ecadlib's, under the plan's spelling only
         managed_rows.difference_update({m for m in managed_rows if _pk(m) == _pk(pn)})
         managed_rows.add(pn)
         for k in [k for k in row_writers if _pk(k) == _pk(pn) and k != pn]:
@@ -790,8 +803,6 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
     # renamed plan folder or a moved library folder is still the same plan; `plans` keeps where each was last seen
     # (relative to the library folder), to read its ledger (a plan whose head is this release agrees) and to tell a
     # plan folder that is gone (stale: forget_missing drops its claim)
-    from . import ledger as LG
-    pf = CG.lib_folder(base)
     writers = state.get("writers") or {}
     plans = {k: dict(v) for k, v in (writers.get("plans") or {}).items() if isinstance(v, dict)}
     here = lambda p: Path(p) if Path(p).is_absolute() else to / p
@@ -826,8 +837,6 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
     plans[me] = CG.seen_at(pf, to)                      # (relative and absolute: either may move, R-FX18-2)
     rows_before = set(managed_rows), {k: list(v) for k, v in row_writers.items()}   # if the table can't be written
     files_before = set(managed_files), dict(file_writers)
-    own_lg = LG.Ledger(pf)
-    own_lg = own_lg if own_lg.exists() else None
     pub_target = f"{mode}:{CG.project_key(base, to)}"
     mine = {_pk(it.get("name")) for it in items}
 
@@ -971,16 +980,51 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
     staged = {}                                         # released sources checked against the ledger (stage)
     lg = None
     if stage is not None:
-        from . import ledger as LG
         lg = LG.Ledger(CG.lib_folder(plan if isinstance(plan, (str, Path)) else base))
 
     def find(pn, t):
         rows = tables.get(t, ([], []))[1]
         return next((r for r in rows if _pk(r.get("Part Number")) == _pk(pn)), None)
 
-    def row_update(cur, it, want):
-        """The row `cur` as the plan item writes it, and the columns that change."""
-        new, want = cur.copy(), spelled(want, cur)
+    clash, stays, over, wrote_ = {}, {}, {}, {}         # what is said about the person's cells (_yours)
+
+    def fit(want, t, hdr):
+        """The row `want` under the headings sheet t has (hdr); one it lacks is a column ecadlib makes. A heading that
+        differs from ecadlib's only in case and that ecadlib did not make is a person's column: nothing is written there."""
+        by, out = {}, XE.Row()
+        for c in hdr:
+            by.setdefault(c.casefold(), c)
+        for n, v in want.items():
+            c = by.setdefault(n.casefold(), n)
+            if c not in hdr and c not in COLUMNS:
+                made.setdefault(table_key(t), set(released)).add(c)
+            elif c != n and not own_col(t, c):
+                if v:
+                    clash[(t, c)] = n
+                continue
+            if c not in out or (v and not out[c]):
+                out[c] = v
+        return out
+
+    def wrote(pn):
+        """{column, case-folded: the texts ecadlib wrote there for part pn}, one per revision released by the plans whose row
+        it is. Any other text in its cells is a person's, as far as is known."""
+        if pn not in wrote_:
+            wrote_[pn] = {}
+            for lg in [own_lg, *(LG.Ledger(f) for f in map(folder_of, other_plans(pn)) if f is not None)]:
+                for e in lg.releases(pn) if lg is not None and lg.exists() else ():
+                    for c, v in plan_row({**(e.get("item") or {}), "name": pn}, rules).items():
+                        wrote_[pn].setdefault(c.casefold(), set()).add(v)
+        return wrote_[pn]
+
+    def hand(pn, cur, cols):
+        """Which of the cells `cols` of ecadlib's row pn hold something ecadlib did not write there."""
+        return [c for c in cols if cur.get(c) and cur[c] not in wrote(pn).get(c.casefold(), ())]
+
+    def row_update(cur, it, want, t):
+        """The row `cur` of sheet t as the plan item writes it, and the columns that change. What a person wrote in a
+        column of their own stays."""
+        new, want = cur.copy(), fit(want, t, cur)
         cleared = {param_name(c, rules).casefold() for c in it.get("cleared", [])}
         for c in new:
             if c.casefold() in cleared:
@@ -988,7 +1032,13 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
         for c in [c for c in new if c not in KEY_COLUMNS and param_name(c, rules) != c and param_name(c, rules) in want]:
             new[c] = ""                                     # ecadlib's own name of a field the house name now carries:
         new.update(want)                                    # never a second, stale value of it
-        return new, [c for c in new if str(new.get(c, "")) != str(cur.get(c, ""))]
+        changed = [c for c in new if str(new.get(c, "")) != str(cur.get(c, ""))]
+        for c in hand(it["name"], cur, [c for c in changed if not own_col(t, c)]):
+            if new[c]:
+                stays[(t, c, it["name"])] = (cur[c], new[c])
+            new[c] = cur[c]
+            changed.remove(c)
+        return new, changed
 
     def cross_plan_hold(it):
         """Why the plan item may not change its row, which another plan folder released into this library (R-FL-1,
@@ -998,7 +1048,7 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
         cur = find(it["name"], old_t) if old_t else None
         if cur is None:
             return None
-        new, changed = row_update(cur, it, plan_row(it, rules))
+        new, changed = row_update(cur, it, plan_row(it, rules), old_t)
         pn = cur.get("Part Number") or it["name"]
         if not changed or not other_plans(pn):
             return None
@@ -1078,7 +1128,7 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
         theirs = find(it["name"], where[_pk(it["name"])]) if _pk(it["name"]) in where else None
         if (theirs is not None and not take_over_rows and _pk(it["name"]) not in freed and not ours(it["name"])
                 # (word for word the row ecadlib writes: its own, from a run an older ecadlib did not finish)
-                and any(theirs.get(c, "") != v for c, v in spelled(plan_row(it, rules), theirs).items() if v)):
+                and any(theirs.get(c, "") != v for c, v in fit(plan_row(it, rules), where[_pk(it["name"])], theirs).items() if v)):
             # a row someone typed into the table: not ecadlib's to rewrite, move, mark as its own or (later) prune
             res["action"], res["table"] = "error", where[_pk(it["name"])]
             res["detail"] = (f"a row with the Part Number {theirs.get('Part Number')} is already in the sheet "
@@ -1226,17 +1276,22 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
         cur = find(it["name"], old_t) if old_t else None
         if cur is None:
             hdr, rows = tables.setdefault(t, ([], []))
+            want = fit(want, t, hdr)
             rows.append(spelled(want, add_columns(hdr, want)))
             where[_pk(it["name"])] = t
             row_changed.add(it["name"])
             res["action"], res["detail"] = "added", "; ".join(notes)
-            own(it["name"])
+            own_row(it["name"])
             continue
-        new, changed = row_update(cur, it, want)
-        if old_t != t:                                      # category changed: move the row
+        new, changed = row_update(cur, it, want, old_t)
+        over.update({(it["name"], c): (cur[c], new[c]) for c in hand(it["name"], cur, changed)})
+        if old_t != t:                                      # category changed: move the row, the person's cells with it
             tables[old_t][1].remove(cur)
             hdr, rows = tables.setdefault(t, ([], []))
-            rows.append(spelled(new, add_columns(hdr, new)))
+            row = fit({c: v for c, v in new.items() if own_col(old_t, c)}, t, hdr)
+            row.update({c: v for c, v in new.items() if not own_col(old_t, c)})
+            row.at = new.at
+            rows.append(spelled(row, add_columns(hdr, row)))
             where[_pk(it["name"])] = t
             notes.insert(0, f"moved from {old_t}")
         elif changed:
@@ -1250,7 +1305,11 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
         # a library kept as changed in Altium is a note, not an update: nothing was written for it
         res["action"] = "updated" if any(not n.endswith(AN.EDITED_NOTE) for n in notes) else "up_to_date"
         res["detail"] = "; ".join(notes)
-        own(it["name"])
+        own_row(it["name"])
+
+    def take_out(rows, r):
+        rows[:] = [x for x in rows if x is not r]       # (two rows may be alike: this one)
+        over.update({(r.get("Part Number", ""), c): (r[c], None) for c in hand(r.get("Part Number", ""), r, r)})
 
     # rows and model files the plan no longer has
     plan_names = {_pk(it["name"]) for it in items}
@@ -1264,7 +1323,7 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
                 res = {"name": pn, "action": "duplicate", "table": t, "kind": "row",     # a copy-paste in Excel: Altium
                        "detail": f"a second row for this Part Number (ecadlib keeps the one in {where[_pk(pn)]} up to date)"}
                 if prune and managed(pn):                                     # lists the part twice
-                    rows.remove(r)
+                    take_out(rows, r)
                     res["action"] = "removed"
                 else:
                     res["detail"] += "; kept" + (" (--prune deletes it)" if managed(pn) else "")
@@ -1279,7 +1338,7 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
                 res["detail"] = (f"released here from another plan folder ({plans_text(sorted(writers_of(pn) - {me}))}): "
                                  "kept (that plan's dblib-sync --prune removes it)")
             elif prune:
-                rows.remove(r)
+                take_out(rows, r)
                 managed_rows.difference_update({m for m in managed_rows if _pk(m) == _pk(pn)})
                 for k in [k for k in row_writers if _pk(k) == _pk(pn)]:
                     del row_writers[k]
@@ -1363,6 +1422,7 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
               "files": {k: v for k, v in sorted(file_w.items()) if k in files}}
         named = {p for v in wr["rows"].values() for p in v} | {v.get("plan") for v in wr["files"].values() if isinstance(v, dict)}
         wr["plans"] = {k: v for k, v in sorted(plans.items()) if k in named}
+        st["columns"] = {t: sorted(c for c in h if c not in COLUMNS and own_col(t, c)) for t, (h, _) in sorted(tables.items())}
         return {**st, "writers": wr} if wr["rows"] or wr["files"] else st
 
     st_bytes = lambda st: (json.dumps(st, indent=1) + "\n").encode("utf-8")
@@ -1379,7 +1439,8 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
         FS.write_bytes_atomic(statef, st_bytes(st))
     if table_changes:
         lost = []                                   # (what openpyxl could not write back, the dated copy kept of the file)
-        if not put(xlsx.name, writer=lambda: lost.append(write_xlsx(xlsx, tables, book, old, old_xlsx if from_legacy else xlsx))):
+        if not put(xlsx.name, writer=lambda: lost.append(write_xlsx(xlsx, tables, book, old, old_xlsx if from_legacy else xlsx,
+                                                                    keep=bool(over)))):
             # the rows are not in the table: the state keeps the rows it had (so --prune still knows ecadlib's), and
             # no part whose row this run changes counts as synced; the model files written stay (and are recorded)
             managed_rows, row_writers = rows_before
@@ -1390,10 +1451,14 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
                         or (r.get("kind") == "row" and r["action"] == "removed"):
                     r["action"], r["detail"] = "error", "; ".join(filter(None, [why, r.get("detail")]))
             tables = {}                                 # nor the .csv / DbLib for rows that are not there
-        elif any(lost):
-            things, copy = lost[0]
-            out["warning"] = (f"{xlsx.name} held {' and '.join(things)}, which ecadlib cannot write back: the workbook as "
-                              f"it was is kept beside it as {copy.name}")
+        elif any(lost) or over:
+            things, copy = next(filter(None, lost), ([], None))
+            kept = f"the workbook as it was is kept beside it as {copy.name}" if copy else "a real sync keeps the workbook as it is now beside it"
+            out["warning"] = "; ".join(filter(None, [
+                things and f"{xlsx.name} held {' and '.join(things)}, which ecadlib cannot write back",
+                over and f"{xlsx.name}: the plan writes over text that is not from ecadlib, as far as it knows (" + _some(
+                    [f"{pn}: {c} {str(v)[:60]!r}" + (", which goes with its row" if n is None else "") for (pn, c), (v, n) in over.items()]) + ")",
+                kept]))
     if tables:
         ct = csv_text(tables)
         if not csvf.exists() or csvf.read_bytes().decode("utf-8", "replace") != ct:
@@ -1478,10 +1543,12 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
     st = record(managed_rows, row_writers, managed_files, file_writers)
     if st != {"rows": sorted(state.get("rows", [])), "files": sorted(state.get("files", [])),
               **({"writers": state["writers"]} if state.get("writers") else {}),
-              **{k: state[k] for k in ("unfinished", "renamed") if state.get(k)}}:
+              **{k: state[k] for k in ("columns", "unfinished", "renamed") if state.get(k) is not None}}:
         put(STATE, data=st_bytes(st))
     elif not dry_run and statef.exists() and statef.read_bytes() != st_bytes(st):
         FS.write_bytes_atomic(statef, st_bytes(st))     # (the run is finished: the record it began with, again)
+    if yours := _yours({t: v for t, v in (book.twins if book is not None else {}).items() if t in old}, clash, stays):
+        out["warning"] = "; ".join(filter(None, [out.get("warning"), *yours]))
     out["svn_url"] = url
     out["kept_edits"] = sorted({n for r in results for n in r["detail"].split("; ") if n.endswith(AN.EDITED_NOTE)})
     if still_in:                                    # said on every run until it is released or its row is gone
@@ -1493,6 +1560,25 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
         done = {r["name"] for r in results if r.get("action") in ("added", "updated", "up_to_date")}
         CG.record_publish(base, items, f"{mode}:{CG.project_key(base, to)}", ok=lambda it: it["name"] in done)
     return out
+
+
+def _some(xs, n=3):
+    return "; ".join(xs[:n]) + (f"; and {len(xs) - n} more" if len(xs) > n else "")
+
+
+def _yours(twins, clash, stays):
+    """What to say about columns a person made in ecadlib's sheets under a name ecadlib writes too: they are left as they are
+    (review of 2026-12-22). twins {sheet: [(theirs, ecadlib's)]}; clash {(sheet, theirs): ecadlib's}; stays {(sheet,
+    column, part): (what is there, what the plan says)}."""
+    out = [f"the sheet {t} has your column {c!r} and ecadlib's {n!r}: Altium does not tell them apart and reads only the left one. "
+           "Rename yours and sync again" for t, cs in twins.items() for c, n in cs]
+    out += [f"the sheet {t} has your column {c!r}, and Altium does not tell that name from {n!r}, which ecadlib writes. Your column is left as it "
+            f"is and {n!r} is not written: rename yours (or call it {n!r}, if ecadlib is to fill it) and sync again" for (t, c), n in clash.items()]
+    cols = {}
+    for (t, c, pn), (v, w) in stays.items():
+        cols.setdefault((t, c), []).append(f"{pn}: {str(v)[:60]!r}, the plan says {str(w)[:60]!r}")
+    return out + [f"the column {c!r} in the sheet {t} is yours, so what you wrote there stays ({_some(rows)}). To have ecadlib write "
+                  "its own, rename yours and sync again" for (t, c), rows in cols.items()]
 
 
 def held_lines(parts, lib, xlsx, plan=None):
