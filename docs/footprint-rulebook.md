@@ -236,11 +236,16 @@ The land is known by its name and by where it came from. ecadlib keeps a KiCad l
 (DO-214AC)") or the part number, so the release check also reads the plan's `source` (`standard:Diode_SMD:D_SMA`). A
 polarity text the land prints (K, A, + or - on the silkscreen or the fab outline) is compared with the symbol too.
 
+A pin name is read by its leading word and its sign: `A1`, `AN`, `Anode (A)`, `K@1`, `CAT`, `BAT+`. One named end is enough
+when the other pin has no name, a number or `NC`. KiCad's `C_Elec_` lands (cans drawn without a +) count as + on pad 1:
+their outline has the can's two cut corners there, as every `CP_Elec_` land has them beside its +.
+
 When a two-pin symbol names its ends (A and K, + and -) and nothing says which end pad 1 is, the part is held: an LED on a
-resistor's land, or a land drawn from a datasheet read with no polarity mark. Not asked: a symbol and land from one
-EasyEDA component or both from your own library (made for one another), a KiCad package or connector land, whose
-pads carry the maker's own lead numbers (TO-220-2), and a plan that does not say where its parts came from
-(`ecadlib altium365 plan` on a folder of your own libraries).
+resistor's land, a land drawn from a datasheet read with no polarity mark, or a diode on a two-lead TO-220 or TO-247
+land, which marks no end. Not asked: a symbol and land made for one another (one EasyEDA component, KiCad's symbol on the
+land it names itself, both from your own library), a KiCad connector or other package land, whose pads carry the maker's
+own lead numbers, and a plan that does not say where its parts came from (`ecadlib altium365 plan` on a folder of your
+own libraries).
 
 ## Altium
 

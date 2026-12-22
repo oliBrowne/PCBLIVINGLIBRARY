@@ -93,7 +93,12 @@ def test_t011_chosen_footprint_gets_its_own_file():
         before = shared.read_bytes()
         r = _run(d, d / "home", "resolve", "lib/plan.json", "--part", "KT-0603R", "--offline", "choose", "footprint",
                  "spec:LED_0805_2012Metric")
-        assert r.returncode == 0 and "is another part's, with other pads" in r.stdout, r.stdout + r.stderr
+        # the line's own words say 0603: the pick waits for a person's yes, and the released version stays till then
+        assert r.returncode == 2 and "is another part's, with other pads" in r.stdout and "the BOM description says 0603" in r.stdout, r.stdout + r.stderr
+        digest = _run(d, d / "home", "part", "show", "lib/plan.json", "KT-0603R").stdout.split("--digest ")[1].split()[0]
+        r = _run(d, d / "home", "part", "approve", "lib/plan.json", "--part", "KT-0603R", "--digest", digest,
+                 "--user", "Demo Reviewer <reviewer@example.com>", "--comment", "an 0805 land on purpose")
+        assert r.returncode == 0, r.stdout + r.stderr
         items = {i["name"]: i for i in json.loads((lib / "plan.json").read_text(encoding="utf-8"))}
         red, green = items["KT-0603R"]["footprint"], items["KT-0603G"]["footprint"]
         assert red["ref"] == "LED_0603_1608Metric_LED_0805_2012Metric" and red["bom_ref"] == "LED_0603_1608Metric", red

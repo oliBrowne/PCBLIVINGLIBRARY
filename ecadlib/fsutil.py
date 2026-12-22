@@ -12,18 +12,23 @@ from pathlib import Path
 
 
 class StateError(ValueError):
-    """One of ecadlib's own record files holds whole JSON of the wrong shape (null, a list, a part's record that is a
-    number: a hand edit or another file saved over it). Said in plain words, exit 2 (cliutil.friendly), as a file
-    that is not JSON at all is."""
+    """One of ecadlib's own record files is cut short, empty or no JSON, or holds whole JSON of the wrong shape (null, a
+    list, a part's record that is a number: a hand edit or another file saved over it). Said in plain words, exit 2
+    (cliutil.friendly)."""
     plain_error = True
     hint = "restore the file from a backup or version control (it is written by ecadlib, not by hand)"
 
 
 def read_state(path, what, each=None, keys=None):
-    """A record file's JSON object. StateError when it is not an object; each: every value must be an object too
-    (a record per part); keys: {key: type} of the fields that, when there, must be of that type. A file that is not
-    JSON raises json.JSONDecodeError as before."""
-    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    """A record file's JSON object. StateError when it is not an object or not JSON (cut short, empty); each: every
+    value must be an object too (a record per part); keys: {key: type} of the fields that, when there, must be of that
+    type."""
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+        data = json.loads(text)
+    except ValueError as e:                          # (UnicodeDecodeError too: zero bytes or another file over it)
+        why = "is empty" if isinstance(e, json.JSONDecodeError) and not text.strip() else "is cut short or damaged"
+        raise StateError(f"{path}: {what} {why}, so it cannot be read") from e
     kind = lambda v: {dict: "object", list: "list", str: "text", type(None): "null"}.get(type(v), type(v).__name__)
     if not isinstance(data, dict):
         raise StateError(f"{path}: not {what} (expected a JSON object, got a JSON {kind(data)})")
@@ -35,6 +40,18 @@ def read_state(path, what, each=None, keys=None):
         if data.get(k) is not None and not isinstance(data[k], t):
             raise StateError(f"{path}: not {what} ({k!r} is a JSON {kind(data[k])})")
     return data
+
+
+def build_record(folder):
+    """librarian_state.json of a library folder: {part: its last build}; {} when there is none. StateError names the
+    file and both ways out."""
+    f = Path(folder) / "librarian_state.json"
+    try:
+        return read_state(f, "the librarian's build record", each=True) if f.exists() else {}
+    except StateError as e:
+        raise StateError(f"{e}. Restore the file from a backup or version control, or delete it and run the BOM again "
+                         "(released parts stay as they are; what you picked for an unreleased part has to be picked "
+                         "again)") from e
 
 
 def report_file(stem, ext):

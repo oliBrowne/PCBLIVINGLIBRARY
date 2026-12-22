@@ -8,11 +8,11 @@ from unittest import mock
 import requests
 
 from ecadlib import altium_lib as AL, change_cli as CC, change_gate as CG, datasheet as D, footprint_rules as FR
-from ecadlib import fp_edit as FE, ledger as LG, librarian as L, plugins as PL, providers as P, release_check as RC
-from ecadlib import stdparts as SP, userconfig as UC
+from ecadlib import fingerprint as FP, fp_edit as FE, fsutil, kicad_export as KX, kicad_import as K, ledger as LG, librarian as L
+from ecadlib import plugins as PL, providers as P, release_check as RC, resolve as RS, stdparts as SP, userconfig as UC
 from ecadlib.app import Workspace
 from tests import test_change_control as CH, test_crosscheck as TC, test_datasheet as TD, test_datasheet_batch as TB
-from tests import test_footprint_rulebook as RK, test_rebuild_keeps_release_1201 as RB, test_release_check as RG
+from tests import test_footprint_rulebook as RK, test_librarian as TL, test_rebuild_keeps_release_1201 as RB, test_release_check as RG
 from tests.fixtures_lite import lite
 
 URL = "https://maker.example/ds.pdf"
@@ -98,21 +98,44 @@ class App:
         self.ws.ai_read(self.bom, approved_usd=self.asked["approve_usd"], over_limit_ok=True)
         return self.item()
 
+    def run(self, **k):
+        """One librarian run with a key: the lookups and the read in one step."""
+        self.ws.librarian_run(self.bom, ai=True, **k)
+        return self.item()
+
+    def answers(self, first, second=None):
+        """What the datasheet reads answer from now on (the answers kept so far are forgotten)."""
+        self.said.update(read=first, check=second)
+        for f in (self.ws.root / "http_cache/datasheet_results").glob("*.json"):
+            f.unlink()
+
+    def ledger(self):
+        return LG.Ledger(self.out)
+
+    def pins(self):
+        """The symbol's pins as they are on disk: {number: name}."""
+        return {n: q["name"] for n, q in FP.of_item(self.item(), self.out)["symbol"]["pins"].items()}
+
 
 @contextlib.contextmanager
 def app(line, pdf, first, listings=None, second=None):
+    """pdf: the bytes of URL, or {url: bytes}."""
     listings = {} if listings is None else listings
+    said, pdfs = {"read": first, "check": second}, pdf if isinstance(pdf, dict) else {URL: pdf}
     with tempfile.TemporaryDirectory() as d:
         env = {k: v for k, v in os.environ.items() if not k.endswith("_API_KEY")}
         env["ECADLIB_HOME"] = str(Path(d) / "home")
-        api = TC.API(lambda kind, m, b: first if kind == "read" else (second or _second(first)))
+        api = TC.API(lambda kind, m, b: said["read"] if kind == "read" else (said["check"] or _second(said["read"])))
         with mock.patch.dict(os.environ, env, clear=True), TB.patched(api), \
                 mock.patch.object(requests.Session, "request", side_effect=requests.exceptions.ProxyError("no network")), \
                 mock.patch.object(PL, "select", lambda *a, **k: [_search(listings)]):
             UC.set_key("ANTHROPIC_API_KEY", TB.KEY)
             ws = Workspace(str(Path(d) / "ws"), [], providers=["digikey"])
-            D.PdfStore(ws.root / "http_cache", TB.PdfHTTP({URL: pdf}), offline=False).fetch(URL)
-            yield App(ws, line, listings)
+            for u in pdfs:
+                D.PdfStore(ws.root / "http_cache", TB.PdfHTTP(pdfs), offline=False).fetch(u)
+            a = App(ws, line, listings)
+            a.said = said
+            yield a
 
 
 def _pdf(*pages):
@@ -337,7 +360,7 @@ def test_a_revision_an_older_ecadlib_released_is_compared_by_its_own_fields(tmp_
 @lite
 def test_a_cell_written_another_way_that_builds_the_same_part_keeps_it_released(tmp_path, monkeypatch):
     lib = _demo(tmp_path)
-    again = dict(LINE, footprint="TO-236")                      # the same land, built again as the released revision
+    again = dict(LINE, footprint="SOT-23-3")                    # a name of two lands, built again as the released revision
     RB._run(lib, lambda l, its: CH.item(its, RB.P).update(built_from=dict(again)))
     n = len(LG.Ledger(lib).history(RB.P))
     RB._run(lib, lambda l, its: CH.item(its, RB.P).update(built_from=dict(again)))
@@ -345,6 +368,39 @@ def test_a_cell_written_another_way_that_builds_the_same_part_keeps_it_released(
     for line in (again, LINE):
         _, items = RB._run(lib, _lose_symbol(dict(line)))
         assert CH.item(items, RB.P)["status"] == "ready", (line, _holds(CH.item(items, RB.P)))
+
+
+def test_another_spelling_of_the_same_land_or_file_is_no_corrected_line():
+    # a free pass cannot build the symbol again: the released part comes back only when the line means what it meant
+    for was, now, status in (("SOT-23", "SOT23", "ready"), ("SOT-23", "TO-236", "ready"), (URL, URL + "#page=2", "ready"),
+                             ("SOT-23", "SOT-323", "held"), ("SOT-23", "SOT-23-3", "held"), (",SOT-23,", ",,", "held"),   # (-3: two
+                             (URL, URL2, "held"), (URL, "", "held")):                                    # lands have that name)
+        with app(BJT, BJT_PDF, _read("SOT-23", BJT_PINS), SOT23) as a:
+            a.click()
+            assert a.read()["status"] == "ready", _holds(a.item())
+            a.bom_line(BJT.replace(was, now))
+            for _ in range(2):
+                it = a.click()
+                assert it["status"] == status and ("the BOM line changed" in _holds(it)) == (status == "held"), (now, _holds(it))
+                assert status == "held" or a.pins() == dict(BJT_PINS) and it["footprint"]["ref"] == "SOT-23"
+
+
+def test_a_released_land_is_compared_by_what_it_is_not_by_the_file_name_it_got():
+    def edited(cell, land, old):
+        """What change control says of a part whose cell reads `cell` now; old: the released revision's cell or ref."""
+        item = {"parameters": [{"name": "Manufacturer Part Number", "value": "AO3401A"}, {"name": "Value", "value": "AO3401A"},
+                               {"name": "ComponentLink2URL", "value": LINE["datasheet"]}], "footprint": {"ref": old}}
+        now = {"name": "X", "built_from": dict(LINE, footprint=cell), "source": {"footprint": land}, **item, "footprint": {"ref": cell}}
+        with tempfile.TemporaryDirectory() as d:
+            g = CG.Guard(d, "librarian")
+            return [bool(g._bom_edited(now, dict({"source": {"footprint": land}, "item": item}, **line)))
+                    for line in ({}, {"built_from": dict(LINE, footprint=old)})]        # an older ecadlib's revision, today's
+    std = "standard:Package_TO_SOT_SMD:SOT-23"
+    assert edited("SOT-23", std, "SOT-23") == edited("SOT23", std, "SOT-23") == [False, False]
+    assert edited("SOT-323", std, "SOT-23") == [True, True]
+    assert not edited("SOT-23", std, "SOT-23_2")[0] and edited("SOT-323", std, "SOT-23_2")[0]   # its land got a name of its own
+    assert edited("SOT-23", "local:My:SOT-23", "SOT23") == [True, True]          # two lands of one's own library
+    assert edited("sot-23", "local:My:SOT-23", "SOT-23") == [False, False]
 
 
 @lite
@@ -364,6 +420,430 @@ def test_a_held_change_puts_the_source_back_and_an_approval_takes_the_new_one(tm
     it = CH.item(CH.items_of(lib / "plan.json"), RB.P)
     assert it["source"] == new and it["built_from"]["value"] == "AO3401A-2", (it["source"], it["built_from"])
     assert LG.Ledger(lib).head(RB.P)["built_from"]["value"] == "AO3401A-2"
+
+
+# ---------------------------------------------------------------- a corrected BOM line: its change waits whole, and the old part with it
+URL2 = "https://maker.example/right.pdf"                       # the first link was another maker's part: other pins
+RIGHT = [("1", "E"), ("2", "B"), ("3", "C")]
+TWO_PDFS = {URL: BJT_PDF, URL2: _pdf("XYZ99W NPN transistor\nsurface mount, for switching and amplification, the right one",
+                                     "Pinning\nPIN SYMBOL DESCRIPTION\n1 E emitter\n2 B base\n3 C collector", "Package outline")}
+OLD_LINE = "and released r1 is the old line's part"
+
+
+@contextlib.contextmanager
+def _corrected(by="read"):
+    """XYZ99W released from the wrong datasheet, its link then corrected and the right one read: by the app's two clicks
+    ("read") or one run with a key ("run")."""
+    with app(BJT, TWO_PDFS, _read("SOT-23", BJT_PINS), SOT23) as a:
+        a.click()
+        assert a.read()["status"] == "ready" and a.pins() == dict(BJT_PINS)
+        a.answers(_read("SOT-23", RIGHT))
+        a.bom_line(BJT.replace(URL, URL2))
+        if by == "run":
+            a.run()
+        else:
+            a.click()
+            a.read()
+        yield a
+
+
+def _output(pkg, pins):
+    """A read that calls the last pin an output: another pin type, nothing a check doubts."""
+    x = _read(pkg, pins)
+    x["pins"][-1]["type"] = "output"
+    return x
+
+
+def _events(a):
+    return [e["event"] for e in a.ledger().history("XYZ99W")]
+
+
+def test_a_corrected_link_never_ships_the_old_pins_under_the_new_link():
+    for by in ("read", "run"):
+        with _corrected(by) as a:
+            waits = a.ledger().proposal("XYZ99W")
+            for again in (a.item, a.click, a.click, a.run):         # as the correction left it, and after every further run
+                it = again()
+                assert it["status"] == "held" and f"({URL} -> {URL2}) {OLD_LINE}" in _holds(it), (by, _holds(it))
+                assert a.pins() == dict(BJT_PINS) and it["source"]["symbol"].endswith(URL) and it["built_from"]["datasheet"] == URL
+                assert a.ledger().proposal("XYZ99W")["digest"] == waits["digest"] and _events(a) == ["release", "hold"], _events(a)
+            rep = KX.export(a.out / "plan.json", a.ws.root / "kicad", "t", log=lambda *x: None)
+            assert not rep["symbols"] and "the part is held, so it is not exported" in " ".join(rep["warnings"]), rep["warnings"]
+            CC.approve(a.out / "plan.json", ["XYZ99W"], who=CH.ANN, comment="the right sheet")
+            for again in (a.item, a.click):
+                it = again()
+                assert it["status"] == "ready" and a.pins() == dict(RIGHT) and it["source"]["symbol"].endswith(URL2), _holds(it)
+            assert a.ledger().head("XYZ99W")["built_from"]["datasheet"] == URL2
+            assert _events(a) == ["release", "hold", "approve", "release"], _events(a)
+
+
+def test_a_rejected_correction_keeps_the_released_part_whole():
+    with _corrected() as a:
+        row = CC.reject(a.out / "plan.json", ["XYZ99W"], who=CH.ANN, comment="the first sheet was right")[0]
+        assert "released r1 stays this part" in row["kept"], row
+        for again in (a.item, a.click, a.click, lambda: a.run(refresh=[])):       # also when the same change is built again
+            it = again()
+            assert it["status"] == "ready" and a.pins() == dict(BJT_PINS) and it["source"]["symbol"].endswith(URL), _holds(it)
+        assert a.ledger().head("XYZ99W")["revision"] == 1
+        a.answers(_read("SOT-23", [("1", "E"), ("2", "C"), ("3", "B")]))           # another change from that line: asked again
+        it = a.run(refresh=[])
+        assert it["status"] == "held" and OLD_LINE in _holds(it), _holds(it)
+
+
+def test_a_bom_line_put_back_ends_its_change():
+    for by, again in (("read", "click"), ("run", "click"), ("read", "run")):
+        with _corrected(by) as a:
+            a.bom_line(BJT)
+            a.answers(_read("SOT-23", BJT_PINS))
+            it = getattr(a, again)()
+            assert it["status"] == "ready" and a.pins() == dict(BJT_PINS) and not it.get("change"), (by, again, _holds(it))
+            assert a.ledger().proposal("XYZ99W") is None and a.ledger().head("XYZ99W")["revision"] == 1
+
+
+def test_a_change_with_the_bom_line_as_it_was_keeps_the_released_part_ready():
+    with app(BJT, BJT_PDF, _read("SOT-23", BJT_PINS), SOT23) as a:
+        a.click()
+        assert a.read()["status"] == "ready"
+        a.answers(_output("SOT-23", BJT_PINS))
+        a.run(refresh=[])                                           # the same sheet read again: pin 3 is an output now
+        waits = a.ledger().proposal("XYZ99W")
+        for again in (a.item, a.click, a.click):
+            it = again()
+            assert it["status"] == "ready" and a.pins() == dict(BJT_PINS) and it["change"]["state"] == "held", _holds(it)
+            assert a.ledger().proposal("XYZ99W") == waits and a.ledger().head("XYZ99W")["revision"] == 1
+
+
+def test_a_corrected_package_waits_with_both_its_halves():
+    listing = dict(VQFN)
+    with app(BUCK, BUCK_PDF, TC.first(), listing, TC.check_answer()) as a:
+        a.click()
+        assert a.read()["status"] == "ready"
+        listing["XYZ500PW"] = {"package": '16-TSSOP (0.173", 4.40mm Width)', "desc": "IC REG BUCK 3A 16TSSOP"}
+        a.bom_line(TSSOP)
+        a.answers(_read("TSSOP-16_4.4x5mm_P0.65mm", [(p["num"], p["name"]) for p in TD.GOOD["pins"] if p["num"] != "17"]))
+        a.click()
+        it = a.read()
+        files = {k: r["sha256"] for k, r in a.ledger().proposal("XYZ500PW")["files"].items()}
+        for again in (a.item, a.click, a.click):
+            it = again()
+            assert it["status"] == "held" and it["footprint"]["ref"] == "QFN-16" and f"(QFN-16 -> TSSOP-16) {OLD_LINE}" in _holds(it)
+            assert {k: r["sha256"] for k, r in a.ledger().proposal("XYZ500PW")["files"].items()} == files   # not the old symbol
+        CC.approve(a.out / "plan.json", ["XYZ500PW"], who=CH.ANN, comment="checked")                        # on the new land
+        it = a.click()
+        assert it["status"] == "ready" and "TSSOP-16" in it["source"]["footprint"], (it["source"], _holds(it))
+
+
+def test_an_edit_by_hand_while_a_corrected_line_waits_does_not_free_the_old_part():
+    with _corrected() as a:
+        it = a.item()
+        f = a.out / it["symbol"]["file"]
+        AL.write_schlib(f, [AL.ic_symbol(it["symbol"]["ref"], [dict(p, name=p["name"] + "X") for p in RB.PINS], footprint="SOT-23")])
+        CG.publish_guard(a.out / "plan.json", items := [it], "kicad", log=lambda *x: None)
+        assert items[0]["status"] == "held" and OLD_LINE in _holds(items[0]), _holds(items[0])
+        assert a.ledger().proposal("XYZ99W")["writer"] == "hand-edit"
+        it = a.click()
+        assert it["status"] == "held" and a.pins() == dict(BJT_PINS) and it["source"]["symbol"].endswith(URL), _holds(it)
+        a.bom_line(BJT)                                             # the line put back: only the hand edit waits
+        it = a.click()
+        assert it["status"] == "ready" and a.ledger().proposal("XYZ99W")["writer"] == "hand-edit", _holds(it)
+
+
+def test_a_library_an_older_ecadlib_left_ready_is_held_at_the_next_run():
+    with _corrected() as a:
+        f, p = a.out / LG.LEDGER, a.ledger().proposal("XYZ99W")
+        rows = [json.loads(x) for x in f.read_text(encoding="utf-8").splitlines() if x.strip()]
+        f.write_text("".join(json.dumps({k: v for k, v in r.items() if k not in ("built", "built_from")}, sort_keys=True) + "\n"
+                             for r in rows), encoding="utf-8")
+        a.ledger().save_proposal({k: v for k, v in p.items() if k not in ("edited", "built_from")})
+        plan = a.out / "plan.json"
+        plan.write_text(json.dumps([dict(a.item(), status="ready", hold_reasons=[])]), encoding="utf-8")
+        for _ in range(2):
+            it = a.click()
+            assert it["status"] == "held" and OLD_LINE in _holds(it) and a.pins() == dict(BJT_PINS), _holds(it)
+            assert a.ledger().head("XYZ99W")["revision"] == 1 and a.ledger().proposal("XYZ99W")["digest"] == p["digest"]
+
+
+def test_a_cell_edited_twice_is_asked_twice():
+    # a change of the fields alone (nothing was built): the second edit is the one that waits, as before
+    with app(BJT, BJT_PDF, _read("SOT-23", BJT_PINS), SOT23) as a:
+        a.click()
+        assert a.read()["status"] == "ready"
+        for maker in ("Acme Corp", "Acme Semiconductors"):
+            a.listings["XYZ99W"]["maker"] = maker
+            a.bom_line(BJT.replace("ACME", maker))
+            it = a.click()
+            p = a.ledger().proposal("XYZ99W")
+            said = {x["name"]: x["value"] for x in (p or it if p is None else p["item"])["parameters"]}["Manufacturer"]
+            assert said == maker, (said, it["status"], _holds(it))
+
+
+def test_an_older_revision_can_be_put_back_while_a_corrected_line_waits():
+    with _corrected() as a:
+        plan = a.out / "plan.json"
+        CC.approve(plan, ["XYZ99W"], who=CH.ANN, comment="ok")
+        a.bom_line(BJT.replace(URL, URL2).replace(",1,XYZ99W,", ",1,XYZ99W NPN,"))
+        a.answers(_output("SOT-23", RIGHT))
+        it = a.run()
+        assert it["status"] == "held" and "released r2 is the old line's part" in _holds(it), _holds(it)
+        CC.revert(plan, "XYZ99W@1", who=CH.ANN, comment="back to the first")
+        for again in (a.item, a.click):
+            it = again()
+            assert it["status"] == "ready" and a.pins() == dict(BJT_PINS), _holds(it)
+
+
+# ---------------------------------------------------------------- picks: the last checks of a run are asked of a picked part too
+BC847, SOT23_LAND = "kicad:Transistor_BJT:BC847", "kicad:Package_TO_SOT_SMD:SOT-23"
+ONLY_BOM = "only this BOM says which package XYZ99W has"
+
+
+class KiCad(TL.FakeHTTP):
+    """KiCad's library with one transistor and its land (longer, wider pads than ecadlib's own: another revision)."""
+
+    def __init__(self):
+        self.routes, self.calls = {}, []
+        land = re.sub(r'\(size [\d.]+ [\d.]+\)(\s*\(layers "F.Cu")', r"(size 1.6 0.7)\1", RK.gold("SOT-23"))
+        for repo, lib, files, ext in (("symbols", "Transistor_BJT.kicad_symdir", {"BC847": TL.ksym("BC847", "123", "Q")}, "kicad_sym"),
+                                      ("footprints", "Package_TO_SOT_SMD.pretty", {"SOT-23": land}, "kicad_mod")):
+            for n, text in files.items():
+                self.routes[K.GITLAB.format(repo=f"kicad-{repo}", path=f"{lib}/{n}.{ext}")] = text
+
+
+def _pick(a, cid, approve=True):
+    """A person's pick (approve) or the assistant's of one half of the app's one part."""
+    with tempfile.TemporaryDirectory() as d:
+        RS.choose(a.out / "plan.json", a.item()["name"], "symbol" if "BJT" in cid else "footprint", cid,
+                  src=RS.Sources(d, http=KiCad()), user=CH.ANN, approve=approve)
+    return a.item()
+
+
+def test_a_picked_symbol_does_not_say_which_package_the_part_has():
+    for approve in (True, False):
+        with app(BJT, BJT_PDF, _read("SOT-23", BJT_PINS)) as a:      # the free pass: the BOM's SOT-23 land, no symbol
+            a.click()
+            for again in (lambda: _pick(a, BC847, approve), a.click, lambda: a.run(refresh=[])):
+                it = again()
+                assert it["status"] == "held" and _holds(it).count(ONLY_BOM) == 1, (approve, _holds(it))
+            it = _pick(a, SOT23_LAND)                                 # a person says which land: that settles it
+            assert ONLY_BOM not in _holds(it) and (it["status"] == "ready") == approve, (approve, _holds(it))
+            if not approve:
+                assert _pick(a, BC847)["status"] == "ready", _holds(a.item())
+            for again in (a.click, lambda: a.run(refresh=[])):
+                assert again()["status"] == "ready", (approve, _holds(a.item()))
+        with app(BJT, BJT_PDF, _read("SOT-23", BJT_PINS), SOT23) as a:      # a listing says it too: nothing to ask
+            a.click()
+            it = _pick(a, BC847, approve)
+            assert (it["status"] == "ready") == approve and ONLY_BOM not in _holds(it), _holds(it)
+
+
+def test_a_picked_land_answers_for_the_line_it_was_picked_for():
+    with app(BJT, BJT_PDF, _read("SOT-23", BJT_PINS)) as a:
+        a.click()
+        assert _pick(a, SOT23_LAND)["status"] == "held"                      # (no symbol yet)
+        for cell, asked in (("SOT23", False), ("SOT-23-3", True)):               # another spelling; a name of two lands
+            a.bom_line(BJT.replace("SOT-23", cell))
+            a.click()
+            it = _pick(a, BC847)
+            assert it["status"] == "held" and (f"{ONLY_BOM} (its footprint '{cell}'" in _holds(it)) == asked, _holds(it)
+        assert _pick(a, SOT23_LAND)["status"] == "ready", _holds(a.item())
+
+
+def test_a_picked_land_the_line_speaks_against_waits_until_the_line_is_put_right():
+    line, listing = "R1,1,10k,R_0603_1608Metric,ACME,RES10K,,Resistor 10k 0603,\n", {}
+    with app(line, BJT_PDF, _read("SOT-23", BJT_PINS), listing) as a:
+        a.click()
+        for again in (lambda: _pick(a, "spec:R_0805_2012Metric"), a.click):       # at once, not only in the next run
+            it = again()
+            assert it["status"] == "held" and "but the BOM description says 0603" in _holds(it), _holds(it)
+        a.bom_line(line.replace("10k 0603", "10k 0805"))
+        assert a.click()["status"] == "ready", _holds(a.item())
+    listing["RES10K"] = {"package": "0805 (2012 Metric)", "desc": "RES 10K OHM 1% 1/8W 0805"}
+    with app(line, BJT_PDF, _read("SOT-23", BJT_PINS), listing) as a:
+        a.click()
+        assert "but the part search package says 0805" in _holds(_pick(a, "spec:R_0603_1608Metric")), _holds(a.item())
+        listing.clear()                                                  # a later run that finds no listing forgets nothing
+        assert a.click()["status"] == "held", a.item()["source"]
+        listing.update(RES10K={"package": "0805 (2012 Metric)", "desc": "RES 10K OHM 1% 1/8W 0805"})
+        assert _pick(a, "spec:R_0805_2012Metric")["source"]["footprint"] == "spec:R_0805_2012Metric"
+
+
+def test_a_pick_goes_onto_the_part_the_corrected_line_built():
+    # never the picked land under the old line's symbol (or the other way round)
+    with _corrected() as a:
+        it = _pick(a, SOT23_LAND)
+        assert it["status"] == "ready" and a.pins() == dict(RIGHT) and it["source"]["symbol"].endswith(URL2), _holds(it)
+        assert a.ledger().head("XYZ99W")["built_from"]["datasheet"] == URL2 and a.ledger().proposal("XYZ99W") is None
+        assert a.click()["status"] == "ready" and a.pins() == dict(RIGHT), _holds(a.item())
+    with _corrected() as a:
+        for again in (lambda: _pick(a, SOT23_LAND, approve=False), a.click):
+            it = again()
+            assert it["status"] == "held" and OLD_LINE in _holds(it) and a.pins() == dict(BJT_PINS), _holds(it)
+            assert a.ledger().proposal("XYZ99W")["source"]["symbol"].endswith(URL2)
+        CC.approve(a.out / "plan.json", ["XYZ99W"], who=CH.ANN, comment="checked")
+        for again in (a.item, a.click):
+            it = again()
+            assert it["status"] == "ready" and a.pins() == dict(RIGHT) and it["source"]["footprint"] == SOT23_LAND, _holds(it)
+
+
+def test_a_pick_that_fails_changes_nothing():
+    def files(a):
+        return {str(p): p.read_bytes() for p in sorted(a.out.rglob("*")) if p.is_file() and p.suffix != ".lock"}
+    for hand in (False, True):
+        with _corrected() as a:
+            if hand:                                        # an edit by hand took the place of the part built from the new line
+                it = a.item()
+                AL.write_schlib(a.out / it["symbol"]["file"], [AL.ic_symbol(it["symbol"]["ref"], RB.PINS, footprint="SOT-23")])
+                CG.publish_guard(a.out / "plan.json", [it], "kicad", log=lambda *x: None)
+            was = files(a)
+            try:
+                _pick(a, SOT23_LAND if hand else SOT23_LAND + "-9")
+                raise AssertionError("picked")
+            except RS.ResolveError as e:
+                assert hand and "an edit made by hand waits" in str(e) and "--refresh XYZ99W" in e.hint, e
+            except (IOError, ValueError):
+                assert not hand
+            assert files(a) == was, [k for k in was if files(a).get(k) != was[k]]
+
+
+def test_a_broken_build_record_is_named_with_the_way_out():
+    for cut in (lambda t: "", lambda t: t[:len(t) // 2]):                    # emptied, cut short: a full disk, a sync tool
+        with app(BJT, BJT_PDF, _read("SOT-23", BJT_PINS), SOT23) as a:
+            a.click()
+            assert _pick(a, SOT23_LAND)["status"] == "held" and a.read()["status"] == "ready", _holds(a.item())
+            f, plan = a.out / "librarian_state.json", (a.out / "plan.json").read_bytes()
+            f.write_text(cut(f.read_text(encoding="utf-8")), encoding="utf-8")
+            for go in (a.click, lambda: _pick(a, BC847), lambda: D.estimate_plan(a.out / "plan.json", None),
+                       lambda: D.fill_plan(a.out / "plan.json", None, log=lambda *x: None)):
+                try:
+                    go()
+                except fsutil.StateError as e:
+                    assert str(f) in str(e) and "delete it and run the BOM again (released parts stay as they are" in str(e), e
+                else:
+                    raise AssertionError("a broken record was read")
+            assert (a.out / "plan.json").read_bytes() == plan
+            f.unlink()                                                        # and what it says is so
+            assert a.click()["status"] == "ready" and a.pins() == dict(BJT_PINS), _holds(a.item())
+            assert a.item()["source"]["footprint"] == SOT23_LAND
+
+
+def test_a_pick_on_a_released_part_is_not_mixed_with_another_waiting_change():
+    pin3 = lambda a: FP.of_item(a.item(), a.out)["symbol"]["pins"]["3"]["type"]
+    for approve in (True, False):
+        with app(BJT, BJT_PDF, _read("SOT-23", BJT_PINS), SOT23) as a:
+            a.click()
+            a.read()
+            was = pin3(a)
+            a.answers(_output("SOT-23", BJT_PINS))
+            a.run(refresh=[])                                # the BOM line as it was: another pin type waits, r1 stays ready
+            it = _pick(a, SOT23_LAND, approve)
+            assert it["status"] == "ready" and pin3(a) == was, _holds(it)
+            if not approve:                                  # an assistant's pick waits; a person approves it
+                assert it["change"]["state"] == "held" and it["source"]["footprint"].startswith("standard:"), it["source"]
+                CC.approve(a.out / "plan.json", ["XYZ99W"], who=CH.ANN, comment="ok")
+            for again in (a.item, a.click, a.click):
+                it = again()
+                assert it["status"] == "ready" and it["source"]["footprint"] == SOT23_LAND and pin3(a) == was, _holds(it)
+                assert a.ledger().head("XYZ99W")["revision"] >= 2 and a.ledger().proposal("XYZ99W") is None
+
+
+# ---------------------------------------------------------------- parts on one footprint file while a change of one of them waits
+PADS1, PADS2 = (1.6, 0.7), (1.2, 0.5)                          # KiCad's SOT-23 as A7 was released on it, and as it is now
+A7, B8 = (f"{q},1,{n},SOT-23,ACME,{n},,NPN transistor,https://maker.example/{n}.pdf\n" for q, n in (("Q1", "PARTA7"), ("Q2", "PARTB8")))
+A7_CORRECTED = A7.replace("SOT-23", "SOT-223")
+
+
+class Shelf:
+    """A library built from KiCad's symbols and lands alone."""
+
+    def __init__(self, d):
+        self.d, self.plan = d, Path(d) / "out" / "plan.json"
+
+    def kicad(self, pads, silk="0.12"):
+        """KiCad's library while its SOT-23 has pads this big and silkscreen this wide."""
+        t = re.sub(r'\(size [\d.]+ [\d.]+\)(?=\s*\(layers "F.Cu")', "(size {} {})".format(*pads), RK.gold("SOT-23"))
+        t = re.sub(r'\(width [\d.]+\)(?=\s*\(type \w+\)\s*\)\s*\(layer "F.SilkS"\))', f"(width {silk})", t)
+        return mock.patch.dict(TL.FOOTS, {SOT23_LAND[6:]: t, "Package_TO_SOT_SMD:SOT-223-3_TabPin2": RK.gold("SOT-223-3_TabPin2")})
+
+    def run(self, bom, pads, silk="0.12", **k):
+        """One run while KiCad's SOT-23 is that -> {part: item}."""
+        package = {"PARTA7": "Package_TO_SOT_SMD:SOT-223-3_TabPin2"} if A7_CORRECTED in bom else {}
+        syms = {f"Transistor_BJT:{n}": TL.ksym(n, "123", "Q", package.get(n, SOT23_LAND[6:]), f"https://maker.example/{n}.pdf", "NPN")
+                for n in ("PARTA7", "PARTB8")}
+        with self.kicad(pads, silk):
+            return TL.run(self.d, TL.FakeHTTP(syms=syms), HEAD + bom, sources=["kicad"], **k)[0]
+
+    def pads(self, it):
+        pad = next(r for r in AL.read_pcblib(self.plan.parent / it["footprint"]["file"])[0]["records"] if r["type"] == "pad")
+        return round(AL.to_mm(pad["w"]), 2), round(AL.to_mm(pad["h"]), 2)
+
+    def ledger(self):
+        return LG.Ledger(self.plan.parent)
+
+
+@contextlib.contextmanager
+def _shelf():
+    with tempfile.TemporaryDirectory() as d:
+        a = Shelf(d)
+        assert a.run(A7, PADS1)["PARTA7"]["status"] == "ready"
+        yield a
+
+
+def test_a_new_part_never_stands_on_a_land_change_control_put_back():
+    def later(a):                                                   # KiCad's land is another one now: A7's change waits
+        a.run(A7, PADS2, refresh=["PARTA7"])
+
+    def rejected(a):
+        later(a)
+        CC.reject(a.plan, ["PARTA7"], who=CH.ANN, comment="no")
+
+    def taken_back(a):
+        later(a)
+        CC.approve(a.plan, ["PARTA7"], who=CH.ANN, comment="ok")
+        CC.revert(a.plan, "PARTA7@1", who=CH.ANN, comment="back")
+    for way, before, bom, refresh in (("the same run", None, A7 + B8, ["PARTA7"]), ("listed above it", None, B8 + A7, ["PARTA7"]),
+                                      ("a later run", later, A7 + B8, None), ("rejected", rejected, A7 + B8, None),
+                                      ("taken back", taken_back, A7 + B8, None), ("corrected", None, A7_CORRECTED + B8, None)):
+        with _shelf() as a:
+            if before:
+                before(a)
+            for again in (refresh, None):
+                got = a.run(bom, PADS2, refresh=again)
+                old, new = got["PARTA7"], got["PARTB8"]
+                assert a.pads(old) == PADS1 and old["footprint"]["ref"] == "SOT-23", (way, a.pads(old))
+                assert new["status"] == "ready" and a.pads(new) == PADS2, (way, a.pads(new), _holds(new))    # as it was built
+    with _shelf() as a:                                             # the released land itself is still shared
+        got = a.run(A7 + B8, PADS1, refresh=[])
+        assert got["PARTB8"]["status"] == "ready" and got["PARTB8"]["footprint"]["file"] == got["PARTA7"]["footprint"]["file"]
+
+
+def test_a_picked_land_is_not_shared_with_a_file_a_revert_put_back():
+    with _shelf() as a:
+        for pads, refresh in ((PADS1, None), (PADS2, [])):
+            a.run(A7 + B8, pads, refresh=refresh)                   # both parts on one file, then both on KiCad's new land
+        CC.approve(a.plan, ["PARTA7"], who=CH.ANN, comment="ok")
+        CC.revert(a.plan, "PARTA7@1", who=CH.ANN, comment="back")   # and both back, the build record still says the new one
+        with tempfile.TemporaryDirectory() as d, a.kicad(PADS2):
+            RS.choose(a.plan, "PARTB8", "footprint", SOT23_LAND, src=RS.Sources(d, http=TL.FakeHTTP()), user=CH.ANN)
+        old, new = json.loads(a.plan.read_text(encoding="utf-8"))
+        assert (new["name"], new["status"], a.pads(new)) == ("PARTB8", "ready", PADS2), (a.pads(new), _holds(new))
+        assert (old["name"], old["status"], a.pads(old)) == ("PARTA7", "ready", PADS1), (a.pads(old), _holds(old))
+
+
+def test_a_part_built_on_a_shared_file_leaves_the_change_that_waits_there_alone():
+    for silk in ("0.12", "0.2"):
+        with _shelf() as a:
+            a.run(A7_CORRECTED, PADS1)
+            waits = a.ledger().proposal("PARTA7")
+            assert waits["edited"] == "SOT-23 -> SOT-223" and "SOT-223" in waits["source"]["footprint"]
+            other_text = B8.replace("NPN transistor", "NPN transistor 45 V")
+            for b8, pads, refresh in ((B8, PADS1, None), (B8, PADS1, None), (other_text, PADS1, ["PARTB8"]), (B8, PADS2, ["PARTB8"])):
+                got = a.run(A7_CORRECTED + b8, pads, silk, refresh=refresh)
+                assert got["PARTA7"]["status"] == "held" and OLD_LINE in _holds(got["PARTA7"]), _holds(got["PARTA7"])
+                assert a.ledger().proposal("PARTA7") == waits and a.ledger().head("PARTA7")["revision"] == 1
+                assert got["PARTB8"]["status"] == "ready" and got["PARTB8"]["footprint"]["ref"] == "SOT-23", _holds(got["PARTB8"])
+                assert a.pads(got["PARTB8"]) == PADS1
+                if b8 is other_text and silk == "0.12":             # its own new text waits for nobody
+                    assert a.ledger().head("PARTB8")["revision"] == 2 and not a.ledger().proposal("PARTB8")
+            assert "size 1.6 x 0.7 -> 1.2 x 0.5 mm" in str(a.ledger().proposal("PARTB8")["changes"])     # asked, not lost
 
 
 # ---------------------------------------------------------------- U1: a reversed diode is stopped under any footprint name
@@ -408,10 +888,64 @@ def test_a_land_that_marks_no_end_holds_a_part_with_two_named_ends():
         assert _pinmap(plain, pins, "datasheet:u", "datasheet:u")          # a read's land with no polarity mark drawn
         assert not _pinmap(plain, pins, "easyeda:C2286", "easyeda:C2286")  # one component's own pair
         assert not _pinmap(plain, pins, "local:My:LED", "local:My:LED")    # the user's own pair
-        assert not _pinmap(plain, pins, "datasheet:u", "standard:Package_TO_SOT_THT:TO-220-2_Vertical")   # numbered leads
+        assert not _pinmap(plain, pins, "datasheet:u", "standard:Connector_JST:JST_PH_B2B-PH-K_1x02_P2.00mm_Vertical")   # numbered leads
         assert not _pinmap(plain, pins, known=False)                       # `ecadlib footprint check FILE`: no source known
     for pins in (("", ""), ("~", "~"), ("1", "2"), ("A1", "A2")):          # a resistor, a fuse, a two-way TVS
         assert not _pinmap(plain, pins, land=chip), pins
+
+
+def test_a_pin_name_is_read_by_its_leading_word_and_its_sign():
+    sma, res = _named("D_SMA", "SMA (DO-214AC)"), _named("R_0603_1608Metric", "PART")
+    for a, k in (("A1", "K1"), ("A", "CAT"), ("AN", "KA"), ("A", "K@1"), ("+A", "-K"), ("A(+)", "K(-)"), ("+/A", "-/K"), ("A_", "K_"),
+                 ("Anode (A)", "Cathode (K)"), ("BAT+", "BAT-"), ("C+", "C-"), ("POS", "NEG"), ("+", "?"),       # "?": a SchLib's
+                 ("A", ""), ("ANODE", "2"), ("", "K"), ("A", "NC"), ("N.C.", "K"), ("+", "~")):    # printed minus; one name alone
+        assert "backwards" in _pinmap(sma, (a, k), land="kicad:Diode_SMD:D_SMA")[0], (a, k)
+        assert not _pinmap(sma, (k, a), land="kicad:Diode_SMD:D_SMA"), (k, a)
+        assert "nothing says which end" in _pinmap(res, (k, a), land="easyeda:C1")[0], (k, a)
+    for pins in (("VIN", "VOUT"), ("A1", "A2"), ("P1", "P2"), ("A", "B"), ("C", "E"), ("L", "N"), ("I/O", "GND"), ("COM", "NC"), ("N", ""),
+                 ("ANT", "GND"), ("Pin_1", "Pin_2"), ("In", "Ext"), ("", "")):                 # names that say no end
+        for p in (pins, pins[::-1]):
+            assert not _pinmap(sma, p, land="kicad:Diode_SMD:D_SMA") and not _pinmap(res, p, land="easyeda:C1"), p
+
+
+def test_kicads_nonpolar_can_land_has_its_plus_end_at_pad_1():
+    """Its outline has the can's two cut corners at pad 1, as every CP_Elec_ land has them beside the +."""
+    can = "kicad:Capacitor_SMD:C_Elec_5x5.4"
+    for name in ("C_Elec_5x5.4", "EEE-1EA100SR"):
+        assert not _pinmap(_named("R_0603_1608Metric", name), ("", ""), "kicad:Device:C_Polarized", can)
+        assert not _pinmap(_named("R_0603_1608Metric", name), ("+", "-"), land=can)
+        assert "capacitor would be placed backwards" in _pinmap(_named("R_0603_1608Metric", name), ("-", "+"), land=can)[0]
+
+
+def test_a_two_lead_power_land_does_not_say_which_lead_is_the_cathode():
+    for land in ("TO-220-2_Vertical", "TO-220F-2_Vertical", "TO-247-2_Vertical"):
+        for pins in (("K", "A"), ("A", "K")):
+            text = _named("R_0603_1608Metric", land)
+            for src in ("kicad:", "standard:"):
+                assert "nothing says which end" in _pinmap(text, pins, land=f"{src}Package_TO_SOT_THT:{land}")[0], (land, pins)
+            assert not _pinmap(text, pins, "easyeda:C1", "easyeda:C1")        # one component's own pair
+        assert not _pinmap(text, ("", ""), land=f"kicad:Package_TO_SOT_THT:{land}")                 # a TO-220 resistor
+    for land in ("Package_TO_SOT_THT:TO-92-2", "Package_TO_SOT_SMD:SOT-23", "TerminalBlock_Phoenix:X_1x02", "Connector_JST:JST_XH_1x02"):
+        assert not _pinmap(_named("R_0603_1608Metric", "X"), ("+", "-"), land="kicad:" + land), land     # leads with numbers
+
+
+def test_kicads_own_symbol_on_the_land_it_names_is_not_asked_which_end_pad_1_is():
+    """A photodiode: K and A, on a land with no mark that KiCad drew for it. Whoever names the land (the symbol, the BOM)."""
+    ref, name = "OptoDevice:Osram_DIL2_4.3x4.65mm_P5.08mm", "PD43"
+    sym = TL.ksym(name, "12", "D", ref, "https://example.com/pd43.pdf", "Photodiode").replace('"P1"', '"K"').replace('"P2"', '"A"')
+    land = {ref: _named("R_0603_1608Metric", ref.split(":")[1])}
+    for cell in ("", ref):
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(TL.FOOTS, land):
+            http = TL.FakeHTTP(syms={f"Sensor_Optical:{name}": sym, "Sensor_Optical:PD44": sym.replace(name, "PD44").replace(ref, "")})
+            bom = "Designator,Qty,Value,Footprint,Manufacturer,Mfr. Part #,Description,Datasheet\n" \
+                  f"D1,1,{name},{cell},ACME,{name},Photodiode,https://example.com/pd43.pdf\n"
+            it = TL.run(d, http, bom, sources=["kicad"])[0][name]
+            assert it["status"] == "ready" and it["source"]["footprint"] == f"kicad:{ref}", (cell, _holds(it))
+            plan, src = Path(d) / "out/plan.json", RS.Sources(d, http=http)
+            for sid, pins, status in ((f"Sensor_Optical:{name}", {"1": "2", "2": "1"}, "held"), ("Sensor_Optical:PD44", None, "held")):
+                RS.choose(plan, name, "symbol", f"kicad:{sid}", src=src, user=CH.ANN, pin_map=pins)      # no longer that pair
+                it = json.loads(plan.read_text(encoding="utf-8"))[0]
+                assert "nothing says which end of this footprint pad 1 is" in _holds(it), (cell, sid, _holds(it))
 
 
 def test_a_plan_with_no_source_is_not_asked_for_a_polarity_mark():

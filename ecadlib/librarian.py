@@ -2166,6 +2166,24 @@ def _said(cells):
     return {k: v for k, v in (cells or {}).items() if v or (v == 0 and v is not False)}
 
 
+def package_line(item, ln):
+    """The part number and the footprint cell of a BOM line: a footprint a person picked (resolve.choose) settles the
+    package for these, not for the line as it is corrected later."""
+    return [str(_par(item).get("Manufacturer Part Number") or "").strip(), str(ln.get("footprint") or "").strip()]
+
+
+def same_land_cell(a, b):
+    """Two footprint cells are two spellings of one land: alike but for case, spaces, dashes and underscores ('SOT23'),
+    or both name one standard land ('TO-236' and 'SOT-23')."""
+    from . import stdparts as SP
+    a, b = str(a or "").strip(), str(b or "").strip()
+    if a == b or re.sub(r"[\s_-]+", "", a).casefold() == re.sub(r"[\s_-]+", "", b).casefold():
+        return True
+    if not a or not b or max(len(a), len(b)) > SP.TEXT_MAX:
+        return False
+    return any(x and x == SP.footprint_for([b], kind)[0] for kind in (None, "D") for x in [SP.footprint_for([a], kind)[0]])
+
+
 def given_before(item, st):
     """What the first pass was given for a part, for a later step that goes on from its saved state (datasheet.fill_plan)
     -> (item, BOM line, part-search row, kind), as Run.sources_done takes them. item: the plan's, with the BOM's own
@@ -2196,6 +2214,7 @@ class Run:
             (self.models / d).mkdir(parents=True, exist_ok=True)
         self.api_key, self.written, self.gen_step = api_key, {}, gen_step
         self.syms, self.hashes = {}, {}               # SchLib path -> symbol dict; kicad_mod -> geometry hash
+        self.released = {}                            # the lands released parts hold (change_gate.released_lands)
         self._kicad, self._kicad_args = None, (kicad_cache, refresh_index)
         self.reader, self.waiting = reader, []          # datasheet reader; parts waiting for its batch
         self._read_pins, self._easyeda_after = {}, {}   # this run's only (not saved): note_read_pins, easyeda_after
@@ -2222,12 +2241,12 @@ class Run:
         share = source                                    # what the footprint is: decides sharing and the KiCad licence
         own_h = model["info"].get("height") if model else height    # the part's own body: shared only with one as high
         name, pcb, same, h = FS.pick(self.written, self.models, name, text, share, st["name"], self.out, self.hashes,
-                                     own_h)
+                                     own_h, self.released)
         renamed = {"renamed_from": bom_name} if name != bom_name else {}
         if same is not None:                    # (its own file from an earlier run, kept for a skipped part: not shared)
             if same.get("by") != st["name"]:    # another part's file is now this part's too: never rewritten for one
                 self.shared_fp = getattr(self, "shared_fp", set()) | {str(pcb).casefold()}    # of them (maker_land)
-            st["footprint"] = {**{k: v for k, v in same.items() if k not in ("renamed_from", "chosen", "chosen_by")},
+            st["footprint"] = {**{k: v for k, v in same.items() if k not in ("renamed_from", "chosen", "chosen_by", "chosen_for")},
                                "notes": _own_notes(same) if same.get("by") == st["name"] else
                                [f"shared with {same['by']}"], "name": name, "hash": h, "hash_v": FS.HASH_V, **renamed}
             _hold_lost_copper(st, name, same.get("notes") or [])
@@ -2448,8 +2467,13 @@ class Run:
         # checks read only a land whose source names its outline, so they are asked about the land it replaced (the
         # maker land was confirmed to be that package's): a clash the standard land had still holds the part
         line_clashes(st, item, ln, row, kind)                 # the line's own sources disagree: never the first read's
+        fp = st.get("footprint") or {}              # (a person's pick settles it; an assistant's is held for its land)
+        mpn, cell = package_line(item, ln)
+        was = fp.get("chosen_for") or [None, None]
+        picked = fp.get("chosen_by") == "assistant" or was[0] == mpn and same_land_cell(was[1], cell)
         try:                                        # Oliver 12-06: a package only the BOM names is held, with the reason
-            doubt = self.diode_pair_doubt(st, ln, row, str(_par(item).get("Manufacturer Part Number") or "").strip()) \
+            doubt = None if picked else \
+                self.diode_pair_doubt(st, ln, row, str(_par(item).get("Manufacturer Part Number") or "").strip()) \
                 or package_unconfirmed(st, item, ln, row, kind,   # (st: a maker land a read confirmed is not asked)
                                        pdf=lambda: self.package_pdf(item, ln, row, st))
         except Exception as e:                       # noqa: BLE001 -- a check's own failure holds the part
@@ -2688,8 +2712,10 @@ class Run:
                     # land: diode_pair_doubt, once the sources are done)
                     if other:
                         st["verify"].append(other)
-                    if str((st.get("symbol") or {}).get("source") or "").startswith("kicad:"):
-                        st["kicad_pair"] = cand        # KiCad's own symbol-and-land pair (release check: its N.C. pads)
+                if cand == lib.footprint(st["hint_fp"]) and \
+                        str((st.get("symbol") or {}).get("source") or "").startswith("kicad:"):
+                    st["kicad_pair"] = cand            # KiCad's own symbol-and-land pair, whoever names the land (release
+                    #                                    check: its N.C. pads, and which end pad 1 is)
                 return
         st["tried"].append(f"kicad: no footprint for '{bom_fp or fp_name}'")
 
@@ -6886,8 +6912,8 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
     t_build = time.time()
     TI.record(out, "triage", t_run, t_build, new_run=True, bom=Path(bom).name, lines=len(lines))
     state_f, plan_f = out / "librarian_state.json", out / "plan.json"
-    from .fsutil import read_state                   # null / a list / a part's record that is a number: said, exit 2
-    state = read_state(state_f, "the librarian's build record", each=True) if state_f.exists() else {}
+    from .fsutil import build_record                 # cut short / null / a part's record that is a number: said, exit 2
+    state = build_record(out)
     from .kicad_export import load_plan              # a plan.json here that is some other JSON: said, not built over
     old = {i["name"]: i for i in load_plan(plan_f)} if plan_f.exists() else {}
     from .altium_export import prior_names           # a part keeps its name when a line is added above it
@@ -6903,6 +6929,7 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
         reader.offline, reader.key = True, None                                # (a replay of recorded answers sends nothing)
     r = Run(out, http, index, libs, list(sources), api_key, Path(cache) / "kicad_library_index.json", refresh_index, gen_step, rules,
             reader)
+    r.released = gate.released_lands(items)
     owed = set()                                 # reader = "assistant": parts that waited on a read now answered are
     if getattr(reader, "assistant", None) is not None:   # built again, though otherwise finished (a second read's
         from . import ds_assistant as DA         # answer was never used: the part was skipped as done, 2026-12-01)
@@ -6917,7 +6944,9 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
         own_symbol_ref(it, ln, str(row.get("src_description") or ""))   # before a resumed part is skipped: the same
         #                                                                 Library Ref as when built
         redo = (refresh is not None and (not refresh or it["name"] in refresh)) or it["name"] in owed
-        stale = bool(st) and (old.get(it["name"]) or {}).get("status") == "held" and not _built_now(st, rules)
+        was = old.get(it["name"]) or {}             # (a part only change control holds waits for a person, not for a build)
+        stale = bool(st) and was.get("status") == "held" and not _built_now(st, rules) and \
+            not all(str(h).startswith(RC.CHANGE_HOLD) for h in was.get("hold_reasons") or [""])
         if stale and st.get("key") == fpr and _done(st, out) and not redo:
             bw = st.get("built_with") or {}
             why = (f"built by ecadlib {bw['ecadlib']}" if bw.get("ecadlib") and bw["ecadlib"] != __version__ else
@@ -7021,6 +7050,8 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
             styled = HS.adapt_items(items, prof, rules)
             if styled:
                 log(f"  style {len(styled)} part(s) written in your house style (descriptions, value formats)")
+        gate.skipped = {n for n, st in state.items() if st.get("skipped")}
+        gate.built = set(state) - gate.skipped
         gate.settle(items)                         # held changes put the released files and fields back first
         t_check = time.time()
         TI.record(out, "build", t_build, t_check, parts=len(todo))

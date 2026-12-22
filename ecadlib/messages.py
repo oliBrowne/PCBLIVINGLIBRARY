@@ -627,6 +627,12 @@ CODES = {
                          [r"^awaiting approval(?:: (?P<missing>.+))?"]),
     "approval.changed": ("The part changed after its last check.", "Run the release check again.",
                          [r"changed since the release check"]),
+    "change.line_waits": ("The BOM line of this released part changed ({said}), and the part built from the new line waits "
+                          "for a person. Released version {rev} is the old line's part, so it is not used here.",
+                          "Look at the change (Approve or Reject in the web UI, or ecadlib part show), then approve it, or "
+                          "reject it to keep version {rev} for this line. Putting the BOM line back ends it too.",
+                          [r"^change control: the BOM line changed \((?P<said>.+)\) and released r(?P<rev>\d+) is the old "
+                           r"line's part"]),
     "change.held": ("A change to this released part waits for a person: {detail}.",
                     "Look at it with ecadlib part show, then approve it with ecadlib part approve (release anyway cannot).",
                     [r"^change control: (?P<detail>.+?); a person approves it"]),

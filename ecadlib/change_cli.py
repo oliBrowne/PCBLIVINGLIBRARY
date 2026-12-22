@@ -580,7 +580,7 @@ def reject(plan, parts, who=None, comment=""):
 
 
 def _reject(plan, parts, who, comment):
-    from . import approvals as AP
+    from . import approvals as AP, release_check as RC
     plan, items = _load(plan)
     lg = LG.Ledger(plan.parent)
     who = who or AP.identity(None, cwd=plan.parent)
@@ -598,7 +598,11 @@ def _reject(plan, parts, who, comment):
             it = next((i for i in items if i["name"] == prop["part"]), None)
             if it is not None:
                 it.pop("change", None)
-            out.append({"part": prop["part"], "result": "rejected"})
+                if prop.get("edited") and not it.get("_manifest"):     # the corrected BOM line held it (RC.change_hold)
+                    RC.apply([it], plan.parent)
+            out.append({"part": prop["part"], "result": "rejected",
+                        **({"kept": f"released r{prop['base']} stays this part, also for the changed BOM line "
+                                    f"({prop['edited']})"} if prop.get("edited") else {})})
     _save(plan, items)
     return out
 
@@ -637,7 +641,7 @@ def _revert(plan, spec, who, comment):
     others = [i for i in items if i is not it and {str((folder / p).resolve()) for p in LG.item_files(i).values()} & written]
     group = [it] + others
     checked = [x for x in group if not x.get("_manifest")]
-    RC.apply(checked, folder)
+    RC.apply(checked, folder, revert=part)
     bad = [x for x in checked if x.get("status") == "held"]
 
     def put_back():
@@ -650,11 +654,11 @@ def _revert(plan, spec, who, comment):
         RC.apply(checked, folder)
 
     if bad:                                    # like an approval: a version that fails the release check is not released
+        why = "; ".join(f"{x['name']}: {', '.join(x.get('hold_reasons') or [])}" for x in bad)    # (its reasons, not the head's)
         put_back()
         _save(plan, items)
-        raise CG.ChangeError(f"{part}: not reverted: r{target['revision']} fails the release check now ("
-                             + "; ".join(f"{x['name']}: {', '.join(x.get('hold_reasons') or [])}" for x in bad)
-                             + "); the released version stays")
+        raise CG.ChangeError(f"{part}: not reverted: r{target['revision']} fails the release check now ({why}); the released "
+                             "version stays")
     g = CG.Guard(folder, "revert", user=who, chosen_by=who)
     todo = []
     for x in group:
@@ -944,6 +948,8 @@ def main(argv=None):
             print(f"  warning: {r['warning']}")
         if r.get("dropped"):
             print(f"  note: {r['dropped']} (superseded in the ledger)")
+        if r.get("kept"):
+            print(f"  note: {r['kept']}")
         if r.get("result") == "adopted":
             print(f"    signed as {r['by']}; {r['compared']}" + ("" if r["changes"] else ": no difference"))
         elif r.get("result") == "refused":            # adopt --all: left as it is
