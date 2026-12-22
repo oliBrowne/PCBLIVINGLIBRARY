@@ -68,7 +68,7 @@ UNITS = {"o": "R", "ω": "R", "f": "F", "h": "H", "v": "V", "w": "W", "a": "A", 
 _PREFIX_WORD = {"kilo": "k", "kil": "k", "meg": "M", "mega": "M", "milli": "m", "micro": "u", "nano": "n", "pico": "p"}
 _UNIT_WORDS = re.compile(
     r"(?<=\d)\s*(?:(?P<word>(?i:kilo?|mega?|milli|micro|nano|pico))[\s-]?|(?P<letter>[kKMGmuµμnp])\s?)?"
-    r"(?:(?P<ohm>(?i:ohms?|oms?|omhs?|ohns?|onms?|ohmms?|ohhms?|ohmns?|ohoms?))|(?P<farad>(?i:farads?))|"
+    r"(?:(?P<ohm>(?<![np])(?i:ohms?|oms?|omhs?|ohns?|onms?|ohmms?|ohhms?|ohmns?|ohoms?))|(?P<farad>(?i:farads?))|"
     r"(?P<henry>(?i:henr(?:y|ys|ies))))(?![A-Za-z0-9])")
 _KILO_R = re.compile(r"(?<![\w.,])((?!0\d)\d{1,3}(?:[.,]\d{1,3})?\s*[kK])R(?![A-Za-z0-9])")   # '5.1 kR' (never 'MR': the
                                                                   # fuse 0448.400MR; nor a size, '0402KR')

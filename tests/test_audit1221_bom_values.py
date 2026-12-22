@@ -6,6 +6,7 @@ import csv
 import io
 import json
 import tempfile
+import time
 from pathlib import Path
 
 from ecadlib import bom_triage as T, kicad_index as K, librarian as L, stdparts as SP
@@ -97,7 +98,7 @@ TWO_VALUES = [("R", v) for v in (
     "100 220", "100\n220", "4 7", "100-220", "10k–22k", "10k→22k", "10k..22k", "10k<22k", "10k,22,47", "120,10k,80", "10k?22k", "10k, 10", "10k,1", "100, 10", "100 or 10", "120,10k", "10,22", "4,7001k 1%", "100+220")] + [
     ("C", v) for v in ("10nF, 1uF, 100nF", "5pF-100pF", "5pF-100pF;optional", "5-100pF", "100n (1u)", "100nF or 1uF", "2pF~6pF",
                        "1u or 4u7 for adjustable version", "90 pF (Rev 1.1: 12-18 pF)", "4 7uF", "100N, 1U", "10, 22",
-                       "100n–1u", "100n→1u", "104/103", "104, 103", "0.1 0.01", "100n\n1u", "100,10n", "120,22nF/50V")] + [
+                       "4.7pF, 0.5pF", "10nF 0.5nF", "100pF 0.5pF", "100n–1u", "100n→1u", "104/103", "104, 103", "0.1 0.01", "100n\n1u", "100,10n", "120,22nF/50V")] + [
     ("L", v) for v in ("10uH/22uH", "10uH -> 4.7uH", "600R@100MHz, 120R@100MHz", "10uH→22uH", "10uH–22uH")]
 ONE_VALUE = [("R", v) for v in (
     "4k7 1%", "0R (jumper)", "10k 0603", "0603 10k", "10K 5% .1W 0603", "4K7 1 0402", "33R 1 0402", "RES 10K OHM 1% 1/10W 0603",
@@ -107,8 +108,9 @@ ONE_VALUE = [("R", v) for v in (
     ("C", v) for v in ("100n/50V", "10uF 6.3V", "10nF/600", "4.7pF ±0.25pF", "7.5pF, 50V, NP0, +/-0.5pF", "10 uF +/- 0.25 uF 50 V 0603",
                        "100nF (0.1uF)", "104 100nF", "0402 100n", "10uF/25V/1210", "100/16", "CAP 100nF 16V 0402(1005)", "6p2 0603 C0G",
                        "100uF 0.05R", "3 x 22uF", "1n 2kV", "0.1", "104",
-                       "0.1 104", "0.1 100nF", "47/50", "104 50", "106/25", "10uF–25V", "2211_8853522130151", "HCH-1000-002")] + [
-    ("L", v) for v in ("4.7nH+/-0.3nH Q>8", "10uH 2.1A 20%", "50mΩ 220Ω@100MHz 0603", "600R@100MHz 0.2R", "100R @ 100M", "0.47uH DCR 7.6 mOhm", "33 uH (330)")]
+                       "0.1 104", "0.1 100nF", "47/50", "104 50", "106/25", "10uF–25V", "2211_8853522130151", "HCH-1000-002", "4.7pF 0.25pF", "4,7 pF 0,25 pF", "8.2pF (0.1pF) 50V")] + [
+    ("L", v) for v in ("4.7nH+/-0.3nH Q>8", "10uH 2.1A 20%", "50mΩ 220Ω@100MHz 0603", "600R@100MHz 0.2R", "100R @ 100M", "0.47uH DCR 7.6 mOhm", "33 uH (330)", "2.0nH, (0.1nH), 450mA", "2.7nH 0.3nH", "600R/100M", "600R 100M 0.2R",
+                       "120R/100MHz")]
 KIND = {"R": "Resistors", "C": "Capacitors", "L": "Inductors"}
 
 
@@ -142,6 +144,49 @@ def test_one_value_with_its_ratings_is_still_released(tmp_path):
         assert st == "ready", (value, st, why)
     st, _, why = _one(tmp_path, "4.7pF ±0.25pF", "C1", "", "GRM1885C1H4R7CA01D")
     assert st == "ready", (st, why)
+
+
+@lite
+def test_a_thousands_separator_makes_one_number(tmp_path):
+    """'10 000 ohm' and "10'000" were held as two values, with a message that said so."""
+    q = "\u2019"
+    for value, desc in [("10 000 ohm", "RES 10kΩ 0603"), ("10\u00a0000 ohm 1%", "RES 10kΩ 1% 0603"), ("4'700 ohm", "RES 4.7kΩ 0603"), (f"1{q}000{q}000 ohm", "RES 1MΩ 0603")]:
+        assert _one(tmp_path, value)[:2] == ("ready", desc), value
+    assert _one(tmp_path, "10 000 pF", "C1")[:2] == ("ready", "CAP 10nF 0603")
+    for value, either in [("4 700 ohm", True), ("100 220", True), ("10 000 220", False)]:      # two numbers as well as one: held, and the text says both
+        st, _, why = _one(tmp_path, value, desc="Resistor 1%")
+        assert st == "held" and "more than one value" in why and ("if it is one number" in why) == either, (value, st, why)
+    assert SP.one_number("10 000", "U1") == "10 000" and SP.one_number("10 0005", "R1") == "10 0005" and SP.one_number("0 000", "R1") == "0 000"
+
+
+@lite
+def test_a_zero_is_a_link_on_a_resistor_and_no_value_of_another_part(tmp_path):
+    """'0pF' was built as a capacitor of 0 pF (two public BOMs)."""
+    for value in ("0pF", "0 pF 50V", "0uF", "0", "0.0", "0 F"):
+        st, _, why = _one(tmp_path, value, "C1", "Ceramic capacitor C0G")
+        assert st == "held" and "is zero, which no capacitor has" in why, (value, st, why)
+    st, _, why = _one(tmp_path, "0uH", "L1", mpn="BLM21PG600SN1D")
+    assert st == "held" and "is zero, which no inductor has" in why, (st, why)
+    for value in ("0R", "0", "0 ohm", "0R0", "0R 1%", "0.0R"):
+        assert _one(tmp_path, value, "R1", "Resistor")[0] == "ready", value
+    for value in ("0R", "0R0", "0R00", "0R 1%", "0 ohm"):                # a link beside an inductor: one part, not two kinds
+        assert _one(tmp_path, value, "R7, L1")[:2] == ("ready", "RES 0Ω 1% 0603" if "%" in value else "RES 0Ω 0603"), value
+    for value in ("0", "10k", "0R 47uF"):
+        assert _one(tmp_path, value, "R7, L1")[0] == "held", value
+
+
+def test_a_long_cell_is_read_in_a_moment():
+    """100,000 digits took minutes in the pattern for '1/10W'; the cells of a spreadsheet are cut at 1,000 characters, the pattern is not."""
+    began = time.monotonic()
+    for text in ("1" * 100000, "1/" * 50000, "4.7pF" + " " * 100000, " 1" * 50000):
+        assert SP._WATTS.sub(" ", text) and SP._TOL_PLAIN.sub(r"\1", " ".join(text.split())) and SP.header_unit(text, "Value (uF)", "C1") and K.short_units(text)
+    for kind in KIND.values():
+        SP.value_hold(kind, "1" * 100000), SP.value_hold(kind, "10k" + " " * 100000 + "x")
+    assert time.monotonic() - began < 20, time.monotonic() - began
+
+
+def test_ten_nominal_is_no_nano_ohm():
+    assert K.read_value("10 nom")[0] == 10.0 and L.passive_value("10 nom", "Resistors") is None and L.passive_value("10 mohm", "Resistors") == 0.01
 
 
 # ---- BOM-1 / P6: a Value that only repeats the line's own designator ---------------------------------------------

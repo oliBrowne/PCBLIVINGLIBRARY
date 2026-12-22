@@ -515,7 +515,8 @@ def value_names_size(value, kind=None):
 
 
 _TOL_VALUE = re.compile(r"(?:±|\+\s?/?\s?[-−–])\s*" + _NUM + r"\s?[pnuµμmkM]?(?:F|H|ohms?|[" + _OHM + r"R])?(?![A-Za-z0-9%])", re.I)
-_WATTS = re.compile(r"\d+\s?/\s?\d+\s?m?W(?:atts?)?(?![A-Za-z])|(?<![\w.,/])1\s?/\s?(?:2|4|8|10|16|20)(?![\w.,/])", re.I)   # '1/10W', '1/4'
+_WATTS = re.compile(r"(?<!\d)\d+\s?/\s?\d+\s?m?W(?:atts?)?(?![A-Za-z])|(?<![\w.,/])1\s?/\s?(?:2|4|8|10|16|20)(?![\w.,/])", re.I)   # '1/10W', '1/4'
+_TOL_PLAIN = re.compile(r"^(\s*(?:\d(?:[.,]\d+)?|10(?:[.,]0+)?)\s?(pF|nH))(?:\s+|\s*,?\s*\()0?[.,](?:05|1|2|25|3|5)0*\s?\2(?![A-Za-z0-9])", re.I)   # '4.7pF 0.25pF'
 _BARE = re.compile(_NUM)
 _BETWEEN = re.compile(r"\.{2,}|[^\w\s.,%±+/\-]")             # '10k..22k', '10k→22k', '100n(1u)': no part of a number
 _LIST = r"\s*(?:,\s+|[;&|]|(?<![A-Za-z])(?:or|and|to|was|now)(?![A-Za-z])|[-=]+>|→|/)\s*"   # what stands between two values
@@ -536,8 +537,8 @@ def several_values(cat, value):
     from .librarian import passive_value
     from .mpn_decode import _eia
     kind = {"Resistors": "R", "Capacitors": "C", "Inductors": "L"}[cat]
-    t = _WATTS.sub(" ", _TOL_VALUE.sub(" ", short_units(value)))
-    t = re.sub(r"@\s*" + _NUM + r"\s*M(?:Hz)?(?![A-Za-z])", " ", t) if kind == "L" else embedded_parts(t, kind)[1]   # '@ 100M'
+    t = _WATTS.sub(" ", _TOL_VALUE.sub(" ", _TOL_PLAIN.sub(r"\1", " ".join(short_units(value).split()))))
+    t = re.sub(r"[@/\s]\s*" + _NUM + r"\s*M(?:Hz)?(?![A-Za-z])", " ", t) if kind == "L" else embedded_parts(t, kind)[1]   # '@ 100M', '600R/100M'
 
     def read(tok, c=cat):
         v = passive_value(tok, c)
@@ -754,6 +755,16 @@ def header_unit(value, header, designator, line=(), coded=(), workbook=False):
     return new, "" if one == "Ω" else f"Value {text} read as {new}: its unit is the column's ({str(header)[:40]!r})", ""
 
 
+_THOUSANDS = re.compile(r"\s*[1-9]\d{0,2}(?:(?:[ \u00a0\u2009\u202f]000)+|(?:['\u2019]\d{3})+)(?![\d.,'\u2019])")
+
+
+def one_number(value, designator):
+    """'10 000 ohm' and "4'700" on a resistor's, capacitor's or inductor's line -> '10000 ohm', '4700': a thousands space or
+    apostrophe. '4 700' can be two numbers ('100 220') and stays, so it is held (several_values)."""
+    m = _THOUSANDS.match(str(value or "")) if _kinds_of(designator) else None
+    return re.sub(r"[^\d]", "", m.group(0)) + value[m.end():] if m else value
+
+
 def thousands_point(value, designator):
     """Why a Value like '4.700' or '1.500 pF' in a file separated by ';' is held, or '': a spreadsheet with a decimal
     comma writes such a file, and there a point before three digits is a thousands separator, so like '4,700' it reads
@@ -798,6 +809,8 @@ def value_hold(cat, value, description=""):
         return None
     text = short_units(value).strip()
     said = f"the BOM line's Value {str(value).strip()[:60]!r}"
+    if cat != "Resistors" and re.match(r"0+(?:[.,]0+)?\s*[pnuµμm]?[FH](?![A-Za-z0-9])", text, re.I):     # '0pF'
+        return f"{said} is zero, which no {cat[:-1].lower()} has: the value is not decided; write the one it has"
     word = unread_multiplier(text) or (unread_multiplier(text.lower()) if cat != "Resistors" else "")   # '100 NFOO'
     if word and parse_value(text) is None:
         return (f"{said} has {word[:20]!r} after its number, which is not read as a multiplier and a unit: the value is "
@@ -805,7 +818,8 @@ def value_hold(cat, value, description=""):
     two = several_values(cat, value)
     if two:
         return (f"{said} names more than one value ({two[0]!r} and {two[1]!r}): one part has one value; write the one it "
-                "has, or give each value its own line")
+                "has, or give each value its own line" + ("; if it is one number, write it without the space or comma"
+                                                          if re.search(r"(?<!\d)\d{1,3}(?:\s\d{3}(?!\d)|,\d+)", text) else ""))
     return None
 
 
@@ -830,6 +844,9 @@ def generic_passive_hold(cat, value="", description="", other=(), cells=()):
     why = value_hold(cat, value, description)
     if why:
         return why
+    if kind == "C" and re.fullmatch(r"\s*0+(?:[.,]0+)?\s*", str(value)):
+        return (f"the BOM line's Value {str(value).strip()[:60]!r} is zero, which no capacitor has: the value is not decided; write "
+                "the one it has")
     big = CAPITAL_M.search(str(value))
     if big:
         return (f"the BOM line's Value {str(value).strip()[:60]!r} has {big.group(1)!r} after its number, which is not read as a "

@@ -1336,7 +1336,7 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
     (attrs); widths, hdr_row, two, shown, long_cells: what _read_bom found out about the sheet; sheet=False: the rows
     are the lines of a schematic reader (_reader_rows), each a part: none is a totals row, and its designators are
     joined by the reader, so not capped. symbol_part: the column of KiBoM's 'Part' (_part_is_symbols), or None."""
-    from .stdparts import coded_values, header_unit, thousands_point
+    from .stdparts import coded_values, header_unit, one_number, thousands_point
     text_src = bool(raw.attrs.get("text"))
     shown, long_cells = shown or {}, {} if long_cells is None else long_cells
     col = {f: headers.index(h) for f, h in mapping.items()}       # by position: a BOM may repeat a header (a 2nd 'MPN')
@@ -1423,6 +1423,9 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
         if d.get("value"):                                        # 'Value (kOhm)': the unit of a bare number ('Value' |
             d["value"], said, hold = header_unit(d["value"], headers[col["value"]], d.get("designator", ""), zip(headers, cells), coded, sheet and raw.attrs.get("text") is None)   # 'Unit': held)
             hold = hold or decimal_comma and thousands_point(d["value"], d.get("designator", ""))   # '4.700' there: 4700 too
+            whole = d["value"] if hold else one_number(d["value"], d.get("designator", ""))
+            if whole != d["value"]:
+                said, d["value"] = f"Value {d['value']} read as {whole}: a thousands separator", whole
             note += [x for x in (said, hold) if x]
             if hold:
                 d["bom_hold"] = hold
@@ -1592,7 +1595,7 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
                 d["bom_hold"] = f"{d['bom_hold']}; {hold}" if d.get("bom_hold") else hold
         kinds = set(_part_kinds(d.get("designator", "")).values())   # (round 2: the classes the tool files parts in)
         val = d.get("value", "").strip()
-        if len(kinds) > 1 and val and not _has_part_number(d) and not re.fullmatch(r"(?i)0+(?:[.,]0+)?\s*(?:r|ohms?|[ΩΩω])", val):
+        if len(kinds) > 1 and val and not _has_part_number(d) and not re.fullmatch(r"(?i)0+(?:[.,]0+)?\s*(?:r0*|ohms?|[ΩΩω])(?:\s*\(?±?\d+(?:\.\d+)?\s*%\)?)?", val):
             hold = (f"the designators {d['designator'][:60]} are of {len(kinds)} kinds ({', '.join(sorted(kinds))}) and "   # review
                     + (f"the Value {d['value']} has no unit: whether it is ohms, picofarads or something else is not "  # 2026-12-06
                        "known; give each kind its own line, or write the unit"         # (B5): the first designator decided
