@@ -40,7 +40,7 @@ def test_b1_any_header_holds_a_part_number_in_an_unread_column(tmp_path):
               "Référence", "Referencia", "Codice", "Supplier Ref", "Alternate", "Alternative", "Second Source",
               "Substitute", "Equivalent", "Component", "Model", "Series", "Spec", "Typ", "Bezeichnung", "Remarks", "IPN",
               "Farnell", "Mouser", "Digikey", "RS", "料号", "物料编码", "AVL", "Preferred", "Vendor", "Name"]:
-        lines = _read(tmp_path, f"Designator,Qty,Value,Footprint,PART,{h},Manufacturer\nC1,1,10uF,1206,10uF,{PN},AVX\n")
+        lines = _read(tmp_path, f"Designator,Qty,Value,Footprint,MPN,{h},Manufacturer\nC1,1,10uF,1206,10uF,{PN},AVX\n")
         assert len(lines) == 1 and not lines[0].get("mpn") and _held(lines[0]) and PN in lines[0]["bom_hold"], (h, lines)
 
 
@@ -49,7 +49,7 @@ def test_b1_any_cell_shape_holds(tmp_path):
     # ... and for a cell that is one bare word: a maker's name beside it, brackets, two numbers, 12 digits, a short one
     for cell in [f"AVX {PN}", f"{PN} (AVX)", f"{PN} or equiv", f"{PN} / T491A106K016AT", f'"{PN}, T491A106K016AT"',
                  f"{PN}*", f"AVX:{PN}", f"P/N {PN}", f"{PN};", PN.lower(), "865080540001", "T491A", "TAJA 106 K016 RNJ"]:
-        lines = _read(tmp_path, f"Designator,Qty,Value,Footprint,PART,MAN PART NUMBER,Manufacturer\nC1,1,10uF,1206,10uF,{cell},AVX\n")
+        lines = _read(tmp_path, f"Designator,Qty,Value,Footprint,MPN,MAN PART NUMBER,Manufacturer\nC1,1,10uF,1206,10uF,{cell},AVX\n")
         assert _held(lines[0]), (cell, lines)
 
 
@@ -57,7 +57,7 @@ def test_b1_any_cell_shape_holds(tmp_path):
 def test_b1_an_empty_or_placeholder_mpn_cell_is_looked_at_too(tmp_path):
     # ... and for a value in the MPN cell: an empty one, a placeholder or the designator released the tantalum as well
     for mpn in ["", "N/A", "-", "TBD", "generic", "any", "?", "C1"]:
-        lines = _read(tmp_path, f"Designator,Qty,Value,Footprint,PART,MAN PART NUMBER,Manufacturer\nC1,1,10uF,1206,{mpn},{PN},AVX\n")
+        lines = _read(tmp_path, f"Designator,Qty,Value,Footprint,MPN,MAN PART NUMBER,Manufacturer\nC1,1,10uF,1206,{mpn},{PN},AVX\n")
         assert _held(lines[0]), (mpn, lines)
     for h in ["Artikelnummer", "Alternate", "Order Code"]:               # no MPN column at all
         lines = _read(tmp_path, f"Designator,Qty,Value,Footprint,{h}\nC1,1,10uF,1206,{PN}\n")
@@ -66,12 +66,12 @@ def test_b1_an_empty_or_placeholder_mpn_cell_is_looked_at_too(tmp_path):
 
 @lite
 def test_b1_the_tantalum_is_not_released_as_a_ceramic_chip(tmp_path):
-    for head, row in [("Designator,Qty,Value,Footprint,PART,Manufacturer Ref,Manufacturer", f"C1,1,10uF,1206,10uF,{PN},AVX"),
-                      ("Designator,Qty,Value,Footprint,PART,MAN PART NUMBER,Manufacturer", f"C1,1,10uF,1206,,{PN},AVX"),
+    for head, row in [("Designator,Qty,Value,Footprint,MPN,Manufacturer Ref,Manufacturer", f"C1,1,10uF,1206,10uF,{PN},AVX"),
+                      ("Designator,Qty,Value,Footprint,MPN,MAN PART NUMBER,Manufacturer", f"C1,1,10uF,1206,,{PN},AVX"),
                       ("Designator,Qty,Value,Footprint,Alternate", f"C1,1,10uF,1206,AVX {PN}")]:
         plan = _plan(tmp_path, head + "\n" + row + "\n")
         assert [s for s, _, _ in plan] == ["held"] and "reads like a part number" in plan[0][2], (head, plan)
-    plan = _plan(tmp_path, "Designator,Qty,Value,Footprint,PART,Manufacturer Ref,Manufacturer\nC1,1,10uF,1206,10uF,,\n")
+    plan = _plan(tmp_path, "Designator,Qty,Value,Footprint,MPN,Manufacturer Ref,Manufacturer\nC1,1,10uF,1206,10uF,,\n")
     assert [s for s, _, _ in plan] == ["ready"], plan                    # the plain line beside it: still released
 
 
