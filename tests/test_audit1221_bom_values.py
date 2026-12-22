@@ -255,8 +255,10 @@ def test_one_designator_with_two_values_holds_both_lines(tmp_path):
     assert all("designator R1" in _why(i) for i in items[:2]), [_why(i) for i in items]
     items = _run(tmp_path, H, ["C1-C4", "100nF", C, "", ""], ["C3", "10uF", C, "", ""], ["R1", "10k", R, "", ""])
     assert {i["name"]: i["status"] for i in items} == {"CAP-0603-100nF": "held", "CAP-0603-10uF": "held", "RES-0603-10k": "ready"}
-    # the same value written two ways, a second line that is not fitted, and an alternate part number are no conflict
-    for rows in ([["C1", "100nF", C, "", ""], ["C1", "0.1uF", C, "", ""]], [["R1", "10k", R, "", ""], ["R1", "22k", R, "", "DNP"]],
+    # the same value written two ways, a second line that is not fitted, an alternate part number, a resistor named R1A
+    # beside R1 and the boards of a panel (C1-6: a public pick-and-place file) are no conflict
+    for rows in ([["R1", "10k", R, "", ""], ["R1A", "22k", R, "", ""]], [["C1", "220uF", C, "", ""], ["C1-6", "10uF", C, "", ""], ["C1-6S", "470nF", C, "", ""]],
+                 [["C1", "100nF", C, "", ""], ["C1", "0.1uF", C, "", ""]], [["R1", "10k", R, "", ""], ["R1", "22k", R, "", "DNP"]],
                  [["R1", "10k", R, "RC0603FR-0710KL", ""], ["R1", "10k", R, "ERJ-3EKF1002V", ""]]):
         items = _run(tmp_path, H, *rows)
         assert items and all(i["status"] == "ready" for i in items), [(i["name"], _why(i)) for i in items]

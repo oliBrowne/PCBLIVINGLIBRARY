@@ -14,7 +14,7 @@ import pandas as pd
 
 from .altium_lib import file_stem, lib_name, not_cp1252, storable
 from .bom_triage import placeholder_mpn, ref_keys
-from .kicad_index import norm_mpn, package_of, parse_value, two_readings
+from .kicad_index import CHIP_CODES, norm_mpn, package_of, parse_value, two_readings
 
 PLAIN_VALUE = re.compile(r"(\d+(?:[.,]\d+)?\s*[pnuµμmkKMGR]?|\d+[pnuµμmkKMGR]\d+)\s*(?:F|H|Ω|R|ohms?)?", re.I)   # '4k7',
                                                                   # '100nF': only a value (not '100nF 50V')
@@ -357,6 +357,19 @@ def _fields_differ(key, a, b):
     return re.sub(r"[\s-]", "", a).casefold() != re.sub(r"[\s-]", "", b).casefold()
 
 
+# 'R40A' is no unit of R40 on a resistor, and 'C1-6' may be C1 of a panel's sixth board: neither is the designator itself
+_NOT_ITSELF = re.compile(r"(?i)(?<![A-Z0-9])[A-Z]+\d+(?:[A-Z]|[A-Z]?-\d+[A-Z]?)(?![A-Z0-9])")
+
+
+def _two_values(cat, a, b):
+    """The Values of two lines read as two different quantities of a resistor, capacitor or inductor (10k and 22k; not a
+    value and a chip size or a word): both lines cannot be right about one designator."""
+    from .stdparts import _line_value
+    kind = {"Resistors": "R", "Capacitors": "C"}.get(cat)
+    x, y = (None if str(v).strip() in CHIP_CODES else _line_value(v, kind) if kind else parse_value(v) for v in (a, b))
+    return x is not None and y is not None and abs(x - y) > 1e-9 * max(abs(x), abs(y))
+
+
 def prior_names(items):
     """{plan item name: {mpn, manufacturer, value, folder, land}} of an existing plan, for to_rows(prior=...)."""
     def par(i, name):
@@ -516,8 +529,9 @@ def to_rows(lines, triage=None, rules=None, prior=None):
         row, des = out[cat][-1], ln.get("designator", "") or "?"
         notes.setdefault(pn, []).extend(bad)
         if not ln.get("dnp"):
+            named = ref_keys(_NOT_ITSELF.sub(" ", ln.get("designator", "")))
             for r in ref_keys(ln.get("designator", "")):
-                on.setdefault(r, {}).setdefault(pn, (des, cat, ln.get("value", "")))
+                on.setdefault(r, {}).setdefault(pn, (des, cat if r in named else "", ln.get("value", "")))
         if ln.get("digikey") and ln.get("bom_note"):   # a DigiKey number in the MPN column: say so in the review
             notes.setdefault(pn, []).extend(n for n in ln["bom_note"].split("; ") if "order number" in n)
         if ln.get("bom_hold"):                  # a row read_bom could not read as the header says (shifted cells)
@@ -628,7 +642,7 @@ def to_rows(lines, triage=None, rules=None, prior=None):
             continue                                            # makers of one value share a position rightly: a note)
         asked.add(tuple(parts))
         for pn, (des, kind, value) in parts.items():
-            two = next((v for d, k, v in parts.values() if kind in passive and k == kind and _fields_differ("Value", value, v)), None)
+            two = next((v for d, k, v in parts.values() if kind in passive and k == kind and _two_values(kind, value, v)), None)
             if two is not None and len(holds.get(pn, ())) < 5:
                 holds.setdefault(pn, []).append(f"BOM line {des}: designator {r} is on another line too, with the Value {two!r} instead of "
                                                 f"{value!r}: one of the two lines is wrong; fix the BOM")
