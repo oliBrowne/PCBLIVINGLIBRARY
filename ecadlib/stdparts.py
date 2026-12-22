@@ -806,6 +806,8 @@ def cell_hold(kind, role, header, cell, lands=()):
                  it must be the plain symbol of the kind and nothing more, once the row's own footprint name is taken
                  out of it (EAGLE's 'C-EUC0603' is symbol C-EU on package C0603). 'Device:CP', 'Res Adj1', 'Cap Var',
                  'Device:Thermistor_NTC' are other parts;
+      number:    what was typed as the part number and is none (bom_triage.drop_non_part_number): the plain name of
+                 the kind ('RES', 'Capacitor'), 'any ...' or the line's own size, and nothing more;
       maker:     the Manufacturer cell: a word or a series that says polarized ('AVX TAJ series');
       admin:     a column on how the part is bought or used (Function, Notes, Supplier): only the words of a
                  capacitor's + side and of another technology, not counts of elements ('RC filter', '4 pin header');
@@ -823,6 +825,14 @@ def cell_hold(kind, role, header, cell, lands=()):
     if role == "footprint":
         word = multi_terminal(c) or polar(c) or ("CP" if kind == "C" and polar_size_prefix(c) else None)
         return f"the BOM line says {word!r} ({c[:60]!r}): not a plain two-pad chip {what}" if word else None
+    if role == "number":
+        size, sizes = chip_size(c, strict=True), {chip_size(x, strict=True) for x in lands} & set(IMPERIAL)
+        if size in IMPERIAL and sizes and size not in sizes:
+            return f"the part number cell says {c[:60]!r}, but the footprint is {'/'.join(sorted(sizes))}: the line names two sizes"
+        rest = re.sub(r"(?i)^\W*(?:any|generic|various|standard|std)(?![a-z])", " ", c)    # 'ANY (within parameters)'
+        if rest != c and not unread_words(rest, kind) or not cell_hold(kind, "symbol", header, c, lands):
+            return None
+        return f"the part number cell says {c[:60]!r}, which is no part number and more than the name of a plain {what}"
     if role == "symbol":
         from .altium_project import is_vault_id
         # KiCad's rescued symbols ('proj-cache:R-RESCUE-proj', 'C-proj-rescue') are the symbol under the project's name

@@ -365,8 +365,9 @@ def line_cells(line):
     a symbol-name column ('symbol'), the Manufacturer ('maker'), the cells of a column on how the part is bought or
     used ('admin': admin_header) and of every other column the reader maps to no field ('said'). What each role is
     read for: stdparts.cell_hold."""
-    out = [("footprint", "Footprint", str(line.get("footprint") or "")), ("symbol", "LibRef", str(line.get("libref") or "")),
-           ("maker", "Manufacturer", str(line.get("manufacturer") or ""))]
+    typed, lib = (str(line.get(k) or "") for k in ("mpn_cell", "libref"))      # (drop_non_part_number)
+    out = [("footprint", "Footprint", str(line.get("footprint") or "")), ("number", "part number cell", typed),
+           ("symbol", "LibRef", "" if lib == typed else lib), ("maker", "Manufacturer", str(line.get("manufacturer") or ""))]
     for h, v in other_cells(line).items():
         role = "symbol" if symbol_name_header(h) else "admin" if admin_header(_camel_header(h)) else "said"
         out += [(role, h, cell) for cell in v.split(" | ")]
@@ -1765,7 +1766,7 @@ def _same_classes(new, prev):
 def _not_a_part(d):
     """A section heading ('Resistors') or a note row ('Notes: all parts RoHS'): one cell, no designator digits, no
     part number shape."""
-    filled = [(f, v) for f, v in d.items() if v and f not in ("dnp", "fitted", "bom_note", "bom_hold")]
+    filled = [(f, v) for f, v in d.items() if v and f not in ("dnp", "fitted", "bom_note", "bom_hold", "mpn_cell")]
     if len(filled) != 1:
         return False
     f, v = filled[0]
@@ -2739,6 +2740,7 @@ GENERIC_SYMBOL_NAME = "the name of a generic schematic symbol"
 # a word that says nothing about the part: that it is known or in stock, or the shop it comes from
 _FILLER_WORD = re.compile(r"(?i)\W*(?:same|ditto|std|standard|(?:in )?stock|on hand|unk|unknown|yes|no|ok|true|false|see notes?|"
                           r"none|nan|null|nil|tb[dac]|generic|digi-?key|mouser|lcsc|jlc|jlcpcb|farnell|newark|arrow|avnet|rs|tme)\W*")
+_DITTO = re.compile(r"(?i)\W*(?:same|ditto)\W*|[\"'\u2018-\u201f\u2033\u3003]+")      # the part number of the row above, not read
 
 
 @functools.lru_cache(maxsize=1)
@@ -2787,14 +2789,20 @@ def drop_non_part_number(line):
     """In place: text in a line's part-number cell that is no part number (no_part_number) is taken out of it, so every
     later rule sees the empty cell it is, and kept as the library reference when the line has none (the check for a
     plain resistor or capacitor reads that: 'C_Polarized', 'Thermistor'); a mark, a sheet error or a filler word names
-    no symbol. A placeholder ('N/A') and a DNP mark stay: every rule knows those. -> the note to say it with, or ''."""
+    no symbol. A placeholder ('N/A') and a DNP mark stay: every rule knows those. -> the note to say it with, or ''.
+    The one function for it: a sheet's rows and a KiCad or Altium line go through it (_check_rows). What may say
+    something about the part ('Tantalum', 'CON-SMA-EDGE-S', 'same', a chip size) stays on the line as 'mpn_cell': a
+    part that ends with no number is held with it quoted (release_check), a resistor or capacitor when it is more than
+    the word for its kind (stdparts.cell_hold; audit 2026-12-22: 'Tantalum' beside LibRef 'CAP' was a plain chip)."""
     cell = str(line.get("mpn") or "").strip()
     why = no_part_number(cell) if cell else ""
     if not why or placeholder_mpn(cell) or DNP_MARK.search(cell) or DNP_SHORT.fullmatch(cell):
         return ""
     line["mpn"] = ""
-    keep = not str(line.get("libref") or "").strip() and re.search(r"[^\W\d_]", cell) and not _SHEET_ERROR.fullmatch(cell) \
-        and not _FILLER_WORD.fullmatch(cell)
+    word = bool(re.search(r"[^\W\d_]", cell)) and not _SHEET_ERROR.fullmatch(cell) and not _FILLER_WORD.fullmatch(cell)
+    keep = word and not str(line.get("libref") or "").strip()
+    if word or why == "a chip size" or _DITTO.fullmatch(cell):
+        line["mpn_cell"] = cell
     if keep:
         line["libref"] = cell
     return f"the MPN cell holds {cell!r}, {why}, not the maker's part number: left out" + \

@@ -2,7 +2,7 @@
 Plain functions, no pytest needed: python3 -m tests.run_all test_audit1221_bom_columns"""
 import json
 
-from ecadlib import bom_triage as BT, librarian as L
+from ecadlib import bom_triage as BT, librarian as L, release_check as RC
 from tests.fixtures_lite import lite
 
 KIBOM = "Row,Description,Part,References,Value,Footprint,Quantity Per PCB,Status,Datasheet\n"
@@ -72,10 +72,43 @@ def test_a_part_with_a_word_as_its_number_is_held_as_with_an_empty_cell(tmp_path
         for cell in ["", ",", "unknown", "Digikey", "TRUE", "#N/A", "TBD?", "1206", "SMD", fp]:
             got = _plan(tmp_path, head + f"{ref},{val},{fp},{cell},{desc}\n")
             assert [v[:2] for v in got.values()] == [("held", "")], (ref, cell, got)
-            assert "Manufacturer Part Number is empty" in list(got.values())[0][4], (ref, cell, got)
+            said = repr(cell) if ref == "F1" and cell in ("1206", "SMD", fp) else "Manufacturer Part Number is empty"
+            assert said in list(got.values())[0][4], (ref, cell, got)      # what was typed is quoted
     # the plain resistor and capacitor beside them are generic parts: released, and with no word as their number
     got = _plan(tmp_path, head + "R1,10k,R_0603_1608Metric,R,Resistor\nC2,100nF,C_0603_1608Metric,SMD,Ceramic capacitor\n")
     assert sorted(v[:3] for v in got.values()) == [("ready", "", "100nF"), ("ready", "", "10k")], got
+
+
+@lite
+def test_a_word_in_the_part_number_cell_holds_and_is_quoted(tmp_path):
+    # review 2026-12-22: with a library reference on the line, 'Tantalum' was dropped with a note and the part released
+    # as a plain ceramic; a true number with no digit was held as "is empty"
+    head = "Designator,Value,Footprint,Manufacturer Part Number,LibRef\n"
+    held = {"C": ["Tantalum", "Trimmer", "Polymer", "Cap Pol1", "Array", "any tantalum", "1206", "same", "SOT-23"],
+            "R": ["Thermistor", "Potentiometer", "MELF", "Shunt", "Fuse", "ditto", "Capacitor"]}
+    plain = {"C": ["", "-", "n/a", "generic", "std", "Capacitor", "CAP", "C", "Device:C", "SMD", "0603", "#N/A", "ANY (within parameters)"],
+             "R": ["", "-", "N/A", "Generic", "standard", "RES", "Resistor", "Res1", "R_US", "unknown", "R0603"]}
+    lib = {"C": "CAP", "R": "RES"}
+    land = {"C": "C_0603_1608Metric", "R": "R_0603_1608Metric"}
+    for want, words in (("held", held), ("ready", plain)):
+        rows = {f"{k}{i}": (f"{k}{i}", f"{i}{'nF' if k == 'C' else 'k'}", land[k], w, lib[k])
+                for k, ws in words.items() for i, w in enumerate(ws, 11)}
+        got = {v[2]: v for v in _plan(tmp_path, head + "".join(",".join(r) + "\n" for r in rows.values())).values()}
+        for ref, value, _, word, _ in rows.values():
+            assert got[value][:2] == (want, ""), (ref, word, got[value])
+            assert want == "ready" or repr(word) in got[value][4] and ("any" in word or "is empty" not in got[value][4]), (ref, word, got[value])
+    # a second line of the same part says it: the first line's empty cell does not hide it
+    got = _plan(tmp_path, head + "C1,10uF,C_1206_3216Metric,,CAP\nC2,10uF,C_1206_3216Metric,Tantalum,CAP\n")
+    assert [v[0] for v in got.values()] == ["held"] and "'Tantalum'" in list(got.values())[0][4], got
+    # a true number with no digit: held, quoted; one with a digit is read
+    got = _plan(tmp_path, head + "J1,SMA,SMA_Edge,CON-SMA-EDGE-S,CONN\nU1,LDO,SOT-23-5,XC6206P332MR,LDO\n")
+    said = {v[1] or n: v for n, v in got.items()}
+    assert "'CON-SMA-EDGE-S'" in said["SMA"][4] and "Part Number is empty" not in said["SMA"][4], got
+    assert "XC6206P332MR" in said, got
+    # a fiducial needs no number: whatever is typed there does not hold it
+    item = {"name": "FID", "parameters": [], "description": "Fiducial", "symbol": {}, "footprint": {}, "mpn_cell": ["NOTAPART-Fiducial"]}
+    held = lambda i: [x for x in RC.check_item(i, tmp_path)[0] if "NOTAPART-Fiducial" in str(x)]
+    assert held(item) and not held({**item, "no_bom_part": "fiducial marker: copper only"}), RC.check_item(item, tmp_path)
 
 
 @lite

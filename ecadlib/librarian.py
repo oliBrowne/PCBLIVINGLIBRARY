@@ -1429,19 +1429,15 @@ def _search_confirms(row, built, diode, kind):
     return _names_built(row.get("src_description"), built, diode, kind)
 
 
-_NO_PART_NUMBER = re.compile(r"(?i)[RCLDF]?[_ ]?\d{4,5}(?:[_ ]?\d{4}(?:M|Metric)?)?")     # '0603', 'R_0603', 'C0402_1005Metric'
-
-
 def _no_part_number(mpn, item, ln):
-    """True when the Manufacturer Part Number cell holds no maker's number: the line's own footprint text again, a
-    word with no digit ('RED', 'TestPoint', 'Polyfuse'), a bare size code ('0603', 'R_0603'), KiCad's generic
-    connector name ('Conn_01x04'). Nothing can look such a line up; like a line with no part number, the BOM is all
-    there is. (A number that is also the line's Value is still a part number: ICs are written that way.)"""
-    m = str(mpn or "").strip().casefold()
+    """True when the Manufacturer Part Number cell holds no maker's number (bom_triage.no_part_number: a word with no
+    digit, a size code, a generic symbol's name) or the line's own footprint text again. Nothing can look such a line
+    up; like a line with no part number, the BOM is all there is. (A number that is also the line's Value is still a
+    part number: ICs are written that way.)"""
+    from .bom_triage import no_part_number
+    m = str(mpn or "").strip()
     same = [str(t or "").strip().casefold() for t in (ln.get("footprint"), (item.get("footprint") or {}).get("kicad"))]
-    same += [t.split(":")[-1] for t in same]
-    return not m or not re.search(r"\d", m) or m in [t for t in same if t] or bool(_NO_PART_NUMBER.fullmatch(m)) \
-        or bool(re.fullmatch(r"conn_\d\dx\d\d\w*", m))
+    return bool(no_part_number(m)) or m.casefold() in {x for t in same if t for x in (t, t.split(":")[-1])}
 
 
 def _bom_package_text(item, ln, diode, kind):

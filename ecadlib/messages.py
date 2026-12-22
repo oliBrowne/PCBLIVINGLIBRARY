@@ -355,6 +355,10 @@ CODES = {
                         "Give each kind of part and each value its own line and each designator one line, then run again.",
                         [r"^verify: BOM line .+?: (?P<detail>(?:the designators .+? are of \d+ kinds|designator \S+ is on "
                          r"another line too).*)"]),
+    "bom.part_number_cell": ("The part number cell of this BOM line holds {typed}, which is not read as a maker's part number.",
+                             "Put the part's number in that cell, or empty it for a plain resistor or capacitor, then run "
+                             "again. If it is the part's number, check the part and release it yourself.",
+                             [r"^fields: [^:]+: the part number cell says (?P<typed>.+?), (?:which is n|but the footprint)"]),
     "fields.empty": ("{field} is empty.", "Fill in {field} on the BOM line or the part.",
                      [r"^fields: (?P<field>.+?) is empty"]),
     # parity (rule `parity`: the KiCad and Altium files of the part read back differently)

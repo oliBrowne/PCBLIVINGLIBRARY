@@ -828,7 +828,12 @@ def _check_item(item, base=".", rules=None):
                              "([release] mpn = \"hold\" holds the part instead)")
             elif RU.canonical_param(k, rules) == RU.canonical_param("Manufacturer Part Number", rules) and \
                     item.get("generic_hold"):                 # a no-MPN R / C whose BOM line is not understood whole
-                add("fields", f"{k} is empty: {item['generic_hold']}")     # (librarian.passive_kind): names the word
+                hold = item["generic_hold"]                   # (librarian.passive_kind): names the word
+                add("fields", f"{k}: {hold}" if hold.startswith("the part number cell") else f"{k} is empty: {hold}")
+            elif RU.canonical_param(k, rules) == RU.canonical_param("Manufacturer Part Number", rules) and item.get("mpn_cell"):
+                add("fields", f"{k}: the part number cell says {', '.join(repr(x[:60]) for x in item['mpn_cell'][:3])}, which "
+                              "is not read as a maker's part number: put the part's number in it; if it is the number, "
+                              "check the part and release it yourself")
             else:
                 add("fields", f"{k} is empty")
     link = value_link_empty(item)

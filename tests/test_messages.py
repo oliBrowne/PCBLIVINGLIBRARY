@@ -62,6 +62,9 @@ EXAMPLES = {
                          "value ('10k' and '22k'): one part has one value; write the one it has, or give each value its own line",
     "bom.designators": "verify: BOM line R1: designator R1 is on another line too, with the Value '22k' instead of '10k': one "
                        "of the two lines is wrong; fix the BOM",
+    "bom.part_number_cell": "fields: Manufacturer Part Number: the part number cell says 'Tantalum', which is no part number and "
+                            "more than the name of a plain capacitor; with no part number the part is not released as a generic "
+                            "one; give its part number",
     "fields.empty": "fields: Manufacturer is empty",
     "parity.pad_count": "parity: footprint pad count: KiCad 8 / Altium 9",
     "parity.pad_missing": "parity: pad 3 missing: KiCad present / Altium missing (at (1, 2))",
