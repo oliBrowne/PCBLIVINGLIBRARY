@@ -302,8 +302,9 @@ def line_of_head(it, head):
         if par(old, name).casefold() != par(it, name).casefold():
             out[k] = par(old, name)
     ref = str((old.get("footprint") or {}).get("ref") or "")
-    if ref not in (fp.get("ref"), fp.get("bom_ref")):
-        out["footprint"] = ref
+    if ref not in (fp.get("ref"), fp.get("bom_ref")):      # (KiCad's land under a name of its own, SOT-23_2: its KiCad name)
+        lib, _, land = str((head.get("source") or {}).get("footprint") or "").partition(":")
+        out["footprint"] = land.split(":")[-1] if lib in ("kicad", "standard") else ref
     now, was = lcsc_number(ln=out), lcsc_number(old)
     if now and now != was:                     # (the BOM names none: a number the part search found is not the BOM's)
         out["lcsc"] = was or ""
@@ -313,8 +314,14 @@ def line_of_head(it, head):
     return out
 
 
-def _same_cell(name, a, b):
+def _same_cell(name, a, b, own=False):
+    """own: a land of the user's own library is in play, where SOT23 and SOT-23 can be two lands."""
     a, b = str(a or "").strip(), str(b or "").strip()
+    if name == "datasheet":                    # the same file opened at another page
+        a, b = (re.sub(r"(?i)(?<=\.pdf)#.*$|#page=\d+$", "", u) for u in (a, b))
+    if name == "footprint" and not own:
+        from .librarian import same_land_cell
+        return same_land_cell(a, b)
     return a == b or name not in ("value", "datasheet") and "".join(a.split()).casefold() == "".join(b.split()).casefold()
 
 
@@ -1170,10 +1177,11 @@ class Guard:
         if not now:                            # no librarian run built it from a BOM line (a hand-made plan)
             return ""
         lines = self._built_lines(it["name"], head) or [line_of_head(it, head)]
-        if any(all(_same_cell(k, now[k], w.get(k)) for k in now) for w in lines):
+        own = any(str((x.get("source") or {}).get("footprint") or "").startswith("local:") for x in (it, head))
+        if any(all(_same_cell(k, now[k], w.get(k), own) for k in now) for w in lines):
             return ""
         return ", ".join(f"{lines[-1].get(k) or 'empty'} -> {now[k] or 'empty'}" for k in now
-                         if not _same_cell(k, now[k], lines[-1].get(k)))
+                         if not _same_cell(k, now[k], lines[-1].get(k), own))
 
     def _hold_edited(self, it, head, lost, edited):
         """A released part whose BOM line was edited and which this run could not build again (no key, priced only, a
@@ -1205,7 +1213,7 @@ class Guard:
             sha = LG.sha_bytes(f.read_bytes())
             if sha != r.get("sha256") and self._rewrote(f, sha):
                 files[k] = {"path": r["path"], "sha256": sha, **_sides_now(f)}
-        # an edited BOM line that builds the same revision (SOT-23 written TO-236): its line too (_built_lines)
+        # an edited BOM line that builds the same revision (SOT-23 written SOT-23-3): its line too (_built_lines)
         line = {"built_from": it["built_from"]} if head.get("built_from") and self._bom_edited(it, head) else {}
         if not files and not line:
             return

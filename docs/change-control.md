@@ -35,9 +35,14 @@ until one of these happens:
   reject it: the released revision then stays this part, for the corrected line too, and is ready again.
 - **The BOM line is put back.** The released revision is ready again and the change is gone (a `superseded` line).
 
-A corrected line that builds the same part as before (`SOT-23` written another way) keeps the part released. A change
+Another spelling is no correction: `SOT23` or `TO-236` for `SOT-23` (one standard land; in your own library they can be
+two lands, so there the cell must read the same), or the same PDF at another page (`#page=2`). An emptied cell is one:
+nothing says what the line means now. A corrected line that builds the same part as before keeps it released too. A change
 that comes from elsewhere, with the BOM line as it was (a new datasheet revision, `--refresh`), leaves the released
 revision ready while the change waits.
+
+A symbol or footprint picked (`ecadlib resolve`) while a corrected line's change waits goes onto the part that change
+built, not onto the released one.
 
 ## What counts as a change
 

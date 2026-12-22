@@ -360,7 +360,7 @@ def test_a_revision_an_older_ecadlib_released_is_compared_by_its_own_fields(tmp_
 @lite
 def test_a_cell_written_another_way_that_builds_the_same_part_keeps_it_released(tmp_path, monkeypatch):
     lib = _demo(tmp_path)
-    again = dict(LINE, footprint="TO-236")                      # the same land, built again as the released revision
+    again = dict(LINE, footprint="SOT-23-3")                    # a name of two lands, built again as the released revision
     RB._run(lib, lambda l, its: CH.item(its, RB.P).update(built_from=dict(again)))
     n = len(LG.Ledger(lib).history(RB.P))
     RB._run(lib, lambda l, its: CH.item(its, RB.P).update(built_from=dict(again)))
@@ -368,6 +368,39 @@ def test_a_cell_written_another_way_that_builds_the_same_part_keeps_it_released(
     for line in (again, LINE):
         _, items = RB._run(lib, _lose_symbol(dict(line)))
         assert CH.item(items, RB.P)["status"] == "ready", (line, _holds(CH.item(items, RB.P)))
+
+
+def test_another_spelling_of_the_same_land_or_file_is_no_corrected_line():
+    # a free pass cannot build the symbol again: the released part comes back only when the line means what it meant
+    for was, now, status in (("SOT-23", "SOT23", "ready"), ("SOT-23", "TO-236", "ready"), (URL, URL + "#page=2", "ready"),
+                             ("SOT-23", "SOT-323", "held"), ("SOT-23", "SOT-23-3", "held"), (",SOT-23,", ",,", "held"),   # (-3: two
+                             (URL, URL2, "held"), (URL, "", "held")):                                    # lands have that name)
+        with app(BJT, BJT_PDF, _read("SOT-23", BJT_PINS), SOT23) as a:
+            a.click()
+            assert a.read()["status"] == "ready", _holds(a.item())
+            a.bom_line(BJT.replace(was, now))
+            for _ in range(2):
+                it = a.click()
+                assert it["status"] == status and ("the BOM line changed" in _holds(it)) == (status == "held"), (now, _holds(it))
+                assert status == "held" or a.pins() == dict(BJT_PINS) and it["footprint"]["ref"] == "SOT-23"
+
+
+def test_a_released_land_is_compared_by_what_it_is_not_by_the_file_name_it_got():
+    def edited(cell, land, old):
+        """What change control says of a part whose cell reads `cell` now; old: the released revision's cell or ref."""
+        item = {"parameters": [{"name": "Manufacturer Part Number", "value": "AO3401A"}, {"name": "Value", "value": "AO3401A"},
+                               {"name": "ComponentLink2URL", "value": LINE["datasheet"]}], "footprint": {"ref": old}}
+        now = {"name": "X", "built_from": dict(LINE, footprint=cell), "source": {"footprint": land}, **item, "footprint": {"ref": cell}}
+        with tempfile.TemporaryDirectory() as d:
+            g = CG.Guard(d, "librarian")
+            return [bool(g._bom_edited(now, dict({"source": {"footprint": land}, "item": item}, **line)))
+                    for line in ({}, {"built_from": dict(LINE, footprint=old)})]        # an older ecadlib's revision, today's
+    std = "standard:Package_TO_SOT_SMD:SOT-23"
+    assert edited("SOT-23", std, "SOT-23") == edited("SOT23", std, "SOT-23") == [False, False]
+    assert edited("SOT-323", std, "SOT-23") == [True, True]
+    assert not edited("SOT-23", std, "SOT-23_2")[0] and edited("SOT-323", std, "SOT-23_2")[0]   # its land got a name of its own
+    assert edited("SOT-23", "local:My:SOT-23", "SOT23") == [True, True]          # two lands of one's own library
+    assert edited("sot-23", "local:My:SOT-23", "SOT-23") == [False, False]
 
 
 @lite
@@ -548,7 +581,7 @@ def test_an_older_revision_can_be_put_back_while_a_corrected_line_waits():
     with _corrected() as a:
         plan = a.out / "plan.json"
         CC.approve(plan, ["XYZ99W"], who=CH.ANN, comment="ok")
-        a.bom_line(BJT.replace(URL, URL2).replace("SOT-23", "TO-236"))
+        a.bom_line(BJT.replace(URL, URL2).replace(",1,XYZ99W,", ",1,XYZ99W NPN,"))
         a.answers(_output("SOT-23", RIGHT))
         it = a.run()
         assert it["status"] == "held" and "released r2 is the old line's part" in _holds(it), _holds(it)
@@ -606,10 +639,11 @@ def test_a_picked_land_answers_for_the_line_it_was_picked_for():
     with app(BJT, BJT_PDF, _read("SOT-23", BJT_PINS)) as a:
         a.click()
         assert _pick(a, SOT23_LAND)["status"] == "held"                      # (no symbol yet)
-        a.bom_line(BJT.replace("SOT-23", "TO-236"))                          # the cell says something else now
-        a.click()
-        it = _pick(a, BC847)
-        assert it["status"] == "held" and f"{ONLY_BOM} (its footprint 'TO-236'" in _holds(it), _holds(it)
+        for cell, asked in (("SOT23", False), ("SOT-23-3", True)):               # another spelling; a name of two lands
+            a.bom_line(BJT.replace("SOT-23", cell))
+            a.click()
+            it = _pick(a, BC847)
+            assert it["status"] == "held" and (f"{ONLY_BOM} (its footprint '{cell}'" in _holds(it)) == asked, _holds(it)
         assert _pick(a, SOT23_LAND)["status"] == "ready", _holds(a.item())
 
 

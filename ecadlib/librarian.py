@@ -1930,6 +1930,18 @@ def package_line(item, ln):
     return [str(_par(item).get("Manufacturer Part Number") or "").strip(), str(ln.get("footprint") or "").strip()]
 
 
+def same_land_cell(a, b):
+    """Two footprint cells are two spellings of one land: alike but for case, spaces, dashes and underscores ('SOT23'),
+    or both name one standard land ('TO-236' and 'SOT-23')."""
+    from . import stdparts as SP
+    a, b = str(a or "").strip(), str(b or "").strip()
+    if a == b or re.sub(r"[\s_-]+", "", a).casefold() == re.sub(r"[\s_-]+", "", b).casefold():
+        return True
+    if not a or not b or max(len(a), len(b)) > SP.TEXT_MAX:
+        return False
+    return any(x and x == SP.footprint_for([b], kind)[0] for kind in (None, "D") for x in [SP.footprint_for([a], kind)[0]])
+
+
 def given_before(item, st):
     """What the first pass was given for a part, for a later step that goes on from its saved state (datasheet.fill_plan)
     -> (item, BOM line, part-search row, kind), as Run.sources_done takes them. item: the plan's, with the BOM's own
@@ -2212,7 +2224,9 @@ class Run:
         # maker land was confirmed to be that package's): a clash the standard land had still holds the part
         line_clashes(st, item, ln, row, kind)                 # the line's own sources disagree: never the first read's
         fp = st.get("footprint") or {}              # (a person's pick settles it; an assistant's is held for its land)
-        picked = fp.get("chosen_by") == "assistant" or fp.get("chosen_for") == package_line(item, ln)
+        mpn, cell = package_line(item, ln)
+        was = fp.get("chosen_for") or [None, None]
+        picked = fp.get("chosen_by") == "assistant" or was[0] == mpn and same_land_cell(was[1], cell)
         try:                                        # Oliver 12-06: a package only the BOM names is held, with the reason
             doubt = None if picked else \
                 self.diode_pair_doubt(st, ln, row, str(_par(item).get("Manufacturer Part Number") or "").strip()) \
