@@ -1829,6 +1829,7 @@ def families(texts):
     'PDIP, SOIC, MSOP' -> {('PDIP', ''), ('SOIC', ''), ('MSOP', '')}, 'LQFP-64_10x10mm' -> {('LQFP', '64')}."""
     out = set()
     for t in texts:
+        t = re.sub(r"(?i)(?<!\d)\d{3}(?:[-\s]*mil)?(?:\s*/\s*\d{3})?[-\s]*mil\b", " ", str(t or ""))    # 'SOIC 150/208-mil': widths
         for m in re.finditer(r"(?<![A-Z])([A-Z]{0,3}(?:SOT|SOIC|SOP|SSOP|MSOP|QFP|QFN|QFPN|DFN|SON|BGA|LGA|CSP|DIP|SIP|"
                              r"SOD|PLCC|TO|SC|DPAK|SO))(?:[-_ ]?(\d{1,3}))?(?![A-Z])", str(t or "").upper()):
             out.add((m.group(1), m.group(2) or ""))

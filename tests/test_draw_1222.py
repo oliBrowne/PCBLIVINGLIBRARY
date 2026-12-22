@@ -70,6 +70,15 @@ def test_every_other_doubt_in_a_note_still_holds():
         assert judge(two_row_read(SO8, title=title, notes=note), SO8)["status"] == "unchecked", title
 
 
+def test_a_body_width_in_mil_is_no_lead_count():
+    for title in ("SOIC 150/208-mil", "SOIC 150 / 208-mil", "SOIC150-mil/208-mil", "SOIC 208-mil (Package Code S)"):
+        assert PD.families([title]) == {("SOIC", "")}, title
+        assert judge(two_row_read(SO8, title=title, notes="WSON and WLCSP drawings are other packages."), SO8)["status"] == "agreed", title
+    assert PD.families(["SOIC-8 150mil"]) == {("SOIC", "8")}
+    assert judge(two_row_read(SO8, title="SOIC-16 150-mil"), SO8)["status"] == "unchecked"
+    assert judge(two_row_read(SO8, title="WSON 150/208-mil"), SO8)["status"] == "unchecked"
+
+
 # ------------------------------------------------------------ 'D (TAB or 2)'
 def test_a_bracket_that_repeats_the_pins_place_is_no_part_of_its_role():
     fet = [("1", "G"), ("2", "D"), ("3", "S")]
