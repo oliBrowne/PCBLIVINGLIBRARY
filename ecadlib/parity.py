@@ -215,7 +215,8 @@ def kicad_footprint(text):
             gx, gy = pm or (0.0, 0.0)
             out["pad_paste"].append(window("paste", pad.get("anchor", shape), x + dx, y + dy, w + 2 * gx, h + 2 * gy, rot, None, p))
         if shape == "custom":
-            pad["outline"] = _bbox(c for b in _custom_parts_k(p, x + dx, y + dy, rot) for c in (b[:2], b[2:]))
+            pad["drawn"] = [q for _, polys in _prims_k(p, x + dx, y + dy, rot) for q in polys]
+            pad["outline"] = _bbox(c for q in pad["drawn"] for c in q)
             pad["unread"] = _unread_k(p)
         elif cut:                             # a trapezoid, cut corners: Altium gets an anchor pad and the outline
             pts, inside = cut
@@ -427,6 +428,7 @@ def altium_footprint(fp, courtyard=AL.MECH15):
     out["fab_designator"] = (lambda c: (c[0], -c[1]))(AL.text_centre(".Designator", _mm(fab[0]["x"]), _mm(fab[0]["y"]),
                                                              _mm(fab[0]["h"]), fab[0]["rot"])) if fab else None
     out["cu_map"], out["cu_extra"] = _copper_a(recs)
+    out["loose"] = _loose_copper(recs)
     return out
 
 
@@ -743,6 +745,35 @@ def _copper_a(recs):
     return layers, extra
 
 
+def _touch(a, b, tol=0.005):
+    """Two polygons overlap or meet (within tol mm: the chords of a curve lie up to that far inside it)."""
+    from .copper_map import inside
+    from .footprint_check import _pt_seg
+    if not _overlap(_bbox(a), _bbox(b), tol):
+        return False
+    if inside(a, *b[0]) or inside(b, *a[0]):
+        return True
+    turn = lambda o, p, q: (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0])
+    edges = lambda poly: list(zip(poly, poly[1:] + poly[:1]))
+    return any(_overlap(_bbox((p, q)), _bbox((u, v)), tol)
+               and (turn(p, q, u) * turn(p, q, v) < 0 and turn(u, v, p) * turn(u, v, q) < 0
+                    or min(_pt_seg(*p, u, v), _pt_seg(*q, u, v), _pt_seg(*u, p, q), _pt_seg(*v, p, q)) <= tol)
+               for p, q in edges(a) for u, v in edges(b))
+
+
+def _loose_copper(recs):
+    """{"F" / "B": [polygons]} of an Altium footprint's copper that meets no pad, not through other copper either: on a board it
+    gets no net."""
+    pads, rest = (_copper_a([r for r in recs if (r["type"] == "pad") == is_pad])[0] for is_pad in (True, False))
+    for side, left in rest.items():
+        todo = list(pads[side])
+        while todo and left:
+            at = todo.pop()
+            todo += [q for q in left if _touch(at, q)]
+            left[:] = [q for q in left if not any(q is x for x in todo)]
+    return rest
+
+
 def _overlap(a, b, tol=1e-3):
     return a[0] <= b[2] + tol and b[0] <= a[2] + tol and a[1] <= b[3] + tol and b[1] <= a[3] + tol
 
@@ -798,6 +829,9 @@ def compare_footprints(k, a, export=False, model_ok=None):
     for kp, ap in pairs:
         diffs = []
         compare_pad(kp, ap, diffs)
+        what, sides = f"pad {kp['num'] or '(unnumbered)'}", "FB" if kp["side"] == "THT" else kp["side"]
+        if any(_touch(q, x) for q in kp.get("drawn", ()) for s in sides for x in a.get("loose", {}).get(s, ())):
+            _d(out, "error", what, "copper", "one pad", "a piece that meets no pad", "its shape does not reach its anchor: no net there")
         bk = uk.get(id(kp))
         near = lambda b: any(x and _overlap(bk[0], x, TOL["outline"]) for _, kb, ab, _ in cu for x in (kb, ab))
         same = cu is not None and bk and not near(bk)

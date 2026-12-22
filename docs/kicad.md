@@ -162,7 +162,8 @@ Altium 1 mil = 10000 units with y up; a pad is reduced to rotation in [0, 90). T
 positions, sizes, drills and margins, 0.005 mm courtyard, 0.01 degrees, 1 % corner radius. Where a pad is more than a
 plain one (a custom shape, a ring, a trapezoid, cut corners) or the footprint has copper besides its pads, the copper of
 both files is drawn and compared as a whole: copper farther than 0.03 mm from any copper of the other file holds the part,
-wherever it is and whatever drew it.
+wherever it is and whatever drew it. A piece of a custom pad that reaches the pad's anchor neither itself nor through other
+pieces holds the part too: KiCad calls it one pad, Altium gives such copper no net.
 Paste follows KiCad's rule: a pad's opening grows by its paste margin plus its paste ratio of the pad's own width and
 height (the footprint's values where the pad has none), and a plated hole has paste when its pad is on a paste layer. An
 Altium library written before 2026-12-21 has neither the paste on plated holes nor the ratio: that is a warning to build

@@ -196,11 +196,45 @@ def test_a_shape_ecadlib_cannot_draw_is_refused_not_guessed(tmp_path):
 _poly = lambda x1, y1, x2, y2: f"(gr_poly (pts (xy {x1} {y1}) (xy {x2} {y1}) (xy {x2} {y2}) (xy {x1} {y2})) (width 0) (fill yes))"
 
 
+def _pair_errors(tmp_path, prims, size, anchor):
+    """[(layers, kind, errors of the pair)] of a custom pad with this anchor on copper alone, with mask, and with paste too."""
+    for lay in ('"%s.Cu"', '"%s.Cu" "%s.Mask"', '"%s.Cu" "%s.Mask" "F.Paste"'):
+        for kind, side, hole in (("smd", "F", ""), ("thru_hole", "*", f"(drill {float(size) / 2})")):
+            t = _fp(*_PINS, _custom("3", "0 2", prims, lay.replace("%s", side), f"{size} {size}", anchor, kind, hole))
+            yield lay, kind, _errors(PY.footprint_pair(t, _read_back(tmp_path, t)))
+
+
 @lite
-def test_a_curve_that_does_not_touch_its_anchor_holds(tmp_path):
-    """KiCad calls both one pad; in Altium a region that touches no pad gets no net."""
-    t = _fp(*_PINS, _custom("3", "0 2", '(gr_arc (start 0.6 -0.4) (mid 1 0) (end 0.6 0.4) (width 0.2))'))
-    assert _errors(PY.footprint_pair(t, _read_back(tmp_path, t)))
+def test_a_shape_that_does_not_reach_its_anchor_holds(tmp_path):
+    """KiCad calls both one pad; in Altium a region that meets no pad gets no net."""
+    for prims, size, anchor in (
+            (_poly(0.55, -0.4, 1.5, 0.4), "1", "rect"), ("(gr_line (start 0.6 0) (end 1.5 0) (width 0.02))", "1", "rect"),
+            ("(gr_circle (center 1.5 0) (end 0.55 0) (width 0) (fill yes))", "1", "rect"),
+            ("(gr_arc (start 0.4 -0.4) (mid 0.8 0) (end 0.4 0.4) (width 0.2))", "0.4", "circle"),
+            ("(gr_circle (center 0 0) (end 1 0) (width 0.2) (fill no))", "0.4", "circle"),          # a ring round its own anchor
+            (_poly(0.45, 0.45, 1.5, 1.5), "1", "circle"),                                            # beside the disc, inside its box
+            (_poly(0, -0.2, 1, 0.2) + _poly(1.2, -0.2, 2, 0.2), "0.5", "rect")):                     # one of two shapes
+        for lay, kind, got in _pair_errors(tmp_path, prims, size, anchor):
+            assert any("pad 3 copper" in m and "meets no pad" in m for m in got), (prims, lay, kind, got)
+
+
+@lite
+def test_shapes_that_hang_together_with_their_anchor_are_one_pad(tmp_path):
+    """Anchors of KiCad's own library: 0.05 mm inside the shape (X2SON-5), and a shape that meets only another shape (the ground
+    pads of the Raspberry Pi Pico, held until 2026-12-22)."""
+    from ecadlib import kicad_export as X
+    pico = ("(gr_circle (center -0.8 0) (end 0 0) (width 0) (fill yes)) (gr_poly (pts (xy 1.6 -0.6) (xy 1.6 0.6) (xy 1.4 0.8) (xy -0.8 0.8) "
+            "(xy -0.8 -0.8) (xy 1.4 -0.8)) (width 0) (fill yes)) (gr_circle (center 1.4 -0.6) (end 1.6 -0.6) (width 0) (fill yes)) "
+            "(gr_circle (center 1.4 0.6) (end 1.6 0.6) (width 0) (fill yes))")
+    for prims, size, anchor in ((_poly(-0.3, -0.2, 0.3, 0.2), "0.05", "circle"), (pico, "0.8", "rect"),
+                                (_poly(0, -0.2, 1, 0.2) + _poly(1, -0.2, 2, 0.2) + _poly(2, -0.2, 2.5, 1), "0.5", "rect"),
+                                (_poly(0.25, -0.2, 1, 0.2), "0.5", "rect"), (_poly(0.3, 0.3, 1.5, 1.5), "1", "circle")):
+        for lay, kind, got in _pair_errors(tmp_path, prims, size, anchor):
+            assert got == [], (prims, lay, kind, got)
+    t = _fp(*_PINS, _custom("3", "0 2", pico, size="1.6 0.8", anchor="rect"))
+    _read_back(tmp_path, t)
+    back = sexpr.parse(X.footprint_from_pcblib(tmp_path / "X.PcbLib", "X", []))
+    assert not list(sexpr.find(back, "fp_poly")), "a shape of pad 3 came back as loose copper or a loose opening"
 
 
 @lite

@@ -835,6 +835,7 @@ def _custom_pads(recs):
     paste) layers around or touching the anchor. -> ({id(pad): [copper outline, ...]}, {id(region) folded into a pad})."""
     side = {AL.TOP: ((AL.TOP,), (AL.TOP_SOLDER, AL.TOP_PASTE)), AL.BOTTOM: ((AL.BOTTOM,), (AL.BOTTOM_SOLDER, AL.BOTTOM_PASTE)),
             AL.MULTI: ((AL.TOP, AL.BOTTOM), (AL.TOP_SOLDER, AL.TOP_PASTE, AL.BOTTOM_SOLDER, AL.BOTTOM_PASTE))}
+    from .parity import _touch
     regs = [r for r in recs if r["type"] == "region" and len(r.get("pts") or ()) >= 3]
     custom, used = {}, set()
     pads = sorted([r for r in recs if r["type"] == "pad" and r["layer"] in side], key=lambda r: r["layer"] == AL.MULTI)
@@ -848,8 +849,22 @@ def _custom_pads(recs):
                               and (_in_poly(*cen(h), g["pts"]) or near(mid(box(h)), mid(box(g)))) for h in regs)     # all of
     # it: the middle of its corners is in the copper, or (a bent shape) the two boxes have one centre
     owner = {}
+    mm = lambda g: [(AL.to_mm(x), AL.to_mm(y)) for x, y in g["pts"]]
+
+    def chained(p, g):                        # g meets a region of p's (the round corners of a Raspberry Pi Pico's ground pads)
+        todo, seen = [g], {id(g)}
+        while todo:
+            at = todo.pop()
+            for h in regs:
+                if id(h) not in seen and h["layer"] == g["layer"] and owner.get(id(h), p) is p and _touch(mm(at), mm(h)):
+                    if id(h) in owner:
+                        return True
+                    seen.add(id(h))
+                    todo.append(h)
+        return False
     tests = (lambda p, g: _in_poly(p["x"], p["y"], g["pts"]),                 # a region around the pad's centre, or one
-             lambda p, g: _touches(p, g["pts"]) and opened(p, g))             # touching it with its own mask / paste
+             lambda p, g: _touches(p, g["pts"]) and opened(p, g),             # touching it with its own mask / paste, or
+             lambda p, g: opened(p, g) and chained(p, g))                     # touching it through another
     for test in tests:                        # SMD anchors first
         for p in pads:                        # regions around a pad's centre first, then regions touching its anchor
             if p["layer"] == AL.MULTI:
@@ -881,6 +896,8 @@ def _custom_pads(recs):
             for c, poly in [(mid(box(g)), g) for g in keep] + [(((t["x1"] + t["x2"]) / 2, (t["y1"] + t["y2"]) / 2), None)
                                                                  for t in strokes]:
                 cand = [g for g in regs if g["layer"] == layer and id(g) not in used and near(mid(box(g)), c)]
+                if poly is not None:             # the one most like it first (a plated hole's anchor has a paste window of its own)
+                    cand.sort(key=lambda g: sum(abs(u - v) for u, v in zip(box(g), box(poly))))
                 g = next((g for g in cand if poly is None or covers(g, poly) or layer in (AL.TOP_PASTE, AL.BOTTOM_PASTE)
                           and covers(poly, g)), cand[0] if cand else None)      # mask grows, paste may shrink
                 if g is not None:
