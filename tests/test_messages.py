@@ -177,6 +177,7 @@ EXAMPLES = {
                                "name this part)",
     "datasheet.read_doubted": 'datasheet: the first datasheet read says of itself: "Pad sizes estimated from the body.": check '
                               "it is this part's package, pins and pads",
+    "datasheet.land_drawing": "datasheet: the land drawing dimensions another land than the read's: pad width 3.0 (the read: 2.1)",
     "datasheet.assistant_read": "datasheet: a person compares this read with the PDF (your assistant read it, so its own "
                                 "review is not an independent check)",
     "datasheet.maker_land_waiting": "maker land: waiting for your assistant's second read: Q1-check-abc (see READ_ME.md "

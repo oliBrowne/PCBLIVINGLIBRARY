@@ -5652,8 +5652,8 @@ class Run:
             unsure = [str(r) for r in res.get("needs_review") or ()
                       if not_this_part(r) and not WORD_ONLY.search(str(r)) and str(r) not in filed
                       and HL.code_of(r) not in HL.DOUBTED]
-            if doubted:                               # in the read's own words: a person settles it at a glance
-                st["verify"].append(f"datasheet: {doubted[0]}")
+            for line in (*doubted[:1], *filter(None, [land_drawing_off(res, got)])):
+                st["verify"].append(f"datasheet: {line}")   # in the read's or the drawing's own words: a person settles it at a glance
             if unsure or whose:                       # review 2026-11-25 (r1 F2): a PDF that may be another part's is a
                 st["verify"].append(f"datasheet: a person confirms the PDF read is this part's ({(unsure + whose)[0][:300]})")
                 # person's to confirm, never the opt-in AI hold reviewer's (its LOOKS reads the line above only)
@@ -7965,6 +7965,12 @@ def package_texts(land, case, device):
     return tuple(t for t in (land, case, device) if t)
 
 
+def land_drawing_off(res, got):
+    """What the PDF's land drawing prints otherwise than the read whose own pads were built ('... pad width 3.0 (the read:
+    2.1)'; crosscheck.land_printed), or '': two reads can share one slip, the drawing's printed numbers do not."""
+    return next((c["land_off"] for c in (res.get("cross_check") or {}).get("checks") or () if c.get("land_off")), "") if "footprint" in got else ""
+
+
 def read_confirmed(res, job, got, drawn=None, plain=None, doubts=None):
     """Why a datasheet read may be released with no person's look, or None (it waits for one). Every half the read
     built must be confirmed by a source independent of the read itself (never a confidence score):
@@ -7973,11 +7979,12 @@ def read_confirmed(res, job, got, drawn=None, plain=None, doubts=None):
                  name picked, which only shows the read fits its own name)
       symbol     every named pin agrees, in one column of one table, with the PDF's own text layer (ecadlib.pin_text,
                  and ecadlib.pin_sources' further ways of reading that text)
-    and no review item says the PDF or its drawing may not be this part's (UNSURE_READ). doubts: a list, which gets the
+    and no review item says the PDF or its drawing may not be this part's (UNSURE_READ), and no land drawing prints
+    other pads (land_drawing_off). doubts: a list, which gets the
     reason when the pin table that agrees is another package's or a sister part's."""
     if not got or any(unsure_read(r) and not WORD_ONLY.fullmatch(str(r)) for r in res.get("needs_review") or ()
-                      if HL.code_of(r) != "ds.pads_doubted" or "footprint" in got):   # (pads of another source: no doubt)
-        return None
+                      if HL.code_of(r) != "ds.pads_doubted" or "footprint" in got) or land_drawing_off(res, got):
+        return None                                    # (ds.pads_doubted: pads of another source are no doubt)
     why = []
     if "footprint" in got or any(g.startswith("footprint") for g in got):
         cc = res.get("cross_check") or {}

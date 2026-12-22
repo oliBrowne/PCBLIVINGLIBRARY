@@ -2041,6 +2041,8 @@ def land_printed(job, res):
         rec["not_compared"] = ["land"]
         if v.get("contradicts"):                      # the drawing's own numbers are not the read's
             rec["contradicts"] = True
+            if v.get("only"):                         # ... and there is no other drawing the read may have followed
+                rec["land_off"] = v["why"]
     return rec
 
 

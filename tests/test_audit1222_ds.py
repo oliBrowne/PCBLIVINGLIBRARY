@@ -203,6 +203,39 @@ def test_the_hold_says_whose_pin_table_it_is(tmp_path):
     assert [MS.explain(r)["code"] for r in item["hold_reasons"]] == ["verify.datasheet_read", "datasheet.not_this_part"]
 
 
+# ------------------------------------------------------------------ both reads with the same slip in the pads (DS1)
+def twice(pad, **more):
+    """The matrix's inductor, whose pads (length, width, distance of their centres) both reads give alike."""
+    import json
+    from tests import test_hold_matrix as HM
+    pads = [{"number": n, "x": side * round(pad[2] / 2, 4), "y": 0, "w": pad[0], "h": pad[1]} for n, side in (("1", -1), ("2", 1))]
+    table = json.dumps({"unit": "mm", "view": "top", "y_axis": "down", "origin": "center", "pads": pads})
+    item, _ = HM.run(HM.merge(dict(HM.PRINTED, second={}), {"read": HM.two_pins("IHLP-1616BZ-11", (4.45, 4.06), pad),
+                                                            "second": {"package": {"pad_table_json": table}}, **more}))
+    return item["status"], " | ".join(item.get("hold_reasons") or [])
+
+
+@lite
+def test_a_slip_both_reads_share_is_held_by_the_land_drawings_numbers(tmp_path):
+    for pad, said in (((1.8545, 1.6, 3.7845), "pad width 2.286 (the read: 1.6)"), ((1.930, 2.286, 3.709), "gap 1.930 (the read: 1.779)"),
+                      ((1.8545, 2.386, 3.7845), "pad width 2.286 (the read: 2.386)")):
+        status, holds = twice(pad)
+        assert status == "held" and f"the land drawing dimensions another land than the read's: {said}" in holds, (pad, holds)
+    assert twice((1.8545, 2.286, 3.7845)) == ("ready", "")              # as the drawing prints it
+    assert twice((1.8545, 2.286, 7.569))[0] == "held"                   # a span that does not fit the body needs no drawing
+
+
+def test_a_drawing_that_is_not_the_only_one_marks_the_land_but_does_not_hold_it():
+    from ecadlib import land_text as LT, librarian as L
+    pads, real = (3.0, 2.8, 6.5), LT.check_drawing
+    off = {"why": None, "sizes": {"pad width": (3.75, "3.75"), "gap": (6.5, "6.5")}}
+    assert real(off, pads)["contradicts"] and "pad width 3.75 (the read: 2.8)" in real(off, pads)["why"]
+    line = "the land drawing dimensions another land than the read's: pad width 3.75 (the read: 2.8)"
+    for record, got, held in (({"land_off": line}, ["footprint"], line), ({"contradicts": True}, ["footprint"], ""),
+                              ({"land_off": line}, ["footprint (KiCad's land)", "symbol"], "")):      # the pads of another source
+        assert L.land_drawing_off({"cross_check": {"checks": [record]}}, got) == held
+
+
 if __name__ == "__main__":
     import sys
     from tests.run_all import main

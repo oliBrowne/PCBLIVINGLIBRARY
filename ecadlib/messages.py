@@ -688,6 +688,9 @@ CODES = {
                                "are as built. Then release it anyway, or fix the read.",
                                [r'the (?P<which>first|second) datasheet read says of itself: "(?P<said>.+)": check it is this '
                                 r"part's package, pins and pads"]),
+    "datasheet.land_drawing": ("The datasheet's land drawing prints other pads than the footprint built from the read ({what}).",
+                               "Compare the pads with the land drawing, fix them with ecadlib fp-edit, or release the part if they match.",
+                               [r"^(?:verify: )?datasheet: the land drawing dimensions another land than the read's: (?P<what>.+)"]),
     "datasheet.assistant_read": ("Your assistant read this datasheet, so its own review cannot release the part: a person "
                                  "compares the read with the PDF.",
                                  "Open the PDF beside the symbol and footprint and compare them, then release it anyway if "

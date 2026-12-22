@@ -562,10 +562,12 @@ NAMED = good("an op amp on the KiCad land with its number, which its datasheet c
              bom={"Footprint": "", "Description": "Op amp dual"}, lands=kicad_land("Package_SO:SOIC-8_ACME_XAM8002", SO8_PADS, **SO8),
              read={"package": {"land": land_read(SO8_PADS)}})
 
-row("verify.datasheet_read", PRINTED, "a pad read 0.02 mm wider than the PDF prints",
+row("verify.datasheet_read", PRINTED, "a pad read 0.02 mm wider than the PDF prints", also=["datasheet.land_drawing"],
     read=two_pins("IHLP-1616BZ-11", (4.45, 4.06), (1.8545, 2.306, 3.7845)))
-row("verify.datasheet_read", PRINTED, "the gap between the pads read as the pad length",
+row("verify.datasheet_read", PRINTED, "the gap between the pads read as the pad length", also=["datasheet.land_drawing"],
     read=two_pins("IHLP-1616BZ-11", (4.45, 4.06), (1.930, 2.286, 3.709)))
+row("datasheet.land_drawing", PRINTED, "a pad read 30 % narrower than the PDF prints", also=["verify.datasheet_read"],
+    read=two_pins("IHLP-1616BZ-11", (4.45, 4.06), (1.8545, 1.6, 3.7845)))
 row("verify.datasheet_read", SERIES, "KiCad's land for the series has shorter pads",
     lands=kicad_land("Inductor_SMD:L_Bourns_SRP7030", (2.1, 3.5, 6.2), **SRP))
 row("verify.datasheet_read", PRINTED, "the PDF prints the numbers of the land, and no lines that say which is which",
