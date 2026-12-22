@@ -9,13 +9,16 @@ from tests.fixtures_lite import lite
 HEAD = ("Designator", "Quantity", "Value", "Footprint", "Manufacturer", "Manufacturer Part Number", "Description")
 
 
-def _run(tmp_path, monkeypatch, lines, name="lib"):
+def _run(tmp_path, monkeypatch, lines, name="lib", fails=False):
     """BOM lines (designator, value, footprint, maker, MPN, BOM description, the part search's description, its package)
-    through a run with the offline standard parts -> {MPN: plan item}."""
+    through a run with the offline standard parts -> {MPN: plan item}. fails: the part search answers nothing."""
     listed = {x[4]: x for x in lines}
 
     def lookup(self, ln):
         res = P.SourceResult("digikey", mpn=ln.get("mpn"))
+        if fails:
+            res.error = "HTTP 500"
+            return res
         _, _, _, maker, _, _, text, package = listed[ln["mpn"]]
         res.found, res.manufacturer, res.package = True, maker, package
         res.extra["description"] = text
@@ -43,6 +46,7 @@ def test_the_symbol_is_the_kind_only_the_part_search_names(tmp_path, monkeypatch
     want = {
         ("L1", "600R", "0603", "Laird", "XB1", "", "FERRITE BEAD 600 OHM 0603 1LN", C06): "FerriteBead",
         ("L2", "4.7uH", "0603", "Murata", "XL2", "", "FIXED IND 4.7UH 1A 110 MOHM SMD", C06): "L",
+        ("L7", "600R", "0603", "Murata", "XB7", "", "EMI Filter Beads, Chips & Arrays 600 OHM 25%", C06): "FerriteBead",
         ("FB3", "4.7uH", "0603", "Murata", "XL3", "", "FIXED IND 4.7UH 1A 110 MOHM SMD", C06): "L",   # a coil as FB3
         ("FB4", "600R", "0603", "Murata", "XB4", "", "FERRITE BEAD 600 OHM 0603 1LN", C06): "FerriteBead",
         ("D1", "", "SOD-123", "onsemi", "XD1", "", "DIODE SCHOTTKY 40V 1A SOD123", "SOD-123"): "D_Schottky",
@@ -51,6 +55,7 @@ def test_the_symbol_is_the_kind_only_the_part_search_names(tmp_path, monkeypatch
         ("D4", "", "SOD-123", "onsemi", "XD4", "", "DIODE STANDARD 100V 150MA SOD123", "SOD-123"): "D",
         ("D5", "GREEN", "0603", "Lite-On", "XD5", "", "LED GREEN CLEAR 0603 SMD", C06): "LED",
         ("D6", "", "0603", "Kingbright", "XD6", "", "LED YLW-GRN 0603 SMD", C06): "LED",                 # one colour
+        ("D7", "", "0603", "Kingbright", "XD7", "", "Emerald Green 0603 Light Emitting Diodes (LED) ROHS", C06): "LED",
         ("F1", "500mA", "Fuse:Fuse_1206_3216Metric", "Littelfuse", "XF1", "", "PTC RESET FUSE 6V 500MA 1206", C12): "Polyfuse",
         ("F2", "500mA", "Fuse:Fuse_1206_3216Metric", "Littelfuse", "XF2", "", "FUSE BRD MNT 500MA 63VAC 63VDC", C12): "Fuse",
         ("R1", "10k", "0603", "Yageo", "XR1", "", "RES 10K OHM 1% 1/10W 0603", C06): "R_US",
@@ -80,10 +85,28 @@ def test_a_part_the_part_search_calls_another_kind_is_not_released(tmp_path, mon
         ("D14", "", "0603", "Kingbright", "XA14", "", "LED GRN/RED CLEAR 0603 SMD", C06),                 # two LEDs
         ("D15", "", "LED_SMD:LED_1206_3216Metric", "Kingbright", "XA15", "", "LED RED CLEAR 4SMD", C12),    # four pads
         ("D16", "", "LED_SMD:LED_1206_3216Metric", "Vishay", "XA16", "", "SENSOR PHOTODIODE 940NM 1206", C12),
-        ("L17", "", "1206", "Johanson", "XA17", "", "RF ANT 2.4GHZ CHIP SOLDER SMD", C12)]
+        ("L17", "", "1206", "Johanson", "XA17", "", "RF ANT 2.4GHZ CHIP SOLDER SMD", C12),
+        ("D18", "", "0603", "Kingbright", "XA18", "", "Green, Red 572nm Green, 631nm Red LED Indication - Discrete", C06),
+        ("D19", "", "0603", "Lite-On", "XA19", "", "Emerald,Red 0603 Light Emitting Diodes (LED) ROHS", C06),      # LCSC
+        ("D20", "", "0603", "Wurth", "XA20", "", "LED Red Green 2V @ 20mA", C06),
+        ("D21", "", "0603", "Lite-On", "XA21", "", "LED RED CLEAR 0603 REV MNT", C06)]
     got = _run(tmp_path, monkeypatch, lines)
     assert {m for m, i in got.items() if i["status"] == "ready"} == set()
     assert "names a varistor: check which part" in " ".join(got["XA5"]["hold_reasons"])
+
+
+def test_a_side_looking_led_is_held_whichever_source_drew_the_land():
+    """KiCad's library, asked before the standard parts, reads no description: it gave the plain 0603 land."""
+    def held(land, words, key="src_description"):
+        return L.mounting_clash({"footprint": {"source": land}}, {}, {key: words}, {key: words})
+    for land in ("kicad:LED_SMD:LED_0603_1608Metric", "standard:LED_SMD:LED_1206_3216Metric"):
+        for words in ("LED GREEN CLEAR 0603 R/A SMD", "LED RED CLEAR 1206 REVERSE MOUNT", "LED RED CLEAR 0603 REV MNT"):
+            assert held(land, words) and held(land, words, "description"), (land, words)
+        assert not held(land, "LED GREEN CLEAR 0603 SMD")
+    assert not held("kicad:LED_SMD:LED_1206_3216Metric_ReverseMount_Hole1.8x2.4mm", "LED RED CLEAR 1206 REVERSE MOUNT")
+    st = {"footprint": {"source": "kicad:LED_SMD:LED_0603_1608Metric"}}
+    item = {"name": "X", "folder": "/Parts/Diodes", "footprint": {"ref": "0603"}, "symbol": {"ref": "X"}, "parameters": []}
+    assert any("land of its own" in str(c) for c in L._clashes(st, item, {}, {"src_description": "LED RED SIDE VIEW 0603"}, "LED"))
 
 
 @lite
@@ -118,6 +141,44 @@ def test_a_finished_bead_keeps_the_link_to_the_symbol_it_was_built_with(tmp_path
     again = _run(tmp_path, monkeypatch, line)["XB1"]
     assert (again["status"], again["symbol"]["ref"], again["symbol"]["file"]) == ("ready", "Inductor", old["symbol"]["file"])
     assert not again.get("change"), again["change"]          # no rename to approve that its file does not have
+
+
+@lite
+def test_a_correction_in_the_bom_reaches_a_finished_part(tmp_path, monkeypatch):
+    """A released part whose line now says it is another part is shown to a person, whatever the part search says."""
+    first = [("C1", "10uF", "Capacitor_SMD:C_1206_3216Metric", "Kemet", "XC1", "CAP 10UF 10V X5R 1206", "", C12),
+             ("C2", "10uF", "Capacitor_SMD:C_1206_3216Metric", "Kemet", "XC2", "CAP 10UF 10V X5R 1206", "", C12),
+             ("L3", "600R", "Inductor_SMD:L_0603_1608Metric", "Laird", "XL3", "INDUCTOR 0603", "", C06)]
+    assert {i["status"] for i in _run(tmp_path, monkeypatch, first).values()} == {"ready"}
+    now = [(*first[0][:5], "CAP TANT 10UF 10V 1206", "", C12), (*first[1][:6], "CAP TANT 10UF 10V 1206", C12),
+           (*first[2][:5], "FERRITE BEAD 600 OHM 0603", "", C06)]
+    for mpn, i in _run(tmp_path, monkeypatch, now).items():
+        assert (i.get("change") or {}).get("state") == "held", (mpn, i["status"], i["symbol"])
+
+
+@lite
+def test_a_search_that_fails_takes_nothing_back(tmp_path, monkeypatch):
+    """A run whose part search fails lifts no hold the last answer raised and renames no released part."""
+    part = ("R1", "100k", "Resistor_SMD:R_1206_3216Metric", "Bourns", "XR1", "RES 100K", "", C12)
+    bead = ("L2", "600R", "0603", "Laird", "XB1", "", "FERRITE BEAD 600 OHM 0603 1LN", C06)
+    assert _drawn(_run(tmp_path, monkeypatch, [part, bead])["XR1"]) == ("ready", "R_US")
+    named = [(*part[:6], "TRIMMER 100K OHM 0.1W SMD", C12), bead]
+    for fails in (False, True, True):
+        got = _run(tmp_path, monkeypatch, named, fails=fails)
+        assert got["XR1"]["status"] == "held", fails
+        assert (got["XB1"]["status"], got["XB1"]["symbol"]["ref"]) == ("ready", L.FERRITE_SYMBOL), fails
+        assert not got["XB1"].get("change"), got["XB1"]["change"]
+
+
+@lite
+def test_a_part_held_while_the_search_failed_is_built_when_it_answers(tmp_path, monkeypatch):
+    """The hold says 'add a key and run again', so running again must be enough."""
+    lines = [("R1", "10k", "Resistor_SMD:R_0603_1608Metric", "Yageo", "XR1", "", "RES 10K OHM 1% 1/10W 0603", C06),
+             ("D2", "", "Diode_SMD:D_SOD-123", "onsemi", "XD2", "", "DIODE SCHOTTKY 40V 1A SOD123", "SOD-123"),
+             ("R3", "10k", "Resistor_SMD:R_1206_3216Metric", "Yageo", "XA3", "", "RES ARRAY 4 RES 10K OHM 1206", C12)]
+    assert {i["status"] for i in _run(tmp_path, monkeypatch, lines, fails=True).values()} == {"held"}
+    again = {m: _drawn(i) for m, i in _run(tmp_path, monkeypatch, lines).items()}
+    assert again == {"XR1": ("ready", "R_US"), "XD2": ("ready", "D_Schottky"), "XA3": ("held", "None")}
 
 
 # ---- what is kept of an answer
@@ -267,6 +328,10 @@ def test_only_a_refusal_of_the_key_blames_the_key(tmp_path, monkeypatch):
         monkeypatch.setenv(name, "my-secret")
     monkeypatch.setattr(S.MouserSourcing, "RATE_WAIT", 0)
     fallbacks.take()
+    down = ("ConnectionError: HTTPSConnectionPool(host='api.mouser.com', port=443): Max retries exceeded with url: "
+            "/api/v1/search/partnumber?apiKey=")                # no internet: the address names the key, the service does not
+    from ecadlib import lookup_keys as K
+    assert [K.refused("mouser", down + end) for end in ("***", "REDACTED", "")] == [""] * 3 and not K.refused("mouser", down[:-1])
     for i, (provider, status, text, blamed) in enumerate((
             *[(p, s, "{}", s in (401, 403)) for p in KEYS for s in (401, 403, 404, 429, 500, 400, 200)],
             ("mouser", 200, MOUSER_NO, True),

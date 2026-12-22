@@ -148,8 +148,9 @@ NOT_CHIP = re.compile(r"(?<![A-Za-z])(RGB|arrays?|reverse[ _-]?mount|mouse[ _-]?
 # words in a DESCRIPTION (free text, so narrower than NOT_CHIP: 'RF choke', 'current sense' and 'EMI filter' bead are
 # two-pad chips) that say the part has more than two terminals, whatever chip size its footprint column gives
 _COLOUR = r"(?:red|rd|green|gr?n|blue?|yellow|ylw|yel|amber|amb|orange|org|orn|white|wht|[RGBYW])"
+_HUE = r"(?:red|green|blue|yellow|amber|orange|white|emerald)"
 MULTI_WORD = re.compile(
-    r"(?<![A-Za-z])(RGB[WA]?|arrays?|arr|networks?|res[ _-]?nets?|r[ _-]?(?:nets?|packs?)|common[ _-]?mode|CMC|kelvin|"
+    r"(?<![A-Za-z])(RGB[WA]?|(?<!Beads, Chips & )arrays?|arr|networks?|res[ _-]?nets?|r[ _-]?(?:nets?|packs?)|common[ _-]?mode|CMC|kelvin|"
     r"balun|transformer|feed[ _-]?thr(?:ough|u)|coupled|bifilar|X2Y|quad|dual|triple|pairs?|bussed|isolated|convex|"
     r"concave|dividers?|trimmers?|trim[ _-]?pots?|potentiometers?|pot(?=[ ]\d)|addressable|common[ _-]?(?:cathode|anode)|"
     r"(?:T|pi|LC|RC|line)[ _-]?filters?|"
@@ -166,10 +167,14 @@ MULTI_WORD = re.compile(
     r"|(?<![\d.A-Za-z])[2-9][ ]?x[ ]?(?=\d+(?:\.\d+)?[ ]?(?:[kMR]|ohm|\u03a9|[pnu\u00b5\u03bc]F|[nu\u00b5\u03bcm]H)(?![a-z])|0[1-9]\d\d(?!\d))"
     r"|(?<![\d.A-Za-z-])[3-9]-?(?:SMD|PLCC)(?![a-z0-9])"       # DigiKey's pad count: 'LED RGB DIFFUSED 4SMD', '4PLCC'
     # two colours on one LED: 'red/green', 'GRN/RED', 'R+G', 'R/G/B' ('YLW-GRN' is one colour, yellow-green)
-    rf"|(?<![A-Za-z0-9]){_COLOUR}[ ]?[/+&][ ]?{_COLOUR}(?![A-Za-z0-9])", re.I)
+    rf"|(?<![A-Za-z0-9]){_COLOUR}[ ]?[/+&][ ]?{_COLOUR}(?![A-Za-z0-9])"
+    # a list of them (DigiKey's 'Green, Red 572nm Green, 631nm Red LED', LCSC's 'Emerald,Red'), and red beside green or
+    # blue ('LED Red Green 2V'), which is no one colour's name as 'Emerald Green' and 'orange red' are
+    rf"|(?<![A-Za-z0-9])(?P<hue>{_HUE})(?:[ ]?,[ ]?|[ ]and[ ])(?!(?P=hue)){_HUE}(?![A-Za-z0-9])"
+    r"|(?<![A-Za-z0-9])(?:red[ -](?:green|blue)|(?:green|blue)[ -]red)(?![A-Za-z0-9])", re.I)
 # words in a description that name another land than the plain chip of the size code: an LED mounted through a hole
 # in the board or shining sideways sits on its own land
-DESC_LAND = re.compile(r"(?<![A-Za-z])(reverse[ _-]?(?:mount\w*|gull\w*)|side[ _-]?(?:view\w*|emit\w*|look\w*|fir\w*)|"
+DESC_LAND = re.compile(r"(?<![A-Za-z])(rev(?:erse)?[ ._-]*(?:mount\w*|mnt|gull\w*)|side[ _-]?(?:view\w*|emit\w*|look\w*|fir\w*)|"
                        r"right[ _-]?angled?|R/A)(?![a-z])", re.I)
 # words that say a capacitor has a + side (tantalum, polymer, aluminium, niobium, electrolytic), in any maker's or
 # distributor's wording ('CAP TANT', 'CAP ALUM POLY'); 'non-polarized' / 'unpolarized' / 'bipolar' say the opposite

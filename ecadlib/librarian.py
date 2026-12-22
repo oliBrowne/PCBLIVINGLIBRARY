@@ -1362,6 +1362,24 @@ def land_text_clash(st, item, ln):
     return None
 
 
+def mounting_clash(st, item, ln, row):
+    """'footprint: ...' when a part got the plain chip land of its size (from any source: KiCad's library reads no
+    description) and the BOM or the part search calls it side-looking or reverse-mount ('LED GREEN CLEAR 0603 R/A SMD'):
+    such a part has a land of its own."""
+    from . import stdparts as SP
+    fp = st.get("footprint") or {}
+    built = str(fp.get("origin") or fp.get("source") or "").split(":")[-1]
+    if not re.fullmatch(r"(?:R|C|L|D|LED|Fuse)_\d{4,5}_\d{4}Metric(?:_Pad[\d.x]+mm_HandSolder)?", built):
+        return None
+    for where, text in (("BOM description", ln.get("description")), ("BOM description", item.get("description")),
+                        ("BOM value", ln.get("value")), ("part search description", (row or {}).get("src_description"))):
+        said = SP.DESC_LAND.search(str(text or ""))
+        if said:
+            return (f"footprint: the land built is the plain {built} but the {where} says {said.group(0)!r}: such a part "
+                    "has a land of its own, compare it with the datasheet")
+    return None
+
+
 def _clashes(st, item, ln, row, kind):
     """Every source-clash note for a built part; a check that fails on an odd line holds the part (never stops the
     run)."""
@@ -1370,6 +1388,7 @@ def _clashes(st, item, ln, row, kind):
                           ("land kind", land_kind_clash, (st, item)), ("part kind", kind_clash, (item, ln)),
                           ("symbol kind", symbol_clash, (st, row)),
                           ("land size", land_text_clash, (st, item, ln)),
+                          ("mounting", mounting_clash, (st, item, ln, row)),
                           ("value", value_clash, (item, ln, row)), ("maker", maker_clash, (ln, row))):
         try:
             out.append(f(*args))
@@ -5765,6 +5784,22 @@ def pad_table_problems(spec):
                                            if m.startswith("no pad numbered 1") and names else "") for m in errs]
 
 
+def _searched(row):
+    """What the holds and the Library Ref read of the part search's answer in a triage row; {} when it gave none."""
+    return {k: row[k] for k in ("src_description", "src_package", "src_package_from", "src_package_device",
+                                "src_manufacturer", "src_makers", "src_several") if row.get(k)}
+
+
+def _last_answer(st, row):
+    """The row a finished part is looked at with. When this run's part search has no words for the part (it failed, or
+    lists it no more), those of the last run that had some, kept in the part's state: a search that failed never takes
+    back a hold an earlier answer raised, nor renames a released part."""
+    if not row.get("src_description"):
+        row = {**row, **(st.get("searched") or {})}
+    st["searched"] = _searched(row)
+    return row
+
+
 def _fingerprint(item, ln, row):
     return json.dumps([item["symbol"]["ref"], item["footprint"]["ref"], ln.get("mpn"), ln.get("lcsc"), ln.get("value"),
                        ln.get("footprint"), ln.get("datasheet"), row.get("local_symbol"), row.get("local_footprint")])
@@ -6328,16 +6363,21 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
         own_symbol_ref(it, ln, str(row.get("src_description") or ""))   # before a resumed part is skipped: the same
         #                                                                 Library Ref as when built
         redo = (refresh is not None and (not refresh or it["name"] in refresh)) or it["name"] in owed
-        stale = bool(st) and (old.get(it["name"]) or {}).get("status") == "held" and not _built_now(st, rules)
+        held = bool(st) and (old.get(it["name"]) or {}).get("status") == "held"
+        answered = held and st.get("searched") == {} and bool(_searched(row))   # built while the part search failed
+        stale = held and not _built_now(st, rules) or answered
         if stale and st.get("key") == fpr and _done(st, out) and not redo:
             bw = st.get("built_with") or {}
-            why = (f"built by ecadlib {bw['ecadlib']}" if bw.get("ecadlib") and bw["ecadlib"] != __version__ else
+            why = ("built with no answer from the part search, which has one now" if answered else
+                   f"built by ecadlib {bw['ecadlib']}" if bw.get("ecadlib") and bw["ecadlib"] != __version__ else
                    "built with other rules" if st.get("build_rev") == BUILD_REV else "built by an older ecadlib")
             log(f"  {it['name']}: held, {why}: built again, so its models, fields and release check are this version's")
         if st and st.get("key") == fpr and _done(st, out) and not redo and not stale and not FS.unchecked_share(st.get("footprint")):
-            st["skipped"] = True
-            if Path(st["symbol"]["file"]).stem == AL.file_stem(ref):   # (a bead only the part search names, drawn as a
-                it["symbol"]["ref"] = ref                    # coil by an older ecadlib: its Library Ref stays its file's)
+            st["skipped"], row = True, _last_answer(st, row)
+            own_symbol_ref(it, ln, str(row.get("src_description") or ""))
+            if it["symbol"]["ref"] == FERRITE_SYMBOL and Path(st["symbol"]["file"]).stem == AL.file_stem(ref) \
+                    and not Run.ferrite(it, ln):             # a bead only the part search names, drawn as a coil by an
+                it["symbol"]["ref"] = ref                    # older ecadlib: its Library Ref stays its file's
             for k in ("symbol", "footprint"):
                 r.written.setdefault(str(out / st[k]["file"]), st[k])
             # review 2026-12-06 (R3): the fingerprint leaves out the cells only the clash holds read (description,
@@ -6377,7 +6417,7 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
                 st = r.resolve(it, ln, row, keeps[it["name"]])
             st["key"], st["skipped"] = fpr, False
             LK.stamp_state(st, rec.take(it["name"]), rules)
-            st["build_rev"] = BUILD_REV
+            st["build_rev"], st["searched"] = BUILD_REV, _searched(row)
             state[it["name"]] = st
             if progress is not None:
                 gone = [k for k in ("symbol", "footprint") if not st.get(k)]

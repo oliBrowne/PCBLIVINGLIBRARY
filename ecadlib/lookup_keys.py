@@ -160,7 +160,7 @@ _KEY_REFUSED = {"mouser": re.compile(r"unique identifier|\bAPI[ _-]?key\b", re.I
 def refused(pid, err):
     """One sentence when a lookup's error says the service did not take the key, '' when it says anything else (a spent
     allowance, an outage). It repeats the HTTP status only: an error's own text can hold an address with the key in it."""
-    err, label = str(err or ""), guide(pid)["label"]
+    err, label = re.sub(r"\S*\?\S*", "", str(err or "")), guide(pid)["label"]   # no internet: 'url: /search?apiKey=***'
     m = re.fullmatch(r"(token request failed: )?HTTP (40[013])", err)
     if not (m and (m[1] or m[2] != "400")) and not (pid in _KEY_REFUSED and _KEY_REFUSED[pid].search(err)):
         return ""
