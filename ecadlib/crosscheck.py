@@ -21,8 +21,8 @@ read's own unresolved entries that are not advisory in "unresolved". With either
 checked standard land may be built in place of the read's pads (the librarian then asks built_from_read), and
 "self-checked" otherwise: the part waits for a person.
 
-Modes: off = nothing. auto (the default) = the standard table when the package is in it (and it compares at least two
-fields), otherwise the second read; only for parts whose footprint comes from this read. always = the second read for
+Modes: off = nothing. auto (the default) = the standard table when the BOM's or the part search's package is in it (and
+it compares at least two fields), otherwise the second read; only for parts whose footprint comes from this read. always = the second read for
 every datasheet part (also when the table matched, and when only the symbol is needed).
 
 Comparison is in code (compare()) with the tolerances in TOL: two numbers agree when they are within max(abs, rel x
@@ -36,7 +36,8 @@ the part's footprint is accepted and records "cross-checked" (status "agreed"); 
 no person's look only when its symbol is confirmed too (librarian.read_confirmed: the PDF's own pin table). A table entry found only by the read's OWN package name (the BOM names no package the table resolves) is not
 independent: it shows the read's numbers fit the read's name, which self_check already tests. That outcome is recorded
 as "self-checked" (status "self-checked"), is never counted as an agreement with a second source, and goes on the part's
-review items; auto mode does not add a paid second read for it (cross_check = "always" makes one). Disagree ->
+review items; auto mode then asks for the second read, which decides (2026-12-21: without it the part could only wait
+for a person). Disagree ->
 Held is raised: nothing is written to the library, both values go to the review (never averaged, never one picked).
 A check that could not be made (refusal, unparseable answer, nothing to compare) is recorded as "unchecked" and added
 to the part's review items; it does not hold the part."""
@@ -132,7 +133,8 @@ def critical(spec):
     out["pads_read"] = pads_read(spec)
     out["pad_layout"] = pad_layout(spec)
     out["blank_pads"] = None if out["pad_layout"] else pad_layout(spec, blank=True)    # pads the drawing gives no number
-    out["land_layout"] = land_layout(spec)
+    out["land_layout"] = land_pads(spec)
+    out["land_ep"] = all((spec.get("land") or {}).get(k) for k in ("ep_across", "ep_along")) if out["land_layout"] else False
     n = out["pin_count"]
     if out["package_type"] == "qfn" and n:                   # the rows as footprint_gen._qfn lays them out
         from . import footprint_gen as FG
@@ -214,9 +216,9 @@ def build_fields(spec):
     no second source was ever asked for it). Such a footprint is confirmed only when every one of them was compared
     (run / uncompared): a number the other source does not give is not compared, never agreed.
     The maker's whole lead land (footprint_gen.lead_land) replaces the IPC pads, so the terminal's size and the span it
-    stands on are not among them then (the build checks that land against the terminals). A two-terminal part's land,
-    and a gull-wing's with no foot read, is checked against nothing that way, so the pads themselves are the numbers to
-    compare ("pads": review 2026-12-22, an LED land read at 1.5 for 1.05 was released with nothing said). "body_axes":
+    stands on are not among them then: the pads themselves are ("pads"). The build checks that land against the
+    terminals only roughly (an LED land read at 1.5 for 1.05 and an SO-8's pad centre at 2.5 or 3.2 for 2.7 were
+    released with nothing said: 2026-12-22, MP2307DN). "body_axes":
     a no-lead body that would fit its pins turned a quarter too (body_axes_open). A plain pin header
     stands on its pitch and, where one is printed, its hole. [] for the builders that draw the pads a read lists (pad
     tables, BGA: pads_read and their own checks)."""
@@ -248,7 +250,7 @@ def build_fields(spec):
             out += (["body_length"] if nlr else []) + (["body_width"] if ntb else [])
             out += ["body_axes"] if t == "qfn" and body_axes_open(spec) else []
         out += list(TERMINAL)
-    elif t == "gullwing" and not has("terminal_length"):
+    else:
         out.append("pads")
     if isinstance(spec.get("exposed_pad"), dict) and spec["exposed_pad"]:
         out += ["ep_length", "ep_width"] + (["ep_land"] if ep_land_turned(spec) else [])
@@ -377,19 +379,6 @@ def _table_size(t):
     return len(pads) + sum(counts)
 
 
-def land_layout(spec):
-    """The pads built from the maker's whole lead land of a read (footprint_gen.lead_land), as pad_layout gives a pad
-    table's, to compare with the land drawing's pads a second read gives; None for a read without one."""
-    from . import footprint_gen as FG
-    if not isinstance(spec, dict) or spec.get("pad_table") or \
-            spec.get("package_type") not in ("chip", "molded", "gullwing", "qfn", "qfp"):
-        return None
-    try:
-        return built_layout(FG.build(spec)[0]) if FG.lead_land(spec) else None
-    except Exception:                                              # noqa: BLE001 -- a read that does not build
-        return None
-
-
 def pad_layout(spec, blank=False):
     """A pad table's pads as built (footprint_adv.table_layout: mm, KiCad frame, the view and axes applied, each pad's
     quarter-turn rotation applied to its size), centred on the pads' extent so two reads with other origins compare:
@@ -421,6 +410,41 @@ def pad_layout(spec, blank=False):
     x0 = (min(p["x"] - p["w"] / 2 for p in pads) + max(p["x"] + p["w"] / 2 for p in pads)) / 2
     y0 = (min(p["y"] - p["h"] / 2 for p in pads) + max(p["y"] + p["h"] / 2 for p in pads)) / 2
     return [(n, x - x0, y - y0, w, h) for n, x, y, w, h in out]
+
+
+LAND_BUILT = ("chip", "molded", "gullwing", "qfn", "qfp")   # the builders that size their pads from a maker's land block
+
+
+def _no_thermal(pads):
+    """The pads without the thermal one: the largest, over the package's middle, bigger than any other."""
+    if len(pads) < 3:
+        return pads
+    big = max(pads, key=lambda p: p[3] * p[4])
+    rest = [p for p in pads if p is not big]
+    over = abs(big[1]) < big[3] / 2 and abs(big[2]) < big[4] / 2
+    return rest if over and big[3] * big[4] > 1.5 * max(p[3] * p[4] for p in rest) else pads
+
+
+def _centred(pads):
+    x0 = (min(p[1] - p[3] / 2 for p in pads) + max(p[1] + p[3] / 2 for p in pads)) / 2
+    y0 = (min(p[2] - p[4] / 2 for p in pads) + max(p[2] + p[4] / 2 for p in pads)) / 2
+    return [(p[0], p[1] - x0, p[2] - y0, p[3], p[4]) for p in pads]
+
+
+def land_pads(spec):
+    """The pads footprint_gen builds from the read's maker land (pad length, width and centre), as pad_layout gives a
+    pad table's, or None: not such a read, or one that does not build. The thermal pad is in it only when the land
+    itself sizes it (else it is the package's exposed pad, which compare() checks as a size of the package)."""
+    from . import footprint_gen as FG
+    try:
+        if not FG.lead_land(spec) or spec.get("package_type") not in LAND_BUILT:
+            return None
+        pads = built_layout(FG.build(spec)[0])
+    except Exception:                                 # noqa: BLE001 -- does not build: there is nothing to compare
+        return None
+    if pads and not (spec["land"].get("ep_across") and spec["land"].get("ep_along")):
+        pads = _centred(_no_thermal(pads))
+    return pads
 
 
 def pads_alike(a, b, turns=(0, 1, 2, 3)):
@@ -983,6 +1007,8 @@ def compare(first, second, kind="read", tab_left_out=False):
     ours = first.get("pad_layout") or first.get("land_layout")
     if kind == "read" and ours:     # pads the read placed one by one (or by the maker's land), against the second read's
         theirs = second.get("pad_layout") or second.get("blank_pads")
+        if theirs and not first.get("pad_layout") and len(theirs) == len(ours) + 1:
+            theirs = _centred(_no_thermal(theirs))      # (a thermal pad the first read's land does not size)
         if theirs:
             # the pads turn with the body: a second read that gives the same body and the pads a quarter turn against
             # it agrees on neither land (one read has its copper across the body). Only a square body does not say
@@ -1001,6 +1027,8 @@ def compare(first, second, kind="read", tab_left_out=False):
                 put("pads", *pads_alike(ours, theirs, turns))
             else:
                 ok, a, b, how = pads_by_place(ours, theirs, turns, numbers_free(first, second))
+                if ok is None and not first.get("pad_layout") and first.get("package_type") in ("gullwing", "qfp"):
+                    ok, how = True, "the leads of its rows are numbered by the package, not by the land"
                 if ok is None:            # the same copper, but which pad is which pin was not compared: not confirmed
                     rec["not_compared"].append("pads")
                     rec["pads_unnumbered"] = True
@@ -1871,7 +1899,9 @@ def run(reader, job, res, model):
         out = {"mode": mode, "status": "skipped", "why": "the footprint comes from another source", "checks": []}
         if first_pins:                                # the symbol is still the read's own: its names are unchecked
             out["pins"] = "unchecked"
-        return out
+            if getattr(reader, "assistant", None) is not None:   # your assistant's look at the pinout drawing is the
+                out["reads_release"] = reads_mode(reader.cfg) == "release"   # second agreeing read here (2026-12-12's
+        return out                                    # rule was left out for a part that needs only its symbol)
     first = critical(res["spec"])
     first["polar"] = polar_part(job, res)
     checks = [against_table(first, n, where) for where, n in
@@ -1889,12 +1919,30 @@ def run(reader, job, res, model):
     land = land_printed(job, res)                     # a maker's two-pad land against its drawing's printed numbers
     if land:
         checks.append(land)
-    # the land drawing's pads are asked for where they are what a release would stand on: no standard land can be built
-    if {"pads", "body_axes"} & set(first["build"]) and not standard_possible(job, res, first_pins, reader):
+    # an entry the read's own package name picked can hold the part but never release it (DS-13): with nothing else to
+    # confirm the read, the second read is asked, or the part could only ever wait for a person (2026-12-21)
+    settled = [c for c in strong if c["status"] != "agreed" or not _self(c)] or \
+        strong and [c for c in checks if c["status"] == "disagreed"]           # held already: nothing more to ask
+    # pads sized by the maker's own land stand on numbers no table and no package dimension checks, and a body that fits
+    # its pins both ways round on none: unless the drawing's printed numbers confirmed them, or a checked standard land
+    # can be built in their place, the second read is asked to copy the land drawing too, and without its agreement the
+    # part waits (uncompared; audit 2026-12-21, DS1: a pad centre read at twice its value was released)
+    unread_land = bool({"pads", "body_axes"} & set(first["build"])) and not any(c["status"] == "disagreed" for c in checks) \
+        and not (land and land["status"] == "agreed") and not standard_possible(job, res, first_pins, reader)
+    if unread_land:
         first["ask_pads"] = True
     # a table has the package's common numbering, not the maker's: a read that placed its pins is always read again
-    if mode == "always" or not strong and not (land and land["status"] == "agreed") or first.get("sides"):
-        checks.append(second_read(reader, job, first, first_pins, model, **({"own_only": True} if filed else {})))
+    if mode == "always" or not settled and not (land and land["status"] == "agreed") or first.get("sides") or unread_land:
+        from . import datasheet as D
+        try:
+            checks.append(second_read(reader, job, first, first_pins, model, **({"own_only": True} if filed else {})))
+        except D.DatasheetError as e:
+            # the API gave no answer: the part is retried next run. Not when a table entry agreed with the read: the
+            # part is then built and waits for a person, as "self-checked", the way it did without a second read
+            if mode == "always" or not strong or first.get("sides"):
+                raise
+            checks.append({"source": "second read", "against": "second read", "status": "unchecked", "why": str(e)[:200],
+                           "compared": [], "agreed": [], "disagreed": [], "not_compared": []})
     # a table check too weak to stand alone (one field, e.g. only the pin count of a pad-table entry) can hold a part
     # but cannot accept it: when the second read could not be made, the part stays unchecked
     standard = _settle_turn(checks) or _settle_tab(checks, res["spec"], first_pins, job.get("package"))
@@ -2009,12 +2057,16 @@ def uncompared(first, checks):
     does a second read that gave every pad of that land. A standard table's rows run the package's own way round, so a
     table that agreed on the body settles the body's axes."""
     good = [c for c in checks if c["status"] == "agreed" and not c.get("same_pages") and not _self(c)]
-    if any(c.get("source") == "pdf land text" or "pads" in (c.get("agreed") or ()) for c in good):
+    if any(c.get("source") == "pdf land text" for c in good):
         return []                                     # (every pad as built, against the land drawing's own)
+    pads = any("pads" in (c.get("agreed") or ()) for c in good)
+    if pads and not first.get("land_layout") or pads and first.get("land_ep"):
+        return []
     seen = {f for c in good for f in c.get("compared") or ()} | {"pin_positions" for c in good if c.get("rows_agree")}
     if any(c.get("rows_agree") and {"body_length", "body_width"} <= set(c["agreed"]) and not c.get("turned") for c in good):
         seen.add("body_axes")
-    return [f for f in first.get("build") or () if f not in seen]
+    return [f for f in first.get("build") or () if f not in seen
+            and not (pads and f not in ("ep_length", "ep_width"))]     # (the land leaves the thermal pad to the package's)
 
 
 def standard_possible(job, res, pins=None, reader=None):

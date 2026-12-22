@@ -81,12 +81,12 @@ def test_a_wrong_led_land_disagrees_with_the_drawings_pads_and_the_right_one_is_
         assert confirmed(cc), cc
 
 
-def test_a_gullwing_land_with_no_foot_read_is_compared_too():
+def test_a_gullwing_land_is_compared_with_its_foot_read_or_not():
     so4 = {"package_type": "gullwing", "name": "SOP-4_4.4x4.1mm_P2.54mm", "pin_count": 4, "pitch": 2.54, "body_length": 4.1,
            "body_width": 4.4, "lead_span": r(6.7, 7.0, 7.3), "terminal_width": r(0.3, 0.4, 0.5), "unresolved": [],
            "land": {"pad_length": 1.5, "pad_width": 0.6, "pad_center": 3.175}}
     assert "pads" in CC.build_fields(so4)
-    assert "pads" not in CC.build_fields(dict(so4, terminal_length=r(0.4, 0.6, 0.8)))      # its foot bounds the land
+    assert "pads" in CC.build_fields(dict(so4, terminal_length=r(0.4, 0.6, 0.8)))     # (its foot bounds the land too loosely)
 
 
 # ---------------------------------------------------------------- a body turned a quarter against its pins
@@ -246,7 +246,7 @@ def test_a_type_word_alone_asks_for_the_lands_pads_and_they_decide():
             return message("custom", 4, dims, OSC_PINS, t if asks else None, rows)
         return one
     cc, asked = run(osc, OSC_PINS, answer(table(*pads)))
-    assert asked == [False, True] and confirmed(cc), cc
+    assert asked == [True] and confirmed(cc), cc                             # a maker's land: its pads are asked for at once
     assert any("a word only" in n for n in cc["checks"][0]["notes"]) and not cc["checks"][0].get("tie_breaks")
     swap = [({"1": "2", "2": "1"}.get(n, n), *p) for n, *p in pads]
     mirror = [(n, -x, y, w, h) for n, x, y, w, h in pads]

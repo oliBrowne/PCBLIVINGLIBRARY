@@ -972,10 +972,48 @@ def _against(t, k, got, pads, by, ep, pins, part, drawn, nets=None, blank=True):
     return {"status": "agreed", "column": k, "head": t["heads"][k]}
 
 
+def _titled_other(t, part, package):
+    """Is the table titled for another package or device than this part's, by name or by a maker's code ('Pin Functions:
+    DCK Package' for a DBV part, 'Pin Functions (TPS2042B and TPS2052B)' for a TPS2051B)? Where several number columns
+    name packages themselves, they say whose is whose and the title names them all."""
+    from . import pin_sources as PS
+    lines = [ln for ln in str(t["title"] or "").splitlines() if PS._PIN_TITLE.search(ln)]
+    if len(t["heads"]) > 1 and any(column_is(h, part, package) is not None for h in t["heads"]):
+        return False
+    return bool(lines) and bool(PS._list_heading(lines, part, package))
+
+
+def _contradicts(t, pins, part, package):
+    """A table that is not a whole table of these pins (it leaves out the no-connects, or lists more) and yet gives one of
+    their numbers the name of ANOTHER pin of the symbol, in the column that is this part's -> what it says, or None. It is
+    this part's own table as far as anyone can tell, and the read is another's (stress test 2026-12-22: the part's own
+    table without its NC pin was passed over, and the other package's table under it confirmed the read)."""
+    by = {}
+    for n, nm in pins:
+        by.setdefault(str(n).strip(), str(nm or "").strip())
+    names = [nm for nm in by.values() if nm]
+    printed = {PT.norm_name(s) for r in t["rows"] for s in _spelt(r)}
+    called = {PT.norm_name(nm) for nm in names if not PT.NC.match(nm)}
+    if 2 * len(called & printed) < len(called) or t["unclear"]:
+        return None
+    ks, _ = _own_columns(t, set(), package, part)
+    if len(ks) != 1:
+        return None
+    loose, col = PT.loose_names(pins), _column(t, ks[0])[0]
+    for n, nm in by.items():
+        row = _pick(col.get(n) or (), part) if col.get(n) else None
+        if not nm or row is None or same_name(nm, row, loose, names) or _some_functions(nm, row):
+            continue
+        said = {PT.norm_name(s) for s in _spelt(row)}
+        if any(PT.norm_name(o) in said for m, o in by.items() if m != n and not PT.NC.match(o)):
+            return f"it gives pin {n} the name {_name_text(row)}, and the symbol has {nm} there"
+    return None
+
+
 def check(pdf_bytes, pins, part=None, package=(), blank=True, pin_count=None):
     """The PDF's ruled pin tables against a symbol's pins -> a verdict as pin_text.check gives it, or None when no
-    whole table of these pin numbers is found. 'agreed' only when a table agrees and no other whole table of the
-    same numbers says otherwise (one titled for other devices only is not asked)."""
+    whole table of these pin numbers is found. 'agreed' only when a table agrees and no other table of this part says
+    otherwise (one titled for another device or package is not asked)."""
     from . import pin_sources as PS
     if not pdf_bytes or len(pins or ()) < 3 or not [1 for _, nm in pins if str(nm or "").strip() and not PT.NC.match(str(nm))]:
         return None
@@ -986,7 +1024,7 @@ def check(pdf_bytes, pins, part=None, package=(), blank=True, pin_count=None):
     agreed, against, other = None, None, None
     for t in all_tables:
         titled = PT._titled_for(t["title"])
-        if part and titled and PT._others_only(t["title"], part):
+        if part and titled and PT._others_only(t["title"], part) or _titled_other(t, part, package):
             continue
         got = compare(t, pins, part, package, blank, pin_count=pin_count, drawn=lambda pairs: _drawn(pdf_bytes, pairs),
                       nets=lambda: pad_nets([*PT.page_texts(pdf_bytes).values(), *PS.visual_texts(pdf_bytes).values()],
@@ -995,6 +1033,8 @@ def check(pdf_bytes, pins, part=None, package=(), blank=True, pin_count=None):
             agreed = (t, got)
         elif got["status"] == "differs" and against is None:
             against = (t, got)
+        elif got["status"] == "other" and against is None and (said := _contradicts(t, pins, part, package)):
+            against = (t, dict(got, why=said))
         elif got.get("why") and other is None:
             other = (t, got)
     if against:

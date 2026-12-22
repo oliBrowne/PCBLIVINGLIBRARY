@@ -475,7 +475,7 @@ def test_a_run_again_shows_the_advice_for_the_folder_as_it_is_now():
     with tempfile.TemporaryDirectory() as d:
         TL.run(d, http=TB.PdfHTTP({}), bom=TL.BOM)            # no key: DSPART1 stays open
         f = Path(d) / "pdfs"
-        rules = {"datasheet": {"folder": str(f)}}
+        rules = {"datasheet": {"folder": str(f), "cross_check": "off"}}   # the first read is at issue here
         it, lines, shown, bad = run(d, rules)                  # the folder is not there yet
         assert len(lines) == 1 and shown[0]["fix"].startswith("Your datasheet folder (pdfs) does not exist"), (lines, shown)
         f.mkdir()                                              # made, and what the browser gave saved in it
