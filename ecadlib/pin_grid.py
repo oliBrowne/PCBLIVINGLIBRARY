@@ -440,8 +440,8 @@ def _column(t, k):
         n = numbers(r["nums"][k])
         if n and _ABSENT.match(" ".join(w["text"] for ln in r["name"] for w in ln)):
             continue                                   # 'Missing 2, 13': a lead left out of the package, for creepage
-        if n is None or _pad_words(r)[0]:
-            pads.append(r)
+        if n is None or _pad_words(r)[0] and (n or all(numbers(c) is not None for c in r["nums"])):
+            pads.append(r)                             # (a dash here and the pad under another column: that package's)
         for x in dict.fromkeys(n or ()):
             got.setdefault(x, []).append(r)
     return got, pads
@@ -513,6 +513,9 @@ def _signed_rail(name):
     return "+" if s in ("V+", "VS+", "+VS", "+V") else "-" if s in ("V-", "VS-", "-VS", "-V") else None
 
 
+_RESERVED = re.compile(r"(?i)^\W*(?:reserved|rsvd)")
+
+
 def same_name(want, row, loose, names, signed=True):
     """Is a symbol's pin name the row's? Letter for letter (norm_name), by its class where the symbol has one name of
     that class (loose), or a signed rail's other spelling. -> True / False"""
@@ -520,8 +523,8 @@ def same_name(want, row, loose, names, signed=True):
         got = PT.norm_name(s)
         if got == PT.norm_name(want) or got in PT.TERMINAL_ALT.get(PT.norm_name(want), ()):
             return True
-        if PT.NC.match(want) and PT._NC_ROW.match(s.strip(" .,;:")):
-            return True
+        if PT.NC.match(want) and PT._NC_ROW.match(s.strip(" .,;:")) and bool(_RESERVED.match(want)) == bool(_RESERVED.match(s)):
+            return True                                # ('NC' on a pin the sheet calls reserved is another statement)
         if PT.norm_name(want) in loose and PT.loose_class(want) and PT.loose_class(want) == PT.loose_class(got):
             return True
         if signed and _signed_rail(want) and _signed_rail(want) == _signed_rail(got) \
@@ -597,6 +600,9 @@ def _pad_is(ep, pads, pins):
     """Does one of a table's exposed-pad rows give the pad the symbol's name for it? The row's own name ('GND |
     PowerPAD', 'D | mb'); the symbol's name for the pad is itself a pad's ('EP'); or the row says the pad is connected
     to it ('Connect PowerPAD to GND plane') and to no other pin of the symbol."""
+    from .eval.score import active_low
+    if active_low(ep):
+        return False
     name = PT.norm_name(ep)
     others = {PT.norm_name(nm) for _, nm in pins} - {name}
     for r in pads:
@@ -620,13 +626,30 @@ _PINNISH = re.compile(r"(?i)\b(?:pins?|no|nos|number|balls?|bumps?|terminals?|le
 _NOT_PINS = re.compile(r"(?i)\b(?:notes?|bytes?|bits?|min|max|typ|units?|address|value|qty)\b")
 
 
-def _own_columns(t, want, package):
+def _device_head(head, part):
+    """Does a column's heading name devices: True (this part among them: 'TPS2051B', "'F320" of C8051F320), False
+    (others only), None (no device named, or the part is not known)."""
+    p = re.sub(r"[^A-Z0-9]", "", str(part or "").upper())
+    said = {t.upper() for t in re.findall(r"(?<![A-Za-z0-9\-])[A-Za-z]{1,8}\d{2,}[A-Za-z0-9]*", head)
+            if not PT._family(t) and not PT.package_words(t) and not PT._PACKAGE_COUNT.match(t.upper())}
+    if not p or not said:
+        return None
+    return any(re.sub(r"X+$", "", t) in p for t in said)
+
+
+def _own_columns(t, want, package, part=None):
     """The number columns of table t that may be this part's: ([k], a reason when none can be told). A column whose
     heading names neither pins nor a package holds something else's numbers."""
     mine = PT.package_families(package)
     heads = [{f for f in (PT._family(_NOTE.sub("", w)) for w in re.split(r"[\s,/()]+", h)) if f} for h in t["heads"]]
     if not any(heads) and (any(_NOT_PINS.search(h) for h in t["heads"]) or not any(_PINNISH.search(h) for h in t["heads"])):
         return [], ""
+    ours = [_device_head(h, part) for h in t["heads"]]
+    if False in ours:                                  # a column per device: only this part's
+        left = [k for k, o in enumerate(ours) if o] or [k for k, o in enumerate(ours) if o is None and len(ours) > 1]
+        same = [k for k in left if set(_column(t, k)[0]) == want]
+        return (same, "") if len(same) == 1 and (ours[same[0]] or heads[same[0]] & mine) else \
+            ([], "its number columns are headed for other devices")
     full = [k for k in range(len(heads)) if want <= set(_column(t, k)[0])]
     if len(heads) == 1:
         if mine and heads[0] and not heads[0] & mine:
@@ -673,7 +696,7 @@ def pad_nets(texts, pins):
     return out
 
 
-def compare(t, pins, part=None, package=(), blank=True, drawn=None, nets=None):
+def compare(t, pins, part=None, package=(), blank=True, drawn=None, nets=None, pin_count=None):
     """One table against the symbol: {'status': 'agreed' | 'differs' | 'other', ...}. 'other': not a whole table of
     these pins (another package's, a list of some of them): it says nothing. drawn: asked for the pairs a range of
     names was read to (_drawn)."""
@@ -689,10 +712,15 @@ def compare(t, pins, part=None, package=(), blank=True, drawn=None, nets=None):
     if 2 * len(called & printed) < len(called):
         return {"status": "other"}                     # few of the names: another device's, or no pin table at all
     ep = PT._ep_pin(list(dict.fromkeys(pins)))         # (a count may or may not have the pad in it)
+    if isinstance(pin_count, int) and len(by) not in (pin_count, pin_count + 1):
+        return {"status": "other"}                     # not the package's number of pins
+    families = PT.package_families(package)
+    if families and not any(re.search("BGA|CSP|LGA", f) for f in families) and not all(n.isdigit() for n in by):
+        return {"status": "other"}                     # balls on a package with none
     tries = [set(by)] + ([set(by) - {ep[0]}] if ep else [])
     why = ""
     for want in tries:
-        ks, said = _own_columns(t, want, package)
+        ks, said = _own_columns(t, want, package, part)
         why = why or said
         for k in ks:
             got, pads = _column(t, k)
@@ -700,7 +728,11 @@ def compare(t, pins, part=None, package=(), blank=True, drawn=None, nets=None):
                 continue
             if t["unclear"]:
                 return {"status": "differs", "why": "some of its rows cannot be told apart"}
-            return _against(t, k, got, pads, by, ep if want != set(by) else None, pins, part, drawn, nets)
+            pad = ep if want != set(by) else None
+            tab = lambda r: re.match(r"(?i)\W*(?:mb|mounting|tab)\b", r["nums"][k]) and PT.norm_name(_pad_words(r)[1]) in called
+            if not pad and not all(tab(r) for r in pads):                # (a D2PAK's tab is its pin 2: 'mb D' beside '2 D')
+                return {"status": "other", "why": "it prints an exposed pad, and the symbol has no pin for it"}
+            return _against(t, k, got, pads, by, pad, pins, part, drawn, nets)
     return {"status": "other", "why": why}
 
 
@@ -746,7 +778,7 @@ def _against(t, k, got, pads, by, ep, pins, part, drawn, nets=None):
     return {"status": "agreed", "column": k, "head": t["heads"][k]}
 
 
-def check(pdf_bytes, pins, part=None, package=(), blank=True):
+def check(pdf_bytes, pins, part=None, package=(), blank=True, pin_count=None):
     """The PDF's ruled pin tables against a symbol's pins -> a verdict as pin_text.check gives it, or None when no
     whole table of these pin numbers is found. 'agreed' only when a table agrees and no other whole table of the
     same numbers says otherwise (one titled for other devices only is not asked)."""
@@ -762,7 +794,7 @@ def check(pdf_bytes, pins, part=None, package=(), blank=True):
         titled = PT._titled_for(t["title"])
         if part and titled and PT._others_only(t["title"], part):
             continue
-        got = compare(t, pins, part, package, blank, drawn=lambda pairs: _drawn(pdf_bytes, pairs),
+        got = compare(t, pins, part, package, blank, pin_count=pin_count, drawn=lambda pairs: _drawn(pdf_bytes, pairs),
                       nets=lambda: pad_nets([*PT.page_texts(pdf_bytes).values(), *PS.visual_texts(pdf_bytes).values()],
                                             [(str(n).strip(), str(nm or "")) for n, nm in pins]))
         if got["status"] == "agreed" and agreed is None:

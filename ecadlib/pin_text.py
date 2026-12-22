@@ -1847,10 +1847,10 @@ def check_pdf(pdf_bytes, pins, pin_count=None, part=None, package=(), blank=Fals
         return {"status": "unchecked", "why": "none of the part's datasheet links gave a PDF to check it against"}
     v = check(page_texts(pdf_bytes), pins, figures=page_figures(pdf_bytes), pin_count=pin_count, part=part,
               package=package, bars=lambda pages: bar_rows(pdf_bytes, pages), blank=blank)
-    return by_lines(pdf_bytes, v, pins, part, package, blank)
+    return by_lines(pdf_bytes, v, pins, part, package, blank, pin_count)
 
 
-def by_lines(pdf_bytes, v, pins, part=None, package=(), blank=False):
+def by_lines(pdf_bytes, v, pins, part=None, package=(), blank=False, pin_count=None):
     """A text verdict `v` and what the pin table says read by its ruled lines (ecadlib.pin_grid): that reader is asked
     when the text settled nothing and has no doubt, or doubts only which number column is this part's (check's
     'columns'): there its agreement counts when it stands on that same table's page, with the column picked. Its own
@@ -1858,7 +1858,7 @@ def by_lines(pdf_bytes, v, pins, part=None, package=(), blank=False):
     if v.get("status") != "unchecked" or v.get("doubt") and not v.get("columns"):
         return v
     from . import pin_grid
-    w = pin_grid.check(pdf_bytes, pins, part, package, blank)
+    w = pin_grid.check(pdf_bytes, pins, part, package, blank, pin_count)
     if not w or w["status"] == "agreed" and v.get("columns") and v.get("page") not in w["pages"]:
         return v
     if w["status"] == "agreed" or w.get("doubt") and not v.get("doubt"):
