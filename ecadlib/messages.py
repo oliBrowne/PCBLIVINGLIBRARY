@@ -683,6 +683,11 @@ CODES = {
                                 "Open the PDF and check it names this part and its package, then release it anyway if "
                                 "it does.",
                                 [r"datasheet: a person confirms the PDF read is this part's \((?P<why>.+)\)"]),
+    "datasheet.read_doubted": ("The {which} read of the datasheet doubts itself: \u201c{said}\u201d.",
+                               "Open the PDF there and check the sheet is this part's and that its package, pins and pads "
+                               "are as built. Then release it anyway, or fix the read.",
+                               [r'the (?P<which>first|second) datasheet read says of itself: "(?P<said>.+)": check it is this '
+                                r"part's package, pins and pads"]),
     "datasheet.assistant_read": ("Your assistant read this datasheet, so its own review cannot release the part: a person "
                                  "compares the read with the PDF.",
                                  "Open the PDF beside the symbol and footprint and compare them, then release it anyway if "

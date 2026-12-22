@@ -5210,9 +5210,10 @@ class Run:
             said = "; ".join(f"{d.get('field')}: read {d.get('first')}, second read {d.get('second')}"
                              for d in (rec.get("disagreed") or ())[:2]) or rec.get("why") or "it gave no pad to compare"
             return stay(f"a second read did not confirm it pad by pad ({str(said)[:200]})")
-        if rec.get("tie_breaks") or rec.get("embedded_instructions"):     # what holds any other read (UNSURE_READ)
-            return stay("its second read " + ("set a difference aside" if rec.get("tie_breaks") else
-                                              "found instruction-like text in the PDF"))
+        if rec.get("tie_breaks") or rec.get("embedded_instructions") or rec.get("doubts"):   # what holds any other read
+            return stay("its second read " + ("set a difference aside" if rec.get("tie_breaks") else       # (UNSURE_READ)
+                                              "found instruction-like text in the PDF" if rec.get("embedded_instructions")
+                                              else "doubts itself"))
         old, key = fp["source"], str(self.out / fp["file"]) if fp.get("file") else None
         try:
             h = F.dim(spec["height_max"])[2] if spec.get("height_max") else None
@@ -5604,8 +5605,13 @@ class Run:
                                 "see datasheet/*.review.md"
                                 + (f" ({len(res['needs_review'])} items flagged)" if res["needs_review"] else ""))
             filed = [str(r) for r in res.get("needs_review") or () if pinout_file(r)]
+            doubted = [str(r) for r in res.get("needs_review") or () if HL.code_of(r) in HL.DOUBTED
+                       and (HL.code_of(r) != "ds.pads_doubted" or "footprint" in got)]
             unsure = [str(r) for r in res.get("needs_review") or ()
-                      if not_this_part(r) and not WORD_ONLY.search(str(r)) and str(r) not in filed]
+                      if not_this_part(r) and not WORD_ONLY.search(str(r)) and str(r) not in filed
+                      and HL.code_of(r) not in HL.DOUBTED]
+            if doubted:                               # in the read's own words: a person settles it at a glance
+                st["verify"].append(f"datasheet: {doubted[0]}")
             if unsure:                                # review 2026-11-25 (r1 F2): a PDF that may be another part's is a
                 st["verify"].append(f"datasheet: a person confirms the PDF read is this part's ({unsure[0][:160]})")
                 # person's to confirm, never the opt-in AI hold reviewer's (its LOOKS reads the line above only)
@@ -7926,7 +7932,8 @@ def read_confirmed(res, job, got, drawn=None, plain=None):
       symbol     every named pin agrees, in one column of one table, with the PDF's own text layer (ecadlib.pin_text,
                  and ecadlib.pin_sources' further ways of reading that text)
     and no review item says the PDF or its drawing may not be this part's (UNSURE_READ)."""
-    if not got or any(unsure_read(r) and not WORD_ONLY.fullmatch(str(r)) for r in res.get("needs_review") or ()):
+    if not got or any(unsure_read(r) and not WORD_ONLY.fullmatch(str(r)) for r in res.get("needs_review") or ()
+                      if HL.code_of(r) != "ds.pads_doubted" or "footprint" in got):   # (pads of another source: no doubt)
         return None
     why = []
     if "footprint" in got or any(g.startswith("footprint") for g in got):

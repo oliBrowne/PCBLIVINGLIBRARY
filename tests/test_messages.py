@@ -175,6 +175,8 @@ EXAMPLES = {
                                  "3 K, second read 1 K, 3 A): check the symbol and the pads against the datasheet",
     "datasheet.not_this_part": "datasheet: a person confirms the PDF read is this part's (the datasheet does not seem to "
                                "name this part)",
+    "datasheet.read_doubted": 'datasheet: the first datasheet read says of itself: "Pad sizes estimated from the body.": check '
+                              "it is this part's package, pins and pads",
     "datasheet.assistant_read": "datasheet: a person compares this read with the PDF (your assistant read it, so its own "
                                 "review is not an independent check)",
     "datasheet.maker_land_waiting": "maker land: waiting for your assistant's second read: Q1-check-abc (see READ_ME.md "
@@ -529,7 +531,7 @@ def test_every_parity_field_has_a_specific_code():
 
 
 NOTE_SITES = {   # file -> number of places that append a review / verify note (each has an EXAMPLES entry above)
-    "librarian.py": 54, "datasheet.py": 13,
+    "librarian.py": 55, "datasheet.py": 13,
 }
 
 

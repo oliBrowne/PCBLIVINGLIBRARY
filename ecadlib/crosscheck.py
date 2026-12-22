@@ -1929,6 +1929,9 @@ def second_read(reader, job, first, first_pins, model, own_only=False, scope="re
     rec.update(got, pages=note, via=via)
     if instr:
         rec["embedded_instructions"] = instr[:5]
+    doubts = _doubts(msg, job["part"])
+    if doubts:                                        # (DS4: "value from memory", "for a different part": no number
+        rec["doubts"] = doubts                        # differs, so nothing else sees it: datasheet.Reader._result)
     if not pads and first.get("land_pads") and [d["field"] for d in rec["disagreed"]] == ["package_type"]:
         # only the package type's word differs, on a read built from the maker's whole land: the land drawing's pads
         # decide whether the word builds anything (ASE-16.000MHZ: qfn against custom), so they are asked for
@@ -1940,6 +1943,13 @@ def second_read(reader, job, first, first_pins, model, own_only=False, scope="re
     if rec.get("status") == "disagreed":
         keep_disagreed(reader, job, key, scope)
     return rec
+
+
+def _doubts(msg, part):
+    """What a second read's answer says against itself (ds_route.read_doubts): its notes, if it has any, and unresolved."""
+    from . import datasheet as D, ds_route as DR
+    ext = json.loads(D.message_text(msg))             # (parse() has read it: an answer of the wrong shape is refused there)
+    return DR.read_doubts(ext.get("notes") or [], (ext.get("package") or {}).get("unresolved"), part)
 
 
 def _text_of(msg):

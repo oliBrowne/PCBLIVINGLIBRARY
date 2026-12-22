@@ -20,7 +20,7 @@ and the Haiku 5.5 long-prompt tier listed here."""
 import argparse, datetime, io, json, math, re, sys
 from pathlib import Path
 
-from .holds import HARD, NO_EP, TOO_FAR, code_of
+from .holds import DOUBTED, HARD, NO_EP, TOO_FAR, code_of
 
 # Cache reads where the model table gives a price that is not 0.1x input; Haiku 5.5 is dearer above 100K prompt tokens.
 CACHE_READ = {"claude-opus-5-6": 0.20, "claude-opus-5-5": 0.20, "claude-sonnet-5-5": 0.20, "claude-sonnet-5-6": 0.10,
@@ -1838,12 +1838,102 @@ def open_unresolved(spec):
     return out
 
 
+# What a read says against itself, in its notes and unresolved entries (read_doubt; audit 2026-12-22, REL-6, DS4: "the
+# requested part does not appear in this datasheet", "the pad sizes were estimated from the body" went to the side file,
+# and the part was released on that read). Measured on the 495 first and second reads of the saved pool: 11 speak, each of
+# them a true doubt, none of them on a part that was released. The words are kinds of doubt, never a part's.
+_SHEET = r"(?:data[ -]?sheets?|documents?|pdfs?|(?:spec(?:ification)? )?sheets?|catalog(?:ue)?s?)"
+_DRAWN = r"(?:drawings?|outlines?|pages?|tables?|figures?|lands?(?: patterns?)?|pin ?outs?|pin tables?)"
+_PART = r"(?:part numbers?|parts?|mpns?|devices?|products?|components?|types?|variants?|order(?:ing|able)? (?:codes?|numbers?)|suffix)(?!['\u2019]s)\b"
+_KIND = r"(?:parts?|devices?|products?|components?|packages?|variants?|versions?|series|famil(?:y|ies)|types?|makers?|manufacturers?|vendors?)"
+_ANOTHER = rf"(?:(?:only|that of|for|of|from) )*(?:(?:an?|the|some) )?(?:different|(?:an)?other|wrong|similar|related|sister|sibling|newer|older)\b[^.;,]{{0,40}}?\b{_KIND}\b"
+_NO = r"(?:not|never|(?:do|does|is|are|was|could|can)n['\u2019]t|cannot)"
+#   the sheet, or the drawing it used, is another part's; or the part asked for is not in it
+NOT_ITS_SHEET = re.compile(
+    rf"\bwrong (?:{_SHEET}|{_DRAWN}|{_KIND})\b|\bnot the (?:requested|ordered)\b|\bno {_SHEET} (?:for|of) (?:this|the) {_PART}"
+    rf"|\b{_SHEET}\b[^.;]{{0,60}}?\b(?:is|are|was|covers|describes|belongs to|for|of|from) {_ANOTHER}"
+    rf"|\b(?:this|the(?: only)?) {_DRAWN}(?: used)? (?:is|are|was|shows?|belongs? to|covers?) {_ANOTHER}"
+    rf"|\bnot (?:the|this|a) (?:requested )?(?:part|device|product|component)(?:['\u2019]s)? (?:own )?{_SHEET}\b|\bnot the {_SHEET} (?:of|for)\b"
+    rf"|\b{_SHEET}\b[^.;,]{{0,30}}?\b{_NO} (?:apply|applicable|belong|correspond|match|for (?:this|the requested) {_PART})"
+    rf"|\b(?:requested|exact|full|ordered|this|the) {_PART}[^.;]{{0,60}}?\b{_NO}(?: \w+){{0,2}}? (?:appear\w*|listed|named|mentioned|found|covered|included|contained|present|decoded|identified|in (?:it|(?:the|this|any) (?:\w+ ){{0,3}}?(?:table|list|{_SHEET})))\b"
+    rf"|\b(?:does not|doesn['\u2019]t|do not|don['\u2019]t) (?:name|list|mention|cover|contain|include|describe|show)(?: (?:the|this))?(?: (?:requested|exact|full|ordered))? {_PART}"
+    rf"|\b(?:no|none of the) {_DRAWN}[^.;,]{{0,20}}? (?:names?|lists?|mentions?|covers?|shows?) (?:the|this)(?: (?:requested|exact))? {_PART}"
+    rf"|\b(?:instead of|rather than) (?:for )?(?:this|the requested) {_PART}", re.I)
+#   which package, variant or drawing is this part's is not known
+WHICH_UNKNOWN = re.compile(
+    r"\b(?:cannot|can ?not|could not|can['\u2019]t|couldn['\u2019]t)\b[^.;,]{0,30}?\b(?:match(?:ed)?|tell|told|determined?|decided?|identif(?:y|ied)|confirm(?:ed)?|verif(?:y|ied))\b"
+    r"|\b(?:unclear|unknown|not (?:clear|known|stated|said|sure|certain)|ambiguous)\b[^.;,]{0,20}? (?:which|what|whether)\b"
+    r"|\bwhich\b[^.;,]{0,60}?\b(?:unclear|unknown|not (?:clear|known|stated|said))\b", re.I)
+_CHOICE = re.compile(r"\b(?:packages?|variants?|versions?|suffix|codes?|part numbers?|outlines?|drawings?|land patterns?|pin ?outs?|pins? 1|polarity)\b", re.I)
+#   a value it made up or could not read; one it took for granted (that only of the pads, the pins or the package by name)
+MADE_UP = re.compile(r"\bguess(?:ed|es|work|ing)?\b|\bestimat(?:ed?|es|ions?|ing)\b|\bfrom (?:my |general |prior )?(?:memory|knowledge|experience)\b|\beye-?ball\w*"
+                     r"|\bscaled (?:from|off)\b|\bmeasured (?:off|from|on|in) the (?:drawing|picture|image|figure|page|scan)\b|\b(?:low|no|little) confidence\b"
+                     r"|\bnot (?:confident|certain|sure)\b|\bunsure\b|\buncertain\b|\b(?:not|un)[ -]?(?:clearly )?(?:readable|legible)\b|\billegible\b"
+                     r"|\b(?:cannot|can ?not|could not|can['\u2019]t|couldn['\u2019]t) (?:be )?(?:read|made out)\b|\bblurr(?:ed|y)\b", re.I)
+ASSUMED = re.compile(r"\bassum(?:ed|es|ing|ption)\b|\bpresum(?:ed|es|ably)\b|\binferred\b|\bdeduced\b|\bby analogy\b|\bprobably\b|\bpossibly\b"
+                     r"|\bapproximat(?:ed|ion)\b(?! (?:by|as|with)\b)", re.I)
+_ABOUT = (("pads", re.compile(r"\b(?:pads?|lands?|footprint|copper|holes?|drills?|terminals?|leads?|lead_span|pitch|electrodes?|exposed|tab)\b", re.I)),
+          ("pins", re.compile(r"\b(?:pins?|pin ?outs?|polarity|cathode|anode|numbering|rows?)\b", re.I)),
+          ("package", re.compile(r"\b(?:packages?|variants?|case|parts?|series|famil(?:y|ies)|devices?)\b", re.I)))
+#   ... and what is no doubt: a thing no pad and no pin stands on, where the middle of a symmetric outline sits, a value
+#   the maker estimates, a guess that was not made, a drawing that was not used
+_ASIDE = re.compile(r"\b(?:3-?d|height|thick(?:ness)?|weight|mass|markings?|tolerances?|courtyard|silk\w*|types?|descriptions?|colou?rs?|models?|life(?:time)?|"
+                    r"temperatures?|currents?|voltages?|power|inductance|capacitance|price|centred?|centered|symmetr\w*|middle)\b", re.I)
+_NOT_DONE = re.compile(r"\b(?:rather than|instead of|not|never|no|nothing(?: (?:is|was|has been))?|without|avoid\w*)\s+(?:\w+\s+){0,3}$", re.I)
+_BY_MAKER = re.compile(r"\s*(?:\w+\s+){0,2}?by (?:the )?(?:maker|manufacturer|vendor|supplier|datasheet)\b", re.I)
+_UNUSED = re.compile(r"\b(?:not (?:used|reported|taken|needed)|unused|ignored|skipped|left (?:out|blank|empty)|omitted|disregarded)\b", re.I)
+_SENTENCE = re.compile(r"(?<=[a-z0-9)\]'\"\u2019])[.!?]\s+(?=[A-Z(\"'\u2018\u201c])|;\s+|\n+")
+_CLAUSE = re.compile(r"(?<!\d),|,(?!\d)|[;:()]|\s-+\s|\b(?:and|but|so|because|since|while)\b", re.I)
+
+
+def read_doubt(text, part=None):
+    """The first sentence of a read's note or unresolved entry that doubts the read itself -> (what it is about: "part",
+    "package", "pins", "pads" or "any"; the sentence), or None. A doubt about this part's sheet, package, pins or pads
+    only: "3D height not given", "pin 5 is not connected", "the tolerance is estimated by the maker", "the drawing for the
+    8-pin variant was not used" and "left out rather than guessed" say none. part: its number, as the notes write it."""
+    own = "|".join(re.escape(w) for w in (str(part or ""), re.sub(r"[-/_ ].*$", "", str(part or ""))) if len(w) >= 4)
+    own = own and re.compile(r"(?:\b(?:(?:the |this )?(?:requested |exact )?(?:part|device)(?: number)? ))?(?<![A-Za-z0-9])(?:" + own
+                             + r")(?![A-Za-z0-9])", re.I)
+    for said in filter(None, _SENTENCE.split(" ".join(str(text or "").split()))):
+        s = own.sub("this part", said) if own else said    # ("the requested part XYZ500 does not": 'this part does not')
+        quote = lambda m: said if len(said) < 240 else "..." + said[max(0, m.start() - 90):m.end() + 140] + "..."
+        unused = _UNUSED.search(s)
+        m = NOT_ITS_SHEET.search(s)
+        if m and not unused:
+            return "part", quote(m)
+        m = WHICH_UNKNOWN.search(s)
+        if m and _CHOICE.search(s) and not unused:
+            return "package", quote(m)
+        cuts = [c.start() for c in _CLAUSE.finditer(s)]
+        for words in (MADE_UP, ASSUMED):
+            for m in words.finditer(s):
+                if _NOT_DONE.search(s[:m.start()]) or _BY_MAKER.match(s[m.end():]):
+                    continue
+                clause = s[max([c for c in cuts if c < m.start()], default=0):min([c for c in cuts if c >= m.end()], default=len(s))]
+                for part_of in (clause, s):           # (what it is about: the clause's own words, else the sentence's)
+                    about = [k for k, rx in _ABOUT if rx.search(re.sub(r"(?i)\bpin (?:electrical )?types?\b", "types", part_of))]
+                    aside = _ASIDE.search(part_of)
+                    if about or aside:
+                        break
+                if words is ASSUMED and (aside or not about) or aside and not {"pads", "pins"} & set(about):
+                    continue
+                return about[0] if about else "any", quote(m)
+    return None
+
+
+def read_doubts(notes, unresolved, part=None):
+    """Every doubt a read's two lists hold (read_doubt) -> [(what it is about, the sentence)], the part's own first."""
+    said = [d for u in [*(notes if isinstance(notes, list) else [notes]), *(unresolved if isinstance(unresolved, list) else [])]
+            for d in [read_doubt(u, part)] if d]
+    return sorted(dict.fromkeys(said), key=lambda d: d[0] != "part")
+
+
 def assess(res):
     """-> (ok | incomplete | failed, reasons) from datasheet.process()'s spec and review list. The datasheet's own
     instruction-like words, quoted into the review, are never matched: a PDF that writes "implausible" or "no value
     printed" must not hold a right part or buy more reads."""
     from .datasheet import INJECTION
-    rev = [r for r in res.get("needs_review") or [] if not str(r).startswith(INJECTION)]
+    rev = [r for r in res.get("needs_review") or [] if not str(r).startswith(INJECTION) and code_of(r) not in DOUBTED]
     unres = [u for u in (res.get("spec") or {}).get("unresolved") or [] if unresolved_field(u) not in ADVISORY
              and named_field(u) != "keepout"]         # a keep-out area: more pages give it no size (KEEPOUT)
     inc = [f"unresolved: {', '.join(unres)}"] if unres else []

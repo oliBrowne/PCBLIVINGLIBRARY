@@ -577,6 +577,13 @@ row("footprint.polarity", POLAR, "the datasheet has its + on pad 2, KiCad's symb
     read={"pins": [TD.pin("1", "-", "passive"), TD.pin("2", "+", "passive", "right")]})
 row("verify.datasheet_read", QFN, "the read says that the sheet has two outlines",
     read={"package": {"unresolved": ["variant A or B: the sheet has two outlines"]}})
+DOUBTED = dict(also=["verify.datasheet_read"], note=["ds.read_doubted"])
+row("datasheet.read_doubted", QFN, "the read notes that the sheet is another part's", **DOUBTED,
+    read={"notes": ["The attached document is the XBK4317 data sheet; the requested part does not appear in it."]})
+row("datasheet.read_doubted", QFN, "the second read says that the sheet is another part's", **DOUBTED,
+    second={"package": {"unresolved": ["the datasheet is for a different part number"]}})
+row("datasheet.read_doubted", QFN, "the read notes that it estimated the pads", also=["verify.datasheet_read"], note=["ds.pads_doubted"],
+    read={"notes": ["The terminal sizes are not readable in the drawing and were estimated from the body."]})
 row("librarian.footprint_guess", NAMED, "KiCad's pads stand 0.2 mm further out than the datasheet's",
     lands=kicad_land("Package_SO:SOIC-8_ACME_XAM8002", (1.55, 0.6, 5.8), **SO8))
 row("librarian.footprint_guess", NAMED, "the datasheet that confirms KiCad's land does not name the part",

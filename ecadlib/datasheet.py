@@ -8186,6 +8186,13 @@ class Reader:
                                     for c in cc.get("checks") or [] for t in c.get("tie_breaks") or []]
             res["needs_review"] += [coded("ds.injection", f"{INJECTION} (cross-check read): {q[:200]!r}")
                                     for c in cc.get("checks") or [] for q in c.get("embedded_instructions") or []]
+        from . import ds_route as DR                  # what either read says against itself: held, quoted (REL-6, DS4)
+        said = [("first", d) for d in DR.read_doubts(ext.get("notes"), res["spec"].get("unresolved"), job["part"])] + \
+            [("second", d) for c in (cc or {}).get("checks") or () for d in c.get("doubts") or ()]
+        ruled = DR_rule_sized(res["spec"]) or standard_dip_holes(res["spec"])    # (KiCad's copper stands in: copper_invented)
+        said = [(about, f'the {which} datasheet read says of itself: "{s}": check it is this part\'s package, pins and pads')
+                for which, (about, s) in said if not (ruled and about == "pads" and COPPER_ADMITTED.search(s))]
+        res["needs_review"] += [coded("ds.pads_doubted", t) if a == "pads" else coded("ds.read_doubted", t) for a, t in said]
         write(res, self.dir)
         if cc and cc["status"] == "disagreed":
             e = CC.held(cc)
