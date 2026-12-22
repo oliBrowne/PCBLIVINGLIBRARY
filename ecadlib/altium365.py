@@ -1252,7 +1252,7 @@ def main(argv=None):
         print(f"{len(items)} components planned, {ready} with models, " + (f"{held} held, " if held else "")
               + f"{len(items) - ready - held} need Altium models -> {out}")
         if ready:                              # `ready` = the files are there; push checks them before it releases
-            print(f"  push runs the release check first; to see it now: ecadlib release-check {out}")
+            print(f"  push runs the release check first; to see it now: ecadlib release-check {shell_word(out)}")
         say_held([(f"{i['status']:<20} {i['folder']:<24} {i['name']:<28} sym={i['symbol']['ref']} fp={i['footprint']['ref']}",
                    i["name"], [], i.get("hold_reasons")) for i in items], out)
         return

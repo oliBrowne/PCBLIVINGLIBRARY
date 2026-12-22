@@ -84,8 +84,8 @@ def specs_from_pairs(pairs):
         for key, rx, parse in SPEC_RX:
             if not re.search(rx, n):
                 continue
-            if key == "package" and re.search(r"\bmm\b|metric", n):      # Mouser 'Case Code - mm: 0402' is 01005
-                break
+            if key == "package" and re.search(r"\bmm\b|metric|quantity|\bqty\b|multiple", n):   # Mouser 'Case Code - mm:
+                break                                                 # 0402' is 01005; Nexar 'Package Quantity' a count
             if key == "package" and str(val or "").strip():   # the text as the source wrote it ('8-SOIC (0.154", 3.90mm
                 text = str(val).strip()[:80]                  # Width)'): package_of reads chip codes only; DigiKey's
                 if "case" in n:                               # 'Package / Case' says more than 'Supplier Device Package'
