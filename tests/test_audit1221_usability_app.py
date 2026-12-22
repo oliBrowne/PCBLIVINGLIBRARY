@@ -465,6 +465,11 @@ def test_u12_a_key_is_never_printed_back(tmp_path):
             said = []
             rc, out, err = _run(UC.main, args, inp=lambda q: "sk-ant-x", out=said.append)
             assert rc == 2 and "SECRET" not in out + err + " ".join(said) and not UC.stored_names(), (args, rc, out, err, said)
+        for args in (["remove", "SECRET4f5a9c21d7e84b0a"], ["allow", "SECRET4f5a9c21d7e84b0a", "llm.corp.example"],
+                     ["allow", "SECRET4f5a9c21d7e84b0a", "llm.corp.example", "--remove"], ["allow", "CORP_LLM_KEY", "http://sk SECRET"]):
+            said = []
+            rc, out, err = _run(UC.main, args, out=said.append, confirm=lambda q: said.append(q) or "y")
+            assert rc and "SECRET" not in out + err + " ".join(said), (args, rc, out, err, said)
         rc, out, err = _run(UC.main, ["set", "ANTHROPIC_API_KEY"], inp=lambda q: "export ANTHROPIC_API_KEY=sk-ant-SECRET", out=said.append)
         assert rc == 2 and "space" in err and "SECRET" not in err and not UC.stored_names(), err
         assert _run(UC.main, ["set", "ANTHROPIC_API_KEY"], inp=lambda q: " sk-ant-x \n", out=said.append)[0] == 0   # blanks around it go

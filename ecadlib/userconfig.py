@@ -428,9 +428,12 @@ def _allow(a, out, confirm=None):
     shell cannot give it (they have $ECADLIB_KEY_HOSTS, which is theirs to set and shows in the script)."""
     from . import keyhosts as KH
     check_name(a.name)
+    # a word that neither looks like a variable's name nor is known as one may be the key itself: never printed
+    if not (re.fullmatch(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+", a.name) or known_name(a.name)[0] or a.name in os.environ):
+        raise ValueError("ecadlib knows no key of that name; store it first: ecadlib keys set NAME --own-name")
     host = KH.host_of(a.host)
     if not host:
-        raise ValueError(f"{a.host!r} is not a host name (give it as gateway.example.com, or the server's URL)")
+        raise ValueError("that is not a host name (give it as gateway.example.com, or the server's URL)")
     if a.remove:
         gone = KH.forget(a.name, host)
         out(f"{a.name} is no longer sent to {host}" if gone else f"{a.name} was not allowed for {host}")
@@ -505,7 +508,7 @@ def _keys(a, inp, out, confirm=None):
     if remove_key(a.name):
         out(f"removed {a.name}")
         return 0
-    out(f"{a.name} was not stored")
+    out("no key of that name is stored (`ecadlib keys list` shows the names)")      # (never the word typed)
     return 1
 
 
