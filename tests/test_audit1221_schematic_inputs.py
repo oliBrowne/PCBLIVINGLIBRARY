@@ -192,8 +192,13 @@ def test_a_part_that_is_not_fitted_is_held_for_its_part_number_field_too(tmp_pat
     two = "GRM31CR61A106KA01L, T491A106K010AT"                           # a ceramic and a tantalum in one field
     for text, says in ((two, "T491A106K010AT"), ("399-3685-1-ND", "the part number field holds")):
         _held(tmp_path, [part("C1", "10uF", C12, {"MPN": text}, dnp=True)], says, SCHEMATICS)
-    for text in ("", "N/A", "DNP", "(DNP)", "NF", "not fitted", "RC0603FR-0710KL", "RC0603FR-0710KL (DNP)", "RC0603FR-0710KL DNP"):
-        _ready(tmp_path, [part("R1", "10k", R06, {"MPN": text}, dnp=True)], ["RES-0603-10k"], SCHEMATICS)
+    for n, text in enumerate(("", "N/A", "DNP", "(DNP)", "NF", "not fitted", *["RC0603FR-0710KL" + s for s in ("", " (DNP)", " DNP")])):
+        (d := tmp_path / f"b{n}").mkdir()                                 # its own library: a changed line asks a person
+        _ready(d, [part("R1", "10k", R06, {"MPN": text}, dnp=True)], ["RES-0603-10k"], SCHEMATICS)
+        for plan in d.rglob("plan.json"):                                 # (the mark itself was written there: 'NF')
+            [i] = json.loads(plan.read_text(encoding="utf-8"))
+            number = {x["name"]: x["value"] for x in i["parameters"]}.get("Manufacturer Part Number", "")
+            assert number == text.split(" ")[0] * text.startswith("RC"), (text, number)
     as_schdoc(tmp_path, [part("C1", "10uF", C12, {"MPN": two}), part("R1", "10k", R06)], "main.SchDoc")
     p = _project(tmp_path, "main.SchDoc", extra="\n[ProjectVariant1]\nDescription=Lite\nVariationCount=2\n"
                  "Variation1=Designator=C1|UniqueId=\\UID00000|Kind=1\nVariation2=Designator=R1|UniqueId=\\UID00001|Kind=1\n")

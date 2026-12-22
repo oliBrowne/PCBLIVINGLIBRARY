@@ -1518,7 +1518,7 @@ def _reader_rows(p, lines, mapping):
         typed, now = _MPN_DNP.sub("", ln.get("mpn", "")), d.get("mpn", "")
         said = "the MPN cell" in str(d.get("bom_hold"))          # (_check_rows holds this cell: one sentence is enough)
         if (typed and norm_mpn(typed) != norm_mpn(now) and not said
-                and not (DNP_MARK.fullmatch(typed) or DNP_SHORT.fullmatch(typed))):
+                and not dnp_only(typed)):
             d["bom_hold"] = "; ".join(x for x in (d.get("bom_hold"), (
                 f"the part number field holds {typed[:80]!r}, which was read as {now!r}: put the maker's part number "
                 "alone in it" if now else
@@ -1706,7 +1706,7 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
                     d["lcsc"] = cells[pj]
                     mapping.setdefault("lcsc", f"{headers[pj]} (where {headers[nj]} is LCSC)")
                     break
-        if d.get("manufacturer") and placeholder_mpn(d["manufacturer"]) and not DNP_MARK.fullmatch(d["manufacturer"]):
+        if d.get("manufacturer") and placeholder_mpn(d["manufacturer"]) and not dnp_only(d["manufacturer"]):
             d.pop("manufacturer")                                 # 'ANY' / 'Generic' / 'N/A' names no maker
         if d.get("mpn") and maker_mpn:                            # 'Manufacturer/MPN': 'YAGEO RC0402FR-071KL'
             d["mpn"], mk, extra = _maker_and_mpn(d["mpn"])
@@ -1767,7 +1767,7 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
                     "typed into a date; type it again as text")
             note.append(hold)
             d["bom_hold"] = f"{d['bom_hold']}; {hold}" if d.get("bom_hold") else hold
-        if not shifted and not d.get("mpn_cell") and (not d.get("mpn") or placeholder_mpn(d["mpn"]) and not DNP_MARK.fullmatch(d["mpn"])):
+        if not shifted and not d.get("mpn_cell") and (not d.get("mpn") or placeholder_mpn(d["mpn"]) and not dnp_only(d["mpn"])):
             extra = _number_in_value(d)
             if extra:
                 note.append(extra)
@@ -1851,7 +1851,7 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
                                                                          # BOM's 'not fitted'
         if d.get("dnp"):                                                 # 'J3 | DNP | DNP | DNP | DNP': the mark in
             marks = [f for f in ("mpn", "value", "footprint", "manufacturer", "description", "libref", "lcsc")   # every
-                     if d.get(f) and (DNP_MARK.fullmatch(d[f].strip()) or DNP_SHORT.fullmatch(d[f].strip()))]   # cell
+                     if dnp_only(d.get(f))]                              # cell
             if marks and not any(d.get(f) for f in ("mpn", "value", "footprint", "manufacturer", "description",
                                                     "libref", "lcsc") if f not in marks):
                 for f in marks:                                          # names no part: a not-fitted place, not a
@@ -1970,7 +1970,7 @@ def _second_mpn(d, cells, alt):
     own = {t for t in re.split(r"[\s,;]+", str(d.get("designator") or "").upper()) if t}
     for jm, jf in alt:
         cand = SS.unquote(cells[jm]).strip() if jm < len(cells) else ""
-        if _not_a_part_number(cand) or no_part_number(cand) or DNP_MARK.fullmatch(cand) or cand.upper() in own:
+        if _not_a_part_number(cand) or no_part_number(cand) or cand.upper() in own:
             continue
         d["mpn"] = clean_part_number(cand)
         if jf is not None and jf < len(cells) and cells[jf]:
@@ -2557,7 +2557,7 @@ def _has_part_number(d):
     is itself a part number (an IC's 'STM32F103C8T6', a diode's '1N4148': part_numbers takes it as the MPN
     candidate), not a value with a rating or a size."""
     m = str(d.get("mpn") or "").strip()
-    if m and not placeholder_mpn(m) and not DNP_MARK.fullmatch(m) and not DNP_SHORT.fullmatch(m):
+    if m and not placeholder_mpn(m):
         return True
     v = str(d.get("value") or "").strip()
     return bool(len(v) >= 4 and parse_value(v) is None and re.search(r"[A-Za-z]", v) and re.search(r"\d", v)
@@ -2602,7 +2602,7 @@ def _unread_part_number(header, cell, taken=(), elsewhere=(), mouser=False, make
     pn_header = bool(_PN_HEADER.search(nh)) and not maker_only
     dist_header = bool(_DIST_HEADER.search(nh))
     mouser = mouser or "mouser" in nh
-    if placeholder_mpn(cell) or DNP_MARK.fullmatch(cell) or DNP_SHORT.fullmatch(cell) or cell.upper() in taken:
+    if placeholder_mpn(cell) or cell.upper() in taken:
         return None
     from .altium_project import is_vault_id
     if GENERIC_LIBREF.fullmatch(cell) and not re.search(r"\d{3}", cell) or KICAD_GENERIC.fullmatch(cell) or is_vault_id(cell):
@@ -2710,7 +2710,7 @@ def _part_number_shape(s):
         return False                                       # a height, '10uF/16V'
     if _package_word(s):
         return False                                       # a package or footprint name ('SOT-23', 'C_0603_1608Metric')
-    return not (_VALUE_ONLY.fullmatch(s) or _not_a_part_number(s) or DNP_MARK.fullmatch(s) or placeholder_mpn(s))
+    return not (_VALUE_ONLY.fullmatch(s) or _not_a_part_number(s) or placeholder_mpn(s))
 
 
 _WORDS_PN = re.compile(r"[A-Za-z][A-Za-z\-]*(?:\s+[A-Za-z][A-Za-z\-]*)+")
@@ -2950,6 +2950,12 @@ _FITTED_WORDS = re.compile(r"(fit|fitted|populated?|install(ed)?|place(d)?|mount
 _CLEAR_WORDS = re.compile(r"(|0|n|no|false|f|off)")
 
 
+def dnp_only(s):
+    """True when a cell holds nothing but the mark that the part is not fitted: 'DNP', '(DNP)', 'NF', 'not fitted'."""
+    s = str(s or "")
+    return bool(DNP_MARK.fullmatch(s.strip(" \t()[]")) or DNP_SHORT.fullmatch(s))
+
+
 def dnp_value(v):
     """True when a Value / Comment / MPN cell says the part is not fitted: 'DNP', '10k (DNF)', 'No Pop', 'NF', 'N/F'."""
     v = str(v or "")
@@ -2962,7 +2968,7 @@ def dnp_written(line):
     if dnp_value(line.get("value", "")):
         return "Value"
     m = str(line.get("mpn", "") or "").strip()
-    return "MPN" if m and (DNP_MARK.fullmatch(m) or DNP_SHORT.fullmatch(m)) else ""
+    return "MPN" if dnp_only(m) else ""
 
 
 def warn_dnp_written(designator, cell, flag_state="the DNP column is empty"):
@@ -3000,8 +3006,9 @@ PLACEHOLDER_MPN = re.compile(r"\s*(n/?a|none|tbd|tba|tbc|dnp|dnf|n\.?c\.?|generi
 
 
 def placeholder_mpn(s):
-    """True for an MPN cell that names no part ('N/A', 'TBD', 'Generic', '-'): two such cells are not the same part."""
-    return bool(PLACEHOLDER_MPN.fullmatch(str(s or "")))
+    """True for an MPN cell that names no part ('N/A', 'TBD', 'Generic', '-', 'not fitted'): two such cells are not the
+    same part."""
+    return bool(PLACEHOLDER_MPN.fullmatch(str(s or ""))) or dnp_only(s)
 
 
 # more of KiCad's generic symbol names with a digit in them ('USB_C_Receptacle_USB2.0', 'Conn_ARM_JTAG_SWD_10') and the
@@ -3070,7 +3077,7 @@ def drop_non_part_number(line):
     the word for its kind (stdparts.cell_hold; audit 2026-12-22: 'Tantalum' beside LibRef 'CAP' was a plain chip)."""
     cell = str(line.get("mpn") or "").strip()
     why = no_part_number(cell) if cell else ""
-    if not why or placeholder_mpn(cell) or DNP_MARK.search(cell) or DNP_SHORT.fullmatch(cell):
+    if not why or placeholder_mpn(cell) or DNP_MARK.search(cell):
         return ""
     line["mpn"] = ""
     word = bool(re.search(r"[^\W\d_]", cell)) and not _SHEET_ERROR.fullmatch(cell) and not _FILLER_WORD.fullmatch(cell)
