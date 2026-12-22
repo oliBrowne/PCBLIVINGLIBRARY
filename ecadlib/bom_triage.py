@@ -1076,6 +1076,16 @@ def _part_is_symbols(df, headers, mapping, columns=None):
     return sum(no_part_number(c) == GENERIC_SYMBOL_NAME for c in cells) >= max(2, 0.25 * len(cells))
 
 
+def _code_fits(number, line):
+    """A resistor's or capacitor's order number whose maker's code gives the value of the line and the size of its
+    footprint ('RC0603FR-0722KL' on a 22k 0603): the line's part number, not a schematic symbol's name."""
+    from . import mpn_decode as MD, stdparts as SP
+    code, value = MD.decode(number), str(line.get("value") or "")
+    return bool(code) and set(_part_kinds(line.get("designator", "")).values()) == {code["kind"][0]} \
+        and parse_value(value) is not None and not _values_differ(value, MD.value_text(code)) \
+        and SP.chip_size(str(line.get("footprint") or ""), strict=True) in (None, code["size"])
+
+
 def _part_designator_column(df, headers, mapping, columns=None):
     """The header of an unread column headed just 'Part' / 'Parts' whose cells are reference designators, when no
     column was read as the designator (EAGLE's CSV BOM puts 'Part' first and the maker part number in its own
@@ -1320,7 +1330,8 @@ def _read_table(p, raw, hdr_row, end, headers, two, columns, widths, shown, long
     named = _designation_column(df, headers, mapping)           # KiCad's PCB editor: the values under 'Designation'
     if named:
         mapping["value"] = named
-    return _check_rows(p, raw, df, headers, mapping, widths, hdr_row, two, shown, long_cells, symbol_part=symbol_part)
+    return _check_rows(p, raw, df, headers, mapping, widths, hdr_row, two, shown, long_cells, symbol_part=symbol_part,
+                       columns=columns)
 
 
 # a heading over a table of parts that are not the board's: said of them anywhere in it, or as its subject (outside the
@@ -1444,12 +1455,13 @@ def _reader_rows(p, lines, mapping):
 
 
 def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, shown=None, long_cells=None, sheet=True,
-                symbol_part=None):
+                symbol_part=None, columns=None):
     """(lines, mapping) of the rows of df: every check a BOM line gets, whatever read it (review 2026-12-21, BOM-13: a
     KiCad or Altium line got none of them). p: the file (for its name); raw: the whole sheet, for how it was read
     (attrs); widths, hdr_row, two, shown, long_cells: what _read_bom found out about the sheet; sheet=False: the rows
     are the lines of a schematic reader (_reader_rows), each a part: none is a totals row, and its designators are
-    joined by the reader, so not capped. symbol_part: the column of KiBoM's 'Part' (_part_is_symbols), or None."""
+    joined by the reader, so not capped. symbol_part: the column of KiBoM's 'Part' (_part_is_symbols), or None.
+    columns: the rules' [bom] columns (a field named there has one column, whatever others are called)."""
     from .stdparts import UNIT_COLUMN, header_unit, thousands_point
     text_src = bool(raw.attrs.get("text"))
     shown, long_cells = shown or {}, {} if long_cells is None else long_cells
@@ -1481,6 +1493,8 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
                                                                   # only one row has is no evidence of a shift)
     used = {*col.values(), *([side] if side is not None else [])}
     others = _other_columns(df, headers, used)                    # Color / Tolerance / Voltage ...: kept on the line
+    twins = {f: _twins(headers, col[f], f == "value") + ([comment] if f == "value" and comment is not None else [])
+             for f in ("value", "footprint") if f in col and f not in (columns or {})}
     unread = others + [j for j, h in enumerate(headers) if j not in used and j not in others and h
                        and not _hnorm(h) and "<" not in h]         # a header in another script ('料号'): looked at for
                                                                   # a part number on a line that has none (B1)
@@ -1530,15 +1544,22 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
             d["designator"] = ", ".join(x for x in (d["designator"], cells[side]) if x)
         if symbol_part is not None:                               # KiBoM's 'Part' is a part number only where the Value
             sym = SS.unquote(cells[symbol_part]).strip()          # names the same one ('LMR51430' and 'LMR51430 500kHz')
-            if sym and re.match(rf"{re.escape(sym)}(?![\w.+#/-])", d.get("value", "").strip(), re.I):
-                d["mpn"] = sym
+            if sym and (re.match(rf"{re.escape(sym)}(?![\w.+#/-])", d.get("value", "").strip(), re.I) or _code_fits(sym, d)):
+                d["mpn"] = sym                                    # or its maker's code gives the line's value
+        for f, js in twins.items():                               # 'Old Value' 10k, 'New Value' 47k: which one is it?
+            j = next((j for j in js if j < len(cells) and _twin_differs(f, d.get(f, ""), SS.unquote(cells[j]), headers[j])), None)
+            if j is not None:
+                hold = (f"the BOM line's {f.capitalize()} names more than one {f}: {headers[col[f]]!r} says {d[f][:40]!r} and "
+                        f"{headers[j]!r} says {SS.unquote(cells[j])[:40]!r}: leave the right one, or name its column in [bom.columns]")
+                note.append(hold)
+                d["bom_hold"] = f"{d['bom_hold']}; {hold}" if d.get("bom_hold") else hold
         if d.get("value"):                                        # 'Value (kOhm)': the unit of a bare number ('Value' |
             unit = next((c for h, c in zip(headers, cells) if UNIT_COLUMN.fullmatch(h.strip()) and c), "")    # 'Unit': held)
             d["value"], said, hold = header_unit(d["value"], headers[col["value"]], d.get("designator", ""), unit)
             hold = hold or decimal_comma and thousands_point(d["value"], d.get("designator", ""))   # '4.700' there: 4700 too
             note += [x for x in (said, hold) if x]
             if hold:
-                d["bom_hold"] = hold
+                d["bom_hold"] = f"{d['bom_hold']}; {hold}" if d.get("bom_hold") else hold
         dated = [(headers[col[f]], d[f]) for f in ("value", "footprint", "mpn") if f in d and _DATE_CELL.fullmatch(d[f].strip())]
         if not d.get("mpn"):
             for jm, jf in alt:
@@ -1678,7 +1699,7 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
                         "the MPN column")
                 note.append(hold)
                 d["bom_hold"] = f"{d['bom_hold']}; {hold}" if d.get("bom_hold") else hold
-            for j in unread + weak:
+            for j in unread + weak + [j for j in (symbol_part,) if j is not None and not no_part_number(cells[j])]:
                 found = _unread_part_number(headers[j], SS.unquote(cells[j]).strip(), taken, other, mouser, j in weak) \
                     if j < len(cells) and (j, cells[j]) not in shared else None
                 if found:
@@ -2360,6 +2381,37 @@ def _ref_token(t):
     pieces = [x for x in re.split(r"[-_]+", t) if x]
     return bool(pieces) and all(re.fullmatch(r"[A-Za-z]+", x) or _REF_LIKE.fullmatch(x) for x in pieces) \
         and any(_REF_LIKE.fullmatch(x) for x in pieces)
+
+
+# what tells two columns of one field apart ('Old Value' and 'New Value', 'Rev A' and 'Rev B', 'Was' and 'Now', 'Value 2')
+_WHICH_ONE = re.compile(r"\b(?:old|new|original|orig|previous|prev|former|was|now|before|after|current|updated|latest|final|first|second|"
+                        r"1st|2nd|rev(?:ision)?(?: (?:[a-z]|\d+))?|\d)\b")
+
+
+def _twins(headers, j, alone=False):
+    """The columns that give the same field as column j: under the same header, or under one that only an 'old', 'new',
+    'Rev B' or a number tells apart from it (alone: or is nothing but that, 'Was' beside 'Value')."""
+    words = [re.sub(r"(?<=[a-z])(?=\d+$)", " ", _hnorm(h)) for h in headers]
+    bare = [" ".join(_WHICH_ONE.sub(" ", w).split()) for w in words]
+    return [i for i, w in enumerate(words) if i != j and w and (
+        w == words[j] or bare[i] == bare[j] and bare[i] or alone and not bare[i])]
+
+
+def _twin_differs(field, cell, other, header):
+    """The cells of two columns of one field (_twins) name two values or two footprints. A bare number under 'Rev B' or
+    'Now' may be a count, so there only a value with its unit says so."""
+    if not cell or not other or cell.casefold() == other.casefold():
+        return False
+    if field == "footprint":
+        from .altium_export import lands_differ
+        return bool(lands_differ(cell, other))
+    if _norm(header) == "comment":                                # Altium: Value 2.2uF, Comment 0.1uF ('28015d7876': the
+        return bool(_VALUE_ONLY.fullmatch(other.strip())) and _values_differ(cell, other)     # drawing shows the Comment)
+    a, b = parse_value(cell), parse_value(other)
+    if a is None or b is None:                                    # names: 'LM358' and 'LM358DR' are one
+        a, b = (re.sub(r"[\W_]+", "", x).casefold() for x in (cell, other))
+        return not (a.startswith(b) or b.startswith(a)) and "val" in _hnorm(header)
+    return _values_differ(cell, other) and ("val" in _hnorm(header) or bool(re.search(r"[^\W\d_]", other)))
 
 
 def _shared_cells(df, columns, vj):

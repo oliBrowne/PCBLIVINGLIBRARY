@@ -152,6 +152,49 @@ def test_a_number_in_an_unread_column_beside_kiboms_part_holds_the_line(tmp_path
         assert not lines[0].get("mpn") and "reads like a part number" in str(lines[0].get("bom_hold")), (word, lines)
 
 
+@lite
+def test_two_columns_for_one_field_that_disagree_hold_the_line(tmp_path):
+    # the first of the two was released with nothing said; 28015d7876 (Altium): Value 2.2uF, Comment 0.1uF on one line
+    pairs = [("Value", "Value"), ("Old Value", "New Value"), ("Value", "Value 2"), ("Original Value", "Value"), ("Value", "Was"),
+             ("Value Rev A", "Value Rev B"), ("Value", "Now"), ("Value", "Comment")]
+    for a, b in pairs:
+        text = f"Designator,{a},{b},Footprint,Description\nR1,10k,47k,0603,chip resistor\nR2,22k,22k,0603,chip resistor\n"
+        got = {v[2]: v for v in _plan(tmp_path, text).values()}
+        assert sorted(v[0] for v in got.values()) == ["held", "ready"] and got["22k"][0] == "ready", (a, b, got)
+        why = next(v for v in got.values() if v[0] == "held")[4]
+        assert "'10k'" in why and "'47k'" in why, (a, b, why)
+    for a, b in [("Footprint", "Footprint"), ("Old Footprint", "New Footprint")]:
+        got = _plan(tmp_path, f"Designator,Value,{a},{b}\nR1,10k,0402,0805\nR2,22k,0603,R_0603_1608Metric\n")
+        assert {v[2]: v[0] for v in got.values()} == {"10k": "held", "22k": "ready"}, (a, b, got)
+    # no other value: an empty cell, a count under 'Rev B', a rating or a remark under Comment, one part's two names; and a
+    # column the rules name
+    text = "Designator,Value,Rev B,Comment,Footprint\nR1,10k,1,1%,0603\nR2,22k,2,pull-up,0603\nC1,100nF,,16V,0402\n"
+    assert [v[0] for v in _plan(tmp_path, text).values()] == ["ready"] * 3
+    lines, _ = _read(tmp_path, "Designator,Value,Value 2,Footprint\nU1,LM358,LM358DR,SOIC-8\n")
+    assert not lines[0].get("bom_hold"), lines
+    (tmp_path / "b.csv").write_text("Designator,Old Value,New Value,Footprint\nR1,10k,47k,0603\n", encoding="utf-8")
+    lines, _ = BT.read_bom(tmp_path / "b.csv", columns={"value": "New Value"})
+    assert (lines[0]["value"], lines[0].get("bom_hold")) == ("47k", None), lines
+
+
+@lite
+def test_an_order_number_among_symbol_names_is_kept_or_named(tmp_path):
+    # KiBoM's 'Part' holds R and C, and here and there the order number: it was dropped and the part released without it
+    base = KIBOM + "1,Resistor,R,R1,1k,R_0603_1608Metric,1,,~\n2,Capacitor,C,C1,1uF,C_0603_1608Metric,1,,~\n"
+    good = [("R9", "RC0603FR-0722KL", "22k", "R_0603_1608Metric"), ("C9", "C0805C104K5RACTU", "100nF", "C_0805_2012Metric"),
+            ("C8", "GRM188R71C224KA01D", "0.22uF", "C_0603_1608Metric")]
+    for ref, number, value, land in good:
+        lines, _ = _read(tmp_path, base + f"3,x,{number},{ref},{value},{land},1,,~\n")
+        assert lines[2].get("mpn") == number and not lines[2].get("bom_hold"), (number, lines[2])
+    named = [("U1", "TPS7A2033PDBVR", "3V3 LDO", "SOT-23-5"), ("R9", "RC0603FR-0747KL", "4k7", "R_0603_1608Metric"),   # another value
+             ("R9", "RC0805FR-0722KL", "22k", "R_0603_1608Metric")]                                               # another size
+    for ref, number, value, land in named:
+        lines, _ = _read(tmp_path, base + f"3,x,{number},{ref},{value},{land},1,,~\n")
+        assert not lines[2].get("mpn") and number in str(lines[2].get("bom_hold")), (number, lines[2])
+    lines, _ = _read(tmp_path, base + "3,Buck converter,AOZ1280CI,U1,ME3121AM6G,SOT-23-6,1,,~\n")       # a symbol another part uses
+    assert not lines[2].get("mpn") and not lines[2].get("bom_hold"), lines[2]
+
+
 # ------------------------------------------------------------------ BOM-5 / U7: KiCad's PCB editor writes 'Designation'
 
 KPCB = '"Id";"Designator";"Footprint";"Quantity";"Designation";"Supplier and ref";\n'
