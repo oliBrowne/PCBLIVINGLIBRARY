@@ -1776,8 +1776,9 @@ def rating_clash(item, ln, row):
         return None
     code, text = MD.decode(ln.get("mpn")) or {}, str(row.get("src_description") or "")
     listed, fields = MD.ratings_in(text, kind=kind), MD.ratings_in(row.get("src_ratings"), kind=kind)
+    told = code if "the part is worse than the line asks for" in str(ln.get("bom_hold") or "") else {}   # held by its code
     parts = [({k: fields[k] or listed[k] for k in listed if not code.get(k)}, text[:60] or row.get("src_ratings")),
-             (MD.ratings_in(row.get("src_lcsc"), kind=kind), f"LCSC {ln.get('lcsc')}: {str(row.get('src_lcsc') or '')[:60]}")]
+             ({k: v for k, v in MD.ratings_in(row.get("src_lcsc"), kind=kind).items() if v != told.get(k)}, f"LCSC {ln.get('lcsc')}: {str(row.get('src_lcsc') or '')[:60]}")]
     for part, words in parts:
         if kind == "R" and passive_value(str(ln.get("value") or "").split(" ")[0], "Resistors") == 0:
             part["tol"] = None                           # a jumper has no tolerance

@@ -667,6 +667,21 @@ def test_an_lcsc_number_nobody_answered_for_is_said_on_the_part(tmp_path):
 
 
 @lite
+def test_one_rating_fault_is_said_once(tmp_path):
+    cap = "Capacitor_SMD:C_0603_1608Metric"
+    shop = _Shop({"C1": ("CL10A106KP8NNNC", "0603", "10V 10uF X5R ±10% 0603 Multilayer Ceramic Capacitors MLCC - SMD/SMT ROHS"),
+                  "C2": ("CL10A106KQ8NNNC", "0603", "6.3V 10uF X5R ±10% 0603 Multilayer Ceramic Capacitors MLCC - SMD/SMT ROHS")})
+    row = dict(Value="10uF", Footprint=cap, Voltage="25V", Description="ceramic capacitor")
+    got = _run(tmp_path, [dict(row, Reference="C5", MPN="CL10A106KP8NNNC", LCSC="C1")], http=shop)["CL10A106KP8NNNC"]
+    _held(got, "asks for 25 V but the part number CL10A106KP8NNNC", "is 10 V")
+    assert len([h for h in got["hold_reasons"] if "asks for 25 V" in h]) == 1, got["hold_reasons"]
+    # a listing that says another rating than the part number's code, or that stands alone, is still said
+    got = _run(tmp_path, [dict(row, Reference="C5", MPN="CL10A106KP8NNNC", LCSC="C2"), dict(row, Reference="C6", LCSC="C2", Value="10uF 25V")], http=shop)
+    _held(got["CL10A106KP8NNNC"], "is 10 V", "LCSC C2", "is 6.3 V")
+    assert all(i["status"] == "held" for i in got.values()) and len(got) == 2, {n: i["status"] for n, i in got.items()}
+
+
+@lite
 def test_the_parts_whose_lcsc_number_nobody_knew_are_named_when_others_were_answered(tmp_path):
     rows = [dict(Reference="R1", Value="10k", Footprint=R6, Description="SMD resistor", LCSC="C25804"),
             dict(Reference="R2", Value="1k", Footprint=R6, Description="SMD resistor", LCSC="C999999")]
