@@ -3,6 +3,7 @@ Plain functions, no pytest needed: python3 -m tests.run_all test_audit1221_bom_c
 import contextlib
 import io
 import json
+import time
 
 from ecadlib import bom_triage as BT, librarian as L, release_check as RC
 from tests.fixtures_lite import lite
@@ -451,6 +452,20 @@ def test_every_markdown_table_is_read_by_its_own_header(tmp_path):
     # one table alone is what was given to read, whatever stands above it
     lines, m, said = _said(tmp_path, "## Alternatives\n\n| Ref | Part |\n|---|---|\n| Q9 | MMBT3904 |\n", "bom.md")
     assert [x["mpn"] for x in lines] == ["MMBT3904"], lines
+
+
+@lite
+def test_a_file_of_very_many_tables_is_refused_at_once(tmp_path):
+    table = "\n| Ref | Value | Footprint |\n|---|---|---|\n| R{0} | 10k | R_0603 |\n"
+    lines, _ = _read(tmp_path, "# Board\n" + "".join(table.format(i) for i in range(1, 13)), "bom.md")
+    assert [l["designator"] for l in lines] == [f"R{i}" for i in range(1, 13)], lines
+    start = time.process_time()
+    try:
+        _read(tmp_path, "# Board\n" + "".join(table.format(i) for i in range(1, 6000)), "bom.md")
+        raise AssertionError("6000 tables were read, each by its own header")
+    except ValueError as e:
+        assert "5999 tables in one file" in str(e), e
+    assert time.process_time() - start < 20
 
 
 @lite

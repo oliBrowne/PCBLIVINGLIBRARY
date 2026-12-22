@@ -1359,6 +1359,9 @@ _OTHER_THAN_THESE = re.compile(r"(?i)\b(?:alternat\w*|alternativ\w*|substitut\w*
                                r"previous|former|old|superseded|chang(?:es?|ed)|change ?log|history)\b")
 
 
+MAX_TABLES = 500                        # tables of one file that are read, each by its own header (some 10 ms each)
+
+
 def _markdown_tables(raw, widths):
     """[(header row, end)] of the tables of a Markdown text: a row above a '|---|' rule, down to the first line without
     a '|'. [] for any other sheet."""
@@ -1380,12 +1383,16 @@ def _tables(p, raw, hdr_row, marked, columns=None):
     rows = [[str(c).strip() for c in r] for r in raw.itertuples(index=False)]
     if hdr_row not in [i for i, _ in marked]:
         marked, top = [], [_norm(c) for c in rows[hdr_row] if c]
+    titles = _headings(rows, bool(marked))
+    if not marked:
         heads = [hdr_row] + [i for i in range(hdr_row + 1, len(rows)) if _is_header(rows[i])
-                             and (_heading(rows, i, False) or [_norm(c) for c in rows[i] if c] != top)]
+                             and (titles[i] or [_norm(c) for c in rows[i] if c] != top)]
     tables = marked or list(zip(heads, [*heads[1:], len(rows)]))
+    if len(tables) > MAX_TABLES:
+        raise ValueError(f"{p}: {len(tables)} tables in one file (more than {MAX_TABLES}): give the BOM's own table alone")
     out, no_parts, not_these = [], [], []
     for i, k in tables:
-        title = _heading(rows, i, bool(marked)) if len(tables) > 1 else ""
+        title = titles[i] if len(tables) > 1 else ""
         if title:
             not_these.append((i, k, title))
         elif i == hdr_row or _gives_parts(raw.iloc[i + 1 + bool(marked):k], rows[i], columns):
@@ -1409,18 +1416,22 @@ def _is_header(cells):
     return len(found) > 1 and bool(found & {"designator", "mpn"})
 
 
-def _heading(rows, i, markdown):
-    """The heading over the table at row i that says its parts are not the board's ('Rejected', 'Not fitted',
-    'Alternatives'), or ''. In Markdown any '#' heading it stands under, else the one-cell row right above it."""
-    over = []
-    for r in rows[:i] if markdown else rows[max(i - 1, 0):i]:
+def _headings(rows, markdown):
+    """For every row the title over it that says a table there is not the board's ('Rejected', 'Not fitted',
+    'Alternatives'), or '': in Markdown any '#' heading it stands under, else the one-cell row right above it."""
+    over, title, out = [], "", []
+    for r in rows:
+        out.append(title)
         text = " ".join(c for c in r if c)
         m = re.match(r"(#+)\s", text)
-        if markdown and m:
+        if not markdown:
+            over = [(1, text)] if sum(map(bool, r)) == 1 else []
+        elif m:
             over = [t for t in over if t[0] < len(m[1])] + [(len(m[1]), text.strip("# "))]
-        elif not markdown and sum(map(bool, r)) == 1:
-            over = [(1, text)]
-    return next((t for _, t in over if _NOT_THESE.search(t) or _OTHER_THAN_THESE.search(re.sub(r"\([^)]*\)?", " ", t))), "")
+        else:
+            continue
+        title = next((t for _, t in over if _NOT_THESE.search(t) or _OTHER_THAN_THESE.search(re.sub(r"\([^)]*\)?", " ", t))), "")
+    return out
 
 
 def _gives_parts(df, headers, columns=None):
