@@ -2814,6 +2814,8 @@ def _lead_vs_pitch(spec):
     if not b or b[2] <= 0:
         return []
     lo, hi = min(LEAD_SHARE[0] * e, LEAD_MM[0]), min(LEAD_SHARE[1] * e, LEAD_MM[1])
+    if t == "qfn" and e >= 1.0:       # a castellated LCC module (TESEO-LIV3R, u-blox MAX: 1.1 mm pitch, 0.8 mm castellations)
+        hi = LEAD_SHARE[1] * e        # is the only no-lead part at that pitch: the 0.75 mm cap is for fine-pitch leads
     if b[2] < lo - 1e-6:
         return [f"terminal_width max {b[2]:g} mm on a {e:g} mm pitch: the leads of such a row are at least {lo:.2f} mm "
                 "wide, so this is implausible (the width read half, another dimension's row, or a unit? check "
@@ -3720,7 +3722,15 @@ def _placed_pitch(spec, e):
     for p in _listed(spec):
         if isinstance(p.get("offset"), (int, float)) and not isinstance(p.get("offset"), bool):
             by.setdefault(p.get("side"), []).append(float(p["offset"]))
-    return any(abs(abs(a - b) - e) < 0.02 for v in by.values() for a in v for b in v if a != b)
+    if any(abs(abs(a - b) - e) < 0.02 for v in by.values() for a in v for b in v if a != b):
+        return True
+    # a pad table places its pads by centre (15-31-1026, Molex 5219: pins at x 0 and 6.7): two pads on one row (or one
+    # column) e apart say the same thing, and a unit slip would not also have moved the table's own coordinates
+    pads = [q for q in ((spec.get("pad_table") or {}).get("pads") or []) if isinstance(q, dict)
+            and all(isinstance(q.get(k), (int, float)) and not isinstance(q.get(k), bool) for k in ("x", "y"))]
+    return any(abs(abs(a["x"] - b["x"]) - e) < 0.02 and abs(a["y"] - b["y"]) < 0.02 or
+               abs(abs(a["y"] - b["y"]) - e) < 0.02 and abs(a["x"] - b["x"]) < 0.02
+               for i, a in enumerate(pads) for b in pads[i + 1:])
 
 
 def self_check(spec, ext, review, package=None):
