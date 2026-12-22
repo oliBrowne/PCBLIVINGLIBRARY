@@ -508,10 +508,67 @@ def value_names_size(value, kind=None):
     return any(re.search(r"[A-Za-z]", x) for x in rest)
 
 
+_TOL_VALUE = re.compile(r"(?:±|\+\s?/?\s?[-−–])\s*" + _NUM + r"\s?[pnuµμmkM]?(?:F|H|ohms?|[" + _OHM + r"R])?(?![A-Za-z0-9%])", re.I)
+_WATTS = re.compile(r"\d+\s?/\s?\d+\s?m?W(?:atts?)?(?![A-Za-z])", re.I)       # '1/10W'
+_BARE = re.compile(_NUM)
+_LIST = r"\s*(?:,\s+|[;&|]|(?<![A-Za-z])(?:or|and|to|was|now)(?![A-Za-z])|[-=]+>|→|/)\s*"   # what stands between two values
+_BARE_PAIR = re.compile(r"(?<![\w.,/])(" + _NUM + r")(?:[kKMRΩ]|ohms?)?" + _LIST + r"(" + _NUM + r")(?=\s*(?:$|[;&|/)]|,(?!\d)))")
+_TOL_OR_WATTS = {.01, .02, .05, .063, .0625, .1, .125, .2, .25, .33, .4, .5, .75, 1, 2, 3, 5, 10, 20}   # '100/5', '1k/0.25'
+
+
+def several_values(cat, value):
+    """The first two values of a resistor's, capacitor's or inductor's Value cell that are not the same one ('10nF,
+    1uF, 100nF' -> ('10nF', '1uF'), '10k/12k 1%', '5pF-100pF', '10k was 22k'), or None. A tolerance ('4.7pF ±0.25pF'),
+    a rating, a chip size, a count ('3 x 22uF'), the same value written twice ('100nF (0.1uF)', '104 100nF'), a
+    designator in a note, a part number, a bead's resistance and a thermistor's B constant are no second value."""
+    from .kicad_index import short_units, split_value
+    from .librarian import passive_value
+    from .mpn_decode import _eia
+    kind = {"Resistors": "R", "Capacitors": "C", "Inductors": "L"}[cat]
+    t = _WATTS.sub(" ", _TOL_VALUE.sub(" ", short_units(value)))
+    t = re.sub(r"@\s*" + _NUM + r"\s*M(?:Hz)?(?![A-Za-z])", " ", t) if kind == "L" else embedded_parts(t, kind)[1]   # '@ 100M'
+
+    def read(tok, c=cat):
+        v = passive_value(tok, c)
+        return passive_value(tok.lower(), c) if v is None and c != "Resistors" else v      # '100N', '10U'
+
+    def same(a, b):
+        return abs(a - b) <= 1e-6 * max(abs(a), abs(b), 1e-15)
+    size = lambda tok: tok in IMPERIAL or tok in METRIC or "0" + tok in IMPERIAL
+    toks = [x for x in (tok.strip(".,") for tok in _SPLIT.split(_GLUE_UNIT.sub("", t))) if x]
+    r47 = bool(re.match(r"R\d", t))                       # 'R47' is a value when the cell starts with one, else a designator
+    vals = [(x, read(x)) for i, x in enumerate(toks) if (r47 or not re.fullmatch(r"R\d+", x))
+            and not (i and re.fullmatch(r"[2-5]\d{3}[kK]", x))]                       # 'NTC 10k 3950K'
+    vals = [(x, v) for x, v in vals if v is not None]
+    if kind == "L" and not vals:                          # a bead's impedance; its resistance is under 5 ohm
+        vals = [(x, v) for x, v in ((x, read(x, "Resistors")) for x in toks) if v is not None and v >= 5]
+    for x, v in vals[1:]:
+        if not same(v, vals[0][1]):
+            return vals[0][0], x
+    if kind == "L" or not toks:
+        return None
+    first, count = toks[0], re.match(r"\s*" + _NUM + r"\s*[x×*]", t)
+    if vals and _BARE.fullmatch(first) and not size(first) and not count:      # '120, 10k', '4 7uF', '5-100pF': the number
+        n, (x, v) = float(first.replace(",", ".")), vals[0]                    # before the value is one more
+        code = _eia(first) if re.fullmatch(r"\d{3,4}", first) else None        # ('104 100nF' is one value twice)
+        code = code * 1e-12 if code is not None and kind == "C" else code
+        if not (same(n, v) if kind == "R" else n == split_value(re.sub(r"[^\d.,].*", "", x))[0]) and not (code is not None and same(code, v)):
+            return first, x
+    for m in _BARE_PAIR.finditer(t):                      # '100, 220', '10k or 22': plain numbers in a list
+        a, b = m.group(1), m.group(2)
+        n = float(b.replace(",", "."))
+        if size(a) or size(b) or same(n, float(a.replace(",", "."))) or kind == "C" and (vals or "/" in m.group(0)) or \
+                "/" in m.group(0) and n in _TOL_OR_WATTS or vals and re.fullmatch(r"\d{3,4}", b) and same(_eia(b) or 0, vals[0][1]):
+            continue
+        return re.split(_LIST, m.group(0))[0].strip(), b
+    return None
+
+
 def value_hold(cat, value):
     """Why a resistor's, capacitor's or inductor's Value cell was not read whole (audit 2026-12-21), or None. Asked of
     every such line, with a part number (altium_export.to_rows) or without (generic_passive_hold): a number with
-    a word after it that begins like a multiplier nothing read ('10 kFoo', '0.1 uF50V')."""
+    a word after it that begins like a multiplier nothing read ('10 kFoo', '0.1 uF50V'), or more than one value
+    (several_values): only the first was ever read."""
     from .kicad_index import parse_value, short_units, unread_multiplier
     if cat not in ("Resistors", "Capacitors", "Inductors"):
         return None
@@ -521,6 +578,10 @@ def value_hold(cat, value):
     if word and parse_value(text) is None:
         return (f"{said} has {word[:20]!r} after its number, which is not read as a multiplier and a unit: the value is "
                 "not known; write it like 10k, 4k7 or 100nF")
+    two = several_values(cat, value)
+    if two:
+        return (f"{said} names more than one value ({two[0]!r} and {two[1]!r}): one part has one value; write the one it "
+                "has, or give each value its own line")
     return None
 
 

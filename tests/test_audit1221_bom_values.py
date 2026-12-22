@@ -39,7 +39,7 @@ def _one(tmp_path, value, ref="R1", desc="", mpn="", header="Value"):
 # ---------------------------------------------------------------- BOM-2: a multiplier written as a word
 def test_unit_words_are_read_with_their_multiplier():
     for text, want in [("10 kOm", (1e4, "R")), ("100 kOm", (1e5, "R")), ("10kOm", (1e4, "R")), ("10 KOhm", (1e4, "R")),
-                       ("5.1 kR", (5.1e3, "R")), ("5.21kR", (5.21e3, "R")), ("10KR", (1e4, "R")), ("1MR", (1e6, "R")),
+                       ("5.1 kR", (5.1e3, "R")), ("5.21kR", (5.21e3, "R")), ("10KR", (1e4, "R")), ("4.7 kR 1%", (4.7e3, "R")),
                        ("1 Meg", (1e6, "")), ("1 MEG", (1e6, "")), ("1meg", (1e6, "")), ("1 meg 1%", (1e6, "")),
                        ("1 Mega", (1e6, "")), ("10mega", (1e7, "")), ("2.2 Megohm", (2.2e6, "R")), ("2.2 MegOhms", (2.2e6, "R")),
                        ("2.2 mega-ohm", (2.2e6, "R")), ("2.2 megaohms", (2.2e6, "R")), ("10 kilohm", (1e4, "R")),
@@ -56,7 +56,8 @@ def test_unit_words_are_read_with_their_multiplier():
 
 
 def test_a_multiplier_the_reader_does_not_use_leaves_the_value_unread():
-    for text in ("10 kFoo", "4.7 k5%", "1 k5", "0.1 uF50V", "20 mR", "10 kilo", "10 MFD", "100 pfoo", "10 kohmios"):
+    for text in ("10 kFoo", "4.7 k5%", "1 k5", "0.1 uF50V", "20 mR", "10 kilo", "10 MFD", "100 pfoo", "10 kohmios",
+                 "0448.400MR", "0402KR", "10mR"):                     # (fuse numbers, a size: no value)
         assert K.parse_value(text) is None, (text, K.parse_value(text))
     for text, want in [("10k1%", None), ("100n5%", None), ("10k1% 0603", None), ("10k1", 10100.0), ("10k 1%", 1e4)]:
         assert K.parse_value(text) == want, text                         # '10k1%' was 10.1 kohm
@@ -87,3 +88,53 @@ def test_a_multiplier_word_is_compared_with_the_part_number(tmp_path):
     assert _one(tmp_path, "10 kOm", mpn="RC0603FR-0710KL")[0] == "ready"
     st, _, why = _one(tmp_path, "10 kOm", mpn="RC0603FR-0710RL")        # was 'agrees': the value read as 10 ohm
     assert st == "held" and "10 kOm" in why, (st, why)
+
+
+# ---------------------------------------------------------------- BOM-3: several values in one cell
+TWO_VALUES = [("R", v) for v in (
+    "120, 10k, 80", "10k/12k 1%", "10k -> 22k", "10k => 22k", "10k was 22k", "10k change to 22k", "10k or 12k", "10k/20k",
+    "22R, 22R, 10K", "0-10K", "5k-500k", "100, 220", "100 or 220", "10k, 22", "100/220", "R47, R10", "10 kOm / 1 Meg", "10k 0603 22k")] + [
+    ("C", v) for v in ("10nF, 1uF, 100nF", "5pF-100pF", "5pF-100pF;optional", "5-100pF", "100n (1u)", "100nF or 1uF", "2pF~6pF",
+                       "1u or 4u7 for adjustable version", "90 pF (Rev 1.1: 12-18 pF)", "4 7uF", "100N, 1U", "10, 22")] + [
+    ("L", v) for v in ("10uH/22uH", "10uH -> 4.7uH", "600R@100MHz, 120R@100MHz")]
+ONE_VALUE = [("R", v) for v in (
+    "4k7 1%", "0R (jumper)", "10k 0603", "0603 10k", "10K 5% .1W 0603", "4K7 1 0402", "33R 1 0402", "RES 10K OHM 1% 1/10W 0603",
+    "1/4W 10k", "10k (10K)", "4.7k 4k7", "330, 330R", "10k 103", "R_220R_0603_1%", "10k - RC0805FR-0710KL", "10k 0.1% 25ppm",
+    "1k_0603_100mW_1%_E24_Chip-Resistor", "10k 3950K", "10k (see R47)", "1Ω/0,1W/0603", "100/5", "47R 1/4W", "R47", "10k@25C", "0 Ohm")] + [
+    ("C", v) for v in ("100n/50V", "10uF 6.3V", "10nF/600", "4.7pF ±0.25pF", "7.5pF, 50V, NP0, +/-0.5pF", "10 uF +/- 0.25 uF 50 V 0603",
+                       "100nF (0.1uF)", "104 100nF", "0402 100n", "10uF/25V/1210", "100/16", "CAP 100nF 16V 0402(1005)", "6p2 0603 C0G",
+                       "100uF 0.05R", "3 x 22uF", "1n 2kV", "0.1", "104")] + [
+    ("L", v) for v in ("4.7nH+/-0.3nH Q>8", "10uH 2.1A 20%", "50mΩ 220Ω@100MHz 0603", "600R@100MHz 0.2R", "100R @ 100M", "0.47uH DCR 7.6 mOhm", "33 uH (330)")]
+KIND = {"R": "Resistors", "C": "Capacitors", "L": "Inductors"}
+
+
+def test_a_second_value_in_the_cell_is_found():
+    for k, v in TWO_VALUES:
+        assert SP.value_hold(KIND[k], v), (k, v)
+    for k, v in ONE_VALUE:
+        assert SP.value_hold(KIND[k], v) is None, (k, v, SP.value_hold(KIND[k], v))
+    assert SP.value_hold("ICs", "LM358, 10k, 22k") is None               # (a part number's line, not a value's)
+
+
+@lite
+def test_several_values_in_one_cell_are_held(tmp_path):
+    for ref, value, desc, mpn, a, b in [
+            ("C1, C2, C3", "10nF, 1uF, 100nF", "", "", "10nF", "1uF"), ("R1, R2, R3", "120, 10k, 80", "Resistor", "", "120", "10k"),
+            ("R1", "10k/12k 1%", "Resistor", "", "10k", "12k"), ("C49", "5pF-100pF", "Capacitor", "", "5pF", "100pF"),
+            ("R1", "10k -> 22k", "", "", "10k", "22k"), ("R1", "10k was 22k", "", "", "10k", "22k"),
+            ("C1", "100n (1u)", "", "", "100n", "1u"), ("R1, R2", "100, 220", "Resistor", "", "100", "220"),
+            ("R1, R2", "10k, 100R", "", "RC0603FR-0710KL", "10k", "100R"),                  # with a part number too
+            ("C1, C2", "100nF, 470nF", "", "GRM188R71H104KA93D", "100nF", "470nF")]:
+        st, _, why = _one(tmp_path, value, ref, desc, mpn)
+        assert st == "held" and "more than one value" in why and repr(a) in why and repr(b) in why, (value, st, why)
+
+
+@lite
+def test_one_value_with_its_ratings_is_still_released(tmp_path):
+    for ref, value, desc in [("R1", "4k7 1%", ""), ("C1", "100n/50V", ""), ("C1", "10uF 6.3V", ""), ("R1", "0R (jumper)", ""),
+                             ("R1", "10K 5% .1W 0603", ""), ("C1", "100nF (0.1uF)", ""),
+                             ("R1", "4K7 1 0603", ""), ("C1", "10nF/600", "Ceramic capacitor"), ("R1", "10k - RC0603FR-0710KL", "")]:
+        st, _, why = _one(tmp_path, value, ref, desc)
+        assert st == "ready", (value, st, why)
+    st, _, why = _one(tmp_path, "4.7pF ±0.25pF", "C1", "", "GRM1885C1H4R7CA01D")
+    assert st == "ready", (st, why)
