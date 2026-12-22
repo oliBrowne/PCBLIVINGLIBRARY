@@ -267,3 +267,19 @@ def test_designators_of_two_kinds_on_one_line_are_held(tmp_path):
                                   ("R1, L1", "0R", R, "RC0603JR-070RL")]:
         items = _run(tmp_path, H, [ref, value, land, mpn])
         assert len(items) == 1 and items[0]["status"] == "ready", (ref, value, mpn, _why(items[0]))
+
+
+# ---- BOM-10: a thousands point in a file separated by ';' --------------------------------------------------------
+
+@lite
+def test_a_point_before_three_digits_reads_two_ways_in_a_semicolon_file(tmp_path):
+    H = ["Designator", "Value", "Footprint", "Manufacturer Part Number"]
+    for value, ref in [("4.700", "R1"), ("10.000", "R1"), ("4.700 Ohm", "R1"), ("1.500 pF", "C1"), ("1.500pF 50V", "C1")]:
+        row = [ref, value, C if ref == "C1" else R, ""]
+        held = _run(tmp_path, H, row, sep=";")
+        assert held[0]["status"] == "held" and "reads two ways" in _why(held[0]), (value, _why(held[0]))
+        assert _run(tmp_path, H, row)[0]["status"] == "ready", value                    # ',' file: one reading, as before
+    for value, ref in [("4.70", "R1"), ("4.7k", "R1"), ("0.100 Ohm", "R1"), ("4700 Ohm", "R1"), ("4,7k", "R1"), ("0.100uF", "C1"), ("2.2uF 10V", "C1")]:
+        item = _run(tmp_path, H, [ref, value, C if ref == "C1" else R, ""], sep=";")[0]
+        assert item["status"] == "ready", (value, _why(item))
+    assert SP.thousands_point("32.768", "Y1") == "" == SP.thousands_point("12.000MHz", "") and SP.thousands_point("4.700k", "R1, R2")

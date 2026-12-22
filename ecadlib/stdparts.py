@@ -631,6 +631,20 @@ def header_unit(value, header, designator):
                        "fits it: write the unit in the cell")
 
 
+def thousands_point(value, designator):
+    """Why a Value like '4.700' or '1.500 pF' in a file separated by ';' is held, or '': a spreadsheet with a decimal
+    comma writes such a file, and there a point before three digits is a thousands separator, so like '4,700' it reads
+    two ways (kicad_index.two_readings). Not on a line of another kind ('32.768' is a crystal)."""
+    from .bom_triage import _part_kinds
+    from .kicad_index import two_readings
+    v = str(value or "").strip()
+    both = two_readings(v.replace(".", ",", 1)) if re.match(r"\d{1,3}\.\d{3}(?!\d)", v) and not re.search(r"(?i)hz", v) else None
+    if not both or str(designator or "").strip() and not set(_part_kinds(designator)) & {"Resistors", "Capacitors", "Inductors"}:
+        return ""
+    return (f"the Value {v[:40]!r} reads two ways in a file separated by ';', {both[0]} or {both[1]}: a point there can be a "
+            "decimal or a thousands point; write it without the point")
+
+
 # a line that says itself that its value or part is still open: 'TBD', 'VALUE TO BE DETERMINED', 'select on test'. (No
 # mark: '10k?', a lost ohm sign in a real file; '; to be selected', a value whose maker is still open)
 _UNDECIDED = re.compile(r"(?i)(?<![A-Za-z0-9])(?:T\.?B\.?[ACD]|to be (?:determined|decided|defined|confirmed|specified|calculated)|"

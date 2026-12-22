@@ -1111,7 +1111,7 @@ def _read_bom(path, columns=None, rules=None, root=None):
         raise _json_not_bom(p)
     widths = []                                                   # a CSV's cells per row, before padding
     raw = _read_excel(p, columns, widths, shown=True) if p.suffix.lower() in (".xlsx", ".xlsm", ".xls") else _read_csv(p, widths)
-    from .stdparts import UNIT_COLUMN, header_unit
+    from .stdparts import UNIT_COLUMN, header_unit, thousands_point
     text_src = bool(raw.attrs.get("text"))
     raw = raw.fillna("")
     shown = {} if text_src else _take_shown(raw)                 # numbers whose Excel format shows a unit (B3)
@@ -1215,6 +1215,7 @@ def _read_bom(path, columns=None, rules=None, root=None):
         if d.get("value"):                                        # 'Value (kOhm)', or 'Value' | 'Unit': the unit of a
             unit = next((f" ({c})" for h, c in zip(headers, cells) if UNIT_COLUMN.fullmatch(h.strip()) and c), "")   # bare number
             d["value"], said, hold = header_unit(d["value"], headers[col["value"]] + unit, d.get("designator", ""))
+            hold = hold or decimal_comma and thousands_point(d["value"], d.get("designator", ""))   # '4.700' there: 4700 too
             note += [x for x in (said, hold) if x]
             if hold:
                 d["bom_hold"] = hold
