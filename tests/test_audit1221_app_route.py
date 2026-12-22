@@ -55,7 +55,7 @@ def _second(ext):
 
 
 def _search(listings):
-    """A part search that answers as DigiKey does: {mpn: {"package", "desc", "maker"}}; any other number is not found."""
+    """A part search that answers as DigiKey does: {mpn: {"package", "device", "desc", "maker"}}; any other number is not found."""
     class Fake(P.Provider):
         name, auth, env, official = "digikey", "none", (), True
 
@@ -63,7 +63,7 @@ def _search(listings):
             g, m = listings.get((line.get("mpn") or "").strip()), (line.get("mpn") or "").strip()
             return P.SourceResult(self.name, found=False, mpn=m) if g is None else \
                 P.SourceResult(self.name, found=True, mpn=m, manufacturer=g.get("maker", "ACME"), package=g["package"],
-                               extra={"description": g["desc"]})
+                               extra={"description": g["desc"], "device_package": g.get("device", "")})
     return Fake
 
 
@@ -129,6 +129,7 @@ BUCK_PDF = _pdf("XYZ500 3 A buck converter\nAvailable in 16-pin VQFN (RGT) and 1
                 + "\n".join(f"{p['num']} {p['name']} function" for p in TD.GOOD["pins"]),
                 "RGT0016C VQFN package outline", "PW0016A TSSOP package outline")
 BUCK = f"U1,1,XYZ500,QFN-16,ACME,XYZ500PW,,Buck converter,{URL}\n"
+VQFN = {"XYZ500PW": {"package": "16-VFQFN Exposed Pad", "device": "16-VQFN (3x3)", "desc": "IC REG BUCK 3A 16VQFN"}}   # the package read
 
 
 def _holds(it):
@@ -162,8 +163,7 @@ def test_the_apps_two_clicks_hold_a_listing_that_names_another_package():
         a.click()
         it = a.read()
         assert it["status"] == "held" and not it["source"]["footprint"], (it["source"], _holds(it))
-    listing["XYZ500PW"] = {"package": "16-VFQFN Exposed Pad", "desc": "IC REG BUCK 3A 16VQFN"}       # the package read
-    with app(BUCK, BUCK_PDF, TC.first(), listing, TC.check_answer()) as a:
+    with app(BUCK, BUCK_PDF, TC.first(), VQFN, TC.check_answer()) as a:
         a.click()
         it = a.read()
         assert it["status"] == "ready" and str(it["source"]["footprint"]).startswith("datasheet:"), _holds(it)
@@ -247,7 +247,7 @@ TSSOP = BUCK.replace("QFN-16", "TSSOP-16")
 
 
 def test_a_package_corrected_in_the_bom_never_brings_the_old_land_back():
-    with app(BUCK, BUCK_PDF, TC.first(), None, TC.check_answer()) as a:
+    with app(BUCK, BUCK_PDF, TC.first(), VQFN, TC.check_answer()) as a:
         a.click()
         it = a.read()
         assert it["status"] == "ready" and it["footprint"]["ref"] == "QFN-16", _holds(it)
@@ -478,12 +478,11 @@ def _body(side):
 
 def test_a_saved_edit_that_was_skipped_or_says_nothing_about_it_leaves_the_reads_hold():
     vqfn = BUCK.replace("QFN-16", "VQFN-16")
-    listing = {"XYZ500PW": {"package": "16-VFQFN Exposed Pad", "desc": "IC REG BUCK 3A 16VQFN"}}
     old, net = {"rename": {"T": "1"}, "by": "olly", "at": "2026-11-20"}, {"same_net": [["1", "2"]], "by": "olly", "at": "2026-11-20"}
     for side, edit, built, said in ((4.5, None, False, ""), (4.5, old, False, ""), (4.5, net, True, "too far apart to build from"),
                                     (3.0, None, True, ""), (3.0, old, True, "")):
         first, second = _body(side)
-        with app(vqfn, BUCK_PDF, first, listing, second) as a:
+        with app(vqfn, BUCK_PDF, first, VQFN, second) as a:
             a.click()
             if edit:
                 (a.out / FE.FILE).write_text(json.dumps({"XYZ500PW": edit}), encoding="utf-8")
