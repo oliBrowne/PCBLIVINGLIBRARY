@@ -1989,6 +1989,7 @@ class Run:
             doubt = f"check: the package check could not read this line ({type(e).__name__}): check the part by hand"
         if doubt and doubt not in st["verify"]:
             st["verify"].append(doubt)
+        self.kicad_land_drawn(st, item, ln, row)              # (last: only a part nothing else holds is asked about)
         self._finish_found(st, row)
         if kind in ("NTC", "PTC", "VAR") and st["footprint"] and st["symbol"]:   # nothing else describes it (a BOM
             from . import stdparts as SP                    # line with only the MPN, no part search): what it is and
@@ -1997,6 +1998,53 @@ class Run:
             if size and not str(size).startswith("conflict"):
                 st["found"].setdefault("description", (f"{what}, {size}", "the part number's series and the land built"))
         return st
+
+    def kicad_land_drawn(self, st, item, ln, row):
+        """A KiCad footprint picked by its name, held against the maker's own package drawing (kicad_land_check says
+        which ones and what an answer means; drawing_check compares). The drawing is copied from pictures of the
+        datasheet by a read told nothing of the footprint, with the datasheet source's reader, cost cap and cache."""
+        from . import kicad_land_check as KL, drawing_check as DC
+        st.pop("land_check", None)
+        if not KL.applies(st):
+            return
+        fp = st["footprint"]
+        land = str(fp["source"]).rpartition(":")[2]
+        mpn = str(_par(item).get("Manufacturer Part Number") or "").strip()
+        try:
+            v = self.maker_drawings(st, item, ln, row, mpn, land)
+            if isinstance(v, list):
+                v = DC.verdict(DC.pads_of((self.out / fp["kicad_mod"]).read_text(encoding="utf-8")), v)
+        except D.AssistantPending as e:
+            v = {"status": "waiting", "why": [str(e)]}
+        except Exception as e:                       # noqa: BLE001 -- a check's own failure holds the part
+            v = {"status": "failed", "why": [f"{type(e).__name__}: {str(e)[:120]}"]}
+        what, said = KL.judge(v, land)
+        st["land_check"] = {"result": what, "status": v.get("status"), "why": said}
+        st["tried"].append(f"kicad: {said}")
+        if what == KL.HELD:
+            st["verify"].append(said)
+
+    def maker_drawings(self, st, item, ln, row, mpn, land):
+        """The maker's drawings of this part's package, as copied from its datasheet -> [drawing], or a verdict dict
+        when there is nothing to compare with (which releases as before, with a warning)."""
+        none = lambda why: {"status": "none", "why": [why]}
+        if not mpn or _no_part_number(mpn, item, ln):
+            return none("the line has no maker part number")
+        if "datasheet" not in (self.sources or ()):
+            return none("the datasheet source is off")
+        if self.reader is None:
+            try:
+                self.reader = D.Reader(self.out, Path(self._kicad_args[0] or self.out / "cache").parent, self.api_key,
+                                       self.rules, self.http)
+            except D.DatasheetError as e:
+                return none(str(e)[:120])
+        rd = self.reader
+        if getattr(rd, "assistant", None) is None and (getattr(rd, "estimate_only", False) or not getattr(rd, "key", None)):
+            return none("no AI key to read the drawing with")
+        data, _ = self.datasheet_pdf(item, ln, row, st, mpn)
+        if not data:
+            return none("no datasheet PDF could be had")
+        return rd.drawings({"data": data, "part": mpn, "name": item["name"]}, land)
 
     @staticmethod
     def _finish_found(st, row):
@@ -6131,6 +6179,8 @@ def apply_state(item, st, ln):
                          "review": list(dict.fromkeys(st.get("review", []) + item.get("bom_notes", []) +
                                                       ([alt_note] if alt_note else []))),
                          "notes": [n for k in ("symbol", "footprint") for n in (st.get(k) or {}).get("notes", [])]}
+    if st.get("land_check"):                      # a KiCad footprint against the maker's drawing (kicad_land_check)
+        item["librarian"]["land_check"] = dict(st["land_check"])
     if st.get("kicad_pair"):
         item["librarian"]["kicad_pair"] = st["kicad_pair"]
 
