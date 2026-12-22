@@ -69,7 +69,7 @@ def test_one_yes_is_used_by_one_of_two_servers(tmp_path):
     ws = tmp_path / "ws"
     _spend(ws)
     person_confirms(ws)
-    env = dict(os.environ, PYTHONPATH=str(ROOT))
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(filter(None, [str(ROOT), os.environ.get("PYTHONPATH")])))
     ps = [subprocess.Popen([sys.executable, "-c", CHILD, str(ws), str(tmp_path / "go"), os.environ["ECADLIB_HOME"]],
                            stdout=subprocess.PIPE, text=True,
                            env=env, cwd=str(ROOT)) for _ in range(2)]

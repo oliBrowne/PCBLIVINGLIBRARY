@@ -42,7 +42,8 @@ M.main(["--workspace", sys.argv[1], "--offline"])
 
 @lite
 def test_a_ping_is_answered_while_a_slow_call_runs(tmp_path):
-    env = dict(os.environ, PYTHONPATH=str(REPO), HOME=str(tmp_path), XDG_CONFIG_HOME=str(tmp_path / "cfg"))
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(filter(None, [str(REPO), os.environ.get("PYTHONPATH")])),
+               HOME=str(tmp_path), XDG_CONFIG_HOME=str(tmp_path / "cfg"))
     p = subprocess.Popen([sys.executable, "-c", SLOW, str(tmp_path / "ws")], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                          stderr=subprocess.DEVNULL, env=env)
     try:
