@@ -31,7 +31,7 @@ def test_export_then_put_it_in_kicad(tmp_path, monkeypatch):
         ws.export_kicad(bom)
         raise AssertionError("exported before the librarian ran")
     except ValueError as e:
-        assert "Fill the library first" in str(e)
+        assert "no KiCad library written" in str(e) and "Fill the library in the web UI" in str(e), e    # (its step 2)
     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
         ws.librarian_run(bom, ai=False)
     r = ws.export_kicad(bom)
