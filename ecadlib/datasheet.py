@@ -1492,9 +1492,18 @@ SPAN_TOL = 0.05                                       # mm: C/2 and a span's (Z 
 def land_spans(land, review):
     """land with pad_center (pad_center_y) worked out from pad_outer_span (_y) or pad_inner_gap (_y) and pad_length
     when the read gave no pad_center: (span - pad_length) / 2, (gap + pad_length) / 2. A pad_center given is kept;
-    a span that puts the pads elsewhere is a review line. Nothing is worked out without pad_length."""
+    a span that puts the pads elsewhere is a review line. A pad_length the drawing leaves out is half of what the span has
+    over the gap when it prints both; else nothing is worked out without it."""
     num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
-    if not isinstance(land, dict) or not num(land.get("pad_length")):
+    if not isinstance(land, dict):
+        return land
+    span, gap = land.get("pad_outer_span"), land.get("pad_inner_gap")
+    if land.get("pad_length") is None and land.get("pad_center") is None and num(span) and num(gap) and 0.2 <= span - gap < span:
+        # (Vishay's IHLP lands print the outer span, the gap and the pads' width: the length is what is left, 2026-12-22)
+        land = dict(land, pad_length=round((span - gap) / 2, 4))
+        review.append(f"land: pad_length {land['pad_length']:g} mm worked out from pad_outer_span {span:g} mm and pad_inner_gap "
+                      f"{gap:g} mm ((pad_outer_span - pad_inner_gap) / 2)")
+    if not num(land.get("pad_length")):
         return land
     ll, land = land["pad_length"], dict(land)
     for ck, span, gap in LAND_SPANS:

@@ -65,6 +65,16 @@ def test_a_span_that_leaves_the_rows_touching_is_not_used():
     assert any(r.startswith("land pattern:") and "centre-to-centre" in r for r in review), review
 
 
+def test_a_span_and_a_gap_give_the_pad_length_the_drawing_leaves_out():
+    """Vishay IHLP-1616BZ (998 real-BOM replay 2026-12-22): outer span, gap and pad width printed, no length."""
+    land, review = spans({"pad_width": 2.286, "pad_outer_span": 5.639, "pad_inner_gap": 1.930})
+    assert land["pad_length"] == 1.8545 and abs(land["pad_center"] - 1.8923) < 0.001, land
+    assert any("pad_length 1.8545 mm worked out from" in r for r in review) and not [r for r in review if r.startswith("land pattern:")], review
+    for land in ({"pad_width": 2.3, "pad_outer_span": 1.93, "pad_inner_gap": 5.6}, {"pad_width": 2.3, "pad_outer_span": 2.0, "pad_inner_gap": 1.9},
+                 {"pad_width": 2.3, "pad_center": 1.9, "pad_outer_span": 5.6, "pad_inner_gap": 1.9}):
+        assert "pad_length" not in spans(land)[0], land
+
+
 def test_a_span_without_pad_length_derives_nothing():
     land, review = spans({"pad_width": 0.28, "pad_outer_span": 2.43})
     assert land == {"pad_width": 0.28, "pad_outer_span": 2.43} and review == []
