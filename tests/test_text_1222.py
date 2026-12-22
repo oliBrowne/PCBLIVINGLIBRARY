@@ -253,3 +253,15 @@ def test_a_range_whose_drawing_has_another_order():
     for drawing in ("VCC 1 6 DIG1\nDIG0 2 5 DIG3\nDIG2 3 4 GND\n", "VCC 1 6 DIG 1\nDIG 0 2 5 DIG 3\nDIG 2 3 4 GND\n"):
         v = PT.check({1: drawing, 2: table}, rising)
         assert v["status"] == "unchecked" and v["doubt"] and "range" in v["why"], v
+
+
+def test_a_pad_sentence_that_is_another_packages():
+    if not _has_pdfium():
+        return
+    rows = [("VOUT", "5", "4", "Output"), ("NC", "4", "5, 6", "No connection"), ("EN", "3", "1", "Enable"), ("VIN", "1", "3", "Supply"),
+            ("GND", "2", "2", "Ground. The exposed pad must be soldered to GND.")]
+    page = _grid(("NAME", "PIN NO.\nSOT-23-5", "PIN NO.\nWDFN-6", "DESCRIPTION"), rows, (80, 60, 60, 300))
+    wdfn = [("1", "EN"), ("2", "GND"), ("3", "VIN"), ("4", "VOUT"), ("5", "NC"), ("6", "NC")]
+    assert _status(SOT5, page, package=("SOT-23-5",)) == "agreed"      # a package that is never made with a pad
+    assert _status(wdfn, page, package=("WDFN-6-1EP_2x2mm",)) != "agreed"      # its pad is missing from the symbol
+    assert _status(wdfn + [("7", "GND")], page, package=("WDFN-6-1EP_2x2mm",)) == "agreed"

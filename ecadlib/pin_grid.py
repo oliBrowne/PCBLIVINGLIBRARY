@@ -661,6 +661,9 @@ def _device_head(head, part):
 _LEADED = {"SOT25": "SOT23", "SOT26": "SOT23", "SOT23-5": "SOT23", "SOT23-6": "SOT23"}     # makers' names for SOT-23 with 5 and 6 leads
 
 
+_NO_PAD = {"SOT23", "TSOT23", "SC70", "SC88", "SC59", "SC74", "SOT323", "SOT353", "SOT363", "SOT553", "SOT563"}    # never made with an exposed pad
+
+
 def _mine(package):
     return PT.package_families(re.sub(r"-\d+EP(?![A-Za-z0-9])", "", str(p or "")) for p in package or ())
 
@@ -779,7 +782,7 @@ def compare(t, pins, part=None, package=(), blank=True, drawn=None, nets=None, p
             tab = lambda r: re.match(r"(?i)\W*(?:mb|mounting|tab)\b", r["nums"][k]) and PT.norm_name(_pad_words(r)[1]) in called
             if not pad and not all(tab(r) for r in pads):                # (a D2PAK's tab is its pin 2: 'mb D' beside '2 D')
                 return {"status": "other", "why": "it prints an exposed pad, and the symbol has no pin for it"}
-            if not pad and not pads and pad_nets([r["say"] for r in t["rows"]], pins):
+            if not pad and not pads and not (_heads(t, k) & families & _NO_PAD) and pad_nets([r["say"] for r in t["rows"]], pins):
                 return {"status": "other", "why": "one of its rows ties an exposed pad to a pin, and the symbol has no pin for the pad"}
             return _against(t, k, got, pads, by, pad, pins, part, drawn, nets, blank)
     return {"status": "other", "why": why}
