@@ -6,7 +6,7 @@ import contextlib, io, json, os, sys
 from pathlib import Path
 
 from ecadlib import ledger as LG, release_check as RC
-from tests.fixtures_lite import lite
+from tests.fixtures_lite import lite, person_confirms
 from tests.test_release_check import make
 
 ANN = "Ann Lee <ann@example.com>"
@@ -348,6 +348,10 @@ def test_save_rules_over_mcp_is_an_allow_list(tmp_path):
     for label, extra in SAVED.items():
         f.write_text(BASE)
         err, text = _call(ws, "save_rules", toml=BASE + extra, overwrite=True)
+        if "[parameters.defaults]" in extra:                 # (written into every new part: allowed, once the person says yes)
+            assert err and "it is the person's decision" in text and f.read_text() == BASE, (label, text)
+            person_confirms(ws.root)
+            err, text = _call(ws, "save_rules", toml=BASE + extra, overwrite=True)
         assert not err and f.read_text() == BASE + extra, (label, text)
 
 

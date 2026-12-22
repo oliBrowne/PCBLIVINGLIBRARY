@@ -312,10 +312,10 @@ TOOLS = [
                     "the user has agreed to the proposal. If a different file exists nothing is written and the diff "
                     "comes back (needs_confirm): show it and call again with overwrite true only when the user says to "
                     "replace it (the old file is kept as ecadlib.toml.bak). Only these may change over MCP: [naming], "
-                    "[folders], [bom] columns (asks the user on the ecadlib page), [symbols], parameters names / supplier_slots / defaults (not of a "
+                    "[folders], [bom] columns, [symbols], parameters names / supplier_slots / defaults (not of a "
                     "required parameter), the assembly / 3D body / silkscreen / designator layers, footprint density, "
                     "[style] apply; and release gates may be made stricter (parameters required may grow, [release] / "
-                    "[change] warn -> hold). Every other setting (prices and model profiles, the datasheet checks and "
+                    "[change] warn -> hold). [bom] columns, parameters defaults and required ask the user on the ecadlib page. Every other setting (prices and model profiles, the datasheet checks and "
                     "folder, sources, providers, where requests and keys go, spending limits) is refused: "
                     "the user edits those themselves.",
      "inputSchema": {"type": "object", "required": ["toml"],
@@ -901,22 +901,29 @@ def _preview_symbol(ws, args):
 
 
 def _save_rules(ws, args):
-    """save_rules: a text with another [bom.columns] than the rules in force is saved only on the person's yes to that
-    map (confirm.ask_columns; full audit 2026-12-21, SEC-24). What saves nothing (the diff first, a bad text) asks nothing."""
+    """save_rules: a text with another [bom.columns], other [parameters.defaults] or other required fields than the
+    rules in force is saved only on the person's yes to them (confirm.ask_columns; full audit 2026-12-21, SEC-24: a
+    default Voltage Rating of 50V was written into every part, and nobody was asked). What saves nothing (the diff
+    first, a bad text) asks nothing."""
     from . import rules as RU
     text, overwrite, f = args["toml"], args.get("overwrite") is True, ws.rules_file()
     if isinstance(text, str) and text.strip() and (overwrite or not f.is_file()):
-        columns = lambda t, n: {k: v for k, v in _leaves(t, n).items() if k.startswith("bom.columns.")}
         RU.validate(RU.parse_text(text, f.name), f.name)
+
+        def settings(t, n):
+            leaves = _leaves(t, n)
+            under = lambda head: {k[len(head):]: v for k, v in leaves.items() if k.startswith(head)}
+            need = leaves.get("parameters.required", RU.DEFAULTS["parameters"]["required"])
+            return under("bom.columns."), under("parameters.defaults."), sorted(_canon_required(need, _param_names(t, n)))
         used = ws.rules_in_use()
         try:
-            old = columns(_rules_text(used), used.name) if used else {}
+            old = settings(_rules_text(used), used.name) if used else settings("", f.name)
         except (OSError, RU.RulesError):
-            old = {}
-        new = columns(text, f.name)
-        if _canon(old) != _canon(new):
-            bare = lambda d: {k[len("bom.columns."):]: v for k, v in d.items()}
-            CF.ask_columns(ws.root, bare(old), bare(new))
+            old = settings("", f.name)
+        new = settings(text, f.name)
+        if _canon(list(old)) != _canon(list(new)):
+            other = {k: [a, b] for k, a, b in zip(("defaults", "required"), old[1:], new[1:]) if _canon(a) != _canon(b)}
+            CF.ask_columns(ws.root, old[0], new[0], **other)
     return ws.save_rules(text, overwrite)
 
 

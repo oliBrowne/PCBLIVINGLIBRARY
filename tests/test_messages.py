@@ -252,6 +252,7 @@ EXAMPLES = {
                               "not the plain two-pad one ('Number of Terminations: 4'): check which package the part has",
     "librarian.source_package_clash": "footprint: the land built is SOT-23-5 but the part search package names SC-70-5 "
                                       "('SC-70-5'): check which package the part has",
+    "bom.default_not_written": "default not written: Voltage Rating '50V' ([parameters.defaults]), because 'CAP CER 0.1UF 16V X7R 0402' names another value",
     "librarian.own_land_not_compared": "footprint: your own footprint MYCONN was not compared with a standard package: neither the "
                                        "BOM line, the part search nor the part number names one that ecadlib has a land for",
     "librarian.own_direction_unchecked": "footprint: the direction was not checked: your own symbol calls pin 1 A and pin 2 K, and your "

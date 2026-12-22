@@ -3,7 +3,7 @@ is compared with the package the line names by its pads and not by its name (SEC
 Plain functions, no pytest needed: python3 -m tests.run_all test_audit1222_own"""
 import re
 
-from ecadlib import footprint_rules as FR, librarian as L, stdparts as SP
+from ecadlib import footprint_rules as FR, librarian as L, rules as RU, stdparts as SP
 from tests import test_hold_matrix as HM
 from tests.fixtures_lite import lite
 
@@ -174,6 +174,49 @@ def test_the_librarian_says_that_the_direction_was_not_checked(tmp_path, monkeyp
         assert item["status"] == status, (item["status"], item.get("hold_reasons"), item["source"])
         said = any("the direction was not checked" in r for r in item["librarian"]["review"])
         assert said == (status == "ready"), item["librarian"]["review"]
+
+
+# ------------------------------------------------------------------ SEC-24: a default never contradicts what is said of the part
+
+CAP16 = {"mpn": "GRM155R71C104KA88D", "value": "100nF", "description": "CAP CER 0.1UF 16V X7R 0402"}      # 1C is 16 V, K is 10%
+PLAIN = {"mpn": "", "value": "100nF", "description": "CAP CER 0402"}
+
+
+def _denied(name, value, ln, listing=None):
+    return RU.denied_default(name, value, RU.stated(ln, listing, ln.get("mpn", "")))
+
+
+def test_a_default_is_not_written_against_the_line_the_listing_or_the_part_number():
+    for name, value, ln, listing in [
+            ("Voltage Rating", "50V", CAP16, None), ("Voltage Rating", "50 V", dict(PLAIN, description="CAP CER 0.1UF 16 VDC"), None),
+            ("Voltage", "50", dict(PLAIN, description="CAP 0402 16V"), None),
+            ("Voltage Rating", "50V", dict(CAP16, description=""), None),                        # only the part number says 16 V
+            ("Voltage Rating", "50V", PLAIN, {"src_description": "CAP CER 0.1UF 6.3V X5R 0402"}),
+            ("Voltage Rating", "50V", PLAIN, {"src_lcsc": "16V 100nF X7R 0402"}), ("Voltage Rating", "50V", dict(PLAIN, value="100nF/16V"), None),
+            ("Voltage Rating", "50V", dict(PLAIN, other_cells="Rating: 16V"), None), ("Tolerance", "0.1%", CAP16, None),
+            ("Tolerance", "1%", dict(PLAIN, other_cells="Tolerance: 5%"), None), ("Dielectric", "C0G", CAP16, None),
+            ("Power Rating", "0.25W", {"mpn": "", "value": "10k", "description": "RES 10K OHM 1% 1/10W 0603"}, None),
+            ("RoHS", "Yes", dict(PLAIN, other_cells="RoHS: No"), None),
+            ("Operating Temperature", "-55°C ~ 125°C", dict(PLAIN, description="CAP CER -30°C ~ 85°C"), None)]:
+        assert _denied(name, value, ln, listing), (name, value, ln, listing)
+
+
+def test_a_default_that_nothing_contradicts_is_written():
+    for name, value, ln, listing in [
+            ("Voltage Rating", "50V", PLAIN, None), ("Voltage Rating", "16V", CAP16, None), ("Voltage Rating", "16 V", CAP16, {"src_description": "CAP 16V"}),
+            ("Tolerance", "10%", CAP16, None), ("RoHS", "Yes", CAP16, None), ("Company", "Acme", CAP16, None), ("Lifecycle", "Active", CAP16, None),
+            ("RoHS", "Yes", dict(PLAIN, other_cells="RoHS: yes"), None), ("Dielectric", "X7R", CAP16, None),
+            ("Power Rating", "0.1W", {"mpn": "", "value": "10k", "description": "RES 10K OHM 1% 1/10W 0603"}, None)]:
+        assert _denied(name, value, ln, listing) is None, (name, value, _denied(name, value, ln, listing))
+
+
+@lite
+def test_the_librarian_leaves_the_field_empty_and_says_so(tmp_path, monkeypatch):
+    rules = {"parameters": {"defaults": {"Voltage Rating": "16V", "Tolerance": "10%", "Company": "Acme"}}}
+    item = HM.run(HM.merge(HM.CAP, {"rules": rules}))[0]                  # CL10B104KB8NNNC, CAP CER 0.1UF 50V X7R 0603: K is 10%
+    got = {p["name"]: p["value"] for p in item["parameters"]}
+    assert item["status"] == "ready" and "Voltage Rating" not in got and got["Company"] == "Acme" and got["Tolerance"] == "10%", (item["status"], got)
+    assert any(r.startswith("default not written: Voltage Rating '16V'") for r in item["librarian"]["review"]), item["librarian"]["review"]
 
 
 if __name__ == "__main__":

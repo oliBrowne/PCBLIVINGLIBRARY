@@ -463,6 +463,7 @@ def to_rows(lines, triage=None, rules=None, prior=None):
     holds, on, told = {}, {}, {}             # told: {part: {column: (cell, BOM line)}} of its lines with no MPN
     typed = {}                               # {part: what its part number cells hold that is no part number}
     unread = {}                              # {part: [(BOM line, why it is no generic chip or None)]} of the same lines
+    stated = {}                              # {part: [(header, text)]} (rules.stated)
     out, seen, renamed, same_value, canon, first, notes, unstorable = {}, {}, {}, {}, {}, {}, {}, {}
     # a name already in the plan stays with its part (SYS-1): when the part released under it is still in the BOM, a
     # line added above it with another MPN takes the suffixed name instead
@@ -573,6 +574,8 @@ def to_rows(lines, triage=None, rules=None, prior=None):
         })
         row, des = out[cat][-1], ln.get("designator", "") or "?"
         notes.setdefault(pn, []).extend(bad)
+        if RU.default_params(rules):            # what is said of the part: no default of the rules is written against it
+            stated.setdefault(pn, []).extend(RU.stated(ln, t, mpn))
         if not ln.get("dnp"):
             named = ref_keys(_NOT_ITSELF.sub(" ", ln.get("designator", "")))
             for r in ref_keys(ln.get("designator", "")):
@@ -705,6 +708,7 @@ def to_rows(lines, triage=None, rules=None, prior=None):
         df.attrs["kicad_fp"] = renamed
         df.attrs["unstorable"] = unstorable
         df.attrs["notes"] = notes               # {Part Number: [BOM conflicts, renamed characters]}
+        df.attrs["stated"] = stated
         df.attrs["typed"] = {k: list(dict.fromkeys(v)) for k, v in typed.items()}
         df.attrs["holds"] = {k: list(dict.fromkeys(v)) for k, v in holds.items()}   # {Part Number: [BOM conflicts
         # that hold the part]}: altium365.plan -> item bom_holds -> release check

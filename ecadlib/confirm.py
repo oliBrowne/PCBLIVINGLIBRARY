@@ -486,16 +486,21 @@ def _n_parts(parts):
     return f"{len(parts)} part{'s' if len(parts) != 1 else ''}"
 
 
-def ask_columns(ws_root, old, new):
+def ask_columns(ws_root, old, new, defaults=None, required=None):
     """save_rules over MCP with another [bom.columns] than the rules in force: which cell is the part number, the
     description or the footprint decides what is held, so the person says yes to the map (a grant, used once, for a
-    day); otherwise the request is written down and NeedsPerson raised. -> None when it may be saved."""
-    key = {"columns": new, "now": old}
+    day); otherwise the request is written down and NeedsPerson raised. -> None when it may be saved.
+    defaults, required: [now, new] when the text also, or only, changes the values written into every new part, or the
+    fields a part must have. One question for all of them: a yes is used once."""
+    key = {"columns": new, "now": old, **({"defaults": defaults} if defaults else {}), **({"required": required} if required else {})}
     if _take_grant(ws_root, _digest("bom_columns", key), "bom_columns"):
         return None
     r = request(ws_root, "bom_columns", key, dict(key))
-    raise NeedsPerson("Not saved: this text changes the BOM column map ([bom.columns]), which decides which cell is the "
-                      "part number, the description and the footprint, so it is the person's decision. Show them the "
+    what = [t for t, on in (("the BOM column map ([bom.columns]), which decides which cell is the part number, the description "
+                             "and the footprint", old != new),
+                            ("the values written into every new part ([parameters.defaults])", defaults),
+                            ("the fields a part must have ([parameters] required)", required)) if on]
+    raise NeedsPerson(f"Not saved: this text changes {', and '.join(what)}, so it is the person's decision. Show them the "
                       f"change and ask them to answer request {r['id']} on the ecadlib page (Waiting for your answer; "
                       f"`{how(ws_root, r)}` shows it). Then call save_rules again with the same text.", r)
 
@@ -504,6 +509,10 @@ def _column_words(v):
     """The BOM header(s) of one [bom.columns] field, as the page says them."""
     v = [v] if isinstance(v, (str, int, float)) else v
     return ", ".join(f'"{x}"' for x in v) if v else "found by ecadlib"
+
+
+def _default_words(v):
+    return "nothing" if v is None else f'"{v}"'
 
 
 def ask_footprint_edit(ws_root, plan, bom, part, cmd, value, read_as=None):
@@ -812,13 +821,23 @@ def describe(r, root=None):
             lines.append("  Left out, nothing is sent for them:")
             lines += [f"    {x['name']}: {x['why']}" for x in s["left_out"]]
     elif r["kind"] == "bom_columns":
-        new, now = s.get("columns") or {}, s.get("now") or {}
-        lines.append(f"Change which BOM columns ecadlib reads ([bom.columns] in ecadlib.toml), asked by your assistant "
-                     f"({r.get('tool') or 'MCP'}):")
-        lines += [f"  {k}: {_column_words(new.get(k))} (now {_column_words(now.get(k))})"
-                  for k in sorted({*new, *now}) if new.get(k) != now.get(k)]
-        lines.append("  A wrong column can release a wrong part: check the headers against your BOM. It holds for every "
-                     "BOM of this workspace.")
+        new, now, by = s.get("columns") or {}, s.get("now") or {}, f"asked by your assistant ({r.get('tool') or 'MCP'}):"
+        if new != now:
+            lines.append(f"Change which BOM columns ecadlib reads ([bom.columns] in ecadlib.toml), {by}")
+            lines += [f"  {k}: {_column_words(new.get(k))} (now {_column_words(now.get(k))})"
+                      for k in sorted({*new, *now}) if new.get(k) != now.get(k)]
+            lines.append("  A wrong column can release a wrong part: check the headers against your BOM. It holds for every "
+                         "BOM of this workspace.")
+        if s.get("defaults"):
+            was, to = s["defaults"]
+            lines.append(f"Write these values into every new part that has none ([parameters.defaults] in ecadlib.toml), {by}")
+            lines += [f"  {k}: {_default_words(to.get(k))} (now {_default_words(was.get(k))})"
+                      for k in sorted({*to, *was}) if to.get(k) != was.get(k)]
+            lines.append("  Only say yes to what is true of every part: a rating or a tolerance is not.")
+        if s.get("required"):
+            was, to = s["required"]
+            lines.append(f"Change the fields a part must have before it is released ([parameters] required in ecadlib.toml), {by}")
+            lines += [f"  {', '.join(str(x) for x in to) or 'none'} (now {', '.join(str(x) for x in was) or 'none'})"]
     elif r["kind"] == "approve_part":
         lines.append(f"Sign-off, asked by your assistant ({r.get('tool') or 'MCP'}): {s.get('decision')} {s.get('part')}"
                      + (f" as {s['role']}" if s.get("role") else "") + (f", comment: {s['comment']}" if s.get("comment") else ""))
@@ -849,7 +868,8 @@ def asks(r, who):
     if r["kind"] == "footprint_edit":
         return f"save the footprint edit ({_edit_words(s.get('edit'), s.get('value'))}) for {plain(s.get('part'))} as {plain(who)}"
     if r["kind"] == "bom_columns":
-        return f"allow {plain(r.get('tool') or 'save_rules')} to save these BOM columns, once"
+        what = "settings" if s.get("defaults") or s.get("required") else "BOM columns"
+        return f"allow {plain(r.get('tool') or 'save_rules')} to save these {what}, once"
     if r["kind"] == "a365_push":
         return f"allow altium365_push to publish these {_n_parts(s['parts'])} to {plain(s['workspace'])}, once"
     if r["kind"] == "install":

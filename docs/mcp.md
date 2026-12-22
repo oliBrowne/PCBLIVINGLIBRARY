@@ -523,7 +523,9 @@ it. If releases must be a person's, do not give the agent a shell on the account
 names and defaults (not of a required parameter), supplier slots, the assembly / 3D body / silkscreen / designator
 layers (overlay or mechanical layers only), footprint density and `[style] apply`. A changed BOM column map
 (`[bom.columns]`) decides which cell is the part number, so it is saved only after your yes on the page, which shows the
-old and the new columns. A release gate may be made stricter. Everything else (model prices
+old and the new columns. The same goes for a value written into every new part (`[parameters.defaults]`, which could put
+one voltage on every capacitor) and for the fields a part must have (`[parameters] required`): one question for all of
+them. A release gate may be made stricter. Everything else (model prices
 and profiles, the datasheet checks and folder, sources, providers, where requests and keys go,
 spending limits) is refused: edit `ecadlib.toml` yourself, or use the rules page.
 

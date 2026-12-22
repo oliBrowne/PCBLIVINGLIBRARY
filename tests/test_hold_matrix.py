@@ -709,7 +709,7 @@ NOTES = set("""librarian.lcsc_mismatch librarian.lcsc_unread librarian.value_unc
     symbol.unknown_pin_type symbol.ball_placeholders datasheet.bridge_land datasheet.rule_sized_pads datasheet.standard_land
     datasheet.fuse_symbol datasheet.fuse_pads_numbered datasheet.dip_rescue datasheet.maker_land_kept_standard datasheet.joined_land datasheet.tab_joined datasheet.tab_cut_lead
     datasheet.tab_cut_pin datasheet.dip_holes datasheet.active_low_bar proof.doubt proof.skipped proof.finding
-    librarian.own_land_not_compared librarian.own_direction_unchecked""".split())
+    librarian.own_land_not_compared librarian.own_direction_unchecked bom.default_not_written""".split())
 
 # holds with no row, and why. A new hold belongs in a row, not here
 PADS = "a whole run holds such a read earlier, as datasheet.read_held (rows above): tests/test_footprints_advanced.py"

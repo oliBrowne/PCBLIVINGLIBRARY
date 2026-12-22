@@ -462,6 +462,9 @@ CODES = {
     # a BOM line to correct: the part is right only once the line is, so the next step is never "release it anyway"
     # (audit 2026-12-21, U9: 2,335 held parts of real BOMs were told so). bom_triage and altium_export write them as
     # `verify: BOM line REFS: ...`, the release check as `fields: ...`; bom.fix_line, further down, takes the rest
+    "bom.default_not_written": ("The rules' default {what} was not written into this part, because {why} names another value.",
+                                "Nothing to do. To have the field filled, add its value to the BOM line.",
+                                [r"^default not written: (?P<what>.+?) \(\[parameters\.defaults\]\), because (?P<why>.+) names another value"]),
     "bom.unread_column": ("{line} no part number, but {its} column {col} holds {cell}, which looks like one. ecadlib does not "
                           "read that column.",
                           "If it is the part number, copy it into the MPN column; if the BOM has none, rename that column to "
