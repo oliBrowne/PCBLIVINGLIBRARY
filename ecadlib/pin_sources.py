@@ -1270,6 +1270,12 @@ LINES, COLUMN, LISTS, PADS = ("the page's printed lines", "this part's column of
                               "a pin list in the text", "the text on the crystal's pads")
 
 
+# Off (stress test 2026-12-22): an agreement of the printed lines confirms nothing, only what they object to is heard. Of a
+# table with a number column per device their rows lose the dashes of the empty cells, so a read of the sister device's
+# column was confirmed (MCP6001R's for an MCP6001: the supply pins exchanged). On again when the column is tied to the part.
+LINES_CONFIRM = False
+
+
 def _held(pdf_bytes, v, pins, part, plain=False):
     """The guards every agreement with the PDF's text passes -> None when it stands, else the verdict in its place
     ('unchecked', marked refused): a table titled for another device (_another_devices), the marks printed on part
@@ -1354,7 +1360,10 @@ def check_pdf(pdf_bytes, pins, pin_count=None, part=None, package=(), blank=Fals
     if not pdf_bytes or v.get("status") != "unchecked" or v.get("doubt") or _numbers_only(pins):
         return v
     try:
-        said = [(LINES, _visual(pdf_bytes, pins, dict(kw))), (COLUMN, _device_column(pdf_bytes, pins, dict(kw))),
+        lines = _visual(pdf_bytes, pins, dict(kw))
+        if not LINES_CONFIRM and lines and lines.get("status") == "agreed":
+            lines = None
+        said = [(LINES, lines), (COLUMN, _device_column(pdf_bytes, pins, dict(kw))),
                 (LISTS, _pin_lists(pdf_bytes, pins, dict(kw))), (PADS, _crystal(pdf_bytes, pins, description))]
         return _together(said, bool(lifted)) or v
     except Exception:

@@ -5,6 +5,7 @@ The pages the review of 2026-12-09 made up against an earlier reader of the prin
 drivers in one datasheet): one table under the other, side by side, a type column first, footnote marks. That reader is
 gone; pin_sources reads the lines now, and the same pages must stay held: neither the sibling's list nor a mix of both
 tables is confirmed. The part's own list is, where the title over its rows names the part. The pages are SYNTHETIC."""
+import functools
 from ecadlib import pin_sources as PS, pin_text as PT
 from tests.fixtures_lite import lite
 
@@ -186,3 +187,20 @@ def test_the_release_gate_takes_no_other_packages_column(monkeypatch):
         assert not L.read_confirmed(res, dict(job, search_case=many, search_device=device), ["symbol"])  # two families
     assert L.read_confirmed(res, dict(job, search_case="8-TSSOP", search_device=""), ["symbol"])
     assert L.read_confirmed(res, dict(job, search_case="8-TSSOP", search_device="8-TSSOP"), ["symbol"])
+
+# The printed-lines reader confirms nothing by itself since 2026-12-22 (pin_sources.LINES_CONFIRM). This file tests the
+# reader and its guards, so every test here runs with it switched on.
+def _lines_on(test):
+    @functools.wraps(test)
+    def run():
+        was, PS.LINES_CONFIRM = PS.LINES_CONFIRM, True
+        try:
+            test()
+        finally:
+            PS.LINES_CONFIRM = was
+    return run
+
+
+for _name, _test in list(globals().items()):
+    if _name.startswith("test_") and callable(_test) and _test.__module__ == __name__:
+        globals()[_name] = _lines_on(_test)
