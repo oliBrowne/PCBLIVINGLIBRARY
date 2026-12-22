@@ -274,6 +274,8 @@ a minor release may change command-line options and file formats.
   with that place left out: it stays a failed read.
 - **A part built from a datasheet read is no longer held only for a blank Description.** With no part search (no DigiKey/Mouser key), 81 of 169 TI and ST chips read from their datasheets were held with "Description is empty", although the read had written a one-line summary of the part ("Positive high-voltage power-limiting hot swap controller, 9 V to 80 V, VSSOP-10"). That summary now fills an empty Description, marked as the read's and to be checked; a KiCad, EasyEDA or part-search description still wins, and filler text is refused. This changes the rule "a part with no source text is held for its Description" only for parts that have a datasheet read.
 - **A KiCad subscript in a pin name is written plain in the Altium symbol.** `V_{DD}` came out literally as "V_{DD}" (UCC27511ADBVR pin 1); it is now "VDD" (`I^{2}C` is "I2C").
+- CI: a newer push to a pull request now replaces its older Linux and Windows test runs, as it already did for the
+  macOS run, so a burst of pushes no longer queues runs for commits that are gone. Runs on main are never replaced.
 
 ## [0.4.2] - 2026-12-21
 
