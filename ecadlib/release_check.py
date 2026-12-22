@@ -322,6 +322,17 @@ def _has_pin1(nums, pin1=None):
     return list(pin1 or ("1", "A1")) == ["1", "A1"] and pin_one(nums) is not None
 
 
+def _named_contacts(nums, pin_names):
+    """A connector from KiCad's own library whose contacts are named, not numbered (a 3.5 mm jack's T, TN, S; a 6-pin USB-C's
+    A5, A9, A12, B5 ...): it has no pad 1 to find, and the symbol's pins are the same names, pad for pad. The pins rule above
+    already holds a symbol and a footprint that do not match, so only an exact match with at least one lettered name passes
+    here. All-digit sets (a pin 1 that is missing) and a footprint with a pad the symbol lacks still hold."""
+    from .footprint_adv import MOUNT
+    pads = {str(n) for n in nums if n and not MOUNT.fullmatch(str(n))}
+    pins = {str(n) for n in (pin_names or {}) if n and not MOUNT.fullmatch(str(n))}
+    return bool(pads) and pads == pins and any(not n.isdigit() for n in pads)
+
+
 EMPTY_VALUE = re.compile(r"~|-+|\?+|n/?a|none|null|tbd|tba|tbc", re.I)
 
 
@@ -716,7 +727,8 @@ def _check_item(item, base=".", rules=None):
         for lvl, rule, msg in issues:
             if numbering and rule == "pin1" and NUMBERING_WARN.search(msg):
                 continue                       # said by the hold above
-            if rule == "pin1" and msg == "no pad numbered 1" and (pinless or _has_pin1(nums, pin1)):
+            if rule == "pin1" and msg == "no pad numbered 1" and (pinless or _has_pin1(nums, pin1) or (
+                    kicad_lib and _named_contacts(nums, pin_names))):
                 continue                       # A1 counts as pin 1 (connectors, BGAs)
             if rule == "copper" and "overlap" in msg and _same_net(msg, pin_names):
                 warns.append(f"{lvl} {rule}: {msg} (same pin name '{pin_names[OVERLAP.search(msg).group(1)]}': stacked on purpose)")
