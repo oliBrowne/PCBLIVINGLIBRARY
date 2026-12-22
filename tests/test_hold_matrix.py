@@ -282,6 +282,9 @@ SS34 = good("a diode on its maker's own KiCad symbol", sources=["kicad"], bom={
         "SS34", ["1", "2"], "D", "Diode_SMD:D_SMA", "https://www.vishay.com/docs/88751/ss32.pdf", "Schottky diode")})
 EIGHT = [str(i) for i in range(1, 9)]
 
+row("footprint.not_in_altium", SS34, "copper on the back of the land, which the .PcbLib would not have", also=["parity.other"],
+    lands={"Diode_SMD:D_SMA": SP.build("D_SMA")[0].rstrip()[:-1] + '(fp_poly (pts (xy -1 1) (xy 1 1) (xy 1 2) (xy -1 2)) '
+           '(stroke (width 0) (type solid)) (fill solid) (layer "B.Cu"))\n)\n'})
 row("files.no_footprint", KICAD, "a land no source knows", bom={"Footprint": "MYSTERY-9"},
     kicad={"Regulator_Test:TPS1234DSG": TL.ksym("TPS1234DSG", EIGHT)})
 row("files.no_symbol", KICAD, "a part number no source knows", bom={"MPN": "XQZ777", "Value": "XQZ777"})
@@ -311,7 +314,7 @@ row("files.missing_package", RES, "the reader's Python package is not installed"
 row("other", RES, "a symbol file that holds another part's symbol", says="is not in",
     edit=lambda item, out: AL.write_schlib(out / item["symbol"]["file"], [AL.ic_symbol("LM358", [
         {"num": n, "name": n, "type": "io", "side": "left"} for n in "12"], footprint=item["footprint"]["ref"])]))
-row("other", RES, "a symbol that links another footprint", says="links footprint",
+row("pins.linked_footprint", RES, "a symbol that links another footprint",
     edit=lambda item, out: pins(("1", "1"), ("2", "2"))(dict(item, footprint=dict(item["footprint"], ref="R_0805_2012Metric")), out))
 UNPAIRED = good("a resistor, KiCad and Altium not compared", RES, rules={"release": {"parity": "off"}})
 row("other", UNPAIRED, "the footprint rules stop on this land", says="the footprint rules", crash=("footprint_check.check", BUG))
@@ -690,6 +693,8 @@ NO_ROW_YET = {
     "datasheet.maker_land_waiting": "needs a second read still owed on a standard land: tests/test_maker_land_1125.py",
     "datasheet.maker_land_pins": "needs a second read of the maker's land: tests/test_review1125_release.py",
     "bom.lines_differ": "needs two lines of a BOM: tests/test_messages.py",
+    "bom.one_of_lines": "needs two lines of a BOM: tests/test_messages.py",
+    "bom.header_one_cell": "needs a BOM file with such a header: tests/test_messages.py",
     "bom.described_differently": "needs two lines of a BOM: tests/test_messages.py",
     "bom.row_shifted": "needs a BOM file with a broken row: tests/test_fuzz1206_bom.py",
     "bom.unread_column": "needs a BOM with a column that nobody reads: tests/test_review1206_bom.py",
@@ -704,18 +709,18 @@ NO_ROW_YET = {
     "approval.changed": "said by the push to Altium 365: tests/test_approvals.py",
     "dedupe.duplicate": "a status of its own, duplicate: tests/test_dedupe.py",
     "plan.old_status": "read from an old plan, not built: tests/test_fix1026_exports.py",
-    "datasheet.handed_over": OPEN_PR, "ds.assistant_pdf": OPEN_PR, "librarian.assistant_pick": OPEN_PR, "datasheet.land_in_notes": OPEN_PR,
-    "datasheet.other_maker": OPEN_PR, "ds.other_maker": OPEN_PR,
+    "datasheet.handed_over": OPEN_PR, "ds.assistant_pdf": OPEN_PR, "librarian.assistant_pick": OPEN_PR,
+    "datasheet.land_in_notes": "needs a read whose notes give the maker's land: tests/test_land_in_notes_1222.py",
+    "datasheet.other_maker": OPEN_PR, "ds.other_maker": OPEN_PR, "librarian.symbol_hidden": OPEN_PR, "librarian.symbol_pins": OPEN_PR,
+    "datasheet.assistant_link": OPEN_PR, "datasheet.sibling": OPEN_PR, "ds.assistant_link": OPEN_PR,
 }
 # codes of changes on their way, which this ecadlib may not have yet: a row for one waits until it has it. Empty this set
 # when they are all in
-COMING = set("""datasheet.handed_over ds.assistant_pdf librarian.assistant_pick datasheet.land_in_notes datasheet.other_maker ds.other_maker
-    mpn_decode.line_clash librarian.rating_clash bom.value_unclear bom.designators
+COMING = set("""datasheet.other_maker ds.other_maker librarian.symbol_hidden librarian.symbol_pins datasheet.assistant_link
+    datasheet.sibling ds.assistant_link mpn_decode.line_clash librarian.rating_clash bom.value_unclear bom.designators
     librarian.value_unchecked librarian.lcsc_unread librarian.edit_left_open change.bom_edited librarian.run_holds
-    librarian.run_other_files librarian.run_unchecked librarian.run_unknown bom.described_differently bom.fix_line
-    bom.lines_differ bom.not_plain_chip bom.row_shifted bom.unread_column bom.word_unread fields.bad_name fields.empty_why
-    fields.fix_value fields.no_part_number fields.no_value fields.other footprint.bom_disagrees librarian.line_size_clash
-    librarian.other_series_land""".split())
+    librarian.run_other_files librarian.run_unchecked librarian.run_unknown bom.not_plain_chip footprint.bom_disagrees
+    librarian.line_size_clash librarian.other_series_land""".split())
 
 
 def failures(check, args):

@@ -39,8 +39,8 @@ def test_the_held_part_says_why_the_reader_built_nothing(tmp_path):
     assert dfn.index("disagree on body length") < dfn.index("There is no symbol")
     assert "drill, land_diameter unresolved" in sip and "Have ecadlib read its datasheet" not in sip, sip
     assert "Try again later" not in sip, sip
-    # a part the reader never got to keeps the plain next step
-    assert "Have ecadlib read its datasheet and draw one" in new, new
+    # a part the reader never got to for want of a link: where the link goes
+    assert "Add a link to its datasheet in a BOM column named Datasheet" in new, new
     # and the CSV keeps its columns
     head = (tmp_path / "release_check.csv").read_text(encoding="utf-8-sig").splitlines()[0]
     assert head.split(",") == list(_row("x")), head
