@@ -166,6 +166,11 @@ EXAMPLES = {
     "datasheet.failed": "datasheet reader: failed (HTTP 500)",
     "librarian.lcsc_mismatch": "LCSC C123 is BSS84, not BSS138: fix the BOM's LCSC number",
     "librarian.footprint_guess": "footprint SOT-23 chosen by name: compare with the datasheet land pattern",
+    "librarian.symbol_pins": "symbol MCU_ST_STM32G0:STM32G0B1KETxN differs from the maker's pin table (page 52 of "
+                             "https://www.st.com/resource/en/datasheet/stm32g0b1ke.pdf): pin 20 is VDD in the symbol and "
+                             "VDDIO2 in the datasheet: check the pins against the datasheet",
+    "librarian.symbol_hidden": "symbol MCU_ST_STM32G0:STM32G070RBTx hides pin 37 (NC/PA9), pin 42 (NC/PA10) as not connected, "
+                               "though its name is a port pin's: check the pins against the datasheet",
     "librarian.symbol_match": "symbol Q_NMOS_GSD matched by the BOM's value",
     "librarian.other_makers_land": "footprint Diode_SMD:D_SMA: KiCad's symbol is Vishay's part, and digikey gives onsemi's "
                                    "SS34 as 'DO-214AB, SMC': compare with the datasheet",
@@ -432,7 +437,7 @@ def test_every_parity_field_has_a_specific_code():
 
 
 NOTE_SITES = {   # file -> number of places that append a review / verify note (each has an EXAMPLES entry above)
-    "librarian.py": 48, "datasheet.py": 13,
+    "librarian.py": 50, "datasheet.py": 13,
 }
 
 
