@@ -12,7 +12,6 @@ Each librarian run starts a new run in <plan dir>/timing.jsonl; later steps on t
 ecadlib itself took), `total_seconds` (from the first step's start to the last step's end, review included).
 Writing the ledger never fails a run: a file that cannot be written is skipped."""
 import datetime, json, time
-from contextlib import contextmanager
 from pathlib import Path
 
 FILE = "timing.jsonl"
@@ -39,17 +38,6 @@ def record(folder, step, started, finished=None, new_run=False, **extra):
     except OSError:
         pass
     return rec
-
-
-@contextmanager
-def step(folder, name, new_run=False, **extra):
-    """Time a block as one step; a step that raises is recorded with ok=false."""
-    t0, ok = time.time(), False
-    try:
-        yield
-        ok = True
-    finally:
-        record(folder, name, t0, new_run=new_run, **({} if ok else {"ok": False}), **extra)
 
 
 def mark_review(folder, what=None):
