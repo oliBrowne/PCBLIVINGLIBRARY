@@ -180,6 +180,65 @@ def net_groups(groups):
     return out
 
 
+def _renames(ren, res):
+    """The renames of an edit that this read allows -> ({old: new}, a note for each kind of rename that is skipped)."""
+    ren, notes = {str(k): str(v) for k, v in (ren or {}).items()}, []
+    if not ren:
+        return ren, notes
+    t, have = (res.get("spec") or {}).get("pad_table") or {}, _numbers(res)
+    gone = [k for k in ren if k not in have]
+    if not t:                                             # no pads to rename: the symbol's pins alone would move
+        notes.append(NO_TABLE + ": rename skipped (" + ", ".join(f"{k} -> {v}" for k, v in ren.items()) + ")")
+        ren = {}
+    elif gone:                                            # renaming only the symbol pin would cross pin and pad
+        notes.append("rename skipped, no such pad: " + ", ".join(f"{k} -> {ren[k]}" for k in gone))
+        ren = {k: v for k, v in ren.items() if k in have}
+    skipped = {}
+    while t:                                              # until no clash is left: a rename skipped keeps its pad's
+        lands = {}                                        # number, which another rename may then land on (T->1 with
+        for n in have:                                    # 1->2 skipped: two pads 1; compartmental testing round 2)
+            lands.setdefault(ren.get(n, n), []).append(n)
+        clash = sorted(k for k in ren if len(lands.get(ren[k], [])) > 1)
+        if not clash:
+            break
+        skipped.update({k: ren[k] for k in clash})
+        ren = {k: v for k, v in ren.items() if k not in clash}
+    if skipped:                                           # two pins on one number: one net, a short nobody asked for
+        notes.append("rename skipped, the new number is another pad's: " + ", ".join(f"{k} -> {v}" for k, v in
+                                                                                     skipped.items())
+                     + " (to put pads on one net, use same-net)")
+    pins = {str(p.get("num")) for p in (res.get("symbol") or {}).get("pins") or []}
+    twice = sorted(k for k, v in ren.items() if k in pins and v in pins and v not in ren)
+    if twice:                                             # pin k would take the number pin v keeps: two pins, one number
+        notes.append("rename skipped, the new number is another symbol pin's: "
+                     + ", ".join(f"{k} -> {ren[k]}" for k in twice) + " (rename that pin too, or use same-net)")
+        ren = {k: v for k, v in ren.items() if k not in twice}
+    return ren, notes
+
+
+def _numbers(res):
+    """The pad numbers of a read's pad table (a row without one is "None")."""
+    t = (res.get("spec") or {}).get("pad_table") or {}
+    return {str(p.get("number")) for p in t.get("pads") or []} | _array_numbers(t)
+
+
+def renumbered(res, was, now):
+    """{a pad's number with the rename `was` made: its number with the rename `now` made}, for every pad of a read."""
+    was, now = _renames(was, res)[0], _renames(now, res)[0]
+    return {was.get(n, n): now.get(n, n) for n in _numbers(res) - {"", "None"}}
+
+
+def joined(part, res, groups, was, now):
+    """The groups of a same-net edit, written with the rename `was` made, under the numbers `now` gives the pads.
+    ValueError for a pad that is not there: it would be saved and do nothing."""
+    names, groups = renumbered(res, was, now), net_groups(groups)
+    gone = list(dict.fromkeys(p for g in groups for p in g if p not in names))
+    if gone:
+        raise ValueError(f"same-net: {part} has no pad {', '.join(gone)}: nothing saved (its pads: "
+                         + ", ".join(sorted(names, key=lambda n: (len(n), n))[:40]) + ")")
+    return [[names[p] for p in g] for g in groups]
+
+
 def made_on(res):
     """What a person has before them when they edit a read {spec, symbol}: {"pads": [[number, kind, x, y, w, h, hole] ...]
     of its pad table in mm (y up, seen from above), "pins": {number: name}}."""
@@ -264,34 +323,7 @@ def apply(edit, res):
     if ren:
         t = spec.get("pad_table") or {}
         _expand_arrays(t, set(ren))
-        have = {str(p.get("number")) for p in t.get("pads") or []} | _array_numbers(t)
-        gone = [k for k in ren if k not in have]
-        if not t:                                         # no pads to rename: the symbol's pins alone would move
-            notes.append(NO_TABLE + ": rename skipped (" + ", ".join(f"{k} -> {v}" for k, v in ren.items()) + ")")
-            ren = {}
-        elif gone:                                        # renaming only the symbol pin would cross pin and pad
-            notes.append("rename skipped, no such pad: " + ", ".join(f"{k} -> {ren[k]}" for k in gone))
-            ren = {k: v for k, v in ren.items() if k in have}
-        skipped = {}
-        while t:                                          # until no clash is left: a rename skipped keeps its pad's
-            lands = {}                                    # number, which another rename may then land on (T->1 with
-            for n in have:                                # 1->2 skipped: two pads 1; compartmental testing round 2)
-                lands.setdefault(ren.get(n, n), []).append(n)
-            clash = sorted(k for k in ren if len(lands.get(ren[k], [])) > 1)
-            if not clash:
-                break
-            skipped.update({k: ren[k] for k in clash})
-            ren = {k: v for k, v in ren.items() if k not in clash}
-        if skipped:                                       # two pins on one number: one net, a short nobody asked for
-            notes.append("rename skipped, the new number is another pad's: " + ", ".join(f"{k} -> {v}" for k, v in
-                                                                                         skipped.items())
-                         + " (to put pads on one net, use same-net)")
-        pins = {str(p.get("num")) for p in sym.get("pins") or []}
-        twice = sorted(k for k, v in ren.items() if k in pins and v in pins and v not in ren)
-        if twice:                                         # pin k would take the number pin v keeps: two pins, one number
-            notes.append("rename skipped, the new number is another symbol pin's: "
-                         + ", ".join(f"{k} -> {ren[k]}" for k in twice) + " (rename that pin too, or use same-net)")
-            ren = {k: v for k, v in ren.items() if k not in twice}
+        ren, notes = _renames(ren, res)
         for p in t.get("pads") or []:
             if str(p.get("number")) in ren:
                 p["number"] = ren[str(p["number"])]
@@ -477,14 +509,15 @@ def _print(t):
           f"  {len(errs)} error(s): fix with `rename OLD=NEW` (e.g. the datasheet's pin 1 -> 1) or `same-net A,B`")
 
 
-def edit(plan, part, cmd, pairs=None, groups=None, mm=None, by=None, got=None, edits=None, read_as=None):
+def edit(plan, part, cmd, pairs=None, groups=None, mm=None, by=None, got=None, edits=None, read_as=None, renamed=None):
     """Save one edit of a part's datasheet footprint, as the CLI and the ecadlib page (an edit asked over MCP, which
     the person allows) make it -> the edits as saved. cmd: rename (pairs "OLD=NEW"), same-net (groups "A,B"), hole (mm,
     default the IPC-2222 suggestion) or undo. by: who made it. ValueError for an edit that cannot be made
     (DamagedEdits when the edits file is there and unreadable: it is never saved over). The file is read, changed and
     written under the plan's lock; `edits` is accepted for older callers and not used. The edit belongs to the read it is
     made on: `got` (default: the part's last answer), or read_as, the made_on() of the read the person was shown; an
-    earlier edit of another read is dropped first."""
+    earlier edit of another read is dropped first. renamed: the rename in force when the groups were written (default:
+    the one in force now): the person may allow a rename and a same-net asked together in either order."""
     base = _base(plan)
     got = read(plan, part) if got is None else got
     if cmd != "undo" and not (got["spec"] or {}).get("pad_table"):
@@ -502,8 +535,12 @@ def edit(plan, part, cmd, pairs=None, groups=None, mm=None, by=None, got=None, e
         e = dict(edits.get(part) or {})
         if e and (not e.get("read") or _moved(e["read"], seen, e)):
             e = {}
+        ren = e.get("rename") or {}
         if cmd == "rename":
-            e["rename"] = dict(e.get("rename") or {}, **dict(rename_pairs(pairs)))
+            e["rename"] = dict(ren, **dict(rename_pairs(pairs)))
+            if e.get("same_net"):                     # pads joined before: under their new numbers from here on
+                names = renumbered(got, ren, e["rename"])
+                e["same_net"] = [[names.get(str(p), p) for p in g] for g in e["same_net"]]
         elif cmd == "hole":
             from .datasheet import ipc_hole
             mm = mm or ipc_hole(got["spec"])
@@ -511,13 +548,7 @@ def edit(plan, part, cmd, pairs=None, groups=None, mm=None, by=None, got=None, e
                 raise ValueError("hole: give the hole in mm, e.g. hole 0.8 (the read has no lead size to suggest one)")
             e["hole"] = round(mm, 3)
         elif cmd == "same-net":
-            t, ren, groups = got["spec"]["pad_table"], e.get("rename") or {}, net_groups(groups)
-            have = {str(ren.get(n, n)) for n in {str(p.get("number") or "") for p in t.get("pads") or []} | _array_numbers(t)} - {""}
-            gone = list(dict.fromkeys(p for g in groups for p in g if p not in have))
-            if gone:                                  # as a rename of no such pad: it would be saved and do nothing
-                raise ValueError(f"same-net: {part} has no pad {', '.join(gone)}: nothing saved (its pads: "
-                                 + ", ".join(sorted(have, key=lambda n: (len(n), n))[:40]) + ")")
-            e["same_net"] = (e.get("same_net") or []) + groups
+            e["same_net"] = (e.get("same_net") or []) + joined(part, got, groups, ren if renamed is None else renamed, ren)
         else:
             raise ValueError(f"unknown edit {cmd!r}: rename, same-net, hole or undo")
         e.update(by=by or "", at=datetime.datetime.now().isoformat(timespec="seconds"), read=seen)
