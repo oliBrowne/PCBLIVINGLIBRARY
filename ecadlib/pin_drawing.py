@@ -564,7 +564,7 @@ def _captions(lines):
 def another_name(look, part, packages, page_list, drawn=(), labels=()):
     """Why the drawing a read agrees with is another device's or another package's, else None: read from its own
     heading, caption or the name printed in it, never from its pins. drawn: [(page, box, [every outline's box on that
-    page])] of the drawings whose names agreed (placed_names): the name nearest to an outline says whose it is, unless
+    page], {their lead counts})] of the drawings whose names agreed (placed_names): the name nearest to an outline says whose it is, unless
     another outline stands nearer to it; an outline with none is its page's headings'. No drawn: the pages' headings,
     when each page that heads a pinout heads another's."""
     text = lambda p: look.texts[p - 1] if p <= len(look.texts) else ""
@@ -575,14 +575,16 @@ def another_name(look, part, packages, page_list, drawn=(), labels=()):
     def running(t):                                   # a page's header or footer heads no drawing
         return sum(plain(t) in lines for lines in seen) >= max(3, len(seen) / 2)
 
-    def miscounts(t):
+    def miscounts(t, others):
         """A line that names only packages of another number of leads ('32 TQFP Top View') than the drawing whose every
-        numbered name was found around its outline: a neighbour's caption, whatever stands nearest to it."""
-        t = re.sub(r"(?<![\w.])(\d{1,2}|1\d\d(?= *[A-Z]{0,2}(?:QFP|BGA)))(?= [A-Z]{0,3}(?:DIP|SO|QF|DFN|BGA))", r"\1-lead", t)   # ('32 TQFP')
+        numbered name was found around its outline, where the page draws an outline of that number too: that one's
+        caption, whatever stands nearest to it. others: the lead counts of the page's outlines."""
+        t = re.sub(r"(?<![\w.])(?<![xX\u00d7] )(\d{1,2}|1\d\d(?= *[A-Z]{0,2}(?:QFP|BGA)))(?= [A-Z]{0,3}(?:DIP|SO|QF|DFN|BGA))", r"\1-lead", t)   # ('32 TQFP')
         leads = {n for _, n in _packages_in(t)}
-        return bool(drawn and count and leads and None not in leads and not leads & {count, count - 1})
+        return bool(drawn and count and leads and None not in leads and not leads & {count, count - 1}
+                    and all({n, n + 1} & set(others) for n in leads))
 
-    def by_pages(ps, what):
+    def by_pages(ps, what, others=()):
         got = []
         for p in ps:
             lines = [" ".join(x.split()) for x in text(p).splitlines()]
@@ -590,7 +592,7 @@ def another_name(look, part, packages, page_list, drawn=(), labels=()):
             whole = _captions(lines)
             here = [_heading_of(whole.get(i, x), part, packages, True, known=_device_names(text(p), part)[0],
                                 beside="" if i in whole else before)
-                    for i, (before, x) in enumerate(zip([""] + lines, lines)) if x in heads and not miscounts(whole.get(i, x))]
+                    for i, (before, x) in enumerate(zip([""] + lines, lines)) if x in heads and not (what == "package" and miscounts(whole.get(i, x), others))]
             here = [h[what] for h in here if what in h]
             if here and what == "package":            # ('5-Pin SOT' beside 'Pin SC70 Top View')
                 here += [None for x in lines if _name_line(x) and _packages_in(x) and not another_package(x, packages)]
@@ -608,12 +610,15 @@ def another_name(look, part, packages, page_list, drawn=(), labels=()):
     if not drawn:
         return next((say(w, x) for w in ("device", "package") for x in [by_pages(page_list, w)] if x), None)
     whys = []
-    for page, box, every in drawn:
+    for page, box, every, *others in drawn:
+        others = others[0] if others else ()
         known, names = _device_names(text(page), part)[0], []
         for ln in _lines(look.words(page)):
             title = bool(titles(ln[0], PIN_TITLE) or titles(ln[0], VIEW))
-            if (title or _name_line(ln[0]) and not running(ln[0])) and not miscounts(ln[0]):
+            if title or _name_line(ln[0]) and not running(ln[0]):
                 said = _heading_of(ln[0], part, packages, title, labels, known)
+                if said.get("package") and miscounts(ln[0], others):
+                    del said["package"]
                 if said:
                     names.append((ln, said))
         why = None
@@ -628,7 +633,7 @@ def another_name(look, part, packages, page_list, drawn=(), labels=()):
             # (names a line apart are one heading's lines, and one that names this part is enough)
             x = "" if any(not q[1] and (q[0] <= near[0][0] + LINE_APART or q[0] <= near[0][0] + CAPTION_LINE
                                         and one_caption(page, near[0][2], q[2])) for q in near) \
-                else near[0][1] if near else by_pages([page], what)
+                else near[0][1] if near else by_pages([page], what, others)
             if x and not why:
                 why = say(what, x)
         whys.append(why)
@@ -766,16 +771,19 @@ def numbers(rd, packages=()):
 
 
 PAD_STATED = re.compile(r"(?i)\bexposed\s+pad\s*\(?\s*\(?pin\s*(\d{1,3})\s*\)([^\n]*)(?=(?:\n([^\n]*))?)")
+PAD_BEFORE = re.compile(r"(?i)^|.*(?:\u00b0 ?C|C ?/ ?W)\W*")       # what may stand before it on its line: the thermal figures
 PAD_NET = re.compile(r" is ([A-Z][A-Z0-9_]*)(?:[,.;]? ?(?:and )?(?:it )?must be soldered to (?:the )?(?:pcb|gnd|ground)(?: ground| gnd)?"
                      r"(?: plane)?)?[.,]?", re.I)
 NO_NET = {"NOT", "INTERNALLY", "ELECTRICALLY", "CONNECTED", "THE", "A", "AN", "ALSO", "TIED", "SOLDERED", "FLOATING", "NC", "NEGATIVE"}
 
 
-def pad_stated(texts, page_list, number):
+def pad_stated(texts, page_list, number, names=()):
     """The net the drawing's pages give the numbered exposed pad in Linear Technology's words under the outline
     ('EXPOSED PAD (PIN 17) IS GND, MUST BE SOLDERED TO PCB') -> its name, or None. Every mention of that numbered pad on
     these pages has to give the same one name and nothing else ('IS GND OR V-', 'MUST BE CONNECTED TO SW', 'IS GND' that
-    runs on into the next line give none); a pin description ('Exposed Pad (Pin 17): ...') has to name that net too."""
+    runs on into the next line give none), at the start of its line ('DD8 PACKAGE: EXPOSED PAD ...' is said of one
+    package only); a pin description ('Exposed Pad (Pin 17): ...') has to name that net first. And any other line of these
+    pages that speaks of that pin number, or of the pad, names no other pin (names: the symbol's)."""
     nets, described = set(), []
     for p in page_list:
         text = str((texts or {}).get(p) or "")
@@ -790,11 +798,25 @@ def pad_stated(texts, page_list, number):
             net = PAD_NET.fullmatch(" " + said)
             ends = said.rstrip().endswith(".") or not after or not re.match(
                 r"[-+\u2013\u2212a-z(]|(?i:and|or|on|for|in|to|at|with|if|when|except|unless|of|but)\b", after)
-            nets.add(net.group(1).upper() if net and ends and net.group(1).upper() not in NO_NET else None)
+            before = text[:m.start()].rpartition("\n")[2]
+            alone = not before.strip() or PAD_BEFORE.fullmatch(before) and not _DEVICE.search(before.upper()) and "ACKAGE" not in before.upper()
+            nets.add(net.group(1).upper() if net and ends and alone and net.group(1).upper() not in NO_NET else None)
     if len(nets) != 1 or None in nets:
         return None
     net = nets.pop()
-    return net if all(re.search(rf"(?<![A-Z0-9_]){re.escape(net)}(?![A-Z0-9_])", d.upper()) for d in described) else None
+    from .eval.score import norm_name
+    own, others = norm_name(net), {norm_name(x) for x in names} | {"GND", "SGND", "PGND", "AGND", "VSS", "SW", "VIN", "VCC", "VOUT", "NC"}
+    others -= {own, "", *(["GND"] if own.endswith("GND") else [])}      # ('tied to ground' beside PGND is no other name)
+    said = lambda t: [x for x in (norm_name(w) for w in re.findall(r"[A-Za-z~/][\w/+-]*", t) if w.upper() == w) if x in others | {own}]
+    for d in described:
+        if (said(d.partition(":")[2]) or [None])[0] != own:
+            return None
+    speaks = re.compile(rf"(?i)\bpins? ?(?:\d+, ?)*{re.escape(str(number))}\b|\b(?:exposed|thermal|e-?) ?pad\b")
+    for p in page_list:
+        for m in re.finditer(r"[^\n]+", str((texts or {}).get(p) or "")):
+            if speaks.search(m.group()) and not re.match(r"(?i)\W*exposed pad \(pin \d+\):", m.group()) and set(said(m.group())) - {own}:
+                return None
+    return net
 
 
 def numbers_of(rd, packages=()):
@@ -1818,7 +1840,7 @@ RATING = re.compile(r"\d ?(?:[mkµμu]?[VAW]|° ?C)(?![A-Za-z])|(?i:\bindefinite
 def _leader_rows(words):
     """The indexes of the words a dotted leader follows on their line ('VIN, EN/UV, PG ........ 42V': the ratings beside
     the pinout on the second page of every Linear Technology sheet: a value with its
-    unit has to end it, and a row that says 'Pin 1' is no such row), and of a list of names broken at a comma over such a line. A drawing's label has no leader. Leader: five dots or more in a row, a letter's height apart at most."""
+    unit has to end it, and a row that says 'Pin 1' or '(1)' is no such row), and of a list of names broken at a comma over such a line. A drawing's label has no leader. Leader: five dots or more in a row, a letter's height apart at most."""
     flat = [i for i, w in enumerate(words) if len(w) >= 6 and not (len(w[0]) > 1 and w[5] > 1.3 * (w[4] - w[3]))]
     dots = sorted((i for i in flat if words[i][0] and not words[i][0].strip(".")), key=lambda i: (round(words[i][2]), words[i][3]))
     leaders = []                                       # [left, right, y, dots]
@@ -1848,7 +1870,7 @@ def _leader_rows(words):
     for left, right, y, n in leaders:
         row = line(left, y) if n >= 5 and rating(right, y) else []
         while row and not out >= set(row):
-            if any(re.search(r"(?i)\bpins?\b", words[i][0]) for i in row):   # ('VIN (Pin 1) .... 42V': that says a pin)
+            if any(re.search(r"(?i)\bpins?\b|^\W*\d{1,3}\W*$", words[i][0]) for i in row):   # ('VIN (Pin 1) .... 42V', 'VIN (1)')
                 break
             out |= set(row)
             x0, x1 = min(words[i][3] for i in row), max(words[i][4] for i in row)
@@ -2211,7 +2233,8 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
                         others = any_outlines(raw) if len(nums) <= 600 else []
                         box = lambda q: (min(z[1] for z in q), min(z[2] for z in q), max(z[1] for z in q), max(z[2] for z in q))
                         found.append((page, box([nums[i] for i in whole[k]]),
-                                      [box([nums[i] for i in g]) for g in every] + [box(g) for g in others]))
+                                      [box([nums[i] for i in g]) for g in every] + [box(g) for g in others],
+                                      {len(g) for g in others}))
             else:
                 partial = partial or f"page {page}: {len(got)} of {len(named)} names placed"
     if conflict:
@@ -2293,7 +2316,7 @@ def judge(rd, pins, kind, packages, data=None, page_list=(), texts=None, placed=
         if texts is None:
             from .pin_text import page_texts
             texts = page_texts(data)
-        k, net = middle["number"], pad_stated(texts, page_list, middle["number"])
+        k, net = middle["number"], pad_stated(texts, page_list, middle["number"], [s for _, s in pins])
         own = next((p for p in pins if p[0] == k), None)
         if not net or not own or len(pins) != len(mapping):
             return {"status": "unchecked", "drawing": mapping, "why": f"the drawing has a pad in its middle numbered {k}, "

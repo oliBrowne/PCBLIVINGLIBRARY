@@ -47,6 +47,20 @@ def test_a_tab_row_under_two_tables_or_two_columns_is_not_this_parts():
     assert PT.check({2: MB.replace("mb D", "5[2] KS Kelvin source\nmb D")}, MOS, pin_count=5)["status"] != "agreed"
 
 
+def test_other_words_on_the_tab_or_its_number_hold_it():
+    """PR review of #480, 2026-12-22: lead 5 printed after the tab's row, on the next page, or a tab on another net."""
+    page = "Pin Name Function\n1 VIN Input\n2 EN Enable\n3 GND Ground\n4 FB Feedback\nTAB VOUT Output\n"
+    pins = [("1", "VIN"), ("2", "EN"), ("3", "GND"), ("4", "FB"), ("5", "VOUT")]
+    ok = lambda pages: PT.check(pages, pins, pin_count=5)["status"] == "agreed"
+    assert ok({2: page}) and ok({2: page, 3: "Ordering information\n5 Thermal data\n"})
+    for pages in ({2: page + "5 SS Soft start\n"}, {2: page, 3: "Pin Name Function (continued)\n5 SS Soft start\n"},
+                  {2: page.replace("TAB", "SS 5 Soft start\nTAB")}, {2: page + "Note: the metal tab is internally connected to GND.\n"},
+                  {2: page, 7: "The tab is connected to ground.\n"}, {2: page, 5: page.replace("TAB VOUT Output", "TAB GND Ground")},
+                  {2: page.replace("VOUT Output", "VOUT only in the TO-263; GND in the DPAK")},
+                  {2: page.replace("VOUT Output", "VOUT XY1235 only")}):
+        assert not ok(pages), pages
+
+
 def test_a_part_with_no_tab_row_keeps_the_plain_checks_words():
     # pin 3 has another name in the table: said so, not that an exposed pad is missing
     text = "Pin Name Description\n1 IN Input\n2 GND Ground\n3 EN Enable\n4 OUT Output\n5 SW Switch\n"

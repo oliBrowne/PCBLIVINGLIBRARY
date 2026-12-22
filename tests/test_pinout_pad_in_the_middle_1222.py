@@ -90,10 +90,19 @@ def test_the_ratings_beside_the_drawing_are_no_second_drawing():
     assert "no pin number is printed" in judge(read(NAMES), NAMES, more=bare)["why"]
 
 
+def test_another_word_on_that_pin_holds_the_pad():
+    """PR review of #480, 2026-12-22: the sentence was believed whatever else the page said of the pad."""
+    for more in ("SW (Pin 9): Switch node", "EXPOSED PAD, PIN 9: SW", "PAD (PIN 9) OF XY1234 IS SW", "Exposed Pad (Pin 9): SW node."):
+        assert judge(read(NAMES, ("9", "GND")), NAMES, more=[(more, 60, 500)])["status"] != "agreed", more
+    for said in ("DD8 PACKAGE: EXPOSED PAD (PIN 9) IS GND", "XY1235 EXPOSED PAD (PIN 9) IS GND"):
+        assert judge(read(NAMES, ("9", "GND")), NAMES, said=said)["status"] != "agreed", said
+
+
 def test_only_ratings_ride_on_a_leader():
     """A list that gives the pins themselves over a dotted leader contradicts the drawing (own attacks, 2026-12-22)."""
     wrong = ["EN", "VIN"] + NAMES[2:]
-    for row in ("{n} " + "." * 90 + " {i}", "{n} (Pin {i}) " + "." * 40 + " 42V"):
+    for row in ("{n} " + "." * 90 + " {i}", "{n} (Pin {i}) " + "." * 40 + " 42V", "{n} ({i}) " + "." * 40 + " 42V",
+                "{i} {n} " + "." * 40 + " 42V"):
         rows = [(row.format(n=n, i=i + 1), 40, 700 - 13 * i) for i, n in enumerate(NAMES)]
         v = judge(read(wrong), wrong, page=wrong, more=rows)
         assert v["status"] != "agreed", (row, v)

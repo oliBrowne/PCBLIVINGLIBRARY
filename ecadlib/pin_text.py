@@ -811,11 +811,40 @@ _TAB_ROW = re.compile(r"\s*(?:mb|mounting\s+base|fin|tab)\s+(\S+)", re.I)
 _TAB_ROW_REST = re.compile(_TAB_ROW.pattern + r"(.*)", re.I)
 
 
-def _tab_printed(ep, pins, text, col):
+_TAB_WORD = re.compile(r"\btabs?\b|\bmounting\s+base\b|^\s*mb\b|\bfin\b|\bheat ?(?:sink|slug)\b", re.I)
+
+
+def _tab_doubted(ep, pins, texts, page):
+    """Does the PDF anywhere name the metal tab otherwise than the symbol's `ep`, or say it of one package only ('the metal
+    tab is internally connected to GND', 'TAB VOUT only in the TO-263'), or does the table's page or the next one print a
+    lead with the tab's own number ('5 SS Soft start' after the tab's row)?"""
+    from .eval.score import WORDS
+    own = norm_name(ep[1])
+    others = ({norm_name(nm) for _, nm in pins} | {"GND", "VSS", "VIN", "VCC", "VOUT", "NC"}) - {own, ""}
+
+    def names(ln):                                     # the pin names a line prints, and those it spells out
+        got = {norm_name(w) for w in re.findall(r"[A-Za-z~/][\w/+-]*", ln) if w.upper() == w or norm_name(w) in others and len(w) > 2}
+        return got | {WORDS.get(w.upper()) for w in re.findall(r"[A-Za-z]{4,}", ln)}
+    for p, t in (texts or {}).items():
+        for ln in _joined_lines(t):
+            if _TAB_WORD.search(ln) and (names(ln) & others or _TAB_ROW.match(ln) and re.search(r"(?i)\b(?:only|except|not)\b", ln)):
+                return True
+            if p not in (page, page + 1):
+                continue
+            m = re.match(rf"\s*(?:pin\s*)?{re.escape(str(ep[0]))}(?:\s*[\[(]\d+[\])])?\s+([A-Z~/][A-Z0-9_/+-]*)(?=\s|$)", ln)
+            back = re.match(rf"\s*([A-Z~/][A-Z0-9_/+-]*)\s+{re.escape(str(ep[0]))}\s+[A-Za-z]{{4}}", ln) if p == page else None
+            if m or back:
+                return True
+    return False
+
+
+def _tab_printed(ep, pins, texts, page, col):
     """Does the page of the agreeing table print the metal tab's row ('mb D Mounting base ...', 'FIN GND ...') with the
     name the symbol gives the tab `ep`? Only the page's one such row, under one table of these leads: each lead's number
     begins one line of it, no line gives a lead the tab's own number (it is a lead then, whatever the tab is), and what
-    stands after a name is its description, not a second device's column of names ('1 VCC VO', 'mb k a')."""
+    stands after a name is its description, not a second device's column of names ('1 VCC VO', 'mb k a'). And nothing else
+    in the PDF gives a lead the tab's number beside the table, or names the tab otherwise (_tab_doubted)."""
+    text = (texts or {}).get(page)
     lines, at = _joined_lines(text), []
     rows = _rows(text, at)
     tabs = [(i, m) for i, ln in enumerate(lines) for m in [_TAB_ROW.match(ln)] if m]
@@ -825,13 +854,19 @@ def _tab_printed(ep, pins, text, col):
     if not hit:
         return False
 
-    def described(name, rest):                         # nothing, the name again, or words
+    others = {norm_name(nm) for _, nm in pins} - {""}
+
+    def described(name, rest):                         # nothing, the name again, or words (not another pin's name first)
+        if (norm_name((rest.split() or [""])[0].strip(",;")) or norm_name(name)) in others - {norm_name(name)}:
+            return False
         return not rest.strip() or norm_name(rest) == norm_name(name) or re.search(r"[A-Za-z]{4}", rest.replace(name, " "))
     table = lines[min(hit + [tabs[0][0]]):max(hit + [tabs[0][0]]) + 1]
     # (a number with its footnote, '5[2]', is that number)
     numbered = [_numbers(re.sub(r"[\[(]\d+[\])]", "", c).strip(".,;:()")) for ln in table for c in _cells(ln)[:4]]
     first = [_numbers(re.sub(r"[\[(]\d+[\])]", "", c[0]).strip(".,;:()")) for c in map(_cells, table) if c]
     if any(str(ep[0]) in got for got in numbered) or any(sum(n in got for got in first) != 1 for n, _ in pins):
+        return False
+    if _tab_doubted(ep, pins, texts, page):
         return False
     return all(described(m.group(1), m.group(2)) for ln in table
                for m in [_TAB_ROW_REST.match(ln) or re.match(r"\s*\d[\d,\[\]() ]*\s+(\S+)(.*)", ln)] if m)
@@ -987,7 +1022,7 @@ def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), b
         if why:
             return {"status": "unchecked", "page": agreed["page"], "why": f"the exposed pad {ep[1]}={ep[0]}: {why}"}
     elif agreed is not None and ep and (tab or not _ep_printed(ep, [(page_texts or {}).get(pg) for pg in at[2]])) and not (
-            agreed["where"] == "pin table" and _tab_printed(ep, pins, (page_texts or {}).get(at[2][0]), at[1])):
+            agreed["where"] == "pin table" and _tab_printed(ep, pins, page_texts, at[2][0], at[1])):
         return {"status": "unchecked", "page": agreed["page"],
                 "why": f"page {agreed['page']}'s table names {len(pins)} of {len(pins) + 1} pins: the exposed pad "
                        f"{ep[1]}={ep[0]} is not printed as this part's exposed pad"}
