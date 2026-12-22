@@ -36,6 +36,8 @@ a minor release may change command-line options and file formats.
   as the opening's script had loaded. In high contrast mode the chosen button of a group can be told from the others.
 - `/keys/`, `/privacy/` and `/terms/`, with a slash at the end, showed the website's pages without any style. They lead to the
   right page now.
+- A screen reader no longer reads out some 160 scraps of text from the website's drawn Altium or KiCad window ("File, Edit, 1,
+  2, PA7, 17"): it gets the window's description and the four steps below it.
 - **The website keeps its text.** With JavaScript off, when one script did not load, and on paper, most of the front
   page was blank. All of its text is now in the page itself. A saved light or dark choice is there from the first
   moment, a phone gets a menu of the sections, the text below the footprint player no longer jumps while you read it, and
