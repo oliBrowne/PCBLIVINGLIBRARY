@@ -286,8 +286,18 @@ CODES = {
                                        [r"^(?:verify: )?footprint: the land built is (?P<have>.+?) but the "
                                         r"(?P<where>BOM footprint|BOM description|BOM value|BOM column '[^']*'|part search package|"
                                         r"part search description(?: of the line's LCSC number \S+)?|"
-                                        r"datasheet's ordering table \(page \S+\)|part number|read's own package name|"
+                                        r"datasheet's ordering table \(page \S+\)|part number|read's own package name|footprint's own name|"
                                         r"part number's .+? package code '\w+') (?:names|says) (?P<said>.+?) \("]),
+    "librarian.own_land_not_compared": ("Your own footprint {have} was not compared with anything: neither the BOM line nor "
+                                        "the part search names a standard package.",
+                                        "Compare its pads with the datasheet once; write the package in the BOM line's "
+                                        "description to have it compared.",
+                                        [r"^footprint: your own footprint (?P<have>.+?) was not compared with a standard "
+                                         r"package"]),
+    "librarian.own_direction_unchecked": ("Which way round this part sits was not checked: {detail}.",
+                                          "Compare the symbol's ends and the footprint's pad 1 with the datasheet once; a line on "
+                                          "the cathode's side of the footprint's silkscreen lets ecadlib do it.",
+                                          [r"^footprint: the direction was not checked: (?P<detail>.+)"]),
     "librarian.read_land_clash": ("The footprint built is {have}, but this part's datasheet read gives {said}.",
                                   "Check which package the part has in its datasheet, then fix the BOM line or pick "
                                   "the right footprint.",
@@ -306,7 +316,8 @@ CODES = {
                                                 r"(?P<why>a do-not-populate line is not looked up in any part search|"
                                                 r"the part search lists this number under several makers, so no listing "
                                                 r"is this part's|the part search's listing does not name this package "
-                                                r"\(.+?\)|the part search found no listing of this part number):"]),
+                                                r"\(.+?\)|the part search found no listing of this part number|"
+                                                r"the BOM line has no part number to look it up by):"]),
     "librarian.package_unconfirmed": ("Only the BOM says which package {mpn} has (its {said}); no part search has "
                                       "confirmed it.",
                                       "Add a free DigiKey or Mouser key and run again, so the part search can confirm "
@@ -457,6 +468,9 @@ CODES = {
     # a BOM line to correct: the part is right only once the line is, so the next step is never "release it anyway"
     # (audit 2026-12-21, U9: 2,335 held parts of real BOMs were told so). bom_triage and altium_export write them as
     # `verify: BOM line REFS: ...`, the release check as `fields: ...`; bom.fix_line, further down, takes the rest
+    "bom.default_not_written": ("The rules' default {what} was not written into this part, because {why} names another value.",
+                                "Nothing to do. To have the field filled, add its value to the BOM line.",
+                                [r"^default not written: (?P<what>.+?) \(\[parameters\.defaults\]\), because (?P<why>.+) names another value"]),
     "bom.unread_column": ("{line} no part number, but {its} column {col} holds {cell}, which looks like one. ecadlib does not "
                           "read that column.",
                           "If it is the part number, copy it into the MPN column; if the BOM has none, rename that column to "

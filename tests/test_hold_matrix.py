@@ -60,7 +60,7 @@ def run(p):
     bom {cell: text}; sources [..]; search {column: text}: what the part search answers; kicad {ref: symbol}, lands
     {ref: footprint}: the KiCad library; easyeda {number: answer}; pdf [page, ..]: the datasheet's text, a page is lines
     and (x, y, word) (or the site's answer: an HTTP status, bytes); folder {name: pages}: the datasheet folder; files
-    {name: content}: there before the run (out/ is the output folder); rules; line {key: value}: set on the read BOM line;
+    {name: content}: there before the run (out/ is the output folder, mylib/ the person's own library); rules; line {key: value}: set on the read BOM line;
     read: what the AI reads in the datasheet; second: how its second read differs, or "refusal"; drawing: its read of the
     pinout drawing; check: your assistant reads, and this is its second read; reader {..}: arguments of datasheet.Reader;
     edit f(item, folder): changes the built files before the release check; crash (function, error): "module.function"
@@ -114,8 +114,8 @@ def run(p):
             del said[:], edited[:]
             reader = D.Reader(d / "out", d / "cache", http=http, log=None, rules=rules, sleep=lambda s: None, poll=0,
                               **{"key": TB.KEY, **(p.get("reader") or {})}) if p.get("read") else None
-            item = L.run(d / "bom.csv", out=d / "out", sources=list(p["sources"]), cache=d / "cache", http=http,
-                         rules=rules, reader=reader, log=lambda *a: None)[0]
+            item = L.run(d / "bom.csv", out=d / "out", sources=list(p["sources"]), cache=d / "cache", http=http, rules=rules,
+                         reader=reader, log=lambda *a: None, libs=[d / "mylib"] if (d / "mylib").is_dir() else ())[0]
             asked = [f.parent for f in (d / "out" / "datasheet" / "assistant").glob("*/request.md")
                      if not (f.parent / "answer.json").exists()]
             if not asked:
@@ -246,6 +246,8 @@ row("librarian.sensor_kind", NTC, "the part search calls it a PTC", also=["files
 row("librarian.source_package_clash", DIODE, "the part search lists a SOD-323",
     search={"src_package": "SOD-323", "src_description": "DIODE STANDARD 100V 300MA"})
 row("librarian.source_package_clash", LISTED, "the part search lists an 0402, the land is 0603", search={"src_package": "0402 (1005 Metric)"})
+row("librarian.source_package_clash", RES, "the person's own footprint has the pads of an 0402, the part is an 0603", bom={"Footprint": "MYRES"},
+    files={"mylib/Mine.pretty/MYRES.kicad_mod": SP.build("R_0402_1005Metric")[0].replace("R_0402_1005Metric", "MYRES")})
 row("librarian.not_two_pads", LISTED, "the part search lists a chip with four pads", search={"src_package_said": "0603 (1608 Metric), 4 PC Pad"})
 row("files.no_footprint", LISTED, "the part search lists an array of four", also=["files.no_symbol"], note=["other"],
     search={"src_description": "CAP ARRAY 0.1UF 50V X7R 0603"})
@@ -481,6 +483,9 @@ row("librarian.source_package_clash", QFN_LAND, "the part search lists a 3.5 x 3
     search={"src_description": "IC REG BUCK 16-VQFN (3.5x3.5)", "src_package": "", "src_package_device": ""})
 row("librarian.read_land_clash", SOIC, "its own datasheet says pitch 1.2 mm, the land has 1.27",
     also=["verify.datasheet_read"], read={"package": {"pitch": TD.dim("e", None, 1.2, None, "mm", 1, "D0008A")}})
+row("datasheet.failed", SOIC, "its read fits SOIC-8 by pins, pitch and body and has another lead span, and nothing is cross-checked",
+    bom={"Footprint": "", "Description": "Op amp dual"}, search={"src_package": "", "src_description": "IC OPAMP GP 2 CIRCUIT"},
+    rules={"datasheet": {"cross_check": "off"}}, read={"package": {"lead_span": TD.dim("E", 0.29, 0.3, 0.31, "in", 1, "D0008A")}})
 row("datasheet.sides_unlike_standard", READ_LAND, "its pins stand 5-3-5-3 on the sides, the land's 4-4-4-4",
     read={"package": {"pin_sides": FIVE_THREE}})
 row("crosscheck.disagree", QFN, "the second read finds another pitch", note=["xcheck.disagreed"],
@@ -716,7 +721,8 @@ NOTES = set("""librarian.lcsc_mismatch librarian.lcsc_unread librarian.value_unc
     datasheet.archived datasheet.some_pages parity.model3d
     symbol.unknown_pin_type symbol.ball_placeholders datasheet.bridge_land datasheet.rule_sized_pads datasheet.standard_land
     datasheet.fuse_symbol datasheet.fuse_pads_numbered datasheet.dip_rescue datasheet.maker_land_kept_standard datasheet.joined_land datasheet.tab_joined datasheet.tab_cut_lead
-    datasheet.tab_cut_pin datasheet.dip_holes datasheet.active_low_bar proof.doubt proof.skipped proof.finding""".split())
+    datasheet.tab_cut_pin datasheet.dip_holes datasheet.active_low_bar proof.doubt proof.skipped proof.finding
+    librarian.own_land_not_compared librarian.own_direction_unchecked bom.default_not_written""".split())
 
 # holds with no row, and why. A new hold belongs in a row, not here
 PADS = "a whole run holds such a read earlier, as datasheet.read_held (rows above): tests/test_footprints_advanced.py"

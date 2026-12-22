@@ -511,7 +511,13 @@ def edit(plan, part, cmd, pairs=None, groups=None, mm=None, by=None, got=None, e
                 raise ValueError("hole: give the hole in mm, e.g. hole 0.8 (the read has no lead size to suggest one)")
             e["hole"] = round(mm, 3)
         elif cmd == "same-net":
-            e["same_net"] = (e.get("same_net") or []) + net_groups(groups)
+            t, ren, groups = got["spec"]["pad_table"], e.get("rename") or {}, net_groups(groups)
+            have = {str(ren.get(n, n)) for n in {str(p.get("number") or "") for p in t.get("pads") or []} | _array_numbers(t)} - {""}
+            gone = list(dict.fromkeys(p for g in groups for p in g if p not in have))
+            if gone:                                  # as a rename of no such pad: it would be saved and do nothing
+                raise ValueError(f"same-net: {part} has no pad {', '.join(gone)}: nothing saved (its pads: "
+                                 + ", ".join(sorted(have, key=lambda n: (len(n), n))[:40]) + ")")
+            e["same_net"] = (e.get("same_net") or []) + groups
         else:
             raise ValueError(f"unknown edit {cmd!r}: rename, same-net, hole or undo")
         e.update(by=by or "", at=datetime.datetime.now().isoformat(timespec="seconds"), read=seen)

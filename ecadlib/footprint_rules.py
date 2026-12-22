@@ -1157,6 +1157,65 @@ def plus_pad(s):
     return next((n for _, n, _ in _marks(s, ("+",))), "")
 
 
+def cathode_pad(s):
+    """The number of the pad a diode's land draws its cathode mark at, on silkscreen or else on fab, or None: a bar (a line
+    across the land, or a band) that stands at one end only, the diode's own triangle between the pads (its tip is the
+    cathode), or a small triangle beside one pad. A drawing alike at both ends, or one that says both, marks nothing."""
+    ends = {}
+    for p in s["signal"]:
+        if p not in s["vias"]:
+            ends.setdefault(p["num"], []).append(p)
+    if len(ends) != 2:
+        return None
+    (n1, a), (n2, b) = sorted(ends.items(), key=lambda e: _natural(e[0]))
+    (x1, y1), (x2, y2) = ((sum(p["x"] for p in g) / len(g), sum(p["y"] for p in g) / len(g)) for g in (a, b))
+    d = math.hypot(x2 - x1, y2 - y1)
+    if d < 0.2:
+        return None
+    ux, uy, cx, cy = (x2 - x1) / d, (y2 - y1) / d, (x1 + x2) / 2, (y1 + y2) / 2
+    turn = lambda x, y: ((x - cx) * ux + (y - cy) * uy, (y - cy) * ux - (x - cx) * uy)         # along the land, across it
+    wide = min(p["w"] * abs(uy) + p["h"] * abs(ux) for p in a + b)
+    straight = [n for n in s["tree"] if not isinstance(n, list) or n[0] not in ("fp_circle", "fp_arc")]
+    for layer in ("F.SilkS", "F.Fab"):
+        segs, polys = FC._graphics(straight, layer)
+        lines = [(turn(*g[:2]), turn(*g[2:4])) for g in segs]
+        said, inner = set(), []
+        for pts, _ in polys:
+            pts = [turn(*q) for q in dict.fromkeys(pts)]
+            t = sum(q[0] for q in pts) / len(pts)
+            if len(pts) == 3 and abs(t) > d / 3:
+                said.add(t > 0)
+                inner.append((min(q[0] for q in pts), max(q[0] for q in pts)))
+        slant = [g for g in lines if min(abs(g[0][0] - g[1][0]), abs(g[0][1] - g[1][1])) > 0.05]
+        for i, g in enumerate(slant):
+            for h in slant[i + 1:]:
+                for tip, f1 in (g, g[::-1]):
+                    f2 = next((h[1 - k] for k in (0, 1) if math.dist(tip, h[k]) < 0.05), None)
+                    if f2 and abs(f1[0] - f2[0]) < 0.1 and (f1[1] - tip[1]) * (f2[1] - tip[1]) < 0 and \
+                            abs(tip[0]) < d / 2 and abs(f1[0]) < d / 2 and abs(tip[1]) < wide / 4:
+                        said.add(tip[0] > f1[0])
+                        inner.append(tuple(sorted((tip[0], f1[0]))))
+        bars = [(g[0][0] + g[1][0]) / 2 for g in lines if abs(g[0][1] - g[1][1]) >= max(wide / 2, 0.2)
+                and abs(g[0][0] - g[1][0]) <= abs(g[0][1] - g[1][1]) / 10 and g[0][1] * g[1][1] < 0]       # (across the axis)
+        bars = [t for t in bars if abs(t) > d / 20 and not any(lo - 0.1 <= t <= hi + 0.1 for lo, hi in inner)]
+        right = sum(t > 0 for t in bars)
+        if right * 2 != len(bars):
+            said.add(right * 2 > len(bars))
+        if said:
+            return None if len(said) == 2 else n2 if said.pop() else n1
+    return None
+
+
+def direction_unread(text, pins, land, device):
+    """True when a two-pin symbol of the person's own names its ends (A and K, + and -) and their own footprint shows
+    neither end in a way read here, by its name, a printed letter or sign, or a diode's drawn mark (cathode_pad)."""
+    s, pins = survey(text), {str(n): str(v or "") for n, v in pins.items()}
+    polar = _plus_end(pins, land, device) if len(pins) == 2 and device else None
+    return bool(polar) and polar[1] != "rail" and not (
+        CATHODE_LAND.match(land) or PLUS_LAND.match(land) or any(n in pins for _, n, _ in _marks(s, ("+", "-", "A", "K")))
+        or device == "diode" and cathode_pad(s))
+
+
 def polar_device(*texts):
     """'diode' (an LED too) or 'capacitor' when a part's own words say one of them and not the other, else None."""
     t = " ".join(str(x or "") for x in texts).replace("_", " ")
@@ -1238,7 +1297,12 @@ def _pinmap_rules(s, pins, add, land, device, source=None):
     # two halves drawn for one another: KiCad's symbol and the land it names, one EasyEDA component, a person's library
     sym, fp = (str((source or {}).get(h) or "") for h in ("symbol", "footprint"))
     kicad = sym.startswith("kicad:") and bool(source.get("pair")) and fp == f"kicad:{source['pair']}"
-    pair = kicad or sym == fp and sym.startswith("easyeda:") or sym.startswith("local:") and fp.startswith("local:")
+    own = sym.startswith("local:") and fp.startswith("local:")
+    pair = kicad or sym == fp and sym.startswith("easyeda:") or own
+    if own and (device == "diode" or polar[1] == "anode") and cathode_pad(s) == polar[0]:
+        add("error", "pinmap", f"{says}, but your own footprint draws the cathode's mark (a bar or a triangle) at pad "
+                               f"{polar[0]}: the part would be placed backwards")
+        return
     numbered = fp.startswith(("kicad:", "standard:")) and NUMBERED_LEADS.match(fp.split(":", 1)[1])
     # the mark at pad 1 is a cathode's or a +: on a land from a pad table it answers only names that say anode or cathode,
     # or + and - on a part known for a diode or a capacitor

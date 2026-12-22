@@ -483,6 +483,8 @@ def build(src, out, name="ecadlib", win_dir=None, rules=None, log=print, native=
         rep["sync_errors"] = [f"{r['name']}: {r['detail']}" for r in bad]
         rep["recheck"] = {r["name"]: "held: " + r["detail"] for r in res["results"] if r.get("recheck")}   # held by the check again
         rep["kept_edits"] = res["kept_edits"]
+        if res.get("less_paste"):
+            rep["less_paste"] = res["less_paste"]
         items = load_plan(src)
         recorded = {it["name"]: it.get("hold_reasons") for it in items if it.get("status") == "held"}
         still = {x["name"] for x in rep["held_in_library"]}         # (those are packed: said in their own words)
@@ -633,6 +635,8 @@ def main(argv=None):
     if rep.get("held_in_library"):
         from .altium_dblib_sync import data_file_name, print_held
         print_held(t, rep["held_in_library"], f"{a.name}.DbLib", f"{data_file_name(a.name)}.xlsx", rep["source"])
+    if rep.get("less_paste"):
+        t.note(*rep["less_paste"])
     if rep["sync"]:
         t.detail(f"  database library: {rep['sync']}")
     t.summary(f"{len(rep['documents'])} Altium libraries packed ({M.plural(rep['symbols'], 'symbol')}, "

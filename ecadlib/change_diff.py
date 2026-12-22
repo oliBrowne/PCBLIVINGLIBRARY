@@ -9,7 +9,9 @@ Classes, most severe first (default policy in brackets, see change_gate.POLICY):
                   or what follows it (100nF 50V -> 100nF 6.3V); a second MPN / manufacturer field names another part;
                   a rating field (Voltage, Tolerance, Power, Current, Dielectric ...) states another quantity;
                   an MPN / manufacturer parameter edited inside the .SchLib symbol itself                       [hold]
-  electrical      a pin's name (as a signal) or type changed, pins swapped names, two pins of a two-pin or drawn
+  electrical      the symbol is another kind of part's (a resistor's for a capacitor's, by its designator prefix) or
+                  one of another name from another library (audit 2026-12-21, X6);
+                  a pin's name (as a signal) or type changed, pins swapped names, two pins of a two-pin or drawn
                   symbol (a diode, a capacitor with a plus sign, a transistor) changed places, a pin or pad added or removed,
                   pads renumbered, a pin lost its pad, a pin became hidden, its hidden net, it moved to another unit,
                   the number of units, alternate pin functions; for every copy of a pin number; pins that now share
@@ -345,7 +347,15 @@ def _symbol_file(a, b, name, out):
              txt + (" (edited in the library file)" if ident else ""))
 
 
-def _symbol(o, n, out):
+def _stands_for(sym):
+    """The category of parts a symbol's own designator prefix stands for ('C?' -> Capacitors), or None: none, or not one known."""
+    from .altium_export import CATEGORY
+    from .rules import CAT_REF
+    m = re.match(r"\s*([A-Za-z]+)\W*\d*\s*$", str((sym.get("file") or {}).get("designator") or ""))
+    return dict({v: k for k, v in CAT_REF.items() if k != "Misc"}, **CATEGORY).get(m.group(1).upper()) if m else None
+
+
+def _symbol(o, n, out, sources=None):
     so, sn = o.get("symbol"), n.get("symbol")
     if so is None and sn is None:
         return
@@ -353,9 +363,16 @@ def _symbol(o, n, out):
         _chg(out, "electrical", "symbol", "symbol", so and so.get("name"), sn and sn.get("name"),
              "symbol added" if so is None else "symbol removed")
         return
-    if so.get("name") != sn.get("name"):
-        _chg(out, "cosmetic", "symbol", "name", so.get("name"), sn.get("name"),
+    was, now = (str((x or {}).get("symbol") or "") for x in sources or (None, None))
+    if so.get("name") != sn.get("name"):       # (its name in the library; under the same source, a rename)
+        other = was and now and was.rpartition(":")[0] != now.rpartition(":")[0]
+        _chg(out, "electrical" if other else "cosmetic", "symbol", "name", so.get("name"), sn.get("name"),
+             f"symbol {_f(so.get('name'))} from {was} replaced by {_f(sn.get('name'))} from {now}" if other else
              f"symbol renamed {_f(so.get('name'))} -> {_f(sn.get('name'))}")
+    a, b = _stands_for(so), _stands_for(sn)    # the same symbol under another prefix is a part filed anew, no more
+    if a and b and a != b and (so.get("name") != sn.get("name") or so.get("art") != sn.get("art")):
+        _chg(out, "electrical", "symbol", "kind", a, b, f"the symbol is another kind of part's now: {_f(sn.get('name'))} stands for "
+             f"{b} ({sn['file']['designator']}), {_f(so.get('name'))} for {a} ({so['file']['designator']})")
     _symbol_file(so.get("file"), sn.get("file"), sn.get("name"), out)
     po, pn = so.get("pins") or {}, sn.get("pins") or {}
     gone, new = sorted(set(po) - set(pn), key=_natkey), sorted(set(pn) - set(po), key=_natkey)
@@ -1179,15 +1196,16 @@ def _n_items(a, b):
     a, b = len(a or []), len(b or [])
     return f"{a} -> {b} items" if a != b else f"{a} item{'s' if a != 1 else ''}, moved or restyled"
 
-def diff(old, new):
-    """Fingerprints (ecadlib.fingerprint) -> [{class, area, what, old, new, text}], most severe first."""
+def diff(old, new, sources=None):
+    """Fingerprints (ecadlib.fingerprint) -> [{class, area, what, old, new, text}], most severe first. sources: the plan
+    items' "source" of the two, {"symbol": "kicad:Device:C"}: a symbol of another name from another library is another symbol."""
     if old is None or new is None:
         raise ValueError("diff needs two fingerprints")
     if (old.get("hashes") or {}).get("digest") and old["hashes"]["digest"] == (new.get("hashes") or {}).get("digest"):
         return []
     out = []
     _identity(old, new, out)
-    _symbol(old, new, out)
+    _symbol(old, new, out, sources)
     _footprint(old, new, out)
     _pins_pads(old, new, out)
     _model(old, new, out)

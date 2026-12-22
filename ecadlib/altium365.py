@@ -384,7 +384,9 @@ def plan(lines, triage=None, models=None, root=None, rules=None, prior=None):
             managed = [k for k in row if k not in RESERVED and k not in ("Part Number", "Comment")]
             params = [{"name": k, "value": str(row[k])} for k in managed if str(row[k])]
             have = {p["name"] for p in params}
-            params += [{"name": k, "value": v} for k, v in defaults if k not in have and v]
+            said = df.attrs.get("stated", {}).get(row["Part Number"], [])
+            kept = {k: RU.denied_default(k, v, said) for k, v in defaults if k not in have and v}
+            params += [{"name": k, "value": v} for k, v in defaults if kept.get(k, k) is None]
             items.append({
                 "name": row["Part Number"],
                 "folder": RU.folder_for(cat, rules, root) if rules is not None else f"{root or 'Components'}/{cat}",
@@ -400,6 +402,9 @@ def plan(lines, triage=None, models=None, root=None, rules=None, prior=None):
                 items[-1]["bom_holds"] = list(df.attrs["holds"][row["Part Number"]])
             if df.attrs.get("typed", {}).get(row["Part Number"]):    # words where the part number goes: the release
                 items[-1]["mpn_cell"] = list(df.attrs["typed"][row["Part Number"]])           # check quotes them
+            if notes := [f"default not written: {k} {v!r} ([parameters.defaults]), because {kept[k][:80]!r} names another value"
+                         for k, v in defaults if kept.get(k)]:
+                items[-1].setdefault("bom_notes", []).extend(notes)
             why = df.attrs.get("unstorable", {}).get(row["Part Number"])
             if why:                            # a name Altium can't store: this part is held, the others go on
                 items[-1]["name_problems"] = [why]

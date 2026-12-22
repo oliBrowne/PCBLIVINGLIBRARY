@@ -155,6 +155,9 @@ def check_plan(items, plan, names_only=False):
     for k, it in enumerate(items, 1):
         if not (isinstance(it, dict) and isinstance(it.get("name"), (str, int, float)) and not isinstance(it["name"], bool)):
             raise PlanError(f"{plan}: entry #{k} is not a part (a part needs a \"name\")")
+        for f in ("symbol", "footprint"):      # a word there ended part show and export-parts in an internal error
+            if it.get(f) and not isinstance(it[f], dict):
+                raise PlanError(f"{plan}: {str(it['name']).strip() or f'entry #{k}'}: \"{f}\" must be an object")
         held_if_old(it)
     if names_only:
         return

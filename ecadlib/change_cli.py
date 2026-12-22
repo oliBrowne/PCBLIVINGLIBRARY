@@ -35,7 +35,7 @@ from pathlib import Path
 
 from . import change_diff as CD, change_gate as CG, fingerprint as FP, ledger as LG, term as TM
 from .holds import CHANGE_HOLD
-from .cliutil import part_cmd, shell_word as q   # a folder with a space, SM04B-SRSS-TB(LF)(SN): one word each
+from .cliutil import bad_json, part_cmd, shell_word as q   # a folder with a space, SM04B-SRSS-TB(LF)(SN): one word each
 
 
 def _plan_path(p):
@@ -54,6 +54,11 @@ def _load(plan):
     """-> (plan.json path, the plan's items + the kicad_import parts no plan item uses: CG.library_items)"""
     plan = _plan_path(plan)
     if _is_library(plan):
+        if plan.is_file():                     # a cut plan.json is no plan of no parts (audit 2026-12-21, X15)
+            try:
+                json.loads(plan.read_text(encoding="utf-8"))
+            except json.JSONDecodeError as e:
+                raise CG.ChangeError(*bad_json(e, plan)) from e
         items, extra = CG.library_items(plan.parent)
         return plan, items + extra
     raise CG.ChangeError(f"{plan}: no plan.json (give the library's plan.json or its folder, or a kicad_import "
@@ -130,6 +135,8 @@ def _counts(c):
 def cmd_status(a):
     folder = CG.lib_folder(_plan_path(a.plan))
     lg = LG.Ledger(folder)
+    if _plan_path(a.plan).is_file() or not lg.exists():    # a plan that is cut or not there: no "no held changes"
+        _load(a.plan)
     props = lg.proposals()
     pol = CG.policy(None, folder)
     if a.json:
