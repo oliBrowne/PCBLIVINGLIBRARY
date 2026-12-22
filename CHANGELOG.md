@@ -556,6 +556,11 @@ a minor release may change command-line options and file formats.
   - a read with a large dimension more than 0.25 mm off the PDF's own table, and a land from a PDF with no readable text.
 - A second read refused for its form is read again once its answer is corrected.
 - The paste opening of a pad is compared in the Altium and KiCad parity check.
+- "Only this BOM says which package" now also holds a land built from the datasheet read (the reader is told the BOM's
+  package), do-not-populate lines included, unless the datasheet's text, the part number's own code or a distributor
+  listing ties the part number to that package. Maker part numbers of 4, 5, 8 or 9 digits (Würth, Molex, Keystone) are no
+  longer taken for a chip size and let through. A package code no longer confirms a land with another lead count than
+  the listing's. A listing confirms by its measurements too (SMD cans, crystals), and either KiCad land of SOT-223.
 - The second look at a pinout drawing is sent the page with the drawing more often: rows of dots in a ratings table are
   no longer taken for a table of contents, and a page is found by its pinout heading or caption and by the package's pin
   numbers standing round an outline. The names in the symbol under check are never used to find it. When the choice of
@@ -674,6 +679,16 @@ a minor release may change command-line options and file formats.
   after a batch of datasheet reads too, not only in the librarian's own run.
 - An approved change, and a symbol or footprint you picked, stay released on the next run; they used to be asked again. Two
   approvers see the same question.
+- A KiCad symbol taken by the part's name is now compared with the maker's pin table whenever its datasheet can be had
+  (the PDF's own text: free, no model, about a second a part and one download). A pin the datasheet clearly names
+  otherwise holds the part and says which: STM32G070RBT6 and STM32G031K8T6 were released with PA9 and PA10 hidden as
+  not connected, STM32G0B1KET6N with VDDIO2 named VDD, ADS1298IPAGR with a negative test pin named positive. Other
+  spellings and extra functions do not hold a part, nor does a name the sheet itself prints for that pin elsewhere
+  (another version's drawing or list). The check waits at most about 20 s a part for a download, asks a dead host or
+  link once a run, follows `[datasheet] download`, and downloads nothing offline or for a part that is held anyway;
+  when nothing could be compared, the part's record says why.
+- CI: a newer push to a pull request now replaces its older Linux and Windows test runs, as it already did for the
+  macOS run, so a burst of pushes no longer queues runs for commits that are gone. Runs on main are never replaced.
 - A power part is no longer held because the second datasheet read calls its metal tab by its place ("CASE", "TAB",
   "mounting base") where the first names its net ("K"). The place is no name, so the pin names count as not checked
   and wait for a person's look; a different net on the tab, or on any other pin, still holds the part.
