@@ -503,7 +503,7 @@ class KiCadLibrary:
             try:
                 same, why = lands_agree(load(ref), load(f"{libs[0]}:{n}"), holes=True)
             except Exception:
-                same, why = False, "its pads could not be read"
+                same, why = False, "its file could not be read: run again with a network connection"
             if not same:
                 return f"{libs[0]}:{n} ({why})"
         return None
@@ -1104,8 +1104,9 @@ def _placed_line(lines, k):
     return out
 
 
-# KiCad's variant of the plain land of the same part, for another way to make the board (round holes in place of slots)
-LAND_VARIANT_NAME = re.compile(r"HandSolder|ThermalVias|Circular(?:Mounting)?Holes|_Pad\d|Mask", re.I)
+# KiCad's variant of the plain land of the same part, for another way to make the board (round holes in place of slots,
+# pads made longer for rework: JAE_WP7B-S034VA1-R8000_Longpads_...)
+LAND_VARIANT_NAME = re.compile(r"HandSolder|ThermalVias|TopVias|Circular(?:Mounting)?Holes|Long-?Pads|_Pad\d|Mask", re.I)
 POLARIZED_SYMBOL = "Capacitor_Polarized"   # the Library Ref of every polarized capacitor (pin 1 = +)
 FERRITE_SYMBOL = "Ferrite_Bead"            # the Library Ref of every ferrite bead (not the inductor's shared one)
 SHARED_KINDS = ("R", "C", "CP", "L")       # parts whose Library Ref is the generic symbol (altium_export.GENERIC_SYMBOL)

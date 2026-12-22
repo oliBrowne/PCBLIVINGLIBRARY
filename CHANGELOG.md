@@ -749,6 +749,35 @@ a minor release may change command-line options and file formats.
 - `fp-edit same-net` refuses a pad that does not exist. `parity pair`, `export-parts`, `part show` and `part status`
   say what is wrong with a damaged file instead of "internal error" or "no held changes".
 - The Altium menu starts Windows' own programs with their full path. Run `ecadlib altium-menu build` again to get it.
+- A column of the parts list whose title is in Chinese, Japanese or Russian letters is read by the checks like any other
+  ("类型" Tantalum, "耐压" 50V on a 16 V capacitor). Before, it was dropped and nothing said so.
+- When no title names the Value column, it is found by its cells: a `Name`, `PartType` or `Resistance` column in which
+  most resistor, capacitor and coil lines hold a value. Before, a wrong value there was compared with nothing.
+- A line whose own cells name two values or two sizes is held: 10k under Value and 100k under `Resistance`, `100k 1%` under
+  `Spec`, 0805 under `Body` on a 0603 footprint. A maximum, a total, a calculated or an old value is no second value.
+- Columns called `Details`, `Specification`, `Parameters` or `Attributes` are read for watts, volts, tolerance and dielectric.
+  A lead time ("12W"), a stock or the board's supply voltage is no rating of the part, and "½W" is read.
+- A bare number that ends in 0 is ohms: `220` with a number that is 22 ohm (its code is 220) is held. `103` and `472` stay
+  codes.
+- The usual power of Walsin WR, Fojan FRC and UNI-ROYAL S chips is known: a line that asks for 1/4 W on a 0.1 W part is
+  held. The power is also compared when the number is a distributor's.
+- A capacitor above the largest value its chip size is sold with is held: 22 uF on an 0201, 10 uF on KiCad's
+  `C_01005_0402Metric` (a metric 0402 is not an imperial one), 100 uF on an 0402.
+- A regulator or Zener whose number says its voltage is compared with a Value that is one: 3.3V with AMS1117-5.0, 5V1 with
+  BZT52C3V3. So are a fuse's amperes and a crystal's megahertz with the part search's listing.
+- Another maker's part with the same digits is another part: a sheet of the ZZ8002 that says "replaces XAM8002" is not the
+  XAM8002's. A sheet that covers the part's own family ("SS32 THRU SS320", "ATtiny1614/1616/1617") is its own again.
+- ESOP-8, HSOP-8 and "with thermal pad" ask for the thermal pad, and "without exposed pad" does not.
+- More of the datasheet reader's own doubts hold the part ("I could not find the part in this document", "may be mirrored").
+- Your own footprint is compared with the line on every run, also when it was picked by hand and in libraries built
+  before. Another package of the same pitch is found (MSOP-10 pads on a 10-pin DFN), and SMA, SMB, SMC and SOT-89
+  footprints drawn the makers' way are no longer refused.
+- An assistant can no longer turn an allowed default into a rating by giving its field another name.
+- No longer held: "RC network" or "LED array" in a note about the circuit, a stated second choice for one transistor
+  ("MMBT2222A or MMBT3904"), SOT-23 as the family name beside a SOT-23-5 footprint, a crystal's size code, NXP's outline
+  numbers, a header or socket named by its pins ("HDR26", "RJ45"), and connectors with no part number when your rules do
+  not ask for one.
+- `parity pair` says which file is the wrong kind when a symbol library is given for a footprint library.
 
 ## [0.4.2] - 2026-12-21
 

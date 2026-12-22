@@ -10,6 +10,7 @@ hold a line whose Value names another value than its part number (fill_lines).
 """
 import re
 import sys
+import unicodedata
 
 IMP = r"(01005|0201|0402|0603|0805|1206|1210|1812|2010|2512)"
 METRIC_SIZE = {"0402": "01005", "0603": "0201", "1005": "0402", "1608": "0603", "2012": "0805", "3216": "1206",
@@ -265,6 +266,8 @@ _CIRCUIT_HEADER = re.compile(r"\b(?:net|rail|signal|node|function|circuit|sheet|
 # .. and one that says when it is bought, where it is kept or what is built with it: '12W' is a lead time in weeks, '24V' the board's
 _ELSEWHERE_HEADER = re.compile(r"\b(?:lt|deliver\w*|dates?|weeks?|cw|bin|shelf|locations?|applications?|products?|variants?|models?|versions?|revisions?|rev|"
                                r"boards?|projects?|assembl\w*|supply|input|output|domains?|zones?|areas?|regions?|subsystems?|channels?|usage|purpose|used)\b")
+# .. and one that describes the part, whatever other words the cell has ('RES 10K 1W 1%' under Details)
+_SPEC_HEADER = re.compile(r"\b(?:details?|spec\w*|param\w*|characteristics?|attributes?|ratings?)\b")
 # the words a note asks for a rating with ('must be 50V', 'min. 50 V or higher')
 _ASKING = frozenset("must should has have to be min minimum at least rated rating or higher more better above needs need required use only type "
                     "volts volt voltage dc ac working wv vmin vmax watts watt power dielectric".split())
@@ -286,7 +289,7 @@ def ratings_in(text, header="", kind="C"):
     letter under a Voltage / Tolerance / Power header is one."""
     from .bom_triage import _camel_header, _fold
     from .change_diff import electrical_facts, unpack
-    text, head = str(text or "").strip(), str(header or "").lower()
+    text, head = re.sub("[\u00bc-\u00be\u2150-\u215e]", lambda m: " " + unicodedata.normalize("NFKC", m.group()), str(text or "")).strip(), str(header or "").lower()     # \u00bdW
     title = _fold(_camel_header(header))
     if kind == "R" and re.search(rf"(?<![a-z])(?:{_WATT_HEADER})(?![a-z])", title) and re.fullmatch(r"\d+(?:[.,]\d+)?(?: ?/ ?\d+)?", text):
         n = 0 if "/" in text else float(text.replace(",", "."))
@@ -316,8 +319,8 @@ def ratings_in(text, header="", kind="C"):
 
 
 def worse_than_line(line, part, kind, who):
-    """"Value '10uF 50V' asks for 50 V but <who> is 6.3 V ..." when a cell of a BOM line (Value, description, a rating
-    column, a cell that is a rating and nothing else) asks for more than the part is: a higher voltage, a tighter tolerance, a
+    """"Value '10uF 50V' asks for 50 V but <who> is 6.3 V ..." when a cell of a BOM line (Value, description, a column of
+    ratings or details, a cell that is a rating and nothing else) asks for more than the part is: a higher voltage, a tighter tolerance, a
     more stable dielectric, more watts. part: {"volts", "tol", "diel", "watts"}, None where not known. A better part than the
     line asks for, or a cell that says nothing, is no clash (audit 2026-12-21, P2). -> the sentence, or ''."""
     from .bom_triage import _ALTERNATE_HEADER, _camel_header, _fold, admin_header, other_cells
@@ -328,9 +331,11 @@ def worse_than_line(line, part, kind, who):
              ("the description", "", line.get("description"))]
     for h, v in other_cells(line).items():
         head = _fold(_camel_header(h))
-        cells += [(f"the column {h!r}", h, c) for c in v.split(" | ") if not _ALTERNATE_HEADER.search(head)
-                  and (_RATING_HEADER.search(head) or not _CIRCUIT_HEADER.search(head) and not _ELSEWHERE_HEADER.search(head)
-                       and (_NOTE_HEADER.search(head) or not admin_header(h)) and _only_a_rating(c, kind))]
+        rated = bool(_RATING_HEADER.search(head))
+        if _ALTERNATE_HEADER.search(head) or not rated and (_CIRCUIT_HEADER.search(head) or _ELSEWHERE_HEADER.search(head)):
+            continue
+        cells += [(f"the column {h!r}", h, c) for c in v.split(" | ") if rated or _SPEC_HEADER.search(head)
+                  or (_NOTE_HEADER.search(head) or not admin_header(h)) and _only_a_rating(c, kind)]
     for where, head, cell in cells:
         ask, short = ratings_in(cell, head, kind), []
         if ask.get("watts") and part.get("watts") and part["watts"] < ask["watts"] * 0.98:       # (63 mW is 1/16 W)
@@ -353,12 +358,17 @@ _PACKAGE_TAIL = re.compile(r"(?i)[-./ ]+(?:SM[DT]|THT|[A-Z]{0,3}DIP|[A-Z]{0,2}SO
                            r"[A-Z]{0,2}BGA)(?:[- ]?\d+)*(?![A-Za-z\d])")
 
 
+# a word for a kind of part with its count of pins or its volts, amperes or ohms: HDR26, RJ45, DB9, ZENER5V1, NTC10K (REG104 is a part of TI's)
+_KIND_COUNT = re.compile(r"(?i)(?:hdr|header|conn?|connector|jst|jumper|pins?|term|terminal|sw|switch|btn|button|led|ldo|zener|zd|tvs|diode|fuse|ptc|ntc|"
+                         r"mov|xtal|osc|relay)-?\d{1,3}(?:v\d{0,2}|[akmpf]|pin|pos|way|r[at]?)?|rj-?(?:9|1[0-4]|25|45|48)|d[abcde]-?(?:9|15|25|26|37|50)[mf]?")
+
+
 def _part_code(text):
     """True for a cell that is one maker's part number by its shape: one word of letters and digits, no underscore
-    (KiCad's and EAGLE's names have them), with a piece that mixes both and is no value, rating or package."""
+    (KiCad's and EAGLE's names have them), with a piece that mixes both and is no value, rating, package or kind of part."""
     from . import bom_triage as T
     text = str(text or "").strip()
-    if not re.fullmatch(r"[A-Za-z0-9][-A-Za-z0-9./+#,()]{3,}", text) or T.KICAD_GENERIC.fullmatch(text) or T._spec_token(text) \
+    if _KIND_COUNT.fullmatch(text) or not re.fullmatch(r"[A-Za-z0-9][-A-Za-z0-9./+#,()]{3,}", text) or T.KICAD_GENERIC.fullmatch(text) or T._spec_token(text) \
             or T._package_word(text) or T.parse_value(text) is not None:
         return False
     value = T._VALUE_ONLY.match(text)                             # '10uF25V', '4R7M-0630'; but 74HC14 is no 74 henry
@@ -677,9 +687,15 @@ _LIKE = re.compile(r"(?i)replac|instead|compat|equiv|alternat|similar|sibling|su
                    r"was|old|ex|and|with)\b")
 
 
+# the voltage a regulator's or Zener's number says in clear (AMS1117-3.3, AP2112K-3.3TRG1, BZT52C3V3-7-F), and a Value that is one ('LDO 3.3V 1A')
+_SAYS_VOLTS = re.compile(r"-(\d{1,2}\.\d)(?!\d)|(?<!\d)(\d{1,2}V\d)(?!\d)")
+_A_VOLTAGE = re.compile(r"(?i)[a-z_ -]*(\d{1,2}(?:\.\d+)?v|\d{1,2}v\d)(?:dc)?(?:[-_ ,/]+(?:[a-z]+|\d+(?:\.\d+)?(?:m?[aw]|%)))*")
+
+
 def words_clash(line):
     """Why the Value or the description of a line is not its part number's, for the kinds no value rule reads (audit 2026-12-21, BOM-8):
-    a thermistor (NCP18XH103F03RB is 10k) or ferrite bead (BLM18PG121SN1D: 120 ohm) beside other ohms; a TVS of a lower voltage
+    a thermistor (NCP18XH103F03RB is 10k) or ferrite bead (BLM18PG121SN1D: 120 ohm) beside other ohms; a regulator or Zener whose
+    number says another voltage than the Value ('3.3V' on AMS1117-5.0); a TVS of a lower voltage
     than every one the text names ('TVS 24V' on SMAJ12A; its breakdown and clamp voltages are up to 1.9 times its own); a short
     description that is another part of the same family ('AMS1117-5.0 regulator' on AMS1117-3.3), not one that says what it replaces."""
     from . import stdparts as SP
@@ -688,6 +704,7 @@ def words_clash(line):
     number = re.sub(r"\s", "", mpn.upper())
     ntc, tvs, bead = _THERMISTOR.match(number), SP.TVS_SERIES.match(number), SP.is_ferrite(mpn=mpn)
     ohms = [_eia(ntc[1] or ntc[2], low_mult=True)] if ntc else code_values(mpn, "Beads")[1] if bead else []
+    fixed = {a or b.replace("V", ".") for a, b in _SAYS_VOLTS.findall(number)} if re.match(r"(?i)\W*(?:U|IC|VR|REG|D|Z|ZD)_?\d", str(line.get("designator") or "")) else ()
     for text, named in ((value, f"Value {value}"), (desc, f"the description {desc[:60]!r}")):
         is_ = ""
         if ohms:                                      # ('NTC10K 3950K' is 10k and its B value; a bead's 50 mOhm its DC resistance)
@@ -696,8 +713,11 @@ def words_clash(line):
             said = [v for v in said if v >= 3 or not bead]
             is_ = said and not any(abs(v - o) <= (0.1 if bead else 0.01) * o for v in said for o in ohms) and value_text({"kind": "R", "value": ohms[0]})
         elif tvs:
-            volts = [float(v) for v in re.findall(r"(?i)(?<![\w.])(\d+(?:\.\d+)?)\s*V", text)]
+            volts = [float(a or b) for a, b in re.findall(r"(?i)(?<![\w.])(\d+(?:\.\d+)?)\s*V|\bTVS[-_ ]?(\d{1,2}(?:\.\d)?)(?![\w.])", text)]
             is_ = volts and min(volts) > 1.9 * float(tvs[1]) and f"a {tvs[1]}V TVS"
+        elif len(fixed) == 1 and text is value and (one := _A_VOLTAGE.fullmatch(text)):
+            volts, own_v = float(re.sub(r"v(?=\d)", ".", one[1].lower()).rstrip("v")), float(min(fixed))
+            is_ = abs(volts - own_v) > 0.05 * own_v and f"{own_v:g}V"
         if is_:
             return f"{named} but the part number {mpn} is {is_} by its series code: one of the two is wrong; fix the BOM line"
     own, words = mpn or value, re.split(r"[\s,;()\[\]]+", desc)
@@ -734,19 +754,27 @@ def order_code_clash(line, own=""):
     the MPN cell, the symbol's name) contradicts its line: without the distributor's ending or prefix the maker's code
     reads as another value than the Value, another size than the footprint or a worse part than the line asks for; or on a
     resistor the value it says in clear is another (_DK_SHORT, Mouser's 71-CRCW0402-10K-E3). '' when it agrees or no code reads it (the owner's decision: bom_triage.HOLD_ORDER_CODES; audit 2026-12-21, BOM-16 /
-    P7: RMCF0805JT10K0CT-ND beside a 47R on R_0603). own: the value of the line's own part number, when a code reads that; then only a
-    distributor's number (...-ND, 603-...) is compared, with that value and the footprint: a second maker's may be another size."""
+    P7: RMCF0805JT10K0CT-ND beside a 47R on R_0603). own: the value of the line's own part number, when a code reads that; a
+    distributor's number (...-ND, 603-...) is then compared with that value and the footprint, another number of the line (under
+    'Supplier Part Number', in the description) with that value only (a second maker's part may be another size), and only where
+    neither the Value nor the description says the same: then two of three agree, and a price list's 'Source' names a like part."""
     from . import bom_triage as T, stdparts as SP
+    from .altium_export import description_agrees
     value, land = own or str(line.get("value") or "").strip(), str(line.get("footprint") or "").strip()
     first = str(line.get("digikey") or line.get("mpn") or "")           # (read_bom moves a '...-ND' out of the MPN)
-    for head, cell in [("MPN", first), *T.other_cells(line).items(), ("LibRef", str(line.get("libref") or ""))]:
+    mine = decode(str(line.get("mpn") or "")) if own else None
+    alone = mine and not str(line.get("value") or "").strip() and not description_agrees(
+        line.get("description"), "Resistors" if mine["kind"] == "R" else "Capacitors", mine["value"])
+    for head, cell in [("MPN", first), *T.other_cells(line).items(), ("LibRef", str(line.get("libref") or "")),
+                       *([("Description", str(line.get("description") or ""))] if own else [])]:
         for tok in T._PN_SPLIT.split(cell):
-            if own and not re.search(r"(?i)-ND$|^\d{2,3}-(?=[A-Z])", tok):
+            second = own and not re.search(r"(?i)-ND$|^\d{2,3}-(?=[A-Z])", tok)
+            if second and (not alone or head in ("MPN", "LibRef") or T._ALTERNATE_HEADER.search(T._fold(T._camel_header(head)))):
                 continue
             core = re.sub(r"(?i)(?:CT|TR|DKR|-\d)?-ND$", "", tok)                              # DigiKey's ending
             core = core if decode(core) else re.sub(r"^\d{2,3}-", "", core)                    # Mouser's 603-...
             d = decode(core)
-            if not d and all(_on_kind("R", line.get("designator"))):
+            if not d and not second and all(_on_kind("R", line.get("designator"))):
                 short, reads = _DK_SHORT.fullmatch(tok), value_reads(value, "Resistors")
                 ohms = float(short[1]) * {"K": 1e3, "M": 1e6}.get(short[2].upper(), 1) if short else 0
                 if short and reads and not any(abs(x - ohms) <= 0.01 * max(x, ohms) for x in reads):
@@ -761,7 +789,7 @@ def order_code_clash(line, own=""):
             size, says = SP.chip_size(land), []
             if reads and not any(_near(x, d["value"]) for x in reads):
                 says.append(f"{value_text(d)}, not {value}")
-            if size and not str(size).startswith("conflict") and d["size"] and size != d["size"]:
+            if size and not second and not str(size).startswith("conflict") and d["size"] and size != d["size"]:
                 says.append(f"an {d['size']}, not the {size} of {land}".replace("an 1", "a 1").replace("an 2", "a 2"))
             if says:
                 return (f"the cell under {head!r} holds {tok}, which is {' and '.join(says)} by its {d['series']} code: one "

@@ -511,7 +511,8 @@ A source independent of the guess is, for each kind of guess:
   on a land of two pads. Its pads are compared as well, whatever it is called: they must sit where the pads of the
   standard land do that the BOM line, the part search or the part number names (0402 pads on an 0603 line are held).
   Longer or shorter pads at the same place are your style and stay ready. When none of them names a package ecadlib has
-  a land for, a review line says that the footprint was compared with nothing.
+  a land for, a review line says that the footprint was compared with nothing. This is asked again on every run, also of a
+  footprint you picked by hand and of a library an older version built.
 * **KiCad symbol matched by name + an ordering suffix**, and **a family-table pinout** (SOT-23 regulators, transistors):
   the part search's case for this exact MPN must name the symbol's own land, and the datasheet's pin table must agree as
   above.

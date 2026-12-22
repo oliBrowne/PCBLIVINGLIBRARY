@@ -1613,6 +1613,7 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
     others = _other_columns(df, headers, used)                    # Color / Tolerance / Voltage ...: kept on the line
     twins = {f: _twins(headers, col[f], f) + ([comment] if f == "value" and comment is not None else [])
              for f in ("value", "footprint") if f in col and f not in (columns or {})}
+    more = [j for j in others if j not in twins.get("value", ()) and _of_the_part(headers[j])] if "value" in twins else []
     unread = others + [j for j, h in enumerate(headers) if j not in used and j not in others and h
                        and not _hnorm(h) and "<" not in h]         # a header in another script ('料号'): looked at for
                                                                   # a part number on a line that has none (B1)
@@ -1669,10 +1670,7 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
         for f, js in twins.items():                               # 'Old Value' 10k, 'New Value' 47k: which one is it?
             j = next((j for j in js if j < len(cells) and _twin_differs(f, d.get(f, ""), SS.unquote(cells[j]), headers[j])), None)
             if j is not None:
-                hold = (f"the BOM line's {f.capitalize()} names more than one {f}: {headers[col[f]]!r} says {d[f][:40]!r} and "
-                        f"{headers[j]!r} says {SS.unquote(cells[j])[:40]!r}: leave the right one, or name its column in [bom.columns]")
-                note.append(hold)
-                d["bom_hold"] = f"{d['bom_hold']}; {hold}" if d.get("bom_hold") else hold
+                _names_two(d, note, f, headers[col[f]], headers[j], SS.unquote(cells[j]))
         if d.get("value"):                                        # 'Value (kOhm)': the unit of a bare number ('Value' |
             d["value"], said, hold = header_unit(d["value"], headers[col["value"]], d.get("designator", ""), zip(headers, cells), coded, sheet and raw.attrs.get("text") is None)   # 'Unit': held)
             hold = hold or decimal_comma and thousands_point(d["value"], d.get("designator", ""))   # '4.700' there: 4700 too
@@ -1682,6 +1680,9 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
             note += [x for x in (said, hold) if x]
             if hold:
                 d["bom_hold"] = f"{d['bom_hold']}; {hold}" if d.get("bom_hold") else hold
+            j = next((j for j in more if j < len(cells) and _another_value(d, SS.unquote(cells[j]), headers[j])), None) if "bom_hold" not in d else None
+            if j is not None:                                     # 'Resistance' 100k beside the Value 10k, on R1
+                _names_two(d, note, "value", headers[col["value"]], headers[j], SS.unquote(cells[j]))
         dated = [(headers[col[f]], d[f]) for f in ("value", "footprint", "mpn") if f in d and _DATE_CELL.fullmatch(d[f].strip())]
         if not d.get("mpn"):
             for jm, jf in alt:
@@ -2632,7 +2633,55 @@ def _twin_differs(field, cell, other, header):
     return _values_differ(cell, other) and ("val" in _hnorm(header) or bool(re.search(r"[^\W\d_]", other)))
 
 
-_PACKAGE_HEADER = re.compile(r"\b(?:packages?|pkg|case|size|footprints?|outline|dimensions?|dimensioni|abmessung(?:en)?|baugro(?:ss|\u00df)e|taille|tamano)\b")
+def _names_two(d, note, field, title, other, cell):
+    """Hold a line whose Value (or footprint) is one thing under one title and another under a second."""
+    hold = (f"the BOM line's {field.capitalize()} names more than one {field}: {title!r} says {d[field][:40]!r} and "
+            f"{other!r} says {cell[:40]!r}: leave the right one, or name its column in [bom.columns]")
+    note.append(hold)
+    d["bom_hold"] = f"{d['bom_hold']}; {hold}" if d.get("bom_hold") else hold
+
+
+# a column whose value is another one than the part's, by its title: the least, the worked out, the sum, a proposal, a stray resistance
+_NOT_THE_VALUE = re.compile(r"\b(?:min|minimum|max|maximum|calc\w*|theor\w*|ideal|target|sim\w*|total|sum|measured|actual|parallel|series|load|source|"
+                            r"options?|proposed|suggest\w*|tol\w*|range|limit|esr|dcr|impedance|contact|insulation|leakage|r ?ds\w*)\b")
+
+
+def _of_the_part(header):
+    """Whether a column that is read into no field can say what the part itself is, by its title: not an alternate's, not what
+    is wired to it, not where or when it is bought (admin_header; a note can)."""
+    from .mpn_decode import _CIRCUIT_HEADER, _ELSEWHERE_HEADER
+    from .stdparts import _NOTE_HEADER
+    head = _fold(_camel_header(header))
+    return not any(x.search(head) for x in (_ALTERNATE_HEADER, _CIRCUIT_HEADER, _ELSEWHERE_HEADER, _NOT_THE_VALUE)) and \
+        (bool(_NOTE_HEADER.search(head)) or not admin_header(header))
+
+
+# a title that gives the unit of the bare numbers under it: 'Resistance (kOhm)', 'Capacitance [uF]'
+_UNIT_HEADER = re.compile(r"(?<![A-Za-z])([kKMmpnu\u00b5\u03bc]?) ?((?i:ohms?)|[\u03a9\u2126]|[FH])(?![A-Za-z])")
+
+
+def _another_value(line, cell, header=""):
+    """The cell is a value of the line's own kind and nothing else ('100k' on R1, '100' under 'Resistance (kOhm)'), or names one in a
+    column that describes the part ('100k 1%' under Spec), and not the one its Value names. 4.99k is 5k."""
+    from .altium_export import description_values
+    from .mpn_decode import _SPEC_HEADER, value_reads
+    kind = re.match(r"[A-Z]*", str(line.get("designator") or "").strip().upper())[0]
+    cat, cell = {"R": "Resistors", "C": "Capacitors", "L": "Inductors"}.get(kind), str(cell).strip()
+    unit = _UNIT_HEADER.search(str(header)) if re.fullmatch(r"\d+(?:[.,]\d+)?", cell) else None
+    if not cat:
+        return False
+    if unit:
+        says = [parse_value(cell + unit[1] + unit[2])] if _value_class("1" + unit[1] + unit[2]) == kind else []
+    elif _VALUE_ONLY.fullmatch(cell):
+        says = [parse_value(cell) if parse_value(cell) is not None else parse_value(cell.lower())] if _value_class(cell) == kind else []
+    else:
+        says = [float(v) for c, v in description_values(cell, cat) if c == cat] if _SPEC_HEADER.search(_fold(_camel_header(header))) else []
+    reads = value_reads(str(line.get("value") or "").strip(), cat) if any(says) else ()
+    return bool(reads) and all(abs(a - b) > 0.011 * max(a, b) for a in reads for b in says if b is not None)
+
+
+_PACKAGE_HEADER = re.compile(r"\b(?:packages?|pkg|case|size|footprints?|outline|dimensions?|dimensioni|abmessung(?:en)?|baugro(?:ss|\u00df)e|taille|tamano|"
+                             r"body|format|form ?factor|obudowa|korpus|corpo|corps|cuerpo|housing|enclosure|корпус|размер|尺寸)\b")
 _NO_PACKAGE_HEADER = re.compile(r"\b(?:qty|quantit(?:y|ies)|count|min|minimum|reel|tape|tray|box|weight|height|power|lens|board|panel|"
                                 r"(?:pcb|lot|batch|page|pack|order|file|font|sheet) size)\b")
 

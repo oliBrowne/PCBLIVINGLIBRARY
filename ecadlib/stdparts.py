@@ -947,7 +947,10 @@ def _camel(text):
 
 
 def header_words(header, lower=True):
-    """A header as words: 'PinCount' -> 'pin count', '# Pins' -> 'number pins', 'Res_per_pkg' -> 'res per pkg'."""
+    """A header as words: 'PinCount' -> 'pin count', '# Pins' -> 'number pins', 'Res_per_pkg' -> 'res per pkg'; '\u7c7b\u578b' (type) as
+    the English header it means."""
+    from .bom_triage import FOREIGN_HEADERS, _fold
+    header = FOREIGN_HEADERS.get(_fold(header), header)
     h = re.sub(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Za-z])(?=\d)|(?<=\d)(?=[A-Za-z])", " ", str(header or "").replace("#", " number "))
     return " ".join(re.sub(r"(?i)^num(?=pins?|pads?|leads?|term|elem|res|cap)", "num ", w)
                     for w in re.split(r"[\W_]+", h.lower() if lower else h) if w)
@@ -1060,7 +1063,8 @@ def cell_hold(kind, role, header, cell, lands=()):
             return None                                   # (an Altium vault id or the column's own name names no symbol)
         return (f"{where} is not the plain {what} symbol (another symbol, such as a polarized, adjustable, tapped or "
                 f"array part, has other pins): not a plain two-pad chip {what}")
-    if role == "maker":                                   # a series code ('TAJ', 'T491') or a part number, not a name
+    if role == "maker" or kind == "C" and re.search(r"(?<![a-z])(?:series|serie|family|range)(?![a-z])", header_words(header)) and \
+            POLAR_CAP.match(_norm(c)):                    # a series code ('TAJ', 'T491') or a part number, not a name
         word = polar(c) or (next((w for w in re.split(r"[\s,;/()]+", c) if POLAR_CAP.match(_norm(w)) and len(w) >= 3
                                   and (len(w) <= 4 or re.search(r"\d", w))), None) if kind == "C" else None)
         return f"{where} says {word!r}: a capacitor with a + side, not a plain two-pad chip {what}" if word else None
