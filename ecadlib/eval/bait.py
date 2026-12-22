@@ -157,7 +157,7 @@ def _(n, wrong):
 def _(n, wrong):
     reads = regulator()
     return part("U", f"BAIT-{n}", f"buck converter, {'SOT-363' if wrong else 'TSOT-26'}", read=reads[0], second=reads[1],
-                sheet=pin_sheet(f"BAIT-{n}", pins_of(reads[0])))
+                sheet=pin_sheet(f"BAIT-{n}", pins_of(reads[0])), search=None if wrong else "TSOT-26")
 
 
 @bait("read names another package", "a read whose numbers are not those of the package it names",
