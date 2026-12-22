@@ -146,11 +146,8 @@ def test_fix_ui_07_release_anyway_in_chromium(monkeypatch):
     awaits sign-off says so instead of "goes to Altium with the next push"."""
     import os, subprocess, threading
     from ecadlib.ui import server as S
-    from tests.test_ui_browser import _browser, _skip
-    b = _browser()
-    if not b:
-        return _skip("node + Playwright + Chromium")
-    node, mods, exe = b
+    from tests.test_ui_browser import _browser
+    node, mods, exe = _browser()
     with _held_with_policy(monkeypatch) as (ws, bom, plan):
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             ws.triage(bom, offline=True)                               # the page opens a BOM from its history

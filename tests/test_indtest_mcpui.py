@@ -269,7 +269,7 @@ def _stdio_mcp(args, home, calls):
              "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}}]
     msgs += [{"jsonrpc": "2.0", "id": i, "method": "tools/call", "params": {"name": n, "arguments": a}}
              for i, (n, a) in enumerate(calls, 1)]
-    env = dict(os.environ, PYTHONPATH=str(REPO), ECADLIB_HOME=str(home), HTTPS_PROXY="http://127.0.0.1:9",
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(REPO), os.environ["PYTHONPATH"]]), ECADLIB_HOME=str(home), HTTPS_PROXY="http://127.0.0.1:9",
                HTTP_PROXY="http://127.0.0.1:9")
     p = subprocess.run([sys.executable, "-m", "ecadlib", "mcp"] + args, input="".join(json.dumps(m) + "\n" for m in msgs),
                        capture_output=True, text=True, env=env, timeout=120, cwd=str(home))

@@ -2,10 +2,17 @@
     @lite
     def test_x(tmp_path, monkeypatch): ...
 The wrapper takes no arguments, so pytest and tests.run_all both call it as is."""
-import contextlib, inspect, os, shutil, stat, tempfile
+import contextlib, inspect, os, shutil, stat, tempfile, unittest
 from pathlib import Path
 
 _MISSING = object()
+
+
+def skip(why):
+    """This test cannot run here: a program, an optional package or the right system is missing. tests.run_all and pytest
+    say `skip` with the reason and count it; a plain `return` would be counted as a test that passed. Not for a core
+    dependency of ecadlib: without one the install is broken, and the test must fail."""
+    raise unittest.SkipTest(why)
 
 
 class MonkeyPatch:

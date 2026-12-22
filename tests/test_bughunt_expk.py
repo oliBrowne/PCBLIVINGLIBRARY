@@ -1,6 +1,6 @@
 """Regression tests for the bug hunt's KiCad-side writer reports (EXP-*): kicad_export, kicad_dblib, parts_export,
 sexpr. Plain functions (tests.run_all, no pytest)."""
-import io, json, re, sys, tempfile, types
+import io, json, re, tempfile, unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
@@ -426,16 +426,10 @@ def test_exp67_sqlite_reserved_table_names():
 
 
 def test_exp32_skips_are_skips_under_pytest():
+    """unittest.SkipTest: pytest and tests.run_all both report it as skipped, not passed."""
     from tests import test_kicad_real as KR
-
-    class Skipped(BaseException):
-        pass
-
-    def skip(msg):
-        raise Skipped(msg)
-    with mock.patch.dict(sys.modules, {"pytest": types.SimpleNamespace(skip=skip)}):
-        try:
-            KR._skip("kicad-cli")
-            raise AssertionError("not skipped")
-        except Skipped:
-            pass
+    try:
+        KR._skip("kicad-cli")
+        raise AssertionError("not skipped")
+    except unittest.SkipTest as e:
+        assert str(e) == "kicad-cli not installed", e
