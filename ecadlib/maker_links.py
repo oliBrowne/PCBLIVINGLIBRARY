@@ -38,7 +38,7 @@ def _chip(s, packages):
 # asked only for what it has, and both only when the number starts with neither
 _NEXPERIAS = (r"74|HEF|[12]N\d|B(?:A[STVW]|C\d|C[VWX]|SS|UK|Z[TVX]|T\d)|P(?:BSS|DT|ESD|M[BDENPV]|SMN|TVS|U[MD]|CMF|SSI|RTR)|IP4|"
               r"NMUX|GAN")
-_NXPS = r"LPC|MC|MK|MIMX|MMA|MPX|MPL|MFRC|PC[AFTU]|PN\d|TJA|UJA|TEA|TFA|SGTL|SC\d|S32|S9|SA\d|NTAG|KTY|BGA|DSP|CBTL"
+_NXPS = r"LPC|MC|MK|MIMX|MMA|MPX|MPL|MFRC|PC[AFTU]|PN\d|TJA|UJA|TEA|TFA|SGTL|SC\d|S32|S9|SA\d|NT\dH|NTAG|KTY|BGA|DSP|CBTL"
 # Nexperia's packages for logic: 74HC161PW and 74LVC2T45DC are in 74HC161 and 74LVC2T45
 _LOGIC = r"(?:DB|DC|DP|D|PW|BQ|BX|BZ|GM|GN|GS|GT|GV|GW|GX|GF)"
 
@@ -56,6 +56,9 @@ def _nexperia(s):
     m = re.match(rf"HEF4\d{{3}}B|NMUX\d+(?={_LOGIC}$)", base)    # HEF4051BT, NMUX1308PW
     if m:
         return [m.group()]
+    m = re.match(r"(BZ[VXT]\d{2,3}H?)-?[ABC]\d", base)    # a Zener is in its series' sheet: BZV55-B10 -> BZV55_SER
+    if m:
+        return [m.group(1) + "_SER", base]
     return [base, re.sub(r"(?<=[A-Z0-9])[RXFJHZ]$", "", base)]   # its one-letter form: PMV16XNR, BUK7M10-40EX
 
 
