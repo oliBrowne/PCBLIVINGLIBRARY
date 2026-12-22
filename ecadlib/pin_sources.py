@@ -51,6 +51,7 @@ and still disagrees.
 """
 import re
 
+from . import pin_grid as PG
 from . import pin_text as PT
 
 PAGES = 80                # as pin_text.page_texts: the pages a pin table is looked for on
@@ -1344,6 +1345,8 @@ def check_pdf(pdf_bytes, pins, pin_count=None, part=None, package=(), blank=Fals
     kw = dict(pin_count=pin_count, part=part, package=package, blank=blank)
     lifted = []
     v = _plain(pdf_bytes, pins, kw, lifted)
+    if v.get("status") == "agreed" and v.get("via") == PG.VIA:
+        return v                                       # (that reader compares titles and marks, function by function, itself)
     if pdf_bytes and v.get("status") == "agreed":
         try:
             held = _held(pdf_bytes, v, pins, part, plain=True)

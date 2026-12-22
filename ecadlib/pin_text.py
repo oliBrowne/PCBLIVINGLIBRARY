@@ -265,6 +265,35 @@ def _range_row(cells, nums):
     return out
 
 
+_NAME_RANGE = re.compile(r"(?<![^\s,])([A-Za-z0-9][A-Za-z0-9_]*(?:(?<!\d) \d+)?)\s*(?:-|–|—|\.\.|…|\bto\b|\bthrough\b|\bthru\b)\s*([A-Za-z0-9][A-Za-z0-9_]*(?:(?<!\d) \d+)?)(?![^\s,;])")
+
+
+def _range_order(page_texts, pages, pins):
+    """A range of names beside a list of numbers ('DIG0-DIG7 | 2, 3, 5-8, 10, 11') gives them in rising order only by
+    custom: MAX7219's DIG4 is pin 3. The names of a range on the agreeing table's pages that the PDF prints beside
+    another pin of that same range, and never beside the symbol's number: [name=number], [] when fewer than two are
+    (one such pair is a word of the text)."""
+    texts = [str(t or "") for t in (page_texts or {}).values()]
+    for a, b in {m.groups() for p in pages for m in _NAME_RANGE.finditer(str((page_texts or {}).get(p) or ""))}:
+        names = {norm_name(x) for x in _name_series(a.replace(" ", ""), b.replace(" ", "")) or ()}
+        mine = {norm_name(nm): str(n) for n, nm in pins if norm_name(nm) in names}
+        if len(names) < 2 or set(mine) != names:
+            continue
+        seen = {nm: set() for nm in mine}
+        for line in (ln for t in texts for ln in t.splitlines()):
+            words = line.split()
+            for size in (1, 2):                        # 'DIG4', 'DIG 4'
+                for i in range(len(words) - size + 1):
+                    nm = norm_name("".join(words[i:i + size]))
+                    if nm in seen:
+                        seen[nm] |= {w for w in (words[i - 1] if i else "", words[i + size] if i + size < len(words) else "")
+                                     if w in mine.values()}
+        other = [f"{nm}={mine[nm]}" for nm in sorted(mine) if seen[nm] and mine[nm] not in seen[nm]]
+        if len(other) > 1:
+            return other
+    return []
+
+
 def _num_run(cells, start=0):
     """The table's number cells of a line's cells, from `start`: one run of them ("1 1", "6,7,8 1", "— 4"), not the
     numbers in the description after it. -> [(index, cell)], '' for a dash."""
@@ -1195,7 +1224,7 @@ def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), b
             if named is not None:                   # the header names each column's package, and one is this part's
                 col, other = named
             elif other:                             # another package or variant of the part numbers these pins other
-                return {"status": "unchecked", "page": page, "doubt": True,   # ways: which column is this part's is not in
+                return {"status": "unchecked", "page": page, "doubt": True, "columns": True,   # ways: which is this part's is not in
                         "why": f"page {page}'s table gives these pins other numbers in another column ({other}): which "
                                "column is this part's package or variant is not in the text"}
             if agreed is None:
@@ -1220,7 +1249,9 @@ def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), b
             best = (page, named, "the numbers are in different columns of the table (a mix of packages?)")
             continue
         if len(per) >= 3 and len(miss) * 3 <= len(per):  # most pins right, a few printed with other numbers: a real
-            return {"status": "disagreed", "page": page,      # difference, not a page that only mentions the names
+            tied = _ep_pin(list(pins), pin_count)            # difference, not a page that only mentions the names
+            tied = tied and miss == [f"{tied[1]}={tied[0]}"] and sum(nm == tied[1] for _, nm in pins) > 1
+            return {"status": "disagreed", "page": page, **({"pad": True} if tied else {}),    # (pad: by_lines)
                     "why": f"page {page} prints {', '.join(miss[:4])} with other numbers"}
         best = (page, named, f"page {page}: {', '.join(miss[:4])} not printed with that number")
     if agreed is None:                                 # a table that runs over two pages: read as one
@@ -1264,6 +1295,11 @@ def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), b
             return {"status": "unchecked", "page": agreed["page"], "doubt": True,
                     "why": f"page {agreed['page']}'s table agrees, but page {pg} prints {', '.join(miss[:4])} with other "
                            "numbers (another package or variant?): which table is this part's is not in the text"}
+        other = agreed["where"] != "pin drawing" and _range_order(page_texts, at[2], pins)
+        if other:
+            return {"status": "unchecked", "page": agreed["page"], "doubt": True,
+                    "why": f"page {agreed['page']} names a range of pins, and the PDF prints {', '.join(other[:4])} beside "
+                           "other numbers of it"}
         return _quiet(quiet, pins, *at, loose=loose, cut=cut) or _marks(pins, *at, bars=bars) or agreed
     if best is None:
         return {"status": "unchecked", "why": "no pin table found in the text layer"}
@@ -1845,8 +1881,27 @@ def check_pdf(pdf_bytes, pins, pin_count=None, part=None, package=(), blank=Fals
     package: this part's land name and case texts (a table with one column per package then checks its column)."""
     if not pdf_bytes:
         return {"status": "unchecked", "why": "none of the part's datasheet links gave a PDF to check it against"}
-    return check(page_texts(pdf_bytes), pins, figures=page_figures(pdf_bytes), pin_count=pin_count, part=part,
-                 package=package, bars=lambda pages: bar_rows(pdf_bytes, pages), blank=blank)
+    v = check(page_texts(pdf_bytes), pins, figures=page_figures(pdf_bytes), pin_count=pin_count, part=part,
+              package=package, bars=lambda pages: bar_rows(pdf_bytes, pages), blank=blank)
+    return by_lines(pdf_bytes, v, pins, part, package, blank, pin_count)
+
+
+def by_lines(pdf_bytes, v, pins, part=None, package=(), blank=False, pin_count=None):
+    """A text verdict `v` and what the pin table says read by its ruled lines (ecadlib.pin_grid): that reader is asked
+    when the text settled nothing and has no doubt, or doubts only which number column is this part's (check's
+    'columns'), or found nothing against the read but the exposed pad's own number, its name being a lead's too ('pad':
+    'GND 4, connect the exposed pad to pin 4'): there its agreement counts when it stands on that same table's page.
+    Its own doubt is one, whatever the text said."""
+    only = v.get("columns") or v.get("pad")
+    if v.get("status") == "agreed" or (v.get("doubt") or v.get("status") == "disagreed") and not only:
+        return v
+    from . import pin_grid
+    w = pin_grid.check(pdf_bytes, pins, part, package, blank, pin_count)
+    if not w or w["status"] == "agreed" and only and v.get("page") not in w["pages"]:
+        return v
+    if w["status"] == "agreed" or w.get("doubt") and not only:
+        return w
+    return v if only else dict(v, why=f"{v.get('why')}; {w['why']}")
 
 
 def bar_rows(pdf_bytes, pages):
