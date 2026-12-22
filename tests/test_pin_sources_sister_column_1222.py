@@ -87,4 +87,8 @@ def test_a_letter_the_sheet_sells_beside_the_plain_number_is_a_doubt():
     both = ("MCP6001UT-I/OT", "MCP6001T-I/OT")
     assert ask("MCP6001T-I/OT", *both) == "agreed"
     assert ask("MCP6001UT-I/OT", *both) != "agreed"
-    assert ask("MCP6001UT-I/OT", "MCP6001UT-I/OT") == "agreed"
+    for plain in ("MCP6001T-E/OT", "MCP6001-I/OT", "MCP6001T - I/OT"):      # another grade, a tube, spaces
+        assert ask("MCP6001UT-I/OT", "MCP6001UT-I/OT", plain) != "agreed", plain
+        assert ask("MCP6001T-I/OT", "MCP6001UT-I/OT", plain) == "agreed", plain
+    assert ask("MCP6001UT-I/OT", "MCP6001UT-I/OT") == ask("MCP6001UT-I/OT", "MCP6001UT-I/OT", "MCP6001T-I/LT") == "agreed"
+    assert ask("MCP6001R", "MCP6001R") != "agreed"                            # no ending: the heading is the plain number

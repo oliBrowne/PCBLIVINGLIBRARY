@@ -918,9 +918,13 @@ def _variant_unsaid(name, part, texts, package=()):
             if len(code) >= 3 or any(_bodies(re.sub(r"\([^)]*\)", " ", t)) & _own_bodies(package) for t in texts_of):
                 return False
     whole = re.split(r"[\-/#+,. ]", str(part).upper())[0]
-    rest, reel = re.sub(r"\s+", "", str(part).upper())[len(name) + len(tail):], "T" if tail[-1] == "T" else ""
-    plain = re.compile(rf"(?<![A-Z0-9]){re.escape(name + reel + rest)}(?![A-Z0-9])") if rest else None
-    if plain and any(plain.search(str(t or "").upper()) for t in texts.values()):
+    rest = re.sub(r"\s+", "", str(part).upper())[len(name) + len(tail):]
+    if not rest and len(tail) == 1:                    # (LMV321R under LMV321: the heading is the plain number itself)
+        return True
+    grade = re.fullmatch(r"-[A-Z](/[A-Z0-9]+)", rest)  # Microchip's '-I/OT': the grade and the reel's T are no other part
+    end = r"(?:-[A-Z])?" + re.escape(grade.group(1)) if grade else re.escape(rest)
+    plain = re.compile(rf"(?<![A-Z0-9]){re.escape(name)}T?{end}(?![A-Z0-9])")
+    if rest and any(plain.search(re.sub(r"[ \t]*([-/#])[ \t]*", r"\1", str(t or "").upper())) for t in texts.values()):
         return True
     return not any(whole in str(t or "").upper() for t in texts.values())
 
