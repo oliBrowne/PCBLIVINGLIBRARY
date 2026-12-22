@@ -1164,6 +1164,9 @@ def require_key(key=None, rules=None, via_rules=True):
     """The API key: explicit, else the key stored under the name [datasheet] api_key_env gives (default
     ANTHROPIC_API_KEY; `ecadlib keys set`, the setup page), else an environment variable of that name, else
     ANTHROPIC_API_KEY. The key itself never goes in a rules file, log, cache or the environment."""
+    from .llm import PAID_OFF, paid_off
+    if paid_off(rules):                               # [ai] paid_reads = false: no key, so no paid request
+        raise DatasheetError(PAID_OFF)
     if via_rules and not (isinstance(key, str) and key and not key.startswith("aws-bedrock:")):
         from . import llm as LL                       # [ai] provider = "bedrock": AWS signs, the "key" names the region
         try:
@@ -8659,7 +8662,8 @@ def batch_main(argv, estimate=False):
     #                                                   searched for), whatever the provider or --no-batch
     if not rd.key and not rd.estimate_only and not rd.offline:
         from . import llm as LL
-        why = f"{settings(rules)['api_key_env']} is not set" if rd.ep['provider'] == 'anthropic' else LL.needs_key_message(rd.ep)
+        why = f"{settings(rules)['api_key_env']} is not set" if rd.ep['provider'] == 'anthropic' and not rd.ep["paid_off"] \
+            else LL.needs_key_message(rd.ep)
         print(f"{ap.prog}: {why} (use `ecadlib datasheet estimate` to see the cost without a key)", file=sys.stderr)
         return 1
     try:

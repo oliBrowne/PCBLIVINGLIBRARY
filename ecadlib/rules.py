@@ -1074,6 +1074,8 @@ HELP = {
           "key); assist = auto | off | full (guide rails by the model's tier); feedback_retry; detect; [ai.profiles.\"model\"] "
           "tier/pdf/vision/json_schema/context overrides; [ai.endpoints.name] for a mixed ladder (name:model)",
     "ai.assist": "auto: rails by the model's tier (frontier: none beyond support) | off: support only | full: every rail",
+    "ai.paid_reads": "false (the setup's \"No AI for now\"): nothing is sent to a model that costs money, whatever key is stored; "
+                     "the free reads go on (a local server, --read-with-assistant)",
     "ai.feedback_retry": "one more turn with datasheet's exact check errors before a failing answer is kept (every model)",
     "datasheet.provider": "\"\" = [ai] provider; set it to read datasheets with another provider than the rest",
     "symbols": "IC symbols: pins grouped by function (inputs left, outputs right, power top, ground bottom); see `ecadlib symbol -h`",

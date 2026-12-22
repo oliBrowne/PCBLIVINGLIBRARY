@@ -132,7 +132,7 @@ def test_keys_set_reads_a_piped_key_and_still_shows_a_prompt(tmp_path, monkeypat
     monkeypatch.setattr(sys, "stdin", io.StringIO("sk-test-123\n"))
     err = io.StringIO()
     with redirect_stderr(err), redirect_stdout(io.StringIO()):
-        code = UC.main(["set", "MY_TEST_KEY"])
+        code = UC.main(["set", "MY_TEST_KEY", "--own-name"])
     assert code == 0 and UC.get_key("MY_TEST_KEY") == "sk-test-123", code
     assert "MY_TEST_KEY" in err.getvalue() and "echo" not in err.getvalue(), err.getvalue()
 
@@ -144,7 +144,7 @@ def test_keys_set_with_no_stdin_at_all_says_no_input(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "stdin", None)
     err = io.StringIO()
     with redirect_stderr(err), redirect_stdout(io.StringIO()):
-        code = UC.main(["set", "MY_TEST_KEY"])
+        code = UC.main(["set", "MY_TEST_KEY", "--own-name"])
     assert code == 2 and "--stdin" in err.getvalue(), err.getvalue()
 
 

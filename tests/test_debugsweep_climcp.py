@@ -241,7 +241,8 @@ def test_ds2_54_setup_page_save_keeps_the_workspace_sources_order(tmp_path, monk
         ES.save(ws, {"workspace": str(ws), "tool": "both", "libs": [], "provider": provider, "model": model})
         return RU.load(ws / "ecadlib.toml")["sources"]["order"]
     assert save("anthropic", "claude-sonnet-5-5") == ["standard", "kicad", "datasheet"]   # nothing changed on the page
-    assert save("none") == ["standard", "kicad"]                                          # No AI: no datasheet reader
+    assert save("none") == ["standard", "kicad", "datasheet"]                 # No AI: a setting of its own, the order stays
+    assert RU.load(ws / "ecadlib.toml")["ai"]["paid_reads"] is False
     assert save("anthropic", "claude-sonnet-5-5") == ["standard", "kicad", "datasheet"]   # and back
 
 
