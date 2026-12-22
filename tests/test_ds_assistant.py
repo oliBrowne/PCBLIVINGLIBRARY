@@ -21,6 +21,11 @@ def _api():
     return TC.API(no)
 
 
+# the first read alone: the cross-check's second read has its own tests (test_assistant_second_read_1123,
+# test_release_more_1221)
+FIRST_ONLY = {"datasheet": {**ASSIST["datasheet"], "cross_check": "off"}}
+
+
 def _read(d, api, rules=ASSIST, part="TESTPART"):
     with TB.patched(api):
         rd = TC.reader(d, rules)
@@ -53,21 +58,21 @@ def test_no_answer_yet_writes_the_request_and_sends_nothing():
 def test_the_answer_is_read_like_a_models_and_cached():
     """The same extraction answered by the API and by answer.json gives the same result; still nothing is sent."""
     with tempfile.TemporaryDirectory() as d:
-        _, want = _read(d, TC.API(lambda k, m, b: TD.GOOD), rules=None)
+        _, want = _read(d, TC.API(lambda k, m, b: TD.GOOD), rules={"datasheet": {"cross_check": "off"}})
     api = _api()
     with tempfile.TemporaryDirectory() as d:
         try:
-            _read(d, api)
+            _read(d, api, FIRST_ONLY)
         except D.AssistantPending:
             pass
         (f,) = [p for p in DA.root(Path(d) / "out").iterdir() if p.is_dir()]
         (f / "answer.json").write_text(json.dumps(TD.GOOD), encoding="utf-8")
-        rd, got = _read(d, api)
+        rd, got = _read(d, api, FIRST_ONLY)
         assert DA.waiting(rd.assistant) == []
         for k in ("spec", "pins"):
             assert got.get(k) == want.get(k), (k, got.get(k), want.get(k))
         (f / "answer.json").unlink()                # cached like a paid answer: not asked again
-        _, again = _read(d, api)
+        _, again = _read(d, api, FIRST_ONLY)
         assert again.get("spec") == want.get("spec")
     assert api.calls == []
 
@@ -121,14 +126,14 @@ def test_librarian_holds_the_part_then_builds_it_from_the_answer():
     after answer.json, the next run builds the part from it."""
     api = _api()
     with tempfile.TemporaryDirectory() as d:
-        items, rd, _ = TB.run2(d, api, reader_kw={"batch": False, "rules": ASSIST})
+        items, rd, _ = TB.run2(d, api, reader_kw={"batch": False, "rules": FIRST_ONLY})
         it = items["DSPART1"]
         tried = " ".join(it["librarian"]["tried"])
         assert it["status"] == "held" and "waiting for your assistant" in tried, tried
         assert not it.get("footprint", {}).get("kicad_mod")
         (f,) = [p for p in rd.assistant.iterdir() if p.is_dir() and p.name.startswith("DSPART1")]
         (f / "answer.json").write_text(json.dumps(TD.GOOD), encoding="utf-8")
-        items, _, _ = TB.run2(d, api, reader_kw={"batch": False, "rules": ASSIST})
+        items, _, _ = TB.run2(d, api, reader_kw={"batch": False, "rules": FIRST_ONLY})
         it = items["DSPART1"]
         assert "waiting for your assistant" not in " ".join(it["librarian"]["tried"]), it["librarian"]["tried"]
         assert str(it["source"]["symbol"] or "").startswith("datasheet:") and it["source"]["footprint"], it["source"]

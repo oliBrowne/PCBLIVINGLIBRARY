@@ -1,11 +1,12 @@
 """The librarian and release check through the front ends (Workspace, web UI, MCP), plus the footprint_check
 requests from the pipeline thread (KiCad 6+ circles, A1 as pin 1). Offline: only the local example library.
 Run:  python3 -m tests.test_librarian_ui"""
-import io, json, tempfile
+import json, tempfile
 from pathlib import Path
 
 from ecadlib import footprint_check as C, footprint_gen as F, mcp_server as M
 from ecadlib.app import Workspace
+from tests.fixtures_lite import mcp_in_turn
 from tests.test_ui import SPEC, serve, wait_job
 
 BOM = Path("examples/sample_bom.csv")
@@ -99,9 +100,7 @@ def test_mcp_librarian_tools():
                                                                                  "arguments": {"bom": bom, "sources": ["kicad"]}}},
                  {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "librarian_run",
                                                                                  "arguments": {"bom": bom, "sources": ["kicad"], "refresh": True}}}]
-        out = io.BytesIO()
-        M.serve(ws, io.BytesIO("\n".join(map(json.dumps, lines)).encode() + b"\n"), out)
-        resp = [json.loads(l) for l in out.getvalue().decode().splitlines()]
+        resp = mcp_in_turn(ws, lines)
         assert resp[0]["result"]["isError"] and "run the librarian" in resp[0]["result"]["content"][0]["text"]
         for r in resp[1:]:
             body = json.loads(r["result"]["content"][0]["text"])

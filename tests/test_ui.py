@@ -259,6 +259,8 @@ def test_mcp_stdio_and_cli():
                             "--providers", "digikey"], input="\n".join(map(json.dumps, msgs)) + "\nnot json\n",
                            capture_output=True, text=True, timeout=120)
         out = [json.loads(l) for l in p.stdout.splitlines()]                  # stdout must be pure JSON-RPC
+        assert out[0]["id"] == 1 and len(out) == 3, out         # (the bad line is answered while the call runs)
+        out.sort(key=lambda o: o.get("id") or 9)
         assert [o.get("id") for o in out] == [1, 2, None], out
         assert out[1]["result"]["isError"] is False and out[2]["error"]["code"] == -32700, out
     p = subprocess.run([sys.executable, "-m", "ecadlib", "--version"], capture_output=True, text=True)
