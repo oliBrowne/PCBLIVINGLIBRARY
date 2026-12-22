@@ -75,19 +75,17 @@ def pin_one(nums):
     return next((n for n in sorted(seen) if split[n] and split[n].group(1).upper() == p and int(split[n].group(2)) == 1),
                 None)
 BGA_EXCESS = {"A": 2.0, "B": 1.0, "C": 0.5}
-USB_C_PAD = re.compile(r"[AB](?:1[0-2]|[1-9])")           # the USB Type-C contact names (A1..A12, B1..B12), as the USB spec prints them
-USB_C_ALWAYS = {"A5", "B5", "A12", "B12"}                  # CC1, CC2 and the ground contacts: every USB-C receptacle has them
+USB_C_POWER_6 = {"A5", "A9", "A12", "B5", "B9", "B12"}    # the 6-pin USB-C power receptacle: CC1, CC2, VBUS, ground (no A1 / B1)
 
 
 def no_pin_one_needed(nums):
-    """True for pad names that have no pad "1" or "A1" by their nature, so the pin 1 check has nothing to find: a
-    USB-C receptacle with only some of its contacts (a 6-pin power one: A5, A9, A12, B5, B9, B12). Every USB-C names
-    its CC and ground contacts (A5, B5, A12, B12); a table of A/B names without them is something else. Mounting and
-    shield pads are not pins. Not a jack's G, R1, S1, T1, and not a ball grid that lost its A1 (review 2026-12-22: a
-    bump grid whose A1 a misread dropped looks just like one left out on purpose; footprint_check accepts that on a
-    built footprint, a datasheet's pad table stays held)."""
+    """True for pad names that have no pad "1" or "A1" by their nature, so the pin 1 check has nothing to find: the 6-pin
+    USB-C power receptacle (A5, A9, A12, B5, B9, B12), exactly. Mounting and shield pads are not pins. Any other set
+    stays held (review of #489: a 16-pin table that lost its A1 and B1 rows, or a VBUS read as A8, looks like a subset
+    too), and so does a jack's G, R1, S1, T1 and a ball grid that lost its A1 (footprint_check accepts that on a built
+    footprint; a datasheet's pad table stays held). Another real subset goes into this set by name."""
     pins = {str(n) for n in nums if n and not MOUNT.fullmatch(str(n))}
-    return len(pins) >= 6 and all(USB_C_PAD.fullmatch(n) for n in pins) and USB_C_ALWAYS <= pins
+    return pins == USB_C_POWER_6
 
 
 CONN_EXCESS = {"A": 0.5, "B": 0.5, "C": 0.5}                                      # KLC F5.3: connectors 0.5 mm

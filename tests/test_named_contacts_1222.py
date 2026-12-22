@@ -32,6 +32,9 @@ def test_usb_c_subsets_need_no_pin_1_but_other_a_b_tables_and_bump_grids_do():
     assert FA.no_pin_one_needed(USBC)                             # a 6-pin USB-C (UJC-HP-3-SMT-TR: A5 A9 A12 B5 B9 B12)
     assert RC._has_pin1(USBC)
     assert not FA.no_pin_one_needed(["A2", "A3", "A4", "A5", "B2", "B3", "B4", "B5"])    # no A12/B12: not a USB-C
+    full = [f"{r}{i}" for r in "AB" for i in range(1, 13)]
+    assert not FA.no_pin_one_needed([n for n in full if n not in ("A1", "B1")])          # a 24-pin table that lost A1 and B1
+    assert not FA.no_pin_one_needed(["A5", "A8", "A12", "B5", "B9", "B12"])              # VBUS A9 read as A8
     assert not FA.no_pin_one_needed(["A2", "A3", "B1", "C2", "C3", "A4"])                # a bump grid whose A1 may be lost
 
 

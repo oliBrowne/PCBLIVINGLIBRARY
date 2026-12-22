@@ -411,7 +411,7 @@ a minor release may change command-line options and file formats.
   `--refresh`). It counted as finished before and waited for a person for good.
 - A KiCad connector whose contacts are named, not numbered (a 3.5 mm jack's T, TN, S; a 6-pin USB-C's A5, A9, A12, B5,
   B9, B12) is no longer held for "no pad numbered 1" when its symbol's pins are the same names, pad for pad; a datasheet
-  read of a USB-C with only some contacts (it always has A5, B5, A12, B12) likewise. A jack with no symbol, a numbered
+  read of the 6-pin USB-C power receptacle (A5, A9, A12, B5, B9, B12) likewise. A jack with no symbol, a numbered
   part missing its pad 1 and a bump grid without A1 still hold.
 - A castellated module on a 1.1 mm pitch (LCC-18, no exposed pad) may have 0.8 mm terminals: the 0.75 mm cap on a lead's
   width is for fine pitches and keeps its place on a 1.27 mm WSON.
