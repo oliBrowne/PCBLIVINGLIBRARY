@@ -625,6 +625,9 @@ row("datasheet.awaiting_ok", QFN, "the cost of the read is shown first", reader=
 row("datasheet.family_pdf", QFN, "no link, and only a family's datasheet in the folder", also=["verify.datasheet_read"],
     note=["ds.from_folder"], bom={"Datasheet": ""}, folder={"XBK43.pdf": QFN["pdf"]})
 row("librarian.edits_unreadable", QFN, "the file with the hand edits of footprints is damaged", files={"out/footprint_edits.json": "{"})
+row("librarian.edit_other_read", QFN, "a hand edit of its pads was made on another read of the datasheet", files={
+    "out/footprint_edits.json": json.dumps({"XBK4316": {
+        "same_net": [["1", "2"]], "by": "pat", "read": {"pads": [["1", "smd", 0, 0, 1, 1, None]], "pins": {}}}})})
 row("librarian.check_error", QFN, "the release decision stops on this part", crash=("librarian.read_confirmed", BUG))
 
 # ================================================================ holds that the plan itself brings

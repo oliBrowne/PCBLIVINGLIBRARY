@@ -406,12 +406,12 @@ def ask_install(ws_root, tool, key, show):
                       "again with the same arguments: it runs once, and only the change they saw.", r)
 
 
-def ask_footprint_edit(ws_root, plan, bom, part, cmd, value):
+def ask_footprint_edit(ws_root, plan, bom, part, cmd, value, read_as=None):
     """edit_footprint over MCP: the request for the person, raised as NeedsPerson. The edit (fp_edit.edit) is a
     person's check from the datasheet (Oliver 2026-10-23: a hole is held until a person confirms it), so it is saved
-    only when they allow it on the page, under their name."""
+    only when they allow it on the page, under their name. read_as: the datasheet read it is asked of (fp_edit.made_on)."""
     key = {"plan": str(plan), "part": str(part), "edit": str(cmd), "value": value}
-    r = request(ws_root, "footprint_edit", key, dict(key, bom=str(bom)))
+    r = request(ws_root, "footprint_edit", key, dict(key, bom=str(bom), **({"read_as": read_as} if read_as else {})))
     raise NeedsPerson(f"Not saved: a footprint edit ({_edit_words(cmd, value)} for {part}) is the person's check "
                       "against the datasheet: an assistant cannot make it for them. Show them what you would change "
                       f"and why, and ask them to answer request {r['id']} on the ecadlib page (Waiting for your "
@@ -825,7 +825,7 @@ def grant(ws_root, rid, user=None, reason="", log=print, seen=None, ws=None):
         v = s.get("value")
         FE.edit(s["plan"], s["part"], s["edit"], pairs=v if s["edit"] == "rename" else None,
                 groups=v if s["edit"] == "same-net" else None, mm=v if s["edit"] == "hole" else None,
-                by=AP.identity(user, cwd=ws_root))
+                by=AP.identity(user, cwd=ws_root), read_as=s.get("read_as"))
         result = {"part": s["part"], "saved": _edit_words(s["edit"], v)}
         log(f"  saved: ask your assistant to run the librarian on {s['part']} again to build it")
     elif r["kind"] in ("export_held", "install"):          # a grant the tool checks against its own dry run again

@@ -4597,6 +4597,13 @@ class Run:
             st["verify"].append(why)
             st["review"].append(why)
         edit = FE.for_part(saved, st.get("name"), job.get("name"), job["part"])
+        if edit:
+            st["edit"] = FE.stamp(edit)               # built with this one: a later edit builds the part again (run)
+        other = FE.other_read(edit, res)
+        if other and FE.applied(FE.apply(edit, res)[1]):   # an edit of another read is not used, and a person says what
+            st["verify"].append(other)                # holds now (one that would change nothing only leaves its note)
+            st["review"].append(other)
+            edit = None
         res, edited = FE.apply(edit, res)
         if edited:
             st["tried"].extend(edited)
@@ -7107,6 +7114,12 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
         owed = (DA.answered(reader.assistant, state) | DA.still_waiting(reader.assistant, state)
                 | DA.forget_replaced(reader.assistant, reader.results))
     todo, own_lines, no_lines = [], _lines_by_key(lines, rows), ([], [])
+    from . import fp_edit as FE                  # hand edits of pad tables (ecadlib fp-edit): one made since a part was
+    try:                                         # built is what the person asked to have built
+        edits = FE.load(out)
+    except FE.DamagedEdits:                      # (put_datasheet holds the parts it builds)
+        edits = {}
+    edit_of = lambda it: FE.for_part(edits, it["name"], _par(it).get("Manufacturer Part Number"))
     for it in items:
         ln, row = _line_for(it, *own_lines.get(_item_key(it), no_lines))
         if not it["footprint"]["ref"]:
@@ -7115,7 +7128,8 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
         own_symbol_ref(it, ln, str(row.get("src_description") or ""))   # before a resumed part is skipped: the same
         #                                                                 Library Ref as when built
         redo = (refresh is not None and (not refresh or it["name"] in refresh)) or it["name"] in owed
-        if not redo and st and st.get("key") == fpr and _done(st, out) and (why := built_anew(st, ln, index)):
+        if not redo and st and st.get("key") == fpr and _done(st, out) and (why := built_anew(st, ln, index) or (
+                "its pads were edited by hand" if FE.unbuilt(edit_of(it), st) else "")):
             log(f"  {it['name']}: {why}: built again")
             redo = True
         was = old.get(it["name"]) or {}             # (a part only change control holds waits for a person, not for a build)
@@ -7177,6 +7191,8 @@ def run(bom, libs=(), out="out/librarian", sources=None, refresh=None, refresh_i
             st["key"], st["skipped"] = fpr, False
             LK.stamp_state(st, rec.take(it["name"]), rules)
             st["build_rev"], st["searched"] = BUILD_REV, _searched(row)
+            if edit_of(it):                        # (a part whose land another source gave asked no edit: built all the same)
+                st["edit"] = FE.stamp(edit_of(it))
             state[it["name"]] = st
             if progress is not None:
                 gone = [k for k in ("symbol", "footprint") if not st.get(k)]

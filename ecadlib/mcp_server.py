@@ -658,7 +658,8 @@ def _edit_footprint(ws, args):
         got = FE.read(plan_f, part)
     except FileNotFoundError:
         raise ValueError(f"{part} has no datasheet footprint to edit (only parts read from a datasheet can be edited)") from None
-    saved = FE.for_part(FE.load(plan_f.parent), part) or {}
+    kept = FE.for_part(FE.load(plan_f.parent), part) or {}
+    saved = {} if FE.other_read(kept, got) else kept          # (one made on another read is not used, so it is asked again)
     if act != "show":
         if act != "undo" and not (got["spec"] or {}).get("pad_table"):
             raise ValueError(f"{part}: {FE.NO_TABLE}: nothing to edit here, nothing asked (part_candidates and "
@@ -682,9 +683,9 @@ def _edit_footprint(ws, args):
             have = [sorted(g) for g in saved.get("same_net") or []]
             done = all(sorted(g) in have for g in groups)
         else:
-            done = not saved
+            done = not kept
         if not done:
-            CF.ask_footprint_edit(ws.root, plan_f, args["bom"], part, act, value)
+            CF.ask_footprint_edit(ws.root, plan_f, args["bom"], part, act, value, FE.made_on(got) if act != "undo" else None)
     t = FE.table(plan_f, part)
     t["next"] = ("the pad table passes the check: librarian_run with refresh [part] builds the part (it stays held for "
                  "a person's sign-off)" if t.get("ok") else

@@ -394,6 +394,12 @@ CODES = {
                                    "Put back a good copy of footprint_edits.json, or move it away and make the edits "
                                    "again (ecadlib fp-edit), then run again.",
                                    [r"^(?:verify: )?check: .*footprint_edits\.json cannot be read"]),
+    "librarian.edit_other_read": ("A footprint edit saved by hand for this part belongs to another read of its datasheet "
+                                  "({why}), so it was not used.",
+                                  "Compare the footprint with the datasheet, then make the edit again (ecadlib fp-edit) or drop "
+                                  "it (ecadlib fp-edit ... undo), and run the BOM again.",
+                                  [r"^(?:verify: )?footprint edit: the one saved by hand \(.+?\) was made on another read of the "
+                                   r"datasheet \((?P<why>.+)\), so it is not used"]),
     "librarian.maker_clash": ("The BOM names the maker {bom}, but {said}.",
                               "Check whose part it is, then fix the BOM's maker or part number.",
                               [r"^(?:verify: )?maker: the BOM names (?P<bom>.+?) but (?P<said>the part (?:number|search) "

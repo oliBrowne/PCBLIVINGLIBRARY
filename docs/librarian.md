@@ -270,6 +270,10 @@ An edit settles only what it changes. When the read still fails another check th
 does not match the package's name, an exposed pad left out), the part is built with the edit and held, and the hold names
 that check. An edit that could not be made (a pad the new read does not have) settles nothing: the part is held as if
 there were no edit.
+An edit belongs to the datasheet read it was made on, and is kept with that read's pads and pin names. When the part is
+read again and the pads are others (the BOM's link was put right, the PDF is a new one), the edit is not used: the part
+is built as read and held, and the hold says what moved. Compare the footprint with the datasheet, then make the edit
+again or drop it (`undo`). The next librarian run builds a part whose edit was made, changed or dropped since it was built.
 The edits are kept in `footprint_edits.json` beside the plan. If that file cannot be read (cut off by a sync tool, or
 holding something else), ecadlib says so and names it, saves nothing over it, and holds the parts built from a
 datasheet until a good copy is back (or the file is moved away and the edits made again). Two edits made at the same

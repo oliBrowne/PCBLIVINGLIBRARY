@@ -1542,7 +1542,8 @@ def bridge_possible(reader, job, res):
         return False
     try:                                              # (an edit that changes nothing is none: librarian.put_datasheet)
         from . import fp_edit as FE
-        if FE.apply(FE.for_part(FE.load(reader.out), job.get("name"), job.get("part")), res)[1]:
+        edit = FE.for_part(FE.load(reader.out), job.get("name"), job.get("part"))
+        if not FE.other_read(edit, res) and FE.apply(edit, res)[1]:
             return False
     except Exception:                                 # noqa: BLE001 -- no edits to read: none saved
         pass

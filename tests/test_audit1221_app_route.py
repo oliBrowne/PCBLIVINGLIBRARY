@@ -1014,7 +1014,8 @@ def _body(side):
 
 def test_a_saved_edit_that_was_skipped_or_says_nothing_about_it_leaves_the_reads_hold():
     vqfn = BUCK.replace("QFN-16", "VQFN-16")
-    old, net = {"rename": {"T": "1"}, "by": "olly", "at": "2026-11-20"}, {"same_net": [["1", "2"]], "by": "olly", "at": "2026-11-20"}
+    old, net = {"rename": {"T": "1"}, "by": "olly", "at": "2026-11-20"}, {"same_net": [["1", "2"]], "by": "olly", "at": "2026-11-20",
+                                                                                 "read": {"pads": [], "pins": {}}}
     for side, edit, built, said in ((4.5, None, False, ""), (4.5, old, False, ""), (4.5, net, True, "too far apart to build from"),
                                     (3.0, None, True, ""), (3.0, old, True, "")):
         first, second = _body(side)
