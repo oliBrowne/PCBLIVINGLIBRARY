@@ -1215,8 +1215,9 @@ def _json_not_bom(p):
 
 
 def read_bom(path, columns=None, rules=None, root=None):
-    """(lines, mapping) of a BOM file, a KiCad schematic / netlist or an Altium project (_read_bom), every line's
-    fields within the cell caps whatever read them (cap_lines), and no Value that only repeats a designator."""
+    """(lines, mapping) of a BOM file, a KiCad schematic / netlist or an Altium project (_read_bom), every line
+    checked by the same rules (_check_rows) and its fields within the cell caps (cap_lines) whatever read them, and no
+    Value that only repeats a designator."""
     from .stdparts import drop_own_designators
     lines, mapping = _read_bom(path, columns, rules, root)
     return drop_own_designators(cap_lines(lines)), mapping
@@ -1232,22 +1233,23 @@ def _read_bom(path, columns=None, rules=None, root=None):
         import os
         from . import rules as RU
         from .altium_project import bom_lines
-        return bom_lines(p, variant=os.environ.get("ECADLIB_VARIANT") or None, rules=RU.resolve(rules, p.parent), root=root)
+        return _reader_rows(p, *bom_lines(p, variant=os.environ.get("ECADLIB_VARIANT") or None,
+                                          rules=RU.resolve(rules, p.parent), root=root, columns=columns))
     if p.suffix.lower() == ".kicad_sch" or (p.suffix.lower() in (".xml", ".net") and _BI().is_kicad_netlist(p)) \
             or (p.suffix.lower() == ".sch" and _BI().is_kicad5_sch(p)):      # KiCad 5: its own "save in KiCad 6+" message
         bi = _BI()                                                # KiCad schematic / netlist: no header guessing
-        return bi.read_kicad_sch(p, columns, root) if p.suffix.lower() in (".kicad_sch", ".sch") else bi.read_kicad_netlist(p, columns)
+        return _reader_rows(p, *(bi.read_kicad_sch(p, columns, root) if p.suffix.lower() in (".kicad_sch", ".sch")
+                                 else bi.read_kicad_netlist(p, columns)))
     if p.suffix.lower() in (".kicad_pro", ".kicad_pcb", ".kicad_prl"):   # a KiCad project: its root schematic
         sch = p.with_suffix(".kicad_sch")
         if sch.is_file():
-            return _BI().read_kicad_sch(sch, columns, root)
+            return _reader_rows(sch, *_BI().read_kicad_sch(sch, columns, root))
         raise ValueError(f"{p}: a KiCad {p.suffix} file is not a BOM and {sch.name} is not next to it; "
                          "give the project's .kicad_sch (or a BOM export)")
     if p.suffix.lower() == ".json":
         raise _json_not_bom(p)
     widths = []                                                   # a CSV's cells per row, before padding
     raw = _read_excel(p, columns, widths, shown=True) if p.suffix.lower() in (".xlsx", ".xlsm", ".xls") else _read_csv(p, widths)
-    from .stdparts import UNIT_COLUMN, header_unit, thousands_point
     text_src = bool(raw.attrs.get("text"))
     raw = raw.fillna("")
     shown = {} if text_src else _take_shown(raw)                 # numbers whose Excel format shows a unit (B3)
@@ -1290,6 +1292,53 @@ def _read_bom(path, columns=None, rules=None, root=None):
     if named:
         mapping["value"] = named
     _warn_unmatched_columns(p, headers, columns)
+    return _check_rows(p, raw, df, headers, mapping, widths, hdr_row, two, shown, long_cells, symbol_part=symbol_part)
+
+
+def _reader_rows(p, lines, mapping):
+    """The lines a KiCad or Altium reader made, through the checks a sheet's rows get (_check_rows): each line is one
+    row, its fields under the names the reader found them by, and what it read into no field (line['cells'], {field or
+    parameter name: text}) the unread columns those would be in a CSV of the same parts. The reader's own keys
+    (altium_*, a hold, a note) stay on the line.
+    A part number field the checks read otherwise than it is typed ('311-10.0KHRCT-ND', 'A, B', '10uF') holds the
+    line: on a sheet the column's other cells show what the column is, a symbol's field is one person's text."""
+    import pandas as pd
+    from .kicad_index import norm_mpn
+    cells = [ln.pop("cells", None) or {} for ln in cap_lines(lines)]
+    fields, names = list(mapping), list(dict.fromkeys(n for c in cells for n in c))
+    headers = [mapping[f] for f in fields] + names
+    text = lambda f, v: ("yes" if v else "") if f == "dnp" else str(v or "")
+    df = pd.DataFrame([[text(f, ln.get(f)) for f in fields] + [c.get(n, "") for n in names]
+                       for ln, c in zip(lines, cells)], columns=headers, dtype=object)
+    long_cells = {}
+    _blank_long_cells(df, {j: CELL_MAX_ANY for j in range(len(fields), len(headers))}, long_cells)
+    read, mapping = _check_rows(p, df, df, headers, mapping, long_cells=long_cells, sheet=False)
+    out = []
+    for ln, d in zip(lines, read, strict=True):
+        typed, now = ln.get("mpn", ""), d.get("mpn", "")
+        if typed and norm_mpn(typed) != norm_mpn(now) and not d.get("dnp"):
+            d["bom_hold"] = "; ".join(x for x in (d.get("bom_hold"), (
+                f"the part number field holds {typed[:80]!r}, which was read as {now!r}: put the maker's part number "
+                "alone in it" if now else
+                f"the part number field holds {typed[:80]!r}, which is not read as a maker's part number: put the "
+                "maker's part number in it, or empty it")) if x)
+        for k in ("bom_hold", "bom_note"):
+            d[k] = "; ".join(x for x in (ln.get(k), d.get(k)) if x)
+        out.append({**{k: v for k, v in ln.items() if k not in mapping and k not in d},
+                    **{k: v for k, v in d.items() if v or k == "dnp"}})
+    return out, mapping
+
+
+def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, shown=None, long_cells=None, sheet=True,
+                symbol_part=None):
+    """(lines, mapping) of the rows of df: every check a BOM line gets, whatever read it (review 2026-12-21, BOM-13: a
+    KiCad or Altium line got none of them). p: the file (for its name); raw: the whole sheet, for how it was read
+    (attrs); widths, hdr_row, two, shown, long_cells: what _read_bom found out about the sheet; sheet=False: the rows
+    are the lines of a schematic reader (_reader_rows), each a part: none is a totals row, and its designators are
+    joined by the reader, so not capped. symbol_part: the column of KiBoM's 'Part' (_part_is_symbols), or None."""
+    from .stdparts import UNIT_COLUMN, header_unit, thousands_point
+    text_src = bool(raw.attrs.get("text"))
+    shown, long_cells = shown or {}, {} if long_cells is None else long_cells
     col = {f: headers.index(h) for f, h in mapping.items()}       # by position: a BOM may repeat a header (a 2nd 'MPN')
     side = _other_side(headers, mapping["designator"]) if "designator" in mapping else None   # top and bottom apart:
     if side is not None:                                          # one part's designators are both columns'
@@ -1304,7 +1353,7 @@ def _read_bom(path, columns=None, rules=None, root=None):
     suppliers = _supplier_pairs(headers)
     caps = {j: CELL_MAX for pair in list(alt) + list(suppliers) for j in pair if j is not None}
     caps.update({comment: CELL_MAX} if comment is not None else {})
-    caps.update({j: CELL_MAX_BY_FIELD.get(f, CELL_MAX) for f, j in col.items()})
+    caps.update({j: CELL_MAX_BY_FIELD.get(f, CELL_MAX) for f, j in col.items() if sheet or f != "designator"})
     _blank_long_cells(df, caps, long_cells)                       # before any column is searched (the scans below too)
     maker_mpn = "mpn" in col and "manufacturer" not in col and bool(_MAKER_MPN_HEADER.fullmatch(str(headers[col["mpn"]]).strip()))
     metric_fp = "footprint" in col and metric_header(_hnorm(headers[col["footprint"]]))
@@ -1556,8 +1605,8 @@ def _read_bom(path, columns=None, rules=None, root=None):
         q = re.fullmatch(r"(\d{1,18}),000", d.get("qty", "")) if decimal_comma else None
         if q and count_refs(d.get("designator", "")) == int(q.group(1)):   # a ';' (decimal-comma) CSV: '1,000' on one
             d["qty"] = q.group(1)                                        # designator is 1,000 = 1 piece
-        if _is_total(d) or not any(v for f, v in d.items() if f not in ("qty", "dnp", "fitted", "bom_note", "bom_hold")
-                                   and not (f == "designator" and not re.search(r"[^\s,;]", v))):
+        if sheet and (_is_total(d) or not any(v for f, v in d.items() if f not in ("qty", "dnp", "fitted", "bom_note", "bom_hold")
+                                   and not (f == "designator" and not re.search(r"[^\s,;]", v)))):
             continue                                                     # 'Total;;;12' footer / a bare sum, not a part;
             # nor a row of empty cells whose Designator is only ',,' (a real export's first row: it became a held
             # part with no name, which the commands that read the plan back then refused)
@@ -2763,7 +2812,8 @@ def part_numbers(ln):
             and not KICAD_GENERIC.fullmatch(v.strip()):
         out.append(v)
     lib = ln.get("libref", "").strip()
-    if not GENERIC_LIBREF.fullmatch(lib) and no_part_number(lib) in ("", "a word with no digit"):    # not 'D_Zener'
+    if not GENERIC_LIBREF.fullmatch(lib) and ":" not in lib and \
+            no_part_number(lib) in ("", "a word with no digit"):     # not 'D_Zener', nor KiCad's 'Device:R' (a library's)
         out.append(lib)
     return [c for c in dict.fromkeys(c.strip() for c in out) if c and not is_vault_id(c)]
 
