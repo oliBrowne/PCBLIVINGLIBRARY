@@ -5,7 +5,7 @@ hold that was lost. With every hold switched off both stayed green, and the scor
   T3  the answer key says where every entry was read from
   T7  pin names that differ are said, and names nothing could check are counted
 Plain functions, no pytest needed: python3 -m tests.run_all test_audit1221_gate_holds"""
-import contextlib, copy, io, json, subprocess, tempfile
+import contextlib, copy, io, json, re, subprocess, tempfile
 from pathlib import Path
 from unittest import mock
 
@@ -225,3 +225,35 @@ def test_two_pull_requests_that_release_neighbours_in_the_list_merge(tmp_path):
     (tmp_path / "sb").mkdir()
     ok, got = _merge(tmp_path / "sb", SB.dumps(s), released(p), released(q))
     assert ok and got == released(p, q), got[:300]
+
+
+# ---------------------------------------------------------------- T3: the answer key
+def test_the_answer_key_says_where_every_entry_was_read():
+    parts = SB.load()["truth"]["parts"]
+    for ref, t in parts.items():
+        assert "not checked" not in json.dumps(t).lower(), (ref, t.get("note"))      # a guess is no truth: none, with the reason
+        for what, said in (("footprint", t.get("note")), ("symbol", t.get("note")), ("maker_land", (t.get("maker_land") or {}).get("source"))):
+            if str((t.get(what) or {}).get("truth", "")).startswith("unverified"):
+                assert re.search(r"\bpages? \d+", said or ""), f"{ref}: the {what} is not KiCad's, and no page is named: {said}"
+    assert parts["J2"]["footprint"]["truth"] == "unverified"
+
+
+def _scored(truth, pads, pins):
+    mine = {"pads": pads, "courtyard": [], "layers": {"no_copper": [], "no_mask": [], "stray_copper": 0}}
+    with mock.patch.object(SB, "built_footprint", lambda lib, item: (Path("x.kicad_mod"), mine)), \
+            mock.patch.object(SB, "built_pins", lambda lib, item: pins):
+        return SB.outcome(SB.score_item(Path("."), {}, truth), True)
+
+
+def test_the_right_angle_connector_is_right_on_its_own_land_and_wrong_on_the_vertical_ones():
+    t = SB.load()["truth"]["parts"]["J2"]                 # DF13-6P-1.25H: H is Hirose's right-angle SMT header
+    row = lambda y, w, h, drill=0.0: [[str(i + 1), 1.25 * i, y, w, h, drill] for i in range(6)]
+    pins = [(str(i), str(i)) for i in range(1, 7)]
+    smt = row(3.3, 0.7, 1.8) + [["MP", x, 0.0, 1.6, 2.2, 0.0] for x in (3.125 - 5.475, 3.125 + 5.475)]
+    assert _scored(t, smt, pins + [("MP", "MP")]) == "released_right"
+    assert _scored(t, row(0.0, 0.9, 1.4, 0.6), pins) == "released_wrong"               # KiCad's DF13-06P-1.25DSA
+    mirrored = [[str(7 - int(n)) if n != "MP" else n, *at] for n, *at in smt]
+    assert _scored(t, mirrored, pins + [("MP", "MP")]) == "released_wrong"
+    with open(SB.load()["bom"], encoding="utf-8") as f:
+        line, = [ln for ln in f if ln.startswith("J2,")]
+    assert "right-angle" in line and "SMT" in line and "through-hole" not in line, line
