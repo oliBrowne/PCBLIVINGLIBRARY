@@ -21,6 +21,11 @@ a minor release may change command-line options and file formats.
 ### Fixed
 
 
+- A gull-wing part with a square body and an exposed pad (TI's 3 x 3 mm PowerPAD HVSSOP) is no longer held because the
+  second datasheet read gives the pad's length and width the other way round, when the maker's land can lie only one
+  way: its thermal copper fits between the lead pads as read and would reach them turned. Any other difference holds.
+
+
 - **The website keeps its text.** With JavaScript off, when one script did not load, and on paper, most of the front
   page was blank. All of its text is now in the page itself. A saved light or dark choice is there from the first
   moment, a phone gets a menu of the sections, the text below the footprint player no longer jumps while you read it, and
