@@ -10,7 +10,7 @@ What the page does (each step also works on its own, later):
   2. Tools: which of Altium Designer / KiCad is installed (ecadlib.detect), and which one you make libraries for.
   3. Folders: the workspace (default Documents/ecadlib) and your existing library folders, if any.
   4. Add to Altium: writes the "ecadlib" menu script project (ecadlib.altium_menu) into <workspace>/altium-menu, set to
-     run this ecadlib, and shows the one step left inside Altium (Install from file...). Add to KiCad: copies the
+     run this ecadlib, and on Windows with Altium closed puts the menu into Altium's menu bar. Add to KiCad: copies the
      "ecadlib: add part" PCB editor plugin into KiCad's plugin folder for each KiCad found, with this ecadlib's command
      next to it, so it works without PATH changes. Add to Claude Desktop / Claude Code / Codex: the same for an AI
      assistant over MCP (ecadlib.assistant_setup): a preview first, and the assistant's settings are written only when

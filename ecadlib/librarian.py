@@ -21,7 +21,7 @@ anything still missing, the sources are tried in --sources order, each filling o
              checked package table, symbols where the pinout is standard (ecadlib/stdparts.py); always after kicad
   datasheet  datasheet URL (BOM column, KiCad symbol, EasyEDA/LCSC link, LCSC pattern) + ANTHROPIC_API_KEY ->
              ecadlib.datasheet; the result is marked `verify` so release_check holds it until a person has looked (or
-             --allow). The same goes for an EasyEDA conversion, a pinout from a family table and a KiCad symbol or
+             --allow), unless something else agrees with the read (read_confirmed). The same goes for an EasyEDA conversion, a pinout from a family table and a KiCad symbol or
              footprint picked by a near name (ordering suffix, MPN in the name, shortest prefix). --datasheet-batch sends every part that reaches this source as one Message Batch (half price)
              after the other sources ran, then builds them; results are cached, so re-runs are free
 Footprints without a KiCad STEP model get a package-shaped STEP from step_gen embedded (--box: extruded box).

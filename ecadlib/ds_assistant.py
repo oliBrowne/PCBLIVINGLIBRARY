@@ -15,8 +15,8 @@ anywhere. Each read the run needs is written to a folder instead, exactly as the
 
 The part stays held ("waiting for your assistant's read") until answer.json is there. Run the same librarian command
 again and the answer is read exactly as a model's answer would be: the same parser, the same checks against the
-drawing, the same holds and the same release rules (a footprint from a read is released with no person's look only when
-an independent source agrees, as for any read). The answer goes into the result cache like a paid one, so a later run
+drawing, the same holds and the same release rules (a part is released with no person's look only when something else
+agrees with the read; by default your assistant's own second read counts, flagged: librarian.read_confirmed). The answer goes into the result cache like a paid one, so a later run
 does not ask for it again. Each folder's name carries the request's key: a run that asks for more pages of the same
 part (its first answer left something out) gets a new folder.
 

@@ -515,7 +515,7 @@ class Workspace:
     def build_altium_models(self, bom):
         """Write the Altium files of a BOM's released parts from your KiCad libraries, into altium_models/:
         footprints in the KiCad libraries are converted to .PcbLib (kicad_import's converter and 3D body, as
-        the librarian and `ecadlib kicad-import` do: a height and a body from the package tables, offline), and generic
+        the librarian does: a height and a body from the package tables, offline), and generic
         Resistor/Capacitor symbols are written as .SchLib. IC symbols are not generated here. After the librarian only,
         and a footprint no released part uses is left out (skipped says why). notes: per footprint, what to check (no
         3D height known, approximations). next: these are loose files, no parts: how the parts themselves go to Altium."""
