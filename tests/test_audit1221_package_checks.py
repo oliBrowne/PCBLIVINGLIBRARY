@@ -424,6 +424,80 @@ def test_a_part_whose_listing_refuses_the_plain_land_is_never_released(tmp_path)
             assert ready is (i > 3), (mpn, cell, it["source"], it["hold_reasons"])
 
 
+# ------------------------------------------------------------------ P3: KiCad's one SMA land for a whole diode series
+
+SERIES = "KiCad draws Diode:SS34 and its whole series on this one land"
+
+
+def _pair(mpn, land, maker="", cell="", row=None, sym=None, src="kicad:Diode_SMD:"):
+    st = {"footprint": {"source": src + land}, "symbol": {"source": f"kicad:Diode:{sym or mpn}"}, "hint_fp": f"Diode_SMD:{land}",
+          "verify": [], "tried": []}
+    return L.Run.diode_pair_doubt(L.Run, st, {"manufacturer": maker, "footprint": cell, "mpn": mpn}, dict({"src_mpn": mpn}, **(row or {})), mpn)
+
+
+def test_kicads_own_pair_says_nothing_of_a_diode_sold_in_three_sizes():
+    sma = {"src_package": "DO-214AC, SMA", "src_package_from": "digikey"}
+    smc = {"src_package": "DO-214AB, SMC", "src_package_from": "digikey"}
+    for maker in ("", "Vishay", "onsemi", "Taiwan Semiconductor"):
+        for cell in ("", "D_SMA", "SMA"):
+            for src in ("kicad:Diode_SMD:", "standard:Diode_SMD:"):
+                assert SERIES in _pair("SS34", "D_SMA", maker, cell, src=src), (maker, cell, src)
+                assert _pair("SS34", "D_SMA", maker, cell, sma, src=src) == "", (maker, cell, src)
+                assert SERIES in _pair("SS34", "D_SMA", maker, cell, smc, src=src), (maker, cell, src)
+                assert SERIES in _pair("SS34", "D_SMA", maker, cell, dict(sma, src_several="yes"), src=src), (maker, cell, src)
+    assert "SMA, SMB or SMC" in _pair("SS210", "D_SMA", "onsemi")                    # KiCad's maker (wontop.com) is unknown
+    assert _pair("SS34", "D_SMA", "", "SMA", {"src_description": "40V 3A SMA Schottky Diodes ROHS"}) == ""  # LCSC's words
+    assert _pair("SMAJ58A", "D_SMA", "", "D_SMA") == ""                 # the BOM says SMA and so does the series name
+    assert _pair("SMBJ58A", "D_SMA", "", "D_SMA")                       # (package_clash holds it too: another series)
+    assert _pair("BAT54", "D_SOD-123", "", "SOD-123") == ""             # no DO-214 land
+    st = {"footprint": {"source": "kicad:Diode_SMD:D_SMC"}, "symbol": {"source": "kicad:Diode:SS34"}, "hint_fp": "Diode_SMD:D_SMA",
+          "verify": [], "tried": []}
+    assert L.Run.diode_pair_doubt(L.Run, st, {}, {}, "SS34") == ""      # not KiCad's pair: package_unconfirmed's question
+
+
+def test_the_series_sentence_has_a_plain_message():
+    from ecadlib import messages as M
+    assert M.explain("verify: " + _pair("SS34", "D_SMA"))["code"] == "librarian.diode_series_land"
+
+
+def _diode_run(folder, maker, cell, listed=None):
+    """SS34 through the librarian with KiCad's own pair (Diode:SS34 on D_SMA, Vishay's sheet) and what a search lists."""
+    from unittest import mock
+    from ecadlib import stdparts as SP
+    from tests import test_librarian as TL
+    sym = TL.ksym("SS34", ["1", "2"], "D", "Diode_SMD:D_SMA", "https://www.vishay.com/docs/88751/ss32.pdf", "40V 3A Schottky diode")
+    sym = sym.replace('"P1"', '"K"').replace('"P2"', '"A"')
+    folder.mkdir()
+    with mock.patch.dict(TL.FOOTS, {"Diode_SMD:D_SMA": SP.build("D_SMA")[0]}):
+        http = TL.FakeHTTP({}, {"Diode:SS34": sym})
+    with mock.patch.object(L.T, "triage", _with(L.T.triage, listed or {})):
+        items, _ = TL.run(folder, http=http, bom=HDR + f"D1,1,SS34,{cell},{maker},SS34,40V 3A Schottky diode,\n", sources=["kicad", "standard"])
+    return next(iter(items.values()))
+
+
+def _with(triage, more):
+    return lambda *a, **k: [dict(r, **more) for r in triage(*a, **k)]
+
+
+@lite
+def test_ss34_is_never_released_on_kicads_word(tmp_path):
+    one = {"src_mpn": "SS34", "src_package_from": "digikey"}
+    several = {"src_makers": "onsemi; Vishay General Semiconductor; MDD", "src_several": "yes"}
+    note = {"notes": "digikey: several makers sell SS34 in different cases (MDD: DO-214AC, SMA; onsemi: DO-214AB, SMC)"}
+    for i, (maker, cell, listed, ready, filled) in enumerate((
+            ("", "", {}, False, "Vishay"), ("", "D_SMA", {}, False, "Vishay"), ("Vishay", "D_SMA", {}, False, "Vishay"),
+            ("onsemi", "D_SMA", {}, False, "onsemi"), ("onsemi", "", {}, False, "onsemi"),
+            ("", "", several, False, ""), ("", "D_SMA", several, False, ""), ("", "D_SMA", note, False, ""),
+            ("MDD", "D_SMA", dict(one, src_package="DO-214AC, SMA", src_manufacturer="MDD"), True, "MDD"))):
+        it = _diode_run(tmp_path / str(i), maker, cell, listed)
+        assert str(it["source"]["footprint"]) == "kicad:Diode_SMD:D_SMA" and it["source"]["symbol"] == "kicad:Diode:SS34", it["source"]
+        assert (it["status"] == "ready") is ready, (maker, cell, listed, it["hold_reasons"])
+        about = [h for h in it["hold_reasons"] if "footprint" in h or "package" in h]
+        assert len(about) == (0 if ready else 1), (maker, cell, about)                       # held once, not twice
+        par = {p["name"]: p["value"] for p in it["parameters"]}
+        assert par.get("Manufacturer", "") == filled, (maker, cell, listed, par.get("Manufacturer"))
+
+
 if __name__ == "__main__":
     import sys
     from tests.run_all import main

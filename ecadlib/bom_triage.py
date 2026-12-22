@@ -2722,7 +2722,7 @@ def triage(lines, index, provs, http, shared=None):
                     r = P.SourceResult(getattr(prov, "name", "?"), error=f"plugin returned a bad SourceResult ({bad})")
                 rdesc = (r.extra or {}).get("description") if isinstance(r.extra, dict) else ""
                 # 2026-11-23 review 1.11: the BOM names a maker and this result is another maker's listing of the
-                # number (onsemi's SS34 is SMC, Vishay's is SMA): its case, device package, measurements and LCSC
+                # number (onsemi's SS34 is SMC, MDD's is SMA): its case, device package, measurements and LCSC
                 # number are not this part's, whichever source or plugin it came from; said once per source.
                 # Round 2 (I5): nor are its description, datasheet links and CAD answer (the line was still built
                 # from the other maker's datasheet and footprint): nothing of it is taken, the next source is asked

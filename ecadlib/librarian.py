@@ -1950,7 +1950,8 @@ class Run:
         # maker land was confirmed to be that package's): a clash the standard land had still holds the part
         line_clashes(st, item, ln, row, kind)                 # the line's own sources disagree: never the first read's
         try:                                        # Oliver 12-06: a package only the BOM names is held, with the reason
-            doubt = package_unconfirmed(st, item, ln, row, kind)   # (st: a maker land a read confirmed is not asked)
+            doubt = self.diode_pair_doubt(st, ln, row, str(_par(item).get("Manufacturer Part Number") or "").strip()) \
+                or package_unconfirmed(st, item, ln, row, kind)   # (st: a maker land a read confirmed is not asked)
         except Exception as e:                       # noqa: BLE001 -- a check's own failure holds the part
             doubt = f"check: the package check could not read this line ({type(e).__name__}): check the part by hand"
         if doubt and doubt not in st["verify"]:
@@ -2112,7 +2113,11 @@ class Run:
                 # The part search speaks first: its one maker fills it (below), and when it lists this MPN under
                 # several makers (clones), the link's maker is used only if it is one of them.
                 listed = [m for m in str(row.get("src_makers") or "").split("; ") if m]
-                if maker and own and (how.startswith("exact name") or how.startswith("name + packing suffix")) \
+                # A diode number sold in SMA, SMB and SMC cases (diode_series_land) is every maker's own part: with
+                # several listed, KiCad's link does not say who made this one (audit 2026-12-21, P3)
+                many = DO214_LAND.fullmatch(str(props.get("Footprint") or "").split(":")[-1]) and (
+                    len(listed) > 1 or row.get("src_several") or "several makers sell" in str(row.get("notes") or ""))
+                if maker and own and not many and (how.startswith("exact name") or how.startswith("name + packing suffix")) \
                         and not row.get("src_manufacturer") and (not listed or any(P.same_maker(maker, m) for m in listed)):
                     host = re.match(r"https?://([^/:]+)", props["Datasheet"]).group(1)
                     st["found"].setdefault("manufacturer", (maker, f"the datasheet link of KiCad symbol {sym_ref} ({host})"))
@@ -2506,9 +2511,11 @@ class Run:
 
     @staticmethod
     def other_makers_land(st, ln, row, kind, mpn, land_ref):
-        """KiCad drew a symbol after one maker's part (its datasheet link: Vishay's SS34) and gave it that part's land
-        (D_SMA). Another maker's part of the same number (onsemi's SS34 is an SMC) may be in another package: unless
-        the part search's case text for this exact MPN names that land, the land is held for a look -> why, or ''."""
+        """KiCad drew a symbol after one maker's part (its datasheet link: Vishay's sheet for SS34) and gave it a land
+        in its Footprint property (D_SMA). Another maker's part of the same number may be in another package (onsemi's
+        SS34 is SMC, and so is Vishay's own SS34-E3: KiCad's pair is not always its maker's land either,
+        diode_pair_doubt): unless the part search's case text for this exact MPN names that land, the land is held for
+        a look -> why, or ''."""
         from . import stdparts as SP
         theirs = st.get("sym_maker") or ""
         ours = str(ln.get("manufacturer") or row.get("src_manufacturer") or "").strip()
@@ -2528,6 +2535,53 @@ class Run:
                     f"{ours}'s {mpn} as '{case}': compare with the datasheet")
         return (f"footprint {land_ref}: KiCad's symbol is {theirs}'s part; {ours}'s {mpn} may be in another package "
                 f"(no case text confirms it): compare with the datasheet")
+
+    @staticmethod
+    def diode_series_land(st, row, mpn, sym_ref, land_ref):
+        """KiCad's Diode library draws whole series on one DO-214 land (Diode:SS22 .. SS36 all on D_SMA with Vishay's
+        sheets, while Vishay's SS3x are SMC and its SS2x SMB), and makers put such numbers in SMA, SMB or SMC packages.
+        So a Diode-library symbol's own land of that family (DO214_LAND: D_SMA, D_SMB, D_SMC and their variants), when
+        it comes only from the symbol's Footprint property, is taken only when the part search's case text for this
+        exact part number (one maker: search_case) names that very land as the standard table reads a case
+        (stdparts.footprint_for); otherwise the land is held for a look -> why, or ''. Whoever the maker is, named or
+        not, and whatever the BOM's other cells say (other_makers_land and package_clash ask those). The part number's
+        own series letters (SMAJ, SMBJ) are not read as a case: stdparts.series_package only ever holds a land."""
+        from . import stdparts as SP
+        land = str(land_ref or "").split(":")[-1]
+        if not str(sym_ref or "").startswith("Diode:") or not DO214_LAND.fullmatch(land):
+            return ""
+        case = search_case(row) if norm_mpn(row.get("src_mpn") or "") == norm_mpn(mpn or "") else ""
+        try:
+            named = SP.footprint_for(["", case], "D", mpn)[0] if case else None
+        except Exception:                          # a case that cannot be read confirms nothing
+            named = None
+        if named == land:
+            st["tried"].append(f"kicad: {land} ({sym_ref}'s own land) is the land {row.get('src_package_from') or 'the part search'}'s "
+                               f"case {case!r} for {mpn} names")
+            return ""
+        return (f"footprint {land_ref}: KiCad draws {sym_ref} and its whole series on this one land; makers put such "
+                f"diodes in SMA, SMB or SMC packages, and " +
+                (f"the part search's case for {mpn} ({case!r}) does not name it" if case else
+                 f"no part search case for {mpn} confirms it") + ": compare with the datasheet")
+
+    def diode_pair_doubt(self, st, ln, row, mpn):
+        """KiCad's symbol and its own D_SMA / D_SMB / D_SMC land say nothing of this maker's part (diode_series_land),
+        wherever the land was built from (KiCad's library, the standard table) and also when the BOM line names it too:
+        that is still a package only the BOM names, and KiCad's pair is no second word for it (audit 2026-12-21, P3:
+        SS34 released on SMA for Vishay and onsemi, who sell it in SMC). The BOM's own footprint is confirmed by the
+        part search's listing (_search_confirms: its case, or a description that names the land) or by the series name in
+        the part number (SMAJ58A: stdparts.series_package). A part already held for its land is not held twice."""
+        from . import stdparts as SP
+        src, sym = (str((st.get(k) or {}).get("source") or "") for k in ("footprint", "symbol"))
+        land = src.split(":")[-1]
+        if not src.startswith(("kicad:", "standard:")) or not sym.startswith("kicad:") \
+                or land != str(st.get("hint_fp") or "").split(":")[-1] \
+                or any(str(v).startswith("footprint") for v in st["verify"]):
+            return ""
+        if str(ln.get("footprint") or "").strip() and (f"D_{SP.series_package(mpn)}" == land
+                                                       or _search_confirms(row, land, True, "D")):
+            return ""
+        return self.diode_series_land(st, row, mpn, sym[len("kicad:"):], src.split(":", 1)[1])
 
     def case_agrees(self, st, item, ln, row, kind, mpn, sym_ref):
         """MPN = a KiCad symbol's name + an onsemi case and reel code (MMBT3904 + LT1G). The part is released on that
@@ -4315,6 +4369,7 @@ def search_case(row):
     return SP.case_text(row.get("src_package"), row.get("src_description")) or ""
 
 
+DO214_LAND = re.compile(r"D_SM[ABC](?:[-_].*)?")   # KiCad's DO-214 lands (SMA / SMB / SMC, hand-soldering and other variants)
 STANDARD_CONTACTS = ("Connector_USB", "Connector_HDMI")   # lands whose pads carry the interface standard's contact names
 
 
