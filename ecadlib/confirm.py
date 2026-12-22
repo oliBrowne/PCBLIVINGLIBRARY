@@ -515,12 +515,14 @@ def _default_words(v):
     return "nothing" if v is None else f'"{v}"'
 
 
-def ask_footprint_edit(ws_root, plan, bom, part, cmd, value, read_as=None):
+def ask_footprint_edit(ws_root, plan, bom, part, cmd, value, read_as=None, renamed=None):
     """edit_footprint over MCP: the request for the person, raised as NeedsPerson. The edit (fp_edit.edit) is a
     person's check from the datasheet (Oliver 2026-10-23: a hole is held until a person confirms it), so it is saved
-    only when they allow it on the page, under their name. read_as: the datasheet read it is asked of (fp_edit.made_on)."""
+    only when they allow it on the page, under their name. read_as: the datasheet read it is asked of (fp_edit.made_on);
+    renamed: the rename saved by then, whose numbers a same-net uses."""
     key = {"plan": str(plan), "part": str(part), "edit": str(cmd), "value": value}
-    r = request(ws_root, "footprint_edit", key, dict(key, bom=str(bom), **({"read_as": read_as} if read_as else {})))
+    r = request(ws_root, "footprint_edit", key, dict(key, bom=str(bom), **({"read_as": read_as} if read_as else {}),
+                                                     **({"renamed": renamed} if renamed else {})))
     raise NeedsPerson(f"Not saved: a footprint edit ({_edit_words(cmd, value)} for {part}) is the person's check "
                       "against the datasheet: an assistant cannot make it for them. Show them what you would change "
                       f"and why, and ask them to answer request {r['id']} on the ecadlib page (Waiting for your "
@@ -718,6 +720,20 @@ def _pin_lines(pins):
     return out + ([f"    and {len(pins) - PINS_SHOWN} more"] if len(pins) > PINS_SHOWN else [])
 
 
+def _edit_value(s):
+    """What a yes to a waiting footprint edit saves: pads to join under the numbers they have now (a rename asked with
+    it may have been allowed first)."""
+    if s.get("edit") != "same-net":
+        return s.get("value")
+    from . import fp_edit as FE
+    try:
+        got, kept = FE.read(s["plan"], s["part"]), FE.for_part(FE.load(Path(s["plan"]).parent), s["part"]) or {}
+        now = {} if FE.other_read(kept, got) else kept.get("rename")
+        return [",".join(g) for g in FE.joined(s["part"], got, s["value"], s.get("renamed"), now)]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return s.get("value")                  # the yes itself says what is wrong
+
+
 def _edit_words(cmd, value):
     """A footprint edit in plain words, built from the request's own fields."""
     if cmd == "hole":
@@ -794,7 +810,7 @@ def describe(r, root=None):
         lines.append(f"  plan: {s.get('plan')}")
     elif r["kind"] == "footprint_edit":
         lines.append(f"Footprint edit, asked by your assistant ({r.get('tool') or 'MCP'}): "
-                     f"{_edit_words(s.get('edit'), s.get('value'))} for {s.get('part')}")
+                     f"{_edit_words(s.get('edit'), _edit_value(s))} for {s.get('part')}")
         lines.append("  Check it against the datasheet's drawing: the part is built with it and then waits for a "
                      "person's sign-off.")
         lines.append(f"  plan: {s.get('plan')}")
@@ -868,7 +884,7 @@ def asks(r, who):
         d = {"approve": "APPROVE", "reject": "REJECT"}.get(d) or f"the decision {plain(d)!r}"
         return f"record {d} of {plain(s.get('part'))}" + (f" (role {plain(s['role'])})" if s.get("role") else "") + f" as {plain(who)}"
     if r["kind"] == "footprint_edit":
-        return f"save the footprint edit ({_edit_words(s.get('edit'), s.get('value'))}) for {plain(s.get('part'))} as {plain(who)}"
+        return f"save the footprint edit ({_edit_words(s.get('edit'), _edit_value(s))}) for {plain(s.get('part'))} as {plain(who)}"
     if r["kind"] == "bom_columns":
         what = "settings" if s.get("defaults") or s.get("required") else "BOM columns"
         return f"allow {plain(r.get('tool') or 'save_rules')} to save these {what}, once"
@@ -1001,11 +1017,11 @@ def grant(ws_root, rid, user=None, reason="", log=print, seen=None, ws=None):
         result = _save(ws, root, r, AP.identity(user, cwd=ws_root), log)
     elif r["kind"] == "footprint_edit":
         from . import fp_edit as FE
-        v = s.get("value")
+        v, said = s.get("value"), _edit_words(s["edit"], _edit_value(s))
         FE.edit(s["plan"], s["part"], s["edit"], pairs=v if s["edit"] == "rename" else None,
                 groups=v if s["edit"] == "same-net" else None, mm=v if s["edit"] == "hole" else None,
-                by=AP.identity(user, cwd=ws_root), read_as=s.get("read_as"))
-        result = {"part": s["part"], "saved": _edit_words(s["edit"], v)}
+                by=AP.identity(user, cwd=ws_root), read_as=s.get("read_as"), renamed=s.get("renamed") or {})
+        result = {"part": s["part"], "saved": said}
         log(f"  saved: ask your assistant to run the librarian on {s['part']} again to build it")
     elif r["kind"] in ("export_held", "install", "bom_columns", "a365_push"):   # a grant the tool checks against its own dry run again
         g = {"id": r["id"], "kind": r["kind"], "digest": r["digest"], "workspace": r["workspace"],

@@ -683,14 +683,16 @@ def _edit_footprint(ws, args):
             ren = saved.get("rename") or {}
             done = all(ren.get(o) == n for o, n in pairs)
         elif act == "same-net":
-            groups = FE.net_groups(args.get("groups"))
+            ren = saved.get("rename") or {}              # a pad that is not there is said now, not after the person's yes
+            groups = FE.joined(part, got, args.get("groups"), ren, ren)
             value = [",".join(g) for g in groups]
             have = [sorted(g) for g in saved.get("same_net") or []]
             done = all(sorted(g) in have for g in groups)
         else:
             done = not kept
         if not done:
-            CF.ask_footprint_edit(ws.root, plan_f, args["bom"], part, act, value, FE.made_on(got) if act != "undo" else None)
+            CF.ask_footprint_edit(ws.root, plan_f, args["bom"], part, act, value, FE.made_on(got) if act != "undo" else None,
+                                  saved.get("rename") if act == "same-net" else None)
     t = FE.table(plan_f, part)
     t["next"] = ("the pad table passes the check: librarian_run with refresh [part] builds the part (it stays held for "
                  "a person's sign-off)" if t.get("ok") else

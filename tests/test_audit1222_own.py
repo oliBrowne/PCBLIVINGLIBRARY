@@ -411,6 +411,10 @@ def test_same_net_takes_only_pads_that_are_there(tmp_path, monkeypatch):
     assert do("same-net", groups=["1,2"])["same_net"] == [["1", "2"]]
     assert do("rename", pairs=["T=3"])["rename"] == {"T": "3"}
     assert do("same-net", groups=["1,3"])["same_net"] == [["1", "2"], ["1", "3"]]      # its new name
+    # a rename makes no second pad 1, so pad 2 keeps its number, and a group written before it does too
+    FE.edit(tmp_path / "plan.json", "J1", "undo", got=got)
+    do("rename", pairs=["2=1"])
+    assert do("same-net", groups=["2,T"], renamed={})["same_net"] == [["2", "T"]]
 
 
 @lite

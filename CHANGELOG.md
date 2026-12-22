@@ -774,8 +774,11 @@ a minor release may change command-line options and file formats.
 - Two exchanged balls are now found on small ball grids too (2x3, 3x2, 3x3 without its centre, a 4x4 ring).
 - `dblib-sync`, `altium-pkg` and `release-check` end with the number of ready parts whose Altium library has less
   solder paste than KiCad's (libraries built before 2026-12-21), and how to build them again.
-- `fp-edit same-net` refuses a pad that does not exist. `parity pair`, `export-parts`, `part show` and `part status`
-  say what is wrong with a damaged file instead of "internal error" or "no held changes".
+- `fp-edit same-net` refuses a pad that does not exist, and pads joined before a rename follow it. When an assistant
+  asks for both, you can allow them in either order: before, with the rename allowed first, the other named pads that
+  were gone, was saved and did nothing.
+- `parity pair`, `export-parts`, `part show` and `part status` say what is wrong with a damaged file instead of
+  "internal error" or "no held changes".
 - The Altium menu starts Windows' own programs with their full path. Run `ecadlib altium-menu build` again to get it.
 - A column of the parts list whose title is in Chinese, Japanese or Russian letters is read by the checks like any other
   ("类型" Tantalum, "耐压" 50V on a 16 V capacitor). Before, it was dropped and nothing said so.
