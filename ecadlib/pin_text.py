@@ -713,10 +713,11 @@ def _package_header(text, width):
     return list(zip(found[0], printed)) if len(found) == 1 else None
 
 
-_TITLE = re.compile(r"(?i)\bpin\s+(?:functions?|descriptions?|configurations?|assignments?)\s*[:\-–]\s*(.+)$")
-_DEVICE = re.compile(r"\b[A-Z]{1,6}\d{2,}[A-Za-z0-9]*")
-_TITLE_AFTER = re.compile(r"^(?:Table\s+[\d.\-]+\s*)?([A-Z]{1,6}\d{2,}[A-Za-z0-9]*(?:\s*(?:,|/|&|and)\s*[A-Z]{1,6}\d{2,}[A-Za-z0-9]*)*)"
-                          r"\s+(?i:pin\s+(?:functions?|descriptions?|configurations?|assignments?))$")
+_WHAT = r"(?:functions?(?:\s+descriptions?)?|descriptions?|configurations?|assignments?)"
+_TITLE = re.compile(r"(?i)\bpin\s+" + _WHAT + r"\s*[:\-–]\s*(.+)$")
+_DEV = r"[A-Z]{1,6}(?:[a-z][A-Z]{1,3})?\d{2,}[A-Za-z0-9]*"           # 'TL072', and a maker's 'ADuM1201'
+_DEVICE = re.compile(r"\b" + _DEV)
+_TITLE_AFTER = re.compile(r"^(?:Table\s+[\d.\-]+\s*)?(" + _DEV + r"(?:\s*(?:,|/|&|and)\s*" + _DEV + r")*)\s+(?i:pin\s+" + _WHAT + r")$")
 
 
 def _titled_for(text):
