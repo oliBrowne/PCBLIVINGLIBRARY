@@ -4,7 +4,7 @@ and what needs a footprint generated.
     python -m ecadlib.bom_triage examples/sample_bom.csv --lib examples/kicad_lib --lib out/footprints \
         -o out/triage [--offline] [--providers easyeda,jlcpcb_search,digikey,...]
 """
-import argparse, csv, difflib, json, re, sys, unicodedata
+import argparse, csv, difflib, functools, json, re, sys, unicodedata
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -1078,14 +1078,24 @@ def _json_not_bom(p):
     return NotABom(f"{p}: a .json file is not a BOM")
 
 
+def _whose_links(read):
+    """read_bom, every line of a BOM an assistant uploaded (Workspace.save_upload over MCP) saying so in datasheet_from:
+    its links are not the person's own choice (datasheet.datasheet_urls, OWN_LINK)."""
+    @functools.wraps(read)
+    def lines_of(path, *args, **kw):
+        lines, mapping = read(path, *args, **kw)
+        if re.fullmatch(r"\d{8}-\d{6}-[0-9a-f]{6}-assistant", Path(path).resolve().parent.name):
+            for ln in lines:
+                ln["datasheet_from"] = "BOM (uploaded by an assistant)"
+        return lines, mapping
+    return lines_of
+
+
+@_whose_links
 def read_bom(path, columns=None, rules=None, root=None):
     """(lines, mapping) of a BOM file, a KiCad schematic / netlist or an Altium project (_read_bom), every line's
-    fields within the cell caps whatever read them (cap_lines). datasheet_from: the line's link is not the person's own
-    choice (Workspace.save_upload over MCP), as datasheet.datasheet_urls then says."""
+    fields within the cell caps whatever read them (cap_lines)."""
     lines, mapping = _read_bom(path, columns, rules, root)
-    if re.fullmatch(r"\d{8}-\d{6}-[0-9a-f]{6}-assistant", Path(path).resolve().parent.name):
-        for ln in lines:
-            ln["datasheet_from"] = "BOM (uploaded by an assistant)"
     return cap_lines(lines), mapping
 
 
