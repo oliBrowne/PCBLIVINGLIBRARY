@@ -1491,7 +1491,7 @@ def asked_of(prop):
 def asked_with(group, part):
     """Every question that approving `part` answers: its own first, then those of the parts decided together with it (they
     share a file), each with that part's name, so none is answered unseen. -> the texts"""
-    return [m if p["part"] == part else f"{p['part']}: {m}" for p in sorted(group, key=lambda p: p["part"] != part)
+    return [m if p.get("part") == part else f"{p['part']}: {m}" for p in sorted(group, key=lambda p: p.get("part") != part)
             for m in asked_of(p)]
 
 
@@ -1505,7 +1505,8 @@ def held_block(prop, lg=None):
             digest = review_digest(lg, prop["part"], group)
         except ChangeError:
             pass
-    asked, others = asked_with(group, prop["part"]), [p["part"] for p in group if p["part"] != prop["part"]]
+    me = prop.get("part")
+    asked, others = asked_with(group, me), [p["part"] for p in group if p.get("part") != me]
     return {"state": "held", "base": prop.get("base"), "summary": CD.summary(ch), "classes": prop.get("classes") or CD.counts(ch),
             "changes": [{"class": c["class"], "text": c["text"]} for c in ch], "writer": prop.get("writer"),
             "proposed_at": prop.get("at"), "approvals": [a.get("who") for a in prop.get("approvals") or []],
