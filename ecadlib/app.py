@@ -937,7 +937,9 @@ class Workspace:
         """ai_cost.approve for every paid step. Review 2026-11-23 (2.3): when the step was asked for over MCP, the
         approval is the person's, not the call's arguments: their grant of this quote (on the ecadlib page) or the cap
         they set themselves on their setup page (confirm.spend, own_cap); without either nothing starts (confirm.NeedsPerson)."""
-        from . import ai_cost as AC, confirm as CF
+        from . import ai_cost as AC, confirm as CF, llm as LL
+        if LL.paid_off(self.rules()):                 # "No AI": nobody is asked to approve money that cannot be spent
+            raise ValueError(LL.PAID_OFF)
         if CF.caller():
             approved_usd, over_limit_ok, price_unknown_ok = CF.spend(self.root, q, approved_usd, what)
         return AC.approve(q, approved_usd, over_limit_ok, price_unknown_ok)
@@ -1797,9 +1799,10 @@ class Workspace:
         rejected = []
         quote = None
         if ai:
-            from . import ai_cost as AC
-            if self.offline:
-                raise ValueError("--offline: the model is not asked; run without --offline to reword with it")
+            from . import ai_cost as AC, llm as LL
+            if self.offline or LL.paid_off(self.rules()):
+                raise ValueError("--offline: the model is not asked; run without --offline to reword with it" if self.offline
+                                 else LL.PAID_OFF)
             quote = self.restyle_quote(items, prof, model, only)
             if approved_usd is None and not (price_unknown_ok and not quote["price_known"]):
                 return {"changes": done, "rejected": [], "written": False, "plan": self.rel(plan_f), "ai": quote,
@@ -1889,7 +1892,10 @@ class Workspace:
         pr = VC.prove(item, self.root, rules, client=client, out_dir=out, render_only=True)
         est = pr.get("estimate")
         q = None
-        if est:
+        from . import llm as LL
+        if est and LL.paid_off(rules):                 # "No AI": the pictures, no price to approve
+            pr["reason"] = f"{LL.PAID_OFF}; no visual proof was run (the pictures are written for a person to compare)"
+        elif est:
             from . import ai_cost as AC
             cfg = VC._settings(rules)
             q = AC.request_quote("visual", pr.get("model") or cfg["model"], est.get("usd"), est.get("usd_max"), rules,

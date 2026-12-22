@@ -346,8 +346,52 @@ def test_u4_no_paid_request_from_any_entry_point(tmp_path):
                 rc, so, se = _run(D.main, args + ["--rules", str(ws / "ecadlib.toml")])
                 assert rc and "paid AI reads are switched off" in so + se, (name, args, rc, so, se)
         assert not [a for a in asked if any(h in a for h in ("anthropic", "openai", "amazonaws", "googleapis", "gw.example", "openrouter"))], asked
-    import inspect
-    assert "paid_off" in inspect.getsource(VC)                # the visual check asks llm.paid_off before its own key
+        for paid in (True, False):                           # the visual check asks nobody, and with the setting on it would
+            (ws / "ecadlib.toml").write_text(toml(ai) if not paid else toml(ai).replace("false", "true"), encoding="utf-8")
+            with _no_request() as asked, _fake_page(ws):
+                rc, so, se = _run(VC.main, [str(_two_pads(ws)), "--datasheet", str(ws / "ds" / "ZX9981AD.pdf"), "--pages", "1", "--yes",
+                                            "--workspace", str(ws), "--rules", str(ws / "ecadlib.toml"), "-o", str(ws / "vc")])
+            assert bool(asked) == paid and "skipped" in so, (name, asked, so, se)
+            assert paid or name == "gateway" or "paid AI reads are switched off" in so, (name, so)    # (its model takes no images)
+
+
+def _two_pads(ws):
+    f = ws / "footprints" / "X.kicad_mod"
+    f.parent.mkdir(exist_ok=True)
+    f.write_text('(footprint "X"' + "".join(f' (pad "{n}" smd rect (at {x} 0) (size 1 1) (layers "F.Cu" "F.Paste" "F.Mask"))'
+                                            for n, x in (("1", -1), ("2", 1))) + ")", encoding="utf-8")
+    return f
+
+
+@contextlib.contextmanager
+def _fake_page(ws):
+    """A datasheet page as a picture, on a computer without a PDF renderer too; no waiting between tries."""
+    from PIL import Image
+    from ecadlib import datasheet as D, visual_check as VC
+    Image.new("RGB", (8, 8)).save(ws / "page.png")
+    with mock.patch.object(VC, "datasheet_pages", lambda *a, **k: [str(ws / "page.png")]), mock.patch.object(D.time, "sleep", lambda s: None):
+        yield
+
+
+@lite
+def test_u4_with_no_ai_an_assistant_asks_nobody_to_approve_money(tmp_path):
+    from ecadlib import app as A, confirm as CF, mcp_server as M
+    ws = _workspace(tmp_path / "ws", "[ai]\npaid_reads = false\n")
+    _two_pads(ws)
+    with _no_request(dict(KEYS, ECADLIB_HOME=str(tmp_path / "home"))) as asked, _fake_page(ws):
+        w = A.Workspace(ws, [str(ROOT / "examples" / "kicad_lib")], offline=False)
+        w.learn_house_style()
+        check = {"target": "footprints/X.kicad_mod", "datasheet": "ds/ZX9981AD.pdf", "pages": "1"}
+        for tool, args in (("house_style_guide", {"approved_usd": 5}), ("apply_house_style", {"bom": "uploads/one.csv", "ai": True}),
+                           ("visual_check", dict(check, approved_usd=5)), ("visual_check", check), ("visual_check", dict(check, render_only=True))):
+            with mock.patch.object(A.Workspace, "_plan", lambda self, bom: (None, ws / "plan.json", [])):
+                try:
+                    r = M.call_tool(w, tool, args)
+                except ValueError as e:
+                    r = {"verdict": "skipped", "reason": str(e)}
+            assert r["verdict"] == "skipped" and "paid AI reads are switched off" in r["reason"] and "ai" not in r, (tool, args, r)
+        assert not asked and not CF.pending(w.root), CF.pending(w.root)
+        assert list((ws / "agent" / "proofs" / "X").glob("*.png")), "the pictures are still written"
 
 
 @lite
