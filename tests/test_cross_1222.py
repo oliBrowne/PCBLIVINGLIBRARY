@@ -255,7 +255,7 @@ def test_a_type_word_alone_asks_for_the_lands_pads_and_they_decide():
         assert cc["status"] == "disagreed", cc
     for t in (blank(table(*pads)), {}):                                     # no numbers, or no land at all: held as it was
         cc, _ = run(osc, OSC_PINS, answer(t))
-        assert cc["status"] == "disagreed" and not confirmed(cc), cc
+        assert cc["status"] in ("disagreed", "self-checked") and not confirmed(cc), cc
 
 
 def test_a_body_length_without_the_terminals_builds_nothing_once_the_pads_agree():

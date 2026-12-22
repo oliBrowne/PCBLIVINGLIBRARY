@@ -39,7 +39,7 @@ def test_a_second_reads_copy_of_the_land_decides():
     assert status(dict(ref, land=dict(ref["land"], pad_center=2.9)), turned)["status"] == "disagreed"
     # a land read with no thermal pad: the second read drew the maker's, larger than the package's own that is built
     lead_only = dict(ref, land={k: ref["land"][k] for k in ("pad_length", "pad_width", "pad_center")})
-    assert "pads" in [d["field"] for d in status(lead_only, second)["disagreed"]]
+    assert "pads" in status(lead_only, second)["not_compared"]            # (the part waits for a person)
     # a sheet whose land sizes none: the leads' pads agree, the thermal pad stays the package's own size
     second = dict(second, pad_table=table(pads[:-1]))
     assert "pads" in status(lead_only, second)["agreed"]
