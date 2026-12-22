@@ -301,6 +301,14 @@ a minor release may change command-line options and file formats.
   net (GND, VSS, VOUT) keeps its symbol pin even when the read types it no-connect.
 - A DIP read that says it could not read a pin ("pin 6 omitted: could not read its name") is no longer taken for a DIP
   with that place left out: it stays a failed read.
+- The second look at a pinout drawing is sent the page with the drawing more often: rows of dots in a ratings table are
+  no longer taken for a table of contents, and a page is found by its pinout heading or caption and by the package's pin
+  numbers standing round an outline. The names in the symbol under check are never used to find it. When the choice of
+  pages changed, an agreement releases the part only if no other page of the PDF may draw a pinout; else it stays held.
+- A pinout drawing headed, captioned or marked with another device's name ("XY1235 Pin Configuration" for an XY1234), or
+  with another package's ("TSSOP-8" for a SOIC-8), no longer confirms a symbol, on whichever page it was found; nor does
+  one whose pins the PDF's own words give this part otherwise ("in the XY1234 pin 3 is SYNC"). A family's name (LMV3xx,
+  SN74xx, LMV358/LMV324) and a package's other names still count as this part's.
 - CI: a newer push to a pull request now replaces its older Linux and Windows test runs, as it already did for the
   macOS run, so a burst of pushes no longer queues runs for commits that are gone. Runs on main are never replaced.
 - A power part is no longer held because the second datasheet read calls its metal tab by its place ("CASE", "TAB",
