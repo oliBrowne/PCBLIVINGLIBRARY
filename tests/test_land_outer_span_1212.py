@@ -94,7 +94,7 @@ def land_message(spec):
     return next((r for r in review if r.startswith("land pattern: land gives")), None)
 
 
-def fusb302(land):
+def fusb302(land, unresolved=()):
     """FUSB302's MLP-14 read over MCP: the package drawing, and its land as the land drawing prints it."""
     ext = copy.deepcopy(TD.GOOD)
     f, dim = "MLP14 2.5x2.5 package outline", TD.dim
@@ -104,7 +104,7 @@ def fusb302(land):
         body_length=dim("D", 2.45, 2.5, 2.55, figure=f), body_width=dim("E", 2.45, 2.5, 2.55, figure=f),
         terminal_length=dim("L", 0.35, 0.4, 0.45, figure=f), terminal_width=dim("b", 0.2, 0.25, 0.3, figure=f),
         height_max=dim("A", None, None, 0.6, figure=f), pins_left_right=4, pins_top_bottom=3, exposed_pad=None,
-        drawing="MLP14A", land=land)
+        drawing="MLP14A", land=land, unresolved=list(unresolved))
     ext["pin_table"] = dict(ext["pin_table"], rows=14)
     ext["pins"] = [TD.pin(i, f"P{i}", "io") for i in range(1, 15)]
     return D.process(ext, "FUSB302BMPX", "https://x.example/ds.pdf")
@@ -120,6 +120,12 @@ def test_a_whole_read_with_the_outer_span_builds_the_same_land_as_one_with_pad_c
     assert {k: v for k, v in span["spec"]["land"].items() if k != "pad_outer_span"} == given["spec"]["land"]
     assert [r for r in span["needs_review"] if r not in worked] == given["needs_review"]
     assert not any("land gives" in r for r in span["needs_review"]), span["needs_review"]
+
+
+def test_a_whole_read_with_a_span_and_a_gap_needs_no_pad_length():
+    got = fusb302({"pad_length": None, "pad_width": 0.28, "pad_center": None, "pad_outer_span": 2.43, "pad_inner_gap": 1.27},
+                  ["land.pad_length"])
+    assert got["spec"]["land"]["pad_length"] == 0.58 and not got["spec"].get("unresolved"), got["spec"]
 
 
 def test_a_read_that_gave_only_a_span_is_not_called_landless():

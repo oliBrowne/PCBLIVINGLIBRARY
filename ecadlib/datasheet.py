@@ -1578,6 +1578,8 @@ def to_spec(pkg, part, datasheet, model, offset, review):
             review.append(f"{k}: values were asked for in mm with no per-value unit or page; check them against the drawing")
     if isinstance(spec.get("land"), dict):           # pad_center from a span printed in its place, before any check
         spec["land"] = land_spans(spec["land"], review)
+        if isinstance(spec["land"], dict) and spec["land"].get("pad_length") and not (pkg["land"] or {}).get("pad_length"):
+            unres = [u for u in unres if not re.match(r"\s*(?:land\.)?pad_length\b", str(u))]    # (worked out: not missing)
     numeric = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) if not isinstance(v, (dict, list)) else \
         any(numeric(x) for x in (v.values() if isinstance(v, dict) else v))
     for k in SCHEMA["properties"]:
