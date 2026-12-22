@@ -315,7 +315,8 @@ CODES = {
                                                 r"(?P<why>a do-not-populate line is not looked up in any part search|"
                                                 r"the part search lists this number under several makers, so no listing "
                                                 r"is this part's|the part search's listing does not name this package "
-                                                r"\(.+?\)|the part search found no listing of this part number):"]),
+                                                r"\(.+?\)|the part search found no listing of this part number|"
+                                                r"the BOM line has no part number to look it up by):"]),
     "librarian.package_unconfirmed": ("Only the BOM says which package {mpn} has (its {said}); no part search has "
                                       "confirmed it.",
                                       "Add a free DigiKey or Mouser key and run again, so the part search can confirm "

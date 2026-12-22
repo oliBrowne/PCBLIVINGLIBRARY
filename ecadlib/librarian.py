@@ -2304,7 +2304,7 @@ def _mpn_names_package(st, item, ln, row, built, diode, kind):
     return any(_names_built(t, built, diode, kind) for t in texts) or not any(_names_package(t, diode, kind) for t in texts)
 
 
-def package_unconfirmed(st, item, ln, row, kind, pdf=None):
+def package_unconfirmed(st, item, ln, row, kind, pdf=None, unnumbered=False):
     """'package: ...' when a part with a maker part number was built on a land that only its own BOM line names, and nothing
     independent says the BOM is right. New real BOMs 2026-12-06: B130LAW-7-F (a SOD-123 part) built on the BOM's SOD-323,
     SS34FA on SMC, an 0603 land for a 1206 fuse; the BOM was wrong about its own part and no rule could know. Oliver
@@ -2321,8 +2321,9 @@ def package_unconfirmed(st, item, ln, row, kind, pdf=None):
       the BOM names no other case and the read's body is the case's);
     - a row of the part's own datasheet lists the part number with the package built, size variant included
       (pdf: () -> (its bytes, link), asked last; _datasheet_confirms).
-    Not asked: a line with no part number, or whose part number cell holds none (_no_part_number: the BOM is all there is),
-    another source's land (EasyEDA, the user's library: their own checks), a line that names no package itself (the land
+    Not asked: a line with no part number, or whose part number cell holds none (_no_part_number: the BOM is all there is;
+    unnumbered: the rules require no part number, so nothing else would hold it: asked of all but a resistor, capacitor or
+    inductor, or an SMCJ33CA in the Value cell alone was released, audit 2026-12-21, U8), another source's land (EasyEDA, the user's library: their own checks), a line that names no package itself (the land
     came from the part search, the part number, KiCad or the sheet), a part already held for its footprint. The note says
     which case it is: no part search ran (a key helps), the listing names another or no comparable package, several makers
     list the number, no listing was found, a do-not-populate line is never looked up.
@@ -2333,8 +2334,9 @@ def package_unconfirmed(st, item, ln, row, kind, pdf=None):
     fp, sym = st.get("footprint") or {}, st.get("symbol") or {}
     src = str(fp.get("source") or "")
     mpn = str(_par(item).get("Manufacturer Part Number") or "").strip()
-    if not fp or not sym or st.get("no_bom_part") or not src.startswith(("kicad:", "standard:", "datasheet:")) \
-            or _no_part_number(mpn, item, ln, st.get("kind") or kind):
+    nameless = _no_part_number(mpn, item, ln, st.get("kind") or kind)
+    if not fp or not sym or st.get("no_bom_part") or not src.startswith(("kicad:", "standard:", "datasheet:")) or nameless and (
+            not unnumbered or str(item.get("folder") or "").rstrip("/").rsplit("/", 1)[-1] in ("Resistors", "Capacitors", "Inductors")):
         return None
     read = src.startswith("datasheet:")
     shape = st.get("read_package") if read else None           # the package the read this land is drawn from found
@@ -2380,8 +2382,11 @@ def package_unconfirmed(st, item, ln, row, kind, pdf=None):
         return None
     if pdf and said_read is not False and _datasheet_confirms(st, item, row, mpn, built, diode, dk, pdf, shape):
         return None
-    head = f"package: only this BOM says which package {mpn} has (its {said}; land built: {src}) and "
+    what = mpn if not nameless else str(ln.get("value") or "").strip() or f"the part at {str(ln.get('designator') or '?')[:40]}"
+    head = f"package: only this BOM says which package {what} has (its {said}; land built: {src}) and "
     by_hand = "compare the land with the datasheet and release the part yourself"
+    if nameless:
+        return head + f"the BOM line has no part number to look it up by: fill in the part number, or {by_hand}"
     listed = next((str(row.get(k)).strip()[:60] for k in ("src_package", "src_package_device", "src_description")
                    if str(row.get(k) or "").strip()), "")
     if str(row.get("status") or "").startswith("dnp"):
@@ -3159,7 +3164,8 @@ class Run:
             doubt = None if picked else \
                 self.diode_pair_doubt(st, ln, row, str(_par(item).get("Manufacturer Part Number") or "").strip()) \
                 or package_unconfirmed(st, item, ln, row, kind,   # (st: a maker land a read confirmed is not asked)
-                                       pdf=lambda: self.package_pdf(item, ln, row, st))
+                                       pdf=lambda: self.package_pdf(item, ln, row, st),
+                                       unnumbered=not RU.asks_part_number(getattr(self, "rules", None)))
         except Exception as e:                       # noqa: BLE001 -- a check's own failure holds the part
             doubt = f"check: the package check could not read this line ({type(e).__name__}): check the part by hand"
         if not picked and str(fp.get("source") or "").startswith("local:"):

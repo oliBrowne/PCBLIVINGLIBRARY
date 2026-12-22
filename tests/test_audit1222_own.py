@@ -219,6 +219,38 @@ def test_the_librarian_leaves_the_field_empty_and_says_so(tmp_path, monkeypatch)
     assert any(r.startswith("default not written: Voltage Rating '16V'") for r in item["librarian"]["review"]), item["librarian"]["review"]
 
 
+# ------------------------------------------------------------------ U8: rules that require no part number release no unidentified part
+
+NO_NUMBER = {"parameters": {"required": ["Manufacturer", "Datasheet"]}}
+
+
+def _bare(part, rules=NO_NUMBER, **cells):
+    """A part of the matrix with its part number, maker and description taken out of the BOM line, so no part search finds it."""
+    empty = {"bom": dict({"MPN": "", "Manufacturer": "", "Description": ""}, **cells), "search": dict.fromkeys(part.get("search") or {}, "")}
+    return HM.run(HM.merge(part, dict(empty, rules=rules)))[0]
+
+
+@lite
+def test_a_part_known_by_its_value_alone_is_asked_for_its_package(tmp_path, monkeypatch):
+    for land in ("D_SOD-123", "SOD-123"):
+        item = _bare(HM.DIODE, Footprint=land)
+        said = " ".join(item["hold_reasons"])
+        assert item["status"] == "held" and "only this BOM says which package 1N4148W has" in said and "no part number to look it up" in said, said
+    for names, required in (({}, []), ({"Manufacturer Part Number": "MPN"}, ["Datasheet"])):         # nothing required; house names
+        assert _bare(HM.DIODE, rules={"parameters": {"required": required, "names": names}})["status"] == "held"
+    named = _bare(HM.DIODE, rules={"parameters": {"required": ["MPN"], "names": {"Manufacturer Part Number": "MPN"}}})
+    assert [h for h in named["hold_reasons"] if "package" in h] == [] and named["status"] == "held"      # (its empty field holds it, once)
+
+
+@lite
+def test_resistors_and_capacitors_with_no_part_number_still_go(tmp_path, monkeypatch):
+    for part in (HM.RES, HM.CAP):
+        item = _bare(part)
+        assert item["status"] == "ready", (item["name"], item.get("hold_reasons"))
+    numbered = HM.run(HM.merge(HM.DIODE, {"rules": NO_NUMBER}))[0]                      # with its number and a listing: as before
+    assert numbered["status"] == "ready", numbered.get("hold_reasons")
+
+
 if __name__ == "__main__":
     import sys
     from tests.run_all import main

@@ -54,7 +54,8 @@ DEFAULTS = {
     "parameters": {
         "required": ["Manufacturer", "Manufacturer Part Number", "Datasheet", "Description"],
         "names": {},                           # ecadlib name -> your name ("Manufacturer Part Number" = "MPN")
-        "defaults": {},                        # parameter -> value added to every new part when missing
+        "defaults": {},                        # parameter -> value added to every new part when missing, unless its
+                                               # BOM line, listing or part number names another value (denied_default)
         "supplier_slots": 2,
     },
     "folders": {"root": "Components", "map": {}},   # map: category or designator class -> folder
@@ -704,6 +705,12 @@ def param_name(canonical, rules):
 def canonical_param(house, rules):
     inv = {v: k for k, v in ((rules or DEFAULTS)["parameters"]["names"] or {}).items()}
     return inv.get(house, house)
+
+
+def asks_part_number(rules):
+    """Whether [parameters] required holds a part with no part number (the release check reads each name this way)."""
+    rules = rules or DEFAULTS
+    return canonical_param("Manufacturer Part Number", rules) in {canonical_param(k, rules) for k in rules["parameters"]["required"]}
 
 
 def house_params(params, rules):
