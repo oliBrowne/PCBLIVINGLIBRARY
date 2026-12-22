@@ -245,6 +245,8 @@ def test_u5_the_librarian_says_its_models_folder_has_held_parts_too(tmp_path):
     line = says(ready, {"name": HOLDS, "status": "held", "hold_reasons": ["x"]})
     assert "held parts' too" in line and "hand on the plan" in line, line
     assert "held" not in says(ready), says(ready)
+    text = _cli("demo", "-o", tmp_path / "demo")[1]                          # 3 ready, 4 held
+    assert [ln for ln in text.splitlines() if "models/" in ln and ln.endswith("held parts' too")], text
 
 
 @lite
