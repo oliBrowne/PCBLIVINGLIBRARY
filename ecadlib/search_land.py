@@ -177,6 +177,9 @@ def odd_even(pages, positions):
             last = [step(x, y) for x, y, *_ in at("End", "END", str(n)) if math.hypot(x - x2, y - y2) > d]
             along += any(a >= 1.5 * d and 0.5 * d <= abs(c) <= 1.6 * d for a, c in last)
             like = lambda k: abs(k - h) <= 0.15 * h   # noqa: E731
+            third = [step(x, y) for x, y, _, k in at("3") if like(k)]
+            along += any(abs(a - 2 * d) <= 0.2 * d and abs(c) <= 0.2 * d for a, c in third) and \
+                any(0.5 * d <= abs(c) <= 1.6 * d for _, c in last)     # 1, 2, 3 in one row, the last in the other
             if not like(h2):
                 continue
             beside = [step(x, y) for x, y, *_ in runs]
@@ -187,5 +190,5 @@ def odd_even(pages, positions):
             across += any(abs(a3) <= 0.2 * d and 0.3 * d <= abs(p) <= 3 * d and
                           any(abs(a - d) <= 0.2 * d and abs(c - (n // 2 - 1) * p) <= 0.35 * abs(p) for a, c in
                               [step(x, y) for x, y, _, k in at(str(n)) if like(k)])
-                          for a3, p in [step(x, y) for x, y, _, k in at("3") if like(k)])
+                          for a3, p in third)
     return bool(across) and not along

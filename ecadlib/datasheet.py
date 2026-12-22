@@ -2622,7 +2622,8 @@ THT_PITCH_MAX = 30           # mm: the widest lead spacing of a board part's own
 def _drilled_pitch(spec):
     """Is the read's pitch a spacing of its own drilled pads? The 5 mm limit is for a surface part's row: a TO-247's
     leads are 5.44 mm apart, a buzzer's 6.5, a relay's 7.62. Every numbered pad must be a through-hole one and two of them must
-    stand exactly that far apart in one line, so a pitch in another unit than its pad table still fails."""
+    stand exactly that far apart in one line with no other between them (pins 1 and 3 of a row are two pitches apart), so
+    a pitch in another unit than its pad table still fails."""
     e, t = spec.get("pitch"), spec.get("pad_table")
     num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
     if not num(e) or not isinstance(t, dict):
@@ -2638,6 +2639,8 @@ def _drilled_pitch(spec):
         return False
     return any(abs(math.hypot(a["x"] - b["x"], a["y"] - b["y"]) - e) < 0.02
                and min(abs(a["x"] - b["x"]), abs(a["y"] - b["y"])) < 0.02
+               and not any(q is not a and q is not b and abs(math.hypot(a["x"] - q["x"], a["y"] - q["y"])
+                                                             + math.hypot(b["x"] - q["x"], b["y"] - q["y"]) - e) < 0.02 for q in rows)
                for i, a in enumerate(rows) for b in rows[i + 1:])
 
 
@@ -3566,7 +3569,7 @@ RING_MIN = 0.25              # mm of copper round a hole (KiCad's smallest: TO-9
 def _same_holes(ref, mine):
     """Is a read's drilled land the table's by its holes? Every pad of both has a hole, the pads carry the same numbers
     and, drawn from pad 1 at one of the four turns (never mirrored), every hole stands within 0.15 mm of the table's,
-    is no more than 0.3 mm smaller and 0.6 mm larger, and keeps RING_MIN of copper all round. KiCad draws a TO-247's
+    is no more than 0.1 mm smaller (the lead must go in) and 0.6 mm larger, and keeps RING_MIN of copper all round. KiCad draws a TO-247's
     pads as 2.5 x 4.5 mm ovals and the maker as 2.46 mm rings on the same holes: the copper's outline says nothing
     about the package there, the holes do. The read's own pads must not be far over the table's either (twice)."""
     ref, mine = list(ref or ()), list(mine or ())
@@ -3577,7 +3580,7 @@ def _same_holes(ref, mine):
         return False
     for n, p in b.items():
         hole, want = p["drill"], a[n]["drill"]
-        if not -0.3 <= min(hole) - min(want) <= 0.6 or max(hole) - max(want) > 0.6 or \
+        if not -0.1 - 1e-9 <= min(hole) - min(want) <= 0.6 or max(hole) - max(want) > 0.6 or \
                 min(p["w"], p["h"]) - max(hole) < 2 * RING_MIN - 1e-6 or \
                 max(p["w"], p["h"]) > 2 * max(a[n]["w"], a[n]["h"]):
             return False
@@ -3938,7 +3941,8 @@ def table_check(pkg, tables, offset, review):
         row = hit["rows"][lab]
         tol = 0.006 if k_mm == 1.0 else 0.03          # an inch column is rounded differently from the mm one
         mine = {x: d.get(x) * k_mm for x in ("min", "nom", "max") if isinstance(d.get(x), (int, float))}
-        gross = lambda m, v: abs(m - v) > max(0.05, 0.1 * abs(v))   # not a rounding: another value (pitch x 2)
+        # not a rounding: another value (pitch x 2), or a quarter of a millimetre on a big one (a 6.4 span read 6.85)
+        gross = lambda m, v: abs(m - v) > max(0.05, min(0.1 * abs(v), 0.25))
         if row["span"]:
             v = next(row[x] for x in ("min", "nom", "max") if row[x] is not None)
             off = [f"{x} {m:g}" for x, m in mine.items()] if mine and not any(abs(m - v) <= tol for m in mine.values()) else []

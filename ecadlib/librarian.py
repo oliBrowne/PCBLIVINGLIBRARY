@@ -5994,10 +5994,11 @@ def diode_land_numbering(sym_lib, pins, land):
 def powerpak_so8_fits(case, device, land, pins):
     """A part search's case and device package that are both exactly 'PowerPAK SO-8' and KiCad's PowerPAK_SO-8_Single:
     the words do not say single or dual, but the symbol KiCad drew for this very part does: five pins, 1-3 the source,
-    4 the one gate, 5 the drain. 'PowerPAK SO-8 Dual', 'SO-8L', '1212-8' and a symbol with two gates: False."""
+    4 the one gate, 5 the drain. The names are those words or letters
+    whole ('GND' is no gate). 'PowerPAK SO-8 Dual', 'SO-8L', '1212-8' and a symbol with two gates: False."""
     from .eval.score import norm_name
     plain = lambda t: bool(re.fullmatch(r"(?i)PowerPAK\W{0,2}\s*SO-?8", str(t or "").strip()))   # (PowerPAK® SO-8)
-    names = {str(n): norm_name(nm)[:1] for n, nm in pins or ()}
+    names = {str(n): {"SOURCE": "S", "GATE": "G", "DRAIN": "D"}.get(norm_name(nm), norm_name(nm)) for n, nm in pins or ()}
     return land == "PowerPAK_SO-8_Single" and plain(case) and plain(device) and len(pins or ()) == 5 and \
         names == {"1": "S", "2": "S", "3": "S", "4": "G", "5": "D"}
 
@@ -6854,7 +6855,9 @@ def table_doubt(res):
     return next((str(r) for r in (res or {}).get("needs_review") or () if HL.TABLE_OFF in str(r)), None)
 
 
-BOTTOM_VIEW = re.compile(r"(?i)\bbottom\s*(?:side\s*)?view\b|\bview(?:ed)?\s*(?:from\s*)?(?:the\s*)?(?:bottom|below|underside)\b")
+_BELOW = r"(?:bottom|btm|below|under(?:side|neath)?|back(?:side)?|rear|reverse|(?:solder(?:ing)?|terminals?|electrodes?)[\s-]*side)"
+BOTTOM_VIEW = re.compile(rf"(?i)\b{_BELOW}[\s-]*(?:side[\s-]*)?views?\b|\bview(?:ed)?\b[\s:-]*(?:from|of|on)?\s*(?:the\s*)?{_BELOW}\b|"
+                         r"\b(?:seen|looking|as seen)\s+(?:up\s+)?(?:from|at)\s+(?:the\s+)?" + _BELOW + r"\b")
 
 
 def mirror_doubt(res, job):
@@ -6884,8 +6887,11 @@ def mirror_doubt(res, job):
         other = F.build(dict(spec, pad_table=table))[0]
         if any(FC.CLOCKWISE in m for _, _, m in FC.check(other)) or FC.row_and_tab_turn(other, same) is not None:
             return None                               # the numbering rule reads this land, and passed it as it is
-        seen = [p for p, t in sorted(PT.page_texts(job.get("data")).items()) if BOTTOM_VIEW.search(str(t or ""))] \
-            if job.get("data") else []
+        texts = PT.page_texts(job.get("data")) if job.get("data") else {}
+        seen = [p for p, t in sorted(texts.items()) if BOTTOM_VIEW.search(str(t or ""))]
+        if job.get("data") and not any(str(t or "").strip() for t in texts.values()):
+            return ("the PDF has no text to tell whether its drawing is a bottom view (a mirrored land): compare pad 1's "
+                    "place with the drawing's top view")
     except Exception as e:                            # noqa: BLE001 -- a check that breaks releases nothing
         return f"the check for a mirrored land could not run ({type(e).__name__})"
     return (f"PDF page {seen[0]} prints a bottom view, and nothing in the pad numbers tells whether the land was read "
