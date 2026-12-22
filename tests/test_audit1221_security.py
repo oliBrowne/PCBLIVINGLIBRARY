@@ -571,6 +571,17 @@ def test_a_visual_check_asks_the_persons_network_only_for_a_link_the_person_gave
     assert not seen(lambda: ws.visual_check(part, render_only=True))
 
 
+def test_the_page_names_an_assistants_upload_like_any_other_and_says_whose_it_is(tmp_path):
+    from ecadlib.app import Workspace
+    page = (ROOT / "ecadlib" / "ui" / "static" / "index.html").read_text(encoding="utf-8")
+    upload = re.compile(re.search(r"const UPLOAD = /(.+)/;", page).group(1))
+    ws, name = Workspace(tmp_path / "ws", []), int(re.search(r"UPLOAD\.exec\(b\)\[(\d)\]", page).group(1))
+    mine, theirs = ws.save_upload("BOM.csv", b"x"), _run_over_mcp(ws, "upload_bom", {"filename": "BOM.csv", "content": "x"})["bom"]
+    a, b = upload.match(mine), upload.match(theirs)
+    assert a and b and a[name] == b[name] == "BOM.csv" and not a[name - 1] and b[name - 1], (mine, theirs)
+    assert f'm[{name - 1}] ? "by your assistant " : ""' in page
+
+
 # ------------------------------------------------------------------ SEC-9: a key, a token or a secret follows no redirect
 @contextlib.contextmanager
 def _servers(code):
@@ -674,7 +685,8 @@ def test_a_program_that_only_answers_like_ecadlib_is_another_program(tmp_path, m
         assert AC.header_for(port) == {} and AM.probe_ui(port) == ("other", None)
         assert LA.free_port(port)[0] != port and LA.free_port(port)[1] is None          # `ecadlib start` takes a port of its own
         r = AM.open_queue({"port": port, "workspace": tmp_path / "ws"}, opener=opened.append)
-        assert r["status"] == "error" and "another program" in r["message"] and r["fix"] and not opened, r
+        assert r["status"] == "error" and "another program" in r["message"] and not opened, r
+        assert "older than 0.4.2" in r["fix"] and AM.INI in r["fix"], r                   # (0.4.1's page, which asks for no key)
     finally:
         srv.shutdown()
         srv.server_close()

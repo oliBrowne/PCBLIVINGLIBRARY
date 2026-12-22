@@ -1781,9 +1781,10 @@ def open_queue(cfg, opener=None, probe=probe_ui, launcher=start_ui, wait_s=30.0,
     url = f"http://127.0.0.1:{port}/{queue_anchor(ws)}"
     kind, served = probe(port)
     started = False
-    if kind == "other":
+    if kind == "other":                         # (0.4.1's page asks for no key, so it is not known from any other)
         return {"status": "error", "message": f"port {port} is used by another program",
-                "fix": "close the program on that port" if kicad else f"set port= to a free port in {INI}"}
+                "fix": "if an ecadlib older than 0.4.2 still runs there, end it (or restart the computer); else "
+                       + ("close the program on that port" if kicad else f"set port= to a free port in {INI}")}
     if kind == "ecadlib" and served and Path(served).resolve() != ws.resolve():
         return {"status": "error", "message": f"port {port} already serves another ecadlib workspace ({served})",
                 "fix": "stop that `ecadlib ui`" + ("" if kicad else f", or set port= to another port in {INI}")}
