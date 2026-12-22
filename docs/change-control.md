@@ -164,6 +164,11 @@ description, say): a later run leaves that pair as it is, and still puts back a 
 file, and of the 3D models its recipe names, are kept in `.ecadlib/blobs`, which is what `part revert` and a hold
 restore. `ecadlib migrate` stamps the ledger's schema version.
 
+A library may come from somebody else, so what its plan, ledger and recipes name is not trusted: only library files
+(`.SchLib`, `.PcbLib`, `.kicad_mod`, their recipes and 3D models) are copied into `.ecadlib/blobs`, and only those inside
+the library's folder are written. Models you keep elsewhere (`altium365 plan --models ../altium_models`) are therefore
+never put back for you: the export stops and names the file, and you approve the change or put the old file back.
+
 Writers take a lock on the library (`.ecadlib/lock`) while they compare and record. Two exports or a librarian run
 and an export at the same time therefore never record the same revision twice. A publisher (kicad-export,
 kicad-pcm, kicad-dblib, dblib-sync, the Altium 365 push) holds the lock for its whole run, from settling the hand

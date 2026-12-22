@@ -896,3 +896,179 @@ def test_an_assistant_is_told_when_a_page_was_drawn_smaller(tmp_path):
         out = {"pictures": [("page-01.png", "image/png", png)], "sent_pages": [1], "more_pages": []}
         assert DA._fit(tmp_path, out, [1]) == [1] and len(out["pictures"]) == 1
         assert out.get("low_dpi") == ({"page": 1, "dpi": int(dpi)} if told else None), out.get("low_dpi")
+
+
+# ------------------------------------------------------------------ a library (plan, ledger, stored files) that somebody else made
+SWAPPED = [("1", "S", "passive"), ("2", "G", "input"), ("3", "D", "passive")]     # AO3401A with pins 1 and 2 the other way round
+
+
+def _home(tmp_path):
+    """The person's own files, beside whatever library they are looking at."""
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "id_rsa").write_text("PRIVATE KEY", encoding="utf-8")
+    (home / ".profile").write_text("# mine", encoding="utf-8")
+    return home / "id_rsa", home / ".profile"
+
+
+@lite
+def test_a_library_somebody_else_made_cannot_copy_or_write_the_persons_files(tmp_path):
+    """A plan and a ledger come with any library someone shares, and both name files. With ~/.ssh/id_rsa as a part's symbol,
+    the next export put a copy of the key into the project; with ~/.profile as the released symbol it wrote the stranger's
+    text there."""
+    from ecadlib import change_gate as CG, ledger as LG
+    from tests.test_change_control import demo, item, items_of, write_symbol
+    key, profile = _home(tmp_path)
+    for how in ("plan", "released file", "3D model", "stored file", "git", "recipe"):
+        plan, lib = demo()
+        items, lg = items_of(plan), LG.Ledger(lib)
+        it, rows = item(items, "AO3401A"), [dict(e) for e in lg.lines()]
+        evil = lg.put_bytes(b"echo planted")
+        for sym in (e["files"]["symbol"] for e in rows if e.get("part") == "AO3401A" and e.get("files")):
+            away = lambda f, base: os.path.relpath(f, base).replace(os.sep, "/")
+            sym.update({"released file": {"path": away(profile, lib), "sha256": evil},
+                        "3D model": {"steps": {away(profile, (lib / sym["path"]).parent): evil}},
+                        "stored file": {"sha256": away(key, lib / ".ecadlib")},
+                        "git": {"path": ".git/config", "sha256": evil}}.get(how, {}))
+        (lib / LG.LEDGER).write_text("".join(json.dumps(e) + "\n" for e in rows), encoding="utf-8")
+        if how == "plan":
+            it["symbol"]["file"] = str(key)
+        elif how == "recipe":
+            recipe = lib / "models/SchLib/AO3401A.SchLib.ecadbuild"
+            recipe.unlink()
+            with contextlib.suppress(OSError):    # (Windows may not let a test make a link)
+                os.symlink(key, recipe)
+        else:
+            write_symbol(lib, it, SWAPPED)
+        said = None
+        try:
+            CG.publish_guard(plan, items, "kicad", log=lambda *a, **k: None)
+        except LG.LedgerError as e:
+            said = f"{e} {e.hint}"
+        assert how in ("plan", "recipe") or said and "nothing was" in said, (how, said)
+        assert profile.read_text() == "# mine" and not (lib / ".git").exists(), how
+        assert not [f for f in lib.rglob("*") if f.is_file() and not f.is_symlink() and b"PRIVATE KEY" in f.read_bytes()], how
+
+
+@lite
+def test_approving_a_change_in_somebody_elses_library_writes_only_in_that_library(tmp_path):
+    """A held change of a KiCad conversion names the manifest its approval updates."""
+    from ecadlib import change_cli as CC, change_gate as CG, ledger as LG
+    from tests.test_change_control import demo, item, items_of, write_symbol
+    plan, lib = demo()
+    items, lg = items_of(plan), LG.Ledger(lib)
+    write_symbol(lib, item(items, "AO3401A"), SWAPPED)
+    CG.publish_guard(plan, items, "kicad", log=lambda *a, **k: None)
+    prop, released = lg.proposal("AO3401A"), (lib / "models/SchLib/AO3401A.SchLib").read_bytes()
+    for to in (tmp_path / "settings.json", lib / ".git" / "config"):
+        lg.save_proposal(dict(prop, manifest={"path": os.path.relpath(to, lib).replace(os.sep, "/"), "entries": {"x": {}}}))
+        try:
+            CC.approve(plan, ["AO3401A"], who="Ann <ann@example.com>", comment="looks fine")
+        except CG.ChangeError as e:
+            assert "manifest.json" in str(e), e
+        else:
+            raise AssertionError(f"approved: {to}")
+        assert not to.exists() and (lib / "models/SchLib/AO3401A.SchLib").read_bytes() == released
+
+
+@lite
+def test_a_ledger_or_recipe_names_only_library_files(tmp_path):
+    """The same by the names alone, links included: what is copied into the store, and what is written back."""
+    from ecadlib import altium_dblib_sync as DS, altium_native as AN, ledger as LG
+    key, profile = _home(tmp_path)
+    lib = tmp_path / "shared"
+    lg, lines = LG.Ledger(lib), "ECADLIB-BUILD\t1\nPCBLIB\tX.PcbLib\n%sEND\n"
+    step = "ecadlib_3d/X_1/m.step"
+    good = {"models/X.PcbLib": b"library", "models/X.PcbLib.ecadbuild": (lines % f"BODY\tM\t1\t0\t{step}\n").encode(), f"models/{step}": b"model"}
+    for n, data in good.items():
+        (lib / n).parent.mkdir(parents=True, exist_ok=True)
+        (lib / n).write_bytes(data)
+    held = lambda: {p.read_bytes() for p in (lib / ".ecadlib").rglob("*") if p.is_file()}
+    plan = lambda f: {"name": "X", "footprint": {"file": str(f)}}
+    files = lg.snapshot_files(plan("models/X.PcbLib"))
+    assert set(files["footprint"]["steps"]) == {step} and held() == set(good.values())
+    # every file goes back; a library file outside that is as recorded (models kept beside the plan's folder) needs nothing
+    for n in good:
+        (lib / n).unlink()
+    lg.restore_files(files)
+    assert {n: (lib / n).read_bytes() for n in good} == good
+    (tmp_path / "Y.PcbLib").write_bytes(b"library")
+    assert lg.restore_files({"footprint": dict(files["footprint"], path="../Y.PcbLib", ecadbuild=None, steps=None)}) == []
+    evil, sha = lg.put_bytes(b"echo planted"), files["footprint"]["sha256"]
+    bad = [{"path": str(profile), "sha256": evil}, {"path": "../home/.profile", "sha256": evil}, {"path": "../Z.PcbLib", "sha256": evil},
+           {"path": "../Y.PcbLib", "sha256": evil}, {"path": ".git/config", "sha256": evil}, {"path": "plan.json", "sha256": evil},
+           *({"path": "models/X.PcbLib", "sha256": sha, "steps": {s: evil}} for s in ("../../home/.profile", str(profile), "../.git/config", "startup.bat"))]
+    with contextlib.suppress(OSError):            # (Windows may not let a test make a link)
+        os.symlink(tmp_path / "home", lib / "models" / "away", target_is_directory=True)
+        bad += [{"path": "models/away/Z.PcbLib", "sha256": evil}]
+    before = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
+    for rec in bad:
+        try:
+            lg.restore_files({"symbol": {"path": "models/New.SchLib", "sha256": sha}, "footprint": rec})
+        except LG.LedgerError as e:
+            assert "nothing was written" in str(e), e
+        else:
+            raise AssertionError(rec)
+        assert {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()} == before, rec
+        # and an edited recipe or model beside a file the ledger names is looked for only there
+        if rec.get("steps"):
+            assert LG.side_drift(rec, lib / rec["path"]) == {}, rec
+    # nothing but library files is copied: a plan's file, a recipe and a 3D model that are links to a private file
+    for n in ("models/L.SchLib", "models/X.PcbLib.ecadbuild", f"models/{step}"):
+        with contextlib.suppress(OSError):
+            (lib / n).unlink(missing_ok=True)
+            os.symlink(key, lib / n)
+    for f in (key, "../home/id_rsa", "models/L.SchLib", "models/X.PcbLib"):
+        lg.snapshot_files(plan(f))
+    assert b"PRIVATE KEY" not in held()
+    # nor does a table folder's --prune delete a model through a link
+    (lib / "models/X.PcbLib.ecadbuild").unlink()
+    (lib / "models/X.PcbLib.ecadbuild").write_bytes(good["models/X.PcbLib.ecadbuild"])
+    assert DS._steps(lib, "models/X.PcbLib") == ({f"models/{step}"} if not (lib / "models" / step).is_symlink() else set())
+    with contextlib.suppress(OSError):
+        (lib / "models/X.PcbLib.ecadbuild").unlink()
+        os.symlink(key, lib / "models/X.PcbLib.ecadbuild")
+    (lib / "copy").mkdir()
+    AN.copy_recipe(lib / "models" / "X.PcbLib", lib / "copy" / "X.PcbLib")
+    assert not [p for p in (lib / "copy").rglob("*") if p.is_file() and "PRIVATE" in p.read_text(encoding="utf-8")]
+    for name in ("../../home/id_rsa", str(key), "", "ab", sha.upper()):
+        try:
+            lg.get_bytes(name)
+        except LG.LedgerError:
+            continue
+        raise AssertionError(name)
+
+
+@lite
+def test_models_beside_the_plans_folder_are_held_and_approved_as_before(tmp_path):
+    """`altium365 plan --models ../altium_models`: the person's own models lie outside the plan's folder. A changed one is
+    held; ecadlib does not write there, says so, and `part approve` releases the change."""
+    import shutil
+    from ecadlib import change_cli as CC, change_gate as CG, ledger as LG
+    from tests.test_change_control import demo, item, items_of, write_symbol
+    _, lib = demo()
+    plan = tmp_path / "out" / "altium365" / "plan.json"
+    plan.parent.mkdir(parents=True)
+    shutil.copytree(lib / "models", tmp_path / "out" / "altium_models")
+    items = [i for i in items_of(lib / "plan.json") if i["name"] in ("CAP-0402-100nF", "RES-0603-10k")]
+    for i in items:
+        i["footprint"].pop("kicad_mod", None)
+        for half in ("symbol", "footprint"):
+            i[half]["file"] = i[half]["file"].replace("models/", "../altium_models/", 1)
+    guard = lambda: CG.publish_guard(plan, items, "altium365", log=lambda *a, **k: None)[0]
+    CG.write_plan(plan, items)
+    assert guard() == {"CAP-0402-100nF": None, "RES-0603-10k": None}
+    write_symbol(plan.parent, item(items, "CAP-0402-100nF"), [("1", "A", "passive"), ("2", "B", "passive")])
+    f = plan.parent / item(items, "CAP-0402-100nF")["symbol"]["file"]
+    edited = f.read_bytes()
+    try:
+        guard()
+    except LG.LedgerError as e:
+        assert str(f.resolve()) in str(e) and "ecadlib part approve" in e.hint, (str(e), e.hint)
+    else:
+        raise AssertionError("the changed symbol went through")
+    assert f.read_bytes() == edited
+    [res] = CC.approve(plan, ["CAP-0402-100nF"], who="Ann <ann@example.com>", comment="pins named")
+    assert res["result"] == "released" and res["revision"] == 2, res
+    items = items_of(plan)
+    assert guard() == {"CAP-0402-100nF": None, "RES-0603-10k": None} and f.read_bytes() == edited
