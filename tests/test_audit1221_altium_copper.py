@@ -6,8 +6,9 @@ import copy
 import io
 import json
 import math
+import re
 
-from ecadlib import altium_lib as AL, copper_map as CM, kicad_import as K, parity as PY, sexpr
+from ecadlib import altium_lib as AL, copper_map as CM, footprint_check as FC, footprint_gen as F, kicad_import as K, parity as PY, sexpr
 from tests.fixtures_lite import lite
 
 
@@ -498,3 +499,47 @@ def test_paste_on_a_plated_hole_with_cut_corners_or_a_drawn_shape_is_the_same(tm
         got = _errors(PY.release_diffs(text, rec))
         assert got == [], (pad, got)
         assert len(_paste(rec)[1] ^ _copper(rec)[1]) < 250, pad                # the paste is the pad's own shape (0.01 mm cells)
+
+
+# ---------------------------------------------------------------- T15: a ball map that is not the package's is held, on any grid
+def _grid(n, names=None, half=False):
+    """An n x n ball grid as ecadlib builds it, its balls renamed; half: every second row shifted by half a pitch."""
+    text = F.build({"name": f"BGA-{n * n}_{n}x{n}", "package_type": "bga", "rows": n, "cols": n, "pitch": 0.8, "height_max": 1.2, "body_length": n * 0.8 + 1,
+                    "body_width": n * 0.8 + 1, "ball_diameter": 0.45, "pin_count": n * n})[0]
+    if half:
+        text = re.sub(r'(\(pad "[BDFHKM]\d+" smd \w+\s*\(at )(-?[\d.]+)', lambda m: m[1] + f"{float(m[2]) + 0.4:g}", text)
+    return re.sub(r'\(pad "([^"]*)"', lambda m: f'(pad "{(names or {}).get(m[1], m[1])}"', text)
+
+
+_bga = lambda text: [m for level, rule, m in FC.check(text) if level == "error" and rule == "bga"]
+_ROWS = "ABCDEFGHJKLM"
+
+
+@lite
+def test_two_exchanged_balls_are_held_on_a_grid_of_any_size():
+    for n in (4, 5, 8, 12):
+        assert _bga(_grid(n)) == [], n
+        for a, b in (("B2", "D4"), ("B2", "B4"), ("B2", "D2")):          # another row and column, the same row, the same column
+            got = _bga(_grid(n, {a: b, b: a}))
+            assert got and a in got[0] and b in got[0], (n, a, b, got)
+    assert not [m for m in _bga(_grid(5, half=True)) if "disagree" in m]      # staggered rows: a number has two columns by right
+
+
+@lite
+def test_a_ball_map_mirrored_and_turned_is_held_and_one_only_turned_is_not():
+    for n in (4, 6, 12):
+        cells = [(i, j) for i in range(n) for j in range(n)]
+        name = lambda i, j: f"{_ROWS[i]}{j + 1}"
+        assert _bga(_grid(n, {name(i, j): name(j, n - 1 - i) for i, j in cells})) == [], n      # turned by 90 degrees: the part fits, turned
+        got = _bga(_grid(n, {name(i, j): name(j, i) for i, j in cells}))                        # A1 stays, A2 is below it: no turn fits
+        assert got and "mirrored" in got[0], (n, got)
+
+
+@lite
+def test_pads_with_letters_that_are_no_ball_grid_are_not_judged():
+    """A connector's A and B side in one row, and a dual transistor's G1 / S1 / D1 pads."""
+    row = "".join(f'(pad "{s}{n}" smd rect (at {(n - 6.5) * 1.0 + (0.5 if s == "B" else 0):g} 0) (size 0.3 1.2) (layers "F.Cu" "F.Mask" "F.Paste"))' for n in range(1, 13) for s in "AB")
+    dual = "".join(f'(pad "{n}" smd rect (at {x} {y}) (size 0.5 0.4) (layers "F.Cu" "F.Mask" "F.Paste"))'
+                   for n, x, y in (("S1", -1, -0.65), ("G1", -1, 0), ("D2", -1, 0.65), ("S2", 1, 0.65), ("G2", 1, 0), ("D1", 1, -0.65)))
+    for pads in (row, dual):
+        assert _bga(_fp(pads)) == [], _bga(_fp(pads))
