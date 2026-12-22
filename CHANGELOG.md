@@ -17,8 +17,23 @@ a minor release may change command-line options and file formats.
   runs, and neither the front page nor the README gives the internal test's 95 of 110 any more. The privacy page and
   PRIVACY.md (version 1.7) name the web search used for the pin-out file of a ball-grid part, and the opt-in crash
   reports that only version 0.4.1 has.
+### Security
+
+- Over MCP, a symbol or footprint your assistant picks (`choose_part`) no longer releases a held part: the part is
+  built with it and waits until you release it or pick that half yourself, also after a re-run. Any candidate could be
+  put on a part never released before, and the part went ready.
+- Your assistant's second read can no longer be edited to agree once it was compared and disagreed (the same for a pin
+  drawing read). A corrected first read gets one new second read instead.
+- A part read from a datasheet PDF your assistant handed over (`put_datasheet`, or a file it saved) waits for you to
+  check the PDF, unless ecadlib downloaded it itself from the part's own link or its maker's site.
 
 ### Fixed
+
+- Datasheet page picking: pages a read needs were left out for some makers. A body width in mils ("SOIC 208-mil"), a
+  temperature or "to 5 V" is no longer taken for a pin count or package; Vishay's "Recommended Minimum Pads", Murata's
+  and ROHM's dimension headings, Microchip's "/SS" package codes, and a land figure on the page after its text are
+  found. On 188 labelled reads, those with every printed page in the first try go from 157 to 180, at the same page
+  count (5.3 pages on average), and long PDFs are scored a little faster.
 - A bar drawn over a pin name (active low) is no longer lost when the page draws the same bar again further along
   the line. International Rectifier's IR2104 draws its 8-lead package twice side by side, a bar over each SD: the two
   bars were joined into one line across the gap between the drawings, over neither name, so the page read as
@@ -229,15 +244,42 @@ a minor release may change command-line options and file formats.
 - A legend printed "1: NAME" (a test circuit's terminals) is no longer read as a pin table's row. Only the dash form
   ("1- NAME") still is.
 
+
+- A gull-wing part with a square body and an exposed pad (TI's 3 x 3 mm PowerPAD HVSSOP) is no longer held because the
+  second datasheet read gives the pad's length and width the other way round, when the maker's land can lie only one
+  way: its thermal copper fits between the lead pads as read and would reach them turned. Any other difference holds.
+
+
 - **The website keeps its text.** With JavaScript off, when one script did not load, and on paper, most of the front
   page was blank. All of its text is now in the page itself. A saved light or dark choice is there from the first
   moment, a phone gets a menu of the sections, the text below the footprint player no longer jumps while you read it, and
   the faint grey text of the first screen can be read.
+- **110-part benchmark: six parts of the Opus 5.6 stand-in read now come out right (all still held for a person).** BTS6143D
+  was built wrong: the table land with a pad under the cut middle lead replaced the maker's complete land (leads and tab,
+  no pad there); a read that carries the whole land and places no lead where the table has one is now built as read.
+  JST headers whose hole the layout prints only in the pad table (S10B-PH-K, S13B-EH, S28B-PHDSS) are sized by KiCad's
+  connector rule like the ones with a drill of their own. A second read of pins the datasheet prints only marks for
+  (bridge rectifiers GBU4A and KBU4A: ~ ~ + -, no numbers) agrees with a first read that numbered the same names in the same
+  order. A pitch the read's own lead places confirm (1.14) is no longer sent back as "not a standard pitch", 5.08 mm
+  (0.2 in) is a plausible through-hole pitch.
+  A through-hole read whose own notes say it chose the pad sizes because the maker prints only holes (Neutrik's
+  XLR jacks: 2.6 mm pads where KiCad has 3.4) is held as an unresolved pad size instead of passing its checks; the
+  note must name pad or copper size and the admission in one clause. 1.3 and 4.58 mm are no longer sent back as "not a
+  standard pitch".
+
+
+- **The website keeps its text.** With JavaScript off, when one script did not load, and on paper, most of the front
+  page was blank. All of its text is now in the page itself. A saved light or dark choice is there from the first
+  moment, a phone gets a menu of the sections, the text below the footprint player no longer jumps while you read it, and
+  the faint grey text of the first screen can be read.
+
 - A right read of a part whose exposed pad is marked Do Not Connect (LTC2942-1) is no longer called incomplete for the
   pin the symbol leaves out on purpose: it asked for another read, which costs money with an API key. A pad named for a
   net (GND, VSS, VOUT) keeps its symbol pin even when the read types it no-connect.
 - A DIP read that says it could not read a pin ("pin 6 omitted: could not read its name") is no longer taken for a DIP
   with that place left out: it stays a failed read.
+- CI: a newer push to a pull request now replaces its older Linux and Windows test runs, as it already did for the
+  macOS run, so a burst of pushes no longer queues runs for commits that are gone. Runs on main are never replaced.
 
 ## [0.4.2] - 2026-12-21
 
