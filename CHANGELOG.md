@@ -238,12 +238,12 @@ a minor release may change command-line options and file formats.
   match it.** KiCad has a land of its own for many terminal blocks, relays and trimmers, named after the maker and the
   type. It is found without the read (by the part number and maker, or by the type printed on the PDF's line with the
   order number) and used only when the read's holes have its pad numbers, positions and drills, the same spacing
-  within 0.02 mm, the pitch its name gives, and its housing lies the same way round. No copper is taken from the read.
+  within 0.015 mm, hole by hole, the pitch its name gives, and its housing lies the same way round. No copper is taken from the read.
   A single-row connector gets the matching `Conn_01xNN` symbol, and the read's notes stay on the part as review lines.
   Such lands also count as the independent footprint check, as inductor series lands did. A type set with another dash
   than '-' (non-breaking hyphen, minus, en dash, soft hyphen) is read as that type; a type cut off at the end of its
-  cell, or a longer type whose land fits too, uses neither land. A read whose own checks say some values have no
-  source confirms no land. A sibling type, another maker (KiCad's kind words such as LED, Relay or Fuse are no maker),
+  cell, or one that may go on in the next line, uses no land. A read unsure of its own holes, pitch or housing
+  confirms no land. A sibling type, another maker (KiCad's kind words such as LED, Relay or Fuse are no maker),
   a mirrored view, another pitch or hole, or two lands that fit: held as before.
 - **Land check: a printed number is the gap, the span or a pad size only where the drawing's lines say so.** The check
   of a read's two-pad land against the numbers its PDF prints gave each number its role by its value, so a wrong land
@@ -253,7 +253,8 @@ a minor release may change command-line options and file formats.
   drawing dimensions the pad width and two sizes along the pads, and every size it dimensions is the read's. Bare
   numbers, a picture under the land title, pads of another shape (a rounded land around a paste opening), a third pad
   of any size, something drawn in the gap, pads under a view's caption (a bottom view), a flow or wave soldering land
-  beside the reflow one, or a drawing that was not read whole give no verdict, and the part keeps its hold. A drawing
+  beside the reflow one, a solder paste or stencil drawing, one land title over two drawings, a second land title
+  whose drawing was not read, or a drawing that was not read whole give no verdict, and the part keeps its hold. A drawing
   counts as millimetres only when its own page says so; inch marks, "in." and mils name inches, and inches are never
   agreed with as millimetres. Vishay's IHLP sheets, which print one pad layout per inductance range, are checked
   against the layout whose caption holds the inductance in the part search's description.
@@ -271,9 +272,7 @@ a minor release may change command-line options and file formats.
 - **Pin text check reads more of a pin table's rows, and three ways it could confirm a wrong list are closed.** The
   check that confirms a symbol's pins against the datasheet's own text now reads a pin name that looks like a ball
   when its row spells the terminal out ('1 A1 anode'), a no-connect row that prints a run of pins ('5-12 N.C.'), and a
-  name cell wrapped onto a second line. When the text comes out of the PDF cell by cell and no table is found, the pin
-  table's page is read once more as it is laid out; that reading agrees only when no line of the page gives one of the
-  pins' names another number (a sibling's table beside, under or among the rows), and its doubt is kept as a doubt.
+  name cell wrapped onto a second line.
   The rule for agreeing is unchanged: every named pin on its own number, in one column of one table. A row that says a
   not-connected pin must be tied to a net now disagrees instead of going unread. Closed: a pin table titled for
   another device of the family no longer confirms this part; a pin table printed sideways or upside down, where an
