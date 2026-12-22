@@ -522,10 +522,10 @@ def _last_checks(it, st, was, halves, approve, src, base):
     st["verify"] = [v for v in st["verify"] if v not in gone]
     now = ask(dict(copy.deepcopy(st), **{k: dict(st[k], chosen_by="assistant") for k in halves if not approve}))
     said = [v for v in now if v not in st["verify"]]
-    item, ln, _, part_kind = L.given_before(it, st)
-    own = L.line_clashes(dict(copy.deepcopy(st), verify=[]), item, ln, {}, part_kind)
+    item, ln = L.given_before(it, st)[:2]
+    own = L.line_clashes(dict(copy.deepcopy(st), verify=[]), item, ln, {}, L.passive_kind(item, ln))
     st["rerun_clashes"] = [v for v in said if v in own]    # the BOM line's own words against the pick: every run asks
-    #                                                        them again, so putting the line right ends the hold
+    #                          them again, with or without a part search, so putting the line right ends the hold
     st["verify"] += said
     it["verify"] = [v for v in it.get("verify") or [] if v not in gone and v not in said] + said
 
