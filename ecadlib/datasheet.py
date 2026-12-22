@@ -5236,7 +5236,8 @@ def _one_server(url, host, sent=None):
     (review 2026-12-06, S3: "http://127.0.0.1:80\\@datasheets.example.com/x.pdf" is datasheets.example.com to
     urlsplit and 127.0.0.1 to requests, which made the request). host: what urlsplit read; it must be that server.
     An address in a form split_host does not take (an IPv4 address inside an IPv6 one, a zone) is left to the
-    address checks, which refuse what they must; a backslash later in the path names no other server.
+    address checks, which refuse what they must; a backslash later in the path names no other server. An IPv4 one has
+    no zone: curl and a browser read 192.168.7.7%2e as 192.168.7.7.
     sent: the IDNA form of a host name outside ASCII (_idna_host): the link is judged with that name in its place."""
     import ipaddress
     from .keyhosts import _ODD, split_host
@@ -5256,7 +5257,7 @@ def _one_server(url, host, sent=None):
         return False
     try:                                              # a literal address split_host has no form for: judged below
         ipaddress.ip_address(host.split("%")[0])
-        return True
+        return ":" in host
     except ValueError:
         return False
 

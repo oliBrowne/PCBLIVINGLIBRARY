@@ -468,6 +468,14 @@ def test_every_range_of_private_addresses_is_refused_in_a_strangers_link():
         assert D.unsafe_download(f"http://{a}/x.pdf") is None, a           # the person's own BOM may name it
 
 
+def test_an_address_with_a_percent_sign_in_it_is_refused():
+    """curl and a browser read 192.168.7.7%2e as 192.168.7.7; the check took it for a name that does not resolve here, and only
+    the look at where the request had gone stopped it."""
+    from ecadlib import datasheet as D
+    for host in ("127.0.0.1%2e", "169.254.169.254%2E", "192.168.7.7%2e", "192.168.7.7%2f.ti.com", "[fe80::1%25eth0]", "[::1%2e]"):
+        assert D.unsafe_download(f"http://{host}/x.pdf", True) and D.unsafe_download(f"http://{host}/x.pdf"), host
+
+
 def test_a_confined_server_takes_a_makers_link_on_such_a_network_too(monkeypatch):
     """--confine, the default over HTTP: the link an assistant gives put_datasheet or visual_check (mcp_server._check_url)."""
     from ecadlib import mcp_server as MS
