@@ -81,6 +81,15 @@ def test_a_value_code_that_is_not_the_value_is_found_and_the_usual_readings_agre
         for value in right:
             assert MD.code_clash(mpn, value, cat) == "", (mpn, value)
     assert "10uH" in MD.code_clash("SRN4018-100M", "47uH", "Inductors")                                # both values are named
+    for cat, right in (                                    # packing codes, lead spacings and tape widths are no value
+            ("Resistors", "OL1005E-R52 10R|OL1025E-R52 1k|MF1/4DCT52R1002F 10k|CF1/4CT52R103J 10k|HVR2500001004FR500 1M|PR02000201009JR500 10R|CMF5510K000FHEB 10k|MFR-25FBF52-49R9 49.9R|"
+             "RN55D1002FB14 10k|PMR100HZPJV2L0 2mR|ERJ-L14KF50MU 50mR|3296W-1-103LF 10k|2-2176089-9 10k|WSC2515R1000FEA 0.1R|RH02510R00FE02 10R|LR2512-R010 0.01R"),
+            ("Capacitors", "PHE840MB6100MB05R17 0.1uF|B41851A9108M000 1000uF|EEE-1CA100SR 10uF|16SVPC39MV 39uF|APXE6R3ARA471MHA0G 470uF|KR-5R5H104-R 0.1F|EEF-CX0J101R 100uF|"
+             "TAJR105K025RNJ 1uF|C320C104K5R5TA 0.1uF|ECA-1HM010 1uF|ECQ-E2104KB 0.1uF|TCC0603X7R334K500CT 330nF"),
+            ("Inductors", "IMC1210ERR10K 0.1uH|ILSB0805ER1R0K 1uH|ETQP3M6R8KVN 6.8uH|0603CS-12NXJLU 12nH|HK100510NJ-T 10nH|MPI4040R4-2R2-R 2.2uH|FP1006R3-R15-R 150nH|"
+             "CDRH104RNP-100NC 10uH|TYS4020330M-10 33uH|AOTA-B201610S3R3-101-T 3.3uH|CM322522-100KL 10uH|B82462G4103M000 10uH")):
+        for mpn, value in (x.rsplit(" ", 1) for x in right.split("|")):
+            assert MD.code_clash(mpn, value, cat) == "", (mpn, value, MD.code_clash(mpn, value, cat))
     for mpn in ("885012206071", "744043100", "C25804", "PE-53112NL", "RC0402", "", "0467001.NR"):
         assert MD.code_clash(mpn, "4.7uF", "Capacitors") == MD.code_clash(mpn, "47k", "Resistors") == "", mpn     # no code: the note stays
     for value in ("", "TBD", "inductor", "0R"):                                                 # no value to compare with

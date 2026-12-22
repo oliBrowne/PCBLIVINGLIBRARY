@@ -509,12 +509,12 @@ def _code_reads(text, i, cat):
     m = marks and re.match(rf"(?=\D?\d)(\d{{0,4}}(?:\.\d+)?)([{''.join(marks)}])(\d{{0,4}})(K?)", text[i:])
     if m:                                                                # 4R7, R47, 10K0, 5.1K, 5L000; 2R2K, typed for 2K2
         n = float(m[1]) if "." in m[1] else float(f"{m[1] or 0}.{m[3] or 0}")
-        out += [n * u * (1e3 if m[4] and m[2] == "R" else 1) for u in marks[m[2]]]
+        out += [n * u for u in marks[m[2]]] + ([n * 1e3] if m[4] and m[2] == "R" and cat == "Resistors" else [])
     run = re.search(r"\d*$", text[:i])[0] + re.match(r"\d*", text[i:])[0]
     tail = cat == "Resistors" and re.search(r"[#\d]\W*R\d*$|\d[A-Z]*R\d*$", text[:i])     # (the 0100 of R0100: decimals)
     for k in (3, 4) if cat == "Resistors" else (3,):                     # 103, 1002 (whose 100 is no code of its own)
         code = text[i:i + k]
-        if re.fullmatch(rf"\d{{{k}}}", code) and (code[0] != "0" or not text[i - 1:i].isdigit()) and not tail and not (
+        if re.fullmatch(rf"\d{{{k}}}", code) and (code[0] != "0" or not text[i - 1:i].isdigit()) and not (tail and code[0] == "0") and not (
                 k == 3 and len(run) == 4 and cat == "Resistors"):
             v = _eia(code, low_mult=True)
             out += [v * u for u in plain] if v is not None else []
@@ -534,9 +534,13 @@ def code_values(mpn, cat):
     mark, ohm = "".join(_CODES[cat][0]) or "~", cat == "Resistors"
     text = re.sub(rf"^(\D*)(?:{_CHIP}){'' if ohm else '(?:[0-3][0-9](?![0-9R]))?'}", r"\1#", text)      # (a coil's 201610: its body)
     text = text if "#" in text else re.sub(rf"^(\D*)\d{{4,}}(?![\d{mark}])", r"\1#", text)
+    text = re.sub(r"(?<=T)(?:26|52)[AR]?(?=\d)", "#", text)              # KOA's MF1/4CT52R1002F: on 52 mm tape
     rest = re.sub(r"^[^\d#]*\d+", lambda m: "#" * len(m[0]), text)       # (the first number may be a code, but does not show one)
-    forms = (rf"(?<![\dXYZ.])\d{{1,3}}(?:\.\d+)?[{mark}]\d{{0,{4 if ohm else 2}}}", r"(?<![\dR])\d{3,4}" if ohm else r"(?<!\d)\d{3}", rf"[{mark}]\d{{2,4}}")
-    shown = next((m for f in forms if (m := re.search(rf"(?:{f})(?=[{dict(Beads='AR', Resistors='E').get(cat, '')}BCDFGHJKMNSTVY]|X(?!\dR)|[^A-Z\d]|$)", rest))), None)
+    # a marked code (at most 4 digits, but 0R0100), bare digits, R47; at the very end only R010: '-R52', 'FR500' name a reel
+    forms = (rf"(?<![\dXYZ.])(?!0\d)(?=0|[\d.{mark}]{{2,5}}(?![\d{mark}]))\d{{1,3}}(?:\.\d+)?[{mark}]\d{{0,{4 if ohm else 2}}}",
+             r"(?<![\dR])\d{3,4}" if ohm else r"(?<!\d)\d{3}", rf"[{mark}](?:\d{{2,4}}(?!$)" + (r"|0\d{2,3})" if ohm else ")"))
+    behind = {"Beads": "AR", "Resistors": "E", "Inductors": "L"}.get(cat, "") + "BCDFGHJKMNSTVY"                    # (a tolerance or packing letter)
+    shown = next((m for f in forms for m in re.finditer(rf"(?:{f})(?=[{behind}]|X(?!\dR)|[^A-Z\d]|$)", rest) if _code_reads(text, m.start(), cat)), None)
     if not shown:
         return "", [], []
     return shown[0], _code_reads(text, shown.start(), cat), [v for i in range(len(text)) for v in _code_reads(text, i, cat)]
@@ -622,7 +626,7 @@ def words_clash(line):
             plain = re.sub(r"(?i)[@:,|]|\b[2-4]\d{3}\s*K\b|(?<=[a-z])(?=\d+(?:\.\d+)?k?(?:ohms?|r|Ω)?(?![\w.]))", " ", text)
             said = [float(v) for _, v in description_values(plain, "Resistors", loose=True)] or (value_reads(text, "Resistors") if text is value else [])
             said = [v for v in said if v >= 3 or not bead]
-            is_ = said and not any(_near(v, o) for v in said for o in ohms) and value_text({"kind": "R", "value": ohms[0]})
+            is_ = said and not any(abs(v - o) <= (0.1 if bead else 0.01) * o for v in said for o in ohms) and value_text({"kind": "R", "value": ohms[0]})
         elif tvs:
             volts = [float(v) for v in re.findall(r"(?i)(?<![\w.])(\d+(?:\.\d+)?)\s*V", text)]
             is_ = volts and min(volts) > 1.9 * float(tvs[1]) and f"a {tvs[1]}V TVS"

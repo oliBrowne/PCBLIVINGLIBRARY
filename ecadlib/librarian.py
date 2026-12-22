@@ -8448,7 +8448,8 @@ def value_unchecked(item, st, ln):
         return None
     if description_values((st.get("found", {}).get("description") or ("",))[0], cat):     # value_clash compared it
         return None
-    if clash := MD.code_clash(mpn, value, cat):
+    fixed = cat != "Resistors" or MD._on_kind("R", ln.get("designator"))[1]               # (RV1: a potentiometer's number has other codes)
+    if fixed and (clash := MD.code_clash(mpn, value, cat)):
         return f"BOM line {ln.get('designator') or '?'}: {clash}"
     return f"value not checked against the part number: nothing the tool reads says which value {mpn} is"
 
