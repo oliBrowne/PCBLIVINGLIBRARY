@@ -451,3 +451,19 @@ def test_rel12_a_copy_of_a_runs_models_needs_the_words_unchecked(tmp_path):
         (models / "plan.json").unlink()
     _cli("altium365", "plan", ws._bom_path(bom), "--models", tmp_path / "copy", "-o", plan, "--unchecked")
     assert _pushed(plan) == {RELEASED: "release", HOLDS: "release"}           # said so: as they are
+
+
+# ------------------------------------------------------------------ other doors found in the same review
+@lite
+def test_altium_native_write_on_a_run_leaves_held_parts_out(tmp_path):
+    """The script it writes has Altium rebuild and save every library in the list."""
+    ws, bom = _workspace(tmp_path / "ws")
+    run = _folder(ws, bom)
+    for folder, out in ((run / "models", None), (run, None), (run / "models", tmp_path / "script")):
+        code, text = _cli("altium-native", "write", folder, *(["--out", out] if out else []))
+        build = (Path(out or folder) / "ecadlib_build.txt").read_text(encoding="utf-8-sig")
+        assert code == 0 and "Resistor.SchLib" in build and not any(w in build for w in HELD_FILES), (text, build[:400])
+        assert "B130LAW is held" in text, text
+    shutil.copytree(run / "models", tmp_path / "copy")                       # a library folder that is no run: all of it
+    _cli("altium-native", "write", tmp_path / "copy")
+    assert "B130LAW" in (tmp_path / "copy/ecadlib_build.txt").read_text(encoding="utf-8-sig")

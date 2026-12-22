@@ -920,11 +920,17 @@ def main(argv=None):
               "library folder dblib-sync or altium-pkg wrote)", file=sys.stderr)
         return 2
     if a.cmd == "write":
-        rep = write(a.folder, a.out, a.rebuild_all)
+        from .held_out import librarian_run, plans_above       # a run's folder: Altium builds only what it released
+        run = librarian_run(plans_above(a.folder))
+        stays = {rel: why for rel, _ in recipes(a.folder) for why in [run.stays(Path(a.folder) / rel)] if why} \
+            if run else {}
+        rep = write(a.folder, a.out, a.rebuild_all, leave=[Path(a.folder) / rel for rel in stays])
         print(f"{len(rep['libraries'])} libraries in {Path(rep['out']) / BUILD}"
               + (f"; {len(rep['up_to_date'])} already built by Altium" if rep["up_to_date"] else ""))
         for rel in rep["edited"]:
             print(f"  kept {rel}: {EDITED_NOTE}")
+        for rel, why in stays.items():
+            print(f"  left out {rel.as_posix()}: {why}")
         print(f"In Altium: File > Open {Path(rep['out']) / PROJECT}, then File > Run Script > BuildLibrariesInAltium")
         return 0 if rep["libraries"] or rep["up_to_date"] or rep["edited"] else 1
     rep = compare(a.folder)
