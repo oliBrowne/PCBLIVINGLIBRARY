@@ -1817,9 +1817,21 @@ def check_library(pdf_bytes, pins, part=None, package=()):
 SCAN_AREA = 0.7           # a picture over this much of a page is the page itself, scanned
 
 
+def _see_through(picture):
+    """Is a picture a watermark, the page showing through it (its mean opacity under a half)? One that cannot be drawn is
+    taken to cover what is under it."""
+    try:
+        bitmap = picture.get_bitmap(render=True)
+        alpha = bytes(bitmap.buffer)[3::4]
+        return bitmap.n_channels == 4 and sum(alpha) < 128 * len(alpha)
+    except Exception:
+        return False
+
+
 def scanned(pdf_bytes, pages):
     """The first of these pages that is a scan with the words OCR read laid over it: one picture covers it, and most of its
-    characters are invisible or lie under the picture. None when none is, or the PDF cannot be opened."""
+    pieces of text are invisible or lie under the picture. None when none is. A maker's watermark over printed text
+    (Everlight's EL357N sheet) is no scan."""
     import pypdfium2 as pdfium
     import pypdfium2.raw as raw
     doc = pdfium.PdfDocument(pdf_bytes)
@@ -1833,7 +1845,9 @@ def scanned(pdf_bytes, pages):
                 if o.type == raw.FPDF_PAGEOBJ_IMAGE:
                     x0, y0, x1, y1 = o.get_bounds()
                     if (min(x1, w) - max(x0, 0)) * (min(y1, h) - max(y0, 0)) >= SCAN_AREA * w * h:
-                        picture, hidden, seen = True, hidden + seen, 0           # (what was drawn before it is under it)
+                        picture = True
+                        if seen and not _see_through(o):                         # (what was drawn before it is under it)
+                            hidden, seen = hidden + seen, 0
                 elif o.type == raw.FPDF_PAGEOBJ_TEXT:
                     if raw.FPDFTextObj_GetTextRenderMode(o) == raw.FPDF_TEXTRENDERMODE_INVISIBLE:
                         hidden += 1

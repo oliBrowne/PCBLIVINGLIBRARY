@@ -75,3 +75,29 @@ def test_a_scans_text_may_object_and_never_confirms():
     assert PS.scanned(scanned(), [1]) == 1 and PS.scanned(drawn(), [1]) is None
     wrong = [(n, {"SDI": "SCK", "SCK": "SDI"}.get(nm, nm)) for n, nm in pins("CS")]
     assert PS.check_pdf(scanned(), wrong, pin_count=6, part="XY1234", blank=True)["status"] == "disagreed"
+
+
+def _over(alpha):
+    """The drawn page with a white picture laid over all of it: alpha 0-255 is how much of the page it hides."""
+    px = lambda v: zlib.compress(bytes([v]) * 16)
+    content = _words(0) + b"\nq 400 0 0 300 0 0 cm /I Do Q"
+    head = b"<</Type/XObject/Subtype/Image/Width 4/Height 4/ColorSpace/DeviceGray/BitsPerComponent 8/Filter/FlateDecode"
+    objs = [b"<</Type/Catalog/Pages 2 0 R>>", b"<</Type/Pages/Kids[3 0 R]/Count 1>>",
+            b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 400 300]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>/XObject<</I 6 0 R>>>>>>",
+            b"<</Length %d>>stream\n" % len(content) + content + b"\nendstream",
+            b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+            head + b"/SMask 7 0 R/Length %d>>stream\n" % len(px(255)) + px(255) + b"\nendstream",
+            head + b"/Length %d>>stream\n" % len(px(alpha)) + px(alpha) + b"\nendstream"]
+    b, off = b"%PDF-1.4\n", []
+    for i, o in enumerate(objs, 1):
+        off.append(len(b))
+        b += b"%d 0 obj" % i + o + b" endobj\n"
+    at = len(b)
+    b += b"xref\n0 8\n0000000000 65535 f \n" + b"".join(b"%010d 00000 n \n" % o for o in off)
+    return b + b"trailer<</Size 8/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF" % at
+
+
+def test_a_watermark_over_printed_text_is_no_scan():
+    """Everlight's EL357N sheet: its text is printed, and a full-page watermark the page shows through lies over it."""
+    assert PS.scanned(_over(26), [1]) is None and verdict(_over(26), "CS")["status"] == "agreed"
+    assert PS.scanned(_over(255), [1]) == 1 and verdict(_over(255), "CS")["status"] != "agreed"
