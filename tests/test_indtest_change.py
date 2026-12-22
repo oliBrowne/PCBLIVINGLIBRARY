@@ -78,8 +78,7 @@ def test_t002_refresh_and_rebuild_keep_a_hand_edit_of_a_released_part():
 # ------------------------------------------------------------------ T011: resolve choose rewrote a file another released part uses
 def test_t011_chosen_footprint_gets_its_own_file():
     bom = ("Designator,Qty,Value,Footprint,Manufacturer,Mfr. Part #,LCSC Part Number,Description,Datasheet\n"
-           "D1,1,RED,LED_0603_1608Metric,Hubei KENTO Elec,KT-0603R,C2286,LED red,https://example.com/r.pdf\n"   # (no size:
-           # a picked land that contradicts the line's own words is held on the next run, whatever library it is from)
+           "D1,1,RED,LED_0603_1608Metric,Hubei KENTO Elec,KT-0603R,C2286,LED red 0603,https://example.com/r.pdf\n"
            "D2,1,GREEN,LED_0603_1608Metric,Hubei KENTO Elec,KT-0603G,C2287,LED green 0603,https://example.com/g.pdf\n")
     with tempfile.TemporaryDirectory() as d:
         d = Path(d)
@@ -102,9 +101,14 @@ def test_t011_chosen_footprint_gets_its_own_file():
         assert shared.read_bytes() == before                                  # KT-0603G keeps its released pads
         assert [e["revision"] for e in _ledger(lib) if e.get("part") == "KT-0603G" and e["event"] == "release"] == [1]
         assert [e["revision"] for e in _ledger(lib) if e.get("part") == "KT-0603R" and e["event"] == "release"] == [1, 2]
-        assert _run(d, d / "home", "librarian", "bom.csv", "-o", "lib", "--offline", "--sources", "standard").returncode == 0
-        again = {i["name"]: i["footprint"] for i in json.loads((lib / "plan.json").read_text(encoding="utf-8"))}
-        assert again["KT-0603R"]["file"] == red["file"] and again["KT-0603G"]["file"] == green["file"]   # a re-run keeps both
+        # a re-run keeps both files, and holds the picked land: the line's own words say 0603 (whatever library it is from)
+        assert _run(d, d / "home", "librarian", "bom.csv", "-o", "lib", "--offline", "--sources", "standard").returncode == 2
+        again = {i["name"]: i for i in json.loads((lib / "plan.json").read_text(encoding="utf-8"))}
+        assert again["KT-0603R"]["footprint"]["file"] == red["file"] and again["KT-0603G"]["footprint"]["file"] == green["file"]
+        assert again["KT-0603G"]["status"] == "ready" and any("LED_0805_2012Metric" in h and "0603" in h for h in again["KT-0603R"]["hold_reasons"])
+        r = _run(d, d / "home", "release-check", "lib/plan.json", "--allow", "KT-0603R", "--user", "Demo Reviewer <reviewer@example.com>",
+                 "--reason", "an 0805 land on purpose")                            # a person says so: released
+        assert r.returncode == 0, r.stdout + r.stderr
 
 
 # ------------------------------------------------------------------ T042: part approve released an unreadable .kicad_mod
