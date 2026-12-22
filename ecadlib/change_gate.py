@@ -41,7 +41,7 @@ from pathlib import Path
 from . import change_diff as CD, fingerprint as FP, ledger as LG
 from .holds import CHANGE_HOLD
 from . import __version__
-from .cliutil import shell_word
+from .cliutil import part_cmd, shell_word
 
 ACTIONS = ("pass", "warn", "hold")
 POLICY = {"identity": "hold", "electrical": "hold", "geometry_major": "hold", "geometry_minor": "warn", "cosmetic": "pass",
@@ -1305,9 +1305,10 @@ def publish_guard(plan, items, target, rules=None, user=None, log=None, base=Non
     if log is None:
         def log(m, *a, **k):
             import sys
-            held = m.split()[2] if m.startswith("  change hold") and len(m.split()) > 2 else None
-            print(m + (f"\n    held for approval; the released revision is published (ecadlib part show {plan} {held})"
+            held = next((n for n in names if m.startswith(f"  change hold  {n:<28} ")), None)
+            print(m + (f"\n    held for approval; the released revision is published ({part_cmd('show', plan, held)})"
                        if held else ""), file=sys.stderr)
+        names = [it["name"] for it in items]
     g = Guard(folder, "hand-edit", rules=rules, user=user, log=log, base=base or folder)
     try:                                       # under the library lock: parallel publishers settle one at a time
         g.hold_lock()
@@ -1590,7 +1591,7 @@ def _guarded_rewrite(g, fn, mpath, mdir, plan, folder, items, extra, old_man):
         it = next(i for i in every if i["name"] == r["part"])
         for p in g._paths(it):
             held[p] = (f"held: change to released {r['part']} r{r['revision']} ({r['summary']}); "
-                       f"ecadlib part show {plan or folder} {r['part']}")
+                       + part_cmd("show", plan or folder, r["part"]))
     if held and mpath.is_file():               # the manifest goes back for the held files: still "changed" upstream
         man = json.loads(mpath.read_text(encoding="utf-8"))
         for r in rows:                         # an approval writes the new entries (ecadlib part approve)

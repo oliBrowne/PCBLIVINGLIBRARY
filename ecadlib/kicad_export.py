@@ -47,6 +47,7 @@ from pathlib import Path
 
 from . import altium_lib as AL, easyeda_convert as EC, footprint_check as FC, fsutil, kicad_import as K, providers as P, \
     release_check as RC, sexpr
+from .cliutil import part_cmd
 from .httpcache import CachedHTTP
 from .sexpr import Q
 
@@ -1276,7 +1277,7 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
         why = refused[k][len("refused: "):]
         rep["skipped"].append({"part": k, "why": f"held: change control: {why}",
                                "says": [{"code": "ledger_damaged", "text": f"Its release history is damaged: {why}",
-                                         "fix": f"ecadlib part history {plan} {k}"}]})
+                                         "fix": part_cmd("history", plan, k)}]})
         rep["warnings"].append(f"{k}: not exported, its ledger history is damaged ({why}); the rest of the library is")
     kpins = {}                                 # part -> KiCad-only pin details of a reused symbol (publish line)
     report = out / "kicad_export.json"
@@ -1730,7 +1731,7 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
                     "it has no released revision; --include-held exported the held version anyway"
                     if it["name"] in shipped else "it has no released revision, so it is not exported")
             rep["warnings"].append(f"{it['name']}: a change is held for approval ({ch.get('summary')}); {kept} "
-                                   f"(ecadlib part show {plan} {it['name']})")
+                                   f"({part_cmd('show', plan, it['name'])})")
     exported = {r["part"] for r in rep["parts"] if r.get("symbol") or r.get("footprint")}
     CG.record_publish(plan_dir, items, f"kicad:{CG.project_key(plan_dir, out)}", ok=lambda it: it["name"] in exported,
                       detail=lambda it: {"ksym": kpins[it["name"]]} if it["name"] in kpins else {})

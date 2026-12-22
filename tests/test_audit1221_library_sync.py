@@ -812,3 +812,62 @@ def test_x7_two_approvals_still_need_two_people(tmp_path):
         assert "approved this change already" in str(e), e
     [r] = CC.approve(d / "plan.json", ["RES-0603-10k"], who="Bob <bob@example.com>")
     assert r["result"] == "released" and r["approvals"] == 2, r
+
+
+# ---------------------------------------------------------------- X11: the commands it prints work for every part name
+def _held_change(d, name):
+    """A released part of this name whose value is changed in the plan, and what the sync that held the change printed."""
+    _models(d)
+    plan = _plan(d, [CAP(), dict(RES(), name=name)])
+    S.sync(plan, d / "lib")
+    items = json.loads(plan.read_text())
+    next(p for p in items[1]["parameters"] if p["name"] == "Value")["value"] = "22k"
+    plan.write_text(json.dumps(items))
+    return plan, _cli(S.main, plan, "--to", d / "lib")[1]
+
+
+def _run(line):
+    """An `ecadlib part ...` command as printed, run word for word as a shell would split it."""
+    import shlex
+    from ecadlib import change_cli as CC
+    return _cli(CC.main, *shlex.split(line)[2:])
+
+
+@lite
+def test_x11_the_printed_commands_work_for_every_part_name(tmp_path):
+    import re
+    for n, name in enumerate(("RES-0603-10k", "MAX232CPE+", "A:B-1", "LM358@NOPB", "CAP 10uF 0603", "a  two blanks", "-X7R",
+                              "SM04B-SRSS-TB(LF)(SN)")):
+        d = tmp_path / f"{n} it's here"                                       # (a folder that needs quoting too)
+        d.mkdir()
+        plan, said = _held_change(d, name)
+        [show] = re.findall(r"\((ecadlib part show .*)\)$", said, re.M)
+        code, text = _run(show)
+        assert code in (None, 0) and "from 10k to 22k" in text, (name, show, text)
+        [diff], [approve] = re.findall(r"(ecadlib part diff .*)$", text, re.M), re.findall(r"(ecadlib part approve .*)$", text, re.M)
+        code, text = _run(diff)
+        assert code in (None, 0) and "from 10k to 22k" in text, (name, diff, text)
+        code, text = _run(approve)
+        assert code in (None, 0) and "released" in text, (name, approve, text)
+
+
+@lite
+def test_x11_a_version_is_read_by_the_whole_part_name_first(tmp_path):
+    from ecadlib import change_cli as CC, change_gate as CG
+    d = tmp_path
+    _models(d)
+    names = ["LM358", "LM358@NOPB", "A:B-1", "MAX232CPE+"]
+    plan = _plan(d, [dict(RES(), name=n, parameters=RES(**{"Manufacturer Part Number": f"M{i}"})["parameters"]) for i, n in enumerate(names)])
+    S.sync(plan, d / "lib")
+    for n in names:
+        assert CC.version(f"{plan}:{n}")[0] == f"{n} now" and CC.version(n, plan)[0] == f"{n} now", n
+        assert CC.version(f"{d}:{n}@1")[0] == f"{n}@1" and CC.version(f"{n}@head", plan)[0] == f"{n}@1", n
+    both = f"{d / 'models/SchLib/Resistor.SchLib'}+{d / 'models/PcbLib/R_0603_1608Metric.PcbLib'}"      # files joined with "+"
+    assert CC.version(both)[1]["hashes"]["gid"] and CC.version(both)[0] == both
+    for spec, why in ((f"{plan}:NOPE", "not a part of this plan"), (f"{plan}:LM358@7", "no revision 7"), ("LM358@1", "which library"),
+                      (f"{plan}:LM358@x", "no revision x"), (f"{plan}:", "PLAN:PART")):
+        try:
+            CC.version(spec)
+            raise AssertionError(f"{spec} was read")
+        except (CG.ChangeError, ValueError) as e:
+            assert why in str(e), (spec, e)
