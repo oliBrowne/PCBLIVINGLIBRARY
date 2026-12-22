@@ -17,6 +17,14 @@ a minor release may change command-line options and file formats.
 - A part read from a datasheet PDF your assistant handed over (`put_datasheet`, or a file it saved) waits for you to
   check the PDF, unless ecadlib downloaded it itself from the part's own link or its maker's site.
 
+### Fixed
+
+- A right read of a part whose exposed pad is marked Do Not Connect (LTC2942-1) is no longer called incomplete for the
+  pin the symbol leaves out on purpose: it asked for another read, which costs money with an API key. A pad named for a
+  net (GND, VSS, VOUT) keeps its symbol pin even when the read types it no-connect.
+- A DIP read that says it could not read a pin ("pin 6 omitted: could not read its name") is no longer taken for a DIP
+  with that place left out: it stays a failed read.
+
 ## [0.4.2] - 2026-12-21
 
 The first release since 0.4.1, with four weeks of work from `main` (150 changes merged, PRs #281 to #441). It is
