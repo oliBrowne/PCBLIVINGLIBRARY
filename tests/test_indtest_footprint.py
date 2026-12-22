@@ -17,7 +17,7 @@ BALLPAD = re.compile(r'(\(pad "[A-Z]{1,2}\d+" smd \w+ \(at )(-?[\d.]+) (-?[\d.]+
 
 def _cli(args, cwd):
     env = {k: v for k, v in os.environ.items() if not k.startswith("ANTHROPIC_")}
-    env.update(PYTHONPATH=str(ROOT), ECADLIB_HOME=str(Path(cwd) / "home"), HTTPS_PROXY="http://127.0.0.1:9",
+    env.update(PYTHONPATH=os.pathsep.join([str(ROOT), os.environ["PYTHONPATH"]]), ECADLIB_HOME=str(Path(cwd) / "home"), HTTPS_PROXY="http://127.0.0.1:9",
                HTTP_PROXY="http://127.0.0.1:9")
     return subprocess.run([sys.executable, "-m", "ecadlib", *args], cwd=cwd, env=env, capture_output=True, text=True,
                           timeout=300)

@@ -15,7 +15,7 @@ PADS = '''(footprint "{n}" (layer "F.Cu")
 def cli(*args, cwd=None, home=None):
     """Run `python -m ecadlib` with this repo on the path -> CompletedProcess."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("ANTHROPIC_")}
-    env.update(PYTHONPATH=str(ROOT), NO_COLOR="1", HTTPS_PROXY="http://127.0.0.1:9", HTTP_PROXY="http://127.0.0.1:9")
+    env.update(PYTHONPATH=os.pathsep.join([str(ROOT), os.environ["PYTHONPATH"]]), NO_COLOR="1", HTTPS_PROXY="http://127.0.0.1:9", HTTP_PROXY="http://127.0.0.1:9")
     if home:
         env["ECADLIB_HOME"] = str(home)
     return subprocess.run([sys.executable, "-m", "ecadlib", *map(str, args)], cwd=cwd, env=env, capture_output=True,

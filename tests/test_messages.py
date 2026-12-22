@@ -103,6 +103,9 @@ EXAMPLES = {
     "datasheet.active_low_bar": "pin names the datasheet prints with a bar over them, marked active low: SHDN, CHRG",
     "datasheet.dip_holes": "DIP holes: the datasheet prints no hole size, so KiCad's DIP hole and pad (0.8 mm / 1.6 mm) were "
                            "used in place of the read's; check the maker's recommended hole",
+    "datasheet.land_in_notes": "footprint: the datasheet read gives the maker's recommended land in its notes only "
+                               '("Recommended land (page 11): pads 0.8 x 1.0, 6.5 mm between rows."); compare any '
+                               "footprint used here with that land",
     "datasheet.maker_land_kept_standard": "maker land: the datasheet prints its own land, but a second read did not confirm "
                                           "it pad by pad (it gave no pad to compare); the standard land "
                                           "Package_TO_SOT_SMD:SOT-23 is used",
@@ -421,7 +424,7 @@ def test_every_parity_field_has_a_specific_code():
 
 
 NOTE_SITES = {   # file -> number of places that append a review / verify note (each has an EXAMPLES entry above)
-    "librarian.py": 45, "datasheet.py": 12,
+    "librarian.py": 46, "datasheet.py": 12,
 }
 
 

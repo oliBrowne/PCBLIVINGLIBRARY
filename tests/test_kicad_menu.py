@@ -97,8 +97,9 @@ def test_toolbar_icon_is_a_png():
 def test_cli_check_bom_for_the_schematic_editor():
     d = _project()
     import contextlib, io
-    out = io.StringIO()
-    with contextlib.redirect_stdout(out):
+    from unittest import mock
+    out, config = io.StringIO(), KM.config
+    with contextlib.redirect_stdout(out), mock.patch.object(KM, "config", lambda p: config(p, offline=True)):
         assert KM.main(["check-bom", str(d / "board.kicad_sch"), "out.csv", "--no-open", "--json"]) == 0
     assert json.loads(out.getvalue())["lines"] == 5
 

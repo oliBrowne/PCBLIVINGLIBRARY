@@ -330,10 +330,7 @@ def test_missing_api_key():
 
 
 def test_pages_trim():
-    try:
-        import pypdf
-    except ImportError:
-        return
+    import pypdf
     w = pypdf.PdfWriter()
     for _ in range(3):
         w.add_blank_page(612, 792)
