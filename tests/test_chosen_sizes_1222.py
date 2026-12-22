@@ -131,6 +131,10 @@ def test_a_printed_hole_stays_the_makers_when_only_the_pad_was_chosen():
                  "The drawing prints a {h} mm hole and the {p} mm pad was chosen.",
                  "The {p} mm pad copper was chosen to suit the {h} mm hole.",
                  "The {p} mm pad copper was chosen so the {h} mm hole keeps its ring.",
+                 "Drill {h} mm (page 4) and pad {p} mm (design choice).",
+                 "Hole {h} mm (drawing) and pad {p} mm (chosen).",
+                 "Hole {h} mm and pad {p} mm chosen here; the drawing dimensions the holes as {h} mm.",
+                 "Hole {h} mm and pad {p} mm chosen here; the hole is the datasheet's.",
                  "{h} mm holes and chosen {p} mm pads."):
         what, spec, _ = told(gufp(), note.format(h=1.8, p=2.4))          # KiCad's GUFP hole is 1.39: released with it
         assert what == "copper" and SP.bridge_rescue(spec, THREE_PHASE)[0] is None, note

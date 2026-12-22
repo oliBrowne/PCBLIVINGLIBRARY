@@ -2277,7 +2277,8 @@ CHOSEN = re.compile(r"\bdesign choices?\b|\bchosen\b|\bassum(?:ed|ptions?)\b|\bt
 PRINTED = re.compile(r"\b(?:printed|dimensioned|given|shown|specified|stated|gives|prints|shows|specifies|states)\b|"
                      r"\brecommended\s+(?:finished\s+)?(?:holes?|drills?|pads?|land|layout|PCB|footprint)\b|"
                      r"\b(?:datasheet|drawing|maker|manufacturer)'s\b|\b(?:per|from|in|on)\s+(?:[^\s,]+\s+){0,4}?"
-                     r"(?:drawing|layout|land pattern|datasheet|data sheet|fig(?:ure)?|page)\b", re.I)
+                     r"(?:drawing|layout|land pattern|datasheet|data sheet|fig(?:ure)?|page)\b|"
+                     r"\bpages?\s*\d|\((?:drawing|layout|datasheet)\)|\b(?:drawing|layout|datasheet) dimensions\b", re.I)
 _NOT = re.compile(r"\b(?:no|not|never|nor|neither|without|cannot)\b|n't\b", re.I)
 _WHY = re.compile(r"\b(?:based on|following|derived from|because|since)\b", re.I)      # "chosen, based on the drawing's lead"
 _HOLE = re.compile(r"\b(?:drills?|holes?)\b", re.I)
@@ -2349,8 +2350,8 @@ def _note_clauses(note):
 
 def _note_sizes(spec, notes):
     """What the notes say of a through-hole read's sizes -> (the table's holes said chosen, its copper said chosen, every
-    hole said printed for the leads), in mm. A size said printed anywhere is printed; "hole sizes" with no number is
-    every hole of the table."""
+    hole said printed for the leads), in mm. A size said printed anywhere is printed; "hole sizes" with no number, or
+    "the hole is the drawing's", is every hole of the table."""
     got = _tht_layout(spec) if spec.get("pad_table") and spec.get("package_type") in DRAWN_TABLE else None
     pins = got[0] if got else []
     table = {"hole": {round(float(v), 3) for p in pins for v in p.get("drill") or () if v},
@@ -2367,7 +2368,8 @@ def _note_sizes(spec, notes):
             hit = {x for x in table[k] if any(abs(x - y) <= 0.005 for y in nums)}
             if verdict == "chosen" and other:
                 continue
-            said[k, verdict] |= hit or (table[k] if not nums and sizes.search(t) and not other else set())
+            whole = sizes.search(t) or k == "hole" and verdict == "printed"      # ("the hole is the drawing's")
+            said[k, verdict] |= hit or (table[k] if not nums and whole and not other else set())
             if k == "hole" and verdict == "printed" and not other:
                 noted |= nums
     return said["hole", "chosen"] - said["hole", "printed"], said["copper", "chosen"] - said["copper", "printed"], noted
