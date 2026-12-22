@@ -95,10 +95,11 @@ def test_a_multiplier_word_is_compared_with_the_part_number(tmp_path):
 TWO_VALUES = [("R", v) for v in (
     "120, 10k, 80", "10k/12k 1%", "10k -> 22k", "10k => 22k", "10k was 22k", "10k change to 22k", "10k or 12k", "10k/20k",
     "22R, 22R, 10K", "0-10K", "5k-500k", "100, 220", "100 or 220", "10k, 22", "100/220", "R47, R10", "10 kOm / 1 Meg", "10k 0603 22k",
-    "100 220", "100\n220", "4 7", "100-220", "10k–22k", "10k→22k", "10k..22k", "10k<22k", "10k,22,47", "120,10k,80", "10k?22k", "10k, 10", "10k,1", "100, 10", "100 or 10", "120,10k", "10,22", "4,7001k 1%", "100+220")] + [
+    "100 220", "100\n220", "4 7", "100-220", "10k–22k", "10k→22k", "10k..22k", "10k<22k", "10k,22,47", "120,10k,80", "10k?22k", "10k, 10", "10k,1", "100, 10", "100 or 10", "120,10k", "10,22", "4,7001k 1%", "100+220",
+    "10k 47k", "10k/47k", "10k or 47k", "10k; 47k", "10k (47k)", "47k was 10k", "10k|47k")] + [
     ("C", v) for v in ("10nF, 1uF, 100nF", "5pF-100pF", "5pF-100pF;optional", "5-100pF", "100n (1u)", "100nF or 1uF", "2pF~6pF",
                        "1u or 4u7 for adjustable version", "90 pF (Rev 1.1: 12-18 pF)", "4 7uF", "100N, 1U", "10, 22",
-                       "4.7pF, 0.5pF", "10nF 0.5nF", "100pF 0.5pF", "100n–1u", "100n→1u", "104/103", "104, 103", "0.1 0.01", "100n\n1u", "100,10n", "120,22nF/50V")] + [
+                       "4.7pF, 0.5pF", "10nF 0.5nF", "100pF 0.5pF", "100n–1u", "100n→1u", "104/103", "104, 103", "0.1 0.01", "100n\n1u", "100,10n", "120,22nF/50V", "1uF/10uF", "1uF 100nF 16V")] + [
     ("L", v) for v in ("10uH/22uH", "10uH -> 4.7uH", "600R@100MHz, 120R@100MHz", "10uH→22uH", "10uH–22uH")]
 ONE_VALUE = [("R", v) for v in (
     "4k7 1%", "0R (jumper)", "10k 0603", "0603 10k", "10K 5% .1W 0603", "4K7 1 0402", "33R 1 0402", "RES 10K OHM 1% 1/10W 0603",
@@ -385,8 +386,9 @@ def test_the_unit_in_a_column_of_its_own_holds_the_number(tmp_path):
             assert one(head, unit) == ("held", True), (head, unit)
     for head, unit in [("Einheit", "kOhm"), ("UOM", "kOhm"), ("Einheit", "k"), ("Unité", "k"), ("单位", "k"), ("U/M", "K"), ("Prefix", "k"), ("Whatever", "KOHM"), ("Notes 2", "k Ohm"), ("x", "kilo-ohm")]:
         assert one(head, unit) == ("held", True), (head, unit)
-    for head, unit in [("Einheit", "nF"), ("UOM", "PF"), ("Multiplier", "u")]:
+    for head, unit in [("Einheit", "nF"), ("UOM", "PF"), ("Multiplier", "u"), ("Unit", "nF"), ("Units", "nF"), ("Multiplier", "nF")]:
         assert one(head, unit, "100", "C1") == ("held", True), (head, unit)
+    assert one("Multiplier", "k", "4.7") == one("Units", "k", "4.7") == ("held", True)
     # ohms, a unit of another thing, a value that says its own unit, and one-letter or two-letter codes of other columns
     for head, unit, value in [("Unit", "Ohm", "10"), ("Unit", "pcs", "10"), ("Unit", "", "10"), ("UOM", "EA", "10"), ("Einheit", "Ohm", "10"), ("UOM", "kOhm", "10k"), ("Unit", "pcs", "10k"),
                               ("Tol", "K", "10"), ("RoHS", "n", "10"), ("Side", "F", "10"), ("Voltage Unit", "V", "10")]:
