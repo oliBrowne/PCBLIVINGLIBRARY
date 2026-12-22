@@ -4158,7 +4158,7 @@ class Run:
             st["found"]["datasheet_description"] = (said, DS_DESC_SOURCE)
         res = self.series_land_agrees(st, res, job)   # the read's land, checked against KiCad's land for its series
         self.kicad_land_confirmed(st, res)            # a KiCad land picked by name, checked against the read's land
-        st["two_reads_only"] = not pads_proved_elsewhere(st, cc)
+        st["two_reads_only"] = not pads_proved_elsewhere(st, res.get("cross_check"))
         drawn = {}
         checked = read_confirmed(res, job, got, drawn=lambda: drawn.setdefault("v", self.drawn_pins(st, res, job)),
                                  plain=self.plain_symbol(st, res, job, got) if PLAIN_SYMBOL_RELEASE else None)
