@@ -113,3 +113,97 @@ def test_a_finished_bead_keeps_the_link_to_the_symbol_it_was_built_with(tmp_path
     again = _run(tmp_path, monkeypatch, line)["XB1"]
     assert (again["status"], again["symbol"]["ref"], again["symbol"]["file"]) == ("ready", "Inductor", old["symbol"]["file"])
     assert not again.get("change"), again["change"]          # no rename to approve that its file does not have
+
+
+# ---- what is kept of an answer
+class _Reply:
+    ok, headers = True, {}
+
+    def __init__(self, text, status=200):
+        self.text, self.status_code = text, status
+
+
+def _asked_twice(folder, url, first, second):
+    """(the first get was good, the second one's text) for two gets of one URL whose answers are first and second: the
+    second is the first again when the cache kept it."""
+    from ecadlib.httpcache import CachedHTTP
+    http, answers = CachedHTTP(folder, min_interval=0), [_Reply(first), _Reply(second)]
+    http.s.request = lambda *a, **k: answers.pop(0)
+    return http.get(url).ok, http.get(url).text
+
+
+@lite
+def test_a_broken_answer_is_not_kept_for_a_week(tmp_path):
+    raw = "https://gitlab.com/kicad/libraries/kicad-footprints/-/raw/master/R.pretty/"
+    part = '{"Product": {"ManufacturerProductNumber": "SS34"}}'
+    land = '(footprint "R_0603"\n  (descr "a \\"(\\" in a name")\n  (pad "1" smd rect (at 0 0) (size 1 1)))\n'
+    step = "ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n"
+    n = 0
+    for url, whole, broken in (("https://api.digikey.com/products/v4/search/SS34/productdetails", part, (part[:30], "null", "", "[1, 2")),
+                               ("https://wmsc.lcsc.com/ftps/wm/product/detail?productCode=C1", part, (part[:30], "null", "")),
+                               (raw + "R_0603.kicad_mod", land, (land[:60], land[:-3], "", "version https://git-lfs")),
+                               (raw + "R_0603.step", step, (step[:40], "")),
+                               ("https://modules.easyeda.com/key/0a1b", step, (step[:40], ""))):
+        for text in broken:
+            n += 1
+            assert _asked_twice(tmp_path / f"c{n}", url, text, whole) == (False, whole), (url, text)
+        n += 1
+        assert _asked_twice(tmp_path / f"c{n}", url, whole, "never asked for") == (True, whole), url    # a whole one is kept
+    page = "<html>a maker's page, cut or not: nobody can tell"
+    assert _asked_twice(tmp_path / "page", "https://www.example.com/part/X", page, "never asked for") == (True, page)
+    assert _asked_twice(tmp_path / "empty", "https://gitlab.com/api/v4/projects/1/repository/tree?page=9", "[]", "x") == (True, "[]")
+
+
+@lite
+def test_a_broken_answer_an_older_version_kept_is_not_served(tmp_path):
+    import json
+    from ecadlib.httpcache import CachedHTTP
+    url, http = "https://easyeda.com/api/products/C1/components", CachedHTTP(tmp_path, min_interval=0)
+    (tmp_path / f"{http._key('GET', url, None)}.json").write_text(json.dumps({"url": url, "status": 200, "text": '{"result": {"da'}))
+    http.s.request = lambda *a, **k: _Reply('{"result": {}}')
+    assert http.get(url).text == '{"result": {}}'
+
+
+@lite
+def test_an_endless_or_hanging_answer_is_given_up(tmp_path, monkeypatch):
+    """A local server: whole answers are read as before; one that never ends or drips a byte now and then is an error of
+    its own, and nothing of it is kept."""
+    import http.server
+    import threading
+    import time
+    from ecadlib import httpcache as HC
+    stop = threading.Event()
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            try:
+                if "whole" in self.path:
+                    self.wfile.write(("Ω" * 70000).encode())
+                while not stop.is_set() and "whole" not in self.path:
+                    self.wfile.write(b"x" * (1 << 16) if "endless" in self.path else b"x")
+                    self.wfile.flush()
+                    time.sleep(0 if "endless" in self.path else 0.05)
+            except OSError:                          # the client hung up
+                pass
+
+        def log_message(self, *a):
+            pass
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        client, base = HC.CachedHTTP(tmp_path, min_interval=0), f"http://127.0.0.1:{srv.server_port}"
+        client.s.trust_env = False
+        assert client.get(base + "/whole.txt").ok and client.get(base + "/whole.txt").from_cache
+        monkeypatch.setattr(HC, "ANSWER_BYTES", 1 << 20)
+        big = client.get(base + "/endless")
+        assert not big.ok and "larger than 1 MB" in big.error, big.error
+        monkeypatch.setattr(HC, "ANSWER_SECONDS", 1)
+        t = time.monotonic()
+        slow = client.get(base + "/drip")
+        assert not slow.ok and "did not end within 1 s" in slow.error and time.monotonic() - t < 10, slow.error
+        assert len(list(tmp_path.glob("*.json"))) == 1
+    finally:
+        stop.set()
+        srv.shutdown()
