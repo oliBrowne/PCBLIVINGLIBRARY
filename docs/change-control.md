@@ -255,15 +255,16 @@ the change is matched on what its stored fingerprint recorded.
   names. A folder without `kicad_export.json` is refused too. Package the plan.json, or export again. A KiCad folder
   ecadlib did not export is packaged with `--unchecked`. The output and the package's NOTICE.txt then say that it was
   not checked against any released revision. A folder kicad-export wrote is always checked.
-- **altium-pkg from a folder**: when the folder belongs to an ecadlib library (a `plan.json` in it or up to two
-  folders above, or an earlier `altium_pkg.json` naming it), the library is settled first. Every .SchLib or .PcbLib
-  in the folder that is a copy of a released part's file must still be that part (the same bytes, or nothing more
-  than cosmetic changes); otherwise it is refused, naming the part and the change. Then only files a released part uses
-  are packaged: a held part's libraries, and any no part of the plan uses, are left out and listed with the reason. A
-  librarian run's own folder is packaged exactly as its `plan.json`. A folder of ecadlib-made files
-  (a DbLib sync record, `.ecadbuild` or `.ecadstate` files) whose library is not known, such as a plain copy of a
-  library's `models/`, is refused. Name the library with `--plan PLAN`, or pass `--unchecked` to package the files as
-  they are; the output and ALTIUM_README.txt then say that they were not checked.
+- **altium-pkg from a folder**: a librarian run's folder, its `models/` or a package made from it means the run's
+  `plan.json`: that plan is packaged, so a held part's libraries, an edited copy and a library no part uses stay out, and
+  what stayed out is listed with the reason. A folder that has a run's files among others is refused, naming the run's
+  plan. A folder of ecadlib-made files (a DbLib sync record, `.ecadbuild` or `.ecadstate` files) whose library is not
+  known, such as a plain copy of a library's `models/`, is refused too. Name its plan with `--plan PLAN` (that plan is
+  then packaged), or pass `--unchecked` to package the files as they are; the output and ALTIUM_README.txt then say that
+  they were not checked.
+- **A second plan in a run's folder**: a copy of `plan.json` under another name, or an `altium365 plan` saved there, is
+  refused by every publisher when its parts use the run's files, because only `plan.json` has what was held or rejected
+  since. `altium365 plan -o` and `altium365 push -o` do not write over a librarian's plan.
 - **kicad-export exit code**: 1 while any change is held (the library on disk then differs from what was exported),
   with `ecadlib part status` as the next step. With `--include-held`, a held part with no released revision says
   "--include-held exported the held version anyway".

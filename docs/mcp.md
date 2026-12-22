@@ -327,7 +327,7 @@ The agent sees each tool's full description; this is the short version. "Core" m
 | `datasheet_batch` | Read every missing part's datasheet with your API key in one half-price batch | writes in the workspace |  |
 | `cross_checks` | Which datasheet-read parts of a BOM's plan were cross-checked against a second source | changes nothing |  |
 | `library_parts` | A BOM's library part by part in plain words: ready, held or awaiting sign-off | changes nothing | yes |
-| `build_altium_models` | Write Altium .PcbLib files for the ready parts' footprints found in the KiCad libraries (after `librarian_run`) | writes in the workspace |  |
+| `build_altium_models` | Write Altium .PcbLib files for the ready parts' footprints found in the KiCad libraries (after `librarian_run`): loose files to look at, the parts themselves go with `export_altium_dblib` or `altium365_push` | writes in the workspace |  |
 | `altium365_plan` | Plan an Altium 365 release for a BOM the librarian has run for | changes nothing | yes |
 | `altium365_push` | Release a BOM's ready parts into an Altium 365 workspace and update parameters of parts already there | may overwrite, or change something outside the workspace | yes |
 | `upkeep_run` | Library upkeep: lifecycle, KiCad upstream changes, Altium 365 drift | may overwrite, or change something outside the workspace |  |

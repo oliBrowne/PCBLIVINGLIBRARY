@@ -252,7 +252,7 @@ python3 -m ecadlib.bom_triage examples/sample_bom.csv --lib examples/kicad_lib -
 export SOURCE_DATE_EPOCH=1791936000                         # reproducible PcbLib dates
 python3 -m ecadlib.altium_lib pcblib ecadlib/package_specs/*.json -o out/altium_models/PcbLib
 python3 -m ecadlib.altium_lib schlib examples/symbols/*.json -o out/altium_models/SchLib
-python3 -m ecadlib.altium365 plan examples/sample_bom.csv --triage out/triage_sample_bom.csv --models out/altium_models --unchecked -o out/altium365/plan.json
+python3 -m ecadlib.altium365 plan examples/sample_bom.csv --triage out/triage_sample_bom.csv --models out/altium_models -o out/altium365/plan.json
 python3 -m ecadlib.altium365 push out/altium365/plan.json --workspace https://example.365.altium.com --dry-run -o out/altium365/push_dry_run.json
 ```
 
