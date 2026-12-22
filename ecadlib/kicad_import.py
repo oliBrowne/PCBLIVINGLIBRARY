@@ -316,6 +316,7 @@ def convert_footprint(text, name=None, source="", notes=None, license_=""):
 
 
 def _convert_footprint(text, name=None, source="", notes=None, license_=""):
+    from .fingerprint import _k_cu_inside, _k_hidden, _k_layers
     notes = [] if notes is None else notes
     t = inherit_margins(sexpr.parse(text))
     descr = (sexpr.first(t, "descr") or ["", ""])[1]
@@ -328,12 +329,16 @@ def _convert_footprint(text, name=None, source="", notes=None, license_=""):
     skipped = {}
     for kind in ("fp_line", "fp_rect", "fp_poly", "fp_circle", "fp_arc"):
         for g in sexpr.find(t, kind):
-            ln = (sexpr.first(g, "layer") or [None, None])[1]
-            layer = LAYERS.get(ln)
-            if layer is None:
-                skipped[ln] = skipped.get(ln, 0) + 1
+            on = _k_layers(g)                 # KiCad 9 writes one shape on copper and mask as (layers "F.Cu" "F.Mask")
+            if len(on) != 1 or on[0] not in LAYERS:
+                for ln in on or [None]:
+                    skipped[ln] = skipped.get(ln, 0) + 1
                 continue
-            _graphic(fp, kind, g, layer, notes)
+            _graphic(fp, kind, g, LAYERS[on[0]], notes)
+    for g in (g for g in t[2:] if isinstance(g, list) and g and g[0] in NEVER_COPPER):
+        for ln in [] if sexpr.first(g, "keepout") or _k_hidden(g) or g[2:3] == [""] else _k_cu_inside(g):
+            ln = f"{g[0].removeprefix('fp_').replace('_', ' ')} on {ln}"
+            skipped[ln] = skipped.get(ln, 0) + 1
     if skipped:
         notes.append(LOST_NOTE + ", ".join(f"{k} x{v}" for k, v in sorted(skipped.items(), key=str)))
     _zones(fp, t, notes)
@@ -342,7 +347,7 @@ def _convert_footprint(text, name=None, source="", notes=None, license_=""):
         des = next((t[6] for t in fp["texts"] if t[0] == ".Designator"), None)
         notes.append(f"Reference -> .Designator ({'Top Overlay' if des == AL.TOP_OVERLAY else 'Mechanical 13'}), Value -> .Comment (Mechanical 13)"
                      + (", ${REFERENCE} on F.Fab -> .Designator (Mechanical 13)" if any(AL._fab_ref(g) for g in sexpr.find(t, "fp_text")) else ""))
-    for k in ("fp_text", "fp_text_box", "dimension", "image"):
+    for k in ("fp_text", "fp_text_box", "fp_curve", "dimension", "image"):
         n = len([g for g in sexpr.find(t, k) if k != "fp_text" or g[1] not in AL.KTEXT and not AL._fab_ref(g)])
         if n:
             notes.append(f"{n} {'user ' if k == 'fp_text' else ''}{k} not converted")
@@ -350,10 +355,12 @@ def _convert_footprint(text, name=None, source="", notes=None, license_=""):
 
 
 LOST_NOTE = "graphics on unmapped layers dropped: "
+# what can be copper in a KiCad footprint and is never written to Altium as copper
+NEVER_COPPER = ("fp_curve", "fp_text", "fp_text_box", "property", "zone", "dimension", "image", "table", "barcode")
 
 
 def lost_copper(notes):
-    """The copper graphics convert_footprint dropped (B.Cu, inner copper: no Altium layer for them) -> ["B.Cu x2", ...]."""
+    """The copper convert_footprint dropped (B.Cu, inner copper, a text on copper) -> ["B.Cu x2", "text on F.Cu x1", ...]."""
     return [x for n in notes if str(n).startswith(LOST_NOTE) for x in str(n)[len(LOST_NOTE):].split(", ") if ".Cu" in x]
 
 

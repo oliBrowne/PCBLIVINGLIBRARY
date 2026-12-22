@@ -726,6 +726,31 @@ def test_the_paste_a_pad_gets_is_compared_not_how_it_is_written(tmp_path):
     assert worst(split(2, 0.9), split(0, 0))[0] == ["geometry-major"] * 2
 
 
+@lite
+def test_copper_that_is_not_written_to_altium_holds_the_part(tmp_path):
+    font, line = "(effects (font (size 1 1) (thickness 0.2)))", "(stroke (width 0.2) (type solid))"
+    square = "(pts (xy -1 1) (xy 1 1) (xy 1 3) (xy -1 3))"
+    drawn = {"text": f'(fp_text user "ANT" (at 0 2) (layer "%s") {font})', "curve": f'(fp_curve {square} {line} (layer "%s"))',
+             "property": f'(property "Reference" "REF**" (at 0 2) (layer "%s") {font})',
+             "zone": f'(zone (net 0) (net_name "") (layer "%s") (hatch edge 0.5) (fill yes) (polygon {square}))'}
+    free = [f'(property "Datasheet" "x" (at 0 2) (layer "F.Cu") (hide yes) {font})', f'(property "Sim" "" (at 0 2) (layer "F.Cu") {font})',
+            f'(zone (net 0) (net_name "") (layer "F.Cu") (hatch edge 0.5) (keepout (tracks not_allowed) (vias not_allowed)) (polygon {square}))']
+
+    def built(item):
+        (tmp_path / "T.kicad_mod").write_text(_fp(*_PINS, item), encoding="utf-8")
+        rep = K.import_part({"footprint": str(tmp_path / "T.kicad_mod"), "height_mm": 1.0}, tmp_path / "out", None, write=False)
+        return rep["ok"], rep.get("error") or ""
+    for what, item in drawn.items():
+        for layer in ("F.Cu", "B.Cu", "In1.Cu"):
+            ok, said = built(item % layer)
+            assert not ok and f"copper not written to the .PcbLib ({what} on {layer} x1)" in said, (what, layer, said)
+        assert built(item % "F.Fab") == (True, ""), what
+    both = f'(fp_poly {square} (stroke (width 0) (type solid)) (fill solid) (layers "F.Cu" "F.Mask"))'               # as KiCad 9 writes it
+    assert not built(both)[0] and built(both.replace('layers "F.Cu" "F.Mask"', 'layer "F.Cu"'))[0]
+    for item in free:                                                   # hidden, empty, or no copper at all
+        assert built(item) == (True, ""), item
+
+
 # ---------------------------------------------------------------- T15: a ball map that is not the package's is held where the grid can show it
 def _grid(n, names=None, half=False):
     """An n x n ball grid as ecadlib builds it, its balls renamed; half: every second row shifted by half a pitch."""
