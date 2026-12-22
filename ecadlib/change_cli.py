@@ -378,11 +378,12 @@ def _approve(plan, parts, who, comment, role, digests):
         review = check_digest(lg, g, asked, (digests or {}).get(asked)) if digests is not None else None
         people = _people(g)
         first = next((x for x in people if AP.same_person(who, x)), None)
-        if first is not None:                  # name the approval on record: "Ann" and "Аnn" are one person
+        enough = len(people) >= pol["approvers"]    # an approval that was stopped before its release (X7): finish it
+        if first is not None and not enough:   # name the approval on record: "Ann" and "Аnn" are one person
             same = "" if CD.shown(first) == CD.shown(who) else f" ({CD.shown(who)} is the same person)"
             raise CG.ChangeError(f"{g[0]['part']}: {CD.shown(first)} approved this change already{same}"
                                  + (f"; it needs {pol['approvers']} different people" if pol["approvers"] > 1 else ""))
-        final = len(people) + 1 >= pol["approvers"]
+        final = enough or len(people) + 1 >= pol["approvers"]
         warnings = []
         if final:                              # the last approval: the proposed files must pass the release check first
             try:
@@ -405,8 +406,8 @@ def _approve(plan, parts, who, comment, role, digests):
                 prop.setdefault("approvals", []).append({"who": who, "key": key, "when": LG.now(), "comment": comment or "",
                                                          "digest": prop["digest"], **({"review": review} if review else {}),
                                                          **({"role": role} if role else {})})
-            lg.append({"event": "approve", "part": prop["part"], "digest": prop["digest"], "by": who, "base": prop["base"],
-                       **({"review": review} if review else {}), **({"reason": comment} if comment else {})})
+                lg.append({"event": "approve", "part": prop["part"], "digest": prop["digest"], "by": who, "base": prop["base"],
+                           **({"review": review} if review else {}), **({"reason": comment} if comment else {})})
             lg.save_proposal(prop)
         if not final:
             for prop in g:
@@ -416,7 +417,10 @@ def _approve(plan, parts, who, comment, role, digests):
                 out.append({"part": prop["part"], "result": "approval recorded", "approvals": len(people) + 1,
                             "needed": pol["approvers"]})
             continue
-        rows = _apply_group(plan, items, g, who, comment, lg, people + [who])
+        _save(plan, items)                     # the approved version, before the ledger releases it: a stop in between
+        # leaves the change to finish, never the old value as a new change to approve
+        said = comment or next((a["comment"] for p in g for a in p.get("approvals") or [] if a.get("comment")), "")
+        rows = _apply_group(plan, items, g, who, said, lg, people if first is not None else people + [who])
         for r in rows:
             w = [x for x in warnings if x["part"] == r["part"]]
             if w:

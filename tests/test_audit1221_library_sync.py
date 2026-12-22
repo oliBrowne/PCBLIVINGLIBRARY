@@ -743,3 +743,72 @@ def test_x8_two_similar_names_get_a_variable_each(tmp_path):
     put(b, uninstall=True)
     assert set(_table(d)) >= {"acme-parts"} and "acme_parts" not in _table(d) and where(rep["var"]) is None
     assert Path(where("ECADLIB_DIR_ACME_PARTS")) == a.resolve()
+
+
+# ---------------------------------------------------------------- X7: an approval stopped half way
+@lite
+def test_x7_an_approval_stopped_at_any_write_is_finished_by_the_same_person(tmp_path, monkeypatch):
+    from ecadlib import change_cli as CC, ledger as LG
+    ann, n, stops = "Ann Lee <ann@example.com>", 0, []
+    real = LG.Ledger.append
+    while True:
+        n += 1
+        d = tmp_path / str(n)
+        d.mkdir()
+        _models(d)
+        S.sync(_plan(d, [RES()]), d / "lib")
+        changed = json.loads((d / "plan.json").read_text())
+        next(p for p in changed[0]["parameters"] if p["name"] == "Value")["value"] = "22k"
+        (d / "plan.json").write_text(json.dumps(changed))
+        S.sync(d / "plan.json", d / "lib")                                      # another value: held
+        lg = lambda: LG.Ledger(d)
+        assert lg().proposal("RES-0603-10k") and _rows(d / "lib")["RES-0603-10k"][1]["Value"] == "10k"
+        seen = _stop_at(monkeypatch, n)
+
+        def append(self, e, *a, **k):                                           # a ledger line counts as a write too
+            seen["n"] += 1
+            if seen["n"] == n:
+                seen["at"] = f"the {e['event']} line"
+                raise _Stop()
+            return real(self, e, *a, **k)
+        monkeypatch.setattr(LG.Ledger, "append", append)
+        try:
+            CC.approve(d / "plan.json", ["RES-0603-10k"], who=ann, comment="22k on the new board")
+            monkeypatch.undo()
+            break
+        except _Stop:
+            monkeypatch.undo()
+        stops.append(seen["at"])
+        if lg().proposal("RES-0603-10k") and lg().head("RES-0603-10k")["revision"] == 1:
+            [r] = CC.approve(d / "plan.json", ["RES-0603-10k"], who=ann)
+            assert r["result"] == "released" and r["approvals"] == 1, (n, seen["at"], r)
+        out = S.sync(d / "plan.json", d / "lib")
+        head = lg().head("RES-0603-10k")
+        assert head["revision"] == 2 and head["approved_by"] == [ann], (n, seen["at"], head)
+        if seen["at"] == "the release line":                                    # (the approval was on record: its words stay)
+            assert head.get("reason") == "22k on the new board", head
+        assert not lg().proposal("RES-0603-10k"), (n, seen["at"], "the old value is proposed as a new change")
+        assert _rows(d / "lib")["RES-0603-10k"][1]["Value"] == "22k", (n, seen["at"], out["results"])
+    assert {"the approve line", "the release line", "plan.json"} <= set(stops), stops
+
+
+@lite
+def test_x7_two_approvals_still_need_two_people(tmp_path):
+    from ecadlib import change_cli as CC, change_gate as CG
+    d = tmp_path
+    _models(d)
+    (d / "ecadlib.toml").write_text("[change]\napprovers = 2\n")
+    S.sync(_plan(d, [RES()]), d / "lib")
+    changed = json.loads((d / "plan.json").read_text())
+    next(p for p in changed[0]["parameters"] if p["name"] == "Value")["value"] = "22k"
+    (d / "plan.json").write_text(json.dumps(changed))
+    S.sync(d / "plan.json", d / "lib")
+    [r] = CC.approve(d / "plan.json", ["RES-0603-10k"], who="Ann <ann@example.com>")
+    assert r["result"] == "approval recorded" and (r["approvals"], r["needed"]) == (1, 2), r
+    try:
+        CC.approve(d / "plan.json", ["RES-0603-10k"], who="Ann <ann@example.com>")
+        raise AssertionError("one person approved twice")
+    except CG.ChangeError as e:
+        assert "approved this change already" in str(e), e
+    [r] = CC.approve(d / "plan.json", ["RES-0603-10k"], who="Bob <bob@example.com>")
+    assert r["result"] == "released" and r["approvals"] == 2, r

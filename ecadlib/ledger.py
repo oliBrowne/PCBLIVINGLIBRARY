@@ -675,13 +675,20 @@ f"{self.path}:{n}: a broken ledger line ({ex}); nothing was changed",
     def proposal_path(self, part):
         return self.store / "proposed" / f"{safe_name(part)}.json"
 
+    def _open(self, files):
+        """The held changes in these files, without one that the ledger released since (an approval stopped before it
+        took the file away): there is nothing left to approve in it."""
+        props = [json.loads(p.read_text(encoding="utf-8")) for p in files]
+        done = {(e.get("part"), e.get("digest")): e.get("revision") or 0
+                for e in (self.lines() if props else ()) if e.get("event") in RELEASES}
+        return [p for p in props if done.get((p.get("part"), p.get("digest")), 0) <= (p.get("base") or 0)]
+
     def proposal(self, part):
         p = self.proposal_path(part)
-        return json.loads(p.read_text(encoding="utf-8")) if p.is_file() else None
+        return next(iter(self._open([p] if p.is_file() else [])), None)
 
     def proposals(self):
-        d = self.store / "proposed"
-        return [json.loads(p.read_text(encoding="utf-8")) for p in sorted(d.glob("*.json"))] if d.is_dir() else []
+        return self._open(sorted((self.store / "proposed").glob("*.json")))
 
     def save_proposal(self, prop):
         p = self.proposal_path(prop["part"])

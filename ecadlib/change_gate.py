@@ -1133,8 +1133,8 @@ class Guard:
         rid = (it.get("a365") or {}).get("revision") if self.mode == "observe" else None
         if rid:                                # the workspace revision these files are (project check maps it back)
             entry["a365_revision"] = rid
+        old = self.ledger.proposal(it["name"])     # before the line: a change that is released is not waiting any more
         self.ledger.append(entry)
-        old = self.ledger.proposal(it["name"])
         if old and event == "release" and decision != "approved":
             self.ledger.append({"event": "superseded", "part": it["name"], "digest": old.get("digest"), "revision": rev,
                                 "writer": self.writer, "by": entry["by"]})
