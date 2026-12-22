@@ -1044,7 +1044,8 @@ def bridge_rescue(read, pins, said=(), cells=()):
     contributor's choice, not the maker's: the librarian says so in a note, and releases the part like any read
     (Oliver 2026-12-08, "Yes, and release them": KBU4A, GBU4A, DNA40U2200GU)."""
     from . import ds_route as DR
-    if read.get("package_type") not in (None, "", "custom") or read.get("mount") not in (None, "", "tht"):
+    # (a pin header is the reader's word for one row of round leads: KBU4A, live run 2026-12-08)
+    if read.get("package_type") not in (None, "", "custom", "pin_header") or read.get("mount") not in (None, "", "tht"):
         return None, {}, f"the read names a {read.get('package_type') or read.get('mount')} package"
     src = read.get("source") if isinstance(read.get("source"), dict) else {}
     cases = _bridge_case(read.get("name"), read.get("description"), read.get("drawing"), src.get("drawing"))

@@ -2264,6 +2264,74 @@ def holes_unread(spec):
     return _tht_layout(spec) is not None
 
 
+# A size the read chose itself, said only in its notes. Asked to name what the datasheet does not print in unresolved,
+# a model may leave that list empty and write "The 1.6 mm drill and 2.5 x 3.0 mm pads are design choices" instead
+# (Sonnet 5.6, 2026-12-21: all 10 through-hole reads with a chosen size, none with an unresolved entry), and then
+# every check that asks unresolved takes the guess for the maker's number: three Neutrik XLR sockets were built with
+# the model's copper, and KBU4A, GBU4A and UCC1895J missed KiCad's lands for their cases.
+CHOSEN = re.compile(r"\bdesign choices?\b|\bchosen\b|\b(?:is|are|was|were) assumed\b|\btypical values?\b|"
+                    r"\bKiCad[- ]default\b|\bstandard KiCad\b|\bnot (?:a |the )?datasheet(?:'s)? values?\b|\bnot from the (?:datasheet|drawing|maker)\b", re.I)
+CHOSEN_HOLE = re.compile(r"\bdrills?\b|\bholes?\b", re.I)
+CHOSEN_COPPER = re.compile(r"\bpads?\b|\bcopper\b|\bannular\b", re.I)
+# "the 2.6 mm for the 1.6 mm holes", "the datasheet gives only hole sizes", "the drawing gives only the 3x 1.6 mm holes",
+# "hole sizes only": the hole is the drawing's, and only the copper was chosen
+HOLE_PRINTED = re.compile(r"\b(?:gives?|prints?|shows?|dimensions?)\s+(?:only\s+)?(?:the\s+)?(?:[\d.,x\u00d7\u00f8\u03c6]+\s*(?:mm\s+)?)*"
+                          r"(?:finished\s+|mounting\s+)?holes?\b|\bholes?(?:\s+(?:sizes?|diameters?))?\s+only\b", re.I)
+_SENTENCE = re.compile(r"(?<=[.;])\s+(?=[A-Z0-9\u00d8(]|the\b)")
+
+
+def chosen_sizes(spec, notes):
+    """What a through-hole pad table's own notes say the reader chose -> "hole" (the holes, and so the copper round
+    them), "copper" (the pads round printed holes) or None. A sentence counts only when it says a size was chosen and
+    prints that very size of the table: a note about another value, or about nothing in the table, says nothing."""
+    if spec.get("package_type") not in DRAWN_TABLE or not spec.get("pad_table"):
+        return None
+    got = _tht_layout(spec)
+    if not got:
+        return None
+    f = {"in": 25.4, "inch": 25.4, "mil": 0.0254}.get(spec["pad_table"].get("unit", "mm"), 1)   # a note's numbers may
+    both = lambda vals: {round(x, 3) for v in vals for x in (float(v), float(v) / f)}          # be the table's own
+    drills = both(v for p in got[0] for v in p.get("drill") or () if v)
+    copper = both(p[k] for p in got[0] for k in ("w", "h") if not p.get("auto_size"))
+    texts = [str(n) for n in notes or [] if isinstance(n, str)]
+    printed = bool(spec.get("drill")) or any(HOLE_PRINTED.search(t) for t in texts)
+    out = None
+    for t in texts:
+        for part in _SENTENCE.split(t):
+            if not CHOSEN.search(part):
+                continue
+            nums = {round(float(x), 3) for x in re.findall(r"(?<![\d.])\d+(?:\.\d+)?(?![\d.]*\d)", part)}
+            if CHOSEN_HOLE.search(part) and nums & drills and not printed:
+                return "hole"
+            if CHOSEN_COPPER.search(part) and nums & copper:
+                out = "copper"
+    return out
+
+
+def drop_chosen(spec, notes, review):
+    """Take the sizes the read says it chose (chosen_sizes) for what they are, not printed: a chosen hole is listed in
+    unresolved, as the reader is asked to, so a plain DIP or an in-line bridge gets KiCad's land and any other part is
+    held with the IPC-2222 hole suggested (tht_holes_unread); chosen copper round printed holes is left out of the
+    pad table, so KiCad's connector rule sizes a header's pads (rule_sized_pads) and any other part is held
+    (tht_copper_unread). The answer as given stays in the sidecar."""
+    what = chosen_sizes(spec, notes)
+    if what == "hole":
+        if not drill_unread(spec):
+            spec["unresolved"] = list(spec.get("unresolved") or []) + ["drill (not printed: chosen by the reader)"]
+            review.append("drill: the read's own note says it chose the hole and pad sizes, so they are taken as not "
+                          "printed; check the maker's recommended hole")
+    elif what == "copper":
+        t = spec["pad_table"] = copy.deepcopy(spec["pad_table"])
+        base = t.get("default_pad") or {}
+        for e in [base] + list(t.get("arrays") or []) + list(t.get("pads") or []):
+            if (e.get("type") or base.get("type") or "tht") == "tht" and e.get("role") != "npth":
+                for k in ("d", "w", "h"):
+                    e.pop(k, None)
+        review.append("pad size: the read's own note says it chose the copper round the holes, so the pads' size is "
+                      "taken as not printed; check the maker's recommended land")
+    return what
+
+
 SIZE_KEYS = ("d", "w", "h", "drill", "drill_h", "polygon")     # a pad's copper or hole: the read's own (a slot, an octagon)
 
 
@@ -2483,8 +2551,12 @@ def body_on_holes(spec):
             rows.setdefault(round(coord(p), 2), []).append(p)
         if axis == dip:                               # the DIP's two columns, and the body across them: on a column
             (c0, c1), (lo, hi) = sorted(rows), sorted(edges)       # is within a hole of it, as the test below has it
-            bw = [v for v in (_dim(spec.get("body_width")) or ()) if isinstance(v, (int, float))] \
-                if spec.get("body_width") else []     # and as wide as the body the read gives (a relay's housing read
+            def size(k):
+                return [v for v in (_dim(spec.get(k)) or ()) if isinstance(v, (int, float))] if spec.get(k) else []
+            bw, bl = size("body_width"), size("body_length")       # and as wide as the body the read gives (a relay's
+            ends = abs(x2 - x1 if axis == "y" else y2 - y1)        # housing read
+            if bw and bl and max(bl) < min(bw) and min(bw) - 0.15 <= ends <= max(bw) + 0.15:
+                bw = bl                               # both sizes fit with length and width the other way (UCC1895J)
             if bw and min(bw) - 0.15 <= hi - lo <= max(bw) + 0.15 and \
                     lo >= c0 - r and hi <= c1 + r and abs((lo + hi) - (c0 + c1)) / 2 <= 0.1:
                 continue                              # only between its pins is narrower: review 12-07, second round)
@@ -2589,6 +2661,19 @@ def _lead_numbers(spec):
     return {str(p.get("number")) for p in _listed(spec)}
 
 
+# a through-hole row's pitch: bridges 5.08 and 7.5 mm (GBU4A, DNA40U2200GU: right reads held as "implausible",
+# 2026-12-21), TO-247 5.44, terminal blocks and relays to 15 or 20 mm. A mil value labelled mm is still far past it:
+# the closest through-hole pitch, 50 mil, is 50.
+THT_PITCH_MAX = 25
+
+
+def _all_tht(spec):
+    """True when every pin of a read is through-hole: its pad table's pins, or a header said to be tht."""
+    if spec.get("pad_table"):
+        return spec.get("package_type") in DRAWN_TABLE and _tht_layout(spec) is not None
+    return spec.get("package_type") == "pin_header" and spec.get("mount") == "tht"
+
+
 def sanity(spec, review, evidence=""):
     spec = F.qfp_frame(spec)[0]                       # a QFP's body in footprint_gen's frame, however the read named it
     t, n, e = spec.get("package_type"), spec.get("pin_count"), spec.get("pitch")
@@ -2623,7 +2708,7 @@ def sanity(spec, review, evidence=""):
     bl = g("body_length")
     if bl and bl[2] < 0.35:
         review.append(f"body_length: {bl[2]} mm is implausibly small (inch values labelled mm?)")
-    if e is not None and not 0.2 <= e <= 5:
+    if e is not None and not 0.2 <= e <= (THT_PITCH_MAX if _all_tht(spec) else 5):
         review.append(f"pitch: {e} mm is implausible (unit mislabelled?)")
     b = g("terminal_width")
     review.extend(_body_and_lead(spec, t, bl, g("body_width"), b))
@@ -4159,6 +4244,7 @@ def process(ext, part, datasheet, model=MODEL, offset=0, msg=None, n_sent=None, 
         table_check(ext["package"], tables, offset, review)
     spec, prov = to_spec(ext["package"], part, datasheet, model, offset, review)
     basic_span(spec, review)
+    drop_chosen(spec, ext.get("notes"), review)
     dp = _depop_positions(spec, ext, review)
     if dp:
         spec["pin_positions"], spec["pin_count"] = dp[0], len(dp[0])

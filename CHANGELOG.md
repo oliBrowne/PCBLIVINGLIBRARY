@@ -7,6 +7,14 @@ a minor release may change command-line options and file formats.
 
 ## [Unreleased]
 
+### Fixed
+
+- A datasheet read that says only in its notes that it chose the hole or the pad copper ("design choices, not
+  datasheet values") is no longer built on that guess: a bridge rectifier or a plain DIP gets KiCad's land for its
+  case, and any other through-hole part is held with the missing size named.
+- Right through-hole reads are no longer refused for a pitch over 5 mm (GBU4A, DNA40U2200GU), for calling an in-line
+  bridge a pin header (KBU4A), or for a ceramic DIP's length and width given the other way round (UCC1895J).
+
 ## [0.4.2] - 2026-12-21
 
 The first release since 0.4.1, with four weeks of work from `main` (150 changes merged, PRs #281 to #441). It is

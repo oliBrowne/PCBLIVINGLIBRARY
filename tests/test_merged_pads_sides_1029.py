@@ -200,7 +200,8 @@ def ext_for(spec, pins):
     for k in D.NUM_DIMS:
         if spec.get(k):
             pkg[k] = raw({"nom": spec[k]})
-    pkg["exposed_pad"] = {x: raw(spec["exposed_pad"][x]) for x in ("length", "width")}
+    if spec.get("exposed_pad"):
+        pkg["exposed_pad"] = {x: raw(spec["exposed_pad"][x]) for x in ("length", "width")}
     return {"package": pkg, "pin_table": {"page": 1, "figure": "pins", "rows": spec["pin_count"]},
             "pins": [dict(p, type="passive", side="left", page=1) for p in pins], "symbol_description": "MOSFET",
             "notes": [], "embedded_instructions": []}
