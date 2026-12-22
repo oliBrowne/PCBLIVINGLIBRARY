@@ -162,11 +162,13 @@ def _said(ref, value, mpn):
 
 def test_12_a_regulators_or_zeners_voltage_in_the_value_is_its_numbers():
     for ref, value, mpn, volts in (("U1", "3.3V", "AMS1117-5.0", "5V"), ("U1", "LDO 3.3V 1A", "AMS1117-5.0", "5V"), ("U3", "LDO3V3", "AP2112K-1.8TRG1", "1.8V"),
-                                   ("D1", "5V1", "BZT52C3V3-7-F", "3.3V"), ("D1", "ZENER5V1", "BZT52C3V3-7-F", "3.3V"), ("VR1", "5V DC", "LM1117MP-3.3/NOPB", "3.3V")):
+                                   ("D1", "5V1", "BZT52C3V3-7-F", "3.3V"), ("D1", "ZENER5V1", "BZT52C3V3-7-F", "3.3V"), ("VR1", "5V DC", "LM1117MP-3.3/NOPB", "3.3V"),
+                                   ("U1", "1117-5.0", "AMS1117-3.3", "3.3V"), ("U1", "AMS1117 5V", "AMS1117-3.3", "3.3V"), ("U1", "12V to 5V", "LM2596S-3.3", "3.3V")):
         assert f"is {volts} by its series code" in _said(ref, value, mpn), (value, mpn, _said(ref, value, mpn))
     for ref, value, mpn in (("U1", "3.3V", "AMS1117-3.3"), ("U1", "3V3 LDO", "AP2112K-3.3TRG1"), ("D1", "5.1V", "BZT52C5V1-7-F"), ("D1", "5V", "PESD5V0S1BA,115"),
-                            ("D1", "ZENER5V1", "BZT52C5V1-7-F"), ("U1", "LDO33", "AMS1117-3.3"), ("U1", "12V to 5V", "LM2596S-3.3"), ("J1", "12V", "S2B-PH-2.0"),
-                            ("U1", "AMS1117", "AMS1117-5.0"), ("D1", "40V", "1N5819HW-7-F"), ("U1", "", "AMS1117-5.0")):
+                            ("D1", "ZENER5V1", "BZT52C5V1-7-F"), ("U1", "LDO33", "AMS1117-3.3"), ("U1", "12V to 3.3V", "LM2596S-3.3"), ("J1", "12V", "S2B-PH-2.0"),
+                            ("U1", "AMS1117", "AMS1117-5.0"), ("D1", "40V", "1N5819HW-7-F"), ("U1", "", "AMS1117-5.0"),
+                            ("U1", "1117-3V3", "AMS1117-3.3"), ("U1", "5V 0.5A", "R-78E5.0-0.5"), ("U1", "3.3V", "R-78B3.3-1.5"), ("D1", "ESD 3.3V", "PESD5V0S1BA")):
         assert not _said(ref, value, mpn), (value, mpn, _said(ref, value, mpn))
     assert "is a 12V TVS" in _said("D1", "TVS24", "SMAJ12A") and not _said("D1", "TVS24", "SMAJ24A")
 
@@ -183,3 +185,64 @@ def test_14_panasonics_erj_12s_is_a_2010():
     from ecadlib import mpn_decode as MD
     assert MD.decode("ERJ-12SF48R7U")["size"] == "2010" and MD.decode("ERJ-12ZYJ103U")["size"] == "2010"
     assert MD.decode("ERJ-12YJ103U")["size"] == "1812"
+
+
+def test_15_the_short_name_of_a_sister_part_is_another_part():
+    for ref, value, mpn in (("U1", "7805", "AMS1117-5.0"), ("Q1", "3906", "MMBT3904LT1G"), ("T1", "857", "BC847B"), ("D1", "4007", "1N4148W"), ("U1", "2803", "ULN2003ADR"),
+                            ("D1", "BAT54", "BAT54A"), ("D1", "BAT54", "BAT54SLT1G"), ("D1", "BAT54C", "BAT54LT1G"), ("D1", "BAS40", "BAS40-04"), ("D1", "BAS70", "BAS70-06W"),
+                            ("Q1", "2N7002DW", "2N7002"), ("Q1", "2N7002", "2N7002DW-7-F"), ("Q1", "MMBT3904", "MMBT3904DW1T1G"), ("Q1", "BC847", "BC847BS,115"), ("Q1", "BC847BPN", "BC847B")):
+        assert "two different parts" in _said(ref, value, mpn), (value, mpn, _said(ref, value, mpn))
+    for ref, value, mpn in (("U1", "7805", "L7805CV"), ("U1", "7805", "L78M05CDT-TR"), ("U1", "1117", "AMS1117-3.3"), ("Q1", "3904", "MMBT3904LT1G"), ("Q1", "7002", "2N7002-7-F"),
+                            ("D1", "4148", "LL4148-GS08"), ("D1", "4007", "M7"), ("D1", "5050", "WS2812B"), ("U1", "555", "NE555DR"), ("U1", "3231", "DS3231SN#"), ("J1", "3901", "MOLEX2023"),
+                            ("D1", "BAT54", "BAT54XV2T1G"), ("D1", "BAT54", "BAT54WS-7-F"), ("D1", "BAT54C", "BAT54CLT1G"), ("D1", "BAS21", "BAS21-03W"), ("D1", "BAS40-04", "BAS4004"),
+                            ("Q1", "2N7002", "2N7002K-T1-GE3"), ("Q1", "2N7002DW", "2N7002DW-7-F"), ("Q1", "BC847", "BC847BW,115"), ("Q1", "BC847BS", "BC847BS,115"), ("U1", "SN74HC595", "SN74HC595DW")):
+        assert not _said(ref, value, mpn), (value, mpn, _said(ref, value, mpn))
+
+
+@lite
+def test_16_two_part_numbers_of_which_one_is_two_in_a_package(tmp_path):
+    for cell in ("2N7002, 2N7002DW", "BC847, BC847S", "BAT54 / BAT54S"):
+        assert "are two parts" in _read(tmp_path, "Designator|Footprint|MPN", f"Q1|SOT-23|{cell}")[0][0].get("bom_hold", ""), cell
+    for cell in ("2N7002, 2N7002K", "BC847B, BC847C", "BAT54S / BAT54SLT1G"):
+        assert not _read(tmp_path, "Designator|Footprint|MPN", f"Q1|SOT-23|{cell}")[0][0].get("bom_hold"), cell
+
+
+def test_17_a_coils_plain_code_counts_microhenry():
+    from ecadlib.mpn_decode import code_clash
+    for value, mpn in (("10nH", "SRN4018-100M"), ("22nH", "NR4018T220M"), ("47nH", "VLS5045EX-470M")):
+        assert "one of the two is wrong" in code_clash(mpn, value, "Inductors"), (value, mpn)
+    for value, mpn in (("10uH", "SRN4018-100M"), ("10nH", "0805CS-100XJBC"), ("6.8nH", "B82496C3689J"), ("10uH", "XAL6060-103MEB"), ("1uH", "PA4332.102NLT"), ("100nH", "0805CS-101XJBC"),
+                       ("10nH", "LQG15HS10NJ02D"), ("6.8uH", "B82464G4682M")):
+        assert not code_clash(mpn, value, "Inductors"), (value, mpn, code_clash(mpn, value, "Inductors"))
+
+
+def test_18_a_hole_a_fiducial_or_a_test_point_has_the_size_its_value_names():
+    from ecadlib import mpn_decode as MD
+    said = lambda value, land: MD.hole_clash({"value": value, "footprint": land})
+    for value, land in (("MountingHole 3.2mm M3", "MountingHole:MountingHole_2.2mm_M2"), ("M2.5", "MountingHole:MountingHole_3.2mm_M3"), ("Fiducial 1mm", "Fiducial:Fiducial_0.5mm_Mask1mm"),
+                        ("TestPoint 1.5mm", "TestPoint:TestPoint_Pad_D1.0mm")):
+        assert "one of the two is wrong" in said(value, land), (value, land)
+    for value, land in (("MountingHole_3.2mm_M3", "MountingHole:MountingHole_3.2mm_M3_DIN965_Pad"), ("MountingHole", "MountingHole:MountingHole_2.2mm_M2"), ("M3", "MountingHole:MountingHole_3.2mm_M3"),
+                        ("H 3.2 mm", "MountingHole:MountingHole_3.2mm_M3"), ("Fiducial", "Fiducial:Fiducial_1mm_Mask2mm"), ("TestPoint", "TestPoint:TestPoint_Pad_D1.0mm"),
+                        ("M3 screw terminal", "TerminalBlock:TerminalBlock_bornier-2_P5.08mm"), ("", "MountingHole:MountingHole_2.7mm_M2.5")):
+        assert not said(value, land), (value, land, said(value, land))
+
+
+@lite
+def test_19_a_list_with_a_column_for_each_kind_of_value(tmp_path):
+    from ecadlib import mpn_decode as MD
+    lines, m = _read(tmp_path, "Designator|Package|Resistance|Capacitance|Inductance", "R1|0603|10k||", "C1|0603||100nF|", "L1|0603|||2.2uH", "U1|SOIC-8|||")
+    assert [x.get("value") or "" for x in lines] == ["10k", "100nF", "2.2uH", ""] and "Capacitance" in T.columns_note(lines, m), (lines, m)
+    lines, _ = _read(tmp_path, "Designator|Package|Resistance (kOhm)|Capacitance [\u00b5F]|DCR (Ohm)", "R1|0603|10||", "C1|0603||0.1|", "L1|0603|||0.2")
+    assert [x.get("value") or "" for x in lines] == ["10k", "0.1\u00b5F", ""], lines
+    lines, _ = _read(tmp_path, "Designator|Package|Capacitance (uF)|MPN", "C1|0603|0.1|CL10B103KB8NNNC", "C2|0603|0.01|CL10B103KB8NNNC", "C3|0603||CL10B103KB8NNNC")
+    MD.fill_lines(lines)
+    assert "is 10nF" in lines[0].get("bom_hold", "") and not lines[1].get("bom_hold") and lines[2]["value"] == "10nF", lines
+    lines, _ = _read(tmp_path, "Designator|Value|Package|Load Capacitance|Insulation Resistance", "Y1|16MHz|3225|10pF|500M", "C1||0603|10pF|500M")
+    assert not lines[1].get("value"), lines                          # what a title says about something else fills nothing
+
+
+@lite
+def test_20_not_connected_behind_a_value_is_no_part_of_it(tmp_path):
+    lines, _ = _read(tmp_path, "Designator|Value|Package", "C1|10uF / 25V (20%) NC|0805", "C2|0.1uF / 50V (NC)|0603", "R1|10k NC|0603", "K1|5V SPST NC|RELAY", "U1|74LVC1G07 NC|SOT-23-5")
+    assert [x["value"] for x in lines] == ["10uF / 25V (20%)", "0.1uF / 50V", "10k", "5V SPST NC", "74LVC1G07 NC"], lines

@@ -1578,7 +1578,7 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
     are the lines of a schematic reader (_reader_rows), each a part: none is a totals row, and its designators are
     joined by the reader, so not capped. symbol_part: the column of KiBoM's 'Part' (_part_is_symbols), or None.
     columns: the rules' [bom] columns (a field named there has one column, whatever others are called)."""
-    from .stdparts import coded_values, header_unit, one_number, thousands_point
+    from .stdparts import _kinds_of, coded_values, header_unit, one_number, thousands_point
     text_src = bool(raw.attrs.get("text"))
     shown, long_cells = shown or {}, {} if long_cells is None else long_cells
     col = {f: headers.index(h) for f, h in mapping.items()}       # by position: a BOM may repeat a header (a 2nd 'MPN')
@@ -1614,6 +1614,7 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
     twins = {f: _twins(headers, col[f], f) + ([comment] if f == "value" and comment is not None else [])
              for f in ("value", "footprint") if f in col and f not in (columns or {})}
     more = [j for j in others if j not in twins.get("value", ()) and _of_the_part(headers[j])] if "value" in twins else []
+    quantity = [(k, j) for j in others if (k := _quantity_of(headers[j]))] if "value" not in (columns or {}) else []
     unread = others + [j for j, h in enumerate(headers) if j not in used and j not in others and h
                        and not _hnorm(h) and "<" not in h]         # a header in another script ('料号'): looked at for
                                                                   # a part number on a line that has none (B1)
@@ -1671,8 +1672,14 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
             j = next((j for j in js if j < len(cells) and _twin_differs(f, d.get(f, ""), SS.unquote(cells[j]), headers[j])), None)
             if j is not None:
                 _names_two(d, note, f, headers[col[f]], headers[j], SS.unquote(cells[j]))
+        vh = headers[col["value"]] if "value" in col else ""
+        if not d.get("value"):                                    # 'Resistance' | 'Capacitance (uF)': a column for each kind of part
+            j = next((j for k, j in quantity if j < len(cells) and cells[j] and _kinds_of(d.get("designator")) == {k}), None)
+            if j is not None:
+                d["value"], vh = SS.unquote(cells[j]), headers[j]
+                mapping["value"] = " + ".join(dict.fromkeys(filter(None, (*str(mapping.get("value") or "").split(" + "), vh))))
         if d.get("value"):                                        # 'Value (kOhm)': the unit of a bare number ('Value' |
-            d["value"], said, hold = header_unit(d["value"], headers[col["value"]], d.get("designator", ""), zip(headers, cells), coded, sheet and raw.attrs.get("text") is None)   # 'Unit': held)
+            d["value"], said, hold = header_unit(d["value"], vh, d.get("designator", ""), zip(headers, cells), coded if "value" in col and vh == headers[col["value"]] else (), sheet and raw.attrs.get("text") is None)   # 'Unit': held)
             hold = hold or decimal_comma and thousands_point(d["value"], d.get("designator", ""))   # '4.700' there: 4700 too
             whole = d["value"] if hold else one_number(d["value"], d.get("designator", ""))
             if whole != d["value"]:
@@ -1682,7 +1689,7 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
                 d["bom_hold"] = f"{d['bom_hold']}; {hold}" if d.get("bom_hold") else hold
             j = next((j for j in more if j < len(cells) and _another_value(d, SS.unquote(cells[j]), headers[j])), None) if "bom_hold" not in d else None
             if j is not None:                                     # 'Resistance' 100k beside the Value 10k, on R1
-                _names_two(d, note, "value", headers[col["value"]], headers[j], SS.unquote(cells[j]))
+                _names_two(d, note, "value", vh, headers[j], SS.unquote(cells[j]))
         dated = [(headers[col[f]], d[f]) for f in ("value", "footprint", "mpn") if f in d and _DATE_CELL.fullmatch(d[f].strip())]
         if not d.get("mpn"):
             for jm, jf in alt:
@@ -2658,6 +2665,16 @@ def _of_the_part(header):
 
 # a title that gives the unit of the bare numbers under it: 'Resistance (kOhm)', 'Capacitance [uF]'
 _UNIT_HEADER = re.compile(r"(?<![A-Za-z])([kKMmpnu\u00b5\u03bc]?) ?((?i:ohms?)|[\u03a9\u2126]|[FH])(?![A-Za-z])")
+# the kind of part whose value a column holds by its title alone, for a list with a column for each kind ('Resistance', 'Capacitance (uF)')
+_QUANTITY = {"R": r"resist(?:ance|encia|enza)|widerstand(?:swert)?|\u963b\u503c|\u7535\u963b\u503c?", "C": r"capacit(?:ance|ancia|e|a)|capacidade?|kapazitat|\u5bb9\u503c|\u7535\u5bb9\u503c?",
+             "L": r"induct(?:ance|ancia)|indutancia|induttanza|induktivitat|\u611f\u503c|\u7535\u611f\u503c?"}
+
+
+def _quantity_of(header):
+    """'R', 'C' or 'L' for a title that is resistance, capacitance or inductance and at most its unit, else ''. ('Capacitance @ Frequency',
+    'Insulation Resistance' and 'ESR (Equivalent Series Resistance)' say something else about the part.)"""
+    title = _fold(re.sub(r"[\s_,/(\[{]*(?:in[\s_]+)?" + _UNIT_HEADER.pattern + r"[\s)\]}]*$", "", str(header))).strip()
+    return next((k for k, words in _QUANTITY.items() if re.fullmatch(rf"(?:nominal |rated )?(?:{words})(?: value)?", title)), "")
 
 
 def _another_value(line, cell, header=""):
@@ -3165,7 +3182,7 @@ _LOST_SIGN = re.compile(r"(?<=\d|[kKMmRr])\s?\?(?=$|[\s,;/])")
 
 def clean_marks(lines):
     """What a person or a program wrote beside a Value or a maker and is no part of it does not reach the finished part
-    (audit 2026-12-22): a not-fitted mark ('100n DNP': the line's own dnp says it), a footnote's star ('44uF*',
+    (audit 2026-12-22): a not-fitted mark ('100n DNP': the line's own dnp says it; '10uF / 25V (NC)'), a footnote's star ('44uF*',
     '*Samsung') and an ohm sign lost in a wrong encoding, a '?' on at least three and nearly all of a list's resistors or
     one whose part number says the same value. A '?' left is a value nobody decided (stdparts.value_hold). In place."""
     from .mpn_decode import _near, decode, value_reads
@@ -3177,6 +3194,9 @@ def clean_marks(lines):
         if ln.get("dnp") and DNP_MARK.search(value):
             value = _DNP_BEFORE.sub("", _DNP_AFTER.sub("", value)) or value
         value = re.sub(r"(?<=[A-Za-z\d])\s*\*+\s*$", "", value) if re.match(r"\s*\d", value) else value
+        if _part_kinds(ln.get("designator")) and re.match(r"\s*\d", value) and \
+                set(_part_kinds(ln["designator"])) <= {"Resistors", "Capacitors", "Inductors"}:                  # (a relay's NC: normally closed)
+            value = re.sub(r"(?i)[\s,;/_-]*\(\s*N\.?C\.?\s*\)\s*$|[\s,;/_-]+NC\s*$", "", value)          # not connected: left off the board
         if _LOST_SIGN.search(value) and (whole and "Capacitors" not in _part_kinds(ln.get("designator")) or any(ln is x for x in lost)):
             said = decode(str(ln.get("mpn") or ""))
             plain = _LOST_SIGN.sub("", value)

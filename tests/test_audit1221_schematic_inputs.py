@@ -321,10 +321,12 @@ def test_altium_reads_the_names_a_csv_header_is_read_by(tmp_path):
 @lite
 def test_altium_takes_the_bom_columns_of_the_rules(tmp_path):
     p = as_schdoc(tmp_path, [part("C1", "10uF", C12, {"House Ref": TANTALUM, "Rated": "22uF"})])
+    assert "'Rated' says '22uF'" in _read(p, columns={"mpn": "House Ref"})[0]["bom_hold"]      # two values on one part
+    assert _read(p, columns={"value": "Rated"})[0]["value"] == "22uF"
+    p = as_schdoc(tmp_path, [part("C1", "10uF", C12, {"House Ref": TANTALUM, "Rated": "10V"})])
     assert "reads like a part number" in _read(p)[0]["bom_hold"]
     ln = _read(p, columns={"mpn": "House Ref"})[0]                       # what the hold tells the person to do
     assert ln["mpn"] == TANTALUM and not ln.get("bom_hold"), ln
-    assert _read(p, columns={"value": "Rated"})[0]["value"] == "22uF"
     (tmp_path / "ecadlib.toml").write_text('[bom.columns]\nmpn = "House Ref"\n', encoding="utf-8")
     assert _read(p)[0]["mpn"] == TANTALUM
 

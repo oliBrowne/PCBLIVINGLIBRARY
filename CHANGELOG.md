@@ -763,8 +763,16 @@ a minor release may change command-line options and file formats.
   held. The power is also compared when the number is a distributor's.
 - A capacitor above the largest value its chip size is sold with is held: 22 uF on an 0201, 10 uF on KiCad's
   `C_01005_0402Metric` (a metric 0402 is not an imperial one), 100 uF on an 0402.
-- A regulator or Zener whose number says its voltage is compared with a Value that is one: 3.3V with AMS1117-5.0, 5V1 with
-  BZT52C3V3. So are a fuse's amperes and a crystal's megahertz with the part search's listing.
+- A regulator or Zener whose number says its voltage is compared with the volts its Value names: 3.3V with AMS1117-5.0,
+  1117-5.0 with AMS1117-3.3, 5V1 with BZT52C3V3. So are a fuse's amperes and a crystal's megahertz with the part search's listing.
+- The short name of a sister part is another part: 7805 with AMS1117-5.0, 3906 with MMBT3904, BAT54 with BAT54A and 2N7002DW
+  with 2N7002 are held. Their pins are not the same.
+- A list may have a column for each kind of value (`Resistance (kOhm)`, `Capacitance (uF)`, `Inductance`). Before, only one of
+  them was read, and none when the unit stood in the title: the other parts had no value, and 0.1 under `Capacitance (uF)`
+  beside a 10 nF part number went out.
+- 10nH on a coil whose number says 10 uH is held (SRN4018-100M). So is a mounting hole, fiducial or test point whose Value
+  names another size than its footprint: M3 on `MountingHole_2.2mm_M2`.
+- `NC` behind a resistor's, capacitor's or coil's value ("10uF / 25V NC") is no part of the value.
 - Another maker's part with the same digits is another part: a sheet of the ZZ8002 that says "replaces XAM8002" is not the
   XAM8002's. A sheet that covers the part's own family ("SS32 THRU SS320", "ATtiny1614/1616/1617") is its own again.
 - ESOP-8, HSOP-8 and "with thermal pad" ask for the thermal pad, and "without exposed pad" does not.

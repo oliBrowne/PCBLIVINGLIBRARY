@@ -526,6 +526,8 @@ def listed_parts(numbers, places=0, choice=False):
     if len(set(read.values())) > 1:
         return ", ".join(f"{n} is a {t}" for n, t in read.items())
     for i, a in enumerate(numbers):
+        if b := next((b for b in numbers[i + 1:] if _one_or_two(a, b)), ""):
+            return f"{a} and {b} are two parts"
         for b in (b for b in numbers[i + 1:] if two_parts(a, b) and part_relation(a, b) == "other"):
             how = "one" if a in read and b in read else _two_types(a, b, choice)
             if how == "two" or not how and places == len(numbers) and not read:
@@ -624,6 +626,10 @@ def code_values(mpn, cat):
     return shown[0], _code_reads(text, shown.start(), cat), [v for i in range(len(text)) for v in _code_reads(text, i, cat)]
 
 
+# coils below 100 nH whose plain code counts nH: Coilcraft's chips (0805CS-100XJBC: 10 nH), EPCOS (B82496C3689J: 6.8 nH)
+_COUNTS_NH = re.compile(r"(?i)\d{4}[A-Z]{2}-|B82")
+
+
 def code_clash(mpn, value, cat):
     """Why the Value of a resistor, capacitor, coil or bead is not the part number's, for a number no rule reads: a value code
     stands in it and none of its readings is the Value ('Value 47uH but the part number SRN4018-100M says 100 ...'). '' when one is,
@@ -634,6 +640,8 @@ def code_clash(mpn, value, cat):
     if cat == "Inductors" and not reads and re.search(r"(?i)\d\s*(?:[rk]|ohms?|Ω)(?![a-z])", value):       # a bead's '120R@100MHz'
         cat, reads = "Beads", value_reads(re.split(r"[@/\s-]", value)[0], "Resistors")
     code, means, every = code_values(mpn, cat) if any(reads) and not SP.is_ferrite(mpn=mpn) else ("", [], [])
+    if cat == "Inductors" and re.fullmatch(r"\d{3}", code) and not _COUNTS_NH.match(mpn.strip()):   # (10 nH is written 10N; a 100 is 10 uH)
+        means, every = ([v for v in some if v >= 1e-7] for some in (means, every))
     if not code or any(abs(r - v) <= 0.02 * max(r, v) for r in reads for v in every):
         return ""
     said = [RU.fmt_number(v, "Resistors" if cat == "Beads" else cat, "si_unit") + ("Ω" if cat in ("Beads", "Resistors") else "")
@@ -687,24 +695,81 @@ _LIKE = re.compile(r"(?i)replac|instead|compat|equiv|alternat|similar|sibling|su
                    r"was|old|ex|and|with)\b")
 
 
-# the voltage a regulator's or Zener's number says in clear (AMS1117-3.3, AP2112K-3.3TRG1, BZT52C3V3-7-F), and a Value that is one ('LDO 3.3V 1A')
+# the voltage a regulator's or Zener's number says in clear (AMS1117-3.3, AP2112K-3.3TRG1, BZT52C3V3-7-F), and those a Value names
+# ('LDO 3.3V 1A', '1117-5.0', 'ZENER5V1')
 _SAYS_VOLTS = re.compile(r"-(\d{1,2}\.\d)(?!\d)|(?<!\d)(\d{1,2}V\d)(?!\d)")
-_A_VOLTAGE = re.compile(r"(?i)[a-z_ -]*(\d{1,2}(?:\.\d+)?v|\d{1,2}v\d)(?:dc)?(?:[-_ ,/]+(?:[a-z]+|\d+(?:\.\d+)?(?:m?[aw]|%)))*")
+_VOLTS_NAMED = re.compile(r"(?i)(?<![\d.])(\d{1,2}(?:\.\d+)?)\s?V(?:DC)?(?![a-z\d])|(?<![\d.])(\d{1,2})V(\d)(?!\d)|(?<=[a-z\d])-(\d{1,2}\.\d)(?![\d.])")
+
+
+def _fixed_volts(number):
+    """The one voltage a regulator's or Zener's number says, or None. A converter's R-78E5.0-0.5 names volts and amperes, and
+    PESD5V0 is a protection diode for lines up to 5 V."""
+    said = {a or b.replace("V", ".") for a, b in _SAYS_VOLTS.findall(number)}
+    return float(said.pop()) if len(said) == 1 and len(re.findall(r"\d\.\d", number)) <= 1 and not re.search(r"ESD|TVS", number) else None
+
+
+# one diode or two in the package: BAT54 beside BAT54A / C / S, BAS40 beside BAS40-04 / -05 / -06; one transistor or two: 2N7002 beside
+# 2N7002DW, BC847B beside BC847BS / BC847BPN / BC847BDW1T1G
+_DIODES = re.compile(r"(BAT54|BAR43)([ACS])?(?!\d|-0[4-7])|(BA[ST]\d\d)(?:-?(0[4-7]))?(?!\d)")
+_TRANSISTORS = re.compile(r"(BC8[45]\d)[ABC]?(S|PN|P?DW|V[NC]?)?(?![A-DF-RU-Z])|((?:\d?[A-Z]+)\d{2,4}[A-Z]?)(DW)?(?=1?T?\d?G?(?:$|[-,/ ]))")
+
+
+def _one_or_two(a, b):
+    """True when of two part numbers one is a single diode or transistor and the other two of the same type in one package, whose
+    pins are others (BAT54 / BAT54A, BC847 / BC847S)."""
+    for rx in (_DIODES, _TRANSISTORS):
+        m, n = (rx.match(re.sub(r"\s", "", str(t).upper())) for t in (a, b))
+        if m and n and (m[1] or m[3]) == (n[1] or n[3]):
+            return bool(m[2] or m[4]) != bool(n[2] or n[4])
+    return False
+
+
+def _short_name_clash(line):
+    """True when a line's Value is the short name of another part than its number, which two_parts() cannot tell: the bare digits of
+    another type ('3906' on MMBT3904, '7805' on AMS1117-3.3), or the single part's name on the double one's number or the other way
+    round (_one_or_two)."""
+    value, number = (re.sub(r"\s", "", str(line.get(k) or "").upper()) for k in ("value", "mpn"))
+    place = re.match(r"\W*([A-Z]+)_?\d", str(line.get("designator") or "").upper())
+    kind = place[1] if place else ""
+    if kind in ("U", "IC", "VR", "REG", "Q", "T", "VT", "D", "VD") and re.fullmatch(r"\d{3,5}", value):
+        own = re.match(r"\d?[A-Z]+(\d{3,5})(?!\d)", number)                      # (an LED's 5050 is its size)
+        led = kind in ("D", "VD") and re.fullmatch(r"5050|3528|2835|3535|3030|2020|1206|0805|0603|0402", value)
+        return bool(own) and len(own[1]) == len(value) and value not in number and not led
+    return kind in ("Q", "T", "VT", "D", "VD", "CR") and _one_or_two(value, number)
+
+
+_HOLE = re.compile(r"(?i)mounting_?hole|fiducial|test_?point")
+_SIZES = ((re.compile(r"(?i)(?<![A-Z\d.])M(\d{1,2}(?:\.\d)?)(?![\d.A-Z])"), "M{:g}"), (re.compile(r"(?i)(?<![\d.])(\d{1,2}(?:\.\d+)?)\s?mm"), "{:g} mm"))
+
+
+def hole_clash(line):
+    """Why the Value of a mounting hole, a fiducial or a test point is another thread or diameter than its footprint ('M3' on
+    MountingHole_2.2mm_M2); '' where one of the two names none."""
+    value, land = str(line.get("value") or "").replace("_", " "), str(line.get("footprint") or "").split(":")[-1]
+    if not _HOLE.search(land):
+        return ""
+    for rx, say in _SIZES:
+        said, built = ([float(x) for x in rx.findall(re.sub(r"(?i)mask\s?[\d.]+\s?mm", "", t.replace("_", " ")))] for t in (value, land))
+        if said and built and not set(said) & set(built):
+            return (f"Value {line['value']} but the footprint {land} is for {' or '.join(say.format(x) for x in built)}: one of the two is "
+                    "wrong; fix the BOM line")
+    return ""
 
 
 def words_clash(line):
     """Why the Value or the description of a line is not its part number's, for the kinds no value rule reads (audit 2026-12-21, BOM-8):
     a thermistor (NCP18XH103F03RB is 10k) or ferrite bead (BLM18PG121SN1D: 120 ohm) beside other ohms; a regulator or Zener whose
     number says another voltage than the Value ('3.3V' on AMS1117-5.0); a TVS of a lower voltage
-    than every one the text names ('TVS 24V' on SMAJ12A; its breakdown and clamp voltages are up to 1.9 times its own); a short
-    description that is another part of the same family ('AMS1117-5.0 regulator' on AMS1117-3.3), not one that says what it replaces."""
+    than every one the text names ('TVS 24V' on SMAJ12A; its breakdown and clamp voltages are up to 1.9 times its own); a type's
+    short name that is another part's (_short_name_clash); a short description that is another part of the same family
+    ('AMS1117-5.0 regulator' on AMS1117-3.3), not one that says what it replaces."""
     from . import stdparts as SP
     from .altium_export import description_values
     mpn, value, desc = (str(line.get(k) or "").strip() for k in ("mpn", "value", "description"))
     number = re.sub(r"\s", "", mpn.upper())
     ntc, tvs, bead = _THERMISTOR.match(number), SP.TVS_SERIES.match(number), SP.is_ferrite(mpn=mpn)
     ohms = [_eia(ntc[1] or ntc[2], low_mult=True)] if ntc else code_values(mpn, "Beads")[1] if bead else []
-    fixed = {a or b.replace("V", ".") for a, b in _SAYS_VOLTS.findall(number)} if re.match(r"(?i)\W*(?:U|IC|VR|REG|D|Z|ZD)_?\d", str(line.get("designator") or "")) else ()
+    fixed = _fixed_volts(number) if re.match(r"(?i)\W*(?:U|IC|VR|REG|D|Z|ZD)_?\d", str(line.get("designator") or "")) else None
     for text, named in ((value, f"Value {value}"), (desc, f"the description {desc[:60]!r}")):
         is_ = ""
         if ohms:                                      # ('NTC10K 3950K' is 10k and its B value; a bead's 50 mOhm its DC resistance)
@@ -715,11 +780,13 @@ def words_clash(line):
         elif tvs:
             volts = [float(a or b) for a, b in re.findall(r"(?i)(?<![\w.])(\d+(?:\.\d+)?)\s*V|\bTVS[-_ ]?(\d{1,2}(?:\.\d)?)(?![\w.])", text)]
             is_ = volts and min(volts) > 1.9 * float(tvs[1]) and f"a {tvs[1]}V TVS"
-        elif len(fixed) == 1 and text is value and (one := _A_VOLTAGE.fullmatch(text)):
-            volts, own_v = float(re.sub(r"v(?=\d)", ".", one[1].lower()).rstrip("v")), float(min(fixed))
-            is_ = abs(volts - own_v) > 0.05 * own_v and f"{own_v:g}V"
+        elif fixed and text is value:                 # ('12V to 3.3V' names the number's own too)
+            volts = [float(a or c or f"{b}.{d}") for a, b, d, c in _VOLTS_NAMED.findall(text)]
+            is_ = volts and not any(abs(v - fixed) <= 0.05 * fixed for v in volts) and f"{fixed:g}V"
         if is_:
             return f"{named} but the part number {mpn} is {is_} by its series code: one of the two is wrong; fix the BOM line"
+    if _short_name_clash(line):
+        return f"Value {value} and the part number {mpn} name two different parts: check which of the two the line is, then fix the BOM line"
     own, words = mpn or value, re.split(r"[\s,;()\[\]]+", desc)
     family = lambda t: re.sub(r"\d", "0", re.match(r"\d{0,2}[A-Z]*\d*", t.upper())[0])                    # AMS1117: AMS and four digits
     others = [w for w in words if _part_code(w)]
@@ -821,7 +888,7 @@ def fill_lines(lines):
             ln["bom_note"] = "; ".join(x for x in (ln.get("bom_note"), note) if x)
         d = decode(mpn) if mpn else None
         if not d:                                     # (a number of its own that the codes read is compared below)
-            for other in (bead_clash(ln) or words_clash(ln) or no_such_chip(ln), order_code_clash(ln)):
+            for other in (bead_clash(ln) or words_clash(ln) or no_such_chip(ln) or hole_clash(ln), order_code_clash(ln)):
                 if other:
                     _hold(ln, other)
             continue

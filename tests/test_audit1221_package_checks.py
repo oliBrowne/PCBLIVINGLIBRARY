@@ -282,7 +282,7 @@ def test_one_outline_has_many_names_and_a_right_read_is_released():
     right = {
         "qfn": ("16-VFQFN Exposed Pad", "16-WQFN (3x3)", "16-QFN-EP (3x3)", "QFN-16", "16-TQFN", "16-DFN (3x3)", "LFCSP-16",
                 "QFN16", "VQFN-16-1EP_3x3mm_P0.5mm", "Nonstandard", "", "16-PowerVQFN", "4-SMD"),
-        "TSSOP-16_4.4x5mm_P0.65mm": ("16-TSSOP (0.173\", 4.40mm Width)", "16-HTSSOP", "16-TSSOP", "TSSOP16", "16-SSOP (0.173\", 4.40mm Width)",
+        "TSSOP-16_4.4x5mm_P0.65mm": ("16-TSSOP (0.173\", 4.40mm Width)", "16-TSSOP", "TSSOP16", "16-SSOP (0.173\", 4.40mm Width)",
                                      "16-SSOP", "SOP65P640X120-16N"),
         "SOIC-8_3.9x4.9mm_P1.27mm": ("8-SOIC (0.154\", 3.90mm Width)", "8-SOP", "SO-8", "SOP8_150mil", "8-SO", "SOIC-8-N",
                                      "8-SOIC / 8-TSSOP"),
@@ -298,6 +298,13 @@ def test_one_outline_has_many_names_and_a_right_read_is_released():
                 said = _read_notes(spec, row=row, **ln)
                 assert said == [], (name, t, said)
     assert _read_notes(QFN16, mpn="TPS62130RGTR", maker="Texas Instruments", footprint="QFN-16", value="TPS62130") == []
+    # HTSSOP is the same outline with a metal pad under it: right for a read that has the pad, wrong for one without
+    bare = _spec("TSSOP-16_4.4x5mm_P0.65mm")
+    padded = dict(bare, exposed_pad={"length": {"nom": 3.0}, "width": {"nom": 3.0}})
+    for row, ln in (({"src_package": "16-HTSSOP"}, {}), ({}, {"footprint": "16-HTSSOP"})):
+        assert _read_notes(padded, row=row, **ln) == [], (row, ln)
+        said = _read_notes(bare, row=row, **ln)
+        assert len(said) == 1 and "names a thermal pad or tab, which that land has not ('16-HTSSOP')" in said[0], said
     # a three-lead read gives either spacing of its leads (0.95 or 1.9); a pin count may count the exposed pad
     assert _read_notes(dict(_spec("SOT-23"), pitch=1.9), row={"src_description": "TRANS NPN 40V 1A TO-236AB"}, kind="Q") == []
     assert _read_notes(dict(QFN16, pin_count=17), row={"src_package": "16-VFQFN Exposed Pad"}) == []
