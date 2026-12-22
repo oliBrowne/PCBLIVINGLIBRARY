@@ -199,3 +199,26 @@ def test_a_sibling_variants_four_sided_drawing_objects():
     assert place(page(mine), mine, ("TQFP-32",), quad=True) is None
     assert place(page(sibling), mine, ("TQFP-32",), quad=True) is not None
     assert place(page(mine) + page(sibling, 900.0), mine, ("TQFP-32",), quad=True) is not None
+
+
+# ------------------------------------------------------------ a footnote's legend is no label
+def test_a_no_connect_footnote_under_a_drawing_is_not_a_label():
+    esd = {"1": "VCC", "2": "N.C.", "3": "IO1", "4": "GND", "5": "IO2"}
+    page = five_lead(100, 500, esd, "SOT23-5", across=30.0)
+    note = [word("N.C.", 76, 452), word("\u2013", 90, 452), word("Not", 100, 452), word("internally", 124, 452),
+            word("connected", 160, 452)]
+    assert place(page, esd) is None
+    assert place(page + note, esd) is None
+    # a real label by another pin still objects, dash or none; so does a row that starts with a pin's number
+    assert place(page + note[:1], esd) is not None
+    assert place(page + note[:3], esd) is not None
+    assert not PD._legend(word("N.C.", 76, 452), [word("3", 64, 452)] + note)
+    signal = [word("GND", 76, 452)] + note[1:]
+    assert place(page + signal, esd) is not None               # only a no-connect's: a signal's is a pin's own row
+
+
+def test_a_lost_bar_is_still_seen_on_the_page():
+    amp = {"1": "OUT", "2": "GND", "3": "/EN", "4": "FB", "5": "VIN"}
+    page = five_lead(100, 500, amp, "SOT23-5")
+    assert place(page, amp, pins=list(amp.items())) is None
+    assert place(page, amp, pins=list(dict(amp, **{"3": "EN"}).items())) is not None

@@ -1515,6 +1515,30 @@ def _wanted(mapping, pins, named):
     return out, names, kept
 
 
+LEGEND_DASH = re.compile(r"[-\u2010-\u2015\u2212=:]")
+
+
+def _legend(w, words):
+    """A no-connect name that starts a line and is explained there ('N.C. - Not internally connected' under TI's
+    outlines) is a footnote, not a terminal's label: nothing stands before it on its line, a dash of its own follows,
+    then two ordinary words or more. Only a no-connect: a signal's name so placed may be a pin's own row."""
+    if role(w[0]) != "NC" or not w[0].strip():
+        return False
+    h = max(w[5], 1.0)
+    line = [v for v in words if len(v) >= 6 and abs(v[2] - w[2]) <= 0.6 * h]
+    if any(-60.0 < v[4] - w[3] <= 0.5 and v[3] < w[3] - 0.5 for v in line):
+        return False                                   # (a pin number or another name stands before it)
+    after, right = [], w[4]
+    for v in sorted((v for v in line if v[3] >= w[4] - 0.5), key=lambda v: v[3]):
+        if v[3] - right > 1.5 * h:
+            break
+        # (a full stop is a word of its own in some text layers: 'N .C .')
+        if after or v[0] != ".":
+            after.append(v[0])
+        right = v[4]
+    return len(after) >= 3 and bool(LEGEND_DASH.fullmatch(after[0])) and all(ORDINARY.fullmatch(x) for x in after[1:3])
+
+
 def _signed(name):
     """eval.score.norm_name(), with the minus sign that begins or ends a name kept: norm_name() drops it, so an op
     amp's -IN was looked for as IN and its V- as V, and any 'input' of the page was a copy of it."""
@@ -1632,7 +1656,7 @@ def placed_names(data, page_list, mapping, words_of=None, dual=False, quad=False
                 elif spelled is not None and (through or plain(w[0]) not in spelt[num]):
                     only.add(num)                      # 'Ground' spelled out confirms no GND pin: it can only object
                 owners.append(num)
-            if not owners:
+            if not owners or _legend(w, raw):
                 continue
             at = [_beside(w, q) for q in numw]         # the nearest number, one on the label's own line first
             i = min(range(len(nums)), key=lambda q: (at[q][0] ** 2 + (OFF_LINE * at[q][1]) ** 2,
