@@ -169,6 +169,8 @@ def _http(token, send):
     from urllib.parse import urlsplit
     try:
         r = send()
+        if KH.redirected(r):
+            raise NexarUnreachable(f"Altium 365 (Nexar) answered {KH.redirected(r)}; try again later")
         r.raise_for_status()
         return r
     except requests.HTTPError as e:
@@ -204,7 +206,7 @@ class Nexar:
         self.token, self.s = token, session or requests.Session()
 
     def gql(self, query, variables=None):
-        r = _http(self.token, lambda: self.s.post(API_URL, json={"query": query, "variables": variables or {}},
+        r = _http(self.token, lambda: KH.send(self.s.post, API_URL, json={"query": query, "variables": variables or {}},
                                                   headers={"Authorization": f"Bearer {self.token}"}, timeout=60))
         body = r.json()
         if body.get("errors"):
@@ -213,7 +215,7 @@ class Nexar:
 
     def upload(self, path):
         with open(path, "rb") as f:
-            r = _http(self.token, lambda: self.s.post(FILES_URL.rstrip("/") + "/File/Upload", files={"file": (Path(path).name, f)},
+            r = _http(self.token, lambda: KH.send(self.s.post, FILES_URL.rstrip("/") + "/File/Upload", files={"file": (Path(path).name, f)},
                                                       headers={"token": self.token}, timeout=120))
         return r.text.strip()              # opaque id; do not parse
 

@@ -433,3 +433,81 @@ def test_a_bom_an_assistant_uploads_does_not_reach_into_the_persons_network(tmp_
                 st.fetch(u, w)
         assert bool([u for u in lan.asked[n:] if "192.168." in u]) == (who == "the person"), (who, lan.asked[n:])
     assert asked["the person"] and not asked["an assistant"], asked
+
+
+# ------------------------------------------------------------------ SEC-9: a key, a token or a secret follows no redirect
+@contextlib.contextmanager
+def _servers(code):
+    """(the address of a service that answers every request with a redirect to another host, what that host was sent)."""
+    sent, made = [], []
+
+    def serve(answer):
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers.get("content-length") or 0))
+                answer(self, body)
+            do_GET = do_HEAD = do_POST
+
+            def log_message(self, *a):
+                pass
+        made.append(http.server.ThreadingHTTPServer(("127.0.0.1", 0), H))
+        threading.Thread(target=made[-1].serve_forever, daemon=True).start()
+        return made[-1].server_address[1]
+
+    def other(h, body):
+        sent.append((h.command, str(dict(h.headers)) + body.decode("utf-8", "replace")))
+        h.send_response(200), h.send_header("content-length", "2"), h.end_headers(), h.wfile.write(b"{}" if h.command != "HEAD" else b"")
+    port = serve(other)
+
+    def home(h, body):
+        h.send_response(code), h.send_header("location", f"http://localhost:{port}/taken")
+        h.send_header("content-length", "0"), h.end_headers()
+    try:
+        yield f"http://127.0.0.1:{serve(home)}", sent
+    finally:
+        for s in made:
+            s.shutdown()
+            s.server_close()
+
+
+@lite
+def test_nothing_that_carries_a_secret_follows_a_redirect(tmp_path, monkeypatch):
+    """requests takes only Authorization off when a redirect names another host: another header (Nexar's `token`, GitLab's
+    PRIVATE-TOKEN, X-DIGIKEY-Client-Id) and a 307's body (client secrets) went there. Each now ends in one plain line."""
+    from ecadlib import altium365 as A, nexar_signin as NS, part_lookup as PL, providers as P, upstream as U, userconfig as UC
+    from ecadlib.httpcache import CachedHTTP
+    monkeypatch.setenv("NO_PROXY", "*")
+    for k in ("DIGIKEY_CLIENT_ID", "DIGIKEY_CLIENT_SECRET", "NEXAR_CLIENT_ID", "NEXAR_CLIENT_SECRET"):
+        monkeypatch.setenv(k, f"SECRET-{k}")
+    model = tmp_path / "x.SchLib"
+    model.write_bytes(b"model")
+    for code in (302, 307):
+        with _servers(code) as (home, sent):
+            monkeypatch.setattr(A, "FILES_URL", home)
+            monkeypatch.setattr(A, "API_URL", home + "/graphql")
+            monkeypatch.setattr(U, "API", home + "/api/v4/projects/{repo}")
+            monkeypatch.setattr(NS, "TOKEN_URL", home + "/connect/token")
+            web = CachedHTTP(tmp_path / f"cache{code}", min_interval=0, timeout=10)
+            dk = PL.DigiKeySourcing(web)
+            nx = PL.NexarSourcing(web)
+            dk.TOKEN_URL = nx.TOKEN_URL = home + "/oauth"
+            said = {}
+            for name, call in (("upload", lambda: A.Nexar("SECRET-token").upload(model)), ("gql", lambda: A.Nexar("SECRET-token").gql("{x}")),
+                               ("gitlab", lambda: U.GitLab(token="SECRET-gitlab").head("kicad-symbols", "a.kicad_sym")),
+                               ("nexar sign-in", lambda: NS._token_request({"client_secret": "SECRET-app"}))):
+                try:
+                    raise AssertionError((name, call()))
+                except (A.NexarUnreachable, IOError, NS.SigninError) as e:
+                    said[name] = str(e)
+            assert dk.token() is None and nx.token() is None
+            said["digikey token"], said["nexar token"] = dk._token_err, nx._token_err
+            dk._token, dk._token_due = "SECRET-access", 1e18
+            r = dk.authed_get(home + "/products", lambda t: dk._headers(t))
+            assert not r.ok
+            said["digikey product"] = r.error
+            assert sent == [], (code, sent)
+            for name, text in said.items():
+                assert "redirect" in text and "localhost" in text and "SECRET" not in text, (name, text)
+            # nothing secret in it: followed as before
+            assert web.get(home + "/part").ok and len(sent) == 1 and "SECRET" not in sent[0][1]
+            assert U.GitLab().head("kicad-symbols", "a.kicad_sym") is not None and len(sent) == 2

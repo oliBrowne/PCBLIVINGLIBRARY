@@ -18,7 +18,7 @@ for one service to another server. The rule, for every key ecadlib sends on a ru
 Hosts are compared whole and lower-case (the port does not matter: a key allowed for gateway.example goes to it on any
 port, over https or, on your own network, http as rules.validate allows)."""
 import ipaddress, os, re, sys
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 ENV = "ECADLIB_KEY_HOSTS"
 SETTING = "key_hosts"                       # settings.json: {"NAME": ["host", ...]}
@@ -86,6 +86,23 @@ def host_of(url_or_host):
     also "" for an address two parsers could read differently, so nothing is ever sent on its word)."""
     got = split_host(url_or_host)
     return got[1] if got else ""
+
+
+def send(call, *args, **kw):
+    """call(*args, **kw) (requests.post, a session's request) for a request that carries a key, a token or a secret: a
+    redirect is never followed. requests takes only the Authorization header off when a redirect names another host;
+    any other header, and the body of a 307, went to that host too (audit 2026-12-21, SEC-9). redirected() says it."""
+    return call(*args, allow_redirects=False, **kw)
+
+
+def redirected(r):
+    """"HTTP 302, a redirect to <host> ..." for an answer that sends the request on, else ""."""
+    code = getattr(r, "status_code", 0)
+    if not 300 <= code < 400:
+        return ""
+    to = host_of(urljoin(str(getattr(r, "url", "") or ""), str((getattr(r, "headers", None) or {}).get("location") or "")))
+    return (f"HTTP {code}, a redirect to {to or 'another address'}, which is not followed: the request carries your key "
+            "or sign-in")
 
 
 def this_computer(host):
