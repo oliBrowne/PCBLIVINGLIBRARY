@@ -5,8 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Privacy policy · ecadlib</title>
 <meta name="description" content="How the ecadlib website and software handle personal data: no accounts, no cookies, no analytics, no telemetry; nothing is sent to us.">
+<meta property="og:title" content="Privacy policy · ecadlib">
+<meta property="og:description" content="How the ecadlib website and software handle personal data: no accounts, no cookies, no analytics, no telemetry; nothing is sent to us.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://pcblivinglibrary.vercel.app/privacy">
+<meta property="og:image" content="https://pcblivinglibrary.vercel.app/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://pcblivinglibrary.vercel.app/privacy">
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<script src="theme.js"></script>
 <link rel="stylesheet" href="site.css">
 </head>
 <body>
@@ -22,7 +30,7 @@
 </header>
 
 <main class="legal">
-  <p class="mono small muted">Version 1.6 · Last revised 15 December 2026</p>
+  <p class="mono small muted">Version 1.7 · Last revised 21 December 2026</p>
   <h1>Privacy policy</h1>
 
   <p class="lede">The short version: this website has no accounts, no forms, no cookies, no analytics and no ads. The ecadlib software runs on your computer and has no telemetry. It sends us nothing.</p>
@@ -40,7 +48,7 @@
   <h2 id="software">2. The Software</h2>
   <p>The Software runs on your own computer. It has no account and no telemetry, and we receive nothing from it. When you use a feature that needs an outside service, the Software sends data directly from your computer to that service, using your own key where one is needed:</p>
   <ul>
-    <li>the AI provider you pick (Anthropic by default, api.anthropic.com; or Claude through Amazon Bedrock, bedrock-runtime.REGION.amazonaws.com; OpenAI, api.openai.com; Gemini, generativelanguage.googleapis.com; OpenRouter, openrouter.ai; or a model on your own machine or at an address you set): datasheet pages, part numbers and pictures of generated footprints, and, with a Claude key, a part's number, maker and package to Claude's web search when the part has no datasheet (on by default). When you check a key on the setup page, that key goes once to its own provider with a request for its list of models. With <code>--read-with-assistant</code> ecadlib sends nothing to any AI service; what you give your own assistant follows that assistant's terms;</li>
+    <li>the AI provider you pick (Anthropic by default, api.anthropic.com; or Claude through Amazon Bedrock, bedrock-runtime.REGION.amazonaws.com; OpenAI, api.openai.com; Gemini, generativelanguage.googleapis.com; OpenRouter, openrouter.ai; or a model on your own machine or at an address you set): datasheet pages, part numbers and pictures of generated footprints, and, with a Claude key, a part's number, maker and package to Claude's web search when the part has no datasheet, or when a ball-grid part's datasheet does not list its balls and the maker's pin-out file has to be found (both on by default). When you check a key on the setup page, that key goes once to its own provider with a request for its list of models. With <code>--read-with-assistant</code> ecadlib sends nothing to any AI service; what you give your own assistant follows that assistant's terms;</li>
     <li>part libraries and distributors: KiCad's libraries on GitLab (gitlab.com) and EasyEDA / LCSC (easyeda.com, modules.easyeda.com), which are on by default, and DigiKey (api.digikey.com), Mouser (api.mouser.com), Nexar (api.nexar.com, with its sign-in at identity.nexar.com) and others once you add their key: part numbers, when a part search runs, and one test search for a well-known part when you check the key on the setup page;</li>
     <li>part searches that need no key, which are on by default and run also when you have set no key at all: JLCPCB's part search (jlcpcb.com), the jlcsearch parts index (jlcsearch.tscircuit.com, a community server run by a third party, tscircuit; not by JLCPCB, LCSC or us) and LCSC's website (wmsc.lcsc.com, www.lcsc.com): the manufacturer part number to the first two and the LCSC number they gave to lcsc.com. <code>[providers] unofficial = false</code> or <code>--offline</code> turns them off;</li>
     <li>the website a part's datasheet link points to (the maker's or a distributor's; for some makers the Software builds the link from the part number: ti.com, analog.com, aosmd.com, and lcsc.com for a part with an LCSC number; a package drawing kept in a separate document is asked from nxp.com, analog.com or pdfserv.maximintegrated.com): the request for the PDF, which holds the link (usually with the part number in it). A site that refuses the Software's own request is asked again with a browser's request headers and, if you installed <code>ecadlib[browser]</code>, by the Edge or Chrome on your computer, headless, in a fresh profile with none of your cookies or sign-ins. A link that Claude's web search found for a part is downloaded the same way. Only when a part needs a datasheet you do not have in your <code>[datasheet]</code> folder;</li>
@@ -48,6 +56,7 @@
     <li>Altium 365 (through Nexar: api.nexar.com, files.nexar.com, and the sign-in at identity.nexar.com), only if you push parts there or run another Altium 365 command (signing in, listing your workspaces, watching a workspace's components): the parts you push, and your token with each request;</li>
   </ul>
   <p><strong>Bug reports.</strong> When the Software hits an error it did not expect, it saves the error on your computer only (the newest 20), with API keys, tokens, e-mail addresses, your user name, your computer's name, your company's name in an Altium 365 address and your home folder blanked out. <code>ecadlib report-bug</code> or the <em>Report a bug</em> button shows you that text and opens a GitHub issue filled in with it, the ecadlib version, your operating system and your Python version. Nothing leaves your computer until you choose to open that issue on GitHub: the text then travels to GitHub inside the link so GitHub can show it to you, and it becomes a public issue only when you press Submit. You can edit it first, and <code>ecadlib report-bug --clear</code> deletes the saved errors.</p>
+  <p><strong>Version 0.4.1 only.</strong> That version (22 November 2026) can ask you, once, after a crash in a terminal, whether to send error reports to this Site by itself; its setup page has the same switch. Unless you turned it on, it sends nothing. A report holds the kind of error, the lines of ecadlib's own code it went through, which part of ecadlib was running, and the ecadlib, Python and operating system versions. It never holds the error's message, a part number or a project name. Each new kind of error was to become a public issue in ecadlib's GitHub project; none was ever made. We removed the address that received these reports on 15 December 2026, so they no longer reach us, and no other version sends them.</p>
   <p>Each of these services handles that data under its own terms. The full list, with how to turn each one off, is in <a href="https://github.com/oliBrowne/PCBLIVINGLIBRARY/blob/main/PRIVACY.md">PRIVACY.md</a>. API keys you add are stored only on your computer and are never sent to us.</p>
 
   <h2 id="use">3. How we use and share information</h2>
@@ -84,6 +93,5 @@
 <footer class="legalfoot mono small muted">
   <a href="/">ecadlib</a> · <a href="/terms">Terms of use</a> · <a href="/privacy">Privacy</a> · <a href="https://github.com/oliBrowne/PCBLIVINGLIBRARY/blob/main/LICENSE">MIT License</a>
 </footer>
-<script src="legal.js"></script>
 </body>
 </html>
