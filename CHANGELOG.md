@@ -239,6 +239,15 @@ a minor release may change command-line options and file formats.
 - A DIP read that says it could not read a pin ("pin 6 omitted: could not read its name") is no longer taken for a DIP
   with that place left out: it stays a failed read.
 
+- Pads built from the maker's recommended land are released only when something compared that land: the drawing's
+  printed numbers, or the second read, which is now asked to copy the land drawing too. Before, two reads that agreed
+  on the package released it, so a pad centre read at twice its value could go out (code audit of 2026-12-21).
+- A datasheet part whose own package name picked the standard table entry it was checked against could never be
+  released: no second read was asked. It is asked now, and it decides. With an API key this is one more small read for
+  such a part, and for a part with the maker's land ([datasheet] cross_check = "off" makes none).
+- With your assistant as the reader, a part that needs only its symbol from the datasheet is released when the pinout
+  drawing agrees with it, as a part that needs both already was. The agreement was thrown away before.
+
 ## [0.4.2] - 2026-12-21
 
 The first release since 0.4.1, with four weeks of work from `main` (150 changes merged, PRs #281 to #441). It is
