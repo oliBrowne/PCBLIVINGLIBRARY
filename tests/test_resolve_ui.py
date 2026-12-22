@@ -8,6 +8,7 @@ from unittest import mock
 
 from ecadlib import mcp_server as M, resolve as R
 from ecadlib.app import Workspace
+from tests.fixtures_lite import mcp_in_turn
 from tests.test_resolve import make_plan
 from tests.test_ui import SPEC, serve, wait_job
 
@@ -141,7 +142,7 @@ def test_ui_endpoints():
             st, e = call("POST", "/api/resolve/held", {"bom": str(BOM.resolve())})
             assert st == 400 and "outside workspace" in e["error"], e
             st, e = call("POST", "/api/resolve/candidates", {"bom": "uploads/none.csv", "part": "USBC-FAKE"})
-            assert st == 400 and "run the librarian" in e["error"], e
+            assert st == 400 and "BOM not found" in e["error"], e
             assert call("POST", "/api/resolve/candidates", {"bom": bom})[0] == 400                      # no part
             st, j = call("POST", "/api/resolve/candidates", {"bom": bom, "part": "USBC-FAKE"})
             assert st == 200 and "job" in j, j
@@ -189,9 +190,7 @@ def test_mcp_tools():
                  call(5, "approve_part", {"bom": bom, "part": "FTSH-105-TEST", "decision": "approve", "user": ANN}),
                  call(7, "find_duplicates", {"bom": bom}),
                  call(8, "choose_part", {"bom": bom, "part": "FTSH-105-TEST", "kind": "footprint", "candidate_id": "spec:../x"})]
-        out = io.BytesIO()
-        M.serve(ws, io.BytesIO("\n".join(map(json.dumps, lines)).encode() + b"\n"), out)
-        resp = {r["id"]: r for r in map(json.loads, out.getvalue().decode().splitlines())}
+        resp = {r["id"]: r for r in mcp_in_turn(ws, lines)}
         body = lambda i: json.loads(resp[i]["result"]["content"][0]["text"])
         assert len(body(1)["held"]) == 3
         fps = body(2)["candidates"]["footprint"]
@@ -204,10 +203,7 @@ def test_mcp_tools():
         from tests.fixtures_lite import person_confirms
         with contextlib.redirect_stdout(io.StringIO()):
             person_confirms(ws.root, ANN)                  # the person's own `ecadlib confirm ID`
-        out2 = io.BytesIO()
-        M.serve(ws, io.BytesIO("\n".join(map(json.dumps, [lines[4], call(6, "approval_status", {"bom": bom})])).encode()
-                               + b"\n"), out2)
-        resp.update({r["id"]: r for r in map(json.loads, out2.getvalue().decode().splitlines())})
+        resp.update({r["id"]: r for r in mcp_in_turn(ws, [lines[4], call(6, "approval_status", {"bom": bom})])})
         assert body(5)["decision"]["who"] == ANN and "log" not in body(5)
         assert next(r for r in body(6)["rows"] if r["name"] == "FTSH-105-TEST")["approved_by"] == ANN
         assert body(7)["merged"] is False

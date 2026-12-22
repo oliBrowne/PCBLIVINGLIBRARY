@@ -354,6 +354,8 @@ def table(plan, part, edits=None):
         out["problems"] = FA.check_pad_table(spec, pads)
     except Exception as e:                            # a table the layout itself rejects
         out["problems"] = [{"level": "error", "rule": "layout", "message": str(e)}]
+    out["axes"] = ("mm from the footprint's centre, seen from the top; x goes right, y goes down (KiCad's way): a pad above "
+                   "the centre in the datasheet's drawing has a negative y here")
     out["ok"] = not any(p["level"] == "error" for p in out["problems"])
     return out
 
