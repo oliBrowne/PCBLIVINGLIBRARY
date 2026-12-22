@@ -476,6 +476,19 @@ def test_an_address_with_a_percent_sign_in_it_is_refused():
         assert D.unsafe_download(f"http://{host}/x.pdf", True) and D.unsafe_download(f"http://{host}/x.pdf"), host
 
 
+def test_a_name_that_only_a_private_network_answers_is_refused_in_a_strangers_link(monkeypatch):
+    """Also where its address says nothing: a network that answers every name with its proxy's address, or that leaves the
+    names to an HTTP proxy, which finds the person's own servers."""
+    from ecadlib import datasheet as D
+    names = ("wiki.corp", "nas.local", "git.acme.internal", "docs.home.", "nas.home.arpa", "x.lan")
+    for given in ([], ["10.20.0.5"], ["198.18.0.7"], ["100.80.3.4"]):
+        monkeypatch.setattr(D, "_resolve", lambda host: given)
+        for host in names + ("fileserver",) * bool(given):
+            assert "private network" in (D.unsafe_download(f"http://{host}/x.pdf", True) or ""), (host, given)
+            assert D.unsafe_download(f"http://{host}/x.pdf") is None, host       # the person's own BOM may name it
+        assert D.unsafe_download("https://docs.small-maker.com/x.pdf", True) is None
+
+
 def test_a_confined_server_takes_a_makers_link_on_such_a_network_too(monkeypatch):
     """--confine, the default over HTTP: the link an assistant gives put_datasheet or visual_check (mcp_server._check_url)."""
     from ecadlib import mcp_server as MS
@@ -495,9 +508,8 @@ def test_a_test_name_that_is_a_site_of_this_computer_is_not_asked(monkeypatch):
     """.test is what tools for web developers (Laravel Valet) put this computer's own sites under."""
     from ecadlib import datasheet as D
     _names(monkeypatch, {"shop.test": ["127.0.0.1"], "nowhere.test": []})
-    for public in (False, True):
-        assert "this machine" in D.unsafe_download("http://shop.test/x.pdf", public)
-        assert D.unsafe_download("http://nowhere.test/x.pdf", public) is None and D.unsafe_download("http://maker.example/x.pdf", public) is None
+    assert "this machine" in D.unsafe_download("http://shop.test/x.pdf") and D.unsafe_download("http://shop.test/x.pdf", True)
+    assert D.unsafe_download("http://nowhere.test/x.pdf") is None and D.unsafe_download("http://maker.example/x.pdf", True) is None
 
 
 @lite

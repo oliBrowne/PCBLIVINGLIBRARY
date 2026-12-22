@@ -5162,9 +5162,12 @@ def _way_outside(host, ip, port):
     fake-IP proxy's address, or the one a name that is outside for certain has here too (a company's proxy that the
     resolver names for the sites outside; on a web port only: the rest of that computer is the person's network), or
     WARP's when such a name has one too. Outside for certain: www.iana.org, and the www name of the known maker whose
-    site host is. Not a distributor's: distributor_host reads any country's lcsc.xx, and those are anyone's to register."""
+    site host is. Not a distributor's: distributor_host reads any country's lcsc.xx, and those are anyone's to register.
+    A name without a dot is no site's."""
     import ipaddress
     from .providers import MAKER_DOMAINS
+    if "." not in host.strip("."):
+        return False
     if any(ip in ipaddress.ip_network(n) for n in _FAKE_IPS):
         return True
     parts, warp = host.strip(".").lower().split("."), ipaddress.ip_network(_WARP_IPS)
@@ -5270,7 +5273,8 @@ def unsafe_download(url, public=False, resolve=True):
     resolves to is one of those (169.254.169.254.nip.io, localtest.me ...); names under .example / .invalid are not
     looked up (.test ones are: a web developer's computer serves its own sites under it).
     public: a link the person did not choose (a web or part search's, one in a BOM an assistant uploaded): a private
-    network's address is refused too, unless it is only the way outside (_way_outside).
+    network's address is refused too, unless it is only the way outside (_way_outside), and so is a name that only
+    such a network answers (wiki.corp).
     resolve=False: the link's text only, no name lookup (a check that must not reach the network, e.g. of a
     link someone else wrote: a lookup would tell their DNS server who reads it).
     Limits (the best a check before the request can do): the lookup here is not the one the HTTP stack makes when it
@@ -5279,6 +5283,7 @@ def unsafe_download(url, public=False, resolve=True):
     where it goes (a name that does not resolve here is let through to the proxy)."""
     import ipaddress
     from urllib.parse import urlsplit
+    own = "only a link in a BOM you gave ecadlib yourself is followed there"
     try:
         u = urlsplit(str(url))
         host, port = (u.hostname or "").strip("[]"), u.port
@@ -5307,6 +5312,9 @@ def unsafe_download(url, public=False, resolve=True):
     except ValueError:
         if re.search(r"\.(example|invalid)\.?$", host, re.I):
             return None
+        from .ds_archive import _INTRANET             # wiki.corp: a proxy finds it also where it does not resolve here
+        if public and _INTRANET.search(host):
+            return f"{host} is a name in a private network: {own}"
         ips, named = [], True
         for a in (_resolve(host) if resolve else ()):
             try:
@@ -5325,11 +5333,10 @@ def unsafe_download(url, public=False, resolve=True):
         if ip in _METADATA_IPS:
             return f"{host} is a cloud metadata service's address"
         if public and main and _private(ip) and not (named and _way_outside(host, ip, port)):
-            own = "only a link in a BOM you gave ecadlib yourself is followed there"   # (an assistant reads this too: it
-            if not named:                                                              # does not say which address)
-                return f"{host} is a private network's address: {own}"
-            return (f"{host} is a private network's address here: {own}. If a company proxy or a VPN answers for the "
-                    "maker's site, put the link in your BOM or save the PDF yourself")
+            if named:                                 # (which address is not said: an assistant reads this too)
+                return (f"{host} is a private network's address here: {own}. If a company proxy or a VPN answers for the "
+                        "maker's site, put the link in your BOM or save the PDF yourself")
+            return f"{host} is a private network's address: {own}"
     return None
 
 
