@@ -630,7 +630,7 @@ def test_paste_on_a_plated_hole_with_cut_corners_or_a_drawn_shape_is_the_same(tm
         assert len(_paste(rec)[1] ^ _copper(rec)[1]) < 250, pad                # the paste is the pad's own shape (0.01 mm cells)
 
 
-# ---------------------------------------------------------------- T15: a ball map that is not the package's is held, on any grid
+# ---------------------------------------------------------------- T15: a ball map that is not the package's is held where the grid can show it
 def _grid(n, names=None, half=False):
     """An n x n ball grid as ecadlib builds it, its balls renamed; half: every second row shifted by half a pitch."""
     text = F.build({"name": f"BGA-{n * n}_{n}x{n}", "package_type": "bga", "rows": n, "cols": n, "pitch": 0.8, "height_max": 1.2, "body_length": n * 0.8 + 1,
@@ -645,10 +645,10 @@ _ROWS = "ABCDEFGHJKLM"
 
 
 @lite
-def test_two_exchanged_balls_are_held_on_a_grid_of_any_size():
-    for n in (4, 5, 8, 12):
+def test_two_exchanged_balls_are_held_on_a_full_grid_from_three_rows_up():
+    for n in (3, 4, 5, 8, 12):
         assert _bga(_grid(n)) == [], n
-        for a, b in (("B2", "D4"), ("B2", "B4"), ("B2", "D2")):          # another row and column, the same row, the same column
+        for a, b in (("B2", f"{_ROWS[n - 1]}{n}"), ("B2", f"B{n}"), ("B2", f"{_ROWS[n - 1]}2")):     # another row and column, one row, one column
             got = _bga(_grid(n, {a: b, b: a}))
             assert got and a in got[0] and b in got[0], (n, a, b, got)
     assert not [m for m in _bga(_grid(5, half=True)) if "disagree" in m]      # staggered rows: a number has two columns by right
