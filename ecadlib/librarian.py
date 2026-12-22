@@ -3258,6 +3258,7 @@ class Run:
             doubt = doubt or (None if any(str(v).startswith("footprint: the land built") for v in st["verify"]) else clash)
         if doubt and doubt not in st["verify"]:
             st["verify"].append(doubt)
+        self.library_symbol_check(st, item, ln, row)
         self._finish_found(st, row)
         if kind in ("NTC", "PTC", "VAR") and st["footprint"] and st["symbol"]:   # nothing else describes it (a BOM
             from . import stdparts as SP                    # line with only the MPN, no part search): what it is and
@@ -3266,6 +3267,50 @@ class Run:
             if size and not str(size).startswith("conflict"):
                 st["found"].setdefault("description", (f"{what}, {size}", "the part number's series and the land built"))
         return st
+
+    def library_symbol_check(self, st, item, ln, row):
+        """KiCad's own symbol for this part (taken by its name, asked nothing before 2026-12-22) held against the maker's
+        pin table (ecadlib.symbol_check: the PDF's text, no model, no cost): a pin the datasheet clearly names otherwise
+        holds the part, with the pin and both names. The PDF is downloaded for it when none is on hand (free; 4 of 54
+        released chips carried a wrong pin of KiCad's own, 2026-12-22: check_only_pdf); with none to be had nothing
+        changes but a note. A pin the symbol hides as not
+        connected under a port pin's own name ('NC/PA9') holds with no PDF. Nothing found, no PDF, a table that is not
+        read: as before. A symbol a person picked, and one variant_agrees confirmed against the PDF, are not asked."""
+        from . import symbol_check as SC
+        rec = st.get("symbol") or {}
+        ref = str(rec.get("source") or "")
+        if not ref.startswith("kicad:") or ref.startswith("kicad:Device:") or rec.get("chosen") or rec.get("chosen_by"):
+            return
+        ref, mpn = ref[len("kicad:"):], _par(item).get("Manufacturer Part Number", "")
+        try:
+            pins = SC.drawn_pins(K.load_symbol(ref, self.http)[0])
+            hidden = SC.hidden_signals(pins)
+            if hidden:                                 # (said again below, better, when the datasheet names them)
+                st["verify"].append(f"symbol {ref} hides {', '.join(f'pin {n} ({nm})' for n, nm in hidden[:6])} as not "
+                                    "connected, though its name is a port pin's: check the pins against the datasheet")
+            if len([1 for p in pins if p[1] and p[3] is False]) < SC.LEAST or \
+                    any(t.startswith(f"kicad: {ref} for ") and " confirmed: " in t for t in st["tried"]):
+                if not any(t.startswith(f"kicad: {ref} for ") and " confirmed: " in t for t in st["tried"]):
+                    st["tried"].append(f"kicad: {ref}: not compared with the datasheet: it names fewer than {SC.LEAST} "
+                                       "pins, too few to know its pin table by")
+                return                                 # (or confirmed against the PDF already)
+            data, link = self.check_only_pdf(item, ln, row, st, mpn)
+            if not data:
+                st["tried"].append(f"kicad: {ref}: not compared with the datasheet: {link}")
+                return
+            got = SC.check_pdf(data, pins)
+        except Exception as e:                         # noqa: BLE001 -- a check that breaks says nothing of the symbol
+            st["tried"].append(f"kicad: {ref}: its pins were not compared with the datasheet ({type(e).__name__}: {e})")
+            return
+        if got["status"] == "contradicted":
+            if {n for n, _ in hidden} <= {p[0] for p in got["pins"]}:
+                st["verify"] = [v for v in st["verify"] if not v.startswith(f"symbol {ref} hides ")]
+            st["verify"].append(f"symbol {ref} differs from the maker's pin table (page {got['pins'][0][3]} of {link}): "
+                                f"{SC.said(got['pins'])}: check the pins against the datasheet")
+        else:
+            st["tried"].append(f"kicad: {ref}: " + (
+                f"nothing in the maker's pin table contradicts it ({got['agree']} of {got['named']} named pins read and "
+                f"alike, {link})" if got["status"] == "agreed" else f"not compared with the datasheet: {got['why']}"))
 
     @staticmethod
     def _finish_found(st, row):
@@ -4851,6 +4896,45 @@ class Run:
             except Exception:                      # noqa: BLE001 -- the part's other links
                 pass
         return self.datasheet_pdf(item, ln, row, st, mpn)
+
+    def check_only_pdf(self, item, ln, row, st, mpn):
+        """This MPN's datasheet PDF for a check that can only hold the part (library_symbol_check) -> (bytes, link) or
+        (None, why there is none). One on hand first: the part's own file (a PDF an assistant saved is not vouched for
+        here: what is only looked at for a contradiction confirms nothing), then a link downloaded before. Else it is
+        downloaded, the [datasheet] download ways, in little time (datasheet.QuickStore) - not offline, and not for a
+        part that is held for another reason or has no land yet, which nobody gets unseen anyway."""
+        own = self.own_pdf(mpn)
+        if own[0] is not None:
+            return own
+        urls = D.datasheet_urls(item, ln, row, st["found"])[:self.PDF_LINKS]
+        if not urls:
+            return None, "no datasheet link known"
+        store = self.__dict__.get("_quick")
+        if store is None:
+            cfg = getattr(getattr(self, "reader", None), "cfg", None) or D.settings(getattr(self, "rules", None))
+            cache = Path(self._kicad_args[0] or self.out / "cache").parent
+            store = self._quick = D.QuickStore(cache, self.http, download=D.download_ways(cfg))
+            self._on_hand = D.PdfStore(cache, self.http, offline=True)
+        for url, where in urls:
+            try:
+                return self._on_hand.fetch(url, where, part=mpn, handoff=False, mpn=mpn)[0], url
+            except Exception:                          # noqa: BLE001 -- not downloaded before, or another part's
+                pass
+        if store.offline:
+            return None, "no PDF of it on this computer (offline)"
+        if st["verify"] or "footprint" in st and not st["footprint"]:
+            return None, "no PDF of it on this computer, and the part is held anyway (none was downloaded for this check)"
+        for other in (getattr(self, "_pdfs", None), getattr(getattr(self, "reader", None), "store", None)):
+            for host in getattr(other, "gave_up", None) or ():
+                store.dead.setdefault(host, "it did not answer earlier in this run")
+        store.budget()
+        why = ""
+        for url, where in urls:
+            try:
+                return store.fetch(url, where, part=mpn, handoff=False, mpn=mpn)[0], url
+            except Exception as e:                     # noqa: BLE001 -- a refused or broken link: the next one
+                why = why or str(e)
+        return None, f"no PDF from its links ({why[:200]})"
 
     def own_pdf(self, mpn):
         """The part's own file (<MPN>.pdf, datasheet.local_datasheet "exact") in the [datasheet] folder, else in
