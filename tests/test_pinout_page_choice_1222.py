@@ -2,6 +2,8 @@
 drawn pinouts the pages picked by their words had no pinout drawing on them (a ratings table's rows of dots took the
 page for a table of contents; the drawing's page had fewer of the words than the pin tables before it).
 Plain functions: python3 -m tests.run_all test_pinout_page_choice_1222"""
+import json
+
 from ecadlib import pin_drawing as PD
 
 NAMES = ["VIN", "EN", "SYNC", "GND", "FB", "COMP", "BOOT", "SWOUT"]
@@ -145,3 +147,102 @@ def test_the_check_gives_the_choice_the_symbols_pins():
     finally:
         PD.pages = old
     assert seen == {"packages": ["SOIC-8"], "pins": [("1", "VIN")]}
+
+
+# ---------------- the symbol under check must not steer the choice to a drawing that agrees with its own mistake
+
+SISTER = ["VIN", "EN", "MODE", "GND", "SENSE", "PG", "SS", "SWOUT"]           # the family's other part
+
+
+def ask(data, names, packages=("SOIC-8",)):
+    """confirm() on a symbol with these names, the read reporting faithfully the drawing with them (the worst case:
+    it took the sister's drawing for the part's)."""
+    n = len(names)
+    terms = [{"number": str(i + 1), "label": names[i], "side": "left" if i < n // 2 else "right",
+              "position": i + 1 if i < n // 2 else n - i} for i in range(n)]
+    said = {"pinout_found": True, "package_title": "", "view": "top", "numbers_printed": True, "terminals": terms,
+            "connections": [], "notes": "", "embedded_instructions": []}
+
+    class Reader:
+        cfg, model = {}, "m"
+
+        def pin_drawing_message(self, *a):
+            return {"stop_reason": "end_turn", "content": [{"type": "text", "text": json.dumps(said)}]}
+    pins = [{"num": str(i), "name": s} for i, s in enumerate(names, 1)]
+    return PD.confirm(Reader(), {"data": data, "part": "XY1234"}, {"symbol": {"pins": pins}}, "other", list(packages))
+
+
+def test_the_right_symbol_is_confirmed_on_the_page_its_names_found():
+    v = ask(family(drawn(title="Pinout")), NAMES)
+    assert v["status"] == "agreed" and 5 in v["pages"], v
+
+
+def test_an_untitled_drawing_of_this_part_stops_the_sisters_symbol():
+    data = family(drawn(SISTER, title="Pinout"), drawn(title="XY1234 in LQFP8"))
+    v = ask(data, SISTER)
+    assert 5 in v["pages"] and v["status"] == "unchecked" and "second pinout" in v["why"], v
+
+
+def test_a_drawing_with_no_words_stops_the_sisters_symbol():
+    data = family(drawn(SISTER, title="Pinout"), [("Figure 3. XY1234 Pin Configuration", 60, 400)])
+    v = ask(data, SISTER)
+    assert v["status"] == "unchecked" and "page 6" in v["why"], v
+
+
+def test_a_drawing_whose_numbers_are_no_text_stops_the_sisters_symbol():
+    names_only = [(n, 100, 500 - 14 * i) for i, n in enumerate(NAMES)] + [("the quick brown fox " * 5, 60, 300 - 9 * i) for i in range(4)]
+    data = family(drawn(SISTER, title="Pinout"), [("XY1234 Pin Configuration", 60, 700)] + names_only)
+    v = ask(data, SISTER)
+    assert v["status"] == "unchecked" and "page 6" in v["why"], v
+    # the heading of another package's drawing is no doubt about this one
+    other = family(drawn(title="Pinout"), [("Figure 9. XY1234 48-pin QFN pinout diagram", 60, 700)] + names_only)
+    assert ask(other, NAMES)["status"] == "agreed"
+
+
+def test_a_discretes_agreement_must_stand_in_the_text():
+    pins = [("1", "G"), ("2", "S"), ("3", "D")]
+    data = pdf([plain("Pinning information of the device"), plain("Notes")])
+    assert "names by their pin numbers" in PD.rival(data, pins, "mosfet", [1])
+    assert PD.rival(data, pins, "other", [1]) is None                        # judge() places an IC's names itself
+
+
+def test_one_pin_of_another_name_is_a_second_pinout():
+    adjustable = [*NAMES[:4], "NC", *NAMES[5:]]                              # the fixed version's pin 5 is no FB
+    for title in ("Pinout", "Fixed output"):
+        v = ask(family(drawn(adjustable, title="Pinout"), drawn(title=title)), adjustable)
+        assert v["status"] == "unchecked", (title, v)
+    assert PD.rival(family(drawn(adjustable), drawn()), [(str(i), s) for i, s in enumerate(adjustable, 1)])
+
+
+def test_both_drawings_sent_are_no_agreement_either():
+    data = family(drawn(title="Pinout"), drawn(SISTER, title="Pinout"))
+    for names in (NAMES, SISTER):
+        v = ask(data, names)
+        assert {5, 6} <= set(v["pages"]) and v["status"] == "unchecked", v
+
+
+def test_the_parts_own_circuit_and_a_running_header_are_no_second_pinout():
+    head = [("Pinout", 60, 760)]
+    data = family(head + drawn(title="Pinout diagram"), head + drawn(title="Typical Application"), head + table(),
+                  head + plain("Notes"))
+    v = ask(data, NAMES)
+    assert v["status"] == "agreed", v
+
+
+def test_a_choice_the_names_did_not_change_is_judged_as_before():
+    data = pdf([drawn(title="PIN CONFIGURATION, TOP VIEW"), drawn(SISTER, title="XY1235"), plain("Notes")])
+    assert PD.pages(data, "XY1234", pins=PINS) == PD.pages(data, "XY1234")
+    assert ask(data, NAMES)["status"] == "agreed"
+
+
+def test_a_search_that_breaks_confirms_nothing():
+    old = PD.rival
+
+    def broken(*a):
+        raise ValueError("no")
+    PD.rival = broken
+    try:
+        v = ask(family(drawn(title="Pinout")), NAMES)
+    finally:
+        PD.rival = old
+    assert v["status"] == "unchecked" and "could not be searched" in v["why"], v
