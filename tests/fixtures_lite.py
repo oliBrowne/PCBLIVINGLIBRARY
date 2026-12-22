@@ -61,7 +61,7 @@ def no_scan(fn):
     @functools.wraps(fn)
     def run(*args, **kw):
         from ecadlib import pin_sources as PS
-        real, PS.scanned = PS.scanned, lambda data, pages: None
+        real, PS.scanned = PS.scanned, lambda data, pages, names=(): None
         try:
             return fn(*args, **kw)
         finally:

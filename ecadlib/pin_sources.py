@@ -1814,9 +1814,6 @@ def check_library(pdf_bytes, pins, part=None, package=()):
     return _stands(pdf_bytes, v, pins, part, package) if pdf_bytes and v.get("status") == "agreed" else v
 
 
-SCAN_AREA = 0.7           # a picture over this much of a page is the page itself, scanned
-
-
 def _see_through(picture):
     """Is a picture a watermark, the page showing through it (its mean opacity under a half)? One that cannot be drawn is
     taken to cover what is under it."""
@@ -1828,32 +1825,73 @@ def _see_through(picture):
         return False
 
 
-def scanned(pdf_bytes, pages):
-    """The first of these pages that is a scan with the words OCR read laid over it: one picture covers it, and most of its
-    pieces of text are invisible or lie under the picture. None when none is. A maker's watermark over printed text
-    (Everlight's EL357N sheet) is no scan."""
-    import pypdfium2 as pdfium
+def _hidden_words(page, names):
+    """Of a page's pieces of text: (how many a person does not see, how many they do, is one of `names` among the hidden).
+    Not seen: drawn invisible or as a clip, under a point tall, under a picture laid over it (a scan may be cut
+    into strips or tiles, so what the pictures cover is added up), or white on a picture. Pictures and words inside a form are
+    measured where the form puts them on the page."""
+    import ctypes
     import pypdfium2.raw as raw
+    from .pdf_overline import _apply, _then
+    here = (1, 0, 0, 1, 0, 0)
+    forms, pictures, words = {0: here}, [], []
+
+    def place(o, up):
+        x0, y0, x1, y1 = o.get_bounds()
+        at = [_apply(up, x, y) for x in (x0, x1) for y in (y0, y1)]
+        return min(x for x, _ in at), min(y for _, y in at), max(x for x, _ in at), max(y for _, y in at)
+
+    def shared(a, b):
+        return max(0, min(a[2], b[2]) - max(a[0], b[0])) * max(0, min(a[3], b[3]) - max(a[1], b[1]))
+    rgba = [ctypes.c_uint() for _ in range(4)]
+    layer = page.get_textpage()
+    for k, o in enumerate(page.get_objects(max_depth=6)):
+        up = forms.get(getattr(o, "level", 0), here)
+        if o.type == raw.FPDF_PAGEOBJ_FORM:
+            forms[getattr(o, "level", 0) + 1] = _then(o.get_matrix().get(), up)
+        elif o.type == raw.FPDF_PAGEOBJ_IMAGE:
+            pictures.append((k, place(o, up), o))
+        elif o.type == raw.FPDF_PAGEOBJ_TEXT:
+            size = raw.FPDFTextObj_GetText(o, layer, None, 0)
+            buffer = (ctypes.c_ushort * (size // 2 + 1))()
+            raw.FPDFTextObj_GetText(o, layer, buffer, size)
+            text = "".join(map(chr, buffer)).strip("\0 ")
+            if text:
+                white = raw.FPDFPageObj_GetFillColor(o, *map(ctypes.byref, rgba)) and min(c.value for c in rgba[:3]) > 240
+                mode = raw.FPDFTextObj_GetTextRenderMode(o)
+                words.append((k, place(o, up), text, mode in (raw.FPDF_TEXTRENDERMODE_INVISIBLE, raw.FPDF_TEXTRENDERMODE_CLIP), white))
+    clear = {}
+
+    def covers(j, picture):                            # drawn only for a picture that lies over words
+        if j not in clear:
+            clear[j] = _see_through(picture)
+        return not clear[j]
+    names = {PT.norm_name(nm) for nm in names} - {""}
+    hidden = seen = 0
+    named = False
+    for k, box, text, unseen, white in words:
+        area = max((box[2] - box[0]) * (box[3] - box[1]), 1e-6)
+        over = [(j, shared(box, at), o) for j, at, o in pictures if shared(box, at) > 0]
+        if unseen or (max if len(text) < 3 else min)(box[2] - box[0], box[3] - box[1]) < 1 and re.search(r"\w", text) \
+                or white and sum(part for _, part, _ in over) > area / 2 \
+                or sum(part for j, part, o in over if j > k and covers(j, o)) > area / 2:
+            hidden += 1
+            named = named or any(PT.norm_name(t.strip(",;:()")) in names for t in text.split())
+        else:
+            seen += 1
+    return hidden, seen, named
+
+
+def scanned(pdf_bytes, pages, names=()):
+    """The first of these pages whose words are not what a person sees on it, as on a scan with the words OCR read laid
+    over it: most of its pieces of text are hidden, or one that says one of `names` (the pins') is. None when none is. A
+    maker's watermark over printed text (Everlight's EL357N sheet) hides nothing."""
+    import pypdfium2 as pdfium
     doc = pdfium.PdfDocument(pdf_bytes)
     try:
         for p in pages:
-            page = doc[p - 1]
-            w, h = page.get_size()
-            hidden = seen = 0
-            picture = False
-            for o in page.get_objects(max_depth=4):
-                if o.type == raw.FPDF_PAGEOBJ_IMAGE:
-                    x0, y0, x1, y1 = o.get_bounds()
-                    if (min(x1, w) - max(x0, 0)) * (min(y1, h) - max(y0, 0)) >= SCAN_AREA * w * h:
-                        picture = True
-                        if seen and not _see_through(o):                         # (what was drawn before it is under it)
-                            hidden, seen = hidden + seen, 0
-                elif o.type == raw.FPDF_PAGEOBJ_TEXT:
-                    if raw.FPDFTextObj_GetTextRenderMode(o) == raw.FPDF_TEXTRENDERMODE_INVISIBLE:
-                        hidden += 1
-                    else:
-                        seen += 1
-            if picture and hidden > seen:
+            hidden, seen, named = _hidden_words(doc[p - 1], names)
+            if named or hidden > seen:
                 return p
         return None
     finally:
@@ -1868,11 +1906,11 @@ def check_pdf(pdf_bytes, pins, pin_count=None, part=None, package=(), blank=Fals
     if not pdf_bytes or v.get("status") != "agreed":
         return v
     try:
-        page = scanned(pdf_bytes, _pages(v))
+        page = scanned(pdf_bytes, _pages(v), [nm for _, nm in pins or ()])
     except Exception:                                  # (a page that cannot be looked at confirms nothing)
         page = _pages(v)[0]
-    return {"status": "unchecked", "page": page, "why": f"page {page} is a scan: its text is what OCR read from the "
-            "picture, no separate proof of the pin names"} if page else v
+    return {"status": "unchecked", "page": page, "why": f"page {page} is a scan, or its words are hidden: such text is what "
+            "OCR read from the picture, no separate proof of the pin names"} if page else v
 
 
 def _check_pdf(pdf_bytes, pins, pin_count=None, part=None, package=(), blank=False, description=None):
