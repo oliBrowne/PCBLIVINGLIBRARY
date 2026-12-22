@@ -83,7 +83,8 @@ tbody tr:hover td { background: var(--hover); }
 tbody tr:nth-child(2) { animation-delay: .03s; } tbody tr:nth-child(3) { animation-delay: .06s; } tbody tr:nth-child(4) { animation-delay: .09s; }
 tbody tr:nth-child(5) { animation-delay: .12s; } tbody tr:nth-child(6) { animation-delay: .15s; } tbody tr:nth-child(7) { animation-delay: .18s; }
 tbody tr:nth-child(8) { animation-delay: .21s; } tbody tr:nth-child(9) { animation-delay: .24s; } tbody tr:nth-child(n+10) { animation-delay: .27s; }
-td.notes { color: var(--muted); max-width: 340px; overflow-wrap: anywhere; }
+td.notes { color: var(--muted); min-width: 240px; max-width: 340px; overflow-wrap: anywhere; }
+td.refs { min-width: 110px; max-width: 220px; overflow-wrap: anywhere; }
 td code, .mono { font-family: var(--mono); font-size: 12px; }
 .pill { display: inline-block; border: 1px solid var(--line); border-radius: 999px; padding: 1px 9px 1px 8px; font-size: 11.5px; white-space: nowrap; color: var(--text) !important; }
 .muted { color: var(--muted); }
@@ -363,7 +364,7 @@ details summary { cursor: pointer; color: var(--muted); }
   <section class="card" id="libcard" hidden>
     <div class="row spread">
       <div><h2><span class="stepno">2</span>Fill the library</h2>
-      <p class="muted small" style="margin:2px 0 0">Finds every missing symbol and footprint (official KiCad libraries, then EasyEDA, then the datasheet), converts them to Altium files and checks each part before release. Parts that fail a check are held back from Altium 365 until you look at them.</p></div>
+      <p class="muted small" style="margin:2px 0 0">Finds every missing symbol and footprint (official KiCad libraries, ecadlib's standard packages, the datasheet, then EasyEDA), converts them to Altium files and checks each part before release. Parts that fail a check are held back from Altium 365 until you look at them.</p></div>
       <div class="row"><button id="librun">Fill missing parts</button><button id="librerun" hidden>Redo all</button></div>
     </div>
     <div id="libbusy" class="busyrow" hidden>
@@ -756,7 +757,7 @@ function render() {
     const [lab, cls] = STATUS[r.status] || [r.status, "s-info"];
     const src = [r.src_symbol, r.src_footprint, r.src_3d].map(x => x || "–").join(" / ");
     const act = GENERATE.has(r.status) ? `<button data-gen="${esc(r.line)}">Generate…</button>` : "";
-    return `<tr><td>${esc(r.line)}</td><td>${esc(r.designator)}</td><td><code>${esc(r.mpn) || "–"}</code><div class="muted">${esc(r.manufacturer)}</div></td>
+    return `<tr><td>${esc(r.line)}</td><td class="refs">${esc(r.designator).replace(/([,;])(?=\S)/g, "$1<wbr>")}</td><td><code>${esc(r.mpn) || "–"}</code><div class="muted">${esc(r.manufacturer)}</div></td>
       <td>${esc(r.package)}<div class="muted">${esc(r.value)}</div></td><td><span class="pill ${cls}">${esc(lab)}</span></td>
       <td><div>${esc(r.local_symbol) || "<span class=muted>–</span>"}</div><div class="muted mono">${esc(r.local_footprint)}</div></td>
       <td>${r.src ? esc(r.src) + ": " : ""}${esc(src)}</td><td class="notes">${esc(r.notes)}</td><td>${act}</td></tr>`;

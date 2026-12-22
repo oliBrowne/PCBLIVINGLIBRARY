@@ -443,3 +443,16 @@ def test_u10_the_second_board_gets_its_own_folder_without_init(tmp_path):
             assert FR.default_out("librarian", "new.csv") == str(Path("out/librarian-new"))
         finally:
             os.chdir(here)
+
+
+# ------------------------------------------------------------------ U14, U16: step 1's table and the source order
+def test_u14_u16_the_bom_table_and_the_order_of_the_sources():
+    page = (ROOT / "ecadlib" / "ui" / "static" / "index.html").read_text(encoding="utf-8")
+    assert re.search(r"td\.notes \{[^}]*min-width: 2\d\dpx", page), "the notes column has no minimum width"
+    assert 'class="refs"' in page and "<wbr>" in page and re.search(r"td\.refs \{[^}]*max-width", page), "the list is not broken"
+    from ecadlib.rules import DEFAULT_SOURCES
+    words = {"kicad": "KiCad", "standard": "standard packages", "datasheet": "datasheet", "easyeda": "EasyEDA"}
+    for text in (re.search(r"Finds every missing symbol and footprint \((.*?)\)", page)[1],
+                 re.search(r"ask the sources in this order: (.*?)\. ", (ROOT / "docs" / "api-keys.md").read_text(encoding="utf-8"), re.S)[1]):
+        at = [re.sub(r"\s+", " ", text).index(words[s]) for s in DEFAULT_SOURCES]
+        assert at == sorted(at), text
