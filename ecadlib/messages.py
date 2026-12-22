@@ -405,9 +405,11 @@ CODES = {
                      [r"^(?:parity: )?(?:export: )?(?P<what>.+?) (?P<field>[A-Za-z0-9 /]+): KiCad (?P<kicad>.+?) / Altium (?P<altium>.+?)(?: \(|$)",
                       r"^parity: (?P<what>.+)"]),
     # verify (rule `verify`: a person must look first)
-    "verify.datasheet_read": ("The {made} came from a model reading the datasheet, so a person has to check before it is released[ ({flagged})].",
+    "verify.datasheet_read": ("The {made} came from a model reading the datasheet, so a person has to check before it is released[ ({flagged})].[ "
+                              "To check: {todo}.]",
                               "Compare it with the datasheet, then release it anyway if it matches.",
-                              [r"^(?:verify: )?datasheet reader output \((?P<made>[^)]*)\)(?:.*\((?P<flagged>\d+ items flagged)\))?"]),
+                              [r"^(?:verify: )?datasheet reader output \((?P<made>[^)]*)\)(?:.*?\((?P<flagged>\d+ items flagged)\))?"
+                               r"(?:.*?; to check: (?P<todo>.+?)\.?$)?"]),
     "verify.sim_pin_map": ("The simulation model {model} is attached, but its pin map is a guess ({method}).",
                            "Check the model's pins against the symbol, then release it.",
                            [r"^(?:verify: )?sim model (?P<model>\S+): pin map (?:not verified|to verify) \((?P<method>.+)\)"]),

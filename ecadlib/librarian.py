@@ -5088,12 +5088,12 @@ class Run:
             st["found"].setdefault("datasheet", (url, f"datasheet reader ({where})"))
         res = self.series_land_agrees(st, res, job)   # the read's land, checked against KiCad's land for its series
         self.kicad_land_confirmed(st, res)            # a KiCad land picked by name, checked against the read's land
-        drawn = {}
+        drawn, missing = {}, []                       # missing: which half nothing confirmed, for the hold line
         self.land_drawn(st, res, job, got, drawn)     # pads no second source compared, against the maker's drawing
         checked = read_confirmed(res, job, got, drawn=lambda: drawn.setdefault("v", self.drawn_pins(st, res, job)),
                                  plain=two_contacts(res, res.get("cross_check"), self.pad_numbers(st)) or
                                  (self.plain_symbol(st, res, job, got) if PLAIN_SYMBOL_RELEASE or
-                                  CC.none_named((res.get("cross_check") or {}).get("checks")) else None))
+                                  CC.none_named((res.get("cross_check") or {}).get("checks")) else None), missing=missing)
         unmarked = polarity_unmarked(st.get("symbol"), res, got, self.symbol_pins(st))
         if unmarked:                                  # (said for a part held anyway too: the person who looks must see it)
             st["tried"].append(f"datasheet reader output ({', '.join(got)}) not released: {unmarked}")
@@ -5103,6 +5103,7 @@ class Run:
         if turned:                                    # (two reads can copy one bottom view alike)
             st["tried"].append(f"datasheet reader output ({', '.join(got)}) not released: {turned}")
             checked = None
+            missing.append(("way the pins run", str(turned)[:200]))
         v = drawn.get("v") or {}
         if v.get("status") in ("disagreed", "waiting", "unchecked") and v.get("why"):
             line = f"pinout drawing: {v['status']}: {v['why']}"
@@ -5123,7 +5124,8 @@ class Run:
         else:
             st["verify"].append(f"datasheet reader output ({', '.join(got)}): compare with {url or where}; "
                                 "see datasheet/*.review.md"
-                                + (f" ({len(res['needs_review'])} items flagged)" if res["needs_review"] else ""))
+                                + (f" ({len(res['needs_review'])} items flagged)" if res["needs_review"] else "")
+                                + to_check(missing))
             filed = [str(r) for r in res.get("needs_review") or () if pinout_file(r)]
             unsure = [str(r) for r in res.get("needs_review") or ()
                       if not_this_part(r) and not WORD_ONLY.search(str(r)) and str(r) not in filed]
@@ -7396,7 +7398,68 @@ def package_texts(land, case, device):
     return tuple(t for t in (land, case, device) if t)
 
 
-def read_confirmed(res, job, got, drawn=None, plain=None):
+def pads_unproven(cc, spec=None):
+    """In plain words, which half of a read's footprint nothing separate confirmed, and why: [(half, why)] for the hold line
+    (read_confirmed). cc: its cross-check record, not "agreed" and with no agreeing_reads."""
+    from . import crosscheck as CC
+    cc = cc or {}
+    label = lambda fs: ", ".join(CC.LABEL.get(f, str(f)[:80]) for f in list(fs)[:4])
+    if cc.get("package_doubt"):
+        return [("package", str(cc["package_doubt"])[:240])]
+    seconds = [c for c in cc.get("checks") or () if c.get("source") == "second read"]
+    agreed = [c for c in seconds if c.get("status") == "agreed"]
+    if any("web search" in str(c.get("same_pages") or "") for c in agreed):
+        return [("package", "its drawing was found on the web, and only that same drawing was read twice")]
+    if cc.get("unresolved"):
+        return [("pads", f"the drawing could not be read in full ({label(cc['unresolved'])})")]
+    if cc.get("uncompared"):
+        return [("pads", f"only one read gives the {label(cc['uncompared'])}")]
+    if cc.get("pads"):
+        return [("pads", "their places were copied from the drawing one by one, and nothing has checked them")]
+    if agreed and not any("pin_positions" in (c.get("compared") or ()) for c in agreed) and (spec or {}).get("pin_positions"):
+        return [("pads", "the second read does not say which pins are on which side")]
+    if agreed and cc.get("reads_release") is False:
+        return [("pads", "your assistant read the drawing twice and got the same numbers, and your settings ask for a person's look")]
+    if agreed:
+        return [("pads", "a second read agrees on only part of the numbers")]
+    if seconds and any(c.get("no_answer") or "waiting" in str(c.get("why")) for c in seconds):
+        return [("pads", "the second read of the drawing has no answer yet")]
+    if seconds:
+        return [("pads", "a second read of the drawing could not compare them")]
+    if cc.get("status") == "self-checked":
+        return [("package", "the only match is the standard package that the read itself named")]
+    return [("pads", "no second source was compared with their size and place")]
+
+
+def pins_unproven(v, d=None, hold=False):
+    """The same for the symbol's pin names. v: the check against the PDF's text (pin_sources.check_pdf); d: the pinout
+    drawing's verdict (pin_drawing), None when it was not asked; hold: the drawing agrees, but your assistant read it and
+    [datasheet] agreeing_reads waits for a person."""
+    v, short = v or {}, lambda x: re.sub(r"\s+", " ", str((x or {}).get("why") or "")).strip()[:200]
+    said = f" ({short(v)})" if short(v) else ""
+    if v.get("status") == "disagreed":
+        return [("pin names", f"the PDF's pin table says something else{said}")]
+    if v.get("doubt"):
+        return [("pin names", f"the PDF's text also prints them with other numbers{said}")]
+    text = f"no pin table in the PDF's text has them all{said}"
+    if d is None:
+        return [("pin names", text)]
+    if hold:
+        return [("pin names", f"{text}, and only your assistant compared them with the pinout drawing")]
+    if d.get("status") == "disagreed":
+        return [("pin names", f"the pinout drawing shows something else ({short(d)})")]
+    if d.get("status") == "waiting":
+        return [("pin names", f"{text}, and the pinout drawing has not been read yet")]
+    return [("pin names", f"{text}, and the pinout drawing did not settle it" + (f" ({short(d)})" if short(d) else ""))]
+
+
+def to_check(missing):
+    """[(half, why)] as the end of the hold line: '; to check: the pads: ...; the pin names: ...', or ''."""
+    said = list(dict.fromkeys(f"the {half}: {why}" for half, why in missing or ()))
+    return f"; to check: {'; '.join(said)}" if said else ""
+
+
+def read_confirmed(res, job, got, drawn=None, plain=None, missing=None):
     """Why a datasheet read may be released with no person's look, or None (it waits for one). Every half the read
     built must be confirmed by a source independent of the read itself (never a confidence score):
       footprint  the cross-check AGREED with an independent source (crosscheck.run: the standard table entry the BOM's
@@ -7404,16 +7467,29 @@ def read_confirmed(res, job, got, drawn=None, plain=None):
                  name picked, which only shows the read fits its own name)
       symbol     every named pin agrees, in one column of one table, with the PDF's own text layer (ecadlib.pin_text,
                  and ecadlib.pin_sources' further ways of reading that text)
-    and no review item says the PDF or its drawing may not be this part's (UNSURE_READ)."""
-    if not got or any(unsure_read(r) and not WORD_ONLY.fullmatch(str(r)) for r in res.get("needs_review") or ()):
+    and no review item says the PDF or its drawing may not be this part's (UNSURE_READ).
+    missing: a list that is given (half, why) for each half nothing confirmed, for the hold line. It releases nothing,
+    and nothing more is asked of a model for it: once one half has failed, the pinout drawing is not read."""
+    if not got:
         return None
-    why = []
+    why, failed = [], False
+    unsure = [str(r) for r in res.get("needs_review") or () if unsure_read(r) and not WORD_ONLY.fullmatch(str(r))]
+    if unsure:
+        if missing is None:
+            return None
+        failed = True
+        missing.append(("datasheet", "a person has to confirm that it is this part's" if not_this_part(unsure[0]) or
+                        pinout_file(unsure[0]) else f"it may not be the right one ({unsure[0][:160]})"))
     if "footprint" in got or any(g.startswith("footprint") for g in got):
         cc = res.get("cross_check") or {}
         if cc.get("status") != "agreed":
             if not cc.get("agreeing_reads"):
-                return None
-            why.append(f"footprint agrees with {AGREEING} ({cc['agreeing_reads']})")
+                if missing is None:
+                    return None
+                failed = True
+                missing.extend(pads_unproven(cc, res.get("spec")))
+            else:
+                why.append(f"footprint agrees with {AGREEING} ({cc['agreeing_reads']})")
         else:
             src = [c for c in cc.get("checks") or () if c.get("status") == "agreed"
                    and c.get("via") != "the read's package name" and not c.get("same_pages")]
@@ -7422,6 +7498,8 @@ def read_confirmed(res, job, got, drawn=None, plain=None):
             why.append("footprint agrees with " + ((f"{src[0].get('against')}" + (f" ({how})" if how and how not in
                                                     str(src[0].get("against")) else "")) if src else "the cross-check"))
     if "symbol" in got:
+        if failed:                                    # held already: only the free check of the text, for the hold line
+            drawn = None
         from . import pin_sources as PS, pin_text
         pins = [(q.get("num"), q.get("name")) for q in (res.get("symbol") or {}).get("pins") or ()]
         data = job.get("data")
@@ -7436,10 +7514,18 @@ def read_confirmed(res, job, got, drawn=None, plain=None):
         # the part search's description says whether the part is a crystal: its sheet has a note, not a pin table.
         # Not when the search listed the part number under several makers (as search_case: it may be another's part)
         said = None if job.get("search_several") else job.get("search_description")
-        v = few_named(PS.check_pdf(data, pins, pin_count=(res.get("spec") or {}).get("pin_count"), part=job.get("part"),
-                                   package=package, blank=True, description=said), pins)
-        if v["status"] == "agreed" and pin_text.sister_doubt(pin_text.page_texts(data), v, job.get("part")):
-            return None                                # a sister part's table (its supplies may be the other way round)
+        try:
+            v = few_named(PS.check_pdf(data, pins, pin_count=(res.get("spec") or {}).get("pin_count"), part=job.get("part"),
+                                       package=package, blank=True, description=said), pins)
+            sister = v["status"] == "agreed" and pin_text.sister_doubt(pin_text.page_texts(data), v, job.get("part"))
+        except Exception:                             # (as before where nothing is held yet: the caller says it)
+            if not failed:
+                raise
+            v, sister = {"status": "unchecked"}, None
+        if sister:                                    # a sister part's table (its supplies may be the other way round)
+            if missing is not None:
+                missing.append(("pin names", "the pin table that has them may be a sister part's, not this part's"))
+            return None
         if v["status"] == "agreed":
             why.append(f"{v['pins']} pins agree with the {v.get('where', 'pin table')} on PDF page {v['page']} (text layer"
                        + (f", read from {v['via']}" if v.get("via") else "") + ")")
@@ -7453,6 +7539,8 @@ def read_confirmed(res, job, got, drawn=None, plain=None):
             # still waiting or one that could not run holds the part as it would hold any other
             d = (drawn() or {}) if drawn is not None else {}
             if d.get("status") != "agreed":
+                if missing is not None:
+                    missing.extend(pins_unproven(v, None if failed else d))
                 return None
             pages = d.get("pages") or ()
             why.append(f"pin names agree with {AGREEING}, and {d.get('why') or 'the pinout drawing agrees'}"
@@ -7464,13 +7552,17 @@ def read_confirmed(res, job, got, drawn=None, plain=None):
             # Oliver 2026-12-12: released all the same when [datasheet] agreeing_reads = "release", flagged
             cc = res.get("cross_check") or {}
             if d.get("status") != "agreed" or d.get("via") == "assistant" and not cc.get("reads_release"):
+                if missing is not None:
+                    missing.extend(pins_unproven(v, d, hold=d.get("status") == "agreed"))
                 return None
             why.append(f"{d['why']}, read again from pictures of PDF page{'s' if len(d.get('pages') or ()) > 1 else ''} "
                        f"{', '.join(map(str, d.get('pages') or ()))}" +
                        (f" by {AGREEING}" if d.get("via") == "assistant" else ""))
         else:
+            if missing is not None:
+                missing.extend(pins_unproven(v))
             return None
-    return "; ".join(why) or None
+    return None if failed else "; ".join(why) or None
 
 
 def cited_pages(res):
