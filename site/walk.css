@@ -44,9 +44,12 @@
 .wk:not(.wk-js) .wk-steps::before { content: attr(aria-label); grid-column: 1 / -1; font: 12px/1 var(--mono); }
 @media (max-width: 900px) { .wk-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 560px) {
+  /* only the step that plays shows its text, in room for the longest one, so what is below stays where it is */
   .wk-steps { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .wk-steps:has(li.on) li:not(.on) p { display: none; }
-  .wk-top .wk-ex { display: none; }
+  .wk-steps li.on p { min-height: 6em; }
+  .wk-top .wk-ex { order: 1; flex-basis: 100%; margin: 4px 0 0; }
+  .wk-stage { padding-bottom: 66px; }                                 /* room for a caption of two lines */
   .wk-cap { white-space: normal; width: max-content; line-height: 1.4; text-align: center; border-radius: 12px; padding: 7px 12px; }
 }
 @media print {
@@ -162,6 +165,7 @@
 .wk-dlg .meter { height: 3px; background: #3d3d43; margin-top: 6px; overflow: hidden; position: relative; }
 .wk-dlg .meter i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: #2f77d9; transition: width .7s var(--wk-ease); }
 .wk-dlg .meter.swing i { width: 60px; animation: wkswing 1.3s ease-in-out infinite alternate; }
+.wk.paused .wk-dlg .meter.swing i { animation-play-state: paused; }
 @keyframes wkswing { from { left: 0; } to { left: calc(100% - 60px); } }
 .wk-dlg .meter[hidden] { display: none; }
 .wk-dlg label { display: block; color: #9c9c9c; font-size: 12px; margin-top: 12px; }
@@ -192,7 +196,8 @@
 .wk-web svg { display: block; width: 100%; height: auto; margin: 12px 0; background: #000; border-radius: 8px; }
 .wk-web small { display: block; font: 11px/1 Consolas, ui-monospace, monospace; letter-spacing: .06em; text-transform: uppercase; color: #8a8c95; margin-bottom: 6px; }
 .wk-web p { margin: 0 0 4px; } .wk-web .next { color: #a7aab2; } .wk-web .next b { color: #d0d6e0; }
-.wk-web .acts { display: flex; gap: 8px; margin-top: 14px; }
+.wk-web .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; }
+.wk-web .acts u { color: #a7aab2; font-size: 12px; margin: 0 4px; }
 .wk-web .acts span { padding: 8px 12px; border: 1px solid #3a3b42; border-radius: 8px; white-space: nowrap; transition: background .2s; }
 .wk-web .acts span:first-child { background: #d0d6e0; border-color: #d0d6e0; color: #08090a; }
 .wk-msg { position: absolute; z-index: 10; width: 390px; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 14px 16px; color: #1c1c1c; background: #fff; border: 1px solid #cfcfcf; border-radius: 6px;
@@ -265,4 +270,3 @@
 .wk .ki-pcb .trk { fill: none; stroke: #c83434; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
 .wk .ki-pcb .btrk { fill: none; stroke: #4d7fc4; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; opacity: .85; }
 .wk .ki-pcb .via { fill: #ececec; } .wk .ki-pcb .vhole { fill: #3a3a3a; }
-.wk .ki-pcb .rat { fill: none; stroke: #f5ffd5; stroke-width: .9; opacity: .9; }

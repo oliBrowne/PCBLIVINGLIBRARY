@@ -38,7 +38,7 @@ const at = (x, y) => [150 + x * 20, 190 + y * 20];
 // each has: build(el) -> its contents; update(el, r, t) where r = 0 (not done yet) .. 1 (done)
 const BOM_ROWS = [['C1–C8', 'GRM188R71H104KA93D', 8, 'found'], ['R1–R4', 'RC0603FR-0710KL', 4, 'found'], ['U1', 'LM1117MPX-3.3/NOPB', 1, 'found'],
   ['U4', 'TLC5951DAP', 1, '···'], ['J1', 'B2B-PH-K-S(LF)(SN)', 1, 'found'], ['J2', 'DF13-6P-1.25DSA', 1, 'held']];
-const SRC = [['KiCad libs', 'Driver_LED:TLC5951DAP'], ['Nexar', 'TLC5951DAP · Texas Instruments'], ['DigiKey', 'TLC5951DAP · datasheet'],
+const SRC = [['KiCad libs', 'left out in this example'], ['Nexar', 'TLC5951DAP · Texas Instruments'], ['DigiKey', 'TLC5951DAP · datasheet'],
   ['Mouser', 'TLC5951DAP · datasheet'], ['datasheet', 'ti.com/lit/ds/symlink/tlc5951.pdf']];
 const GLYPHS = ' .:-=+*#%@/\\|<>[]{}0123456789';
 const CHECKS = ['copper gaps', 'silk clear of pads', 'pad 1 marked', 'courtyard', 'land = maker', 'PowerPAD mask'];
@@ -269,7 +269,7 @@ const LAYERS = [
 ];
 
 const NOTES = [
-  ['BOM in', 'It starts from one line of your BOM and looks for a part you can trust.', [['line', 'U4 · TLC5951DAP · ×1'], ['looked in', 'KiCad libs, Nexar, DigiKey, Mouser'], ['found', 'KiCad’s part, maker datasheet'], ['your rule', 'draw from the datasheet']]],
+  ['BOM in', 'It starts from one line of your BOM and looks for a part you can trust.', [['line', 'U4 · TLC5951DAP · ×1'], ['looked in', 'Nexar, DigiKey, Mouser'], ['found', 'the part, its datasheet'], ['KiCad', 'left out in this example']]],
   ["Read the maker's drawing", 'The datasheet is the truth. Every number comes from it.', [['package', 'HTSSOP-38 PowerPAD'], ['body', '6.1 × 12.5 mm'], ['span', '8.10 mm · pitch 0.65']]],
   ['Lay out the symbol', 'Grouped by function, the way you would draw it.', [['pins', '38 + PowerPAD'], ['left', 'inputs'], ['right', 'outputs'], ['power', 'VCC top, GND bottom']]],
   ['Build the footprint', 'From the land pattern the maker recommends.', [['pads', '38 × 1.80 × 0.30 mm'], ['PowerPAD', '5.20 × 12.50 mm'], ['mask open', '3.39 × 6.35 mm'], ['paste', '3 × 5 windows, 65 %']]],

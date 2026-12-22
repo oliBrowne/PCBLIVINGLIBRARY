@@ -19,7 +19,8 @@ python3 -m http.server -d site 8000      # then http://localhost:8000
 * `theme.js`: the light or dark choice, for every page. It loads in `<head>`, before the style sheet, so a saved choice
   is there before anything is drawn.
 * `walk.js`, `walk.css`: the Altium and KiCad windows in the Workflow section. The words, the prices and the hold in
-  them are what ecadlib shows for TLC5951DAP when it is set to read the datasheet. Everything is prefixed `wk-`.
+  them are what ecadlib shows for TLC5951DAP with KiCad's library left out (`[sources] order = ["standard", "datasheet",
+  "easyeda"]`), because that library already has the part; the page says so. Everything is prefixed `wk-`.
 * `hero.js`, `hero.css`: the first screen. Scrolling opens one BOM line (TLC5951DAP) into the six things ecadlib
   builds from it (BOM and search, datasheet, symbol, footprint, 3D model, library record), then turns it into the
   Altium panel. Light or dark with the site's theme: each colour in `hero.css` is a `light-dark()` pair, with the dark

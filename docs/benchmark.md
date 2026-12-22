@@ -43,10 +43,81 @@ recorded drawing read agrees, and AP63205WU-7 is not built (the land-page check 
 RP2040 are held because the set has no recorded drawing read for them; with your assistant connected, it is asked
 for one.
 
+## Live run of 2026-12-21: 81 of 110 parts right (74 %)
+
+The newest live run, and the one the front page quotes. Claude Sonnet 5.6 read the datasheets of the 110 parts below
+as they were that day, with the code of 21 December and sources `standard,datasheet,easyeda`. No part was left unread.
+
+| Outcome | Parts |
+|---|---|
+| Right, every part | **81 (74 %)**: 68 match KiCad exactly, 13 follow the maker's datasheet where KiCad differs |
+| Built wrong, all held for a person | 4: three Neutrik connectors (NC3FAAV1-0, NC3FBH2-DA, NC3MBV-1), whose drawings give the holes but no pad size, so the model chose one; and MKE02Z16VLD4, whose symbol has longer pin names than KiCad's (its footprint is right) |
+| Built, could not be checked | 4: LTC7810, UCC256301, AP1117-18, AL8860MP (the land comes from the read alone and KiCad's differs) |
+| Not built | 21 |
+
+**No AI was needed for 23 of the 81**: the ten chip parts, the ten diodes and three through-hole parts come from the
+standard-package table. A read gave 66 parts their footprint or symbol, and 58 of those are right.
+
+**Nearly every part waited for a person.** 93 of the 110 were held and 17 were ready. Ten of the 17 are capacitors from
+the standard-package table. Of the 66 parts built from a read, 7 were ready with nobody looking: AH1806-W, CD4066BNS,
+TLP2361, TLP2745, AD5274BRM and LP38693MP-1.8 (right) and UCC256301 (not checked). So plan to compare what the AI draws
+with the drawing before you use it.
+
+**The misses.**
+
+* 8 whose last read still failed a check: EPM240F100, EPM1270M256, ICE40HX8K-BG121, FDMT800100DC, DNA40U2200GU, GBU4A,
+  MC33063MNTXG, 16550.
+* 7 where the second read disagreed: ENS210, LTC2942-1, C3D02065E, C3D08060G, KBU4A, NLJ2MDXX-V, UCC25800.
+* 5 whose read did not add up to a footprint: NSJ12HF-1, OPA569DWP, BSC026N08NS5, IR4301, UCC1895J.
+* 1 where the read left needed sizes blank: M2GL090T-FG484.
+* The 4 built wrong and the 4 not checked, in the table above.
+
+| Family | Right | Family | Right |
+|---|---|---|---|
+| chip | 10/10 | qfn | 6/10 |
+| diode | 10/10 | bga | 6/10 |
+| sot | 9/10 | power | 6/10 |
+| soic | 8/10 | tht | 5/10 |
+| tssop | 8/10 | connector | 5/10 |
+| qfp | 8/10 | | |
+
+**Cost.** The API's own usage comes to $20.14 over 198 calls, 10 of them web searches by Claude Haiku. 87 parts had
+their datasheet read, for 23 cents each on average and $0.62 for the dearest. The report's own total is lower ($18.60)
+because it leaves out some of the follow-up calls.
+
+**Against Claude Opus 5.5.** Opus's answers of 8 December, scored again for free with the code of 21 December, give 76
+right and 1 built wrong. On the 99 parts both models read, each got 63 right. A part read by Sonnet 5.6 cost about
+half as much (23 cents, not 44), but it built the three Neutrik connectors where Opus stopped.
+
+This is the same tuned set as below, so expect less on parts of your own. An internal test of 9 December, with Claude
+sub-agents in place of the API, scored 95 after many rounds of fixes against the same saved reads. Fresh reads did not
+repeat it: the same kind of test scored 80 on 21 December. The live run is the number to go by.
+
+## A 998-line BOM replayed on 2026-12-21: 727 parts ready
+
+The whole pipeline, run offline on a BOM of 998 real parts from many makers, with the datasheets, the distributors'
+answers and the AI reads saved from earlier runs (the reads are Claude sub-agents' of December, on the pages and
+instructions ecadlib sends). It shows how many parts get through with no person's look, **not** how many are right: ready
+means that the part passed ecadlib's own checks, and the 727 were not compared with their datasheets one by one.
+
+| Why the other 271 wait for a person | Parts |
+|---|---|
+| Nothing but the assistant's own two reads vouches for the part | 79 |
+| The datasheet read fails one of its checks | 57 |
+| KiCad's symbol was matched by name only | 47 |
+| No distributor answer in the saved run | 31 |
+| The two reads disagree | 27 |
+| KiCad's footprint was matched by name only | 8 |
+| No datasheet PDF could be had | 7 |
+| Other | 15 |
+
+The saved reads are older than the last change to the reading instructions. ecadlib would have asked for 227 of the parts
+again; this run took the saved answers as they were.
+
 ## Live run of 2026-12-08: 72 of 110 parts right (65 %)
 
-The newest live run, and the one the front page quotes. Claude Opus 5.5 read the datasheets of the 110 parts below
-as they were that day, with the code of 8 December, sources `standard,datasheet,easyeda` and a spending limit.
+The live run before that. Claude Opus 5.5 read the datasheets of the 110 parts below as they were that day, with the
+code of 8 December, sources `standard,datasheet,easyeda` and a spending limit.
 
 | Outcome | Parts |
 |---|---|
@@ -57,8 +128,7 @@ as they were that day, with the code of 8 December, sources `standard,datasheet,
 
 **Nearly every part waited for a person.** 97 of the 110 were held and 13 were ready. Ten of those 13 are chip
 capacitors from the standard-package table. Of the 52 parts with a footprint or a symbol from a datasheet read, 49 are
-right, but only 3 were ready with nobody looking: CD4066BNS and AD5274BRM (right) and UCC256301 (not checked). So plan
-to compare what the AI draws with the drawing before you use it.
+right, but only 3 were ready with nobody looking: CD4066BNS and AD5274BRM (right) and UCC256301 (not checked).
 
 **The misses.**
 

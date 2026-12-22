@@ -1,8 +1,10 @@
 // The Workflow section: an unseen hand adds TLC5951DAP (the hero's part) in Altium Designer and in KiCad. The steps are
 // written out in index.html and read without this script; it plays them in the window above.
 // The symbol and footprint are ecadlib's own generator output (hero-data.js). The ecadlib window copies the real Altium
-// form, KiCad window and review page: same header, rows, buttons and words. The prices are this part's own: about $0.48
-// and at most $6.53 is what ecadlib quotes for it, $0.74 is what its read cost on 8 December 2026 (Claude Opus 5.5).
+// form, KiCad window and review page: same header, rows, buttons and words, with fewer lines and less waiting. The run is
+// ecadlib's own with KiCad's library left out ([sources] order = ["standard", "datasheet", "easyeda"]): with it, this part
+// comes from there and nothing is read. The prices are this part's too: about $0.48 and at most $6.53 is what ecadlib
+// quotes for it, $0.74 is what its read cost on 8 December 2026 (Claude Opus 5.5).
 import { FOOTPRINT, SYMBOL } from "./hero-data.js";
 
 const root = document.querySelector("[data-wk]");
@@ -10,7 +12,7 @@ const $ = (s, el = root) => el.querySelector(s), $$ = (s, el = root) => [...el.q
 const fitBox = $(".wk-fit"), win = $(".wk-win"), cam = $(".wk-cam"), cap = $(".wk-cap"), lists = $$(".wk-steps"), playBtn = $(".wk-play");
 const W = 1040, H = 620;
 const still = matchMedia("(prefers-reduced-motion: reduce)");
-const S = { scene: "altium", run: 0, fast: false, last: -1, paused: false, visible: false, fit: 1, camS: 1 };   // last: the step a still frame stops in
+const S = { scene: "altium", run: 0, fast: false, last: -1, paused: false, visible: false, fit: 1 };   // last: the step a still frame stops in
 const MARK = `<svg viewBox="0 0 32 32" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round"><path d="M16 23.5L16 13.5"/><path d="M16 20L10 14"/><path d="M16 15L22 9"/><circle cx="16" cy="26.8" r="2.75" stroke-width="2.5"/></g><path fill="var(--copper, #e8834a)" d="M8.58 13.91 L7.32 13.64 L6.22 13.22 L5.26 12.66 L4.44 11.97 L3.76 11.18 L3.21 10.30 L2.78 9.34 L2.47 8.33 L2.28 7.28 L2.19 6.20 L2.20 5.12 L3.28 5.12 L4.34 5.23 L5.36 5.46 L6.33 5.82 L7.23 6.32 L8.03 6.95 L8.74 7.73 L9.31 8.66 L9.74 9.74 L10.01 10.99 L10.11 12.41 L10.00 14.00Z"/><path fill="var(--copper, #e8834a)" d="M22.02 7.74 L22.18 6.58 L22.48 5.54 L22.90 4.61 L23.45 3.79 L24.10 3.09 L24.85 2.50 L25.70 2.03 L26.62 1.68 L27.62 1.44 L28.68 1.32 L29.80 1.32 L29.80 2.49 L29.66 3.59 L29.41 4.61 L29.03 5.55 L28.54 6.40 L27.93 7.14 L27.20 7.77 L26.37 8.29 L25.43 8.68 L24.39 8.93 L23.24 9.04 L22.00 9.00Z"/></svg>`;
 
 /* ---------------- timing ---------------- */
@@ -39,7 +41,6 @@ async function camTo(fx, fy, s, ms = 1100) {
   if (S.fit < .62) s = Math.min(2.4, Math.max(s * 1.6, 2));     // a phone: always close in on the action
   const tx = clamp(W / 2 - fx * s, W - W * s, 0), ty = clamp(H / 2 - fy * s, H - H * s, 0);
   cam.style.transform = `translate(${tx}px, ${ty}px) scale(${s})`;
-  S.camS = s;
   await wait(ms);
 }
 const camOn = (el, s, dx = 0, dy = 0) => { const b = box(el); return camTo(b.cx + dx, b.cy + dy, s); };
@@ -54,9 +55,7 @@ async function click(el, dx = 0, dy = 0) {
   el.classList.add("press"); await wait(170); el.classList.remove("press");
 }
 async function type(el, text) { el.classList.add("focus"); for (let i = 1; i <= text.length; i++) { el.textContent = text.slice(0, i); await wait(60); } await wait(250); el.classList.remove("focus"); }
-let capTimer;
 function say(text) {
-  clearTimeout(capTimer);
   if (!text) { cap.classList.remove("on"); cap.textContent = ""; return; }
   cap.innerHTML = `<i></i>${text}`; cap.classList.add("on");
 }
@@ -104,12 +103,12 @@ function buttons(primary, secondary = "", busy = false) {
   D(".btns").innerHTML = `${secondary ? `<span class="s">${secondary}</span>` : ""}<span class="p${busy ? " busy" : ""}">${primary}</span>`;
 }
 async function closeDlg() { const d = dlg(); d.classList.add("out"); await wait(300); d.hidden = true; d.classList.remove("out"); }
-async function seconds(label, from, to, step = 3, ms = 260) { for (let s = from; s <= to; s += step) { status(`${label} (${s} s)`); meter(Math.min(1, (s - from) / (to - from))); await wait(ms); } }
+async function seconds(label, from, to, step, ms) { for (let s = from; s <= to; s += step) { status(`${label} (${s} s)`); await wait(ms); } }
 
 /* ---------------- what both tools share: the price, the read, the review page ---------------- */
 const MODEL = "claude-opus-5-5", LIMIT = "limit of $1.00 ([datasheet] ask_above_usd)";
 const WHY = "The footprint and symbol came from a model reading the datasheet, so a person has to check before it is released (2 items flagged).";
-const COST = [["AI estimate", "about $0.48"], ["AI cost", "$0.74 (4 reads)"]];
+const COST = [["AI estimate", "about $0.48"], ["AI cost", "$0.74 (4 reads)", true]];
 /** The AI step under a held result: the price, the click, and the second yes when the most it can cost is over the limit. */
 async function approve(k) {
   note(`AI step: 1 part needs the datasheet read by AI (${MODEL} at api.anthropic.com): about $0.48, at most $6.53 (with the cross-check's second read). That is more than your ${LIMIT}.<br>Nothing is sent until you click.`);
@@ -123,10 +122,11 @@ async function approve(k) {
   say("It asks again when the most it could cost is over your limit.");
   await wait(1900); await click($("span", ask)); ask.remove(); say("");
 }
-async function read(busy) {
-  page("Read with AI"); big(`Reading${busy}`); meter(0); buttons(`Working${busy}`, "", true);
+async function read(tool) {
+  const altium = tool === "altium", dots = altium ? "..." : "…", label = `reading 1 datasheet(s) with ${MODEL}`;
+  page("Read with AI"); big(`Reading${dots}`); meter("swing"); status(label); buttons(`Working${dots}`, altium ? "Keep working" : "", true);
   await camTo(W / 2, H / 2, 1.42);
-  await seconds("reading the TLC5951DAP datasheet", 5, 77, 6, 200);
+  if (altium) await seconds(label, 5, 77, 6, 200); else await wait(2600);        // only Altium's window counts the seconds
 }
 /** ecadlib's review page, open in the browser at the held part: the person compares it, says why it is fine, releases it. */
 async function review(k) {
@@ -135,8 +135,8 @@ async function review(k) {
     <div class="pg"><div class="who"><b>TLC5951DAP</b><em>held</em></div>
       <svg class="alt-pcb" viewBox="0 0 408 168"><g class="wk-new on">${footprintSvg(204, 91, 9.6, "altium")}</g></svg>
       <small>Why it is held</small><p>${WHY}</p><p class="next"><b>Next:</b> Compare it with the datasheet, then release it anyway if it matches.</p>
-      <div class="acts"><span>Pick a symbol or footprint…</span><span class="go">Release anyway (I checked it)</span></div></div>`);
-  await camOn(web, 1.12);
+      <div class="acts"><span>Pick a symbol or footprint…</span><u>Open the datasheet</u><span class="go">Release anyway (I checked it)</span></div></div>`);
+  await camOn(web, 1.1);
   say("Held for you: compare it with the maker's drawing.");
   if (S.last === k) return;
   await wait(3200);
@@ -151,7 +151,6 @@ async function review(k) {
 function popup(cls, inner) { const e = document.createElement("div"); e.className = cls; e.innerHTML = inner; cam.insertBefore(e, hand); return e; }
 
 /* ---------------- drawing helpers ---------------- */
-const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
 const ico = {
   doc: "M4 2h6l3 3v9H4zM10 2v3h3", open: "M2 5h4l1 1h7v7H2z", save: "M3 3h9l2 2v8H3zM5 3v3h6V3M5 13V9h6v4", print: "M4 6V2h8v4M3 6h10v6H3zM5 10h6v4H5z",
   undo: "M5 4L2 7l3 3M2 7h8a3 3 0 010 6H8", redo: "M11 4l3 3-3 3M14 7H6a3 3 0 000 6h2", find: "M7 3a4 4 0 110 8 4 4 0 010-8zM10 10l4 4",
@@ -268,7 +267,6 @@ const ALT = {
     for (let y = 0; y <= 508; y += 19) g += `M0 ${y}H790`;
     const hdr = [0, 1, 2, 3].map((i) => `<circle class="mlpad" cx="660" cy="${190 + i * 40}" r="10"/><circle class="hole" cx="660" cy="${190 + i * 40}" r="5"/>`).join("");
     const m = (side, i) => lqfpPad(M[0], M[1], k, side, i);
-    const tr = (a, b, via) => `<path class="top" d="M${a[0]} ${a[1]}H${(a[0] + b[0]) / 2}L${b[0] - 20} ${b[1]}H${b[0]}"/>`;
     const rat = [[1, m("R", 0)], [2, m("R", 1)], [3, m("R", 2)], [4, m("R", 3)], [5, m("R", 3)], [6, m("R", 3)], [36, m("R", 6)]]
       .map(([n, b]) => { const a = at(U[0], U[1], k, n); return `<path class="rat" d="M${a[0]} ${a[1]}L${b[0]} ${b[1]}"/>`; }).join("")
       + (() => { const a = at(U[0], U[1], k, 34); return `<path class="rat" d="M${a[0]} ${a[1]}L560 ${375}"/>`; })()
@@ -283,38 +281,38 @@ const ALT = {
       <path class="topt" d="M${m("T", 1)[0]} ${m("T", 1)[1]}V80H620L660 120V190"/>
       <g class="wk-new" id="wk-pcb">${footprintSvg(U[0], U[1], k, "altium")}${rat}</g>`;
   },
-  secs: [11, 10, 18, 19],                             // how long each step plays, for its bar
+  secs: [13, 11, 18.5, 20.5],                         // how long each step plays, for its bar
   async play(k) {
     const ours = $(".mb .ours"), menu = ["Add part from MPN...", "Check this project BOM", "-", "Open review queue"];
     if (k === 0) {
       say(""); await wait(1200);
       await camOn(ours, 1.9, 60, 40);
       await menuPick(ours, menu, "Check this project BOM");
-      openDlg("altium", "Check this project BOM"); await camTo(W / 2, H / 2, 1.42);
-      big("Checking..."); meter("swing"); status("reading Board.PrjPcb"); buttons("Working...", "Keep working", true);
-      await wait(900); status("24 lines, looking each one up");
-      await rows([["already in your library", "23", true], ["a source can supply", "1"]], 650);
+      openDlg("altium", "Check project BOM"); await camTo(W / 2, H / 2, 1.42);
+      big("Checking..."); meter("swing"); status("reading the project's BOM"); buttons("Working...", "Keep working", true);
+      await wait(900);
+      for (const [n, part] of [[1, "STM32G031K8T6"], [9, "RC0603FR-072K4L"], [17, "TLC5951DAP"], [24, "B4B-PH-K-S"]]) { status(`line ${n} of 24: ${part}`); meter(n / 24); await wait(420); }
       big("24 lines"); meter(1); status(""); buttons("Fill the library now", "Later");
+      await rows([["already in your library", "23", true], ["needs a footprint", "1"]], 380);
       await wait(700);
       const p = D(".btns .p"); p.classList.add("hot"); await click(p);
     } else if (k === 1) {
       page("Fill the library"); big("Filling..."); meter("swing"); buttons("Working...", "Keep working", true);
-      status("1 of 1: TLC5951DAP"); await wait(1300);
-      big("0 of 1 ready"); meter(null); status("");
-      await rows([["held for a person", "1"], ["TLC5951DAP", "There is no symbol for th..."]], 380);
+      status("finding symbols and footprints for 1 part(s) ..."); await wait(1300);
+      big("23 of 24 ready"); meter(null); status("");
+      await rows([["ready, in your library", "23", true], ["held for a person", "1"], ["TLC5951DAP", "no symbol found"]], 380);
       await approve(k);
     } else if (k === 2) {
-      await read("...");
-      big("0 of 1 ready"); meter(1); status("");
-      await rows([...COST, ["held for a person", "1"], ["TLC5951DAP", "The footprint and symbol..."]], 380);
-      buttons("Done", "Open review queue");
+      await read("altium");
+      big("23 of 24 ready"); meter(1); status(""); buttons("Done", "Open review queue");
+      await rows([...COST, ["ready, in your library", "23", true], ["held for a person", "1"], ["TLC5951DAP", "verify: datasheet reader..."]], 380);
       await wait(700);
       await review(k);
     } else {
-      page("Fill the library"); big("1 of 1 ready"); row("ready, in your library", "1", true); await camTo(W / 2, H / 2, 1.42, 500);
+      page("Fill the library"); big("Filling..."); await camTo(W / 2, H / 2, 1.42, 500);
       say("Fill once more, and what you released goes into the library.");
       status("Altium is busy building and installing the library"); meter("swing"); buttons("Installing...", "", true);
-      await wait(1900); status(""); meter(1); buttons("Done");
+      await wait(1900); big("24 of 24 ready"); row("ready, in your library", "24", true); status(""); meter(1); buttons("Done"); await wait(500);
       await click(D(".btns .p")); say(""); await closeDlg();
       $(".pn .list").insertAdjacentHTML("afterbegin", prow("TLC5951DAP", "24-ch LED driver, HTSSOP-38", 6, true));
       const r = $(".prow.new");
@@ -363,20 +361,16 @@ const KI = {
     const hole = (x, y) => `<circle class="thpad" cx="${x}" cy="${y}" r="9"/><circle class="hole" cx="${x}" cy="${y}" r="5.5"/>`;
     const m = (side, i) => lqfpPad(M[0], M[1], k, side, i);
     const J = (i) => [600, 196 + i * 40];
-    const jh = [0, 1, 2, 3].map((i) => `<circle class="cu" cx="${J(i)[0]}" cy="${J(i)[1]}" r="10"/><circle class="hole" cx="${J(i)[0]}" cy="${J(i)[1]}" r="5"/>`).join("") + `<rect class="silk" x="582" y="176" width="36" height="160" rx="2"/><text class="ref" x="600" y="168" text-anchor="middle">J1</text>`;
-    const rat = [[1, m("R", 0)], [2, m("R", 1)], [3, m("R", 2)], [4, m("R", 3)], [36, m("R", 6)]].map(([n, b]) => { const a = at(U[0], U[1], k, n); return `<path class="rat" d="M${a[0]} ${a[1]}L${b[0]} ${b[1]}"/>`; }).join("")
-      + (() => { const a = at(U[0], U[1], k, 34); return `<path class="rat" d="M${a[0]} ${a[1]}L${505} ${386}"/>`; })()
-      + (() => { const a = at(U[0], U[1], k, 35); return `<path class="rat" d="M${a[0]} ${a[1]}L${505} ${110}"/>`; })()
-      + (() => { const a = at(U[0], U[1], k, 39); return `<path class="rat" d="M${a[0]} ${a[1]}L${J(3)[0]} ${J(3)[1]}"/>`; })();
+    const jh = [0, 1, 2, 3].map((i) => `<circle class="cu" cx="${J(i)[0]}" cy="${J(i)[1]}" r="10"/><circle class="hole" cx="${J(i)[0]}" cy="${J(i)[1]}" r="5"/>`).join("") + `<rect class="silk" x="582" y="176" width="36" height="160" rx="2"/><text class="ref" x="624" y="186">J1</text>`;
     return `<rect class="edge" x="60" y="40" width="610" height="430" rx="14"/>${hole(84, 64)}${hole(646, 64)}${hole(84, 446)}${hole(646, 446)}
       ${lqfp(M[0], M[1], k)}<text class="ref" x="${M[0]}" y="${M[1] - 84}" text-anchor="middle">U1</text><text class="fabt" x="${M[0]}" y="${M[1] + 3}" text-anchor="middle">STM32G031K8T6</text>
       ${r0603(505, 386, k, "R1", true)}${r0603(505, 110, k, "C1", true)}${jh}
       <path class="trk" d="M${m("T", 1)[0]} ${m("T", 1)[1]}V96H440L470 66H${J(0)[0] - 30}L${J(0)[0]} ${J(0)[1] - 30}V${J(0)[1]}"/>
       <path class="trk" d="M${m("L", 0)[0]} ${m("L", 0)[1]}H96V430H${J(3)[0]}V${J(3)[1]}"/>
       <path class="btrk" d="M${m("B", 2)[0]} ${m("B", 2)[1]}V372H470V${J(1)[1] + 20}L${J(1)[0] - 20} ${J(1)[1]}H${J(1)[0]}"/><circle class="via" cx="${m("B", 2)[0]}" cy="372" r="5"/><circle class="vhole" cx="${m("B", 2)[0]}" cy="372" r="2.3"/>
-      <g class="wk-new" id="wk-fp">${footprintSvg(U[0], U[1], k, "kicad")}${rat}</g>`;
+      <g class="wk-new" id="wk-fp">${footprintSvg(U[0], U[1], k, "kicad")}</g>`;
   },
-  secs: [7, 8.5, 29, 10],
+  secs: [7.5, 9, 29.5, 12],
   async play(k) {
     if (k === 0) {
       say(""); await wait(1200);
@@ -384,7 +378,7 @@ const KI = {
       await camOn(b, 2.1, -120, 40);
       await point(b); b.classList.add("hot"); await wait(300); await click(b); b.classList.remove("hot");
       openDlg("kicad", "ecadlib");
-      D(".slot").innerHTML = `<div class="ask">What would you like to do?</div>` + [["Add part from MPN…", "look a part up and place its footprint"], ["Check project BOM", "which schematic parts the library already has"], ["Open review queue", "pick symbols and footprints for held parts"]].map(([a, h]) => `<span class="flat">${a}</span><small>${h}</small>`).join("");
+      D(".slot").innerHTML = `<div class="ask">What would you like to do?</div>` + [["Add part from MPN…", "look a part up and place its footprint"], ["Check project BOM", "which schematic parts the library already has"], ["Open review queue", "pick symbols and footprints for held parts"], ["Use in every project", "put this project's library into KiCad's own tables"]].map(([a, h]) => `<span class="flat">${a}</span><small>${h}</small>`).join("");
       buttons("Close");
       await camTo(W / 2, H / 2, 1.38);
       await wait(700);
@@ -398,27 +392,27 @@ const KI = {
       await point(D("#wk-in2")); await type(D("#wk-in2"), "Texas Instruments");
       await click(D(".btns .p"));
     } else if (k === 2) {
-      page("Add part from MPN"); big("TLC5951DAP"); meter("swing"); buttons("Working…", "", true);
+      page("TLC5951DAP"); big("TLC5951DAP"); meter("swing"); buttons("Working…", "", true);
       await camTo(W / 2, H / 2, 1.42);
       status("looking up TLC5951DAP"); await wait(1200);
       big("Held"); meter(1); status("");
       await rows([["symbol", "none yet"], ["footprint", "none yet"], ["release check", "held"]], 360);
       await approve(k);
-      await read("…");
-      big("Held"); meter(1); status("");
+      await read("kicad");
+      big("Held"); meter(1); status(""); buttons("Done", "Open review queue");
       await rows([...COST, ["symbol", "datasheet reader", true], ["footprint", "datasheet reader", true], ["release check", "held"]], 380);
-      buttons("Done", "Open review queue");
       await wait(700);
       await review(k);
     } else {
-      page("Add part from MPN"); big("Ready"); meter(1); await camTo(W / 2, H / 2, 1.42, 500);
+      page("TLC5951DAP"); big("Ready"); meter(1); buttons("Done", "Add another"); await camTo(W / 2, H / 2, 1.42, 500);
       await rows([["symbol", "datasheet reader", true], ["footprint", "datasheet reader", true], ["release check", "ready", true]], 300);
-      note("Placed U2 (ecadlib:HTSSOP-38-1EP_6.1x12.5mm_P0.65mm) in the middle of the board.", true);
-      buttons("Done", "Add another"); await wait(1500);
+      note("Placed U2 (ecadlib:HTSSOP-38-1EP_6.1x12.5mm_P0.65mm_EP3.39x6.35mm) in the middle of the board.", true);
+      note("The project's library tables now list the ecadlib library: reopen the project so the symbol chooser shows it.");
+      await wait(2600);
       await click(D(".btns .p")); await closeDlg();
       moveHand(this.U[0] + 150, this.U[1] + 190);
       await camTo(this.U[0] + 60, this.U[1] + 88, 1.38);
-      $("#wk-fp").classList.add("on"); say("Placed in the middle of the board, with its ratsnest.");
+      $("#wk-fp").classList.add("on"); say("In the middle of the board, yours to move and connect.");
       await wait(3600);
     }
   },
@@ -446,7 +440,7 @@ function setScene(name) {
   $$(".wk-app, .wk-menu, .wk-ghost, .wk-rip, .wk-msg, .wk-web").forEach((e) => e.remove());
   cam.insertAdjacentHTML("afterbegin", sc.chrome());
   const d = dlg(); d.hidden = true; d.className = "wk-dlg";
-  cam.style.transition = "none"; cam.style.transform = "none"; S.camS = 1; void cam.offsetWidth; cam.style.transition = "";
+  cam.style.transition = "none"; cam.style.transform = "none"; void cam.offsetWidth; cam.style.transition = "";
   hand.style.transition = "none"; moveHand(720, 520); void hand.offsetWidth; hand.style.transition = "";
   say("");
   win.setAttribute("aria-label", name === "altium" ? "Altium Designer: checking the project BOM, approving the datasheet read, releasing TLC5951DAP and placing it" : "KiCad: adding TLC5951DAP from the ecadlib button, releasing it and placing its footprint");
@@ -469,8 +463,11 @@ async function runScene(name, from = 0) {
   try {
     await skipTo(name, from);
     for (let k = from; k < 4; k++) { markStep(k); await SCENES[name].play(k); await wait(400); }
-    markStep(4); say(""); await camWide(); await wait(2200);
-    if (run === S.run) runScene(name === "altium" ? "kicad" : "altium");
+    // the last step stays marked: on a phone a list with no step marked opens all four texts, and the page below moves
+    say(""); await camWide(); await wait(2200);
+    // the other tool next, unless the keyboard is on one of this tool's steps: hiding the list would drop its place
+    const held = lists.some((l) => l.contains(document.activeElement));
+    if (run === S.run) runScene(held ? name : name === "altium" ? "kicad" : "altium");
   } catch (e) { S.fast = false; root.classList.remove("wk-fast"); if (!(e instanceof Stop)) throw e; }
 }
 /** Reduced motion: the window as step `last` leaves it, with nothing moving. */
@@ -485,10 +482,11 @@ lists.forEach((list) => list.addEventListener("click", (e) => { const li = e.tar
 playBtn.addEventListener("click", () => {
   S.paused = !S.paused; root.classList.toggle("paused", S.paused);
   playBtn.textContent = S.paused ? "play" : "pause";
+  playBtn.setAttribute("aria-label", S.paused ? "Play the walkthrough" : "Pause the walkthrough");
 });
 if (still.matches) { playBtn.hidden = true; root.classList.add("in", "seen"); stillScene("altium"); }
 else {
-  setScene("altium");
+  setScene("altium"); markStep(0);
   new IntersectionObserver(([e]) => {
     S.visible = e.isIntersecting; root.classList.toggle("seen", S.visible);
     if (S.visible) root.classList.add("in");

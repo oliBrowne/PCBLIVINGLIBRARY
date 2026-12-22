@@ -34,7 +34,8 @@ html { scroll-behavior: smooth; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.6 var(--sans); -webkit-font-smoothing: antialiased; overflow-x: hidden; }
 ::selection { background: var(--text); color: var(--bg); }
 a { color: inherit; }
-code { font: 13px/1 var(--mono); padding: 1px 5px; border: 1px solid var(--line); border-radius: 5px; }
+code { font: 13px/1 var(--mono); padding: 1px 5px; border: 1px solid var(--line); border-radius: 5px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+:is(.card, .lines) code, code span { white-space: nowrap; }          /* a line may not break inside --an-option */
 .mono { font-family: var(--mono); }
 .muted { color: var(--muted); }
 .small { font-size: 12px; }
@@ -190,7 +191,6 @@ svg.fp[data-solo="top"] .pad.on:not(.focus) { opacity: .45 !important; }
 .tabs button[aria-pressed="true"]::after { transform: scaleX(1); }
 .code pre, .term pre { margin: 0; padding: 16px 18px; font-size: 12.5px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
 .code pre .c, .term pre .c { color: var(--muted); }
-.code pre .s { color: var(--text); }
 .code pre { min-height: 120px; animation: fadein .5s var(--ease) both; }
 
 /* cards */
@@ -225,7 +225,7 @@ svg.fp[data-solo="top"] .pad.on:not(.focus) { opacity: .45 !important; }
 .bill .big dt { color: var(--text); }
 .bill .big dd { font-size: 20px; letter-spacing: -.02em; }
 .billfoot { margin: 10px 0 0; font-size: 11px; line-height: 1.6; color: var(--muted); }
-.billfoot code { white-space: nowrap; }
+.billfoot code { font-size: 11px; }
 @media (max-width: 480px) { .bill .big dd { font-size: 17px; } .bill dt { font-size: 13px; } }
 
 /* footer */
@@ -288,8 +288,7 @@ svg.inking :is(ellipse, text) { opacity: clamp(0, calc(1.6 - var(--ink) * 2.6), 
 }
 
 /* controls and drawings that only site.js can work, and the theme button that only theme.js can */
-:root:not(.js) :is(.fpwrap, .pkgrow, .plate, .tabs, .copy) { display: none; }
-@media (scripting: none) { #themebtn { display: none; } }
+:root:not(.js) :is(.fpwrap, .pkgrow, .plate, .tabs, .copy), :root:not(.themes) #themebtn { display: none; }
 
 /* on paper: every word, none of the drawings that play or wait to be scrolled to */
 @media print {

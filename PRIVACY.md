@@ -27,9 +27,9 @@ deletes the saved errors.
 Version 0.4.1 only (22 November 2026): it can ask you, once, after a crash in a terminal, whether to send error reports
 to the project's website by itself; its setup page has the same switch. Unless you turned it on, it sends nothing. A
 report holds the kind of error, the lines of ecadlib's own code it went through, which part of ecadlib was running, and
-the ecadlib, Python and operating system versions, never the error's message, a part number or a project name. The
-address that received these reports was removed on 15 December 2026, so they no longer reach this project, and no other
-version sends them.
+the ecadlib, Python and operating system versions, never the error's message, a part number or a project name. Each new
+kind of error was to become a public issue in this project; none was ever made. The address that received these reports
+was removed on 15 December 2026, so they no longer reach this project, and no other version sends them.
 
 API keys you add on the setup page or with `ecadlib keys set` are stored only on your computer: on Windows they are
 encrypted for your Windows account, elsewhere they are in a file only you can read. They are never written to your

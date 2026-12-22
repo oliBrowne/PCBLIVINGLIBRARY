@@ -9,18 +9,20 @@ a minor release may change command-line options and file formats.
 
 ### Changed
 
-- **The website shows what really happens.** The front page now has the numbers of the 8 December live run (72 of 110
-  parts right, 4 built wrong and held, nearly every part waiting for a person), what a datasheet read cost in it (44
-  cents a part, not 27) and the order ecadlib looks for parts in; the Altium and KiCad walkthrough shows the price, the
-  hold and the release by a person. [docs/benchmark.md](docs/benchmark.md) lists every miss of that run. The privacy
-  page and PRIVACY.md (version 1.7) name the web search used for the pin-out file of a ball-grid part, and the opt-in
-  crash reports that only version 0.4.1 has.
+- **The website shows what really happens.** The front page now has the numbers of the 21 December live run (81 of 110
+  parts right, 4 built wrong and held, nearly every part a model draws waiting for a person) and of the replay of a
+  998-line BOM (727 ready), what a datasheet read cost in the December runs (44 cents a part with Claude Opus 5.5, 23
+  with Sonnet 5.6) and the order ecadlib looks for parts in. The Altium and KiCad walkthrough shows ecadlib's own words,
+  the price, the hold and the release by a person. [docs/benchmark.md](docs/benchmark.md) lists every miss of both live
+  runs, and the README no longer gives the internal test's 95 of 110. The privacy page and PRIVACY.md (version 1.7) name
+  the web search used for the pin-out file of a ball-grid part, and the opt-in crash reports that only version 0.4.1 has.
 
 ### Fixed
 
 - **The website keeps its text.** With JavaScript off, when one script did not load, and on paper, most of the front
   page was blank. All of its text is now in the page itself. A saved light or dark choice is there from the first
-  moment, a phone gets a menu of the sections, and the faint grey text of the first screen can be read.
+  moment, a phone gets a menu of the sections, the text below the footprint player no longer jumps while you read it, and
+  the faint grey text of the first screen can be read.
 
 ## [0.4.2] - 2026-12-21
 

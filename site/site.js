@@ -46,8 +46,12 @@ const spy = new IntersectionObserver((es) => es.forEach((e) => {
   if (e.isIntersecting) links.forEach((a) => a.classList.toggle("on", a.getAttribute("href") === "#" + e.target.id));
 }), { rootMargin: "-45% 0px -50% 0px" });
 $$("section[id]").forEach((s) => spy.observe(s));
-const sections = $("#sections");                        // on a narrow screen the list is a popover: picking one closes it
-sections.addEventListener("click", (e) => { if (e.target.closest("a") && sections.hidePopover && sections.matches(":popover-open")) sections.hidePopover(); });
+// on a narrow screen the list is a popover: picking a section closes it, and so does a window that grows wide enough to
+// show the list in the header (open there, it would lie over the page unseen and take its clicks)
+const sections = $("#sections"), narrow = matchMedia("(max-width: 980px)");
+const closeMenu = () => { if (sections.hidePopover && sections.matches(":popover-open")) sections.hidePopover(); };
+sections.addEventListener("click", (e) => { if (e.target.closest("a")) closeMenu(); });
+narrow.addEventListener("change", closeMenu);
 
 /* ---------- PCB traces: a few buses run in from the margins and end on vias ---------- */
 function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
@@ -94,6 +98,8 @@ const fp = { list: [], i: 0, timers: [], token: 0, view: null, raf: 0, visible: 
 const fsvg = $("#fpsvg"), fspec = $("#fpspec"), fstate = $("#fpstate"), fname = $("#fpname"), fcoord = $("#fpcoord"), fipc = $("#fpipc"), fpkgs = $("#fppkgs"), fplay = $("#fpplay");
 const CYCLE = 9000;
 
+const ipcRow = (f) => [["Z", f?.ipc.Z], ["G", f?.ipc.G], ["X", f?.ipc.X], ["density", f?.density]]
+  .map(([k, v]) => `<div><dt>${k}</dt><dd>${typeof v === "number" ? v.toFixed(2) : v ?? "–"}</dd></div>`).join("");
 const later = (ms, fn) => { const t = fp.token; fp.timers.push(setTimeout(() => { if (t === fp.token) fn(); }, still.matches ? 0 : ms)); };
 const setView = (v) => { fp.view = v; fsvg.setAttribute("viewBox", v.map((n) => n.toFixed(3)).join(" ")); };
 function moveView(to, ms) {
@@ -178,7 +184,7 @@ function play(i) {
   });
   fname.textContent = f.name;
   fstate.textContent = "reading"; fstate.classList.remove("done");
-  fipc.innerHTML = "";
+  fipc.innerHTML = ipcRow();                          // the row keeps its height while the numbers are worked out
   solo(null); layerTo("top");
 
   // the board, at the package's scale
@@ -260,8 +266,7 @@ function play(i) {
   later(typeMs + 1700, () => nums.forEach((t) => t.classList.add("on")));
   later(typeMs + 2000, () => {
     dims.forEach((d) => d.classList.add("on"));
-    const ipc = [["Z", f.ipc.Z], ["G", f.ipc.G], ["X", f.ipc.X], ["density", f.density]];
-    fipc.innerHTML = ipc.map(([k, v]) => `<div><dt>${k}</dt><dd>${typeof v === "number" ? v.toFixed(2) : v}</dd></div>`).join("");
+    fipc.innerHTML = ipcRow(f);
     fstate.textContent = `${f.pads.length} pads · ${f.checks ? f.checks + " notes" : "checks pass"}`;
     fstate.classList.add("done");
   });
@@ -307,6 +312,7 @@ fsvg.addEventListener("pointerleave", () => $$(".pad.hot", fsvg).forEach((p) => 
 
 fetch("footprints.json").then((r) => r.json()).then((list) => {
   fp.list = list;
+  fipc.innerHTML = ipcRow();
   fpkgs.innerHTML = list.map((f, k) => `<button type="button" aria-pressed="false" data-k="${k}">${f.name.split("_").slice(0, /^[RC]_/.test(f.name) ? 2 : 1).join(" ")}<span class="bar"></span></button>`).join("");
   // a package someone picked stays until they press play
   fpkgs.addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) { setCycle(false); play(+b.dataset.k); } });
@@ -336,7 +342,7 @@ model = "gpt-6.1-sol"`,
 [ai]
 provider = "openrouter"
 model = "anthropic/claude-opus-5.5"`,
-  ollama: `<span class="c"># ecadlib.toml: free, nothing leaves your PC
+  ollama: `<span class="c"># ecadlib.toml: free, the reading stays on your PC
 # first run: ollama pull qwen2.5vl:7b</span>
 [ai]
 provider = "ollama"
@@ -418,7 +424,8 @@ function write(el, delay = 0) {
   setTimeout(() => { el.classList.remove("writing"); el.style.animationDelay = ""; }, delay + 1400);
 }
 if (!still.matches) {
-  const SKIP = "svg, script, style, .wk-stage *, .sr, .xh, h1, h2, .reveal h1 *, .reveal h2 *";   // .xh: the hero draws itself
+  const SKIP = "svg, script, style, .wk-stage *, .sr, .xh, h1, h2, .reveal h1 *, .reveal h2 *"      // .xh: the hero draws itself
+    + (narrow.matches ? ", #sections *" : "");                                                     // a menu opens at once
   const boxes = new Set(), texts = new Set();
   $$("body *").forEach((el) => {
     if (el.closest(SKIP) || el.matches(".inkbox")) return;
