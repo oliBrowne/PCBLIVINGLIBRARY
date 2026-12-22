@@ -488,10 +488,6 @@ def _pin_page(bar_on=None, turned=0, upright=()):
 
 
 def test_a_landscape_pin_table_does_not_agree_with_a_read_that_may_have_dropped_a_bar():
-    try:
-        import pypdfium2  # noqa: F401
-    except ImportError:
-        return
     pins = [("1", "VDD"), ("2", "RESET"), ("3", "GND"), ("4", "OUT")]
     # upright: no bar agrees, a bar over RESET that the read dropped disagrees
     assert PT.check_pdf(_pin_page(), pins, pin_count=4, blank=True)["status"] == "agreed"

@@ -155,10 +155,6 @@ def test_type_in_text_takes_whole_names_only():
 
 
 def test_order_lines_reads_the_lines_that_hold_the_order_number():
-    try:
-        import pypdfium2  # noqa: F401
-    except ImportError:
-        return
     from tests.test_pin_text_rows_1206 import _pdf
     data = _pdf([(40, 600, 8, "Pitch 3.5 mm"), (300, 600, 8, "2"), (330, 600, 8, "3.5"), (360, 600, 8, "PT 1,5/2-3,5-H"),
                  (460, 600, 8, "19 84 61 7"), (530, 600, 8, "250"),

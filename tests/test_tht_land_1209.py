@@ -285,10 +285,6 @@ def _bom(tmp_path, monkeypatch, spec, lib, lands, line, data=b"%PDF-1.4", lines=
 
 @lite
 def test_a_508_bom_line_is_released_on_its_own_land_or_held_whatever_its_pdf_sets(tmp_path, monkeypatch):
-    try:
-        import pypdfium2  # noqa: F401
-    except ImportError:
-        return
     head = [(40, 640, 8, "Description"), (300, 640, 8, "Type"), (420, 640, 8, "Order No."), (500, 640, 8, "Pcs./Pkt.")]
     row = lambda typ, *more: head + [(40, 600, 8, "PCB terminal block, pitch 5.08 mm"), (300, 600, 8, typ),
                                      (420, 600, 8, ORDER), (500, 600, 8, "250"), *more]
