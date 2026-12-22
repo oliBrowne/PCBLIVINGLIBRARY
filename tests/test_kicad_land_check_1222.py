@@ -55,6 +55,9 @@ def test_another_printed_land_and_leads_not_shown_to_fit_holds(monkeypatch):
     # ABLS-16.000MHZ on KiCad's HC49-SD: pads 5.59 mm printed, 4.5 mm built, and the lead check open
     st, _ = _looked(monkeypatch, {"status": "unproven", "land": "differs", "why": ["pad_size 5.588 mm in the drawing, 4.5 mm"]})
     assert st["verify"] and st["land_check"]["result"] == KL.HELD
+    for off, held in ((0.1, False), (KL.FAR + .01, True), (None, True)):
+        st, _ = _looked(monkeypatch, {"status": "unproven", "land": "differs", "off": off, "why": ["inner 0.7 mm in the drawing"]})
+        assert bool(st["verify"]) is held, off
 
 
 @lite

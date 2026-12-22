@@ -7,7 +7,8 @@ an answer means for the release:
 
 - the pads are the maker's printed copper, or every lead of the maker's drawing lies on its pad: released;
 - a lead off its pad, another number of pads, a thermal pad only one of them has: held;
-- the maker prints its own copper, the pads are not that, and the leads could not be shown to fit: held;
+- the maker prints its own copper, the pads are more than FAR from it (or by how much is not known), and the leads
+  could not be shown to fit: held; nearer than that: released with a warning that names the difference;
 - nothing to compare (no key, no PDF, a datasheet that draws neither): released as before, with a warning that says the
   pads were not compared. KiCad's footprints were right on 89 of the 92 compared by hand, and a missing drawing is no
   sign against one."""
@@ -15,6 +16,7 @@ import re
 
 CHIP = re.compile(r"_(?:01005|0201|0402|0603|0805|1008|1206|1210|1808|1812|2010|2512)_\d{4}Metric")
 NO_PART = ("TestPoint", "Fiducial", "MountingHole", "NetTie", "Jumper", "Symbol")   # KiCad libraries of bare copper
+FAR = 0.3        # mm: crystals and can capacitors in KiCad differ from their makers' lands by up to 0.3 (12 of 127, all right)
 HELD, NOTED, FITS = "held", "not compared", "fits"
 
 
@@ -40,6 +42,11 @@ def judge(verdict, land):
         return FITS, f"{land}: every lead of the maker's drawing lies on its pad{page}"
     if s == "waiting":
         return HELD, f"footprint: KiCad's {land} is not yet compared with the maker's drawing: {why}"
+    off = v.get("off")
+    near = isinstance(off, (int, float)) and off <= FAR
+    if s == "unproven" and v.get("land") == "differs" and near:
+        return NOTED, (f"pads: KiCad's {land} is up to {off:.2f} mm from the maker's printed land{page}, and its leads were "
+                       f"not compared with the maker's drawing: {why}")
     if s == "differs" or s == "unproven" and v.get("land") == "differs":
         return HELD, f"footprint: KiCad's {land} does not fit the maker's drawing{page}: {why or 'its pads differ'}"
     if s in ("unproven", "none"):
