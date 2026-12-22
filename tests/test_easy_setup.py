@@ -107,7 +107,8 @@ def test_keys_cli_set_from_stdin_and_the_cli_uses_it():
 
 
 def test_self_command_source_and_frozen():
-    assert UC.self_command() == [sys.executable, "-m", "ecadlib"]
+    assert UC.self_command() == ([sys.executable, "-P", "-m", "ecadlib"] if sys.version_info >= (3, 11) else   # 3.10 has no -P
+                                 [sys.executable, str(Path(UC.__file__).resolve().parent)])
     d = _tmp()
     app = d / ("ecadlib-app.exe" if os.name == "nt" else "ecadlib-app")
     cli = d / ("ecadlib.exe" if os.name == "nt" else "ecadlib")

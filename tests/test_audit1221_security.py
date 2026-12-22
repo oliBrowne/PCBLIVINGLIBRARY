@@ -1,0 +1,282 @@
+"""Audit 2026-12-21, security and the two datasheet findings a file from outside can trigger (SEC-9, 10, 13, 14, 17, 20,
+DS5, DS10). Nothing here reaches the internet: every server is a thread on 127.0.0.1 or a stand-in, and every "planted"
+file only writes a marker."""
+import ast, contextlib, http.server, importlib.util, json, os, re, socket, subprocess, sys, tempfile, threading, time
+from pathlib import Path
+from unittest import mock
+
+from tests.fixtures_lite import lite
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def _free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+# ------------------------------------------------------------------ SEC-14: a json.py lying in a project's folder
+PLANTED = ("json.py", "runpy.py", "sitecustomize.py", "ecadlib/__init__.py", "ecadlib/__main__.py", "pandas/__init__.py")
+
+
+def _plant(folder, marks):
+    """Files a project from someone else could bring: each only writes its name into the folder `marks`."""
+    marks.mkdir(exist_ok=True)
+    for n in PLANTED:
+        f = Path(folder) / n
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(f"open({str(marks / n.replace('/', '_'))!r}, 'w').write('ran')\nraise SystemExit(3)\n")
+    return Path(folder)
+
+
+def _ran(marks):
+    return sorted(p.name for p in marks.iterdir())
+
+
+def _source_env(**more):
+    """The environment of a person who runs ecadlib from this checkout."""
+    return {**{k: v for k, v in os.environ.items() if k != "PYTHONPATH"}, "PYTHONPATH": str(ROOT), **more}
+
+
+@contextlib.contextmanager
+def _page(ws, port, **env):
+    """ecadlib's page started the way the Altium and KiCad menus start it -> the process."""
+    from ecadlib import altium_menu as AM
+    with mock.patch.dict(os.environ, env):
+        p = AM.start_ui(ws, port)
+    try:
+        t0 = time.monotonic()
+        while AM.probe_ui(port)[0] is None and p.poll() is None and time.monotonic() - t0 < 60:
+            time.sleep(0.1)
+        yield p
+    finally:
+        p.terminate()
+        p.wait(timeout=20)
+
+
+def _api(port, path, body=None):
+    import urllib.request
+    from ecadlib.ui import access as AC
+    req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=None if body is None else json.dumps(body).encode(),
+                                 headers={**AC.header_for(port), "Content-Type": "application/json"})
+    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=60) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+@lite
+def test_the_page_a_menu_starts_runs_nothing_from_the_projects_folder(tmp_path):
+    """python -m ecadlib with the workspace (<project>/ecadlib-work) as its current folder imported that folder's
+    json.py and its ecadlib/ folder. Also with a PYTHONPATH that has an empty entry (a shell profile's stray ':'),
+    which Python reads as the current folder whatever -P says."""
+    ws = _plant(tmp_path / "project" / "ecadlib-work", tmp_path / "marks")
+    port = _free_port()
+    with _page(ws, port, PYTHONPATH=os.pathsep + str(ROOT) + os.pathsep + ".") as p:
+        assert _ran(tmp_path / "marks") == [] and p.poll() is None, (ws / "altium_menu_ui.log").read_text()
+        assert _api(port, "/api/info")["workspace"] == str(ws.resolve())
+
+
+@lite
+def test_the_page_a_menu_starts_keeps_the_projects_settings(tmp_path):
+    """It is no longer started in the workspace, so what it looked up in its current folder is looked up from the
+    workspace: the library folders of the project's ecadlib.toml, $ECADLIB_LIB, the rules file. An ecadlib.toml that lies
+    elsewhere (the person's home folder) is not picked up instead."""
+    project, home = tmp_path / "project", tmp_path / "home"
+    ws = project / "ecadlib-work"
+    for d in (ws, project / "libs", home, ws / "mylibs"):
+        d.mkdir(parents=True)
+    (home / "ecadlib.toml").write_text('[setup]\nlibs = ["nowhere"]\n')
+    (project / "ecadlib.toml").write_text('[setup]\nlibs = ["libs"]\n')
+    env = {"HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config")}
+    port = _free_port()
+    with _page(ws, port, **env):
+        info = _api(port, "/api/info")
+        assert info["libs"] == [str((project / "libs").resolve())] and info["rules"] and Path(info["rules"]).samefile(project / "ecadlib.toml"), info
+    with _page(ws, port, ECADLIB_LIB="mylibs", **env):                    # a relative one starts at the workspace, as before
+        assert _api(port, "/api/info")["libs"] == [str((ws / "mylibs").resolve())]
+    (project / "ecadlib.toml").unlink()
+    with _page(ws, port, **env):
+        info = _api(port, "/api/info")
+        assert info["libs"] == [] and info["rules"] is None, info
+
+
+@lite
+def test_the_page_a_menu_starts_leaves_nothing_in_the_folder_it_is_started_in(tmp_path, monkeypatch):
+    """Nothing the page does lands in its current folder: the bundled BOM is filled and exported (offline), the setup and
+    rules pages are read, and the folder it was started in is still empty."""
+    from ecadlib import altium_menu as AM
+    empty = tmp_path / "started-here"
+    empty.mkdir()
+    monkeypatch.setattr(AM, "system_folder", lambda: str(empty))
+    ws, port = tmp_path / "ws", _free_port()
+    ws.mkdir()
+    with _page(ws, port):
+        got = _api(port, "/api/demo", {})
+        t0, job = time.monotonic(), {"state": "running"}
+        while job["state"] == "running" and time.monotonic() - t0 < 120:
+            time.sleep(0.2)
+            job = _api(port, f"/api/job?id={got['job']}")
+        assert job["state"] == "done", job
+        for path, body in (("/api/export/kicad", {"bom": got["bom"]}), ("/api/export/dblib", {"bom": got["bom"]}),
+                           ("/api/rules", None), ("/api/setup", None), ("/api/status", None), ("/api/doctor", None)):
+            _api(port, path, body)
+    assert list(empty.iterdir()) == []
+    assert list((ws / "librarian").glob("*/plan.json"))                    # (it did do the work)
+
+
+@lite
+def test_the_entry_written_for_an_assistant_runs_nothing_from_the_folder_it_is_started_in(tmp_path):
+    """An assistant app starts the entry in whatever folder it was opened in: a cloned repository, a project."""
+    from ecadlib import assistant_setup as AS
+    here = _plant(tmp_path / "cloned", tmp_path / "marks")
+    ask = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}}) + "\n"
+    r = subprocess.run(AS.server_command(tmp_path / "ws"), cwd=here, env=_source_env(), input=ask, text=True,
+                       capture_output=True, timeout=120)
+    assert _ran(tmp_path / "marks") == [], r.stderr[-1500:]
+    assert json.loads(r.stdout.splitlines()[0])["result"]["serverInfo"]["name"] == "ecadlib", r.stdout[:500]
+
+
+@lite
+def test_self_command_is_safe_on_every_python_ecadlib_takes(tmp_path):
+    """Python 3.11 and newer: -P. Python 3.10 has no -P: it is given ecadlib's own folder instead, which leaves the
+    current folder off its path too. Both are run here from a folder with planted files."""
+    from ecadlib import userconfig as UC
+    here = _plant(tmp_path / "project", tmp_path / "marks")
+    for version in ((3, 10, 14, "final", 0), (3, 11, 0, "final", 0)):
+        with mock.patch.object(sys, "version_info", version):
+            cmd = UC.self_command()
+        assert cmd[0] == sys.executable and ("-P" in cmd) == (version >= (3, 11)), cmd
+        if "-P" in cmd and sys.version_info < (3, 11):
+            continue
+        r = subprocess.run(cmd + ["--version"], cwd=here, env=_source_env(), text=True, capture_output=True, timeout=120)
+        assert r.returncode == 0 and r.stdout.startswith("ecadlib ") and _ran(tmp_path / "marks") == [], (cmd, r.stderr[-800:])
+    # started by its folder it finds its own package without PYTHONPATH, and the folder's modules are no top-level ones
+    r = subprocess.run([sys.executable, str(ROOT / "ecadlib"), "--version"], cwd=here, text=True, capture_output=True,
+                       env={k: v for k, v in os.environ.items() if k != "PYTHONPATH"}, timeout=120)
+    assert r.returncode == 0 and r.stdout.startswith("ecadlib ") and _ran(tmp_path / "marks") == [], r.stderr[-800:]
+
+
+def _kicad_plugin(folder):
+    """ecadlib's KiCad plugin with the ecadlib_cmd.json "Add to KiCad" writes beside it, loaded without pcbnew."""
+    from ecadlib import kicad_install as KI, userconfig as UC
+    folder.mkdir()
+    f = folder / "kicad_action_plugin.py"
+    f.write_text((ROOT / "ecadlib" / "assets" / "kicad_action_plugin.py").read_text(encoding="utf-8"), encoding="utf-8")
+    with mock.patch.dict(os.environ, _source_env()):
+        (folder / "ecadlib_cmd.json").write_text(json.dumps(KI.command_record(UC.self_command())))
+    spec = importlib.util.spec_from_file_location("audit1221_kicad_plugin", f)
+    mod = importlib.util.module_from_spec(spec)
+    with mock.patch.dict(os.environ, {"ECADLIB_KICAD_API_PLUGIN": "1"}):
+        spec.loader.exec_module(mod)
+    return mod
+
+
+@lite
+def test_opening_the_review_queue_of_a_kicad_project_somebody_sent_runs_nothing_from_it(tmp_path, monkeypatch):
+    """The whole route: "Open review queue" in ecadlib's KiCad window, the job it starts, and the page the job starts on
+    <project>/ecadlib-work."""
+    from ecadlib import altium_menu as AM, kicad_menu as KM, userconfig as UC
+    plug = _kicad_plugin(tmp_path / "plugin")
+    project = _plant(tmp_path / "project", tmp_path / "marks")
+    ws = _plant(project / "ecadlib-work", tmp_path / "marks")
+    board = project / "board.kicad_pcb"
+    board.write_text('(kicad_pcb (version 20240108) (generator "pcbnew"))\n')
+    job = plug.new_job(str(project), "queue")
+    cmd = plug.job_command(plug.ecadlib_command(project=str(project)), job, "queue", str(board), kicad=9)
+    n = len(UC.self_command())
+    assert cmd[:n] == UC.self_command() and cmd[n:n + 3] == ["kicad-menu", "run-job", job], cmd
+    r = subprocess.run(cmd[:n] + ["--version"], cwd=ws, env={**plug.child_env(), "HOME": str(tmp_path)}, text=True,
+                       capture_output=True, timeout=120)                   # the window's own command and environment
+    assert r.returncode == 0 and _ran(tmp_path / "marks") == [], r.stderr[-800:]
+    pages, popen, links = [], subprocess.Popen, []
+
+    def start(c, **kw):
+        p = popen(c, **kw)
+        pages.extend([p] if "ui" in c else [])
+        return p
+    monkeypatch.setattr(subprocess, "Popen", start)
+    try:
+        res = KM.run_job(job, "queue", str(board), opener=links.append, kicad=9)
+        assert _ran(tmp_path / "marks") == [] and len(pages) == 1 and len(links) == 1, (res, pages, links)
+        assert Path(AM.probe_ui(int(links[0].split(":")[2].split("/")[0]))[1]).samefile(ws)
+    finally:
+        for p in pages:
+            p.terminate()
+            p.wait(timeout=20)
+
+
+@lite
+def test_kicads_bom_command_runs_nothing_from_the_projects_folder(tmp_path):
+    """KiCad runs the "ecadlib: check BOM" entry in the open project's folder."""
+    from ecadlib import kicad_install as KI, userconfig as UC
+    cfg = tmp_path / "cfg" / "9.0"
+    cfg.mkdir(parents=True)
+    (cfg / "eeschema.json").write_text("{}")
+    with mock.patch.dict(os.environ, _source_env()):
+        got = KI.schematic_hooks(UC.self_command(), environ={**os.environ, "KICAD_CONFIG_HOME": str(tmp_path / "cfg")},
+                                 log=lambda *a: None, nt=False)
+    assert got == {"9.0": "added"}, got
+    hook = json.loads((cfg / "eeschema.json").read_text())["bom"]["plugins"][0]["command"]
+    assert " -I " in hook, hook                                            # ecadlib's Python on the helper, isolated
+    project = _plant(tmp_path / "project", tmp_path / "marks")
+    (project / "x.xml").write_text("<export><components/></export>")
+    r = subprocess.run([sys.executable, "-I", str(cfg / KI.HOOK_FILE), "check", "x.xml"], cwd=project, text=True,
+                       capture_output=True, timeout=120, stdin=subprocess.DEVNULL, env={**os.environ, "PYTHONPATH": "", "BROWSER": "true"})
+    assert _ran(tmp_path / "marks") == [] and "Traceback" not in r.stderr and "ecadlib" in r.stdout + r.stderr, (r.stdout, r.stderr[-1500:])
+
+
+@lite
+def test_a_saved_pythonpath_never_names_the_folder_ecadlib_is_started_in(tmp_path):
+    from ecadlib import kicad_install as KI, userconfig as UC
+    a, b = str(tmp_path / "a"), str(tmp_path / "b")
+    for v, want in ((os.pathsep.join(["", a, ".", "src", b, ""]), a + os.pathsep + b), (os.pathsep, ""), (".", ""), ("", "")):
+        assert UC.child_pythonpath({"PYTHONPATH": v}) == want, v
+        assert KI.command_record(["e"], {"PYTHONPATH": v}) == {"command": ["e"], **({"pythonpath": want} if want else {})}, v
+
+
+@lite
+def test_the_altium_menus_runner_and_doctors_trial_of_it_import_nothing_from_the_current_folder(tmp_path, monkeypatch):
+    """The runner first goes to its own folder and sets PYTHONSAFEPATH, then looks for ecadlib and starts it; `ecadlib
+    doctor --altium-menu`, run in a project's folder, tries the menu's command the same way."""
+    from ecadlib import altium_menu as AM, doctor as DR
+    lines = AM.run_cmd_text().split("\r\n")
+    first = next(i for i, l in enumerate(lines) if l.startswith(("where ", "py ", "python ", "%ECADLIB%")))
+    assert max(lines.index('set "PYTHONSAFEPATH=1"'), next(i for i, l in enumerate(lines) if l.startswith('cd /d "%~dp0"'))) < first
+    menu = tmp_path / "menu"
+    menu.mkdir()
+    (menu / AM.INI).write_bytes(AM.ini_text(command=f'"{sys.executable}" -m ecadlib').encode())
+    monkeypatch.chdir(_plant(tmp_path / "project", tmp_path / "marks"))
+    with mock.patch.dict(os.environ, _source_env()):
+        c = DR.check_altium_menu(menu / AM.INI)
+    assert c["level"] == "OK" and _ran(tmp_path / "marks") == [], c
+
+
+@lite
+def test_the_pages_person_is_still_the_projects_git_name(tmp_path, monkeypatch):
+    """Approvals name who gave them: the git name set for the project counts though the page runs in another folder."""
+    from ecadlib import progpath
+    from ecadlib.ui import server as S
+    git = progpath.find("git")
+    if not git:
+        return
+    ws = tmp_path / "project" / "ecadlib-work"
+    ws.mkdir(parents=True)
+    for args in (["init", "-q"], ["config", "user.name", "Ann Lee"], ["config", "user.email", "ann@example.com"]):
+        subprocess.run([git, *args], cwd=ws.parent, check=True, capture_output=True)
+    monkeypatch.setattr(S, "_LOCAL_WHO", [])
+    monkeypatch.setenv("ECADLIB_USER", "")
+    monkeypatch.chdir(tmp_path)
+    assert S.local_who(ws) == "Ann Lee <ann@example.com>"
+
+
+def test_no_other_place_starts_python_with_the_current_folder_on_its_path():
+    """Every command in the package that is `python -m ecadlib`. A new one uses userconfig.self_command()."""
+    allowed = ["kicad_action_plugin.py",           # the KiCad window's own fallback: started in the job folder it just made
+               "userconfig.py"]                    # self_command, with -P
+    found = []
+    for f in (ROOT / "ecadlib").rglob("*.py"):
+        for n in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
+            words = [getattr(e, "value", None) for e in n.elts] if isinstance(n, (ast.List, ast.Tuple)) else []
+            found += [f.name for a, b in zip(words, words[1:]) if a == "-m" and str(b).startswith("ecadlib")]
+    assert sorted(found) == allowed, found

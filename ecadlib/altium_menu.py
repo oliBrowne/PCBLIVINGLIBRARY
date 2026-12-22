@@ -167,8 +167,10 @@ setlocal
 set "JOB=%~1"
 rem Altium's current folder can be the folder of a project someone sent you. Nothing is run or imported from it
 rem (review 2026-11-23): programs are looked for on PATH only, and the work starts in this script's own folder, so
-rem an ecadlib.bat, python.bat or ecadlib.py lying in that project is never picked up.
+rem an ecadlib.bat, python.bat or ecadlib.py lying in that project is never picked up. PYTHONSAFEPATH: Python 3.11 and
+rem newer imports nothing from the folder it is started in.
 set "NoDefaultCurrentDirectoryInExePath=1"
+set "PYTHONSAFEPATH=1"
 cd /d "%~dp0" 2>nul || cd /d "%SystemRoot%"
 set "ECADLIB="
 if exist "%JOB%\command.txt" set /p ECADLIB=<"%JOB%\command.txt"
@@ -1717,21 +1719,33 @@ def probe_ui(port, host="127.0.0.1", timeout=1.5):
         return (None, None)
 
 
+def system_folder():
+    """Where a program is started that must not find a project's files: a folder only an administrator can put one in."""
+    return (os.environ.get("SystemRoot") or "C:\\Windows") if os.name == "nt" else "/"
+
+
 def start_ui(ws_root, port):
-    """`ecadlib ui --workspace W --port P --no-browser`, detached, no window; output in altium_menu_ui.log."""
-    from .userconfig import self_command                  # this Python, or the Windows app's bundled ecadlib.exe
-    cmd = self_command() + ["ui", "--workspace", str(ws_root), "--port", str(port), "--no-browser"]
-    log = open(Path(ws_root) / "altium_menu_ui.log", "ab")
+    """`ecadlib ui --workspace W --port P --no-browser`, detached, no window; output in altium_menu_ui.log. For KiCad the
+    workspace is in the project, which somebody else may have sent, so the page is not started there: Python would import
+    its json.py, and Windows looks for programs and DLLs in the current folder (audit 2026-12-21, SEC-14). What
+    `ecadlib ui` looks up in its current folder (the library folders of ecadlib.toml, a relative $ECADLIB_LIB) is
+    looked up here, from the workspace, and passed on; the workspace's rules are found from --workspace."""
+    from . import cliutil, firstrun
+    from .userconfig import child_pythonpath, self_command   # this Python, or the Windows app's bundled ecadlib.exe
+    ws = Path(os.path.abspath(ws_root))
+    args = cliutil.env_defaults("ui", ["--workspace", str(ws), "--port", str(port), "--no-browser"])[0]
+    args = firstrun.config_defaults("ui", args, start=ws)[0]
+    args = [str(ws / a) if i and args[i - 1] == "--lib" else a for i, a in enumerate(args)]
+    log = open(ws / "altium_menu_ui.log", "ab")
     env = dict(os.environ)                        # this ecadlib, also when it runs from a checkout (not installed)
-    env["PYTHONPATH"] = os.pathsep.join([str(Path(__file__).resolve().parent.parent)] +
-                                        ([env["PYTHONPATH"]] if env.get("PYTHONPATH") else []))
-    kw = {"env": env, "cwd": str(ws_root), "stdin": subprocess.DEVNULL, "stdout": log, "stderr": subprocess.STDOUT, "close_fds": True}
+    env["PYTHONPATH"] = os.pathsep.join(p for p in (str(Path(__file__).resolve().parent.parent), child_pythonpath()) if p)
+    kw = {"env": env, "cwd": system_folder(), "stdin": subprocess.DEVNULL, "stdout": log, "stderr": subprocess.STDOUT, "close_fds": True}
     if os.name == "nt":
         kw["creationflags"] = (getattr(subprocess, "DETACHED_PROCESS", 0x8) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200)
                                | getattr(subprocess, "CREATE_NO_WINDOW", 0x8000000))
     else:
         kw["start_new_session"] = True
-    return subprocess.Popen(cmd, **kw)
+    return subprocess.Popen(self_command() + ["ui"] + args, **kw)
 
 
 def queue_anchor(ws):

@@ -256,11 +256,12 @@ def _str(v, what, optional=False):
 _LOCAL_WHO = []
 
 
-def local_who():
-    """This computer's user, as approvals records it (ECADLIB_USER, git config, login name); looked up once."""
+def local_who(root=None):
+    """This computer's user, as approvals records it (ECADLIB_USER, git config, login name); looked up once. root: the
+    workspace, whose project can have a git name of its own (the page itself runs in any folder)."""
     if not _LOCAL_WHO:
         from ..approvals import identity
-        _LOCAL_WHO.append(identity())
+        _LOCAL_WHO.append(identity(cwd=root))
     return _LOCAL_WHO[0]
 
 
@@ -767,7 +768,7 @@ def make_handler(ws: Workspace, access=None):
         def _who(self, b):
             """Who did it: the name typed in the page, else this computer's user (git config / login name)."""
             typed = b.get("user") if isinstance(b.get("user"), str) else ""
-            return typed.strip()[:120] or local_who()
+            return typed.strip()[:120] or local_who(ws.root)
 
         def _change_decide(self, b):
             return ws.decide_change(self._bom(b), _str(b.get("part"), "part"), b.get("decision"),

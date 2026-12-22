@@ -111,7 +111,7 @@ def test_claude_desktop_merge_keeps_other_servers_and_writes_only_on_confirm(tmp
     got = json.loads(f.read_text(encoding="utf-8"))
     assert w["written"] and got["globalShortcut"] == "Ctrl+Space" and got["mcpServers"]["files"]["command"] == "npx"
     e = got["mcpServers"]["ecadlib"]
-    assert e["command"] == sys.executable and e["args"][:3] == ["-m", "ecadlib", "mcp"]
+    assert [e["command"], *e["args"]][:len(ES.UC.self_command()) + 1] == ES.UC.self_command() + ["mcp"]
     assert e["args"][e["args"].index("--workspace") + 1] == str(ws.resolve()) and e["env"] == {"ECADLIB_MCP_WAIT": "30"}
     assert Path(w["backup"]).read_text(encoding="utf-8") == before and "    \"" in f.read_text(encoding="utf-8")
     again = ES.assistant_preview(ws, {"client": "claude_desktop"})
