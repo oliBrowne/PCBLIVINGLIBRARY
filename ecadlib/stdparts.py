@@ -1029,6 +1029,31 @@ def _covers(d, v, tol):
     return None
 
 
+def _bridge_row(read, case):
+    """False when a pitch the read gives, or the places its pad table gives the leads, are not the case's in KiCad."""
+    from . import datasheet as D
+    n, pitch = BRIDGE_CASES[case][1:3]
+    if _covers(read.get("pitch"), pitch, 0.1) is False:
+        return False
+    got = D._tht_layout(read) if read.get("pad_table") else None
+    at = sorted((p["x"], p["y"]) for p in got[0]) if got else []
+    return not at or len(at) == n and all(abs(math.dist(a, b) - pitch) <= 0.1 for a, b in zip(at, at[1:]))
+
+
+def bridge_pitch(read):
+    """True when a through-hole read's own words name one in-line bridge case, with that case's leads at KiCad's pitch
+    for it (BRIDGE_CASES): a pitch over 5 mm is then no unit slip (DNA40U2200GU, GUFP 7.5 mm)."""
+    from . import datasheet as D
+    src = read.get("source") if isinstance(read.get("source"), dict) else {}
+    cases = _bridge_case(read.get("name"), read.get("description"), read.get("drawing"), src.get("drawing"))
+    if len(cases) != 1 or read.get("package_type") not in ("custom", "pin_header") or \
+            read.get("mount") not in (None, "", "tht") or read.get("pad_table") and D._tht_layout(read) is None:
+        return False
+    case = next(iter(cases))
+    return read.get("pin_count") == BRIDGE_CASES[case][1] and _covers(read.get("pitch"), BRIDGE_CASES[case][2], 0.1) is True \
+        and _bridge_row(read, case)
+
+
 def bridge_rescue(read, pins, said=(), cells=()):
     """An in-line bridge rectifier whose datasheet prints its case but no copper -> (KiCad's land for that case, {the
     read's pin number: KiCad's}, how) or (None, {}, why). Every one of: the read's own words (name, description,
@@ -1039,11 +1064,12 @@ def bridge_rescue(read, pins, said=(), cells=()):
     (drill) and says it could not find the hole (BRIDGE_NO_HOLE: a pad table it gives is then a guess, and goes); its
     pins are the case's leads, one
     "+", one "-" and the rest AC, numbered 1..n with "+" and "-" at the two ends (the row as drawn); its body, both
-    sizes, is KiCad's for the case (BRIDGE_BODY_TOL) and so is any pitch it gives. The pins are then numbered as
+    sizes, is KiCad's for the case (BRIDGE_BODY_TOL) and so is any pitch it gives, and any
+    hole its notes print (datasheet.kicad_hole_fits). The pins are then numbered as
     KiCad numbers the land: "+" 1, the AC leads in the read's order, "-" last. KiCad's hole and pad are its
     contributor's choice, not the maker's: the librarian says so in a note, and releases the part like any read
     (Oliver 2026-12-08, "Yes, and release them": KBU4A, GBU4A, DNA40U2200GU)."""
-    from . import ds_route as DR
+    from . import datasheet as D, ds_route as DR
     # (a pin header is the reader's word for one row of round leads: KBU4A, live run 2026-12-08)
     if read.get("package_type") not in (None, "", "custom", "pin_header") or read.get("mount") not in (None, "", "tht"):
         return None, {}, f"the read names a {read.get('package_type') or read.get('mount')} package"
@@ -1066,12 +1092,14 @@ def bridge_rescue(read, pins, said=(), cells=()):
         left = BRIDGE_CELL_WORDS.sub(" ", re.sub(rf"(?<![A-Z0-9]){case}(?![A-Z0-9])", " ", str(t or "").upper()))
         if re.search(r"[A-Z]{2}", re.sub(r"[^A-Z0-9]+", " ", left)):
             return None, {}, f"the BOM or the part search's package '{t}' is more than the {case} case"
-    name, n, pitch, _, _, (x1, y1, x2, y2), along = BRIDGE_CASES[case]
+    name, n, pitch, _, drill, (x1, y1, x2, y2), along = BRIDGE_CASES[case]
     if read.get("land") or read.get("drill"):
         return None, {}, "the read gives a land or a hole of its own: its numbers decide"
     if not any(BRIDGE_NO_HOLE.match(str(u)) and not re.search(r"(?i)\b(min|max|tol\w*|limits?)\b", str(u))
                for u in read.get("unresolved") or []):
         return None, {}, "the read does not say the datasheet prints no hole"
+    if not D.kicad_hole_fits(read, drill):
+        return None, {}, f"the read's notes give the datasheet's hole, which is not KiCad's {drill:g} mm"
     if read.get("pin_count") not in (None, n):
         return None, {}, f"the read counts {read.get('pin_count')} pins, the {case} case has {n} leads"
     pins = [(str(num), str(nm or "").strip()) for num, nm in pins or []]
@@ -1088,7 +1116,7 @@ def bridge_rescue(read, pins, said=(), cells=()):
     if _covers(read.get("body_length"), along_len, BRIDGE_BODY_TOL) is not True or \
             _covers(read.get("body_width"), across, BRIDGE_BODY_TOL) is not True:
         return None, {}, f"the read's body is not KiCad's {case} body ({along_len:g} x {across:g} mm)"
-    if _covers(read.get("pitch"), pitch, 0.1) is False:
+    if not _bridge_row(read, case):
         return None, {}, f"the read's pitch is not the {case} case's {pitch:g} mm"
     if kicad_names().get(name) != "Diode_THT":
         return None, {}, f"KiCad has no {name}"

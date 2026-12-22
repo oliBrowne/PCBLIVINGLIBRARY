@@ -9,16 +9,18 @@ a minor release may change command-line options and file formats.
 
 ### Fixed
 
-- A datasheet read that says only in its notes that it chose the hole or the pad copper ("design choices, not
-  datasheet values") is no longer built on that guess: a bridge rectifier or a plain DIP gets KiCad's land for its
-  case, and any other through-hole part is held with the missing size named.
-- Right through-hole reads are no longer refused for a pitch over 5 mm (GBU4A, DNA40U2200GU), for calling an in-line
-  bridge a pin header (KBU4A), or for a ceramic DIP's length and width given the other way round (UCC1895J).
 - A right read of a part whose exposed pad is marked Do Not Connect (LTC2942-1) is no longer called incomplete for the
   pin the symbol leaves out on purpose: it asked for another read, which costs money with an API key. A pad named for a
   net (GND, VSS, VOUT) keeps its symbol pin even when the read types it no-connect.
 - A DIP read that says it could not read a pin ("pin 6 omitted: could not read its name") is no longer taken for a DIP
   with that place left out: it stays a failed read.
+- A datasheet read that says only in its notes that it chose the hole or the pad copper ("design choices, not
+  datasheet values") is no longer built on that guess: a bridge rectifier or a plain DIP gets KiCad's land for its
+  case, and any other through-hole part is held with the missing size named. Each clause of a note is judged alone, and
+  a hole or pitch the datasheet does print is never replaced by a different one of KiCad's.
+- Right through-hole reads are no longer refused for a 5.08 mm pitch, for a bridge rectifier's own wider pitch (GUFP,
+  7.5 mm: DNA40U2200GU), for calling an in-line bridge a pin header (KBU4A), or for a ceramic DIP's length and width
+  given the other way round (UCC1895J).
 
 ## [0.4.2] - 2026-12-21
 

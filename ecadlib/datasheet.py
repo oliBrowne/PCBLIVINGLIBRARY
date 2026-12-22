@@ -2269,44 +2269,127 @@ def holes_unread(spec):
 # a model may leave that list empty and write "The 1.6 mm drill and 2.5 x 3.0 mm pads are design choices" instead
 # (Sonnet 5.6, 2026-12-21: all 10 through-hole reads with a chosen size, none with an unresolved entry), and then
 # every check that asks unresolved takes the guess for the maker's number: three Neutrik XLR sockets were built with
-# the model's copper, and KBU4A, GBU4A and UCC1895J missed KiCad's lands for their cases.
-CHOSEN = re.compile(r"\bdesign choices?\b|\bchosen\b|\b(?:is|are|was|were) assumed\b|\btypical values?\b|"
-                    r"\bKiCad[- ]default\b|\bstandard KiCad\b|\bnot (?:a |the )?datasheet(?:'s)? values?\b|\bnot from the (?:datasheet|drawing|maker)\b", re.I)
-CHOSEN_HOLE = re.compile(r"\bdrills?\b|\bholes?\b", re.I)
-CHOSEN_COPPER = re.compile(r"\bpads?\b|\bcopper\b|\bannular\b", re.I)
-# "the 2.6 mm for the 1.6 mm holes", "the datasheet gives only hole sizes", "the drawing gives only the 3x 1.6 mm holes",
-# "hole sizes only": the hole is the drawing's, and only the copper was chosen
-HOLE_PRINTED = re.compile(r"\b(?:gives?|prints?|shows?|dimensions?)\s+(?:only\s+)?(?:the\s+)?(?:[\d.,x\u00d7\u00f8\u03c6]+\s*(?:mm\s+)?)*"
-                          r"(?:finished\s+|mounting\s+)?holes?\b|\bholes?(?:\s+(?:sizes?|diameters?))?\s+only\b", re.I)
-_SENTENCE = re.compile(r"(?<=[.;])\s+(?=[A-Z0-9\u00d8(]|the\b)")
+# the model's copper, and KBU4A, GBU4A and UCC1895J missed KiCad's lands for their cases. One note may speak of both
+# ("Hole 1.8 mm per the drawing, pad copper 2.4 mm chosen here"), so each clause is judged alone (_note_sizes).
+CHOSEN = re.compile(r"\bdesign choices?\b|\bchosen\b|\bassum(?:ed|ptions?)\b|\btypical values?\b|\bKiCad[- ]default\b|"
+                    r"\bstandard KiCad\b|\bnot (?:a |the )?datasheet(?:'s)? values?\b|"
+                    r"\bnot from the (?:datasheet|drawing|maker)\b", re.I)
+PRINTED = re.compile(r"\b(?:printed|dimensioned|given|shown|specified|stated|gives|prints|shows|specifies|states)\b|"
+                     r"\brecommended\s+(?:finished\s+)?(?:holes?|drills?|pads?|land|layout|PCB|footprint)\b|"
+                     r"\b(?:datasheet|drawing|maker|manufacturer)'s\b|\b(?:per|from|in|on)\s+(?:[^\s,]+\s+){0,4}?"
+                     r"(?:drawing|layout|land pattern|datasheet|data sheet|fig(?:ure)?|page)\b", re.I)
+_NOT = re.compile(r"\b(?:no|not|never|nor|neither|without|cannot)\b|n't\b", re.I)
+_WHY = re.compile(r"\b(?:based on|following|derived from|because|since)\b", re.I)      # "chosen, based on the drawing's lead"
+_HOLE = re.compile(r"\b(?:drills?|holes?)\b", re.I)
+_COPPER = re.compile(r"\b(?:pads?|copper|annular)\b", re.I)
+_SIZES = r"\b(?:%s)\b(?:\s*(?:&|/)?\s*(?:pads?|holes?|drills?|copper|annular|rings?)\b)*\s+(?:sizes?|diameters?)\b"
+_HOLE_SIZES = re.compile(_SIZES % "drills?|holes?" + r"|\bonly (?:the )?holes?\b|\bholes? only\b", re.I)
+_COPPER_SIZES = re.compile(_SIZES % "pads?|copper|annular", re.I)
+_OTHER_HOLE = re.compile(r"\b(?:mount\w*|screws?|pegs?|locat\w+|heat-?\s?sinks?|body|tab|bosse?s?|shields?|posts?)\b", re.I)
+# "2.6 mm for the 1.6 mm holes", "to suit the 1.8 mm hole": a clause about the copper only
+_FOR_HOLE = re.compile(r"\b(?:for|a?round|suits?|fits?|match(?:es)?|over|about)\s+(?:the\s+|an?\s+|its\s+|each\s+)?(?:\d+\s*x\s+)?"
+                       r"[\u00d8\u00f8\u03c6\u2300]?[\d.]+\s*(?:mm|in(?:ch)?|mils?)\s+(?:\w+\s+)?(?:holes?|drills?)\b", re.I)
+_UNIT_NUM = re.compile(r"(?<![\d.A-WYZa-wyz])([\u00d8\u00f8\u03c6\u2300]?)\s?(\d*\.\d+|\d+)(?![.\d])(?=((?:\s*(?:[x\u00d7/,\u2013-]|and|or|to)"
+                       r"\s*(?:\d*\.\d+|\d+))*)\s*-?\s*(mm|inch|in|mils?)(?![a-z]))?", re.I)
+_CLAUSE = re.compile(r";\s*|(?<=\.)\s+(?=[A-Z0-9\u00d8\u03c6(]|the\b)|(?<!\d),\s+|,\s+(?!\d)|\s+(?:but|while|whereas|though|although)\s+")
+_JOIN = re.compile(r"\s+(and|with)\s+(?!\d*\.?\d+\s*(?:mm|in|mil)\b)|(?<!\d)\s+(and|with)\s+", re.I)
+
+
+def _mm_in(text):
+    """The sizes a note's text gives, in mm: numbers with a unit of their own or a list's ("2.6 and 2.2 mm"), or a
+    diameter sign. A bare number is a page, a pin or a count, never a size."""
+    out = set()
+    for sign, num, chain, unit in _UNIT_NUM.findall(text):
+        if unit and (not chain or "." in num) or sign:
+            u = unit.lower()
+            out.add(round(float(num) * (25.4 if u.startswith("in") else 0.0254 if u.startswith("mil") else 1), 3))
+    return out
+
+
+def _note_clauses(note):
+    """A note -> [(clause, "chosen" / "printed" / None)]. "A and B are design choices" says it of both; a clause that
+    says both of one size, or puts a hole after "was chosen" ("chosen so the 1.8 mm hole keeps its ring"), says neither
+    chosen."""
+    note = re.sub(r"(?i)\b(?:plated[\s-]*)?(?:through|thru)[\s-]*holes?\b", "THT", str(note))      # a kind of part, no size
+    note = re.sub(r"(?i)\b(holes?|drills?|pads?|copper)\s+(?:and|or)\s+(?=(?:holes?|drills?|pads?|copper)\b)", r"\1 & ", note)
+    own = []
+
+    def aside(m):                                     # "(hole 1.0 mm per the drawing)": a clause of its own
+        if (CHOSEN.search(m[0]) or PRINTED.search(m[0])) and (_HOLE.search(m[0]) or _COPPER.search(m[0])):
+            own.append(m[0][1:-1])
+            return " "
+        return m[0].replace(", ", " / ").replace("; ", " / ")
+
+    def judge(t):
+        c = next((m for m in CHOSEN.finditer(t) if m[0][:3].lower() == "not" or
+                  not re.search(r"\bnot(?:\s+\w+){0,2}\s*$", t[:m.start()], re.I)), None)
+        if c:
+            why = _WHY.search(t, c.end())
+            t = t[:why.start()] if why else t
+        p = next((m for m in PRINTED.finditer(t) if not _NOT.search(t[:m.start()]) and
+                  not re.match(r"\s+(?:no|neither|nothing)\b", t[m.end():], re.I)), None)
+        if p or not c:
+            return t, "printed" if p else None, False
+        ahead = re.match(r"\s*:?\s*(?:[\u00d8\u00f8\u03c6\u2300]?\d|drills?\b|holes?\b|pads?\b)", t[c.end():], re.I)
+        return (t if ahead else t[:c.end()]), "chosen", bool(ahead)     # (ahead: "KiCad-default 1.6mm pads")
+
+    out = []
+    for cl in _CLAUSE.split(re.sub(r"\([^()]*\)", aside, note)) + own:
+        parts = [x for x in _JOIN.split(cl) if x]
+        got = [judge(x) for x in parts[::2]] if all(j.lower() in ("and", "with") for j in parts[1::2]) else [judge(cl)]
+        for i in range(len(got) - 2, -1, -1):         # "the 1.6 mm drill AND the pads are design choices"
+            if got[i][1] is None and got[i + 1][1] and not got[i + 1][2] and parts[2 * i + 1].lower() == "and":
+                got[i] = (got[i][0], got[i + 1][1], False)
+        for i in range(1, len(got)):                  # "KiCad-default 1.6mm pads AND 0.8mm drill"
+            if got[i][1] is None and got[i - 1][2] and parts[2 * i - 1].lower() == "and":
+                got[i] = (got[i][0], got[i - 1][1], True)
+        out += [(t, v) for t, v, _ in got]
+    return out
+
+
+def _note_sizes(spec, notes):
+    """What the notes say of a through-hole read's sizes -> (the table's holes said chosen, its copper said chosen, every
+    hole said printed for the leads), in mm. A size said printed anywhere is printed; "hole sizes" with no number is
+    every hole of the table."""
+    got = _tht_layout(spec) if spec.get("pad_table") and spec.get("package_type") in DRAWN_TABLE else None
+    pins = got[0] if got else []
+    table = {"hole": {round(float(v), 3) for p in pins for v in p.get("drill") or () if v},
+             "copper": {round(float(p[k]), 3) for p in pins for k in ("w", "h") if not p.get("auto_size")}}
+    said, noted = {(k, v): set() for k in table for v in ("chosen", "printed")}, set()
+    for text, verdict in (c for n in notes or [] if isinstance(n, str) for c in _note_clauses(n)):
+        if not verdict:
+            continue
+        for k, word, sizes in (("hole", _HOLE, _HOLE_SIZES), ("copper", _COPPER, _COPPER_SIZES)):
+            t = _FOR_HOLE.sub(" ", text) if verdict == "chosen" else text
+            if not word.search(t):
+                continue
+            nums, other = _mm_in(t), _OTHER_HOLE.search(t)
+            hit = {x for x in table[k] if any(abs(x - y) <= 0.005 for y in nums)}
+            if verdict == "chosen" and other:
+                continue
+            said[k, verdict] |= hit or (table[k] if not nums and sizes.search(t) and not other else set())
+            if k == "hole" and verdict == "printed" and not other:
+                noted |= nums
+    return said["hole", "chosen"] - said["hole", "printed"], said["copper", "chosen"] - said["copper", "printed"], noted
 
 
 def chosen_sizes(spec, notes):
     """What a through-hole pad table's own notes say the reader chose -> "hole" (the holes, and so the copper round
-    them), "copper" (the pads round printed holes) or None. A sentence counts only when it says a size was chosen and
-    prints that very size of the table: a note about another value, or about nothing in the table, says nothing."""
-    if spec.get("package_type") not in DRAWN_TABLE or not spec.get("pad_table"):
-        return None
-    got = _tht_layout(spec)
-    if not got:
-        return None
-    f = {"in": 25.4, "inch": 25.4, "mil": 0.0254}.get(spec["pad_table"].get("unit", "mm"), 1)   # a note's numbers may
-    both = lambda vals: {round(x, 3) for v in vals for x in (float(v), float(v) / f)}          # be the table's own
-    drills = both(v for p in got[0] for v in p.get("drill") or () if v)
-    copper = both(p[k] for p in got[0] for k in ("w", "h") if not p.get("auto_size"))
-    texts = [str(n) for n in notes or [] if isinstance(n, str)]
-    printed = bool(spec.get("drill")) or any(HOLE_PRINTED.search(t) for t in texts)
-    out = None
-    for t in texts:
-        for part in _SENTENCE.split(t):
-            if not CHOSEN.search(part):
-                continue
-            nums = {round(float(x), 3) for x in re.findall(r"(?<![\d.])\d+(?:\.\d+)?(?![\d.]*\d)", part)}
-            if CHOSEN_HOLE.search(part) and nums & drills and not printed:
-                return "hole"
-            if CHOSEN_COPPER.search(part) and nums & copper:
-                out = "copper"
-    return out
+    them), "copper" (the pads round printed holes) or None. A clause counts only when it says a size was chosen and
+    gives that very size of the table, or says it of the hole or pad sizes as a whole."""
+    holes, copper, _ = _note_sizes(spec, notes)
+    return "hole" if holes and not spec.get("drill") else "copper" if copper else None
+
+
+_NOTED_HOLE = "drill (the read's notes give the datasheet's hole as {} mm)"
+
+
+def kicad_hole_fits(spec, drill):
+    """False when the read's notes print a hole that is not KiCad's drill (drop_chosen lists it in unresolved): KiCad's
+    land for the case or the DIP then never stands in for the maker's."""
+    rx = re.escape(_NOTED_HOLE).replace(r"\{\}", r"([\d., ]+)")
+    sizes = [float(x) for u in spec.get("unresolved") or [] for m in [re.fullmatch(rx, str(u))] if m for x in m[1].split(", ")]
+    return all(abs(x - drill) <= 0.05 for x in sizes)
 
 
 def drop_chosen(spec, notes, review):
@@ -2314,8 +2397,11 @@ def drop_chosen(spec, notes, review):
     unresolved, as the reader is asked to, so a plain DIP or an in-line bridge gets KiCad's land and any other part is
     held with the IPC-2222 hole suggested (tht_holes_unread); chosen copper round printed holes is left out of the
     pad table, so KiCad's connector rule sizes a header's pads (rule_sized_pads) and any other part is held
-    (tht_copper_unread). The answer as given stays in the sidecar."""
-    what = chosen_sizes(spec, notes)
+    (tht_copper_unread). A hole the notes do print is listed too when the read calls its hole unread, so KiCad's land
+    stands in only where its hole is that one (kicad_hole_fits). The answer as given stays in the sidecar."""
+    if spec.get("package_type") not in (None, "") + NO_BODY:
+        return None
+    what, noted = chosen_sizes(spec, notes), _note_sizes(spec, notes)[2]
     if what == "hole":
         if not drill_unread(spec):
             spec["unresolved"] = list(spec.get("unresolved") or []) + ["drill (not printed: chosen by the reader)"]
@@ -2330,6 +2416,9 @@ def drop_chosen(spec, notes, review):
                     e.pop(k, None)
         review.append("pad size: the read's own note says it chose the copper round the holes, so the pads' size is "
                       "taken as not printed; check the maker's recommended land")
+    if noted and (drill_unread(spec) or dip_blank(spec) and any(abs(x - DIP_PAD["drill"]) > 0.05 for x in noted)):
+        spec["unresolved"] = list(spec.get("unresolved") or []) + [_NOTED_HOLE.format(", ".join(map("{:g}".format, sorted(noted))))]
+        review.append("drill: the read calls the hole not printed, but its notes give the datasheet's hole; check the drawing")
     return what
 
 
@@ -2417,8 +2506,8 @@ def _dip_holes(spec):
         if spec is None:
             return None
         blank = spec.get("package_type") == "custom" and not spec.get("drill") and not holes_unread(spec)
-    if not ((blank or holes_unread(spec)) and dip_table(spec)) or _wide_leads(spec):
-        return None                                   # (leads too wide for the 0.8 mm hole)
+    if not ((blank or holes_unread(spec)) and dip_table(spec)) or _wide_leads(spec) or not kicad_hole_fits(spec, DIP_PAD["drill"]):
+        return None                                   # (leads too wide for the 0.8 mm hole, or another hole printed)
     out = copy.deepcopy(spec)
     t = out["pad_table"]
     f = FA.UNIT[t.get("unit", "mm")]
@@ -2662,22 +2751,17 @@ def _lead_numbers(spec):
     return {str(p.get("number")) for p in _listed(spec)}
 
 
-# a through-hole row's pitch: bridges 5.08 and 7.5 mm (GBU4A, DNA40U2200GU: right reads held as "implausible",
-# 2026-12-21), TO-247 5.44, terminal blocks and relays to 15 or 20 mm. A mil value labelled mm is still far past it:
-# the closest through-hole pitch, 50 mil, is 50.
-THT_PITCH_MAX = 25
-
-
-def _all_tht(spec):
-    """True when every pin of a read is through-hole: its pad table's pins, or a header said to be tht."""
-    if spec.get("pad_table"):
-        return spec.get("package_type") in DRAWN_TABLE and _tht_layout(spec) is not None
-    return spec.get("package_type") == "pin_header" and spec.get("mount") == "tht"
+# 5.08 mm = 0.2 in, a real through-hole pitch (bridge rectifiers KBU / GBU, terminal blocks): the only one past 5 mm that
+# passes: a 6.0 header, a 6.5 buzzer, a 7.5 terminal block or 12.7 (0.5 in as mm) stay flagged for a person to check the unit
+WIDE_PITCH = (5.08,)
 
 
 def sanity(spec, review, evidence=""):
     spec = F.qfp_frame(spec)[0]                       # a QFP's body in footprint_gen's frame, however the read named it
     t, n, e = spec.get("package_type"), spec.get("pin_count"), spec.get("pitch")
+    if e is not None and e > 5:
+        from . import stdparts as SP
+        e = None if SP.bridge_pitch(spec) else e      # an in-line bridge at KiCad's own pitch for its case (GUFP 7.5)
     g = lambda k: _dim(spec.get(k))
     # unit plausibility after conversion. A connector, header or custom part can be long: an 18650 battery holder is
     # 77.8 mm, a 2x40 header 101 mm, a DIMM socket 140 mm (MCP test 2026-12-09: BH-18650-A5BJ001-2D's right read was
@@ -2709,7 +2793,7 @@ def sanity(spec, review, evidence=""):
     bl = g("body_length")
     if bl and bl[2] < 0.35:
         review.append(f"body_length: {bl[2]} mm is implausibly small (inch values labelled mm?)")
-    if e is not None and not 0.2 <= e <= (THT_PITCH_MAX if _all_tht(spec) else 5):
+    if e is not None and not 0.2 <= e <= 5 and not (t in NO_BODY and any(abs(e - b) < 0.006 for b in WIDE_PITCH)):
         review.append(f"pitch: {e} mm is implausible (unit mislabelled?)")
     b = g("terminal_width")
     review.extend(_body_and_lead(spec, t, bl, g("body_width"), b))
