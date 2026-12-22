@@ -2,6 +2,7 @@
 pins that were checked, and one held part does not block a whole delivery.
 Plain functions, no pytest needed: python3 -m tests.run_all test_audit1221_altium_copper"""
 import contextlib
+import copy
 import io
 import json
 import math
@@ -330,3 +331,67 @@ def test_a_plan_of_nameless_parts_only_empties_no_library(tmp_path, monkeypatch)
         code, text = _run(*argv)
         assert code == 2 and "no parts" in text, (code, text)
     assert before == [f.read_bytes() for f in (tmp_path / "k" / "L.kicad_sym", tmp_path / "d" / "ecadlib.csv")]
+
+
+# ---------------------------------------------------------------- X6: the two pins of a polarised symbol change places
+def _symbol_pair(tmp_path, sym, swap, more=0):
+    """Changes from a symbol ecadlib wrote to the same drawing with the pins `swap` in each other's place (one of them
+    `more` units longer), read back from the .SchLib files as change control reads them."""
+    from ecadlib import change_diff as CD, fingerprint as FP
+    got = []
+    for n, s in enumerate((sym, copy.deepcopy(sym))):
+        if n:                                            # a pin: ("pin", {num, name, ...}, side, x, y, length)
+            at = {p[1]["num"]: i for i, p in enumerate(s["prims"]) if p[0] == "pin"}
+            a, b = (s["prims"][at[x]] for x in swap)
+            s["prims"][at[swap[0]]], s["prims"][at[swap[1]]] = (*a[:2], *b[2:5], a[5] + more), (*b[:2], *a[2:5], b[5])
+        f = AL.write_schlib(tmp_path / f"{n}.SchLib", [s])
+        got.append(FP.of_item({"name": "P", "symbol": {"ref": s["name"], "file": str(f)}, "parameters": []}, tmp_path))
+    return CD.diff(*got)
+
+
+def _decided(changes):
+    from ecadlib import change_gate as CG
+    return CG.decide(changes, CG.POLICY)["action"]
+
+
+@lite
+def test_a_polarised_symbol_with_its_pins_in_each_others_place_is_held(tmp_path):
+    from ecadlib import stdparts as SP
+    std = lambda key: K.convert_symbol([sexpr.first(sexpr.parse(SP.symbol_text(key)[0]), "symbol")], notes=[])
+    for key in ("LED", "D", "D_Schottky", "D_Zener", "D_TVS", "CP"):              # CP: no pin names, a plus sign in the drawing
+        for more in (0, 10):
+            ch = _symbol_pair(tmp_path, std(key), ("1", "2"), more)
+            assert _decided(ch) == "hold" and any("pins 1" in c["text"] and "changed places" in c["text"] for c in ch), (key, more, ch)
+    # what nobody can tell apart is the same part either way round: a warning about the wires, as before
+    for key in ("R", "R_US", "C", "L", "Crystal", "Fuse", "FerriteBead"):
+        ch = _symbol_pair(tmp_path, std(key), ("1", "2"))
+        assert _decided(ch) == "warn" and "pin end moved: pins 1, 2" in ch[0]["text"], (key, ch)
+    ch = _symbol_pair(tmp_path, std("NPN:BEC"), ("2", "3"))                       # the arrow now stands at the collector
+    assert _decided(ch) == "hold" and "pins 2 (E) and 3 (C) changed places" in ch[0]["text"], ch
+
+
+@lite
+def test_a_named_pair_in_a_box_is_held_and_a_box_laid_out_again_only_warns(tmp_path):
+    box = lambda *names: AL.ic_symbol("U", [{"num": str(k), "name": n, "type": "passive", "side": "left" if k % 2 else "right"}
+                                            for k, n in enumerate(names, 1)], layout=False)
+    ch = _symbol_pair(tmp_path, box("+", "-"), ("1", "2"))                         # a battery: the wires now meet the other pole
+    assert _decided(ch) == "hold" and "pins 1 (+) and 2 (-) changed places" in ch[0]["text"], ch
+    ch = _symbol_pair(tmp_path, box("VIN", "GND", "EN", "VOUT"), ("1", "2"))       # each name is printed beside its pin
+    assert _decided(ch) == "warn", ch
+
+
+@lite
+def test_a_diode_reversed_at_its_source_is_not_exported_to_kicad(tmp_path):
+    """The KiCad export takes the part's symbol from its source again: the same drawing with the pins in each other's place is
+    not the released revision, another drawing of the same pins is no difference."""
+    from ecadlib import kicad_export as X, stdparts as SP
+    text = SP.symbol_text("LED")[0]
+    sym = lambda t: sexpr.first(sexpr.parse(t), "symbol")
+    AL.write_schlib(tmp_path / "LED.SchLib", [K.convert_symbol([sym(text)], notes=[])])
+    item = {"name": "P", "symbol": {"ref": "LED", "file": "LED.SchLib"}, "parameters": []}
+    a, b = "(at -5.08 0 0)", "(at 5.08 0 180)"
+    assert text.count(a) == text.count(b) == 1, text
+    turned = text.replace(a, "(at)").replace(b, a).replace("(at)", b)
+    assert X.released_differs(item, tmp_path, sym(text)) == []
+    got = X.released_differs(item, tmp_path, sym(turned))
+    assert [c["text"] for c in got if "pins 1 (K) and 2 (A) changed places" in c["text"]], got

@@ -9,7 +9,8 @@ Classes, most severe first (default policy in brackets, see change_gate.POLICY):
                   or what follows it (100nF 50V -> 100nF 6.3V); a second MPN / manufacturer field names another part;
                   a rating field (Voltage, Tolerance, Power, Current, Dielectric ...) states another quantity;
                   an MPN / manufacturer parameter edited inside the .SchLib symbol itself                       [hold]
-  electrical      a pin's name (as a signal) or type changed, pins swapped names, a pin or pad added or removed,
+  electrical      a pin's name (as a signal) or type changed, pins swapped names, two pins of a two-pin or drawn
+                  symbol (a diode, a capacitor with a plus sign, a transistor) changed places, a pin or pad added or removed,
                   pads renumbered, a pin lost its pad, a pin became hidden, its hidden net, it moved to another unit,
                   the number of units, alternate pin functions; for every copy of a pin number; pins that now share
                   a pin end (they connect), pins of other names or types that no longer share one; footprint
@@ -37,7 +38,7 @@ pad-size band that counts as minor (max(50 um, 10 % of that side), the 50 um flo
 pitch to its nearest neighbour: a fine-pitch gap is too small for it), and a size change in the band that leaves less
 than GAP_KEEP (80 %) of the copper gap to any other pad, an exposed pad's gap to its leads too, or closes it, is major;
 3D origin within TOL["model"] (10 um)."""
-import json, re
+import json, math, re
 from collections import Counter
 
 from . import parity as PA
@@ -412,6 +413,13 @@ def _symbol(o, n, out):
         if a.get("shape") != b.get("shape"):
             art.append(c)
     _stacked(so, sn, out)
+    for c, d in _traded(pairs, so, len(po) == len(pn) == 2):
+        named = [f"{x} ({po[x]['raw']})" if _own_name(x, po[x]) else x for x in (c, d)]
+        _chg(out, "electrical", "symbol", "pin ends", [c, d], [d, c],
+             f"pins {named[0]} and {named[1]} changed places: the drawing and the wires of placed schematics now meet the other pin")
+        # kicad_export.released_differs: another drawing (or a box, each name beside its pin) is right in itself; the
+        out[-1]["drawing"] = _boxed(so) or so.get("art") != sn.get("art")      # same one with the pins moved is not
+        ends = [e for e in ends if e not in (c, d)]
     ends = list(dict.fromkeys(ends))
     moved, art = [c for c in dict.fromkeys(moved) if c not in ends], list(dict.fromkeys(art))
     if ends:
@@ -434,6 +442,56 @@ def _symbol(o, n, out):
              f"symbol display modes (body styles) {so.get('modes', 1)} -> {sn.get('modes', 1)}")
         out[-1]["least"] = "warn"
     _new_views(po, pn, out)
+
+
+def _boxed(so):
+    """A symbol drawn as a plain box, not as what the part does."""
+    return all(g[0] in ("rectangle", "round_rect", "text", "text_box", "text_frame", "label") for g in so.get("art") or ())
+
+
+def _own_name(c, x):
+    """What pin c's name says besides its number."""
+    return "" if x["name"] == c else x["name"]
+
+
+def _traded(pairs, so, two):
+    """[(pin, pin)] that took each other's place where the drawing says which is which: a diode or a capacitor with a
+    plus sign now stands the other way round, a transistor's emitter is its collector, and the wires of placed schematics meet the
+    other pin. Looked for in a two-pin symbol (each pin ends on the other's side now) and in a drawn one (each ends where the
+    other did). In a box of more pins every name stands beside its pin, so a new order is a new layout (pin end moved). Two
+    pins nobody can tell apart (a resistor: no name but the number, a drawing that is the same turned round) do not count."""
+    key = lambda x: (x.get("unit") or 0, x.get("style") or 1, *x["end"])
+    ok = [(c, a, b) for c, a, b, _ in pairs if a.get("end") and b.get("end") and a["name"] == b["name"]]
+    if two and len(ok) == 2 and key(ok[0][1])[:2] == key(ok[1][1])[:2]:
+        (c, a, b), (d, p, q) = ok
+        turned = sum((p["end"][k] - a["end"][k]) * (q["end"][k] - b["end"][k]) for k in (0, 1)) < 0
+        told = _own_name(c, a) != _own_name(d, p) or not _same_turned(so.get("art") or (), a["end"], p["end"])
+        return [(c, d)] if turned and told else []
+    if _boxed(so):
+        return []
+    was, now = {key(a): (c, a) for c, a, _ in ok}, {(c, *key(b)[:2]): key(b) for c, _, b in ok}
+    out = []
+    for c, a, b in ok:
+        d, p = was.get(key(b)) or (c, a)
+        if _natkey(c) < _natkey(d) and now[(d, *key(a)[:2])] == key(a) and _own_name(c, a) != _own_name(d, p):
+            out.append((c, d))
+    return list(dict.fromkeys(out))
+
+
+def _same_turned(art, a, b):
+    """The drawing is the same with the ends a and b in each other's place: turned half round, or mirrored."""
+    mx, my, size = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, math.hypot(b[0] - a[0], b[1] - a[1]) or 1
+    ux, uy = (b[0] - a[0]) / size, (b[1] - a[1]) / size
+
+    def shapes(along, across):
+        got = []
+        for kind, unit, style, pts, *rest in art:
+            q = [(round(along * ((x - mx) * ux + (y - my) * uy) / 0.03), round(across * ((y - my) * ux - (x - mx) * uy) / 0.03)) for x, y in pts]
+            if kind in ("rectangle", "round_rect") and q:
+                q = [tuple(map(min, zip(*q))), tuple(map(max, zip(*q)))]
+            got.append(repr((kind, unit, style, sorted(set(q)), rest)))      # (a closed line names its first point twice)
+        return sorted(got)
+    return shapes(1, 1) in (shapes(-1, -1), shapes(-1, 1))
 
 
 def _new_views(po, pn, out):
