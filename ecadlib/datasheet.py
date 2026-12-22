@@ -3405,7 +3405,9 @@ def name_facts(name):
     code = _code_mm("".join(x for x in cm.groups() if x)) if cm else None  # 3216Metric, EIA-3528: 3.2 x 1.6, 3.5 x 2.8
     return {"count": count, "ep": bool(re.search(r"-\d*EP$|-\d*EP-", head)) or bool(em), "code_body": code,
             "pitch": float(pm.group(1)) if pm else None,
-            "body": (float(bm.group(1)), float(bm.group(2))) if bm else None,
+            # (BatteryHolder_Keystone_104_1x23mm: one cell of 23 mm, no body)
+            "body": (float(bm.group(1)), float(bm.group(2))) if bm and not (
+                name.startswith("BatteryHolder") and re.fullmatch(r"[1-8]", bm.group(1))) else None,
             "ep_size": (float(em.group(1)), float(em.group(2))) if em else None}
 
 
@@ -5022,7 +5024,8 @@ def _numeric_core(main, key):
     (SN74LVC1G08 of SN74LVC1G08DBVR, ESP32S3WROOM1), not counting a last -segment that starts with digits and goes on
     in letters (ATTINY85 of ATTINY85-20PU: speed and package). Digit runs are counted within -segments."""
     segs = [s for s in re.split(r"[^A-Z0-9]+", main) if s]
-    if len(segs) > 1 and re.fullmatch(r"\d+[A-Z][A-Z0-9]*", segs[-1]) or \
+    # (M24C02-WMN6TP: package letters, one grade digit, packing letters; ESP32-S3 and -WROOM32D stay names)
+    if len(segs) > 1 and re.fullmatch(r"\d+[A-Z][A-Z0-9]*|[A-Z]{2,3}\d[A-Z]{1,2}", segs[-1]) or \
             len(segs) > 2 and re.search(r"[A-Z]", segs[-1]) and re.search(r"\d", segs[-1]):
         if any(re.search(r"\d", s) for s in segs[:-1]):   # (ESP32-S3-WROOM-1-N8R8: flash/PSRAM code, not the name)
             segs = segs[:-1]                          # never the only digits (SS-13D07VG4, MSK-12C02: that is the name)
@@ -5081,6 +5084,10 @@ def mentions_part(texts, mpn, short=False, whole=False):
     if sum(ord(c) < 32 and c not in "\t\n\r" for c in raw) > 0.05 * len(raw):
         return None                                   # a text layer that does not read (JST: every character 31 low)
     n = max(4, core)
+    freq = re.match(r"([A-Z]+\d+[A-Z]*)-\d{1,3}\.\d{3,6}(?:MHZ|KHZ|M|K)", main)   # a crystal's frequency is an ordering value:
+    if freq and not whole and len(freq.group(1)) >= 4 and \
+            re.search(r"(?<![A-Z0-9])" + freq.group(1) + r"(?![A-Z0-9])", raw):   # ABM10-24.000MHZ-E20-T is on the sheet
+        return True                                   # headed ABM10, as a whole word (never ABM10W's or ABM11's)
     digits = key.isdigit()
     if any(_printed_as_token(key[:i], raw, flat, end=i == len(key), digits=digits)
            for i in range(len(key), len(key) - 1 if whole else n - 1, -1)):
