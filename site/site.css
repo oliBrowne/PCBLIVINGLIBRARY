@@ -83,6 +83,7 @@ code { font: 13px/1 var(--mono); padding: 1px 5px; border: 1px solid var(--line)
 .btn.primary { background: var(--text); border-color: var(--text); color: var(--bg); }
 .btn.primary:hover { opacity: .88; }
 .ghost { font: 11.5px/1 var(--mono); min-height: 30px; padding: 0 10px; color: var(--muted); }
+#themebtn { min-width: calc(5ch + 22px); justify-content: center; }   /* "theme", "light" and "dark" take the same room: the header stays put */
 .i { width: 15px; height: 15px; }
 
 /* layout */
@@ -190,6 +191,8 @@ svg.fp[data-solo="top"] .pad.on:not(.focus) { opacity: .45 !important; }
 .tabs button::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: var(--text); transform: scaleX(0); transition: transform .5s var(--ease); }
 .tabs button[aria-pressed="true"] { color: var(--text); }
 .tabs button[aria-pressed="true"]::after { transform: scaleX(1); }
+/* high contrast mode draws every button alike: the chosen one of a group takes the system's selection colours there */
+@media (forced-colors: active) { button[aria-pressed="true"] { forced-color-adjust: none; background: Highlight !important; color: HighlightText !important; } }
 .code pre, .term pre { margin: 0; padding: 16px 18px; font-size: 12.5px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
 .code pre .c, .term pre .c { color: var(--muted); }
 .code pre { min-height: 120px; animation: fadein .5s var(--ease) both; }

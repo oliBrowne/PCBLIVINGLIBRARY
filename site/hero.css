@@ -58,7 +58,10 @@
 
 /* the pinned scene: our own light, a faint warm pool under the part, never a grey floor */
 .xh-scene { position: relative; isolation: isolate; height: 600vh; background: var(--xh-bg); }   /* also under a phone's collapsing toolbar */
-.xh.xh-js { margin-top: calc(-1 * var(--xh-nav, 0px)); }
+/* its first screen is the whole window, so it starts under the header. That is 65px high and hero.js measures it again: set
+   here too, or the headline is drawn 65px lower first and jumps up when the script arrives */
+@media (scripting: enabled) { .xh { --xh-nav: 65px; } }
+.xh { margin-top: calc(-1 * var(--xh-nav, 0px)); }
 .xh-stage { position: sticky; top: 0; height: 100vh; height: 100svh; overflow: hidden; perspective: 2100px; perspective-origin: 50% 36%;
   background:
     radial-gradient(ellipse 55% 42% at 50% -10%, var(--xh-glow) 0%, transparent 70%),
