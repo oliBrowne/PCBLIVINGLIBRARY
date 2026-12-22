@@ -407,6 +407,8 @@ a minor release may change command-line options and file formats.
   - a scanned page's text (what OCR read from the picture, or any words a person does not see on the page) can object to a
     read's pins but never confirms them;
   - pads built from the maker's own land are released only when the second read copied the same land;
+  - a part whose letter ("MCP6231U") the datasheet sells beside the plain number in the same package, when the pin table's
+    column is headed for the plain number only;
   - one supply name on two pins the datasheet names differently, and a fixed regulator given the adjustable one's pins;
   - a SIM or SD card socket never gets the microSD symbol because the BOM names a microSD land;
   - a battery holder, buzzer or diode whose + and - (or P and N) are exchanged between its symbol and its footprint;

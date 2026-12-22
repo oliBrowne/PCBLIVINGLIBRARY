@@ -72,3 +72,19 @@ def test_a_test_circuits_pin_numbers_are_no_pin_list():
     pins = [(str(k), n) for k, n in enumerate(names, 1)]
     assert PS.check_pdf(page("Pin Configuration"), pins, pin_count=5, blank=True)["status"] == "agreed"
     assert PS.check_pdf(page("Test circuit pin numbers"), pins, pin_count=5, blank=True)["status"] != "agreed"
+
+
+def test_a_letter_the_sheet_sells_beside_the_plain_number_is_a_doubt():
+    """The ordering list prints MCP6001UT-I/OT and MCP6001T-I/OT, one package: two parts, and the column says only
+    MCP6001. The plain part keeps its column, and so does a letter the sheet sells no plain number beside."""
+    heads = ("MCP6001", "MCP6002", "MCP6004", "Symbol")
+    def ask(part, *orders):
+        cols = [[r[0] for r in ROWS], [r[2] for r in ROWS], [r[2] for r in ROWS], [r[3].split(",")[0] for r in ROWS]]
+        cells = [(60 + 75 * c, 700 - 14 * k, t) for c, col in enumerate(cols) for k, t in enumerate([heads[c]] + col)]
+        cells += [(60, 400 - 14 * k, f"{t}: Tape and Reel, 5LD SOT-23") for k, t in enumerate(orders)]
+        pins = [("1", "VOUT"), ("2", "VSS"), ("3", "VIN+"), ("4", "VIN-"), ("5", "VDD")]
+        return PS.check_pdf(_pdf(cells), pins, pin_count=5, part=part, blank=True)["status"]
+    both = ("MCP6001UT-I/OT", "MCP6001T-I/OT")
+    assert ask("MCP6001T-I/OT", *both) == "agreed"
+    assert ask("MCP6001UT-I/OT", *both) != "agreed"
+    assert ask("MCP6001UT-I/OT", "MCP6001UT-I/OT") == "agreed"
