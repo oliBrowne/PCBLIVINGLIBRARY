@@ -7,7 +7,42 @@ a minor release may change command-line options and file formats.
 
 ## [Unreleased]
 
+### Changed
+
+- **The website shows what really happens.** The front page now has the numbers of the 21 December live run (81 of 110
+  parts right, 4 built wrong and held, nearly every part a model draws waiting for a person) and of the replay of a
+  998-line BOM (727 ready), what a datasheet read cost in the December runs (44 cents a part with Claude Opus 5.5, 23
+  with Sonnet 5.6) and the order ecadlib looks for parts in. The Altium and KiCad walkthrough shows ecadlib's own words,
+  the price, the hold and the release by a person. [docs/benchmark.md](docs/benchmark.md) lists every miss of both live
+  runs, and neither the front page nor the README gives the internal test's 95 of 110 any more. The privacy page and
+  PRIVACY.md (version 1.7) name the web search used for the pin-out file of a ball-grid part, and the opt-in crash
+  reports that only version 0.4.1 has.
+
 ### Fixed
+
+
+- **The website keeps its text.** With JavaScript off, when one script did not load, and on paper, most of the front
+  page was blank. All of its text is now in the page itself. A saved light or dark choice is there from the first
+  moment, a phone gets a menu of the sections, the text below the footprint player no longer jumps while you read it, and
+  the faint grey text of the first screen can be read.
+- **110-part benchmark: six parts of the Opus 5.6 stand-in read now come out right (all still held for a person).** BTS6143D
+  was built wrong: the table land with a pad under the cut middle lead replaced the maker's complete land (leads and tab,
+  no pad there); a read that carries the whole land and places no lead where the table has one is now built as read.
+  JST headers whose hole the layout prints only in the pad table (S10B-PH-K, S13B-EH, S28B-PHDSS) are sized by KiCad's
+  connector rule like the ones with a drill of their own. A second read of pins the datasheet prints only marks for
+  (bridge rectifiers GBU4A and KBU4A: ~ ~ + -, no numbers) agrees with a first read that numbered the same names in the same
+  order. A pitch the read's own lead places confirm (1.14) is no longer sent back as "not a standard pitch", 5.08 mm
+  (0.2 in) is a plausible through-hole pitch.
+  A through-hole read whose own notes say it chose the pad sizes because the maker prints only holes (Neutrik's
+  XLR jacks: 2.6 mm pads where KiCad has 3.4) is held as an unresolved pad size instead of passing its checks; the
+  note must name pad or copper size and the admission in one clause. 1.3 and 4.58 mm are no longer sent back as "not a
+  standard pitch".
+
+
+- **The website keeps its text.** With JavaScript off, when one script did not load, and on paper, most of the front
+  page was blank. All of its text is now in the page itself. A saved light or dark choice is there from the first
+  moment, a phone gets a menu of the sections, the text below the footprint player no longer jumps while you read it, and
+  the faint grey text of the first screen can be read.
 
 - A right read of a part whose exposed pad is marked Do Not Connect (LTC2942-1) is no longer called incomplete for the
   pin the symbol leaves out on purpose: it asked for another read, which costs money with an API key. A pad named for a

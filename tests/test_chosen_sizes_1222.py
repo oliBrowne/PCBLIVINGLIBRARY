@@ -42,7 +42,7 @@ def told(spec, *notes):
 def test_a_hole_the_read_says_it_chose_is_not_the_datasheets():
     assert SP.bridge_rescue(GBU, GBU_PINS)[0] is None                    # as read: the guess stood for a printed hole
     what, spec, review = told(GBU, GBU_NOTE)
-    assert what == "hole" and D.drill_unread(spec) and review
+    assert what and D.drill_unread(spec) and review
     assert SP.bridge_rescue(spec, GBU_PINS)[0] == "Diode_Bridge_Vishay_GBU"    # the maker's case, KiCad's hole and pad
     other = dict(GBU, name="SIP-4 module", source={"drawing": "Fig. 1"})
     assert D.tht_holes_unread(other) is None
@@ -62,24 +62,14 @@ def test_a_dip_with_chosen_holes_takes_kicads_dip_pads():
     assert D.standard_dip_holes(spec)["pad_table"]["default_pad"]["drill"] == 0.8
 
 
-def test_copper_the_read_says_it_chose_is_held_as_not_printed():
+def test_chosen_copper_round_printed_holes_is_no_chosen_hole():
     read = xlr(unresolved=None)
     for p, d in zip(read["pad_table"]["pads"], (2.6, 2.6, 2.2)):
         p["d"] = d
-    assert D.tht_copper_unread(read) is None and DR.unread_copper(read) == []       # built on the guess, 2026-12-21
     for part, note in XLR_NOTES.items():
         what, spec, _ = told(read, note)
-        assert what == "copper", part
-        assert D.tht_copper_unread(spec), part
-        assert not D.drill_unread(spec), part                            # the holes are the drawing's
-    assert read["pad_table"]["pads"][0]["d"] == 2.6                      # the answer as given is not changed
-
-
-def test_a_headers_chosen_copper_is_sized_by_kicads_rule():
-    read = sized(header(note="height_max"), 1.9)
-    assert not DR.rule_sized_pads(read)
-    what, spec, _ = told(read, "Pad copper size (1.9 mm) is not given in the datasheet and is a typical value.")
-    assert what == "copper" and DR.rule_sized_pads(spec)
+        assert not what and not D.drill_unread(spec), part               # the holes are the drawing's
+        assert D.copper_invented(read, [note]), part                     # and the pads are held
 
 
 def test_a_note_that_chooses_nothing_in_the_table_changes_nothing():
@@ -89,12 +79,12 @@ def test_a_note_that_chooses_nothing_in_the_table_changes_nothing():
                  "The body outline of 3.0 mm is a design choice.",
                  "Pin 1 = + was assigned (KiCad order)."):
         what, spec, review = told(GBU, note)
-        assert what is None and spec == GBU and not review, note
+        assert not what and spec == GBU and not review, note
     printed = dict(GBU, drill={"nom": 1.6})                              # a hole the read cites as printed stays
-    assert told(printed, GBU_NOTE)[0] != "hole"
+    assert not told(printed, GBU_NOTE)[0]
     smd = copy.deepcopy(GBU)
     smd["pad_table"]["default_pad"] = {"type": "smd", "w": 2.5, "h": 3.0}
-    assert told(smd, GBU_NOTE)[0] is None
+    assert not told(smd, GBU_NOTE)[0]
 
 
 def test_the_whole_answer_is_read_with_its_notes():
@@ -137,10 +127,9 @@ def test_a_printed_hole_stays_the_makers_when_only_the_pad_was_chosen():
                  "Hole {h} mm and pad {p} mm chosen here; the hole is the datasheet's.",
                  "{h} mm holes and chosen {p} mm pads."):
         what, spec, _ = told(gufp(), note.format(h=1.8, p=2.4))          # KiCad's GUFP hole is 1.39: released with it
-        assert what == "copper" and SP.bridge_rescue(spec, THREE_PHASE)[0] is None, note
-        assert D.tht_copper_unread(spec), note                           # held
+        assert not what and SP.bridge_rescue(spec, THREE_PHASE)[0] is None, note
         what, spec, _ = told(dip8(), note.format(h="1.0", p=1.6))
-        assert what == "copper" and D.standard_dip_holes(spec) is None and D.tht_copper_unread(spec), note
+        assert not what and D.standard_dip_holes(spec) is None, note
 
 
 def test_a_choice_of_something_else_changes_no_size():
@@ -153,12 +142,24 @@ def test_a_choice_of_something_else_changes_no_size():
                  "Two hole sizes are printed (1.0 mm and 1.2 mm); 1.0 mm was chosen for the standard lead."):
         read = dip8(pad=2.0)
         what, spec, review = told(read, note)
-        assert what is None and spec == read and not review, note
+        assert not what and spec == read and not review, note
     head = sized(header(note="height_max"), 1.9)
     for note in ("Pads 1.9 mm are from the recommended layout, the rectangular pad 1 was chosen by KiCad convention.",
                  "The 1.9 mm pad is printed in the land pattern; pad 1's square shape is a design choice."):
         what, spec, _ = told(head, note)
-        assert what is None and spec == head, note
+        assert not what and spec == head, note
+
+
+def test_a_doubtful_note_leaves_the_hole_to_the_read():
+    """Review 2026-12-22: KiCad's 1.39 mm hole stood in for a 1.8 mm one the drawing gives."""
+    for note in ("The {h} mm drill was chosen. The drawing gives 1.7-1.9 mm.",
+                 "The {h} mm drill was chosen from the maker's option B land on page 12.",
+                 "The {h} mm drill is assumed. See the recommended hole on page 4.",
+                 "Pads are 2.4 mm, the typical value printed in the maker's PCB layout."):
+        for read, h in ((gufp(1.8), 1.8), (dip8(), "1.0")):
+            what, spec, _ = told(read, note.format(h=h))
+            assert not what and spec == read, note
+        assert SP.bridge_rescue(gufp(1.8), THREE_PHASE)[0] is None
 
 
 def test_a_guess_said_in_other_words_is_heard():
@@ -169,8 +170,7 @@ def test_a_guess_said_in_other_words_is_heard():
                  "The drawing prints no hole. The drill 1.0 mm was chosen.",
                  "The drawing shows the mounting hole; the 1.0 mm drill and 1.6 mm pad are design choices.",
                  "The pad table uses 7.62 mm row spacing with KiCad-default 1.6mm pads and 1.0mm drill."):
-        assert told(dip8(), note)[0] == "hole", note
-    assert told(dip8(), "The drawing gives the 1.0 mm hole. Hole and pad sizes are design choices.")[0] == "copper"
+        assert told(dip8(), note)[0], note
 
 
 def test_kicads_hole_never_stands_in_for_another_hole_the_notes_print():
@@ -184,7 +184,7 @@ def test_kicads_hole_never_stands_in_for_another_hole_the_notes_print():
     spec = told(dip8(0.8), "The drawing prints a 1.0 mm hole. The 0.8 mm drill was chosen.")[1]
     assert D.standard_dip_holes(spec) is None and D.tht_holes_unread(spec)
     same = told(gufp(1.4), "The drawing prints a 1.4 mm hole. The 1.4 mm drill was chosen; drill not in the table.")
-    assert same[0] is None                                               # printed after all
+    assert not same[0]                                               # printed after all
     spec = told(dict(GUFP), "One 4.2 mm screw hole in the tab is shown on the drawing.")[1]
     assert SP.bridge_rescue(spec, THREE_PHASE)[0]                        # the heatsink's hole is no lead's
     ok = told(dict(GUFP), "The drawing prints a 1.4 mm hole.")[1]
