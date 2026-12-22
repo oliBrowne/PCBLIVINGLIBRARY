@@ -805,7 +805,7 @@ class Guard:
             if lost and self.writer in REBUILDERS and (reworded or not_read_this_run(it)):   # a rebuild that found no symbol / footprint this run (its datasheet
                 self._keep_head(it, head, lost)      # not read again: no key, priced only, a cache miss) proposes nothing
                 continue
-            changes = CD.diff(old, new) if old else [{"class": "electrical", "area": "ledger", "what": "fingerprint",
+            changes = CD.diff(old, new, (head.get("source"), it.get("source"))) if old else [{"class": "electrical", "area": "ledger", "what": "fingerprint",
                                                        "old": None, "new": None, "text": "the released fingerprint is missing"}]
             self._settle_sides(it, head, new, old)  # also before a pass / warn release: it must not snapshot an edited
             if not changes:                         # recipe or STEP beside a .PcbLib that is still the released one
@@ -1616,7 +1616,7 @@ def preview_unsettled(folder, items, rules=None):
             if new["hashes"]["digest"] == head.get("digest"):
                 continue
             old = lg.fingerprint(head)
-            changes = CD.diff(old, new) if old else []
+            changes = CD.diff(old, new, (head.get("source"), it.get("source"))) if old else []
         except Exception as e:                 # unreadable now: a real publish would hold it
             changes = [{"class": "electrical", "text": f"unreadable ({type(e).__name__})"}]
         if changes and decide(changes, pol)["action"] == "hold":

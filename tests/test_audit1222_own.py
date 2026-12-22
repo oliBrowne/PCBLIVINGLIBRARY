@@ -3,7 +3,8 @@ is compared with the package the line names by its pads and not by its name (SEC
 Plain functions, no pytest needed: python3 -m tests.run_all test_audit1222_own"""
 import re
 
-from ecadlib import footprint_rules as FR, librarian as L, rules as RU, stdparts as SP
+from ecadlib import altium_lib as AL, change_diff as CD, change_gate as CG, fingerprint as FP, \
+    footprint_rules as FR, librarian as L, rules as RU, stdparts as SP
 from tests import test_hold_matrix as HM
 from tests.fixtures_lite import lite
 
@@ -249,6 +250,44 @@ def test_resistors_and_capacitors_with_no_part_number_still_go(tmp_path, monkeyp
         assert item["status"] == "ready", (item["name"], item.get("hold_reasons"))
     numbered = HM.run(HM.merge(HM.DIODE, {"rules": NO_NUMBER}))[0]                      # with its number and a listing: as before
     assert numbered["status"] == "ready", numbered.get("hold_reasons")
+
+
+# ------------------------------------------------------------------ X6: another symbol on a released part is no cosmetic change
+
+def _changes(folder, a, b, sources=None):
+    fps = []
+    for n, sym in enumerate((a, b)):
+        AL.write_schlib(folder / f"{n}.SchLib", [sym])
+        fps.append({"symbol": FP.altium_symbol(AL.read_schlib(folder / f"{n}.SchLib")[1][0])[0]})
+    return CD.diff(*fps, sources)
+
+
+@lite
+def test_another_symbol_on_a_released_part_is_asked(tmp_path, monkeypatch):
+    two = lambda name, prefix, names=("1", "2"): AL.ic_symbol(name, [
+        {"num": n, "name": x, "type": "passive", "side": s} for n, x, s in zip("12", names, ("left", "right"))], designator=prefix)
+    asked = lambda ch: CG.decide(ch, CG.POLICY)["action"] == "hold"
+    for a, b in (("C?", "R?"), ("D?", "R?"), ("R?", "TH?"), ("U?", "Q?")):                      # another kind of part
+        ch = _changes(tmp_path, two("ONE", a), two("OTHER", b))
+        assert asked(ch) and any("another kind of part" in c["text"] for c in ch), (a, b, ch)
+    kicad, own = {"symbol": "kicad:Amplifier_Operational:LM358"}, {"symbol": "local:Mine:TL072"}
+    ch = _changes(tmp_path, two("LM358", "U?"), two("TL072", "U?"), (kicad, own))               # another name from another library
+    assert asked(ch) and "replaced by" in ch[0]["text"], ch
+    assert asked(_changes(tmp_path, two("ONE", "R?"), AL.ic_symbol("ONE", [{"num": n, "name": n, "type": "passive", "side": "left"} for n in "123"],
+                                                                 designator="R?")))              # another number of pins, as before
+
+
+@lite
+def test_a_renamed_or_restyled_symbol_with_the_same_pins_stays_cosmetic(tmp_path, monkeypatch):
+    us, iec = (AL.resistor_symbol("Resistor", style=s) for s in ("us", "iec"))
+    renamed = AL.resistor_symbol("RES")
+    kicad, std = {"symbol": "kicad:Device:R"}, {"symbol": "standard:Resistor"}
+    for a, b, sources in ((us, iec, None), (us, iec, (kicad, std)), (us, renamed, None), (us, renamed, (kicad, kicad)), (us, renamed, (None, std))):
+        ch = _changes(tmp_path, a, b, sources)
+        assert ch and CD.worst(ch) == "cosmetic", ch
+    box = lambda prefix: AL.ic_symbol("ONE", [{"num": n, "name": n, "type": "passive", "side": "left"} for n in "12"], designator=prefix)
+    assert CD.worst(_changes(tmp_path, box("U?"), box("D?"))) == "cosmetic"                      # the same symbol, the part filed anew
+    assert CD.worst(_changes(tmp_path, box("J?"), box("CN?"))) == "cosmetic"
 
 
 if __name__ == "__main__":
