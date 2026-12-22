@@ -1040,7 +1040,10 @@ def confirm(reader, job, res, kind, packages):
     headers, body = build_request(images, job["part"], package, model, getattr(reader, "effort", None), page_list)
     key = "pins-" + hashlib.sha256(json.dumps([hashlib.sha256(data).hexdigest(), model, job["part"], package, page_list,
                                                DPI, version()]).encode()).hexdigest()[:24]
+    from . import crosscheck as CC
+    mark = CC.read_mark(kind, pins)
     try:
+        key = CC.round_key(reader, key, mark)         # an answer of your assistant's that disagreed is never edited to
         msg = reader.pin_drawing_message(job, model, headers, body, key, len(page_list))
         rd = parse(msg)
     except D.AssistantPending as e:
@@ -1052,5 +1055,7 @@ def confirm(reader, job, res, kind, packages):
     v["pages"] = page_list
     got = getattr(getattr(reader, "results", None), "get_check", None)
     if getattr(reader, "assistant", None) is not None or (callable(got) and (got(key) or {}).get("via") == "assistant"):
+        if v.get("status") == "disagreed":            # agree
+            CC.keep_disagreed(reader, job, key, mark)
         v["via"] = "assistant"                        # your assistant read the drawing (read_confirmed: decision 2026-12-01)
     return v

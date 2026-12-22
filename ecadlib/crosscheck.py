@@ -1247,8 +1247,48 @@ def pdf_bars(job, pins):
     return [(p["num"], p["name"]) for p in marked]
 
 
-def second_read(reader, job, first, first_pins, model, own_only=False):
-    """own_only: the symbol's pins are the maker's pin-out file's, and first_pins the balls the datasheet itself names
+TWICE = ("the first read was corrected, a new second read disagreed too, and the first read was changed again: a person "
+         "compares the reads with the datasheet")
+
+
+def read_mark(first, pins):
+    """What a first read said, as a short hash: the numbers and pins its second read is compared with."""
+    return hashlib.sha256(json.dumps([first, [list(p) for p in pins or ()]], sort_keys=True,
+                                     default=str).encode("utf-8")).hexdigest()[:16]
+
+
+def round_key(reader, key, mark, scope="read"):
+    """The request key a second read (or a pin drawing read) by your assistant is asked under. A pair of its answers
+    that disagreed stays disagreed: the second read is never edited to match (ds_assistant.save_answer), and a first
+    read corrected afterwards is compared with a new second read, not with the one whose numbers its assistant has
+    seen (MCP test 2026-12-22: replaced to agree, then released as "two agreeing reads"). One new read only: after a
+    second disagreement and another correction it raises Unavailable, and a person decides. Any other reader: key."""
+    if getattr(reader, "assistant", None) is None or getattr(reader, "results", None) is None:
+        return key
+    for k in (key, key + "r2"):
+        was = ((reader.results.get_check(k) or {}).get("disagreed") or {}).get(scope)
+        if was in (None, mark):
+            return k
+    raise Unavailable(TWICE)
+
+
+def keep_disagreed(reader, job, key, mark, scope="read"):
+    """Note with an assistant's saved answer that it disagreed with this first read (round_key), and in its request
+    folder, so replacing it is refused."""
+    if getattr(reader, "assistant", None) is None:
+        return
+    rec = reader.results.get_check(key)
+    if not rec or rec.get("via") != "assistant":
+        return
+    if (rec.get("disagreed") or {}).get(scope) != mark:
+        reader.results.put(key, dict(rec, key=key, disagreed=dict(rec.get("disagreed") or {}, **{scope: mark})))
+    from . import ds_assistant as DA
+    DA.mark_compared(reader.assistant, dict(job, key=key))
+
+
+def second_read(reader, job, first, first_pins, model, own_only=False, scope="read"):
+    """scope: what the read is compared with (land_second's built pads are another comparison: round_key).
+    own_only: the symbol's pins are the maker's pin-out file's, and first_pins the balls the datasheet itself names
     (read_pins): each read's pins named only with the ball's own number (datasheet._named_as_ball) are left out of both
     lists before they are compared. A ball the one read names and the other does not is still a disagreement."""
     from . import datasheet as D
@@ -1262,6 +1302,8 @@ def second_read(reader, job, first, first_pins, model, own_only=False):
         src_hash = hashlib.sha256(source[1] if source[0] == "base64" else ("url" + source[1]).encode()).hexdigest()
         key = "check-" + D.ResultCache.key(src_hash, cm, job["part"], job.get("package"), order or [0, None],
                                            f"{reader.effort}|check:{version(positions, pads)}")
+        mark = read_mark(first, first_pins)
+        key = round_key(reader, key, mark, scope)
         msg, via = reader.check_message(dict(job, sent_pages=order) if order else job, cm, headers, body, key,
                                         len(order) if order else None)   # (sent_pages: which datasheet page is which)
         other = other_part(_text_of(msg), job["part"])
@@ -1281,6 +1323,8 @@ def second_read(reader, job, first, first_pins, model, own_only=False):
     rec.update(against_read(first, second, first_pins, pins), pages=note, via=via)
     if instr:
         rec["embedded_instructions"] = instr[:5]
+    if rec.get("status") == "disagreed":
+        keep_disagreed(reader, job, key, mark, scope)
     return rec
 
 
@@ -1340,7 +1384,7 @@ def land_second(reader, job, res, text, model):
                 "compared": [], "agreed": [], "disagreed": [], "not_compared": ["pads"]}
     first = dict(critical(res["spec"]), pads_read=True, pad_layout=layout)
     pins = read_pins(job, res)
-    return second_read(reader, job, first, pins, model,
+    return second_read(reader, job, first, pins, model, scope="land",
                        **({"own_only": True} if (res.get("sidecar") or {}).get("pinout_file") else {}))
 
 

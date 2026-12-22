@@ -6579,6 +6579,9 @@ class Reader:
                 # the file's name alone (review 2026-11-23: another part's PDF under this part's name was read, and the
                 # land text, the pin table and the second read all then agreed with that same wrong PDF)
                 bad = self._not_this_part(data, mpn or part)
+                ask = DA.unvouched(self.assistant, prov["local"], data, maker, [u for u, _ in urls])
+                if ask and not bad:
+                    prov["handed_over"] = ask
                 if bad and bad[0] == "other":         # a notice or certificate: nothing of the part to read
                     how = f"{prov['local']} in your assistant's pdfs folder: {bad[1]}: replace it with the datasheet"
                     attempts.append({"url": prov["local"], "where": "datasheet folder", "error": how})
@@ -7358,6 +7361,8 @@ class Reader:
             res["needs_review"].append(coded("ds.unnamed", f"{job['prov']['unnamed']} ("
                                              + ("it was taken on its file name" if job["prov"].get("local") else
                                                 "no other link gave a PDF") + "): check it is this part's datasheet"))
+        if job["prov"].get("handed_over"):
+            res["needs_review"].append(coded("ds.assistant_pdf", job["prov"]["handed_over"]))
         if job["prov"].get("local") and re.search(r"\((?:a family datasheet|named for another part number)", str(job["prov"].get("where"))):
             res["needs_review"].append(coded("ds.from_folder", f"datasheet from your folder: {job['prov']['where']}; "
                                              "check it covers this part"))

@@ -7,6 +7,16 @@ a minor release may change command-line options and file formats.
 
 ## [Unreleased]
 
+### Security
+
+- Over MCP, a symbol or footprint your assistant picks (`choose_part`) no longer releases a held part: the part is
+  built with it and waits until you release it or pick that half yourself, also after a re-run. Any candidate could be
+  put on a part never released before, and the part went ready.
+- Your assistant's second read can no longer be edited to agree once it was compared and disagreed (the same for a pin
+  drawing read). A corrected first read gets one new second read instead.
+- A part read from a datasheet PDF your assistant handed over (`put_datasheet`, or a file it saved) waits for you to
+  check the PDF, unless ecadlib downloaded it itself from the part's own link or its maker's site.
+
 ## [0.4.2] - 2026-12-21
 
 The first release since 0.4.1, with four weeks of work from `main` (150 changes merged, PRs #281 to #441). It is

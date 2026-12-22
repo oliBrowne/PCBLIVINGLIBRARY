@@ -47,6 +47,35 @@ def pdf_name(part):
     return re.sub(r'[\\/:*?"<>|]+', "-", str(part or "part")).strip(" .") + ".pdf"
 
 
+def note_pdf(base, part, data, url=None):
+    """Keep beside a PDF put_datasheet saved where it came from: url, the address ecadlib itself downloaded it from (after
+    any redirect), or None for bytes the assistant sent."""
+    pdf_folder(base).mkdir(parents=True, exist_ok=True)
+    _put((pdf_folder(base) / pdf_name(part)).with_suffix(".source.json"),
+         json.dumps({"sha256": hashlib.sha256(data).hexdigest(), "url": url}))
+
+
+def unvouched(base, name, data, maker=None, links=()):
+    """What to ask a person about a PDF in the assistant's pdfs folder, or None when ecadlib downloaded these very bytes
+    itself from one of the part's own links or from its maker's site. An assistant can hand over any PDF that names the
+    part, one it wrote included: the read of it, the second read and the PDF's text then all agree with that same wrong
+    PDF, and the part was released (MCP test 2026-12-22). The words keep it out of every release without a person
+    (librarian.UNSURE_READ), as a PDF found by a web search."""
+    from . import providers as P
+    try:
+        src = json.loads((pdf_folder(base) / name).with_suffix(".source.json").read_text(encoding="utf-8"))
+        url = src.get("url") if src.get("sha256") == hashlib.sha256(data).hexdigest() else None
+    except (OSError, ValueError, AttributeError):
+        url = None
+    if url:
+        site = P.maker_from_url(url)
+        if url in links or site and (not maker or P.same_maker(site, maker)):
+            return None
+    return (f"the datasheet {name} was handed over by your assistant"
+            + (f" (from {url})" if url else ", not downloaded by ecadlib from the part's link or its maker's site")
+            + ": check it is this part's datasheet from the maker")
+
+
 def _stem(s):
     return re.sub(r"[^A-Za-z0-9._-]+", "_", str(s or "part")).strip("._") or "part"
 
@@ -534,7 +563,9 @@ def rejected(base, state):
             # assistant saw the part held as "no symbol or footprint yet" with no reason (MCP test 2026-12-14: SIMCom
             # A7670E, the check read left out pins 77-88; MGM240PB32VNA3, the bottom pads placed 0.1 mm apart)
             out.append({"part": name, "id": by_part[name][1], "why": "the second read disagrees with the first, so "
-                        "nothing was built: " + str(cc.get("summary") or "see the part's review")})
+                        "nothing was built: " + str(cc.get("summary") or "see the part's review") + ". Look at the pages "
+                        "again: if the first read is wrong, correct the first read (this id, replace true) and a new "
+                        "second read is asked; if the first read is right, leave the part held: a person settles it"})
             continue
         if why:
             w = why[-1]
@@ -851,6 +882,11 @@ def save_answer(base, rid, answer, replace=False):
                              "the whole answer again.")
     f = d / "answer.json"
     had = f.is_file()
+    if had and (d / COMPARED).is_file():
+        raise ValueError(f"{d.name} was compared with the first read and they disagree, so it cannot be changed (nothing "
+                         "saved). Look at the pages again: if the first read is the wrong one, correct the first read "
+                         "(assistant_answer, replace true) and a new second read is asked; if this one is wrong, leave "
+                         "the part held and tell the user: a person settles it")
     if had and not replace:
         raise FileExistsError(f"{d.name} is already answered (answer.json is there): pass replace true to change it "
                               "(the next assistant_reads then reads it again and builds the part again)")
@@ -862,6 +898,14 @@ def save_answer(base, rid, answer, replace=False):
 
 
 REPLACED = "answer.replaced"
+COMPARED = "answer.compared"                          # a second read or pin drawing read that disagreed: kept as it is
+
+
+def mark_compared(base, job):
+    """This request's answer disagreed with the first read (crosscheck.keep_disagreed): it can no longer be replaced."""
+    d = folder(base, job)
+    if (d / "answer.json").is_file():
+        _put(d / COMPARED, "compared with the first read: they disagree, so this answer is kept as it is\n")
 
 
 def replaced(base):
@@ -889,8 +933,8 @@ def forget_replaced(base, results):
     marker -> the names of the parts to build again."""
     names = set()
     for d, job in replaced(base):
-        if results.forget(job["key"]) is False:
-            continue
+        if not (results.get_check(job["key"]) or {}).get("disagreed") and results.forget(job["key"]) is False:
+            continue                                  # (one that was compared and disagreed counts as it was: round_key)
         names.add(str(job.get("name") or job.get("part") or ""))
         try:
             (d / REPLACED).unlink()
