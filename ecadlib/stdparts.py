@@ -803,7 +803,7 @@ def thousands_point(value, designator):
 
 
 # a line that says itself that its value or part is still open: 'TBD', 'VALUE TO BE DETERMINED', 'select on test'. (No
-# mark: '10k?', a lost ohm sign in a real file; '; to be selected', a value whose maker is still open)
+# mark: '; to be selected', a value whose maker is still open)
 _UNDECIDED = re.compile(r"(?i)(?<![A-Za-z0-9])(?:T\.?B\.?[ACD]|to be (?:determined|decided|defined|confirmed|specified|calculated)|"
                         r"select(?:ed)?[ -](?:on|at|in|by|during)[ -]test(?:ing)?|not (?:yet )?(?:determined|decided|defined)|"
                         r"undecided|undetermined|(?:provisional|preliminary|tentative) value|(?:value|part) (?:is |still )*open|still open)(?![A-Za-z0-9])")
@@ -823,7 +823,7 @@ def value_hold(cat, value, description=""):
     from .kicad_index import parse_value, short_units, unread_multiplier
     rcl = cat in ("Resistors", "Capacitors", "Inductors")
     for name, text in (("Value", value), ("Description", description)):
-        open_ = re.search(r"\?\?|(?i:provisional)", str(text)) if rcl and name == "Value" else None      # ('10k?': a lost ohm sign)
+        open_ = re.search(r"\?+|(?i:provisional)", str(text)) if rcl and name == "Value" else None        # (bom_triage.clean_marks: a lost ohm sign)
         mark = undecided(text) or open_ and open_.group(0)
         if mark:
             return (f"the BOM line's {name} {str(text).strip()[:60]!r} says {mark!r}: the value or the part is not "

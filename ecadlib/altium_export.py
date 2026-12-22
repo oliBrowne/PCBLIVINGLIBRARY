@@ -600,7 +600,7 @@ def to_rows(lines, triage=None, rules=None, prior=None):
             # 'array', 'Polarized: yes') on a later line whose first line's cell is empty was never read: the
             # librarian reads one line of the part. Every line is read here (unread: below the loop).
             from . import stdparts as SP
-            from .bom_triage import admin_header, line_cells, other_cells, symbol_header
+            from .bom_triage import admin_header, line_cells, other_cells, symbol_header, symbol_name_header
             from .providers import same_maker
             flat = lambda v: " ".join(str(v or "").split())
             mine = {"Manufacturer": ln.get("manufacturer"), "LibRef": ln.get("libref"), "Datasheet": ln.get("datasheet"),
@@ -613,7 +613,7 @@ def to_rows(lines, triage=None, rules=None, prior=None):
                     continue
                 old, odes = was.setdefault(k, (v, des))
                 if old.casefold() != v.casefold() and not (k == "Manufacturer" and same_maker(old, v)) and not (
-                        (k == "LibRef" or symbol_header(k)) and SP.plain_symbol_name(old, sym_kind)
+                        (k == "LibRef" or symbol_header(k) or symbol_name_header(k)) and SP.plain_symbol_name(old, sym_kind)
                         and SP.plain_symbol_name(v, sym_kind)):
                     differ.setdefault(odes, []).append(f"{k} {old[:40]!r} vs {v[:40]!r}")
             unread.setdefault(pn, []).append((des, SP.generic_passive_hold(      # (round 3: each cell by what its
@@ -660,7 +660,7 @@ def to_rows(lines, triage=None, rules=None, prior=None):
                 holds.setdefault(pn, []).append(                  # lines that name two (R-BF-3): held, not a note
                     f"BOM lines {kdes} and {des} are one part {pn} but differ ({'; '.join(other)}): "
                     "fix the BOM so the lines agree, or give them their own MPNs")
-            said = [" ".join(str(r["Description"]).split()) for r in (keep, row)]
+            said = [re.sub(r"(?i), small symbol$", "", " ".join(str(r["Description"]).split())) for r in (keep, row)]     # (KiCad's C and C_Small)
             if not keep["Manufacturer Part Number"] and not row["Manufacturer Part Number"] and all(said) \
                     and said[0].casefold() != said[1].casefold():
                 holds.setdefault(pn, []).append(      # a red and a green LED, a 50 V and a 16 V capacitor: one value

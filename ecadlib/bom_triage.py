@@ -1318,7 +1318,7 @@ def read_bom(path, columns=None, rules=None, root=None):
     Value that only repeats a designator."""
     from .stdparts import drop_own_designators
     lines, mapping = _read_bom(path, columns, rules, root)
-    return drop_own_designators(cap_lines(lines)), mapping
+    return drop_own_designators(clean_marks(cap_lines(lines))), mapping
 
 
 def _read_bom(path, columns=None, rules=None, root=None):
@@ -1732,7 +1732,7 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
                     d["lcsc"], shop = cells[pj], pj
                     mapping.setdefault("lcsc", headers[pj] + (f" (where {headers[nj]} is LCSC)" if who else ""))
                     break
-        if d.get("manufacturer") and placeholder_mpn(d["manufacturer"]) and not dnp_only(d["manufacturer"]):
+        if d.get("manufacturer") and (placeholder_mpn(d["manufacturer"]) and not dnp_only(d["manufacturer"]) or _NO_MAKER.fullmatch(d["manufacturer"])):
             d.pop("manufacturer")                                 # 'ANY' / 'Generic' / 'N/A' names no maker
         if d.get("mpn") and maker_mpn:                            # 'Manufacturer/MPN': 'YAGEO RC0402FR-071KL'
             d["mpn"], mk, extra = _maker_and_mpn(d["mpn"])
@@ -3083,6 +3083,41 @@ def dnp_written(line):
     return "MPN" if dnp_only(m) else ""
 
 
+_DNP_WORD = rf"[(\[]?\s*(?:{DNP_MARK.pattern})\s*[)\]]?"
+_DNP_AFTER = re.compile(rf"(?i)(?:[\s,;_-]+{_DNP_WORD})+\s*$")
+_DNP_BEFORE = re.compile(rf"(?i)^\s*{_DNP_WORD}[\s,;:_-]+(?=\d)")
+_LOST_SIGN = re.compile(r"(?<=\d|[kKMmRr])\s?\?(?=$|[\s,;/])")
+
+
+def clean_marks(lines):
+    """What a person or a program wrote beside a Value or a maker and is no part of it does not reach the finished part
+    (audit 2026-12-22): a not-fitted mark ('100n DNP': the line's own dnp says it), a footnote's star ('44uF*',
+    '*Samsung') and an ohm sign lost in a wrong encoding, a '?' on at least three and nearly all of a list's resistors or
+    one whose part number says the same value. A '?' left is a value nobody decided (stdparts.value_hold). In place."""
+    from .mpn_decode import _near, decode, value_reads
+    ohms = [x for x in lines if set(_part_kinds(x.get("designator"))) == {"Resistors"} and re.search(r"\d", str(x.get("value") or ""))]
+    lost = [x for x in ohms if _LOST_SIGN.search(str(x["value"]))]
+    whole = len(lost) >= 3 and len(lost) >= 0.8 * len(ohms)                      # (then on a shunt called U26 too)
+    for ln in lines:
+        value = str(ln.get("value") or "")
+        if ln.get("dnp") and DNP_MARK.search(value):
+            value = _DNP_BEFORE.sub("", _DNP_AFTER.sub("", value)) or value
+        value = re.sub(r"(?<=[A-Za-z\d])\s*\*+\s*$", "", value) if re.match(r"\s*\d", value) else value
+        if _LOST_SIGN.search(value) and (whole and "Capacitors" not in _part_kinds(ln.get("designator")) or any(ln is x for x in lost)):
+            said = decode(str(ln.get("mpn") or ""))
+            plain = _LOST_SIGN.sub("", value)
+            if whole or said and said["value"] and any(_near(v, said["value"]) for v in value_reads(plain, "Resistors") or ()):
+                value = plain
+        if value != str(ln.get("value") or ""):
+            ln["value"] = value
+        maker = re.sub(r"^[\s*]+(?=\w)|(?<=\w)[\s*]+$", "", str(ln.get("manufacturer") or ""))
+        if maker != str(ln.get("manufacturer") or ""):
+            ln["manufacturer"] = maker
+        if dnp_only(ln.get("description")):                       # Notes: DNP, read as the description
+            ln["description"], ln["dnp"] = "", True
+    return lines
+
+
 def warn_dnp_written(designator, cell, flag_state="the DNP column is empty"):
     """The Value / MPN cell says DNP but the explicit DNP flag does not: the line is treated as DNP, and said so."""
     print(f"  warning: {designator}: {cell} says DNP but {flag_state}: treated as DNP; check the BOM", file=sys.stderr)
@@ -3115,6 +3150,11 @@ KICAD_GENERIC = re.compile(r"(Conn|Screw_Terminal|Pin_?Header|Socket)_\d+x\d+\w*
 
 
 PLACEHOLDER_MPN = re.compile(r"\s*(n/?a|none|tbd|tba|tbc|dnp|dnf|n\.?c\.?|generic|any|various|not applicable|-+|\?+|x+)\s*", re.I)
+
+
+# a Manufacturer cell that says the maker is not known
+_NO_MAKER = re.compile(r"(?i)\W*(?:unk|unknown|unspecified|(?:not|un)[ -]?(?:known|identified|specified)|unbekannt|nicht (?:bekannt|identifiziert)|inconnu|"
+                       r"desconocido|sconosciuto|desconhecido|onbekend|ok[\u00e4a]nd|(?:ej|inte) identifierad)\W*")
 
 
 def placeholder_mpn(s):

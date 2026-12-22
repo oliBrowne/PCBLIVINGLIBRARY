@@ -107,8 +107,8 @@ def test_an_0603_among_metric_sizes_is_not_read_as_inch(tmp_path):
 def test_a_question_mark_is_no_part_number(tmp_path):
     it = next(iter(_run(tmp_path, ["R9,1,10k,0603,Yageo,RC0603FR-0710KL?,"]).values()))
     assert it["status"] == "held" and "no part number has a question mark" in _holds(it), _holds(it)
-    it = next(iter(_run(tmp_path / "b", ["R10,1,10k?,0603,,,"]).values()))                 # a lost ohm sign: read as before
-    assert it["status"] == "ready", _holds(it)
+    it = next(iter(_run(tmp_path / "b", [f"R{n},1,{v}k?,0603,,," for n, v in ((10, 10), (11, 22), (12, 33))]).values()))
+    assert it["status"] == "ready", _holds(it)                                             # an ohm sign lost on every line
 
 
 def test_a_rating_with_a_decimal_comma_keeps_its_digits():

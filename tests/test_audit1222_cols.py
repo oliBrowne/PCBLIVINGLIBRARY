@@ -272,6 +272,45 @@ def test_a_line_that_names_another_kind_of_part_is_held_from_every_input(tmp_pat
     _ready(tmp_path, [part("R1", "10k", R06, {"Remarks": "see resistor array R5"})], ["RES-0603-10k"])
 
 
+# ------------------------------------------------------------------ 6. marks and placeholders
+
+def test_marks_beside_a_value_or_a_maker_do_not_reach_the_part(tmp_path):
+    head = "Designator|Value|Footprint|Manufacturer|Manufacturer Part Number"
+    rows = [("44uF*", "Samsung"), ("100n DNP", "Samsung"), ("1k DNF DNF", "Yageo"), ("10k (DNP)", "Yageo"), ("DNP 15k", "Yageo"), ("4k7, not fitted", "Yageo"), ("AO3401A DNP", "AOS"), ("10k", "*Yageo"),
+            ("10k", "unknown"), ("10k", "Ej identifierad"), ("10k", "Unbekannt"), ("10k", "not identified"), ("DNP or 100n", "Acme"), ("0 Ohm (DNP for 4-wire)", "Acme"), ("DNP", "Yageo")]
+    lines = _read(tmp_path, head, *(f"{'C' if 'n' in v[:5] or 'F' in v else 'R'}{i}|{v}|{R}|{m}|" for i, (v, m) in enumerate(rows, 1)))[0]
+    assert [x.get("value", "") for x in lines] == ["44uF", "100n", "1k", "10k", "15k", "4k7", "AO3401A", "10k", "10k", "10k", "10k", "10k", "DNP or 100n", "0 Ohm (DNP for 4-wire)", "DNP"]
+    assert [x.get("manufacturer", "") for x in lines] == ["Samsung", "Samsung"] + ["Yageo"] * 4 + ["AOS", "Yageo"] + [""] * 4 + ["Acme", "Acme", "Yageo"]
+    assert [bool(x.get("dnp")) for x in lines] == [False] + [True] * 6 + [False] * 5 + [True] * 3
+
+
+def test_a_question_mark_is_an_open_value_unless_it_is_a_lost_ohm_sign(tmp_path):
+    head = "Designator|Value|Footprint|Manufacturer Part Number"
+    one = lambda *cells: [x.get("value") for x in _read(tmp_path, head, *(f"R{i}|{v}|{R}|{m}" for i, (v, m) in enumerate(cells, 1)))[0]]
+    assert one(("10k?", ""), ("4k7", ""), ("1k", "")) == ["10k?", "4k7", "1k"]                                       # one of three: not decided
+    assert one(("10k?", ""), ("4.7k?", ""), ("33?", ""), ("1.5 m?", "")) == ["10k", "4.7k", "33", "1.5 m"]             # on every one: the sign was lost
+    assert one(("10k?", "RC0603FR-0710KL"), ("4k7", ""), ("1k", "")) == ["10k", "4k7", "1k"]                          # its part number says 10k
+    assert one(("10k?", "RC0603FR-0747KL"), ("4k7", ""), ("1k", ""))[0] == "10k?"
+    lines = _read(tmp_path, head, f"R1|10k?|{R}|", f"R2|22k?|{R}|", f"R3|1k?|{R}|", "U1|3m?|R_2512|", f"C1|10?|{C}|")[0]
+    assert [x["value"] for x in lines] == ["10k", "22k", "1k", "3m", "10?"]
+    for cat, value in (("Resistors", "10k?"), ("Resistors", "10k ?"), ("Capacitors", "100n?"), ("Capacitors", "10uF? 25V"), ("Inductors", "4.7uH?"), ("Resistors", "?")):
+        assert "is not decided" in (SP.value_hold(cat, value) or ""), value
+    for cat, value in (("ICs", "LM358?"), ("Resistors", "10k"), ("Capacitors", "100n 50V")):
+        assert not SP.value_hold(cat, value), value
+
+
+@lite
+def test_marks_through_every_input(tmp_path):
+    from tests.test_audit1221_schematic_inputs import C06, R06, _held, _ready, part
+    _held(tmp_path, [part("R1", "10k?", R06), part("R2", "4k7?", R06)], "is not decided")
+    _ready(tmp_path, [part("R1", "10k DNP", R06), part("C1", "44uF*", C06)], ["CAP-0603-44uF", "RES-0603-10k"])
+    items = _run(tmp_path, ["Designator", "Value", "Footprint", "Cmp name", "Description"], ["C1", "4.7uF DNP", C, "C_Small", "Unpolarized capacitor, small symbol"],
+                 ["C2", "4.7uF", C, "C", "Unpolarized capacitor"])
+    assert [(i["name"], i["status"]) for i in items] == [("CAP-0603-4.7uF", "ready")], [(i["name"], i["status"], _why(i)) for i in items]
+    status, _, par, item = _part(tmp_path, "R1", "10k", R, "RC0603FR-0710KL", Notes="DNP", Manufacturer="unknown")
+    assert status == "ready" and "DNP" not in item["description"] and par.get("Manufacturer", "") != "unknown", (par, item["description"])
+
+
 if __name__ == "__main__":
     import sys
     from tests.run_all import main
