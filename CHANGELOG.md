@@ -22,6 +22,8 @@ a minor release may change command-line options and file formats.
   count, body size or exposed pad the text leaves open keeps the part held unless KiCad has a single land of that name and
   lead count, as does any other package named for it, another part's number or words like "replaces" on the same line,
   and any word beside the package's name that ecadlib does not know ("SMA, flat leads", "SOIC-8 EIAJ").
+  Only the lines that print this very part number count when the sheet prints it (a taped TO-92 is not its bulk sibling),
+  and a body width or number on them that was not understood ("WB", "Large") is never filled in from another line.
 
 ### Fixed
 - A bar drawn over a pin name (active low) is no longer lost when the page draws the same bar again further along
