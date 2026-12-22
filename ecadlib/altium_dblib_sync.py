@@ -1476,7 +1476,9 @@ def _sync(plan, target_dir, mode, name, prune, win_dir, svn_url, dry_run, base, 
               "files": {k: v for k, v in sorted(file_w.items()) if k in files}}
         named = {p for v in wr["rows"].values() for p in v} | {v.get("plan") for v in wr["files"].values() if isinstance(v, dict)}
         wr["plans"] = {k: v for k, v in sorted(plans.items()) if k in named}
-        st["columns"] = {t: sorted(c for c in h if c not in COLUMNS and own_col(t, c)) for t, (h, _) in sorted(tables.items())}
+        cols = {t: sorted(c for c in h if c not in COLUMNS and own_col(t, c)) for t, (h, _) in sorted(tables.items())}
+        if cols := cols or state.get("columns"):        # (no tables here: the workbook is open in Excel, or no part was ever ready)
+            st["columns"] = cols
         return {**st, "writers": wr} if wr["rows"] or wr["files"] else st
 
     st_bytes = lambda st: (json.dumps(st, indent=1) + "\n").encode("utf-8")

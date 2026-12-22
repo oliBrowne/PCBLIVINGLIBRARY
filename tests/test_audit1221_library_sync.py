@@ -924,7 +924,7 @@ def _library(lib):
     """What a DbLib folder holds, less what is new in every build (plan ids, dates)."""
     st = json.loads((lib / S.STATE).read_text(encoding="utf-8"))
     return {"rows": {n: (t, dict(r)) for n, (t, r) in _rows(lib).items()}, "csv": (lib / "ecadlib.csv").read_text(encoding="utf-8"),
-            "dblib": (lib / "ecadlib.DbLib").read_text(encoding="utf-8"), "state": [st["rows"], st["files"], sorted(st)],
+            "dblib": (lib / "ecadlib.DbLib").read_text(encoding="utf-8"), "state": [st["rows"], st["files"], st["columns"], sorted(st)],
             "models": sorted(p.relative_to(lib).as_posix() for d in ("SchLib", "PcbLib") for p in (lib / d).iterdir())}
 
 
