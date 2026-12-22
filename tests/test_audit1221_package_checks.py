@@ -744,18 +744,18 @@ def test_the_series_sentence_has_a_plain_message():
     assert M.explain("verify: " + _pair("SS34", "D_SMA"))["code"] == "librarian.diode_series_land"
 
 
-def _diode_run(folder, maker, cell, listed=None):
+def _diode_run(folder, maker, cell, listed=None, mpn="SS34"):
     """SS34 through the librarian with KiCad's own pair (Diode:SS34 on D_SMA, Vishay's sheet) and what a search lists."""
     from unittest import mock
     from ecadlib import stdparts as SP
     from tests import test_librarian as TL
-    sym = TL.ksym("SS34", ["1", "2"], "D", "Diode_SMD:D_SMA", "https://www.vishay.com/docs/88751/ss32.pdf", "40V 3A Schottky diode")
+    sym = TL.ksym(mpn, ["1", "2"], "D", "Diode_SMD:D_SMA", "https://www.vishay.com/docs/88751/ss32.pdf", "40V 3A Schottky diode")
     sym = sym.replace('"P1"', '"K"').replace('"P2"', '"A"')
     folder.mkdir()
-    with mock.patch.dict(TL.FOOTS, {"Diode_SMD:D_SMA": SP.build("D_SMA")[0]}):
-        http = TL.FakeHTTP({}, {"Diode:SS34": sym})
+    with mock.patch.dict(TL.FOOTS, {f"Diode_SMD:{n}": SP.build(n)[0] for n in ("D_SMA", "D_SMC")}):
+        http = TL.FakeHTTP({}, {f"Diode:{mpn}": sym})
     with mock.patch.object(L.T, "triage", _with(L.T.triage, listed or {})):
-        items, _ = TL.run(folder, http=http, bom=HDR + f"D1,1,SS34,{cell},{maker},SS34,40V 3A Schottky diode,\n", sources=["kicad", "standard"])
+        items, _ = TL.run(folder, http=http, bom=HDR + f"D1,1,{mpn},{cell},{maker},{mpn},40V 3A Schottky diode,\n", sources=["kicad", "standard"])
     return next(iter(items.values()))
 
 
@@ -780,6 +780,19 @@ def test_ss34_is_never_released_on_kicads_word(tmp_path):
         assert len(about) == (0 if ready else 1), (maker, cell, about)                       # held once, not twice
         par = {p["name"]: p["value"] for p in it["parameters"]}
         assert par.get("Manufacturer", "") == filled, (maker, cell, listed, par.get("Manufacturer"))
+
+
+@lite
+def test_what_confirms_kicads_diode_land_releases_the_part_in_a_whole_run(tmp_path):
+    # the rule is asked once the sources are done; what lifted it in the KiCad source (#450) lifts it there too
+    sma = {"src_mpn": "SS34", "src_package": "DO-214AC, SMA", "src_package_from": "digikey"}
+    smc = {"src_mpn": "SS34", "src_package": "DO-214AB, SMC", "src_package_from": "digikey", "src_manufacturer": "onsemi"}
+    for i, (mpn, maker, listed, land, ready) in enumerate((
+            ("SS34", "", {}, "D_SMA", False), ("SS34", "", sma, "D_SMA", True), ("SS34", "", dict(sma, src_mpn="SS34FA"), "D_SMA", False),
+            ("SS34", "onsemi", smc, "D_SMC", True), ("SS34", "", dict(smc, src_manufacturer=""), "D_SMA", False),   # (the listed land)
+            ("SMAJ58A", "", {}, "D_SMA", True), ("SMBJ58A", "", {}, "D_SMA", False))):                          # the series name's case
+        it = _diode_run(tmp_path / str(i), maker, "", listed, mpn)
+        assert it["source"]["footprint"] == f"kicad:Diode_SMD:{land}" and (it["status"] == "ready") is ready, (mpn, maker, listed, it["source"], it["hold_reasons"])
 
 
 # ------------------------------------------------------------------ REL-8: a package only EasyEDA's own label names

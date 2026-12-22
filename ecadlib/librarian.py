@@ -3074,12 +3074,11 @@ class Run:
     def diode_series_land(st, row, mpn, sym_ref, land_ref):
         """KiCad's Diode library draws whole series on one DO-214 land (Diode:SS22 .. SS36 all on D_SMA with Vishay's
         sheets, while Vishay's SS3x are SMC and its SS2x SMB), and makers put such numbers in SMA, SMB or SMC packages.
-        So a Diode-library symbol's own land of that family (DO214_LAND: D_SMA, D_SMB, D_SMC and their variants), when
-        it comes only from the symbol's Footprint property, is taken only when the part search's case text for this
-        exact part number (one maker: search_case) names that very land as the standard table reads a case
-        (stdparts.footprint_for); otherwise the land is held for a look -> why, or ''. Whoever the maker is, named or
-        not, and whatever the BOM's other cells say (other_makers_land and package_clash ask those). The part number's
-        own series letters (SMAJ, SMBJ) are not read as a case: stdparts.series_package only ever holds a land."""
+        So a Diode-library symbol's own land of that family (DO214_LAND: D_SMA, D_SMB, D_SMC and their variants) is
+        taken only when the part search's case text for this exact part number (one maker: search_case) names that very
+        land as the standard table reads a case (stdparts.footprint_for); otherwise the land is held for a look -> why,
+        or ''. Whoever the maker is, named or not. Asked by diode_pair_doubt alone, once the sources are done: what else
+        confirms the land (the series letters of SMAJ58A, a listing beside the BOM's own cell) is decided there."""
         from . import stdparts as SP
         land = str(land_ref or "").split(":")[-1]
         if not str(sym_ref or "").startswith("Diode:") or not DO214_LAND.fullmatch(land):

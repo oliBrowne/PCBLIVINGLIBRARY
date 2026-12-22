@@ -2552,8 +2552,9 @@ SERIES_PACKAGE = re.compile(r"^(?:(?:SM|P4SM|1SM)(A)J?|(?:SM|P6SM|1SM)(B)J?|(?:S
 
 def series_package(mpn):
     """'SMA' / 'SMB' / 'SMC' when a diode's part number starts with a series name that carries its package (SMAJ5.0A,
-    SMBJ24CA, SMCJ33A, P4SMA6.8A, P6SMB15CA, 1.5SMC33A, 1SMA5918BT3G, 1SMB5.0AT3G), else None. Used only to hold a
-    land another source names (librarian.package_clash): never to pick one."""
+    SMBJ24CA, SMCJ33A, P4SMA6.8A, P6SMB15CA, 1.5SMC33A, 1SMA5918BT3G, 1SMB5.0AT3G), else None. Used to hold a land
+    another source names (librarian.package_clash) and to confirm KiCad's own for that symbol (diode_pair_doubt): never
+    to pick one."""
     s = re.sub(r"\s+", "", str(mpn or "")).upper()
     m = SERIES_PACKAGE.match(s)
     if not m or re.match(r"^SM[ABC]\d", s):              # 'SMA6J5.0A' / 'SMB10...' are other makers' forms: not read
