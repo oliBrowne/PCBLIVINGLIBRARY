@@ -26,13 +26,12 @@ def test_maker_and_mpn_in_one_column():
     lines, mapping = _bom(POCKETBEAGLE)
     got = [(l.get("manufacturer", ""), l.get("mpn", "")) for l in lines]
     # 2026-11-23 review (a6 finding 7): the words before the number are a maker only when ecadlib knows the maker
-    # (YAGEO by its own ordering code, Nexperia by the maker table). 'C&K Components' and 'MTCONN' are not in the
+    # (YAGEO by its own ordering code, Nexperia by the maker table). 'MTCONN' is not in the
     # table, and read the same way 'Capacitor GRM188...' gave the maker Capacitor: those cells now stay whole and
-    # the lines are held for a person (was: makers C&K Components and MTCONN, alternate Suntech ST-TF-003A)
+    # the lines are held for a person (C&K is in the table since 2026-12-22)
     assert got[0] == ("YAGEO", "CC0402KRX7R7BB104") and got[2] == ("Nexperia", "74LVC1G07GV,125") and got[4] == ("", "LM358"), got
-    for l in (lines[1], lines[3]):
-        assert not l.get("manufacturer") and "could not be read as a maker and a part number" in l["bom_hold"], l
-    assert lines[1]["mpn"] == "C&K Components KMR231GLFS", lines[1]
+    assert got[1] == ("C&K Components", "KMR231GLFS") and not lines[1].get("bom_hold"), lines[1]
+    assert not got[3][0] and "could not be read as a maker and a part number" in lines[3]["bom_hold"], lines[3]
     lines, _ = _bom('Designator,Manufacturer/MPN,Qty\nX2,"Hirose DM3AT-SF-PEJM5, JST SM04B-SRSS-TB",1\n')
     assert (lines[0]["manufacturer"], lines[0]["mpn"]) == ("Hirose", "DM3AT-SF-PEJM5"), lines[0]
     assert "alternates JST SM04B-SRSS-TB" in lines[0]["bom_note"], lines[0]
