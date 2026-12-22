@@ -22,6 +22,8 @@ a minor release may change command-line options and file formats.
   count, body size or exposed pad the text leaves open keeps the part held unless KiCad has a single land of that name and
   lead count, as does any other package named for it, another part's number or words like "replaces" on the same line,
   and any word beside the package's name that ecadlib does not know ("SMA, flat leads", "SOIC-8 EIAJ").
+- **The website's opening animation is 30 % shorter**: 6 screens of scrolling on a laptop, not 8.5. The first and last
+  screen and the moves between the beats lost the most, the six steps about a fifth.
 
 ### Security
 
@@ -256,10 +258,22 @@ a minor release may change command-line options and file formats.
   way: its thermal copper fits between the lead pads as read and would reach them turned. Any other difference holds.
 
 
-- **The website keeps its text.** With JavaScript off, when one script did not load, and on paper, most of the front
-  page was blank. All of its text is now in the page itself. A saved light or dark choice is there from the first
-  moment, a phone gets a menu of the sections, the text below the footprint player no longer jumps while you read it, and
-  the faint grey text of the first screen can be read.
+- **The privacy page and PRIVACY.md (version 1.8) say how datasheets are really fetched and what a connected assistant
+  gets.** Every install, not only one with the old `browser` extra, asks a site that refused it again the way a browser
+  asks, and at the end opens the link in your own browser; both texts now say so, and PRIVACY.md how to turn it off. They
+  also say that an AI assistant connected over MCP gets the BOM lines and datasheet pages it asks for. PRIVACY.md named
+  `ecadlib lifecycle`, which is not a command; a test now checks every command it and the site's pages name.
+- The website's opening has its depth in WebKit, the engine Safari is built on: there the stack of sheets was drawn flat,
+  without perspective, and the chip's soft shadow was a hard grey disc.
+- **The website's opening no longer cuts off its text.** On a small phone the last lines of its small print were missing, and
+  in a page zoomed in to 300 % the buttons. A window with no room for the animation now shows the headline, the first
+  paragraph and the buttons by themselves, and the menu of the sections scrolls when it is taller than the window.
+- The website's headline stays where it first appears. On a slow connection it jumped up by the height of the header as soon
+  as the opening's script had loaded. In high contrast mode the chosen button of a group can be told from the others.
+- `/keys/`, `/privacy/` and `/terms/`, with a slash at the end, showed the website's pages without any style. They lead to the
+  right page now.
+- A screen reader no longer reads out some 160 scraps of text from the website's drawn Altium or KiCad window ("File, Edit, 1,
+  2, PA7, 17"): it gets the window's description and the four steps below it.
 - **110-part benchmark: six parts of the Opus 5.6 stand-in read now come out right (all still held for a person).** BTS6143D
   was built wrong: the table land with a pad under the cut middle lead replaced the maker's complete land (leads and tab,
   no pad there); a read that carries the whole land and places no lead where the table has one is now built as read.

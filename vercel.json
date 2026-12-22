@@ -5,6 +5,7 @@
   "buildCommand": "",
   "outputDirectory": "site",
   "cleanUrls": true,
+  "trailingSlash": false,
   "headers": [
     {
       "source": "/(.*)",
