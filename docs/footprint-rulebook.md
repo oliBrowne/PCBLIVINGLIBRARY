@@ -258,7 +258,8 @@ Every footprint ecadlib writes for Altium (generated, standard or converted) get
 When the KiCad footprint has no `${REFERENCE}` on F.Fab, the writer adds one at the centre of the Mechanical 13
 outline (or of the pads), half the longer body side high, 0.25-1 mm, turned 90 degrees on a tall body.
 
-The layers are set in `ecadlib.toml` `[layers]` for libraries that use other mechanical layers.
+The layers are set in `ecadlib.toml` `[layers]` for libraries that use other mechanical layers. Each must be an overlay
+or a mechanical layer (Mechanical 1 to 16); the courtyard may also be KeepOut. Copper, paste and solder mask are refused.
 
 ## Bogatin: what a footprint owes the layout
 

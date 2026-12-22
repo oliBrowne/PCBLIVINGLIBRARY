@@ -49,7 +49,7 @@ That gives you a single `ecadlib` command (`python -m ecadlib` works too). There
 2. **MCP server**, so Claude, Codex, Grok or another agent can do the same work in conversation (for example, "check this BOM and draft footprints for anything missing"). Setup for each client, HTTP mode, tool sets for small models and the cost rules: [docs/mcp.md](mcp.md).
 
    ```
-   claude mcp add ecadlib -- ecadlib mcp --lib /path/to/libs --workspace /path/to/workspace
+   claude mcp add --scope user ecadlib -- ecadlib mcp --lib /path/to/libs --workspace /path/to/workspace
    ```
 
    Its tools include `workspace_status`, `workspace_info`, `upload_bom`, `triage_bom` (with `summary_only` for large BOMs), `preview_footprint`, `approve_footprint`, `librarian_run` (fill every missing part, then the release check), `release_check` (with `allow` for parts a person has signed off), `held_parts`, `part_candidates` and `choose_part` (fix a held part), `approval_status` and `approve_part` (sign-off; `user` is required, the agent must pass the person's own name), `find_duplicates` (with `merge`), `build_altium_models`, `export_altium_dblib`, `altium365_plan`, `altium365_push` (dry run unless `dry_run` is false; held parts are never pushed), `ai_quote` and `ai_read` (datasheet reads, only after the user approved the price), `job_status` (slow tools hand back a job) and `list_example_specs`.

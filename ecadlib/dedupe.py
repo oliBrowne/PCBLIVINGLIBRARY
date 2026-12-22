@@ -647,8 +647,9 @@ def _same_kicad(a, b):
     return FS.digest(a.read_text(encoding="utf-8")) == FS.digest(b.read_text(encoding="utf-8"))
 
 
-def merge(items, groups, base, kinds=("mpn", "footprint", "symbol"), who="ecadlib dedupe"):
-    """Rewrite plan references to each group's keeper. Returns the mapping rows {kind, from, to, file, parts}."""
+def merge(items, groups, base, kinds=("mpn", "footprint", "symbol"), who="ecadlib dedupe", keep_held=False):
+    """Rewrite plan references to each group's keeper. Returns the mapping rows {kind, from, to, file, parts}.
+    keep_held: a held part keeps its own files (Workspace.find_duplicates, which an assistant can call)."""
     by = {i["name"]: i for i in items}
     mapping, today = [], datetime.date.today().isoformat()
     for g in groups:
@@ -675,10 +676,14 @@ def merge(items, groups, base, kinds=("mpn", "footprint", "symbol"), who="ecadli
                 mapping.append({"kind": kind, "from": m["ref"], "to": keeper["ref"], "file": "", "parts": "",
                                 "note": f"keeper has no {'.PcbLib' if kind == 'footprint' else '.SchLib'}: not changed"})
                 continue
-            changed = []
+            changed, held = [], []
             for name in m["used_by"]:
                 it = by.get(name)
                 if not it or (it.get(kind) or {}).get("ref") != m["ref"]:
+                    continue
+                if keep_held and it.get("status") == "held":   # its own file may be what holds it (missing, a failed
+                    # check): on the keeper's file it went ready with nobody asked (MCP review 2026-12-22)
+                    held.append(name)
                     continue
                 if kind == "footprint" and kmod and not _same_kicad(Path(base) / kmod, Path(base) / str(it[kind].get("kicad_mod") or "")):
                     mapping.append({"kind": kind, "from": m["ref"], "to": keeper["ref"], "file": "", "parts": "",
@@ -693,7 +698,8 @@ def merge(items, groups, base, kinds=("mpn", "footprint", "symbol"), who="ecadli
                 it.setdefault("merged_from", {})[kind] = {**old, "by": who, "date": today}
                 changed.append(name)
             mapping.append({"kind": kind, "from": m["ref"], "to": keeper["ref"], "file": _rel(kfile, base),
-                            "parts": ", ".join(changed), "note": "" if changed else "library only: not changed"})
+                            "parts": ", ".join(changed), "note": f"held, so not changed: {', '.join(held)}" if held else
+                            "" if changed else "library only: not changed"})
     return mapping
 
 
@@ -810,7 +816,7 @@ def backup(plan):
 
 
 def run(plan, libs=(), a365=None, config=None, keep=(), do_merge=False, kinds=("mpn", "footprint", "symbol"), out=None,
-        bom=None, who="ecadlib dedupe", log=print):
+        bom=None, who="ecadlib dedupe", log=print, keep_held=False):
     plan = Path(plan)
     base = plan.parent
     cfg = load_config(config, base)
@@ -836,11 +842,11 @@ def run(plan, libs=(), a365=None, config=None, keep=(), do_merge=False, kinds=("
         from . import change_gate as CG        # change control (#105): a merge that changes a released part is held
         gate = CG.Guard(base, "dedupe-merge", log=log)
         gate.begin(items)
-        mapping = merge(items, groups, base, kinds, who)
+        mapping = merge(items, groups, base, kinds, who, keep_held)
         change = gate.settle(items)
         write_text_atomic(plan, json.dumps(items, indent=2))
     else:
-        mapping = merge(json.loads(json.dumps(items)), groups, base, kinds, who)   # dry run on a copy: what would change
+        mapping = merge(json.loads(json.dumps(items)), groups, base, kinds, who, keep_held)   # dry run on a copy: what would change
     stem, mp = write_reports(groups, mapping, out or base / "dedupe", plan, col.errors)
     bom_out = remap_bom(bom, mapping, Path(stem).parent / f"{Path(bom).stem}_deduped.csv") if bom else None
     return {"groups": groups, "mapping": mapping, "report": stem.with_suffix(".md"), "map": mp, "bom": bom_out,
