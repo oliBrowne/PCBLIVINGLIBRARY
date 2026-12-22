@@ -238,8 +238,8 @@ TOOLS = [
                     "Resistor/Capacitor .SchLib symbols, into altium_models/.",
      "inputSchema": {"type": "object", "required": ["bom"], "properties": {"bom": {"type": "string"}}}},
     {"name": "altium365_plan",
-     "description": "Plan an Altium 365 release for a BOM: one managed component per part, ready when its .SchLib and "
-                    ".PcbLib exist. Sends nothing. Long plans come in pages (offset / limit).",
+     "description": "Plan an Altium 365 release for a BOM: one managed component per part of the librarian's plan, "
+                    "ready when it passed the release check. Sends nothing. Long plans come in pages (offset / limit).",
      "inputSchema": {"type": "object", "required": ["bom"], "properties": {"bom": {"type": "string"}, **PAGE}}},
     {"name": "altium365_push",
      "description": "Release a BOM's ready parts into an Altium 365 workspace and update parameters of parts already "
