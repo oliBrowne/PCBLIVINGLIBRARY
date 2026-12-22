@@ -4708,14 +4708,6 @@ def kicad_origin(item, half):
     return is_kicad_source(item_origin(item, half))
 
 
-def built_pins(out, st, sym_name):
-    """[{num, name}] of the symbol a part's state record names (its .SchLib, the entry sym_name or the only one)."""
-    from .kicad_export import _pick
-    f = Path(out) / st["symbol"]["file"]
-    sym = _pick(AL.read_schlib(f)[1], AL.lib_name(sym_name) if sym_name else None, f, "symbol")
-    return [{"num": str(r.get("num")), "name": str(r.get("name") or "")} for r in sym["records"] if r.get("RECORD") == "2"]
-
-
 ASSISTANT_READ = "datasheet: a person compares this read with the PDF"    # the hold on a read your assistant made
 
 
