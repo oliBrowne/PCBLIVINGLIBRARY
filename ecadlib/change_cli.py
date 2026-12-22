@@ -493,7 +493,7 @@ def _put_proposed(plan, items, group, lg, who=""):
     for p in group:
         lg.restore_files(p["files"], folder)
         if p["part"] in byname:
-            LG.apply_content(byname[p["part"]], p["item"])
+            LG.put_back(byname[p["part"]], p)
         if p.get("manifest"):                  # a held upstream reconversion: the manifest now records it
             from . import upstream as U
             mp = folder / p["manifest"]["path"]
@@ -516,7 +516,7 @@ def _put_proposed(plan, items, group, lg, who=""):
                 continue
             lg.restore_files(h.get("files"), folder)
             if p["part"] in byname:
-                LG.apply_content(byname[p["part"]], h.get("item") or {})
+                LG.put_back(byname[p["part"]], h)
         _step_restore(backup, heads.values(), folder)
         RC.apply(checked, folder)
         for p in group:
@@ -632,7 +632,7 @@ def _revert(plan, spec, who, comment):
     old_fp = lg.fingerprint(head)
     backup = _step_backup([target.get("files")], folder)
     lg.restore_files(target["files"], folder)
-    LG.apply_content(it, target.get("item") or {})
+    LG.put_back(it, target)
     written = {str((folder / r["path"]).resolve()) for r in (target.get("files") or {}).values()}
     others = [i for i in items if i is not it and {str((folder / p).resolve()) for p in LG.item_files(i).values()} & written]
     group = [it] + others
@@ -645,7 +645,7 @@ def _revert(plan, spec, who, comment):
             h = lg.head(x["name"])
             if h:
                 lg.restore_files(h.get("files"), folder)
-                LG.apply_content(x, h.get("item") or {})
+                LG.put_back(x, h)
         _step_restore(backup, [lg.head(x["name"]) for x in group], folder)
         RC.apply(checked, folder)
 

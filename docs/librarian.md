@@ -266,6 +266,10 @@ gives 0.75 mm). For a flat or square lead, use its diagonal. If the suggestion i
 `ecadlib fp-edit PLAN --part PART hole`, or gives another size with `hole 1.7`. Every through-hole pin then gets that
 hole and KiCad's pad around it, the edit is noted with who made it, and the part builds on the next librarian run.
 When other values are blank too (KTY83 has no bend spacing), the hold says the hole alone does not build it.
+An edit settles only what it changes. When the read still fails another check that can build the part wrong (a body that
+does not match the package's name, an exposed pad left out), the part is built with the edit and held, and the hold names
+that check. An edit that could not be made (a pad the new read does not have) settles nothing: the part is held as if
+there were no edit.
 The edits are kept in `footprint_edits.json` beside the plan. If that file cannot be read (cut off by a sync tool, or
 holding something else), ecadlib says so and names it, saves nothing over it, and holds the parts built from a
 datasheet until a good copy is back (or the file is moved away and the edits made again). Two edits made at the same

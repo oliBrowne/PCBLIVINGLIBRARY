@@ -174,6 +174,9 @@ EXAMPLES = {
                                       "('SC-70-5'): check which package the part has",
     "librarian.read_land_clash": "footprint: the land built is MSOP-8_3x3mm_P0.65mm but this part's datasheet read gives "
                                  "a 1.27 mm pitch (the land's is 0.65 mm): check which package the part has",
+    "librarian.edit_left_open": "verify: footprint: this read still fails a check the saved footprint edit does not settle: "
+                                "self-check: name VQFN-16 says exposed pad, none was read, and the pin table lists pin 17 for "
+                                "it: the part would be built without its exposed pad: compare the land with the datasheet",
     "librarian.package_unconfirmed_searched": "verify: package: only this BOM says which package SS34FA has (its footprint "
                                               "'SMC'; land built: standard:Diode_SMD:D_SMC) and the part search's "
                                               "listing does not name this package ('DO-221AC, SMA Flat Leads'): compare "
@@ -220,6 +223,8 @@ EXAMPLES = {
     "librarian.value_two_ways": "verify: value 4,700pF reads two ways: 4.7pF or 4700pF; write it without the comma",
     "approval.waiting": "awaiting approval: 1 approval from role librarian",
     "approval.changed": "changed since the release check: run release-check again",
+    "change.bom_edited": "verify: change: the BOM line changed (SOT-23 -> SOT-323) and this run could not build the part "
+                         "again (no symbol): read its datasheet, or put the BOM line back; released r1 is the old line's part",
     "change.held": "change control: new part with the MPN of released RES-0603-10k r1 (pad 1 moved 0.2 mm in x); a person "
                    "approves it: ecadlib part show",
     "dedupe.duplicate": "duplicate of R_10k_0603 (dedupe)",

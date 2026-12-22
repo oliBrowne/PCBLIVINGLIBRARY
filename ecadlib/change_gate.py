@@ -284,6 +284,39 @@ def _locked_step(fn):
     return step
 
 
+# the verify line of a released part whose BOM line was edited and which this run could not build again (_hold_edited)
+BOM_EDITED = "change: the BOM line changed ("
+
+
+def line_of_head(it, head):
+    """The BOM line of a revision an older ecadlib released (it kept no "built_from"), as far as the revision's own
+    fields tell it from the line this item was built from: a cell that is not plainly the same is given as the
+    revision's own text, so it counts as edited."""
+    from .datasheet import lcsc_number
+    out, old, fp = dict(it["built_from"]), head.get("item") or {}, it.get("footprint") or {}
+
+    def par(x, name):
+        return str(next((p.get("value") for p in x.get("parameters") or [] if p.get("name") == name), None) or "").strip()
+    for k, name in (("mpn", "Manufacturer Part Number"), ("value", "Value")):
+        if par(old, name).casefold() != par(it, name).casefold():
+            out[k] = par(old, name)
+    ref = str((old.get("footprint") or {}).get("ref") or "")
+    if ref not in (fp.get("ref"), fp.get("bom_ref")):
+        out["footprint"] = ref
+    now, was = lcsc_number(ln=out), lcsc_number(old)
+    if now and now != was:                     # (the BOM names none: a number the part search found is not the BOM's)
+        out["lcsc"] = was or ""
+    links = (par(old, "ComponentLink2URL"), par(old, "Datasheet"))
+    if out.get("datasheet") and out["datasheet"] not in links:
+        out["datasheet"] = next((u for u in links if u), "")
+    return out
+
+
+def _same_cell(name, a, b):
+    a, b = str(a or "").strip(), str(b or "").strip()
+    return a == b or name not in ("value", "datasheet") and "".join(a.split()).casefold() == "".join(b.split()).casefold()
+
+
 def not_read_this_run(it):
     """Whether this librarian run left the part's datasheet unread (NOT_READ) and got no read back for it (no
     READ_BACK line, no cross-check that disagreed)."""
@@ -714,6 +747,8 @@ class Guard:
             head = self.ledger.head(it["name"])
             if not head:
                 continue
+            if any(str(v).startswith(BOM_EDITED) for v in it.get("verify") or []):     # asked again at every settle
+                it["verify"] = [v for v in it["verify"] if not str(v).startswith(BOM_EDITED)]
             new = FP.of_item(it, self.base)
             if new["hashes"]["digest"] == head.get("digest"):
                 self._rebuilt_as_head(it, head)
@@ -723,6 +758,10 @@ class Guard:
                 continue
             old = self.ledger.fingerprint(head)
             lost = [k for k in ("symbol", "footprint") if old and old.get(k) is not None and new.get(k) is None]
+            edited = self._bom_edited(it, head) if lost else ""
+            if edited:                         # the released part is the old BOM line's, not this one's: never put back
+                self._hold_edited(it, head, lost, edited)
+                continue
             if lost and self.writer in REBUILDERS and not_read_this_run(it):   # a rebuild that found no symbol / footprint this run (its datasheet
                 self._keep_head(it, head, lost)      # not read again: no key, priced only, a cache miss) proposes nothing
                 continue
@@ -1042,12 +1081,52 @@ class Guard:
         and plan fields back) with no held change. A half that is gone is no change anyone can approve (the release
         check holds a part without one); it only says this run could not build it again."""
         self._restore(head.get("files"))
-        LG.apply_content(it, head.get("item") or {})
+        LG.put_back(it, head)
         if it.get("status") and not it.get("_manifest"):
             from . import release_check as RC
             RC.apply([it], self.base, rules=self.rules)
         self._mark_unchanged(it, head)
         self.log(f"  change keep  {it['name']:<28} r{head.get('revision')} kept: this run built no {' or '.join(lost)}")
+
+    def _built_lines(self, part, head):
+        """Every BOM line known to build this released revision: the one it was released from, and later ones a rebuild
+        gave the same revision for (`rebuilt` lines: a cell written another way). Empty: an older ecadlib's revision."""
+        if not head.get("built_from"):
+            return []
+        out = []
+        for e in reversed(self.ledger.history(part)):
+            if e.get("event") in LG.RELEASES:
+                break
+            if e.get("event") == "rebuilt" and e.get("built_from") and e.get("digest") == head.get("digest"):
+                out.append(e["built_from"])
+        return out + [head["built_from"]]
+
+    def _bom_edited(self, it, head):
+        """'SOT-23 -> SOT-323' when the BOM line this item was built from is not the released revision's (its part
+        number, LCSC number, value, footprint or datasheet cell: librarian._fingerprint's), else ''."""
+        now = it.get("built_from")
+        if not now:                            # no librarian run built it from a BOM line (a hand-made plan)
+            return ""
+        lines = self._built_lines(it["name"], head) or [line_of_head(it, head)]
+        if any(all(_same_cell(k, now[k], w.get(k)) for k in now) for w in lines):
+            return ""
+        return ", ".join(f"{lines[-1].get(k) or 'empty'} -> {now[k] or 'empty'}" for k in now
+                         if not _same_cell(k, now[k], lines[-1].get(k)))
+
+    def _hold_edited(self, it, head, lost, edited):
+        """A released part whose BOM line was edited and which this run could not build again (no key, priced only, a
+        read that failed): the released files are the old line's part, so they are not put back as this one's (audit
+        2026-12-21 REL-4: a package corrected from SOT-23 to SOT-323 came back as the old SOT-23 land, ready). It is
+        held as this run left it, its missing half open, so the next run or the app's AI read can build it; what was
+        published before stays there."""
+        it["verify"] = [*(it.get("verify") or []),
+                        f"{BOM_EDITED}{edited}) and this run could not build the part again (no {' or '.join(lost)}): "
+                        f"read its datasheet, or put the BOM line back; released r{head.get('revision')} is the old line's part"]
+        if it.get("status") and not it.get("_manifest"):
+            from . import release_check as RC
+            RC.apply([it], self.base, rules=self.rules)
+        self._mark_unchanged(it, head)
+        self.log(f"  change hold  {it['name']:<28} the BOM line changed ({edited}) and this run built no {' or '.join(lost)}")
 
     def _note_rebuilt(self, it, head):
         """This writer rebuilt a released part as the released revision (the same fingerprint) in other bytes (a field
@@ -1064,15 +1143,18 @@ class Guard:
             sha = LG.sha_bytes(f.read_bytes())
             if sha != r.get("sha256") and self._rewrote(f, sha):
                 files[k] = {"path": r["path"], "sha256": sha, **_sides_now(f)}
-        if not files:
+        # an edited BOM line that builds the same revision (SOT-23 written TO-236): its line too (_built_lines)
+        line = {"built_from": it["built_from"]} if head.get("built_from") and self._bom_edited(it, head) else {}
+        if not files and not line:
             return
         last = self._last_rebuilt(it["name"], head)
-        if last and all(last.get(k) == v for k, v in files.items()):
+        if not line and last and all(last.get(k) == v for k, v in files.items()):
             return                                 # the same pair as recorded already: no new line every run
         self.ledger.append({"event": "rebuilt", "part": it["name"], "revision": head.get("revision"),
                             "digest": head.get("digest"), "writer": self.writer, "by": self.who(),
-                            "files": dict(last or {}, **files),
-                            "reason": f"rebuilt as released r{head.get('revision')} in other bytes"})
+                            "files": dict(last or {}, **files), **line,
+                            "reason": f"rebuilt as released r{head.get('revision')} "
+                                      + ("from an edited BOM line" if line else "in other bytes")})
 
     def _last_rebuilt(self, part, head):
         """The files of the last `rebuilt` line of this released revision, or None."""
@@ -1128,6 +1210,7 @@ class Guard:
                  "fingerprint": self.ledger.put_json(fp), "files": files,
                  "item": LG.content_of(it), "changes": [{"class": c["class"], "text": c["text"]} for c in changes],
                  "classes": CD.counts(changes), "source": dict(it.get("source") or {}, ecadlib=__version__),
+                 **({"built_from": dict(it["built_from"])} if it.get("built_from") else {}),
                  **({"approved_by": approved_by} if approved_by else {}), **({"reason": reason} if reason else {}),
                  **({"why": dec["why"]} if dec.get("why") else {})}
         rid = (it.get("a365") or {}).get("revision") if self.mode == "observe" else None
@@ -1182,6 +1265,7 @@ class Guard:
                 "approvals": [{"who": self.chosen_by, "key": _user_key(self.chosen_by), "when": LG.now(),
                                "comment": f"chose it ({self.writer})"}] if chosen else [],
                 "rejected": t["rejected"] or None, "source": dict(it.get("source") or {}),
+                **({"built_from": dict(it["built_from"])} if it.get("built_from") else {}),
                 "used_in": [p for p, *_ in LG.used_in(self.folder, name)], **({"twin": t["twin"]} if t.get("twin") else {})}
         self.ledger.save_proposal(prop)
         if not t["rejected"]:
@@ -1204,7 +1288,7 @@ class Guard:
         it, head, changes, prop = t["item"], t["head"], t["changes"], t["prop"]
         name = it["name"]
         self._restore(head.get("files"))
-        LG.apply_content(it, head.get("item") or {})
+        LG.put_back(it, head)
         if it.get("status") and not it.get("_manifest"):   # a status the release check gave the edited files is not
             from . import release_check as RC              # the released revision's: check what is back on disk
             RC.apply([it], self.base, rules=self.rules)

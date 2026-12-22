@@ -245,6 +245,11 @@ CODES = {
                                   "the right footprint.",
                                   [r"^(?:verify: )?footprint: the land built is (?P<have>.+?) but this part's datasheet "
                                    r"read gives (?P<said>.+?): check which package"]),
+    "librarian.edit_left_open": ("The datasheet read still fails a check your footprint edit does not settle: {said}.",
+                                 "Compare the footprint with the datasheet, then release the part yourself or read the "
+                                 "datasheet again.",
+                                 [r"^(?:verify: )?footprint: this read still fails a check the saved footprint edit does "
+                                  r"not settle: (?P<said>.+): compare the land with the datasheet"]),
     "librarian.package_unconfirmed_searched": ("Only the BOM says which package {mpn} has (its {said}): {why}.",
                                                "Compare the footprint with the datasheet and release the part "
                                                "yourself, or fix the BOM line.",
@@ -591,6 +596,11 @@ CODES = {
                        r"record agreed with it)|shared store\b|footprint: the BOM names \S+(?: \(\d+ pins\))? but the "
                        r"shared store's record)"]),
     # any other `verify` note, after the specific ones above (some of them come as verify notes too)
+    "change.bom_edited": ("The BOM line of this released part changed ({said}), and this run could not build it again.",
+                          "Read its datasheet (Read with AI, or run again with a key), or put the BOM line back. The released "
+                          "version is the old line's part, so it is not used here.",
+                          [r"^(?:verify: )?change: the BOM line changed \((?P<said>.+)\) and this run could not build the "
+                           r"part again"]),
     "verify.other": ("A person has to check this part first: {detail}.", "Check it, then release it anyway if it is right.",
                      [r"^verify: (?P<detail>.+)"]),
     # sign-off, duplicates, Altium 365
