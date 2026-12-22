@@ -31,9 +31,8 @@ tools, so rotations compare as they are. A pad's (w, h, rotation) is reduced to 
 the same after 180 degrees, and w x h at r equals h x w at r + 90); round pads drop their rotation. Slots compare by
 length, width and axis direction (mod 180). Tolerances are TOL (mm, degrees, percent).
 
-Levels: `error` is a real difference (the release check holds the part, `[release] parity = "hold"`); `warn` is a
-documented approximation of the converters (a curved custom pad drawn as its bounding rectangle, a trapezoid as a
-rectangle, ...): reported, not held."""
+Levels: `error` is a real difference (the release check holds the part, `[release] parity = "hold"`), copper that only
+one of the two libraries has above all; `warn` is reported, not held (the same copper drawn another way, a paste ratio)."""
 import argparse, copy, json, math, re, sys
 from pathlib import Path
 
@@ -140,65 +139,10 @@ def _turn(v, rot):
     return (u * math.cos(a) + w * math.sin(a), -u * math.sin(a) + w * math.cos(a))
 
 
-def _custom_bbox_k(p, x, y, w, h, rot):
-    """Bounding box (KiCad frame) of a custom pad's anchor plus all its primitives (stroke widths included), and whether
-    a primitive is curved (kicad_import then writes this box as a rectangle)."""
-    xs, ys, curved = [-w / 2, w / 2], [-h / 2, h / 2], False
-    for g in (sexpr.first(p, "primitives") or [])[1:]:
-        if not isinstance(g, list):
-            continue
-        hw = _f((sexpr.first(g, "width") or sexpr.first(sexpr.first(g, "stroke") or [], "width") or [None, 0])[1]) / 2
-        curved |= g[0] in ("gr_arc", "gr_circle", "gr_curve")
-        if g[0] == "gr_circle":
-            c, e = sexpr.first(g, "center"), sexpr.first(g, "end")
-            r = math.hypot(_f(e[1]) - _f(c[1]), _f(e[2]) - _f(c[2]))
-            pts = [(_f(c[1]) - r, _f(c[2]) - r), (_f(c[1]) + r, _f(c[2]) + r)]
-        elif sexpr.first(g, "pts"):
-            pts = [(_f(c[1]), _f(c[2])) for c in sexpr.find(sexpr.first(g, "pts"), "xy")]
-        else:
-            pts = [(_f(c[1]), _f(c[2])) for c in (sexpr.first(g, k) for k in ("start", "mid", "end")) if c]
-        xs += [px + s * hw for px, _ in pts for s in (-1, 1)]
-        ys += [py + s * hw for _, py in pts for s in (-1, 1)]
-    corners = [(u, v) for u in (min(xs), max(xs)) for v in (min(ys), max(ys))]
-    return _bbox((x + dx, y + dy) for dx, dy in (_turn(c, rot) for c in corners)), curved
-
-
 def _custom_parts_k(p, x, y, rot):
-    """Bounding boxes (KiCad frame) of a KiCad custom pad's filled primitives (polygons, rectangles, circles, lines; their
-    stroke width included), or None when it has curves or unfilled outlines (the converters approximate those)."""
-    boxes = []
-    for g in (sexpr.first(p, "primitives") or [])[1:]:
-        if not isinstance(g, list):
-            continue
-        hw = _f((sexpr.first(g, "width") or sexpr.first(sexpr.first(g, "stroke") or [], "width") or [None, 0])[1]) / 2
-        fill = sexpr.first(g, "fill")
-        filled = (fill is None and g[0] == "gr_poly") or bool(fill and fill[1] in ("yes", "solid"))
-        if g[0] == "gr_line":
-            pts = [(_f(c[1]), _f(c[2])) for c in (sexpr.first(g, "start"), sexpr.first(g, "end"))]
-        elif g[0] == "gr_poly" and filled and sexpr.first(g, "pts"):
-            pts = [(_f(c[1]), _f(c[2])) for c in sexpr.find(sexpr.first(g, "pts"), "xy")]
-        elif g[0] == "gr_rect" and filled:
-            (x1, y1), (x2, y2) = [(_f(c[1]), _f(c[2])) for c in (sexpr.first(g, "start"), sexpr.first(g, "end"))]
-            pts = [(x1, y1), (x2, y1), (x2, y2), (x1, y2)]
-        elif g[0] == "gr_circle" and filled:
-            c, e = sexpr.first(g, "center"), sexpr.first(g, "end")
-            r = math.hypot(_f(e[1]) - _f(c[1]), _f(e[2]) - _f(c[2]))
-            pts = [(_f(c[1]) + r * math.cos(k * math.pi / 2), _f(c[2]) + r * math.sin(k * math.pi / 2)) for k in range(4)]
-        else:
-            return None
-        box = []
-        for u, v in pts:
-            for du, dv in ((-hw, -hw), (hw, hw), (-hw, hw), (hw, -hw)):
-                dx, dy = _turn((u + du, v + dv), rot)
-                box.append((x + dx, y + dy))
-        boxes.append(_bbox(box))
-    return boxes
-
-
-def _custom_outline_k(p, x, y, rot):
-    """Bounding box of all of a custom pad's primitives (see _custom_parts_k), or None."""
-    boxes = _custom_parts_k(p, x, y, rot)
-    return None if boxes is None else _bbox([c for b in boxes if b for c in (b[:2], b[2:])])
+    """Bounding boxes (KiCad frame) of what a KiCad custom pad's primitives draw, one each (stroke widths included)."""
+    boxes = (_bbox(c for poly in polys for c in poly) for _, polys in _prims_k(p, x, y, rot))
+    return [b for b in boxes if b]
 
 
 def _filled(g):
@@ -211,8 +155,7 @@ def kicad_footprint(text):
     from . import kicad_import as K
     t = sexpr.parse(text) if isinstance(text, str) else copy.deepcopy(text)
     K.inherit_margins(t)                      # footprint-level mask / paste margins: every pad's, as KiCad applies them
-    out = {"name": str(t[1]), "pads": [], "windows": [], "window_area": {}, "courtyard": None, "models": [], "notes": [],
-           "approx": []}
+    out = {"name": str(t[1]), "pads": [], "windows": [], "window_area": {}, "courtyard": None, "models": [], "notes": []}
     for p in sexpr.find(t, "pad"):
         num, kind, shape = str(p[1]), p[2], p[3]
         at, size = sexpr.first(p, "at"), sexpr.first(p, "size")
@@ -225,17 +168,15 @@ def kicad_footprint(text):
             kinds = ["paste" if "Paste" in l else "mask" for side in ("F", "B") for l in (f"{side}.Paste", f"{side}.Mask")
                      if l in layers or "*." + l[2:] in layers or "F&B." + l[2:] in layers]
             parts = _custom_parts_k(p, x, y, rot) if shape == "custom" else []
-            for what in kinds:
-                if shape == "custom" and parts is None:      # curves: one bounding rectangle
-                    box, _ = _custom_bbox_k(p, x, y, w, h, rot)
-                    out["windows"].append((what, box))
-                    out["approx"].append(f"{what} window with curves written as its bounding rectangle")
-                else:                                       # the anchor, then each primitive (Altium: one region each)
-                    out["windows"] += [(what, b) for b in [_bbox(_rot_pts(x, y, w, h, rot))] + parts]
-                    rr = sexpr.first(p, "roundrect_rratio")
-                    r = min(_f(rr[1]), 0.5) * min(w, h) if rr and shape == "roundrect" else 0.0
-                    if r > 0:                               # the true area of a rounded window (EXP-10)
-                        out["window_area"][_win_key(what, _bbox(_rot_pts(x, y, w, h, rot)))] = w * h - (4 - math.pi) * r * r
+            cut = _cut_k(p, shape, x, y, w, h, rot)
+            for what in kinds:                              # the anchor, then each primitive (Altium: one region each)
+                out["windows"] += [(what, b) for b in [_bbox(cut[0] if cut else _rot_pts(x, y, w, h, rot))] + parts]
+                rr = sexpr.first(p, "roundrect_rratio")
+                r = min(_f(rr[1]), 0.5) * min(w, h) if rr and shape == "roundrect" else 0.0
+                if cut:
+                    out["window_area"][_win_key(what, _bbox(cut[0]))] = _poly_area(cut[0])
+                elif r > 0:                                 # the true area of a rounded window (EXP-10)
+                    out["window_area"][_win_key(what, _bbox(_rot_pts(x, y, w, h, rot)))] = w * h - (4 - math.pi) * r * r
             continue
         rr = sexpr.first(p, "roundrect_rratio")
         kshape = {"circle": "round", "oval": "round"}.get(shape, shape)
@@ -243,24 +184,24 @@ def kicad_footprint(text):
         if shape == "roundrect":
             corner = min(100.0, _f(rr[1]) * 200) if rr else 0.0
             kshape = "roundrect" if corner >= 0.5 else "rect"
-        pad = {"num": num, "x": x, "y": y, "shape": kshape, "corner": corner, "approx": []}
-        if sexpr.first(p, "chamfer") and sexpr.first(p, "chamfer_ratio") and _f(sexpr.first(p, "chamfer_ratio")[1]) > 0:
-            pad["approx"].append("chamfered corners")
-        if shape == "trapezoid":
-            pad["approx"].append("trapezoid")
-            pad["shape"] = "rect"
+        pad = {"num": num, "x": x, "y": y, "shape": "rect" if kshape == "trapezoid" else kshape, "corner": corner, "approx": []}
+        drill, offset = _kicad_drill(p)
+        dx, dy = _turn(offset, rot)           # the shape's own centre, beside the hole
+        cut = _cut_k(p, shape, x + dx, y + dy, w, h, rot)
         if shape == "custom":
             pad["anchor"] = (sexpr.first(sexpr.first(p, "options") or [], "anchor") or [None, "circle"])[1]
-            pad["outline"] = _custom_outline_k(p, x, y, rot)
-            if pad["outline"] is None:        # curves: kicad_import writes the bounding rectangle of anchor + primitives
-                pad["approx"].append("custom pad with curves written as its bounding rectangle")
+            pad["outline"] = _bbox(c for b in _custom_parts_k(p, x + dx, y + dy, rot) for c in (b[:2], b[2:]))
+            pad["unread"] = _unread_k(p)
+        elif cut:                             # a trapezoid, cut corners: Altium gets an anchor pad and the outline
+            pts, inside = cut
+            pad.update(shape="custom", corner=0.0, anchor="rect", outline=_bbox(pts))
+            w, h = w * inside, h * inside
         if kind == "np_thru_hole":
             pad["side"] = "NPTH"
         elif kind == "thru_hole":
             pad["side"] = "THT"
         else:
             pad["side"] = "F" if "F.Cu" in cu or "*.Cu" in cu else "B"
-        drill, offset = _kicad_drill(p)
         if drill:
             dmin, dmax = min(drill), max(drill)
             ang = None if dmax - dmin < 1e-9 else (rot + (0.0 if drill[0] >= drill[1] else 90.0)) % 180.0
@@ -536,8 +477,9 @@ def _pair_pads(kp, ap):
 
 def compare_pad(k, a, out):
     what = f"pad {k['num'] or '(unnumbered)'}"
-    curved = k["shape"] == "custom" and k.get("outline") is None and a["shape"] != "custom"
-    if not curved and not (_near(k["x"], a["x"], TOL["position"]) and _near(k["y"], a["y"], TOL["position"])):
+    if k.get("unread"):                       # a primitive of a newer KiCad: its copper is not known here
+        _d(out, "error", what, "drawing", ", ".join(k["unread"]), a["shape"], "not read, so not compared")
+    if not (_near(k["x"], a["x"], TOL["position"]) and _near(k["y"], a["y"], TOL["position"])):
         _d(out, "error", what, "position", (k["x"], k["y"]), (a["x"], a["y"]), "mm, KiCad frame")
     if k["side"] != a["side"]:
         _d(out, "error", what, "side", k["side"], a["side"])
@@ -554,13 +496,9 @@ def compare_pad(k, a, out):
             _d(out, "error", what, "slot direction", kd[2], ad[2], "degrees")
     npth = k["side"] == "NPTH" and a["side"] == "NPTH"
     kshape, ashape = k["shape"], a["shape"]
-    approx = k["approx"] + a["approx"]
-    if kshape == "custom" and k.get("outline") is None and ashape != "custom":
-        return                                # curves: the bounding rectangle (kicad_import); reported once per footprint
     if kshape != ashape and not npth:
-        _d(out, "warn" if approx else "error", what, "shape", kshape, ashape, ", ".join(approx))
-        if not approx:
-            return
+        _d(out, "error", what, "shape", kshape, ashape)
+        return
     elif kshape == "roundrect" and not npth and abs(k["corner"] - a["corner"]) > TOL["corner"]:   # NPTH: no copper
         _d(out, "error", what, "corner radius", k["corner"], a["corner"], "% of the shorter side / 2")
     if kshape == "custom" and ashape == "custom":
@@ -573,7 +511,7 @@ def compare_pad(k, a, out):
     if not (_near(k["w"], a["w"], TOL["size"]) and _near(k["h"], a["h"], TOL["size"]) and
             _angle_diff(k["rot"], a["rot"], 90.0) <= TOL["rotation"]):
         if not npth:                          # NPTH: Altium's pad is the hole (no copper); the drill is compared
-            _d(out, "warn" if approx else "error", what, "size/rotation", size_k, size_a, "w, h mm, rotation deg")
+            _d(out, "error", what, "size/rotation", size_k, size_a, "w, h mm, rotation deg")
     if k["side"] in ("F", "B") and a["side"] in ("F", "B"):
         if k.get("paste") != a.get("paste"):
             _d(out, "error", what, "paste", "on" if k.get("paste") else "off", "on" if a.get("paste") else "off")
@@ -627,6 +565,30 @@ def _pad_shape(shape, cx, cy, w, h, rot, radius=0.0):
     return [CM.rect(cx, cy, w, h, rot, radius)]
 
 
+DRAWN = ("gr_line", "gr_rect", "gr_poly", "gr_circle", "gr_arc", "gr_curve")      # what _kicad_shape_polys can draw
+
+
+def _unread_k(p):
+    """The kinds of a custom pad's primitives that are not known here (a newer KiCad's): their copper is not in the map."""
+    from .kicad_import import NO_COPPER
+    return sorted({str(g[0]) for g in (sexpr.first(p, "primitives") or [])[1:] if isinstance(g, list)}
+                  - {*DRAWN, *NO_COPPER})
+
+
+def _prims_k(p, cx, cy, rot):
+    """[(primitive, its copper polygons in the KiCad frame)] of a custom pad whose shape is centred on (cx, cy)."""
+    return [(g, _kicad_shape_polys(g, str(g[0]), lambda u, v: _rot_pt(u, v, cx, cy, rot)))
+            for g in (sexpr.first(p, "primitives") or [])[1:] if isinstance(g, list) and str(g[0]) in DRAWN]
+
+
+def _cut_k(p, shape, cx, cy, w, h, rot):
+    """A trapezoid pad, or one with corners cut off -> (its outline in the KiCad frame, how much of w x h the
+    rectangle inside it has); None for any other pad."""
+    from .kicad_import import _cut_outline
+    cut = _cut_outline(p, shape, w, h)
+    return ([_rot_pt(u, v, cx, cy, rot) for u, v in cut[0]], cut[1]) if cut else None
+
+
 def _kicad_shape_polys(g, kind, xf, default_w=0.0):
     """One KiCad graphic (fp_* or a custom pad's gr_*) -> copper polygons. xf maps a point to the footprint frame."""
     from . import copper_map as CM
@@ -635,8 +597,8 @@ def _kicad_shape_polys(g, kind, xf, default_w=0.0):
     w = _f(sw[1]) if sw else 0.0
     fill = sexpr.first(g, "fill")
     filled = _filled(g) or (kind.endswith("poly") and not fill)       # a KiCad 5 polygon (no fill token) is filled
-    if kind.startswith("gr_") and kind != "gr_line" and kind != "gr_arc" and not fill:
-        filled = True                                                   # custom-pad primitives: filled unless told
+    if kind in ("gr_rect", "gr_circle") and not fill and not w:        # and so is a rectangle or circle whose line has
+        filled = True                                                   # no width (KiCad reads both that way)
     out = []
     if kind.endswith("line") and pt("start") and pt("end"):
         out.append(CM.capsule(*xf(*pt("start")), *xf(*pt("end")), w or default_w))
@@ -644,9 +606,14 @@ def _kicad_shape_polys(g, kind, xf, default_w=0.0):
         (x1, y1), (x2, y2) = pt("start"), pt("end")
         pts = [xf(*q) for q in ((x1, y1), (x2, y1), (x2, y2), (x1, y2))]
         out += ([pts] if filled else []) + CM.polyline(pts, w, closed=True)
-    elif kind.endswith("poly"):
-        pts = [xf(_f(a[1]), _f(a[2])) for a in sexpr.find(sexpr.first(g, "pts") or [], "xy")]
-        if len(pts) >= 2:
+    elif kind.endswith(("poly", "curve")):
+        from .kicad_import import _bezier_pts, _pts
+        pts = _pts(sexpr.first(g, "pts") or ["pts"], lambda a: (_f(a[1]), _f(a[2])))       # its arcs as points too
+        if kind.endswith("curve"):
+            pts = [xf(*q) for q in (_bezier_pts(pts) if len(pts) == 4 else pts)]
+            out += CM.polyline(pts, w)
+        elif len(pts) >= 2:
+            pts = [xf(*q) for q in pts]
             out += ([pts] if filled else []) + CM.polyline(pts, w, closed=True)
     elif kind.endswith("circle") and pt("center") and pt("end"):
         (cx, cy), (ex, ey) = pt("center"), pt("end")
@@ -685,14 +652,14 @@ def _copper_k(t):
         off = _turn(_kicad_drill(p)[1], rot)
         cx, cy = x + off[0], y + off[1]
         shape = p[3]
+        cut = _cut_k(p, shape, cx, cy, w, h, rot)
         if shape == "custom":
             extra = True
             anchor = (sexpr.first(sexpr.first(p, "options") or [], "anchor") or [None, "circle"])[1]
             polys = _pad_shape("circle" if anchor == "circle" else "rect", cx, cy, w, h, rot)
-            xf = lambda u, v: _rot_pt(u, v, cx, cy, rot)
-            for g in (sexpr.first(p, "primitives") or [])[1:]:
-                if isinstance(g, list) and str(g[0]).startswith("gr_"):
-                    polys += _kicad_shape_polys(g, str(g[0]), xf)
+            polys += [q for _, drawn in _prims_k(p, cx, cy, rot) for q in drawn]
+        elif cut:
+            extra, polys = True, [cut[0]]
         else:
             rr = sexpr.first(p, "roundrect_rratio")
             radius = min(_f(rr[1]), 0.5) * min(w, h) if rr and shape == "roundrect" else 0.0
@@ -750,21 +717,6 @@ def _copper_a(recs):
     return layers, extra
 
 
-def copper_extent(fp):
-    """Bounding box of all copper: pads (custom outlines included) and footprint copper graphics."""
-    pts = []
-    for p in fp["pads"]:
-        if p.get("side") == "NPTH":
-            continue
-        pts += _rot_pts(p["x"], p["y"], p["w"], p["h"], p["rot"])
-        o = p.get("outline")
-        if o:
-            pts += [(o[0], o[1]), (o[2], o[3])]
-    for b in fp.get("copper") or []:
-        pts += [(b[0], b[1]), (b[2], b[3])]
-    return _bbox(pts)
-
-
 def _overlap(a, b, tol=1e-3):
     return a[0] <= b[2] + tol and b[0] <= a[2] + tol and a[1] <= b[3] + tol and b[1] <= a[3] + tol
 
@@ -794,30 +746,11 @@ def _pad_copper(fp):
     return {k: (v[0], v[1]) for k, v in boxes.items()}, free
 
 
-def _approx_boxes(k, a):
-    """[(copper side, box)] of the KiCad pads the converter approximates (chamfer, trapezoid), each with the Altium pad
-    of its number (the approximation as written): copper differences inside only these boxes are that approximation
-    (R-FX9-1). A curved custom pad is not one of them: a ring written as a solid square is other copper (X17)."""
-    def box(p):
-        o = p.get("outline")
-        return _bbox(_rot_pts(p["x"], p["y"], p["w"], p["h"], p["rot"]) + ([(o[0], o[1]), (o[2], o[3])] if o else []))
-    out = []
-    for p in k["pads"]:
-        if p.get("approx") and p["shape"] != "custom" and p.get("side") in ("F", "B", "THT"):
-            b = box(p)
-            for q in a["pads"]:
-                if q.get("num") == p.get("num") and q.get("side") == p.get("side") and _overlap(box(q), b, TOL["outline"]):
-                    b = _bbox([b[:2], b[2:], box(q)[:2], box(q)[2:]])
-            b = (b[0] - TOL["outline"], b[1] - TOL["outline"], b[2] + TOL["outline"], b[3] + TOL["outline"])
-            out += [(s, b) for s in (("F", "B") if p["side"] == "THT" else (p["side"],))]
-    return out
-
-
 def compare_footprints(k, a, export=False, model_ok=None):
     """Canonical KiCad and Altium footprints -> diffs. export: the KiCad side is a kicad-export library, so its 3D
     model must be there (model_ok: whether each (model ...) path resolves to a file)."""
     out = []
-    approx = list(k.get("approx", [])) + [f"pad {p['num'] or '(unnumbered)'}: {x}" for p in k["pads"] for x in p["approx"]]
+    approx = [f"pad {p['num'] or '(unnumbered)'}: {x}" for p in k["pads"] for x in p["approx"]]
     lvl = "warn" if approx else "error"      # windows / exposed pad of a footprint with approximated shapes
     for x in approx:
         _d(out, "warn", "approximation", "shape", x, "as written", "kicad_import")
@@ -835,12 +768,10 @@ def compare_footprints(k, a, export=False, model_ok=None):
     cu = None
     if (k.get("cu_extra") or a.get("cu_extra")) and "cu_map" in k and "cu_map" in a:
         from . import copper_map as CM
-        cu = CM.compare(k["cu_map"], a["cu_map"], soft=_approx_boxes(k, a))
-        for layer, kb, ab, area, soft in cu:         # lost / extra copper is an error; only inside the box of a
-            _d(out, "warn" if soft else "error", f"{layer}.Cu copper", "extent", kb or "nothing more",   # pad the
-               ab or "nothing more", f"copper on one side only, x0, y0, x1, y1 mm; {area:g} mm2"         # converter
-               + ("; inside an approximated pad" if soft else ""))                                       # approximates
-        cu = [c[:4] for c in cu]
+        cu = CM.compare(k["cu_map"], a["cu_map"])
+        for layer, kb, ab, area in cu:       # copper one tool has and the other does not is never an approximation (X17)
+            _d(out, "error", f"{layer}.Cu copper", "extent", kb or "nothing more", ab or "nothing more",
+               f"copper on one side only, x0, y0, x1, y1 mm; {area:g} mm2")
     uk, _ = _pad_copper(k)
     for kp, ap in pairs:
         diffs = []

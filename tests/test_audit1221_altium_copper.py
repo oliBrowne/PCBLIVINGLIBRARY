@@ -3,7 +3,7 @@ pins that were checked, and one held part does not block a whole delivery.
 Plain functions, no pytest needed: python3 -m tests.run_all test_audit1221_altium_copper"""
 import math
 
-from ecadlib import altium_lib as AL, kicad_import as K, parity as PY
+from ecadlib import altium_lib as AL, copper_map as CM, kicad_import as K, parity as PY, sexpr
 from tests.fixtures_lite import lite
 
 
@@ -70,3 +70,133 @@ def test_ring_round_another_pad_written_as_a_solid_square_holds(tmp_path):
 def test_plain_pads_beside_it_still_compare_equal(tmp_path):
     t = _fp(*_PINS)
     assert _errors(PY.footprint_pair(t, _read_back(tmp_path, t))) == []
+
+
+def _copper(rec, layer="F"):
+    """(area in mm2, set of 0.01 mm cells) of the copper a .PcbLib read back has on one side."""
+    polys = PY._copper_a(rec["records"])[0][layer]
+    cells = CM.raster(polys, (-20.0, -20.0), 0.01)
+    return len(cells) / 1e4, cells
+
+
+def _shape(tmp_path, *pads):
+    """These pads through the converter and the file: no difference to the KiCad text -> (area of the top copper, its cells)."""
+    t = _fp(*pads)
+    rec = _read_back(tmp_path, t)
+    assert _errors(PY.footprint_pair(t, rec)) == []
+    return _copper(rec)
+
+
+@lite
+def test_ring_is_written_as_the_ring_it_is(tmp_path):
+    """ICS-43434, pad 3: 1.025 mm inside, 1.625 mm outside, and nothing over the 0.5 mm hole."""
+    t = _fp(*_PORT)
+    rec = _read_back(tmp_path, t)
+    diffs = PY.footprint_pair(t, rec)
+    assert [d["msg"] for d in diffs if "3D" not in d["msg"]] == []
+    ro, ri = 0.8125, 0.5125
+    for layer in (AL.TOP, AL.TOP_SOLDER):
+        regs = [[(AL.to_mm(x), AL.to_mm(y)) for x, y in r["pts"]] for r in rec["records"] if r["type"] == "region" and r["layer"] == layer]
+        assert len(regs) == 2, len(regs)                                   # two halves: a polygon has no hole
+        for q in regs:
+            for (x1, y1), (x2, y2) in zip(q, q[1:] + q[:1]):               # corners on the true outline, chords within 0.01 mm
+                assert ri - 1e-4 <= math.hypot(x1, y1) <= ro + 1e-4
+                assert ri - 0.01 <= math.hypot((x1 + x2) / 2, (y1 + y2) / 2) <= ro + 1e-4
+    area, _ = _copper(rec)
+    assert abs(area - math.pi * (ro ** 2 - ri ** 2)) < 0.012, area
+    pads, extra = PY._copper_a(rec["records"])
+    assert not any(CM.inside(q, u, v) for q in pads["F"] for u, v in ((0, 0), (0.25, 0), (0, 0.5), (-0.36, -0.36)))
+    # and back to KiCad: both halves belong to pad 3, no loose copper
+    from ecadlib import kicad_export as X
+    back = sexpr.parse(X.footprint_from_pcblib(tmp_path / "X.PcbLib", "X", []))
+    assert not [g for g in sexpr.find(back, "fp_poly") if (sexpr.first(g, "layer") or ["", ""])[1] == "F.Cu"]
+
+
+@lite
+def test_ring_round_another_pad_leaves_that_pad_alone(tmp_path):
+    t = _fp(*_RING)
+    rec = _read_back(tmp_path, t)
+    assert _errors(PY.footprint_pair(t, rec)) == []
+    one = CM.raster(PY._pad_shape("circle", 0, 0, 1.2, 1.2, 0), (-20.0, -20.0), 0.01)
+    ring = CM.raster([[PY._a2k(*c) for c in r["pts"]] for r in rec["records"] if r["type"] == "region" and r["layer"] == AL.TOP], (-20.0, -20.0), 0.01)
+    assert ring and not one & ring
+    assert abs(len(ring) / 1e4 - math.pi * (1.8 ** 2 - 1.2 ** 2)) < 0.06
+
+
+@lite
+def test_arcs_curves_and_open_outlines_are_what_their_pen_draws(tmp_path):
+    cap = math.pi * 0.1 ** 2                                                # the round ends of a 0.2 mm pen
+    near = lambda got, want: abs(got - want) <= 0.02 * want + 0.004
+    c = lambda prims: _shape(tmp_path, _custom("3", "0 0", prims, '"F.Cu"', "0.1 0.1"))[0]                   # the anchor lies under the line
+    assert near(c('(gr_arc (start 0 0) (mid 1 1) (end 2 0) (width 0.2))'), math.pi * 0.2 + cap)              # KiCad 6 on: half a turn
+    assert near(c('(gr_arc (start 1 0) (end 0 0) (angle 180) (width 0.2))'), math.pi * 0.2 + cap)            # KiCad 5
+    assert near(c('(gr_arc (start 1 0) (end 0 0) (angle -90) (width 0.2))'), math.pi / 2 * 0.2 + cap)
+    assert near(c('(gr_arc (start 0 0) (mid 2 0) (end 0 0.4) (width 0.2))'),                                 # nearly closed
+                2 * math.pi * 1.01 * 0.2 * (1 - math.asin(0.2 / 1.01) / math.pi) + cap)
+    assert near(c('(gr_curve (pts (xy 0 0) (xy 1 0) (xy 1 1) (xy 2 1)) (width 0.2))'), 2.31 * 0.2 + cap)
+    assert near(c('(gr_rect (start 0 0) (end 2 1) (width 0.2) (fill no))'), 6 * 0.2 + cap - 4 * 0.01)
+    assert near(c('(gr_poly (pts (xy 0 0) (xy 2 0) (xy 2 1) (xy 0 1)) (width 0.2) (fill no))'), 6 * 0.2 + cap - 4 * 0.01)
+    assert near(c('(gr_circle (center 0 0) (end 0.05 0) (width 0.4) (fill no))'), math.pi * 0.25 ** 2)       # its hole is closed
+    # without a fill token KiCad fills a circle or a rectangle with no line width, and draws only the line of any other
+    assert near(c('(gr_circle (center 1 0) (end 0 0) (width 0))'), math.pi)
+    assert near(c('(gr_circle (center 1 0) (end 0 0) (width 0.2))'), 2 * math.pi * 0.2)
+    # a number box is no copper
+    assert near(c('(gr_circle (center 1 0) (end 0 0) (width 0.2) (fill no)) (gr_bbox (start 0 -1) (end 2 1))'), 2 * math.pi * 0.2)
+
+
+@lite
+def test_trapezoid_and_cut_corners_are_the_outline(tmp_path):
+    lay = '(layers "F.Cu" "F.Paste" "F.Mask")'
+    area = lambda pad: _shape(tmp_path, pad)
+    a, cells = area(f'(pad "1" smd trapezoid (at 0 0) (size 3.6 1.7) (rect_delta 0.6 0) {lay})')              # its left side is the taller one
+    has = lambda x, y: (int((x + 20) * 100), int((y + 20) * 100)) in cells
+    assert abs(a - 3.6 * 1.7) < 0.03 and has(-1.75, 1.1) and not has(1.75, 0.6), a
+    a, cells = area(f'(pad "1" smd trapezoid (at 0 0 90) (size 3.6 1.7) (rect_delta 0.6 0) {lay})')           # turned a quarter to the left
+    assert abs(a - 3.6 * 1.7) < 0.03 and has(1.1, 1.75) and not has(0.6, -1.75), a
+    a, cells = area(f'(pad "1" smd roundrect (at 0 0) (size 2 2) (roundrect_rratio 0) (chamfer_ratio 0.25) (chamfer top_left) {lay})')
+    assert abs(a - (4 - 0.125)) < 0.03 and not has(-0.9, -0.9) and has(0.95, -0.95) and has(-0.95, 0.95), a
+    a, cells = area(f'(pad "1" smd roundrect (at 0 0) (size 2 2) (roundrect_rratio 0.25) (chamfer_ratio 0.5) (chamfer bottom_left bottom_right) {lay})')
+    assert abs(a - (4 - 1 - 2 * 0.25 * (1 - math.pi / 4))) < 0.03 and not has(0.9, 0.9) and has(0.8, -0.8), a
+    text = f'(footprint "X" (layer "F.Cu") (pad "1" smd roundrect (at 0 0) (size 2 2) (roundrect_rratio 0) (chamfer_ratio 0.25) (chamfer top_left) {lay}))'
+    both = [AL.read_pcblib(AL.write_pcblib(tmp_path / f"{n}.PcbLib", [f]))[0] for n, f in
+            (("A", AL.footprint_from_kicad(text)), ("B", K.convert_footprint(text, "X", notes=[])[0]))]       # the app's other way in
+    assert _copper(both[0]) == _copper(both[1])
+
+
+@lite
+def test_big_curves_stay_within_five_thousandths_of_a_millimetre(tmp_path):
+    for r in (0.3, 1.3, 5.0, 40.0):
+        q = K._circle_pts(0, 0, r)
+        assert all(math.hypot((x1 + x2) / 2, (y1 + y2) / 2) >= r - 0.00501 for (x1, y1), (x2, y2) in zip(q, q[1:] + q[:1])), r
+        q = K._arc_pts((r, 0), (0, r), (-r, 0))
+        assert all(math.hypot((x1 + x2) / 2, (y1 + y2) / 2) >= r - 0.00501 for (x1, y1), (x2, y2) in zip(q, q[1:])), r
+    assert len(K._circle_pts(0, 0, 1)) == 36 and len(K._arc_pts((1, 0), (0, 1), (-1, 0))) == 20      # small ones as before
+
+
+@lite
+def test_a_shape_ecadlib_cannot_draw_is_refused_not_guessed(tmp_path):
+    new = _fp(*_PINS, _custom("3", "0 2", '(gr_ellipse (center 0 0) (major_radius 1) (minor_radius 0.5) (width 0.1) (fill yes))'))
+    try:
+        K.convert_footprint(new, "X", notes=[])
+    except ValueError as e:
+        assert "gr_ellipse" in str(e) and "pad 3" in str(e)
+    else:
+        raise AssertionError("converted")
+    # a library an older version wrote for it holds too
+    old = _read_back(tmp_path, _fp(*_PINS, '(pad "3" smd rect (at 0 2) (size 2 1) (layers "F.Cu" "F.Paste" "F.Mask"))'))
+    got = _errors(PY.footprint_pair(new, old))
+    assert any("gr_ellipse" in m for m in got), got
+
+
+@lite
+def test_a_curve_that_does_not_touch_its_anchor_holds(tmp_path):
+    """KiCad calls both one pad; in Altium a region that touches no pad gets no net."""
+    t = _fp(*_PINS, _custom("3", "0 2", '(gr_arc (start 0.6 -0.4) (mid 1 0) (end 0.6 0.4) (width 0.2))'))
+    assert _errors(PY.footprint_pair(t, _read_back(tmp_path, t)))
+
+
+@lite
+def test_shape_offset_moves_the_whole_shape(tmp_path):
+    lay = '(layers "F.Cu" "F.Paste" "F.Mask")'
+    a, cells = _shape(tmp_path, f'(pad "1" smd trapezoid (at 0 0 90) (size 1 1) (rect_delta 0.2 0) (drill (offset 2 0)) {lay})')
+    assert (2000, 1800) in cells and (2000, 2000) not in cells and abs(a - 1) < 0.02      # 2 mm along the turned pad's own x: up

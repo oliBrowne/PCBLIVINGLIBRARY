@@ -594,7 +594,7 @@ _TWO_PADS = ('(pad "1" smd rect (at -1 0) (size 0.8 0.8) (layers "F.Cu" "F.Paste
              ' (pad "2" smd rect (at 1 0) (size 0.8 0.8) (layers "F.Cu" "F.Paste" "F.Mask"))')
 _CHAMFER = ' (pad "3" smd roundrect (at 0 3) (size 1 1) (layers "F.Cu" "F.Paste" "F.Mask") (roundrect_rratio 0) ' \
            '(chamfer_ratio 0.2) (chamfer top_left))'
-_CURVED = (' (pad "3" smd custom (at 0 3) (size 0.4 0.4) (layers "F.Cu" "F.Paste" "F.Mask") (options (clearance outline) '
+_CURVED = (' (pad "3" smd custom (at 0 3) (size 1 1) (layers "F.Cu" "F.Paste" "F.Mask") (options (clearance outline) '
            '(anchor circle)) (primitives (gr_arc (start 0.4 -0.4) (mid 0.8 0) (end 0.4 0.4) (width 0.2))))')
 _FREE = ' (fp_poly (pts (xy -0.5 -2) (xy 0.5 -2) (xy 0.5 -1.5) (xy -0.5 -1.5)) (stroke (width 0) (type solid)) ' \
         '(fill solid) (layer "F.Cu"))'
@@ -615,11 +615,12 @@ def test_parity_lost_copper_next_to_a_chamfered_pad_is_an_error(tmp_path):
 
 
 @lite
-def test_parity_curved_custom_pad_approximation_is_an_error(tmp_path):
-    """A curved pad written as its bounding rectangle is other copper (audit 2026-12-21, X17)."""
+def test_parity_curved_custom_pad_is_written_as_it_is(tmp_path):
+    """A curved pad was written as its bounding rectangle, called an approximation (audit 2026-12-21, X17: now the curve)."""
     from ecadlib import parity as P
     t = _fp(_CURVED)
-    assert any("F.Cu copper" in m for m in _errors(P.footprint_pair(t, _pcblib(tmp_path, t))))
+    diffs = P.footprint_pair(t, _pcblib(tmp_path, t))
+    assert _errors(diffs) == [], diffs
     t2 = _fp(_CURVED, _FREE)                               # ... but not a lost polygon elsewhere
     assert any("F.Cu copper" in m for m in _errors(P.footprint_pair(t2, _pcblib(tmp_path, t2, lambda f: f.update(regions=[])))))
 

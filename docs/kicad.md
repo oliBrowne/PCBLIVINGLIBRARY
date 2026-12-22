@@ -159,8 +159,10 @@ other; MPN, Manufacturer, Value, Description and Datasheet (KiCad symbol propert
 else the plan parameters); with `--kicad` and `--altium`, the `.kicad_dbl` SQLite rows vs the DbLib rows (same parts,
 same symbol / footprint, same fields). Conventions live in one place (`_a2k`, `canon_pad`): KiCad frame, mm, y down;
 Altium 1 mil = 10000 units with y up; a pad is reduced to rotation in [0, 90). Tolerances (`parity.TOL`): 0.001 mm for
-positions, sizes, drills and margins, 0.005 mm courtyard, 0.01 degrees, 1 % corner radius. Converter approximations that
-are documented (a curved custom pad as its bounding rectangle, trapezoid as rectangle, chamfers) are `approx`, not held.
+positions, sizes, drills and margins, 0.005 mm courtyard, 0.01 degrees, 1 % corner radius. Where a pad is more than a
+plain one (a custom shape, a ring, a trapezoid, cut corners) or the footprint has copper besides its pads, the copper of
+both files is drawn and compared as a whole: copper farther than 0.03 mm from any copper of the other file holds the part,
+wherever it is and whatever drew it.
 
 * **Release check / librarian:** rule `parity` (plan mode) holds a part with one line per field, e.g.
   `parity: pad 1 size/rotation: KiCad (1.95, 0.65, 0) / Altium (1.95, 0.6, 0) (w, h mm, rotation deg)`; `--allow`
@@ -179,7 +181,8 @@ are documented (a curved custom pad as its bounding rectangle, trapezoid as rect
   librarian converter, 615 standard-table footprints, each also converted back by `kicad-export`: 751 compared, 0
   mismatched. KiCad's own library (kicad-footprints f8440fa, fetched from gitlab.com, not committed), all 15468
   footprints through the librarian and `kicad-export` (`ecadlib parity survey --kicad-footprints DIR`, 3D paths not
-  compared): 15442 match (248 of them with documented approximations), 26 still differ (open: custom pads whose
+  compared): 15442 match (248 of them with approximations of curves, trapezoids and cut corners, which are written exactly
+  since 2026-12-22), 26 still differ (open: custom pads whose
   primitives do not touch their anchor, several pads of one number with thermal vias, exposed-pad detection).
   Testpack (6 parts, export mode, 6 / 6 database rows) and demo (6 ready parts then; 4 since its family-table
   pinouts are held, and those 4 match): all match.

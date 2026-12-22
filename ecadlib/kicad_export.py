@@ -818,8 +818,11 @@ def _custom_pads(recs):
     box = lambda g: (min(x for x, _ in g["pts"]), min(y for _, y in g["pts"]), max(x for x, _ in g["pts"]), max(y for _, y in g["pts"]))
     covers = lambda h, g: all(a <= b + 400 for a, b in zip(box(h)[:2] + tuple(-v for v in box(h)[2:]),   # h's box holds g's
                                                            box(g)[:2] + tuple(-v for v in box(g)[2:])))
-    opened = lambda p, g: any(h["layer"] in side[p["layer"]][1] and _in_poly(*cen(h), g["pts"]) and covers(h, g)
-                              for h in regs)              # its own mask / paste outline, over all of it
+    mid = lambda b: ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)
+    near = lambda u, v: abs(u[0] - v[0]) <= 1000 and abs(u[1] - v[1]) <= 1000
+    opened = lambda p, g: any(h["layer"] in side[p["layer"]][1] and covers(h, g)      # its own mask / paste outline, over
+                              and (_in_poly(*cen(h), g["pts"]) or near(mid(box(h)), mid(box(g)))) for h in regs)     # all of
+    # it: the middle of its corners is in the copper, or (a bent shape) the two boxes have one centre
     owner = {}
     tests = (lambda p, g: _in_poly(p["x"], p["y"], g["pts"]),                 # a region around the pad's centre, or one
              lambda p, g: _touches(p, g["pts"]) and opened(p, g))             # touching it with its own mask / paste
@@ -847,8 +850,6 @@ def _custom_pads(recs):
         keep = [g for g in first if g["layer"] == first[0]["layer"]]
         custom[id(p)] = [g["pts"] for g in keep]
         used |= {id(g) for g in hit}
-        mid = lambda b: ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)
-        near = lambda u, v: abs(u[0] - v[0]) <= 1000 and abs(u[1] - v[1]) <= 1000
         shut = lambda mode, v: mode == 2 and v is not None and v <= -max(p["w"], p["h"]) // 2    # closed by expansion
         has = {AL.TOP_PASTE: not shut(p.get("paste_mode"), p.get("paste")), AL.BOTTOM_PASTE: not shut(p.get("paste_mode"), p.get("paste")),
                AL.TOP_SOLDER: not shut(p.get("mask_mode"), p.get("mask")), AL.BOTTOM_SOLDER: not shut(p.get("mask_mode"), p.get("mask"))}
