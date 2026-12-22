@@ -1478,7 +1478,7 @@ def _mpn_names_package(st, item, ln, row, built, diode, kind):
     return bool(code) and _names_built(code[0], built, diode, kind)
 
 
-def package_unconfirmed(st, item, ln, row, kind):
+def package_unconfirmed(st, item, ln, row, kind, pdf=None):
     """'package: ...' when a part with a maker part number was built on a KiCad or standard land that only its own BOM
     line names, and nothing independent says the BOM is right. New real BOMs 2026-12-06: B130LAW-7-F (a SOD-123 part)
     built on the BOM's SOD-323, SS34FA on SMC, an 0603 land for a 1206 fuse; the BOM was wrong about its own part and
@@ -1487,7 +1487,10 @@ def package_unconfirmed(st, item, ln, row, kind):
     package code when it names that land, KiCad's own symbol-and-land pair (also when the BOM names the land that
     KiCad's symbol, or the symbol in the user's own library, carries in its Footprint property), its land named
     after this very part, or a bridge case the datasheet's own words name (KiCad's land for it, built from the read:
-    stdparts.bridge_rescue checks the BOM names no other case and the read's body is the case's). Not asked: a line
+    stdparts.bridge_rescue checks the BOM names no other case and the read's body is the case's), or the text of this
+    part's own datasheet lists the part number with the package built, size variant included (pdf: () -> (its bytes,
+    link), asked last; _datasheet_confirms). The maker's sheet is a source of its own, so a package known only from the
+    BOM is still held. Not asked: a line
     with no part number, or whose part number cell holds none (_no_part_number: the BOM is all there is), another
     source's land (EasyEDA, a datasheet read, the user's library: their own checks), a line that
     names no package itself (the land came from the part search, the part number or KiCad), a part already held for
@@ -1523,6 +1526,8 @@ def package_unconfirmed(st, item, ln, row, kind):
     said = _bom_package_text(item, ln, diode, dk)
     if not said:                                   # the BOM names no package: the land is not the BOM's word
         return None
+    if pdf and _datasheet_confirms(st, item, row, mpn, built, diode, dk, pdf):
+        return None
     head = f"package: only this BOM says which package {mpn} has (its {said}; land built: {src}) and "
     by_hand = "compare the land with the datasheet and release the part yourself"
     listed = next((str(row.get(k)).strip()[:60] for k in ("src_package", "src_package_device", "src_description")
@@ -1537,6 +1542,30 @@ def package_unconfirmed(st, item, ln, row, kind):
         return head + f"the part search found no listing of this part number: check the number, or {by_hand}"
     return (head + "no part search has confirmed it: add a free DigiKey or Mouser key (docs/part-lookup-keys.md) and "
             f"run again so ecadlib can confirm it, or {by_hand}")
+
+
+def _datasheet_confirms(st, item, row, mpn, built, diode, kind, pdf):
+    """True when the text of the part's own datasheet says it comes in the package of the land built (package_text). Not
+    asked for a do-not-populate line (never looked up), a number several makers list (the sheet may be another's) or a
+    part whose listing names a package: that one is not the land's (_search_confirms), so two sources disagree. What the
+    PDF said is noted either way; a PDF that cannot be had or read confirms nothing."""
+    from . import package_text as PX
+    if not PX.land_shape(built) or str(row.get("status") or "").startswith("dnp") or row.get("src_several") or \
+            any(_names_package(row.get(k), diode, kind) for k in ("src_package", "src_package_device", "src_description")):
+        return False
+    try:
+        data, link = pdf()
+        if not data:
+            return False
+        folder = str(item.get("folder") or "").replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
+        texts, whole = PX.page_texts(data)
+        ok, why = PX.confirms(texts, mpn, built, diode=diode or folder == "Diodes", whole=whole,
+                              three=diode or kind == "Q" or folder in ("Diodes", "Transistors"))
+    except Exception as e:                       # noqa: BLE001 -- no confirmation: the part stays held
+        ok, why, link = False, f"it could not be read ({type(e).__name__})", "the datasheet"
+    st.setdefault("tried", []).append(f"package: {built} for {mpn} " + ("confirmed" if ok else "not confirmed") +
+                                      f" by the datasheet's own text: {why}, in {link}")
+    return ok
 
 
 _SAME_OUTLINE = ({"SOT-23-6", "SC-74-6_1.55x2.9mm_P0.95mm"},)   # SC-74 / SOT-457: the SOT-23-6 outline and land
@@ -1983,7 +2012,9 @@ class Run:
         # maker land was confirmed to be that package's): a clash the standard land had still holds the part
         line_clashes(st, item, ln, row, kind)                 # the line's own sources disagree: never the first read's
         try:                                        # Oliver 12-06: a package only the BOM names is held, with the reason
-            doubt = package_unconfirmed(st, item, ln, row, kind)   # (st: a maker land a read confirmed is not asked)
+            doubt = package_unconfirmed(st, item, ln, row, kind,   # (st: a maker land a read confirmed is not asked)
+                                        pdf=lambda: self.datasheet_pdf(item, ln, row, st,
+                                                                       str(_par(item).get("Manufacturer Part Number") or "").strip()))
         except Exception as e:                       # noqa: BLE001 -- a check's own failure holds the part
             doubt = f"check: the package check could not read this line ({type(e).__name__}): check the part by hand"
         if doubt and doubt not in st["verify"]:
