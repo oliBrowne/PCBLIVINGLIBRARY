@@ -598,11 +598,11 @@ def _row(pads, side):
     outer edge is the land's on that side."""
     ax, sign = {"left": (0, -1), "right": (0, 1), "top": (1, -1), "bottom": (1, 1)}[side]
     edge = [sign * p["c"][ax] + p["s"][ax] / 2 for p in pads]
-    return [p["num"] for _, p in sorted(((p["c"][1 - ax], p) for p, e in zip(pads, edge) if e > max(edge) - .35), key=lambda q: q[0])]
+    return [p for _, p in sorted(((p["c"][1 - ax], p) for p, e in zip(pads, edge) if e > max(edge) - .35), key=lambda q: q[0])]
 
 
 def _rows_match(have, said):
-    """(pads that carry the number the drawing says, pads that carry another), or None when the row has another count of pads.
+    """(the pads the drawing gives a number, how many of them carry another), or None when the row has another count of pads.
     "...": pads the drawing leaves out. Between two printed numbers that are as far apart as their pads ("1", two pads, "4") the
     ones between are said too."""
     if said.count("...") == 1:
@@ -616,7 +616,7 @@ def _rows_match(have, said):
         if abs(step) == j - i:
             for k in range(i + 1, j):
                 said[k] = said[k] or str(int(said[i]) + (k - i) * step // (j - i))
-    return sum(h == s for h, s in zip(have, said) if s), sum(h != s for h, s in zip(have, said) if s)
+    return [h for h, s in zip(have, said) if s], sum(h["num"] != s for h, s in zip(have, said) if s)
 
 
 def _numbers_in(pads, drawing, outline):
@@ -632,20 +632,30 @@ def _numbers_in(pads, drawing, outline):
     if len(printed & ours) < 2 or len(printed & ours) * 2 < len(printed):      # (too few, or another numbering)
         return "open"
     dims, got, turned = in_mm(drawing), [], pads
-    corners = len(pads) == 4 and all(len(_row(pads, s)) == 2 for s in rows)
+    alike = len({len(_row(pads, s)) for s in rows}) == 1          # as many pads on every side: no row says which way round
     for k in range(4):
-        fits = (_long_way(turned, dims["dims"], rows) if corners else None) if outline else not _one(turned, dims["dims"], False, dims.get("tol", TOL))[0]
+        fits = (_long_way(turned, dims["dims"], rows) if alike else None) if outline else not _one(turned, dims["dims"], False, dims.get("tol", TOL))[0]
         each = [_rows_match(_row(turned, s), r) for s, r in rows.items() if r]
         if fits is not False and None not in each:
-            got.append((sum(e[0] for e in each), sum(e[1] for e in each), k % 2))
+            said = {id(p) for e in each for p in e[0]}
+            unsaid = [p["num"] for p in turned if id(p) not in said]
+            got.append((sum(e[1] for e in each), unsaid, turned))
         turned = [dict(p, c=(-p["c"][1], p["c"][0]), s=(p["s"][1], p["s"][0])) for p in turned]
     if not got:
         return "open"
-    if corners and len({g[2] for g in got}) > 1 and not _square(pads):   # which side is the long one is not said, and the same
-        return "open" if any(not g[1] for g in got) else "differs"       # numbers one pad further on are the land turned
-    if all(g[1] for g in got):
+    good, bad = [g for g in got if not g[0]], [g for g in got if g[0]]
+    if not good:
         return "differs"
-    return "match" if any(not g[1] and g[0] >= len(pads) - 1 for g in got) else "open"     # (the last one left is no question)
+    if any(not _same_copper(g[2], b[2]) for g in good for b in bad):
+        return "open"      # turned, other copper gets these numbers, and the drawing does not say which of the two it means
+    nums = [p["num"] for p in pads]                          # the last pad left is no question when its number is its own
+    return "match" if any(not u or len(u) == 1 and nums.count(u[0]) == 1 for _, u, _ in good) else "open"
+
+
+def _same_copper(a, b):
+    """Is every pad of a a pad of b, whatever their numbers?"""
+    boxes = [[(*p["c"], *p["s"]) for p in pads] for pads in (a, b)]
+    return all(any(all(abs(x - y) <= TOL for x, y in zip(p, q)) for q in boxes[1]) for p in boxes[0])
 
 
 def _long_way(pads, dims, rows):
@@ -664,12 +674,6 @@ def _long_way(pads, dims, rows):
     if abs(sum(body[0]) - sum(body[1])) < .4 or abs(ext[0] - ext[1]) < .2:
         return None
     return (ext[0] > ext[1]) == (sum(body[0]) > sum(body[1]))
-
-
-def _square(pads):
-    """Is a land of four corner pads the same after a quarter turn?"""
-    quarter = [((-p["c"][1], p["c"][0]), (p["s"][1], p["s"][0])) for p in pads]
-    return all(any(all(abs(a - b) <= TOL for a, b in zip((*p["c"], *p["s"]), (*c, *s))) for c, s in quarter) for p in pads)
 
 
 def numbers(pads, drawings):

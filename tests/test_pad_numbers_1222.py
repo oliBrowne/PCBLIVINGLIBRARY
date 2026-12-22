@@ -107,6 +107,39 @@ def test_a_longer_row_needs_no_body():
     assert DC.numbers(numbered(six, [2, 3, 4, 1, 6, 5]), seen(outlines=[d])) == "differs"
 
 
+def test_a_turn_that_moves_the_copper_and_the_numbers_is_open():
+    """The same numbers fit one way round and not the other, and the drawing does not say which way is meant."""
+    none = {k: [] for k in ROWS}
+    # one odd pad (SOT-143): half a turn on, the wide pad carries another number
+    odd = [pad(-1, -.95, 1.2, 1.4), pad(-1, .95, 1.2, .8), pad(1, .95, 1.2, .8), pad(1, -.95, 1.2, .8)]
+    d = dict(pads_drawn=4, unit="mm", for_part="yes", page=1, pins=dict(none, left=["1", "2"], right=["4", "3"]),
+             dims=[dim("pad_size", H, 1.2), dim("pad_size", V, .8), dim("pad_size", V, 1.4), dim("centres", H, 2), dim("centres", V, 1.9)])
+    for nums in ([1, 2, 3, 4], [3, 4, 1, 2]):
+        assert DC.numbers(numbered(odd, nums), seen(lands=[d])) == "open", nums
+    # an oblong package with as many pads on every side, numbered on its outline
+    ys, xs = [-.75, -.25, .25, .75], [-.75, -.25, .25, .75]
+    qfn = lambda w, h: [pad(-w, y, .8, .25) for y in ys] + [pad(x, h, .25, .8) for x in xs] + \
+        [pad(w, -y, .8, .25) for y in ys] + [pad(-x, -h, .25, .8) for x in xs]
+    out = lambda *body: dict(pads_drawn=16, unit="mm", for_part="yes", page=1, view="top", dims=[dim("body", a, v) for a, v in zip((H, V), body)],
+                             pins={"left": ["1", "", "", "4"], "bottom": ["5", "", "", "8"], "right": ["12", "", "", "9"], "top": ["16", "", "", "13"]})
+    on = lambda k: [(i + k) % 16 + 1 for i in range(16)]
+    for k, said in ((0, "match"), (4, "differs"), (8, "match"), (12, "differs")):
+        assert DC.numbers(numbered(qfn(1.45, 1.95), on(k)), seen(outlines=[out(3, 4)])) == said, k
+        assert DC.numbers(numbered(qfn(1.45, 1.95), on(k)), seen(outlines=[out()])) == "open", k
+        assert DC.numbers(numbered(qfn(1.45, 1.45), on(k)), seen(outlines=[out(3, 3)])) == "match", k     # the same copper
+
+
+def test_the_last_pad_needs_a_number_of_its_own():
+    three = land(dict(ROWS, right=["8", "7", "6", ""]))
+    assert say(SO8, three) == "match" and say([1, 2, 3, 4, 8, 7, 6, 4], three) == "open"
+    ep = lambda n: numbered([*soic(), pad(0, 0, 2, 2, ep=True)], [*SO8, n])
+    d = dict(land(), pads_drawn=9, dims=[*SOIC_LAND["dims"], dim("exposed_size", "both", 2)])
+    assert DC.numbers(ep(9), seen(lands=[d])) == "match" and DC.numbers(ep(5), seen(lands=[d])) == "open"
+    # two pads that share a number, both printed: no question
+    joined = land(dict(ROWS, left=["1", "2", "3", "3"]))
+    assert say([1, 2, 3, 3, 8, 7, 6, 5], joined) == "match"
+
+
 def test_the_answer_is_read_and_an_old_one_has_none():
     a = answer()
     a["lands"][0]["pins"] = dict(ROWS, top=[7, None])
