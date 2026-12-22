@@ -13,8 +13,6 @@ On this page:
 
 ```
 python3 -m ecadlib.bom_triage examples/sample_bom.csv --lib examples/kicad_lib --lib out/footprints -o out/triage_sample_bom
-python3 -m ecadlib.bom_triage examples/sample_bom.csv --lib examples/kicad_lib --lib out/footprints \
-        --providers digikey,mouser,nexar,snapmagic,samacsys -o out/triage_sample_bom_stub_providers_only
 python3 -m tests.test_offline
 ```
 
@@ -45,8 +43,6 @@ python3 -m tests.test_offline
   | `jlcpcb_search` | **no**: anonymous JSON POST to `jlcpcb.com/api/overseas-pcb-order/v1/shoppingCart/smtGood/selectSmtComponentList` (from easyeda2kicad 1.0.1) | none | MPN → LCSC, only when no official source found the LCSC number |
   | `lcsc_search` | **no**: `GET https://jlcsearch.tscircuit.com/api/search?q={MPN}` (tscircuit's free community index of JLCPCB/LCSC parts) and, for each exact match, `GET https://wmsc.lcsc.com/ftps/wm/product/detail?productCode={LCSC}` (the JSON LCSC's own website reads) | none | MPN → LCSC with maker, package, description and LCSC's datasheet link; asked only while no LCSC number is known (JLCPCB's search refused or found nothing). Exact MPN only; a maker is named only when every exact listing's product page was read |
   | `easyeda` | **no**: `GET https://easyeda.com/api/products/{LCSC}/components` with `Referer: https://easyeda.com/` | none | the symbol, footprint and 3D data (the only free source of ready CAD data) |
-  | `snapmagic` | partner token only, no self-serve public API | | stub |
-  | `samacsys` | account plus Library Loader or partner access, no documented public REST API | | stub |
 
   * The undocumented endpoints are on by default and always asked after the official APIs: many parts (often
     Chinese-made ones such as YXC crystals) are only on LCSC. `ecadlib init` asks whether to use them (`--no-unofficial`
