@@ -241,6 +241,11 @@ a minor release may change command-line options and file formats.
   net (GND, VSS, VOUT) keeps its symbol pin even when the read types it no-connect.
 - A DIP read that says it could not read a pin ("pin 6 omitted: could not read its name") is no longer taken for a DIP
   with that place left out: it stays a failed read.
+- "Only this BOM says which package" now also holds a land built from the datasheet read (the reader is told the BOM's
+  package), do-not-populate lines included, unless the datasheet's text, the part number's own code or a distributor
+  listing ties the part number to that package. Maker part numbers of 4, 5, 8 or 9 digits (Würth, Molex, Keystone) are no
+  longer taken for a chip size and let through. A package code no longer confirms a land with another lead count than
+  the listing's. A listing confirms by its measurements too (SMD cans, crystals), and either KiCad land of SOT-223.
 
 ## [0.4.2] - 2026-12-21
 

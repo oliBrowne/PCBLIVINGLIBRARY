@@ -60,7 +60,7 @@ def test_an_exposed_pad_is_never_a_plain_land():
         assert not _ok(t, "XY1234Z", "TSSOP-14_4.4x5mm_P0.65mm"), t
     assert _ok("XY1234Z 14-lead TSSOP 4.4 x 5 mm", "XY1234Z", "TSSOP-14_4.4x5mm_P0.65mm")
     assert P.land_shape("SOIC-8-1EP_3.9x4.9mm_P1.27mm_EP2.41x3.3mm") is None      # the pad's size is not in such texts
-    assert P.land_shape("QFN-16-1EP_3x3mm_P0.5mm_EP1.45x1.45mm") is None and P.land_shape("SOT-223-3_TabPin2") is None
+    assert P.land_shape("QFN-16-1EP_3x3mm_P0.5mm_EP1.45x1.45mm") is None and P.land_shape("TO-252-5_TabPin3") is None
 
 
 def test_the_whole_document_counts_only_when_it_names_one_package():
@@ -125,3 +125,151 @@ def test_reads_a_pdfs_text():
     texts, whole = P.page_texts(out)
     assert whole and "B130LAW SOD-123" in texts[0]
     assert P.page_texts(b"not a pdf") == ([], False)
+
+
+# ---------------------------------------------------------------- a land built from the datasheet read (REL-2)
+def _dim(x):
+    return {"nom": x}
+
+
+def _spec(name, kind, pins, w, l, span=None, ep=False):
+    s = {"name": name, "package_type": kind, "pin_count": pins, "body_width": _dim(w), "body_length": _dim(l)}
+    if span:
+        s["lead_span"] = _dim(span)
+    if ep:
+        s["exposed_pad"] = {"length": _dim(1.7), "width": _dim(1.7)}
+    return s
+
+
+QFN16 = _spec("VQFN-16-1EP_3x3mm_P0.5mm_EP1.68x1.68mm", "qfn", 16, 3, 3, ep=True)
+TSSOP16 = _spec("TSSOP-16_4.4x5mm_P0.65mm", "gullwing", 16, 4.4, 5, 6.4)
+HTSSOP16 = _spec("HTSSOP-16-1EP_4.4x5mm_P0.65mm_EP3x3mm", "gullwing", 16, 4.4, 5, 6.4, ep=True)
+SOIC14 = _spec("SOIC-14_3.9x8.7mm_P1.27mm", "gullwing", 14, 3.9, 8.65, 6)
+SOP14 = _spec("SOP-14_5.3x10.2mm_P1.27mm", "gullwing", 14, 5.3, 10.2, 7.8)
+
+
+def _reads(text, mpn, spec, **k):
+    pages = [text] if isinstance(text, str) else list(text)
+    return P.confirms_read([PAD + pages[0]] + pages[1:], mpn, P.read_shape(spec), **k)[0]
+
+
+def test_a_read_of_one_of_the_sheets_packages_needs_the_sheet_to_give_it_to_this_number():
+    two = "Available in 16-pin VQFN (RGT) and 16-pin TSSOP (PW)\n"
+    assert not _reads(two + "Ordering: XYZ500RGT VQFN-16\nXYZ500PW TSSOP-16", "XYZ500PW", QFN16)
+    assert _reads(two + "Ordering: XYZ500RGT VQFN-16\nXYZ500PW TSSOP-16", "XYZ500PW", TSSOP16)
+    assert _reads(two + "Ordering: XYZ500RGT VQFN-16\nXYZ500PW TSSOP-16", "XYZ500RGT", QFN16)
+    assert not _reads(two + "XYZ500PW buck converter", "XYZ500PW", QFN16)           # the sheet does not say which
+    assert not _reads(two + "XYZ500PW buck converter", "XYZ500PW", TSSOP16)
+    assert _reads("XYZ500PW buck converter in a 16-pin VQFN", "XYZ500PW", QFN16)    # one package only: evidence
+    assert not _reads("XYZ500 buck converter in a 16-pin VQFN", "ABC700", QFN16)    # another part's sheet
+    assert not _reads("XYZ500PW VQFN-20", "XYZ500PW", QFN16) and not _reads("XYZ500PW 16-pin VQFN 4 x 4 mm", "XYZ500PW", QFN16)
+    apart = [PAD + "XYZ500PW buck converter\nin a 16-pin VQFN"]
+    assert P.confirms_read(apart, "XYZ500PW", P.read_shape(QFN16))[0]
+    assert not P.confirms_read(apart, "XYZ500PW", P.read_shape(QFN16), whole=False)[0]      # the pages not read may name another
+
+
+def test_a_read_and_tis_rows():
+    head = "D (SOIC, 14) 8.65mm x 6mm\nNS (SOP, 14) 10.2mm x 7.8mm\n"
+    rows = "CD4066BM Obsolete Production SOIC (D) | 14 - - Call TI\nCD4066BNS Obsolete Production SOP (NS) | 14 - - Call TI"
+    assert _reads(head + rows, "CD4066BM", SOIC14) and _reads(head + rows, "CD4066BNS", SOP14)
+    assert not _reads(head + rows, "CD4066BM", SOP14) and not _reads(head + rows, "CD4066BNS", SOIC14)
+    assert not _reads(rows, "CD4066BM", SOIC14)                       # no size anywhere: 3.9 or 5.3 mm is not said
+    reel = "TPS26600PWPR Active Production HTSSOP (PWP) | 16 2000 | LARGE T&R\nTPS26600RHFR Active Production VQFN (RHF) | 24 3000"
+    assert _reads(reel, "TPS26600PWP", HTSSOP16) and not _reads(reel, "TPS26600PWP", TSSOP16)       # its pad is said
+    assert not _reads(reel, "TPS26600", HTSSOP16)                     # the base number comes in both
+    assert not _reads("LM2576 regulator\nLM2576T TO-220 5\nLM2576S TO-263 5", "LM2576", _spec("TO-263-5", "gullwing", 5, 9, 10))
+
+
+def test_a_letter_more_is_another_part():
+    sot = _spec("SOT-23", "gullwing", 3, 1.3, 2.9, 2.4)
+    assert not _reads("BC847BW SOT-23 3000", "BC847B", sot)
+    assert not P._continues("BC847BW", "BC847B", "") and not P._continues("LM2576T", "LM2576", "LM2576T TO-220 (T) | 5")
+    assert P._continues("CY14U256LA-BA35XI", "CY14U256LA-BA", "") and P._continues("AT24CS01-MAHM-T", "AT24CS01-MAHM", "")
+    assert P._continues("AD5274BRMZ-100", "AD5274BRM", "") and not P._continues("2N7002ZT", "2N7002", "")
+
+
+def test_an_ordering_key_and_a_headed_drawing():
+    key = "AT24CS01-MAHM-T Tape and Reel\nSS = JEDEC SOIC\nX = TSSOP\nMA = UDFN\n8-lead UDFN, 8-lead TSSOP"
+    dfn = _spec("DFN-8-1EP_3x2mm_P0.5mm_EP1.3x1.5mm", "qfn", 8, 2, 3, ep=True)
+    assert _reads(key, "AT24CS01-MAHM", dfn) and not _reads(key, "AT24CS01-SSHM", dfn) and not _reads(key, "AT24CS01-XHM", dfn)
+    lin = ("LTC4060EDHC and LTC4060EFE\nDHC Package\n16-Lead Plastic DFN (5mm x 3mm)\nFE Package\n16-Lead Plastic TSSOP (4.4mm)\n"
+           "exposed pad")
+    dhc = _spec("DFN-16-1EP_3x5mm_P0.5mm_EP1.65x4.4mm", "qfn", 16, 3, 5, ep=True)
+    assert _reads(lin, "LTC4060EDHC", dhc) and not _reads(lin, "LTC4060EFE", dhc)
+    ms = ("LTC3630EMSE#PBF 16-Lead Plastic MSOP\nLTC3630EMS#PBF 16-Lead Plastic MSOP\nMS Package\n16-Lead Plastic MSOP\n"
+          "MSE Package\n16-Lead Plastic MSOP, Exposed Die Pad")
+    flat = _spec("MSOP-16_3x4mm_P0.5mm", "gullwing", 16, 3, 4, 4.9)
+    epad = _spec("MSOP-16-1EP_3x4mm_P0.5mm_EP1.65x2.85mm", "gullwing", 16, 3, 4, 4.9, ep=True)
+    assert _reads(ms, "LTC3630EMS", flat) and _reads(ms, "LTC3630EMSE", epad)
+    assert not _reads(ms, "LTC3630EMSE", flat) and not _reads(ms, "LTC3630EMS", epad)
+
+
+def test_other_parts_packages_do_not_count_against_a_sheet():
+    front = "LTC9999 gauge in a 6-Lead (2mm x 3mm) Plastic DFN\n"
+    dfn = _spec("DFN-6-1EP_2x3mm_P0.5mm_EP1.65x1.35mm", "qfn", 6, 2, 3, ep=True)
+    assert _reads([front, "Related Parts\nLTC1 charger MSOP-10\nLTC2 charger 14-Lead DFN"], "LTC9999", dfn)
+    assert not _reads([front, "LTC9999 also in MSOP-10"], "LTC9999", dfn)
+    assert _reads([front, "Soldering: 240 C for SSOP and SON"], "LTC9999", dfn)
+
+
+# ---------------------------------------------------------------- package_unconfirmed on a land the read built
+def _read_land(text, mpn, spec, line=None, row=None, maker="", **st):
+    pars = [{"name": "Manufacturer Part Number", "value": mpn}, {"name": "Manufacturer", "value": maker}]
+    item = {"parameters": pars, "folder": "Components/ICs", "description": ""}
+    st = dict({"footprint": {"source": "datasheet:https://maker.example/ds.pdf"}, "symbol": {"source": "datasheet:x"},
+               "verify": [], "tried": [], "read_package": P.read_shape(spec)}, **st)
+    pages, was = [PAD + text], P.page_texts
+    P.page_texts = lambda data, limit=80: (pages, True)
+    try:
+        return L.package_unconfirmed(st, item, dict({"mpn": mpn, "footprint": "QFN-16", "manufacturer": maker}, **(line or {})),
+                                     row or {}, None, pdf=lambda: (b"%PDF", "ds.pdf"))
+    finally:
+        P.page_texts = was
+
+
+BOTH = "Ordering: XYZ500RGT VQFN-16\nXYZ500PW TSSOP-16"
+
+
+def test_a_read_land_the_bom_alone_chose_is_held():
+    msg = _read_land(BOTH, "XYZ500PW", QFN16)
+    assert msg and msg.startswith("package: only this BOM says which package XYZ500PW has") and "datasheet:" in msg, msg
+    assert _read_land(BOTH, "XYZ500RGT", QFN16) is None
+    dnp = _read_land(BOTH, "XYZ500PW", QFN16, row={"status": "dnp"})
+    assert dnp and "do-not-populate" in dnp
+    assert _read_land(BOTH, "XYZ500RGT", QFN16, row={"status": "dnp"}) is None       # its sheet says so all the same
+    # the BOM names no package (nothing, or the part's own number): the read chose from the part number alone
+    assert _read_land(BOTH, "XYZ500PW", QFN16, line={"footprint": ""}) is None
+    assert _read_land("", "XYZ500PW", QFN16, line={"footprint": "ACME_XYZ500PW"}) is None
+    assert _read_land("", "XYZ500PW", QFN16, line={"footprint": "", "description": "Buck converter, VQFN-16"})
+    # a maker's land that replaced the standard land the BOM chose is still the BOM's choice
+    was = {"source": "standard:Package_TO_SOT_SMD:SOT-23"}
+    sot = _spec("SOT-23", "gullwing", 3, 1.3, 2.9, 2.4)
+    assert _read_land("XYZ99W SC-70-3 3000", "XYZ99W", sot, line={"footprint": "SOT-23"}, maker_land_from=was)
+
+
+def test_a_listing_or_the_part_numbers_code_confirms_a_read_land():
+    q = {"src_package": "16-VFQFN Exposed Pad", "src_package_device": "16-VQFN (3x3)"}
+    assert _read_land("", "XYZ500RGT", QFN16, row=q) is None
+    assert _read_land("", "XYZ500RGT", QFN16, row=dict(q, src_package_device="16-VQFN (4x4)"))
+    assert _read_land("", "XYZ500RGT", QFN16, row={"src_package": "16-VFQFN Exposed Pad"})      # 3 x 3 or 4 x 4 mm
+    assert _read_land(BOTH, "XYZ500RGT", QFN16, row={"src_package": '16-TSSOP (0.173", 4.40mm Width)'})   # two sources disagree
+    assert _read_land("", "XYZ500RGT", QFN16, row=dict(q, src_several="yes"))
+    ti = "Texas Instruments"
+    assert _read_land("", "TPS62130PWR", TSSOP16, line={"footprint": "TSSOP-16"}, maker=ti) is None
+    assert _read_land("", "TPS62130PWR", QFN16, maker=ti)
+
+
+def test_nxp_key_sot223_and_lfpak():
+    """Right lands the maker's own sheet names were still held: their names had no reading here."""
+    key = "MKL24Z32VLK4\n32-pin QFN (FM)\n64-pin LQFP (LH)\n80-pin LQFP (LK)\nLH = 64 LQFP (10 mm x 10 mm)\nLK = 80 LQFP (12 mm x 12 mm)"
+    q80 = _spec("LQFP-80_12x12mm_P0.5mm", "qfp", 80, 12, 12, 14)
+    q64 = _spec("LQFP-64_10x10mm_P0.5mm", "qfp", 64, 10, 10, 12)
+    assert _reads(key, "MKL24Z32VLK4", q80) and not _reads(key, "MKL24Z32VLH4", q80) and not _reads(key, "MKL24Z32VLK4", q64)
+    say = lambda text, mpn, land: P.confirms([PAD + text], mpn, land)[0]
+    for land in ("SOT-223", "SOT-223-3_TabPin2"):
+        assert say("ABC160A diode in a SOT223 (SC-73) package", "ABC160A", land)
+        assert not say("ABC160A in SOT223 or TO252\nABC160A", "ABC160A", land) and not say("ABC160A in SOT223-5", "ABC160A", land)
+        assert not say("ABC160A diode in a SOT89", "ABC160A", land)
+    assert say("ABC5R2-60YL MOSFET in LFPAK56", "ABC5R2-60YL", "LFPAK56")
+    for other in ("LFPAK33", "LFPAK56D", "LFPAK", "PowerPAK SO-8"):
+        assert not say(f"ABC5R2-60YL MOSFET in {other}", "ABC5R2-60YL", "LFPAK56"), other

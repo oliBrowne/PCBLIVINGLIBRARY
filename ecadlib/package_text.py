@@ -28,10 +28,11 @@ _MORE = re.compile(
     r"|(?P<melf>(?i:(?:mini|micro|quadro)?[- ]?melf)(?![A-Za-z]))"
     r"|(?P<ll>LL-?(?:34|41)(?![A-Za-z0-9]))"
     r"|(?P<pdi>(?i:Power[ -]?DI)\W{0,3}\d{3,4}(?:-\d)?)"
-    r"|(?P<sm>SM[ABCF](?:[A-Z]{1,2}|[- ](?:FL|F|G|W|Flat))?(?![A-Za-z0-9]))"
+    r"|(?P<sm>SM[ABCF](?!LL)(?:[A-Z]{1,2}|[- ](?:FL|F|G|W|Flat))?(?![A-Za-z0-9]))"
     r"|(?P<fam>(?:(?P<n1>\d{1,3})-)?(?P<f>[A-Za-z]{0,3}?(?i:TSSOP|VSSOP|SSOP|MSOP|QSOP|SOIC|TSOP|SOP|QFP))(?:-?(?P<n2>\d{1,3}))?"
     r"(?P<tail>[A-Za-z]{0,3}|-E?P|-J\d*)(?![A-Za-z0-9]))"
-    r"|(?P<so>(?:\d{1,2}-)?(?:SOW-?\d{0,2}|SO-?\d{1,2}[WE]|SOJ(?:-?\d{1,2})?)(?![A-Za-z0-9]))"
+    r"|(?P<so>(?:\d{1,2}-)?(?:SOW-?\d{0,2}|SO-?\d{1,2}[WEL]|SOJ(?:-?\d{1,2})?)(?![A-Za-z0-9]))"
+    r"|(?P<son>SO-?(?P<n3>\d{1,2})(?![A-Za-z0-9.\-]))"
     r"|(?P<other>(?:\d{1,3}-)?(?:[A-Z]{0,4}(?:QFN|DFN|BGA|LGA|LCC|QFPN)|[UVWX]?SON|X[12]SON|CSP|[WD]?LCSP|WCSP|WLP|MLP|MLF|MLPD|"
     r"LFCSP|DIP|SIP|ZIP|US8|CLCC|TO-?LL|DIPAK|D3PAK|I2PAK|IPAK|CERDIP|CerDIP|P-DIP|ChipFET|SuperSOT|TSST|"
     r"[ES]?MINI\d|[STEUV]MT\d|VS-?\d|ES6|UF6|SUPERSOT)(?:-?\d{1,4}[A-Z]{0,3}(?:-\d{1,3})?)?(?![A-Za-z0-9])))")
@@ -48,10 +49,12 @@ _AFTER = re.compile(r"(?i)\A[ -]*(flat(?:[ -]?leads?)?|FL|full[ -]?pac?k|formed|
 # 'SOT-23 (DBV) | 5', 'SOT-23 (6)', 'SOT-23, 6 pin', 'SOT-23 3L', 'SO8 plastic ...; 8 leads'
 _COUNT_AFTER = re.compile(r"\A\s*(?:\([A-Z]{1,4}\)\s*\|\s*(\d{1,3})(?![\d.])|\(\s*(\d{1,3})\s*\)|(?:\([A-Z]{1,4}\))?[\s,(/-]*(\d{1,3})[ -]?(?:pins?|leads?|ld|L)(?![A-Za-z]))",
                           re.I)
-_COUNT_BEFORE = re.compile(r"(?<![\d.])(\d{1,3})[ -]*(?:pins?|leads?|ld|L)\)?,?\s+(?:(?:plastic|thin|low|profile|small|outline|quad|flat|package|"
-                           r"shrink|narrow|body|surface|mount|molded|low-profile)[ ,-]*){0,7}[(\[]?\Z", re.I)
+_COUNT_BEFORE = re.compile(r"(?<![\d.])(\d{1,3})[ -]*(?:pins?|leads?|ld|L|balls?|pads?|bumps?|terminals?)\)?,?\s+(?:(?:plastic|thin|low|profile|small|outline|quad|flat|package|"
+                           r"shrink|narrow|body|surface|mount|molded|low-profile|fine|pitch|ball|grid|array|\([^()]{3,30}\)|"
+                           r"\d{1,2}(?:\.\d+)?\s*mm\s*[x\u00d7]\s*\d{1,2}(?:\.\d+)?\s*mm)[ ,-]*){0,7}[(\[]?\Z", re.I)
 _CODE_COUNT = re.compile(r"\A,\s*(\d{1,3})\)")                 # 'D (SOIC, 14) 8.65mm x 6mm'
 _REEL_CODE = r"(?<=[A-Z0-9])[HE]\d{4}[A-Z]{2,4}\d?$"        # Infineon's tail (BSS84P + H6327 + XTSA2: datasheet.mentions_part)
+_SIZED = re.compile(r"\s*\(\d{1,2}(?:\.\d+)?\s*(?:mm)?\s*[x\u00d7]")       # 'LK = 80 LQFP (12 mm x 12 mm)'
 _NUM = r"(\d{1,2}(?:\.\d{1,3})?)"
 _BODY = re.compile(rf"(?<![\d.]){_NUM}\s*(?:mm)?\s*[x\u00d7]\s*{_NUM}\s*(?:mm)?(?![\d.])", re.I)
 _WIDTH = re.compile(r"(?i)(?<![\d.])0?(\.1[5]\d?|\.20[89]|\.29\d|\.30\d?)\s*(?:\"|in|\u201d)|(?<![\d/])(150|208|209|300)[ -]?mils?(?![a-z])|"
@@ -66,11 +69,21 @@ _COUNTED = {"SOT-23": ("SOT23", 3), "SOT-23-5": ("SOT23", 5), "SOT-23-6": ("SOT2
 _BARE = {"SOT23": "SOT23", "TSOT23": "TSOT23", "SC70": "SC70", "SOT89": "SOT89", "TO252": "TO252", "DPAK": "TO252",
          "TO263": "TO263", "D2PAK": "TO263", "TO220": "TO220", "TO92": "TO92"}   # the family's name alone: no count
 _SAME_NAME = {"SOD80C": "SOD80", "TO226": "TO92", "TO226AA": "TO92", "SOT54": "TO92", "SOT25": "SOT235", "SC62": "SOT89"}
+_TAB = ("SOT-223", "SOT-223-3_TabPin2")     # one outline; which number its tab has is the pin check's (_outline_listed)
+_TAB_NAMES = ("SOT223", "TO261", "TO261AA", "SC73")
 _BODY_ONE = ("TSSOP", "MSOP")       # families whose body follows from the lead count, when KiCad has one land for it
 
 
+# the families judge_read tells apart -> kind. A no-lead outline has many names (VQFN, WSON, UDFN): lead count and body say
+# which it is; a chip-scale package is a ball grid
+_WIDE = {**{f: "NL" for f in ("QFN", "DFN", "SON", "LFCSP", "MLP", "MLPD", "MLF", "QFPN", "LCC")},
+         **{f: "BGA" for f in ("BGA", "CSP", "LCSP", "WCSP", "WLP")}, "LGA": "LGA", "DIP": "DIP"}
+_FAM = re.compile(r"(\d{1,3})?([A-Z]*?(?:TSSOP|VSSOP|SSOP|MSOP|QSOP|SOIC|TSOP|SOP|QFP|QFN|DFN|SON|LFCSP|MLPD|MLP|MLF|QFPN|LCC|BGA|"
+                  r"LGA|WCSP|LCSP|CSP|WLP|DIP))(\d{1,3})?(EP|E|P)?")
+
+
 def norm_line(s):
-    return str(s or "").translate(_DASH)
+    return str(s or "").translate(_DASH).replace("HTTSOP", "HTSSOP")   # (TI's own misprint, bq24004 and others)
 
 
 def page_texts(data, limit=PAGES):
@@ -100,10 +113,14 @@ def page_texts(data, limit=PAGES):
 # ---------------------------------------------------------------- what package a land is, and what a line names
 def land_shape(built):
     """What a text must say for this land: ('name', land), ('count', group, leads) or ('ic', kind, leads, body, pitch);
-    None for a land no text settles: a chip size, an exposed pad, a tab numbered one way or another, any land the
-    checked table does not have."""
+    None for a land no text settles: a chip size, an exposed pad, a tab numbered one way or another (but SOT-223's), any
+    land the checked table does not have."""
     from . import stdparts as SP
     from .librarian import _FAMILY_KIND
+    if built in _TAB:
+        return ("name", "SOT-223")
+    if re.fullmatch(r"LFPAK\d\d", built):
+        return ("name", built)
     if built not in SP.packages() or "TabPin" in built:
         return None
     if built in _COUNTED:
@@ -133,6 +150,8 @@ def _named(key, count, diode):
     from . import stdparts as SP
     from .librarian import _FAMILY_KIND
     key = _SAME_NAME.get(key, key)
+    if key in _TAB_NAMES and count in (None, 3, 4):
+        return ("name", "SOT-223")
     if key in _BARE:
         return ("count", _BARE[key], count)
     land = SP.ALIASES.get(key) or (SP.DIODE_ALIASES.get(key) if key not in SP.ALIASES else None)
@@ -155,7 +174,7 @@ def mentions(line, diode=False):
     line = norm_line(line)
     spans = []
     for m in _MORE.finditer(line):
-        k = next(g for g in ("tsot", "melf", "ll", "pdi", "sm", "fam", "so", "other") if m.group(g))
+        k = next(g for g in ("tsot", "melf", "ll", "pdi", "sm", "fam", "so", "son", "other") if m.group(g))
         key = SP._norm(m.group())
         if k == "sm" and (not diode or len(key) == 4 and key[3] in "JT"):   # SMB the bus, SMA the connector: a
             continue                                   # package on a diode only; SMBJ and SMBT are series of parts
@@ -171,6 +190,8 @@ def mentions(line, diode=False):
             ok = fam in _FAMILY_KIND and not fam.startswith("H") and m.group("tail") in ("", "s")
             n = int(m.group("n1") or m.group("n2") or 0) or None
             spans.append((m.start(), m.end(), fam, n, None if ok else ("other", key)))
+        elif k == "son":                               # 'SO16', 'SO-8': the plain small outline
+            spans.append((m.start(), m.end(), "SO", int(m.group("n3")), None))
         elif k in ("so", "other"):
             spans.append((m.start(), m.end(), key, None, ("other", key)))
         else:
@@ -179,7 +200,9 @@ def mentions(line, diode=False):
         if re.match(r"[a-z]{2}", line[m.end():]):      # 'PowerDissipation'
             continue
         if not any(a < m.end() and m.start() < b for a, b, *_ in spans):
-            spans.append((m.start(), m.end(), SP._norm(m.group()), None, ("other", SP._norm(m.group()))))
+            key, size = SP._norm(m.group()), re.match(r"\d\d(?![A-Za-z0-9])", line[m.end():])
+            known = f"{key}{size.group()}" if size else ""          # 'LFPAK56' ('LFPAK56D' is the dual one)
+            spans.append((m.start(), m.end(), key, None, ("name", known) if known in SP.packages() else ("other", key)))
     for a, b, name, n in _package_spans(line):
         if not any(x < b and a < y for x, y, *_ in spans):
             spans.append((a, b, name, n, None))
@@ -190,7 +213,7 @@ def mentions(line, diode=False):
         if what is None:
             if n is None:
                 m = _COUNT_AFTER.search(after) or _CODE_COUNT.search(after)
-                m = m or _COUNT_BEFORE.search(before)
+                m = m or _COUNT_BEFORE.search(before) or (_SIZED.match(after) and re.search(r"(?<![\d.,-])(\d{1,3}) \Z", before))
                 n = int(next(g for g in m.groups() if g)) if m else None
             what = _named(name, n, diode)
             near = (_BEFORE.search(before), _AFTER.search(after))
@@ -202,7 +225,15 @@ def mentions(line, diode=False):
         if what[0] == "ic" and what[3] is None:        # a body as printed after the name, up to the next name
             end = spans[i + 1][0] if i + 1 < len(spans) else len(line)
             what = what[:3] + (_body(line[b:min(end, b + 90)], line[(spans[i - 1][1] if i else 0):a]), None)
+        elif what[0] == "other" and _FAM.fullmatch(what[1]):   # a family no text settles for a table land (QFN, BGA, DIP,
+            m = _FAM.fullmatch(what[1])                # HTSSOP): its lead count and body, for judge_read
+            c = m.group(1) or m.group(3) or n or next((g for x in (_COUNT_AFTER.search(after), _CODE_COUNT.search(after),
+                                                                   _COUNT_BEFORE.search(before)) if x for g in x.groups() if g), None)
+            end = spans[i + 1][0] if i + 1 < len(spans) else len(line)
+            what = ("other", what[1], int(c) if c else None, _body(line[b:min(end, b + 90)], line[(spans[i - 1][1] if i else 0):a]))
         out.append((a, b, what))
+    if any(w[0] == "other" and len(w) == 4 for _, _, w in out):   # (NXP's outline number beside a QFN, as below)
+        out = [o for o in out if not (o[2][0] == "other" and re.fullmatch(r"SOT\d{3,4}(?:-\d)?", str(o[2][1])))]
     if len(out) > 1:                                   # NXP's own outline number beside the package ('SO8 ... SOT96-1'),
         known = [w for _, _, w in out if w[0] == "ic"]     # one more name of the package the line names
         if known:
@@ -216,6 +247,10 @@ def _body(after, before=""):
     if m:
         a, b = float(m.group(1)), float(m.group(2))
         if 1.5 <= min(a, b) and max(a, b) <= 45:
+            return (a, b)
+    if (m := [x for x in _BODY.finditer(before)]):     # '6-Lead (2mm x 3mm) Plastic DFN'
+        a, b = float(m[-1].group(1)), float(m[-1].group(2))
+        if len(before) - m[-1].end() <= 40 and 0.6 <= min(a, b) and max(a, b) <= 45:
             return (a, b)
     for t in (after, before):
         w = {_mil(x) for x in _WIDTH.finditer(t)} - {None}
@@ -444,3 +479,291 @@ def _say(w):
     if w[0] == "ic":
         return f"{w[1]}{f'-{w[2]}' if w[2] else ''}"
     return f"{w[1]}{f'-{w[2]}' if w[0] == 'count' and w[2] else ''}"
+
+
+# ---------------------------------------------------------------- a land built from the datasheet read
+_LEADED = ("SO", "TSSOP", "MSOP", "SSOP", "QSOP", "TSOP", "QFP")
+_BASES = ("TSSOP", "VSSOP", "SSOP", "MSOP", "QSOP", "SOIC", "TSOP", "SOP", "QFP")
+_TI_ROW = re.compile(r"\(([A-Z][A-Z0-9]{0,3})\)\s*\|?\s*\d{1,3}(?!\d)|(?<=\s)([A-Z]{1,3})\s+\d{1,3}\s+\d")   # 'HTSSOP (PWP) | 16', 'SOIC D 14 2500'
+_REEL_TAIL = re.compile(r"[RT](?:[EG]\d)?(?:\.[A-Z])?")
+_RELATED = re.compile(r"(?i)\s*related (?:parts|products|devices)\b")
+
+
+def read_shape(spec):
+    """The package a datasheet read found, for judge_read: {"kind", "pins", "body", "span", "ep", "own", "name"}; pins every
+    lead count it may be called by, own the names the read gave it that are no family's (as _own writes them). The read may
+    have been told the BOM's package, so it is no witness for it: it only says which of the sheet's packages the land is."""
+    from .footprint_gen import dim
+    spec = spec if isinstance(spec, dict) else {}
+
+    def mm(k):
+        try:
+            return round(float(dim(spec[k])[1]), 3) if spec.get(k) else None
+        except (KeyError, TypeError, ValueError, IndexError):
+            return None
+    name = str(spec.get("name") or "")
+    text = name.replace("_", " ")
+    said = [w for _, _, w in mentions(text, diode=True)]
+    l, w = mm("body_length"), mm("body_width")
+    kind = {"qfn": "NL", "bga": "BGA", "qfp": "QFP"}.get(spec.get("package_type")) or \
+        next((k for k in (_read_kind(x, w) for x in said) if k), None)
+    pins = {spec["pin_count"]} if isinstance(spec.get("pin_count"), int) and not isinstance(spec["pin_count"], bool) else set()
+    m = re.search(r"(?<=[A-Za-z])-(\d{1,3})(?:-(\d{1,3}))?(?=[ -]|\Z)", text)   # 'SOIC-14-16': 16 places, two left out
+    if m and kind:
+        pins |= {int(m.group(1))} if not pins or m.group(2) else set()
+        pins |= {int(m.group(2))} if m.group(2) else set()
+    if pins and spec.get("exposed_pad"):
+        pins |= {max(pins) + 1}
+    return {"kind": kind, "pins": sorted(pins), "body": [w, l] if w and l else None, "span": mm("lead_span"),
+            "ep": bool(spec.get("exposed_pad")), "own": sorted({o for o in map(_own, said) if o}), "name": name}
+
+
+def _own(w):
+    """A mention that is no family's as one word: 'SOT23-5', 'SC-82AB', 'LFPAK56'; None for a family or a bare 'SOT-23'."""
+    if w[0] == "name":
+        return w[1]
+    if w[0] == "count":
+        return f"{w[1]}-{w[2]}" if w[2] else None
+    return w[1] if w[0] == "other" and not _FAM.fullmatch(w[1]) else None
+
+
+def _read_kind(w, width=None):
+    """The outline kind of a mention ('SO', 'TSSOP', 'MSOP', 'QFP', 'NL', 'BGA' ...), or None for a named package."""
+    width = min(x for x in w[3] if x) if len(w) > 3 and w[3] else width
+    if w[0] == "ic":
+        return _kind(w[1], width)
+    m = _FAM.fullmatch(w[1]) if w[0] == "other" else None
+    if not m:
+        return None
+    base = next((f for f in sorted(_WIDE, key=len, reverse=True) if m.group(2).endswith(f)), None)
+    return _WIDE[base] if base else _kind(next(f for f in _BASES if m.group(2).endswith(f)), width)
+
+
+def _family(w):
+    """The family word of a mention as printed ('SOIC', 'SOP', 'VQFN'), lead count apart; None for a named package."""
+    m = _FAM.fullmatch(w[1]) if w[0] == "other" else None
+    return w[1] if w[0] == "ic" else m.group(2) if m else None
+
+
+def _pad_said(w, line):
+    """Does a leaded family's mention say there is a pad under it (HTSSOP, eLQFP, MSOP-16-EP, 'exposed pad' beside it)?"""
+    m = _FAM.fullmatch(w[1]) if w[0] == "other" else None
+    return bool(m and (re.match(r"[HE](?=[A-Z])", m.group(2)) or m.group(4))) or bool(_WORDS_EP.search(line))
+
+
+def _same_body(body, shape):
+    """Is a printed body the read's? True, False, or None when one of the two is not known."""
+    have = shape.get("body")
+    if not body or not have:
+        return None
+    near = lambda p, q, t=0.25: abs(p - q) <= t
+    if shape["kind"] == "DIP":                         # its holes follow from the lead count and the row spacing
+        return near(min(x for x in body if x), min(have), 1.5)
+    if body[1] is None:
+        return any(near(body[0], h) for h in have)
+    if all(near(x, y) for x, y in zip(sorted(body), sorted(have))):
+        return True
+    span = shape.get("span")                           # TI prints the length and the span over the leads
+    return bool(span and shape["kind"] in _LEADED and any(near(p, have[1]) and near(q, span, 0.45)
+                                                          for p, q in (body, body[::-1])))
+
+
+def judge_read(w, shape, line="", sheet=()):
+    """'yes', 'no' or 'open' (nothing tells the size or pad variants of that name apart) for one mention against the
+    package a read found (read_shape). sheet: every (line, mention) of the PDF, for what the mention leaves out."""
+    own = _own(w)
+    if own or w[0] == "count":
+        if own in shape["own"]:
+            return "yes"
+        return "open" if w[0] == "count" and not w[2] and any(o.startswith(w[1] + "-") for o in shape["own"]) else "no"
+    width = shape["body"] and min(shape["body"])
+    kind, want, n = _read_kind(w, width), shape["kind"], w[2] if len(w) > 2 else None
+    if not kind or not want or kind != want and {kind, want} != {"SSOP", "QSOP"}:
+        return "no"
+    if n and shape["pins"] and n not in shape["pins"]:
+        return "no"
+    fam = _family(w)
+    kin = [(ln, x) for ln, x in sheet if _family(x) == fam and (not x[2] or not shape["pins"] or x[2] in shape["pins"])]
+    if not n:                                          # its lead count where the sheet prints that name with one only
+        counts = {x[2] for _, x in sheet if _family(x) == fam and x[2]}
+        n = counts.pop() if len(counts) == 1 else None
+        if n and shape["pins"] and n not in shape["pins"]:
+            return "no"
+    same = _same_body(w[3], shape)
+    if same is None:
+        got = {_same_body(x[3], shape) for _, x in kin} - {None}
+        if got == {False}:
+            return "no"
+        codes = {c for ln, x in kin for m in _TI_ROW.finditer(ln) for c in m.groups() if c}
+        same = True if got == {True} else None if got or len(codes) > 1 or kind == "SO" else True
+    if same is False:
+        return "no"
+    if kind in _LEADED:                                # a pad under a leaded body is another land of the same name
+        said = _pad_said(w, line)
+        if said and not shape["ep"]:
+            return "no"
+        if not said and not shape["ep"] and any(_pad_said(x, ln) for ln, x in kin):
+            return "open"                              # Linear's order table: MS and MSE are both '16-Lead Plastic MSOP'
+        if shape["ep"] != said and not (shape["ep"] and all(_pad_said(x, ln) or _family(x) == fam for ln, x in kin)
+                                        and any(_WORDS_EP.search(ln) for ln, _ in kin)):
+            return "open"
+    return "yes" if same and (n or not shape["pins"]) else "open"
+
+
+def _continues(token, mpn, line):
+    """Is a longer number printed on a line this part number with more ordering code after its package's: a reel or
+    lead-free code behind the package code the line itself prints ('TPS26600PWPR ... HTSSOP (PWP) | 16'), anything after a
+    dash, slash or bracket, ADI's lead-free Z, digits after a letter code ('CY14U256LA-BA' + '35XI')? A bare letter may be
+    another package (BC847B + W, LM2576 + T) and never is."""
+    t, m = token.upper(), str(mpn or "").strip().upper()
+    if len(m) < 5 or not re.search(r"\d", m) or not t.startswith(m) or t == m:
+        return False
+    rest = t[len(m):]
+    if rest[0] in "-/#,.(+":
+        return True
+    if rest[0].isdigit():
+        return m[-1].isalpha() and len(m) >= 8
+    if rest[0] == "Z" and re.match(r"AD[A-Z]{0,3}\d", m) and m[-1].isalpha():
+        return rest == "Z" or rest[1] in "-#"
+    return bool(_REEL_TAIL.fullmatch(rest)) and any(c and m.endswith(c) and not m[:-len(c)].endswith(c[0] * 2)
+                                                    for x in _TI_ROW.finditer(line) for c in x.groups())
+
+
+def _ordered(texts, mpn):
+    """The sheet's lines that print a longer number of this part: (those _continues() takes for it, those with a letter
+    code after it) as [(page, line)]. The second say a package only for a base number, when all of them say the same."""
+    m = str(mpn or "").strip().upper()
+    more, family = [], []
+    for i, t in enumerate(texts, 1):
+        for line in t.splitlines():
+            if len(m) < 5 or m not in line.upper():
+                continue
+            toks = [x.group() for x in _TOKEN.finditer(line)]
+            if any(_continues(x, m, line) for x in toks):
+                more.append((i, line))
+            elif any(x.upper().startswith(m) and re.match(r"[A-Z]", x.upper()[len(m):]) for x in toks):
+                family.append((i, line))
+    return more, family
+
+
+def _legend(texts, mpn):
+    """The package an ordering key's legend gives this number: 'SS = JEDEC SOIC / X = TSSOP / MA = UDFN' read against the
+    option field after the number's dash (AT24CS01-MAHM), or NXP's '64-pin LQFP (LH) / 80-pin LQFP (LK)' against its last
+    letters before the speed (MKL24Z32VLK4). Two codes or more must be listed, and one fit. -> [(page, line)]"""
+    last = re.search(r"\d([A-Z]{3,4})\d{1,2}$", str(mpn or "").strip().upper())
+    if last:
+        ents = {}
+        for i, t in enumerate(texts, 1):
+            for line in t.splitlines():
+                m = re.fullmatch(r"\W*\d{1,3}[ -]?(?:pin|lead|ball) [A-Za-z]+ \(([A-Z]{2})\)\s*", line)
+                if m and mentions(line):
+                    ents.setdefault(m.group(1), (i, line))
+        if len(ents) > 1 and last.group(1)[-2:] in ents:
+            return [ents[last.group(1)[-2:]]]
+    tail = re.search(r"-([A-Z][A-Z0-9]*)$", str(mpn or "").strip().upper())
+    if not tail:
+        return []
+    for i, t in enumerate(texts, 1):
+        ents = [(m.group(1), line) for line in t.splitlines() for m in [re.match(r"\s*([A-Z0-9]{1,4})\s?=\s?(?=\S)", line)]
+                if m and _HINT.search(line) and mentions(line)]
+        fit = [e for e in ents if tail.group(1).startswith(e[0])]
+        fit = [e for e in fit if len(e[0]) == max(len(x[0]) for x in fit)]
+        if len({e[0] for e in ents}) > 1 and len(fit) == 1:
+            return [(i, fit[0][1])]
+    return []
+
+
+def _headed(texts, mpn):
+    """The drawing a maker's package code heads ('DHC Package' / '16-Lead Plastic DFN (5mm x 3mm)', Linear's sheets), when
+    this part number ends in that code (LTC4060EDHC) and in no longer one that heads another drawing. -> ([(page, line)],
+    [the lines under the other codes])"""
+    m = str(mpn or "").strip().upper()
+    got, rest = [], []
+    for i, t in enumerate(texts, 1):
+        lines = t.splitlines()
+        for k, line in enumerate(lines[:-1]):
+            h = re.fullmatch(r"\s*([A-Z][A-Z0-9]{1,3}) (?:Package|PACKAGE)\s*", line)
+            if h and m.endswith(h.group(1)) and len(m) - len(h.group(1)) >= 5:
+                got.append((len(h.group(1)), i, lines[k + 1]))
+            elif h:
+                rest.append(lines[k + 1])
+    most = max((x[0] for x in got), default=0)
+    return [(i, line) for n, i, line in got if n == most], rest + [line for n, _, line in got if n < most]
+
+
+def confirms_read(texts, mpn, shape, whole=True, facts=None, diode=False):
+    """(True, how) when the text of the part's datasheet ties this part number to the package the read found (read_shape),
+    or names no other package for it at all; else (False, why). A row wins: a line that prints the number, or the number
+    with more ordering code after it (_continues), the ordering table's own cells (facts: ds_route.ordering_facts), an
+    ordering key's legend. Every row must say this package. Without one: the sheet covers this package only."""
+    if not shape or not (shape.get("kind") or shape.get("own")):
+        return False, "the read gives its package no name to look for"
+    mpn = re.sub(r"(?<=\w{5})\(.*$", "", str(mpn or "").strip())   # Toshiba's 'TLP291(GB-TP,SE': rank and reel in brackets
+    diode = diode or any(o.startswith("D_") for o in shape.get("own") or ())
+    texts = [norm_line(t) for t in texts or ()]
+    found = scan(texts, mpn, diode)
+    if not found["text"]:
+        return False, "the PDF has no text to read"
+    sheet = [(ln, w) for _, ln, w in found["every"]]
+    more, family = _ordered(texts, mpn)
+    look = lambda lines: [(p, ln, w, judge_read(w, shape, ln, sheet)) for p, ln in lines for _, _, w in mentions(ln, diode)]
+    rows = [(p, ln, w, "open" if x == "yes" and ln in found["beside"] else x) for p, ln, w in found["rows"]
+            for x in [judge_read(w, shape, ln, sheet)]]
+    rows += look(more) + look(_legend(texts, mpn))
+    mine, theirs = _headed(texts, mpn)
+    for p, ln, w, x in look(mine):                     # a drawing's own heading leaves nothing for the sheet to add
+        if x == "open" and judge_read(w, shape, ln) == "yes":
+            x = "yes"
+        elif x != "no" and shape["ep"] and shape["kind"] in _LEADED and not _pad_said(w, ln) and any(
+                _family(v) == _family(w) and _pad_said(v, l2) for l2 in theirs for _, _, v in mentions(l2, diode)):
+            x = "no"                                   # the other drawing of that name is the one with the pad
+        rows.append((p, ln, w, x))
+    if facts and facts.get("package") and (names_this(str(facts.get("part")), _forms(mpn)) or any(
+            _continues(str(facts.get("part")), mpn, f"({facts.get('code')}) | {facts['pins']}") for _ in [0])):
+        rows += look([(facts["page"], f"{facts['package']} ({facts.get('code') or '-'}) | {facts['pins']}")])
+    if not found["named"] and not more and not rows:
+        return False, "the PDF does not print this part number"
+    base = look(family) if found["named"] and not rows else []
+    said = lambda v, k: ", ".join(sorted({_say(w) for _, _, w, x in v if x == k})[:4])
+    if any(x[3] == "no" for x in rows):
+        return False, f"the PDF names {said(rows, 'no')} on a line with this part number"
+    yes = next((x for x in rows if x[3] == "yes"), None)
+    if not yes and base and all(x[3] == "yes" for x in base):
+        yes = base[0]                                  # a base number: every number ordered under it has this package
+    if yes:
+        return True, f"page {yes[0]} lists it with that package ({' '.join(yes[1].split())[:WHERE]!r})"
+    if not whole:
+        return False, "only a part of this long PDF was read, and no line of it names the part's package"
+    every = []                                         # (a 'Related parts' table at the end names other parts' packages)
+    for i, t in enumerate(texts, 1):
+        lines = t.splitlines()
+        cut = next((k for k, ln in enumerate(lines) if _RELATED.match(ln)), len(lines))
+        every += look([(i, ln) for ln in lines[:cut] if _HINT.search(ln)])
+    ours = [x for x in every if x[3] != "no"]
+    front = [x for x in ours if x[0] == 1 and (any(x[2][2:4]) or _own(x[2]))]
+    # (a soldering note's bare 'SSOP, SON', a thermal note's 'TO-220': no package of this part, when the front page names
+    # this one with its lead count or body, and none of theirs)
+    other = [x for x in every if x[3] == "no" and not (front and shape["kind"] and x[0] > 1 and not any(x[2][2:4]))]
+    if any(x[3] == "no" for x in base) or other:
+        return False, f"the PDF names {said(base + other, 'no')} and does not say which package this part has"
+    codes = {c for _, ln, _, _ in ours for m in _TI_ROW.finditer(ln) for c in m.groups() if c}
+    if len(codes) > 1 and any(x[3] == "open" for x in ours):
+        return False, f"the PDF gives that package name to several outlines ({', '.join(sorted(codes)[:4])}) and does not say which this part has"
+    if ours:
+        return True, f"it prints this part number and names this package only (page {ours[0][0]})"
+    return False, "the PDF names no package"
+
+
+def names_read(texts, shape):
+    """Do a part search's own package fields (texts) name the package the read found, lead count and, for a no-lead or
+    chip-scale outline, body included? True, False when one names another, None when they do not say."""
+    got = []
+    for t in texts:
+        t = norm_line(t)
+        ws = [w for _, _, w in mentions(t, True)]
+        js = [judge_read(w, shape, t) for w in ws]
+        js = ["open" if j == "yes" and _same_body(w[3] if len(w) > 3 else None, shape) is None and
+              _read_kind(w) in ("NL", "BGA", "LGA", "SO") else j for w, j in zip(ws, js)]
+        if js:
+            got.append("yes" if "yes" in js else "open" if "open" in js else "no")
+    return False if "no" in got else True if "yes" in got else None

@@ -12,8 +12,10 @@ find their datasheets. You can set up one, two or all three.
 its package (a Footprint cell, or a size in the description), ecadlib does not take the BOM's word for the package
 by itself: real BOMs name the wrong one often enough (a SOD-123 diode listed as SOD-323, a 1206 fuse on an 0603
 land). Such a part is released without a key only when the part number itself carries the size or package code
-(`RC0603FR-0710KL`, `TPS54331DR`) or KiCad's library has the part with its own footprint. Otherwise it is held with
-"only this BOM says which package ... has". With a DigiKey or Mouser key the part is released when the listing names
+(`RC0603FR-0710KL`, `TPS54331DR`), KiCad's library has the part with its own footprint, or the text of the part's own
+datasheet lists that part number with the package built (or names no other package). Otherwise it is held with
+"only this BOM says which package ... has". That goes for a land drawn from the datasheet too: a datasheet of several
+packages does not say by itself which one your part number is. With a DigiKey or Mouser key the part is released when the listing names
 the same package; when the listing names another one, or none ecadlib can compare, the part stays held and the
 reason says so. Either way you can compare the land with the datasheet and release the part in `ecadlib review`,
 or pick the footprint yourself. Lines with no part number (`10k 0603`) are not affected.
