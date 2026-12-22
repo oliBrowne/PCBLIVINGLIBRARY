@@ -1847,8 +1847,11 @@ class Run:
         url = str(row.get("src_datasheet") or "").strip()
         if url.startswith(("http://", "https://")) and not row.get("src_several"):   # the part search's link (not a
             src = _desc_label({"src": row["src_datasheet_from"]}) if row.get("src_datasheet_from") else "part search"   # clone's)
+            if st["found"].get("datasheet_other_maker"):       # 2026-12-21: 35 of 998 parts carried another maker's
+                st["found"].pop("datasheet", None)             # datasheet though the search had given the right one
             st["found"].setdefault("datasheet", (url, "the part search" if src == "part search" else
                                                   f"{src} part data {lc if src == 'LCSC/JLCPCB' else ''}".strip()))
+        st["found"].pop("datasheet_other_maker", None)
         if row.get("src_manufacturer"):        # the maker a part search lists for this exact MPN (one maker only: an MPN
             src = _desc_label({"src": row.get("src_manufacturer_from", "")})       # sold by clones too fills nothing)
             st["found"].setdefault("manufacturer", (row["src_manufacturer"],
@@ -1973,6 +1976,14 @@ class Run:
             if str(props.get("Datasheet", "")).startswith("http"):
                 st["found"].setdefault("datasheet", (props["Datasheet"], f"KiCad symbol {sym_ref}"))
                 maker = P.maker_from_url(props["Datasheet"])
+                theirs = str(ln.get("manufacturer") or row.get("src_manufacturer") or "").strip()
+                if maker and P.maker_key(theirs) and not P.same_maker(theirs, maker) \
+                        and st["found"]["datasheet"][0] == props["Datasheet"]:
+                    # KiCad draws BAV99 from Nexperia's sheet; this BAV99LT1G is onsemi's: another maker's document,
+                    # kept only until the part search's own link for this part is asked (_finish_found)
+                    st["found"]["datasheet"] = (props["Datasheet"], f"KiCad symbol {sym_ref}: a datasheet by "
+                                                                    f"{maker}, not {theirs[:60]}")
+                    st["found"]["datasheet_other_maker"] = True
                 st["sym_maker"] = maker or ""                  # whose part KiCad drew (its Footprint is that maker's)
                 # the symbol named after this very part (its MPN, or that plus a packing code) links its maker's
                 # datasheet: www.ti.com for NE555D. A wildcard or near name can be another maker's part: not used.

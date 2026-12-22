@@ -7,6 +7,12 @@ a minor release may change command-line options and file formats.
 
 ## [Unreleased]
 
+### Fixed
+
+- A part drawn from a KiCad symbol of another maker's version (onsemi's BAV99LT1G on KiCad's BAV99, which links
+  Nexperia's datasheet) now carries its own maker's datasheet link from the part search, not the other maker's. When no
+  search gives one, the link says whose datasheet it is.
+
 ## [0.4.2] - 2026-12-21
 
 The first release since 0.4.1, with four weeks of work from `main` (150 changes merged, PRs #281 to #441). It is
