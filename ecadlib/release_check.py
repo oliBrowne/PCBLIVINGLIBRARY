@@ -32,7 +32,7 @@ import argparse, csv, datetime, json, re, sys, unicodedata
 from pathlib import Path
 
 from . import altium_lib as AL, footprint_check as FC, footprint_rules as FR
-from . import sheetsafe as SS
+from . import holds as HL, sheetsafe as SS
 from .fsutil import write_text_atomic
 from .holds import CHANGE_HOLD     # "change control:": a held change no release check or --allow clears (`part approve`)
 
@@ -413,6 +413,9 @@ def clear_doubts(entry, src, halves):
     what that half had before from a plan item or its librarian_state entry (`verify`, and the older ecadlib's review
     notes). An EasyEDA note goes once neither half comes from EasyEDA. -> the notes dropped."""
     def gone(note):
+        m = HL.ASSISTANT_PICK.match(str(note))
+        if m:                                  # the pick this one replaces, or the same one, now a person's
+            return m.group(1) in halves
         d = _doubt(note)
         if not d:
             return False
