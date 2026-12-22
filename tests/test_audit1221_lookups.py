@@ -50,6 +50,7 @@ def test_the_symbol_is_the_kind_only_the_part_search_names(tmp_path, monkeypatch
         ("D3", "5V1", "SOD-123", "onsemi", "XD3", "", "DIODE ZENER 5.1V 500MW SOD123", "SOD-123"): "D_Zener",
         ("D4", "", "SOD-123", "onsemi", "XD4", "", "DIODE STANDARD 100V 150MA SOD123", "SOD-123"): "D",
         ("D5", "GREEN", "0603", "Lite-On", "XD5", "", "LED GREEN CLEAR 0603 SMD", C06): "LED",
+        ("D6", "", "0603", "Kingbright", "XD6", "", "LED YLW-GRN 0603 SMD", C06): "LED",                 # one colour
         ("F1", "500mA", "Fuse:Fuse_1206_3216Metric", "Littelfuse", "XF1", "", "PTC RESET FUSE 6V 500MA 1206", C12): "Polyfuse",
         ("F2", "500mA", "Fuse:Fuse_1206_3216Metric", "Littelfuse", "XF2", "", "FUSE BRD MNT 500MA 63VAC 63VDC", C12): "Fuse",
         ("R1", "10k", "0603", "Yageo", "XR1", "", "RES 10K OHM 1% 1/10W 0603", C06): "R_US",
@@ -75,7 +76,11 @@ def test_a_part_the_part_search_calls_another_kind_is_not_released(tmp_path, mon
         ("D9", "5V", "SOD-323", "Nexperia", "XA9", "", "TVS DIODE 5VWM 14VC SOD323", "SOD-323"),   # one way or both?
         ("D10", "", "SOD-123", "onsemi", "XA10", "Zener diode", "DIODE SCHOTTKY 40V 1A SOD123", "SOD-123"),
         ("D11", "", "LED_SMD:LED_0603_1608Metric", "Lite-On", "XA11", "", "LED GREEN CLEAR 0603 R/A SMD", C06),
-        ("F12", "", "Fuse:Fuse_1812_4532Metric", "Littelfuse", "XA12", "", "GDT 90V 5000A 2 POLE SMD", "1812 (4532 Metric)")]
+        ("F12", "", "Fuse:Fuse_1812_4532Metric", "Littelfuse", "XA12", "", "GDT 90V 5000A 2 POLE SMD", "1812 (4532 Metric)"),
+        ("D14", "", "0603", "Kingbright", "XA14", "", "LED GRN/RED CLEAR 0603 SMD", C06),                 # two LEDs
+        ("D15", "", "LED_SMD:LED_1206_3216Metric", "Kingbright", "XA15", "", "LED RED CLEAR 4SMD", C12),    # four pads
+        ("D16", "", "LED_SMD:LED_1206_3216Metric", "Vishay", "XA16", "", "SENSOR PHOTODIODE 940NM 1206", C12),
+        ("L17", "", "1206", "Johanson", "XA17", "", "RF ANT 2.4GHZ CHIP SOLDER SMD", C12)]
     got = _run(tmp_path, monkeypatch, lines)
     assert {m for m, i in got.items() if i["status"] == "ready"} == set()
     assert "names a varistor: check which part" in " ".join(got["XA5"]["hold_reasons"])

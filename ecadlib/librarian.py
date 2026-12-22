@@ -1670,7 +1670,9 @@ LISTED_KIND = {k: re.compile(rf"(?i)(?<![A-Za-z])(?:{rx})(?![A-Za-z])") for k, r
     ("thermistor", r"thermistors?|NTC|therm(?= [NP]TC)"), ("potentiometer", r"trimmers?|potentiometers?|pot(?= \d)"),
     ("crystal", r"crystals?|xtals?(?! osc)|resonators?|ceramic res"), ("oscillator", r"oscillators?|osc"),
     ("common-mode choke", r"common[ -]mode|CMC"), ("filter", r"filters?"), ("transformer", r"transformers?|xfmr|balun"),
-    ("transistor", r"transistors?|mosfets?|trans(?= (?:NPN|PNP))"), ("gas discharge tube", r"gas discharge|GDTs?"))}
+    ("transistor", r"transistors?|mosfets?|trans(?= (?:NPN|PNP))"), ("gas discharge tube", r"gas discharge|GDTs?"),
+    ("light sensor", r"photo[ -]?(?:diodes?|transistors?|sensors?)|sensor (?:opt|photo)\w*"),
+    ("radio part", r"attenuators?|couplers?|diplexers?|splitters?|antennas?|RF ANT"), ("test point", r"test ?points?"))}
 DRAWN_KIND = {"R": "resistor", "R_US": "resistor", "C": "capacitor", "C_Polarized": "capacitor", "L": "inductor",
               "FerriteBead": "inductor", "LED": "LED", "Fuse": "fuse", "Polyfuse": "fuse", "Varistor": "varistor",
               "Thermistor_NTC": "thermistor", "Thermistor_PTC": "thermistor", "Crystal": "crystal",
