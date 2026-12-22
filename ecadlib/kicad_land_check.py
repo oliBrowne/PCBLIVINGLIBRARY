@@ -1,0 +1,47 @@
+"""A KiCad footprint taken by its name, held against the maker's own drawing before the part is released.
+
+KiCad's symbol names a footprint, or the BOM or the part search names a package KiCad has one for, and until 2026-12-22
+that name was all that was looked at: the pads themselves were never compared with the datasheet (Oliver 2026-12-22: that
+comparison comes first). The comparison is drawing_check's; this module says which footprints are asked about and what
+an answer means for the release:
+
+- the pads are the maker's printed copper, or every lead of the maker's drawing lies on its pad: released;
+- a lead off its pad, another number of pads, a thermal pad only one of them has: held;
+- the maker prints its own copper, the pads are not that, and the leads could not be shown to fit: held;
+- nothing to compare (no key, no PDF, a datasheet that draws neither): released as before, with a warning that says the
+  pads were not compared. KiCad's footprints were right on 89 of the 92 compared by hand, and a missing drawing is no
+  sign against one."""
+import re
+
+CHIP = re.compile(r"_(?:01005|0201|0402|0603|0805|1008|1206|1210|1808|1812|2010|2512)_\d{4}Metric")
+NO_PART = ("TestPoint", "Fiducial", "MountingHole", "NetTie", "Jumper", "Symbol")   # KiCad libraries of bare copper
+HELD, NOTED, FITS = "held", "not compared", "fits"
+
+
+def applies(st):
+    """Is this part's footprint a KiCad one that stands for a maker's package? Not a chip resistor / capacitor land
+    (sized by its EIA code; the maker's sheet gives a range of lands) and not bare copper (a test point). Not a part
+    already held: its drawing is read when nothing else is left to settle."""
+    src = str((st.get("footprint") or {}).get("source") or "")
+    if not src.startswith("kicad:") or not st.get("symbol") or st.get("verify"):
+        return False
+    lib, _, name = src[len("kicad:"):].rpartition(":")
+    return lib not in NO_PART and not CHIP.search(name)
+
+
+def judge(verdict, land):
+    """drawing_check.verdict's answer -> (HELD | NOTED | FITS, what to say)."""
+    v = verdict or {}
+    s, why = v.get("status"), "; ".join(str(w) for w in v.get("why") or ())[:300]
+    page = f" (datasheet page {v['page']})" if v.get("page") else ""
+    if s == "maker":
+        return FITS, f"{land}: its pads are the maker's printed land{page}"
+    if s == "leads":
+        return FITS, f"{land}: every lead of the maker's drawing lies on its pad{page}"
+    if s == "waiting":
+        return HELD, f"footprint: KiCad's {land} is not yet compared with the maker's drawing: {why}"
+    if s == "differs" or s == "unproven" and v.get("land") == "differs":
+        return HELD, f"footprint: KiCad's {land} does not fit the maker's drawing{page}: {why or 'its pads differ'}"
+    if s in ("unproven", "none"):
+        return NOTED, f"pads: KiCad's {land} was not compared with the maker's drawing: {why or 'no drawing'}"
+    return HELD, f"footprint: KiCad's {land} could not be compared with the maker's drawing: unknown answer {s!r}"
