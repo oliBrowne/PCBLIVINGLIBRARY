@@ -173,6 +173,19 @@ def test_two_columns_for_one_field_that_disagree_hold_the_line(tmp_path):
     assert [v[0] for v in _plan(tmp_path, text).values()] == ["ready"] * 3
     lines, _ = _read(tmp_path, "Designator,Value,Value 2,Footprint\nU1,LM358,LM358DR,SOIC-8\n")
     assert not lines[0].get("bom_hold"), lines
+    # real files (246 lines were held for these): the second column says the same another way, or nothing about the land;
+    # WEBENCH's attributes are two fields; and two that do clash, from f16847a254 and 358b15c327
+    same = [("SOP65P490X110-8N", "VSSOP-8 Texas Instruments"), ("Capacitor_SMD:C_0402_1005Metric", "402"), ("DM3CS-SF", "None"),
+            ("USB_C_Receptacle_HRO_TYPE-C-31-M-12", "SMD"), ("QFN50P500X500X100-33N-D", "VQFN-32-EP(5x5)"), ("SOT-23-6", "SOT-23-6L"),
+            ("SOT-23", "SMD,2.9x1.3mm"), ("SOIC127P600X175-8N", "SOIC127P600X175-8L"), ("PinHeader_1x02_P2.54mm_Vertical", "-")]
+    clash = [("Inductor_SMD:L_0402_1005Metric", "SMD,4.5x4.1mm"), ("D_SOD-123", "SMA(DO-214AC)"), ("201", "0402"), ("SOIC-8", "SOT-23")]
+    for a, b in same + clash:
+        lines, _ = _read(tmp_path, f"Designator,Value,Package,PACKAGE\nX1,abc,{a},\"{b}\"\n")
+        assert bool(lines[0].get("bom_hold")) == ((a, b) in clash), (a, b, lines)
+    lines, _ = _read(tmp_path, "Part,Attribute 1 Value,Attribute 2 Value\nGRM188R71H104KA93D,100nF,0.28Ohm\nRC0603FR-0710KL,10k,1%\n")
+    assert not any(l.get("bom_hold") for l in lines), lines
+    lines, _ = _read(tmp_path, "Qty,Value,Device,Package,Parts,VALUE\n1,AP2112K-3.3V,AP2112K-3.3V,SOT23-5,VREG,3.3V\n1,100R,R,0603,R1,33R\n")
+    assert [bool(l.get("bom_hold")) for l in lines] == [False, True], lines
     (tmp_path / "b.csv").write_text("Designator,Old Value,New Value,Footprint\nR1,10k,47k,0603\n", encoding="utf-8")
     lines, _ = BT.read_bom(tmp_path / "b.csv", columns={"value": "New Value"})
     assert (lines[0]["value"], lines[0].get("bom_hold")) == ("47k", None), lines

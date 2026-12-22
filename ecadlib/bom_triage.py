@@ -1521,7 +1521,7 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
                                                                   # only one row has is no evidence of a shift)
     used = {*col.values(), *([side] if side is not None else [])}
     others = _other_columns(df, headers, used)                    # Color / Tolerance / Voltage ...: kept on the line
-    twins = {f: _twins(headers, col[f], f == "value") + ([comment] if f == "value" and comment is not None else [])
+    twins = {f: _twins(headers, col[f], f) + ([comment] if f == "value" and comment is not None else [])
              for f in ("value", "footprint") if f in col and f not in (columns or {})}
     unread = others + [j for j, h in enumerate(headers) if j not in used and j not in others and h
                        and not _hnorm(h) and "<" not in h]         # a header in another script ('料号'): looked at for
@@ -2420,30 +2420,44 @@ _WHICH_ONE = re.compile(r"\b(?:old|new|original|orig|previous|prev|former|was|no
                         r"1st|2nd|rev(?:ision)?(?: (?:[a-z]|\d+))?|\d)\b")
 
 
-def _twins(headers, j, alone=False):
-    """The columns that give the same field as column j: under the same header, or under one that only an 'old', 'new',
-    'Rev B' or a number tells apart from it (alone: or is nothing but that, 'Was' beside 'Value')."""
+def _twins(headers, j, field):
+    """The columns that give the same field as column j: under the same header, or under that field's own name with an
+    'old', 'new', 'Rev B' or a number to tell it apart (for the Value also one that is nothing but that: 'Was'). WEBENCH's
+    'Attribute 1 Value' (100nF) and 'Attribute 2 Value' (its 0.28 Ohm) are two fields."""
     words = [re.sub(r"(?<=[a-z])(?=\d+$)", " ", _hnorm(h)) for h in headers]
     bare = [" ".join(_WHICH_ONE.sub(" ", w).split()) for w in words]
     return [i for i, w in enumerate(words) if i != j and w and (
-        w == words[j] or bare[i] == bare[j] and bare[i] or alone and not bare[i])]
+        w == words[j] or bare[i] == bare[j] and _FIELD_OF.get(bare[i]) == field or field == "value" and not bare[i])]
 
 
 def _twin_differs(field, cell, other, header):
     """The cells of two columns of one field (_twins) name two values or two footprints. A bare number under 'Rev B' or
     'Now' may be a count, so there only a value with its unit says so."""
-    if not cell or not other or cell.casefold() == other.casefold():
+    if not cell or placeholder_mpn(other) or cell.casefold() == other.casefold():
         return False
     if field == "footprint":
-        from .altium_export import lands_differ
-        return bool(lands_differ(cell, other))
+        return _packages_clash(cell, other)
     if _norm(header) == "comment":                                # Altium: Value 2.2uF, Comment 0.1uF ('28015d7876': the
         return bool(_VALUE_ONLY.fullmatch(other.strip())) and _values_differ(cell, other)     # drawing shows the Comment)
     a, b = parse_value(cell), parse_value(other)
-    if a is None or b is None:                                    # names: 'LM358' and 'LM358DR' are one
-        a, b = (re.sub(r"[\W_]+", "", x).casefold() for x in (cell, other))
-        return not (a.startswith(b) or b.startswith(a)) and "val" in _hnorm(header)
+    if a is None or b is None:                                    # names: 'LM358' and 'LM358DR', or 'AP2112K-3.3V' and
+        a, b = (re.sub(r"[\W_]+", "", x).casefold() for x in (cell, other))      # '3.3V', are no two parts
+        return not (a in b or b in a) and "val" in _hnorm(header)
     return _values_differ(cell, other) and ("val" in _hnorm(header) or bool(re.search(r"[^\W\d_]", other)))
+
+
+def _packages_clash(a, b):
+    """Two footprint cells of one line name two packages for sure: two the tool knows, or a chip size and a body in mm that
+    is no chip's ('L_0402_1005Metric' and 'SMD,4.5x4.1mm'). Most second columns say the same another way or nothing
+    ('SOP65P490X110-8N' and 'VSSOP-8 Texas Instruments', 'C_0402_1005Metric' and Excel's 402, 'SMD', 'None')."""
+    from . import stdparts as SP
+    from .altium_export import _distributor_alias, _land_canon, lands_differ
+    a, b = (re.sub(r"^(\d{3})$", r"0\1", str(x).split(":")[-1].strip()) for x in (a, b))
+    x, y = (package_of(_land_canon(_distributor_alias(t))) or SP._chip_dims(t) or
+            ("mm" if re.search(r"\d\s*[x\u00d7*]\s*[A-Z]?\d+(?:\.\d+)?\s*mm", t, re.I) else "") for t in (a, b))
+    if "mm" in (x, y):
+        return bool(re.fullmatch(r"\d{4}", x if y == "mm" else y))
+    return bool(x and y) and not x.startswith(y) and not y.startswith(x) and lands_differ(a, b)
 
 
 def _shared_cells(df, columns, vj):
