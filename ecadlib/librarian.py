@@ -5275,12 +5275,13 @@ def no_centre_pad_table(v, data):
     drawn with no centre pad (no_centre_pad_land): 'agreed' stands only when the agreeing table's page(s) print no pad
     row (pad_row_printed; review 2026-12-09, LOW 5); with no agreeing table no pinout drawing may confirm it (doubt:
     whether the drawing has a pad is not checked) -> the verdict to go on with."""
-    from . import pin_text as PT
+    from . import pin_text as PT, pin_sources as PS
     if v.get("status") != "agreed":
         return dict(v, doubt=True)
     try:
         texts = PT.page_texts(data)
-        pages = [v["page"], v["page"] + 1]           # the next page too: a table's pad row carried over to it
+        pages = sorted(set(PS._pages(v)))            # every page of the table, and the next one: a pad row carried over to it
+        pages.append(pages[-1] + 1)
         hit = next((pg for pg in pages if pad_row_printed(texts.get(pg))), None)
     except Exception as e:                            # a check that breaks confirms nothing
         return {"status": "unchecked", "doubt": True, "why": f"the pad row check could not run ({type(e).__name__})"}
