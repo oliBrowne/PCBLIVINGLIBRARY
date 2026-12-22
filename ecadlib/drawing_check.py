@@ -11,8 +11,9 @@ separate look at the drawing, told nothing of what was read or built, copies eac
 
 What is taken from the footprint itself, not from the drawing: that it is drawn symmetrically about its middle where its
 own pads are, that evenly spaced pads in a row have one pitch, and that pads of one size have one size in the drawing.
-Pad numbers are not compared here (the pinout checks do that), only how many pads there are."""
+Which number sits on which pad is a question of its own: `numbers`."""
 import math
+import re
 
 TOL, TOL_IN = 0.015, 0.02   # mm between a printed pad size and the pads: roundings, of a drawing in mm / in inches
 PLACE = 0.015         # mm more before a distance between pads is called another (it carries the rounding of both); never to prove one
@@ -589,6 +590,97 @@ def _judge(pads, found, one):
     return best[0], best[1], best[2] and len(got) == len(mine) and all(g[0]["status"] == "agrees" for g in got)
 
 
+PIN_WORD = re.compile(r"^(?:#|pin|no\.?)\s*(?=\d)", re.I)
+
+
+def _row(pads, side):
+    """The pads along one side, in the drawing's order (left and right from the top, top and bottom from the left): those whose
+    outer edge is the land's on that side."""
+    ax, sign = {"left": (0, -1), "right": (0, 1), "top": (1, -1), "bottom": (1, 1)}[side]
+    edge = [sign * p["c"][ax] + p["s"][ax] / 2 for p in pads]
+    return [p["num"] for _, p in sorted(((p["c"][1 - ax], p) for p, e in zip(pads, edge) if e > max(edge) - .35), key=lambda q: q[0])]
+
+
+def _rows_match(have, said):
+    """(pads that carry the number the drawing says, pads that carry another), or None when the row has another count of pads.
+    "...": pads the drawing leaves out. Between two printed numbers that are as far apart as their pads ("1", two pads, "4") the
+    ones between are said too."""
+    if said.count("...") == 1:
+        i = said.index("...")
+        said = said[:i] + [""] * (len(have) - len(said) + 1) + said[i + 1:]
+    if len(said) != len(have) or "..." in said:
+        return None
+    said, at = list(said), [i for i, s in enumerate(said) if s.isdigit()]
+    for i, j in zip(at, at[1:]):
+        step = int(said[j]) - int(said[i])
+        if abs(step) == j - i:
+            for k in range(i + 1, j):
+                said[k] = said[k] or str(int(said[i]) + (k - i) * step // (j - i))
+    return sum(h == s for h, s in zip(have, said) if s), sum(h != s for h, s in zip(have, said) if s)
+
+
+def _numbers_in(pads, drawing, outline):
+    """One drawing's printed numbers against the pads' -> "match", "differs" or "open"."""
+    ours = {p["num"] for p in pads}
+    rows = {k: [PIN_WORD.sub("", str(n).strip()) for n in (drawing.get("pins") or {}).get(k) or ()] for k in ("left", "right", "top", "bottom")}
+    rows = {k: [n if n in ours or n == "..." or n.isdigit() else "" for n in r] for k, r in rows.items()}     # ("N": the last pin)
+    if outline and drawing.get("view") not in ("top", "bottom"):
+        return "open"
+    if outline and drawing["view"] == "bottom":       # seen from below: left and right change places
+        rows = {"left": rows["right"], "right": rows["left"], "top": rows["top"][::-1], "bottom": rows["bottom"][::-1]}
+    printed = {n for r in rows.values() for n in r if n and n != "..."}
+    if len(printed & ours) < 2 or len(printed & ours) * 2 < len(printed):      # (too few, or another numbering)
+        return "open"
+    dims, got, turned = in_mm(drawing), [], pads
+    corners = len(pads) == 4 and all(len(_row(pads, s)) == 2 for s in rows)
+    for k in range(4):
+        fits = (_long_way(turned, dims["dims"], rows) if corners else None) if outline else not _one(turned, dims["dims"], False, dims.get("tol", TOL))[0]
+        each = [_rows_match(_row(turned, s), r) for s, r in rows.items() if r]
+        if fits is not False and None not in each:
+            got.append((sum(e[0] for e in each), sum(e[1] for e in each), k % 2))
+        turned = [dict(p, c=(-p["c"][1], p["c"][0]), s=(p["s"][1], p["s"][0])) for p in turned]
+    if not got:
+        return "open"
+    if corners and len({g[2] for g in got}) > 1 and not _square(pads):   # which side is the long one is not said, and the same
+        return "open" if any(not g[1] for g in got) else "differs"       # numbers one pad further on are the land turned
+    if all(g[1] for g in got):
+        return "differs"
+    return "match" if any(not g[1] and g[0] >= len(pads) - 1 for g in got) else "open"     # (the last one left is no question)
+
+
+def _long_way(pads, dims, rows):
+    """Do the pads lie the way round the outline is drawn? None when it does not say. Leads that stand out beyond the body come out
+    on the sides that have the numbers, whatever view their span is printed in; terminals under it follow the body's long side."""
+    ext = [max(p["c"][ax] + p["s"][ax] / 2 for p in pads) - min(p["c"][ax] - p["s"][ax] / 2 for p in pads) for ax in (0, 1)]
+    body = [_range(dims, "body", a) for a in ("horizontal", "vertical")]
+    span = [r for r in (_range(dims, "lead_span", a) for a in ("horizontal", "vertical")) if r]
+    if not all(body):
+        return None
+    if len(span) == 1 and span[0][0] > max(b[1] for b in body) + .5:
+        long = 1 if rows["top"] or rows["bottom"] else 0
+        if (rows["top"] or rows["bottom"]) and (rows["left"] or rows["right"]) or min(ext) > span[0][0] - .2:
+            return None
+        return ext[long] > span[0][0] - .2
+    if abs(sum(body[0]) - sum(body[1])) < .4 or abs(ext[0] - ext[1]) < .2:
+        return None
+    return (ext[0] > ext[1]) == (sum(body[0]) > sum(body[1]))
+
+
+def _square(pads):
+    """Is a land of four corner pads the same after a quarter turn?"""
+    quarter = [((-p["c"][1], p["c"][0]), (p["s"][1], p["s"][0])) for p in pads]
+    return all(any(all(abs(a - b) <= TOL for a, b in zip((*p["c"], *p["s"]), (*c, *s))) for c, s in quarter) for p in pads)
+
+
+def numbers(pads, drawings):
+    """Do the finished pads carry the numbers the maker's drawings print at them? -> "match" (at least one drawing said to be this
+    part's shows them, none contradicts), "differs", or "open" (nothing that could be compared). The footprint may stand turned by
+    any quarter turn: that is the same footprint. Never mirrored."""
+    said = [_numbers_in(pads, d, which == "outlines") for which in ("lands", "outlines") for d in drawings.get(which) or ()
+            if d.get("for_part") == "yes"]
+    return "differs" if "differs" in said else "match" if "match" in said else "open"
+
+
 def verdict(pads, drawings, named=False):
     """What the maker's drawings (drawing_read.read) say of these pads -> {"status", "why", "page", "land", "leads"}:
 
@@ -602,6 +694,7 @@ def verdict(pads, drawings, named=False):
     "own" (with maker and leads): the pages say this drawing is this part's, it shows every pad (not a series with a broken
     row), and every other land or outline said to be this part's agrees too; with maker: no outline
     differs, and of two or more all agree (a single one that settles nothing is let pass).
+    "numbers" (more than two pads): `numbers`. "pads": how many the footprint has.
     "turned" (with maker): more pads on two sides than on the others, and they fit only with the drawing turned by 90 degrees.
     "off" how far in mm the pads are from the printed land, at the dimension they are farthest from (None: not said).
     named: the footprint was taken by its name, not built from a read of this datasheet (_from_lands)."""
@@ -611,7 +704,8 @@ def verdict(pads, drawings, named=False):
     land, lp, own = _judge(pads, drawings.get("lands") or [], check)
     outlines = drawings.get("outlines") or []
     leads, ep, own_leads = _judge(pads, _from_lands(outlines, drawings.get("lands") or []) if named else outlines, check_leads)
-    out = {"land": land and land["status"], "leads": leads and leads["status"], "off": (land or {}).get("off")}
+    out = {"land": land and land["status"], "leads": leads and leads["status"], "off": (land or {}).get("off"), "pads": len(pads),
+           "numbers": numbers(pads, drawings) if len(pads) > 2 else None}
     if out["land"] == "agrees":
         said = [check_leads(pads, in_mm(d))["status"] for d in _whole([d for d in outlines if d.get("for_part") == "yes"])]
         return dict(out, status="maker", why=[], page=lp, turned=bool(land.get("turned")) and _uneven(pads),

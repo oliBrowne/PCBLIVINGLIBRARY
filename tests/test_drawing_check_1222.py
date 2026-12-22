@@ -323,6 +323,7 @@ def land_drawn(monkeypatch, lands, pads=None, spec=None, status="self-checked", 
             return None
     run = Run()
     st = {"name": "x", "verify": [], "tried": [], "footprint": {"source": "datasheet:u", "kicad_mod": "land.kicad_mod"}}
+    land_drawn.st = st
     res = {"spec": spec or {"package_type": "gullwing", "pin_count": 8}, "cross_check": dict({"mode": "auto", "status": status, "checks": []}, **cc)}
     run.land_drawn(st, res, {"part": "P", **({"prov": prov} if prov else {})}, ["footprint", "symbol"], {})
     land_drawn.record = res["cross_check"]
@@ -404,6 +405,21 @@ def test_two_packages_or_a_drawing_found_by_web_search_do_not_free_a_read(monkey
     web = [{"source": "second read", "status": "agreed", "same_pages": "web search (http://x)"}]
     assert land_drawn(monkeypatch, [SOIC_LAND], checks=web) == ("self-checked", 0)
     assert land_drawn(monkeypatch, [SOIC_LAND], prov={"outline": [{"code": "web search", "from": "x"}]}) == ("self-checked", 0)
+
+
+@lite
+def test_a_listed_pad_table_is_freed_only_with_its_numbers_seen(monkeypatch):
+    from ecadlib import crosscheck as CC
+    from tests.test_pad_numbers_1222 import land
+    agreed = [{"source": "second read", "against": "second read (m)", "status": "agreed", "compared": ["pin_positions"],
+               "agreed": ["pin_positions"], "disagreed": [], "not_compared": []}]
+    pads = [soic()[i] for i in (0, 1, 2, 3, 7, 6, 5, 4)]                                 # land_drawn numbers them 1..8 in this order
+    monkeypatch.setattr(CC, "pads_read", lambda spec: True)
+    assert land_drawn(monkeypatch, [land()], pads=pads, checks=agreed) == ("agreed", 1) and land_drawn.st["pads_listed"]
+    assert land_drawn(monkeypatch, [SOIC_LAND], pads=pads, checks=agreed) == ("self-checked", 1)      # no number is printed
+    monkeypatch.setattr(CC, "pads_read", lambda spec: False)
+    assert land_drawn(monkeypatch, [SOIC_LAND], pads=pads) == ("agreed", 1)
+    assert land_drawn(monkeypatch, [land()], pads=soic()) == ("self-checked", 1)         # numbered across: 5 where 8 is printed
 
 
 @lite

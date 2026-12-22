@@ -43,14 +43,20 @@ def from_read(st):
         and not st.get("verify")
 
 
-def judge_read(verdict):
-    """drawing_check.verdict's answer for pads built from a read -> (HELD | FITS, what to say)."""
+def judge_read(verdict, listed=False):
+    """drawing_check.verdict's answer for pads built from a read -> (HELD | FITS, what to say). listed: the read gave its pads one
+    by one with their numbers (crosscheck.pads_read), so nothing else says which number belongs where: the drawing has to."""
     v = verdict or {}
     s, why = v.get("status"), "; ".join(str(w) for w in v.get("why") or ())[:300]
     page = f" (datasheet page {v['page']})" if v.get("page") else ""
     if s == "leads" and v.get("land") == "unproven":  # a number too hard to read for one look is so for every look
         return HELD, (f"footprint: the pads built from the read could not all be compared with the maker's printed land{page}: "
                       + (why or "not every number of it could be read"))
+    if s in ("maker", "leads") and v.get("numbers") == "differs":
+        return HELD, f"footprint: the pads built from the read carry other numbers than the maker's drawing{page} prints at them"
+    if s in ("maker", "leads") and listed and v.get("numbers") != "match" and v.get("pads") != 2:
+        return HELD, (f"footprint: the read listed its pads one by one, and the drawing{page} prints too few pad numbers to check "
+                      "which number belongs to which pad")
     if s == "maker" and v.get("turned"):
         return HELD, f"footprint: the pads built from the read have the long and the short sides of the maker's land{page} swapped"
     if s in ("maker", "leads") and v.get("land") != "differs" and not v.get("own"):   # the read may have taken the same one

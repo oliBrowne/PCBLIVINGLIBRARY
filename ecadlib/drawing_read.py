@@ -17,6 +17,7 @@ DPI, MAX_PAGES, WHOLE = 150, 5, 4       # pages sent as pictures; a PDF of at mo
 MAX_TOKENS = 12000
 UNITS = ("mm", "in", "mil")
 SHAPES = ("plain", "other", "unclear")
+SIDES = (("left", "top"), ("right", "top"), ("top", "left"), ("bottom", "left"))
 KINDS = [*DC.LAND_KINDS, *(k for k in DC.LEAD_KINDS if k not in DC.LAND_KINDS), "mask", "paste", "other"]
 LAND_PAGE = re.compile(                 # words a page with a land drawing has, for one ds_route finds no caption on
     r"(?i)land[\s-]*(?:pattern|dimension|layout|size)|(?:pad|board|pcb|p\.?\s?c\.?\s?b\.?(?:\s*board)?|copper)[\s-]*(?:layout|pattern|dimension)"
@@ -33,6 +34,8 @@ For each drawing give:
 - page: which of the pictures it is on, counted from 1
 - title: its printed caption or package name, "" when none
 - for_part (some pages draw several packages or part numbers): "yes" if the pages show that this drawing is for this part's package, "no" if it is for another one, "unclear" if they do not say
+- view (only for an outline drawing): "top" when the package is seen from above, "bottom" when the drawing is captioned as the bottom view or shows the terminals on the underside, "unclear" when it is neither or both views are in one drawing (when the views are drawn apart, give the one that has the pin numbers)
+- pins: the pad or pin numbers printed in or right beside the pads or leads, row by row. "left" and "right": the pads along that side of the drawing, from the top one down; "top" and "bottom": from left to right. One entry for each pad of the row: its number exactly as printed, "" for a pad with no number, one "..." in place of pads that are cut away or that you did not count. Never fill in a number that is not printed there, however sure you are of it; a dot, a cut corner or the words "pin 1" with an arrow is only the number 1 at that pad. Leave the thermal pad out unless it stands in a row. All four empty when no number is printed at a pad.
 - pads_drawn: how many copper pads (outlines: leads or terminals) the drawing shows in all. Count them in the picture; for a row broken by dots or a break line use a printed count or the number printed at the last one, else 0. An exposed / thermal pad counts as one more, however it is hatched or divided. Solder paste openings, vias, solder mask openings and bare holes without copper are not pads.
 - generic: true when the drawing stands for a series of sizes: a row broken by a break line, a count or length given as a letter or formula ("N x 2.54", "(n-1) x P") with no value for this part
 - unit: "mm", "in" or "mil" as printed (both printed: give the mm numbers)
@@ -72,8 +75,11 @@ def schema():
     fields = {"page": {"type": "integer"}, "title": s('"" when none'), "for_part": {"enum": ["yes", "no", "unclear"]},
                 "pads_drawn": {"type": "integer", "description": "0 when it cannot be counted"},
                 "generic": {"type": "boolean"}, "unit": {"enum": list(UNITS)}, "dims": {"type": "array", "items": dim}}
+    row = lambda d: {"type": "array", "items": {"type": "string"}, "description": d}
+    fields["pins"] = _obj({k: row(f"numbers printed at the pads of this side, from the {a}") for k, a in SIDES})
     land = _obj({**fields, "pad_shape": {"enum": list(SHAPES)}})
-    return _obj({"lands": {"type": "array", "items": land}, "outlines": {"type": "array", "items": _obj(fields)},
+    outline = _obj({**fields, "view": {"enum": ["top", "bottom", "unclear"]}})
+    return _obj({"lands": {"type": "array", "items": land}, "outlines": {"type": "array", "items": outline},
                  "notes": s("anything that makes this reading doubtful")})
 
 
@@ -164,7 +170,11 @@ def parse(msg, page_list=()):
                 if any(q is not None for q in v.values()):
                     dims.append(dict(v, kind=x["kind"], axis=x.get("axis"), text=str(x.get("text") or "")))
             p, n = d.get("page"), d.get("pads_drawn")
-            shape = {"pad_shape": d["pad_shape"] if d.get("pad_shape") in SHAPES else "unclear"} if which == "lands" else {}
+            shape = {"pad_shape": d["pad_shape"] if d.get("pad_shape") in SHAPES else "unclear"} if which == "lands" else \
+                {"view": d["view"] if d.get("view") in ("top", "bottom") else "unclear"}
+            pins = d.get("pins") if isinstance(d.get("pins"), dict) else {}
+            shape["pins"] = {k: ["" if n is None else str(n).strip().replace("\u2026", "...") for n in pins.get(k) or ()]
+                             if isinstance(pins.get(k), list) else [] for k, _ in SIDES}
             out[which].append({"page": page_list[p - 1] if isinstance(p, int) and 0 < p <= len(page_list) else None,
                                "title": str(d.get("title") or "")[:120], "unit": d["unit"], "dims": dims,
                                "for_part": d.get("for_part") if d.get("for_part") in ("yes", "no") else "unclear",

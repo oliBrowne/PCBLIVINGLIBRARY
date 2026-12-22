@@ -2019,7 +2019,7 @@ class Run:
             v = {"status": "waiting", "why": [str(e)]}
         except Exception as e:                       # noqa: BLE001 -- a check's own failure holds the part
             v = {"status": "failed", "why": [f"{type(e).__name__}: {str(e)[:120]}"]}
-        what, said = KL.judge_read(v) if read else KL.judge(v, land)
+        what, said = KL.judge_read(v, bool(st.get("pads_listed"))) if read else KL.judge(v, land)
         st["land_check"] = {"result": what, "status": v.get("status"), "why": said}
         st["tried"].append(f"{'datasheet' if read else 'kicad'}: {said}")
         if what == KL.HELD:
@@ -4265,6 +4265,7 @@ class Run:
         from . import drawing_check as DC
         cc, fp = res.get("cross_check") or {}, st.get("footprint") or {}
         rd = getattr(self, "reader", None)
+        st["pads_listed"] = CC.pads_read(res.get("spec"))     # (for kicad_land_drawn too: their numbers are the read's own)
         if "footprint" not in got or not fp.get("kicad_mod") or cc.get("status") not in ("self-checked", "unchecked") or cc.get("agreeing_reads") \
                 or cc.get("package_doubt") or cc.get("pins") == "disagreed" or st.get("verify") or rd is None \
                 or not str(fp.get("source") or "").startswith("datasheet:") or self.drawing_check_off() \
@@ -4294,6 +4295,11 @@ class Run:
         if v["status"] == "maker" and not v["own"]:    # the read may have taken the very same wrong drawing, or count
             v = dict(v, status="maker", why=["the pages do not say that this drawing, with this many pads, is this part's alone"])
             st["tried"].append(f"pad drawing: {v['why'][0]}")
+        elif v["status"] == "maker" and (v.get("numbers") == "differs" or st["pads_listed"] and v.get("numbers") != "match"
+                                         and v.get("pads") != 2):
+            st["tried"].append("pad drawing: the pads fit, but " + (
+                "the drawing prints other numbers at them" if v["numbers"] == "differs" else
+                "it prints too few numbers to check which number belongs to which pad"))
         elif v["status"] == "maker" and v.get("turned"):
             st["tried"].append("pad drawing: the pads fit only with the drawing turned, and its sides are not alike")
         elif v["status"] == "maker" and (look.get("via") == "assistant" or getattr(rd, "assistant", None) is not None):    # the same assistant twice is no second source: as
