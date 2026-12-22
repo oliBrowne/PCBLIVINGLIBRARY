@@ -104,3 +104,17 @@ def test_a_caption_over_several_lines_names_every_device_it_prints():
         assert ask(page([two[0].rstrip(","), two[2]]), NAMES)["status"] == "unchecked", y
     lines = ["Pins", *two, "1", "Figure 4-2. XY1235 FK Package, (Top View)"]
     assert PD._captions(lines) == {3: " ".join(two)}
+
+
+def test_a_section_title_excuses_no_nearer_heading():
+    page = [("XY1234 PIN CONFIGURATIONS", 260, 662), ("XY1235 D Package (TOP VIEW)", 260, 650)]
+    v = ask(pdf([drawn(NAMES, title="") + page, plain("Notes")]), NAMES)
+    assert v["status"] == "unchecked" and "XY1235" in v["why"], v
+
+
+def test_a_caption_of_another_number_of_leads_is_a_neighbours():
+    """Several packages drawn on one page (ATMEGA328P: 28 PDIP beside 32 TQFP): the 32-lead caption that stands nearest
+    to the 28 leads found is not theirs; one with as many leads is."""
+    page = lambda title: pdf([drawn(NAMES, title="") + [(title, 260, 650)], plain("Notes")])
+    assert ask(page("32 TQFP Top View"), NAMES)["status"] == "agreed"
+    assert ask(page("8 TSSOP Top View"), NAMES)["status"] == "unchecked"

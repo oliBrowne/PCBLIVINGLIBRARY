@@ -53,6 +53,8 @@ def test_the_pads_net_has_to_be_the_one_printed():
     for said in ("EXPOSED PAD (PIN 9) IS NOT CONNECTED", "EXPOSED PAD (PIN 9) IS GND OR V-", "EXPOSED PAD (PIN 13) IS GND",
                  "EXPOSED PAD (PIN 9) MUST BE SOLDERED TO PCB", "EXPOSED PAD (PIN 9) IS INTERNALLY CONNECTED TO SW"):
         assert PD.pad_stated({1: said}, [1], "9") is None, said
+    for after in ("OR SW, SEE TEXT", "ON THE XY1235 AND SW ON THE XY1234", "LT1234-2: EXPOSED PAD IS SW (PIN 9)"):
+        assert PD.pad_stated({1: "EXPOSED PAD (PIN 9) IS GND\n" + after}, [1], "9") is None, after
     both = {1: PAD + "\n" + "EXPOSED PAD (PIN 9) IS SW, MUST BE SOLDERED TO PCB"}
     assert PD.pad_stated(both, [1], "9") is None and PD.pad_stated({1: PAD}, [1], "9") == "GND"
 
@@ -86,6 +88,20 @@ def test_the_ratings_beside_the_drawing_are_no_second_drawing():
     assert v["status"] == "agreed", v
     bare = [(n, 60 + 60 * i, 700) for i, n in enumerate(NAMES)]                # the same names on no leader's row still object
     assert "no pin number is printed" in judge(read(NAMES), NAMES, more=bare)["why"]
+
+
+def test_only_ratings_ride_on_a_leader():
+    """A list that gives the pins themselves over a dotted leader contradicts the drawing (own attacks, 2026-12-22)."""
+    wrong = ["EN", "VIN"] + NAMES[2:]
+    for row in ("{n} " + "." * 90 + " {i}", "{n} (Pin {i}) " + "." * 40 + " 42V"):
+        rows = [(row.format(n=n, i=i + 1), 40, 700 - 13 * i) for i, n in enumerate(NAMES)]
+        v = judge(read(wrong), wrong, page=wrong, more=rows)
+        assert v["status"] != "agreed", (row, v)
+
+
+def test_a_pad_with_no_sentence_or_no_pin_is_not_confirmed():
+    bare = judge(read(NAMES), NAMES, said="")
+    assert bare["status"] == "unchecked" and "no sentence beside it" in bare["why"], bare
 
 
 def test_a_name_that_begins_another_pins_name():

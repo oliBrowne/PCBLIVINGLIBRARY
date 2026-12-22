@@ -808,22 +808,33 @@ def _ep_pin(pins, pin_count=None):
 # base; connected to drain", ROHM "FIN GND", "TAB VOUT"): a read numbers it one above the leads, and a maker counts it
 # in the package's pins or not (SOT669: 5 pins of 4 leads and the mounting base)
 _TAB_ROW = re.compile(r"\s*(?:mb|mounting\s+base|fin|tab)\s+(\S+)", re.I)
+_TAB_ROW_REST = re.compile(_TAB_ROW.pattern + r"(.*)", re.I)
 
 
 def _tab_printed(ep, pins, text, col):
     """Does the page of the agreeing table print the metal tab's row ('mb D Mounting base ...', 'FIN GND ...') with the
-    name the symbol gives the tab `ep`, as that cell's whole text, and no such row with another name? Never when a line
-    between the pins' first row and the tab's gives the tab's own number: it is a lead then, whatever the tab is."""
+    name the symbol gives the tab `ep`? Only the page's one such row, under one table of these leads: each lead's number
+    begins one line of it, no line gives a lead the tab's own number (it is a lead then, whatever the tab is), and what
+    stands after a name is its description, not a second device's column of names ('1 VCC VO', 'mb k a')."""
     lines, at = _joined_lines(text), []
     rows = _rows(text, at)
-    tabs = [(i, norm_name(m.group(1))) for i, ln in enumerate(lines) for m in [_TAB_ROW.match(ln)] if m]
-    if not tabs or {nm for _, nm in tabs} != {norm_name(ep[1])} or _OVER.search(ep[1]):    # (a tab has no active-low mark)
+    tabs = [(i, m) for i, ln in enumerate(lines) for m in [_TAB_ROW.match(ln)] if m]
+    if len(tabs) != 1 or norm_name(tabs[0][1].group(1)) != norm_name(ep[1]) or _OVER.search(ep[1]):   # (no tab is active low)
         return False
     hit = [at[k] for k in range(len(rows)) for n, nm in pins if col in _find([rows[k]], nm, n)[0]]
     if not hit:
         return False
-    lo, hi = min(hit + [tabs[0][0]]), max(hit + [tabs[-1][0]])
-    return not any(str(ep[0]) in _numbers(c.strip(".,;:()")) for ln in lines[lo:hi + 1] for c in _cells(ln)[:4])
+
+    def described(name, rest):                         # nothing, the name again, or words
+        return not rest.strip() or norm_name(rest) == norm_name(name) or re.search(r"[A-Za-z]{4}", rest.replace(name, " "))
+    table = lines[min(hit + [tabs[0][0]]):max(hit + [tabs[0][0]]) + 1]
+    # (a number with its footnote, '5[2]', is that number)
+    numbered = [_numbers(re.sub(r"[\[(]\d+[\])]", "", c).strip(".,;:()")) for ln in table for c in _cells(ln)[:4]]
+    first = [_numbers(re.sub(r"[\[(]\d+[\])]", "", c[0]).strip(".,;:()")) for c in map(_cells, table) if c]
+    if any(str(ep[0]) in got for got in numbered) or any(sum(n in got for got in first) != 1 for n, _ in pins):
+        return False
+    return all(described(m.group(1), m.group(2)) for ln in table
+               for m in [_TAB_ROW_REST.match(ln) or re.match(r"\s*\d[\d,\[\]() ]*\s+(\S+)(.*)", ln)] if m)
 
 
 def _ep_printed(ep, texts):
