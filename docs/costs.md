@@ -42,6 +42,9 @@ are not measured bills.
   **500-part library:** 100 datasheet reads. "Visual check on all 500" is the extra cost of checking every part.
 - **Retries cost more.** An incomplete answer is re-sent with more pages, and with `route = "ladder"` it moves
   to the next model. Budget up to about 2x for hard parts.
+- **Real runs cost more than one read.** With the second read and the follow-up questions, a part read in the paid runs
+  of December 2026 cost 44 cents on average with Claude Opus 5.5 (76 parts) and 23 cents with Claude Sonnet 5.6
+  (87 parts): see [the benchmark](benchmark.md).
 - **Smaller models are cheaper but weaker.** ecadlib adds guide rails for them (see `ecadlib ai rails`), and
   their answers are held for review more often.
 - **Local models** (Ollama, LM Studio, vLLM, llama.cpp) cost nothing in API fees.
