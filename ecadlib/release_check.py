@@ -28,7 +28,7 @@ is `ready` while its failures stay within that list and the ledger has that reco
 plan.json by hand does not count). altium365 push releases only `ready` items, and every publisher (altium365 push, dblib-sync /
 altium-pkg, kicad-export) runs this check again on the files it sends (publish_problems), so a plan that says
 `ready` without a check, or a file changed after one, is held there too. Exit code 0 when nothing is held, 2 otherwise."""
-import argparse, csv, datetime, json, re, sys, unicodedata
+import argparse, datetime, json, re, sys, unicodedata
 from pathlib import Path
 
 from . import altium_lib as AL, footprint_check as FC, footprint_rules as FR

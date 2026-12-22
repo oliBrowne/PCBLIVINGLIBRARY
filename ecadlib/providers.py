@@ -17,7 +17,7 @@ against the live sites every week):
   * EasyEDA      - GET component JSON by LCSC number; the only free source of ready symbol / footprint / 3D data
 Stubs (document auth, raise NotConfigured without keys): SnapMagic, SamacSys (no self-serve public API).
 All response bodies are untrusted: parsed as JSON only, fields read defensively."""
-import json, os, re, time, unicodedata
+import json, re, time, unicodedata
 from dataclasses import dataclass, field
 from . import keyhosts as KH, userconfig as UC
 
