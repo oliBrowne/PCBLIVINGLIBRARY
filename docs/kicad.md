@@ -163,6 +163,10 @@ positions, sizes, drills and margins, 0.005 mm courtyard, 0.01 degrees, 1 % corn
 plain one (a custom shape, a ring, a trapezoid, cut corners) or the footprint has copper besides its pads, the copper of
 both files is drawn and compared as a whole: copper farther than 0.03 mm from any copper of the other file holds the part,
 wherever it is and whatever drew it.
+Paste follows KiCad's rule: a pad's opening grows by its paste margin plus its paste ratio of the pad's own width and
+height (the footprint's values where the pad has none), and a plated hole has paste when its pad is on a paste layer. An
+Altium library written before 2026-12-21 has neither the paste on plated holes nor the ratio: that is a warning to build
+the part again, not a hold.
 
 * **Release check / librarian:** rule `parity` (plan mode) holds a part with one line per field, e.g.
   `parity: pad 1 size/rotation: KiCad (1.95, 0.65, 0) / Altium (1.95, 0.6, 0) (w, h mm, rotation deg)`; `--allow`

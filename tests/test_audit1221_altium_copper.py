@@ -395,3 +395,106 @@ def test_a_diode_reversed_at_its_source_is_not_exported_to_kicad(tmp_path):
     assert X.released_differs(item, tmp_path, sym(text)) == []
     got = X.released_differs(item, tmp_path, sym(turned))
     assert [c["text"] for c in got if "pins 1 (K) and 2 (A) changed places" in c["text"]], got
+
+
+# ---------------------------------------------------------------- X16: the solder paste KiCad has is in the Altium library
+_TABS = ('(pad "SH" thru_hole oval (at -3 1.5) (size 1 2.1) (drill oval 0.6 1.7) (layers "*.Cu" "*.Mask" "F.Paste"))',
+         '(pad "SH" thru_hole oval (at 3 1.5 90) (size 1 2.1) (drill oval 0.6 1.7) (layers "*.Cu" "*.Mask" "F.Paste"))',
+         '(pad "SH" thru_hole circle (at -3 -2) (size 1.4 1.4) (drill 0.8) (layers "*.Cu" "*.Mask" "*.Paste"))',
+         '(pad "SH" thru_hole roundrect (at 3 -2 90) (size 1.2 1.6) (drill 0.6 (offset 0.2 0)) (layers "*.Cu" "*.Mask" "F.Paste") (roundrect_rratio 0.25))')
+_oval = lambda w, h: min(w, h) * (max(w, h) - min(w, h)) + math.pi * min(w, h) ** 2 / 4
+
+
+def _paste(rec, layer=AL.TOP_PASTE):
+    """(area in mm2, 0.01 mm cells) of the paste windows a .PcbLib read back has on one side; its pads' own openings not counted."""
+    mm = lambda v: v * 2.54e-6
+    polys = []
+    for r in rec["records"]:
+        if r.get("layer") == layer and r["type"] == "region":
+            polys.append([(mm(x), mm(y)) for x, y in r["pts"]])
+        elif r.get("layer") == layer and r["type"] == "fill":
+            polys.append([(mm(r[a]), mm(r[b])) for a, b in (("x1", "y1"), ("x2", "y1"), ("x2", "y2"), ("x1", "y2"))])
+    cells = CM.raster([[(x, -y) for x, y in q] for q in polys], (-20.0, -20.0), 0.01)
+    return len(cells) / 1e4, cells
+
+
+@lite
+def test_paste_on_plated_holes_is_in_the_altium_library(tmp_path):
+    t = _fp(*_PINS, *_TABS)
+    rec = _read_back(tmp_path, t)
+    top, cells = _paste(rec)
+    want = 2 * _oval(1, 2.1) + _oval(1.4, 1.4) + 1.2 * 1.6 - (4 - math.pi) * 0.3 ** 2
+    assert abs(top - want) < 0.05, (top, want)
+    has = lambda x, y: (int((x + 20) * 100), int((y + 20) * 100)) in cells
+    assert has(-3, 2.5) and not has(-2.4, 1.5) and has(4, 1.5) and not has(3, 2.1), "each window lies as its pad does"
+    assert has(3.75, -2.2) and not has(3.75, -1.55), "and where the copper is, beside the hole"
+    assert abs(_paste(rec, AL.BOTTOM_PASTE)[0] - _oval(1.4, 1.4)) < 0.02
+    assert [d["msg"] for d in PY.footprint_pair(t, rec) if "3D" not in d["msg"]] == []
+
+
+@lite
+def test_a_paste_ratio_opens_the_same_paste(tmp_path):
+    ep = '(pad "9" smd rect (at {} 0) (size 1.35 1.8) (layers "F.Cu" "F.Paste" "F.Mask") (solder_paste_margin_ratio -0.2))'
+    t = _fp(*_PINS, ep.format(-0.7), ep.format(0.7))                    # the exposed pad of Diodes_PSOP-8: 60 % of each side
+    for rec in (_read_back(tmp_path, t), AL.read_pcblib(AL.write_pcblib(tmp_path / "B.PcbLib", [AL.footprint_from_kicad(t)]))[0]):
+        assert abs(_paste(rec)[0] - 2 * 1.35 * 0.6 * 1.8 * 0.6) < 0.03, _paste(rec)[0]
+        assert [d["msg"] for d in PY.footprint_pair(t, rec) if "3D" not in d["msg"]] == []
+    # one expansion says it on a round or square pad; also when the ratio is the footprint's, beside a margin
+    ball = '(pad "A1" smd circle (at 0 0) (size 0.4 0.4) (layers "F.Cu" "F.Paste" "F.Mask"))'
+    for head, margin in (("(solder_paste_ratio 0.05)", 0.02), ("(solder_paste_margin_ratio -0.1) (solder_paste_margin 0.01)", -0.03),
+                         ("(solder_paste_margin_ratio -0.00000001)", None)):          # KiCad's own way to say none
+        t = _fp(*_PINS, ball).replace('(attr smd)', f'(attr smd) {head}')
+        f, _ = K.convert_footprint(t, "X", notes=[])
+        got = next(p for p in f["pads"] if p["designator"] == "A1")["paste"]
+        assert (got is None) if margin is None else abs(got - margin) < 1e-9, (head, got)
+        assert [d["msg"] for d in PY.footprint_pair(t, _read_back(tmp_path, t)) if "3D" not in d["msg"]] == [], head
+
+
+@lite
+def test_an_older_library_without_that_paste_is_said_not_held(tmp_path):
+    """Libraries released before have no such windows: a warning on the part, and any other lost paste is an error as before."""
+    lost = lambda f: f.update(regions=[r for r in f["regions"] if r[1] not in (AL.TOP_PASTE, AL.BOTTOM_PASTE)])
+    t = _fp(*_PINS, *_TABS)
+    ds = PY.footprint_pair(t, _read_back(tmp_path, t, lost))
+    assert _errors(ds) == [] and any(d["level"] == "warn" and "paste" in d["msg"] for d in ds), ds
+    one = _fp(*_PINS, '(pad "9" smd rect (at 0 0) (size 1.35 1.8) (layers "F.Cu" "F.Paste" "F.Mask") (solder_paste_margin_ratio -0.2))')
+
+    def full(f):                                                        # ecadlib up to 0.4.2: the ratio ignored
+        f["fills"] = [r for r in f["fills"] if r[4] != AL.TOP_PASTE]
+        next(p for p in f["pads"] if p["designator"] == "9")["paste"] = None
+    ds = PY.footprint_pair(one, _read_back(tmp_path, one, full))
+    assert _errors(ds) == [] and any(d["level"] == "warn" and "paste" in d["msg"] for d in ds), ds
+    windows = _fp(*_PINS, *_TABS, *(f'(pad "" smd roundrect (at {x} 0) (size 0.8 0.8) (layers "F.Paste") (roundrect_rratio 0.25))' for x in (-0.6, 0.6)))
+    assert _errors(PY.footprint_pair(windows, _read_back(tmp_path, windows, lost))), "the exposed pad's own windows are gone too"
+
+    def one_less(f):
+        f["regions"].remove(next(r for r in f["regions"] if r[1] == AL.TOP_PASTE))
+    assert _errors(PY.footprint_pair(t, _read_back(tmp_path, t, one_less))), "one window of four gone: no older library"
+
+
+@lite
+def test_an_exposed_pad_in_four_quarters_with_a_paste_ratio_is_released(tmp_path):
+    """Four pads 9 that meet at the origin (Diodes_PSOP-8): Altium's grid ends them nanometres beside it, which is no missing pad."""
+    quarters = "".join(f'(pad "9" smd rect (at {x} {y}) (size 1.35 1.8) (layers "F.Cu" "F.Mask" "F.Paste") (solder_paste_margin_ratio -0.2))'
+                       for x in (-0.675, 0.675) for y in (-0.9, 0.9))
+    leads = "".join(f'(pad "{n}" smd rect (at {-2.7 if n < 5 else 2.7} {(n - 2.5) * 1.27 if n < 5 else (6.5 - n) * 1.27}) (size 1.5 0.6) '
+                    '(layers "F.Cu" "F.Mask" "F.Paste"))' for n in range(1, 9))
+    text = _fp(leads, quarters)
+    rec = _read_back(tmp_path, text)
+    got = _errors(PY.release_diffs(text, rec))
+    assert got == [], got
+    small = text.replace("(size 1.35 1.8)", "(size 1.35 1.7)", 1)          # one quarter of other copper is still held
+    assert _errors(PY.release_diffs(small, rec)), "a smaller quarter must be held"
+
+
+@lite
+def test_paste_on_a_plated_hole_with_cut_corners_or_a_drawn_shape_is_the_same(tmp_path):
+    for pad in ('(pad "1" thru_hole trapezoid (at 0 0) (size 2 1.4) (rect_delta 0 0.3) (drill 0.7) (layers "*.Cu" "*.Mask" "F.Paste"))',
+                '(pad "1" thru_hole roundrect (at 0 0) (size 2 1.4) (drill 0.7) (layers "*.Cu" "*.Mask" "F.Paste") (roundrect_rratio 0) (chamfer_ratio 0.25) (chamfer top_left))',
+                '(pad "1" thru_hole custom (at 0 0) (size 1.4 1.4) (drill 0.7) (layers "*.Cu" "*.Mask" "F.Paste") (options (clearance outline) (anchor circle)) '
+                '(primitives (gr_poly (pts (xy 0 -0.4) (xy 1.6 -0.4) (xy 1.6 0.4) (xy 0 0.4)) (width 0) (fill yes))))'):
+        text = _fp(pad)
+        rec = _read_back(tmp_path, text)
+        got = _errors(PY.release_diffs(text, rec))
+        assert got == [], (pad, got)
+        assert len(_paste(rec)[1] ^ _copper(rec)[1]) < 250, pad                # the paste is the pad's own shape (0.01 mm cells)
