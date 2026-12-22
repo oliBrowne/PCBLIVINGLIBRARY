@@ -4,8 +4,7 @@ A Workspace is one folder on the user's machine:
 
     <root>/uploads/<stamp>-<rand>/<name>  BOMs dropped into the UI, one folder per upload (never overwritten)
     <root>/footprints/ecadlib.pretty/     footprints the user approved (indexed like any other library)
-    <root>/altium_models/PcbLib|SchLib/   Altium binaries: approved footprints, converted library footprints,
-                                          generic R/C symbols (what an Altium 365 release uploads)
+    <root>/altium_models/PcbLib|SchLib/   Altium binaries of the footprints the user approved and of saved symbols
     <root>/reports/                       triage .md/.csv, plus .json (the full result, for triage_history)
     <root>/altium/                        DbLib export
     <root>/altium365/                     release plan + push reports
@@ -502,52 +501,6 @@ class Workspace:
                 "in_workspace": (self.gen_dir / f"{name}.kicad_mod").exists(), "in_standard": std,
                 "in_kicad": any(h != "ecadlib's standard package table" for h in homes),
                 "warnings": [f"{c['rule']}: {c['message']}" for c in rep.get("checks", []) if c.get("level") == "error"]}
-
-    def build_altium_models(self, bom):
-        """Write the Altium files an Altium 365 release needs, for every BOM line that has a footprint:
-        footprints already in the KiCad libraries are converted to .PcbLib (kicad_import's converter and 3D body, as
-        the librarian and `ecadlib kicad-import` do: a height and a body from the package tables, offline), and generic
-        Resistor/Capacitor symbols are written as .SchLib. IC symbols are not generated here. notes: per footprint,
-        what to check (no 3D height known, approximations)."""
-        from . import altium_lib, kicad_import as K
-        bom_path = self._bom_path(bom)
-        tri = self._triage_frame(bom_path)
-        if tri is None:
-            self.triage(bom)
-            tri = self._triage_frame(bom_path)
-        index, done, skipped, layers, notes = self._index(), [], [], RU.layers(self.rules()), []
-        for key in dict.fromkeys(k.split(" ")[0] for k in tri["local_footprint"] if k):
-            ref = key.split(":")[-1]
-            out = self.models / "PcbLib" / f"{ref}.PcbLib"
-            if out.exists():
-                done.append(ref)
-                continue
-            hit = index.footprints.get(key) or index.footprint(key)[1]
-            if not hit:
-                skipped.append(f"{ref}: not found in indexed libraries")
-                continue
-            try:
-                said = []
-                fp, t = K.convert_footprint(Path(hit["path"]).read_text(encoding="utf-8"), None, "", said)
-                held = K.lost_copper_hold(ref, said)
-                if held:                             # held, not written: the .PcbLib would lack copper (R-FX9-1)
-                    skipped.append(held)
-                    continue
-                try:
-                    K.add_body(fp, t, None, None, False, said, gen_step=True)
-                except ValueError as e:              # no height known: the footprint is still right, the body is not
-                    said.append(f"no 3D body: {e}")  # there; say so instead of a silent HEIGHT 0
-                altium_lib.write_pcblib(out, [fp], layers)
-                done.append(ref)
-                notes += [f"{ref}: {n}" for n in said if "no 3D body" in n or "verify" in n]
-            except Exception as e:
-                skipped.append(f"{ref}: {e}")
-        for name, make in (("Resistor", altium_lib.resistor_symbol), ("Capacitor", altium_lib.capacitor_symbol)):
-            out = self.models / "SchLib" / f"{name}.SchLib"
-            if not out.exists():
-                altium_lib.write_schlib(out, [make()])
-        return {"footprints": done, "skipped": skipped, "notes": notes,
-                "symbols": sorted(p.stem for p in (self.models / "SchLib").glob("*.SchLib"))}
 
     def export_dblib(self, bom):
         """Write the Altium DbLib for a BOM from the librarian's plan through dblib-sync, into altium/<BOM>/ (ready

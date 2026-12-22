@@ -302,7 +302,7 @@ def test_a_copy_refused_with_too_many_requests_is_one_request_and_ends_it_too():
     http = ArcHTTP({DEAD: 404, COPY: 429, OLD_COPY: PDF}, {AR.query(DEAD): _api(), older: _api(OLD_SNAP)})
     with tempfile.TemporaryDirectory() as d:
         rd = _reader(d, http)
-        rd.store.ways = ["headers", "impersonate", "browser"]       # [datasheet] download = "auto": still plain only
+        rd.store.ways = ["headers", "impersonate"]                  # [datasheet] download = "auto": still plain only
         why = _fails(rd)
         assert AR.LIMITED in why and http.fetched.count(COPY) == 1 and http.asked == [AR.query(DEAD)], (why, http.fetched)
         assert AR.resting()

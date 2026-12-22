@@ -177,20 +177,20 @@ def test_a_gone_link_is_said_once_every_way_failed_and_is_a_broken_link():
             return 200, page, "text/html", home, None
     with tempfile.TemporaryDirectory() as d:
         st, _, calls = store(d, {}, headers=(200, page, "text/html", home, None),
-                             impersonate=(200, page, "text/html", home, None), browser=(200, page, "text/html", home, None))
+                             impersonate=(200, page, "text/html", home, None))
         st.http = Moved()
         try:
             st.fetch(url, "BOM", part="SFH216")
             raise AssertionError("taken")
         except D.DatasheetError as e:
             msg = str(e)
-        assert [c[0] for c in calls] == ["headers", "impersonate", "browser"], calls
+        assert [c[0] for c in calls] == ["headers", "impersonate"], calls
         assert "gone" in msg and home in msg and re.search(D.BROKEN_LINK, msg), msg
 
 
-def test_a_link_sent_to_a_site_search_that_a_browser_resolves_is_kept():
-    """Skyworks (survey re-run 2026-10-22, AAT1217ICA-3.3): ecadlib's own request lands on the site search, the
-    browser's on the PDF."""
+def test_a_link_sent_to_a_site_search_that_another_way_resolves_is_kept():
+    """Skyworks (survey re-run 2026-10-22, AAT1217ICA-3.3): ecadlib's own request lands on the site search, another
+    way's on the PDF."""
     from tests.test_pdf_fetch import store
     url = "http://www.skyworksinc.com/uploads/documents/AAT1217_202050B.pdf"
     search = "https://www.skyworksinc.com:443/search?q=aat1217_202050b#documents"
@@ -202,11 +202,10 @@ def test_a_link_sent_to_a_site_search_that_a_browser_resolves_is_kept():
             return 200, page, "text/html", search, None
     with tempfile.TemporaryDirectory() as d:
         st, _, calls = store(d, {}, headers=(200, page, "text/html", search, None),
-                             impersonate=(200, page, "text/html", search, None),
-                             browser=(200, GOOD, "application/pdf", url, None))
+                             impersonate=(200, GOOD, "application/pdf", url, None))
         st.http = Search()
         data, meta = st.fetch(url, "BOM", part="AAT1217ICA-3.3")
-        assert data == GOOD and meta["via"] == "browser", meta
+        assert data == GOOD and meta["via"] == "impersonate", meta
 
 
 @lite
