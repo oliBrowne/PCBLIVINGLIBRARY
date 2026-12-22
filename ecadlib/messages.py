@@ -599,6 +599,12 @@ CODES = {
                                     "Check the package in this maker's datasheet is {fp}, then release it anyway if it is.",
                                     [r"^(?:verify: )?footprint (?P<fp>\S+): KiCad's symbol is (?P<theirs>.+?)'s part[;,] "
                                      r"(?P<rest>.+?): compare with the datasheet"]),
+    "librarian.diode_series_land": ("The footprint {fp} is the one land KiCad draws for the whole series of {sym}, but "
+                                    "makers put such diodes in SMA, SMB or SMC packages, and {rest}.",
+                                    "Check the package in this maker's datasheet is {fp}, then release it anyway if it is.",
+                                    [r"^(?:verify: )?footprint (?P<fp>\S+): KiCad draws (?P<sym>\S+) and its whole series "
+                                     r"on this one land; makers put such diodes in SMA, SMB or SMC packages, and "
+                                     r"(?P<rest>.+?): compare with the datasheet"]),
     "librarian.other_series_land": ("The footprint {fp} is made for the {series} series, and {mpn} is not of that "
                                     "series.",
                                     "Compare it with the land pattern in the datasheet, then release it anyway if it "

@@ -38,7 +38,7 @@ const at = (x, y) => [150 + x * 20, 190 + y * 20];
 // each has: build(el) -> its contents; update(el, r, t) where r = 0 (not done yet) .. 1 (done)
 const BOM_ROWS = [['C1–C8', 'GRM188R71H104KA93D', 8, 'found'], ['R1–R4', 'RC0603FR-0710KL', 4, 'found'], ['U1', 'LM1117MPX-3.3/NOPB', 1, 'found'],
   ['U4', 'TLC5951DAP', 1, '···'], ['J1', 'B2B-PH-K-S(LF)(SN)', 1, 'found'], ['J2', 'DF13-6P-1.25DSA', 1, 'held']];
-const SRC = [['KiCad libs', 'Driver_LED:TLC5951DAP'], ['Nexar', 'TLC5951DAP · Texas Instruments'], ['DigiKey', 'TLC5951DAP · datasheet'],
+const SRC = [['KiCad libs', 'left out in this example'], ['Nexar', 'TLC5951DAP · Texas Instruments'], ['DigiKey', 'TLC5951DAP · datasheet'],
   ['Mouser', 'TLC5951DAP · datasheet'], ['datasheet', 'ti.com/lit/ds/symlink/tlc5951.pdf']];
 const GLYPHS = ' .:-=+*#%@/\\|<>[]{}0123456789';
 const CHECKS = ['copper gaps', 'silk clear of pads', 'pad 1 marked', 'courtyard', 'land = maker', 'PowerPAD mask'];
@@ -254,7 +254,7 @@ const LAYERS = [
       el.insertAdjacentHTML('beforeend', `<div class="xh-bar"><svg class="xh-logo" aria-hidden="true"><use href="#mark"/></svg></div>
         <div class="xh-f">${LIB.map(f => `<div><b>${f[0]}</b><span></span></div>`).join('')}<div><b>Status</b><span><em class="xh-pill"><i></i><s>Draft</s></em></span></div></div>
         <div class="xh-ck"><div class="xh-q">Checks</div><ul>${CHECKS.map(c => `<li>${c}</li>`).join('')}</ul></div>
-        <div class="xh-sum">0 problems<small>ready to release</small></div>`);
+        <div class="xh-sum">0 problems<small>ready for your OK</small></div>`);
       el.querySelector('.xh-f').lastElementChild.querySelector('s').style.textDecoration = 'none';
       el._f = [...el.querySelectorAll('.xh-f span')].slice(0, LIB.length); el._pill = el.querySelector('.xh-pill'); el._word = el.querySelector('.xh-pill s');
       el._ck = [...el.querySelectorAll('.xh-ck li')]; el._sum = el.querySelector('.xh-sum'); el._last = -1;
@@ -269,12 +269,12 @@ const LAYERS = [
 ];
 
 const NOTES = [
-  ['BOM in', 'It starts from one line of your BOM and looks for a part you can trust.', [['line', 'U4 · TLC5951DAP · ×1'], ['looked in', 'KiCad libs, Nexar, DigiKey, Mouser'], ['found', 'symbol, maker datasheet']]],
+  ['BOM in', 'It starts from one line of your BOM and looks for a part you can trust.', [['line', 'U4 · TLC5951DAP · ×1'], ['looked in', 'Nexar, DigiKey, Mouser'], ['found', 'the part, its datasheet'], ['KiCad', 'left out in this example']]],
   ["Read the maker's drawing", 'The datasheet is the truth. Every number comes from it.', [['package', 'HTSSOP-38 PowerPAD'], ['body', '6.1 × 12.5 mm'], ['span', '8.10 mm · pitch 0.65']]],
   ['Lay out the symbol', 'Grouped by function, the way you would draw it.', [['pins', '38 + PowerPAD'], ['left', 'inputs'], ['right', 'outputs'], ['power', 'VCC top, GND bottom']]],
   ['Build the footprint', 'From the land pattern the maker recommends.', [['pads', '38 × 1.80 × 0.30 mm'], ['PowerPAD', '5.20 × 12.50 mm'], ['mask open', '3.39 × 6.35 mm'], ['paste', '3 × 5 windows, 65 %']]],
   ['Make the 3D model', 'A STEP body that matches the package.', [['body', '6.1 × 12.5 mm'], ['leads', '38 gull-wing'], ['pin 1', 'dimple at the corner']]],
-  ['Check it, release it', 'Checked against the rulebook, then into your own library with a real description.', [['rulebook', '0 problems'], ['to', 'Altium 365 or KiCad'], ['in doubt', 'held for you, never built']]],
+  ['Check it, release it', 'Checked against the rulebook, then held until you have compared it with the datasheet. Your OK puts it in your library.', [['rulebook', '0 problems'], ['held for', 'your OK'], ['to', 'Altium 365 or KiCad']]],
 ];
 
 const stack = $('#xh-stack');
