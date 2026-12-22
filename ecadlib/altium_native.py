@@ -338,31 +338,37 @@ def record(lib, source):
     _save_state(lib, {"source": source, "built": old.get("built") if old.get("source") == source else None})
 
 
+def is_build(lib, rp=None):
+    """Is the library what Altium builds from its recipe (rp; None: the one beside it)?"""
+    lib = Path(lib)
+    rp = Path(rp) if rp else lib.with_name(lib.name + EXT)
+    try:
+        return rp.is_file() and not compare_one(lib, rp)
+    except (ValueError, OSError, KeyError, IndexError):
+        return False
+
+
 def lib_state(lib, rp=None, save=True):
     """'new' (ecadlib's bytes, not built yet), 'built' (as Altium built it), 'edited' (changed after that) or
-    'unknown' (no .ecadstate: written before ecadlib kept one). Without one, the bytes dblib-sync recorded say whether
-    it was changed. rp: its recipe, to recognise Altium's first build."""
+    'unknown' (no .ecadstate: written before ecadlib kept one). Without one, the bytes dblib-sync recorded are the ones
+    ecadlib wrote. rp: its recipe, to recognise Altium's first build."""
     lib = Path(lib)
     st = state_of(lib)
     if not lib.is_file():
         return "unknown"
     h = _sha(lib.read_bytes())
     if st is None:
-        return "unknown" if synced_sha(lib) in (None, h) else "edited"
+        st = {"source": synced_sha(lib)}
+        if st["source"] in (None, h):
+            return "unknown"
     if h == st["source"]:
         return "new"
     if h == st.get("built"):
         return "built"
-    rp = Path(rp) if rp else lib.with_name(lib.name + EXT)
-    if not st.get("built") and rp.is_file():        # the first file after ecadlib's that still matches the recipe:
-        try:                                         # what Altium built. Remember it, so a later edit shows.
-            same = not compare_one(lib, rp)
-        except (ValueError, OSError, KeyError, IndexError):
-            same = False
-        if same:
-            if save:
-                _save_state(lib, dict(st, built=h))
-            return "built"
+    if not st.get("built") and is_build(lib, rp):   # the first file after ecadlib's that still matches the recipe:
+        if save:                                    # what Altium built. Remember it, so a later edit shows.
+            _save_state(lib, dict(st, built=h))
+        return "built"
     return "edited"
 
 
@@ -375,7 +381,7 @@ def replace_action(src_data, dst, overwrite_edits=False, save=True):
     s = lib_state(dst, save=save)
     if s == "edited" and not overwrite_edits:
         return "edited"
-    if s == "built" and state_of(dst)["source"] == _sha(src_data):
+    if s == "built" and (state_of(dst) or {"source": synced_sha(dst)})["source"] == _sha(src_data):
         return "keep"
     return "copy"
 
