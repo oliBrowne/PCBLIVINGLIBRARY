@@ -2525,6 +2525,8 @@ def mechanical_symbol(fp_source, designator, pads, text=""):
         return (f"Conn_01x{n:02d}" + ("_MountingPin" if mp else ""),
                 f"single-row connector, pins 1-{n} as the land numbers them" + (", mounting pads MP" if mp else ""))
     want = MECHANICAL.get(lib)
+    if lib == "TestPoint":                            # a test point a BOM counts among its connectors (J69): one pad
+        want += tuple(conn_refs)                      # is one pin whatever its designator's letter
     refs = {re.match(r"[A-Z]+", r).group(0) for r in re.findall(_REF_LETTERS, str(designator or "").upper())}
     if not want or not refs or not refs <= set(want):
         return None, f"no standard symbol: designator {designator or '(none)'} on a {lib} land"

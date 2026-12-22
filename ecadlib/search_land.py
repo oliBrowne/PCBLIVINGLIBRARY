@@ -10,6 +10,8 @@ measurement (CP_Elec_6.3x7.7, Crystal_SMD_3215-2Pin_3.2x1.5mm, PinHeader_1x04_P2
   radial   a through-hole radial can: diameter and lead spacing;
   crystal  a 2- or 4-pad leadless crystal by pad count and body, an SMD HC-49/US by its body;
   header   an unshrouded, straight, through-hole male pin header (or one-row socket), every position loaded;
+  header2  the same male header in two rows a pitch apart, and only when its own datasheet numbers it across the
+           rows (odd_even), as KiCad's PinHeader_2xNN does;
   box      a through-hole radial box (film) capacitor: body length, width and lead spacing.
 
 land() only names candidates. The librarian (Run.measured_land) loads them and releases the part without a person's
@@ -17,6 +19,7 @@ look only when every candidate is the same land (librarian.lands_agree): then wh
 (the can's exact height, a 0.1 mm rounding of the body) cannot change the copper. Anything else names nothing, and the
 part waits for its datasheet as before. Never used when the BOM names a footprint or several makers sell the MPN.
 """
+import math
 import re
 
 SEP = " | "
@@ -127,9 +130,18 @@ def land(cell, kind, description, names, several=False):
             and d.get("shrouding") == "Unshrouded"
         female = kindc == "Receptacle" and d.get("contact") in ("Female Socket", "Forked")
         p, pos = _one(d.get("pitch")), d.get("positions", "")
+        two = d.get("rows") == "2" and male and pos.isdigit() and int(pos) >= 4 and int(pos) % 2 == 0 \
+            and p and _one(d.get("row_spacing")) == p
         if not (male or female) or mount != "Through Hole" or d.get("termination") != "Solder" \
-                or d.get("rows") != "1" or d.get("loaded") != "All" or d.get("features") or not pos.isdigit() or not p:
-            return None, ""                         # shrouded, keyed, right-angle, SMD, two rows: its maker's own land
+                or not (d.get("rows") == "1" or two) or d.get("loaded") != "All" or d.get("features") or not pos.isdigit() or not p:
+            return None, ""                         # shrouded, keyed, right-angle, SMD: its maker's own land
+        if two:
+            n = f"PinHeader_2x{int(pos) // 2:02d}_P{p:.2f}mm_Vertical"
+            if n not in names:
+                return None, f"plain two-row header: KiCad has no land {n}"
+            return {"rule": "header2", "pick": n, "same": [], "positions": int(pos),
+                    "why": f"straight through-hole pin header, two rows {_num(p)} mm apart, {int(pos)} positions all "
+                           f"loaded, pitch {_num(p)} mm, unshrouded"}, ""
         n = f"{'PinHeader' if male else 'PinSocket'}_1x{int(pos):02d}_P{p:.2f}mm_Vertical"
         if n not in names:
             return None, f"plain one-row {'header' if male else 'socket'}: KiCad has no land {n}"
@@ -137,3 +149,27 @@ def land(cell, kind, description, names, several=False):
                 "why": f"straight through-hole {'pin header' if male else 'socket'}, one row, {int(pos)} positions "
                        f"all loaded, pitch {_num(p)} mm, " + ("unshrouded" if male else "no features")}, ""
     return None, ""
+
+
+def odd_even(pages, positions):
+    """Does a two-row header's datasheet number it across the rows (1 and 2 side by side in the two rows, 3 next to 1),
+    as KiCad's PinHeader_2xNN? pages: [(page, [(x, y, text, size)])] (pin_text.glyph_runs). Read from its drawings: a
+    '1', the '2' nearest it, and the last position (its number, or 'End') in line with the 2, at a right angle to the
+    step from 1 to 2. Numbered along a row (1, 2, 3 ... then back or again), the last one is in the other row, a row
+    pitch aside. -> True only when a drawing shows the first and none shows the second."""
+    across = along = 0
+    for _, runs in pages or ():
+        at = lambda *w: [(x, y, h) for x, y, t, h in runs if str(t).strip() in w]   # noqa: E731
+        for x1, y1, h in at("1"):
+            two = sorted((math.hypot(x - x1, y - y1), x, y) for x, y, _ in at("2"))
+            if not two or not 0 < two[0][0] <= 8 * h:
+                continue
+            d, x2, y2 = two[0]
+            ends = [(x - x2, y - y2) for x, y, _ in at("End", "END", str(positions)) if math.hypot(x - x2, y - y2) > d]
+            if not ends:
+                continue
+            # (along: how far the last position is from the 2, in the direction from 1 to 2; across: at a right angle)
+            steps = [((ex * (x2 - x1) + ey * (y2 - y1)) / d, (ex * (y2 - y1) - ey * (x2 - x1)) / d) for ex, ey in ends]
+            across += any(abs(a) <= 0.35 * d and abs(c) > d for a, c in steps)
+            along += any(a >= 0.5 * d and 0.5 * d <= abs(c) <= 1.6 * d for a, c in steps)
+    return bool(across) and not along
