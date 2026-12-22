@@ -1,0 +1,115 @@
+"""Lookups: what the part search says of a part, what is kept of an answer, what is said of a rejected key, and the
+search of a part's BOM line (tester's findings of 2026-12-22).
+Run:  python3 -m tests.run_all test_audit1221_lookups"""
+import csv
+
+from ecadlib import librarian as L, providers as P, stdparts as SP
+from tests.fixtures_lite import lite
+
+HEAD = ("Designator", "Quantity", "Value", "Footprint", "Manufacturer", "Manufacturer Part Number", "Description")
+
+
+def _run(tmp_path, monkeypatch, lines, name="lib"):
+    """BOM lines (designator, value, footprint, maker, MPN, BOM description, the part search's description, its package)
+    through a run with the offline standard parts -> {MPN: plan item}."""
+    listed = {x[4]: x for x in lines}
+
+    def lookup(self, ln):
+        res = P.SourceResult("digikey", mpn=ln.get("mpn"))
+        _, _, _, maker, _, _, text, package = listed[ln["mpn"]]
+        res.found, res.manufacturer, res.package = True, maker, package
+        res.extra["description"] = text
+        return res
+    monkeypatch.setattr(P.DigiKey, "lookup", lookup)
+    monkeypatch.setattr(P.DigiKey, "configured", lambda self: True)
+    bom = tmp_path / "bom.csv"
+    with open(bom, "w", newline="", encoding="utf-8") as f:
+        csv.writer(f).writerows([HEAD, *[(d, 1, v, fp, mk, mpn, desc) for d, v, fp, mk, mpn, desc, _, _ in lines]])
+    items = L.run(bom, out=tmp_path / name, sources=["standard"], providers=["digikey"], cache=tmp_path / "cache", rate=0,
+                  log=lambda *a, **k: None)
+    return {L._par(i)["Manufacturer Part Number"]: i for i in items}
+
+
+def _drawn(item):
+    return item["status"], str(item["source"]["symbol"]).split(":")[-1]
+
+
+C06, C08, C12 = "0603 (1608 Metric)", "0805 (2012 Metric)", "1206 (3216 Metric)"
+
+
+@lite
+def test_the_symbol_is_the_kind_only_the_part_search_names(tmp_path, monkeypatch):
+    """The BOM gives a value, a footprint and a part number, and only the distributor's text says what the part is."""
+    want = {
+        ("L1", "600R", "0603", "Laird", "XB1", "", "FERRITE BEAD 600 OHM 0603 1LN", C06): "FerriteBead",
+        ("L2", "4.7uH", "0603", "Murata", "XL2", "", "FIXED IND 4.7UH 1A 110 MOHM SMD", C06): "L",
+        ("FB3", "4.7uH", "0603", "Murata", "XL3", "", "FIXED IND 4.7UH 1A 110 MOHM SMD", C06): "L",   # a coil as FB3
+        ("FB4", "600R", "0603", "Murata", "XB4", "", "FERRITE BEAD 600 OHM 0603 1LN", C06): "FerriteBead",
+        ("D1", "", "SOD-123", "onsemi", "XD1", "", "DIODE SCHOTTKY 40V 1A SOD123", "SOD-123"): "D_Schottky",
+        ("D2", "", "SOD-123", "onsemi", "XD2", "", "DIODE SCHOTTK 40V 1A SOD123", "SOD-123"): "D_Schottky",
+        ("D3", "5V1", "SOD-123", "onsemi", "XD3", "", "DIODE ZENER 5.1V 500MW SOD123", "SOD-123"): "D_Zener",
+        ("D4", "", "SOD-123", "onsemi", "XD4", "", "DIODE STANDARD 100V 150MA SOD123", "SOD-123"): "D",
+        ("D5", "GREEN", "0603", "Lite-On", "XD5", "", "LED GREEN CLEAR 0603 SMD", C06): "LED",
+        ("F1", "500mA", "Fuse:Fuse_1206_3216Metric", "Littelfuse", "XF1", "", "PTC RESET FUSE 6V 500MA 1206", C12): "Polyfuse",
+        ("F2", "500mA", "Fuse:Fuse_1206_3216Metric", "Littelfuse", "XF2", "", "FUSE BRD MNT 500MA 63VAC 63VDC", C12): "Fuse",
+        ("R1", "10k", "0603", "Yageo", "XR1", "", "RES 10K OHM 1% 1/10W 0603", C06): "R_US",
+        ("C1", "100nF", "0603", "Kemet", "XC1", "", "CAP CER 0.1UF 50V X7R 0603", C06): "C"}
+    got = _run(tmp_path, monkeypatch, list(want))
+    assert {k[4]: _drawn(got[k[4]]) for k in want} == {k[4]: ("ready", sym) for k, sym in want.items()}
+    assert got["XB1"]["symbol"]["ref"] == L.FERRITE_SYMBOL and got["XL3"]["symbol"]["ref"] == "Inductor"
+
+
+@lite
+def test_a_part_the_part_search_calls_another_kind_is_not_released(tmp_path, monkeypatch):
+    """Each was released: an array as one resistor, a common-mode choke as a two-pin coil, a trimmer as a resistor ..."""
+    lines = [
+        ("R1", "10k", "1206", "Yageo", "XA1", "", "RES ARRAY 4 RES 10K OHM 1206", C12),
+        ("R2", "100k", "1206", "Bourns", "XA2", "", "TRIMMER 100K OHM 0.1W SMD", C12),
+        ("R3", "1k", "0603", "Laird", "XA3", "", "FERRITE BEAD 1 KOHM 0603 1LN", C06),
+        ("L4", "90R", "0805", "Murata", "XA4", "", "CMC 330MA 2LN 90 OHM SMD", C08),
+        ("L5", "25V", "0805", "Littelfuse", "XA5", "", "VARISTOR 25V 120A 0805", C08),
+        ("L6", "10k", "0603", "Yageo", "XA6", "", "RES 10K OHM 1% 1/10W 0603", C06),
+        ("L13", "", "0603", "Murata", "XA13", "Inductor 10nH", "FILTER LC 470PF SMD", C06),
+        ("C7", "100nF", "0603", "Murata", "XA7", "X7R 50V", "CAP FEEDTHRU 0.1UF 20% 50V 0603", C06),
+        ("D8", "", "SOD-523", "Skyworks", "XA8", "", "DIODE VARACTOR 15V SINGLE SC79", "SC-79, SOD-523"),
+        ("D9", "5V", "SOD-323", "Nexperia", "XA9", "", "TVS DIODE 5VWM 14VC SOD323", "SOD-323"),   # one way or both?
+        ("D10", "", "SOD-123", "onsemi", "XA10", "Zener diode", "DIODE SCHOTTKY 40V 1A SOD123", "SOD-123"),
+        ("D11", "", "LED_SMD:LED_0603_1608Metric", "Lite-On", "XA11", "", "LED GREEN CLEAR 0603 R/A SMD", C06),
+        ("F12", "", "Fuse:Fuse_1812_4532Metric", "Littelfuse", "XA12", "", "GDT 90V 5000A 2 POLE SMD", "1812 (4532 Metric)")]
+    got = _run(tmp_path, monkeypatch, lines)
+    assert {m for m, i in got.items() if i["status"] == "ready"} == set()
+    assert "names a varistor: check which part" in " ".join(got["XA5"]["hold_reasons"])
+
+
+@lite
+def test_the_part_search_says_ntc_or_ptc(tmp_path, monkeypatch):
+    got = _run(tmp_path, monkeypatch, [("R1", "10k", "0603", "Murata", "XT1", "", "THERMISTOR NTC 10KOHM 3380K 0603", C06)])["XT1"]
+    assert _drawn(got)[1] == "Thermistor_NTC" and not [h for h in got["hold_reasons"] if "NTC or PTC is not said" in h]
+
+
+def test_the_words_distributors_cut_short():
+    for text in ("DIODE SCHOTTK 40V 2A POWERDI 123", "DIODE SCHOTT 100V 150MA SOD123F", "DIODE-SHOTKEY_SOD-123"):
+        assert SP.symbol_kind("D", "X", "D_SOD-123", text)[0] == SP.symbol_kind("D", "X", "D_SOD-123", "", text)[0] == "D_Schottky", text
+        assert SP.single_diode_kind(text.replace("-", " ")) == "D_Schottky", text
+    assert SP.single_diode_kind("DIODE ARR SCHOTT 30V 200MA SOT23") is None                 # two diodes
+    assert SP.symbol_kind("D", "X", "D_SOD-123", "DIODE STANDARD 100V 150MA SOD123")[0] == "D"
+    for text in ("PTC RESTTBLE 2.6A 16V CHIP 1812", "PTC RESET 6V LO RHO 1206 4.50A", "PTC RESET FUSE 16V 750MA 1812"):
+        assert SP.sensor_kind((text,), "", "PTC1") is None, text                            # a fuse, not a thermistor
+    assert SP.sensor_kind(("THERMISTOR PTC 470 OHM 20% 0603",), "", "PTC1") == "PTC"
+    assert SP.multi_terminal("POT 10K OHM 6MM CERAMIC SIDE ADJ") and not SP.multi_terminal("Pot core inductor 10uH")
+    assert not SP.multi_terminal("LED RED CLEAR T-1 3/4 T/H") and SP.multi_terminal("RES 0.01 OHM 4-T 2512")
+
+
+@lite
+def test_a_finished_bead_keeps_the_link_to_the_symbol_it_was_built_with(tmp_path, monkeypatch):
+    """A bead an older version released as a coil is not rebuilt behind the library's back, so its Library Ref must stay
+    the symbol in its file."""
+    line = [("L1", "600R", "0603", "Laird", "XB1", "", "FERRITE BEAD 600 OHM 0603 1LN", C06)]
+    now = SP.is_ferrite
+    monkeypatch.setattr(SP, "is_ferrite", lambda *a: False)
+    old = _run(tmp_path, monkeypatch, line)["XB1"]
+    assert (_drawn(old), old["symbol"]["ref"]) == (("ready", "L"), "Inductor")
+    monkeypatch.setattr(SP, "is_ferrite", now)
+    again = _run(tmp_path, monkeypatch, line)["XB1"]
+    assert (again["status"], again["symbol"]["ref"], again["symbol"]["file"]) == ("ready", "Inductor", old["symbol"]["file"])
+    assert not again.get("change"), again["change"]          # no rename to approve that its file does not have

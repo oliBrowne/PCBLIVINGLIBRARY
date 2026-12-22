@@ -150,12 +150,13 @@ NOT_CHIP = re.compile(r"(?<![A-Za-z])(RGB|arrays?|reverse[ _-]?mount|mouse[ _-]?
 MULTI_WORD = re.compile(
     r"(?<![A-Za-z])(RGB[WA]?|arrays?|arr|networks?|res[ _-]?nets?|r[ _-]?(?:nets?|packs?)|common[ _-]?mode|CMC|kelvin|"
     r"balun|transformer|feed[ _-]?thr(?:ough|u)|coupled|bifilar|X2Y|quad|dual|triple|pairs?|bussed|isolated|convex|"
-    r"concave|dividers?|trimmers?|trim[ _-]?pots?|potentiometers?|addressable|common[ _-]?(?:cathode|anode)|"
+    r"concave|dividers?|trimmers?|trim[ _-]?pots?|potentiometers?|pot(?=[ ]\d)|addressable|common[ _-]?(?:cathode|anode)|"
     r"(?:T|pi|LC|RC|line)[ _-]?filters?|"
     r"(?:bi|tri|dual|two|three|multi|full|[2-9])[ _-]?colou?rs?(?:ed)?)(?![a-z])"
     r"|(?<![\d.A-Za-z])(?:[3-9]|three|four|five|six|eight)[ _-]?"
     r"(?:terminals?|term|pins?|pads?|leads?|elements?|res(?:istors?)?|caps?|ch(?:annels?)?|wires?)(?![a-z0-9])"
-    r"|(?<![\d.A-Za-z])4[ _-]?T(?![a-z0-9])"            # a 4-terminal sense resistor ('5T' is an air coil's turns)
+    r"|(?<![\d.A-Za-z/])4[ _-]?T(?![a-z0-9])"           # a 4-terminal sense resistor ('5T' is an air coil's turns, 'LED
+    # RED CLEAR T-1 3/4 T/H' a lamp size)
     r"|(?<![\d.A-Za-z])[2-9][ _-]?(?:lines?|LN|circuits?|windings?|in[ _-]?1)(?![a-z0-9])"
     # 8P4R / 4R8P (pins and resistors of an array), 'x4', '4x10k', '4x100nF', '4x0603': a count of elements, where a
     # body size ('2x1.25mm') is two lengths
@@ -2326,10 +2327,11 @@ FERRITE_MPN = re.compile(r"^(BLM\d|BLE\d|BLA\d|MPZ\d|MMZ\d|MAF\d|BK[PM]?\d{4}|FB
 
 
 def is_ferrite(designator="", description="", mpn=""):
-    """A ferrite bead (not an inductor): every designator FB, or its description or part number says so."""
-    refs = {r.upper() for r in re.findall(_REF_LETTERS, str(designator or ""))}
-    return bool((refs and refs <= {"FB"}) or re.search(r"(?i)\bbeads?\b|ferrite[- ]chip|chip[- ]ferrite", str(description or ""))
-                or FERRITE_MPN.match(_norm(mpn)))
+    """A ferrite bead (not an inductor): its description or part number says so, or every designator is FB and the
+    words name no inductor in henry ('FIXED IND 4.7UH' on FB1: a coil in a bead's place)."""
+    refs, d = {r.upper() for r in re.findall(_REF_LETTERS, str(designator or ""))}, str(description or "")
+    return bool(re.search(r"(?i)\bbeads?\b|ferrite[- ]chip|chip[- ]ferrite", d) or FERRITE_MPN.match(_norm(mpn)) or
+                refs and refs <= {"FB"} and not re.search(r"(?i)\bIND(?:UCTORS?)?\b.*\d\s*[nuµμ]H\b", d))
 
 
 # fuses, test points and plated mounting holes: KiCad's Device:Fuse / Polyfuse, Connector:TestPoint, Mechanical:MountingHole_Pad
@@ -2583,15 +2585,35 @@ def tvs_unidirectional(mpn, description=""):
     return bool(uni) and not bi
 
 
-def symbol_kind(kind, mpn, fp_name, description=""):
-    """-> (symbol key, why) for a standard symbol, or (None, why)."""
+# two-pin parts filed as diodes that the table draws no symbol for: never the plain diode
+UNDRAWN_DIODE = re.compile(r"(?i)\b(?:varactors?|varicaps?|var(?:iable)?[ -]?cap(?:acitance)?|tuning|lasers?|emitters?|"
+                           r"photo[ -]?(?:diodes?|trans\w*|detectors?)|gas[ -]discharge|GDTs?|sidacs?|diacs?|thyristors?|"
+                           r"varistors?)\b")
+
+
+def diode_words(text):
+    """The diode kinds a text names, as symbol keys."""
+    return {k for k, rx in (("D_Zener", ZENER_WORD), ("D_Schottky", SCHOTTKY_WORD), ("D_TVS", TVS_WORD)) if rx.search(str(text or ""))}
+
+
+def symbol_kind(kind, mpn, fp_name, description="", search=""):
+    """-> (symbol key, why) for a standard symbol, or (None, why). search: the part search's description of the part; a
+    diode kind only it names ('DIODE SCHOTTKY' for a BOM line with no description) counts like the line's own."""
     if kind in ("R", "C", "CP", "L", "LED"):
         return kind, "generic symbol"
     two_pin = fp_name and (fp_name.startswith(("D_", "LED_")) or (spec_pins(fp_name) == 2))
     if kind == "D":
         if not two_pin:
             return None, "diode in a package with more than 2 pins: pinout not standard"
-        d = str(description or "") + " " + str(mpn or "")
+        bom, listed = diode_words(description), diode_words(search)
+        if bom and listed and not bom & listed:
+            return None, (f"diode: the BOM says {'/'.join(k[2:] for k in sorted(bom))}, the part search "
+                          f"{'/'.join(k[2:] for k in sorted(listed))} ({str(search)[:60]!r}): which symbol is right is not known")
+        description = f"{description or ''} {search or ''}".strip()
+        other = MULTI_WORD.search(search or "") or not tvs_bidirectional(mpn, description) and UNDRAWN_DIODE.search(description)
+        if other:
+            return None, f"the description says {other.group(0).strip()!r}: not one plain diode, and the standard table has no symbol for it"
+        d = description + " " + str(mpn or "")
         if re.match(r"^D_\d{4}", fp_name) and not re.search(r"diode|rectifier|zener|schottky|\bTVS\b|\bESD\b", d, re.I):
             return None, "chip-size D part: LED or diode is not stated (footprint is the same)"
         # the direction is asked first (review 2026-11-23, a4 M3): a part of an A / CA numbered TVS series (the same
@@ -2602,8 +2624,8 @@ def symbol_kind(kind, mpn, fp_name, description=""):
             return "D_TVS_Bidirectional", "2-pin bidirectional TVS diode, pins A1 / A2"
         if re.search(r"(?i)\bbi-?directional|\bbidir", d):  # said both ways, but its number or text also says one way
             return None, "TVS diode: uni- or bidirectional is not certain from the MPN; symbol left to the other sources"
-        sub = "D_TVS" if series else "D_Zener" if re.search(r"zener|BZX|BZT|MMSZ|\bZD", d, re.I) else "D_TVS" if re.search(r"\bTVS\b|transient|SMAJ|SMBJ|SMCJ|P6KE|ESD", d, re.I) \
-            else "D_Schottky" if re.search(r"schottky|\bBAT\d|\bSS\d|\bB5\d|\bMBR|\bSK\d|\bSB\d|1N58[1-9]", d, re.I) else "D"
+        sub = "D_TVS" if series else "D_Zener" if ZENER_WORD.search(d) or re.search(r"BZX|BZT|MMSZ|\bZD", d, re.I) else "D_TVS" if re.search(r"\bTVS\b|transient|SMAJ|SMBJ|SMCJ|P6KE|ESD", d, re.I) \
+            else "D_Schottky" if SCHOTTKY_WORD.search(d) or re.search(r"\bBAT\d|\bSS\d|\bB5\d|\bMBR|\bSK\d|\bSB\d|1N58[1-9]", d, re.I) else "D"
         if sub == "D_TVS" and not tvs_unidirectional(mpn, description):  # KiCad's D_TVS is bidirectional (A1/A2)
             return None, "TVS diode: uni- or bidirectional is not certain from the MPN; symbol left to the other sources"
         return sub, "2-pin diode, pin 1 = cathode"
@@ -2627,9 +2649,7 @@ def single_diode_kind(description, mpn=""):
     d = str(description or "")
     if not re.search(r"(?i)\bDIODES?\b|\bRECTIFIER\b", d) or NOT_ONE_DIODE.search(d):
         return None
-    if re.search(r"(?i)zener", d):
-        return "D_Zener"
-    return "D_Schottky" if re.search(r"(?i)schottky", d) else "D"
+    return "D_Zener" if ZENER_WORD.search(d) else "D_Schottky" if SCHOTTKY_WORD.search(d) else "D"
 
 
 SINGLE_TRANSISTOR = re.compile(r"(?i)\b(?:MOSFETs?\s+(N|P)-CH(?:ANNEL)?\b|TRANS(?:ISTOR)?\s+(NPN|PNP)\b)")
@@ -2805,12 +2825,17 @@ def symbol_text(key, mpn=""):
 
 
 # ---------------------------------------------------------------- one part
+# the diode kinds as distributors and BOMs print them, cut short too: DigiKey's 'DIODE SCHOTTK 40V 2A POWERDI 123' and
+# 'DIODE ARR SCHOTT 30V 200MA SOT23', a BOM's 'DIODE-SHOTKEY'
+_SCHOTTKY, _ZENER = r"s(?:c?hott?k|chott)", r"zener|(?<![a-z])zen(?![a-z])"
+SCHOTTKY_WORD, ZENER_WORD = re.compile(_SCHOTTKY, re.I), re.compile(_ZENER, re.I)
+TVS_WORD = re.compile(r"(?i)\bTVS\b|transient|\bESD\b")
 # another diode named, or the LED word naming what the part is for ('for LED', 'LED driver', 'LED backlight boost')
-_OTHER_DIODE = re.compile(r"schottky|zener|\bTVS\b|transient|rectifier|\bESD\b|varactor|varicap|switching diode|"
+_OTHER_DIODE = re.compile(rf"{_SCHOTTKY}|{_ZENER}|\bTVS\b|transient|rectifier|\bESD\b|varactor|varicap|switching diode|"
                           r"signal diode|photo ?diode|suppressor|protector|\bshunt\b|\bdiode\b", re.I)
 # a diode / device type named before the LED's clause ('Zener diode for LED protection, white LED string'): it is
 # the part unless the LED is its own clause's head noun (R-FX9-4)
-_NAMED_OTHER = re.compile(r"schottky|zener|\bTVS\b|transient|rectifier|\bESD\b|varactor|varicap|photo ?diode|"
+_NAMED_OTHER = re.compile(rf"{_SCHOTTKY}|{_ZENER}|\bTVS\b|transient|rectifier|\bESD\b|varactor|varicap|photo ?diode|"
                           r"suppressor|protector|\bshunt\b", re.I)
 _LED_HEAD = {"smd", "smt", "tht", "chip", "indicator", "lamp", "emitter", "emitting", "diode", "light", "package", "pcb",
              "through", "surface", "side", "top", "right", "reverse"}
@@ -3011,14 +3036,15 @@ def resolve(texts, kind=None, mpn="", description="", value="", maker="", search
     texts: the footprint texts (BOM footprint, KiCad name, the part search's case). value: the BOM's Value cell: its
     words are read like the description's, but it names a chip size only beside a value (value_names_size). maker: the
     line's maker (mpn_size). search: the part search's description of this part number (its words on what a capacitor
-    is made of count as the line's own)."""
+    is made of, on more than two terminals or another land, and on the kind of diode count as the line's own)."""
     texts = [t for t in texts]
     held = lambda why, sym=None: {"footprint": None, "fp_how": why, "kicad_ref": None, "symbol": None, "sym_how": sym or why}
     long = next((str(x) for x in (*texts, description, value) if len(str(x or "")) > TEXT_MAX), None)
     if long:                                              # round 2 of the 2026-11-23 review: a 20 000 character cell
         return held(f"a cell of the BOM line is {len(long)} characters long ({long[:40]!r} ...): too long to be a "    # took
                     "footprint name, a value or a description, so nothing is built from it; shorten the cell")   # 30 s
-    said = [str(x) for x in (description, value) if str(x or "").strip()]      # the line's free words
+    said = [str(x) for x in (description, value, "" if kind in ("D", "F") else search) if str(x or "").strip()]   # the
+    # line's free words and the listing's (a diode's is read by symbol_kind: 'DIODE ARR SCHOTT' in a SOT-23 has its land)
     weak = [description] + ([value] if value_names_size(value, kind) else [])
     if kind in ("NTC", "PTC", "VAR", "TH"):                # a thermistor / varistor: a resistor's chip land by size
         multi = not_plain_chip(said)                       # (the same checks as a chip resistor: review 2026-11-23)
@@ -3089,7 +3115,7 @@ def resolve(texts, kind=None, mpn="", description="", value="", maker="", search
                 and not EP_WORD.search(said) and not any(NOT_CHIP.search(str(x or "")) for x in texts) \
                 and not (hit[0].startswith("TO-92") and NO_GO_TO92.search(said)) and not _names_other_land(texts, hit[0]):
             name, how = hit[0], f"{mpn}: its family comes in {hit[0]} (named as {re.search(FAMILY_PKG[hit[0]], said, re.I).group(0)})"
-    sym, sym_how = symbol_kind(kind, mpn, name, description) if (name or kind in ("R", "C", "CP", "L", "LED")) else (None, "no standard package")
+    sym, sym_how = symbol_kind(kind, mpn, name, description, search) if (name or kind in ("R", "C", "CP", "L", "LED")) else (None, "no standard package")
     return {"footprint": name, "fp_how": how, "kicad_ref": kicad_ref(name) if name else None, "symbol": sym, "sym_how": sym_how}
 
 
@@ -3219,9 +3245,10 @@ if __name__ == "__main__":
 # what the line's words say: 'NTC thermistor 10k 3380K', 'Varistor 18V 0805', 'MOV 275VAC'. A PTC said with fuse
 # words ('PTC resettable fuse', 'Polyfuse') is a fuse (part_kind 'F'), not a thermistor
 VARISTOR_WORDS = re.compile(r"(?i)\bvaristors?\b|\bMOVs?\b|\bVDRs?\b|\bMLVs?\b|\bZNR\b|surge absorber")
-THERMISTOR_WORDS = re.compile(r"(?i)thermistors?\b|\bposistors?\b")
+THERMISTOR_WORDS = re.compile(r"(?i)thermistors?\b|\bposistors?\b|\btherm(?=[ -]+[NP]TC\b)")
 NTC_WORD, PTC_WORD = re.compile(r"(?i)(?<![A-Za-z])NTC(?![A-Za-z])"), re.compile(r"(?i)(?<![A-Za-z])PTC(?![A-Za-z])")
-FUSE_WORDS = re.compile(r"(?i)\bfuses?\b|poly ?fuse|polyswitch|resettable|\bPPTC\b")
+# (DigiKey cuts 'PTC RESETTABLE' to 'PTC RESTTBLE 2.6A 16V' and 'PTC RESET 6V LO RHO 1206')
+FUSE_WORDS = re.compile(r"(?i)\bfuses?\b|poly ?fuse|polyswitch|resettable|\bPPTC\b|\bPTC[ -]+res(?:et|t?tble)\b")
 # makers' thermistor / varistor series (the MPN, upper case without punctuation): Murata NCP / NCU (NTC), PRF (PTC);
 # TDK NTCG, EPCOS B57 (NTC), B59 (PTC), B72 (SIOV varistors), AVR-M; Vishay NTCS / NTCLE / NTHS / NTCALUG (NTC),
 # PTCSL / PTCEL (PTC); Panasonic ERT-J (NTC), ERZ / EZJ (varistors); Littelfuse V..MLA / V..LA / V..ZA; Bourns MOV-,
