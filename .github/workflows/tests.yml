@@ -9,7 +9,7 @@ on:
 permissions:
   contents: read
 
-# A pull request's newer push replaces its older run (macos.yml says why). Runs on main are never replaced.
+# A newer push to a pull request replaces its older run (the same rule as macos.yml); runs on main and tags are never replaced.
 concurrency:
   group: tests-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
