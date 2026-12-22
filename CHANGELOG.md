@@ -315,6 +315,33 @@ a minor release may change command-line options and file formats.
   net (GND, VSS, VOUT) keeps its symbol pin even when the read types it no-connect.
 - A DIP read that says it could not read a pin ("pin 6 omitted: could not read its name") is no longer taken for a DIP
   with that place left out: it stays a failed read.
+- More parts are released without a look (replay of a 998-line BOM, 2026-12-22):
+  - pin tables drawn with ruled lines are read by their cells: names and number lists that wrap, a column per package,
+    a table over several pages, a second function in brackets ("/WP (IO2)"), an exposed pad the text ties to a net;
+  - a pinout drawing with printed pin numbers counts whichever way up it is shown, and a note that says other packages'
+    drawings were passed over is no doubt. A drawing without printed numbers confirms nothing;
+  - KiCad's lands for tactile switches, drilled connectors with their pitch over 5 mm, battery holders, test points
+    (whatever their designator), JST housings that differ in colour only, plain headers, PowerPAK SO-8 and DO-201AD
+    diodes are matched to the part by maker, number and pads;
+  - two reads of one land are compared pad by pad where the drawing prints no numbers; the package word alone
+    ("custom" against "gullwing") is no difference when every pad agrees.
+- Wrong parts that could have been released are held:
+  - a digit right after a KiCad name is another type number (PCA9306DP1 is not PCA9306DP and has another package);
+  - a maker's land only one read gave is compared with nothing, so it waits for a second read of the pads; a chip or
+    coil land that cannot fit its own body (doubled distance, inches marked mm) is a disagreement;
+  - a no-lead body that fits its pins turned a quarter waits until the land drawing or another source settles it;
+  - a power part's land numbered clockwise, a land that may be a bottom view, and a thermal land turned against its
+    exposed pad wait for a person;
+  - a pin table for another device or package on the same page, or one headed only for another package, confirms no
+    symbol, KiCad's own included. When the datasheet calls a pin active low and neither the symbol nor the printed
+    name shows it, the text confirms nothing;
+  - a two-pin LED, diode or polarized capacitor whose footprint has no polarity mark, or whose mark or land convention
+    contradicts the symbol's pins, however the datasheet spells anode and cathode;
+  - a listing that says formed or bent leads, long body or flat leads, or more leads beside the tab than the land has;
+  - a read that mostly disagrees with its own PDF's dimension table says so, and a second read alone does not release it;
+  - a common-mode choke never gets the two-pin inductor symbol.
+- A second read refused for its form is read again once its answer is corrected.
+- The paste opening of a pad is compared in the Altium and KiCad parity check.
 
 ## [0.4.2] - 2026-12-21
 
