@@ -417,6 +417,17 @@ a minor release may change command-line options and file formats.
 - The paste opening of a pad is compared in the Altium and KiCad parity check.
 - CI: a newer push to a pull request now replaces its older Linux and Windows test runs, as it already did for the
   macOS run, so a burst of pushes no longer queues runs for commits that are gone. Runs on main are never replaced.
+- A power transistor's or regulator's metal tab, which the maker's pin table lists without a number ("mb D", "mounting
+  base", "FIN GND", "TAB"), now confirms the symbol's tab pin, but only when that row prints the very name the symbol
+  gives it. BUK7M10-40E, PSMN5R2-60YL and BUK9Y4R4-40E were held for this.
+- A pinout whose table lists the exposed pad under a ground lead's name (UCC25800, ADM7170) is no longer called a
+  contradiction when every lead agrees and the page itself ties the pad to that ground: the second read of the pinout
+  drawing then decides, as for any part whose text does not settle it.
+- The pinout drawing check compares a ball grid ball by ball, and finds the grid in the page's own text by its printed
+  row letters and column numbers, so a chip-scale part (BQ51051B, CY14U256LA) can be confirmed. A mirrored, turned or
+  shifted grid is still refused.
+- The pinout drawing check no longer reports a difference between two names that are printed letter for letter the same
+  (BCV61), and knows that SOT457 and SC-74 are one package.
 
 - Pads built from the maker's recommended land are released only when something compared that land: the drawing's
   printed numbers, or the second read, which is now asked to copy the land drawing too. Before, two reads that agreed
