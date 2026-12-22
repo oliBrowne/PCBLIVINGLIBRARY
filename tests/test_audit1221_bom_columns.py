@@ -195,6 +195,26 @@ def test_an_order_number_among_symbol_names_is_kept_or_named(tmp_path):
     assert not lines[2].get("mpn") and not lines[2].get("bom_hold"), lines[2]
 
 
+@lite
+def test_an_order_number_in_the_value_cell_is_the_part_number_or_is_named(tmp_path):
+    # 343 lines of 17 real BOMs have it there: held as "Manufacturer Part Number is empty", or released without the number
+    head = "Designator,Value,Footprint,MPN\n"
+    got = _plan(tmp_path, head + "R1,RC0603FR-0722KL,R_0603_1608Metric,\nC1,0.1uF - CC0805KRX7R9BB104,C_0805_2012Metric,TBD\n"
+                                 "C2,1uF,C_0603_1608Metric,\nD1,BAT54S,SOT-23,\n")
+    ready = sorted((v[1], v[2], v[3]) for v in got.values() if v[0] == "ready")
+    assert ready == [("", "1uF", "C_0603_1608Metric"), ("CC0805KRX7R9BB104", "0.1uF", "C_0805_2012Metric"),
+                     ("RC0603FR-0722KL", "22kΩ", "R_0603_1608Metric")], got
+    assert "the Value says 'BAT54S'" in got["BAT54S"][4], got
+    for ref, value, land in [("R1", "RC0603FR-0722KL", "R_0402_1005Metric"), ("R1", "10k RC0603FR-0722KL", "R_0603_1608Metric"),
+                             ("C1", "0.1uF tantalum CC0805KRX7R9BB104", "C_0805_2012Metric"), ("C1", "RC0603FR-0722KL", "0603")]:
+        lines, _ = _read(tmp_path, head + f"{ref},{value},{land},\nR2,10k,R_0603_1608Metric,\n")
+        assert not lines[0].get("mpn") and lines[0]["value"] == value, lines      # another size, value, build or kind
+        got = _plan(tmp_path, head + f"{ref},{value},{land},\nR2,10k,R_0603_1608Metric,\n")
+        assert [v[2] for v in got.values() if v[0] == "ready"] == ["10k"], got
+    lines, _ = _read(tmp_path, head + "R1,RC0603FR-0722KL,R_0603_1608Metric,DNP\nR2,10k,R_0603_1608Metric,\n")
+    assert lines[0].get("mpn") != "RC0603FR-0722KL", lines                         # a mark in the cell stays read as one
+
+
 # ------------------------------------------------------------------ BOM-5 / U7: KiCad's PCB editor writes 'Designation'
 
 KPCB = '"Id";"Designator";"Footprint";"Quantity";"Designation";"Supplier and ref";\n'

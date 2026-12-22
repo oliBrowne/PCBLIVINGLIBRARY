@@ -67,6 +67,8 @@ EXAMPLES = {
     "bom.part_number_cell": "fields: Manufacturer Part Number: the part number cell says 'Tantalum', which is no part number and "
                             "more than the name of a plain capacitor; with no part number the part is not released as a generic "
                             "one; give its part number",
+    "bom.number_in_value": "fields: Manufacturer Part Number is empty: the Value says 'LM358DR': if that is the part's number, "
+                           "put it in the part number column",
     "fields.empty": "fields: Manufacturer is empty",
     "parity.pad_count": "parity: footprint pad count: KiCad 8 / Altium 9",
     "parity.pad_missing": "parity: pad 3 missing: KiCad present / Altium missing (at (1, 2))",

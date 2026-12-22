@@ -835,7 +835,13 @@ def _check_item(item, base=".", rules=None):
                               "is not read as a maker's part number: put the part's number in it; if it is the number, "
                               "check the part and release it yourself")
             else:
-                add("fields", f"{k} is empty")
+                from .bom_triage import no_part_number
+                from .kicad_index import parse_value
+                v = str(par.get("Value") or "").strip()       # 'LM358DR' under Value and no part number: say so
+                typed = RU.canonical_param(k, rules) == RU.canonical_param("Manufacturer Part Number", rules) and \
+                    re.fullmatch(r"(?=.*[A-Za-z])(?=.*\d).{5,}", v) and parse_value(v) is None and not no_part_number(v)
+                add("fields", f"{k} is empty" + (f": the Value says {v[:60]!r}: if that is the part's number, put it in the "
+                                                 "part number column" if typed else ""))
     link = value_link_empty(item)
     if link:                                          # Comment '=Value' with no Value: the placed part shows nothing
         add("fields", f"{link} is empty: the part's Comment shows it ('={link}'), so the placed part would show no "

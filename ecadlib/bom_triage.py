@@ -1088,6 +1088,25 @@ def _code_fits(number, line):
         and SP.chip_size(str(line.get("footprint") or ""), strict=True) in (None, code["size"])
 
 
+def _number_in_value(line):
+    """In place: the order number that is a resistor's or capacitor's whole Value cell ('CL05B104KO5NNNC') or stands beside
+    the value in it ('0.1uF - CC0805KRX7R9BB104') is the part number of a line that has none, when the maker's code gives
+    the line's value and size (_code_fits) and the rest of the cell is a plain part's. -> the note to say it with, or ''."""
+    from . import mpn_decode as MD, stdparts as SP
+    text = str(line.get("value") or "").strip()
+    kind = "".join(set(_part_kinds(line.get("designator", "")).values()))
+    found = [text] if MD.decode(text) else [p[0] for p in SP.embedded_parts(text, kind)[0]]
+    code = MD.decode(found[0]) if len(found) == 1 else None
+    if not code:
+        return ""
+    rest = re.sub(r"\(\s*\)", " ", text.replace(found[0], " ")).strip(" -,;:/|")
+    value = rest or MD.value_text(code)
+    if SP.unread_words(rest, kind) or not _code_fits(found[0], {**line, "value": value}):
+        return ""
+    line.update(mpn=found[0], value=value)
+    return f"the Value cell holds the part number {found[0]}: used as the part number, the value is {value}"
+
+
 def _part_designator_column(df, headers, mapping, columns=None):
     """The header of an unread column headed just 'Part' / 'Parts' whose cells are reference designators, when no
     column was read as the designator (EAGLE's CSV BOM puts 'Part' first and the maker part number in its own
@@ -1681,6 +1700,10 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
                     "typed into a date; type it again as text")
             note.append(hold)
             d["bom_hold"] = f"{d['bom_hold']}; {hold}" if d.get("bom_hold") else hold
+        if not shifted and not d.get("mpn_cell") and (not d.get("mpn") or placeholder_mpn(d["mpn"]) and not DNP_MARK.fullmatch(d["mpn"])):
+            extra = _number_in_value(d)
+            if extra:
+                note.append(extra)
         if not shifted and not _has_part_number(d):
             # review 2026-12-06 (B1): the line ends with no part number (never there, a placeholder, the designator, a
             # value that was moved out). A part number in a column no field reads, whatever its header, holds the
