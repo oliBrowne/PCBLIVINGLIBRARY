@@ -28,6 +28,8 @@ What is read
             Altium's channel designators ([Design] ChannelDesignatorFormatString, default $Component_$RoomName: R1_CH1).
             A component with no MPN parameter whose Comment reads as a part number (STM32F101T6U6A, not 10k / 100nF)
             gets the Comment as its MPN (mpn_source Comment, a warning, a triage note).
+            Parameters are found by the built-in and house names first, then as a CSV's headers are ('Mfr PN'), the
+            [bom] columns included; what no BOM field reads stays with the component (cells) for the line checks.
   .BomDoc   ActiveBOM document. Its layout is not published and no sample was available: the reader is tolerant
             (INI sections or |KEY=VALUE| lines with designator / item id + manufacturer part number / supplier
             fields; the first solution is the chosen one, the rest become alternates) and says when it found nothing.
@@ -41,7 +43,7 @@ Without a library: projects using an older revision of an Altium 365 item than a
 lower '-N' revision suffix on the Design Item ID, or simply different RevisionGUIDs), and parts whose lifecycle is
 NRND / last time buy / obsolete (lifecycle_state.json from `ecadlib upkeep`, a plan item's lifecycle, or the
 component's own 'Lifecycle Status' / 'Part Status' parameter)."""
-import argparse, csv, json, os, re, struct, sys
+import argparse, csv, functools, json, os, re, struct, sys
 from pathlib import Path, PureWindowsPath
 
 from . import sheetsafe as SS
@@ -219,19 +221,50 @@ DERIVED = (("mpn", "Manufacturer Part Number", MPN_PARAMS), ("manufacturer", "Ma
            ("supplier", "Supplier 1", ["Supplier 1", "Supplier"]),
            ("supplier_pn", "Supplier Part Number 1", ["Supplier Part Number 1", "Supplier Part Number"]),
            ("lifecycle", "Lifecycle Status", LIFECYCLE_PARAMS), ("value", "Value", VALUE_PARAMS))
-DERIVED_FIELDS = ("comment",) + tuple(f for f, _, _ in DERIVED)
+DERIVED_FIELDS = ("comment", "cells") + tuple(f for f, _, _ in DERIVED)
+# what Altium's own libraries say about the library entry (its revision, publisher, links): nothing about the part
+LIBRARY_PARAM = re.compile(r"(?i)LatestRevision(?:Date|Note)|Publish(?:ed|er)|PackageVersion|"
+                           r"ComponentLink\d+(?:Description|URL)|Designator")
+
+
+@functools.lru_cache(maxsize=4096)
+def _by_header(names, columns):
+    """{field: [parameter names]} by the rules a CSV's headers are read by ('Mfr PN', 'Manufacturer Part No'), the
+    rules' [bom] columns included. names: a component's parameter names; columns: ((field, header or headers), ...)."""
+    from .bom_inputs import field_map
+    return field_map(names, dict(columns), std=("Comment", "Description", "Designator", "Footprint", "Value"),
+                     skip=("qty", "designator", "value", "footprint", "libref", "description", "dnp", "fitted"))
 
 
 def _derive(params, rules=None):
     """Parameters -> every field derived from them (MPN, maker, LCSC, datasheet, supplier, supplier PN, lifecycle,
-    value, comment), with the house parameter names from rules ([parameters] names) first. read_schdoc and
-    apply_variant both use it, so a variant's parameter change re-derives the same fields the same way."""
+    value, comment), with the house parameter names from rules ([parameters] names) first and the names a CSV header
+    would be read by (_by_header) last; cells: what the parameters no BOM field reads say ({name: text}).
+    read_schdoc and apply_variant both use it, so a variant's parameter change re-derives the same fields the same
+    way."""
+    from .bom_triage import _not_a_part_number, placeholder_mpn
     names = {f: _param_names(canon, defaults, rules) for f, canon, defaults in DERIVED}
+    cols = {f: v if isinstance(v, str) else tuple(v) for f, v in (((rules or {}).get("bom") or {}).get("columns") or {}).items()}
+    more = _by_header(tuple(sorted(params)), tuple(cols.items()))
+    for f in names:
+        names[f] = more.get(f, []) + names[f] if f in cols else names[f] + (more.get(f, []) if f != "mpn" else [])
     comment = _resolve(params.get("Comment", ""), params)
-    return {"comment": comment, "mpn": _mpn_of(params, names["mpn"]), "manufacturer": _ci(params, names["manufacturer"]),
-            "lcsc": _ci(params, names["lcsc"]), "datasheet": _datasheet(params, names["datasheet"]),
-            "supplier": _ci(params, names["supplier"]), "supplier_pn": _ci(params, names["supplier_pn"]),
-            "lifecycle": _ci(params, names["lifecycle"]), "value": _ci(params, names["value"]) or comment}
+    out = {"comment": comment, "mpn": _mpn_of(params, names["mpn"]), "manufacturer": _ci(params, names["manufacturer"]),
+           "lcsc": _ci(params, names["lcsc"]), "datasheet": _datasheet(params, names["datasheet"]),
+           "supplier": _ci(params, names["supplier"]), "supplier_pn": _ci(params, names["supplier_pn"]),
+           "lifecycle": _ci(params, names["lifecycle"]),
+           "value": (lambda v: _resolve(v, params) if "value" in cols else v)(_ci(params, names["value"])) or comment}
+    for n in more.get("mpn", ()) if not out["mpn"] else ():       # 'Part' = '10uF 0603' describes the part: a cell
+        v = _mpn_of(params, [n])
+        if v and not _not_a_part_number(v) and not placeholder_mpn(v):
+            out["mpn"] = v
+            names["mpn"].append(n)
+            break
+    # (the supplier and life cycle columns of a CSV are read into no field of a line either)
+    read = {(n.lower(), out[f]) for f in ("mpn", "manufacturer", "lcsc", "datasheet", "value") for n in names[f]} | {("comment", out["value"])}
+    said = ((k, str(_resolve(v, params) or "").strip()) for k, v in params.items())
+    out["cells"] = {k: v for k, v in said if v not in ("", "*") and (k.lower(), v) not in read and not LIBRARY_PARAM.fullmatch(k)}
+    return out
 
 
 def _datasheet(params, names=DATASHEET_PARAMS):
@@ -729,6 +762,8 @@ def apply_variant(comps, variant, rules=None):
                 # a field they leave alone keeps what the base part has (an ActiveBOM / DbLib MPN included)
                 was, now = _derive(c["params"], rules), _derive(params, rules)
                 c["params"] = params
+                if c["mpn_source"] == "Alternate":                # of the base part's own cells nothing is kept either
+                    now["cells"] = {k: v for k, v in now["cells"].items() if was["cells"].get(k) != v}
                 for f in DERIVED_FIELDS:
                     if now[f] != was[f]:
                         c[f] = now[f]
@@ -766,9 +801,40 @@ def _footprint_clash(cs):
     return ["footprints differ: " + "; ".join(f"{fp} ({', '.join(refs)})" for fp, refs in fps.items())]
 
 
+def _told_apart(cs):
+    """The components of one group, cut into the lines a CSV would have for them, in order: two Values or two LCSC
+    numbers under one part number are two lines, and with no part number so is anything else two parts say
+    differently (the symbol, the description, the maker, a parameter no field reads). altium_export.to_rows compares
+    the lines of one part and holds it when they name two (audit 2026-12-21: R1 10k and R2 4.7k under one part number
+    took R1's value). An empty Value or LCSC number beside a filled one under the same part number says nothing."""
+    out = {}
+    if cs[0]["mpn"]:
+        first = {f: next((c[f] for c in cs if c.get(f)), "") for f in ("value", "lcsc")}
+        said = lambda c: tuple(c[f] or first[f] for f in first)
+    else:
+        said = lambda c: tuple(c.get(f) or "" for f in ("value", "lcsc", "libref", "description", "manufacturer", "datasheet")
+                               ) + tuple(sorted(_all_cells([c]).items()))
+    for c in cs:
+        out.setdefault(said(c), []).append(c)
+    return list(out.values())
+
+
+def _all_cells(cs):
+    """{parameter: text} of what the components of one line say in parameters no field reads; two texts under one name
+    are both kept, as bom_triage.other_cells keeps them. A text that only repeats the symbol's name (the Comment of a
+    new 'Res3') says nothing the line's LibRef does not."""
+    out = {}
+    for c in cs:
+        for k, v in (c.get("cells") or {}).items():
+            if v.casefold() not in (c["libref"].casefold(), c["design_item_id"].casefold()):
+                out.setdefault(k, {})[v] = None
+    return {k: " | ".join(vs) for k, vs in out.items()}
+
+
 def bom_groups(project, variant=None, rules=None):
-    """Grouped BOM lines (fitted ones, then one DNP line per not-fitted group) with per-variant quantities. rules (or
-    the rules load_project read with) give the house parameter names a variant's parameter change is read by."""
+    """Grouped BOM lines (fitted ones, then one DNP line per not-fitted group) with per-variant quantities; the parts
+    of one group that say different things are lines of their own (_told_apart). rules (or the rules load_project read
+    with) give the house parameter names a variant's parameter change is read by."""
     rules = rules if rules is not None else project.get("rules")
     comps = [c for c in project["components"] if c["in_bom"]]
     base = apply_variant(comps, variant_of(project, variant), rules)
@@ -777,15 +843,17 @@ def bom_groups(project, variant=None, rules=None):
     for c in base:
         g = groups.setdefault((_group_key(c), c["fitted"]), {"comps": [], "fitted": c["fitted"]})
         g["comps"].append(c)
-    out = []
-    for (key, fitted), g in sorted(groups.items(), key=lambda kv: (not kv[0][1], _natkey(kv[1]["comps"][0]["designator"]))):
-        cs = sorted(g["comps"], key=lambda c: _natkey(c["designator"]))
+    out, cut = [], []
+    for (key, fitted), g in groups.items():
+        whole = sorted(g["comps"], key=lambda c: _natkey(c["designator"]))
+        cut += [(key, fitted, whole, cs) for cs in _told_apart(whole)]
+    for key, fitted, whole, cs in sorted(cut, key=lambda x: (not x[1], _natkey(x[3][0]["designator"]))):
         first = cs[0]
         refs = [c["designator"] for c in cs]
-        pick = lambda f: next((c[f] for c in cs if c.get(f)), "")
+        pick = lambda f: next((c[f] for c in cs + whole if c.get(f)), "")
         out.append({
             "key": key, "designator": ", ".join(refs), "qty": str(len(refs)) if fitted else "0", "count": len(refs),
-            "mpn": pick("mpn"), "manufacturer": pick("manufacturer"), "value": first["value"] or first["comment"],
+            "mpn": pick("mpn"), "manufacturer": pick("manufacturer"), "value": pick("value") or first["comment"],
             "footprint": pick("footprint"), "description": pick("description"), "libref": first["libref"],
             "design_item_id": pick("design_item_id"), "source_library": pick("source_library"), "lcsc": pick("lcsc"),
             "datasheet": pick("datasheet"), "supplier": pick("supplier"), "supplier_pn": pick("supplier_pn"),
@@ -793,8 +861,8 @@ def bom_groups(project, variant=None, rules=None):
             "vault_guid": pick("vault_guid"), "mpn_source": pick("mpn_source"), "dnp": not fitted,
             "alternates": "; ".join(dict.fromkeys(a.get("mpn", "") for c in cs for a in c.get("alternates", []) if a.get("mpn"))),
             "variant_notes": "; ".join(list(dict.fromkeys(f"{c['designator']}: {c['variant_note']}" for c in cs if c["variant_note"]))
-                                       + _footprint_clash(cs)),
-            "footprint_clash": "; ".join(_footprint_clash(cs)),
+                                       + _footprint_clash(whole)),
+            "footprint_clash": "; ".join(_footprint_clash(whole)), "cells": _all_cells(cs),
             "sheets": ", ".join(sorted({s for c in cs for s in c["sheets"]})),
             "variants": {vn: sum(1 for r in refs if fit.get(r)) for vn, fit in per_var.items()},
         })
@@ -808,14 +876,18 @@ MAPPING = {"designator": "Designator (RECORD=34)", "qty": "count of designators"
            "dnp": "variant (Kind=1) / component kind"}
 
 
-def bom_lines(path, variant=None, rules=None, root=None):
-    """bom_triage.read_bom hook: (lines, mapping) in the same shape read_bom returns for a CSV."""
+def bom_lines(path, variant=None, rules=None, root=None, columns=None):
+    """bom_triage.read_bom hook: (lines, mapping) in the same shape read_bom returns for a CSV, with what the
+    parameters no field reads say in each line's "cells". columns: the caller's [bom] columns, over the rules'."""
+    if columns:
+        bom = dict((rules or {}).get("bom") or {})
+        rules = {**(rules or {}), "bom": {**bom, "columns": {**(bom.get("columns") or {}), **columns}}}
     prj = load_project(path, rules, root)
     for w in prj["warnings"]:
         print(f"  warning: {w}", file=sys.stderr)
     lines = []
     for g in bom_groups(prj, variant, rules):
-        ln = {f: g[f] for f in LINE_FIELDS if g.get(f)}
+        ln = {f: g[f] for f in LINE_FIELDS + ("cells",) if g.get(f)}
         ln["designator"], ln["qty"] = g["designator"], g["qty"] if not g["dnp"] else str(g["count"])
         ln["dnp"] = g["dnp"]
         for k in ("design_item_id", "item_guid", "revision_guid", "supplier", "supplier_pn", "lifecycle"):
@@ -846,17 +918,23 @@ CSV_COLS = [("Designator", "designator"), ("Quantity", "qty"), ("Manufacturer Pa
             ("Supplier Part Number 1", "supplier_pn"), ("LCSC", "lcsc"), ("Datasheet", "datasheet"), ("Lifecycle Status", "lifecycle"),
             ("Alternates", "alternates"), ("Item GUID", "item_guid"), ("Revision GUID", "revision_guid"), ("Sheets", "sheets"),
             ("Variant Notes", "variant_notes"), ("DNP", "dnp")]
+OWN_COLS = {n.lower() for f, _, ns in DERIVED if f in ("supplier", "supplier_pn", "lifecycle") for n in ns}   # in CSV_COLS
 
 
 def write_bom_csv(groups, out, variants=()):
+    """The project's BOM as a CSV: CSV_COLS, a column for every parameter none of them reads (so that reading the CSV
+    back says as much about each part as reading the project), and the quantity per variant."""
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
+    have = {h.lower() for h, _ in CSV_COLS}
+    more = [n for n in dict.fromkeys(n for g in groups for n in g.get("cells") or ()) if n.lower() not in OWN_COLS]
     with open(out, "w", newline="", encoding="utf-8-sig") as f:
         w = SS.writer(f)
-        w.writerow([h for h, _ in CSV_COLS] + [f"Qty [{v}]" for v in variants])
+        w.writerow([h for h, _ in CSV_COLS] + [f"{n} (parameter)" if n.lower() in have else n for n in more]
+                   + [f"Qty [{v}]" for v in variants])
         for g in groups:
             w.writerow([("DNP" if g[k] else "") if k == "dnp" else g.get(k, "") for _, k in CSV_COLS] +
-                       [g["variants"].get(v, 0) for v in variants])
+                       [(g.get("cells") or {}).get(n, "") for n in more] + [g["variants"].get(v, 0) for v in variants])
     return out
 
 
