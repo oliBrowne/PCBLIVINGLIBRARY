@@ -1421,7 +1421,7 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
             if sym and re.match(rf"{re.escape(sym)}(?![\w.+#/-])", d.get("value", "").strip(), re.I):
                 d["mpn"] = sym
         if d.get("value"):                                        # 'Value (kOhm)': the unit of a bare number ('Value' |
-            d["value"], said, hold = header_unit(d["value"], headers[col["value"]], d.get("designator", ""), zip(headers, cells), coded)   # 'Unit': held)
+            d["value"], said, hold = header_unit(d["value"], headers[col["value"]], d.get("designator", ""), zip(headers, cells), coded, sheet and raw.attrs.get("text") is None)   # 'Unit': held)
             hold = hold or decimal_comma and thousands_point(d["value"], d.get("designator", ""))   # '4.700' there: 4700 too
             note += [x for x in (said, hold) if x]
             if hold:

@@ -309,6 +309,27 @@ def test_the_unit_in_a_column_of_its_own_holds_the_number(tmp_path):
     assert one("Technology", "MF") == ("held", False)                     # (metal film: held for the word itself, not as a unit)
 
 
+def test_a_workbook_number_below_a_thousandth_is_farads_only_beside_farads(tmp_path):
+    """0.00001 in a workbook is read as 10u (farads): under 'Value (uF)', or beside 0.1 and 22, it is 10 pF."""
+    import openpyxl
+
+    def held(header, *values, name="bom.xlsx"):
+        book, text = openpyxl.Workbook(), f"Designator,{header},Footprint\n"
+        book.active.append(["Designator", header, "Footprint"])
+        for i, v in enumerate(values, 1):
+            book.active.append([f"C{i}", v, C])
+            text += f"C{i},{v},{C}\n"
+        if name.endswith("csv"):
+            (tmp_path / name).write_text(text, encoding="utf-8")
+        else:
+            book.save(tmp_path / name)
+        return [bool(ln.get("bom_hold")) for ln in T.read_bom(tmp_path / name)[0]]
+    assert held("Value (uF)", 0.1, 0.00047, 0.00001, 22) == [False, True, True, False]
+    assert held("Value", 0.1, 0.00047, 0.00001, 0.0000001, 22) == [False, True, True, False, False]       # 1e-07 F is 100 nF, 0.1 pF is no part
+    assert held("Value", 1e-7, 2.2e-6, 0.00001, 0.00047) == [False] * 4 and held("Value", 0.1, "10uF", "100n") == [False] * 3
+    assert held("Value", "0.1", "1E-05", "1E-07", name="bom.csv") == [False, True, False] and held("Value", "10u", "0.1", name="bom.csv") == [False, False]
+
+
 @lite
 def test_a_capital_m_before_the_unit_is_milli_or_mega(tmp_path):
     """'5 MOHM' in capitals is DigiKey's 5 milliohm and another list's 5 megohm, '10MF' was built as 1e+07 F."""

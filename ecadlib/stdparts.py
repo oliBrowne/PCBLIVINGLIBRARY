@@ -650,11 +650,14 @@ def _is_code(n, kind):
 def coded_values(header, cells):
     """The kinds (R, C, L) whose numbers of three and more digits under a header with a unit are codes; cells: the
     column's (value, designator) pairs. '100' beside '104' under 'Value (pF)' is 10 pF. '102' under 'Value (kOhm)' is 102
-    or 1 kohm: a number only when others of the column can be nothing else ('10', '4.7')."""
-    seen = {}
-    for value, ref in cells if _header_units(header) else ():
-        m = _LEADING.match(str(value).strip())
-        for k in _kinds_of(ref) if m else ():
+    or 1 kohm: a number only when others of the column can be nothing else ('10', '4.7'). With no unit in the header 'u'
+    when its capacitors are numbers that are no farads ('0.1', '22')."""
+    cells, seen = [(str(v).strip(), _kinds_of(ref)) for v, ref in cells], {}
+    if not _header_units(header):
+        return {"u"} if any(k == {"C"} and _BARE.fullmatch(v) and float(v.replace(",", ".")) >= .001 for v, k in cells) else set()
+    for value, kinds in cells:
+        m = _LEADING.match(value)
+        for k in kinds if m else ():
             seen.setdefault(k, set()).add(m.group(1))
     return {k for k, ns in seen.items() if any(_is_code(n, k) for n in ns) or k == "R" and any(re.fullmatch(r"\d\d[1-6]", n) for n in ns)
             and all(re.fullmatch(r"\d{3,}", n) for n in ns)}
@@ -700,20 +703,26 @@ def _unit_beside(line, kinds):
     return ""
 
 
-def header_unit(value, header, designator, line=(), coded=()):
+def header_unit(value, header, designator, line=(), coded=(), workbook=False):
     """A bare number in a Value column whose header names the unit ('Value (kOhm)' 10, 'Value [uF]' 0.1; audit
     2026-12-21, BOM-6) -> (the value with it, a note, a hold). The unit was dropped and 10 built as 10 ohm. Read only
     when the header names one unit of the line's kind and the cell is a usual number with nothing but ratings behind it
     ('0.1/50V', '10 1%'); every other number is held as typed: a code ('104'), another unit ('100 (nF)'), a range, or
     its unit in another column (line: the line's (header, cell) pairs, _unit_beside). coded: coded_values of the
-    column. A cell that says its own unit ('4k7') and one with no number in it stay as they are."""
+    column. A cell that says its own unit ('4k7') and one with no number in it stay as they are. workbook: '10u' is
+    how bom_triage writes a workbook's 0.00001 (farads), which is 10 pF in a column of microfarads: held too."""
     from .bom_triage import _EXP
     from .kicad_index import read_value
     text, kinds = str(value or "").strip(), _kinds_of(designator)
-    if not kinds or not re.search(r"\d", text) or read_value(text)[0] == 0 or _own_unit(text, kinds):
+    small = bool(workbook and re.fullmatch(r"\d+(?:\.\d+)?[pnu]", text))
+    if not kinds or not re.search(r"\d", text) or read_value(text)[0] == 0 or not small and _own_unit(text, kinds):
         return value, "", ""
-    beside = _unit_beside(line, kinds) if _LEADING.match(text) else ""
+    beside = _unit_beside(line, kinds) if small or _LEADING.match(text) else ""
     units = _header_units(f"{header} ({beside})")
+    if not units and "u" in coded and kinds == {"C"} and (small or _EXP.fullmatch(text)) and \
+            1e-6 <= (read_value(text)[0] if small else float(text)) < 1e-3:
+        return value, "", (f"the Value {text[:40]!r} is a number below 0.001 in the file, which cannot be read with the unit of its column: "
+                           "farads by itself, but the column's other capacitors are numbers of a smaller unit; write it with its unit in the cell")
     if not units or read_value(text)[0] is None and not _EXP.fullmatch(text) and not any(
             _BARE.fullmatch(t) and t not in IMPERIAL and t not in METRIC for t in _SPLIT.split(text)):
         return value, "", ""                              # no unit anywhere, or no number ('RC0603FR-0710KL')
