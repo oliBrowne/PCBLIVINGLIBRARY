@@ -789,12 +789,13 @@ def compare(t, pins, part=None, package=(), blank=True, drawn=None, nets=None, p
 
 
 def _against(t, k, got, pads, by, ep, pins, part, drawn, nets=None, blank=True):
+    from . import pin_sources as PS
     from .eval.score import active_low
     names = list(dict.fromkeys(nm for _, nm in pins))
     first = lambda nm: PT.norm_name(nm.split("/")[0])
     names_once = lambda nm: sum(first(o) == first(nm) for _, o in pins) == 1     # ('VDD' for 'VDD' over 'IO' beside a VDD: no)
     partly = set()
-    loose, wrong, lost, more, ranged = PT.loose_names(pins), [], [], [], []
+    loose, wrong, lost, more, ranged, said = PT.loose_names(pins), [], [], [], [], []
     for n in sorted(got, key=lambda x: (len(x), x)):
         nm, row = by[n][0], _pick(got[n], part)
         if row is None:
@@ -817,6 +818,8 @@ def _against(t, k, got, pads, by, ep, pins, part, drawn, nets=None, blank=True):
         m = None if PT.NC.match(nm) or nm in partly else _marks(nm, row, names)
         if m:
             (lost if m == "lost" else more).append((n, nm))
+        if not PT.NC.match(nm) and PS._SAID_LOW.search(row["say"]) and PS._unmarked(nm, names):
+            said.append((n, nm))
         if PT.NC.match(nm) and PT._TIE.search(row["say"]) and not PT._NOT_TIE.search(row["say"]):
             return {"status": "differs", "why": f"pin {n} must be connected ('{row['say'][:50]}') and the symbol calls it not connected"}
     if ep and not _pad_is(ep[1], pads, [p for p in pins if p != ep]) and not (
@@ -830,6 +833,9 @@ def _against(t, k, got, pads, by, ep, pins, part, drawn, nets=None, blank=True):
                                             "symbol does not"}
     if more:
         return {"status": "other", "why": f"it does not show the active-low mark of {', '.join(f'pin {n} {nm}' for n, nm in more[:4])}"}
+    if said and not any(w["barred"] or any(w["over"]) for r in t["rows"] for ln in r["name"] for w in ln):
+        return {"status": "other", "why": f"its row calls {', '.join(f'pin {n} {nm}' for n, nm in said[:4])} active low, and "
+                                          "neither the symbol nor the printed name has a mark"}
     if ranged and not (drawn and drawn(ranged)):
         return {"status": "other", "why": f"it names {', '.join(nm for _, nm in ranged[:3])} ... by a range only, and nothing "
                                           "else in the PDF prints each with its number"}

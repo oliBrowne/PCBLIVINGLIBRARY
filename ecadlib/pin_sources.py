@@ -29,13 +29,16 @@ EVERY further reader below is asked, and their verdicts are taken together (_tog
                  role to every pad (another role for a pad: the reader disagrees). Asked only for a part the part
                  search's description calls a crystal, never an oscillator; the standard pattern only.
 
-An agreement of a further reader still has to pass three things before it counts (_one_table, _held):
+An agreement still has to pass these before it counts (_one_table: a further reader's; _held: every one, a library
+symbol's too, check_library):
   one table      a printed line that says a pin table's heading twice ("Pin Name Pin Name", "PIN NO. NAME PIN NO.
                  NAME") runs two tables, or one table's columns for two packages, together: pin_text's row reader
                  takes one number per line, so either package's numbers would agree. Nothing is confirmed from such a
                  page. Nor from a page whose rows give one of the symbol's numbers the name of ANOTHER of its pins
                  (two tables on different baselines read as one interleaved table): a doubt.
   other devices  pin_text's own refusal of a table titled for other devices, asked again on the reader's text.
+  other packages a table (or its agreeing column, or a drawing's page) headed for other packages than this part's.
+  said low       a row that calls its pin active low in words beside a name with no mark: not confirmed.
   bars           the active-low bars as DRAWN on the page (bar_words: which characters of a word a drawn line runs
                  over). pin_text compares whole-name bars only; a name of several functions ("ALERT/TACH", the bar
                  over ALERT alone) is compared here function by function with the symbol's marks ("~{ALERT}/TACH"):
@@ -422,7 +425,11 @@ def _second_names(text, col, pins, part=None):
     the row calls a pin the symbol names not connected ('4 NC' of the fixed version over '4 FB' of the adjustable).
     A row whose name is none of the symbol's ('4 BYP' over '4 FB') counts where the page prints the pins twice: at
     least half of the named pins, and two, each with their own number in two rows (else it may be any numbered line).
-    A row with fewer number cells than the agreeing table has is read in its last one."""
+    A row with fewer number cells than the agreeing table has is read in its last one; a no-connect row of that same
+    table with fewer (_breaks: no heading between) is another package's column: which one, the text does not say, but
+    the table gives the number to the symbol's own pin in the agreeing one. Nor is a list that numbers three pins or
+    more above this symbol's highest this part's (a 20-pin LCCC drawing over an 8-pin table). A drawing's line whose
+    left label carries its own pin's number ('3IN+ 4 IN-') gives the number after it to the label on the right."""
     at, own = [], {}
     rows, lines = PT._rows(text, at), PT._joined_lines(text)
     for n, nm in pins:
@@ -433,12 +440,32 @@ def _second_names(text, col, pins, part=None):
     named = {n for ns in own.values() for n in ns}
     numbers = {str(n).strip() for n, _ in pins}
     other = _other_titles(lines, part) if part else {}
-    out, others, twice = [], [], {}
-    for (cells, nums), li in zip(rows, at):
+    out, others, twice, spare = [], [], {}, set()
+    cut = PT._breaks(text, rows)
+    table = lambda k: sum(1 for b in cut if b <= k)        # which table of the page row k stands in
+    wide = {}
+    for k in {k for ks in _pin_rows(rows, col, pins).values() for k in ks}:      # ... and how many number cells its rows
+        wide[table(k)] = max(wide.get(table(k), 0), len(rows[k][1]))             # of this symbol's pins have
+    most = max((int(n) for n in numbers), default=0) if all(n.isdigit() for n in numbers) else 0
+    above = [table(k) for k, (_, nums) in enumerate(rows) if most and nums[0][0] == 0 and len(nums) == 1
+             and any(n.isdigit() and int(n) > most for n in PT._numbers(nums[0][1]))]
+    bigger = {t for t in above if above.count(t) >= 3 and t not in wide}
+
+    def glued(cell):
+        """'3IN+' is pin 3's own label: its number and the name the symbol gives it."""
+        m = re.match(r"^(\d{1,3})(\D.*)$", cell)
+        return bool(m) and any(m.group(1) in own[nm] and (PT.norm_name(m.group(2)) == nm or PT.loose_class(m.group(2))
+                               and classes.get(PT.loose_class(m.group(2))) == nm) for nm in own)
+    for k, ((cells, nums), li) in enumerate(zip(rows, at)):
+        if table(k) in bigger:
+            continue
         num = nums[min(col, len(nums) - 1)][1] if nums else ""
         if not num or col >= len(nums) and any(_NO_PIN.match(c) for c in cells[max(nums[0][0] - 1, 0):nums[-1][0] + 2]):
             continue                                       # (a dash: this package has no such pin)
         words = cells[:nums[0][0]] or cells[nums[-1][0] + 1:][:5]
+        drawn = len(nums) == 1 and nums[0][0] == 1 and glued(cells[0])
+        if drawn:
+            words = cells[2:][:3]
         while len(words) > 1 and _TYPE_CELL.match(words[0]) and PT.norm_name(words[0]) not in own:
             words = words[1:]
         words = words[:3] if nums[0][0] == 0 else words
@@ -447,7 +474,12 @@ def _second_names(text, col, pins, part=None):
         if other.get(max((t for t in other if t < li), default=-1)):
             continue
         if not lead:
+            if drawn:
+                continue
             if any(PT.NC.match(w) for w in spelt):
+                if nums[0][0] and len(nums) < wide.get(table(k), 0):
+                    spare |= set(PT._numbers(num))
+                    continue
                 out += [f"{n} NC" for n in PT._numbers(num) if n in named]
             elif words and _PIN_LIKE.match(words[0]):
                 others += [f"{n} {words[0]}" for n in PT._numbers(num) if n in named]
@@ -457,6 +489,7 @@ def _second_names(text, col, pins, part=None):
                 out.append(f"{n} {sorted(lead)[0]}")
             elif n in numbers:
                 twice[n] = twice.get(n, 0) + 1
+    out = [t for t in out if t not in {f"{n} NC" for n in spare}]       # (that package's drawing says so too)
     return out + (others if sum(k > 1 for k in twice.values()) >= max(2, len(named) / 2) else [])
 
 
@@ -533,7 +566,7 @@ def _visual(pdf_bytes, pins, kw):
     v = PT.check(texts, pins, bars=lambda pages: visual_bars(pdf_bytes, pages), **kw)
     if v.get("status") == "agreed":
         v["via"] = "the page's printed lines"
-        v = _one_table(texts, v, pins, kw.get("part")) or _held(pdf_bytes, v, pins, kw.get("part")) or v
+        v = _one_table(texts, v, pins, kw.get("part")) or _held(pdf_bytes, v, pins, kw.get("part"), package=kw.get("package")) or v
     return v
 
 
@@ -717,7 +750,7 @@ def _device_column(pdf_bytes, pins, kw):
     if v.get("status") != "agreed":                    # the column agrees, another page prints other numbers: an
         return _contradicted(v) if v.get("status") == "disagreed" or v.get("doubt") else None     # agreement refused
     v["via"] = f"the page's printed lines, the {cut[v['page']]} column of its pin table (the header names one device per column)"
-    return _one_table(texts, v, pins, kw.get("part")) or _held(pdf_bytes, v, pins, kw.get("part")) or v
+    return _one_table(texts, v, pins, kw.get("part")) or _held(pdf_bytes, v, pins, kw.get("part"), package=kw.get("package")) or v
 
 
 _DASH = "–—−-"
@@ -811,7 +844,7 @@ def _pin_lists(pdf_bytes, pins, kw):
             return _contradicted(v)                    # the list agrees, another page prints other numbers
         if v.get("status") == "agreed" and best is None:
             v["where"], v["via"] = said[v["page"]], "the page's text"
-            best = _held(pdf_bytes, v, pins, kw.get("part")) or v
+            best = _held(pdf_bytes, v, pins, kw.get("part"), package=kw.get("package")) or v
     return best
 
 
@@ -1160,9 +1193,17 @@ def _part_bars(pins, lines):
                 continue
             parts = _word_parts(text, barred, over)
             forms = {nm for nm, _ in parts} | {"".join(nm for nm, _ in parts)}
+            inner = not hit[0] and not hit[-1]         # (a line of a block diagram crosses the 'H' of 'CH7*')
             for n, name, want in mine:
                 if not forms & ({nm for nm, _ in want} | {PT.norm_name(name)}) or parts == want:
                     continue
+                row = _printed_parts([ln for ln in lines if ln is not line], name, n) if inner and len(parts) == 1 else ()
+                drawn = [nm for nm, state in parts if state]
+                if drawn and all(state is not None for _, state in parts) and all((nm, True) in want for nm in drawn) \
+                        and not any((nm, not state) in want for nm, state in parts):
+                    continue                           # the barred function is the one the symbol marks ('CS/SHDN' run on to the next word)
+                if row and not any(low for _, low in want) and all(state is False for _, got in row for _, state in got):
+                    continue                           # the pin's own row prints the name with no bar at all
                 marked = "".join(c if o else "_" for c, o in zip(text, over))
                 return True, f"a bar is drawn over part of '{text}' ({marked}), and the symbol's pin {n} {name} " \
                              "does not mark that part active low"
@@ -1271,19 +1312,171 @@ LINES, COLUMN, LISTS, PADS = ("the page's printed lines", "this part's column of
                               "a pin list in the text", "the text on the crystal's pads")
 
 
-def _held(pdf_bytes, v, pins, part, plain=False):
+# ---------------------------------------------------------------- whose package is the agreeing table for? (audit 2026-12-21)
+# Package names that are one body, or one body in several makes: a table headed VSSOP may be an MSOP part's. Two names
+# of different rows are different packages, whose pins may be numbered otherwise. A name in no row says nothing.
+_BODIES = ({"SOIC", "SO", "SOP", "SOIJ", "HSOIC", "HSOP"}, {"MSOP", "VSSOP", "HVSSOP", "USOP", "UMAX"}, {"TSSOP", "HTSSOP"},
+           {"SSOP", "QSOP"}, {"DIP", "PDIP", "CDIP"},
+           {"QFN", "VQFN", "WQFN", "UQFN", "TQFN", "HVQFN", "DHVQFN", "X2QFN", "DFN", "TDFN", "WDFN", "UDFN", "SON", "WSON", "VSON",
+            "USON", "X2SON", "LFCSP", "LCC", "MLF", "MLP", "SOT883", "LGA", "SOT553", "SOT563", "SOT5X3"},
+           {"BGA", "DSBGA", "WCSP", "CSP", "WLCSP", "UBGA", "FBGA"}, {"QFP", "TQFP", "LQFP", "HTQFP"}, {"LCCC", "PLCC"}, {"CFP"},
+           {"SOT23", "TSOT23", "TSOT", "SOT25", "SOT26", "SC59", "SC74", "SC74A", "SOT753", "SOT457", "SOT346", "SST3", "SMT3",
+            "TO236", "TO236AB", "TSOP5", "TSOP6", "TSOP"},
+           {"SOT323", "SC70", "SOT353", "SC88A", "SOT363", "SC88", "UMT3"}, {"SOT416", "SC75", "EMT3", "SOT523"}, {"SOT723", "VMT3"},
+           {"TO92", "TO226", "TO226AA", "SOT54", "SC43", "ELINE"}, {"SOT89", "SC62", "TO243", "TO243AA", "MPT3"},
+           {"SOT223", "SC73", "TO261", "TO261AA"}, {"DPAK", "TO252", "TO252AA", "CPT3"}, {"D2PAK", "TO263", "TO263AB"},
+           {"TO220", "TO220AB"}, {"TO247"}, {"TO39"}, {"TO18"}, {"TO3"})
+_HEADED = re.compile(r"(?i)^(?:PINS?|NAMES?|NO\.?|NUMBER|SYMBOL|MNEMONIC|FUNCTION|DESCRIPTION|TYPE|I/O|TERMINAL|\(\d\))$")
+_PIN_TITLE = re.compile(r"(?i)\b(?:pin|terminal)s?\s*-?\s*(?:functions?|descriptions?|configurations?|assignments?|definitions?|outs?|connections?)\b")
+
+
+def _bodies(text):
+    """The package bodies a text names, as rows of _BODIES: {row number}. A name cut in two by its cell ('SOT' over
+    '23-5', 'TO') may be any of its family."""
+    cut = {t for t in re.split(r"[\s,/()]+", str(text or "").upper()) if t in ("SOT", "SC", "SOT-", "SC-", "TO-")}
+    if cut:
+        return {k for k, body in enumerate(_BODIES) if any(b.startswith(("SOT", "SC", "TO", "TSOT")) for b in body)} | _bodies(
+            re.sub(r"(?i)(?<![A-Za-z0-9])(?:SOT|SC|TO)-?(?![A-Za-z0-9-])", " ", text))
+    names = {name for name, _ in PT.package_words(text)}
+    names |= {PT._family(t) for t in re.split(r"[\s,/()_:]+", str(text or "")) if t.isupper()}
+    return {k for k, body in enumerate(_BODIES) if names & body}
+
+
+def _own_bodies(package):
+    """This part's package bodies: what its land, the listing's case and its device package name; a text that names a
+    group ('8-TSSOP, 8-MSOP') counts only when no other names one body."""
+    each = [_bodies(re.sub(r"\([^)]*\)", " ", str(t or "").split(":")[-1]).replace("_", " ")) for t in package or ()]
+    alone = set().union(*[b for b in each if len(b) == 1])
+    return alone or set().union(*each)
+
+
+def _head_blocks(lines, rows_at):
+    """The headings of a table's text -> [(line number of its last line, its lines)]: a pin table's title, its row of
+    column names, and a short line right over or under one of them that names a package ('TO-92')."""
+    head = {k for k, ln in enumerate(lines) if k not in rows_at and (
+        _PIN_TITLE.search(ln) or ln.split() and sum(bool(_HEADED.match(w)) for w in ln.split()) >= 1
+        and all(_HEADED.match(w) or PT._family(w) or PT.package_words(w) for w in ln.split()))}
+    for k, ln in enumerate(lines):
+        if k not in head and k not in rows_at and {k - 1, k + 1} & head and len(ln.split()) <= 4 and _bodies(ln) \
+                and not re.match(r"(?i)\s*fig", ln):
+            head = head | {k}
+    out = []
+    for k in sorted(head):
+        if out and not any(out[-1][0] < r < k for r in rows_at):
+            out[-1] = (k, out[-1][1] + [lines[k]])
+        else:
+            out.append((k, [lines[k]]))
+    return out
+
+
+def _pin_rows(rows, col, pins):
+    """{(number, name): the rows (pin_text._rows) that name the pin with its number in column `col`}, as
+    pin_text.check matches them; the no-connects and unnamed pins aside."""
+    pins = [(str(n).strip(), str(nm or "").strip()) for n, nm in pins or ()]
+    pins = [(n, nm) for n, nm in pins if nm and not PT.NC.match(nm)]
+    loose, index = PT.loose_names(pins), PT._index(rows)
+    return {(n, nm): [k for k in PT._naming(rows, nm, PT.norm_name(nm) in loose, index=index)
+                      if col < len(rows[k][1]) and n in PT._numbers(rows[k][1][col][1])] for n, nm in pins}
+
+
+def _another_package(v, pins, package, page_text=""):
+    """Why an agreeing table (or drawing) is another package's than this part's, or None: its own heading, or the
+    header over the column that agreed, names packages and none of them is this part's (_BODIES). A table with no
+    package in its heading, and a part whose package is not known, are not judged here. v: the verdict, with the
+    table's heading and rows as 'above'; page_text: the page's text, for a drawing, which has no heading of its
+    own: every package its page names is then another one."""
+    mine = _own_bodies(package)
+    if not mine or "the header names one package per column" in str(v.get("where") or ""):
+        return None
+    why = "page {}'s {} agrees, but it is headed for another package ('{}'), not this part's"
+    if v.get("where") == "pin drawing":
+        said = _bodies(page_text)
+        return why.format(v.get("page"), "pin drawing", next(ln.strip() for ln in str(page_text).splitlines() if _bodies(ln))[:60]) \
+            if said and not said & mine else None
+    text, col, at = str(v.get("above") or page_text or ""), v.get("column") or 0, []
+    if v.get("via") == PG.VIA:                         # (that reader hands over the table's title alone, and picks its
+        said = _bodies(text)                           # column by the package itself)
+        return why.format(v.get("page"), "table", text.strip()[:60]) if said and not said & mine else None
+    rows, lines = PT._rows(text, at), PT._joined_lines(text)
+    hits = [ks for ks in _pin_rows(rows, col, pins).values() if ks]
+    blocks = _head_blocks(lines, {at[k] for ks in hits for k in ks})
+    under = lambda k: sum(1 for b, _ in blocks if b < at[k]) - 1                # the heading a row stands under
+    whole = set.intersection(*[{under(k) for k in ks} for ks in hits]) if hits else set()   # ... with every pin's row
+    if not whole or -1 in whole:
+        return None
+    bad = ""
+    for b in sorted(whole):
+        head, cells = "\n".join(blocks[b][1]), [rows[k][1] for ks in hits for k in ks if under(k) == b]
+        said, width = _bodies(head), max(map(len, cells))
+        named = PT._package_header(head, width) if width > 1 else None
+        if named:                                      # a column per package: the agreeing one, and those that print the same
+            cells = [[set(PT._numbers(c)) for _, c in row] for row in cells if len(row) == width]
+            said = set().union(*[_bodies(named[c][1]) for c in range(width) if all(r[c] == r[col] for r in cells)])
+        if not said or said & mine:
+            return None
+        bad = bad or next(ln.strip() for ln in reversed(blocks[b][1]) if _bodies(ln))
+    return why.format(v.get("page"), "table", bad[:60])
+
+
+# ---------------------------------------------------------------- a row that calls its pin active low in words
+# The bar over a name may be part of a picture, or drawn in a way no reader here sees: the row still says 'Active-low
+# reset output'. A name with no mark is then not confirmed (audit 2026-12-21, REL-14). Not when the name says it in
+# its letters (RESETB, CSN), nor when the page draws bars that are read: the maker marks its names, and not this one.
+_SAID_LOW = re.compile(r"(?i)\bactive[\s-]*low\b|\blow[\s-]*active\b|\bactive\s+when\s+low\b")
+_LOW_LETTERS = re.compile(r"(?i)^N(?:RST|RESET|CS|SS|OE|WE|CE|INT|IRQ|EN|SHDN|ALERT|FAULT|FLT|PG|MR|LDAC|CLR)|"
+                          r"(?:RST|RESET|CS|SS|OE|WE|CE|INT|IRQ|EN|SHDN|ALERT|FAULT|FLT|PG|MR|LDAC|CLR|SYNC)(?:N|B|L|BAR)$")
+
+
+def _unmarked(name, names=()):
+    """No function of the pin's name is marked active low, by a sign or by its letters."""
+    return not any(low or _LOW_LETTERS.search(part) for part, low in _name_parts(name, names))
+
+
+def _said_low(pdf_bytes, v, pins, page_text=""):
+    """The pins an agreeing table's own row calls active low while neither the symbol nor the page marks the name."""
+    at, col, text = [], v.get("column") or 0, str(v.get("above") or page_text or "")
+    if not _SAID_LOW.search(text):
+        return []
+    rows, lines, names = PT._rows(text, at), PT._joined_lines(text), [nm for _, nm in pins]
+    out = [f"pin {n} {nm}" for (n, nm), ks in _pin_rows(rows, col, pins).items() if _unmarked(nm, names)
+           and any(_SAID_LOW.search(lines[at[k]]) for k in ks)]
+    if not out:
+        return []
+    try:
+        seen = bar_words(pdf_bytes, _pages(v))
+    except Exception:
+        seen = {}
+    mine = {part for nm in names for part, _ in _name_parts(nm)}                # (a bar over a pin's name: no other line)
+    drawn = any(state and part in mine for page in seen.values() for ln in page for _, text, barred, over in ln
+                if barred or any(over) for part, state in _word_parts(text, barred, over))
+    return [] if drawn else out
+
+
+def _held(pdf_bytes, v, pins, part, plain=False, package=()):
     """The guards every agreement with the PDF's text passes -> None when it stands, else the verdict in its place
-    ('unchecked', marked refused): a table titled for another device (_another_devices), the marks printed on part
-    of a name (_bars_agree). plain: the agreement is pin_text's own (check_pdf), not a further reader's."""
+    ('unchecked', marked refused): a table titled for another device (_another_devices) or headed for another package
+    (_another_package), a second table on its page, a row that calls its pin active low in words (_said_low), the
+    marks printed on part of a name (_bars_agree). plain: the agreement is pin_text's own (check_pdf), not a further
+    reader's."""
     if _another_devices(v, pins, part):
         return {"status": "unchecked", "page": v.get("page"), "refused": True,
                 "why": f"page {v.get('page')}'s table agrees, but its title names other devices than {part}"}
+    pins = [(str(n).strip(), str(nm or "").strip()) for n, nm in pins or ()]
+    texts = PT.page_texts(pdf_bytes)
+    here = "\n".join(str(texts.get(p) or "") for p in _pages(v))
+    why = _another_package(v, pins, package, here)
+    if why:
+        return {"status": "unchecked", "page": v.get("page"), "doubt": True, "refused": True, "why": why}
     if plain and str(v.get("where") or "").startswith("pin table"):
-        texts = PT.page_texts(pdf_bytes)
         for p in _pages(v):
             twice = _second_names(texts.get(p), v.get("column") or 0, pins, part)
             if twice:
                 return {"status": "unchecked", "page": p, "doubt": True, "refused": True, "why": _TWICE.format(p, ", ".join(twice[:4]))}
+    low = _said_low(pdf_bytes, v, pins, here)
+    if low:
+        return {"status": "unchecked", "page": v.get("page"), "refused": True,
+                "why": f"the pin numbers agree with page {v.get('page')}, but its text calls {', '.join(low[:4])} active low, and "
+                       "neither the symbol nor the name as the page's text prints it has a mark (a bar drawn as a picture?)"}
     held = _bars_agree(pdf_bytes, v, pins, plain)
     return dict(held, refused=True) if held else None
 
@@ -1333,6 +1526,27 @@ def _numbers_only(pins):
     return not any(nm and not re.fullmatch(r"[0-9]+", nm) for nm in names)
 
 
+def _stands(pdf_bytes, v, pins, part, package):
+    """pin_text.check_pdf's agreement `v` past the guards (_held) -> `v`, or the verdict in its place. The ruled-table
+    reader's (pin_grid) compares devices and marks itself: only its table's package is asked here."""
+    try:
+        if v.get("via") == PG.VIA:
+            why = _another_package(v, [(str(n).strip(), str(nm or "").strip()) for n, nm in pins], package)
+            return {"status": "unchecked", "page": v.get("page"), "doubt": True, "why": why} if why else v
+        held = _held(pdf_bytes, v, pins, part, plain=True, package=package)
+    except Exception:
+        held = {"status": "unchecked", "page": v.get("page"),
+                "why": f"page {v.get('page')}'s table agrees, but its title and active-low marks could not be checked"}
+    return {k: x for k, x in held.items() if k != "refused"} if held else v
+
+
+def check_library(pdf_bytes, pins, part=None, package=()):
+    """pin_text.check_pdf for a library's symbol (a KiCad symbol matched by name, a standard pinout): its agreement
+    passes the same guards a datasheet read's does (_stands), and no further reader is asked."""
+    v = PT.check_pdf(pdf_bytes, pins, part=part, package=package)
+    return _stands(pdf_bytes, v, pins, part, package) if pdf_bytes and v.get("status") == "agreed" else v
+
+
 def check_pdf(pdf_bytes, pins, pin_count=None, part=None, package=(), blank=False, description=None):
     """pin_text.check_pdf, then the further readers of this module where it found no pin table (see the module doc).
     pin_text's own agreement passes the guards a further reader's passes (_held: a table titled for another device,
@@ -1345,15 +1559,8 @@ def check_pdf(pdf_bytes, pins, pin_count=None, part=None, package=(), blank=Fals
     kw = dict(pin_count=pin_count, part=part, package=package, blank=blank)
     lifted = []
     v = _plain(pdf_bytes, pins, kw, lifted)
-    if v.get("status") == "agreed" and v.get("via") == PG.VIA:
-        return v                                       # (that reader compares titles and marks, function by function, itself)
     if pdf_bytes and v.get("status") == "agreed":
-        try:
-            held = _held(pdf_bytes, v, pins, part, plain=True)
-        except Exception:
-            held = {"status": "unchecked", "page": v.get("page"),
-                    "why": f"page {v.get('page')}'s table agrees, but its title and active-low marks could not be checked"}
-        return {k: x for k, x in held.items() if k != "refused"} if held else v
+        return _stands(pdf_bytes, v, pins, part, package)
     if not pdf_bytes or v.get("status") != "unchecked" or v.get("doubt") or _numbers_only(pins):
         return v
     try:
@@ -1378,9 +1585,15 @@ def _another_devices(v, pins, part):
     if not any(other.values()):
         return False
     heads = [[PT.norm_name(t.strip(",;:()")) for t in line.split()[:4]] for line in lines]
+    hits, at = {}, []
+    if PT._joined_lines(v["above"]) == lines:              # (a name found by its class only: '-' printed '-IN A')
+        hits = _pin_rows(PT._rows(v["above"], at), v.get("column") or 0, pins)
     for num, name in pins:
         want = PT.norm_name(name)
-        rows = [k for k, head in enumerate(heads) if k not in other and str(num) in head and want in head]
+        if not want:                                   # a library symbol's pin with no name: nothing to look for
+            continue
+        rows = [k for k, head in enumerate(heads) if k not in other and str(num) in head and want in head] \
+            or [at[k] for k in hits.get((str(num).strip(), str(name or "").strip()), ()) if at[k] not in other]
         if not rows:
             return True
         if all(other.get(max((t for t in other if t < k), default=-1)) for k in rows):

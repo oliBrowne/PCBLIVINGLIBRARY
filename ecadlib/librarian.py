@@ -3109,7 +3109,7 @@ class Run:
         A symbol with no Footprint of its own (LM358) takes the land the case names when its footprint filters accept
         it (KiCad draws the symbol for that package); the pin table then decides.
         Anything else -> False (held for a look)."""
-        from . import stdparts as SP, pin_text as PT
+        from . import stdparts as SP, pin_text as PT, pin_sources as PS
         if row.get("src_several") or norm_mpn(row.get("src_mpn") or "") != norm_mpn(mpn or ""):
             return False
         land, case = str(st.get("hint_fp") or "").split(":")[-1], search_case(row)
@@ -3167,7 +3167,7 @@ class Run:
             if other:
                 st["tried"].append(f"kicad: {sym_ref} for {mpn}: {other} (still held for a look)")
                 return False
-        v = few_named(PT.check_pdf(data, pins, part=mpn, package=package_texts(land, case, device)), pins)
+        v = few_named(PS.check_library(data, pins, part=mpn, package=package_texts(land, case, device)), pins)
         nocentre = bool(fits and NO_CENTRE_PAD.fullmatch(land))
         if nocentre:                                      # the series' land with no centre pad: no pad row in the table
             v = no_centre_pad_table(v, data)
@@ -3266,12 +3266,12 @@ class Run:
     def eliminated_pin(self, st, sym_ref, mpn, pins, chain, data, packages, v):
         """K1 ELIMINATION: the pin check found a table that names all of the symbol's pins but one ('names 15 of 16
         pins'): each supply pin (KiCad type power_in) is tried as the one left, with the others checked alone
-        (pin_text.check_pdf: a plain one-page 'pin table', every other pin agreeing, no doubt) and the left one taken
+        (pin_sources.check_library: a plain one-page 'pin table', every other pin agreeing, no doubt) and the left one taken
         by elimination (one_left_by_elimination). Exactly one supply pin may come out so. Never when the next page's
         first lines say a table is continued there ('Pin Functions (continued)'): its rows there, which may print the
         number left, are not read. -> the confirming words, or '' (a tried line says why when a table was read and
         refused)."""
-        from . import pin_text as PT
+        from . import pin_text as PT, pin_sources as PS
         m = re.search(r"names (\d+) of (\d+) pins", str((v or {}).get("why") or ""))
         if not m or int(m.group(1)) + 1 != int(m.group(2)) or int(m.group(2)) != len(pins or ()):
             return ""
@@ -3282,7 +3282,7 @@ class Run:
                 continue
             rest = [p for p in pins if p != (n, nm)]
             try:
-                w = PT.check_pdf(data, rest, part=mpn, package=packages)
+                w = PS.check_library(data, rest, part=mpn, package=packages)
                 if w.get("status") != "agreed" or w.get("where") != "pin table" or w.get("pins") != len(rest) \
                         or not isinstance(w.get("page"), int):
                     continue
@@ -3600,7 +3600,7 @@ class Run:
     def pinout_agrees(self, st, item, ln, row, mpn, text, name):
         """A family-table pinout (SOT-23 regulators, transistors: makers differ) confirmed by this MPN's datasheet: its
         named pins all agree, in one column of one table, with the PDF's text layer (ecadlib.pin_text) -> True."""
-        from . import pin_text as PT
+        from . import pin_sources as PS
         try:
             sym = K.convert_symbol([K._find_symbol(sexpr.parse(text), name)], name, None, (), None, [])
             pins = [(pr[1].get("num"), pr[1].get("name")) for pr in sym["prims"] if pr[0] == "pin"]
@@ -3609,7 +3609,7 @@ class Run:
         data, link = self.datasheet_pdf(item, ln, row, st, mpn)
         case = search_case(row)
         packages = package_texts((st.get("footprint") or {}).get("source"), case, row.get("src_package_device") if case else "")
-        v = few_named(PT.check_pdf(data, pins, part=mpn, package=packages), pins)
+        v = few_named(PS.check_library(data, pins, part=mpn, package=packages), pins)
         if v["status"] != "agreed":
             if data:                             # (no PDF: nothing was compared, nothing to say)
                 st["tried"].append(f"standard: pinout {name} for {mpn}: its PDF pin table did not confirm it "
