@@ -92,7 +92,9 @@ a minor release may change command-line options and file formats.
     or a cut corner is not taken as proof for plain pads of the same size.
   - The look also copies the pad numbers the drawings print. Pads built from a read wait when a printed number sits on
     another pad, and pads a read listed one by one also wait when the drawing prints too few numbers to check them.
-  - Not covered: footprints from the built-in tables of standard packages, and leads that go through the board.
+  - Footprints from the built-in table of standard packages (SOT-23, SOIC-8, SMA) are compared too, by the rule for KiCad
+    footprints.
+  - Not covered: chip sizes (0402, 0603), and leads that go through the board.
 
 ### Fixed
 

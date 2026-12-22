@@ -2000,7 +2000,7 @@ class Run:
         return st
 
     def kicad_land_drawn(self, st, item, ln, row):
-        """A KiCad footprint picked by its name, held against the maker's own package drawing (kicad_land_check says
+        """A footprint picked by its name (KiCad's, or a standard package's), held against the maker's own package drawing (kicad_land_check says
         which ones and what an answer means; drawing_check compares). The drawing is copied from pictures of the
         datasheet by a read told nothing of the footprint, with the datasheet source's reader, cost cap and cache."""
         from . import kicad_land_check as KL, drawing_check as DC
@@ -2019,9 +2019,9 @@ class Run:
             v = {"status": "waiting", "why": [str(e)]}
         except Exception as e:                       # noqa: BLE001 -- a check's own failure holds the part
             v = {"status": "failed", "why": [f"{type(e).__name__}: {str(e)[:120]}"]}
-        what, said = KL.judge_read(v, bool(st.get("pads_listed"))) if read else KL.judge(v, land)
+        what, said = KL.judge_read(v, bool(st.get("pads_listed"))) if read else KL.judge(v, land, fp["source"])
         st["land_check"] = {"result": what, "status": v.get("status"), "why": said}
-        st["tried"].append(f"{'datasheet' if read else 'kicad'}: {said}")
+        st["tried"].append(f"{str(fp['source']).partition(':')[0]}: {said}")
         if what == KL.HELD:
             st["verify"].append(said)
 

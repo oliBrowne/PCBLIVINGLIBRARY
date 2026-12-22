@@ -141,11 +141,11 @@ cross_check_model = ""      # "" = the model that made the first read
 - Workspace `cross_checks(bom)` and MCP tool `cross_checks` list agreed / disagreed / unchecked parts of a librarian plan.
 
 **Pads against the maker's drawing.** Two reads can make the same mistake, and a KiCad footprint picked by its name
-was never compared with the datasheet. So before a part is released, one more look (`ecadlib.drawing_read`) gets pictures
-of the pages that draw the land and the package, the part number and the package name, and nothing about the pads that were
+(or one from the built-in table of standard packages) was never compared with the datasheet. So before a part is
+released, one more look (`ecadlib.drawing_read`) gets pictures of the pages that draw the land and the package, the part number and the package name, and nothing about the pads that were
 built. It copies each printed dimension with what it measures. `ecadlib.drawing_check` then compares them in code.
 
-| The drawing says | Pads built from a read | KiCad footprint picked by name |
+| The drawing says | Pads built from a read | KiCad or standard footprint picked by name |
 |---|---|---|
 | the pads are the maker's printed copper | released | released |
 | every lead lies on its pad, no land printed | released | released |
@@ -168,8 +168,7 @@ pad_drawing_check = "auto"  # "auto" (default) | "off"
   land is not taken as proof for the pads built here. The same goes for a built pad that is not plain itself, and for a
   printed radius too large for a rounded corner. A shape the look mistakes for a plain one is not noticed.
   A KiCad footprint picked by name is still released when every lead lies on its pad, whatever the shape of the maker's land.
-- It does not cover chip resistor and capacitor sizes, footprints from the built-in tables of standard packages, or leads
-  that go through the board.
+- It does not cover chip sizes such as 0402 or 0603 (resistors, capacitors, LEDs, fuses), or leads that go through the board.
 - The look also copies the pad numbers the drawings print. Pads built from a read are held when a printed number sits on
   another pad. When the read listed its pads one by one, the part is also held if the drawing prints too few numbers to
   check them all ("1" and "4" with two pads between them say what the two are). For a KiCad footprint picked by name the
