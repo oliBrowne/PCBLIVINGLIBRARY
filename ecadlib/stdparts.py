@@ -667,12 +667,12 @@ def coded_values(header, cells):
     column's (value, designator) pairs. '100' beside '104' under 'Value (pF)' is 10 pF. '102' under 'Value (kOhm)' is 102
     or 1 kohm: a number only when others of the column can be nothing else ('10', '4.7'). With no unit in the header 'u'
     when its capacitors are numbers that are no farads ('0.1', '22')."""
-    cells, seen = [(str(v).strip(), _kinds_of(ref)) for v, ref in cells], {}
+    cells, seen = [(str(v).strip(), ref) for v, ref in cells], {}
     if not _header_units(header):
-        return {"u"} if any(k == {"C"} and _BARE.fullmatch(v) and float(v.replace(",", ".")) >= .001 for v, k in cells) else set()
-    for value, kinds in cells:
+        return {"u"} if any(_BARE.fullmatch(v) and float(v.replace(",", ".")) >= .001 and _kinds_of(ref) == {"C"} for v, ref in cells) else set()
+    for value, ref in cells:
         m = _LEADING.match(value)
-        for k in kinds if m else ():
+        for k in _kinds_of(ref) if m else ():
             seen.setdefault(k, set()).add(m.group(1))
     return {k for k, ns in seen.items() if any(_is_code(n, k) for n in ns) or k == "R" and any(re.fullmatch(r"\d\d[1-6]", n) for n in ns)
             and all(re.fullmatch(r"\d{3,}", n) for n in ns)}
@@ -728,8 +728,11 @@ def header_unit(value, header, designator, line=(), coded=(), workbook=False):
     how bom_triage writes a workbook's 0.00001 (farads), which is 10 pF in a column of microfarads: held too."""
     from .bom_triage import _EXP
     from .kicad_index import read_value
-    text, kinds = str(value or "").strip(), _kinds_of(designator)
+    text = str(value or "").strip()
     small = bool(workbook and re.fullmatch(r"\d+(?:\.\d+)?[pnu]", text))
+    if not (small or _LEADING.match(text) or _EXP.fullmatch(text) or _header_units(header)):
+        return value, "", ""                              # ('10k' under 'Value': every ordinary line)
+    kinds = _kinds_of(designator)
     if not kinds or not re.search(r"\d", text) or read_value(text)[0] == 0 or not small and _own_unit(text, kinds):
         return value, "", ""
     beside = _unit_beside(line, kinds) if small or _LEADING.match(text) else ""
