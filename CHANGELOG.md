@@ -411,6 +411,8 @@ a minor release may change command-line options and file formats.
   `--refresh`). It counted as finished before and waited for a person for good.
 - Windows: a key or sign-in stored in the same moment the setup page read the key file could fail to be stored, or be
   taken as missing. Both now try again.
+- While ecadlib moved to another workspace, the Altium / KiCad menu or a second start could be refused for a moment
+  (the file with its key was gone before the old server was). The key now stays in place through the move.
 
 ## [0.4.2] - 2026-12-21
 
