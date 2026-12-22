@@ -280,7 +280,8 @@ def plan_fields(item, lib, fp_name, props, rules=None):
             used |= {f"ComponentLink{n}URL", f"ComponentLink{n}Description"}
     out = [("Reference", props.get("Reference", "U")), ("Value", par.get("Value") or item["name"]),
            ("Footprint", f"{lib}:{fp_name}" if fp_name else ""),
-           ("Datasheet", ds or (props.get("Datasheet", "") if props.get("Datasheet", "") != "~" else "")),
+           # the symbol's own link is its example part's: a part with a part number of its own does not get it (as in Altium)
+           ("Datasheet", ds or ("" if par.get("Manufacturer Part Number") or props.get("Datasheet") == "~" else props.get("Datasheet", ""))),
            ("Description", str(item.get("description") or "").strip() or props.get("Description") or props.get("ki_description", "")),
            ("Manufacturer", par.get("Manufacturer", "")), ("MPN", par.get("Manufacturer Part Number", ""))]
     sup = {}

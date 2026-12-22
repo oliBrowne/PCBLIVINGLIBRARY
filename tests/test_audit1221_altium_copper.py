@@ -8,7 +8,7 @@ import json
 import math
 import re
 
-from ecadlib import altium_lib as AL, copper_map as CM, footprint_check as FC, footprint_gen as F, kicad_import as K, parity as PY, sexpr
+from ecadlib import altium_lib as AL, copper_map as CM, footprint_check as FC, footprint_gen as F, kicad_export as KE, kicad_import as K, parity as PY, sexpr
 from tests.fixtures_lite import lite
 
 
@@ -543,3 +543,14 @@ def test_pads_with_letters_that_are_no_ball_grid_are_not_judged():
                    for n, x, y in (("S1", -1, -0.65), ("G1", -1, 0), ("D2", -1, 0.65), ("S2", 1, 0.65), ("G2", 1, 0), ("D1", 1, -0.65)))
     for pads in (row, dual):
         assert _bga(_fp(pads)) == [], _bga(_fp(pads))
+
+
+# ---------------------------------------------------------------- X14: the datasheet link of a KiCad symbol is the part's own
+@lite
+def test_a_part_without_a_datasheet_does_not_get_the_generic_symbols_link():
+    generic = {"Reference": "J", "Datasheet": "https://www.usb.org/sites/default/files/USB%20Type-C%20Spec.zip"}
+    part = lambda **par: {"name": "P", "parameters": [{"name": k.replace("_", " "), "value": v} for k, v in par.items()]}
+    link = lambda **par: dict(KE.plan_fields(part(**par), "lib", "fp", generic))["Datasheet"]
+    assert link(Manufacturer_Part_Number="USB4105-GF-A") == ""
+    assert link(Manufacturer_Part_Number="USB4105-GF-A", ComponentLink2URL="https://gct.co/usb4105.pdf") == "https://gct.co/usb4105.pdf"
+    assert link(Value="USB-C") == generic["Datasheet"]               # no part number: the symbol's own link is all there is
