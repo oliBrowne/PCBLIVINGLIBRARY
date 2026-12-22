@@ -84,6 +84,7 @@ def test_mcp_answer_with_an_undecodable_file_name_keeps_the_server_running():
         with contextlib.redirect_stderr(io.StringIO()):
             M.serve(ws, io.BytesIO("".join(json.dumps(m) + "\n" for m in msgs).encode()), out)
         lines = [json.loads(l) for l in out.getvalue().decode("utf-8").splitlines()]
+        lines.sort(key=lambda r: r["id"])                 # (the ping does not wait for the call)
         assert [l["id"] for l in lines] == [1, 2], lines
         assert lines[0]["result"]["isError"] and "St\udcfcckliste.csv" in lines[0]["result"]["content"][0]["text"]
 

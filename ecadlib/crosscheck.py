@@ -21,8 +21,8 @@ read's own unresolved entries that are not advisory in "unresolved". With either
 checked standard land may be built in place of the read's pads (the librarian then asks built_from_read), and
 "self-checked" otherwise: the part waits for a person.
 
-Modes: off = nothing. auto (the default) = the standard table when the package is in it (and it compares at least two
-fields), otherwise the second read; only for parts whose footprint comes from this read. always = the second read for
+Modes: off = nothing. auto (the default) = the standard table when the BOM's or the part search's package is in it (and
+it compares at least two fields), otherwise the second read; only for parts whose footprint comes from this read. always = the second read for
 every datasheet part (also when the table matched, and when only the symbol is needed).
 
 Comparison is in code (compare()) with the tolerances in TOL: two numbers agree when they are within max(abs, rel x
@@ -36,7 +36,8 @@ the part's footprint is accepted and records "cross-checked" (status "agreed"); 
 no person's look only when its symbol is confirmed too (librarian.read_confirmed: the PDF's own pin table). A table entry found only by the read's OWN package name (the BOM names no package the table resolves) is not
 independent: it shows the read's numbers fit the read's name, which self_check already tests. That outcome is recorded
 as "self-checked" (status "self-checked"), is never counted as an agreement with a second source, and goes on the part's
-review items; auto mode does not add a paid second read for it (cross_check = "always" makes one). Disagree ->
+review items; auto mode then asks for the second read, which decides (2026-12-21: without it the part could only wait
+for a person). Disagree ->
 Held is raised: nothing is written to the library, both values go to the review (never averaged, never one picked).
 A check that could not be made (refusal, unparseable answer, nothing to compare) is recorded as "unchecked" and added
 to the part's review items; it does not hold the part."""
@@ -61,7 +62,8 @@ LABEL = {"pin_count": "pin count", "pitch": "pitch", "body_length": "body length
          "lead_span": "lead span", "ep_length": "exposed pad length", "ep_width": "exposed pad width",
          "has_ep": "exposed pad", "package_type": "package type", "pins": "pin numbers", "pin_names": "pin names",
          "pin_positions": "pins on each side", "terminal_length": "terminal length", "terminal_width": "terminal width",
-         "inner_span": "inner span", "pads": "each pad's place and size"}
+         "inner_span": "inner span", "pads": "each pad's place and size",
+         "land": "recommended land"}
 
 
 class Held(Exception):
@@ -129,6 +131,10 @@ def critical(spec):
     out["sides"] = sides(spec)
     out["pads_read"] = pads_read(spec)
     out["pad_layout"] = pad_layout(spec)
+    out["land_seen"] = pad_layout(spec, numbered=False)
+    out["own_land"] = out["lead_land"] and out["package_type"] in LAND_BUILT
+    if out["own_land"]:
+        out["land_ep"] = land_ep(spec)
     n = out["pin_count"]
     if out["package_type"] == "qfn" and n:                   # the rows as footprint_gen._qfn lays them out
         from . import footprint_gen as FG
@@ -240,7 +246,24 @@ def build_fields(spec):
         out += list(TERMINAL)
     if isinstance(spec.get("exposed_pad"), dict) and spec["exposed_pad"]:
         out += ["ep_length", "ep_width"]
+    if not land and own_copper(spec):
+        out.append("land")
     return out
+
+
+def own_copper(spec):
+    """Does a land that does not size the leads (footprint_gen.lead_land) still size copper no second read is asked
+    for: a tab (tab_*), or a thermal land that is not the exposed pad's own size, which compare() checks (OPA569DWP,
+    2026-12-22: a thermal land read 25 % too small passed the cross-check as agreed)?"""
+    land = spec.get("land") if isinstance(spec.get("land"), dict) else {}
+    if any(_num(land.get(k)) for k in ("tab_length", "tab_width", "tab_center")):
+        return True
+    ep = spec.get("exposed_pad") if isinstance(spec.get("exposed_pad"), dict) else {}
+    got = [land.get(k) for k in ("ep_across", "ep_along")]
+    if not any(_num(v) for v in got):
+        return False
+    pad = [_val(ep.get(k)) for k in ("length", "width")]
+    return not all(_num(v) and p and abs(float(v) - p[0]) <= PAD_TOL for v, p in zip(got, pad))
 
 
 def pads_read(spec):
@@ -276,13 +299,13 @@ def _table_size(t):
     return len(pads) + sum(counts)
 
 
-def pad_layout(spec):
+def pad_layout(spec, numbered=True):
     """A pad table's pads as built (footprint_adv.table_layout: mm, KiCad frame, the view and axes applied, each pad's
     quarter-turn rotation applied to its size), centred on the pads' extent so two reads with other origins compare:
     [(number, x, y, w, h)], or None, and then no pad is checked (the part stays held, #279) for: no table, one that
     does not build, one too big, or one whose pads say more than a place and a rectangle: a hole (THT or NPTH: no
     drill is compared), a polygon (only its extent would be), a pad turned other than by quarter turns, a pad with no
-    number (which pin goes where is not said: VEML7700, hand check 2026-11-23)."""
+    number (which pin goes where is not said: VEML7700, hand check 2026-11-23) unless numbered=False (land_alike)."""
     t = spec.get("pad_table") if isinstance(spec, dict) else None
     if not isinstance(t, dict) or not (_table_size(t) or 0) or _table_size(t) > MAX_TABLE_PADS:
         return None
@@ -296,16 +319,174 @@ def pad_layout(spec):
         rot = p.get("rot") or 0
         if p.get("kind") != "smd" or p.get("poly") or not _num(rot) or float(rot) % 90:
             return None
-        if not str(p.get("num") or "").strip() or not all(_num(p.get(k)) for k in ("x", "y", "w", "h")):
+        if numbered and not str(p.get("num") or "").strip() or not all(_num(p.get(k)) for k in ("x", "y", "w", "h")):
             return None
         w, h = (p["h"], p["w"]) if round(float(rot) / 90) % 2 else (p["w"], p["h"])
-        out.append((str(p["num"]), p["x"], p["y"], w, h))
+        out.append((str(p.get("num") or ""), p["x"], p["y"], w, h))
     pads = [{"x": x, "y": y, "w": w, "h": h} for _, x, y, w, h in out]
     if not pads:
         return None
     x0 = (min(p["x"] - p["w"] / 2 for p in pads) + max(p["x"] + p["w"] / 2 for p in pads)) / 2
     y0 = (min(p["y"] - p["h"] / 2 for p in pads) + max(p["y"] + p["h"] / 2 for p in pads)) / 2
     return [(n, x - x0, y - y0, w, h) for n, x, y, w, h in out]
+
+
+LAND_BUILT = ("chip", "molded", "gullwing", "qfn", "qfp")   # the builders that size their pads from a maker's land block
+
+
+def _centred(pads):
+    x0 = (min(p[1] - p[3] / 2 for p in pads) + max(p[1] + p[3] / 2 for p in pads)) / 2
+    y0 = (min(p[2] - p[4] / 2 for p in pads) + max(p[2] + p[4] / 2 for p in pads)) / 2
+    return [(p[0], p[1] - x0, p[2] - y0, p[3], p[4]) for p in pads]
+
+
+def land_pads(spec):
+    """The pads footprint_gen builds from the read's maker land (pad length, width and centre), as pad_layout gives a
+    pad table's, or None: not such a read, or one that does not build. All of them, a tab and the thermal pad too: what
+    is built is what the second read's copy of the land is compared with (review 2026-12-22: a DPAK's tab, left out as
+    if it were a thermal pad, was built 1 mm off and agreed)."""
+    from . import footprint_gen as FG
+    try:
+        if not FG.lead_land(spec) or spec.get("package_type") not in LAND_BUILT:
+            return None
+        return built_layout(FG.build(spec)[0])
+    except Exception:                                 # noqa: BLE001 -- does not build: there is nothing to compare
+        return None
+
+
+def land_ep(spec):
+    """(the number the thermal pad is built with or None, whether the read's land sizes it). One it does not size is
+    built from the package's exposed pad, so the maker's land drawing may give it another size or none."""
+    from . import datasheet as D
+    land = spec.get("land") or {}
+    return D._ep_pin(spec), bool(land.get("ep_across") and land.get("ep_along"))
+
+
+def _pad_number(n):
+    """A pad's printed number as compared: "1", "01", "Pin 1", "#1" are one."""
+    m = re.fullmatch(r"(?:PIN|P|#)?[\s_#.-]*0*(\d+)", str(n or "").strip(), re.I)
+    return m.group(1) if m else str(n or "").strip().upper()
+
+
+def _numbers_differ(pairs, loose):
+    """The first pad whose number the second read's drawing prints differently than it is built, as (built, printed),
+    or None. A pad printed with no number says nothing, nor does a word or letter the build has no pad of ("EP", "TAB",
+    a diode's "K"), nor on a tab or thermal pad (loose) a number of its own (a DPAK's tab printed 4 or 3)."""
+    mine = {_pad_number(p[0]) for p, _ in pairs}
+    for p, o in pairs:
+        a, b = _pad_number(p[0]), _pad_number(o[0])
+        if b and a != b and (b in mine or b.isdigit() and p[0] not in loose):
+            return p[0], o[0]
+    return None
+
+
+def _land_pairs(a, b, q):
+    """Each pad of a with the pad of b (turned q quarter turns) at its place, in size too, within PAD_TOL, no two the
+    same one, and the distances between them alike as in pads_alike -> [(pad, pad)], or None."""
+    left, pairs = list(b), []
+    for _ in range(q):
+        left = [(n, -y, x, h, w) for n, x, y, w, h in left]
+    for p in a:
+        gap = lambda o, p=p: max(abs(p[i] - o[i]) for i in (1, 2, 3, 4))
+        o = min(left, key=gap, default=None)
+        if o is None or gap(o) > PAD_TOL + 1e-9:
+            return None
+        left.remove(o)
+        pairs.append((p, o))
+    d = lambda u, v: math.hypot(u[1] - v[1], u[2] - v[2])
+    ok = not left and all(abs(d(u, v) - d(u2, v2)) <= PAD_TOL + 1e-9
+                          for i, (u, u2) in enumerate(pairs) for v, v2 in pairs[i + 1:])
+    return pairs if ok else None
+
+
+def land_alike(a, b, turns=(0, 1, 2, 3), ep=(None, False), loose=(), quad=False):
+    """The pads built from the first read's land block (land_pads) against the land the second read copied pad by pad
+    (pad_layout, numbered or not) -> (agree, first, second); agree is None when the copy neither confirms nor
+    contradicts the build, and the land then stays uncompared (the part waits for a person).
+    Every pad built has one of the copy within PAD_TOL in place and size (_land_pairs), the tab and the thermal pad too,
+    and a number the drawing prints at a pad is the number it is built with (_numbers_differ).
+    ep: land_ep. A copy whose leads agree and whose thermal pad alone has another size leaves the land uncompared: it is
+    built as read and waits for a person (a drawing often prints the metal and a smaller solder mask opening, and one
+    read took the other: BQ24004, TPS26600PWP, 2026-12-22). A copy that gives none says nothing of one the read's land
+    does not size (compare() checks its size as the package's).
+    turns: the quarter turns the body allows (compare). quad: pads on all four sides of a square body, where a copy that
+    fits only a quarter turn round and prints no number does not say which way round it is."""
+    show = lambda ps: f"{len(ps)} pads: " + "; ".join(f"{w:g}x{h:g} at ({x:g}, {y:g})" for _, x, y, w, h in sorted(
+        ps, key=lambda p: p[1:])[:4])
+    size = lambda p: f"{p[3]:g}x{p[4]:g}"
+    thermal = [p for p in a if ep[0] and p[0] == ep[0]]
+    leads = [p for p in a if p not in thermal]
+
+    def fit(ours, theirs):
+        """-> (the turn, None), (a turn the body does not allow, "turn"), or (None, the numbers that differ or None)"""
+        differ, found = None, []
+        for q in range(4):
+            pairs = _land_pairs(ours, theirs, q)
+            bad = pairs and _numbers_differ(pairs, set(loose) | {ep[0]})
+            if bad:
+                differ = differ or bad
+            elif pairs:
+                found.append((q, any(_pad_number(o[0]) == _pad_number(p[0]) for p, o in pairs)))
+        good = [q for q, said in found if q in turns and (q % 2 == 0 or said or not quad)]
+        return (good[0], None) if good else (found[0][0], "turn") if found else (None, differ)
+    q, bad = fit(a, b)
+    if q is None and not bad and len(thermal) == 1 and leads:
+        if len(b) == len(leads) and not ep[1]:
+            q, bad = fit(_centred(leads), _centred(b))
+        elif len(b) == len(a):                        # the same leads round another thermal pad?
+            for o in sorted(b, key=lambda p: -p[3] * p[4])[:2]:
+                rest = [p for p in b if p is not o]
+                k, why = fit(_centred(leads), _centred(rest))
+                if k is not None and why is None:
+                    return None, f"thermal pad built {size(thermal[0])} mm" + \
+                        ("" if ep[1] else ", the package's exposed pad"), \
+                        f"{size(o)} mm in the maker's land"
+                bad = bad or (why if k is None else None)
+    if bad == "turn":
+        return None, show(a), show(b) + f": the same only turned {90 * q} degrees, which the body does not bear out"
+    if q is not None:
+        return True, f"{len(a)} pads", f"{len(b)} pads" + (f", turned {90 * q} degrees" if q else "")
+    if bad:
+        return False, f"pad {bad[0]} built where", f"the land drawing prints {bad[1]}"
+    return False, show(a), show(b)
+
+
+def quarter_turns(first, second, turned):
+    """The quarter turns a second read's pads may be laid round to match the first's: the pads turn with the body. A
+    second read that gives the same body and the pads a quarter turn against it agrees on neither land (one read has its
+    copper across the body). Only a square body does not say which way round. Review 2026-12-06 (D2): a body number
+    either read leaves out says nothing either, and a second read that gave one number and the pads across the first
+    read's body agreed; a quarter turn now needs both reads to give both body numbers (square, or swapped with the
+    pads)."""
+    nom = lambda v: v[0] if isinstance(v, (tuple, list)) and v and _num(v[0]) else (_val(v) or (None,))[0]
+    body = [nom(r.get(k)) for r in (first, second) for k in ("body_length", "body_width")]
+    whole = None not in body
+    square = whole and abs(body[0] - body[1]) <= 0.1 and abs(body[2] - body[3]) <= 0.1
+    return (0, 1, 2, 3) if square else (1, 3) if whole and "body" in turned else (0, 2)
+
+
+def land_across_body(first):
+    """Do the leads of a land with pads on four sides reach further along the body's shorter side? Its two pad centres
+    were then read for each other, and a second read's copy of the drawing printed a quarter turn round would fit it."""
+    pads, ep = first.get("land_pads") or (), (first.get("land_ep") or (None,))[0]
+    body = [first.get(k) for k in ("body_length", "body_width")]
+    pads = [p for p in pads if p[0] != ep]
+    if None in body or not pads or abs(body[0][0] - body[1][0]) <= 0.1:
+        return False
+    x, y = (max(p[i] + p[i + 2] / 2 for p in pads) - min(p[i] - p[i + 2] / 2 for p in pads) for i in (1, 2))
+    return (x - y) * (body[0][0] - body[1][0]) < 0 and abs(x - y) > PAD_TOL
+
+
+def land_turns(first, second, turned):
+    """quarter_turns for a land built from the read's land block. The builder always lays two rows left and right, while
+    a drawing prints them either way (a SOT-23, Microchip's SOIC), and in two rows nothing but the drawing turns: the
+    pitch runs along the rows whichever way they are printed. So a leaded two-row or two-terminal part takes any turn,
+    and a DFN one whose land fixes the way its body runs (land_axes); a part with pads on four sides, and any other
+    DFN, only a turn its body bears out (a 3.0 x 3.3 QFN's two pad centres read for each other, review 2026-12-22)."""
+    rows = first.get("rows")
+    if first.get("package_type") in ("gullwing", "chip", "molded") or rows and 0 in tuple(rows) and first.get("land_axes"):
+        return (0, 1, 2, 3)
+    return quarter_turns(first, second, turned)
 
 
 def pads_alike(a, b, turns=(0, 1, 2, 3)):
@@ -764,20 +945,24 @@ def compare(first, second, kind="read", tab_left_out=False):
         # librarian's own hold (stdparts.sides_fit)
         theirs = tuple(second.get("rows") or ())
         rec["rows_agree"] = tuple(first["rows"]) == theirs or bool(turned) and tuple(first["rows"]) == theirs[::-1]
-    if kind == "read" and first.get("pad_layout"):     # pads the read placed one by one, against the second read's
+    if kind == "read" and first.get("land_pads"):      # pads sized by the maker's land, against the second read's copy
+        if second.get("land_seen"):                    # of that drawing (audit 2026-12-21, DS1)
+            quad = first.get("package_type") == "qfp" or first.get("package_type") == "qfn" and 0 not in tuple(first.get("rows") or ())
+            ok, mine, theirs = land_alike(
+                first["land_pads"], second["land_seen"], land_turns(first, second, turned), first.get("land_ep") or (None, False),
+                [first["own_tab"]] if first.get("own_tab") else (), quad)
+            if ok and quad and land_across_body(first):
+                ok, mine, theirs = None, "the pads reach further along the body's shorter side", "check the land's two pad centres"
+            if ok is None:                             # neither agreed nor differs: the land waits for a person
+                rec["not_compared"].append("pads")
+                rec["land_open"] = f"{mine}; {theirs}"
+            else:
+                put("pads", ok, mine, theirs)
+        else:
+            rec["not_compared"].append("pads")
+    elif kind == "read" and first.get("pad_layout"):   # pads the read placed one by one, against the second read's
         if second.get("pad_layout"):
-            # the pads turn with the body: a second read that gives the same body and the pads a quarter turn against
-            # it agrees on neither land (one read has its copper across the body). Only a square body does not say
-            # which way round. Review 2026-12-06 (D2): a body number either read leaves out says nothing either, and
-            # a second read that gave one number and the pads across the first read's body agreed; a quarter turn now
-            # needs both reads to give both body numbers (square, or swapped with the pads)
-            nom = lambda v: v[0] if isinstance(v, (tuple, list)) and v and _num(v[0]) else \
-                (_val(v) or (None,))[0]
-            body = [nom(r.get(k)) for r in (first, second) for k in ("body_length", "body_width")]
-            whole = None not in body
-            square = whole and abs(body[0] - body[1]) <= 0.1 and abs(body[2] - body[3]) <= 0.1
-            turns = (0, 1, 2, 3) if square else (1, 3) if whole and "body" in turned else (0, 2)
-            put("pads", *pads_alike(first["pad_layout"], second["pad_layout"], turns))
+            put("pads", *pads_alike(first["pad_layout"], second["pad_layout"], quarter_turns(first, second, turned)))
         else:
             rec["not_compared"].append("pads")
     dims = [f for f in rec["compared"] if f in DIMS]
@@ -815,6 +1000,27 @@ def placeholder(num, a, b, na=None, nb=None):
     if numbered(num, b) and not ANY_NUMBER.fullmatch(str(a or "")):
         return not moved(a, nb)
     return False
+
+
+# what a drawing calls a power package's tab: where the pin is, not what it carries
+TAB_PLACE = re.compile(r"(?:METAL)?(?:CASE|TAB|FIN|FLANGE|HEATSINK|MOUNTINGBASE|MB)(?:TAB|CASE)?", re.I)
+
+
+def placed(num, na, nb, tab):
+    """The second read (nb) names the tab only by its place ("CASE", "TAB", "mounting base") and the first (na, the
+    symbol) by its net: C3D02065E and C3D08060G print PIN 1, PIN 2 and CASE on a diode drawing, and "K" against
+    "CASE" held both (benchmark 2026-12-21). A place is no name, as "PIN 1" is none (placeholder): nothing is compared,
+    so the names stay unchecked and never agree. Only for the tab under its own number (critical's own_tab): on a
+    lead's number it is a numbering difference, and any word more ("ANODE (CASE)") is a name. Not where the second read
+    puts the tab's name on a lead the first does not name so (the name moved), nor the other way round (the symbol
+    would say CASE where the second read found the net)."""
+    if tab is None or str(num) != str(tab) or numbered(num, na[num]) or names_agree(na[num], nb[num]):
+        return False
+    bare = lambda s: re.sub(r"[\s()_-]+", "", str(s or ""))
+    if not TAB_PLACE.fullmatch(bare(nb[num])) or not bare(na[num]) or TAB_PLACE.fullmatch(bare(na[num])):
+        return False
+    return not any(m != num and _names(na[num]) & _names(x) and not _names(na[num]) & _names(na.get(m))
+                   for m, x in nb.items())
 
 
 _ITEMS = r"[A-Za-z]{0,4}\d+(?:\s*(?:,|&|\band\b)\s*[A-Za-z]{0,4}\d+)+"     # "TR1 and TR2", "Q1, Q2 & Q3"
@@ -910,12 +1116,13 @@ def stems(num, na, nb):
     return False
 
 
-def compare_pins(a, b, ep=()):
+def compare_pins(a, b, ep=(), tab=None):
     """a, b: [(num, name)] from two reads -> list of disagreements (pin numbers, names). ep: the pad numbers that can
     only be the exposed pad (both reads have one, and the number is past the leads both count): one read may number
     it while the other leaves it out (MAX22201: 13 is the TDFN-12's pad), and its name may be the pad's or its net's
     (OPA569DWP: "V-" vs "PowerPAD", PCA9557BS: "VSS" vs "exposed center pad"). Its copper is compared as the exposed
-    pad's size; a number inside the leads (SOT-223's tab, pin 2 again) is never one."""
+    pad's size; a number inside the leads (SOT-223's tab, pin 2 again) is never one. tab: the first read's tab under
+    a number of its own (critical's own_tab), which b may name by its place only (placed)."""
     out = []
     # a datasheet that prints no pin numbers (a bridge rectifier's marks ~ ~ + -: GBU4A, KBU4A) gives a second read whose
     # pins carry no number: the same names in the same order as the first read's numbered list agree with it
@@ -969,7 +1176,7 @@ def compare_pins(a, b, ep=()):
     # (spelled_out), or one letter twice against the bare letter (stems), is the same pin (12-07 benchmark run)
     spelled = lambda n: not flipped(n) and (spelled_out(n, na, nb) or stems(n, na, nb))
     diff = [n for n in sorted(set(da) & set(db), key=key) if da[n] and db[n] and not same(n)
-            and not placeholder(n, na[n], nb[n], na, nb)
+            and not placeholder(n, na[n], nb[n], na, nb) and not placed(n, na, nb, tab)
             and (not (names_agree(na[n], nb[n]) or _one_of(na[n], nb[n], (list(na.values()), list(nb.values()))))
                  or flipped(n))
             and not (n in ep and (ep_named(na[n]) or ep_named(nb[n])))
@@ -980,19 +1187,22 @@ def compare_pins(a, b, ep=()):
     return out
 
 
-def names_compared(a, b, ep=()):
+def names_compared(a, b, ep=(), tab=None):
     """True when both reads name most of the pins they share (a name that is only the pin's own number is no name):
     only then do their pin names say anything. A second read that leaves the names empty (AQY282GS, TC2030 in the
     2026-10-23 cache) compared none, so it never agrees on them (review R-RT-3). Nor when any shared pin is named by its
     own number in one read and by a real name in the other (placeholder): that pin's name was never compared, and a
     pin-out the second read gave only as numbers says nothing about which pin is which (review 12-07, C2). ep: the
-    exposed pad's number (ep_numbers), whose name compare_pins sets aside when either read names it as the pad."""
+    exposed pad's number (ep_numbers), whose name compare_pins sets aside when either read names it as the pad.
+    tab: as for compare_pins; a tab b names by its place only was never compared either (placed)."""
     b = [(n, s) for n, s in b if not NO_PIN.search(str(s or ""))]
     na, nb = {str(n): str(s or "").strip() for n, s in a}, {str(n): str(s or "").strip() for n, s in b}
     shared = set(na) & set(nb)
     ep = {str(n) for n in ep}
     if any(na[n] and nb[n] and placeholder(n, na[n], nb[n], na, nb) and
            not (n in ep and (ep_named(na[n]) or ep_named(nb[n]))) for n in shared):
+        return False
+    if any(placed(n, na, nb, tab) for n in shared):
         return False
     named = [n for n in shared if na[n] and nb[n] and not (numbered(n, na[n]) and numbered(n, nb[n]))]
     return bool(shared) and 2 * len(named) > len(shared)
@@ -1032,6 +1242,73 @@ def standard_matches(hint=None, read_name=None, search=None):
     return out
 
 
+def package_doubt(job, spec, own_pick=False):
+    """Why two agreeing reads may both have taken the wrong package's drawing, or None: the BOM, the part search or the
+    maker's own ordering code names another package than the read's (BOM 'DGK', TI's MSOP-8 code; both reads SOIC-8:
+    review 2026-12-22). A second read of the same pages takes the same drawing, so its agreement says nothing about
+    which package the part comes in. own_pick: only the read's own package name picked the standard table entry it fits (auto mode);
+    then words of the BOM or the part search that name no package known here are a doubt too, as they always were
+    (DS-13), and only a line that says nothing, or names the read's package, leaves none."""
+    from . import librarian as L, mpn_decode as MD, stdparts as S
+    name, pins = str(spec.get("name") or ""), spec.get("pin_count")
+
+    def table(text):
+        try:
+            return S.footprint_for([text])[0]
+        except Exception:                             # noqa: BLE001 -- no standard package's name
+            return None
+    land = table(name) if name else None
+    mine = L._families_named(land or name) or L._families_named(name)
+
+    def says(text):
+        """same | other | None (names no package known here)"""
+        code = MD.TI_CODES.get(re.sub(r"\s+", "", text).upper())
+        full = (code.get(pins) if isinstance(code, dict) else code.format(n=pins)) if code else None
+        text = full or text
+        got = table(text) or L.case_land(text)        # (a distributor's group: 'TO-236-3, SC-59, SOT-23-3')
+        if land and (got == land or land.upper().startswith(text.upper() + "_")):    # SOT-223-3: SOT-223-3_TabPin2
+            return "same"
+        lands = L._lands_named(text, False) | ({got} if got else set())
+        thin = lambda n: re.sub(r"^TSOT-", "SOT-", n)          # TI's DDC, "SOT-23-6 Thin", read as either
+        if land and any(thin(n) == thin(land) or S._same_land([land, n]) or L._same_outline(land, n) for n in lands
+                        if n in S.packages()):
+            return "same"
+        fams = L._families_named(text)
+        if mine and fams:
+            kind, n, width, _ = mine[0]
+            for k2, n2, w2, _ in fams:
+                loose = {k2, kind} in ({"TSSOP", "MSOP"}, {"SSOP", "QSOP"}, {"SO", "SSOP"}) and not (width and w2) or \
+                    {k2, kind} == {"QFN", "DFN"}
+                count = n2 == n or str(pins) in re.findall(r"\d+", text)       # SOIC-16W-12: 12 leads of 16
+                if (k2 == kind or loose) and count and (kind in ("QFN", "DFN") or not width or not w2 or abs(width - w2) <= 0.2):
+                    return "same"
+            return "other"
+        return "other" if land and lands else None
+    said = [("BOM package", job.get("bom_package")), ("BOM package", job.get("package")), (SEARCH, job.get("search_package"))]
+    if not job.get("search_several"):                 # (several makers listed: the words may be another's part)
+        said += [(SEARCH, job.get("search_case")), (SEARCH, job.get("search_device"))]
+    # (a BOM with no Footprint column has the part's own name there: that says no package)
+    own = sorted({str(n).strip() for n in (job.get("part"), job.get("name")) if str(n or "").strip()}, key=len, reverse=True)
+
+    def words(t):
+        t = str(t or "").strip()
+        for n in own:
+            if t.upper().startswith(n.upper()) and (t[len(n):] == "" or t[len(n):].lstrip().startswith("(")):
+                return t[len(n):].strip().strip("()")
+        return t
+    said = [(w, words(t)) for w, t in said if words(t)]
+    heard = [(w, t, says(t)) for w, t in said]
+    code = MD.ic_package(job.get("part"), job.get("maker"), pins)
+    if code and says(code[0]) == "other":
+        heard.append((f"part number's package code {code[1]}", code[0], "other"))
+    other = [(w, t) for w, t, v in heard if v == "other"]
+    if not other and own_pick and heard and not any(v == "same" for _, _, v in heard):
+        other = [heard[0][:2]]
+    if not other:
+        return None
+    return f"the {other[0][0]} says {other[0][1][:60]!r}, the read took {name or 'another package'}: check which package the part has"
+
+
 def against_table(first, name, where):
     from . import stdparts as S
     rec = compare(first, critical(S.spec(name)), "table")
@@ -1054,7 +1331,7 @@ Do not convert units, compute, round or fill in values from memory or JEDEC norm
 # asked only when the first read copied the maker's land pad by pad (pads_read), so every other check keeps its key
 SYSTEM_PADS = """
 
-Also give pad_table_json: the recommended land pattern (PCB footprint / land pattern / solder pad layout) drawing of this part as a JSON object written as text, with "unit" ("mm", "in" or "mil" as printed), "view" ("top" unless the drawing says bottom view), "y_axis": "up", "origin": "center", and "pads": a list of {"number", "x", "y", "w", "h"}, one entry per pad, the pad's centre and its width (along x) and height (along y) in that unit. Number each pad only as the pages show it: the number printed at the pad, or the pin number a pinout drawing in the same view puts at that place. Where the pages do not show which pad is which pin, give every pad "number": "" (do not number pads in reading order or from a photo). Work every value out from the drawing's own printed dimensions, not from memory; "" if the pages print no land pattern."""
+Also give pad_table_json: the recommended land pattern (PCB footprint / land pattern / solder pad layout) drawing of this part as a JSON object written as text, with "unit" ("mm", "in" or "mil" as printed), "view" ("top" unless the drawing says bottom view), "y_axis": "up", "origin": "center", and "pads": a list of {"number", "x", "y", "w", "h"}, one entry per pad, the pad's centre and its width (along x) and height (along y) in that unit. Number each pad only as the pages show it: the number printed at the pad, or the pin number a pinout drawing in the same view puts at that place. Where the pages do not show which pad is which pin, give every pad "number": "" (do not number pads in reading order or from a photo). Work every value out from the drawing's own printed dimensions, not from memory; "" if the pages print no land pattern. For a thermal or exposed pad give the metal (copper) area; where the drawing prints a smaller solder mask opening on it as well, that opening is not the pad."""
 
 # asked when the first read placed the pins itself (pin_positions, pin_sides) and for every no-lead package, whose row
 # split places its pads (review 2026-11-23, 1.8)
@@ -1249,11 +1526,12 @@ def _tab_left_out(first, second, first_pins, pins, extra):
 def against_read(first, second, first_pins, pins):
     """compare() with the second read's numbers, then its pin list -> the check record (no source fields)."""
     ep = ep_numbers(first, second, first_pins, pins) if first_pins and pins else None
-    extra = compare_pins(first_pins, pins, ep) if first_pins and pins else []
+    tab = first.get("own_tab")
+    extra = compare_pins(first_pins, pins, ep, tab) if first_pins and pins else []
     c = compare(first, second, "read", _tab_left_out(first, second, first_pins, pins, extra))
     if first_pins and pins:
         fields = ["pins", "pin_names"]
-        if "pin_names" not in {d["field"] for d in extra} and not names_compared(first_pins, pins, ep):
+        if "pin_names" not in {d["field"] for d in extra} and not names_compared(first_pins, pins, ep, tab):
             fields = ["pins"]                         # empty names on one side: not compared, never agreed (R-RT-3)
             c["not_compared"].append("pin_names")
         c["compared"] += fields
@@ -1350,7 +1628,9 @@ def second_read(reader, job, first, first_pins, model, own_only=False, scope="re
     lists before they are compared. A ball the one read names and the other does not is still a disagreement."""
     from . import datasheet as D
     cm = (reader.cfg.get("cross_check_model") or "").strip() or model
-    rec = {"source": "second read", "against": f"second read ({cm})", "model": cm}
+    own = getattr(reader, "assistant", None) is not None        # reader = "assistant": no model is asked
+    rec = {"source": "second read", "against": f"second read ({'your assistant' if own else cm})",
+           "model": "assistant" if own else cm}
     if own_only:
         first_pins = [(n, s) for n, s in first_pins or () if not D._named_as_ball(n, s)]
 
@@ -1361,7 +1641,7 @@ def second_read(reader, job, first, first_pins, model, own_only=False, scope="re
         return against_read(first, second, first_pins, pdf_bars(job, pins)), instr
     try:
         source, order, note = _source(job)
-        positions, pads = bool(first.get("sides") or first.get("built_sides")), bool(first.get("pads_read"))
+        positions, pads = bool(first.get("sides") or first.get("built_sides")), bool(first.get("pads_read") or first.get("land_pads"))
         headers, body = build_request(source, job["part"], job.get("package"), cm, reader.effort, positions=positions,
                                       pads=pads)
         src_hash = hashlib.sha256(source[1] if source[0] == "base64" else ("url" + source[1]).encode()).hexdigest()
@@ -1378,8 +1658,10 @@ def second_read(reader, job, first, first_pins, model, own_only=False, scope="re
     except Unavailable as e:
         rec.update(status="unchecked", why=str(e), compared=[], agreed=[], disagreed=[], not_compared=[])
         return rec
-    if via == "assistant":                            # reader = "assistant": no model was asked
+    if via == "assistant":
         rec.update(against="second read (your assistant)", model="assistant")
+    elif own:                                         # (a model's answer, cached before your assistant took over)
+        rec.update(against=f"second read ({cm})", model=cm)
     rec.update(got, pages=note, via=via)
     if instr:
         rec["embedded_instructions"] = instr[:5]
@@ -1565,7 +1847,9 @@ def run(reader, job, res, model):
         out = {"mode": mode, "status": "skipped", "why": "the footprint comes from another source", "checks": []}
         if first_pins:                                # the symbol is still the read's own: its names are unchecked
             out["pins"] = "unchecked"
-        return out
+            if getattr(reader, "assistant", None) is not None:   # your assistant's look at the pinout drawing is the
+                out["reads_release"] = reads_mode(reader.cfg) == "release"   # second agreeing read here (2026-12-12's
+        return out                                    # rule was left out for a part that needs only its symbol)
     first = critical(res["spec"])
     checks = [against_table(first, n, where) for where, n in
               standard_matches(job.get("bom_package", job.get("package")), res["spec"].get("name"),
@@ -1578,9 +1862,35 @@ def run(reader, job, res, model):
     land = land_printed(job, res)                     # a maker's two-pad land against its drawing's printed numbers
     if land:
         checks.append(land)
+    # an entry the read's own package name picked can hold the part but never release it (DS-13): with nothing else to
+    # confirm the read, the second read is asked, or the part could only ever wait for a person (2026-12-21)
+    settled = [c for c in strong if c["status"] != "agreed" or not _self(c)] or \
+        strong and [c for c in checks if c["status"] == "disagreed"]           # held already: nothing more to ask
+    # ...nor when the BOM or the part search says another package than the read took: a second read of the same drawing
+    # cannot say which package the part has, so it could not release the part (package_doubt)
+    named = [c for c in strong if c["status"] == "agreed" and not _self(c)]
+    doubt = None if named else package_doubt(job, res["spec"], own_pick=mode == "auto" and bool(strong))
+    settled = settled or strong and doubt
+    # pads sized by the maker's own land stand on three numbers no table and no package dimension checks: unless the
+    # drawing's printed numbers confirmed them, the second read is asked to copy the land drawing too, and without its
+    # agreement the part waits (uncompared; audit 2026-12-21, DS1: a pad centre read at twice its value was released)
+    unread_land = first.get("own_land") and not any(c["status"] == "disagreed" for c in checks) and \
+        not (land and land["status"] == "agreed") and not (strong and doubt)
+    if unread_land:
+        first["land_pads"] = land_pads(res["spec"])
     # a table has the package's common numbering, not the maker's: a read that placed its pins is always read again
-    if mode == "always" or not strong and not (land and land["status"] == "agreed") or first.get("sides"):
-        checks.append(second_read(reader, job, first, first_pins, model, **({"own_only": True} if filed else {})))
+    if mode == "always" or not settled and not (land and land["status"] == "agreed") or first.get("sides") or unread_land:
+        from . import datasheet as D
+        try:
+            checks.append(second_read(reader, job, first, first_pins, model, **({"own_only": True} if filed else {})))
+        except D.DatasheetError as e:
+            # the API gave no answer: the part is retried next run. Not when a table entry agreed with the read: the
+            # part is then built and waits for a person, as "self-checked", the way it did without a second read, and
+            # the next runs ask for the second read again (no_answer: librarian.SECOND_READ_RUNS bounds them)
+            if mode == "always" or not strong or first.get("sides"):
+                raise
+            checks.append({"source": "second read", "against": "second read", "status": "unchecked", "why": str(e)[:200],
+                           "no_answer": True, "compared": [], "agreed": [], "disagreed": [], "not_compared": []})
     # a table check too weak to stand alone (one field, e.g. only the pin count of a pad-table entry) can hold a part
     # but cannot accept it: when the second read could not be made, the part stays unchecked
     standard = _settle_turn(checks) or _settle_tab(checks, res["spec"], first_pins, job.get("package"))
@@ -1638,6 +1948,9 @@ def run(reader, job, res, model):
             out["unresolved"] = unsure
         if (missing or unsure) and not standard_possible(job, res, first_pins, reader):
             out["status"] = status = "self-checked"
+        if doubt and status in ("agreed", "self-checked"):   # (none when a table entry the BOM names agreed)
+            out["status"], out["package_doubt"] = "self-checked", doubt
+            status = "self-checked"
         return out, status, pads_unchecked
 
     out, status, pads_unchecked = settle()
@@ -1646,7 +1959,10 @@ def run(reader, job, res, model):
     # agreeing reads, flagged as not checked by a person ([datasheet] agreeing_reads = "release", the default;
     # "hold" keeps the decision of 2026-12-01). The status stays what it was: the record says why it is released.
     mine = [c for c in checks if c.get("same_pages") == ASSISTANT_SAME]
-    if mine and status in ("self-checked", "unchecked") and reads_mode(reader.cfg) == "release":
+    # ("agreed" for a checked standard land only, with a number of the read's own pads left open: the same two reads may
+    # settle that number, for the case that the read's own pads are built after all: built_from_read)
+    if mine and reads_mode(reader.cfg) == "release" and \
+            (status in ("self-checked", "unchecked") or out.get("uncompared") or out.get("unresolved")):
         for c in mine:
             c.pop("same_pages")
         try:
@@ -1695,8 +2011,8 @@ def uncompared(first, checks):
     good = [c for c in checks if c["status"] == "agreed" and not c.get("same_pages") and not _self(c)]
     if any(c.get("source") == "pdf land text" for c in good):
         return []
-    seen = {f for c in good for f in c.get("compared") or ()} | {"pin_positions" for c in good if c.get("rows_agree")}
-    return [f for f in first.get("build") or () if f not in seen]
+    seen = {"land" for c in good if "pads" in (c.get("agreed") or ())} | {f for c in good for f in c.get("compared") or ()} | {"pin_positions" for c in good if c.get("rows_agree")}
+    return [f for f in [*(first.get("build") or ()), *(["land"] if first.get("own_land") else [])] if f not in seen]
 
 
 def standard_possible(job, res, pins=None, reader=None):
@@ -1746,7 +2062,8 @@ def uncompared_line(rec):
     """What a record's uncompared numbers and the read's own unresolved entries mean, for the review."""
     what = ", ".join(LABEL.get(f, f) for f in rec.get("uncompared") or ())
     unsure = "; ".join(str(u)[:80] for u in (rec.get("unresolved") or ())[:4])
-    said = "; ".join(x for x in (what and f"no second source gave the read's own {what}",
+    opened = next((c["land_open"] for c in rec.get("checks") or () if c.get("land_open")), None)
+    said = "; ".join(x for x in (what and f"no second source gave the read's own {what}" + (f" ({opened})" if opened else ""),
                                  unsure and f"the read lists as unresolved: {unsure}") if x)
     if rec.get("status") == "agreed":
         return f"agreed for a checked standard land only: {said}, so a footprint built from the read's numbers waits for a person"
@@ -1888,6 +2205,12 @@ def _assistant(c):
     return c.get("source") == "second read" and c.get("via") == "assistant"
 
 
+def no_answer(rec):
+    """The second read was asked and the API gave no answer (an HTTP error, no connection), with the part built all the
+    same: a later run asks again. An answer that came back, a refusal too, is kept and is never this."""
+    return any(c.get("no_answer") for c in (rec or {}).get("checks") or ())
+
+
 def _self(c):
     """A table check whose entry was chosen by the read's own package name: not an independent source (DS-13)."""
     return c.get("source") == "standard table" and c.get("via") == "the read's package name"
@@ -1900,7 +2223,8 @@ def summary_line(rec):
     tail = (f"; {PINS_UNCHECKED}" if rec.get("pins") == "unchecked" else f"; {PINS_FILE}" if rec.get("pins") == "file"
             else "") + \
         (f"; held: {rec['pads']}" if rec.get("pads") else "") + \
-        (f"; {uncompared_line(rec)}" if rec.get("uncompared") or rec.get("unresolved") else "")
+        (f"; {uncompared_line(rec)}" if rec.get("uncompared") or rec.get("unresolved") else "") + \
+        (f"; {rec['package_doubt']}" if rec.get("package_doubt") else "")
     if rec["status"] == "skipped":
         return f"not cross-checked ({rec.get('why')})" + tail
     parts = []

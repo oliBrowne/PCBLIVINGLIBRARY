@@ -15,6 +15,7 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 
 from . import sexpr
+from .fsutil import network_path
 
 STD = {"Reference": "designator", "Value": "value", "Footprint": "footprint", "Datasheet": "datasheet",
        "Description": "description"}
@@ -217,6 +218,8 @@ def read_kicad_sch(path, columns=None, root=None):
             sub = props.get("Sheetfile") or props.get("Sheet file")
             if not sub:
                 continue
+            if fence is not None and network_path(sub):        # (outside, said without asking that computer)
+                raise ValueError(f"{path.name}: sub-sheet {sub!r} (sheet {props.get('Sheetname', '?')!r}) not found next to {file.name}")
             target = (file.parent / sub)
             if not target.is_file():                           # drawn on Windows / macOS: the case may differ
                 from .altium_project import _find_file
