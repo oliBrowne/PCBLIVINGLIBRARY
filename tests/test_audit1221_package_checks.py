@@ -858,6 +858,21 @@ def test_a_chip_whose_size_only_easyedas_label_gives_waits_too(tmp_path):
         assert it["source"]["footprint"] == "standard:Capacitor_SMD:C_0805_2012Metric" and bool(said) is held, (cell, desc, it["verify"])
 
 
+# ---------------------------------------------------------------- the datasheet's own words (#467) in the app's second step
+def test_the_apps_second_step_asks_the_datasheet_it_has_already_downloaded():
+    # it looked in a folder of its own, asked the maker's site again, and held a part its sheet confirms: no network here
+    from tests import test_audit1221_app_route as A, test_crosscheck as TC
+    pins = "Pin Functions\nPIN NAME DESCRIPTION\n" + "\n".join(f"{p['num']} {p['name']} function" for p in A.TD.GOOD["pins"])
+    for says, status in (("in a 16-pin VQFN (3 mm x 3 mm) package\nThe exposed pad is ground", "ready"),
+                         ("in a 16-pin TSSOP package", "held")):
+        pdf = A._pdf("XYZ500PW buck converter " + says, pins, "Package outline")
+        with A.app(A.BUCK, pdf, TC.first(), None, TC.check_answer()) as a:          # no listing: only the sheet can say it
+            a.click()
+            it = a.read()
+            assert it["source"]["footprint"].startswith("datasheet:") and it["status"] == status, (says, A._holds(it))
+            assert any(t.startswith("package: ") and "by the datasheet's own text" in t for t in it["librarian"]["tried"]), says
+
+
 if __name__ == "__main__":
     import sys
     from tests.run_all import main

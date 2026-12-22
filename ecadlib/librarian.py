@@ -3760,6 +3760,16 @@ class Run:
 
     PDF_LINKS = 6                                     # links a free check tries before it gives up
 
+    def pdfs(self):
+        """The PDF store in this run's cache, where the datasheet reader keeps what it downloaded. The app's second step
+        and a pick make a Run with no index file: the cache is their HTTP client's (a store of its own asked every site
+        again, and a PDF a person had handed over was not found)."""
+        if getattr(self, "_pdfs", None) is None:
+            index = self._kicad_args[0]
+            self._pdfs = D.PdfStore(Path(index).parent if index else getattr(self.http, "dir", None) or self.out, self.http,
+                                    download="auto")
+        return self._pdfs
+
     def datasheet_pdf(self, item, ln, row, st, mpn):
         """This MPN's datasheet PDF for a free check (no model): the first of its links that gives a PDF (the part
         search's, the KiCad symbol's, the maker's URL pattern: datasheet.datasheet_urls, as the datasheet reader tries
@@ -3777,12 +3787,10 @@ class Run:
         urls = D.datasheet_urls(item, ln, row, st["found"])   # (--offline: the PDF store reads its cache only)
         if not urls:
             return None, None
-        if getattr(self, "_pdfs", None) is None:
-            self._pdfs = D.PdfStore(Path(self._kicad_args[0] or self.out / "cache").parent, self.http, download="auto")
         linked = []
         for url, where in urls[:self.PDF_LINKS]:
             try:
-                data, _ = self._pdfs.fetch(url, where, part=mpn, handoff=False, mpn=mpn)
+                data, _ = self.pdfs().fetch(url, where, part=mpn, handoff=False, mpn=mpn)
                 return data, url
             except Exception as e:                 # a refused or broken link: the next one
                 linked.append({"url": url, "where": where, "error": str(e)})
@@ -3793,10 +3801,8 @@ class Run:
         mpn = str(_par(item).get("Manufacturer Part Number") or "").strip()
         url = str(st.get("read_from") or "")
         if st.get("read_package") and url.startswith(("http://", "https://")):
-            if getattr(self, "_pdfs", None) is None:
-                self._pdfs = D.PdfStore(Path(self._kicad_args[0] or self.out / "cache").parent, self.http, download="auto")
             try:
-                return self._pdfs.fetch(url, "the datasheet read", part=mpn, handoff=False, mpn=mpn)[0], url
+                return self.pdfs().fetch(url, "the datasheet read", part=mpn, handoff=False, mpn=mpn)[0], url
             except Exception:                      # noqa: BLE001 -- the part's other links
                 pass
         return self.datasheet_pdf(item, ln, row, st, mpn)
