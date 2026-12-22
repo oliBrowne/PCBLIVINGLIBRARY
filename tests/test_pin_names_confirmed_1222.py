@@ -39,3 +39,33 @@ def test_a_tab_no_row_names_stays_held():
     text = "PINNING\nPIN\nBAT160\nA C S\n1 k1 a1 a1\n2 n.c. n.c. n.c.\n3 k2 a2 k2\n4 a1, a2 k1, k2 k1, a2\n"
     pins = [("1", "a1"), ("2", "n.c."), ("3", "a2"), ("4", "k1, k2")]
     assert PT.check({3: text}, pins, pin_count=4)["status"] != "agreed"
+
+
+DRV = [("1", "SYNC"), ("2", "EN"), ("3", "VREG"), ("4", "OC"), ("5", "RT"), ("6", "GND"), ("7", "SW"), ("8", "VCC"),
+       ("9", "GND")]
+PAD_TABLE = ("Table 6-1. Pin Functions\nEN 2 I Enable input.\nGND 6 G Return for the control and power signals.\n"
+             "OC 4 I Sets the current limit.\nRT 5 I Frequency setting.\nSW 7 O Switch node.\nSYNC 1 I Clock input.\n"
+             "VCC 8 P Supply input.\nVREG 3 O Internal regulated reference.\n"
+             "Thermal Pad - Connect this pad to GND pin to provide thermal management for the device.\n")
+
+
+def test_a_pad_named_as_a_lead_is_no_contradiction_when_the_page_ties_it_to_that_lead():
+    v = PT.check({4: PAD_TABLE}, DRV, pin_count=8)
+    assert v["status"] == "agreed" and v["pins"] == 9, v
+
+
+def test_a_pad_the_page_does_not_tie_to_the_lead_stays_a_difference():
+    for a, b in (("Connect this pad to GND pin", "Leave this pad floating or connect it to GND pin"),
+                 ("Connect this pad to GND pin", "Connect this pad to SW pin"),
+                 ("Thermal Pad - Connect this pad to GND pin", "The device needs thermal vias")):
+        v = PT.check({4: PAD_TABLE.replace(a, b)}, DRV, pin_count=8)
+        assert v["status"] == "disagreed", (b, v)
+
+
+def test_a_wrong_lead_beside_a_tied_pad_is_still_a_difference():
+    swap = lambda i, j: [(n, dict(DRV)[{i: j, j: i}.get(n, n)]) for n, _ in DRV]
+    for i, j in (("1", "2"), ("6", "7"), ("8", "9"), ("3", "6")):
+        assert PT.check({4: PAD_TABLE}, swap(i, j), pin_count=8)["status"] != "agreed", (i, j)
+    assert PT.check({4: PAD_TABLE}, DRV[:8] + [("9", "SW")], pin_count=8)["status"] == "disagreed"
+    # a lead 9 the table does number is a lead, not the pad
+    assert PT.check({4: PAD_TABLE.replace("SW 7 O", "SW 7, 9 O")}, DRV, pin_count=8)["status"] != "agreed"

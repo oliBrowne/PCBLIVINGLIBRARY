@@ -868,8 +868,14 @@ def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), b
     if not any(str(t or "").strip() for _, t in units):
         return {"status": "unchecked", "why": "the PDF has no text layer (scanned?)"}
     if ep:                                             # the exposed pad, printed by name with no number: matched
-        v = check(page_texts, every, figures, pin_count, part, package, bars, blank, _ep=False)
-        if v["status"] in ("agreed", "disagreed") or v.get("doubt"):
+        v = check(page_texts, every, figures, pin_count, part, package, bars, blank, _ep=False) if _ep is True else {}
+        if v.get("missed") == [ep[0]] and any(norm_name(nm) == norm_name(ep[1]) for n, nm in pins if n != ep[0]):
+            # the one difference is a pad that carries a lead's name (GND on 6 and on the pad): the table prints the
+            # name with the lead's number and gives the pad no number. No difference once the other pins agree and
+            # the page says the pad is that ground ("Thermal Pad - Connect this pad to GND pin": pad_is_ground)
+            w = check(page_texts, every, figures, pin_count, part, package, bars, blank, _ep="tied")
+            return w if w["status"] == "agreed" else v
+        if v.get("status") in ("agreed", "disagreed") or v.get("doubt"):
             return v                                   # (only when the plain check finds no table at all)
         pins = [p for p in pins if p != ep]            # after the table that names the others agrees (_ep_printed)
     loose = loose_names(pins)
@@ -922,6 +928,7 @@ def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), b
             continue
         if len(per) >= 3 and len(miss) * 3 <= len(per):  # most pins right, a few printed with other numbers: a real
             return {"status": "disagreed", "page": page,      # difference, not a page that only mentions the names
+                    "missed": [n for (n, _), (cols, _) in zip(pins, per) if not cols],
                     "why": f"page {page} prints {', '.join(miss[:4])} with other numbers"}
         best = (page, named, f"page {page}: {', '.join(miss[:4])} not printed with that number")
     if agreed is None:                                 # a table that runs over two pages: read as one
@@ -949,7 +956,17 @@ def check(page_texts, pins, figures=(), pin_count=None, part=None, package=(), b
         conflicts = [(pg, miss) for pg, miss in conflicts           # 'Pin Functions: TL071x' beside the agreeing
                      if not _titled_for((page_texts or {}).get(pg))  # 'Pin Functions: TL072x': another device's table
                      or _is_part(_titled_for((page_texts or {}).get(pg)), part)]
-    if agreed is not None and ep and (tab or not _ep_printed(ep, [(page_texts or {}).get(pg) for pg in at[2]])) and not (
+    if agreed is not None and _ep == "tied":
+        from .pin_drawing import pad_is_ground, pad_pages
+        rows, col = at[:2]                             # the table's rows, from the pins' first one to their last
+        hit = [k for k, r in enumerate(rows) for n, nm in pins if col in _find([r], nm, n)[0]] or [0]
+        lead = any(col < len(nums) and ep[0] in _numbers(nums[col][1]) for _, nums in rows[min(hit):max(hit) + 2])
+        why = "the agreement is a drawing's, not a pin table's" if not agreed["where"].startswith("pin table") else \
+            f"the table numbers a lead {ep[0]}" if lead else \
+            pad_is_ground(ep[1], page_texts, pad_pages(page_texts, at[2]), every)
+        if why:
+            return {"status": "unchecked", "page": agreed["page"], "why": f"the exposed pad {ep[1]}={ep[0]}: {why}"}
+    elif agreed is not None and ep and (tab or not _ep_printed(ep, [(page_texts or {}).get(pg) for pg in at[2]])) and not (
             agreed["where"] == "pin table" and _tab_printed(ep, pins, (page_texts or {}).get(at[2][0]), at[1])):
         return {"status": "unchecked", "page": agreed["page"],
                 "why": f"page {agreed['page']}'s table names {len(pins)} of {len(pins) + 1} pins: the exposed pad "
