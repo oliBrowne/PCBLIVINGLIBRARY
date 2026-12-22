@@ -265,7 +265,3 @@ def resolve(ep, rules=None, key=None, get=None, post=None):
 def describe(p):
     caps = [c for c in ("pdf", "vision", "json_schema") if p.get(c)]
     return f"{p['tier']} tier; {', '.join(caps) or 'text only'}; context {p['context']:,} tokens ({p['source']})"
-
-
-def dumps(p):
-    return json.dumps(p, sort_keys=True)
