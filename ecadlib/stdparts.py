@@ -798,6 +798,31 @@ def header_words(header, lower=True):
                     for w in re.split(r"[\W_]+", h.lower() if lower else h) if w)
 
 
+# A note that says the part itself is no plain resistor: 'NTC, 10k at 25C', 'Contrast trimmer', 'Thermistor near U3'.
+# Not one that speaks of such a part beside it, as real notes do: 'NTC pullups' (another noun follows), 'near the
+# varistor', '**no thermistor**', 'Pull-up NTC' (_BESIDE before it), 'NTC on the cell' (it is on something else).
+_OTHER_R = (r"(?:[np]tcs?|thermistors?|varistors?|movs?|vdrs?|ldrs?|trimmers?|trim[ -]?pots?|potentiometers?|pots?|potis?|"
+            r"rheostats?)(?![\w-]*[^\W\d])")
+_NOTE_HEADER = re.compile(r"(?<![a-z])(?:notes?|remarks?|info\w*|function|purpose|usage|used|role)(?![a-z])")
+_NOTE_PART = re.compile(
+    rf"(?i)(?P<before>.*?)(?<![\w-])(?P<part>{_OTHER_R}(?:[\s/]+{_OTHER_R})*)(?P<after>(?:\s+(?:resistors?|sensors?|fuses?|type|"
+    r"temp\w*|sm[dt]|chip|ohms?|beta|b=?\d\S*|[@~±+]*\s*\d\S*))*[\s.!?*]*"
+    r"(?:$|\s(?:for|near|at|to|or|with|by|close|next|beside|under|across)\s))?")
+_BESIDE = re.compile(r"(?i)(?<![a-z])(?:no|not|non|without|instead|replac\w*|for|to|of|the|near|by|beside|next|close|with|from|via|"
+                     r"across|between|against|on|in|and|than|if|when|match\w*|sets?|gate|base|pull\w*|bias|series|parallel|divider)(?![a-z])")
+
+
+def note_part(text):
+    """The other kind of resistor a note says the part is ('NTC', 'trimmer'), or None (see _NOTE_PART). The first piece
+    of the note that names one decides."""
+    for piece in re.split(r"[,;:|()\n]|\s-\s|\.\s", _URL.sub(" ", str(text or ""))):
+        m = _NOTE_PART.match(piece.strip(" *_\"'"))
+        if m:
+            before = re.sub(r"(?i)\bat\s+[-+]?\d\S*", " ", m.group("before"))
+            return m.group("part") if m.group("after") is not None and not _BESIDE.search(before) else None
+    return None
+
+
 def cell_hold(kind, role, header, cell, lands=()):
     """Why one cell of a no-part-number resistor's or capacitor's line, beside its Value and Description, holds the
     line, or None (review 2026-11-23 round 3, A2 / A3 / B3). role says what the column is (bom_triage.line_cells):
@@ -808,7 +833,8 @@ def cell_hold(kind, role, header, cell, lands=()):
                  'Device:Thermistor_NTC' are other parts;
       maker:     the Manufacturer cell: a word or a series that says polarized ('AVX TAJ series');
       admin:     a column on how the part is bought or used (Function, Notes, Supplier): only the words of a
-                 capacitor's + side and of another technology, not counts of elements ('RC filter', '4 pin header');
+                 capacitor's + side and of another technology, not counts of elements ('RC filter', '4 pin header'),
+                 and a note that says the part is a thermistor, a varistor or a trimmer (note_part);
       said:      any other column: its header is read with every cell that is not a clear no ('Polarized: Yes.',
                  'Total Pins: 8', 'Case: A'); a column on what the part is (Type, Case, Mounting, Comment) is read
                  whole like the Description, another one for the words that say polarized or more than two terminals."""
@@ -858,6 +884,8 @@ def cell_hold(kind, role, header, cell, lands=()):
         word = polar(c) or (next((w for w in re.split(r"[\s,;/()]+", c) if POLAR_CAP.match(_norm(w)) and len(w) >= 3
                                   and (len(w) <= 4 or re.search(r"\d", w))), None) if kind == "C" else None)
         return f"{where} says {word!r}: a capacitor with a + side, not a plain two-pad chip {what}" if word else None
+    if role in ("admin", "said") and _NOTE_HEADER.search(header_words(header)) and (word := note_part(c)):
+        return f"{where} says {word!r}: not a plain two-pad chip {what}"
     if role == "admin":
         word = polar(c) or tech(c)
         return f"{where} says {word!r}: not a plain two-pad chip {what}" if word else None

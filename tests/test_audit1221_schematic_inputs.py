@@ -133,6 +133,29 @@ def test_a_field_that_names_another_kind_of_part_holds(tmp_path):
 
 
 @lite
+def test_a_note_that_says_the_part_is_a_thermistor_holds(tmp_path):
+    lines = lambda texts, name="Note": [part(f"R{i}", f"{i}k", R06, {"Description": "Resistor, chip", name: t})
+                                        for i, t in enumerate(texts, 1)]
+    # (the notes are real ones where there was one: the part itself ...)
+    its = ["NTC", "NTC, 10k at 25C", "NTC thermistor", "thermistor", "varistor", "trimmer", "10k NTC (temperature sense)", "Radial MOV",
+           "SMD thermistor", "Mains varistor (valve outputs)", "Contrast trimmer", "Thermistor near U3", "10k @ 25C NTC", "NTC or 10k fixed",
+           "Trimpot 10k", "TRIMMER 10K OHM 0.125W SMD", "THERMISTOR NTC 10KOHM 3380K 0603", "10k pot", "NTC resistor for the heatsink"]
+    # (... and a plain resistor beside one)
+    beside = ["NTC divider resistor", "near the varistor", "NTC pullups", "NTC ADC isolation", "Brew NTC parallel resistor (10kΩ NTC via JP1)",
+              "1% thermistor pull-up 0603 Basic", "NTC on the cell, or 10k fixed if the cell has none", "Pull-up NTC", "gate PTC, SPI SCK",
+              "TS divider top: **no thermistor**, TS held at 59.5 %", "Adjust to set LED brightness", "in series with the trimmer",
+              "Brew NTC pull-up (50k NTC optimized for 93C)", "trimmer range", "instead of an NTC", "pot divider", "NTC_SENSE"]
+    for write in (as_csv, as_kicad_sch, as_schdoc):
+        for name in ("Note", "Function"):
+            plan = _plan(write(tmp_path, lines(its, name)))
+            assert [s for s, _, why in plan if "not a plain two-pad chip resistor" in why] == ["held"] * len(its), (
+                write.__name__, name, [(n, why) for s, n, why in plan if s != "held"])
+            plan = _plan(write(tmp_path, lines(beside, name)))
+            assert [s for s, _, _ in plan] == ["ready"] * len(beside), (write.__name__, name, [x for x in plan if x[0] != "ready"])
+    _ready(tmp_path, lines(["NTC"], "Net") , ["RES-0603-1k"], (as_schdoc,))           # where it is, not what it is
+
+
+@lite
 def test_two_ratings_under_one_value_are_two_parts(tmp_path):
     for a, b, x, y in [("C1", "C2", {"Voltage": "16V"}, {"Voltage": "50V"}), ("C1", "C2", {"Rating": "16V"}, {"Rating": "50V"})]:
         _held(tmp_path, [part(a, "100nF", C06, x), part(b, "100nF", C06, y)], "described differently in other columns")
