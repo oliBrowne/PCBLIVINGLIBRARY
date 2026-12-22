@@ -84,13 +84,14 @@ a minor release may change command-line options and file formats.
   167 MB of the install (364 MB before, 198 MB now, on Linux with Python 3.13) and got 1 of the 71 datasheets of the
   October benchmark run and 2 in the December one. A link that the two lighter ways are refused for goes on to the
   Internet Archive, the web search and your own browser, as before. The word `browser` in an old
-  `[datasheet] download` list is ignored, with a note, and `ECADLIB_BROWSER` does nothing.
+  `[datasheet] download` list or in `ECADLIB_DOWNLOAD` is ignored, with a note, and `ECADLIB_BROWSER` does nothing.
 - The **Build .PcbLib / .SchLib** button on the page, and the MCP tool `build_altium_models`. They converted a BOM's
   footprints from your KiCad libraries and wrote two generic symbols, with no check. **Fill the library** builds the
   same files, checks them, and **Export DbLib** or Altium 365 takes them from there. Files the button made stay where
   they are (`altium_models/` in the workspace).
 - The part sources `snapmagic` and `samacsys`. Neither has a public API, and ecadlib never had a lookup behind them: a
-  key you set for one did nothing but add a note to each line. An old `[providers] order` that names them still loads.
+  key you set for one did nothing but add a note to each line. An old `[providers] order`, `--providers` list or
+  `library.lock.json` that names one beside other sources skips it, with a note.
 - `ecadlib style export-dataset`, which wrote your library as training data for a model of your own.
 
 ### Fixed

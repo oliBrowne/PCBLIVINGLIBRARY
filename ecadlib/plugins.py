@@ -116,8 +116,9 @@ def _guarded(cls, name):
 def select(names=None, rules=None, default=None, eps=None):
     """Provider classes in order. names: an explicit choice (list or comma text, e.g. --providers) wins; else the
     rules' [providers] order when not empty; else default (names; None = every built-in). Unknown names raise
-    ValueError listing what is available; a plugin named in [providers] order that fails to load, and a source ecadlib
-    no longer lists (P.REMOVED), is skipped with a warning on stderr (an explicit --providers choice of it raises)."""
+    ValueError listing what is available; a plugin named in [providers] order that fails to load is skipped with a
+    warning on stderr (an explicit --providers choice of it raises), and so is a source ecadlib no longer lists
+    (P.REMOVED), also when named explicitly beside others (an old library.lock.json, a saved `ecadlib mcp` command)."""
     if isinstance(names, str):
         names = [n.strip() for n in names.split(",") if n.strip()]
     order = ((rules or {}).get("providers") or {}).get("order") or []
@@ -129,11 +130,12 @@ def select(names=None, rules=None, default=None, eps=None):
         broken = {n: e for n, e in errors if n in want and n not in avail}      # (with a warning): triage goes on
         for n, e in broken.items():
             print(f"ecadlib: [providers] order: plugin {n} skipped, it failed to load: {e}", file=sys.stderr)
-        gone = [n for n in want if n in P.REMOVED and n not in avail]
-        if gone:
-            print(f"ecadlib: [providers] order: {', '.join(gone)} skipped: ecadlib has no lookup for "
-                  f"{'them' if len(gone) > 1 else 'it'} (you can delete the name)", file=sys.stderr)
-        want = [n for n in want if n not in broken and n not in gone]
+        want = [n for n in want if n not in broken]
+    gone = [n for n in dict.fromkeys(want) if n in P.REMOVED and n not in avail and n not in {e for e, _ in errors}]
+    if gone and (order and not names or set(want) - set(gone)):    # (nothing else named by hand: the error below)
+        print(f"ecadlib: {'--providers' if names else '[providers] order'}: {', '.join(gone)} skipped: ecadlib has no lookup "
+              f"for {'them' if len(gone) > 1 else 'it'} (you can delete the name)", file=sys.stderr)
+        want = [n for n in want if n not in gone]
     bad = [n for n in want if n not in avail]
     if bad:
         why = "".join(f"; plugin {n} failed to load: {e}" for n, e in errors if n in bad)

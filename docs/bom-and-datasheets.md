@@ -193,7 +193,7 @@ handoff_wait_s = 180       # seconds to wait for the PDF in Downloads (10 to 360
 downloads_folder = ""      # "" = the system Downloads folder (on Windows the one Explorer uses)
 ```
 
-`ECADLIB_DOWNLOAD=plain` (or a comma list such as `headers,impersonate`) overrides `download` for one run, and `ECADLIB_NO_HANDOFF=1` turns the hand-off off. The test suite sets `ECADLIB_DOWNLOAD=plain` and `ECADLIB_NO_HANDOFF=1`; `tests/test_pdf_fetch.py` checks each way against a local site that refuses scripts the ways bot managers do (a User-Agent check, a cookie set by a script, a challenge page that reloads itself, a link written by a script).
+`ECADLIB_DOWNLOAD=plain` (or a comma list such as `headers,impersonate`) overrides `download` for one run, and `ECADLIB_NO_HANDOFF=1` turns the hand-off off. The test suite sets `ECADLIB_DOWNLOAD=plain` and `ECADLIB_NO_HANDOFF=1`; `tests/test_pdf_fetch.py` checks each way against a local site that refuses scripts the ways bot managers do (a User-Agent check, a cookie set by a script).
 
 ### Distributors' copies of a datasheet
 

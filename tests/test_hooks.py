@@ -69,6 +69,15 @@ def test_example_plugin_found_by_entry_points_and_used_in_order():
         with mock.patch("sys.stderr", io.StringIO()) as err:
             got = PL.select(None, RU.load({"providers": {"order": ["snapmagic", "easyeda", "samacsys"]}}))
         assert [c.name for c in got] == ["easyeda"] and "snapmagic, samacsys skipped" in err.getvalue(), err.getvalue()
+        # ... and so does an old library.lock.json / `ecadlib mcp --providers` that names one beside others
+        with mock.patch("sys.stderr", io.StringIO()) as err:
+            got = PL.select("easyeda,snapmagic")
+        assert [c.name for c in got] == ["easyeda"] and err.getvalue().count("snapmagic skipped") == 1, err.getvalue()
+        try:                                             # nothing else named: the error that lists what there is
+            PL.select("snapmagic")
+            raise AssertionError("no source left, and no error")
+        except ValueError as e:
+            assert "unknown provider 'snapmagic'; available: nexar" in str(e), e
         from tests.test_librarian import FakeHTTP
         http = FakeHTTP({})
         lines = [{"designator": "U1", "mpn": "TPS1234DSGR", "manufacturer": "ACME", "value": "", "footprint": "", "lcsc": ""}]

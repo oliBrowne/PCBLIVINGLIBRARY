@@ -6346,13 +6346,13 @@ class Reader:
         #                                               (librarian.Run.resolve); the app's free pass asks it now
         self.count_tokens = True                      # False: an estimate that promised to send nothing (rough)
         self.auto_pages = self.cfg["auto_pages"] if auto_pages is None else auto_pages
-        from . import pdf_fetch as PF                 # a site that refuses ecadlib's own request ([datasheet] download)
+        from . import pdf_fetch as PF, rules as RU     # a site that refuses ecadlib's own request ([datasheet] download)
         env = os.environ.get("ECADLIB_DOWNLOAD", "").strip()
         dl = env or self.cfg.get("download")
         dl = "auto" if dl is None else dl
         if isinstance(dl, str) and dl not in ("auto", "plain"):
-            dl = [w.strip() for w in dl.split(",") if w.strip()]
-            bad = [w for w in dl if w not in PF.TIERS]
+            dl = RU.without_browser_way([w.strip() for w in dl.split(",") if w.strip()], "ECADLIB_DOWNLOAD")
+            bad = [] if dl == "auto" else [w for w in dl if w not in PF.TIERS]
             if bad:
                 raise DatasheetError(f"{'ECADLIB_DOWNLOAD' if env else '[datasheet] download'}: {', '.join(bad)} is not a way "
                                      f"to download: use auto, plain or a comma list of {', '.join(PF.TIERS)}")

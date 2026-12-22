@@ -379,17 +379,23 @@ def _drop_publishing(raw, where):
 
 
 def _drop_browser_way(raw, where):
-    """raw without the "browser" way in [datasheet] download (the remote-controlled Edge / Chrome, cut on 2026-12-22:
-    167 MB of the install for one or two datasheets in a hundred); a list that named nothing else is "auto". Says so
-    once per file."""
+    """raw without the "browser" way in [datasheet] download (without_browser_way)."""
     dl = raw["datasheet"].get("download") if isinstance(raw.get("datasheet"), dict) else None
     if not isinstance(dl, list) or REMOVED_WAY not in dl:
         return raw
+    return {**raw, "datasheet": {**raw["datasheet"], "download": without_browser_way(dl, f"{where}: datasheet.download")}}
+
+
+def without_browser_way(ways, where):
+    """A list of download ways without "browser" (the remote-controlled Edge / Chrome, cut on 2026-12-22: 167 MB of the
+    install for one or two datasheets in a hundred); a list that named nothing else is "auto". Says so once per place."""
+    if REMOVED_WAY not in ways:
+        return ways
     if (where, REMOVED_WAY) not in _NOTED:
         _NOTED.add((where, REMOVED_WAY))
-        print(f"note: {where}: \"{REMOVED_WAY}\" in datasheet.download ignored: ecadlib no longer drives a browser to "
-              "download a datasheet (you can delete the word)", file=sys.stderr)
-    return {**raw, "datasheet": {**raw["datasheet"], "download": [w for w in dl if w != REMOVED_WAY] or "auto"}}
+        print(f"note: {where}: \"{REMOVED_WAY}\" ignored: ecadlib no longer drives a browser to download a datasheet "
+              "(you can delete the word)", file=sys.stderr)
+    return [w for w in ways if w != REMOVED_WAY] or "auto"
 
 
 def _check_param_names(where, names):

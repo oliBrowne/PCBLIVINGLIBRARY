@@ -310,7 +310,7 @@ def test_a_single_way_or_none_from_the_environment_or_the_rules(tmp_path, monkey
     assert TC.reader(tmp_path, None).store.ways == ["impersonate"]
     monkeypatch.setenv("ECADLIB_DOWNLOAD", " headers , impersonate ")
     assert TC.reader(tmp_path, None).store.ways == ["headers", "impersonate"]
-    for bad in ("curl", "headers,handoff", "off", "headers,browser"):      # (browser: a way until December 2026)
+    for bad in ("curl", "headers,handoff", "off"):
         monkeypatch.setenv("ECADLIB_DOWNLOAD", bad)
         try:
             TC.reader(tmp_path, None)
@@ -373,6 +373,22 @@ def test_a_settings_file_that_names_the_removed_browser_way_still_loads(tmp_path
         monkeypatch.undo()
         assert [g["download"] for g in got] == [want, want] and got[0]["handoff"] == "off", (said, got[0]["download"])
         assert err.getvalue().count("no longer drives a browser") == ("browser" in said), (said, err.getvalue())
+
+
+@lite
+def test_the_removed_browser_way_in_the_environment_is_ignored_with_one_note(tmp_path, monkeypatch):
+    """docs/bom-and-datasheets.md named ECADLIB_DOWNLOAD=headers,browser as the example until 2026-12-22: with it set, every
+    run ended in "internal error ... this looks like a bug in ecadlib" before a part was built."""
+    err = io.StringIO()
+    monkeypatch.setattr(sys, "stderr", err)
+    RU._NOTED.clear()
+    got = []
+    for said in ("headers,browser", "browser,headers", "browser", "browser, browser"):
+        monkeypatch.setenv("ECADLIB_DOWNLOAD", said)
+        got.append(TC.reader(tmp_path, None).store.ways)
+    monkeypatch.undo()
+    assert got == [["headers"], ["headers"], list(PF.TIERS), list(PF.TIERS)], got
+    assert err.getvalue().count("ECADLIB_DOWNLOAD: \"browser\" ignored") == 1, err.getvalue()
 
 
 @lite
