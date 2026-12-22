@@ -1836,7 +1836,9 @@ def package_unconfirmed(st, item, ln, row, kind):
     names no package itself (the land came from the part search, the part number or KiCad), a part already held for
     its footprint. The note says which case it is: no part search ran
     (a key helps), the listing names another or no comparable package, several makers list the number, no listing
-    was found, a do-not-populate line is never looked up."""
+    was found, a do-not-populate line is never looked up.
+    Asked first, of every such land wherever it came from: the listing's own words against it (stdparts.not_plain_land:
+    formed leads, more leads beside the tab than the land has)."""
     row = row or {}
     fp, sym = st.get("footprint") or {}, st.get("symbol") or {}
     src = str(fp.get("source") or "")
@@ -1845,9 +1847,14 @@ def package_unconfirmed(st, item, ln, row, kind):
             or _no_part_number(mpn, item, ln):
         return None
     built = src.split(":")[-1]
+    from . import stdparts as SP
+    said = None if row.get("src_several") or easyeda_case(row) else str(row.get("src_package_said") or "")
+    form = SP.not_plain_land(said, built) if said else None
+    if form:                                       # (audit REL-13: a TO-92 with formed leads on the straight one's land)
+        return (f"package: the part search's listing of {mpn} says {form} ({said!r}), which is not the land built "
+                f"({src}): compare the land with the datasheet, then pick the right footprint or release the part yourself")
     if st.get("kicad_pair") or any("its maker's own land, no look needed" in str(t) for t in st.get("tried") or []):
         return None
-    from . import stdparts as SP
     if st.get("bridge_case_read") and (SP.bridge_case_of(built) or ("",))[0] == st["bridge_case_read"]:
         return None                                # a bridge case the datasheet's own words name, its body KiCad's for
         #                                            the case (put_datasheet: stdparts.bridge_rescue): not the BOM's alone
@@ -4698,6 +4705,10 @@ class Run:
         if unmarked:
             st["tried"].append(f"datasheet reader output ({', '.join(got)}) not released: {unmarked}")
             checked = None
+        turned = checked and "footprint" in got and (mirror_doubt(res, job) or table_doubt(res))
+        if turned:                                    # (two reads can copy one bottom view alike)
+            st["tried"].append(f"datasheet reader output ({', '.join(got)}) not released: {turned}")
+            checked = None
         v = drawn.get("v") or {}
         if v.get("status") in ("disagreed", "waiting", "unchecked") and v.get("why"):
             line = f"pinout drawing: {v['status']}: {v['why']}"
@@ -6651,8 +6662,11 @@ def case_or_device_land(case, device, kind=None):
     package is used only when the case names no land, or when the case is a group that lists the device package's land
     by name ('SOT-23-6 Thin, TSOT-23-6' + 'TSOT-23-6'); a device package naming another land than the case: None. A
     case and a device package that name two packages (names_other_package: '8-TSSOP (0.173", 4.40mm Width)' +
-    '8-HTSSOP', 'TO-263-4, D2PAK (3 Leads + Tab)' + 'SOT-89-3') name none either."""
+    '8-HTSSOP', 'TO-263-4, D2PAK (3 Leads + Tab)' + 'SOT-89-3') name none either; nor does a listing whose words say the
+    leads are formed or the body is a long one (stdparts.other_form, audit REL-13): that is not the plain land."""
     from . import stdparts as SP
+    if SP.other_form(case) or SP.other_form(device):
+        return None
     if SP.tsop2_land(case, device):                   # '44-TSOP (0.400", 10.16mm Width)' + '44-TSOP II': the case gives
         return SP.tsop2_land(case, device)            # the count and width, the device package the type (both needed)
     n = case_land(case, kind)
@@ -6776,6 +6790,54 @@ def polarity_unmarked(symbol, res, got):
         return None
     return (f"the symbol ({src.split(':')[-1]}) is polarized but the land built from the read draws no polarity mark "
             "(the read did not say the part is polarized)")
+
+
+def table_doubt(res):
+    """The read's line that most of its numbers are not its PDF's dimension table's (holds.TABLE_OFF), or None. A second
+    read of the same page can repeat the misread, so it does not settle the line; a source that is no read does: the
+    checked standard table the BOM or the part search names, KiCad's land, the land drawing's printed numbers."""
+    if any(c.get("status") == "agreed" and c.get("source") in ("standard table", "kicad land", "pdf land text")
+           and not CC._self(c) for c in ((res or {}).get("cross_check") or {}).get("checks") or ()):
+        return None
+    return next((str(r) for r in (res or {}).get("needs_review") or () if HL.TABLE_OFF in str(r)), None)
+
+
+BOTTOM_VIEW = re.compile(r"(?i)\bbottom\s*(?:side\s*)?view\b|\bview(?:ed)?\s*(?:from\s*)?(?:the\s*)?(?:bottom|below|underside)\b")
+
+
+def mirror_doubt(res, job):
+    """Why a pad table copied from a datasheet may be the land seen from below, or None. Many sheets print the pad
+    numbers on the outline's bottom view and draw the land without any, and two reads that copy them from there agree
+    on a mirrored land (audit REL-18). A row of leads and one big pad has a direction of its own
+    (footprint_check.row_and_tab_turn): clockwise is refused. A land whose direction no rule can tell (a connector's
+    one row, a zig-zag) is refused only when its mirror image is another land and the PDF prints a bottom view. Not
+    asked: a through-hole land (it waits for a person), a land KiCad's own land for the series confirmed."""
+    from . import footprint_check as FC, pin_text as PT
+    spec = (res or {}).get("spec") or {}
+    if not spec.get("pad_table") or any(c.get("source") == "kicad land" and c.get("status") == "agreed"
+                                        for c in (res.get("cross_check") or {}).get("checks") or ()):
+        return None
+    pads = CC.pad_layout(spec)
+    if not pads:
+        return None
+    try:
+        text, same = F.build(spec)[0], spec.get("same_net") or ()
+        turn = FC.row_and_tab_turn(text, same)
+        if turn is False:
+            return ("its leads and its big pad are numbered clockwise seen from the top: the numbers may be the bottom "
+                    "view's (compare pad 1's place with the drawing's top view)")
+        if turn or CC.pads_alike(pads, [(n, -x, y, w, h) for n, x, y, w, h in pads])[0]:
+            return None                               # the right way round, or the same land seen from below
+        table = dict(spec["pad_table"], view="top" if spec["pad_table"].get("view") == "bottom" else "bottom")
+        other = F.build(dict(spec, pad_table=table))[0]
+        if any(FC.CLOCKWISE in m for _, _, m in FC.check(other)) or FC.row_and_tab_turn(other, same) is not None:
+            return None                               # the numbering rule reads this land, and passed it as it is
+        seen = [p for p, t in sorted(PT.page_texts(job.get("data")).items()) if BOTTOM_VIEW.search(str(t or ""))] \
+            if job.get("data") else []
+    except Exception as e:                            # noqa: BLE001 -- a check that breaks releases nothing
+        return f"the check for a mirrored land could not run ({type(e).__name__})"
+    return (f"PDF page {seen[0]} prints a bottom view, and nothing in the pad numbers tells whether the land was read "
+            "from it (a mirrored land): compare pad 1's place with the drawing's top view") if seen else None
 
 
 # a release on your assistant's own two agreeing reads (Oliver 2026-12-12: "yes they can skip i think but flag it but

@@ -259,6 +259,12 @@ CODES = {
                                       "yourself.",
                                       [r"^(?:verify: )?package: only this BOM says which package (?P<mpn>.+?) has "
                                        r"\(its (?P<said>.+?); land built: "]),
+    "librarian.package_not_plain": ("The part search's listing of {mpn} says {said}, but the footprint built ({land}) "
+                                    "is the plain one.",
+                                    "Compare the footprint with the datasheet, then pick the right one or release the "
+                                    "part yourself.",
+                                    [r"^(?:verify: )?package: the part search's listing of (?P<mpn>.+?) says (?P<said>.+?) "
+                                     r"\(.+\), which is not the land built \((?P<land>\S+)\):"]),
     "librarian.land_kind_clash": ("The part is filed under {cat}, but its footprint {land} is another kind's land.",
                                   "Check which part the BOM line is, then fix its value, description or footprint.",
                                   [r"^(?:verify: )?footprint: the part is filed under (?P<cat>\w+) but the land built "

@@ -190,6 +190,10 @@ EXAMPLES = {
                                      "free DigiKey or Mouser key (docs/part-lookup-keys.md) and run again so ecadlib "
                                      "can confirm it, or compare the land with the datasheet and release the part "
                                      "yourself",
+    "librarian.package_not_plain": "verify: package: the part search's listing of KSP2222ATA says formed ('TO-226-3, "
+                                   "TO-92-3 (TO-226AA) (Formed Leads)'), which is not the land built "
+                                   "(standard:Package_TO_SOT_THT:TO-92_Inline): compare the land with the datasheet, "
+                                   "then pick the right footprint or release the part yourself",
     "librarian.land_kind_clash": "footprint: the part is filed under Capacitors but the land built is R_0402_1005Metric, "
                                  "another kind's land: check which part the BOM line is",
     "librarian.value_prefix": "value: Value 10k is spelled with a resistance prefix but the part is filed under "

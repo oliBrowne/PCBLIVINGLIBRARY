@@ -2178,6 +2178,40 @@ def _counts_ok(name):
 CASE_LEADS_TAB = re.compile(r"\((\d{1,2})\s*Leads?\s*\+\s*Tab\)", re.I)
 
 
+# a case text's words for leads or a body that are not the plain outline's: '(Formed Leads)' puts a TO-92's holes 2.54 mm
+# apart (KiCad: TO-92_Inline_Wide), 'Long Body' and 'Flat Leads' are other outlines under the same family name
+OTHER_FORM = re.compile(r"(?i)\b(?:pre-?)?(?:formed|bent|kinked|staggered|offset|cropped)\b|\blead[- ]?form(?:ing)?\b|"
+                        r"\blong\s*body\b|\bflat[- ]?leads?\b")
+
+
+def other_form(text):
+    """The words of a part search's case that say the leads or the body are not the plain outline's, or None ('TO-226-3,
+    TO-92-3 (TO-226AA) (Formed Leads)' -> 'Formed'). Such a listing neither names nor confirms the plain land."""
+    m = OTHER_FORM.search(str(text or ""))
+    return m.group(0) if m else None
+
+
+def case_said(text):
+    """A part search's case text that says the part is not its family's plain outline (other_form) or counts its leads
+    beside the tab, in full, else '': case_text drops such a text, so what it says is kept for not_plain_land."""
+    t = str(text or "").strip()
+    return t[:80] if other_form(t) or CASE_LEADS_TAB.search(t) else ""
+
+
+def not_plain_land(text, name):
+    """What a listing's own case text says against the checked table's land `name`, or None: its leads are formed or its
+    body another one (every land of the table is the plain outline), or it counts more leads beside the tab than the
+    land has (a lead with no pad). Fewer is no clash: KiCad draws some two-lead DPAKs on the land with the cut middle
+    lead's pad."""
+    if name not in packages():
+        return None
+    form = other_form(text)
+    if form:
+        return form.lower()
+    n = leads_tab_clash(text, name)
+    return f"{n} leads beside the tab" if n and n > len(_tab_entry(name)[1]) else None
+
+
 def leads_tab_clash(text, name):
     """The lead count a part search's case states beside its tab ('TO-263-6, D2PAK (5 Leads + Tab), TO-263BA': 5) when
     the tab land 'name' has another number of leads (TO-263-2: two) -> that count, else None. The family word alone
