@@ -1336,7 +1336,7 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
     (attrs); widths, hdr_row, two, shown, long_cells: what _read_bom found out about the sheet; sheet=False: the rows
     are the lines of a schematic reader (_reader_rows), each a part: none is a totals row, and its designators are
     joined by the reader, so not capped. symbol_part: the column of KiBoM's 'Part' (_part_is_symbols), or None."""
-    from .stdparts import UNIT_COLUMN, header_unit, thousands_point
+    from .stdparts import coded_values, header_unit, thousands_point
     text_src = bool(raw.attrs.get("text"))
     shown, long_cells = shown or {}, {} if long_cells is None else long_cells
     col = {f: headers.index(h) for f, h in mapping.items()}       # by position: a BOM may repeat a header (a 2nd 'MPN')
@@ -1375,6 +1375,8 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
     # (round 2) ... and a column with no header, a second designator column, a counter: for a maker's part number only
     shared = _shared_cells(df, unread + weak, col.get("value"))   # a cell lines of 3+ different values share
     named = _elsewhere(df, col)                                   # the Values and MPNs of the BOM's lines
+    coded = coded_values(headers[col["value"]], zip(df.iloc[:, col["value"]], df.iloc[:, col["designator"]] if "designator" in col else [""] * len(df))) \
+        if "value" in col else ()
     lines, skipped, unseen = [], 0, 0
     for idx, row in df.iterrows():
         cells = [str(x).strip() for x in row]
@@ -1419,8 +1421,7 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
             if sym and re.match(rf"{re.escape(sym)}(?![\w.+#/-])", d.get("value", "").strip(), re.I):
                 d["mpn"] = sym
         if d.get("value"):                                        # 'Value (kOhm)': the unit of a bare number ('Value' |
-            unit = next((c for h, c in zip(headers, cells) if UNIT_COLUMN.fullmatch(h.strip()) and c), "")    # 'Unit': held)
-            d["value"], said, hold = header_unit(d["value"], headers[col["value"]], d.get("designator", ""), unit)
+            d["value"], said, hold = header_unit(d["value"], headers[col["value"]], d.get("designator", ""), zip(headers, cells), coded)   # 'Unit': held)
             hold = hold or decimal_comma and thousands_point(d["value"], d.get("designator", ""))   # '4.700' there: 4700 too
             note += [x for x in (said, hold) if x]
             if hold:
@@ -2356,13 +2357,13 @@ def _unread_part_number(header, cell, taken=(), elsewhere=(), mouser=False, make
 
 def _part_kinds(designator):
     """The part classes the designators of one line name, as the tool files them (altium_export.CATEGORY: R, C, L,
-    D / LED, Q, Y, J / P / CN / JP, U / IC), by each designator's whole letter prefix. A prefix the tool files
+    D / LED, Q, Y, J / P / CN / JP, U / IC), by each designator's whole letter prefix ('R1', 'R_AUX1', 'R?', 'R'). A prefix the tool files
     nowhere ('COL1', 'ROW1' of a key matrix, 'RN1') counts as no other kind, and letters after the number are not
     a prefix ('R1_A1', 'R1A')."""
     from .altium_export import CATEGORY
     out = {}
     for t in re.split(r"[\s,;/&+\-]+", str(designator or "")):
-        m = re.match(r"([A-Za-z]+)\d", t)
+        m = re.match(r"([A-Za-z]+)(?:[\d_?*]|$)", t)
         cat = CATEGORY.get(m.group(1).upper()) if m else None
         if cat:
             out.setdefault(cat, m.group(1).upper())

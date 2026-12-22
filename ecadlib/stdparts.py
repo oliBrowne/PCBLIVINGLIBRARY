@@ -598,54 +598,137 @@ def drop_own_designators(lines):
     return lines
 
 
-_BARE_CELL = re.compile(r"\s*(\d+(?:[.,]\d+)?|[.,]\d+)(?=\s*(?:$|[/;(±]|,\s)|\s+(?:[^\s\d.,x×*]|\d[\d.,/]*\s*(?:%|m?[VWA](?![A-Za-z]))))")
-#                                                                        # '10', '10 1%', '0.1/50V'; not '4 7', '2 x 10'
+# ---- the unit in the header of the Value column ('Value (kOhm)' 10) or in a column beside it ('Value' 10 | 'Unit' k)
+_LEADING = re.compile(r"(" + _NUM + r"|[.,]\d+)(?=$|[\s;,/|_(±+\-])")
+# what may stand behind the number: a rating with its unit, a dielectric (and a chip size, _only_ratings)
+_RATING = re.compile(_NUM + r"(?:%|[mk]?V(?:DC|AC)?|m?W(?:atts?)?|m?A|ppm)|\d+V\d+|X[5-8][RSTUVL]|Y5[UV]|Z5U|C0G|COG|NP0|NPO|U2J", re.I)
+# a word of a header that has to do with a unit, whether the tool can read it or not ('kohmios', 'KO', 'mfd', '10^3', 'кОм')
+_UNIT_LIKE = re.compile(r"(?i:(?<!r)ohm|[ΩΩ欧歐法亨^³⁶⁹⁻]|farad|henr|ом$|ф$|гн$|^(?:[kmg][or]|[munpµμ]{1,2}f|[munpµμ]h|[munpµμ]{0,2}fd|[kmgµμu]?oms?)$|"
+                        r"^(?:kilo|mega|giga|milli|mi[ck]ro|nano|pi[ck]o|thousand)s?$|^[x×*]?1(?:000)+$|^1e[+-]?\d+$)|^[kKMGmuµμnp]$")
+UNIT_COLUMN = re.compile(r"(?:(?:val(?:ue)?|si) )?(?:units?|multiplier|mult|prefix|uom|u m|unit of (?:measure|value)|einheit(?:en)?|unites?|"
+                         r"unidad(?:es)?|unidade|unita|单位|單位|単位)(?: value)?")         # (bom_triage._fold of a header)
 
 
-UNIT_COLUMN = re.compile(r"(?i)(?:val(?:ue)?[ _-]?)?(?:units?|multiplier)")               # a column beside the Value's
-
-
+@functools.lru_cache(maxsize=256)
 def _header_units(header):
     """The units a Value column's header names -> {kind letter: {unit as a cell writes it}}: 'Value (kOhm / uF)' ->
-    {'R': {'k'}, 'C': {'uF'}}. A lone multiplier letter only in brackets ('Value [k]', '(u)')."""
+    {'R': {'k'}, 'C': {'uF'}}. A lone multiplier only in brackets ('Value [k]', '(u)'). '?': the words that have to do with
+    a unit and are not read ('kohmios'), or read two ways ('MOHM' and 'MF' are milli or mega or micro, 'M' and 'm' more)."""
     from .kicad_index import read_value
     h, out = str(header or ""), {}
     h = re.sub(r"(?i)(?<![A-Za-z])(k|m|u|µ|μ|n|p|kilo|mega?|milli|micro|nano|pico)[\s\-]+(?=(?:ohms?|[" + _OHM + r"]|f|h|farads?|henr(?:y|ys|ies))"
                r"(?![A-Za-z]))", r"\1", h)                                    # 'k Ohm', 'micro-farad'
     for m in re.finditer(r"[^\s()\[\]{}/,;:|_\-]+", h):
-        _, pre, unit, rest = read_value("1" + m.group(0))
-        lone = not unit and bool(re.search(r"[(\[{]\s*$", h[:m.start()]) and re.match(r"\s*[)\]}]", h[m.end():]))
-        if rest or unit not in ("R", "F", "H") and not (lone and pre) or m.group(0) == "R":
+        word = m.group(0)
+        _, pre, unit, rest = read_value("1" + word)
+        lone = not unit and pre in tuple("kKuµμnp") and re.search(r"[(\[{]\s*$", h[:m.start()]) and re.match(r"\s*[)\]}]", h[m.end():])
+        if rest or word[0].isdigit() or word == "R" or unit not in ("R", "F", "H") and not lone or re.fullmatch(r"MOHMS?|[mM][fF]|MH", word):
+            if _UNIT_LIKE.search(word):
+                out.setdefault("?", set()).add(word)
             continue
-        for kind in {"R": "R", "F": "C", "H": "L"}.get(unit) or ("R" if pre in "kKMG" else "CL"):
+        for kind in {"R": "R", "F": "C", "H": "L"}.get(unit) or ("R" if pre in "kK" else "CL"):
             out.setdefault(kind, set()).add(pre + ({"R": "Ω" if pre in ("", "m") else "", "F": "F", "H": "H"}.get(unit, "")))
     return out
 
 
-def header_unit(value, header, designator, beside=""):
-    """A bare number in a Value column whose header names the unit ('Value (kOhm)' 10, 'Value [uF]' 0.1; audit
-    2026-12-21, BOM-6) -> (the value with it, a note, a hold). The unit was dropped and 10 built as 10 ohm. Held, as
-    typed: the header names no unit of the line's kind, or more than one, the cell is no plain number, or the unit is in
-    a column of its own (beside: that cell, 'Value' 10 | 'Unit' k), which was never read as the value's."""
-    from .bom_triage import _EXP, _part_kinds
+def _only_ratings(text, kind):
+    """What stands behind a number is nothing but ratings with their units, a dielectric and a chip size: no other
+    number, no other unit, no word."""
+    toks = _SPLIT.split(_GLUE_UNIT.sub("", _WATTS.sub(" ", _TOL_VALUE.sub(" ", text))))
+    return all(_RATING.fullmatch(t) or (m := _SIZE_TOKEN.fullmatch(t)) and (m.group(2) in IMPERIAL or m.group(2) in METRIC)
+               and not size_prefix_clash(t, kind) for t in (x.strip(".,±") for x in toks) if t)
+
+
+def _is_code(n, kind):
+    """A number under a header with a unit that is no number of that unit: a chip size, or a code ('104', '472',
+    '1002'), three or more digits that are no usual value (an E24 / E96 resistance; two digits and zeros for a C or L)."""
+    from .librarian import _e_series
+    return bool(re.match(r"0\d", n)) or n in IMPERIAL or bool(re.fullmatch(r"\d{3,}", n)) and (
+        not _e_series(n) if kind == "R" else len(n.rstrip("0")) > 2)
+
+
+def coded_values(header, cells):
+    """The kinds (R, C, L) whose numbers of three and more digits under a header with a unit are codes; cells: the
+    column's (value, designator) pairs. '100' beside '104' under 'Value (pF)' is 10 pF. '102' under 'Value (kOhm)' is 102
+    or 1 kohm: a number only when others of the column can be nothing else ('10', '4.7')."""
+    seen = {}
+    for value, ref in cells if _header_units(header) else ():
+        m = _LEADING.match(str(value).strip())
+        for k in _kinds_of(ref) if m else ():
+            seen.setdefault(k, set()).add(m.group(1))
+    return {k for k, ns in seen.items() if any(_is_code(n, k) for n in ns) or k == "R" and any(re.fullmatch(r"\d\d[1-6]", n) for n in ns)
+            and all(re.fullmatch(r"\d{3,}", n) for n in ns)}
+
+
+def _kinds_of(designator):
+    """The kinds a Value may be of by the line's designators: 'R', 'C', 'L'. All three when they say nothing ('', 'RN1',
+    'X1'), none when they name parts of other kinds only ('U1')."""
+    from .bom_triage import _part_kinds
+    cats = set(_part_kinds(designator))
+    mine = {k for k, c in (("R", "Resistors"), ("C", "Capacitors"), ("L", "Inductors")) if c in cats}
+    return mine if cats else {"R", "C", "L"}
+
+
+def _own_unit(text, kinds):
+    """The cell says itself what its number is: a unit or multiplier of one of the kinds ('4k7', '100 pF', '10U'), or a
+    bead's impedance ('600R@100MHz'; '4R7' on an inductor is 4.7 uH or 4.7 ohm)."""
     from .kicad_index import read_value
-    units, text = _header_units(f"{header} ({beside})"), str(value or "").strip()
-    beside = beside if _header_units(f"({beside})") else ""                            # ('pcs' is a count's)
-    v, pre, unit, _ = read_value(text)
-    kinds = {k for k in ("R", "C", "L") if {"R": "Resistors", "C": "Capacitors", "L": "Inductors"}[k] in _part_kinds(designator)}
-    if not units or pre or unit or not (v or _EXP.fullmatch(text)) or str(designator or "").strip() and len(kinds) != 1:
+    from .librarian import OWN_UNIT
+    for k, cat in (("R", "Resistors"), ("C", "Capacitors"), ("L", "Inductors")):
+        for t in (text, text.lower()) if k in kinds and k != "R" else (text,) if k in kinds else ():
+            v, used, unit, _ = read_value(t)
+            if v is not None and (unit == OWN_UNIT[cat][0] or not unit and used and used in OWN_UNIT[cat][1]
+                                  or k == "L" and unit == "R" and not re.match(r"\d+R\d", t)):
+                return True
+    return False
+
+
+def _unit_beside(line, kinds):
+    """The unit of a line's Value in a column of its own ('' when there is none); line: its (header, cell) pairs. Any cell
+    under a header that says so ('Unit', 'UOM', 'Einheit'); under another one a cell that is nothing but a unit of the
+    line's kind ('kOhm')."""
+    from .bom_triage import _fold
+    from .kicad_index import read_value
+    for head, cell in line:
+        if not cell or len(cell) > 20 or re.search(r"\d", cell):
+            continue
+        if UNIT_COLUMN.fullmatch(_fold(head)):
+            if _header_units(f"({cell})"):                                         # ('pcs' is a count's)
+                return cell
+        elif len(cell) > 1 and any(k in kinds and u == read_value("1" + cell)[2:] for k, u in (("R", ("R", "")), ("C", ("F", "")), ("L", ("H", "")))):
+            return cell
+    return ""
+
+
+def header_unit(value, header, designator, line=(), coded=()):
+    """A bare number in a Value column whose header names the unit ('Value (kOhm)' 10, 'Value [uF]' 0.1; audit
+    2026-12-21, BOM-6) -> (the value with it, a note, a hold). The unit was dropped and 10 built as 10 ohm. Read only
+    when the header names one unit of the line's kind and the cell is a usual number with nothing but ratings behind it
+    ('0.1/50V', '10 1%'); every other number is held as typed: a code ('104'), another unit ('100 (nF)'), a range, or
+    its unit in another column (line: the line's (header, cell) pairs, _unit_beside). coded: coded_values of the
+    column. A cell that says its own unit ('4k7') and one with no number in it stay as they are."""
+    from .bom_triage import _EXP
+    from .kicad_index import read_value
+    text, kinds = str(value or "").strip(), _kinds_of(designator)
+    if not kinds or not re.search(r"\d", text) or read_value(text)[0] == 0 or _own_unit(text, kinds):
         return value, "", ""
-    mine = set().union(*(units.get(k, set()) for k in kinds or units))
-    m, one = _BARE_CELL.match(text), next(iter(mine), "")
-    code = one == "pF" and re.fullmatch(r"\d\d[3-9]", m.group(1) if m else "")         # 104 pF, or the code for 100 nF
-    if len(mine) == 1 and one not in ("F", "H") and m and not code and (one == "Ω" or not beside):
-        new = text if one == "Ω" else m.group(1) + one + text[m.end():]
-        return new, "" if one == "Ω" else f"Value {text} read as {new}: its unit is the column's ({str(header)[:40]!r})", ""
-    if beside:
-        return value, "", (f"the Value {text[:40]!r} has its unit in a column of its own ({str(beside)[:20]!r}): write the "
-                           "two together in the Value cell")
-    return value, "", (f"the Value {text[:40]!r} has no unit and its column ({str(header)[:40]!r}) does not say one that "
-                       "fits it: write the unit in the cell")
+    beside = _unit_beside(line, kinds) if _LEADING.match(text) else ""
+    units = _header_units(f"{header} ({beside})")
+    if not units or read_value(text)[0] is None and not _EXP.fullmatch(text) and not any(
+            _BARE.fullmatch(t) and t not in IMPERIAL and t not in METRIC for t in _SPLIT.split(text)):
+        return value, "", ""                              # no unit anywhere, or no number ('RC0603FR-0710KL')
+    mine = set().union(*(units.get(k, set()) for k in kinds))
+    m, one = _LEADING.match(text), next(iter(mine), "")
+    kind = next((k for k in "RCL" if k in kinds and one in units.get(k, ())), "")
+    if str(designator or "").strip() and len(kinds) != 1 or "?" in units or len(mine) != 1 or one in ("F", "H") or beside and one != "Ω" or \
+            not m or _WATTS.match(text) or _is_code(m.group(1), kind) or kind in coded and re.fullmatch(r"\d{3,}", m.group(1)) or \
+            not _only_ratings(text[m.end():], kind):
+        return value, "", (f"the Value {text[:40]!r} has its unit in a column of its own ({str(beside)[:20]!r}): write the two "
+                           "together in the Value cell" if beside else
+                           f"the Value {text[:40]!r} cannot be read with the unit of its column ({str(header)[:40]!r}): write it "
+                           "with its unit in the cell")
+    new = text if one == "Ω" else m.group(1) + one + text[m.end():]
+    return new, "" if one == "Ω" else f"Value {text} read as {new}: its unit is the column's ({str(header)[:40]!r})", ""
 
 
 def thousands_point(value, designator):

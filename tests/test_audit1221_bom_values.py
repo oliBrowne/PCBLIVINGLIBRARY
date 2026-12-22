@@ -217,17 +217,47 @@ def test_the_unit_of_a_header_goes_to_a_bare_number():
             ("Value [uF]", "C1", "10", "10uF"), ("Value (µF)", "C1", "0.1/50V", "0.1µF/50V"), ("Value (nF)", "C1", "100", "100nF"),
             ("Value (pF)", "C1", "22", "22pF"), ("Value (uH)", "L1", "4.7", "4.7uH"), ("Value (kOhm / uF)", "C1", "10", "10uF"),
             ("Value (kOhm / uF)", "R1", "10", "10k"), ("Value (Ohm)", "R1", "100", "100"), ("Value (u)", "C1", "10", "10u"),
+            ("Valeur (kΩ)", "R1", "10", "10k"), ("Wert in kOhm", "R1", "10", "10k"), ("Value (kOhm)", "R_AUX1", "10", "10k"),
+            ("Value (kOhm)", "R?", "10", "10k"), ("Value (kOhm)", "R1-R4", "4.7", "4.7k"), ("Value (kOhm)", "", "10", "10k"),
+            # a tolerance, volts, watts, amps, a dielectric or a chip size behind the number
+            ("Value (kOhm)", "R1", "10 1/10W", "10k 1/10W"), ("Value (kOhm)", "R1", "10±5%", "10k±5%"), ("Value (kOhm)", "R1", "10 (1%)", "10k (1%)"),
+            ("Value (kOhm)", "R1", "10 1% 0603", "10k 1% 0603"), ("Value (uF)", "C1", "4,7/50V", "4,7uF/50V"), ("Value (uF)", "C1", "0.1 50V X7R", "0.1uF 50V X7R"),
+            ("Value (pF)", "C1", "4.7 ±0.25pF", "4.7pF ±0.25pF"), ("Value (uH)", "L1", "4.7 2A 20%", "4.7uH 2A 20%"),
+            ("Value (kOhm)", "R1", "249", "249k"), ("Value (kOhm)", "R1", "1000", "1000k"), ("Value (pF)", "C1", "4700", "4700pF"), ("Value (uF)", "C1", "220", "220uF"),
             # the cell says it itself, says nothing, or the header names no unit
             ("Value (kOhm)", "R1", "4k7", "4k7"), ("Value (kOhm)", "R1", "100R", "100R"), ("Value (kOhm)", "R1", "10 Ohm", "10 Ohm"),
-            ("Value (kOhm)", "R1", "0", "0"), ("Value (kOhm)", "R1", "DNP", "DNP"), ("Value (kOhm)", "R1", "", ""),
-            ("Value (kOhm)", "U1", "74", "74"), ("Value", "R1", "10", "10"), ("Value (mm)", "R1", "10", "10"),
-            ("Value / Rating", "R1", "10", "10"), ("Value (USD)", "C1", "10", "10"), ("Val", "C1", "100", "100")]:
+            ("Value (kOhm)", "R1", "4R7", "4R7"), ("Value (kOhm)", "R1", "R47", "R47"), ("Value (uF)", "C1", "22u/25V", "22u/25V"), ("Value (nF)", "C1", "0.1u", "0.1u"),
+            ("Value (uF)", "C1", "100 pF", "100 pF"), ("Value (uF)", "C1", "100N", "100N"), ("Value (uH)", "L1", "600R@100MHz", "600R@100MHz"),
+            ("Value (kOhm)", "R1", "0", "0"), ("Value (kOhm)", "R1", "DNP", "DNP"), ("Value (kOhm)", "R1", "", ""), ("Value (kOhm)", "R1", "RC0603FR-0710KL", "RC0603FR-0710KL"),
+            ("Value (kOhm)", "U1", "74", "74"), ("Value", "R1", "10", "10"), ("Value (mm)", "R1", "10", "10"), ("Value / Part", "R1", "104", "104"),
+            ("Value / Rating", "R1", "10", "10"), ("Value (USD)", "C1", "10", "10"), ("Val", "C1", "100", "100"), ("Trị số / Tên (Comment)", "R1", "10", "10"),
+            ("参数(Value)", "R1", "10", "10"), ("Attribute 1 Value", "R1", "10", "10"), ("Value No.", "R1", "10", "10"), ("Custom Value", "R1", "10", "10")]:
         assert SP.header_unit(cell, header, ref)[::2] == (want, ""), (header, ref, cell, SP.header_unit(cell, header, ref))
-    for header, ref, cell in [("Value (kOhm)", "C1", "100"), ("Value (Ohm/kOhm)", "R1", "10"), ("Value (uF)", "R1", "10"), ("Value (F)", "C1", "0.1"),
-                              ("Value (nF, uF)", "C1", "10"), ("Value (kOhm)", "R1", "2 x 10"), ("Value (kOhm)", "R1", "1e1"),
-                              ("Value (pF)", "C1", "104")]:
-        value, _, hold = SP.header_unit(cell, header, ref)
-        assert value == cell and "its column" in hold, (header, ref, cell, value, hold)
+
+
+def test_a_number_that_does_not_go_with_the_header_unit_is_held():
+    """Each was built with the header's unit, or as a bare number (review of 2026-12-22, findings 1 to 5)."""
+    for header, ref, cells in [
+            # the header names no unit of the line's kind, two, or one that can mean two things
+            ("Value (kOhm)", "C1", ["100"]), ("Value (Ohm/kOhm)", "R1", ["10"]), ("Value (uF)", "R1", ["10"]), ("Value (F)", "C1", ["0.1"]), ("Value (nF, uF)", "C1", ["10"]),
+            ("VALUE (MOHM)", "R1", ["10", "10 1%"]), ("Value (MF)", "C1", ["10"]), ("Value (mF)", "C1", ["10"]), ("Value (MH)", "L1", ["10"]), ("Value (M)", "R1", ["10"]),
+            # ... or one the tool does not know
+            *((h, "R1", ["10", "4.7 1%"]) for h in (
+                "Value (kohmios)", "Value (in k)", "Value (k/u)", "Value k", "Value in K", "Value_k", "Value (KO)", "Value (kilo)", "Value (x1000)", "Value (10^3 ohm)", "Value (1e3)",
+                "Value (thousand ohms)", "Value (кОм)", "Value (千欧)", "Value (R in k, C in u)", "Value (kΩ±1%)", "Value (MFD)", "ValuekOhm", "Value (kOhm | u)")),
+            ("Value (kOhm)", "RN1", ["10"]), ("Value (kOhm)", "R1, C1", ["10"]),
+            # EIA codes and chip sizes
+            ("Value (uF)", "C1", ["104", "105", "226", "475", "104 50V", "0805", "0805 10%"]), ("Value (nF)", "C1", ["103", "104"]), ("Value (pF)", "C1", ["102", "104", "221", "472", "1210", "0402"]),
+            ("Value (uH)", "L1", ["101", "472"]), ("Value (kOhm)", "R1", ["103", "472", "1002", "4702", "0402", "1206", "1210", "103 1%"]), ("Value (Ohm)", "R1", ["103"]),
+            # the cell has a unit of its own beside the number, or a letter for the decimal point
+            ("Value (uF)", "C1", ["100 (nF)", "100, nF", "100 [pF]", "100 / nF", "4R7", "4k7", "10 k", "10 (0.01mF)", "10 = 10nF", "10 MFD"]), ("Value (uH)", "L1", ["4R7", "10 (nH)"]),
+            ("Value (kOhm)", "R1", ["10 (ohm)", "10, ohm", "10 / ohm", "10 (R)", "10 r", "10 E", "10 (Ohms)", "100 (100R)", "10 F"]),
+            # a second number, a range, a fraction, a count, an exponent, a number that is not the first word
+            ("Value (kOhm)", "R1", ["10 - 20", "10-20", "10/20", "1/10", "1/2", "10 or 20", "10 to 20", "10..20", "2 x 10", "10 x 2", "1e1", "1e3", "10 5", "10?", "~10", "(10)", "RES 10", "0603 10",
+                                     "10 000", "10 R47", "10 (see R2)"]), ("Value (uF)", "C1", ["10/22", "10 16", "1e3", "1E-05"])]:
+        for cell in cells:
+            value, _, hold = SP.header_unit(cell, header, ref)
+            assert value == cell and "the unit of its column" in hold, (header, ref, cell, value, hold)
 
 
 @lite
@@ -237,14 +267,46 @@ def test_a_unit_in_the_header_is_built_right_or_held(tmp_path):
         items = _run(tmp_path, ["Designator", header, "Footprint", "Description"], [ref, cell, C if ref[0] == "C" else R, desc])
         assert [(i["status"], i["name"]) for i in items] == [("ready", name)], (header, cell, items[0]["name"], _why(items[0]))
     assert _one(tmp_path, "4.7", desc="", header="Value (kOhm)")[:2] == ("ready", "RES 4.7kΩ 0603")
-    for header, ref, cell in [("Value (kOhm)", "C1", "100"), ("Value (Ohm/kOhm)", "R1", "10")]:
-        status, _, why = _one(tmp_path, cell, ref=ref, desc="Ceramic capacitor X7R" if ref == "C1" else "Resistor 1%", header=header)
-        assert status == "held" and "its column" in why, (header, ref, cell, status, why)
-    # the unit in a column of its own ('10' | 'k') was never read: held, unless it says the ohms a bare number is
-    for unit, want in [("kOhm", "held"), ("k", "held"), ("uF", "held"), ("Ohm", "ready"), ("pcs", "ready"), ("", "ready")]:
-        items = _run(tmp_path, ["Designator", "Value", "Unit", "Footprint", "Description"], ["R1", "10", unit, R, "Resistor 1%"])
-        assert (items[0]["status"], items[0]["name"]) == (want, "RES-0603-10"), (unit, items[0]["name"], _why(items[0]))
-        assert (want == "ready") == ("column of its own" not in _why(items[0])), (unit, _why(items[0]))
+    for header, ref, cell, mpn in [
+            ("Value (kOhm)", "C1", "100", ""), ("Value (Ohm/kOhm)", "R1", "10", ""), ("Value (uF)", "C1", "104", ""), ("Value (uF)", "C1", "104", "0603B104K500NT"),
+            ("Value (pF)", "C1", "472", ""), ("Value (kOhm)", "R1", "1002", ""), ("Value (uF)", "C1", "100 (nF)", ""), ("Value (kOhm)", "R1", "10 (ohm)", ""),
+            ("Value (kOhm)", "R1", "10/20", ""), ("VALUE (MOHM)", "R1", "10", ""), ("Value (MF)", "C1", "10", ""), ("Value (kohmios)", "R1", "10", ""),
+            ("Value (in k)", "R1", "10", ""), ("Value (k/u)", "R1", "10", "")]:
+        for desc in ("", "Ceramic capacitor X7R" if ref == "C1" else "Resistor 1%"):
+            status, _, why = _one(tmp_path, cell, ref=ref, desc=desc, mpn=mpn, header=header)
+            assert status == "held" and "the unit of its column" in why, (header, ref, cell, desc, status, why)
+
+
+@lite
+def test_a_column_of_codes_has_no_numbers_in_it(tmp_path):
+    """'100' beside '104' under 'Value (pF)' is the code for 10 pF, '102' beside '472' under 'Value (kOhm)' 1 kohm."""
+    H = lambda h: ["Designator", h, "Footprint", "Description"]
+    for header, land, codes, numbers in [("Value (pF)", C, ["104", "100", "220"], ["47", "100", "220"]), ("Value (kOhm)", R, ["472", "102", "100"], ["4.7", "102", "100"])]:
+        for cells, want in ((codes, {"held"}), (numbers, {"ready"})):
+            items = _run(tmp_path, H(header), *([f"{land[0]}{i}", v, land, ""] for i, v in enumerate(cells, 1)))
+            assert len(items) == 3 and {i["status"] for i in items} == want, (header, cells, [(i["name"], i["status"], _why(i)) for i in items])
+    # one number alone that is a code too ('102': 102 or 1 kohm): held
+    assert _one(tmp_path, "102", header="Value (kOhm)")[0] == "held" and _one(tmp_path, "100", header="Value (kOhm)")[0] == "ready"
+
+
+@lite
+def test_the_unit_in_a_column_of_its_own_holds_the_number(tmp_path):
+    """'10' | 'k' was never read: held, unless it says the ohms a bare number is. The column by its name or its cells."""
+    def one(head, unit, value="10", ref="R1"):
+        [i] = _run(tmp_path, ["Designator", "Value", head, "Footprint", "Description"], [ref, value, unit, C if ref == "C1" else R, "Ceramic capacitor X7R" if ref == "C1" else "Resistor 1%"])
+        return i["status"], "column of its own" in _why(i)
+    for head in ("Unit", "Units", "Value Unit", "Multiplier"):
+        for unit in ("kOhm", "k", "uF", "kohmios", "MOHM"):
+            assert one(head, unit) == ("held", True), (head, unit)
+    for head, unit in [("Einheit", "kOhm"), ("UOM", "kOhm"), ("Einheit", "k"), ("Unité", "k"), ("单位", "k"), ("U/M", "K"), ("Prefix", "k"), ("Whatever", "KOHM"), ("Notes 2", "k Ohm"), ("x", "kilo-ohm")]:
+        assert one(head, unit) == ("held", True), (head, unit)
+    for head, unit in [("Einheit", "nF"), ("UOM", "PF"), ("Multiplier", "u")]:
+        assert one(head, unit, "100", "C1") == ("held", True), (head, unit)
+    # ohms, a unit of another thing, a value that says its own unit, and one-letter or two-letter codes of other columns
+    for head, unit, value in [("Unit", "Ohm", "10"), ("Unit", "pcs", "10"), ("Unit", "", "10"), ("UOM", "EA", "10"), ("Einheit", "Ohm", "10"), ("UOM", "kOhm", "10k"), ("Unit", "pcs", "10k"),
+                              ("Tol", "K", "10"), ("RoHS", "n", "10"), ("Side", "F", "10"), ("Voltage Unit", "V", "10")]:
+        assert one(head, unit, value) == ("ready", False), (head, unit, value)
+    assert one("Technology", "MF") == ("held", False)                     # (metal film: held for the word itself, not as a unit)
 
 
 # ---- one designator on two lines with two values; one line with designators of two kinds --------------------------
