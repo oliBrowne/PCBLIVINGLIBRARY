@@ -145,7 +145,37 @@ def test_another_packages_drawing_is_no_evidence():
     v = DC.verdict(soic(cx=2.6), seen(lands=[unsaid]))
     assert v["status"] == "unproven" and v["land"] == "unproven"
     # the drawing that says it is this part's settles it, whatever the others would allow
-    assert DC.verdict(soic(), seen(lands=[dict(QFN_LAND, for_part="yes"), unsaid]))["status"] == "unproven"
+    assert DC.verdict(soic(), seen(lands=[dict(QFN_LAND, for_part="yes"), unsaid]))["status"] == "differs"
+
+
+def test_the_land_has_another_number_of_pads():
+    """TMP117AIDRVR: the leads and the drawn thermal pad fit KiCad's 7 pads, but TI solders only 6."""
+    kicad = soic(cx=2.475, w=1.95, ep=(2, 3))
+    leads = dict(SOIC_LEADS, pads_drawn=9, dims=[*SOIC_LEADS["dims"], dim("exposed_size", H, 2), dim("exposed_size", V, 3)])
+    assert DC.verdict(kicad, seen(outlines=[leads]))["status"] == "leads"
+    assert DC.verdict(kicad, seen(outlines=[leads], lands=[SOIC_LAND]))["status"] == "differs"
+    assert DC.verdict(kicad, seen(outlines=[leads], lands=[dict(SOIC_LAND, generic=True)]))["status"] == "leads"
+
+
+def test_a_thermal_pad_on_a_sheet_of_its_own():
+    """BQ25601RTWR: TI draws the package on one sheet and its exposed pad on the next, both for this part."""
+    kicad = soic(cx=2.475, w=1.95, ep=(2, 2.9))
+    main = dict(SOIC_LEADS, pads_drawn=9)
+    pad_sheet = {"pads_drawn": 9, "unit": "mm", "for_part": "yes", "page": 31, "dims": [dim("exposed_size", H, 2), dim("exposed_size", V, 2.9)]}
+    assert DC.verdict(kicad, seen(outlines=[main]))["status"] == "differs"
+    assert DC.verdict(kicad, seen(outlines=[main, pad_sheet]))["status"] == "leads"
+
+
+def test_leads_through_the_board_are_not_judged():
+    tht = [dict(p, hole=(1.0, 1.0)) for p in soic(n=2)]
+    assert status(tht, dict(SOIC_LEADS, pads_drawn=5), DC.check_leads) == "unproven"
+
+
+def test_how_far_off_the_printed_land():
+    v = DC.verdict(soic(cx=2.475, w=1.95), seen(lands=[SOIC_LAND]))
+    assert v["land"] == "differs" and abs(v["off"] - .45) < .001
+    assert DC.verdict(soic(), seen(lands=[SOIC_LAND]))["off"] is None
+    assert DC.verdict(soic(n=1), seen(lands=[dict(SOIC_LAND, pads_drawn=2)]))["off"] is None      # it has no pitch at all
 
 
 def test_pads_of_a_built_footprint():

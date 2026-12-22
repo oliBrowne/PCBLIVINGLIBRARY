@@ -300,6 +300,17 @@ def _said(d, pads, turned):
     return f"{kind} {v:g} mm in the drawing" + (f", {' / '.join(f'{h:g}' for h in have)} mm in the pads" if have else ", none in the pads")
 
 
+def _off(differ, pads):
+    """The largest distance in mm between a printed land dimension and the pads' nearest one of its kind; None when the pads
+    have none of a kind that is printed."""
+    out = []
+    for kind, v, axes in differ:
+        have = [h for p in pads for h in p["hole"] if h] if kind == "hole" else \
+            [f[0] for a in axes for f in _Forms(pads, a).forms(kind)]
+        out.append(min((abs(h - v) for h in have), default=None))
+    return None if None in out else round(max(out), 3)
+
+
 def check(pads, drawing):
     """pads (pads_of, or a list like it) against one land drawing {"pads_drawn", "dims": [{"kind", "axis", "value" or
     "min" / "max", in mm}]} -> {"status": "agrees" | "differs" | "unproven", "why": [...]}. The drawing may stand turned
@@ -316,7 +327,7 @@ def check(pads, drawing):
         best = got if best is None or got[:2] < best[:2] else best
     _, _, turned, differ, unsure = best
     if differ:
-        return {"status": "differs", "why": [_said(d, pads, turned) for d in differ]}
+        return {"status": "differs", "why": [_said(d, pads, turned) for d in differ], "off": _off(differ, pads)}
     if unsure or not n and not drawing.get("generic"):
         return {"status": "unproven", "why": unsure or ["how many pads the drawing shows"]}
     return {"status": "agrees", "why": []}
@@ -449,6 +460,8 @@ def check_leads(pads, drawing):
     that is not the maker's own (KiCad's, a standard one): it may draw longer or shorter pads and still be right. Same
     answers as `check`; "agrees" says the leads fit, not that the copper is the maker's."""
     n = drawing.get("pads_drawn")
+    if any(any(p["hole"]) for p in pads if not p["ep"]):   # (how many leads: a TO-220's drawn tab is counted with them)
+        return {"status": "unproven", "why": ["leads that go through the board"]}
     if not pads or not n and not drawing.get("generic"):
         return {"status": "unproven", "why": ["how many leads the drawing shows" if pads else "the footprint has no pads"]}
     if n != len(pads) and not drawing.get("generic"):
@@ -459,11 +472,26 @@ def check_leads(pads, drawing):
     return {"status": "differs" if bad else "unproven" if open_ else "agrees", "why": bad or open_}
 
 
+def _whole(found):
+    """Outline drawings of one package on several views or sheets (TI draws the thermal pad on a sheet of its own): each
+    gets what only another one of the same unit and number of leads prints, taken for either axis."""
+    out = []
+    for d in found:
+        have, dims = {x.get("kind") for x in d.get("dims") or ()}, list(d.get("dims") or ())
+        for o in found:
+            if o is not d and o.get("unit") == d.get("unit") and o.get("pads_drawn") == d.get("pads_drawn"):
+                dims += [dict(x, axis=None) for x in o.get("dims") or ()
+                         if x.get("kind") in ("exposed_size", "lead_width", "lead_length", "lead_pitch") and x["kind"] not in have]
+        out.append(dict(d, dims=dims))
+    return out
+
+
 def _judge(pads, found, one):
     """The best answer the drawings `found` give, and its page: a drawing that is for this part settles it; one that does
     not say whose it is, only when it is the only one there."""
     mine = [d for d in found if d.get("for_part") == "yes"]
     rest = [d for d in found if d.get("for_part") not in ("yes", "no")]
+    mine = _whole(mine) if one is check_leads else mine
     got = [(one(pads, in_mm(d)), d.get("page")) for d in mine or rest if d.get("dims")]
     if not got:
         return None, None
@@ -482,15 +510,20 @@ def verdict(pads, drawings):
     unproven  something was drawn, but not enough to show either
     none      nothing was compared (no key, no PDF, no drawing): never a pass. "waiting": your assistant's answer is due
 
-    "land" and "leads" say what each kind of drawing gave on its own (agrees | differs | unproven | None: none printed)."""
+    "land" and "leads" say what each kind of drawing gave on its own (agrees | differs | unproven | None: none printed);
+    "off" how far in mm the pads are from the printed land, at the dimension they are farthest from (None: not said)."""
     if drawings.get("status") != "read":
         return {"status": "waiting" if drawings.get("status") == "waiting" else "none",
-                "why": [str(drawings.get("why") or "no drawing")], "page": None, "land": None, "leads": None}
+                "why": [str(drawings.get("why") or "no drawing")], "page": None, "land": None, "leads": None, "off": None}
     land, lp = _judge(pads, drawings.get("lands") or [], check)
     leads, ep = _judge(pads, drawings.get("outlines") or [], check_leads)
-    out = {"land": land and land["status"], "leads": leads and leads["status"]}
+    out = {"land": land and land["status"], "leads": leads and leads["status"], "off": (land or {}).get("off")}
     if out["land"] == "agrees":
         return dict(out, status="maker", why=[], page=lp)
+    counts = [d.get("pads_drawn") for d in drawings.get("lands") or [] if d.get("for_part") == "yes" and not d.get("generic")]
+    if counts and all(n and n != len(pads) for n in counts):   # the maker solders another number of pads, however the leads fit
+        return dict(out, status="differs", why=land["why"] if land else [f"the maker's land has {counts[0]} pads, the footprint "
+                                                                          f"{len(pads)}"], page=lp)
     if out["leads"] == "agrees":
         return dict(out, status="leads", why=land["why"] if land else [], page=ep)
     if out["leads"] == "differs":
