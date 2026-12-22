@@ -79,6 +79,20 @@ def same_request(d, job):
         and str(had.get("part")) == str(job.get("part"))
 
 
+def _asked_before(base, job):
+    """The folder of this very read as an earlier ecadlib asked for it, already answered: the same PDF, part, package
+    and pages (the rest of the key), under an earlier version of the reading instructions whose answers still count
+    (datasheet.SCHEMA_HISTORY) -> its path, or None. Looked for under the exact name each such key gives, and taken only
+    when its job.json carries that whole key and the part (same_request)."""
+    from .datasheet import earlier_keys
+    for key in earlier_keys(str(job.get("key") or "")):
+        was = dict(job, key=key)
+        for name in _names(was):
+            if (Path(base) / name / "answer.json").is_file() and same_request(Path(base) / name, was):
+                return Path(base) / name
+    return None
+
+
 def folder(base, job):
     """<base>/<part>-<kind><first 10 characters of the PDF's hash>-<8 of the hash of the whole request key>: one folder
     per request. The key's first characters are only the PDF's hash, so a name made of them (as it was) gave every
@@ -87,10 +101,13 @@ def folder(base, job):
     the folder cannot hold as written (TESTPART/A and TESTPART#A both stem to TESTPART_A, FOO_ to FOO) gets 6 characters
     of its own hash too, so two parts never share a folder and each other's answers.
     A folder under the old name is still this request's when its job.json carries the request's whole key (an answer
-    saved before the change is kept, for the request it answered and no other)."""
+    saved before the change is kept, for the request it answered and no other). So is the folder of the same read asked
+    for and answered before the reading instructions last changed (_asked_before)."""
     new, old = _names(job)
     if not (Path(base) / new).exists() and same_request(Path(base) / old, job):
         return Path(base) / old
+    if not (Path(base) / new / "answer.json").exists():
+        return _asked_before(base, job) or Path(base) / new
     return Path(base) / new
 
 
@@ -117,9 +134,10 @@ def _schema(job):
 def answer(base, job, model="assistant"):
     """The assistant's answer to this request as a Messages-API-shaped message, or None when it has not answered yet.
     An answer.json that is not JSON raises DatasheetError naming the file (fix it and run again)."""
-    from .datasheet import DatasheetError
+    from .datasheet import DatasheetError, earlier_keys
     f = folder(base, job) / "answer.json"
-    if not f.is_file() or not same_request(f.parent, job):   # another request's folder: no answer yet (asked afresh)
+    asked = [job] + [dict(job, key=k) for k in earlier_keys(str(job.get("key") or ""))]
+    if not f.is_file() or not any(same_request(f.parent, j) for j in asked):   # another request's folder: no answer yet
         return None
     try:                                              # (UTF-16 from PowerShell's > is not UTF-8: said, not a crash)
         text = f.read_text(encoding="utf-8-sig")
