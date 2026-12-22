@@ -396,6 +396,7 @@ def test_the_unit_in_a_column_of_its_own_holds_the_number(tmp_path):
     assert one("Technology", "MF") == ("held", False)                     # (metal film: held for the word itself, not as a unit)
 
 
+@lite
 def test_a_workbook_number_below_a_thousandth_is_farads_only_beside_farads(tmp_path):
     """0.00001 in a workbook is read as 10u (farads): under 'Value (uF)', or beside 0.1 and 22, it is 10 pF."""
     import openpyxl
