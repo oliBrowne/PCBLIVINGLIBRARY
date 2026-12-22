@@ -627,6 +627,10 @@ a minor release may change command-line options and file formats.
   ordering table lists the two part numbers with different outline numbers or drawing codes, the part is held and the line
   names both (NXP PCA9306DP is SOT505-1, PCA9306DP1 is SOT505-2, 0.9 mm narrower; the part search calls both "8-TSSOP", so
   PCA9306DP1,125 was released on the wrong one). A suffix that the table gives no other package holds nothing.
+- Two agreeing reads by your assistant now also release a part whose read left a number blank that its footprint does not
+  use, because a checked KiCad land is built in place of the read's pads (GBU4A, KBU4A). That already held for any other
+  second source. Both reads must have given the sizes the land was picked by (body, pitch, pin count, exposed pad), and
+  the release goes when the read's own pads are built after all.
 
 ## [0.4.2] - 2026-12-21
 

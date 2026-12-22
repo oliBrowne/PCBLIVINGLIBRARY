@@ -2377,11 +2377,19 @@ def run(reader, job, res, model):
             c.pop("same_pages")
         try:
             alt, alt_status, _ = settle()
+            picked = land_picked_alike(first, checks)
         finally:
             for c in mine:
                 c["same_pages"] = ASSISTANT_SAME
-        if alt_status == "agreed" and not alt.get("uncompared") and not alt.get("unresolved"):
+        # a number left open (blank in the read, or given by one read only) is one of the read's own pads': "agreed" says
+        # that a checked standard land may be built in their place, as for any other second source. The two reads then
+        # release that land, never the read's own pads (reads_open: built_from_read), and only when both gave the sizes
+        # the standard land is picked by (review 2026-12-22: GBU4A, KBU4A, BD33FC0FP)
+        open_ = {k: alt[k] for k in ("uncompared", "unresolved") if alt.get(k)}
+        if alt_status == "agreed" and (not open_ or status != "agreed" and picked):
             out["agreeing_reads"] = AGREEING_READS
+            if open_:
+                out["reads_open"] = open_
             if alt.get("pads_waived"):                # agreed only because KiCad's bridge land stands in for the
                 out["pads_waived"] = alt["pads_waived"]   # read's unchecked pads: none if those are built (built_from_read)
     if mine:
@@ -2433,6 +2441,16 @@ def uncompared(first, checks):
             and not (pads and f not in ("ep_length", "ep_width"))]     # (the land leaves the thermal pad to the package's)
 
 
+def land_picked_alike(first, checks):
+    """Did an agreeing source that is not the read itself give every size a standard land is picked by (stdparts.identify:
+    pin count, pitch, body, exposed pad)? The body always, the others where the read gives them. uncompared() asks only
+    for what the read's own pads stand on: a SOIC-8's body is not among it, though a body misread picks the 5.3 mm land
+    for the 3.9 mm one."""
+    seen = {f for c in checks if c["status"] == "agreed" and not c.get("same_pages") and not _self(c) for f in c.get("compared") or ()}
+    return {"body_length", "body_width"} <= seen and \
+        all(k in seen for k in ("pin_count", "pitch", "ep_length", "ep_width") if first.get(k) is not None)
+
+
 def standard_possible(job, res, pins=None, reader=None):
     """Can the librarian build a checked standard land in place of this read's own pads (librarian.put_datasheet:
     stdparts.identify, identify_tab, the DIP rescue, KiCad's land for a bridge's case)? False when stdparts names none
@@ -2467,9 +2485,11 @@ def built_from_read(rec):
     agreement for that footprint, so it is "self-checked" and waits for a person (review 2026-11-23, 1.7). So is one
     whose unchecked pads were waived for KiCad's bridge land (pads_waived), when the read's own pads are built
     instead. The same for a release on your assistant's two agreeing reads (agreeing_reads) whose pads were waived so:
-    the read's own pads are then what no read checked, and the part waits for a person (review 2026-12-15)."""
-    if rec and rec.get("agreeing_reads") and rec.get("pads_waived"):
-        return dict({k: v for k, v in rec.items() if k != "agreeing_reads"}, built="read")
+    the read's own pads are then what no read checked, and the part waits for a person (review 2026-12-15). And one that
+    left a number of those pads open (reads_open, 2026-12-22): the record then says which."""
+    if rec and rec.get("agreeing_reads") and (rec.get("pads_waived") or rec.get("reads_open")):
+        return dict({k: v for k, v in rec.items() if k not in ("agreeing_reads", "reads_open")},
+                    **(rec.get("reads_open") or {}), built="read")
     if rec and rec.get("status") == "agreed" and (rec.get("uncompared") or rec.get("unresolved") or
                                                   rec.get("pads_waived")):
         return dict(rec, status="self-checked", built="read")
