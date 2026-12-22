@@ -137,3 +137,9 @@ def test_the_same_words_on_both_sides_are_no_difference():
     assert [n for n, _, _ in PD.compare("dual", pins, swapped)] == ["3", "4"]
     assert not PD.same_pin("other", "2", "EN", "~{EN}", (["EN", "GND"], ["~{EN}", "GND"]))
     assert not PD.same_pin("other", "2", "", "", (["", "GND"], ["", "GND"]))
+
+
+def test_two_names_of_one_outline_are_one_package():
+    assert PD.same_package("SOT457 (TSOP6)", ["SC-74-6", "", "SC-74-6_1.5x2.9mm_P0.95mm"]) is None
+    for title, package in (("SOT457", "SOT-363_SC-70-6"), ("SOT457", "TSSOP-6"), ("SC-88", "SC-74-6"), ("SOT-223", "SOT-23")):
+        assert PD.same_package(title, [package]), (title, package)

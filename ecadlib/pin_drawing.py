@@ -1691,6 +1691,15 @@ def _family_name(f):
     return "DIP" if f.endswith("DIP") else "SOIC" if f in ("SO", "SOP", "SOIC") else f
 
 
+def _outlines(fams):
+    """The lands families() names stand for (stdparts.ALIASES: SOT457 and SC74 are one land), and with one the others of
+    its outline (librarian._SAME_OUTLINE: SC-74 is the SOT-23-6 / TSOP-6 outline)."""
+    from .stdparts import ALIASES
+    from .librarian import _SAME_OUTLINE
+    lands = {ALIASES.get(f + n) for f, n in fams if n} - {None, ""}
+    return lands.union(*[g for g in _SAME_OUTLINE if g & lands])
+
+
 def same_package(title, packages):
     """None when the drawing's title names no package, or names one the part's package texts name too; else why not."""
     a, b = families([title]), families(packages)
@@ -1703,6 +1712,8 @@ def same_package(title, packages):
             # 'FBGA' over a TFBGA's drawing, 'BGA' over either: the plainer word of the two names both
             if fa.endswith("BGA") and fb.endswith("BGA") and (fa.endswith(fb) or fb.endswith(fa)) and (not na or not nb or na == nb):
                 return None
+    if _outlines(a) & _outlines(b):                   # two names of one outline: SOT457 (Nexperia) is JEITA's SC-74
+        return None
     return f"the drawing is titled {title}, not this part's package ({', '.join(sorted(f + n for f, n in b))})"
 
 
