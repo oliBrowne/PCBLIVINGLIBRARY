@@ -25,7 +25,7 @@ def _models(d):
 def _item(name, cat, sym, fp, status="ready", **params):
     return {"name": name, "folder": f"Components/{cat}", "description": f"{name} desc", "comment": "=Value",
             "parameters": [{"name": k.replace("_", " "), "value": v} for k, v in params.items()],
-            "cleared": ["Supplier 2"], "status": status,
+            "cleared": ["Supplier 2"], "status": status, "librarian": {},
             "symbol": {"ref": sym, "file": f"models/SchLib/{sym}.SchLib" if sym else None},
             "footprint": {"ref": fp, "file": f"models/PcbLib/{fp}.PcbLib" if fp else None},
             "hold_reasons": ["files: no symbol model (.SchLib)"] if status == "held" else []}

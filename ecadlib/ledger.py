@@ -155,6 +155,10 @@ def now():
     return datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat()
 
 
+class DamagedBlob(FileNotFoundError):
+    """A stored copy whose bytes are no longer the released ones: as good as missing (X12), never written over a file."""
+
+
 def sha_bytes(b):
     return hashlib.sha256(b).hexdigest()
 
@@ -582,18 +586,26 @@ f"{self.path}:{n}: a broken ledger line ({ex}); nothing was changed",
     def put_bytes(self, data):
         sha = sha_bytes(data)
         p = self._blob(sha)
-        if not p.is_file():
+        if not p.is_file() or sha_bytes(p.read_bytes()) != sha:      # (a damaged copy is written anew)
             p.parent.mkdir(parents=True, exist_ok=True)
             tmp = p.with_name(p.name + f".{os.getpid()}.tmp")
             tmp.write_bytes(data)
             os.replace(tmp, p)
         return sha
 
+    def has_bytes(self, sha):
+        """Is this the sha256 of a file the library released or proposed?"""
+        return self._blob(sha).is_file()
+
     def get_bytes(self, sha):
         p = self._blob(sha)
         if not p.is_file():
             raise FileNotFoundError(f"ledger blob {sha[:12]} is missing from {self.store / 'blobs'} (was .ecadlib/ deleted?)")
-        return p.read_bytes()
+        data = p.read_bytes()
+        if sha_bytes(data) != sha:             # its name is its content's sha256: cut short by a full disk or a sync tool
+            raise DamagedBlob(f"{p} is damaged: its content is not what ecadlib stored (a full disk or a sync tool cut it?), "
+                              "so it is not used; restore .ecadlib/blobs from a backup or version control")
+        return data
 
     def put_json(self, obj):
         return self.put_bytes(json.dumps(obj, sort_keys=True, separators=(",", ":"), default=str).encode())
@@ -673,13 +685,20 @@ f"{self.path}:{n}: a broken ledger line ({ex}); nothing was changed",
     def proposal_path(self, part):
         return self.store / "proposed" / f"{safe_name(part)}.json"
 
+    def _open(self, files):
+        """The held changes in these files, without one that the ledger released since (an approval stopped before it
+        took the file away): there is nothing left to approve in it."""
+        props = [json.loads(p.read_text(encoding="utf-8")) for p in files]
+        done = {(e.get("part"), e.get("digest")): e.get("revision") or 0
+                for e in (self.lines() if props else ()) if e.get("event") in RELEASES}
+        return [p for p in props if done.get((p.get("part"), p.get("digest")), 0) <= (p.get("base") or 0)]
+
     def proposal(self, part):
         p = self.proposal_path(part)
-        return json.loads(p.read_text(encoding="utf-8")) if p.is_file() else None
+        return next(iter(self._open([p] if p.is_file() else [])), None)
 
     def proposals(self):
-        d = self.store / "proposed"
-        return [json.loads(p.read_text(encoding="utf-8")) for p in sorted(d.glob("*.json"))] if d.is_dir() else []
+        return self._open(sorted((self.store / "proposed").glob("*.json")))
 
     def save_proposal(self, prop):
         p = self.proposal_path(prop["part"])

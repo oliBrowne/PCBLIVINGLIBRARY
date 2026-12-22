@@ -33,7 +33,7 @@ def _push(items, d, policy=None):
     for i in items:
         for k in ("symbol", "footprint"):
             i[k]["file"] = str((Path(d) / i[k]["file"]).resolve())
-    return {r["name"]: r for r in A.push(items, None, "https://ws", dry_run=True, policy=policy)}
+    return {r["name"]: r for r in A.push(items, None, "https://ws", dry_run=True, policy=policy, folder=Path(d))}
 
 
 def test_identity_and_keys():

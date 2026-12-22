@@ -31,7 +31,7 @@ def make(d, kmod=SOIC, pins=range(1, 9), height=None, source="local:ecadlib:SOIC
             "cleared": [], "symbol": {"ref": name, "file": f"models/SchLib/{name}.SchLib"},
             "footprint": {"ref": fp_name, "file": f"models/PcbLib/{fp_name}.PcbLib",
                           **({"kicad_mod": f"models/KiCad/{fp_name}.kicad_mod"} if keep_kmod else {})},
-            "status": "ready", "source": {"symbol": "local:x", "footprint": source}}
+            "status": "ready", "source": {"symbol": "local:x", "footprint": source}, "librarian": {}}   # (its own mark)
 
 
 HOLD_HEIGHT = {**RU.DEFAULTS, "release": {**RU.DEFAULTS["release"], "height": "hold"}}

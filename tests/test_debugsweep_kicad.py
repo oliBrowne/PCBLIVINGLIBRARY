@@ -1,6 +1,6 @@
 """Regression tests for the debug sweep's KiCad group (DS2-*): kicad_pcm, kicad_export, easyeda_convert, kicad_index.
 Plain functions (tests.run_all, no pytest)."""
-import io, json, re, zipfile
+import io, json, re, shutil, zipfile
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
@@ -45,7 +45,7 @@ def test_ds2_40_kicad_pcm_licence_note_is_about_the_packaged_library(tmp_path):
     plan, http = TP._plan(tmp_path)
     out = plan.parent.parent / "k"
     assert X.export(plan, out, "alpha", http=http, log=QUIET)["kicad_content"]
-    ee = plan.with_name("plan_easyeda.json")
+    ee = Path(shutil.copytree(plan.parent, tmp_path / "ee")) / plan.name       # (a second plan has a folder of its own)
     ee.write_text(json.dumps([i for i in json.loads(plan.read_text(encoding="utf-8")) if i["name"] == "EEPART1"]))
     assert not X.export(ee, out, "beta", http=http, log=QUIET)["kicad_content"]
     for lib, warned in (("alpha", True), ("beta", False)):

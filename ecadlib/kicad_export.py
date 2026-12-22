@@ -45,6 +45,7 @@ from pathlib import Path
 
 from . import altium_lib as AL, easyeda_convert as EC, fsutil, kicad_import as K, providers as P, \
     release_check as RC, sexpr
+from .cliutil import part_cmd
 from .httpcache import CachedHTTP
 from .sexpr import Q
 
@@ -124,15 +125,15 @@ def held_if_old(it):
 def check_plan(items, plan, names_only=False):
     """A librarian plan: a list of part entries, each with a name and symbol / footprint / parameters of the right
     shape. Raises PlanError naming the entry and field at fault (a hand edit gone wrong), before anything is written.
-    names_only: only that it is a list of parts, each with a "name" (load_plan). A blank name is taken there: the
-    librarian and `altium365 plan` have written held parts named "" (a BOM row that names nothing), and the commands
-    that read a plan back (the re-run, approve status, parity, resolve list) must read what was written. A part with
-    a status only a removed feature wrote is held (held_if_old)."""
+    names_only: only that it is a list of parts, each with a "name" (load_plan). A blank name is taken there, and of a
+    held part (nothing is published under it) everywhere: the librarian and `altium365 plan` have written held parts
+    named "" (a BOM row that names nothing), and what reads a plan back must read what was written. A part with a status
+    only a removed feature wrote is held (held_if_old)."""
     if not isinstance(items, list):
         raise PlanError(f"{plan}: not a librarian plan (expected a list of parts, got a JSON {type(items).__name__})")
     for k, it in enumerate(items, 1):
         named = isinstance(it, dict) and isinstance(it.get("name"), (str, int, float)) and not isinstance(it["name"], bool)
-        if not named or not names_only and not str(it["name"]).strip():
+        if not named or not names_only and it.get("status") != "held" and not str(it["name"]).strip():
             raise PlanError(f"{plan}: entry #{k} is not a part (a part needs a \"name\")")
         held_if_old(it)
         if names_only:
@@ -1188,6 +1189,23 @@ def _keep_aside(out, path, rel):
     return keep
 
 
+def _last_plan(out, lib):
+    """The plan folder the last export of library `lib` in `out` came from, from its kicad_export.json; None: not said."""
+    try:
+        rep = json.loads((Path(out) / "kicad_export.json").read_text(encoding="utf-8"))
+        rec = (rep.get("libraries") or {}).get(lib) or (rep if rep.get("library") == lib else {})
+        return Path(rec["plan"]).parent if rec.get("plan") else None
+    except (OSError, ValueError, AttributeError, TypeError):
+        return None
+
+
+def kept_parts(rep):
+    """The held parts an export kept as exported before, with why: [{"name", "why"}] (dblib-sync: held_in_library)."""
+    why = {s["part"]: s["why"].removeprefix("held: ") for s in rep.get("skipped") or []}
+    return [{"name": k["part"], "why": [why.get(k["part"], "see its review")]} for k in rep.get("kept") or []
+            if isinstance(k, dict) and k.get("part")]
+
+
 def _lib_record(rep):
     """What a later export (and kicad-dblib) needs of one library's export: the files written with their sha256, the
     parts with their symbol / footprint, the footprints, the plan it came from, whether it holds KiCad library content
@@ -1249,7 +1267,7 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
                         f"(delete {lib}.kicad_sym and {lib}.pretty/ by hand if that is what you want)")
     from . import change_gate as CG          # change control (#105): a hand edit since the last writer is settled
     try:                                      # one plan folder's library per name and folder (R-FX15-4)
-        CG.claim_output(out, f"kicad-export:{lib}", plan_dir, take_over, what=f"the KiCad library {lib}")
+        CG.claim_output(out, f"kicad-export:{lib}", plan_dir, take_over, what=f"the KiCad library {lib}", last=_last_plan(out, lib))
     except CG.OutputTaken as e:
         raise PlanError(str(e)) from None
     guarded, _g = CG.publish_guard(plan, items, "kicad", rules=rules, log=log)   # first; a held change exports the
@@ -1265,7 +1283,7 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
         why = refused[k][len("refused: "):]
         rep["skipped"].append({"part": k, "why": f"held: change control: {why}",
                                "says": [{"code": "ledger_damaged", "text": f"Its release history is damaged: {why}",
-                                         "fix": f"ecadlib part history {plan} {k}"}]})
+                                         "fix": part_cmd("history", plan, k)}]})
         rep["warnings"].append(f"{k}: not exported, its ledger history is damaged ({why}); the rest of the library is")
     kpins = {}                                 # part -> KiCad-only pin details of a reused symbol (publish line)
     report = out / "kicad_export.json"
@@ -1365,7 +1383,8 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
         rep["kicad_content"] |= bool(mine.get("kicad_content")) or any(
             str((it.get("source") or {}).get(k) or "").startswith("kicad:") for k in ("symbol", "footprint"))
         rep["warnings"].append(f"{it['name']}: held ({'; '.join(why)}); the version exported before stays in {lib} "
-                               f"until it passes the check again{note}")
+                               f"until it passes the check again{note} (to take it out, delete {lib}.kicad_sym here and "
+                               "export again)")
         return True
 
     def fp_source(it, fpn, fnotes):
@@ -1716,7 +1735,7 @@ def _export(plan, out, name, include_held=False, libs=(), http=None, log=print, 
                     "it has no released revision; --include-held exported the held version anyway"
                     if it["name"] in shipped else "it has no released revision, so it is not exported")
             rep["warnings"].append(f"{it['name']}: a change is held for approval ({ch.get('summary')}); {kept} "
-                                   f"(ecadlib part show {plan} {it['name']})")
+                                   f"({part_cmd('show', plan, it['name'])})")
     exported = {r["part"] for r in rep["parts"] if r.get("symbol") or r.get("footprint")}
     CG.record_publish(plan_dir, items, f"kicad:{CG.project_key(plan_dir, out)}", ok=lambda it: it["name"] in exported,
                       detail=lambda it: {"ksym": kpins[it["name"]]} if it["name"] in kpins else {})
@@ -1808,8 +1827,8 @@ def main(argv=None):
                     "the 3D model paths use that variable. Close KiCad first; see `ecadlib kicad-install --help`")
     a = ap.parse_args(argv)
     if a.install and not a.models_var:
-        from .kicad_install import var_name
-        a.models_var = var_name(libname(a.name))
+        from .kicad_install import own_var
+        a.models_var = own_var(libname(a.name), a.out)
     fsutil.require_file(a.plan)                # before the HTTP cache folder is made
     try:
         rep = export(a.plan, a.out, a.name, a.include_held, a.lib, CachedHTTP(a.cache, offline=a.offline, timeout=60),

@@ -36,6 +36,7 @@ import argparse, hashlib, json, os, sys
 from datetime import datetime, timezone
 from pathlib import Path
 from . import userconfig as UC
+from .cliutil import part_cmd
 
 CHECKS = ("lifecycle", "upstream", "a365", "changes")        # the default list ([upkeep] checks)
 # removed checks: an old list that names one still runs, and the check is reported as skipped with this note
@@ -338,7 +339,7 @@ def check_changes(src, state_dir, ctx, cfg, now, rules=None):
     for p in held:
         report(_fp("held", p["part"], p.get("digest")), "held for approval", p["part"], f"r{p.get('base')}",
                "proposed by " + str(p.get("writer") or "?"), CD.summary(p.get("changes") or []) +
-               f" (ecadlib part show {src.path} {p['part']})")
+               f" ({part_cmd('show', src.path, p['part'])})")
     # released parts edited on disk that no writer has settled yet (read only: nothing is held or put back here)
     items = [i for i in CG.read_plan(folder) if isinstance(i, dict) and i.get("name")]
     unsettled = CG.preview_unsettled(folder, json.loads(json.dumps(items)), rules=rules)

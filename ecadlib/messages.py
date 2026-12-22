@@ -91,6 +91,15 @@ def unquote_part(v):
     return v.strip('"')
 
 CODES = {
+    # a plan whose parts use library files ecadlib wrote for another one, or for none that is known (held_out)
+    "librarian.run_file": ("{file} is from the librarian run in {run}, whose parts leave only through its own plan.",
+                           "Use the plan in that folder: its released parts go, and ecadlib review shows the held ones. "
+                           "If another command wrote over that plan, run the librarian on the BOM again.",
+                           [r"^verify: (?P<file>.+?) is a file of the librarian run (?P<run>.+), whose parts leave only"]),
+    "librarian.run_unknown": ("ecadlib wrote {files}, but no librarian run of this plan checked the part.",
+                              "Run the librarian on the BOM and use the plan it writes, or compare the part with its datasheet "
+                              "and release it by name (ecadlib release-check PLAN --allow PART --reason \"why\").",
+                              [r"^verify: ecadlib wrote (?P<files>.+?), but no librarian run of this plan"]),
     # files (release check rule `files`; cannot be released anyway)
     "files.no_symbol": ("There is no symbol for this part yet.",
                         "Have ecadlib read its datasheet and draw one, or pick a symbol yourself.",
@@ -1106,7 +1115,7 @@ def friendly_error(exc):
 # ---------------------------------------------------------------- clean text
 INTERNAL = ("plan.json", "ds_route", "stdparts", "crosscheck", "release_check", "footprint_check", "kicad_import",
             "symbol_layout", "hold_reasons")
-_MOD = r"ecadlib\.(?!toml\b)[a-z_]+\b"
+_MOD = r"ecadlib\.(?!(?:toml|xlsx|csv|json|zip|pretty|kicad_sym|kicad_dbl|sqlite)\b)[a-z_]+\b"   # not a library's file
 _ROOT_NAMES = (r"home|Users|tmp|var|etc|opt|usr|mnt|srv|private|root|Volumes|media|run|data|workspace|"
                r"workspaces|nix|github|builds?|sessions|proc|dev|sys|lib")
 _WSEP = r"(?:\\\\|\\|/)"                         # a Windows separator: \, / (Path.as_posix()) or a repr'd \\

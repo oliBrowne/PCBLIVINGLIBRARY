@@ -153,7 +153,9 @@ use `ecadlib fp-edit`, which writes both) and run the writer again, reject the c
 
 Messages show characters you cannot see: a zero-width space in a pin name prints as `<U+200B>`, and a name that starts
 or ends with a space is quoted. An approval that was killed while it put the files in place leaves a mix of released
-and approved files. The next approval does not report that as a newer hand edit and writes no `overwritten` line.
+and approved files. The next approval does not report that as a newer hand edit and writes no `overwritten` line. Run
+the same `part approve` again to finish an approval that was stopped at any point: the approvals on record count, so the
+same person may do it.
 
 ## The ledger
 
@@ -162,7 +164,9 @@ reject, revert, publish, retired, overwritten, rebuilt), sorted keys, so it diff
 a library file and recipe that a librarian run wrote for a released part with the same content in other bytes (a new
 description, say): a later run leaves that pair as it is, and still puts back a recipe edited after it. The exact bytes of every released
 file, and of the 3D models its recipe names, are kept in `.ecadlib/blobs`, which is what `part revert` and a hold
-restore. `ecadlib migrate` stamps the ledger's schema version.
+restore. A stored copy that was damaged since (its checksum is no longer its name) is never written over a library
+file: the command stops and names it, so you can restore it from git. `ecadlib migrate` stamps the ledger's schema
+version.
 
 A library may come from somebody else, so what its plan, ledger and recipes name is not trusted: only library files
 (`.SchLib`, `.PcbLib`, `.kicad_mod`, their recipes and 3D models) are copied into `.ecadlib/blobs`, and only those inside
@@ -256,20 +260,25 @@ the change is matched on what its stored fingerprint recorded.
   names. A folder without `kicad_export.json` is refused too. Package the plan.json, or export again. A KiCad folder
   ecadlib did not export is packaged with `--unchecked`. The output and the package's NOTICE.txt then say that it was
   not checked against any released revision. A folder kicad-export wrote is always checked.
-- **altium-pkg from a folder**: when the folder belongs to an ecadlib library (a `plan.json` in it or up to two
-  folders above, or an earlier `altium_pkg.json` naming it), the library is settled first. Every .SchLib or .PcbLib
-  in the folder that is a copy of a released part's file must still be that part (the same bytes, or nothing more
-  than cosmetic changes); otherwise it is refused, naming the part and the change. A folder of ecadlib-made files
-  (a DbLib sync record, `.ecadbuild` or `.ecadstate` files) whose library is not known, such as a plain copy of a
-  library's `models/`, is refused. Name the library with `--plan PLAN`, or pass `--unchecked` to package the files as
-  they are; the output and ALTIUM_README.txt then say that they were not checked.
+- **altium-pkg from a folder**: a librarian run's folder, its `models/` or a package made from it means the run's
+  `plan.json`: that plan is packaged, so a held part's libraries, an edited copy and a library no part uses stay out, and
+  what stayed out is listed with the reason. A folder that has a run's files among others is refused, naming the run's
+  plan. A folder of ecadlib-made files whose library is not known, such as a plain copy of a library's `models/`, is
+  refused too (ecadlib knows a file it wrote, also without the `.ecadbuild` file beside it, until Altium has saved
+  it). Name its plan with `--plan PLAN` (that plan is
+  then packaged), or pass `--unchecked` to package the files as they are; the output and ALTIUM_README.txt then say that
+  they were not checked.
+- **A second plan in a run's folder**: a copy of `plan.json` under another name, or an `altium365 plan` saved there, is
+  refused by every publisher when its parts use the run's files, because only `plan.json` has what was held or rejected
+  since. `altium365 plan -o` and `altium365 push -o` do not write over a librarian's plan.
 - **kicad-export exit code**: 1 while any change is held (the library on disk then differs from what was exported),
   with `ecadlib part status` as the next step. With `--include-held`, a held part with no released revision says
   "--include-held exported the held version anyway".
-- **Altium 365 push without a library ledger** (the web UI or MCP push for a BOM the librarian has not run on): it
-  never changes the MPN, manufacturer or value of a component that is already in the workspace. That part is skipped
-  with the reason; other parameters are still updated. Use another part name for a different part, or run the
-  librarian and approve the change, which releases it as a new component revision.
+- **Altium 365 push without a library ledger** (a plan from `ecadlib altium365 plan` with your own library files; the
+  web UI and MCP push only what the librarian released, and refuse a BOM it has not run on): it never changes the
+  MPN, manufacturer or value of a component that is already in the workspace. That part is skipped with the reason;
+  other parameters are still updated. Use another part name for a different part, or run the librarian and approve the
+  change, which releases it as a new component revision.
 - **Previews**: the web UI and MCP Altium 365 plan and `altium365 push --dry-run` write nothing, so they do not settle
   a hand edit. A released part whose files or fields were edited in a way the policy holds is shown held, with "an
   edit not yet settled" as its reason; the released revision is what a real push sends.
@@ -279,7 +288,9 @@ the change is matched on what its stored fingerprint recorded.
   folder is still the same plan, and a copy of one is another plan. A target keeps where each plan was last seen both
   relative to it and as a full path, so moving the target or the plan folders does not make a plan look gone. A plan
   is named "not found from here" only when neither path finds it; run that plan once from where it is now, and use
-  `--forget-missing-plans` (or `--take-over`) only for a plan folder that no longer exists.
+  `--forget-missing-plans` (or `--take-over`) only for a plan folder that no longer exists. A record of this that is cut
+  or damaged is named and refused. When a KiCad folder's record (`.ecadlib_owner.json`) is gone, the plan that its
+  `kicad_export.json` names keeps the library.
 - **Altium 365 workspaces shared across projects**: a workspace has no record of its own of which plan folder pushed
   each component (ecadlib writes no parameter for it, as parameters reach schematics). The record is kept in the
   project (`ecadlib_publishers.json` beside `ecadlib.toml`) and on this computer (`ecadlib_publishers.json` in the

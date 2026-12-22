@@ -254,3 +254,12 @@ def shell_word(s, nt=None):
         return subprocess.list2cmdline([s])
     tail = re.search(r"\\*$", s).group(0)
     return f'"{s}{tail}"'
+
+
+def part_cmd(verb, plan, part):
+    """`ecadlib part VERB` for one part as a hint prints it: plan and part each one shell word, and a part name that
+    starts with "-" written so that it is not read as an option."""
+    dash, word = str(part).startswith("-"), shell_word(part)
+    if verb in ("approve", "reject"):
+        return f"ecadlib part {verb} {shell_word(plan)} --part{'=' if dash else ' '}{word}"
+    return f"ecadlib part {verb} {'-- ' if dash else ''}{shell_word(plan)} {word}"
