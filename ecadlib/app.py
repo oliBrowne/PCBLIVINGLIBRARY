@@ -1168,7 +1168,8 @@ class Workspace:
             out[k] = R.candidates(it, k, plan_f.parent, src, limit)
         if progress:
             progress(len(kinds), len(kinds), "done")
-        return {"part": part, "item": R.show(plan_f, part), "candidates": out}
+        return {"part": part, "item": R.show(plan_f, part), "candidates": out,
+                "no_candidate": {k: R.no_candidate(it, k) for k, cs in out.items() if not cs}}
 
     _CID = re.compile(r"(kicad|local):[^:/\\\0]+:[^:/\\\0]+|spec:[^:/\\\0]+")
 

@@ -102,10 +102,11 @@ ecadlib review [PLAN] [--workspace W] [--part P] [--yes] [--offline] [--lib DIR]
 releases anyway (default: `$ECADLIB_USER`, then git config).
 
 `ecadlib review` goes through the held parts one at a time: the reason and the fix in plain words, the datasheet link,
-and for a missing symbol / footprint (or pins that do not match the pads) the best candidates from `resolve`. Then it
-asks: `1-N` use a candidate (converted, written into the plan, re-checked), `a` release anyway (it asks for your reason
-and records it with your name in the library's ledger, like `release-check --allow PART --reason "why"`; not offered
-when a file is missing), `d` open the datasheet (at the page a reason names),
+and for a missing symbol / footprint (or pins that do not match the pads) the best candidates from `resolve`, each with
+its evidence, or that there is no good one (then give the part number or the datasheet). "Same pin count" is no proof
+that it is the part. Then it asks: `1-N` use a candidate (converted, written into the plan, re-checked), `a` release
+anyway (it asks for your reason and records it with your name in the library's ledger, like `release-check --allow PART
+--reason "why"`; not offered when a file is missing), `d` open the datasheet (at the page a reason names),
 `s` skip, `q` quit. A release anyway counts only with that ledger record: an `allow` block typed into plan.json
 releases nothing. `release-check --allow` and `librarian --allow` ask for the reason at a terminal and refuse without
 `--reason` elsewhere. `ecadlib confirm [ID]` shows what an assistant asked for over MCP (a release anyway, a

@@ -1369,15 +1369,15 @@ function showCandidates(r) {
     (cmp && !cmp.match ? ` · pins without pad: ${esc(cmp.pins_without_pad.join(", ") || "–")}, pads without pin: ${esc(cmp.pads_without_pin.join(", ") || "–")}` : "") + `</div>` +
     (it.hold_reasons.length ? `<ul class="why" style="margin-top:4px">${it.hold_reasons.map(h => `<li>${esc(h)}</li>`).join("")}</ul>` : "");
   $("#picklist").innerHTML = Object.entries(r.candidates).map(([kind, cs]) => `<h3 style="font-size:14px;margin:14px 0 4px">${kind === "symbol" ? "Symbols" : "Footprints"}</h3>` +
-    (cs.length ? `<div class="scroll"><table><thead><tr><th>Candidate</th><th>Why</th><th>${kind === "symbol" ? "Pins" : "Pads"}</th><th>Match</th><th>Suggested pin map</th><th></th></tr></thead><tbody>` +
+    (cs.length ? `<div class="scroll"><table><thead><tr><th>Candidate</th><th>Why</th><th>${kind === "symbol" ? "Pins" : "Pads"}</th><th>Pin count</th><th>Suggested pin map</th><th></th></tr></thead><tbody>` +
     cs.map((c, i) => `<tr><td class="mono">${esc(c.id)}${c.current ? ' <span class="pill s-info">current</span>' : ""}<div class="muted sub">score ${esc(c.score)}</div></td>
       <td>${whyList(c.why.join("; "))}${c.error ? `<div class="s-bad sub">${esc(c.error)}</div>` : ""}</td>
       <td>${esc(c.count ?? "?")}</td>
-      <td>${c.match === true ? '<span class="pill s-ok">yes</span>' : c.match === false ? '<span class="pill s-warn">no</span>' +
+      <td>${c.match === true ? "same pin count" : c.match === false ? '<span class="pill s-warn">differs</span>' +
         `<div class="muted sub">${c.pins_without_pad.length ? "pins without pad: " + esc(c.pins_without_pad.join(", ")) : ""}${c.pads_without_pin.length ? " pads without pin: " + esc(c.pads_without_pin.join(", ")) : ""}</div>` : '<span class="muted">?</span>'}</td>
       <td>${c.pin_map ? `<label class="field"><input type="checkbox" data-usemap="${esc(kind)}:${i}" checked> <span class="mono">${esc(pinMapText(c.pin_map))}</span></label>` : '<span class="muted">–</span>'}</td>
-      <td><button class="small${c.match ? " primary" : ""}" data-choose="${esc(kind)}:${i}" ${c.error ? "disabled" : ""}>Choose</button></td></tr>`).join("") +
-    `</tbody></table></div>` : `<div class="muted">No ${esc(kind)} candidates found. Try the other half, or add a library with --lib.</div>`)).join("");
+      <td><button class="small" data-choose="${esc(kind)}:${i}" ${c.error ? "disabled" : ""}>Choose</button></td></tr>`).join("") +
+    `</tbody></table></div>` : `<div class="muted">${esc(r.no_candidate[kind])}</div>`)).join("");
   showCandidates.last = r;
 }
 $("#pickkind").addEventListener("change", loadCandidates);
