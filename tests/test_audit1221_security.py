@@ -434,6 +434,7 @@ def test_an_ordinary_link_is_followed_where_a_company_proxy_or_a_vpn_answers_for
                 assert len(lan.asked) == n_asked, (net, u)
 
 
+@lite
 def test_a_private_address_is_a_site_outside_only_where_a_sure_name_says_so(monkeypatch):
     from ecadlib import datasheet as D
     refused = lambda url: D.unsafe_download(url, True)
@@ -476,6 +477,7 @@ def test_an_address_with_a_percent_sign_in_it_is_refused():
         assert D.unsafe_download(f"http://{host}/x.pdf", True) and D.unsafe_download(f"http://{host}/x.pdf"), host
 
 
+@lite
 def test_a_name_that_only_a_private_network_answers_is_refused_in_a_strangers_link(monkeypatch):
     """Also where its address says nothing: a network that answers every name with its proxy's address, or that leaves the
     names to an HTTP proxy, which finds the person's own servers."""
@@ -489,6 +491,7 @@ def test_a_name_that_only_a_private_network_answers_is_refused_in_a_strangers_li
         assert D.unsafe_download("https://docs.small-maker.com/x.pdf", True) is None
 
 
+@lite
 def test_a_confined_server_takes_a_makers_link_on_such_a_network_too(monkeypatch):
     """--confine, the default over HTTP: the link an assistant gives put_datasheet or visual_check (mcp_server._check_url)."""
     from ecadlib import mcp_server as MS
@@ -504,6 +507,7 @@ def test_a_confined_server_takes_a_makers_link_on_such_a_network_too(monkeypatch
             raise AssertionError(url)
 
 
+@lite
 def test_a_test_name_that_is_a_site_of_this_computer_is_not_asked(monkeypatch):
     """.test is what tools for web developers (Laravel Valet) put this computer's own sites under."""
     from ecadlib import datasheet as D
@@ -640,6 +644,7 @@ def test_a_visual_check_asks_the_persons_network_only_for_a_link_the_person_gave
     assert not seen(lambda: ws.visual_check(part, render_only=True))
 
 
+@lite
 def test_the_page_names_an_assistants_upload_like_any_other_and_says_whose_it_is(tmp_path):
     from ecadlib.app import Workspace
     page = (ROOT / "ecadlib" / "ui" / "static" / "index.html").read_text(encoding="utf-8")
