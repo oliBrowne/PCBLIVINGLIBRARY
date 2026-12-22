@@ -293,6 +293,10 @@ CODES = {
                                         "description to have it compared.",
                                         [r"^footprint: your own footprint (?P<have>.+?) was not compared with a standard "
                                          r"package"]),
+    "librarian.own_direction_unchecked": ("Which way round this part sits was not checked: {detail}.",
+                                          "Compare the symbol's ends and the footprint's pad 1 with the datasheet once; a line on "
+                                          "the cathode's side of the footprint's silkscreen lets ecadlib do it.",
+                                          [r"^footprint: the direction was not checked: (?P<detail>.+)"]),
     "librarian.read_land_clash": ("The footprint built is {have}, but this part's datasheet read gives {said}.",
                                   "Check which package the part has in its datasheet, then fix the BOM line or pick "
                                   "the right footprint.",

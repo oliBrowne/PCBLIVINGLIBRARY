@@ -254,6 +254,8 @@ EXAMPLES = {
                                       "('SC-70-5'): check which package the part has",
     "librarian.own_land_not_compared": "footprint: your own footprint MYCONN was not compared with a standard package: neither the "
                                        "BOM line, the part search nor the part number names one that ecadlib has a land for",
+    "librarian.own_direction_unchecked": "footprint: the direction was not checked: your own symbol calls pin 1 A and pin 2 K, and your "
+                                         "own footprint MY_SMA shows no mark of either end that ecadlib can read",
     "librarian.read_land_clash": "footprint: the land built is MSOP-8_3x3mm_P0.65mm but this part's datasheet read gives "
                                  "a 1.27 mm pitch (the land's is 0.65 mm): check which package the part has",
     "librarian.edit_left_open": "verify: footprint: this read still fails a check the saved footprint edit does not settle: "

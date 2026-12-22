@@ -249,9 +249,13 @@ wires, not its ends (a zener's cathode is `V+`, another diode's anode is), so su
 When a two-pin symbol names its ends (A and K, + and -) and nothing says which end pad 1 is, the part is held: an LED on a
 resistor's land, a land drawn from a datasheet read with no polarity mark, or a diode on a two-lead TO-220 or TO-247
 land, which marks no end. Not asked: a symbol and land made for one another (one EasyEDA component, KiCad's symbol on the
-land it names itself, both from your own library), a KiCad connector or other package land, whose pads carry the maker's
-own lead numbers, and a plan that does not say where its parts came from (`ecadlib altium365 plan` on a folder of your
-own libraries).
+land it names itself), a KiCad connector or other package land, whose pads carry the maker's own lead numbers, and a plan
+that does not say where its parts came from (`ecadlib altium365 plan` on a folder of your own libraries).
+
+A diode or an LED whose symbol and footprint both come from your own library is held when the footprint marks the other
+end than the symbol: by a printed K or A, or by the cathode's mark in the drawing (a line or a band across one end, the
+diode's own triangle, a small triangle beside one pad; silkscreen first, then fab). With no such mark a review line says
+that the direction was not checked.
 
 ## Altium
 

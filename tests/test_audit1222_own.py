@@ -3,7 +3,7 @@ is compared with the package the line names by its pads and not by its name (SEC
 Plain functions, no pytest needed: python3 -m tests.run_all test_audit1222_own"""
 import re
 
-from ecadlib import librarian as L, stdparts as SP
+from ecadlib import footprint_rules as FR, librarian as L, stdparts as SP
 from tests import test_hold_matrix as HM
 from tests.fixtures_lite import lite
 
@@ -40,6 +40,8 @@ WRONG = [
     ("SMA pads for an SMB", "MYDIO", "D_SMA", dict(folder="Diodes", kind="D", value="SMBJ5.0A", description="TVS DIODE 5V 9.2V DO214AA SMB"), "SMB"),
     ("5.3 mm pads for a 3.9 mm body", "MYSO8", "SOIC-8_5.3x5.3mm_P1.27mm", dict(IC, description='IC OPAMP 8-SOIC (0.154", 3.90mm Width)'), "SOIC-8"),
     ("TSSOP pads for a SOIC", "MYSO8", "TSSOP-8_4.4x3mm_P0.65mm", dict(IC, description="IC OPAMP GP 2 CIRCUIT 8SOIC"), "SOIC-8"),
+    ("case D pads for a case A", "MYTANT", "CP_EIA-7343-31_Kemet-D", dict(folder="Capacitors", kind="CP", mpn="T491A106K016AT", maker="KEMET",
+     value="10uF", description="CAP TANT 10UF 16V 10%"), "CP_EIA-3216"),
     ("4x4 pads for a 3x3 body", "MYQFN", "QFN-16-1EP_4x4mm_P0.65mm_EP2.1x2.1mm", dict(IC, description="IC REG BUCK 16-QFN (3x3)"), "3x3"),
 ]
 
@@ -88,6 +90,90 @@ def test_the_librarian_holds_it_and_releases_the_right_one(tmp_path, monkeypatch
     small = {"mylib/Mine.pretty/MYRES.kicad_mod": _land("R_0402_1005Metric").replace("R_0402_1005Metric", "MYRES")}
     bad = HM.run(HM.merge(OWN_RES, {"files": small}))[0]
     assert bad["status"] == "held" and any("the land built is MYRES (your own" in h and "0603" in h for h in bad["hold_reasons"]), bad.get("hold_reasons")
+
+
+# ------------------------------------------------------------------ U1: an own diode symbol and an own footprint the other way round
+
+LINE = '(fp_line (start {} {}) (end {} {}) (stroke (width 0.2) (type solid)) (layer "{}"))'
+BOX = "".join(LINE.format(*c, "F.Fab") for c in ((-2.3, -1.5, 2.3, -1.5), (2.3, -1.5, 2.3, 1.5), (2.3, 1.5, -2.3, 1.5), (-2.3, 1.5, -2.3, -1.5)))
+
+
+def _poly(*pts, fill="solid"):
+    return f'(fp_poly (pts {" ".join(f"(xy {x} {y})" for x, y in pts)}) (stroke (width 0.1) (type solid)) (fill {fill}) (layer "F.SilkS"))'
+
+
+def _two(marks, turned=False, name="MY_SMA", x=2, box=BOX):
+    """An own land of two pads, pad 1 on the left (turned: at the top), with these drawings and a body outline."""
+    pad = '(pad "{}" smd rect (at {} 0) (size 2.5 1.8) (layers "F.Cu" "F.Paste" "F.Mask"))'
+    text = f'(footprint "{name}" (layer "F.Cu") (attr smd) {box} {marks} {pad.format(1, -x)} {pad.format(2, x)})'
+    if turned:
+        text = re.sub(r"\((start|end|xy|at) (\S+) ([^\s)]+)\)", r"(\1 \3 \2)", text).replace("(size 2.5 1.8)", "(size 1.8 2.5)")
+    return text
+
+
+# what the footprint draws, and the pad it says is the cathode
+MARKED = [("a line beside pad 1", LINE.format(-3.65, -1.7, -3.65, 1.7, "F.SilkS"), "1"),
+          ("a line beside pad 2", LINE.format(3.65, -1.7, 3.65, 1.7, "F.SilkS"), "2"),
+          ("a band on the body, fab only", LINE.format(-1.6, -1.5, -1.6, 1.5, "F.Fab") + LINE.format(-1.4, -1.5, -1.4, 1.5, "F.Fab"), "1"),
+          ("a filled band", _poly((-1.8, -1.5), (-1.3, -1.5), (-1.3, 1.5), (-1.8, 1.5)), "1"),
+          ("the diode's sign, its tip to pad 1", "".join(LINE.format(*c, "F.SilkS") for c in (
+              (-0.6, 0, 0.6, -0.8), (-0.6, 0, 0.6, 0.8), (0.6, -0.8, 0.6, 0.8), (-0.6, -0.8, -0.6, 0.8))), "1"),
+          ("the diode's sign as a filled triangle, its tip to pad 2", _poly((0.6, 0), (-0.6, -0.8), (-0.6, 0.8)), "2"),
+          ("a small triangle beside pad 1", _poly((-3.4, 0), (-3.8, -0.3), (-3.8, 0.3)), "1")]
+UNREAD = [("nothing", ""), ("lines above and below", LINE.format(-2, -1.7, 2, -1.7, "F.SilkS") + LINE.format(-2, 1.7, 2, 1.7, "F.SilkS")),
+          ("a line at both ends", LINE.format(-3.65, -1.7, -3.65, 1.7, "F.SilkS") + LINE.format(3.65, -1.7, 3.65, 1.7, "F.SilkS"))]
+OWN = {"symbol": "local:My:SS310", "footprint": "local:Mine:MY_SMA"}
+
+
+def _direction(text, one, two, device="diode", source=OWN):
+    return [m for lvl, rule, m in FR.check(text, symbol_pins={"1": one, "2": two}, geometry=False, device=device, source=source)
+            if rule == "pinmap" and lvl == "error"]
+
+
+def test_an_own_symbol_against_the_cathode_mark_of_an_own_footprint_is_held():
+    for what, marks, cathode in MARKED:
+        for turned in (False, True):
+            text = _two(marks, turned)
+            assert FR.cathode_pad(FR.survey(text)) == cathode, (what, turned)
+            right, wrong = (("K", "A"), ("A", "K")) if cathode == "1" else (("A", "K"), ("K", "A"))
+            assert _direction(text, *right) == [], (what, turned)
+            assert "placed backwards" in " ".join(_direction(text, *wrong)), (what, turned)
+            assert not FR.direction_unread(text, {"1": "A", "2": "K"}, "MY_SMA", "diode"), what
+
+
+def test_an_own_footprint_with_no_mark_is_said_and_not_held():
+    for what, marks in UNREAD:
+        text = _two(marks)
+        assert FR.cathode_pad(FR.survey(text)) is None and _direction(text, "A", "K") == [], what
+        assert FR.direction_unread(text, {"1": "A", "2": "K"}, "MY_SMA", "diode"), what
+    text = _two("")
+    for land, pins, device in (("D_SMA", {"1": "K", "2": "A"}, "diode"), ("MY_R", {"1": "1", "2": "2"}, None),
+                               ("MY_SMA", {"1": "1", "2": "2"}, "diode"), ("MY_CONN", {"1": "+", "2": "-"}, None)):
+        assert not FR.direction_unread(text, pins, land, device), land
+
+
+def test_a_bar_is_no_cathode_mark_on_a_part_that_is_no_diode():
+    text = _two(MARKED[0][1])                                    # a tantalum's bar is its +
+    assert _direction(text, "+", "-", "capacitor") == [] and _direction(text, "+", "-", None) == []
+
+
+@lite
+def test_the_librarian_says_that_the_direction_was_not_checked(tmp_path, monkeypatch):
+    pin = '(pin passive line (at {} 0 {}) (length 2.54) (name "{}" (effects (font (size 1.27 1.27)))) (number "{}" (effects (font (size 1.27 1.27)))))'
+    sym = ('(kicad_symbol_lib (version 20231120) (generator "x") (symbol "1N4148W-7-F" (in_bom yes) (on_board yes) (property "Reference" "D" '
+           '(at 0 0 0)) (property "Value" "1N4148W-7-F" (at 0 0 0)) (property "Footprint" "Mine:MY_D" (at 0 0 0)) (symbol "1N4148W-7-F_1_1" '
+           + pin.format(-3.81, 0, "A", 1) + pin.format(3.81, 180, "K", 2) + ")))")
+    box = "".join(LINE.format(*(v * k for v in c), layer) for k, layer in ((1, "F.Fab"), (1.6, "F.CrtYd")) for c in (
+        (-1.4, -0.9, 1.4, -0.9), (1.4, -0.9, 1.4, 0.9), (1.4, 0.9, -1.4, 0.9), (-1.4, 0.9, -1.4, -0.9)))
+    pads = lambda marks: _two(marks, name="MY_D", x=1.65, box=box).replace("(size 2.5 1.8)", "(size 0.9 1.2)")
+    for marks, status in (("", "ready"), (LINE.format(-2.3, -1, -2.3, 1, "F.SilkS"), "held")):
+        part = HM.merge(HM.DIODE, {"bom": {"Footprint": "MY_D"}, "files": {
+            "mylib/My.kicad_sym": sym, "mylib/Mine.pretty/MY_D.kicad_mod": pads(marks)}})
+        item = HM.run(part)[0]
+        assert item["source"]["symbol"].startswith("local:"), item["source"]
+        assert item["status"] == status, (item["status"], item.get("hold_reasons"), item["source"])
+        said = any("the direction was not checked" in r for r in item["librarian"]["review"])
+        assert said == (status == "ready"), item["librarian"]["review"]
 
 
 if __name__ == "__main__":

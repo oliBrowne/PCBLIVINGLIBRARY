@@ -1882,7 +1882,8 @@ def own_land_clash(st, item, ln, row, kind, text):
         compared = True
         if not fits:
             std = min(names, key=lambda n: (not n.startswith(f"{kind}_"), len(n), n))
-            said = SP.chip_size(std) or std
+            said = SP.chip_size(std) or "conflict"
+            said = std if said.startswith("conflict") else said                     # (a tantalum case's name holds two codes)
             return (f"footprint: the land built is {built} (your own: {EK.pads_said(own)}) but the {w} names {said} "
                     f"({quote[:60]!r}; the standard land {std} has {EK.pads_said(EK._standard(std))}): check which package the "
                     "part has, and that footprint"), None
@@ -1890,6 +1891,20 @@ def own_land_clash(st, item, ln, row, kind, text):
         return None, None
     return None, (f"footprint: your own footprint {built} was not compared with a standard package: neither the BOM line, the "
                   "part search nor the part number names one that ecadlib has a land for")
+
+
+def own_direction_note(st, item, text, pins):
+    """A note for a two-pin polarized part whose symbol and footprint both come from the person's own library when the
+    footprint marks no end: which way round it is was compared with nothing (audit 2026-12-21, U1). A footprint that marks
+    the other end than the symbol holds the part (footprint_rules)."""
+    from . import footprint_rules as FR
+    fp = st.get("footprint")
+    if not (_own_named(fp) and str((st.get("symbol") or {}).get("source") or "").startswith("local:")) or \
+            not FR.direction_unread(text, pins, _named_land(fp), FR.polar_device(item.get("description"), item.get("folder"))):
+        return None
+    says = " and ".join(f"pin {n} {str(v).strip() or '(no name)'}" for n, v in sorted(pins.items()))
+    return (f"footprint: the direction was not checked: your own symbol calls {says}, and your own footprint {_named_land(fp)} "
+            "shows no mark of either end that ecadlib can read")
 
 
 def _read_clash(read, texts, order, diode, kind):
@@ -3149,11 +3164,15 @@ class Run:
             doubt = f"check: the package check could not read this line ({type(e).__name__}): check the part by hand"
         if not picked and str(fp.get("source") or "").startswith("local:"):
             try:
-                clash, note = own_land_clash(st, item, ln, row, kind, (self.out / fp["kicad_mod"]).read_text(encoding="utf-8"))
+                text = (self.out / fp["kicad_mod"]).read_text(encoding="utf-8")
+                clash, note = own_land_clash(st, item, ln, row, kind, text)
+                way = own_direction_note(st, item, text, self.symbol_pins(st))
             except Exception as e:                   # noqa: BLE001 -- as above
-                clash, note = f"check: the own footprint check could not read this line ({type(e).__name__}): check the part by hand", None
-            if note and note not in st["review"]:
-                st["review"].append(note)
+                clash = f"check: the own footprint check could not read this line ({type(e).__name__}): check the part by hand"
+                note = way = None
+            for n in (note, way):
+                if n and n not in st["review"]:
+                    st["review"].append(n)
             doubt = doubt or (None if any(str(v).startswith("footprint: the land built") for v in st["verify"]) else clash)
         if doubt and doubt not in st["verify"]:
             st["verify"].append(doubt)
