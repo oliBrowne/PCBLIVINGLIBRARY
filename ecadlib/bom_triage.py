@@ -1718,7 +1718,8 @@ def _check_rows(p, raw, df, headers, mapping, widths=(), hdr_row=0, two=None, sh
                         "number: write the maker and the part number in their own columns")   # FC-135 32.768KA-AG0'
                 note.append(hold)
                 d["bom_hold"] = f"{d['bom_hold']}; {hold}" if d.get("bom_hold") else hold
-        bad = _not_a_part_number(d.get("mpn", ""))
+        # ('same as above' is no description: drop_non_part_number keeps it as the cell it is, and the line is held)
+        bad = "" if DITTO.fullmatch(d.get("mpn", "")) else _not_a_part_number(d.get("mpn", ""))
         if bad:                                         # left out of the MPN, as an empty cell is: the line is built
             why = {"size_value": "a size and value", "words": "words", "value": "a value"}[bad]   # (or held) from its value and footprint,
             note.append(f"the MPN cell holds {d['mpn']!r}, {why}, not the maker's part number: read as the "   # never
@@ -2414,24 +2415,31 @@ HOLD_ORDER_CODES = False
 _DIST_HEADER = re.compile(r"(?<![a-z])(?:digi ?key\w*|dk|mouser\w*|farnell|newark|element ?14|rs|tme|arrow|avnet|lcsc|jlc|"
                           r"jlcpcb|jlpcb|vendor\w*|supplier\w*|distributor\w*|order)(?![a-z])")
 _LCSC_CODE = re.compile(r"(?i)C\d{3,}")
-_MD_LINK = re.compile(r"\[([^\[\]]*)\]\(<?(https?://[^\s<>]+?)>?\)")
-_LCSC_LINK = re.compile(r"(?i)https?://(?:[\w-]+\.)*(?:lcsc|szlcsc|jlcpcb|jlc)\.com/\S*")
+_MD_LINK = re.compile(r"\[([^\[\]]*)\]\(<?(https?://(?:[^\s<>()]|\([^\s<>()]*\))+)>?\)")
+_LCSC_LINK = re.compile(r"(?i)https?://(?:[\w-]+\.)*(?:lcsc|szlcsc|jlcpcb|jlc)\.com/(?:(?![,;|/&+]?https?://)\S)*")
 
 
 def _linked(f, cell):
-    """A cell that is one link, as the field f reads it: the text of a Markdown link ('[RC0603FR-0710KL](https://...)'),
+    """A cell made of links alone, as the field f reads it: the text of a Markdown link ('[RC0603FR-0710KL](https://...)'),
     for the datasheet its address, for the LCSC number the one in a page address of LCSC's or JLCPCB's shop
-    ('https://www.lcsc.com/product-detail/C98220.html'). Any other cell comes back as it is."""
-    m = _MD_LINK.fullmatch(cell.strip())
-    text, url = (m.group(1).strip(), m.group(2)) if m else ("", cell.strip())
-    if f == "lcsc" and not _LCSC_CODE.fullmatch(text) and _LCSC_LINK.fullmatch(url):
+    ('https://www.lcsc.com/product-detail/C98220.html'). Of several links every one is read, with what stands between them
+    ('RC0603FR-0710KL,RC0603FR-071KL'), so the cell is judged like the same list typed. Any other cell comes back as it is."""
+    def number(url):
         for part in url.split("?", 1):                            # the page's own name before the search it came from
             codes = re.findall(r"(?i)(?<![A-Z0-9])C\d{3,}(?![A-Z0-9])", part)
             if codes:
                 return codes[-1]                                  # '..._TDK-C4532X7R1C226MT000N_C342632.html'
-    if not m:
-        return cell
-    return url if f == "datasheet" else text
+        return ""
+
+    def text(m):
+        shown = m.group(1).strip()
+        return shown if f != "lcsc" or _LCSC_CODE.fullmatch(shown) or not _LCSC_LINK.fullmatch(m.group(2)) else number(m.group(2)) or shown
+
+    if (first := _MD_LINK.search(cell)) and not re.sub(r"[\s,;|/&+]+", "", _MD_LINK.sub("", cell)):
+        return first.group(2) if f == "datasheet" else _MD_LINK.sub(text, re.sub(r"\)(?=\[)", "),", cell)).strip()
+    if f == "lcsc" and _LCSC_LINK.search(cell) and not re.sub(r"[\s,;|/&+]+", "", _LCSC_LINK.sub("", cell)):
+        return _LCSC_LINK.sub(lambda m: number(m.group()) or m.group(), cell).strip()
+    return cell
 
 
 _FILE_WORD = re.compile(r"(?i).*\.(?:kicad_(?:pcb|sch|mod|sym|pro|wks)|step|stp|wrl|igs|iges|pdf|sch|schdoc|pcbdoc|pcblib|"
@@ -3041,7 +3049,9 @@ GENERIC_SYMBOL_NAME = "the name of a generic schematic symbol"
 # a word that says nothing about the part: that it is known or in stock, or the shop it comes from
 _FILLER_WORD = re.compile(r"(?i)\W*(?:same|ditto|std|standard|(?:in )?stock|on hand|unk|unknown|yes|no|ok|true|false|see notes?|"
                           r"none|nan|null|nil|tb[dac]|generic|digi-?key|mouser|lcsc|jlc|jlcpcb|farnell|newark|arrow|avnet|rs|tme)\W*")
-_DITTO = re.compile(r"(?i)\W*(?:same|ditto)\W*|[\"'\u2018-\u201f\u2033\u3003]+")      # the part number of the row above, not read
+# a cell that points at the line above and says no more: a mark ('"', '-"-', '〃', '↑', ',,'), 'ditto', 'same as above', '同上'
+DITTO = re.compile(r"(?i)\W*(?:ditto|idem|same|(?:same )?as (?:above|before|previous)|see above|\u540c\u4e0a)\W*|"
+                   r"(?=.*(?:[\"'^\u2018-\u201f\u2032\u2033\u2191\u3003]|,,))[\"'^,\s\u2013\u2014\u2018-\u201f\u2032\u2033\u2191\u3003-]+")
 
 
 @functools.lru_cache(maxsize=1)
@@ -3102,7 +3112,7 @@ def drop_non_part_number(line):
     line["mpn"] = ""
     word = bool(re.search(r"[^\W\d_]", cell)) and not _SHEET_ERROR.fullmatch(cell) and not _FILLER_WORD.fullmatch(cell)
     keep = word and not str(line.get("libref") or "").strip()
-    if word or why == "a chip size" or _DITTO.fullmatch(cell):
+    if word or why == "a chip size" or DITTO.fullmatch(cell):
         line["mpn_cell"] = cell
     if keep:
         line["libref"] = cell
@@ -3461,7 +3471,7 @@ def triage(lines, index, provs, http, shared=None):
                         notes.append(f"{tag}: {r.extra['package_note']}")
                     if (r.extra or {}).get("note") and tag != "jlcpcb":
                         notes.append(f"{tag}: {r.extra['note']}")
-                elif foreign:                                  # (2026-11-23 review round 2, I5) only who lists it is kept
+                elif foreign and not (r.found and listed_for(ln, r)):   # (2026-11-23 review round 2, I5) only who lists it is kept
                     seen(*([m for m in (r.extra or {}).get("makers") or [] if isinstance(m, str)] if isinstance(r.extra, dict) else [])
                          or [named])
                 else:

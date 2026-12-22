@@ -218,10 +218,10 @@ def cmd_show(a):
         print(f"rejected before by {prop['rejected'].get('by')}: {prop['rejected'].get('reason') or ''}")
     if prop.get("refused"):
         print(f"approval by {prop['refused'].get('by')} refused: {prop['refused'].get('reason')}")
-    for m in CG.asked_of(prop):
+    group = _group(lg, a.part)
+    for m in CG.asked_with(group, a.part):
         print(f"approving it also answers what the release check asks: {m}")
     plan = _shown(plan)
-    group = _group(lg, a.part)
     if len(group) > 1:
         print(f"decided together with {', '.join(p['part'] for p in group if p['part'] != a.part)} (they share a file)")
     digest = CG.review_digest(lg, a.part, group)

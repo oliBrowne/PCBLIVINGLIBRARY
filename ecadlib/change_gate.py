@@ -58,6 +58,7 @@ BUILDERS = ("librarian", "datasheet", "resolve")       # writers whose last buil
 NOT_READ = re.compile(r"^(?:needs datasheet reader \(no API key\)|datasheet: --offline: datasheet not read|"
                       r"datasheet: queued for the batch|datasheet: waiting for your OK to read it|datasheet: pending|"
                       r"datasheet: not sent)")
+UNREACHED = re.compile(r"^kicad: library index unavailable")       # the library itself was not reached (offline, no network)
 READ_BACK = re.compile(r"^(?:datasheet reader\b|cross-check \(|datasheet: failed|pinout drawing: )")
 
 # Every module that writes a library part (a .SchLib / .PcbLib / .kicad_mod or the plan fields a release is made of),
@@ -371,6 +372,7 @@ class Guard:
         #                                           the builder (BUILDERS) before it settles
         self._lock = None
         self._begun = False                    # begin() ran: what the writer found on disk was checked there
+        self.whole = None                      # the whole plan, as begin() was given it
         self._was_empty = None                 # the ledger had no line when this guard first looked
         self._empty_why = None                 # ... and the blob store or the stamp said it kept one
 
@@ -415,6 +417,7 @@ class Guard:
         AN.listen(self)
         if items is None:
             items = read_plan(self.folder)
+        self.whole = items                     # the whole plan: a pick settles its own part only
         n, lost = 0, []
         for it in items or []:
             head = self.ledger.head(it["name"]) if released(it) else None
@@ -747,10 +750,20 @@ class Guard:
     def settle(self, items):
         """Compare every released part with its ledger head and apply the policy. -> report rows."""
         rows = self._settle(items)
+        self._cards([*(self.whole or []), *items])
         self.report += rows
         for r in rows:
             self.log(f"  change {r['action']:<5} {r['part']:<28} {r['summary']}")
         return rows
+
+    def _cards(self, items):
+        """A change that waited already and one proposed or dropped just now that share a file are decided together: the
+        digest and the questions on the first one's card (`change` in plan.json) are both parts', like the second's."""
+        held = [it for it in items if (it.get("change") or {}).get("state") == "held"]
+        for it in held if len(held) > 1 else ():
+            prop = self.ledger.proposal(it["name"])
+            if prop:
+                it["change"] = held_block(prop, self.ledger)
 
     MOVED_TRIES = 3
 
@@ -785,10 +798,11 @@ class Guard:
             old = self.ledger.fingerprint(head)
             lost = [k for k in ("symbol", "footprint") if old and old.get(k) is not None and new.get(k) is None]
             edited = self._bom_edited(it, head, words=True) if lost else ""
-            if edited:                         # the released part is the old BOM line's, not this one's: never put back
+            reworded = edited and not self._bom_edited(it, head) and self._words_fit(it, head)
+            if edited and not reworded:        # the released part is the old BOM line's, not this one's: never put back
                 self._hold_edited(it, head, lost, edited)
                 continue
-            if lost and self.writer in REBUILDERS and not_read_this_run(it):   # a rebuild that found no symbol / footprint this run (its datasheet
+            if lost and self.writer in REBUILDERS and (reworded or not_read_this_run(it)):   # a rebuild that found no symbol / footprint this run (its datasheet
                 self._keep_head(it, head, lost)      # not read again: no key, priced only, a cache miss) proposes nothing
                 continue
             changes = CD.diff(old, new) if old else [{"class": "electrical", "area": "ledger", "what": "fingerprint",
@@ -1220,6 +1234,18 @@ class Guard:
             return ""
         return ", ".join(f"{lines[-1].get(k) or 'empty'} -> {now[k] or 'empty'}" for k in other(lines[-1]))
 
+    def _words_fit(self, it, head):
+        """A line of which only WORDS were edited, on a run that could not reach KiCad's library: that it built nothing says
+        nothing of the line. True when the line as it reads now contradicts nothing of the released part
+        (librarian.line_clashes), so the released revision is kept until the library answers again."""
+        from . import librarian as L, release_check as RC
+        if not any(UNREACHED.search(str(t)) for t in (it.get("librarian") or {}).get("tried") or []):
+            return False
+        st, src = dict(RC.recorded_build(it["name"], self.base)), head.get("source") or {}
+        item, ln, row, kind = L.given_before(it, st)
+        st.update({k: dict(st.get(k) or {}, source=src.get(k)) for k in ("symbol", "footprint")}, verify=[])
+        return not L.line_clashes(st, item, ln, row, kind)
+
     def _hold_edited(self, it, head, lost, edited):
         """A released part whose BOM line was edited and which this run could not build again (no key, priced only, a
         read that failed): the released files are the old line's part, so they are not put back as this one's (audit
@@ -1462,15 +1488,24 @@ def asked_of(prop):
     return [str(m).removeprefix("verify: ") for m in (prop.get("asked") or {}).get("looks") or []]
 
 
+def asked_with(group, part):
+    """Every question that approving `part` answers: its own first, then those of the parts decided together with it (they
+    share a file), each with that part's name, so none is answered unseen. -> the texts"""
+    return [m if p["part"] == part else f"{p['part']}: {m}" for p in sorted(group, key=lambda p: p["part"] != part)
+            for m in asked_of(p)]
+
+
 def held_block(prop, lg=None):
     """The `change` block a plan item carries while a change to it is held (with lg: the review digest too)."""
     ch = prop.get("changes") or []
-    digest = prop.get("digest")
+    digest, group = prop.get("digest"), [prop]
     if lg is not None:
         try:
-            digest = review_digest(lg, prop["part"])
+            group = proposal_group(lg, prop["part"])
+            digest = review_digest(lg, prop["part"], group)
         except ChangeError:
             pass
+    asked, others = asked_with(group, prop["part"]), [p["part"] for p in group if p["part"] != prop["part"]]
     return {"state": "held", "base": prop.get("base"), "summary": CD.summary(ch), "classes": prop.get("classes") or CD.counts(ch),
             "changes": [{"class": c["class"], "text": c["text"]} for c in ch], "writer": prop.get("writer"),
             "proposed_at": prop.get("at"), "approvals": [a.get("who") for a in prop.get("approvals") or []],
@@ -1478,7 +1513,7 @@ def held_block(prop, lg=None):
             **({"twin": prop["twin"]} if prop.get("twin") else {}),
             **({"rejected_by": prop["rejected"].get("by")} if prop.get("rejected") else {}),
             **({"refused": prop["refused"].get("reason")} if prop.get("refused") else {}),
-            **({"asked": asked_of(prop)} if asked_of(prop) else {}),
+            **({"asked": asked} if asked else {}), **({"with": others} if others else {}),
             **({"used_in": prop["used_in"]} if prop.get("used_in") else {})}
 
 

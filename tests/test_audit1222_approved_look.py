@@ -96,3 +96,27 @@ def test_a_part_on_a_persons_land_keeps_its_symbol_when_it_is_built_again(tmp_pa
         assert lib.part["source"]["symbol"] == "standard:LED" and lib.part["symbol"]["file"], lib.part["source"]
     lib.run(LINE.replace("LED_0603", "D_0603").replace("RED", "5.1V").replace("LED red 0603", "Zener diode 5.1V"))
     assert lib.part["status"] == "held" and not lib.part["source"]["symbol"], lib.part["source"]   # never the old one by habit
+
+
+@lite
+def test_a_run_between_the_pick_and_its_approval_asks_the_released_part_only(tmp_path):
+    """The build record holds the picked land while the released one is on disk: a plain run asked the pick's question of the
+    released part, held it, and the approval was refused for the very question it answers (review 5, 2026-12-22)."""
+    for n in (1, 2):
+        (tmp_path / str(n)).mkdir()
+        lib = Lib(tmp_path / str(n), approvers=n)
+        if lib.part.get("change"):
+            lib.approve(BOB)
+        lib.pick()
+        for _ in range(2):
+            lib.run()
+            assert lib.now() == ("ready", STANDARD), lib.part["hold_reasons"]
+        assert lib.approve(BOB)["result"] == "released"
+        lib.run()
+        assert lib.now() == ("ready", PICKED), lib.part["hold_reasons"]
+    (tmp_path / "no").mkdir()
+    lib = Lib(tmp_path / "no")
+    lib.pick()
+    CC.reject(lib.plan, ["KT-0603R"], who=ANN, comment="no")
+    lib.run()
+    assert lib.now() == ("ready", STANDARD), lib.part["hold_reasons"]          # a rejected pick asks nothing of the released part

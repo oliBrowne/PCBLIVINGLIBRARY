@@ -333,14 +333,20 @@ def _apart(value, mpn):                                       # (two_parts of tw
 
 
 _TYPE = re.compile(r"(1N|2N|[A-Z]{1,6})(\d{4,5})(?!\d)")
+# a maker's code for the reel, tape or tube at the end of a part number, behind the part's whole name: Diodes' '-7-F' / '-13-F',
+# Nexperia's ',215' / ',235', onsemi's 'T1G' / 'T3G', Vishay's '-E3/61T' / '-E3/5AT', ADI's '-REEL7' / '-R2' / '-RL7'
+_REEL = [re.compile(rx) for rx in (r"-(?:7|13)(?=(?:-F)?$)", r",\d{3}$", r"(?<=[A-Z\d])T[1-4](?=G$)", r"(?<=-[EM]3)/\w{2,3}$",
+                                   r"(?<=-HE3)/\w{2,3}$", r"-(?:REEL7?|RL7?|R2|R5|R7)$")]
 
 
 def part_relation(a, b):
     """How two part numbers that two_parts tells apart stand to each other: 'same' part (both codes read as one value,
-    size and kind and b is no worse; 'R10K' for a 10k; TI's reel letter R / T; a 1N / 2N number after a maker's own letters:
+    size and kind and b is no worse; 'R10K' for a 10k; TI's reel letter R / T, another reel code (_REEL); a 1N / 2N number after a maker's own letters:
     2N3904 / MMBT3904), 'similar' (the same digits and output voltage after other maker letters: LM7805 / L7805CV),
     'ending' (one type number, another ending: MMBT3904-7-F / MMBT3904LT1G) or 'other'."""
     a, b = str(a or "").strip().upper(), str(b or "").strip().upper()
+    if any(rx.search(a) and rx.search(b) and rx.sub("", a) == rx.sub("", b) for rx in _REEL):
+        return "same"
     x, y = decode(a), decode(b)
     if x and y:
         rank = lambda d: DIELECTRICS.index(d["diel"]) if d.get("diel") else None
@@ -447,6 +453,9 @@ def value_reads(text, cat):
     return [x for x in dict.fromkeys(reads) if x is not None]
 
 
+_PART_PLACE = re.compile(r"(?i)(?:R|C|L|FB|D|LED|Q|T|TR|U|IC)_?\d")    # a designator that says what stands there (no J, JP, TP)
+
+
 def _on_kind(kind, designator):
     """(the designators of a cell, True when every one is a place for that kind: R1, R_AUX1, AUX_R1 for "R")."""
     toks = [t for t in re.split(r"[\s,;/|]+", str(designator or "")) if re.search(r"[A-Za-z]", t)]
@@ -530,8 +539,15 @@ def fill_lines(lines):
                     _hold(ln, other)
             continue
         toks, ours = _on_kind(d["kind"], ln.get("designator"))
-        if not ours:
-            continue                                  # a designator of another kind (an R code on C1): not ours
+        if not ours:                                  # a designator of another kind. '10k' at R1 with a capacitor's number,
+            text, value = value_text(d), str(ln.get("value") or "").strip()     # RED at D1 with a resistor's: the part built
+            what = {"R": "resistor", "C": "capacitor"}[d["kind"]]               # is the designator's, the number another's
+            agrees = any(_near(x, d["value"]) for x in value_reads(value, what.capitalize() + "s") or ())
+            if d["value"] and RC._filled(value) and not agrees and all(
+                    _PART_PLACE.match(t) and not _on_kind(d["kind"], t)[1] for t in toks):
+                _hold(ln, f"{toks[0]} with Value {value}, but the part number {mpn} is a {text} {what} by its {d['series']} "
+                          "code: check which part the line is, then fix the BOM line")
+            continue                                  # (a 0 ohm link in place of L1 or D1 is nobody's slip)
         worse = worse_than_line(ln, d, d["kind"], f"the part number {mpn}, by its {d['series']} code,")
         if worse:
             _hold(ln, worse)

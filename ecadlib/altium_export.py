@@ -329,7 +329,9 @@ def _distributor_alias(name):
 
 QFN_LANDS = {"QFN", "VQFN", "WQFN", "UQFN", "TQFN", "HVQFN"}
 # stdparts' power packages and distributors' 'Power' + leadless names ('8-PowerTDFN', 'PowerVSON-8')
-POWER_LAND = re.compile(r"(?<![A-Za-z])Power[A-Z]*(?:DFN|SON|SOIC|SO|SSO|QFN)", re.I)
+POWER_LAND = re.compile(r"(?<![A-Za-z])Power[A-Z]*(?:DFN|SON|SOIC|SO|SSO|QFN)|(?<![A-Za-z])Power[-_ ]SO(?:IC|P)?[-_ ]?8(?!\d)|"
+                        r"(?<![A-Za-z])SO(?:IC|P)?[-_ ]?8(?:[-_ ]?FL|[-_ ]Power)(?![a-z])|flat[-_ ]?leads?(?![a-z])|"
+                        r"(?<![A-Za-z])[TH]SON(?![a-z])", re.I)      # ('Power SO8', 'SO8-FL', 'TSON SO8': no SOIC-8 either)
 
 
 def lands_differ(a, b):

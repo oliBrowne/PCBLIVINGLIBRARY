@@ -983,6 +983,9 @@ def cell_hold(kind, role, header, cell, lands=()):
         word = multi_terminal(c) or polar(c) or ("CP" if kind == "C" and polar_size_prefix(c) else None)
         return f"the BOM line says {word!r} ({c[:60]!r}): not a plain two-pad chip {what}" if word else None
     if role == "number":
+        from .bom_triage import DITTO
+        if DITTO.fullmatch(c):
+            return f"the part number cell says {c[:60]!r}: the part number of a line above, which is not read: write it out"
         size, sizes = chip_size(c, strict=True), {chip_size(x, strict=True) for x in lands} & set(IMPERIAL)
         if size in IMPERIAL and sizes and size not in sizes:
             return f"the part number cell says {c[:60]!r}, but the footprint is {'/'.join(sorted(sizes))}: the line names two sizes"
