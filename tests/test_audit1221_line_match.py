@@ -6,6 +6,7 @@ import io
 import json
 
 from ecadlib import librarian as L, mpn_decode as MD
+from ecadlib.altium_export import description_value
 from ecadlib.httpcache import Response
 from tests.fixtures_lite import lite
 
@@ -383,6 +384,48 @@ def test_a_decimal_comma_is_read_when_the_description_gives_the_value():
     assert description_value("CAP CER 0,047uF", "Capacitors") == "0.047uF"
     assert description_value("CAP CER 4,700 pF", "Capacitors") == ""                              # 4.7 or 4700; was '700 pF'
     assert description_value("RES 22r 0603", "Resistors") == "" == description_value("RES 10 k 0603", "Resistors")     # compared, never filled in
+
+
+def test_a_decimal_comma_in_a_value_is_not_cut_off():
+    for value, mpn in (("47,5", "RC0603FR-0747RL"), ("1,5", "RC0603FR-071RL"), ("47,5 1%", "RC0603FR-0747RL"),
+                       ("47,0603", "RC0603FR-07470RL")):
+        assert "one of the two is wrong" in _hold(designator="R1", value=value, mpn=mpn), value
+    for value, mpn in (("47,5", "RC0603FR-0747R5L"), ("1,5", "RC0603FR-071R5L"), ("47,5%", "RC0603JR-0747RL"),
+                       ("100,1%", "RC0603FR-07100RL"), ("100,0603", "RC0603FR-07100RL"), ("22,1/10W", "RC0603FR-0722RL"),
+                       ("4,7,5%", "RC0603JR-074R7L")):
+        assert not _hold(designator="R1", value=value, mpn=mpn), value
+
+
+def test_a_number_that_reads_two_ways_clashes_only_when_neither_agrees_and_fills_nothing():
+    for value, text in (("100", "RES 4,700 OHM 1% 0603"), ("100R", "RES 10,000 OHM 1% 0603"), ("10k", "RES 100,000 OHMS 1% 0603"),
+                        ("100R", "RES 20 MOHM 1% 1W 2512"), ("1", "RES 20MR 1% 2512")):
+        assert "names another value" in (_clash("Resistors", value, text) or ""), (value, text)
+    for value, text in (("4.7k", "RES 4,700 OHM 1% 0603"), ("100k", "RES 100,000 OHM 1% 0603"), ("1M", "RES 1,000,000 OHM 1% 0603"),
+                        ("0.02", "RES 20 MOHM 1% 1W 2512"), ("20mR", "RES 20 MOHM 1% 1W 2512"), ("20M", "RES 20MOHM 1% 1W 2512")):
+        assert not _clash("Resistors", value, text), (value, text)
+    assert _clash("Capacitors", "100nF", "CAP CER 4,700PF 50V X7R 0603") and not _clash("Capacitors", "4.7nF", "CAP CER 4,700PF 50V X7R 0603")
+    for cat, text in (("Resistors", "RES 100,000 OHM 1% 0603"), ("Resistors", "RES 20MOHM 1% 2512"), ("Capacitors", "CAP CER 4,700PF 50V X7R")):
+        assert description_value(text, cat) == "", text                          # ('000 OHM', 20 megohm and '700PF' before)
+    assert description_value("RES 1,000,000 OHM 1% 0603", "Resistors") == "1000000 OHM"
+
+
+def test_an_empty_value_is_filled_when_one_reading_of_the_description_is_the_part():
+    for text, mpn, value in (("CAP CER 4,700PF 50V X7R 0603", "CL10B472KB8NNNC", "4.7nF"), ("RES 4,700 OHM 1% 0603", "RC0603FR-074K7L", "4.7kΩ")):
+        ln = {"designator": f"{text[0]}1", "value": "", "description": text, "mpn": mpn}
+        assert MD.fill_lines([ln]) == 1 and ln["value"] == value and not ln.get("bom_hold"), ln
+    assert "names another value" in _hold(designator="C1", value="", description="CAP CER 4,700PF 50V X7R 0603", mpn="CL10B471KB8NNNC")
+    assert "names another value" in _hold(designator="R1", value="", description="RES 4.7K or 10K", mpn="RC0603FR-074K7L")
+
+
+@lite
+def test_a_value_beside_a_description_of_another_is_held_in_the_whole_run(tmp_path):
+    rows = [{"Designator": d, "Value": v, "Footprint": R6, "Manufacturer Part Number": m, "Description": t} for d, v, m, t in (
+        ("R1", "47,5", "RC0603FR-0747RL", "RES 47,5 OHM 1% 0603"), ("R2", "100", "RC0603FR-07100RL", "RES 4,700 OHM 1% 0603"),
+        ("R3", "100k", "RC0603FR-07100KL", "RES 100,000 OHM 1% 0603"), ("R4", "47,5", "RC0603FR-0747R5L", "RES 47,5 OHM 1% 0603"))]
+    items = _run(tmp_path, rows)
+    _held(items["RC0603FR-0747RL"], "Value 47,5 but the part number RC0603FR-0747RL is 47Ω")
+    _held(items["RC0603FR-07100RL"], "'RES 4,700 OHM 1% 0603' names another value")
+    _ready(items["RC0603FR-07100KL"], items["RC0603FR-0747R5L"])
 
 
 # ----------------------------------------------------------- P4: a ferrite bead's number on another kind of line

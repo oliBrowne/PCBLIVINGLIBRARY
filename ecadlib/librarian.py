@@ -6089,7 +6089,7 @@ def mark_plain_ohms(lines, value_header=""):
     A three- or four-digit number counts only on a BOM that writes two or more of its resistors with k / M ('10k',
     '4k7') and holds no chip code or chip size as a resistor Value ('103', '4702', '0603')."""
     from . import mpn_decode as MD
-    from .altium_export import description_values
+    from .altium_export import description_agrees
     if re.search(r"(?i)ohm|Ω|\bk\b|\bM\b|unit|[(\[]", str(value_header or "")):
         return
 
@@ -6114,8 +6114,7 @@ def mark_plain_ohms(lines, value_header=""):
                 return None
         if any(_UNIT_HEADER.search(str(h)) for h in T.other_cells(ln)):
             return None
-        said = [float(x) for (c, x) in description_values(ln.get("description"), "Resistors") if c == "Resistors"]
-        if any(abs(x - v) > 1e-6 * max(abs(x), abs(v), 1e-15) for x in said):
+        if description_agrees(ln.get("description"), "Resistors", v) is False:
             return None
         return v
     key = lambda ln: (val(ln), str(ln.get("footprint") or "").strip(), str(ln.get("mpn") or "").strip().upper())

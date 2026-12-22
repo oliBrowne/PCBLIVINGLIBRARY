@@ -365,8 +365,9 @@ def value_reads(text, cat):
         return [n * 1e-6, n * 1e-12] + ([code * 1e-12] if code is not None else [])
     if cat != "Resistors" or not re.match(r"\d", text):
         return []
-    reads = []
-    for core in dict.fromkeys((re.sub(r"(?<=\d)\s+(?=[A-Za-zΩ])", "", text), re.split(r"[\s,;]+", text)[0], text)):
+    reads = []                                        # '47,5' is 47.5 ohm, '47,5%' and '47,0603' are 47 ohm
+    first = re.split(r"[\s;]+|(?<!\d),|,(?!\d)|,(?=\d{4}|\d+(?:[./]\d+)?\s*(?:%|m?W|k?V|ppm))", text)[0]
+    for core in dict.fromkeys((re.sub(r"(?<=\d)\s+(?=[A-Za-zΩ])", "", text), first, text)):
         core = re.sub(r"(?i)(?<=[\dkm])\s*(?:r|e|b|f|j|g|d|ohms?|Ω|\?)$", "", core)            # whole, or before a '1%'
         core = re.sub(r"(?i)^(\d+)[er](\d+)$", r"\1.\2", core)                                # '4E7', '4r7': 4.7 ohm
         reads.append(passive_value(core, cat))
@@ -464,17 +465,16 @@ def fill_lines(lines):
                                                       # purchase list, no designators, '1kΩ' on ERJ-6ENF1002V, a 10k,
                                                       # was released as 1k)
         if not RC._filled(value):
-            from .altium_export import description_values
-            said = {float(v) for (c, v) in description_values(ln.get("description"), cat) if c == cat}
-            other = [v for v in said if not _near(v, d["value"])]
-            if other:                             # 'RES 4.7K or 10K' on a 4.7 kOhm code: the BOM says another value
+            from .altium_export import description_agrees, description_value
+            agrees = description_agrees(ln.get("description"), cat, d["value"])
+            if agrees is False:                   # 'RES 4.7K or 10K' on a 4.7 kOhm code: the BOM says another value
                 hold = (f"the description {str(ln.get('description'))[:60]!r} names another value than the part "
                         f"number {mpn} ({text} by its {d['series']} code): fix the BOM line")
                 _hold(ln, hold)
                 continue
-            if said:                              # the description says it: the plan takes it in the BOM's spelling
+            if agrees and description_value(ln.get("description"), cat):    # the plan takes it in the BOM's spelling
                 continue
-            if NAMES_A_VALUE[cat].search(str(ln.get("description") or "")):   # 'RES 4.7 kOhm', '4,7 kΩ': a value the
+            if not agrees and NAMES_A_VALUE[cat].search(str(ln.get("description") or "")):   # 'RES 4.7 kOhm', '4,7 kΩ': a value the
                 hold = (f"the description {str(ln.get('description'))[:60]!r} names a value the tool cannot read "  # reader
                         f"exactly; the part number {mpn} is {text} by its {d['series']} code: fill the Value")  # misses
                 _hold(ln, hold)

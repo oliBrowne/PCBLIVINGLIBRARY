@@ -85,18 +85,37 @@ def description_value(desc, cat):
     return next(iter(found.values())) if len(found) == 1 else ""
 
 
-# '0,1uF', '4,7 k': a decimal comma, not a list ('0603,10k', 'C1,10uF'); read as 1uF before (audit 2026-12-21, P12)
-_DECIMAL_COMMA = re.compile(r"(?<![\w.])(\d{1,2}),(\d{1,3})(?=\s*(?:[pnuµμmkKM]?(?:[FfHhRrΩ]|[Oo][Hh][Mm]s?)|[pnuµμkKM])(?![A-Za-z]))")
+# a number with commas before a unit: '0,1uF', '4,7 k' a decimal comma, not a list ('0603,10k', 'C1,10uF'; read as 1uF
+# before: audit 2026-12-21, P12); '4,700PF' that or thousands; '1,000,000 OHM' thousands
+_COMMA_NUMBER = re.compile(r"(?<![\w.,/])(\d{1,2},\d{1,2}|\d{1,3}(?:,\d{3})+)(?=\s*(?:[pnuµμmkKMPNU]?(?:[FfHhRrΩ]|(?i:ohms?))|"
+                           r"[pnuµμkKM])(?![A-Za-z]))")
+_BIG_M = re.compile(r"(?<=\d)(\s*)M(OHMS?|R)(?![A-Za-z\d])")
+
+
+def _readings(desc):
+    """The ways a description can be read: one text, or two where '4,700 OHM' is 4.7 or 4700 ohm and a BOM in capitals
+    says '20 MOHM' (0.02 ohm, as DigiKey writes it, or 20 megohm)."""
+    def read(m, thousands):
+        head, _, tail = m[0].partition(",")
+        decimal = "," not in tail and (len(tail) < 3 or not head.strip("0") or not thousands)
+        return f"{head}.{tail}" if decimal else m[0].replace(",", "")
+    return list(dict.fromkeys(_BIG_M.sub(lambda m: m[1] + big + m[2].lower(), _COMMA_NUMBER.sub(
+        lambda m: read(m, big == "M"), str(desc or ""))) for big in "mM"))
+
+
 _ODD_OHMS = re.compile(r"(?i)\d+(?:\.\d+)?(?:m?r|e)|\d+r\d+")         # '22r', '0.1r', '20mR', '22E', '4r7'
 
 
 def description_values(desc, cat, loose=False):
     """Every value description_value reads in a description: {(category, value '%.6g'): its spelling}. loose: a
-    resistor's odd spellings too ('22r', '10 k', '20 mOhm', '22E'), for a comparison only (a hold), never for a Value."""
+    resistor's odd spellings too ('22r', '10 k', '20 mOhm', '22E'), for a comparison only (a hold), never for a Value.
+    A number that reads two ways gives both values, so it fills nothing and clashes only with a value that is neither."""
     from .librarian import passive_value
     from .mpn_decode import value_reads
-    comma = lambda m: f"{m[1]}{'.' if len(m[2]) < 3 or not m[1].strip('0') else '_'}{m[2]}"      # '4,700 pF': 4.7 or 4700, unread
-    desc, loose = _DECIMAL_COMMA.sub(comma, str(desc or "")), loose and cat == "Resistors"
+    texts = _readings(desc)
+    if len(texts) > 1:
+        return {k: v for t in texts for k, v in description_values(t, cat, loose).items()}
+    desc, loose = texts[0], loose and cat == "Resistors"
     if loose:                                             # '10 k', '22 r', '20 mOhm' (not '890/R')
         desc = re.sub(r"(?<![\w.])(\d+(?:\.\d+)?)\s+(k|m?r|mohms?)(?![A-Za-z\d])", r"\1\2", desc, flags=re.I)
     toks = [t for t in re.split(r"[\s,;/()\[\]]+", desc) if t]
@@ -116,6 +135,12 @@ def description_values(desc, cat, loose=False):
                 found.setdefault((c, f"{v:.6g}"), t)
                 break
     return found
+
+
+def description_agrees(desc, cat, value):
+    """Whether a description names this value and no other, in one of its readings; None when it names none."""
+    said = [v for t in _readings(desc) if (v := [float(x) for c, x in description_values(t, cat) if c == cat])]
+    return any(all(abs(x - value) <= 1e-6 * max(abs(x), abs(value), 1e-15) for x in v) for v in said) if said else None
 
 
 def kind_of(descriptions=(), footprints=()):
