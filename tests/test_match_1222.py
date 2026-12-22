@@ -143,7 +143,7 @@ def test_two_rows_are_numbered_across_only_when_the_drawing_shows_it():
     away = [(20, 500, "1", 8), (38, 500, "2", 8), (400, 100, "6", 8)]       # numbered headings of a text page
     O = SL.odd_even
     assert O([(1, across)], 6) and O([(1, across), (6, away)], 6)
-    assert O([(1, [(100, 100, "1", 8), (100, 120, "2", 8), (140, 120, "6", 8)])], 6)
+    assert O([(1, [(100, 100, "1", 8), (100, 120, "2", 8), (120, 100, "3", 8), (140, 120, "6", 8)])], 6)
     assert O([(1, [(100, 100, "1", 8), (120, 100, "2", 8), (120, 140, "End", 8)])], 6)      # the header drawn upright
     for pages in ([(1, along)], [(1, across), (2, along)], [(1, away)], [], [(1, across[:2])], [(1, across[1:])]):
         assert not O(pages, 6), pages

@@ -154,22 +154,38 @@ def land(cell, kind, description, names, several=False):
 def odd_even(pages, positions):
     """Does a two-row header's datasheet number it across the rows (1 and 2 side by side in the two rows, 3 next to 1),
     as KiCad's PinHeader_2xNN? pages: [(page, [(x, y, text, size)])] (pin_text.glyph_runs). Read from its drawings: a
-    '1', the '2' nearest it, and the last position (its number, or 'End') in line with the 2, at a right angle to the
-    step from 1 to 2. Numbered along a row (1, 2, 3 ... then back or again), the last one is in the other row, a row
-    pitch aside. -> True only when a drawing shows the first and none shows the second."""
+    '1' and the '2' nearest it, then at a right angle to the step from 1 to 2 either
+      '3' beside the 1 and the last position in line with the 2, as many steps of 1 to 3 away as the header has, or
+      the word 'End' in line with the 2, with no other text between them or beside the 1 (a drawing's label for the last
+      pin; a table's row has its cells there).
+    All in one size of print. Two numbers of a table and a third anywhere on the page are no drawing (review 2026-12-22:
+    46 of 82 sheets of other parts "showed" it). Numbered along a row (1, 2, 3 ... then back or again), the last one is
+    in the other row, a row pitch aside. -> True only when a drawing shows the first and none shows the second."""
     across = along = 0
+    n = int(positions)
     for _, runs in pages or ():
-        at = lambda *w: [(x, y, h) for x, y, t, h in runs if str(t).strip() in w]   # noqa: E731
-        for x1, y1, h in at("1"):
-            two = sorted((math.hypot(x - x1, y - y1), x, y) for x, y, _ in at("2"))
+        runs = [(x, y, str(t).strip(), h) for x, y, t, h in runs if str(t).strip()]
+        at = lambda *w: [r for r in runs if r[2] in w]   # noqa: E731
+        for x1, y1, _, h in at("1"):
+            two = sorted((math.hypot(x - x1, y - y1), x, y, k) for x, y, _, k in at("2"))
             if not two or not 0 < two[0][0] <= 8 * h:
                 continue
-            d, x2, y2 = two[0]
-            ends = [(x - x2, y - y2) for x, y, _ in at("End", "END", str(positions)) if math.hypot(x - x2, y - y2) > d]
-            if not ends:
+            d, x2, y2, h2 = two[0]
+            # (along: how far a place is from the 1, in the direction from 1 to 2; across: at a right angle)
+            step = lambda x, y: (((x - x1) * (x2 - x1) + (y - y1) * (y2 - y1)) / d,
+                                 ((x - x1) * (y2 - y1) - (y - y1) * (x2 - x1)) / d)
+            last = [step(x, y) for x, y, *_ in at("End", "END", str(n)) if math.hypot(x - x2, y - y2) > d]
+            along += any(a >= 1.5 * d and 0.5 * d <= abs(c) <= 1.6 * d for a, c in last)
+            like = lambda k: abs(k - h) <= 0.15 * h   # noqa: E731
+            if not like(h2):
                 continue
-            # (along: how far the last position is from the 2, in the direction from 1 to 2; across: at a right angle)
-            steps = [((ex * (x2 - x1) + ey * (y2 - y1)) / d, (ex * (y2 - y1) - ey * (x2 - x1)) / d) for ex, ey in ends]
-            across += any(abs(a) <= 0.35 * d and abs(c) > d for a, c in steps)
-            along += any(a >= 0.5 * d and 0.5 * d <= abs(c) <= 1.6 * d for a, c in steps)
+            beside = [step(x, y) for x, y, *_ in runs]
+            ends = [step(x, y) for x, y, _, k in at("End", "END") if like(k)]
+            across += any(abs(a - d) <= 0.35 * d and abs(c) > d and not any(
+                c * q > 0 and 0.2 * h < abs(q) < abs(c) - 0.2 * h and min(abs(a2), abs(a2 - d)) <= 0.35 * d for a2, q in beside)
+                for a, c in ends)
+            across += any(abs(a3) <= 0.2 * d and 0.3 * d <= abs(p) <= 3 * d and
+                          any(abs(a - d) <= 0.2 * d and abs(c - (n // 2 - 1) * p) <= 0.35 * abs(p) for a, c in
+                              [step(x, y) for x, y, _, k in at(str(n)) if like(k)])
+                          for a3, p in [step(x, y) for x, y, _, k in at("3") if like(k)])
     return bool(across) and not along
